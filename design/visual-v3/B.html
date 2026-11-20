@@ -1,0 +1,292 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 视觉候选 B 账本仪表</title><style>
+*,*::before,*::after{box-sizing:border-box}
+html,body{margin:0;min-height:100%;background:#FFFFFF}
+@media (prefers-color-scheme:dark){html,body{background:#2C2C2E}}
+.win{--side:#F5F5F7;--surface:#FFFFFF;--raise:#FFFFFF;--text:#1D1D1F;--text2:#6E6E73;--text3:#86868B;--sep:#D2D2D7;--grid:#E5E5E7;--fill:#F5F5F7;--sel:#E5E5E7;--blue:#007AFF;--amber:#C93400;--green:#1D7A34;
+  container-type:inline-size;container-name:win;min-height:100vh;background:var(--surface);color:var(--text);
+  font:13px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Helvetica Neue",sans-serif;-webkit-font-smoothing:antialiased}
+@media (prefers-color-scheme: dark){.win{--side:#1C1C1E;--surface:#2C2C2E;--raise:#3A3A3C;--text:#F5F5F7;--text2:#98989D;--text3:#8E8E93;--sep:#38383A;--grid:#38383A;--fill:#3A3A3C;--sel:#3A3A3C;--blue:#0A84FF;--amber:#FF9F0A;--green:#30D158}}
+button{font-family:inherit;font-size:inherit;line-height:inherit;color:inherit;cursor:pointer}
+button:focus-visible,summary:focus-visible{outline:2px solid var(--blue);outline-offset:1px}
+.ic{width:16px;height:16px;flex:none;display:inline-block;vertical-align:-3px}
+.ic.g,.g{color:var(--green)}.ic.a,.a{color:var(--amber)}.ic.bl,.bl{color:var(--blue)}.mute{color:var(--text2)}
+.num{font-variant-numeric:tabular-nums}
+.frame{position:relative;display:grid;grid-template-columns:220px minmax(0,1fr);min-height:100vh}
+.lights{position:absolute;z-index:40;left:20px;top:20px;display:flex;gap:8px}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.16)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.side{display:flex;flex-direction:column;gap:20px;padding:52px 10px 12px;background:var(--side);border-right:.5px solid var(--sep)}
+.nav{display:grid;gap:2px}
+.nav button,.navlike{display:flex;align-items:center;gap:8px;width:100%;height:32px;padding:0 12px;border:0;border-radius:6px;background:transparent;font-size:13px;font-weight:500;line-height:1;text-align:left}
+.nav .ic,.navlike .ic{color:var(--text2)}
+.nav button[aria-current=page]{background:var(--sel);font-weight:600}
+.nav button[aria-current=page] .ic{color:var(--blue)}
+.nav .cnt{margin-left:auto;color:var(--text2);font-size:11px;font-style:normal;font-weight:500}
+.side-foot{display:grid;gap:2px;margin-top:auto}
+.sync{display:flex;align-items:center;gap:8px;height:28px;padding:0 12px;color:var(--text3);font-size:11px;white-space:nowrap}
+.main{display:flex;flex-direction:column;min-width:0}
+.tb{display:flex;align-items:center;gap:8px;height:52px;padding:0 12px 0 32px;border-bottom:.5px solid var(--sep);background:var(--surface)}
+.tb-side{display:none!important}
+.tb-title{margin:0;font-size:14px;font-weight:600;white-space:nowrap}
+.tb-act{display:flex;align-items:center;gap:4px;margin-left:auto}
+.ibtn{display:inline-grid;place-items:center;flex:none;width:28px;height:28px;padding:0;border:0;border-radius:6px;background:transparent;color:var(--text2)}
+.ibtn:hover{background:var(--fill);color:var(--text)}
+.ibtn.sm{width:24px;height:24px}
+.search{display:flex;align-items:center;gap:6px;width:200px;height:28px;margin-right:4px;padding:0 8px;border:.5px solid var(--sep);border-radius:7px;background:var(--fill);color:var(--text3);font-size:13px;text-align:left}
+.search kbd{margin-left:auto;font-family:inherit;font-size:11px;color:var(--text3)}
+.content{padding:32px}
+.view{display:none}
+.frame[data-view=today] .v-today,.frame[data-view=ledger] .v-ledger,.frame[data-view=review] .v-review,.frame[data-view=subs] .v-subs{display:block}
+.badge{display:inline-flex;align-items:center;gap:2px;height:20px;padding:0 6px;border-radius:5px;background:var(--fill);color:var(--text2);font-size:11px;font-weight:500;line-height:1;white-space:nowrap}
+.badge .ic{margin-left:-3px}
+.b-green{color:var(--green);background:color-mix(in srgb,var(--green) 12%,transparent)}
+.b-amber{color:var(--amber);background:color-mix(in srgb,var(--amber) 12%,transparent)}
+.b-blue{color:var(--blue);background:color-mix(in srgb,var(--blue) 12%,transparent)}
+.b-line{background:transparent;box-shadow:inset 0 0 0 .5px var(--sep)}
+.btn{display:inline-flex;align-items:center;gap:4px;height:28px;padding:0 12px 0 8px;border:0;border-radius:6px;background:var(--blue);color:#fff;font-size:13px;font-weight:600;white-space:nowrap}
+.btn .ic{color:#fff}
+.tag{position:relative;display:inline-flex}
+.scope{display:inline-flex;align-items:center;gap:1px;height:20px;padding:0 2px 0 6px;border:.5px solid var(--sep);border-radius:5px;background:transparent;color:var(--text2);font-size:11px;font-weight:500;white-space:nowrap}
+.pop{position:absolute;top:calc(100% + 8px);z-index:50;width:max-content;max-width:280px;padding:12px 14px;border:.5px solid var(--sep);border-radius:10px;background:var(--raise);color:var(--text);font-size:13px;line-height:1.5;box-shadow:0 12px 36px rgba(0,0,0,.18)}
+.pop-r{right:0}.pop-l{left:0}
+.pop[hidden]{display:none}
+.pop b{display:flex;align-items:center;gap:6px;margin-bottom:4px;font-weight:600}
+.pop ul{margin:0;padding-left:18px;color:var(--text2)}
+.pop dl{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;margin:0}.pop dt{color:var(--text2)}.pop dd{margin:0}
+.legend{display:flex;flex-wrap:wrap;align-items:center;gap:4px 12px;margin:0;padding:0;list-style:none;color:var(--text3);font-size:11px}
+.legend li{display:inline-flex;align-items:center;gap:4px;white-space:nowrap}
+.sh{display:flex;align-items:center;gap:8px;min-height:32px;margin:0 0 12px}
+.sh>.ic{color:var(--text2)}
+.sh h2{margin:0;font-size:20px;font-weight:600;line-height:1.2;white-space:nowrap}
+.sh h3{margin:0;font-size:14px;font-weight:600;white-space:nowrap}
+.sh .end{display:flex;align-items:center;gap:8px;margin-left:auto}
+.empty-state{display:grid;justify-items:center;gap:12px;padding:96px 20px;text-align:center}
+.empty-state .ring{display:grid;place-items:center;width:40px;height:40px;border-radius:50%;background:var(--fill);color:var(--text2)}
+.empty-state p{margin:0;font-size:14px}
+@container win (min-width:600px) and (max-width:899px){.content{padding:20px}.tb{padding-left:20px}.search{width:28px;padding:0;justify-content:center;border:0;background:transparent;color:var(--text2)}.search span,.search kbd{display:none}}
+@container win (max-width:599px){
+  .frame{grid-template-columns:minmax(0,1fr)}
+  .side{position:absolute;z-index:30;top:0;bottom:0;left:0;width:220px;visibility:hidden;transform:translateX(-100%);box-shadow:0 0 0 .5px var(--sep),0 18px 50px rgba(0,0,0,.22)}
+  .frame[data-side=open] .side{visibility:visible;transform:none}
+  .tb{padding-left:84px}
+  .tb-side{display:inline-grid!important}
+  .search{width:28px;padding:0;justify-content:center;border:0;background:transparent;color:var(--text2)}
+  .search span,.search kbd{display:none}
+  .content{padding:20px}
+}
+
+.ch{margin:0}
+.plot{display:grid;grid-template-columns:44px minmax(0,1fr);padding:20px 12px 0 0}
+.yax{position:relative}
+.yax span{position:absolute;right:8px;transform:translateY(50%);color:var(--text3);font-size:11px;line-height:1}
+.area{position:relative;height:var(--ph);border-bottom:1px solid var(--sep)}
+.gl{position:absolute;left:0;right:0;border-top:1px solid var(--grid)}
+.dcols{position:absolute;inset:0;display:grid;grid-template-columns:repeat(30,minmax(0,1fr))}
+.dc{position:relative;display:flex;align-items:flex-end;justify-content:center}
+.dc i{position:relative;display:block;width:62%}
+.dc.has i{height:var(--y);border-radius:2px 2px 0 0;background:var(--text)}
+.dc.cut i::after{content:"";position:absolute;left:-3px;right:-3px;top:8%;height:5px;background:var(--surface);transform:skewY(-28deg)}
+.dc.nil i{height:2px;border-radius:1px;background:var(--text3);opacity:.55}
+.dc.fut i{height:8%;border:1px dashed var(--text3);border-bottom:0;border-radius:2px 2px 0 0}
+.dc .lab{position:absolute;left:50%;bottom:calc(var(--y) + 4px);transform:translateX(-50%);color:var(--text);font-size:11px;font-style:normal;font-weight:500;line-height:1;white-space:nowrap}
+.dc .lab.at-cut{left:calc(50% + 9px);bottom:calc(var(--y) - 11px);transform:none;font-weight:600}
+.cum{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+.cum path{fill:none;stroke:var(--blue);stroke-width:2;stroke-linejoin:round;stroke-linecap:round;vector-effect:non-scaling-stroke}
+.cum-dot{position:absolute;width:7px;height:7px;margin:0 0 -3.5px -3.5px;border-radius:50%;background:var(--blue);box-shadow:0 0 0 2px var(--surface)}
+.cum-end{position:absolute;transform:translate(8px,50%);color:var(--blue);font-size:11px;font-weight:600;line-height:1;white-space:nowrap}
+.today{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed var(--blue)}
+.today em{position:absolute;bottom:100%;left:0;padding-bottom:4px;transform:translateX(-50%);color:var(--blue);font-size:11px;font-style:normal;font-weight:500;line-height:1;white-space:nowrap}
+.xax{position:relative;height:20px;margin:0 12px 0 44px}
+.xax span{position:absolute;top:5px;transform:translateX(-50%);color:var(--text3);font-size:11px;line-height:1;white-space:nowrap}
+.xax .now{color:var(--blue);font-weight:500}
+.k{display:inline-block;flex:none}
+.k-bar{width:8px;height:10px;border-radius:2px 2px 0 0;background:var(--text)}
+.k-line{width:14px;height:2px;border-radius:1px;background:var(--blue)}
+.k-fut{width:8px;height:10px;border:1px dashed var(--text3);border-bottom:0;border-radius:2px 2px 0 0}
+.wplot,.mplot{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;height:var(--ph);padding-top:8px;border-bottom:1px solid var(--sep)}
+.mplot{grid-template-columns:repeat(6,minmax(0,1fr));gap:16px}
+.wc,.sc,.mc{display:flex;flex-direction:column;align-items:center;justify-content:flex-end;min-width:0;height:100%}
+.wc i,.sc i,.mc i{position:relative;display:block;width:100%;max-width:56px;border-radius:2px 2px 0 0;background:var(--text)}
+.wc i{height:var(--y)}
+.wc.none i,.sc.nil i{background:transparent;box-shadow:inset 0 0 0 1px var(--text3)}
+.wc.none i::after,.sc.nil i::after{content:"";position:absolute;left:0;right:0;top:50%;border-top:1px solid var(--text3)}
+.wc.open i{background:transparent;border:1px dashed var(--blue);border-bottom:0}
+.wtop{display:flex;flex-direction:column;align-items:center;gap:2px;margin-bottom:4px;font-size:11px;line-height:1.1;white-space:nowrap}
+.wtop b{font-weight:600}.wtop em{color:var(--text2);font-style:normal}.wtop span{color:var(--text3)}
+.wx,.mx{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-top:4px;color:var(--text3);font-size:11px}
+.mx{grid-template-columns:repeat(6,minmax(0,1fr));gap:16px}
+.wx span,.mx span{display:flex;align-items:center;justify-content:center;gap:2px;min-height:20px;white-space:nowrap}
+.mc.cur i{background:var(--blue)}
+.mc.gap i{height:0;border-top:1px dashed var(--text3);border-radius:0}
+.mx .sel{color:var(--text);font-weight:500;box-shadow:inset 0 -2px 0 var(--blue)}
+.splot,.sx{display:grid;grid-template-columns:minmax(0,1fr) 72px minmax(0,1fr);gap:12px}
+.splot{align-items:end;height:var(--ph);padding-top:8px;border-bottom:1px solid var(--sep)}
+.sx{margin-top:4px;color:var(--text3);font-size:11px;text-align:center}
+.sx span{min-height:20px;line-height:20px;white-space:nowrap}
+.svs{display:flex;flex-direction:column;align-items:center;gap:4px;align-self:center;color:var(--text2);font-size:11px;line-height:1.3;text-align:center}
+.sameh{display:grid;gap:8px}
+.sr{display:grid;grid-template-columns:72px minmax(0,1fr) 72px;align-items:center;gap:12px}
+.sl{color:var(--text2);font-size:11px;white-space:nowrap}
+.st{position:relative;height:8px;border-radius:4px}
+.st i{position:absolute;inset:0;border-radius:4px;background:var(--text)}
+.sr.nil .st{border:1px dashed var(--text3)}
+.sr b{font-size:13px;font-weight:500;text-align:right;white-space:nowrap}
+.why{display:flex;align-items:center;gap:8px;margin:4px 0 0;color:var(--text2);font-size:13px}
+.why .ic{color:var(--text2)}
+.mw{display:inline-flex;align-items:flex-end;gap:3px;height:16px}
+.mw i{display:block;width:6px;border-radius:1px 1px 0 0;background:var(--text)}
+.mw i.none{background:transparent;box-shadow:inset 0 0 0 1px var(--text3)}
+.mw i.open{background:transparent;border:1px dashed var(--blue);border-bottom:0}
+.ms{display:inline-grid;gap:3px;width:48px}
+.ms i{display:block;height:5px;border-radius:2px;background:var(--text)}
+.ms i.nil{background:transparent;border:1px dashed var(--text3)}
+.rv{display:grid;gap:32px;max-width:720px}
+.cats{display:grid;gap:8px}
+.cat{display:grid;grid-template-columns:96px minmax(0,1fr) auto 40px 16px;align-items:center;gap:12px;min-height:44px;border-bottom:.5px solid var(--grid);font-size:13px}
+.cn{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.ct{height:8px;border-radius:4px;background:var(--fill)}.ct i{display:block;height:100%;border-radius:4px;background:var(--text)}
+.cat b{font-weight:500;text-align:right}.cat em{color:var(--text2);font-size:11px;font-style:normal;text-align:right}
+@container win (max-width:599px){.dc .lab{left:calc(50% + 6px);bottom:calc(var(--y) - 11px);transform:none}.mplot,.mx{gap:8px}.cat{grid-template-columns:80px minmax(0,1fr) auto 16px}.cat em{display:none}}
+
+.b-grid{display:grid;grid-template-columns:minmax(0,1fr);gap:32px}
+.b-main{display:grid;align-content:start;gap:32px;min-width:0}
+.b-kh{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.b-label{color:var(--text2);font-size:13px;font-weight:500}
+.b-num{margin-top:8px;font-size:56px;font-weight:650;line-height:1;letter-spacing:-.02em;white-space:nowrap}
+.b-concl{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin-top:12px;font-size:14px}
+.b-dot{color:var(--text3)}
+.b-side{display:grid;align-content:start;gap:20px;min-width:0}
+.b-or{display:block}
+.b-orb{display:grid;grid-template-columns:16px minmax(0,1fr);gap:8px;width:100%;padding:12px;border:.5px solid var(--sep);border-radius:10px;background:transparent;font-size:13px;line-height:1.5;text-align:left}
+.b-orb:hover{background:var(--fill)}
+.b-blk{padding-top:20px;border-top:.5px solid var(--sep)}
+.b-blk .sh{margin-bottom:8px}
+.b-task{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:4px 12px}
+.b-tv{font-size:28px;font-weight:600;line-height:1.1;color:var(--text)}
+.b-why{display:flex;align-items:center;gap:4px;grid-column:1;color:var(--text2);font-size:11px;white-space:nowrap}
+.b-task .btn{grid-column:2;grid-row:1/3}
+.b-tx{display:grid;grid-template-columns:16px minmax(0,1fr) auto;align-items:center;gap:12px;min-height:44px}
+.b-tx+.b-tx{border-top:.5px solid var(--grid)}
+.b-tm{display:flex;flex-direction:column;min-width:0}
+.b-tm b{font-size:14px;font-weight:500;white-space:nowrap}.b-tm span{color:var(--text2);font-size:11px}
+.b-ta{display:grid;justify-items:end;gap:4px}
+.b-ta b{font-size:14px;font-weight:500;white-space:nowrap}
+.b-sh{display:block;width:64px;height:4px;border-radius:2px;background:var(--fill);overflow:hidden}
+.b-sh i{display:block;min-width:2px;height:100%;border-radius:2px;background:var(--text2)}
+.b-src{display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px;font-size:13px}
+.b-pair{display:grid;grid-template-columns:minmax(0,1fr);gap:32px;min-width:0}
+.b-lh{display:flex;align-items:flex-end;gap:12px;padding-bottom:20px}
+.b-lh>div:first-child{margin-right:auto}
+.b-lv{margin-top:4px;font-size:28px;font-weight:600;line-height:1.1;white-space:nowrap}
+.seg{display:inline-flex;gap:2px;padding:2px;border-radius:7px;background:var(--fill)}
+.seg button{height:24px;padding:0 10px;border:0;border-radius:5px;background:transparent;color:var(--text2);font-size:13px;font-weight:500}
+.seg button[aria-pressed=true]{background:var(--surface);color:var(--text);box-shadow:0 0 0 .5px var(--sep),0 1px 2px rgba(0,0,0,.12)}
+.b-table{margin-bottom:20px;border-top:.5px solid var(--sep)}
+.b-tr{display:grid;grid-template-columns:16px 44px minmax(0,1fr) 72px 132px 96px;align-items:center;gap:12px;min-height:44px;border-bottom:.5px solid var(--grid);font-size:13px}
+.b-tr>span:nth-child(3){display:flex;align-items:center;gap:8px;min-width:0}
+.b-tr b{font-weight:500;white-space:nowrap}
+.b-tr>b:last-child{font-size:14px;text-align:right}
+.b-th{min-height:32px;color:var(--text3);font-size:11px}.b-th span:last-child{text-align:right}
+.b-share{display:flex;align-items:center;gap:8px}.b-share .b-sh{width:72px}.b-share em{color:var(--text2);font-size:11px;font-style:normal}
+.b-tr.pend .btn{height:24px;padding:0 10px 0 6px}
+@container win (min-width:600px){.b-pair{grid-template-columns:repeat(2,minmax(0,1fr))}.b-side{grid-template-columns:repeat(2,minmax(0,1fr));column-gap:32px}.b-or{grid-column:1/-1}}
+@container win (min-width:900px){.b-grid{grid-template-columns:minmax(0,1fr) 240px;grid-template-areas:"main side" "pair pair";column-gap:32px}.b-main{grid-area:main}.b-side{grid-area:side;grid-template-columns:minmax(0,1fr);padding-left:20px;border-left:.5px solid var(--sep)}.b-pair{grid-area:pair;padding-top:32px;border-top:.5px solid var(--sep)}}
+@container win (max-width:599px){.b-tr{grid-template-columns:16px 40px minmax(0,1fr) auto}.b-c4,.b-c5{display:none}.b-lh{flex-wrap:wrap}.b-lh .seg{order:3;width:100%}.b-lh .seg button{flex:1}.b-tr.pend .badge{display:none}}
+</style></head>
+<body><svg width="0" height="0" style="position:absolute" aria-hidden="true"><symbol id="i-home" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.75 7.5 8 3l5.25 4.5"/><path d="M4.25 6.25v7h7.5v-7"/><path d="M6.75 13.25V10h2.5v3.25"/></symbol><symbol id="i-ledger" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="2.5" width="10" height="11" rx="1.5"/><path d="M5.75 5.5h4.5M5.75 8h4.5M5.75 10.5h2.5"/></symbol><symbol id="i-review" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 2.5v11h11"/><path d="M5.5 10.5V8.5M8.5 10.5v-5M11.5 10.5V7"/></symbol><symbol id="i-subs" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.75 7.25V6.5A2.5 2.5 0 0 1 5.25 4h7.25"/><path d="m10.5 2 2 2-2 2"/><path d="M13.25 8.75v.75a2.5 2.5 0 0 1-2.5 2.5H3.5"/><path d="m5.5 14-2-2 2-2"/></symbol><symbol id="i-gear" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 4.5h6M11.5 4.5h2M2.5 8h2M7.5 8h6M2.5 11.5h7M12.5 11.5h1"/><circle cx="10" cy="4.5" r="1.5"/><circle cx="6" cy="8" r="1.5"/><circle cx="11" cy="11.5" r="1.5"/></symbol><symbol id="i-check" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75"/><path d="m5.6 8.2 1.6 1.6 3.2-3.4"/></symbol><symbol id="i-pending" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75" stroke-dasharray="2.4 1.9"/><path d="M8 5.25V8l1.75 1.25"/></symbol><symbol id="i-alert" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.6 14 13H2z"/><path d="M8 6.75v2.75M8 11.25v.01"/></symbol><symbol id="i-failed" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75"/><path d="m6 6 4 4m0-4-4 4"/></symbol><symbol id="i-empty" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 9.25 4.25 4h7.5l1.75 5.25v3.25h-11z"/><path d="M2.5 9.25h3.25l.75 1.5h3l.75-1.5h3.25"/></symbol><symbol id="i-future" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.75" y="2.75" width="10.5" height="10.5" rx="2.5" stroke-dasharray="2.2 1.8"/></symbol><symbol id="i-calendar" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="3" width="11" height="10.5" rx="2"/><path d="M2.5 6.25h11M5.5 1.75v2.5M10.5 1.75v2.5M5.5 9h.01M8 9h.01M10.5 9h.01M5.5 11.25h.01M8 11.25h.01"/></symbol><symbol id="i-trend" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 11.5 6 8l2.5 2.5 5-5"/><path d="M10 5.5h3.5V9"/></symbol><symbol id="i-bars" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M3.25 13V8.5M6.4 13V4.5M9.6 13V7M12.75 13v-3"/></symbol><symbol id="i-compare" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.5" y="4" width="4.5" height="9" rx="1"/><rect x="9" y="7" width="4.5" height="6" rx="1" stroke-dasharray="1.6 1.4"/></symbol><symbol id="i-source" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M4 2.5h5.25L12 5.25v8.25H4z"/><path d="M9 2.5v3h3M6 8.5h4M6 10.75h2.5"/></symbol><symbol id="i-oracle" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M7 2.5c.4 2.6 1.4 3.6 4 4-2.6.4-3.6 1.4-4 4-.4-2.6-1.4-3.6-4-4 2.6-.4 3.6-1.4 4-4z"/><path d="M12.5 10.5v3M11 12h3"/></symbol><symbol id="i-lock" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.5" y="7" width="9" height="6.5" rx="1.5"/><path d="M5.5 7V5.25a2.5 2.5 0 0 1 5 0V7"/></symbol><symbol id="i-search" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="7" cy="7" r="4.25"/><path d="m10.25 10.25 3.25 3.25"/></symbol><symbol id="i-refresh" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M13 8a5 5 0 1 1-1.46-3.54"/><path d="M13 2.75v3h-3"/></symbol><symbol id="i-export" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2.25v7.5M5.5 4.75 8 2.25l2.5 2.5"/><path d="M5.5 7h-1a1 1 0 0 0-1 1v5a1 1 0 0 0 1 1h7a1 1 0 0 0 1-1V8a1 1 0 0 0-1-1h-1"/></symbol><symbol id="i-more" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75"/><path d="M5.4 8h.01M8 8h.01M10.6 8h.01"/></symbol><symbol id="i-info" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="8" cy="8" r="5.75"/><path d="M8 7.25v3.5M8 5.25v.01"/></symbol><symbol id="i-chevron" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 3.5 4.5 4.5L6 12.5"/></symbol><symbol id="i-sidebar" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="3" width="12" height="10" rx="2"/><path d="M6.25 3v10"/></symbol></svg><div class="win"><div class="frame" data-view="today">
+<span class="lights" aria-hidden="true"><i></i><i></i><i></i></span>
+<aside class="side" aria-label="边栏">
+  <nav class="nav" aria-label="导航"><button type="button" data-go="today" aria-current="page"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-home"/></svg><span>今日</span></button><button type="button" data-go="ledger" aria-current="false"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-ledger"/></svg><span>账本</span><em class="cnt num">1</em></button><button type="button" data-go="review" aria-current="false"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-review"/></svg><span>回顾</span></button><button type="button" data-go="subs" aria-current="false"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-subs"/></svg><span>订阅</span></button></nav>
+  <div class="side-foot"><span class="sync"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span>已同步 · 15:00</span></span><button class="navlike" type="button" title="设置（本轮未出稿）"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-gear"/></svg><span>设置</span></button></div>
+</aside>
+<section class="main">
+  <header class="tb"><button class="ibtn tb-side" type="button" data-side aria-label="显示边栏" title="显示边栏"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-sidebar"/></svg></button>
+    <h1 class="tb-title" id="tb-title">今日</h1>
+    <div class="tb-act"><button class="search" type="button" aria-label="搜索（⌘K）"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-search"/></svg><span>搜索金额或商户</span><kbd>⌘K</kbd></button><button class="ibtn" type="button" aria-label="刷新" title="刷新"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-refresh"/></svg></button><button class="ibtn" type="button" aria-label="导出" title="导出"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-export"/></svg></button><button class="ibtn" type="button" aria-label="更多" title="更多"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-more"/></svg></button></div>
+  </header>
+  <div class="content">
+    <section class="view v-today" aria-label="今日"><div class="b-grid">
+  <div class="b-main">
+    <section class="b-kpi" aria-label="本月">
+      <div class="b-kh"><span class="b-label">本月已确认支出</span><span class="tag"><button class="scope" type="button" data-pop="pb-scope" aria-expanded="false" title="口径说明"><span>口径</span><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-info"/></svg></button><div class="pop pop-r" id="pb-scope" role="dialog" hidden><b>口径</b><ul><li>现金制，只计已确认</li><li>北京时间自然月</li><li>数据截至 15:00</li><li>待确认 ¥21.50 不计入</li></ul></div></span></div>
+      <div class="b-num num">¥1,197.50</div>
+      <div class="b-concl"><span class="badge b-line"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-compare"/></svg>不可比</span><span>上月同期无记录</span><span class="b-dot">·</span><span class="mute">3 笔已确认</span></div>
+    </section>
+    <section aria-label="每日"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-calendar"/></svg><h2>每日</h2><span class="end"><ul class="legend" aria-label="图例"><li><i class="k k-bar"></i>日支出</li><li><i class="k k-line"></i>累计</li><li><i class="k k-fut"></i>未到</li></ul><span class="tag"><button class="ibtn sm" type="button" data-pop="pb-dn" aria-expanded="false" aria-label="每日说明" title="每日说明"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-info"/></svg></button><div class="pop pop-r" id="pb-dn" role="dialog" hidden><b>每日</b><ul><li>柱 = 当日已确认支出，悬停看金额与笔数</li><li>高于 ¥200 的柱画断口，旁标实际金额</li><li>蓝线 = 本月累计（按自身刻度）</li><li>上月同期无记录，不画参考线</li></ul></div></span></span></div><figure class="ch daily" style="--ph:260px" aria-label="11 月每日已确认支出：3 天有记录，累计 ¥1,197.50；上月同期无记录">
+  <div class="plot">
+    <div class="yax num" aria-hidden="true"><span style="bottom:80%">¥200</span><span style="bottom:40%">¥100</span><span style="bottom:0">0</span></div>
+    <div class="area">
+      <i class="gl" style="bottom:80%"></i><i class="gl" style="bottom:40%"></i>
+      <svg class="cum" viewBox="0 0 100 100" preserveAspectRatio="none" aria-hidden="true"><path d="M0,100 L1.67,20.05 L5.00,20.05 L8.33,13.58 L11.67,13.58 L15.00,12.00 L18.33,12.00 L21.67,12.00 L25.00,12.00 L28.33,12.00 L31.67,12.00 L35.00,12.00 L38.33,12.00 L41.67,12.00 L45.00,12.00 L48.33,12.00 L51.67,12.00 L55.00,12.00 L58.33,12.00 L61.67,12.00 L65.00,12.00"/></svg>
+      <div class="dcols"><span class="dc has cut" style="--y:96.00%" title="11-01 ¥1,088.00 · 1 笔"><i></i><em class="lab num at-cut">¥1,088</em></span><span class="dc nil" style="--y:0.00%" title="11-02 无记录"><i></i></span><span class="dc has" style="--y:35.20%" title="11-03 ¥88.00 · 1 笔"><i></i><em class="lab num">¥88</em></span><span class="dc nil" style="--y:0.00%" title="11-04 无记录"><i></i></span><span class="dc has" style="--y:8.60%" title="11-05 ¥21.50 · 1 笔"><i></i><em class="lab num">¥21.50</em></span><span class="dc nil" style="--y:0.00%" title="11-06 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-07 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-08 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-09 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-10 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-11 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-12 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-13 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-14 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-15 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-16 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-17 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-18 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-19 无记录"><i></i></span><span class="dc nil" style="--y:0.00%" title="11-20 无记录"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-21 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-22 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-23 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-24 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-25 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-26 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-27 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-28 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-29 未到"><i></i></span><span class="dc fut" style="--y:0.00%" title="11-30 未到"><i></i></span></div>
+      <span class="cum-dot" style="left:65.00%;bottom:88%"></span><span class="cum-end num" style="left:65.00%;bottom:88%">¥1,197.50</span>
+      <span class="today" style="left:65.00%"><em>今天</em></span>
+    </div>
+  </div>
+  <div class="xax num" aria-hidden="true"><span style="left:1.67%">11-01</span><span style="left:31.67%">11-10</span><span class="now" style="left:65.00%">11-20</span><span style="left:98.33%">11-30</span></div>
+</figure></section>
+  </div>
+  <aside class="b-side" aria-label="待核对与证据">
+    <div class="tag b-or"><button class="b-orb" type="button" data-pop="pb-or" aria-expanded="false"><svg class="ic bl" width="16" height="16" aria-hidden="true"><use href="#i-oracle"/></svg><span>今天只需核对 1 笔 ¥21.50；上月无记录，暂不可比。</span></button><div class="pop pop-r" id="pb-or" role="dialog" hidden><b><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-oracle"/></svg>神谕 · 11 月 20 日</b><dl><dt>昨日</dt><dd>无新增入账</dd><dt>今天</dt><dd>核对 1 笔 ¥21.50</dd><dt>同期</dt><dd>上月无记录，暂不可比</dd><dt>来源</dt><dd>1/1 正常</dd></dl></div></div>
+    <section class="b-blk" aria-label="待核对"><div class="sh"><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-pending"/></svg><h3>待核对</h3><span class="end"><span class="badge b-amber num">1</span></span></div>
+      <div class="b-task"><b class="b-tv num">¥21.50</b><span class="b-why"><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-alert"/></svg>来源不一致 · 未计入</span><button class="btn" type="button"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg>核对</button></div></section>
+    <section class="b-blk" aria-label="最近入账"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-ledger"/></svg><h3>最近入账</h3><span class="end"><button class="ibtn sm" type="button" data-go="ledger" aria-label="打开账本" title="打开账本"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-chevron"/></svg></button></span></div>
+      <div class="b-tx"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span class="b-tm"><b>腾讯云</b><span class="num">11-05</span></span><span class="b-ta"><b class="num">−¥21.50</b><span class="b-sh"><i style="width:1.8%"></i></span></span></div><div class="b-tx"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span class="b-tm"><b>腾讯云</b><span class="num">11-03</span></span><span class="b-ta"><b class="num">−¥88.00</b><span class="b-sh"><i style="width:7.3%"></i></span></span></div><div class="b-tx"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg><span class="b-tm"><b>腾讯云</b><span class="num">11-01</span></span><span class="b-ta"><b class="num">−¥1,088.00</b><span class="b-sh"><i style="width:90.9%"></i></span></span></div></section>
+    <section class="b-blk" aria-label="来源"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-source"/></svg><h3>来源</h3><span class="end"><span class="badge b-green"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg>1/1 正常</span></span></div>
+      <div class="b-src"><span>CSV 导入</span><span class="mute num">截至 15:00</span></div><ul class="legend" aria-label="状态图例"><li><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg>已确认</li><li><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-pending"/></svg>待确认</li><li><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-alert"/></svg>异常</li><li><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-failed"/></svg>失败</li><li><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-future"/></svg>未到</li><li><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-empty"/></svg>无记录</li></ul></section>
+  </aside>
+  <div class="b-pair">
+    <section aria-label="周对比"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-bars"/></svg><h2>周对比</h2><span class="end"><span class="badge b-line"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-lock"/></svg>2 周已结</span></span></div><figure class="ch weeks" style="--ph:180px" aria-label="周对比：2 周已结；11-09 一周无记录；本周进行中">
+  <div class="wplot"><div class="wc closed" style="--y:80.00%" title="10-26 至 11-01 ¥1,088.00 · 已结"><span class="wtop"><b class="num">¥1,088</b><em class="num">90.9%</em></span><i></i></div><div class="wc closed" style="--y:8.05%" title="11-02 至 11-08 ¥109.50 · 已结"><span class="wtop"><b class="num">¥109.50</b></span><i></i></div><div class="wc none" style="--y:26.00%" title="11-09 至 11-15 无记录"><span class="wtop"><span>无记录</span></span><i></i></div><div class="wc open" style="--y:26.00%" title="11-16 至 11-22 无记录 · 进行中"><span class="wtop"><span>进行中</span></span><i></i></div></div>
+  <div class="wx num"><span><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-lock"/></svg>10-26</span><span><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-lock"/></svg>11-02</span><span>11-09</span><span>本周</span></div>
+</figure></section>
+    <section aria-label="同期"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-compare"/></svg><h2>同期</h2><span class="end"><span class="badge b-line">不可比</span></span></div><figure class="ch samev" style="--ph:180px" aria-label="本月与上月同期：上月无记录，不可比">
+  <div class="splot">
+    <div class="sc"><span class="wtop"><b class="num">¥1,197.50</b></span><i style="height:80%"></i></div>
+    <div class="svs"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-info"/></svg><span>上月无记录<br>暂不可比</span></div>
+    <div class="sc nil"><span class="wtop"><span>无记录</span></span><i style="height:26%"></i></div>
+  </div>
+  <div class="sx"><span>本月 1–20 日</span><span></span><span>上月 1–20 日</span></div>
+</figure></section>
+  </div>
+</div></section>
+    <section class="view v-ledger" aria-label="账本"><div class="b-lh"><div><span class="b-label">11 月 · 已确认</span><div class="b-lv num">¥1,197.50</div></div>
+    <div class="seg" role="group" aria-label="范围"><button type="button" aria-pressed="true">本月</button><button type="button" aria-pressed="false">上月</button><button type="button" aria-pressed="false">全部</button></div><span class="tag"><button class="scope" type="button" data-pop="pb-scope2" aria-expanded="false" title="口径说明"><span>口径</span><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-info"/></svg></button><div class="pop pop-r" id="pb-scope2" role="dialog" hidden><b>口径</b><ul><li>现金制，只计已确认</li><li>北京时间自然月</li><li>数据截至 15:00</li><li>待确认 ¥21.50 不计入</li></ul></div></span></div>
+  <div class="b-table" role="table" aria-label="11 月流水">
+    <div class="b-tr b-th" role="row"><span role="columnheader"></span><span role="columnheader">日期</span><span role="columnheader">商户</span><span role="columnheader" class="b-c4">来源</span><span role="columnheader" class="b-c5">占本月</span><span role="columnheader">金额</span></div>
+    <div class="b-tr pend" role="row"><span role="cell"><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-pending"/></svg></span><span role="cell" class="mute">待核</span><span role="cell"><b>来源不一致</b><span class="badge b-amber">不计入</span></span><span role="cell" class="b-c4 mute">CSV 导入</span><span role="cell" class="b-c5"><button class="btn" type="button"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg>核对</button></span><b role="cell" class="num mute">¥21.50</b></div>
+    <div class="b-tr" role="row"><span role="cell"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></span><span role="cell" class="num">11-05</span><span role="cell"><b>腾讯云</b></span><span role="cell" class="b-c4 mute">CSV 导入</span><span role="cell" class="b-c5 b-share"><span class="b-sh"><i style="width:1.8%"></i></span><em class="num">1.8%</em></span><b role="cell" class="num">−¥21.50</b></div><div class="b-tr" role="row"><span role="cell"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></span><span role="cell" class="num">11-03</span><span role="cell"><b>腾讯云</b></span><span role="cell" class="b-c4 mute">CSV 导入</span><span role="cell" class="b-c5 b-share"><span class="b-sh"><i style="width:7.3%"></i></span><em class="num">7.3%</em></span><b role="cell" class="num">−¥88.00</b></div><div class="b-tr" role="row"><span role="cell"><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg></span><span role="cell" class="num">11-01</span><span role="cell"><b>腾讯云</b></span><span role="cell" class="b-c4 mute">CSV 导入</span><span role="cell" class="b-c5 b-share"><span class="b-sh"><i style="width:90.9%"></i></span><em class="num">90.9%</em></span><b role="cell" class="num">−¥1,088.00</b></div>
+  </div>
+  <ul class="legend" aria-label="状态图例"><li><svg class="ic g" width="16" height="16" aria-hidden="true"><use href="#i-check"/></svg>已确认</li><li><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-pending"/></svg>待确认</li><li><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-alert"/></svg>异常</li><li><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-failed"/></svg>失败</li><li><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-future"/></svg>未到</li><li><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-empty"/></svg>无记录</li></ul></section>
+    <section class="view v-review" aria-label="回顾"><div class="rv">
+  <section class="blk"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-review"/></svg><h2>月趋势</h2><span class="end"><span class="badge b-line">近 6 个月</span></span></div><figure class="ch months" style="--ph:180px" aria-label="近 6 个月已确认支出：只有 11 月有记录">
+  <div class="mplot"><div class="mc gap" title="6 月 无数据"><span class="wtop"><span>无数据</span></span><i></i></div><div class="mc gap" title="7 月 无数据"><span class="wtop"><span>无数据</span></span><i></i></div><div class="mc gap" title="8 月 无数据"><span class="wtop"><span>无数据</span></span><i></i></div><div class="mc gap" title="9 月 无数据"><span class="wtop"><span>无数据</span></span><i></i></div><div class="mc gap" title="10 月 无数据"><span class="wtop"><span>无数据</span></span><i></i></div><div class="mc cur" title="11 月（进行中）¥1,197.50"><span class="wtop"><b class="num">¥1,197.50</b></span><i style="height:80%"></i></div></div>
+  <div class="mx num"><span>6 月</span><span>7 月</span><span>8 月</span><span>9 月</span><span>10 月</span><span class="sel">11 月</span></div>
+</figure></section>
+  <section class="blk"><div class="sh"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-bars"/></svg><h2>分类</h2><span class="end"><span class="tag"><button class="ibtn sm" type="button" data-pop="pb-cat" aria-expanded="false" aria-label="分类说明" title="分类说明"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-info"/></svg></button><div class="pop pop-r" id="pb-cat" role="dialog" hidden><b>分类</b><ul><li>3 笔都还没有分类，先全部记为「未归类」</li><li>上月无记录，没有环比箭头</li></ul></div></span></span></div><div class="cats" aria-label="分类构成">
+  <div class="cat"><span class="cn"><svg class="ic a" width="16" height="16" aria-hidden="true"><use href="#i-alert"/></svg>未归类</span><span class="ct"><i style="width:100%"></i></span><b class="num">¥1,197.50</b><em class="num">100%</em><span class="cd mute" title="上月无记录，无环比">—</span></div>
+</div></section>
+</div></section>
+    <section class="view v-subs" aria-label="订阅"><div class="empty-state"><span class="ring"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-subs"/></svg></span><p>暂未识别出订阅</p><button class="btn" type="button"><svg class="ic" width="16" height="16" aria-hidden="true"><use href="#i-source"/></svg>导入账单</button></div></section>
+  </div>
+</section>
+</div></div><script>
+const frame = document.querySelector('.frame');
+const titles = { today: '今日', ledger: '账本', review: '回顾', subs: '订阅' };
+const closeAll = () => { document.querySelectorAll('.pop').forEach((p) => { p.hidden = true; }); document.querySelectorAll('[data-pop]').forEach((t) => t.setAttribute('aria-expanded', 'false')); };
+const go = (view) => { frame.dataset.view = view; frame.dataset.side = ''; document.querySelectorAll('.nav [data-go]').forEach((b) => b.setAttribute('aria-current', b.dataset.go === view ? 'page' : 'false')); document.getElementById('tb-title').textContent = titles[view]; closeAll(); };
+document.addEventListener('click', (event) => {
+  const nav = event.target.closest('[data-go]');
+  if (nav) { go(nav.dataset.go); return; }
+  if (event.target.closest('[data-side]')) { frame.dataset.side = frame.dataset.side === 'open' ? '' : 'open'; return; }
+  const trigger = event.target.closest('[data-pop]');
+  if (trigger) { const panel = document.getElementById(trigger.dataset.pop); const willOpen = panel.hidden; closeAll(); panel.hidden = !willOpen; trigger.setAttribute('aria-expanded', String(willOpen)); return; }
+  if (!event.target.closest('.pop')) closeAll();
+  if (frame.dataset.side === 'open' && !event.target.closest('.side')) frame.dataset.side = '';
+});
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') { closeAll(); frame.dataset.side = ''; } });
+const start = location.hash.slice(1);
+if (titles[start]) go(start);
+</script></body></html>
