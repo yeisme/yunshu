@@ -18,10 +18,12 @@
 | 03 | [03-information-model.md](03-information-model.md) | **数据怎么组织、口径怎么统一** | 判断某个数字能不能信 |
 | 04 | [04-architecture.md](04-architecture.md) | **系统分几层、各层职责边界** | 判断某段逻辑该放哪一层 |
 | 05 | [05-roadmap.md](05-roadmap.md) | **先做什么后做什么、怎么算做完** | 判断现在该不该开工 |
+| 06 | [06-features.md](06-features.md) | **第一版做哪 14 个功能、每个怎么算做完** | 判断某个功能该不该做、做完没 |
 
 配套目录：
 
-- `design/refs/` —— macOS 真应用逐屏拆解（**设计参考系，不是灵感**）
+- `design/refs/` —— 参考系：`01-macos-native-window.md`（真机截图量的像素规格）、`02-data-viz-grammar.md`（五种图的几何级规格）
+- `design/research/` —— 深度调研（codex gpt-6.2-sol 产出）：市场landscape / 功能矩阵 / 差异化 / 界面模式目录
 - `design/scenes/` —— 每个场景的可点样稿
 - `design/visual/` —— 视觉规格（字号梯级、间距、颜色语义、图表语法）
 
