@@ -1,0 +1,355 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 今日 · V2 数据优先</title>
+<style>
+/* shadcn/ui neutral 令牌（照抄 design/refs/03-shadcn-spec.md） */
+:root{--background:#FFFFFF;--foreground:#252525;--card:#FFFFFF;--muted:#F6F6F6;--muted-foreground:#8D8D8D;--border:#EBEBEB;--input:#EBEBEB;--ring:#B3B3B3;--primary:#333333;--primary-foreground:#FAFAFA;--secondary:#F6F6F6;--destructive:#E7000B;--sidebar:#FAFAFA;
+--chart-1:#DFDFDF;--chart-2:#8D8D8D;--chart-3:#6F6F6F;--chart-4:#5D5D5D;--chart-5:#444444;--radius:10px;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--background:#252525;--foreground:#FAFAFA;--card:#2C2C2C;--muted:#444444;--muted-foreground:#B3B3B3;--border:rgba(255,255,255,.1);--input:rgba(255,255,255,.15);--ring:#8D8D8D;--primary:#EBEBEB;--primary-foreground:#333333;--secondary:#444444;--destructive:#FF6467;--sidebar:#2C2C2C;
+--chart-1:#555555;--chart-2:#8D8D8D;--chart-3:#B3B3B3;--chart-4:#D4D4D4;--chart-5:#EBEBEB;color-scheme:dark}}
+*{box-sizing:border-box;margin:0;padding:0;border-color:var(--border)}
+html,body{height:100%}
+body{font:14px/1.5 "Geist","Inter",-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.sprite{position:absolute;width:0;height:0}
+.num,td,.kpi-v{font-variant-numeric:tabular-nums}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round;overflow:visible}
+.ic.s12{width:12px;height:12px}.ic.lg{width:24px;height:24px;stroke-width:1.25}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--ring) 50%,transparent);outline-offset:1px}
+/* type: 24/600 · 16/500 · 14 · 12；KPI 30/600 */
+h1,.h1{font-size:24px;font-weight:600;line-height:32px;letter-spacing:-.02em}
+h2,.h2{font-size:16px;font-weight:500;line-height:24px}
+.xs{font-size:12px;line-height:16px}.sm{font-size:14px;line-height:20px}
+.mf{color:var(--muted-foreground)}.fm{font-weight:500}
+.kpi-v{font-size:30px;font-weight:600;line-height:36px;letter-spacing:-.02em}
+/* window frame（macOS 外框） */
+.lights{display:flex;gap:8px;align-items:center;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;border:.5px solid rgba(0,0,0,.18)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+/* button */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;white-space:nowrap;line-height:1}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{opacity:.9}
+.btn-outline{background:var(--background);border:1px solid var(--input)}.btn-outline:hover{background:var(--muted)}
+.btn-dashed{border-style:dashed}
+.btn-ghost:hover{background:var(--muted)}
+.btn-icon{width:36px;padding:0}.btn-sm{height:32px;padding:0 12px;gap:6px}.btn-icon.btn-sm{width:32px;padding:0}
+.input{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--input);border-radius:8px;color:var(--muted-foreground);font-size:14px;background:var(--background)}
+.input span{flex:1;white-space:nowrap;overflow:hidden}
+kbd{font-family:inherit;font-size:12px;font-weight:500;line-height:1;color:var(--muted-foreground);background:var(--muted);border-radius:4px;padding:3px 5px}
+/* badge */
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;border:1px solid transparent}
+.badge-outline{border-color:var(--border);color:var(--foreground)}
+.badge-secondary{background:var(--secondary);color:var(--foreground)}
+.badge-destructive{background:var(--destructive);color:#FFFFFF}
+.badge .ic{width:12px;height:12px}
+/* card */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius)}
+.card-h{position:relative;display:flex;flex-direction:column;gap:6px;padding:24px 24px 0}
+.card-h.bb{padding-bottom:20px;border-bottom:1px solid var(--border)}
+.card-act{position:absolute;right:16px;top:16px;display:flex;gap:8px;align-items:center}
+.card-c{padding:24px}
+.card-f{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:16px 24px 24px;font-size:14px;line-height:20px}
+.card-f .fm{display:flex;align-items:center;gap:8px}
+/* table */
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{height:40px;padding:0 12px;text-align:left;font-size:12px;font-weight:500;color:var(--muted-foreground);border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{height:44px;padding:0 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr:hover td{background:color-mix(in srgb,var(--muted) 60%,transparent)}
+.tbl .r{text-align:right}.tbl .w{width:100%}
+.cell{display:inline-flex;align-items:center;gap:8px}
+.ico-box{width:28px;height:28px;border-radius:8px;border:1px solid var(--border);display:grid;place-items:center;color:var(--muted-foreground)}
+/* tabs（底部 1px 指示条） */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border)}
+.tab{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;font-size:14px;font-weight:500;color:var(--muted-foreground)}
+.tab.on{color:var(--foreground)}.tab.on:after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:1px;background:var(--foreground)}
+.tab .badge{height:20px;padding:0 6px}
+/* toggle group（卡片右上角） */
+.tg{display:inline-flex;border:1px solid var(--input);border-radius:8px;overflow:hidden}
+.tg button{height:32px;padding:0 12px;font-size:14px;font-weight:500;color:var(--muted-foreground);border-left:1px solid var(--input)}
+.tg button:first-child{border-left:0}.tg button:hover{background:var(--muted)}
+.tg button.on{background:var(--muted);color:var(--foreground)}
+.progress{height:8px;border-radius:999px;background:var(--muted);overflow:hidden;min-width:80px}
+.progress i{display:block;height:100%;background:var(--primary);border-radius:999px}
+.sep{width:1px;height:16px;background:var(--border);flex:none}
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:8px;text-align:center;color:var(--muted-foreground);font-size:14px}
+.empty b{color:var(--foreground);font-size:16px;font-weight:500}.empty .btn{margin-top:8px;color:var(--foreground)}
+/* chart（灰阶梯度；无竖网格、无轴线） */
+.plot{position:relative;width:100%}
+.plot svg{display:block;overflow:visible}
+.g-grid,.g-base{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-bar{fill:var(--chart-5)}
+.g-none{fill:var(--chart-2);opacity:.55}
+.g-fut{fill:none;stroke:var(--chart-1);stroke-width:1;stroke-dasharray:3 2}
+.g-gap{fill:var(--card)}
+.g-cum{fill:none;stroke:var(--chart-3);stroke-width:2;stroke-linejoin:round}
+.a-fill{fill:url(#ys-area)}
+.a-line{fill:none;stroke:var(--chart-5);stroke-width:2;stroke-linejoin:round}
+.ga-s{stop-color:var(--chart-2)}
+.g-dot{fill:var(--card);stroke:var(--chart-5);stroke-width:2}
+.g-today{stroke:var(--foreground);stroke-width:1;stroke-dasharray:3 3;opacity:.45}
+.g-ax{fill:var(--muted-foreground);font-size:12px}
+.g-lbl,.g-blue{fill:var(--foreground);font-size:12px;font-weight:500}
+[data-now]{fill:var(--foreground);font-weight:500}
+.g-hl{fill:var(--muted)}.g-hit{fill:transparent}
+.g-unc{fill:var(--muted);opacity:.7}
+.w-done{fill:var(--chart-5)}
+.w-now{fill:var(--chart-2);fill-opacity:.25;stroke:var(--chart-2);stroke-width:1;stroke-dasharray:3 2}
+.w-none{fill:none;stroke:var(--chart-2);stroke-width:1}
+.w-mid{stroke:var(--chart-2);stroke-width:1}
+.k-on{fill:var(--chart-5)}.k-off{fill:var(--chart-1);opacity:.6}
+.k-fut{fill:none;stroke:var(--chart-1);stroke-width:1;stroke-dasharray:3 2}
+.k-today{fill:var(--foreground)}
+.legend{display:flex;align-items:center;gap:16px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.legend span{display:inline-flex;align-items:center;gap:6px}
+.legend svg{width:12px;height:12px;overflow:visible}
+/* popover：唯一允许阴影的地方 */
+.popover{position:fixed;z-index:50;pointer-events:none;background:var(--background);color:var(--muted-foreground);border:1px solid var(--border);border-radius:10px;padding:6px 10px;font-size:12px;line-height:18px;box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);opacity:0;transition:opacity .1s;white-space:nowrap}
+.popover.on{opacity:1}
+.popover b{display:block;color:var(--foreground);font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums}
+
+.ga-l{stop-color:var(--chart-1)}
+.plot[data-chart=daily] .a-fill{fill:url(#ys-area-l)}
+
+/* ---- V2 ---- */
+.top{height:56px;display:flex;align-items:center;gap:16px;padding:0 24px;border-bottom:1px solid var(--border)}
+.brand{display:flex;align-items:center;gap:8px;font-weight:600;font-size:16px;margin-left:8px}
+.logo{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-foreground);display:grid;place-items:center}.logo .ic{width:14px;height:14px}
+.nav{display:flex;gap:4px;margin-left:8px}
+.nav a{height:32px;display:inline-flex;align-items:center;gap:6px;padding:0 12px;border-radius:8px;font-size:14px;font-weight:500;color:var(--muted-foreground);cursor:pointer}
+.nav a:hover{color:var(--foreground)}.nav a.on{color:var(--foreground);background:var(--muted)}
+.nav .badge{height:18px;min-width:18px;padding:0 5px;justify-content:center}
+.top-r{margin-left:auto;display:flex;gap:4px;align-items:center}.top-r .input{width:260px;height:32px;margin-right:4px}
+.scroll{height:calc(100vh - 56px);overflow:auto}
+.page{max-width:1200px;margin:0 auto;padding:24px;display:flex;flex-direction:column;gap:16px}
+.ph{display:flex;align-items:flex-end;gap:16px}.ph .act{margin-left:auto;display:flex;gap:8px}
+.stats{display:grid;grid-template-columns:repeat(4,1fr)}
+.stat{padding:20px 24px;display:flex;flex-direction:column;gap:4px;border-left:1px solid var(--border);min-width:0}
+.stat:first-child{border-left:0}
+.stat .lbl{display:flex;align-items:center;gap:8px;font-size:12px;color:var(--muted-foreground);font-weight:500}
+.stat .lbl .badge{margin-left:auto}
+.stat .kpi-v.dim{color:var(--muted-foreground)}
+.stat .note{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ch .card-h{padding-right:300px}.ch .card-c{padding:16px 24px 8px}
+.ch-f{display:flex;align-items:center;gap:24px;padding:12px 24px 20px;border-top:1px solid var(--border);font-size:14px}
+.ch-f .legend{margin-left:auto}
+.tcard .card-h{padding-bottom:0}
+.tcard .tabs{padding:0 12px;margin-top:8px}
+.dimrow td{color:var(--muted-foreground)}
+.strike{text-decoration:line-through;text-decoration-color:var(--muted-foreground)}
+@media (max-width:1180px){.stat{padding:16px 20px}.top-r .input{width:200px}}
+</style>
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-today" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="2.5"/><path d="M2 6.5h12M5.5 1.5v3M10.5 1.5v3"/><path d="M8 10.2h.01" stroke-width="2.4"/></symbol>
+<symbol id="i-ledger" viewBox="0 0 16 16"><path d="M6 4h8M6 8h8M6 12h8"/><path d="M2.5 4h.01M2.5 8h.01M2.5 12h.01" stroke-width="2"/></symbol>
+<symbol id="i-review" viewBox="0 0 16 16"><path d="M2.5 13.5h11"/><path d="M4 11V8.5M7 11V4.5M10 11V6.5M13 11V3"/></symbol>
+<symbol id="i-subs" viewBox="0 0 16 16"><path d="M2.6 7.2A5.5 5.5 0 0 1 12.3 4.4M12.6 1.9v2.8H9.8"/><path d="M13.4 8.8a5.5 5.5 0 0 1-9.7 2.8M3.4 14.1v-2.8h2.8"/></symbol>
+<symbol id="i-settings" viewBox="0 0 16 16"><path d="M2 4.5h6.5M12.5 4.5H14M2 11.5h1.5M7.5 11.5H14"/><circle cx="10.5" cy="4.5" r="2"/><circle cx="5.5" cy="11.5" r="2"/></symbol>
+<symbol id="i-search" viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.5"/><path d="M10.4 10.4 14 14"/></symbol>
+<symbol id="i-refresh" viewBox="0 0 16 16"><path d="M13.2 8.6A5.3 5.3 0 1 1 11.6 4.2"/><path d="M12.2 1.6v3h-3"/></symbol>
+<symbol id="i-export" viewBox="0 0 16 16"><path d="M5.5 6H4a1 1 0 0 0-1 1v6.5a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7a1 1 0 0 0-1-1h-1.5"/><path d="M8 1.6v8.2M5.4 4.1 8 1.6l2.6 2.5"/></symbol>
+<symbol id="i-more" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M5 8h.01M8 8h.01M11 8h.01" stroke-width="1.9"/></symbol>
+<symbol id="i-check" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="m5.3 8.2 1.9 1.9 3.6-3.9"/></symbol>
+<symbol id="i-pending" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><circle cx="8" cy="8" r="2.2" fill="currentColor" stroke="none"/></symbol>
+<symbol id="i-alert" viewBox="0 0 16 16"><path d="M8 2.3 14.2 13.2H1.8Z"/><path d="M8 6.6v3"/><path d="M8 11.4h.01" stroke-width="1.9"/></symbol>
+<symbol id="i-future" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25" stroke-dasharray="2.2 2.1"/></symbol>
+<symbol id="i-none" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M5.2 8h5.6"/></symbol>
+<symbol id="i-info" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M8 7.4v3.6"/><path d="M8 5h.01" stroke-width="1.9"/></symbol>
+<symbol id="i-chev" viewBox="0 0 16 16"><path d="m6.2 3.5 4.5 4.5-4.5 4.5"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 16 16"><path d="M4.7 12.6h6.9a2.8 2.8 0 0 0 .4-5.6 4 4 0 0 0-7.6-.9 3.3 3.3 0 0 0 .3 6.5Z"/></symbol>
+<symbol id="i-file" viewBox="0 0 16 16"><path d="M4 1.8h5l3.5 3.5v8.4a.5.5 0 0 1-.5.5H4a.5.5 0 0 1-.5-.5V2.3a.5.5 0 0 1 .5-.5Z"/><path d="M9 1.8v3.5h3.5M6 9h4.2M6 11.5h4.2"/></symbol>
+<symbol id="i-tray" viewBox="0 0 16 16"><path d="M2 9.5 3.9 3.3h8.2L14 9.5V13a.5.5 0 0 1-.5.5h-11A.5.5 0 0 1 2 13Z"/><path d="M2 9.5h3.3l.9 1.7h3.6l.9-1.7H14"/></symbol>
+<symbol id="i-week" viewBox="0 0 16 16"><rect x="2" y="3" width="12" height="11" rx="2.5"/><path d="M2 6.5h12M4.8 10h6.4"/></symbol>
+<symbol id="i-trend" viewBox="0 0 16 16"><path d="M2 11.8 5.6 8l2.6 2.6L14 4.6"/><path d="M10.6 4.6H14V8"/></symbol>
+<symbol id="i-yen" viewBox="0 0 16 16"><circle cx="8" cy="8" r="6.25"/><path d="M5.6 4.6 8 8l2.4-3.4M8 8v3.8M5.9 8.4h4.2M5.9 10.2h4.2"/></symbol>
+<symbol id="i-tag" viewBox="0 0 16 16"><path d="M2.2 2.2h5.4l6.2 6.2-5.4 5.4-6.2-6.2Z"/><path d="M5.2 5.2h.01" stroke-width="2"/></symbol>
+<symbol id="i-sidebar" viewBox="0 0 16 16"><rect x="1.8" y="2.8" width="12.4" height="10.4" rx="2.2"/><path d="M6.2 2.8v10.4M3.6 5.6h1M3.6 7.6h1"/></symbol>
+<linearGradient id="ys-area" x1="0" y1="0" x2="0" y2="1"><stop class="ga-s" offset="5%" stop-opacity=".8"/><stop class="ga-s" offset="95%" stop-opacity=".1"/></linearGradient><linearGradient id="ys-area-l" x1="0" y1="0" x2="0" y2="1"><stop class="ga-l" offset="5%" stop-opacity=".8"/><stop class="ga-l" offset="95%" stop-opacity=".1"/></linearGradient></defs></svg>
+
+<header class="top">
+ <div class="lights"><i></i><i></i><i></i></div>
+ <div class="brand"><span class="logo"><svg class="ic"><use href="#i-yen"/></svg></span>云枢</div>
+ <nav class="nav"><a class="on"><svg class="ic"><use href="#i-today"/></svg>今日</a><a><svg class="ic"><use href="#i-ledger"/></svg>账本<span class="badge badge-destructive">1</span></a><a><svg class="ic"><use href="#i-review"/></svg>回顾</a><a><svg class="ic"><use href="#i-subs"/></svg>订阅</a></nav>
+ <div class="top-r"><div class="input"><svg class="ic"><use href="#i-search"/></svg><span>搜索金额、商户、文件</span><kbd>⌘K</kbd></div>
+  <button class="btn btn-ghost btn-icon btn-sm" data-tip="刷新来源|最后同步 15:00"><svg class="ic"><use href="#i-refresh"/></svg></button>
+  <button class="btn btn-ghost btn-icon btn-sm" data-tip="设置"><svg class="ic"><use href="#i-settings"/></svg></button></div>
+</header>
+<div class="scroll"><div class="page">
+ <div class="ph"><div><h1>11 月概览</h1><div class="sm mf">11月20日 周五 · 数据截至 15:00 · 1 个来源</div></div>
+  <div class="act"><button class="btn btn-outline"><svg class="ic"><use href="#i-export"/></svg>导出</button><button class="btn btn-primary"><svg class="ic"><use href="#i-pending"/></svg>核对 1 笔待确认</button></div></div>
+ <section class="card stats">
+  <div class="stat"><div class="lbl">本月已确认支出</div><div class="kpi-v" data-k="total">¥1,197.50</div><div class="note">只算已确认 · 截至今天 15:00</div></div>
+  <div class="stat"><div class="lbl">上月同期<span class="badge badge-outline">不可比</span></div><div class="kpi-v dim">无记录</div><div class="note" data-tip="上月同期 10-01 至 10-20|0 笔记录，不算环比">上月无记录，暂不可比</div></div>
+  <div class="stat"><div class="lbl">待确认<span class="badge badge-destructive">待确认</span></div><div class="kpi-v"><span data-k="pendN">1</span> 笔</div><div class="note"><span data-k="pend">¥21.50</span> · 来源不一致 · 不计入合计</div></div>
+  <div class="stat"><div class="lbl">最大单日</div><div class="kpi-v" data-k="maxDay">¥1,088.00</div><div class="note"><span data-k="maxDate">11-01</span> · 占本月 <span data-k="maxShare">91%</span> · 有支出 <span data-k="active">3 / 20</span> 天</div></div>
+ </section>
+ <section class="card ch">
+  <div class="card-h"><h2>本月累计支出</h2><span class="sm mf">按日累计已确认金额；只画到今天，之后是虚框</span>
+   <div class="card-act tg" data-for="ch2"><button class="on" data-show="area" data-opt='{"h":230}'>本月</button><button data-show="prev" data-opt='{"h":230}'>上月</button><button data-show="area" data-opt='{"h":230,"from":-69,"to":20,"ticks":[-69,-60,-30,1,20]}'>近 90 天</button></div></div>
+  <div class="card-c"><div class="plot" id="ch2" data-chart="area" data-opt='{"h":230}'></div></div>
+  <div class="ch-f"><span class="fm" style="display:inline-flex;align-items:center;gap:8px"><svg class="ic"><use href="#i-trend"/></svg>本月 <span data-k="maxShare">91%</span> 来自 <span data-k="maxDate">11-01</span> 一笔</span><span class="mf">上月无记录，不画对比线</span>
+   <div class="legend"><span><svg viewBox="0 0 12 12"><rect x="1" y="1" width="10" height="10" rx="2" fill="url(#ys-area)"/></svg>累计</span><span><svg viewBox="0 0 12 12"><circle cx="6" cy="6" r="3.5" class="g-dot"/></svg>入账日</span><span><svg viewBox="0 0 12 12"><rect x="1.5" y="3.5" width="9" height="5" rx="1.5" class="g-fut"/></svg>未到</span></div></div>
+ </section>
+ <section class="card tcard">
+  <div class="card-h"><h2>本月流水</h2><span class="sm mf">合计只算已确认；待确认单列，不进合计</span>
+   <div class="card-act"><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-tag"/></svg>批量归类</button></div></div>
+  <div class="tabs"><a class="tab on">全部 <span class="badge badge-secondary">4</span></a><a class="tab">已确认 <span class="badge badge-secondary" data-k="countN">3</span></a><a class="tab">待确认 <span class="badge badge-secondary">1</span></a></div>
+  <table class="tbl">
+   <thead><tr><th style="padding-left:24px">日期</th><th class="w">商户</th><th>分类</th><th>状态</th><th>是否计入</th><th class="r" style="padding-right:24px">金额</th></tr></thead>
+   <tbody>
+    <tr class="dimrow"><td style="padding-left:24px">—</td><td><span class="cell"><span class="ico-box"><svg class="ic"><use href="#i-pending"/></svg></span>来源不一致的一笔</span></td><td>—</td><td><span class="badge badge-destructive">待确认</span></td><td>不计入合计</td><td class="r" style="padding-right:24px"><span class="strike">¥21.50</span></td></tr>
+    <tr data-day="5"><td style="padding-left:24px" class="mf">11-05</td><td><span class="cell"><span class="ico-box"><svg class="ic"><use href="#i-cloud"/></svg></span>腾讯云</span></td><td><span class="badge badge-outline">未归类</span></td><td><span class="cell"><svg class="ic"><use href="#i-check"/></svg>已确认</span></td><td class="mf">计入</td><td class="r fm" style="padding-right:24px">−¥21.50</td></tr>
+    <tr data-day="3"><td style="padding-left:24px" class="mf">11-03</td><td><span class="cell"><span class="ico-box"><svg class="ic"><use href="#i-cloud"/></svg></span>腾讯云</span></td><td><span class="badge badge-outline">未归类</span></td><td><span class="cell"><svg class="ic"><use href="#i-check"/></svg>已确认</span></td><td class="mf">计入</td><td class="r fm" style="padding-right:24px">−¥88.00</td></tr>
+    <tr data-day="1"><td style="padding-left:24px" class="mf">11-01</td><td><span class="cell"><span class="ico-box"><svg class="ic"><use href="#i-cloud"/></svg></span>腾讯云</span></td><td><span class="badge badge-outline">未归类</span></td><td><span class="cell"><svg class="ic"><use href="#i-check"/></svg>已确认</span></td><td class="mf">计入</td><td class="r fm" style="padding-right:24px">−¥1,088.00</td></tr>
+   </tbody></table>
+ </section>
+</div></div>
+<script>
+(function(){
+/* 真实数据（金额单位：分）。今天 2026-11-20，来源最后同步 15:00。?sparse 去掉 11-01 那笔做极小数据测试 */
+var Q=new URLSearchParams(location.search),SPARSE=Q.has('sparse')||location.hash==='#sparse';
+var SRC={y:2026,m:11,today:20,monthDays:30,
+  days:[{d:1,fen:108800,n:1},{d:3,fen:8800,n:1},{d:5,fen:2150,n:1}],
+  weekStarts:[-4,3,10,17],weekLabels:['10-27','11-03','11-10','11-17'],
+  pending:{count:1,fen:2150},prevCount:0};
+var days=SPARSE?SRC.days.filter(function(x){return x.d!==1}):SRC.days.slice();
+var N=SRC.monthDays,TD=SRC.today,val=[],cum=[0],d;
+for(d=0;d<=N;d++)val[d]=0;
+days.forEach(function(x){val[x.d]=x.fen});
+for(d=1;d<=N;d++)cum[d]=cum[d-1]+(d<=TD?val[d]:0);
+var total=cum[TD];
+var weeks=SRC.weekStarts.map(function(s,i){var a=days.filter(function(x){return x.d>=s&&x.d<s+7});
+  return {label:SRC.weekLabels[i],fen:a.reduce(function(t,x){return t+x.fen},0),n:a.length,done:s+7<=TD}});
+var wsum=weeks.reduce(function(t,w){return t+w.fen},0);
+function fmt(fen,neg){return (neg?'−':'')+'¥'+(fen/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2})}
+function yen0(fen){return '¥'+Math.round(fen/100).toLocaleString('en-US')}
+function r1(v){return Math.round(v*10)/10}
+function p2(n){return (n<10?'0':'')+n}
+function dd(d){var t=new Date(2026,10,d);return p2(t.getMonth()+1)+'-'+p2(t.getDate())}
+function nice(v){var p=Math.pow(10,Math.floor(Math.log10(v))),m=[1,2,2.5,5,10];for(var i=0;i<m.length;i++)if(m[i]*p>=v)return m[i]*p;return 10*p}
+function bar(x,y,w,h,r){r=Math.min(r||2,w/2,h);return 'M'+r1(x)+' '+r1(y+h)+'V'+r1(y+r)+'Q'+r1(x)+' '+r1(y)+' '+r1(x+r)+' '+r1(y)+'H'+r1(x+w-r)+'Q'+r1(x+w)+' '+r1(y)+' '+r1(x+w)+' '+r1(y+r)+'V'+r1(y+h)+'Z'}
+var maxDay=days.reduce(function(a,x){return !a||x.fen>a.fen?x:a},null);
+var K={total:fmt(total),count:days.length+' 笔',countN:String(days.length),active:days.length+' / '+TD,
+  maxDay:maxDay?fmt(maxDay.fen):'无',maxDate:maxDay?dd(maxDay.d):'',weeksDone:weeks.filter(function(w){return w.done}).length+' 周已结',
+  pend:fmt(SRC.pending.fen),pendN:String(SRC.pending.count),maxShare:maxDay?Math.round(maxDay.fen/total*100)+'%':'',
+  week0:fmt(weeks[0].fen),week1:fmt(weeks[1].fen),week0p:weeks[0].fen?Math.round(weeks[0].fen/wsum*100)+'%':'—',week1p:weeks[1].fen?Math.round(weeks[1].fen/wsum*100)+'%':'—',
+  week0n:weeks[0].n+' 笔',week1n:weeks[1].n+' 笔'};
+
+/* 日支出柱 + 累计线：30 格、柱宽=格宽×0.62、无记录=2pt 短横、未到=虚框、超大柱断口 */
+function dailyChart(el,o){
+  var W=Math.max(240,el.clientWidth),AX=20,H=o.fill?Math.max(160,el.clientHeight-AX):(innerHeight>=780||!o.hs?o.h||260:o.hs);
+  var L=o.left==null?44:o.left,R=12,T=8,pw=W-L-R,ph=H-T,cell=pw/N,bw=Math.max(3,cell*.62);
+  var vs=days.map(function(x){return x.fen}).sort(function(a,b){return b-a}),mx=vs[0]||0,sec=vs[1]||0;
+  var capped=sec>0&&mx/sec>8,D=nice(capped?sec*1.8:Math.max(mx*1.1,100)),base=T+ph,top=T+ph*(capped?.2:.1);
+  function y(v){return base-Math.min(v,D)/D*(base-top)}
+  function cx(d){return L+cell*(d-.5)}
+  var cf=o.cumFrac||.62,cmax=cum[TD]||1;function yc(v){return base-v/cmax*ph*cf}
+  var s='';
+  [0,D/2,D].forEach(function(g,i){var yy=Math.round(y(g))+.5;
+    s+='<line class="'+(i?'g-grid':'g-base')+'" x1="'+(o.gridFull?0:L)+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'"/>';
+    if(L>20)s+='<text class="g-ax num" x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(i?yen0(g):'0')+'</text>'});
+  s+='<rect class="g-hl" x="-999" y="'+T+'" width="'+r1(cell)+'" height="'+ph+'" rx="3"/>';
+  if(o.area){var pa='M'+L+' '+base;for(var e=1;e<=TD;e++)if(val[e]>0)pa+='H'+r1(cx(e))+'V'+r1(yc(cum[e]));s+='<path class="a-fill" d="'+pa+'H'+(Math.round(cx(TD))+.5)+'V'+base+'Z"/>'}
+  for(d=1;d<=N;d++){var x=cx(d)-bw/2;
+    if(d>TD){var h=(base-top)*.1;s+='<rect class="g-fut" x="'+r1(x+.5)+'" y="'+r1(base-h)+'" width="'+r1(bw-1)+'" height="'+r1(h-.5)+'" rx="1.5"/>'}
+    else if(val[d]>0){var yy=val[d]>D?T:y(val[d]);s+='<path class="g-bar" d="'+bar(x,yy,bw,base-yy)+'"/>';
+      if(val[d]>D){var yb=(T+top)/2;s+='<path class="g-gap" d="M'+r1(x-2)+' '+r1(yb+2)+'L'+r1(x+bw+2)+' '+r1(yb-3)+'V'+r1(yb+1)+'L'+r1(x-2)+' '+r1(yb+6)+'Z"/>'}}
+    else s+='<rect class="g-none" x="'+r1(x)+'" y="'+(base-2)+'" width="'+r1(bw)+'" height="2" rx="1"/>'}
+  if(maxDay){var mxx=cx(maxDay.d);s+=maxDay.fen>D?'<text class="g-lbl num" x="'+r1(mxx+bw/2+5)+'" y="'+(T+9)+'">'+fmt(maxDay.fen)+'</text>'
+    :'<text class="g-lbl num" x="'+r1(mxx)+'" y="'+r1(y(maxDay.fen)-6)+'" text-anchor="middle">'+fmt(maxDay.fen)+'</text>'}
+  var xt=Math.round(cx(TD))+.5;
+  s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+T+'" y2="'+base+'"/><text class="g-blue" x="'+(xt+5)+'" y="'+(T+9)+'">今天</text>';
+  var p='M'+L+' '+base;for(d=1;d<=TD;d++)if(val[d]>0)p+='H'+r1(cx(d))+'V'+r1(yc(cum[d]));
+  s+='<path class="g-cum" d="'+p+'H'+xt+'"/>';
+  days.forEach(function(x){s+='<circle class="g-dot" cx="'+r1(cx(x.d))+'" cy="'+r1(yc(cum[x.d]))+'" r="3"/>'});
+  s+='<text class="g-blue num" x="'+(xt+6)+'" y="'+r1(yc(cmax)+4)+'">'+(o.cumLabel==null?'累计 ':o.cumLabel)+fmt(cmax)+'</text>';
+  [1,10,20,30].forEach(function(d){s+='<text class="g-ax num" x="'+r1(cx(d))+'" y="'+(base+15)+'" text-anchor="middle"'+(d===TD?' data-now="1"':'')+'>'+dd(d)+'</text>'});
+  for(d=1;d<=N;d++)s+='<rect class="g-hit" data-d="'+d+'" x="'+r1(L+cell*(d-1))+'" y="0" width="'+r1(cell)+'" height="'+(H+AX)+'"/>';
+  el.innerHTML='<svg width="'+W+'" height="'+(H+AX)+'" viewBox="0 0 '+W+' '+(H+AX)+'">'+s+'</svg>';
+  if(el.parentElement)el.parentElement.style.setProperty('--cell',cell+'px');
+}
+/* 周对比条：已结=实心、本周=蓝填充+虚边、无记录=断线柱、>=50% 才标占比 */
+function weekChart(el,o){
+  var W=Math.max(120,el.clientWidth),AX=20,H=innerHeight>=780||!o.hs?o.h||200:o.hs,T=18,ph=H-T,base=H;
+  var n=weeks.length,gap=12,bw=Math.min(o.maxBar||56,(W-gap*(n-1))/n),x0=(W-(bw*n+gap*(n-1)))/2;
+  var mx=Math.max(1,Math.max.apply(null,weeks.map(function(w){return w.fen}))),s='<line class="g-base" x1="0" x2="'+W+'" y1="'+(base+.5)+'" y2="'+(base+.5)+'"/>';
+  weeks.forEach(function(w,i){var x=x0+i*(bw+gap),h;
+    if(!w.done){h=Math.max(ph*.12,w.fen/mx*ph*.86);s+='<rect class="w-now" x="'+r1(x+.5)+'" y="'+r1(base-h)+'" width="'+r1(bw-1)+'" height="'+r1(h)+'" rx="2"/>'}
+    else if(w.fen>0){h=Math.max(3,w.fen/mx*ph*.86);s+='<path class="w-done" d="'+bar(x,base-h,bw,h)+'"/>';
+      var pc=Math.round(w.fen/wsum*100);if(pc>=50)s+='<text class="g-lbl num" x="'+r1(x+bw/2)+'" y="'+r1(base-h-6)+'" text-anchor="middle">'+pc+'%</text>'}
+    else{h=ph*.2;s+='<rect class="w-none" x="'+r1(x+.5)+'" y="'+r1(base-h+.5)+'" width="'+r1(bw-1)+'" height="'+r1(h-1)+'" rx="2"/><line class="w-mid" x1="'+r1(x+5)+'" x2="'+r1(x+bw-5)+'" y1="'+r1(base-h/2)+'" y2="'+r1(base-h/2)+'"/>'}
+    s+='<text class="g-ax num" x="'+r1(x+bw/2)+'" y="'+(base+15)+'" text-anchor="middle"'+(w.done?'':' data-now="1"')+'>'+(w.done?w.label:'本周')+'</text>';
+    s+='<rect class="g-hit" data-w="'+i+'" x="'+r1(x-gap/2)+'" y="0" width="'+r1(bw+gap)+'" height="'+(H+AX)+'"/>'});
+  el.innerHTML='<svg width="'+W+'" height="'+(H+AX)+'" viewBox="0 0 '+W+' '+(H+AX)+'">'+s+'</svg>';
+}
+
+/* 累计面积（阶梯）：只画到今天；未到=虚框；大跳变处标注 */
+function areaChart(el,o){
+  var W=Math.max(240,el.clientWidth),AX=20,H=o.h||230,A=o.from||1,B=o.to||N,n=B-A+1;
+  var L=52,R=12,T=16,pw=W-L-R,ph=H-T,cell=pw/n,base=T+ph,cmax=cum[TD]||1,D=nice(cmax*1.12);
+  function y(v){return base-v/D*ph}function xs(d){return L+cell*(d-A)}
+  var s='';
+  if(A<1){s+='<rect class="g-unc" x="'+r1(xs(A))+'" y="'+T+'" width="'+r1(xs(1)-xs(A))+'" height="'+ph+'" rx="4"/><text class="g-ax" x="'+r1((xs(A)+xs(1))/2)+'" y="'+r1(T+ph/2)+'" text-anchor="middle">11-01 之前没有来源，不是 0</text>'}
+  [0,D/2,D].forEach(function(g,i){var yy=Math.round(y(g))+.5;s+='<line class="'+(i?'g-grid':'g-base')+'" x1="'+L+'" x2="'+(W-R)+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(i?yen0(g):'0')+'</text>'});
+  s+='<rect class="g-hl" x="-999" y="'+T+'" width="'+r1(cell)+'" height="'+ph+'" rx="3"/>';
+  var p='M'+r1(xs(Math.max(A,1)))+' '+base;
+  for(d=Math.max(A,1);d<=Math.min(B,TD);d++){if(val[d]>0)p+='V'+r1(y(cum[d]));p+='H'+r1(xs(d+1))}
+  s+='<path class="a-fill" d="'+p+'V'+base+'Z"/><path class="a-line" d="'+p+'"/>';
+  for(d=TD+1;d<=B;d++)s+='<rect class="g-fut" x="'+r1(xs(d)+cell*.19)+'" y="'+r1(base-8)+'" width="'+r1(cell*.62)+'" height="7.5" rx="1.5"/>';
+  days.forEach(function(x){s+='<circle class="g-dot" cx="'+r1(xs(x.d))+'" cy="'+r1(y(cum[x.d]))+'" r="3.5"/>'});
+  var xt=Math.round(xs(TD+1))+.5,end=TD>=B;
+  s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+T+'" y2="'+base+'"/><text class="g-blue" x="'+(end?xt-6:xt+6)+'" y="'+(T+10)+'"'+(end?' text-anchor="end"':'')+'>今天</text>';
+  s+='<text class="g-lbl num" x="'+(xt-8)+'" y="'+r1(y(cmax)-10)+'" text-anchor="end">累计 '+fmt(cmax)+'</text>';
+  var tk=o.ticks||[1,10,20,30];tk.forEach(function(d){s+='<text class="g-ax num" x="'+r1(xs(d)+cell/2)+'" y="'+(base+16)+'" text-anchor="middle"'+(d===TD?' data-now="1"':'')+'>'+dd(d)+'</text>'});
+  for(d=A;d<=B;d++)s+='<rect class="g-hit" data-d="'+d+'" x="'+r1(xs(d))+'" y="0" width="'+r1(cell)+'" height="'+(H+AX)+'"/>';
+  el.innerHTML='<svg width="'+W+'" height="'+(H+AX)+'" viewBox="0 0 '+W+' '+(H+AX)+'">'+s+'</svg>';
+}
+/* 30 格日历条（openstatus tracker 式）：有支出=深、无记录=浅实心、未到=虚框 */
+function tracker(el,o){
+  var W=Math.max(200,el.clientWidth),H=o.h||32,gap=o.gap==null?3:o.gap,cw=(W-gap*(N-1))/N,s='';
+  for(d=1;d<=N;d++){var x=r1((cw+gap)*(d-1));
+    s+=d>TD?'<rect class="k-fut" x="'+r1(x+.5)+'" y=".5" width="'+r1(cw-1)+'" height="'+(H-1)+'" rx="2"/>':'<rect class="'+(val[d]?'k-on':'k-off')+'" x="'+x+'" y="0" width="'+r1(cw)+'" height="'+H+'" rx="2"/>';
+    if(d===TD)s+='<rect class="k-today" x="'+x+'" y="'+(H+4)+'" width="'+r1(cw)+'" height="2" rx="1"/>';
+    s+='<rect class="g-hit" data-d="'+d+'" x="'+x+'" y="0" width="'+r1(cw+gap)+'" height="'+(H+6)+'"/>'}
+  el.innerHTML='<svg width="'+W+'" height="'+(H+6)+'" viewBox="0 0 '+W+' '+(H+6)+'">'+s+'</svg>';
+}
+function prevEmpty(el,o){el.innerHTML='<div class="empty" style="height:'+((o.h||230)+20)+'px"><svg class="ic lg"><use href="#i-none"/></svg><b>上月无记录，暂不可比</b><span>上月同期（10-01 至 10-20）没有任何入账，所以不画对比、不算环比。</span><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-file"/></svg>导入上月账单</button></div>'}
+var WD='日一二三四五六';
+function dayTip(d){var t=new Date(SRC.y,SRC.m-1,d),h=(t.getMonth()+1)+'月'+t.getDate()+'日 周'+WD[t.getDay()];
+  if(d<1)return h+'<b>无记录</b>当前唯一来源是 11 月账单';
+  if(d>TD)return h+'<b>未到</b>这一天还没到';
+  if(val[d])return h+'<b>'+fmt(val[d])+'</b>'+days.filter(function(x){return x.d===d})[0].n+' 笔 · 已确认 · 月累计 '+fmt(cum[d]);
+  return h+'<b>无记录</b>'+(d===TD?'今天还没有入账':'这一天没有入账');}
+function weekTip(i){var w=weeks[i];return w.label+' 起一周<b>'+(w.fen?fmt(w.fen):w.done?'无记录':'暂无支出')+'</b>'+(w.done?'已结':'进行中')+(w.fen?' · '+w.n+' 笔 · 占 4 周 '+Math.round(w.fen/wsum*100)+'%':'')}
+var tip=document.createElement('div');tip.className='popover';
+function place(x,y){var r=tip.getBoundingClientRect();tip.style.left=Math.min(x+14,innerWidth-r.width-8)+'px';tip.style.top=Math.min(y+16,innerHeight-r.height-8)+'px'}
+document.addEventListener('mousemove',function(e){var t=e.target,hit=t.closest&&t.closest('[data-d],[data-w],[data-tip]');
+  document.querySelectorAll('.g-hl').forEach(function(h){h.setAttribute('x',-999)});
+  if(!hit){tip.classList.remove('on');return}
+  if(hit.dataset.d){tip.innerHTML=dayTip(+hit.dataset.d);var hl=hit.ownerSVGElement.querySelector('.g-hl');if(hl)hl.setAttribute('x',hit.getAttribute('x'))}
+  else if(hit.dataset.w)tip.innerHTML=weekTip(+hit.dataset.w);
+  else tip.innerHTML=hit.dataset.tip.split('|').map(function(l,i){return i?l:'<b>'+l+'</b>'}).join('<br>');
+  tip.classList.add('on');place(e.clientX,e.clientY)});
+document.addEventListener('mouseleave',function(){tip.classList.remove('on')});
+function render(){document.querySelectorAll('[data-chart]').forEach(function(el){var o=JSON.parse(el.dataset.opt||'{}');
+  ({daily:dailyChart,week:weekChart,area:areaChart,tracker:tracker,prev:prevEmpty})[el.dataset.chart](el,o)})}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-show]');if(!b)return;var g=b.parentElement,t=document.getElementById(g.dataset.for);
+  g.querySelectorAll('[data-show]').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});t.dataset.chart=b.dataset.show;if(b.dataset.opt)t.dataset.opt=b.dataset.opt;render()});
+function boot(){document.body.appendChild(tip);
+  document.querySelectorAll('[data-k]').forEach(function(el){if(K[el.dataset.k]!=null)el.textContent=K[el.dataset.k]});
+  document.querySelectorAll('[data-day]').forEach(function(el){if(!val[+el.dataset.day])el.remove()});
+  document.querySelectorAll('i[data-w]').forEach(function(el){var w=weeks[+el.dataset.w];el.style.width=(wsum?Math.round(w.fen/wsum*100):0)+'%'});
+  if(SPARSE)document.documentElement.classList.add('sparse');
+  render();new ResizeObserver(render).observe(document.body)}
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+
+</script>
+</body>
+</html>
