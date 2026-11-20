@@ -1,0 +1,1162 @@
+<!doctype html>
+<!-- 云枢 v6 视觉稿 · 订阅全生命周期（subscription lifecycle：开始 / 当前周期 / 下次扣费 / 结束） · 由公共外壳拼装，CSS/JS 内联、无外链 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 订阅 · 生命周期 · v6</title>
+<style>
+/* ── v5 公共样式（逐字沿用 visual-v5/today.html）── */
+/* ── shadcn/ui neutral 令牌（refs/03）+ 语义色 7 token 与图表 8 色（refs/05） ── */
+:root{--background:#FFFFFF;--foreground:#252525;--card:#FFFFFF;--muted:#F6F6F6;--muted-foreground:#8D8D8D;--border:#EBEBEB;--input:#EBEBEB;--ring:#B3B3B3;--primary:#333333;--primary-foreground:#FAFAFA;--secondary:#F6F6F6;--sidebar:#FAFAFA;--popover:#FFFFFF;--radius:10px;
+--state-positive:#16A34A;--state-negative:#DC2626;--state-warning:#D97706;--state-info:#2563EB;--state-neutral:#71717A;--state-success-bg:#F0FDF4;--state-danger-bg:#FEF2F2;
+--c1:#3F3F46;--c2:#71717A;--c3:#A1A1AA;--c4:#2563EB;--c5:#16A34A;--c6:#DC2626;--c7:#D97706;--c8:#0EA5E9;--track:#F6F6F6;
+--h0:#F6F6F6;--h1:#D4D4D8;--h2:#A1A1AA;--h3:#71717A;--h4:#3F3F46;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--background:#252525;--foreground:#FAFAFA;--card:#2A2A2A;--muted:#444444;--muted-foreground:#B3B3B3;--border:rgba(255,255,255,.1);--input:rgba(255,255,255,.15);--ring:#8D8D8D;--primary:#EBEBEB;--primary-foreground:#333333;--secondary:#444444;--sidebar:#1F1F1F;--popover:#2E2E2E;
+--state-positive:#4ADE80;--state-negative:#F87171;--state-warning:#FBBF24;--state-info:#60A5FA;--state-neutral:#A1A1AA;--state-success-bg:#052E16;--state-danger-bg:#450A0A;
+--c1:#E4E4E7;--c2:#A1A1AA;--c3:#71717A;--c4:#60A5FA;--c5:#4ADE80;--c6:#F87171;--c7:#FBBF24;--c8:#38BDF8;--track:#3A3A3A;
+--h0:#333333;--h1:#52525B;--h2:#71717A;--h3:#A1A1AA;--h4:#E4E4E7;color-scheme:dark}}
+*{box-sizing:border-box;margin:0;padding:0;border-color:var(--border)}
+html,body{height:100%}
+body{font:14px/1.5 "Geist","Inter",-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.sprite{position:absolute;width:0;height:0}
+.num,td,.kpi-v,.tnum{font-variant-numeric:tabular-nums}
+/* Lucide 规格：1.5 描边、圆头圆角、无填充、currentColor；16 / 20 两档 */
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.i20{width:20px;height:20px}.ic.i12{width:12px;height:12px}.ic.i32{width:32px;height:32px;stroke-width:1.25}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--ring) 50%,transparent);outline-offset:1px}
+h1,.h1{font-size:24px;font-weight:600;line-height:32px;letter-spacing:-.02em}
+h2,.h2{font-size:16px;font-weight:500;line-height:24px}
+.xs{font-size:12px;line-height:16px}.sm{font-size:14px;line-height:20px}
+.mf{color:var(--muted-foreground)}.fm{font-weight:500}.fg{color:var(--foreground)}
+.t-pos{color:var(--state-positive)}.t-neg{color:var(--state-negative)}.t-warn{color:var(--state-warning)}.t-info{color:var(--state-info)}.t-neu{color:var(--state-neutral)}
+.row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.ml{margin-left:auto}
+.kpi-v{font-size:30px;font-weight:600;line-height:36px;letter-spacing:-.02em;white-space:nowrap}
+.lights{display:flex;gap:8px;align-items:center;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;border:.5px solid rgba(0,0,0,.18)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+/* button */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;white-space:nowrap;line-height:1}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{opacity:.9}
+.btn-outline{background:var(--background);border:1px solid var(--input)}.btn-outline:hover{background:var(--muted)}
+.btn-ghost:hover{background:var(--muted)}
+.btn-icon{width:36px;padding:0}.btn-sm{height:32px;padding:0 12px;gap:6px}.btn-icon.btn-sm{width:32px;padding:0}
+.btn-xs{height:28px;padding:0 10px;font-size:12px;gap:6px;border-radius:6px}
+.input{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--input);border-radius:8px;color:var(--muted-foreground);font-size:14px;background:var(--background)}
+.input span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+kbd{font-family:inherit;font-size:12px;font-weight:500;line-height:1;color:var(--muted-foreground);background:var(--muted);border-radius:4px;padding:3px 5px}
+/* badge：高 22 · px 8 · full · 12/500；5 变体 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:120px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;border:1px solid transparent;flex:none}
+.badge .ic{width:12px;height:12px}
+.badge-outline{border-color:var(--border);color:var(--foreground)}
+.badge-secondary{background:var(--secondary);color:var(--foreground)}
+.badge-destructive{background:var(--state-danger-bg);color:var(--state-negative)}
+.badge-positive{background:var(--state-success-bg);color:var(--state-positive)}
+.badge-warning{background:color-mix(in srgb,var(--state-warning) 12%,transparent);color:var(--state-warning)}
+.badge-dashed{border:1px dashed var(--ring);color:var(--muted-foreground)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:currentColor}
+/* card（五层 KPI） */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);min-width:0}
+.card-h{position:relative;display:flex;flex-direction:column;gap:6px;padding:20px 24px 0}
+.card-h.bb{padding-bottom:16px;border-bottom:1px solid var(--border)}
+.card-t{display:flex;align-items:center;gap:8px}
+.card-act{position:absolute;right:16px;top:16px;display:flex;gap:8px;align-items:center}
+.card-c{padding:16px 24px 20px}
+.card-f{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 24px 20px;font-size:14px;line-height:20px}
+.card-f .fm{display:flex;align-items:center;gap:6px}
+.kpi .card-f{position:relative}.kpi .card-f:has(.spark){padding-right:100px}
+.kpi .spark{position:absolute;right:20px;bottom:20px}
+.kpi-row{display:flex;align-items:center;gap:12px}
+/* 对比句 */
+.diff{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.diff .ic{width:16px;height:16px}
+/* table */
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{height:40px;padding:0 12px;text-align:left;font-size:12px;font-weight:500;color:var(--muted-foreground);border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{height:44px;padding:0 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr{cursor:default}.tbl tbody tr:hover td{background:var(--muted)}
+.tbl tr.sel td{background:var(--muted)}
+.tbl .r{text-align:right}.tbl .w{width:100%}.tbl .c{text-align:center}
+.tbl th:first-child,.tbl td:first-child{padding-left:16px}.tbl th:last-child,.tbl td:last-child{padding-right:16px}
+.cell{display:inline-flex;align-items:center;gap:8px}
+.ico-box{width:28px;height:28px;border-radius:8px;border:1px solid var(--border);display:grid;place-items:center;color:var(--muted-foreground);flex:none}
+.strike{text-decoration:line-through;color:var(--muted-foreground)}
+/* tabs */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border)}
+.tab{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;font-size:14px;font-weight:500;color:var(--muted-foreground);cursor:pointer}
+.tab.on{color:var(--foreground)}.tab.on:after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:1px;background:var(--foreground)}
+.tab .badge{height:20px;padding:0 6px}
+/* 分段控件：高 32 · 圆角 8 · 选中 bg-white shadow-xs */
+.seg{display:inline-flex;align-items:center;gap:2px;height:32px;padding:2px;border-radius:8px;background:var(--muted);flex:none}
+.seg button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;font-weight:500;color:var(--muted-foreground);white-space:nowrap}
+.seg button:hover{color:var(--foreground)}
+.seg button.on{background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.seg button .ic{width:14px;height:14px}
+.seg .demo-tag{font-size:11px;color:var(--muted-foreground);font-weight:400}
+/* 筛选条 */
+.filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.filter .input{width:280px;height:32px}
+.fbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px dashed var(--ring);border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap}
+.fbtn:hover{background:var(--muted)}.fbtn .sep{height:14px}
+.fbtn .badge{height:20px;padding:0 6px;border-radius:4px}
+/* progress（高 8 · full · 轨道 muted · 填充按语义色） */
+.progress{height:8px;border-radius:999px;background:var(--track);overflow:hidden;min-width:60px;flex:1}
+.progress i{display:block;height:100%;border-radius:999px;background:var(--primary)}
+.progress.p-warn i{background:var(--state-warning)}.progress.p-pos i{background:var(--state-positive)}.progress.p-info i{background:var(--state-info)}
+.sep{width:1px;height:16px;background:var(--border);flex:none}
+.hr{height:1px;background:var(--border)}
+/* 空态：图标 32 neutral + 16/500 + 14 muted + 1 按钮；不用插画 */
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;color:var(--muted-foreground);font-size:14px;padding:16px}
+.empty>.ic{color:var(--state-neutral);margin-bottom:4px}
+.empty b{color:var(--foreground);font-size:16px;font-weight:500}.empty .btn{margin-top:8px;color:var(--foreground)}
+/* 骨架：只用 bg-muted 圆角块，无动画 */
+.skel{display:block;background:var(--muted);border-radius:6px;height:12px}
+.skel-wrap{display:none}.loading .skel-wrap{display:block}.loading .when-loaded{display:none}
+/* 时间轴：竖线 1px · 节点 8px 圆点 */
+.timeline{position:relative;list-style:none;padding-left:20px}
+.timeline:before{content:"";position:absolute;left:3.5px;top:8px;bottom:8px;width:1px;background:var(--border)}
+.timeline li{position:relative;padding:0 0 16px}
+.timeline li:last-child{padding-bottom:0}
+.timeline li:before{content:"";position:absolute;left:-20px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--tl,var(--state-neutral))}
+.timeline .tl-t{display:flex;align-items:center;gap:8px;font-weight:500}
+.timeline .tl-d{font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.tl-pos{--tl:var(--state-positive)}.tl-warn{--tl:var(--state-warning)}.tl-info{--tl:var(--state-info)}.tl-neu{--tl:var(--state-neutral)}
+/* 证据抽屉：右侧 380px · border-l */
+.drawer{position:fixed;z-index:40;top:8px;right:8px;bottom:8px;width:380px;display:flex;flex-direction:column;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);transform:translateX(410px);transition:transform .18s ease}
+.drawer.on{transform:none}
+.drawer-h{display:flex;align-items:center;gap:8px;height:56px;padding:0 12px 0 20px;border-bottom:1px solid var(--border);flex:none}
+.drawer-b{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:20px}
+.drawer-f{display:flex;gap:8px;padding:12px 20px;border-top:1px solid var(--border);flex:none}
+.kv{display:grid;grid-template-columns:84px 1fr;gap:8px 12px;font-size:13px;line-height:20px}
+.kv dt{color:var(--muted-foreground)}.kv dd{min-width:0}
+.raw{font:12px/18px ui-monospace,"SF Mono",Menlo,monospace;background:var(--muted);border-radius:8px;padding:10px 12px;white-space:pre;overflow:auto;color:var(--foreground)}
+.sec-t{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:10px}
+/* chart 通用：只画水平网格，无轴线无刻度线 */
+.plot{position:relative;width:100%}
+.plot svg{display:block;overflow:visible}
+.g-grid{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-base{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-ax{fill:var(--muted-foreground);font-size:12px}
+.g-lbl{fill:var(--foreground);font-size:12px;font-weight:500;paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round}
+.g-sub{fill:var(--muted-foreground);font-size:11px}
+[data-now]{fill:var(--foreground);font-weight:600}
+.g-hl{fill:var(--muted)}.g-hit{fill:transparent}
+.g-c1{fill:var(--c1)}.g-c2{fill:var(--c2)}.g-c3{fill:var(--c3)}.g-c4{fill:var(--c4)}.g-c5{fill:var(--c5)}.g-c6{fill:var(--c6)}.g-c7{fill:var(--c7)}
+.g-none{fill:var(--c3);opacity:.6}
+.g-fut{fill:none;stroke:var(--state-info);stroke-width:1;stroke-dasharray:3 2;opacity:.55}
+.g-gap{fill:var(--card)}
+.g-today{stroke:var(--state-info);stroke-width:1;stroke-dasharray:3 3}
+.g-todayt{fill:var(--state-info);font-size:12px;font-weight:500}
+.g-cum{fill:none;stroke:var(--c4);stroke-width:1.5;stroke-linejoin:round}
+.g-dot{fill:var(--card);stroke:var(--c4);stroke-width:2}
+.g-ref{stroke:var(--c8);stroke-width:1;stroke-dasharray:4 3}
+.g-reft{fill:var(--c8);font-size:12px;font-weight:500}
+.g-out{fill:none;stroke:var(--c3);stroke-width:1;stroke-dasharray:3 2}
+.g-mid{stroke:var(--c3);stroke-width:1}
+.g-now{fill:var(--c3);fill-opacity:.3;stroke:var(--c3);stroke-width:1;stroke-dasharray:3 2}
+.g-demo{fill:var(--c3)}
+.legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted-foreground)}
+.legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;flex:none}
+.lg-c1{background:var(--c1)}.lg-c2{background:var(--c2)}.lg-c3{background:var(--c3)}.lg-c4{background:var(--c4)}.lg-c7{background:var(--c7)}
+.lg-area{background:linear-gradient(var(--c4),transparent);opacity:.5}
+.lg-out{border:1px dashed var(--c3)}.lg-fut{border:1px dashed var(--state-info)}.lg-none{height:2px!important;background:var(--c3);border-radius:1px}
+.lg-ref{height:0!important;border-top:1px dashed var(--c8);border-radius:0!important;width:14px!important}
+/* C6 sparkline：24 高 · 无轴 · c4 · 末点实心 */
+.sparkline{display:block;height:24px;overflow:visible}
+.sparkline .sl{fill:none;stroke:var(--c4);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.sparkline .se{fill:var(--c4)}.sparkline .sg{fill:none;stroke:var(--c3);stroke-width:1;stroke-dasharray:2 2}
+.sparkline .sd{fill:var(--c4);opacity:.35}
+/* C7 donut：直径 56 · 环宽 8 · 轨道 #F6F6F6 · c4 · 中心 14/600 */
+.donut{position:relative;width:56px;height:56px;flex:none}
+.donut svg{width:56px;height:56px;transform:rotate(-90deg)}
+.donut .dt{fill:none;stroke:var(--track);stroke-width:8}
+.donut .dp{fill:none;stroke:var(--c4);stroke-width:8;stroke-linecap:butt}
+.donut b{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+/* C8 heat：格 28×28 圆角 6；5 档明度 */
+.heat{display:grid;grid-template-columns:repeat(7,28px);gap:4px}
+.heat .hw{font-size:11px;color:var(--muted-foreground);text-align:center;line-height:16px}
+.heat .hc{width:28px;height:28px;border-radius:6px;background:var(--h0);position:relative;cursor:default}
+.heat .hc.l1{background:var(--h1)}.heat .hc.l2{background:var(--h2)}.heat .hc.l3{background:var(--h3)}.heat .hc.l4{background:var(--h4)}
+.heat .hc.fut{background:none;border:1px dashed color-mix(in srgb,var(--state-info) 55%,transparent)}
+.heat .hc.out{background:none}
+.heat .hc.today{box-shadow:inset 0 0 0 2px var(--state-info)}
+.heat .hc.sel{outline:2px solid var(--foreground);outline-offset:1px}
+.heat .hc span{position:absolute;left:4px;top:2px;font-size:10px;line-height:12px;color:var(--muted-foreground)}
+.heat .hc.l3 span,.heat .hc.l4 span{color:var(--background)}
+.heat-lg{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted-foreground)}
+.heat-lg i{width:12px;height:12px;border-radius:3px;display:inline-block}
+/* C9 水位条：轨道 #F6F6F6 高 6 */
+.level{height:6px;border-radius:999px;background:var(--track);overflow:hidden;flex:1;min-width:80px}
+.level i{display:block;height:100%;border-radius:999px}
+.lv-pos i{background:var(--state-positive)}.lv-info i{background:var(--state-info)}.lv-warn i{background:var(--state-warning)}
+/* C5 scatter */
+.sc-zone{fill:var(--state-danger-bg)}
+.sc-zt{fill:var(--state-negative);font-size:12px;font-weight:500}
+.sc-pt{fill:var(--c1);fill-opacity:.85;stroke:var(--card);stroke-width:1.5}
+.sc-pt.bad{fill:var(--c6)}.sc-pt.real{fill:var(--c4)}
+.sc-un{fill:var(--card);stroke:var(--c2);stroke-width:1.5;stroke-dasharray:2 1.5}
+/* popover / tooltip：唯一允许阴影处 */
+.popover{position:fixed;z-index:60;pointer-events:none;background:var(--popover);color:var(--muted-foreground);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;line-height:18px;box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);opacity:0;transition:opacity .1s;white-space:nowrap}
+.popover.on{opacity:1}
+.popover b{display:block;color:var(--foreground);font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums}
+/* ── 外壳：inset 侧栏 + 顶栏 ── */
+.app{display:flex;height:100vh;background:var(--sidebar)}
+.sb{width:240px;flex:none;display:flex;flex-direction:column;gap:8px;padding:0 8px 8px}
+.sb-top{height:44px;display:flex;align-items:center;padding-left:12px}
+.sb-brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:16px;font-weight:600}
+.logo{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-foreground);display:grid;place-items:center}
+.logo .ic{width:14px;height:14px}
+.sb-qc{display:flex;gap:8px;padding:0 8px}.sb-qc .grow{flex:1;justify-content:flex-start}
+.sb-label{padding:8px 16px 0;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.sb-nav{display:flex;flex-direction:column;gap:2px;padding:0 8px}
+.sb-nav a{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;border-radius:8px;font-size:14px;color:var(--foreground);cursor:pointer}
+.sb-nav a:hover{background:var(--muted)}.sb-nav a.on{background:var(--muted);font-weight:500}
+.sb-nav .badge{margin-left:auto;height:20px;min-width:20px;justify-content:center;padding:0 6px}
+.sb-nav .ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.sb-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.sb-note{margin:0 8px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--background);font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.sb-note b{display:flex;align-items:center;gap:6px;color:var(--foreground);font-weight:500;margin-bottom:2px}
+.inset{flex:1;min-width:0;margin:8px 8px 8px 0;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:main}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--border)}
+.hdr h2{white-space:nowrap}
+.hdr .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.hdr-r{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}.hdr-r .input{width:220px;margin-right:4px;height:32px}
+.scroll{flex:1;overflow:auto}
+.flow{display:flex;flex-direction:column;gap:16px;padding:16px 24px 24px;max-width:1200px;margin:0 auto}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.g32{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
+.g23{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}
+@container main (max-width:1040px){.hdr-r .input{width:180px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.flow{padding:16px}}
+@container main (max-width:820px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.g2,.g32,.g23{grid-template-columns:minmax(0,1fr)}.hdr-r .input{display:none}}
+@container main (max-width:700px){.hdr .sub{display:none}}
+/* 图表补充：文字语义色、分类横条行 */
+.g-neg{fill:var(--state-negative)}.g-pos{fill:var(--state-positive)}
+svg use.ic{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.cat-row{display:grid;grid-template-columns:84px minmax(60px,1fr) 88px 40px 84px;align-items:center;gap:12px;height:32px;font-size:13px}
+.cat-n{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}
+.cat-tr{height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.cat-tr i{display:block;height:100%;border-radius:4px}
+.cat-a{text-align:right;font-weight:500}.cat-p{text-align:right;font-size:12px}
+.cat-d{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;white-space:nowrap}
+.hist-n{fill:var(--foreground);font-size:12px;font-weight:600}
+.h-pend{fill:none;stroke:var(--state-warning);stroke-width:1;stroke-dasharray:3 2}
+.stat{display:flex;flex-direction:column;gap:4px;padding:16px 20px;min-width:0}
+.stat+.stat{border-left:1px solid var(--border)}
+.stat .v{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+@container main (max-width:820px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat:nth-child(3){border-left:0}.stat:nth-child(n+3){border-top:1px solid var(--border)}}
+.li{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--border)}
+.li:last-child{border-bottom:0}
+.li .t{display:flex;flex-direction:column;min-width:0;flex:1}
+.li .t b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .t span{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.demo-note{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.progress.p-warn,.progress.p-pos,.progress.p-info,.progress:has(i[style*="state-"]),.level{max-width:120px}
+/* ── v6 增补：令牌不变，只加组件 ── */
+.badge-info{background:color-mix(in srgb,var(--state-info) 12%,transparent);color:var(--state-info)}
+.badge-solid{background:var(--primary);color:var(--primary-foreground)}
+.tag{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:500;line-height:1;white-space:nowrap;flex:none;color:var(--muted-foreground);border:1px dashed var(--ring)}
+.tag-real{border:1px solid var(--border);color:var(--foreground)}
+.tag-real:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c4)}
+.note{display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:var(--muted-foreground);min-width:0}
+.note>.ic{color:var(--state-warning);width:14px;height:14px}
+.note b{color:var(--foreground);font-weight:500}
+.crumb{display:flex;align-items:center;gap:6px;font-size:16px;font-weight:500;white-space:nowrap}
+.crumb a{color:var(--muted-foreground);font-weight:400}.crumb a:hover{color:var(--foreground)}
+.crumb .ic{color:var(--muted-foreground);width:14px;height:14px}
+.sb-nav .badge-destructive{background:var(--state-danger-bg);color:var(--state-negative)}
+.sb-label{padding-top:12px}
+.kpi .card-act .badge{max-width:132px}
+.mono{font:12px/18px ui-monospace,"SF Mono",Menlo,monospace}
+.sev{display:inline-grid;place-items:center;width:16px;height:16px;flex:none}
+.sev svg{width:12px;height:12px;overflow:visible}
+.s3{color:var(--state-negative)}.s2{color:var(--state-warning)}.s1{color:var(--state-neutral)}
+/* 生命周期四步条 */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.step{position:relative;display:flex;flex-direction:column;gap:4px;padding:16px 20px 18px;min-width:0}
+.step+.step{border-left:1px solid var(--border)}
+.step .k{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--muted-foreground);font-weight:500}
+.step .k .n{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;font-size:11px;color:var(--foreground)}
+.step .v{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.01em}
+.step .s{font-size:12px;line-height:18px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step .progress{max-width:none;margin:4px 0 2px;height:6px}
+.step.now{background:linear-gradient(var(--muted),var(--muted)) top/100% 2px no-repeat}
+/* 两栏收件箱 */
+.page-col{flex:1;min-height:0;display:flex;flex-direction:column}
+.top-band{flex:none;border-bottom:1px solid var(--border)}
+.split{flex:1;min-height:0;display:grid;grid-template-columns:372px minmax(0,1fr)}
+.pane{min-height:0;overflow:auto}
+.pane-l{border-right:1px solid var(--border);display:flex;flex-direction:column}
+.inbox-h{position:sticky;top:0;z-index:2;background:var(--background);padding:12px 16px 0;border-bottom:1px solid var(--border)}
+.inbox-h .tabs{border-bottom:0;margin:0 -4px}
+.ibx{display:flex;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);cursor:pointer;position:relative}
+.ibx:hover{background:var(--muted)}
+.ibx.sel{background:var(--muted)}
+.ibx.sel:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--foreground)}
+.ibx .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ibx .t b{font-weight:500;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ibx .t span{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ibx .m{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.ibx.closed b{color:var(--muted-foreground);font-weight:400}
+.grp-t{padding:10px 16px 6px;font-size:12px;font-weight:500;color:var(--muted-foreground);background:var(--sidebar);border-bottom:1px solid var(--border)}
+.det{padding:20px 28px 32px;display:flex;flex-direction:column;gap:20px;max-width:880px}
+.det-h{display:flex;flex-direction:column;gap:8px}
+.det-h h1{font-size:20px;line-height:28px}
+.det-s{font-size:15px;line-height:24px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.why{font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.rule{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:12px 16px;border:1px solid var(--border);border-radius:8px;font-size:13px}
+.rule .mf{font-size:12px}
+.who{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:4px;background:var(--muted);font-size:11px;font-weight:500;color:var(--foreground)}
+.who .ic{width:12px;height:12px}
+/* 议程（接下来） */
+.agenda{display:flex;flex-direction:column}
+.ag{display:grid;grid-template-columns:56px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
+.ag:last-child{border-bottom:0}
+.ag-d{display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+.ag-d b{font-size:14px;font-weight:600;line-height:20px}.ag-d span{font-size:12px;color:var(--muted-foreground);line-height:16px}
+.ag-i{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ag-r{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;line-height:20px}
+.ag-r .grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.amt-fut{font-weight:500;font-variant-numeric:tabular-nums;color:var(--muted-foreground);border-bottom:1px dashed color-mix(in srgb,var(--state-info) 60%,transparent)}
+/* 各域小卡 */
+.doms{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+.dom{display:flex;flex-direction:column;gap:8px;padding:16px 18px;min-width:0}
+.dom-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--muted-foreground)}
+.dom-h .tag{margin-left:auto}
+.dom-v{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dom-s{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container main (max-width:1040px){.doms{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* 命令面板 ⌘K（dialog：允许阴影） */
+.overlay{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.5);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+.overlay.on{display:flex}
+.cmdk{width:640px;max-width:calc(100vw - 48px);background:var(--popover);border:1px solid var(--border);border-radius:14px;box-shadow:0 20px 25px -5px rgba(0,0,0,.1),0 8px 10px -6px rgba(0,0,0,.1);overflow:hidden}
+.cmdk-in{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--border);font-size:15px}
+.cmdk-in .ic{color:var(--muted-foreground)}
+.cmdk-in .q{flex:1}.cmdk-in .q:after{content:"";display:inline-block;width:1px;height:18px;background:var(--foreground);vertical-align:-3px;margin-left:1px}
+.cmdk-l{max-height:420px;overflow:auto;padding:6px}
+.cmdk-g{padding:8px 10px 4px;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.cmdk-i{display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;border-radius:8px;font-size:14px;cursor:default}
+.cmdk-i .grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmdk-i .mf{font-size:12px;white-space:nowrap}
+.cmdk-i.on{background:var(--muted)}
+.cmdk-i mark{background:none;color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ring)}
+.cmdk-f{display:flex;align-items:center;gap:14px;height:40px;padding:0 16px;border-top:1px solid var(--border);font-size:12px;color:var(--muted-foreground)}
+.cmdk-f span{display:inline-flex;align-items:center;gap:4px}
+/* 体检参考范围行 */
+.lab{display:grid;grid-template-columns:120px minmax(80px,1fr) 60px 128px;align-items:center;gap:12px;height:44px;border-bottom:1px solid var(--border);font-size:13px}
+.lab:last-child{border-bottom:0}
+.lab .nm{display:flex;flex-direction:column;line-height:16px}.lab .nm span{font-size:11px;color:var(--muted-foreground)}
+.lab .val{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+/* 学菜打卡格 */
+.cook{display:grid;grid-template-columns:44px repeat(12,minmax(20px,1fr));gap:6px 6px;align-items:center}
+.cook .rl{font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.cook .cl{height:22px;border-radius:4px;background:none;border:1px solid var(--border)}
+.cook .cl.k2{background:var(--c1);border-color:var(--c1)}
+.cook .cl.k1{background:var(--c3);border-color:var(--c3)}
+.cook .cl.kp{border:1px dashed var(--state-info);background:color-mix(in srgb,var(--state-info) 8%,transparent)}
+.cook .cl.hol{background:repeating-linear-gradient(135deg,transparent 0 3px,var(--border) 3px 4px)}
+.cook .wl{font-size:11px;color:var(--muted-foreground);text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cook .wl.now{color:var(--state-info);font-weight:500}
+.lg-k2{background:var(--c1)}.lg-k1{background:var(--c3)}.lg-k0{border:1px solid var(--ring)}.lg-kp{border:1px dashed var(--state-info)}
+.lg-hatch{background:repeating-linear-gradient(135deg,transparent 0 2px,var(--c3) 2px 3px)}
+.lg-tri{width:0!important;height:0!important;border-radius:0!important;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--state-negative)}
+.lg-ring{border-radius:50%!important;border:1.5px dashed var(--state-info)}
+.lg-dot1{border-radius:50%!important;background:var(--c1)}.lg-dot4{border-radius:50%!important;background:var(--c4)}
+.lg-sq{border:1.5px solid var(--state-warning);border-radius:1px!important}
+.lg-bar2{background:var(--c2)}.lg-bar3{background:var(--c3)}
+.lg-warn{background:var(--state-warning)}.lg-neg{background:var(--state-negative)}.lg-dash{border:1px dashed var(--ring)}
+.lg-band{background:var(--muted);border:1px solid var(--border)}
+/* 设备行 */
+.dev{display:grid;grid-template-columns:220px minmax(0,1fr) 120px;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--border)}
+.dev:last-child{border-bottom:0}
+.dev .nm{display:flex;align-items:center;gap:10px;min-width:0}
+.dev .nm .t{display:flex;flex-direction:column;min-width:0}.dev .nm b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dev .nm span{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev .pct{text-align:right;display:flex;flex-direction:column;align-items:flex-end;font-variant-numeric:tabular-nums}
+.dev .pct b{font-weight:600}.dev .pct span{font-size:12px;color:var(--muted-foreground)}
+.kvs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.kvs>div{border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.kvs b{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.kvs span{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 图表补充 */
+.g-band{fill:var(--muted)}
+.g-futbg{fill:var(--muted);opacity:.45}
+.g-vgrid{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-life{stroke:var(--c3);stroke-width:4;stroke-linecap:round}
+.g-life2{stroke:var(--c3);stroke-width:4;stroke-linecap:round;stroke-dasharray:1 5}
+.g-lifef{stroke:var(--c3);stroke-width:1.5;stroke-dasharray:3 3;opacity:.8}
+.g-trial{stroke-width:8;stroke-linecap:butt}
+.g-pt1{fill:var(--c1)}.g-pt4{fill:var(--c4)}
+.g-ptf{fill:var(--card);stroke:var(--state-info);stroke-width:1.5;stroke-dasharray:2 1.5}
+.g-ptn{fill:var(--card);stroke:var(--state-negative);stroke-width:1.5;stroke-dasharray:2 1.5}
+.g-neg-f{fill:var(--state-negative)}.g-warn-f{fill:var(--state-warning)}
+.g-warn-s{fill:none;stroke:var(--state-warning);stroke-width:1.5}
+.g-q{fill:var(--card);stroke:var(--c2);stroke-width:1.2;stroke-dasharray:2 2}
+.g-qt{fill:var(--muted-foreground);font-size:10px;font-weight:600}
+.g-lbl2{fill:var(--foreground);font-size:13px;font-weight:500}
+.g-ln1{fill:none;stroke:var(--c1);stroke-width:1.5;stroke-linejoin:round}
+.g-ln4{fill:none;stroke:var(--c4);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.g-lnp{fill:none;stroke:var(--c3);stroke-width:1.5;stroke-dasharray:4 3}
+.g-node{fill:var(--card);stroke:var(--border);stroke-width:1}
+.g-node.me{stroke:var(--foreground)}
+.g-node.risk{stroke:var(--state-warning)}
+.g-edge{fill:none;stroke:var(--ring);stroke-width:1}
+.g-edge.risk{stroke:var(--state-warning);stroke-dasharray:3 2}
+.g-up{fill:var(--c2)}
+.g-now2{stroke:var(--foreground);stroke-width:1;stroke-dasharray:3 3;opacity:.6}
+.g-now2t{fill:var(--foreground);font-size:12px;font-weight:500}
+.g-fbar{fill:color-mix(in srgb,var(--state-info) 10%,transparent);stroke:var(--state-info);stroke-width:1;stroke-dasharray:3 2}
+.g-nbar{fill:color-mix(in srgb,var(--state-negative) 10%,transparent);stroke:var(--state-negative);stroke-width:1;stroke-dasharray:3 2}
+.g-wsq{fill:var(--card);stroke:var(--state-warning);stroke-width:1.5}
+.g-out2{fill:none;stroke:var(--ring);stroke-width:1;stroke-dasharray:3 2}
+
+</style>
+</head>
+<body class="d">
+<svg class="sprite" width="0" height="0" aria-hidden="true"><defs>
+<!-- Lucide（shadcn 默认图标库）同名 path。导航 5 -->
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+<symbol id="i-receipt-text" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8M16 12H8M13 16H8"/></symbol>
+<symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></symbol>
+<symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+<symbol id="i-settings-2" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+<!-- 状态 7（含备选名） -->
+<symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></symbol>
+<symbol id="i-clock-alert" viewBox="0 0 24 24"><path d="M12 6v6l4 2"/><path d="M16 21.16a10 10 0 1 1 5-13.516"/><path d="M20 11.5v6M20 21.5h.01"/></symbol>
+<symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.18a10 10 0 0 1 3.8 0M13.9 21.82a10 10 0 0 1-3.8 0M17.61 3.72a10 10 0 0 1 2.69 2.7M2.18 13.9a10 10 0 0 1 0-3.8M20.28 17.61a10 10 0 0 1-2.7 2.69M21.82 10.1a10 10 0 0 1 0 3.8M3.72 6.39a10 10 0 0 1 2.7-2.69M6.39 20.28a10 10 0 0 1-2.69-2.7"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 2v4M16.2 7.8l2.9-2.9M18 12h4M16.2 16.2l2.9 2.9M12 18v4M4.9 19.1l2.9-2.9M2 12h4M4.9 4.9l2.9 2.9"/></symbol>
+<symbol id="i-calendar-clock" viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></symbol>
+<!-- 数据与图表 8 -->
+<symbol id="i-trending-down" viewBox="0 0 24 24"><path d="M22 17 13.5 8.5 8.5 13.5 2 7"/><path d="M16 17h6v-6"/></symbol>
+<symbol id="i-trending-up" viewBox="0 0 24 24"><path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/></symbol>
+<symbol id="i-arrow-down-right" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7v10H7"/></symbol>
+<symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10M7 17 17 7"/></symbol>
+<symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+<symbol id="i-arrow-up-wide-narrow" viewBox="0 0 24 24"><path d="m3 8 4-4 4 4M7 4v16M11 12h10M11 16h7M11 20h4"/></symbol>
+<symbol id="i-chart-pie" viewBox="0 0 24 24"><path d="M21 12c.55 0 1-.45.95-1A10 10 0 0 0 13 2.05c-.55-.05-1 .4-1 .95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></symbol>
+<symbol id="i-calendar-days" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></symbol>
+<symbol id="i-tags" viewBox="0 0 24 24"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"/><path d="M9.59 5.59A2 2 0 0 0 8.17 5H3a1 1 0 0 0-1 1v5.17a2 2 0 0 0 .59 1.41l5.7 5.71a2.43 2.43 0 0 0 3.42 0l3.58-3.58a2.43 2.43 0 0 0 0-3.42z"/><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"/></symbol>
+<symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></symbol>
+<!-- 动作 6 -->
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+<symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/></symbol>
+<symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+<symbol id="i-ellipsis-vertical" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+<!-- 外壳辅助 -->
+<symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-circle-plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/></symbol>
+<symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+<symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+<symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+<symbol id="i-scale" viewBox="0 0 24 24"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10M12 3v18M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></symbol>
+<symbol id="i-sun-moon" viewBox="0 0 24 24"><path d="M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
+<!-- v6 增补（Lucide 同名 path）：导航 -->
+<symbol id="i-siren" viewBox="0 0 24 24"><path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1M18.5 4.5 18 5M2 12h1M12 2v1M4.929 4.929l.707.707M12 12v6"/></symbol>
+<symbol id="i-heart-pulse" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/></symbol>
+<symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+<symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
+<symbol id="i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+<symbol id="i-hard-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+<symbol id="i-tv" viewBox="0 0 24 24"><rect width="20" height="15" x="2" y="7" rx="2"/><path d="m17 2-5 5-5-5"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M14.4 14.4 9.6 9.6"/><path d="M18.657 21.485a2 2 0 1 1-2.829-2.828l-1.767 1.768a2 2 0 1 1-2.829-2.829l6.364-6.364a2 2 0 1 1 2.829 2.829l-1.768 1.767a2 2 0 1 1 2.828 2.829z"/><path d="m21.5 21.5-1.4-1.4M3.9 3.9 2.5 2.5"/><path d="M6.404 12.768a2 2 0 1 1-2.829-2.829l1.768-1.767a2 2 0 1 1-2.828-2.829l2.828-2.828a2 2 0 1 1 2.829 2.828l1.767-1.768a2 2 0 1 1 2.829 2.829z"/></symbol>
+<symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+<symbol id="i-chef-hat" viewBox="0 0 24 24"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></symbol>
+<symbol id="i-soup" viewBox="0 0 24 24"><path d="M12 21a9 9 0 0 0 9-9H3a9 9 0 0 0 9 9Z"/><path d="M7 21h10M19.5 12 22 6"/><path d="M16.25 3c.27.1.8.53.75 1.36-.06.83-.93 1.2-1 2.02-.05.78.34 1.24.73 1.62M11.25 3c.27.1.8.53.74 1.36-.05.83-.93 1.2-.98 2.02-.06.78.33 1.24.72 1.62M6.25 3c.27.1.8.53.75 1.36-.06.83-.93 1.2-1 2.02-.05.78.34 1.24.74 1.62"/></symbol>
+<symbol id="i-shopping-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+<symbol id="i-stethoscope" viewBox="0 0 24 24"><path d="M11 2v2M5 2v2M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/></symbol>
+<symbol id="i-ghost" viewBox="0 0 24 24"><path d="M9 10h.01M15 10h.01"/><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<symbol id="i-store" viewBox="0 0 24 24"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2 2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="i-scan-search" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></symbol>
+<symbol id="i-network" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></symbol>
+<symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/></symbol>
+<symbol id="i-arrow-left-right" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/></symbol>
+<symbol id="i-calendar-x" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M14 14l-4 4M10 14l4 4"/></symbol>
+<symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></symbol>
+<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
+<symbol id="i-smartphone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
+<symbol id="i-laptop" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
+<symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
+<symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+<symbol id="i-command" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+<symbol id="i-delete" viewBox="0 0 24 24"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6M18 9l-6 6"/></symbol>
+<symbol id="i-list-filter" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></symbol>
+<symbol id="i-glass-water" viewBox="0 0 24 24"><path d="M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z"/><path d="M6 12a5 5 0 0 1 6 0 5 5 0 0 0 6 0"/></symbol>
+<symbol id="i-clipboard-list" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></symbol>
+<symbol id="i-corner-down-left" viewBox="0 0 24 24"><path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></symbol>
+<symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+<symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+<symbol id="i-qr-code" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"/></symbol>
+<symbol id="i-bed" viewBox="0 0 24 24"><path d="M2 4v16M2 8h18a2 2 0 0 1 2 2v10M2 17h20M6 8v9"/></symbol>
+<symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+</defs></svg>
+<div class="app">
+ <aside class="sb">
+  <div class="sb-top"><div class="lights"><i></i><i></i><i></i></div></div>
+  <div class="sb-brand"><span class="logo"><svg class="ic"><use href="#i-wallet"/></svg></span>云枢</div>
+  <div class="sb-qc"><a href="../visual-v5/settings.html#sources" class="btn btn-primary btn-sm grow"><svg class="ic"><use href="#i-upload"/></svg>导入账单</a><button class="btn btn-outline btn-icon btn-sm" data-k-open data-tip="命令面板|⌘K 搜全部域，或直接执行动作"><svg class="ic"><use href="#i-command"/></svg></button></div>
+  <nav class="sb-nav">
+   <a href="today.html" data-nav="today"><svg class="ic"><use href="#i-sun"/></svg>今日</a>
+   <a href="alerts.html" data-nav="alerts"><svg class="ic"><use href="#i-siren"/></svg>异常<span class="badge badge-secondary" data-tip="7 件待处理|紧急 1 · 注意 5 · 提示 1|真实 2 件 · 演示 5 件">7</span></a>
+  </nav>
+  <div class="sb-label">钱</div>
+  <nav class="sb-nav">
+   <a href="../visual-v5/ledger.html" data-nav="ledger" data-tip="账本|本轮不变，链到 v5"><svg class="ic"><use href="#i-receipt-text"/></svg>账本<span class="badge badge-warning" data-tip="1 笔待确认|来源不一致 · 不计入合计">1</span></a>
+   <a href="../visual-v5/review.html" data-nav="review" data-tip="回顾|本轮不变，链到 v5"><svg class="ic"><use href="#i-chart-column"/></svg>回顾</a>
+   <a href="subs.html" data-nav="subs" class="on" aria-current="page"><svg class="ic"><use href="#i-repeat"/></svg>订阅</a>
+  </nav>
+  <div class="sb-label">生活</div>
+  <nav class="sb-nav">
+   <a href="body.html" data-nav="body"><svg class="ic"><use href="#i-heart-pulse"/></svg><span class="ell">身体</span><span class="tag">演示</span></a>
+   <a href="diet.html" data-nav="diet"><svg class="ic"><use href="#i-utensils"/></svg><span class="ell">饮食</span><span class="tag">演示</span></a>
+   <a href="devices.html" data-nav="devices"><svg class="ic"><use href="#i-server"/></svg><span class="ell">设备</span><span class="tag">演示</span></a>
+  </nav>
+  <div class="sb-label">来源</div>
+  <nav class="sb-nav"><a href="../visual-v5/settings.html#sources" data-tip="11月腾讯云账单.csv|状态正常 · 最后同步 15:00"><svg class="ic"><use href="#i-file-text"/></svg><span class="ell">11月腾讯云账单.csv</span><svg class="ic i12 t-neu"><use href="#i-circle-check"/></svg></a></nav>
+  <div class="sb-foot">
+   <div class="sb-note"><b><svg class="ic i12"><use href="#i-scale"/></svg>口径</b>只算已确认 · 北京时间 · 截至 15:00<br>预计、推算、演示都不进合计</div>
+   <nav class="sb-nav"><a href="../visual-v5/settings.html"><svg class="ic"><use href="#i-settings-2"/></svg>设置</a></nav>
+  </div>
+ </aside>
+ <main class="inset">
+  <header class="hdr">
+   <button class="btn btn-ghost btn-icon btn-sm" data-tip="收起侧栏"><svg class="ic"><use href="#i-panel-left"/></svg></button><span class="sep"></span>
+   <h2>订阅</h2><span class="xs mf sub">一切按周期扣的钱 · 开始 → 当前周期 → 下次扣费 → 结束 · 数据截至 15:00</span>
+<div class="hdr-r"><div class="input" data-k-open><svg class="ic"><use href="#i-search"/></svg><span>搜索订阅、商户、金额</span><kbd>⌘K</kbd></div>
+ <button class="btn btn-ghost btn-icon btn-sm" data-tip="导出|CSV，与界面同一口径"><svg class="ic"><use href="#i-download"/></svg></button>
+ <button class="btn btn-primary btn-sm" style="margin-left:4px"><svg class="ic"><use href="#i-circle-plus"/></svg>添加订阅</button></div>
+  </header>
+  <div class="scroll"><div class="flow">
+<div class="row" style="gap:16px;flex-wrap:wrap">
+ <div class="seg" data-seg="f"><button class="on" data-v="all">全部 12</button><button data-v="trial">试用中 1</button><button data-v="ghost">已退仍扣 1</button><button data-v="hike">涨价 2</button><button data-v="unk">周期未知 1</button></div>
+ <div class="note"><svg class="ic"><use href="#i-triangle-alert"/></svg><span>只有腾讯云两笔扣费（11-01、11-03）是<b>真实</b>的；其余订阅、价格历史、年付报价都是<b>演示数据</b>，非真实</span></div>
+</div>
+<section class="kpis">
+ <div class="card kpi"><div class="card-h"><span class="sm mf">未来 30 天预计扣费</span><span class="kpi-v" data-k="up30">—</span>
+   <div class="card-act"><span class="badge badge-info" data-tip="预计|今天之后的扣费只是预计|不计入任何合计"><svg class="ic"><use href="#i-calendar-clock"/></svg>不计入合计</span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-calendar-days"/></svg><span><span data-k="up30n"></span> · 最近一笔 11-22 ¥30.00</span></div><div class="mf">含演示 · 域名 ¥79.00 要手动续，另列 · 腾讯云 ¥1,088.00 周期未知，不预计</div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">试用将转正</span><span class="kpi-v">1 个</span>
+   <div class="card-act"><span class="badge badge-warning"><svg class="ic"><use href="#i-hourglass"/></svg>3 天后</span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-gift"/></svg>Keep 会员 · 11-23 自动转正</div><div class="mf">转正后 ¥25.00/月 · 前一天 09:00 提醒你 · 演示</div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">已退订，仍在扣</span><span class="kpi-v">1 笔</span>
+   <div class="card-act"><span class="badge badge-destructive"><svg class="ic"><use href="#i-ghost"/></svg>紧急</span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic t-neg"><use href="#i-triangle-alert"/></svg>爱奇艺 11-12 扣了 ¥25.00</div><div class="mf">你 10-12 标了已退订 · <a href="alerts.html" class="fg" style="text-decoration:underline;text-underline-offset:3px">去异常里处理</a> · 演示</div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">近 6 个月涨价</span><span class="kpi-v" data-k="hikeN">—</span>
+   <div class="card-act"><span class="badge badge-outline" data-tip="每年多花|按涨价后的价格折成一年"><svg class="ic t-neg"><use href="#i-arrow-up-right"/></svg>每年多 <span data-k="hikeYr"></span></span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic t-neg"><use href="#i-trending-up"/></svg>腾讯云 +29.4% · Adobe +17.2%</div><div class="mf">都是演示的价格历史；真实账单只有 11 月</div></div></div>
+</section>
+<section class="card">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-repeat"/></svg><h2>生命周期</h2></div><span class="sm mf">2026-06 至 2027-01 · 今天左边是已发生，右边是预计 · 点「腾讯云 · 每月 3 日」那一行看单个订阅</span>
+  <div class="card-act"><span class="badge badge-outline"><svg class="ic t-neu"><use href="#i-info"/></svg>含演示</span></div></div>
+ <div class="card-c"><div class="plot" data-chart="swim" data-opt='{}'></div>
+  <div class="legend" style="margin-top:12px"><span><i class="lg-dot4"></i>真实扣费</span><span><i class="lg-dot1"></i>演示扣费</span><span><i class="lg-bar3" style="height:3px!important"></i>生效期</span><span><i class="lg-ring"></i>预计（不计入）</span><span><i class="lg-hatch"></i>试用</span><span><i class="lg-tri"></i>已退仍扣</span><span><i class="lg-sq"></i>需手动续</span><span><svg class="ic i12 t-neg"><use href="#i-arrow-up-right"/></svg>涨价</span><span><i class="lg-dash" style="border-radius:50%"></i>周期未知</span></div></div>
+</section>
+<div class="g32">
+ <section class="card">
+  <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-calendar-clock"/></svg><h2>未来 30 天</h2></div><span class="sm mf">11-21 至 12-20 · 柱高 = 预计金额 · 这里的每一根都不进合计</span>
+   <div class="card-act"><span class="badge badge-outline">含演示</span></div></div>
+  <div class="card-c"><div class="plot" data-chart="upcoming" data-opt='{"h":120}'></div>
+   <div class="legend" style="margin-top:10px"><span><i class="lg-fut"></i>预计扣费</span><span><i style="border:1px dashed var(--state-negative)"></i>若不处理还会扣</span><span><i class="lg-sq"></i>需手动续</span><span><i class="lg-dash" style="border-radius:50%"></i>周期未知，不预计</span></div></div>
+ </section>
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-hourglass"/></svg><h2>这几天要你决定的</h2></div><span class="sm mf">提醒不是异常：不处理也会按预期发生</span></div>
+  <div class="card-c" style="padding-top:4px">
+   <div class="li"><span class="ico-box"><svg class="ic"><use href="#i-gift"/></svg></span><div class="t"><b>Keep 会员 · 11-23 试用转正</b><span>转正后 ¥25.00/月 · 不要就在 11-22 前退 · 演示</span></div><span class="badge badge-warning">3 天后</span></div>
+   <div class="li"><span class="ico-box"><svg class="ic"><use href="#i-hard-drive"/></svg></span><div class="t"><b>百度网盘 · 11-22 续费</b><span>预计 ¥30.00 · 自动续费 · 演示</span></div><span class="badge badge-outline">2 天后</span></div>
+   <div class="li"><span class="ico-box"><svg class="ic"><use href="#i-globe"/></svg></span><div class="t"><b>域名 · 12-08 到期 → 已升为异常</b><span>没开自动续费，个人博客依赖它 · 演示</span></div><span class="badge badge-warning">18 天后</span></div>
+  </div>
+ </section>
+</div>
+<section class="card">
+ <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-list-filter"/></svg><h2>生命周期清单</h2></div><span class="sm mf">开始日取第一笔扣费，没有早期账单就写「最早记录」，不猜 · 月化只用于比较，不是合计</span>
+  <div class="card-act"><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-download"/></svg>导出</button></div></div>
+ <div class="card-c" style="padding:0 0 4px;overflow-x:auto"><table class="tbl" id="subtbl"><thead><tr><th>订阅</th><th>状态</th><th>开始</th><th>当前周期</th><th>下次扣费</th><th>结束</th><th class="r">月化</th><th>近 6 期</th></tr></thead><tbody></tbody></table></div>
+</section>
+</div></div>
+ </main>
+</div>
+
+<div class="overlay" id="cmdk">
+ <div class="cmdk" role="dialog" aria-label="命令面板">
+  <div class="cmdk-in"><svg class="ic"><use href="#i-search"/></svg><span class="q">腾讯</span><kbd>esc</kbd></div>
+  <div class="cmdk-l">
+   <div class="cmdk-g">账目 · 3 笔已确认 · 1 笔待确认</div>
+   <div class="cmdk-i on"><svg class="ic mf"><use href="#i-receipt-text"/></svg><span class="grow"><mark>腾讯</mark>云 · 11-01</span><span class="mf">已确认 · 真实</span><b class="num fm">−¥1,088.00</b></div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-receipt-text"/></svg><span class="grow"><mark>腾讯</mark>云 · 11-03</span><span class="mf">已确认 · 真实</span><b class="num fm">−¥88.00</b></div>
+   <div class="cmdk-i"><svg class="ic t-warn"><use href="#i-circle-help"/></svg><span class="grow"><mark>腾讯</mark>云 · 日期缺失</span><span class="mf">待确认 · 不计入</span><span class="num strike">−¥21.50</span></div>
+   <div class="cmdk-g">订阅</div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-repeat"/></svg><span class="grow"><mark>腾讯</mark>云 · 每月 3 日</span><span class="mf">下次 12-03 · 预计 ¥88.00 · 不计入</span></div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-repeat"/></svg><span class="grow"><mark>腾讯</mark>云 · 11-01 单笔</span><span class="mf">周期未知 · 不预计</span></div>
+   <div class="cmdk-g">异常</div>
+   <div class="cmdk-i"><svg class="ic t-warn"><use href="#i-copy"/></svg><span class="grow"><mark>腾讯</mark>云 ¥21.50 疑似重复</span><span class="mf">注意 · 待处理 · 真实</span></div>
+   <div class="cmdk-i"><svg class="ic t-warn"><use href="#i-arrow-up-wide-narrow"/></svg><span class="grow"><mark>腾讯</mark>云单笔 ¥1,088.00 超过阈值</span><span class="mf">注意 · 待处理 · 真实</span></div>
+   <div class="cmdk-g">设备</div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-server"/></svg><span class="grow"><mark>腾讯</mark>云服务器</span><span class="mf">在线 · 演示</span></div>
+   <div class="cmdk-g">动作</div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-circle-plus"/></svg><span class="grow">记一笔</span><kbd>N</kbd></div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-upload"/></svg><span class="grow">导入账单</span><kbd>I</kbd></div>
+   <div class="cmdk-i"><svg class="ic mf"><use href="#i-zap"/></svg><span class="grow">为「<mark>腾讯</mark>云」新建异常规则…</span></div>
+  </div>
+  <div class="cmdk-f"><span><svg class="ic i12"><use href="#i-arrow-up"/></svg><svg class="ic i12"><use href="#i-arrow-down"/></svg>选择</span><span><svg class="ic i12"><use href="#i-corner-down-left"/></svg>打开</span><span><kbd>esc</kbd>关闭</span><span class="ml">搜索范围：钱 · 订阅 · 异常 · 生活</span></div>
+ </div>
+</div>
+
+<script>
+(function(){
+/* ── v5 公共数据与交互（逐字沿用）── */
+var REAL={y:2026,m:11,today:20,monthDays:30,sync:'15:00',source:'11月腾讯云账单.csv',
+  days:[{d:1,fen:108800,n:1},{d:3,fen:8800,n:1},{d:5,fen:2150,n:1}],
+  weeks:[{label:'10-27',fen:108800,n:1,st:'done'},{label:'11-03',fen:10950,n:2,st:'done'},{label:'11-10',fen:0,n:0,st:'none'},{label:'11-17',fen:0,n:0,st:'now'}],
+  pending:{n:1,fen:2150,why:'来源不一致'},prevSameN:0};
+var CATS=['云服务','订阅','餐饮','交通','购物','软件'];
+var DEMO={8:{total:121280,cats:{未归类:5800,云服务:11630,订阅:15900,餐饮:48650,交通:12400,购物:26900,软件:0},weeks:[29400,33100,24880,27500,6400]},
+  9:{total:140570,cats:{未归类:3200,云服务:10950,订阅:15900,餐饮:52320,交通:9800,购物:41600,软件:6800},weeks:[36800,28650,41200,25320,8600]},
+  10:{total:116050,cats:{未归类:9600,云服务:12280,订阅:15900,餐饮:45870,交通:13600,购物:18800,软件:0},weeks:[31200,22650,27400,23900,10900]}};
+var N=REAL.monthDays,TD=REAL.today,val=[],cnt=[],cum=[0],d;
+for(d=0;d<=N;d++){val[d]=0;cnt[d]=0}
+REAL.days.forEach(function(x){val[x.d]=x.fen;cnt[x.d]=x.n});
+for(d=1;d<=N;d++)cum[d]=cum[d-1]+(d<=TD?val[d]:0);
+var TOTAL=cum[TD];
+function fmt(fen,sign){var s=(Math.abs(fen)/100).toLocaleString('en-US',{minimumFractionDigits:2,maximumFractionDigits:2});return (sign&&fen<0?'−':sign&&fen>0?'+':'')+'¥'+s}
+function yen0(fen){return '¥'+Math.round(fen/100).toLocaleString('en-US')}
+function pct(a,b){var v=Math.round((a-b)/b*1000)/10;return (v>0?'+':v<0?'−':'')+Math.abs(v)}
+function r1(v){return Math.round(v*10)/10}
+function p2(n){return (n<10?'0':'')+n}
+function dd(d){var t=new Date(2026,10,d);return p2(t.getMonth()+1)+'-'+p2(t.getDate())}
+var WD='日一二三四五六';
+function dlong(d){var t=new Date(2026,10,d);return (t.getMonth()+1)+'月'+t.getDate()+'日 周'+WD[t.getDay()]}
+function nice(v){var p=Math.pow(10,Math.floor(Math.log10(v))),m=[1,2,2.5,5,10];for(var i=0;i<m.length;i++)if(m[i]*p>=v)return m[i]*p;return 10*p}
+function bar(x,y,w,h,r){r=Math.min(r==null?2:r,w/2,h);if(h<=0)return '';return 'M'+r1(x)+' '+r1(y+h)+'V'+r1(y+r)+'Q'+r1(x)+' '+r1(y)+' '+r1(x+r)+' '+r1(y)+'H'+r1(x+w-r)+'Q'+r1(x+w)+' '+r1(y)+' '+r1(x+w)+' '+r1(y+r)+'V'+r1(y+h)+'Z'}
+function hbar(x,y,w,h,r){r=Math.min(r==null?4:r,h/2,w/2);if(w<=0)return '';return 'M'+r1(x)+' '+r1(y)+'H'+r1(x+w-r)+'Q'+r1(x+w)+' '+r1(y)+' '+r1(x+w)+' '+r1(y+r)+'V'+r1(y+h-r)+'Q'+r1(x+w)+' '+r1(y+h)+' '+r1(x+w-r)+' '+r1(y+h)+'H'+r1(x)+'Z'}
+function esc(s){return String(s).replace(/&/g,'&amp;').replace(/"/g,'&quot;').replace(/</g,'&lt;')}
+function tipAttr(t){return ' data-tip="'+esc(t)+'"'}
+function svgWrap(W,H,s,cls){return '<svg'+(cls?' class="'+cls+'"':'')+' width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'">'+s+'</svg>'}
+function ic(id,c){return '<svg class="ic'+(c?' '+c:'')+'"><use href="#i-'+id+'"/></svg>'}
+/* 统一 tooltip：data-tip="标题|行2|行3"；图表命中区也走这里（金额 + 笔数 + 日期） */
+var tip=document.createElement('div');tip.className='popover';
+function place(x,y){var r=tip.getBoundingClientRect();tip.style.left=Math.max(8,Math.min(x+14,innerWidth-r.width-8))+'px';tip.style.top=Math.min(y+16,innerHeight-r.height-8)+'px'}
+document.addEventListener('mousemove',function(e){var t=e.target,hit=t.closest&&t.closest('[data-tip]');
+  document.querySelectorAll('.g-hl').forEach(function(h){h.setAttribute('x',-999)});
+  if(!hit){tip.classList.remove('on');return}
+  var hl=hit.ownerSVGElement&&hit.dataset.hl&&hit.ownerSVGElement.querySelector('.g-hl');if(hl){hl.setAttribute('x',hit.dataset.hl);hl.setAttribute('width',hit.dataset.hw||hit.getAttribute('width'))}
+  tip.innerHTML=hit.dataset.tip.split('|').map(function(l,i){return i?l:'<b>'+l+'</b>'}).join('<br>');
+  tip.classList.add('on');place(e.clientX,e.clientY)});
+document.addEventListener('mouseleave',function(){tip.classList.remove('on')});
+/* 分段控件：.seg[data-seg=name] → SEG[name](value) */
+var SEG={},R={};
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('.seg [data-v]');if(!b)return;var g=b.closest('.seg');
+  g.querySelectorAll('[data-v]').forEach(function(x){x.classList.toggle('on',x===b);x.setAttribute('aria-pressed',x===b)});
+  if(SEG[g.dataset.seg])SEG[g.dataset.seg](b.dataset.v,g)});
+/* 证据抽屉：[data-ev=key] 打开；EV[key]() 返回 {title, body}；>300ms 才出骨架 */
+var EV={};
+function openDrawer(k){var dr=document.getElementById('drawer');if(!dr||!EV[k])return;var v=EV[k]();
+  dr.querySelector('.drawer-title').innerHTML=v.title;dr.querySelector('.drawer-b').innerHTML=v.body;dr.querySelector('.drawer-f').innerHTML=v.foot||'';
+  dr.classList.add('on');document.querySelectorAll('[data-ev]').forEach(function(r){r.classList.toggle('sel',r.dataset.ev===k)})}
+function closeDrawer(){var dr=document.getElementById('drawer');if(dr)dr.classList.remove('on');document.querySelectorAll('[data-ev].sel').forEach(function(r){r.classList.remove('sel')})}
+document.addEventListener('click',function(e){var c=e.target.closest&&e.target.closest('[data-close]');if(c){closeDrawer();return}
+  var r=e.target.closest&&e.target.closest('[data-ev]');if(r)openDrawer(r.dataset.ev)});
+document.addEventListener('keydown',function(e){if(e.key==='Escape')closeDrawer()});
+function slowLoad(el,ms){var t=setTimeout(function(){el.classList.add('loading')},300);setTimeout(function(){clearTimeout(t);el.classList.remove('loading')},ms||900)}
+document.addEventListener('click',function(e){var b=e.target.closest&&e.target.closest('[data-reload]');if(!b)return;var el=document.getElementById(b.dataset.reload);if(el)slowLoad(el,1100)});
+function render(){document.querySelectorAll('[data-chart]').forEach(function(el){var o=JSON.parse(el.dataset.opt||'{}');if(R[el.dataset.chart])R[el.dataset.chart](el,o)})}
+function boot(){document.body.appendChild(tip);if(window.PAGE)PAGE();render();
+  var w=0;new ResizeObserver(function(){if(innerWidth!==w){w=innerWidth;render()}}).observe(document.body);
+  if(/[?&]loading/.test(location.search))document.querySelectorAll('[data-skel]').forEach(function(el){el.classList.add('loading')})}
+
+/* C1 日支出柱 + 月累计面积：柱 c1；面积 c4 渐变 .25→.02；今天竖虚线；未来虚框；无记录日 2pt 短横；超大柱画断口 */
+R.daily=function(el,o){
+  var W=Math.max(260,el.clientWidth),AX=20,H=o.h||220,L=44,Rr=96,T=10,pw=W-L-Rr,ph=H-T,cell=pw/N,bw=Math.max(3,cell*.62),base=T+ph;
+  var vs=REAL.days.map(function(x){return x.fen}).sort(function(a,b){return b-a}),mx=vs[0]||0,sec=vs[1]||0;
+  var capped=sec>0&&mx/sec>8,D=nice(capped?sec*1.8:Math.max(mx*1.1,100)),top=T+ph*(capped?.2:.08);
+  function y(v){return base-Math.min(v,D)/D*(base-top)}
+  function cx(d){return L+cell*(d-.5)}
+  var cmax=cum[TD]||1;function yc(v){return base-v/cmax*ph*.62}
+  var gid='ga'+Math.random().toString(36).slice(2,7),s='<defs><linearGradient id="'+gid+'" x1="0" y1="0" x2="0" y2="1"><stop offset="0" style="stop-color:var(--c4);stop-opacity:.25"/><stop offset="1" style="stop-color:var(--c4);stop-opacity:.02"/></linearGradient></defs>';
+  [0,D/2,D].forEach(function(g,i){var yy=Math.round(y(g))+.5;s+='<line class="'+(i?'g-grid':'g-base')+'" x1="'+L+'" x2="'+(W-Rr)+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(i?yen0(g):'0')+'</text>'});
+  s+='<rect class="g-hl" x="-999" y="'+T+'" width="'+r1(cell)+'" height="'+ph+'" rx="3"/>';
+  var xt=Math.round(cx(TD)+cell/2)+.5,p='M'+L+' '+base;
+  for(d=1;d<=TD;d++)if(val[d]>0)p+='H'+r1(cx(d)-cell/2)+'V'+r1(yc(cum[d]));
+  s+='<path d="'+p+'H'+xt+'V'+base+'Z" fill="url(#'+gid+')"/><path class="g-cum" d="'+p+'H'+xt+'"/>';
+  for(d=1;d<=N;d++){var x=cx(d)-bw/2;
+    if(d>TD){var h=(base-top)*.1;s+='<rect class="g-fut" x="'+r1(x+.5)+'" y="'+r1(base-h)+'" width="'+r1(bw-1)+'" height="'+r1(h-.5)+'" rx="1.5"/>'}
+    else if(val[d]>0){var yy=val[d]>D?T:y(val[d]);s+='<path class="g-c1" d="'+bar(x,yy,bw,base-yy)+'"/>';
+      if(val[d]>D){var yb=(T+top)/2;s+='<path class="g-gap" d="M'+r1(x-2)+' '+r1(yb+2)+'L'+r1(x+bw+2)+' '+r1(yb-3)+'V'+r1(yb+1)+'L'+r1(x-2)+' '+r1(yb+6)+'Z"/>';
+        s+='<text class="g-lbl num" x="'+r1(x+bw+6)+'" y="'+(T+10)+'">'+fmt(val[d])+'</text>'}
+      else s+='<text class="g-ax num" x="'+r1(cx(d))+'" y="'+r1(yy-6)+'" text-anchor="middle">'+fmt(val[d])+'</text>'}
+    else s+='<rect class="g-none" x="'+r1(x)+'" y="'+(base-2)+'" width="'+r1(bw)+'" height="2" rx="1"/>'}
+  s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+T+'" y2="'+base+'"/><text class="g-todayt" x="'+(xt+6)+'" y="'+(T+10)+'">今天</text>';
+  REAL.days.forEach(function(x){s+='<circle class="g-dot" cx="'+r1(cx(x.d)-cell/2)+'" cy="'+r1(yc(cum[x.d]))+'" r="3"/>'});
+  s+='<text class="g-lbl num" x="'+(W-Rr+8)+'" y="'+r1(yc(cmax)+4)+'">累计</text><text class="g-lbl num" x="'+(W-Rr+8)+'" y="'+r1(yc(cmax)+20)+'">'+fmt(cmax)+'</text>';
+  s+='<text class="g-sub" x="'+(W-Rr+8)+'" y="'+r1(base-22)+'">上月同期</text><text class="g-sub" x="'+(W-Rr+8)+'" y="'+r1(base-6)+'">无记录·无对照</text>';
+  [1,10,20,30].forEach(function(d){s+='<text class="g-ax num" x="'+r1(cx(d))+'" y="'+(base+16)+'" text-anchor="middle"'+(d===TD?' data-now="1"':'')+'>'+dd(d)+'</text>'});
+  for(d=1;d<=N;d++){var hx=r1(L+cell*(d-1)),t=d>TD?dlong(d)+'|未到|这一天还没到':val[d]?dlong(d)+'|'+fmt(val[d])+'|'+cnt[d]+' 笔 · 已确认 · 月累计 '+fmt(cum[d]):dlong(d)+'|无记录|'+(d===TD?'今天还没有入账':'这一天没有入账，不是 ¥0 补点');
+    s+='<rect class="g-hit" data-hl="'+hx+'" x="'+hx+'" y="0" width="'+r1(cell)+'" height="'+(H+AX)+'"'+tipAttr(t)+'/>'}
+  el.innerHTML=svgWrap(W,H+AX,s);
+};
+/* C2 周对比条：已结 c1 / 进行中 c3 虚框 / 无记录 outline 虚框 + 中线；柱下周起始，柱上占比% */
+R.week=function(el,o){var data=o.demo?DEMO[o.demo].weeks.map(function(f,i){return {label:'第'+(i+1)+'周',fen:f,n:null,st:'done'}}):REAL.weeks;
+  var W=Math.max(160,el.clientWidth),AX=20,H=o.h||160,T=22,ph=H-T,base=H,n=data.length,gap=16,bw=Math.min(64,(W-gap*(n-1))/n),x0=(W-(bw*n+gap*(n-1)))/2;
+  var sum=data.reduce(function(t,w){return t+w.fen},0),mx=Math.max(1,Math.max.apply(null,data.map(function(w){return w.fen})).valueOf()),ref=o.demo&&DEMO[o.demo-1]?DEMO[o.demo-1].total/DEMO[o.demo-1].weeks.length:null;
+  if(ref)mx=Math.max(mx,ref);
+  var s='<line class="g-base" x1="0" x2="'+W+'" y1="'+(base+.5)+'" y2="'+(base+.5)+'"/>';
+  if(ref){var yr=Math.round(base-ref/mx*ph*.86)+.5;s+='<line class="g-ref" x1="0" x2="'+W+'" y1="'+yr+'" y2="'+yr+'"/><text class="g-reft num" x="'+W+'" y="'+(yr-5)+'" text-anchor="end">'+(o.demo-1)+'月周均 '+fmt(Math.round(ref))+'</text>'}
+  data.forEach(function(w,i){var x=x0+i*(bw+gap),h,t;
+    if(w.st==='now'){h=ph*.22;s+='<rect class="g-now" x="'+r1(x+.5)+'" y="'+r1(base-h)+'" width="'+r1(bw-1)+'" height="'+r1(h)+'" rx="2"/><text class="g-sub" x="'+r1(x+bw/2)+'" y="'+r1(base-h-6)+'" text-anchor="middle">进行中</text>';t=w.label+' 起一周|暂无支出|进行中 · 今天是第 4 天'}
+    else if(w.fen>0){h=Math.max(3,w.fen/mx*ph*.86);s+='<path class="g-c1" d="'+bar(x,base-h,bw,h)+'"/><text class="g-lbl num" x="'+r1(x+bw/2)+'" y="'+r1(base-h-6)+'" text-anchor="middle">'+Math.round(w.fen/sum*100)+'%</text>';
+      t=(o.demo?o.demo+'月'+w.label:w.label+' 起一周')+'|'+fmt(w.fen)+'|'+(w.n?w.n+' 笔 · ':'')+'已结 · 占 '+Math.round(w.fen/sum*100)+'%'+(o.demo?' · 演示数据':'')}
+    else{h=ph*.22;s+='<rect class="g-out" x="'+r1(x+.5)+'" y="'+r1(base-h+.5)+'" width="'+r1(bw-1)+'" height="'+r1(h-1)+'" rx="2"/><line class="g-mid" x1="'+r1(x+6)+'" x2="'+r1(x+bw-6)+'" y1="'+r1(base-h/2)+'" y2="'+r1(base-h/2)+'"/><text class="g-sub" x="'+r1(x+bw/2)+'" y="'+r1(base-h-6)+'" text-anchor="middle">无记录</text>';t=w.label+' 起一周|无记录|已结 · 这一周没有入账'}
+    s+='<text class="g-ax num" x="'+r1(x+bw/2)+'" y="'+(base+16)+'" text-anchor="middle"'+(w.st==='now'?' data-now="1"':'')+'>'+(w.st==='now'?'本周':w.label)+'</text>';
+    s+='<rect class="g-hit" x="'+r1(x-gap/2)+'" y="0" width="'+r1(bw+gap)+'" height="'+(H+AX)+'"'+tipAttr(t)+'/>'});
+  el.innerHTML=svgWrap(W,H+AX,s);
+};
+/* C6 sparkline：24 高、无轴、单色 c4、末点实心；null = 断线（不补 0） */
+function sparkSVG(vals,o){o=o||{};var W=o.w||88,H=24,n=vals.length,nn=vals.filter(function(v){return v!=null}),mx=Math.max.apply(null,nn.concat([1])),mn=o.zero?0:Math.min.apply(null,nn.concat([mx])),span=mx-mn||1;
+  function x(i){return r1(2+i*(W-4)/(n-1||1))}function y(v){return r1(H-2-(v-mn)/span*(H-4))}
+  var s='',seg='',last=-1,i;
+  for(i=0;i<n;i++){var v=vals[i];if(v==null){if(seg)s+='<path class="sl" d="'+seg+'"/>';seg='';continue}
+    seg+=seg?(o.step?'H'+x(i)+'V'+y(v):'L'+x(i)+' '+y(v)):'M'+x(i)+' '+y(v);last=i;
+    if((i===0||vals[i-1]==null)&&(i===n-1||vals[i+1]==null))s+='<circle class="sd" cx="'+x(i)+'" cy="'+y(v)+'" r="1.5"/>'}
+  if(seg)s+='<path class="sl" d="'+seg+'"/>';
+  if(o.gapTo){s+='<path class="sg" d="M'+x(last)+' '+(H-2)+'H'+x(n-1)+'"/>'}
+  if(last>=0)s+='<circle class="se" cx="'+x(last)+'" cy="'+y(vals[last])+'" r="2.5"/>';
+  return '<svg class="sparkline" width="'+W+'" height="'+H+'" viewBox="0 0 '+W+' '+H+'"'+(o.tip?tipAttr(o.tip):'')+'>'+s+'</svg>'}
+R.spark=function(el,o){var v;
+  if(o.s==='cum'){v=[];for(d=1;d<=TD;d++)v.push(cum[d])}
+  else if(o.s==='cnt'){v=[];var c=0;for(d=1;d<=TD;d++){c+=cnt[d];v.push(c)}}
+  else v=o.v;
+  el.innerHTML=sparkSVG(v,{w:o.w||88,step:o.step,zero:o.zero,tip:o.tip,gapTo:o.gapTo})};
+/* C7 环形进度：直径 56、环宽 8、轨道 #F6F6F6、进度 c4、中心 14/600 */
+R.donut=function(el,o){var r=24,C=2*Math.PI*r,f=Math.max(0,Math.min(1,o.f));
+  el.innerHTML='<svg viewBox="0 0 56 56"><circle class="dt" cx="28" cy="28" r="'+r+'"/><circle class="dp" cx="28" cy="28" r="'+r+'" stroke-dasharray="'+r1(C*f)+' '+r1(C)+'"/></svg><b>'+(o.label||Math.round(f*100)+'%')+'</b>';
+  if(o.tip)el.setAttribute('data-tip',o.tip)};
+
+var EMPTY='<div class="empty" style="height:230px"><svg class="ic i32"><use href="#i-circle-dashed"/></svg><b>上月无记录，暂不可比</b><span>上月同期（10-01 至 10-20）没有任何入账，所以不画对比、不算环比。</span><a href="../visual-v5/settings.html#sources" class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-upload"/></svg>导入上月账单</a></div>';
+SEG.range=function(v){var el=document.getElementById('c1');if(v==='prev'){el.dataset.chart='';el.innerHTML=EMPTY}else{el.dataset.chart='daily';render()}};
+
+/* ══ 云枢 v6 · 共享数据与计算（每页逐字相同；桌面与 Android 用同一份数） ══
+   真实：只有 v5 那份（11月腾讯云账单.csv：11-01 ¥1,088.00 / 11-03 ¥88.00 / 11-05 ¥21.50 已确认，¥21.50 待确认）。
+   其余全部是「演示数据，非真实」，每处都在界面上标「演示」；演示数永不进入真实合计与对比。 */
+var DAYMS=864e5;
+function dn(s){var p=s.split('-');return Math.round(Date.UTC(+p[0],+p[1]-1,+p[2])/DAYMS)}
+function dsx(n){var t=new Date(n*DAYMS);return t.getUTCFullYear()+'-'+p2(t.getUTCMonth()+1)+'-'+p2(t.getUTCDate())}
+function md(n){var t=new Date(n*DAYMS);return p2(t.getUTCMonth()+1)+'-'+p2(t.getUTCDate())}
+function wkd(n){return '周'+WD[new Date(n*DAYMS).getUTCDay()]}
+function d26(s){return dn('2026-'+s)}
+var T0=dn('2026-11-20');
+function dleft(n){var k=n-T0;return k===0?'今天':k===1?'明天':k>0?k+' 天后':(-k)+' 天前'}
+function mon(day,from,to,fen){var a=[],y=+from.slice(0,4),m=+from.slice(5,7),ty=+to.slice(0,4),tm=+to.slice(5,7);while(y<ty||(y===ty&&m<=tm)){a.push({d:y+'-'+p2(m)+'-'+p2(day),fen:fen});m++;if(m>12){m=1;y++}}return a}
+function tagH(src){return src==='real'?'<span class="tag tag-real">真实</span>':src==='mix'?'<span class="tag tag-real">含真实</span>':'<span class="tag">演示</span>'}
+function sevSVG(sev,closed){var c=closed?'s1':'s'+sev,sh=closed?'<circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/>':sev===3?'<path d="M6 1.2 11 10.6H1Z" fill="currentColor"/>':sev===2?'<circle cx="6" cy="6" r="4.5" fill="currentColor"/>':'<circle cx="6" cy="6" r="4" fill="none" stroke="currentColor" stroke-width="1.5"/>';return '<span class="sev '+c+'"><svg viewBox="0 0 12 12">'+sh+'</svg></span>'}
+var SEVN={3:'紧急',2:'注意',1:'提示'};
+/* ── 订阅：一切按周期扣的钱（plan §4.3） ── */
+var SUBS=[
+ {id:'tx88',name:'腾讯云 · 每月 3 日',short:'腾讯云 88',note:'你起的名：博客服务器（演示）',grp:'云与域名',ic:'cloud',cyc:'月',fen:8800,src:'mix',start:'2026-03-03',startNote:'最早记录 · 演示',
+  ch:mon(3,'2026-03','2026-07',6800).concat(mon(3,'2026-08','2026-10',8800),[{d:'2026-11-03',fen:8800,real:1}]),hike:[{d:'2026-08-03',from:6800,to:8800}],next:{d:'2026-12-03',fen:8800,k:'预计'},st:'生效中',auto:1,href:'sub-detail.html',yr:88000},
+ {id:'tx1088',name:'腾讯云 · 11-01 单笔',short:'腾讯云 1088',note:'再扣一次才知道月付还是年付',grp:'云与域名',ic:'cloud',cyc:'?',src:'real',start:'2026-11-01',ch:[{d:'2026-11-01',fen:108800,real:1}],next:{d:'2026-12-01',k:'未知'},st:'周期未知',auto:1},
+ {id:'domain',name:'域名 · 个人博客',short:'域名',note:'未开自动续费 · 博客依赖它',grp:'云与域名',ic:'globe',cyc:'年',fen:7900,src:'demo',start:'2024-12-08',ch:[{d:'2025-12-08',fen:7900}],next:{d:'2026-12-08',fen:7900,k:'手动'},st:'将到期',auto:0},
+ {id:'icloud',name:'iCloud+ 200GB',short:'iCloud+',grp:'软件与内容',ic:'cloud',cyc:'月',fen:2100,src:'demo',start:'2024-05-12',ch:mon(12,'2026-06','2026-11',2100),next:{d:'2026-12-12',fen:2100,k:'预计'},st:'生效中',auto:1},
+ {id:'adobe',name:'Adobe 摄影计划',short:'Adobe',note:'v5 你标了「没用过」',grp:'软件与内容',ic:'image',cyc:'月',fen:6800,src:'demo',start:'2025-03-15',ch:[{d:'2026-06-15',fen:5800}].concat(mon(15,'2026-07','2026-11',6800)),hike:[{d:'2026-07-15',from:5800,to:6800}],next:{d:'2026-12-15',fen:6800,k:'预计'},st:'生效中',auto:1},
+ {id:'netease',name:'网易云音乐',short:'网易云',grp:'软件与内容',ic:'music',cyc:'月',fen:1500,src:'demo',start:'2023-10-10',ch:mon(10,'2026-06','2026-11',1500),next:{d:'2026-12-10',fen:1500,k:'预计'},st:'生效中',auto:1},
+ {id:'iqiyi',name:'爱奇艺 黄金会员',short:'爱奇艺',note:'10-12 你标了已退订',grp:'软件与内容',ic:'tv',cyc:'月',fen:2500,src:'demo',start:'2025-08-12',ch:mon(12,'2026-06','2026-10',2500).concat([{d:'2026-11-12',fen:2500,ghost:1}]),cancel:'2026-10-12',paidTo:'2026-11-11',next:{d:'2026-12-12',fen:2500,k:'若不处理'},st:'已退仍扣',auto:1},
+ {id:'baidu',name:'百度网盘 超级会员',short:'百度网盘',grp:'软件与内容',ic:'hard-drive',cyc:'月',fen:3000,src:'demo',start:'2025-01-22',ch:mon(22,'2026-06','2026-10',3000),next:{d:'2026-11-22',fen:3000,k:'预计'},st:'生效中',auto:1},
+ {id:'wps',name:'WPS 会员',short:'WPS',note:'年付 · 下次 2027-09-14',grp:'软件与内容',ic:'file-text',cyc:'年',fen:6800,src:'demo',start:'2025-09-14',ch:[{d:'2026-09-14',fen:6800}],next:{d:'2027-09-14',fen:6800,k:'预计'},st:'生效中',auto:1},
+ {id:'gym',name:'健身房 · 月卡',short:'健身房',note:'关联：出勤记录',grp:'生活',ic:'dumbbell',cyc:'月',fen:19900,src:'demo',start:'2026-03-06',ch:mon(6,'2026-06','2026-11',19900),next:{d:'2026-12-06',fen:19900,k:'预计'},st:'生效中',auto:1},
+ {id:'keep',name:'Keep 会员',short:'Keep',note:'7 天试用 · 11-23 自动转正',grp:'生活',ic:'activity',cyc:'月',fen:2500,src:'demo',start:'2026-11-16',trial:{from:'2026-11-16',to:'2026-11-23'},ch:[],next:{d:'2026-11-23',fen:2500,k:'试用转正'},st:'试用中',auto:1},
+ {id:'power',name:'电费',short:'电费',note:'变额 · 每月 18 日左右',grp:'生活',ic:'zap',cyc:'变额',src:'demo',start:'2024-07-18',ch:[{d:'2026-06-18',fen:9840},{d:'2026-07-18',fen:13620},{d:'2026-08-18',fen:12280},{d:'2026-09-18',fen:11450},{d:'2026-10-18',fen:11730},{d:'2026-11-18',fen:18640,jump:1}],next:{d:'2026-12-18',k:'区间'},st:'生效中',auto:1}
+];
+var SUB={};
+SUBS.forEach(function(s){SUB[s.id]=s;
+  var past=s.ch.filter(function(c){return dn(c.d)<=T0});s.last=past.length?past[past.length-1]:null;
+  if(s.cyc==='变额'){var v=s.ch.slice(-3).map(function(c){return c.fen}),all=s.ch.map(function(c){return c.fen});s.next.fen=Math.round(v.reduce(function(a,b){return a+b},0)/v.length);s.next.lo=Math.min.apply(null,all);s.next.hi=Math.max.apply(null,all)}
+  s.mfen=s.cyc==='月'?s.fen:s.cyc==='年'?Math.round(s.fen/12):s.cyc==='变额'?s.next.fen:null;
+  s.nextN=s.next&&s.next.d?dn(s.next.d):null});
+/* 未来 30 天（11-21 至 12-20）：预计，不计入任何合计 */
+var UP=SUBS.filter(function(s){return s.nextN&&s.nextN>T0&&s.nextN<=T0+30}).sort(function(a,b){return a.nextN-b.nextN});
+var UPA=UP.filter(function(s){return s.auto&&s.next.k!=='未知'});
+var UPSUM=UPA.reduce(function(t,s){return t+s.next.fen},0);
+var HIKES=SUBS.filter(function(s){return s.hike&&s.hike.some(function(h){return dn(h.d)>=T0-183})});
+var HIKEYR=HIKES.reduce(function(t,s){return t+s.hike.reduce(function(u,h){return u+(h.to-h.from)*12},0)},0);
+function hikePct(h){return Math.round((h.to-h.from)/h.from*1000)/10}
+/* ── 异常（plan §4.4）：2 件来自真实账单，其余演示 ── */
+var INC=[
+ {id:'i1',sev:3,type:'已退仍扣',dom:'订阅',ic:'ghost',t:'爱奇艺黄金会员：已退订，仍扣 ¥25.00',sub:'你 10-12 标了已退订 · 11-12 又扣',found:'2026-11-13 09:00',st:'待处理',src:'demo',subId:'iqiyi',
+  s:'你在 10-12 标了「已退订」，已付的周期到 11-11 结束；<b>11-12 同一商户又扣了 ¥25.00</b>。如果不处理，12-12 预计还会再扣一次。',
+  rel:[['10-12','爱奇艺',2500,'已确认','付费期内最后一次正常扣费'],['11-12','爱奇艺',2500,'已确认','付费期结束后的扣费 · 这件异常']],
+  log:[['10-12 21:40','我','标记「已退订」（在爱奇艺 App 关了自动续费）'],['11-13 09:00','系统','导入「支付宝导出（演示源）」，看到 11-12 扣费 ¥25.00'],['11-13 09:00','规则','「已退仍扣」命中 → 紧急，立即推送到手机'],['11-13 12:31','我','在手机上看了，暂未处理']],
+  rule:['已退仍扣','你标了已退订，且付费期结束后同商户又扣款 → 紧急','近 90 天命中 1 次 · 被标误报 0 次'],
+  acts:[['p','去爱奇艺申请退款','external-link'],['o','标记已处理…','circle-check'],['o','观察到 12-12','eye'],['g','忽略…','eye-off']],
+  why:'「观察到 12-12」：如果那天又扣，这件回到待处理，推送里会写「第 2 次」。'},
+ {id:'i2',sev:2,type:'重复扣费',dom:'钱',ic:'copy',t:'腾讯云 ¥21.50 疑似重复',sub:'与 11-05 已确认那笔同商户同金额',found:'2026-11-20 15:00',st:'待处理',src:'real',
+  s:'待确认的一笔腾讯云 ¥21.50，和 11-05 已确认的那笔商户、金额都相同；待确认那笔<b>缺日期</b>，无法排除是同一笔。你判断之前，它不计入合计。',
+  rel:[['11-05','腾讯云',2150,'已确认','11月腾讯云账单.csv'],['—','腾讯云',2150,'待确认','来源不一致 · 日期缺失 · 这件异常']],
+  log:[['11-20 15:00','系统','导入 11月腾讯云账单.csv'],['11-20 15:00','规则','「重复扣费」命中：同商户同金额、日期缺失 → 注意']],
+  rule:['重复扣费','同商户同金额 7 天内两笔；日期缺失按同月算 → 注意','近 90 天命中 1 次 · 被标误报 0 次'],
+  acts:[['p','是同一笔，标不计入','ban'],['o','两笔都是真的','circle-check'],['o','等下期账单再看','eye'],['g','忽略…','eye-off']],
+  why:'「是同一笔」只把待确认那笔标为不计入，不改 11-05 那笔原账。'},
+ {id:'i3',sev:2,type:'超阈值',dom:'钱',ic:'arrow-up-wide-narrow',t:'腾讯云单笔 ¥1,088.00 超过阈值',sub:'单笔 ≥ ¥500.00（默认阈值）',found:'2026-11-20 15:00',st:'待处理',src:'real',
+  s:'11-01 腾讯云扣了 <b>¥1,088.00</b>，超过单笔阈值 ¥500.00，占本月已确认的 91%。只扣过这一次，还不知道它是月付还是年付。',
+  rel:[['11-01','腾讯云',108800,'已确认','11月腾讯云账单.csv']],
+  log:[['11-20 15:00','系统','导入时启用默认规则「单笔 ≥ ¥500.00」'],['11-20 15:00','规则','命中 → 注意（不单独推送，进 09:00 摘要）']],
+  rule:['超阈值','单笔 ≥ ¥500.00 → 注意','近 90 天命中 1 次 · 阈值可在 设置 › 规则 改'],
+  acts:[['p','知道了，是预期内的','circle-check'],['o','挂到订阅','repeat'],['o','调高阈值…','settings-2'],['g','忽略…','eye-off']],
+  why:'「挂到订阅」后，下一次同额扣费出现时自动判断周期。'},
+ {id:'i4',sev:2,type:'金额突变',dom:'订阅',ic:'zap',t:'电费 ¥186.40，比前 3 期均值高 57.7%',sub:'前 3 期均值 ¥118.20',found:'2026-11-18 10:12',st:'待处理',src:'demo',subId:'power',
+  s:'11-18 电费 <b>¥186.40</b>，8–10 月均值 ¥118.20，高出 57.7%。变额订阅只比较自己的历史，不和别家比。',
+  rel:[['08-18','电费',12280,'已确认',''],['09-18','电费',11450,'已确认',''],['10-18','电费',11730,'已确认',''],['11-18','电费',18640,'已确认','这件异常']],
+  log:[['11-18 10:12','系统','导入「支付宝导出（演示源）」'],['11-18 10:12','规则','「金额突变」命中：≥ 30% → 注意']],
+  rule:['金额突变','某期比前 3 期均值高 ≥ 30% → 注意','近 90 天命中 1 次'],acts:[['p','知道了（天冷开了暖气）','circle-check'],['o','观察下一期','eye'],['g','忽略…','eye-off']],why:''},
+ {id:'i5',sev:2,type:'到期风险',dom:'订阅',ic:'globe',t:'域名 12-08 到期，没开自动续费',sub:'个人博客依赖它',found:'2026-11-08 09:00',st:'待处理',src:'demo',subId:'domain',
+  s:'域名 12-08 到期，没开自动续费；<b>个人博客依赖它</b>，到期后博客打不开，但服务器照常扣费。',
+  rel:[['2025-12-08','域名注册商',7900,'已确认','上一次续费']],log:[['11-08 09:00','规则','「到期风险」：30 天内到期 + 无自动续费 + 有依赖 → 注意']],
+  rule:['到期风险','30 天内到期、无自动续费、且有依赖 → 注意','近 90 天命中 1 次'],acts:[['p','去续费','external-link'],['o','已续，填新到期日…','calendar-days'],['g','忽略…','eye-off']],why:''},
+ {id:'i6',sev:2,type:'来源中断',dom:'钱',ic:'plug',t:'招商信用卡 11 月账单还没导入',sub:'账单日每月 8 日 · 已过 12 天',found:'2026-11-15 09:00',st:'待处理',src:'demo',
+  s:'这个来源每月 8 日出账，上次导入是 10-10。超过「周期 + 7 天」还没有新文件，所以本月合计<b>可能漏了这张卡</b>。',
+  rel:[],log:[['11-15 09:00','规则','「来源中断」：预期周期 + 7 天无新文件 → 注意']],rule:['来源中断','来源超过预期周期 + 7 天无新文件 → 注意','近 90 天命中 1 次'],acts:[['p','导入账单','upload'],['o','这张卡已停用','ban'],['g','忽略…','eye-off']],why:''},
+ {id:'i7',sev:1,type:'水位推算',dom:'设备',ic:'hard-drive',t:'服务器 /data 87%，推算 12-05 到 90%',sub:'按近 30 天趋势推算',found:'2026-11-16 03:00',st:'待处理',src:'demo',
+  s:'/data 用了 87%，近 30 天每天涨约 0.2%，<b>推算</b> 12-05 前后到 90%。推算不是读数，最高只到「提示」。',rel:[],log:[['11-16 03:00','规则','「水位推算」：30 天内会过 90% → 提示']],rule:['水位推算','按近 30 天趋势 30 天内过 90% → 提示','近 90 天命中 1 次'],acts:[['p','知道了','circle-check'],['g','忽略…','eye-off']],why:''},
+ {id:'i8',sev:2,type:'备份过期',dom:'设备',ic:'archive',t:'照片备份 6 天没有成功',sub:'NAS → 服务器 · 上次成功 11-14',found:'2026-11-17 03:00',st:'观察中',until:'2026-11-22',src:'demo',
+  s:'照片从家里 NAS 备份到服务器，上次成功是 11-14 03:00。你选了观察到 11-22：那天还没成功就回到待处理。',rel:[],
+  log:[['11-17 03:00','规则','「备份过期」：超过 3 天无成功 → 注意'],['11-17 08:40','我','观察到 11-22：「NAS 在搬家，周末接回去」']],rule:['备份过期','超过 3 天无成功备份 → 注意','近 90 天命中 1 次'],acts:[['p','现在重试','refresh-cw'],['o','结束观察','eye-off']],why:''},
+ {id:'i9',sev:3,type:'离线',dom:'设备',ic:'cloud-off',t:'腾讯云服务器离线 27 分钟',sub:'11-19 02:14–02:41',found:'2026-11-19 02:29',st:'已处理',closed:'2026-11-19 09:12',src:'demo',
+  s:'02:14 起连续探测失败，02:29 第 3 次失败判为离线并推送；02:41 恢复。',rel:[],log:[['11-19 02:29','规则','连续 3 次失败 → 紧急，推送'],['11-19 02:41','系统','恢复在线'],['11-19 09:12','我','已处理：「厂商维护，已收到通知」']],rule:['离线','连续 3 次探测失败（间隔 5 分钟）→ 紧急','近 90 天命中 1 次'],acts:[],why:''},
+ {id:'i10',sev:1,type:'未知商户',dom:'钱',ic:'store',t:'未知商户「SQ*HZ 8832」¥12.80',sub:'已归为餐饮并建了规则',found:'2026-11-17 20:05',st:'已处理',closed:'2026-11-17 20:40',src:'demo',
+  s:'商户名没有命中任何归类规则。',rel:[],log:[['11-17 20:40','我','归为「餐饮」，并建了规则「SQ*HZ → 餐饮」']],rule:['未知商户','未命中任何归类规则 → 提示','近 90 天命中 1 次'],acts:[],why:''},
+ {id:'i11',sev:1,type:'读数越界',dom:'身体',ic:'heart-pulse',t:'体重 7 天 +1.6 kg',sub:'超过你设的 ±1.5 kg/周',found:'2026-11-08 07:40',st:'已忽略',closed:'2026-11-08 08:02',src:'demo',
+  s:'11-01 71.6 kg → 11-08 73.2 kg。',rel:[],log:[['11-08 08:02','我','忽略，原因：已知情况（假期）']],rule:['读数越界','7 天变化超过你设的 ±1.5 kg → 提示','近 90 天命中 1 次'],acts:[],why:''}
+];
+var INCI={};INC.forEach(function(x){INCI[x.id]=x;x.fn=dn(x.found.slice(0,10));x.cn=x.closed?dn(x.closed.slice(0,10)):null;x.un=x.until?dn(x.until):null;x.isClosed=x.st==='已处理'||x.st==='已忽略'});
+var OPEN=INC.filter(function(x){return x.st==='待处理'});
+/* ── 身体（演示）：Health Connect 读数 ── */
+var WT=[['10-22',72.6],['10-23',72.4],['10-25',72.5],['10-26',72.1],['10-28',72.0],['10-30',71.8],['11-01',71.6],['11-05',72.6],['11-06',73.0],['11-08',73.2],['11-10',72.7],['11-11',72.4],['11-13',72.0],['11-14',71.9],['11-16',71.6],['11-17',71.5],['11-19',71.4],['11-20',71.3]];
+var WTM={};WT.forEach(function(w){WTM[d26(w[0])]=w[1]});
+function avg7(n){var a=[];for(var k=n-6;k<=n;k++)if(WTM[k]!=null)a.push(WTM[k]);return a.length>=3?a.reduce(function(s,v){return s+v},0)/a.length:null}
+var SLP=[['11-06','01:10','08:20'],['11-07','00:35','08:10'],['11-08','02:05','09:40'],['11-09','01:50','09:55'],['11-10','00:20','07:55'],['11-11',null],['11-12','00:45','08:05'],['11-13','23:55','07:40'],['11-14','01:30','08:50'],['11-15','02:20','10:05'],['11-16','01:05','09:10'],['11-17','00:30','08:00'],['11-18',null],['11-19','00:42','08:05']];
+function m21(t){var p=t.split(':');return ((+p[0])*60+(+p[1])-1260+1440)%1440}
+function hm(m){m=Math.round(m);return Math.floor(m/60)+':'+p2(m%60)}
+function clock(m){m=Math.round(m+1260)%1440;return p2(Math.floor(m/60))+':'+p2(m%60)}
+function median(a){a=a.slice().sort(function(x,y){return x-y});var k=a.length>>1;return a.length%2?a[k]:(a[k-1]+a[k])/2}
+var SLPV=SLP.filter(function(s){return s[1]});
+var SLP_DUR=median(SLPV.map(function(s){return m21(s[2])-m21(s[1])})),SLP_BED=median(SLPV.map(function(s){return m21(s[1])}));
+var GYM=[['6月',3],['7月',1],['8月',4],['9月',6],['10月',2],['11月',5,1]],GYMFEE=19900,GYMREF=5000;
+var WATER=[['11-14',1600],['11-15',2100],['11-16',1400],['11-17',null],['11-18',1800],['11-19',2000],['11-20',1200]];
+var LABS=[{n:'总胆固醇',e:'TC',u:'mmol/L',lo:2.8,hi:5.2,v:[5.10,5.35,5.62],dp:2},{n:'尿酸',e:'UA',u:'μmol/L',lo:208,hi:428,v:[418,436,452],dp:0},{n:'空腹血糖',e:'GLU',u:'mmol/L',lo:3.9,hi:6.1,v:[4.9,5.0,5.1],dp:1},{n:'谷丙转氨酶',e:'ALT',u:'U/L',lo:9,hi:50,v:[29,41,38],dp:0},{n:'收缩压',e:'SBP',u:'mmHg',lo:90,hi:139,v:[122,126,128],dp:0}];
+/* ── 饮食（演示）：每周 2 菜 1 汤 ── 2 学会了 · 1 做了还要练 · 0 没做 · -1 本周待做 */
+var COOK=[['08-31',[['番茄炒蛋',2],['青椒肉丝',2],['紫菜蛋花汤',2]]],['09-07',[['鱼香肉丝',1],['蒜蓉西兰花',2],['冬瓜排骨汤',2]]],['09-14',[['宫保鸡丁',2],['手撕包菜',2],['丝瓜蛋汤',0]]],['09-21',[['红烧肉',1],['干锅花菜',0],['番茄牛腩汤',2]]],['09-28',[['可乐鸡翅',0],['地三鲜',0],['玉米排骨汤',0]],'国庆外出'],['10-05',[['糖醋里脊',1],['农家小炒肉',0],['紫菜虾皮汤',0]],'国庆'],['10-12',[['麻婆豆腐',2],['干煸四季豆',1],['酸辣汤',2]]],['10-19',[['回锅肉',2],['清炒时蔬',2],['萝卜丝鲫鱼汤',1]]],['10-26',[['土豆烧鸡块',2],['蚝油生菜',2],['西红柿鸡蛋汤',2]]],['11-02',[['葱爆羊肉',1],['孜然土豆',0],['菌菇汤',2]]],['11-09',[['水煮肉片',1],['醋溜白菜',2],['山药排骨汤',0]]],['11-16',[['可乐鸡翅',2],['地三鲜',-1],['玉米排骨汤',-1]],'本周']];
+var COOKN={2:0,1:0,0:0,'-1':0};COOK.forEach(function(w){w[1].forEach(function(c){COOKN[c[1]]++})});
+var MEALS=[['09-28',2,9,2],['10-05',4,6,3],['10-12',8,3,2],['10-19',7,4,3],['10-26',9,2,2],['11-02',6,5,3],['11-09',7,4,1],['11-16',5,2,1,1]];
+var MEALFEN={home:1640,out:4280,del:3160};
+/* ── 设备（演示）：探测每 5 分钟，连续 3 次失败才算离线 ── */
+var DEVS=[
+ {id:'srv',name:'腾讯云服务器',sub:'博客 · 探针 · 异地备份目标',ic:'server',from:'10-22',up:{'11-19':[98.1,'02:14–02:41 离线 27 分钟'],'11-11':[99.7,'03:05 1 次探测失败（未达离线）']}},
+ {id:'blog',name:'个人博客',sub:'HTTPS · 依赖服务器和域名',ic:'globe',from:'10-22',up:{'11-19':[98.1,'随服务器离线 27 分钟'],'11-11':[99.7,'1 次探测失败（未达离线）']}},
+ {id:'nas',name:'家里 NAS',sub:'照片库 · 局域网探测 · 10-25 起',ic:'hard-drive',from:'10-25',up:{'11-08':[83.3,'14:00–18:00 断电 4 小时'],'11-15':[99.3,'2 次探测失败（未达离线）']}},
+ {id:'mac',name:'MacBook（本机）',sub:'云枢桌面在这台机器上',ic:'laptop',local:'本机不探测'},
+ {id:'phone',name:'手机（Android）',sub:'最后同步 14:52 · 局域网',ic:'smartphone',local:'由同步心跳判断'}];
+DEVS.forEach(function(v){if(v.local)return;var a=[];for(var n=T0-29;n<=T0;n++){if(n<d26(v.from)){continue}var u=v.up[md(n)];a.push(u?u[0]:100)}v.pct=a.reduce(function(s,x){return s+x},0)/a.length;v.days=a.length});
+var DISK=[];(function(){var w=[0,.2,-.1,.15,-.2,.05,.1,-.15,.2,-.05,0,.1,-.2,.15,.05,-.1,.2,-.15,0,.1,-.05,.15,-.2,.1,0,-.1,.2,-.05,.05,0];for(var i=0;i<30;i++)DISK.push([T0-29+i,Math.round((81+6*i/29+w[i])*10)/10])})();
+var DISKFIT=(function(){var n=DISK.length,sx=0,sy=0,sxx=0,sxy=0;DISK.forEach(function(p){var x=p[0]-T0;sx+=x;sy+=p[1];sxx+=x*x;sxy+=x*p[1]});var b=(n*sxy-sx*sy)/(n*sxx-sx*sx),a=(sy-b*sx)/n;return {a:a,b:b,hit:T0+Math.ceil((90-a)/b)}})();
+INCI.i7.t='服务器 /data '+DISK[29][1].toFixed(0)+'%，推算 '+md(DISKFIT.hit)+' 到 90%';
+var BK=[['MacBook · 时光机器','11-20 03:00',0.5],['服务器 · 自动快照','11-18 04:00',2.5],['照片 · NAS → 服务器','11-14 03:00',6.5],['手机 → 桌面 · 同步','今天 14:52',0.01]];
+/* ── 关联：钱 ↔ 生活（只用已确认的钱） ── */
+var SRV_PCT=DEVS[0].pct,CPH=Math.round(8800/(30*24*SRV_PCT/100));
+/* 页面占位：[data-k] 由这份数据填，KPI 与图同源 */
+var K={
+ up30:fmt(UPSUM),up30n:UPA.length+' 笔',hikeYr:fmt(HIKEYR),hikeN:HIKES.length+' 个',open:OPEN.length+' 件',
+ open3:OPEN.filter(function(x){return x.sev===3}).length,openReal:OPEN.filter(function(x){return x.src==='real'}).length,openDemo:OPEN.filter(function(x){return x.src!=='real'}).length,
+ slpDur:hm(SLP_DUR).replace(':',' 小时 ')+' 分',slpBed:clock(SLP_BED),slpN:SLPV.length+' / '+SLP.length+' 晚',
+ wtNow:WT[WT.length-1][1].toFixed(1),wt30:(Math.round((WT[WT.length-1][1]-WT[0][1])*10)/10).toFixed(1).replace('-','−'),wtN:WT.length,
+ cookDone:COOKN[2],cookPract:COOKN[1],cookMiss:COOKN[0],
+ srvPct:SRV_PCT.toFixed(2)+'%',cph:'≈'+fmt(CPH),diskNow:DISK[29][1].toFixed(0)+'%',diskHit:md(DISKFIT.hit)};
+function fillK(){document.querySelectorAll('[data-k]').forEach(function(el){var v=K[el.dataset.k];if(v!=null)el.innerHTML=v})}
+window.PAGE=function(){fillK();if(window.PG)window.PG()};
+/* ══ v6 图表 ══ */
+function addMonth(s){var y=+s.slice(0,4),m=+s.slice(5,7)+1;if(m>12){m=1;y++}return y+'-'+p2(m)+'-'+s.slice(8,10)}
+document.addEventListener('click',function(e){var h=e.target.closest&&e.target.closest('[data-href]');if(h)location.href=h.dataset.href});
+function monthGrid(X,x0,x1,y0,y1,ly){var s='',y=+dsx(x0).slice(0,4),m=+dsx(x0).slice(5,7);for(var k=0;k<40;k++){var n=dn(y+'-'+p2(m)+'-01');if(n>x1)break;if(n>=x0){var xx=Math.round(X(n))+.5;s+='<line class="g-vgrid" x1="'+xx+'" x2="'+xx+'" y1="'+y0+'" y2="'+y1+'"/><text class="g-ax" x="'+(xx+5)+'" y="'+ly+'">'+(m===1?'27年':'')+m+'月</text>'}m++;if(m>12){m=1;y++}}return s}
+/* C12 生命周期泳道：左实际、右预计；真实 c4 / 演示 c1；已退仍扣 negative 三角；需手动续 warning 方块；周期未知「?」 */
+R.swim=function(el,o){
+  var list=o.ids?o.ids.map(function(id){return SUB[id]}):SUBS,m=!!o.m,W=Math.max(300,el.clientWidth),LW=o.lw!=null?o.lw:210,RH=o.rh||32,AX=24,PR=o.pr!=null?o.pr:64;
+  var x0=dn(o.from||'2026-06-01'),x1=dn(o.to||'2027-01-31'),pw=W-LW-PR,H=AX+list.length*RH+4,lite=pw<440;
+  function X(n){return LW+(Math.max(x0,Math.min(x1,n))-x0)/(x1-x0)*pw}
+  var xt=Math.round(X(T0))+.5,s='<defs><pattern id="hatch" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.4" height="4" style="fill:var(--c3)"/></pattern></defs>';
+  s+='<rect class="g-futbg" x="'+xt+'" y="'+(AX-6)+'" width="'+r1(LW+pw-xt+PR-8)+'" height="'+(H-AX+6)+'" rx="4"/>';
+  s+=monthGrid(X,x0,x1,AX-6,H,12);
+  list.forEach(function(sb,i){
+    var y=AX+i*RH+RH/2,g='',st=dn(sb.start),a=Math.max(st,x0);
+    g+='<rect class="g-hit" x="0" y="'+r1(y-RH/2)+'" width="'+W+'" height="'+RH+'"'+(sb.href?' data-href="'+sb.href+'" style="cursor:pointer"':'')+tipAttr(sb.name+'|'+sb.st+(sb.href?' · 点开看详情':'')+'|'+(sb.note||(sb.src==='real'?'真实':'演示')))+'/>';
+    if(LW>0){g+='<use href="#i-'+sb.ic+'" x="2" y="'+r1(y-8)+'" width="16" height="16" class="ic" style="color:var(--muted-foreground)"/><text class="g-lbl2" x="26" y="'+r1(y+4.5)+'">'+esc(m?sb.short:sb.name)+'</text>';
+      if(!m)g+='<text class="g-sub" x="'+(LW-16)+'" y="'+r1(y+4)+'" text-anchor="end"'+(sb.src!=='demo'?' style="fill:var(--c4)"':'')+'>'+(sb.src==='real'?'真实':sb.src==='mix'?'含真实':'演示')+'</text>'}
+    if(sb.trial){var tf=dn(sb.trial.from),tt=dn(sb.trial.to);
+      g+='<rect x="'+r1(X(tf))+'" y="'+r1(y-4)+'" width="'+r1(Math.max(3,X(tt)-X(tf)))+'" height="8" rx="2" fill="url(#hatch)" style="stroke:var(--c3)" stroke-width="1"/><line class="g-lifef" x1="'+r1(X(tt))+'" x2="'+r1(X(x1))+'" y1="'+y+'" y2="'+y+'"/><text class="g-sub" x="'+r1(X(tf)-4)+'" y="'+r1(y+4)+'" text-anchor="end">试用</text>'}
+    else if(sb.cancel){var cn=dn(sb.cancel),pt=dn(sb.paidTo);
+      if(cn>x0)g+='<line class="g-life" x1="'+r1(X(a))+'" x2="'+r1(X(cn))+'" y1="'+y+'" y2="'+y+'"/>';
+      g+='<line class="g-life2" x1="'+r1(X(cn)+4)+'" x2="'+r1(X(pt))+'" y1="'+y+'" y2="'+y+'"/><line x1="'+r1(X(cn))+'" x2="'+r1(X(cn))+'" y1="'+(y-8)+'" y2="'+(y+8)+'" style="stroke:var(--foreground)" stroke-width="1.5"'+tipAttr(md(cn)+' 你标了已退订|已付到 '+md(pt)+'|之后同商户再扣 = 已退仍扣')+'/>'+(lite?'':'<text class="g-sub" x="'+r1(X(cn)+4)+'" y="'+r1(y-7)+'">已退订</text>')}
+    else if(sb.cyc==='?')g+='<line class="g-lifef" x1="'+r1(X(st))+'" x2="'+r1(X(sb.nextN))+'" y1="'+y+'" y2="'+y+'"/>';
+    else{g+='<line class="g-life" x1="'+r1(X(a))+'" x2="'+r1(X(T0))+'" y1="'+y+'" y2="'+y+'"/><line class="g-lifef" x1="'+r1(X(T0))+'" x2="'+r1(X(sb.auto?x1:sb.nextN))+'" y1="'+y+'" y2="'+y+'"/>'}
+    sb.ch.forEach(function(c){var n=dn(c.d);if(n<x0||n>x1)return;var x=X(n),t=md(n)+' '+sb.name+'|'+fmt(c.fen)+'|'+(c.real?'已确认 · 真实（11月腾讯云账单.csv）':'已确认 · 演示')+(c.ghost?' · 付费期结束后又扣':'')+(c.jump?' · 比前 3 期均值高 57.7%':'');
+      if(c.ghost)g+='<path class="g-neg-f" d="M'+r1(x)+' '+r1(y-6.5)+'L'+r1(x+6)+' '+r1(y+5)+'H'+r1(x-6)+'Z"'+tipAttr(t)+'/><text class="g-sub" x="'+r1(x)+'" y="'+r1(y-10)+'" text-anchor="middle" style="fill:var(--state-negative);font-weight:500">已退仍扣</text>';
+      else if(sb.cyc==='变额'){var hh=Math.max(4,c.fen/20000*20);g+='<rect class="'+(c.jump?'g-warn-f':'g-c1')+'" x="'+r1(x-3)+'" y="'+r1(y+6-hh)+'" width="6" height="'+r1(hh)+'" rx="1"'+tipAttr(t)+'/>'}
+      else g+='<circle class="'+(c.real?'g-pt4':'g-pt1')+'" cx="'+r1(x)+'" cy="'+y+'" r="'+(c.real?4.5:3.5)+'"'+tipAttr(t)+'/>'});
+    (sb.hike||[]).forEach(function(h){var n=dn(h.d);if(n>=x0)g+='<text class="g-neg" x="'+r1(X(n))+'" y="'+r1(y-7)+'" text-anchor="middle" style="font-size:11px;font-weight:500">↑'+hikePct(h)+'%</text>'});
+    if(sb.nextN){var k=sb.next.k,nx=X(sb.nextN);
+      if(sb.nextN>x1)g+='<text class="g-sub" x="'+r1(LW+pw+6)+'" y="'+r1(y+4)+'">'+dsx(sb.nextN).slice(0,7)+'</text>';
+      else if(k==='未知')g+='<circle class="g-q" cx="'+r1(nx)+'" cy="'+y+'" r="7"'+tipAttr(md(sb.nextN)+' '+sb.name+'|周期未知|只扣过一次，不预计下次；如果是月付，这天会再扣 ¥1,088.00')+'/><text class="g-qt" x="'+r1(nx)+'" y="'+r1(y+3.5)+'" text-anchor="middle">?</text>';
+      else if(k==='手动')g+='<rect class="g-wsq" x="'+r1(nx-5)+'" y="'+r1(y-5)+'" width="10" height="10" rx="1"'+tipAttr(md(sb.nextN)+' '+sb.name+'|到期 · 需手动续 '+fmt(sb.next.fen)+'|没开自动续费，博客依赖它')+'/><text class="g-sub" x="'+r1(nx+9)+'" y="'+r1(y+4)+'" style="fill:var(--state-warning)">需手动续</text>';
+      else{var nn=sb.nextN,c=0;while(nn<=x1&&c<4){var fx=X(nn),ft=md(nn)+' '+sb.name+'|'+(sb.cyc==='变额'?'约 '+yen0(sb.next.lo)+'–'+yen0(sb.next.hi)+'（近 3 期均值 '+fmt(sb.next.fen)+'）':fmt(sb.next.fen))+'|'+(c===0&&k!=='预计'?k:'预计')+' · 不计入合计';
+          g+='<circle class="'+(k==='若不处理'?'g-ptn':'g-ptf')+'" cx="'+r1(fx)+'" cy="'+y+'" r="3.5"'+tipAttr(ft)+'/>';
+          if(c===0&&k==='试用转正')g+='<text class="g-sub" x="'+r1(fx+7)+'" y="'+r1(y-6)+'" style="fill:var(--state-warning);font-weight:500">'+md(nn)+' 转正 '+fmt(sb.fen)+'/月</text>';
+          if(c===0&&k==='若不处理')g+='<text class="g-sub" x="'+r1(fx+7)+'" y="'+r1(y-6)+'" style="fill:var(--state-negative)">若不处理</text>';
+          if(sb.cyc!=='月'&&sb.cyc!=='变额')break;nn=dn(addMonth(dsx(nn)));c++}}}
+    s+='<g>'+g+'</g>'});
+  s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+(AX-6)+'" y2="'+H+'"/>'+(lite?'':'<text class="g-todayt" x="'+xt+'" y="'+(H+14)+'" text-anchor="middle">今天 11-20</text>');
+  el.innerHTML=svgWrap(W,H+(lite?0:18),s)};
+/* C13 未来 30 天扣费条：全是预计（虚线框），不计入合计 */
+R.upcoming=function(el,o){
+  var W=Math.max(280,el.clientWidth),H=o.h||120,AX=20,T=22,N=30,cw=W/N,bw=Math.max(6,Math.min(16,cw*.56)),base=H,s='',mx=20000,by={};
+  UP.forEach(function(sb){(by[sb.nextN]=by[sb.nextN]||[]).push(sb)});
+  function hh(f){return Math.max(5,Math.min(1,f/mx)*(base-T))}
+  var g1=Math.round(base-hh(10000))+.5;s+='<line class="g-grid" x1="0" x2="'+W+'" y1="'+g1+'" y2="'+g1+'"/><text class="g-ax num" x="0" y="'+(g1-4)+'">¥100</text><line class="g-base" x1="0" x2="'+W+'" y1="'+(base+.5)+'" y2="'+(base+.5)+'"/>';
+  for(var i=1;i<=N;i++){var n=T0+i,x=cw*(i-.5),L=by[n];
+    if(md(n)==='12-01'){var gx=Math.round(cw*(i-1))+.5;s+='<line class="g-vgrid" x1="'+gx+'" x2="'+gx+'" y1="'+T+'" y2="'+base+'"/>'}
+    if(L){var yb=base,tot=0,tips=[];
+      L.forEach(function(sb){var k=sb.next.k;
+        if(k==='未知'){s+='<circle class="g-q" cx="'+r1(x)+'" cy="'+r1(base-12)+'" r="7"/><text class="g-qt" x="'+r1(x)+'" y="'+r1(base-8.5)+'" text-anchor="middle">?</text>';tips.push(sb.name+' · 周期未知，不预计');return}
+        var h=hh(sb.next.fen),cls=k==='手动'?'g-wsq':k==='若不处理'?'g-nbar':'g-fbar';
+        s+='<rect class="'+cls+'" x="'+r1(x-bw/2+.5)+'" y="'+r1(yb-h+.5)+'" width="'+r1(bw-1)+'" height="'+r1(h-1)+'" rx="2"/>';yb-=h+2;if(k!=='手动')tot+=sb.next.fen;
+        tips.push(sb.name+' '+(sb.cyc==='变额'?'约 ':'')+fmt(sb.next.fen)+' · '+(k==='手动'?'需手动续，不会自动扣':k))});
+      if(tot&&!o.m)s+='<text class="g-lbl num" x="'+r1(x)+'" y="'+r1(yb-3)+'" text-anchor="middle">'+yen0(tot)+'</text>';
+      else if(L[0].next.k==='手动')s+='<text class="g-sub" x="'+r1(x)+'" y="'+r1(yb-3)+'" text-anchor="middle" style="fill:var(--state-warning)">手动</text>';
+      s+='<rect class="g-hit" x="'+r1(cw*(i-1))+'" y="0" width="'+r1(cw)+'" height="'+(H+AX)+'"'+tipAttr(md(n)+' '+wkd(n)+'|'+tips.join('|'))+'/>'}
+    if(i===1||i===8||i===15||i===22||i===29||(md(n)==='12-01'&&!o.m))s+='<text class="g-ax num" x="'+(i===1?0:r1(x))+'" y="'+(base+15)+'" text-anchor="'+(i===1?'start':'middle')+'"'+(md(n)==='12-01'?' data-now="1"':'')+'>'+md(n)+'</text>'}
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C14 价格台阶：台阶 c1；涨价处标 +¥ 与 +%；年付折月做参考线；今天之后虚线 */
+R.price=function(el,o){
+  var sb=SUB[o.id||'tx88'],W=Math.max(300,el.clientWidth),H=o.h||190,AX=20,L=44,Rr=118,T=14,x0=dn('2026-03-01'),x1=dn('2027-02-28'),pw=W-L-Rr,base=H,ymax=12000,s='';
+  function X(n){return L+(n-x0)/(x1-x0)*pw}function Y(f){return base-f/ymax*(base-T)}
+  [0,6000,12000].forEach(function(g,i){var yy=Math.round(Y(g))+.5;s+='<line class="'+(i?'g-grid':'g-base')+'" x1="'+L+'" x2="'+(L+pw)+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(i?yen0(g):'0')+'</text>'});
+  var yr=Math.round(Y(Math.round(sb.yr/12)))+.5;s+='<line class="g-ref" x1="'+L+'" x2="'+(L+pw)+'" y1="'+yr+'" y2="'+yr+'"/><text class="g-reft" x="'+(L+pw+8)+'" y="'+(yr+4)+'">年付折月 '+fmt(Math.round(sb.yr/12))+'</text><text class="g-sub" x="'+(L+pw+8)+'" y="'+(yr+18)+'">报价为演示</text>';
+  var ch=sb.ch,p='M'+r1(X(dn(ch[0].d)))+' '+r1(Y(ch[0].fen)),cur=ch[0].fen;
+  ch.forEach(function(c,i){if(!i)return;var x=r1(X(dn(c.d)));p+='H'+x;if(c.fen!==cur){p+='V'+r1(Y(c.fen));cur=c.fen}});
+  p+='H'+r1(X(T0));s+='<path class="g-ln1" d="'+p+'"/><path class="g-lifef" style="fill:none" d="M'+r1(X(T0))+' '+r1(Y(cur))+'H'+r1(X(x1))+'"/>';
+  (sb.hike||[]).forEach(function(h){var x=X(dn(h.d));s+='<text class="g-neg" x="'+r1(x-6)+'" y="'+r1(Y(h.to)-12)+'" text-anchor="end" style="font-size:12px;font-weight:500">↑ +'+fmt(h.to-h.from)+'（+'+hikePct(h)+'%）</text><text class="g-sub" x="'+r1(x-6)+'" y="'+r1(Y(h.to)+2)+'" text-anchor="end">'+md(dn(h.d))+' 起 · 演示</text>'});
+  ch.forEach(function(c){var n=dn(c.d);s+='<circle class="'+(c.real?'g-pt4':'g-pt1')+'" cx="'+r1(X(n))+'" cy="'+r1(Y(c.fen))+'" r="'+(c.real?4.5:3)+'"'+tipAttr(md(n)+' 扣费|'+fmt(c.fen)+'|'+(c.real?'已确认 · 真实（11月腾讯云账单.csv）':'已确认 · 演示'))+'/>'});
+  var nx=X(sb.nextN);s+='<circle class="g-ptf" cx="'+r1(nx)+'" cy="'+r1(Y(sb.next.fen))+'" r="4"'+tipAttr(md(sb.nextN)+' 下次扣费|'+fmt(sb.next.fen)+'|预计 · 不计入合计')+'/><text class="g-sub" x="'+r1(nx+7)+'" y="'+r1(Y(sb.next.fen)-8)+'" style="fill:var(--state-info)">'+md(sb.nextN)+' 预计</text>';
+  s+='<text class="g-lbl" x="'+(L+pw+8)+'" y="'+r1(Y(cur)+4)+'">现价 '+fmt(cur)+'/月</text>';
+  var xt=Math.round(X(T0))+.5;s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+T+'" y2="'+base+'"/><text class="g-todayt" x="'+(xt+5)+'" y="'+(T+8)+'">今天</text>';
+  var y=2026,m=3;for(var k=0;k<12;k++){var n=dn(y+'-'+p2(m)+'-01');s+='<text class="g-ax" x="'+r1(X(n+14))+'" y="'+(base+15)+'" text-anchor="middle">'+(m===1?'27年1':m)+'月</text>';m++;if(m>12){m=1;y++}}
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C15 年付 / 月付累计：月付阶梯 c1，年付一次付清 c4；交叉处标「持平」 */
+R.cross=function(el,o){
+  var sb=SUB.tx88,mf=sb.fen,yf=sb.yr,W=Math.max(260,el.clientWidth),H=o.h||190,AX=20,L=48,Rr=118,T=14,pw=W-L-Rr,base=H,ymax=120000,s='';
+  function X(k){return L+(k-1)/11*pw}function Y(f){return base-f/ymax*(base-T)}
+  [0,60000,120000].forEach(function(g,i){var yy=Math.round(Y(g))+.5;s+='<line class="'+(i?'g-grid':'g-base')+'" x1="'+L+'" x2="'+(L+pw)+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(L-8)+'" y="'+(yy+4)+'" text-anchor="end">'+(i?yen0(g):'0')+'</text>'});
+  var p='M'+r1(X(1))+' '+r1(Y(mf));for(var k=2;k<=12;k++)p+='H'+r1(X(k))+'V'+r1(Y(mf*k));
+  s+='<path class="g-ln1" d="'+p+'"/><path class="g-ln4" d="M'+r1(X(1))+' '+r1(Y(yf))+'H'+r1(X(12))+'"/><circle class="g-pt4" cx="'+r1(X(1))+'" cy="'+r1(Y(yf))+'" r="3.5"/>';
+  var kc=Math.ceil(yf/mf);s+='<circle cx="'+r1(X(kc))+'" cy="'+r1(Y(yf))+'" r="5" style="fill:var(--card);stroke:var(--foreground)" stroke-width="1.5"/><text class="g-lbl" x="'+r1(X(kc)-10)+'" y="'+r1(Y(yf)-10)+'" text-anchor="end">第 '+kc+' 个月持平</text>';
+  s+='<text class="g-lbl num" x="'+(L+pw+8)+'" y="'+r1(Y(mf*12)+4)+'">月付 '+fmt(mf*12)+'</text><text class="g-lbl num" x="'+(L+pw+8)+'" y="'+r1(Y(yf)+4)+'" style="fill:var(--c4)">年付 '+fmt(yf)+'</text>';
+  for(k=1;k<=12;k++)s+='<rect class="g-hit" x="'+r1(X(k)-pw/22)+'" y="0" width="'+r1(pw/11)+'" height="'+(H+AX)+'"'+tipAttr('用满第 '+k+' 个月|月付累计 '+fmt(mf*k)+'|年付 '+fmt(yf)+' · '+(mf*k>yf?'年付省 '+fmt(mf*k-yf):mf*k===yf?'持平':'月付少花 '+fmt(yf-mf*k)))+'/>';
+  [1,4,7,10,12].forEach(function(k){s+='<text class="g-ax" x="'+r1(X(k))+'" y="'+(base+15)+'" text-anchor="middle">'+(k===1?'第 1 月':k)+'</text>'});
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C16 依赖图：上游 → 本订阅 → 下游；有风险的节点 warning 描边 */
+var DEPN=[{id:'dom',c:0,r:0,ic:'globe',t:'域名 · 个人博客',s:'12-08 到期 · 需手动续',risk:1,tip:'域名 · 个人博客|12-08 到期 · 没开自动续费|过期 → 博客打不开，服务器照常扣费'},{id:'acct',c:0,r:1,ic:'key-round',t:'腾讯云账号',s:'付款方式 · 实名',tip:'腾讯云账号|账号停用 → 这台服务器一起停'},{id:'nas',c:0,r:2,ic:'hard-drive',t:'家里 NAS',s:'照片库 · 见「设备」',tip:'家里 NAS|备份的源头'},{id:'me',c:1,r:1,ic:'cloud',t:'腾讯云 · 每月 3 日',s:'本订阅 · ¥88.00/月',me:1,tip:'本订阅|它停了 → 右边 3 项一起停'},{id:'blog',c:2,r:0,ic:'globe',t:'个人博客',s:'要域名 + 服务器',tip:'个人博客|同时依赖域名和这台服务器'},{id:'probe',c:2,r:1,ic:'activity',t:'状态探针',s:'探测 NAS 与博客',tip:'状态探针|设备页的在线率来自它'},{id:'bk',c:2,r:2,ic:'archive',t:'照片异地备份',s:'NAS → 服务器',tip:'照片异地备份|这台服务器是备份目标'}];
+var DEPE=[['acct','me'],['me','blog'],['me','probe'],['me','bk'],['dom','blog',1],['nas','bk']];
+R.deps=function(el,o){
+  var W=Math.max(300,el.clientWidth),NW=Math.min(188,(W-64)/3),NH=48,RG=14,H=3*NH+2*RG+4,cx=[0,(W-NW)/2,W-NW],s='',P={};
+  DEPN.forEach(function(n){P[n.id]={x:cx[n.c],y:2+n.r*(NH+RG)}});
+  DEPE.forEach(function(e){var a=P[e[0]],b=P[e[1]],x1=a.x+NW,y1=a.y+NH/2,x2=b.x,y2=b.y+NH/2,mx=(x1+x2)/2;s+='<path class="g-edge'+(e[2]?' risk':'')+'" d="M'+r1(x1)+' '+r1(y1)+'C'+r1(mx)+' '+r1(y1)+' '+r1(mx)+' '+r1(y2)+' '+r1(x2-3)+' '+r1(y2)+'"/><circle cx="'+r1(x2-2)+'" cy="'+r1(y2)+'" r="2.5" style="fill:var(--'+(e[2]?'state-warning':'ring')+')"/>'});
+  DEPN.forEach(function(n){var p=P[n.id];s+='<g'+tipAttr(n.tip)+'><rect class="g-node'+(n.me?' me':'')+(n.risk?' risk':'')+'" x="'+r1(p.x+.5)+'" y="'+r1(p.y+.5)+'" width="'+r1(NW-1)+'" height="'+(NH-1)+'" rx="8"/><use href="#i-'+n.ic+'" x="'+r1(p.x+12)+'" y="'+r1(p.y+16)+'" width="16" height="16" class="ic" style="color:var(--'+(n.me?'foreground':'muted-foreground')+')"/><text class="g-lbl2" x="'+r1(p.x+36)+'" y="'+r1(p.y+21)+'" style="font-size:13px">'+n.t+'</text><text class="g-sub" x="'+r1(p.x+36)+'" y="'+r1(p.y+37)+'"'+(n.risk?' style="fill:var(--state-warning)"':'')+'>'+n.s+'</text></g>'});
+  el.innerHTML=svgWrap(W,H,s)};
+/* C17 异常时间线：30 天 × 5 个域；紧急三角 / 注意实心圆 / 提示空心圆；关闭的画灰色空心并连到关闭日；观察中虚线到复查日 */
+R.inc=function(el,o){
+  var W=Math.max(300,el.clientWidth),LW=40,RH=o.rh||22,AX=20,PR=10,x0=T0-29,x1=T0+7,lanes=['钱','订阅','设备','身体','饮食'],H=AX+lanes.length*RH+2,pw=W-LW-PR,cell=pw/(x1-x0+1),s='';
+  function X(n){return LW+(n-x0+.5)*cell}
+  var xt=Math.round(X(T0)+cell/2)+.5;s+='<rect class="g-futbg" x="'+xt+'" y="'+(AX-4)+'" width="'+r1(LW+pw-xt)+'" height="'+(H-AX+4)+'" rx="4"/>';
+  lanes.forEach(function(l,i){var y=Math.round(AX+i*RH+RH/2)+.5;s+='<text class="g-ax" x="0" y="'+(y+4)+'">'+l+'</text><line class="g-grid" x1="'+LW+'" x2="'+(LW+pw)+'" y1="'+y+'" y2="'+y+'"/>';
+    if(!INC.some(function(x){return x.dom===l}))s+='<text class="g-sub" x="'+r1(LW+pw*.4)+'" y="'+(y+4)+'" text-anchor="middle" style="paint-order:stroke;stroke:var(--card);stroke-width:5px">30 天无异常</text>'});
+  [x0,x0+7,x0+14,x0+21,T0,x1].forEach(function(n){s+='<text class="g-ax num" x="'+r1(X(n))+'" y="12" text-anchor="middle"'+(n===T0?' data-now="1"':'')+'>'+(n===T0?'今天':md(n))+'</text>'});
+  var cnt={};
+  INC.forEach(function(x){var li=lanes.indexOf(x.dom),y=AX+li*RH+RH/2,key=li+'_'+x.fn,k=cnt[key]=(cnt[key]||0)+1,cx=X(x.fn)+(k-1)*10*(k%2?1:-1),g='';
+    if(x.isClosed&&x.cn>x.fn)g+='<line x1="'+r1(cx)+'" x2="'+r1(X(x.cn))+'" y1="'+y+'" y2="'+y+'" style="stroke:var(--c3)" stroke-width="2"/>';
+    if(x.un)g+='<line x1="'+r1(cx)+'" x2="'+r1(X(x.un))+'" y1="'+y+'" y2="'+y+'" style="stroke:var(--state-info)" stroke-width="1.5" stroke-dasharray="3 2"/><line x1="'+r1(X(x.un))+'" x2="'+r1(X(x.un))+'" y1="'+(y-5)+'" y2="'+(y+5)+'" style="stroke:var(--state-info)" stroke-width="1.5"/>';
+    if(x.isClosed)g+='<circle cx="'+r1(cx)+'" cy="'+y+'" r="4" style="fill:var(--card);stroke:var(--c3)" stroke-width="1.5"/>';
+    else if(x.sev===3)g+='<path class="g-neg-f" d="M'+r1(cx)+' '+r1(y-6)+'L'+r1(cx+5.5)+' '+r1(y+4.5)+'H'+r1(cx-5.5)+'Z"/>';
+    else if(x.sev===2)g+='<circle cx="'+r1(cx)+'" cy="'+y+'" r="4.5" style="fill:var(--state-warning)"/>';
+    else g+='<circle cx="'+r1(cx)+'" cy="'+y+'" r="4" style="fill:var(--card);stroke:var(--state-neutral)" stroke-width="1.5"/>';
+    g+='<rect class="g-hit" x="'+r1(cx-8)+'" y="'+r1(y-9)+'" width="16" height="18"/>';
+    s+='<g data-inc="'+x.id+'" style="cursor:pointer"'+tipAttr(x.found.slice(5)+' · '+SEVN[x.sev]+' · '+x.type+'|'+x.t+'|'+x.st+(x.un?' · '+md(x.un)+' 复查':'')+(x.src==='real'?' · 真实':' · 演示'))+'>'+g+'</g>'});
+  s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+(AX-4)+'" y2="'+H+'"/>';
+  el.innerHTML=svgWrap(W,H,s)};
+/* C18 体重点 + 7 日均线：没称的日子不画；窗口内 <3 次读数就断线；目标区间淡色带 */
+R.weight=function(el,o){
+  var m=!!o.m,W=Math.max(260,el.clientWidth),H=o.h||190,AX=20,L=36,Rr=m?52:96,T=10,x0=T0-29,pw=W-L-Rr,base=H,lo=67,hi=74,s='',cell=pw/30;
+  function X(n){return L+(n-x0+.5)*cell}function Y(v){return base-(v-lo)/(hi-lo)*(base-T)}
+  s+='<rect class="g-band" x="'+L+'" y="'+r1(Y(70))+'" width="'+r1(pw)+'" height="'+r1(Y(68)-Y(70))+'" rx="3"/>';
+  [68,70,72,74].forEach(function(g){var yy=Math.round(Y(g))+.5;s+='<line class="g-grid" x1="'+L+'" x2="'+(L+pw)+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(L-6)+'" y="'+(yy+4)+'" text-anchor="end">'+g+'</text>'});
+  if(!m)s+='<text class="g-sub" x="'+(L+pw+8)+'" y="'+r1(Y(69)+4)+'">目标 68–70</text>';
+  var p='',n;for(n=x0;n<=T0;n++){var a=avg7(n);if(a==null){p+=' ';continue}p+=(p===''||p.slice(-1)===' '?'M':'L')+r1(X(n))+' '+r1(Y(a))}
+  s+='<path class="g-ln4" d="'+p.replace(/ M/g,'M').trim()+'"/>';
+  WT.forEach(function(w){var k=d26(w[0]);s+='<circle class="g-pt1" cx="'+r1(X(k))+'" cy="'+r1(Y(w[1]))+'" r="'+(m?2.5:3)+'"/>'});
+  var last=WT[WT.length-1];s+='<text class="g-lbl num" x="'+(L+pw+8)+'" y="'+r1(Y(last[1])+4)+'">'+last[1].toFixed(1)+' kg</text>';
+  var xt=Math.round(X(T0))+.5;s+='<line class="g-today" x1="'+xt+'" x2="'+xt+'" y1="'+T+'" y2="'+base+'"/>';
+  [x0,x0+10,x0+20,T0].forEach(function(k){s+='<text class="g-ax num" x="'+r1(X(k))+'" y="'+(base+15)+'" text-anchor="middle"'+(k===T0?' data-now="1"':'')+'>'+(k===T0?'今天':md(k))+'</text>'});
+  for(n=x0;n<=T0;n++){var v=WTM[n],a7=avg7(n);s+='<rect class="g-hit" x="'+r1(X(n)-cell/2)+'" y="0" width="'+r1(cell)+'" height="'+(H+AX)+'"'+tipAttr(md(n)+' '+wkd(n)+'|'+(v!=null?v.toFixed(1)+' kg · 体脂秤 · 演示':'没称 · 不画点、不插值')+'|7 日均线 '+(a7!=null?a7.toFixed(2)+' kg':'窗口内读数 <3，断开'))+'/>'}
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C19 作息带：每晚一行，21:00 → 次日 11:00；没记录画虚线框 */
+R.sleep=function(el,o){
+  var m=!!o.m,rows=o.n?SLP.slice(-o.n):SLP,W=Math.max(260,el.clientWidth),LW=m?46:72,RW=m?38:50,RH=o.rh||(m?20:21),AX=20,H=AX+rows.length*RH,pw=W-LW-RW,s='';
+  function X(min){return LW+min/840*pw}
+  s+='<rect class="g-band" x="'+r1(X(150))+'" y="'+(AX-2)+'" width="'+r1(X(630)-X(150))+'" height="'+(H-AX+2)+'" rx="3"/>';
+  for(var h=0;h<=840;h+=120){var xx=Math.round(X(h))+.5;s+='<line class="g-vgrid" x1="'+xx+'" x2="'+xx+'" y1="'+(AX-4)+'" y2="'+H+'"/><text class="g-ax num" x="'+xx+'" y="12" text-anchor="middle">'+clock(h).slice(0,2)+'</text>'}
+  var xb=Math.round(X(SLP_BED))+.5;s+='<line class="g-ref" x1="'+xb+'" x2="'+xb+'" y1="'+(AX-4)+'" y2="'+H+'"/>';
+  rows.forEach(function(r,i){var y=AX+i*RH,n=d26(r[0]),lab=m?r[0].slice(3):r[0]+' '+wkd(n).slice(1);
+    s+='<text class="g-ax num" x="0" y="'+(y+RH/2+4)+'">'+lab+'</text>';
+    if(!r[1]){s+='<rect class="g-out2" x="'+r1(X(150))+'" y="'+(y+4)+'" width="'+r1(X(630)-X(150))+'" height="'+(RH-8)+'" rx="3"/><text class="g-sub" x="'+r1(X(390))+'" y="'+(y+RH/2+4)+'" text-anchor="middle">无记录</text><text class="g-sub" x="'+(W-RW+6)+'" y="'+(y+RH/2+4)+'">—</text>';return}
+    var a=m21(r[1]),b=m21(r[2]);s+='<rect class="g-c1" x="'+r1(X(a))+'" y="'+(y+5)+'" width="'+r1(X(b)-X(a))+'" height="'+(RH-10)+'" rx="3"'+tipAttr(r[0]+' 那晚|'+r[1]+' → '+r[2]+'|睡了 '+hm(b-a)+' · 手表 · 演示')+'/><text class="g-ax num" x="'+(W-RW+6)+'" y="'+(y+RH/2+4)+'" style="fill:var(--foreground)">'+hm(b-a)+'</text>'});
+  s+='<text class="g-reft" x="'+(xb+4)+'" y="'+(H+14)+'">入睡中位 '+clock(SLP_BED)+'</text>';
+  el.innerHTML=svgWrap(W,H+18,s)};
+/* C21 每次成本：月费 ÷ 出勤，单次票价做参考线；本月进行中画虚框 */
+R.cpv=function(el,o){
+  var m=!!o.m,W=Math.max(240,el.clientWidth),H=o.h||150,AX=34,T=20,n=GYM.length,gap=m?10:18,L=0,Rr=m?0:88,pw=W-L-Rr,bw=Math.min(44,(pw-gap*(n-1))/n),base=H,ymax=20000,s='';
+  function Y(f){return base-Math.min(f,ymax)/ymax*(base-T)}
+  var yr=Math.round(Y(GYMREF))+.5;s+='<line class="g-base" x1="0" x2="'+(L+pw)+'" y1="'+(base+.5)+'" y2="'+(base+.5)+'"/><line class="g-ref" x1="0" x2="'+(L+pw)+'" y1="'+yr+'" y2="'+yr+'"/>';
+  if(!m)s+='<text class="g-reft" x="'+(L+pw+8)+'" y="'+(yr+4)+'">单次票价</text><text class="g-reft num" x="'+(L+pw+8)+'" y="'+(yr+18)+'">'+fmt(GYMREF)+'</text>';
+  GYM.forEach(function(g,i){var x=L+i*(bw+gap),f=Math.round(GYMFEE/g[1]),y=Y(f),cls=g[2]?'g-now':'g-c1';
+    s+=(g[2]?'<rect class="g-now" x="'+r1(x+.5)+'" y="'+r1(y)+'" width="'+r1(bw-1)+'" height="'+r1(base-y)+'" rx="2"/>':'<path class="g-c1" d="'+bar(x,y,bw,base-y)+'"/>');
+    s+='<text class="g-lbl num" x="'+r1(x+bw/2)+'" y="'+r1(y-6)+'" text-anchor="middle">'+(m?yen0(f):'≈'+fmt(f))+'</text>';
+    s+='<text class="g-ax" x="'+r1(x+bw/2)+'" y="'+(base+15)+'" text-anchor="middle"'+(g[2]?' data-now="1"':'')+'>'+g[0]+'</text><text class="g-sub" x="'+r1(x+bw/2)+'" y="'+(base+29)+'" text-anchor="middle">'+g[1]+' 次</text>';
+    s+='<rect class="g-hit" x="'+r1(x-gap/2)+'" y="0" width="'+r1(bw+gap)+'" height="'+(H+AX)+'"'+tipAttr(g[0]+(g[2]?'（进行中，截至今天）':'')+'|每次 ≈'+fmt(f)+'|月卡 '+fmt(GYMFEE)+' ÷ '+g[1]+' 次出勤 · '+(f<=GYMREF?'比单次票便宜':'比单次票贵')+' · 演示')+'/>'});
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C20 参考范围条：范围画浅带，往年灰点，今年实心；越界 warning 色 + 文字 */
+R.lab=function(el,o){var L=LABS[o.i],W=Math.max(120,el.clientWidth),H=24,span=(L.hi-L.lo),lo=L.lo-span*.35,hi=L.hi+span*.35,s='';
+  L.v.forEach(function(v){lo=Math.min(lo,v-span*.1);hi=Math.max(hi,v+span*.1)});
+  function X(v){return 4+(v-lo)/(hi-lo)*(W-8)}
+  s+='<line class="g-grid" x1="0" x2="'+W+'" y1="12.5" y2="12.5"/><rect class="g-band" x="'+r1(X(L.lo))+'" y="5" width="'+r1(X(L.hi)-X(L.lo))+'" height="15" rx="3" style="stroke:var(--border)"/>';
+  L.v.forEach(function(v,i){var out=v>L.hi||v<L.lo,last=i===L.v.length-1;s+='<circle cx="'+r1(X(v))+'" cy="12.5" r="'+(last?5:3.5)+'" style="fill:'+(last?(out?'var(--state-warning)':'var(--c1)'):(i?'var(--c2)':'var(--c3)'))+';stroke:var(--card)" stroke-width="1.5"'+tipAttr(L.n+' · '+(2024+i)+'-04|'+v.toFixed(L.dp)+' '+L.u+'|参考 '+L.lo+'–'+L.hi+(out?' · 超出体检单参考范围':'')+' · 演示')+'/>'});
+  el.innerHTML=svgWrap(W,H,s)};
+/* C23 每周餐次：在家 c1 / 外食 c2 / 外卖 c3 / 没记虚框 / 未到 info 虚框 */
+R.meals=function(el,o){
+  var W=Math.max(260,el.clientWidth),H=o.h||170,AX=20,T=10,n=MEALS.length,gap=14,bw=Math.min(40,(W-34-gap*(n-1))/n),x0=34,base=H,s='';
+  function Y(k){return base-k/14*(base-T)}
+  [0,7,14].forEach(function(g,i){var yy=Math.round(Y(g))+.5;s+='<line class="'+(i?'g-grid':'g-base')+'" x1="'+x0+'" x2="'+W+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(x0-8)+'" y="'+(yy+4)+'" text-anchor="end">'+g+'</text>'});
+  MEALS.forEach(function(w,i){var x=x0+i*(bw+gap),now=!!w[4],cap=now?9:14,parts=[[w[1],'g-c1','在家'],[w[2],'g-c2','外食'],[w[3],'g-c3','外卖']],acc=0,un=cap-w[1]-w[2]-w[3];
+    parts.forEach(function(p){if(!p[0])return;var y1=Y(acc+p[0]),y2=Y(acc);s+='<rect class="'+p[1]+'" x="'+r1(x)+'" y="'+r1(y1+1)+'" width="'+r1(bw)+'" height="'+r1(y2-y1-1)+'" rx="2"/>';acc+=p[0]});
+    if(un>0){var y1=Y(acc+un),y2=Y(acc);s+='<rect class="g-out2" x="'+r1(x+.5)+'" y="'+r1(y1+1.5)+'" width="'+r1(bw-1)+'" height="'+r1(y2-y1-2)+'" rx="2"/>';acc+=un}
+    if(now){var y1b=Y(14),y2b=Y(acc);s+='<rect class="g-fut" x="'+r1(x+.5)+'" y="'+r1(y1b+1.5)+'" width="'+r1(bw-1)+'" height="'+r1(y2b-y1b-2)+'" rx="2"/>'}
+    s+='<text class="g-lbl num" x="'+r1(x+bw/2)+'" y="'+r1(Y(w[1])+14)+'" text-anchor="middle" style="fill:var(--background);stroke:none">'+w[1]+'</text>';
+    s+='<text class="g-ax num" x="'+r1(x+bw/2)+'" y="'+(base+15)+'" text-anchor="middle"'+(now?' data-now="1"':'')+'>'+(now?'本周':w[0])+'</text>';
+    s+='<rect class="g-hit" x="'+r1(x-gap/2)+'" y="0" width="'+r1(bw+gap)+'" height="'+(H+AX)+'"'+tipAttr((now?'本周（截至周五午饭）':w[0]+' 那周')+'|在家 '+w[1]+' · 外食 '+w[2]+' · 外卖 '+w[3]+'|'+(un>0?'没记 '+un+' 顿 · ':'')+(now?'还有 5 顿未到 · ':'')+'演示')+'/>'});
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C24 在线率条带：满在线灰，未达离线的失败 warning，判定离线 negative，没数据虚框 */
+R.strip=function(el,o){var v=DEVS.filter(function(d){return d.id===o.id})[0],N=o.days||30,W=Math.max(120,el.clientWidth),H=o.h||26,gap=N>20?3:4,bw=(W-gap*(N-1))/N,s='';
+  for(var i=0;i<N;i++){var n=T0-N+1+i,x=i*(bw+gap),u=v.up[md(n)],t;
+    if(n<d26(v.from)){s+='<rect class="g-out2" x="'+r1(x+.5)+'" y=".5" width="'+r1(bw-1)+'" height="'+(H-1)+'" rx="2"/>';t='没数据|探针 '+v.from+' 才加'}
+    else{var p=u?u[0]:100,c=p>=100?'var(--c2)':p>=99?'var(--state-warning)':'var(--state-negative)';s+='<rect x="'+r1(x)+'" y="0" width="'+r1(bw)+'" height="'+H+'" rx="2" style="fill:'+c+'"/>';t=(p>=100?'100%':p.toFixed(1)+'%')+'|'+(u?u[1]:'全天探测成功')}
+    s+='<rect class="g-hit" x="'+r1(x-gap/2)+'" y="0" width="'+r1(bw+gap)+'" height="'+H+'"'+tipAttr(md(n)+' '+wkd(n)+' · '+v.name+'|'+t+' · 演示')+'/>'}
+  el.innerHTML=svgWrap(W,H,s)};
+/* C25 水位与推算：读数实线，90% 参考线，推算虚线并写「推算」 */
+R.disk=function(el,o){var W=Math.max(260,el.clientWidth),H=o.h||170,AX=20,L=36,Rr=80,T=10,x0=T0-29,x1=DISKFIT.hit+4,pw=W-L-Rr,base=H,lo=70,hi=100,s='';
+  function X(n){return L+(n-x0)/(x1-x0)*pw}function Y(v){return base-(v-lo)/(hi-lo)*(base-T)}
+  [70,80,100].forEach(function(g){var yy=Math.round(Y(g))+.5;s+='<line class="g-grid" x1="'+L+'" x2="'+(L+pw)+'" y1="'+yy+'" y2="'+yy+'"/><text class="g-ax num" x="'+(L-6)+'" y="'+(yy+4)+'" text-anchor="end">'+g+'%</text>'});
+  var yr=Math.round(Y(90))+.5;s+='<line class="g-ref" x1="'+L+'" x2="'+(L+pw)+'" y1="'+yr+'" y2="'+yr+'"/><text class="g-reft" x="'+(L+pw+8)+'" y="'+(yr+4)+'">阈值 90%</text>';
+  var p='';DISK.forEach(function(d,i){p+=(i?'L':'M')+r1(X(d[0]))+' '+r1(Y(d[1]))});s+='<path class="g-ln1" d="'+p+'"/>';
+  var fy=DISKFIT.a;s+='<path class="g-lnp" d="M'+r1(X(T0))+' '+r1(Y(DISK[29][1]))+'L'+r1(X(DISKFIT.hit))+' '+r1(Y(90))+'"/><circle cx="'+r1(X(DISKFIT.hit))+'" cy="'+r1(Y(90))+'" r="4" style="fill:var(--card);stroke:var(--c2)" stroke-width="1.5"/><text class="g-sub" x="'+r1(X(DISKFIT.hit))+'" y="'+r1(Y(90)-10)+'" text-anchor="middle">推算 '+md(DISKFIT.hit)+'</text>';
+  s+='<circle class="g-pt1" cx="'+r1(X(T0))+'" cy="'+r1(Y(DISK[29][1]))+'" r="3.5"/><text class="g-lbl num" x="'+r1(X(T0)-6)+'" y="'+r1(Y(DISK[29][1])+18)+'" text-anchor="end">'+DISK[29][1].toFixed(1)+'%</text>';
+  var xt=Math.round(X(T0))+.5;s+='<line class="g-now2" x1="'+xt+'" x2="'+xt+'" y1="'+T+'" y2="'+base+'"/>';
+  [x0,x0+14,T0,DISKFIT.hit].forEach(function(n){s+='<text class="g-ax num" x="'+r1(X(n))+'" y="'+(base+15)+'" text-anchor="middle"'+(n===T0?' data-now="1"':'')+'>'+(n===T0?'今天':md(n))+'</text>'});
+  for(var n=x0;n<=T0;n++){var d=DISK[n-x0];s+='<rect class="g-hit" x="'+r1(X(n)-pw/(x1-x0)/2)+'" y="0" width="'+r1(pw/(x1-x0))+'" height="'+(H+AX)+'"'+tipAttr(md(n)+' · /data|'+d[1].toFixed(1)+'%|读数 · 每天 03:00 · 演示')+'/>'}
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* C22 学菜打卡格（HTML 网格） */
+var COOKS={2:'学会了',1:'做了 · 还要练',0:'没做','-1':'本周待做'};
+R.cook=function(el){var h='',rows=['菜 1','菜 2','汤'];
+  rows.forEach(function(r,ri){h+='<span class="rl">'+r+'</span>';COOK.forEach(function(w){var c=w[1][ri],k=c[1],cls=k===2?'k2':k===1?'k1':k===-1?'kp':(w[2]&&w[2]!=='本周'?'hol':'');h+='<span class="cl '+cls+'"'+tipAttr(w[0]+' 那周 · '+r+'|'+c[0]+'|'+COOKS[k]+(w[2]&&k===0?' · '+w[2]:'')+' · 演示')+'></span>'})});
+  h+='<span></span>';COOK.forEach(function(w){h+='<span class="wl'+(w[2]==='本周'?' now':'')+'">'+(w[2]==='本周'?'本周':w[0])+'</span>'});
+  el.innerHTML=h};
+/* 饮水 7 天：目标线；今天进行中虚框；没记虚框 */
+R.water=function(el,o){var W=Math.max(160,el.clientWidth),H=o.h||64,AX=16,n=WATER.length,gap=8,bw=(W-gap*(n-1))/n,s='',mx=2400;
+  function Y(v){return H-v/mx*H}var yr=Math.round(Y(2000))+.5;s+='<line class="g-ref" x1="0" x2="'+W+'" y1="'+yr+'" y2="'+yr+'"/>';
+  WATER.forEach(function(w,i){var x=i*(bw+gap),now=i===n-1;if(w[1]==null)s+='<rect class="g-out2" x="'+r1(x+.5)+'" y="'+r1(H-14)+'" width="'+r1(bw-1)+'" height="13.5" rx="2"/>';else s+='<rect class="'+(now?'g-now':'g-c1')+'" x="'+r1(x)+'" y="'+r1(Y(w[1]))+'" width="'+r1(bw)+'" height="'+r1(H-Y(w[1]))+'" rx="2"/>';
+    s+='<text class="g-ax num" x="'+r1(x+bw/2)+'" y="'+(H+13)+'" text-anchor="middle"'+(now?' data-now="1"':'')+'>'+(now?'今天':w[0].slice(3))+'</text><rect class="g-hit" x="'+r1(x)+'" y="0" width="'+r1(bw)+'" height="'+(H+AX)+'"'+tipAttr(w[0]+'|'+(w[1]==null?'没记':(w[1]/1000).toFixed(1)+' L')+'|'+(now?'进行中 · ':'')+'目标 2.0 L · 演示')+'/>'});
+  el.innerHTML=svgWrap(W,H+AX,s)};
+/* 订阅每月扣费合计（演示 + 真实混合，标「含演示」）→ sparkline 用 */
+var SUBMON=(function(){var a=[];for(var mm=6;mm<=11;mm++){var t=0;SUBS.forEach(function(s){s.ch.forEach(function(c){if(+c.d.slice(5,7)===mm&&c.d.slice(0,4)==='2026')t+=c.fen})});a.push(t)}return a})();
+R.cookmini=function(el){el.innerHTML='<div style="display:flex;gap:4px">'+COOK[COOK.length-1][1].map(function(c){var k=c[1];return '<span'+tipAttr(c[0]+'|'+COOKS[k]+' · 演示')+' style="width:18px;height:18px;border-radius:4px;'+(k===2?'background:var(--c1)':'border:1px dashed var(--state-info)')+'"></span>'}).join('')+'</div>'};
+/* 异常详情（桌面右栏与手机底部面板共用） */
+function sevBadge(x){return x.sev===3?'<span class="badge badge-destructive">'+ic('triangle-alert')+'紧急</span>':x.sev===2?'<span class="badge badge-warning">'+ic('circle-help')+'注意</span>':'<span class="badge badge-secondary">'+ic('info')+'提示</span>'}
+function stBadge(x){return x.st==='待处理'?'<span class="badge badge-outline">'+ic('inbox')+'待处理</span>':x.st==='观察中'?'<span class="badge badge-info">'+ic('eye')+'观察到 '+md(x.un)+'</span>':x.st==='已处理'?'<span class="badge badge-secondary">'+ic('circle-check')+'已处理</span>':'<span class="badge badge-secondary">'+ic('eye-off')+'已忽略</span>'}
+function whoIc(w){return w==='我'?'user':w==='规则'?'zap':'scan-search'}
+function incRel(x){if(!x.rel.length)return '';return '<section><div class="sec-t">'+ic('receipt-text')+'关联账目 · '+x.rel.length+' 笔</div><table class="tbl" style="border:1px solid var(--border);border-radius:8px;border-collapse:separate;border-spacing:0"><thead><tr><th>日期</th><th>商户</th><th>状态</th><th class="w">说明</th><th class="r">金额</th></tr></thead><tbody>'+x.rel.map(function(r){return '<tr><td class="mf num">'+r[0]+'</td><td>'+r[1]+'</td><td><span class="cell">'+(r[3]==='已确认'?ic('circle-check','t-neu')+'已确认':ic('circle-help','t-warn')+'待确认')+'</span></td><td class="mf" style="white-space:normal">'+r[4]+(x.src==='real'?'':' · 演示')+'</td><td class="r fm num">'+(r[3]==='待确认'?'<span class="strike">'+fmt(-r[2],1)+'</span>':fmt(-r[2],1))+'</td></tr>'}).join('')+'</tbody></table></section>'}
+function incLog(x){return '<section><div class="sec-t">'+ic('history')+'处理记录 · 谁在什么时候判断了什么</div><ul class="timeline">'+x.log.map(function(l){return '<li class="'+(l[1]==='我'?'tl-info':l[1]==='规则'?'tl-warn':'tl-neu')+'"><div class="tl-t"><span class="who">'+ic(whoIc(l[1]))+l[1]+'</span><span class="sm" style="font-weight:400">'+l[2]+'</span></div><div class="tl-d num">'+l[0]+'</div></li>'}).join('')+(x.isClosed?'':'<li class="tl-neu" style="opacity:.7"><div class="tl-t mf" style="font-weight:400">下一步等你：'+(x.acts[0]?x.acts[0][1]:'—')+'</div></li>')+'</ul></section>'}
+function incRule(x){return '<div class="rule">'+ic('zap','t-neu')+'<div><b class="fm">规则「'+x.rule[0]+'」</b><div class="mf">'+x.rule[1]+'</div></div><span class="mf num">'+x.rule[2]+'</span></div>'}
+function incDetail(x){var h='<div class="det-h"><div class="row" style="flex-wrap:wrap">'+sevBadge(x)+stBadge(x)+'<span class="badge badge-outline">'+x.dom+' · '+x.type+'</span>'+tagH(x.src)+'<span class="xs mf ml num">发现于 '+x.found.slice(5)+(x.closed?' · 关闭于 '+x.closed.slice(5):'')+'</span></div><h1>'+x.t+'</h1><div class="det-s">'+x.s+'</div></div>';
+  if(x.acts.length)h+='<div><div class="acts">'+x.acts.map(function(a){return '<button class="btn btn-sm '+(a[0]==='p'?'btn-primary':a[0]==='o'?'btn-outline':'btn-ghost')+'">'+ic(a[2])+a[1]+'</button>'}).join('')+'</div>'+(x.why?'<div class="why" style="margin-top:8px">'+x.why+'</div>':'')+'</div>';
+  if(x.subId)h+='<section><div class="sec-t">'+ic('repeat')+'这个订阅的生命周期（实线 = 已发生，虚线 = 预计）</div><div class="card" style="padding:8px 12px"><div class="plot" data-chart="swim" data-opt=\'{"ids":["'+x.subId+'"],"from":"2026-07-01","to":"2027-01-15","lw":0,"rh":44,"pr":72}\'></div></div></section>';
+  return h+incRel(x)+incLog(x)+incRule(x)}
+/* ⌘K 命令面板：⌘K / Ctrl+K / 点搜索打开；esc 或点遮罩关闭；地址加 #k 直接打开 */
+function cmdk(on){var o=document.getElementById('cmdk');if(o)o.classList.toggle('on',on)}
+document.addEventListener('keydown',function(e){if((e.metaKey||e.ctrlKey)&&e.key.toLowerCase()==='k'){e.preventDefault();cmdk(true)}if(e.key==='Escape')cmdk(false)});
+document.addEventListener('click',function(e){if(e.target.closest&&e.target.closest('[data-k-open]')){cmdk(true);return}if(e.target.id==='cmdk')cmdk(false)});
+if(location.hash==='#k')setTimeout(function(){cmdk(true)},0);
+
+/* ── 本页 ── */
+function stB(s){return s.st==='试用中'?'<span class="badge badge-warning">'+ic('gift')+'试用中</span>':s.st==='已退仍扣'?'<span class="badge badge-destructive">'+ic('ghost')+'已退仍扣</span>':s.st==='周期未知'?'<span class="badge badge-dashed">'+ic('circle-dashed')+'周期未知</span>':s.st==='将到期'?'<span class="badge badge-warning">'+ic('calendar-x')+'将到期</span>':'<span class="badge badge-secondary">'+ic('circle-check')+'生效中</span>'}
+function prog(f,t){return '<span class="cell"><span class="progress" style="width:56px;max-width:56px;min-width:56px;flex:none;height:6px"><i style="width:'+Math.round(Math.max(0,Math.min(1,f))*100)+'%"></i></span><span class="xs mf num">'+t+'</span></span>'}
+function cur(s){if(s.trial){var a=dn(s.trial.from),b=dn(s.trial.to);return prog((T0-a)/(b-a),'试用 '+(T0-a+1)+'/'+(b-a)+' 天')}
+  if(s.cancel)return '<span class="xs mf">已付到 '+md(dn(s.paidTo))+'</span>';if(s.cyc==='?'||!s.last)return '<span class="mf">—</span>';
+  var a=dn(s.last.d),b=s.nextN;return prog((T0-a)/(b-a),'第 '+(T0-a+1)+'/'+(b-a)+' 天')}
+function nxt(s){var k=s.next.k;if(k==='未知')return '<span class="xs mf">再扣一次才知道</span>';
+  var amt=k==='区间'?'约 '+yen0(s.next.lo)+'–'+yen0(s.next.hi):fmt(s.next.fen),far=s.nextN-T0>200;
+  return '<span style="display:flex;flex-direction:column;line-height:17px"><span class="num">'+(far?dsx(s.nextN):md(s.nextN))+' · '+(far?Math.round((s.nextN-T0)/30.4)+' 个月后':dleft(s.nextN))+'</span><span class="xs '+(k==='若不处理'?'t-neg':k==='手动'||k==='试用转正'?'t-warn':'mf')+'">'+(k==='手动'?'需手动续 ':k==='若不处理'?'若不处理 ':k==='试用转正'?'转正 ':'预计 ')+amt+'</span></span>'}
+function end(s){return s.cancel?'<span class="cell xs">'+ic('ban','t-neu')+md(dn(s.cancel))+' 已退订</span>':s.auto?'<span class="xs mf">未设 · 自动续费</span>':'<span class="xs t-warn">'+md(s.nextN)+' 到期</span>'}
+window.PG=function(){var tb=document.querySelector('#subtbl tbody');
+  tb.innerHTML=SUBS.map(function(s){var tags=(s.trial?'trial ':'')+(s.cancel?'ghost ':'')+(s.hike?'hike ':'')+(s.cyc==='?'?'unk':''),v=s.ch.slice(-6).map(function(c){return c.fen});
+    return '<tr data-k="'+tags+'"'+(s.href?' data-href="'+s.href+'" style="cursor:pointer"':'')+tipAttr(s.name+'|'+s.st+(s.href?' · 点开看详情':' · 本轮只出了「腾讯云 · 每月 3 日」的详情页'))+'>'
+     +'<td><span class="cell"><span class="ico-box">'+ic(s.ic)+'</span><span style="display:flex;flex-direction:column;line-height:18px"><span class="fm">'+s.name+'</span><span class="xs mf">'+(s.note||s.grp)+'</span></span>'+tagH(s.src)+'</span></td>'
+     +'<td>'+stB(s)+'</td><td><span style="display:flex;flex-direction:column;line-height:17px"><span class="num">'+s.start+'</span><span class="xs mf">'+(s.startNote||(s.src==='real'?'首笔扣费 · 真实':'首笔扣费 · 演示'))+'</span></span></td>'
+     +'<td>'+cur(s)+'</td><td>'+nxt(s)+'</td><td>'+end(s)+'</td><td class="r fm num">'+(s.mfen!=null?(s.cyc==='月'?'':'≈')+fmt(s.mfen):'<span class="mf">—</span>')+'</td>'
+     +'<td>'+(v.length?sparkSVG(v,{w:64,tip:'近 '+v.length+' 期|'+v.map(function(f){return yen0(f)}).join(' · ')+'|'+(s.src==='real'?'真实':s.src==='mix'?'最后一期真实，其余演示':'演示')}):'<span class="mf">—</span>')+'</td></tr>'}).join('')};
+SEG.f=function(v){document.querySelectorAll('#subtbl tbody tr').forEach(function(tr){tr.style.display=v==='all'||tr.dataset.k.indexOf(v)>=0?'':'none'})};
+if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',boot);else boot();
+})();
+</script>
+</body>
+</html>
