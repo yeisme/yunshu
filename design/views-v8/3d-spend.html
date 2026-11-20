@@ -1,0 +1,1396 @@
+<!doctype html>
+<!-- 生成文件：改 src/ 后运行 node tools/build.mjs（单文件，CSS/JS 全部内联，无外链） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 回顾 · 3D 支出地形 · v8</title>
+<style>
+/* ── 云枢 v8 kit.css ── shadcn neutral 令牌：直接用官方 oklch 原值（refs/03 的 hex 是换算错的，见 README §5）
+   语义色 7 + 图表 8 色照抄 refs/05；暗色是独立选定的一套，不是自动反相 */
+:root{
+  --background:oklch(1 0 0);--foreground:oklch(.145 0 0);--card:oklch(1 0 0);--popover:oklch(1 0 0);
+  --muted:oklch(.97 0 0);--muted-foreground:oklch(.556 0 0);--accent:oklch(.97 0 0);
+  --border:oklch(.922 0 0);--input:oklch(.922 0 0);--ring:oklch(.708 0 0);
+  --primary:oklch(.205 0 0);--primary-foreground:oklch(.985 0 0);--secondary:oklch(.97 0 0);
+  --sidebar:oklch(.985 0 0);--radius:10px;--track:oklch(.97 0 0);
+  --state-positive:#16A34A;--state-negative:#DC2626;--state-warning:#D97706;--state-info:#2563EB;--state-neutral:#71717A;
+  --state-success-bg:#F0FDF4;--state-danger-bg:#FEF2F2;--state-warning-bg:#FFFBEB;--state-info-bg:#EFF6FF;
+  --c1:#3F3F46;--c2:#71717A;--c3:#A1A1AA;--c4:#2563EB;--c5:#16A34A;--c6:#DC2626;--c7:#D97706;--c8:#0EA5E9;
+  --h0:#F4F4F5;--h1:#E4E4E7;--h2:#A1A1AA;--h3:#71717A;--h4:#3F3F46;--h-ink-dark:#FAFAFA;
+  --shadow-pop:0 10px 15px -3px rgb(0 0 0/.08),0 4px 6px -4px rgb(0 0 0/.08);
+  --scrim:rgb(0 0 0/.32);color-scheme:light}
+html.dark{
+  --background:oklch(.145 0 0);--foreground:oklch(.985 0 0);--card:oklch(.205 0 0);--popover:oklch(.205 0 0);
+  --muted:oklch(.269 0 0);--muted-foreground:oklch(.708 0 0);--accent:oklch(.269 0 0);
+  --border:oklch(1 0 0/10%);--input:oklch(1 0 0/15%);--ring:oklch(.556 0 0);
+  --primary:oklch(.922 0 0);--primary-foreground:oklch(.205 0 0);--secondary:oklch(.269 0 0);
+  --sidebar:oklch(.18 0 0);--track:oklch(.269 0 0);
+  --state-positive:#4ADE80;--state-negative:#F87171;--state-warning:#FBBF24;--state-info:#60A5FA;--state-neutral:#A1A1AA;
+  --state-success-bg:#052E16;--state-danger-bg:#450A0A;--state-warning-bg:#422006;--state-info-bg:#172554;
+  --c1:#E4E4E7;--c2:#A1A1AA;--c3:#71717A;--c4:#60A5FA;--c5:#4ADE80;--c6:#F87171;--c7:#FBBF24;--c8:#38BDF8;
+  --h0:#1F1F22;--h1:#3F3F46;--h2:#71717A;--h3:#A1A1AA;--h4:#E4E4E7;--h-ink-dark:#18181B;
+  --shadow-pop:0 10px 24px -6px rgb(0 0 0/.6),0 0 0 1px oklch(1 0 0/6%);
+  --scrim:rgb(0 0 0/.55);color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0;border-color:var(--border)}
+html,body{height:100%}
+body{font:14px/1.5 "Geist","Inter",-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.tnum,.num{font-variant-numeric:tabular-nums}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.i12{width:12px;height:12px}.ic.i14{width:14px;height:14px}.ic.i20{width:20px;height:20px}.ic.i32{width:32px;height:32px;stroke-width:1.25}
+:focus-visible{outline:2px solid color-mix(in srgb,var(--ring) 70%,transparent);outline-offset:1px}
+.xs{font-size:12px;line-height:16px}.sm{font-size:13px;line-height:18px}
+.mf{color:var(--muted-foreground)}.fm{font-weight:500}.fs{font-weight:600}
+.t-pos{color:var(--state-positive)}.t-neg{color:var(--state-negative)}.t-warn{color:var(--state-warning)}.t-info{color:var(--state-info)}.t-neu{color:var(--state-neutral)}
+.row{display:flex;align-items:center;gap:8px}.col{display:flex;flex-direction:column}.grow{flex:1;min-width:0}.ml{margin-left:auto}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.hide,[hidden]{display:none!important}
+/* buttons */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;font-size:13px;font-weight:500;white-space:nowrap;line-height:1;transition:background .12s,opacity .12s,border-color .12s}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{opacity:.9}
+.btn-outline{background:var(--background);border:1px solid var(--input)}.btn-outline:hover{background:var(--muted)}
+.btn-ghost:hover,.btn-ghost[aria-expanded=true],.btn-ghost.on{background:var(--muted)}
+.btn-icon{width:32px;padding:0}.btn-xs{height:26px;padding:0 8px;font-size:12px;border-radius:6px;gap:4px}.btn-icon.btn-xs{width:26px;padding:0}
+.btn[disabled]{opacity:.45;pointer-events:none}
+.btn .cnt{display:inline-grid;place-items:center;min-width:18px;height:18px;padding:0 5px;border-radius:999px;background:var(--primary);color:var(--primary-foreground);font-size:11px}
+.btn-danger{color:var(--state-negative)}
+kbd,.kbd{display:inline-flex;align-items:center;gap:2px;font-family:inherit;font-size:11px;font-weight:500;line-height:1;color:var(--muted-foreground);background:var(--muted);border:1px solid var(--border);border-radius:4px;padding:2px 5px;min-width:18px;justify-content:center}
+/* badges / chips：高 22，语义色面积 ≤120×32，永远带字 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:120px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;border:1px solid transparent;flex:none;overflow:hidden}
+.badge .ic{width:12px;height:12px}
+.badge-outline{border-color:var(--border)}
+.badge-secondary{background:var(--secondary)}
+.badge-positive{background:var(--state-success-bg);color:var(--state-positive)}
+.badge-warning{background:var(--state-warning-bg);color:var(--state-warning)}
+.badge-info{background:var(--state-info-bg);color:var(--state-info)}
+.badge-danger{background:var(--state-danger-bg);color:var(--state-negative)}
+.badge-dashed{border:1px dashed var(--ring);color:var(--muted-foreground)}
+.badge-demo{border:1px dashed var(--state-warning);color:var(--state-warning);background:transparent}
+.chip{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 7px;border-radius:6px;font-size:12px;line-height:1;white-space:nowrap;background:var(--secondary);color:var(--foreground);flex:none}
+.chip.out{background:transparent;border:1px solid var(--border)}
+.chip.warn{background:var(--state-warning-bg);color:var(--state-warning)}
+.dot{width:6px;height:6px;border-radius:50%;background:currentColor;flex:none}
+/* inputs */
+.input{height:32px;padding:0 10px;border:1px solid var(--input);border-radius:8px;background:var(--background);font-size:13px;outline:none;min-width:0}
+.input:focus{border-color:var(--ring);box-shadow:0 0 0 3px color-mix(in srgb,var(--ring) 30%,transparent)}
+.search{display:flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px solid var(--input);border-radius:8px;color:var(--muted-foreground);background:var(--background)}
+.search input{border:0;outline:0;background:none;width:100%;font-size:13px;color:var(--foreground)}
+.search:focus-within{border-color:var(--ring)}
+.cbx{appearance:none;width:16px;height:16px;border:1px solid color-mix(in srgb,var(--foreground) 35%,transparent);border-radius:4px;display:inline-grid;place-items:center;cursor:pointer;flex:none;background:var(--background);transition:background .1s}
+.cbx:checked,.cbx:indeterminate{background:var(--primary);border-color:var(--primary)}
+.cbx:checked:after{content:"";width:8px;height:4px;border:2px solid var(--primary-foreground);border-top:0;border-right:0;transform:translateY(-1px) rotate(-45deg)}
+.cbx:indeterminate:after{content:"";width:8px;height:2px;background:var(--primary-foreground)}
+.sw{appearance:none;width:28px;height:16px;border-radius:999px;background:var(--input);position:relative;cursor:pointer;flex:none;transition:background .15s}
+.sw:after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--background);box-shadow:0 1px 2px rgb(0 0 0/.2);transition:transform .15s}
+.sw:checked{background:var(--primary)}.sw:checked:after{transform:translateX(12px)}
+.seg{display:inline-flex;align-items:center;gap:2px;height:32px;padding:2px;border-radius:8px;background:var(--muted);flex:none}
+.seg button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:500;color:var(--muted-foreground);white-space:nowrap}
+.seg button:hover{color:var(--foreground)}
+.seg button.on{background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.08)}
+html.dark .seg button.on{background:var(--card)}
+/* shell：inset 侧栏 + 顶栏（v5 同一家族） */
+.app{display:flex;height:100vh;background:var(--sidebar)}
+.sb{width:232px;flex:none;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px;transition:margin .2s ease,opacity .2s}
+.app.sb-off .sb{margin-left:-232px;opacity:0}
+.sb-top{height:44px;display:flex;align-items:center;padding-left:12px}
+.lights{display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;border:.5px solid rgb(0 0 0/.18)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.sb-brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600}
+.logo{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-foreground);display:grid;place-items:center}
+.sb-label{padding:10px 10px 2px;font-size:12px;font-weight:500;color:var(--muted-foreground);display:flex;align-items:center}
+.sb-nav{display:flex;flex-direction:column;gap:1px}
+.sb-nav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;font-size:13px;cursor:pointer}
+.sb-nav a:hover{background:var(--muted)}.sb-nav a.on{background:var(--muted);font-weight:500}
+.sb-nav a .ml{font-size:12px;color:var(--muted-foreground)}
+.sb-nav a.sub{padding-left:32px}
+.sb-foot{margin-top:auto}
+.sb-note{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--background);font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.sb-note b{display:flex;align-items:center;gap:6px;color:var(--foreground);font-weight:500;margin-bottom:2px}
+.inset{flex:1;min-width:0;margin:8px 8px 8px 0;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden;position:relative}
+.app.sb-off .inset{margin-left:8px}
+.hdr{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px 0 8px;border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted-foreground)}
+.crumb b{color:var(--foreground);font-weight:500}
+.crumb .sep{opacity:.5}
+.vsep{width:1px;height:16px;background:var(--border);flex:none}
+/* 视图页签（Bitable 式） */
+.vtabs{display:flex;align-items:flex-end;gap:2px;padding:0 12px;border-bottom:1px solid var(--border);height:40px;flex:none}
+.vtab{position:relative;display:inline-flex;align-items:center;gap:6px;height:39px;padding:0 10px;font-size:13px;color:var(--muted-foreground);white-space:nowrap;border-radius:8px 8px 0 0}
+.vtab:hover{color:var(--foreground)}
+.vtab.on{color:var(--foreground);font-weight:500}
+.vtab.on:after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:2px;border-radius:2px;background:var(--foreground)}
+.vtab .dirty{width:6px;height:6px;border-radius:50%;background:var(--state-info)}
+.vtab-add{height:28px;margin-bottom:6px}
+.tbar{display:flex;align-items:center;gap:4px;padding:8px 12px;border-bottom:1px solid var(--border);flex:none;min-height:48px}
+.tbar .btn{height:30px}
+.demo-note{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:6px;border:1px dashed color-mix(in srgb,var(--state-warning) 70%,transparent);color:var(--state-warning);font-size:12px;font-weight:500;white-space:nowrap}
+/* popover / menu */
+.pop{position:fixed;z-index:60;min-width:200px;max-width:440px;background:var(--popover);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-pop);padding:4px;opacity:0;transform:translateY(-4px) scale(.98);transform-origin:top left;transition:opacity .12s ease,transform .12s ease;pointer-events:none}
+.pop.open{opacity:1;transform:none;pointer-events:auto}
+.pop-h{display:flex;align-items:center;gap:8px;padding:8px 8px 6px;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.pop-sep{height:1px;background:var(--border);margin:4px -4px}
+.mi{display:flex;align-items:center;gap:8px;width:100%;height:30px;padding:0 8px;border-radius:6px;font-size:13px;text-align:left;cursor:pointer;white-space:nowrap}
+.mi:hover,.mi.act{background:var(--accent)}
+.mi .ml{color:var(--muted-foreground);font-size:12px}
+.mi .chk{width:16px;display:grid;place-items:center}
+.mi[aria-disabled=true]{opacity:.45;pointer-events:none}
+/* tooltip / hovercard */
+.tip{position:fixed;z-index:80;pointer-events:none;background:var(--primary);color:var(--primary-foreground);font-size:12px;line-height:16px;border-radius:6px;padding:6px 8px;max-width:280px;opacity:0;transition:opacity .08s;white-space:normal}
+.tip.on{opacity:1}
+.tip b{display:block;font-weight:600;font-size:13px}
+.tip .t2{opacity:.72}
+.tip .tr{display:flex;align-items:center;gap:8px;justify-content:space-between}
+.tip .tr .k{display:flex;align-items:center;gap:6px;opacity:.8}
+.tip .key{width:10px;height:2px;border-radius:2px;background:currentColor;flex:none}
+.hcard{position:fixed;z-index:70;width:300px;background:var(--popover);border:1px solid var(--border);border-radius:10px;box-shadow:var(--shadow-pop);padding:12px;font-size:13px;opacity:0;transform:translateY(4px);transition:opacity .14s,transform .14s;pointer-events:none}
+.hcard.on{opacity:1;transform:none;pointer-events:auto}
+/* toast */
+.toasts{position:fixed;z-index:90;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{display:flex;align-items:center;gap:10px;min-height:40px;padding:8px 8px 8px 14px;border-radius:10px;background:var(--primary);color:var(--primary-foreground);font-size:13px;box-shadow:var(--shadow-pop);pointer-events:auto;animation:toastIn .2s ease}
+.toast .btn{height:26px;color:inherit;background:color-mix(in srgb,var(--primary-foreground) 14%,transparent)}
+.toast.warn .ic{color:var(--state-warning)}
+@keyframes toastIn{from{opacity:0;transform:translateY(8px)}}
+.toast.out{opacity:0;transform:translateY(8px);transition:.18s}
+/* scrim + drawer */
+.scrim{position:fixed;inset:0;z-index:40;background:var(--scrim);opacity:0;pointer-events:none;transition:opacity .2s}
+.scrim.on{opacity:1;pointer-events:auto}
+.drawer{position:fixed;z-index:50;top:8px;right:8px;bottom:8px;width:420px;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);box-shadow:var(--shadow-pop);display:flex;flex-direction:column;transform:translateX(calc(100% + 16px));transition:transform .26s cubic-bezier(.2,.8,.2,1)}
+.drawer.on{transform:none}
+.drawer-h{display:flex;align-items:center;gap:8px;height:48px;padding:0 8px 0 16px;border-bottom:1px solid var(--border);flex:none}
+.drawer-b{flex:1;overflow:auto;padding:16px}
+.kv{display:grid;grid-template-columns:104px 1fr;gap:2px 8px;align-items:center}
+.kv .k{display:flex;align-items:center;gap:6px;height:32px;font-size:12px;color:var(--muted-foreground)}
+.kv .v{min-height:32px;display:flex;align-items:center;gap:6px;font-size:13px;flex-wrap:wrap;padding:4px 0}
+.sec{margin-top:20px}.sec-t{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.tl{position:relative;padding-left:16px}.tl:before{content:"";position:absolute;left:3px;top:6px;bottom:6px;width:1px;background:var(--border)}
+.tl-i{position:relative;padding:4px 0;font-size:12px;line-height:18px}.tl-i:before{content:"";position:absolute;left:-16px;top:9px;width:7px;height:7px;border-radius:50%;background:var(--background);border:1px solid var(--ring)}
+.tl-i.pos:before{border-color:var(--state-positive);background:var(--state-positive)}
+.prog{height:6px;border-radius:999px;background:var(--track);overflow:hidden;flex:1;min-width:40px}
+.prog i{display:block;height:100%;border-radius:inherit;background:var(--c1)}
+/* command palette */
+.cmdk{position:fixed;z-index:100;left:50%;top:14vh;width:560px;transform:translateX(-50%) scale(.98);opacity:0;pointer-events:none;background:var(--popover);border:1px solid var(--border);border-radius:12px;box-shadow:var(--shadow-pop);overflow:hidden;transition:opacity .12s,transform .12s}
+.cmdk.on{opacity:1;pointer-events:auto;transform:translateX(-50%)}
+.cmdk-in{display:flex;align-items:center;gap:8px;height:48px;padding:0 14px;border-bottom:1px solid var(--border)}
+.cmdk-in input{flex:1;border:0;outline:0;background:none;font-size:14px}
+.cmdk-list{max-height:340px;overflow:auto;padding:4px}
+.cmdk-g{padding:8px 10px 4px;font-size:12px;color:var(--muted-foreground);font-weight:500}
+.cmdk-f{display:flex;gap:12px;align-items:center;height:36px;padding:0 14px;border-top:1px solid var(--border);font-size:12px;color:var(--muted-foreground)}
+.cmdk mark{background:none;color:var(--foreground);font-weight:600;text-decoration:underline;text-underline-offset:2px}
+/* skeleton：只用 bg-muted 块，不闪光（refs/05） */
+.sk{background:var(--muted);border-radius:4px;height:10px}
+.fade-in{animation:fadeIn .18s ease both}
+@keyframes fadeIn{from{opacity:0}}
+/* empty state */
+.empty{display:flex;flex-direction:column;align-items:center;gap:8px;padding:48px 16px;text-align:center;color:var(--muted-foreground)}
+.empty h3{font-size:15px;font-weight:500;color:var(--foreground)}
+.empty p{font-size:13px;max-width:360px}
+/* 设计注释（评审用，可关） */
+.anno{position:fixed;z-index:30;right:20px;bottom:20px;width:300px;padding:12px 14px;border-radius:10px;border:1px dashed var(--ring);background:color-mix(in srgb,var(--background) 92%,transparent);backdrop-filter:blur(6px);font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.anno b{color:var(--foreground);font-weight:500}
+.anno ol{padding-left:16px}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+</style>
+<style>
+/* ── 3D 支出地形：CSS 3D transform（perspective + preserve-3d），立方体的面是 DOM，浏览器负责深度排序与命中测试 ── */
+.sp{flex:1;display:flex;min-height:0}
+.vp{flex:1;min-width:0;position:relative;overflow:hidden;cursor:grab;outline:none;touch-action:none;user-select:none;-webkit-user-select:none}
+.vp:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--ring) 70%,transparent)}
+.vp.dragging{cursor:grabbing}
+.stage{position:absolute;inset:0;perspective:2400px;perspective-origin:50% 40%}
+.world{position:absolute;left:50%;top:47%;width:0;height:0;transform-style:preserve-3d}
+.world>*{position:absolute;left:0;top:0;transform-origin:0 0}
+.bar{transform-style:preserve-3d;width:0;height:0}
+.bar>.f{position:absolute;left:0;top:0;transform-origin:0 0;backface-visibility:hidden;-webkit-backface-visibility:hidden;transition:opacity .15s}
+/* 明度台阶：顶面 = 色阶本色（俯视即热力图），正面压暗 12%，侧面压暗 26%；暗色下压暗更多 */
+.bar>.tp{background:var(--bar);box-shadow:inset 0 0 0 .5px rgb(0 0 0/.12)}
+.bar>.fr{background:color-mix(in oklab,var(--bar),#000 12%)}
+.bar>.lf,.bar>.rt{background:color-mix(in oklab,var(--bar),#000 26%)}
+html.dark .bar>.fr{background:color-mix(in oklab,var(--bar),#000 24%)}
+html.dark .bar>.lf,html.dark .bar>.rt{background:color-mix(in oklab,var(--bar),#000 42%)}
+html.dark .bar>.tp{box-shadow:inset 0 0 0 .5px rgb(255 255 255/.14)}
+/* 11 月不完整：半透明 + 虚线描边 */
+.bar.partial>.f{background:color-mix(in oklab,var(--bar) 30%,transparent)!important;outline:1px dashed var(--c2);outline-offset:-1px}
+.bar.sel{--bar:color-mix(in oklab,var(--c4) 72%,var(--h1))!important}
+.bar.hot{--bar:var(--c4)!important}
+.world.hovering .bar:not(.rc)>.f{opacity:.22}
+.world.hovering .bar.rc:not(.hot)>.f{opacity:.9}
+.bar.pulse>.f{animation:pulse 1.1s ease 2}
+@keyframes pulse{50%{opacity:.25}}
+.floor{background:color-mix(in oklab,var(--background) 88%,var(--muted));border:1px solid var(--border);backface-visibility:hidden}
+.floor .gl{position:absolute;background:var(--border)}
+.tile{position:absolute;border-radius:2px}
+.tile.zero{border:1px solid var(--ring)}
+.tile.zero.part{border-style:dashed}
+.tile.gap{border:1px dashed var(--state-warning);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Cpath d='M-1 7L7 -1' stroke='%23D97706' stroke-width='1' opacity='.7'/%3E%3C/svg%3E")}
+.tile.hot{outline:2px solid var(--c4);outline-offset:1px}
+.wall{backface-visibility:hidden;background:color-mix(in oklab,var(--muted) 45%,transparent);border:1px solid var(--border)}
+.wall .gl{position:absolute;left:0;right:0;height:1px;background:var(--border)}
+.wall .gl.z{background:var(--ring);opacity:.6}
+.lbl{white-space:nowrap;font-size:12px;line-height:16px;color:var(--muted-foreground);pointer-events:none;transition:opacity .2s;font-variant-numeric:tabular-nums}
+.lbl.cat{color:var(--foreground);font-weight:500;pointer-events:auto;cursor:pointer;padding:2px 6px;border-radius:6px}
+.lbl.cat:hover{background:var(--muted)}
+.lbl.cat.on{background:var(--c4);color:#fff}
+.lbl.gapl{color:var(--state-warning);font-weight:500;font-size:11px}
+.lbl.mon.part{color:var(--foreground)}
+.lbl.off{opacity:0!important;pointer-events:none!important}
+.vp-ov{position:absolute;z-index:2;font-size:12px;line-height:18px;color:var(--muted-foreground);pointer-events:none}
+.vp-legend{left:16px;bottom:14px;display:flex;flex-direction:column;gap:5px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:color-mix(in oklab,var(--background) 88%,transparent);pointer-events:auto}
+.lg{display:flex;align-items:center;gap:8px}
+.lg i{display:inline-block;flex:none}
+.lg i.ramp{display:flex}
+.ramp{width:64px;height:8px;border-radius:2px;display:flex;overflow:hidden}
+.ramp span{flex:1}
+.sw-part{width:14px;height:12px;border:1px dashed var(--c2);background:color-mix(in oklab,var(--h3) 30%,transparent)}
+.sw-gap{width:14px;height:12px;border:1px dashed var(--state-warning);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Cpath d='M-1 7L7 -1' stroke='%23D97706' stroke-width='1' opacity='.7'/%3E%3C/svg%3E")}
+.sw-zero{width:14px;height:12px;border:1px solid var(--ring)}
+.vp-hint{right:16px;bottom:14px;text-align:right}
+.vp-hint kbd{margin:0 1px}
+.vp-top{left:16px;top:12px;display:flex;align-items:center;gap:8px;pointer-events:auto}
+.panel{width:344px;flex:none;border-left:1px solid var(--border);overflow:auto;padding:16px 16px 20px;display:flex;flex-direction:column;gap:16px}
+.p-h{display:flex;align-items:flex-start;gap:8px}
+.p-h h2{font-size:15px;font-weight:500;line-height:22px}
+.vals{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;font-size:12px;line-height:22px}
+.vals div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border)}
+.vals .m{color:var(--muted-foreground)}
+.vals .v{font-variant-numeric:tabular-nums}
+.vals .pk .v{font-weight:600}
+.peak{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:8px;text-align:left;font-size:13px}
+.peak:hover,.peak:focus-visible{background:var(--muted)}
+.peak .n{width:18px;height:18px;border-radius:5px;background:var(--muted);display:grid;place-items:center;font-size:11px;color:var(--muted-foreground);flex:none}
+.note{border:1px dashed var(--ring);border-radius:8px;padding:10px 12px;font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.note b{color:var(--foreground);font-weight:500}
+.tblwrap{position:absolute;inset:0;overflow:auto;padding:16px;background:var(--background)}
+.mtx{border-collapse:collapse;font-size:12px;width:100%}
+.mtx th,.mtx td{height:34px;padding:0 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mtx th{font-weight:500;color:var(--muted-foreground);position:sticky;top:0;background:var(--background);z-index:1}
+.mtx th:first-child,.mtx td:first-child{text-align:left;position:sticky;left:0;background:var(--background)}
+.mtx tbody tr{cursor:pointer}
+.mtx tbody tr:hover td,.mtx tbody tr.on td{background:var(--muted)}
+.mtx td.mx{font-weight:600}
+.mtx td.gap{color:var(--state-warning)}
+.mtx td.part,.mtx th.part{color:var(--muted-foreground);font-style:italic}
+.slice text{font-size:11px;fill:var(--muted-foreground);font-variant-numeric:tabular-nums}
+.slice .hb:hover{fill:var(--c4)}
+</style>
+<script>
+/* 云枢 v8 kit-core.js —— 工具、存储、主题、图标、金额与日期。
+   约定：金额一律整数「分」；日期一律 'YYYY-MM-DD'（北京时间自然日，用 UTC 日序号运算，避免时区漂移）。 */
+(function () {
+'use strict';
+const Y = (window.Y = {});
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+Y.$ = $; Y.$$ = $$; Y.esc = esc;
+Y.html = s => { const t = document.createElement('template'); t.innerHTML = s.trim(); return t.content.firstElementChild; };
+Y.clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+
+/* 存储：全部 try/catch（file:// 或隐私模式下 localStorage 可能不可用，退化为不记忆） */
+const NS = 'yunshu.v8.';
+const store = (Y.store = {
+  get(k, d) { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(NS + k); } catch (e) {} },
+  clearAll() { try { Object.keys(localStorage).filter(k => k.startsWith(NS)).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
+});
+const P = new URLSearchParams(location.search);
+Y.param = k => P.get(k);
+if (P.has('reset')) store.clearAll();
+
+const bus = {};
+Y.on = (e, f) => (bus[e] = bus[e] || []).push(f);
+Y.emit = (e, d) => (bus[e] || []).forEach(f => f(d));
+
+/* 主题：?theme= > 本机记忆 > 系统；本文件在 <head> 执行，首帧就是对的 */
+Y.setTheme = (t, save = true) => {
+  document.documentElement.classList.toggle('dark', t === 'dark');
+  if (save) store.set('theme', t);
+  Y.emit('theme', t);
+};
+Y.isDark = () => document.documentElement.classList.contains('dark');
+Y.toggleTheme = () => Y.setTheme(Y.isDark() ? 'light' : 'dark');
+Y.setTheme(P.get('theme') || store.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'), false);
+Y.cssVar = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+
+/* 金额（分 → 元，只在显示时转换） */
+const group = n => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
+Y.yuan = (c, sym) => {
+  if (c == null || isNaN(c)) return '—';
+  const neg = c < 0; c = Math.abs(Math.round(c));
+  return (neg ? '−' : '') + (sym ? '¥' : '') + group(Math.floor(c / 100)) + '.' + String(c % 100).padStart(2, '0');
+};
+Y.yuanShort = c => {
+  const v = c / 100;
+  if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + '万';
+  return group(Math.round(v));
+};
+/* 解析用户输入的金额 → 分；非法返回 null（不猜） */
+Y.parseYuan = s => {
+  s = String(s).replace(/[¥,\s，]/g, '');
+  if (!/^\d+(\.\d{1,2})?$/.test(s)) return null;
+  const [i, f = ''] = s.split('.');
+  return parseInt(i, 10) * 100 + parseInt((f + '00').slice(0, 2), 10);
+};
+
+/* 日期 */
+const dn = s => { const [y, m, d] = s.split('-').map(Number); return Date.UTC(y, m - 1, d) / 864e5; };
+const ds = n => new Date(n * 864e5).toISOString().slice(0, 10);
+Y.dn = dn; Y.ds = ds;
+Y.addDays = (s, k) => ds(dn(s) + k);
+Y.diffDays = (a, b) => dn(b) - dn(a);
+Y.wd = s => (new Date(dn(s) * 864e5).getUTCDay() + 6) % 7; /* 0 = 周一 */
+Y.WD = ['一', '二', '三', '四', '五', '六', '日'];
+Y.md = s => s.slice(5);
+Y.mdz = s => +s.slice(5, 7) + '月' + +s.slice(8) + '日';
+Y.ym = s => s.slice(0, 7);
+Y.addMonths = (s, k) => {
+  let [y, m, d] = s.split('-').map(Number); m += k;
+  while (m > 12) { m -= 12; y++; } while (m < 1) { m += 12; y--; }
+  const last = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return y + '-' + String(m).padStart(2, '0') + '-' + String(Math.min(d, last)).padStart(2, '0');
+};
+Y.monthDays = ym => new Date(Date.UTC(+ym.slice(0, 4), +ym.slice(5, 7), 0)).getUTCDate();
+Y.weekStart = s => Y.addDays(s, -Y.wd(s));
+Y.TODAY = '2026-11-20';
+Y.NOW = '11-20 15:00';
+
+/* 数字缓动：只动显示，不改数据 */
+Y.tween = (el, to, fmt = v => Y.yuan(v, true), ms = 420) => {
+  const from = +el.dataset.v || 0; el.dataset.v = to;
+  if (from === to || matchMedia('(prefers-reduced-motion: reduce)').matches) { el.textContent = fmt(to); return; }
+  const t0 = performance.now();
+  const step = t => { const k = Math.min(1, (t - t0) / ms), e = 1 - Math.pow(1 - k, 3); el.textContent = fmt(Math.round(from + (to - from) * e)); if (k < 1) requestAnimationFrame(step); };
+  requestAnimationFrame(step);
+};
+Y.flash = el => { el.animate([{ background: 'color-mix(in srgb, var(--state-info) 18%, transparent)' }, { background: 'transparent' }], { duration: 900, easing: 'ease-out' }); };
+
+/* 图标：Lucide 同名 path，1.5 描边，currentColor */
+const IC = {
+  'receipt-text': '<path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8"/><path d="M16 12H8"/><path d="M13 16H8"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  'chart-column': '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  'chart-pie': '<path d="M21 12c.552 0 1.005-.449.95-.998a10 10 0 0 0-8.953-8.951c-.55-.055-.998.398-.998.95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/>',
+  repeat: '<path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/>',
+  'settings-2': '<path d="M20 7h-9"/><path d="M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/>',
+  table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+  kanban: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M8 7v7"/><path d="M12 7v4"/><path d="M16 7v9"/>',
+  'calendar-days': '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/><path d="M8 14h.01"/><path d="M12 14h.01"/><path d="M16 14h.01"/><path d="M8 18h.01"/><path d="M12 18h.01"/><path d="M16 18h.01"/>',
+  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  gantt: '<path d="M10 6h8"/><path d="M12 16h6"/><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M8 11h7"/>',
+  filter: '<path d="M3 6h18"/><path d="M7 12h10"/><path d="M10 18h4"/>',
+  group: '<path d="M3 7V5c0-1.1.9-2 2-2h2"/><path d="M17 3h2c1.1 0 2 .9 2 2v2"/><path d="M21 17v2c0 1.1-.9 2-2 2h-2"/><path d="M7 21H5c-1.1 0-2-.9-2-2v-2"/><rect width="7" height="5" x="7" y="7" rx="1"/><rect width="7" height="5" x="10" y="12" rx="1"/>',
+  sort: '<path d="m21 16-4 4-4-4"/><path d="M17 20V4"/><path d="m3 8 4-4 4 4"/><path d="M7 4v16"/>',
+  columns: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  'eye-off': '<path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49"/><path d="M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143"/><path d="m2 2 20 20"/>',
+  palette: '<circle cx="13.5" cy="6.5" r=".5" fill="currentColor"/><circle cx="17.5" cy="10.5" r=".5" fill="currentColor"/><circle cx="8.5" cy="7.5" r=".5" fill="currentColor"/><circle cx="6.5" cy="12.5" r=".5" fill="currentColor"/><path d="M12 2C6.5 2 2 6.5 2 12s4.5 10 10 10c.926 0 1.648-.746 1.648-1.688 0-.437-.18-.835-.437-1.125-.29-.289-.438-.652-.438-1.125a1.64 1.64 0 0 1 1.668-1.668h1.996c3.051 0 5.555-2.503 5.555-5.554C21.965 6.012 17.461 2 12 2z"/>',
+  search: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/>',
+  plus: '<path d="M5 12h14"/><path d="M12 5v14"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  check: '<path d="M20 6 9 17l-5-5"/>',
+  'chevron-down': '<path d="m6 9 6 6 6-6"/>', 'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+  'chevron-left': '<path d="m15 18-6-6 6-6"/>', 'chevron-up': '<path d="m18 15-6-6-6 6"/>',
+  'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  'circle-help': '<circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3"/><path d="M12 17h.01"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><polyline points="12 6 12 12 16 14"/>',
+  'circle-dashed': '<path d="M10.1 2.182a10 10 0 0 1 3.8 0"/><path d="M13.9 21.818a10 10 0 0 1-3.8 0"/><path d="M17.609 3.721a10 10 0 0 1 2.69 2.7"/><path d="M2.182 13.9a10 10 0 0 1 0-3.8"/><path d="M20.279 17.609a10 10 0 0 1-2.7 2.69"/><path d="M21.818 10.1a10 10 0 0 1 0 3.8"/><path d="M3.721 6.391a10 10 0 0 1 2.7-2.69"/><path d="M6.391 20.279a10 10 0 0 1-2.69-2.7"/>',
+  ban: '<circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/>',
+  lock: '<rect width="18" height="11" x="3" y="11" rx="2" ry="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/>',
+  'triangle-alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  'circle-alert': '<circle cx="12" cy="12" r="10"/><line x1="12" x2="12" y1="8" y2="12"/><line x1="12" x2="12.01" y1="16" y2="16"/>',
+  paperclip: '<path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l8.57-8.57A4 4 0 1 1 18 8.84l-8.59 8.57a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+  link: '<path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/>',
+  sigma: '<path d="M18 7V5a1 1 0 0 0-1-1H6.5a.5.5 0 0 0-.4.8l4.5 6a2 2 0 0 1 0 2.4l-4.5 6a.5.5 0 0 0 .4.8H17a1 1 0 0 0 1-1v-2"/>',
+  type: '<polyline points="4 7 4 4 20 4 20 7"/><line x1="9" x2="15" y1="20" y2="20"/><line x1="12" x2="12" y1="4" y2="20"/>',
+  hash: '<line x1="4" x2="20" y1="9" y2="9"/><line x1="4" x2="20" y1="15" y2="15"/><line x1="10" x2="8" y1="3" y2="21"/><line x1="16" x2="14" y1="3" y2="21"/>',
+  'circle-chevron-down': '<circle cx="12" cy="12" r="10"/><path d="m16 10-4 4-4-4"/>',
+  'list-checks': '<path d="m3 17 2 2 4-4"/><path d="m3 7 2 2 4-4"/><path d="M13 6h8"/><path d="M13 12h8"/><path d="M13 18h8"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  'arrow-up-right': '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+  'arrow-up': '<path d="m5 12 7-7 7 7"/><path d="M12 19V5"/>', 'arrow-down': '<path d="M12 5v14"/><path d="m19 12-7 7-7-7"/>',
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  tags: '<path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"/><path d="M9.586 5.586A2 2 0 0 0 8.172 5H3a1 1 0 0 0-1 1v5.172a2 2 0 0 0 .586 1.414L8.29 18.29a2.426 2.426 0 0 0 3.42 0l3.58-3.58a2.426 2.426 0 0 0 0-3.42z"/><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"/>',
+  'file-text': '<path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4"/><path d="M10 9H8"/><path d="M16 13H8"/><path d="M16 17H8"/>',
+  grip: '<circle cx="9" cy="12" r="1"/><circle cx="9" cy="5" r="1"/><circle cx="9" cy="19" r="1"/><circle cx="15" cy="12" r="1"/><circle cx="15" cy="5" r="1"/><circle cx="15" cy="19" r="1"/>',
+  expand: '<polyline points="15 3 21 3 21 9"/><polyline points="9 21 3 21 3 15"/><line x1="21" x2="14" y1="3" y2="10"/><line x1="3" x2="10" y1="21" y2="14"/>',
+  'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  command: '<path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/>',
+  undo: '<path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5a5.5 5.5 0 0 1-5.5 5.5H11"/>',
+  trash: '<path d="M3 6h18"/><path d="M19 6v14c0 1-1 2-2 2H7c-1 0-2-1-2-2V6"/><path d="M8 6V4c0-1 1-2 2-2h4c1 0 2 1 2 2v2"/><line x1="10" x2="10" y1="11" y2="17"/><line x1="14" x2="14" y1="11" y2="17"/>',
+  ellipsis: '<circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/>',
+  'refresh-cw': '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  upload: '<path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/>',
+  keyboard: '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>',
+  move: '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>',
+  layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  copy: '<rect width="14" height="14" x="8" y="8" rx="2" ry="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/>',
+  pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/>',
+  history: '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/><path d="M12 7v5l4 2"/>',
+  'trending-up': '<polyline points="22 7 13.5 15.5 8.5 10.5 2 17"/><polyline points="16 7 22 7 22 13"/>',
+  briefcase: '<path d="M16 20V4a2 2 0 0 0-2-2h-4a2 2 0 0 0-2 2v16"/><rect width="20" height="14" x="2" y="6" rx="2"/>',
+  crosshair: '<circle cx="12" cy="12" r="10"/><line x1="22" x2="18" y1="12" y2="12"/><line x1="6" x2="2" y1="12" y2="12"/><line x1="12" x2="12" y1="6" y2="2"/><line x1="12" x2="12" y1="22" y2="18"/>',
+  'mouse-pointer': '<path d="M12.586 12.586 19 19"/><path d="M3.688 3.037a.497.497 0 0 0-.651.651l6.5 15.999a.501.501 0 0 0 .947-.062l1.569-6.083a2 2 0 0 1 1.448-1.479l6.124-1.579a.5.5 0 0 0 .063-.947z"/>',
+  'split': '<path d="M16 3h5v5"/><path d="M8 3H3v5"/><path d="M12 22v-8.3a4 4 0 0 0-1.172-2.872L3 3"/><path d="m15 9 6-6"/>'
+};
+Y.icon = (n, cls) => '<svg class="ic' + (cls ? ' ' + cls : '') + '" aria-hidden="true"><use href="#i-' + n + '"/></svg>';
+Y.injectSprite = () => {
+  if ($('#y-sprite')) return;
+  const s = Object.keys(IC).map(k => '<symbol id="i-' + k + '" viewBox="0 0 24 24">' + IC[k] + '</symbol>').join('');
+  document.body.insertAdjacentHTML('afterbegin', '<svg id="y-sprite" width="0" height="0" style="position:absolute" aria-hidden="true">' + s + '</svg>');
+};
+/* 确定性随机（演示数据可复现） */
+Y.rng = seed => () => { seed |= 0; seed = (seed + 0x6D2B79F5) | 0; let t = Math.imul(seed ^ (seed >>> 15), 1 | seed); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+})();
+
+/* 云枢 v8 kit-data.js —— 演示账本（全部为构造数据，界面上标注）+ 口径 + 字段表 + 视图配置引擎。
+   口径（docs/03 §3）：只算已确认；未来日期不进合计；缺数据不补，显示缺口；金额整数分。 */
+(function () {
+'use strict';
+const Y = window.Y;
+const R = Y.rng(20261120);
+const pick = a => a[Math.floor(R() * a.length)];
+const between = (a, b) => a + R() * (b - a);
+/* 金额取整到常见的分位：x.00 / x.50 / x.90 / 任意 */
+const cents = (lo, hi) => { const v = between(lo, hi); const k = R(); const base = Math.floor(v); const f = k < .45 ? 0 : k < .7 ? 50 : k < .85 ? 90 : Math.floor(R() * 100); return base * 100 + f; };
+
+Y.CATS = ['居住', '餐饮', '交通', '订阅', '云服务', '软件', '购物', '健康', '家庭', '其他']; /* docs/03 §5 固定 10 类，不可自定义 */
+Y.ACCOUNTS = ['招商信用卡', '招商储蓄卡', '支付宝', '微信支付', '现金'];
+Y.TAGS = ['报销', '出差', '家庭共担', '年度', '可退款', '一次性'];
+Y.SOURCES = {
+  cmb: { name: '招商银行账单', kind: 'import', last: '11-20 09:12' },
+  alipay: { name: '支付宝导出', kind: 'import', last: '11-19 22:40' },
+  wechat: { name: '微信账单', kind: 'import', last: '11-18 08:05' },
+  manual: { name: '手动记一笔', kind: 'manual', last: '—' }
+};
+/* 数据缺口：这段时间的来源文件里没有记录 → 不补，界面画缺口 */
+Y.GAPS = [{ src: 'alipay', from: '2026-11-07', to: '2026-11-09', why: '支付宝导出文件缺 11-07～11-09 三天' }];
+Y.inGap = (d, src) => Y.GAPS.some(g => (!src || g.src === src) && d >= g.from && d <= g.to);
+Y.gapOf = d => Y.GAPS.find(g => d >= g.from && d <= g.to) || null;
+const srcOf = acct => acct.startsWith('招商') ? 'cmb' : acct === '支付宝' ? 'alipay' : acct === '微信支付' ? 'wechat' : 'manual';
+
+/* 订阅（金额与 v5 演示一致） */
+Y.SUBS = [
+  { id: 's1', name: 'iCloud+', amount: 2100, cycle: 'month', day: 5, cat: '订阅', acct: '招商信用卡', since: '2025-03-05' },
+  { id: 's2', name: '网易云音乐', amount: 1500, cycle: 'month', day: 12, cat: '订阅', acct: '支付宝', since: '2025-08-12' },
+  { id: 's3', name: '百度网盘', amount: 3000, cycle: 'month', day: 18, cat: '订阅', acct: '支付宝', since: '2026-01-18' },
+  { id: 's4', name: '爱奇艺', amount: 2500, cycle: 'month', day: 22, cat: '订阅', acct: '微信支付', since: '2026-06-22', endAt: '2026-12-21', endNote: '已取消 · 用到 12-21' },
+  { id: 's5', name: 'Adobe 摄影计划', amount: 6800, cycle: 'month', day: 9, cat: '软件', acct: '招商信用卡', since: '2025-11-09' },
+  { id: 's6', name: 'WPS 会员', amount: 6800, cycle: 'year', day: 15, month: 9, cat: '软件', acct: '支付宝', since: '2025-09-15' },
+  { id: 's7', name: '腾讯云 · 轻量服务器', amount: 8800, cycle: 'month', day: 3, cat: '云服务', acct: '招商信用卡', since: '2026-02-03' }
+];
+Y.subById = id => Y.SUBS.find(s => s.id === id);
+Y.CYCLE = { month: '每月', year: '每年' };
+/* 摊销 / 分期：一笔钱，作用一段时间 */
+Y.PLANS = [
+  { id: 'p1', kind: 'amort', name: '车险续保 · 平安', amount: 386000, start: '2026-10-01', months: 12, cat: '交通', rec: '2026-09-26' },
+  { id: 'p2', kind: 'amort', name: '年度体检 · 美年', amount: 68000, start: '2026-10-12', months: 12, cat: '健康', rec: '2026-10-12' },
+  { id: 'p3', kind: 'amort', name: '雪季卡 · 万龙', amount: 128000, start: '2026-12-01', months: 4, cat: '其他', rec: '2026-11-02' },
+  { id: 'p4', kind: 'amort', name: '健身年卡', amount: 240000, start: '2026-07-15', months: 12, cat: '健康', rec: '2026-07-15' },
+  { id: 'p5', kind: 'install', name: 'MacBook Air 分期', amount: 999900, start: '2026-06-10', months: 12, cat: '购物', per: 83325 }
+];
+Y.planById = id => Y.PLANS.find(p => p.id === id);
+Y.planEnd = p => Y.addDays(Y.addMonths(p.start, p.months), -1);
+
+const MER = [
+  /* 名称, 分类, 元下限, 元上限, 账户, 权重 */
+  ['瑞幸咖啡', '餐饮', 9.9, 29, '微信支付', 9], ['楼下面馆', '餐饮', 18, 36, '微信支付', 8], ['麦当劳', '餐饮', 22, 56, '支付宝', 4],
+  ['美团外卖', '餐饮', 26, 72, '微信支付', 8], ['盒马鲜生', '餐饮', 48, 218, '支付宝', 4], ['便利蜂', '餐饮', 6, 28, '微信支付', 4],
+  ['海底捞', '餐饮', 168, 468, '招商信用卡', 1], ['地铁', '交通', 3, 7, '支付宝', 9], ['滴滴出行', '交通', 13, 68, '支付宝', 5],
+  ['中国石化', '交通', 260, 420, '招商信用卡', 1], ['12306 铁路', '交通', 156, 553, '招商信用卡', 1], ['京东', '购物', 39, 899, '招商信用卡', 3],
+  ['淘宝', '购物', 19, 329, '支付宝', 3], ['山姆会员店', '购物', 189, 689, '招商信用卡', 1.5], ['优衣库', '购物', 99, 499, '微信支付', .8],
+  ['叮当快药', '健康', 19, 96, '支付宝', 1], ['社区医院', '健康', 30, 180, '招商储蓄卡', .6], ['理发', '其他', 45, 88, '现金', .6],
+  ['快递', '其他', 12, 30, '微信支付', 1], ['App Store', '软件', 6, 68, '招商信用卡', .8],
+  ['扫码付款 · 个体商户', null, 8, 60, '微信支付', 2.2], ['PAYPAL *STEAMGAMES', null, 68, 198, '招商信用卡', .5], ['转账 · 张*', null, 50, 500, '支付宝', .5]
+];
+const WSUM = MER.reduce((s, m) => s + m[5], 0);
+const pickMer = () => { let x = R() * WSUM; for (const m of MER) { x -= m[5]; if (x <= 0) return m; } return MER[0]; };
+const NOTES = { '海底捞': '和小林吃饭', '12306 铁路': '杭州出差', '山姆会员店': '家里囤货', '京东': '', '社区医院': '感冒', '盒马鲜生': '周末买菜' };
+
+function build() {
+  const out = [];
+  const add = r => out.push(Object.assign({ tags: [], attach: 0, note: '', time: '12:00' }, r));
+  const START = '2026-09-01', END = '2026-12-31';
+  for (let d = START; d <= END; d = Y.addDays(d, 1)) {
+    const future = d > Y.TODAY, dom = +d.slice(8), wd = Y.wd(d);
+    /* 固定支出 */
+    if (dom === 1) add({ date: d, time: '09:00', merchant: '房东王先生', cat: '居住', amount: 420000, account: '招商储蓄卡', note: '房租' });
+    if (dom === 10) add({ date: d, time: '08:30', merchant: 'MacBook Air 分期', cat: '购物', amount: 83325, account: '招商信用卡', plan: 'p5', note: '分期 ' + (Y.diffDays('2026-06-10', d) > 0 ? Math.round(Y.diffDays('2026-06-10', d) / 30.4) + 1 : 1) + '/12' });
+    if (!future && dom === 16) add({ date: d, time: '10:20', merchant: '国家电网', cat: '家庭', amount: cents(120, 260), account: '支付宝' });
+    if (!future && dom === 20) add({ date: d, time: '10:40', merchant: '燃气费', cat: '家庭', amount: cents(38, 96), account: '支付宝' });
+    if (!future && dom === 8) add({ date: d, time: '07:10', merchant: '中国移动 · 话费', cat: '家庭', amount: 5800, account: '微信支付' });
+    for (const s of Y.SUBS) {
+      const hit = s.cycle === 'month' ? dom === s.day : (dom === s.day && +d.slice(5, 7) === s.month);
+      if (hit && d >= s.since && (!s.endAt || d <= s.endAt)) add({ date: d, time: '06:00', merchant: s.name, cat: s.cat, amount: s.amount, account: s.acct, sub: s.id });
+    }
+    for (const p of Y.PLANS) if (p.kind === 'amort' && p.rec === d) add({ date: d, time: '11:00', merchant: p.name, cat: p.cat, amount: p.amount, account: '招商信用卡', plan: p.id, tags: ['年度'], attach: 1 });
+    if (future) continue;
+    /* 日常消费：周末多一点 */
+    const n = Math.floor(between(0, wd >= 5 ? 4.6 : 3.2));
+    for (let i = 0; i < n; i++) {
+      const m = pickMer();
+      const r = { date: d, time: String(8 + Math.floor(R() * 14)).padStart(2, '0') + ':' + String(Math.floor(R() * 60)).padStart(2, '0'), merchant: m[0], cat: m[1], amount: cents(m[2], m[3]), account: m[4], note: NOTES[m[0]] || '' };
+      if (m[0] === '12306 铁路' || (m[0] === '海底捞' && R() < .5)) { r.tags = ['出差', '报销']; r.attach = 1 + (R() < .4 ? 1 : 0); }
+      if (m[0] === '山姆会员店') r.tags = ['家庭共担'];
+      if (m[0] === '京东' && R() < .3) r.tags = ['可退款'];
+      if (srcOf(r.account) === 'alipay' && Y.inGap(d, 'alipay')) continue; /* 缺口：这几天支付宝的账根本没进来 */
+      add(r);
+    }
+  }
+  out.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  /* 疑似重复导入：保留但不计入 */
+  const dupSrc = out.filter(r => r.merchant === '京东' && r.date < '2026-11-01').slice(0, 2);
+  dupSrc.forEach(r => out.push(Object.assign({}, r, { time: r.time.slice(0, 3) + String((+r.time.slice(3) + 1) % 60).padStart(2, '0'), dup: true, tags: [], note: '与同日同额记录重复，疑似重复导入' })));
+  out.sort((a, b) => (a.date + a.time).localeCompare(b.date + b.time));
+  out.forEach((r, i) => {
+    r.id = 'R' + String(1001 + i);
+    r.source = srcOf(r.account);
+    const age = Y.diffDays(r.date, Y.TODAY);
+    if (r.date > Y.TODAY) r.status = 'planned';
+    else if (r.dup) r.status = 'excluded';
+    else if (r.source === 'manual') r.status = 'confirmed';
+    else if (r.cat == null) r.status = R() < .75 ? 'pending' : 'confirmed';
+    else if (age <= 9) r.status = R() < .32 ? 'pending' : 'confirmed';
+    else r.status = R() < .03 ? 'pending' : 'confirmed';
+    if (!r.attach && R() < .05) r.attach = 1;
+  });
+  return out;
+}
+
+/* ---------------- 数据库：内存 + 本机补丁（同一批数据跨页面一致；?reset 清空） */
+const base = build();
+const patches = Y.store.get('patches', {});
+base.forEach(r => { if (patches[r.id]) Object.assign(r, patches[r.id]); });
+Y.store.get('added', []).forEach(r => base.push(r)); /* 「记一笔」新增的手动账 */
+Y.db = {
+  all: base,
+  get: id => base.find(r => r.id === id),
+  update(id, patch) {
+    const r = Y.db.get(id); if (!r) return;
+    const before = {}; Object.keys(patch).forEach(k => (before[k] = Array.isArray(r[k]) ? r[k].slice() : r[k]));
+    Object.assign(r, patch);
+    const p = Y.store.get('patches', {}); p[id] = Object.assign(p[id] || {}, patch); Y.store.set('patches', p);
+    Y.emit('change', { id, patch, before });
+    return before;
+  },
+  add(r) { r.id = 'M' + String(Date.now()).slice(-6); r.source = 'manual'; r.status = r.date > Y.TODAY ? 'planned' : 'confirmed'; r.tags = r.tags || []; r.attach = 0; r.time = r.time || '12:00'; base.push(r); Y.store.set('added', Y.store.get('added', []).concat([r])); Y.emit('added', r); return r; },
+  remove(id) { const i = base.findIndex(r => r.id === id); if (i >= 0) base.splice(i, 1); Y.store.set('added', Y.store.get('added', []).filter(r => r.id !== id)); Y.emit('removed', id); },
+  reset() { Y.store.del('patches'); Y.store.del('added'); location.reload(); }
+};
+
+/* ---------------- 口径：唯一算法（docs/03 第 5 条：一个指标只有一个算法） */
+Y.ST = {
+  confirmed: { label: '已确认', icon: 'circle-check', tone: 'positive', badge: 'badge-positive' },
+  pending: { label: '待确认', icon: 'circle-help', tone: 'warning', badge: 'badge-warning' },
+  planned: { label: '未到', icon: 'clock', tone: 'info', badge: 'badge-info' },
+  excluded: { label: '不计入', icon: 'ban', tone: 'neutral', badge: 'badge-dashed' }
+};
+Y.countable = r => r.status === 'confirmed' && r.date <= Y.TODAY;
+Y.tally = list => {
+  const t = { all: { n: list.length, sum: 0 } };
+  for (const k in Y.ST) t[k] = { n: 0, sum: 0 };
+  for (const r of list) { t[r.status].n++; t[r.status].sum += r.amount; }
+  t.counted = t.confirmed.sum; /* 只算已确认 */
+  return t;
+};
+Y.canConfirm = r => r.date <= Y.TODAY ? null : '未来日期的账不能确认——到 ' + Y.mdz(r.date) + ' 扣款后才会进合计';
+Y.lockOf = (r, k) => {
+  if (r.source !== 'manual' && (k === 'amount' || k === 'date' || k === 'merchant')) return '导入的账以「' + Y.SOURCES[r.source].name + '」原始行为准，金额/日期/商户不可改；有出入请记一笔调整';
+  if (r.status === 'planned' && k === 'amount') return '未到的账是按订阅/分期推算的，金额不可改';
+  return null;
+};
+/* 公式与引用（只读） */
+Y.dailyCost = r => {
+  if (r.plan) { const p = Y.planById(r.plan); const days = Y.diffDays(p.start, Y.addMonths(p.start, p.months)); return p.kind === 'install' ? Math.round(p.amount / days) : Math.round(r.amount / days); }
+  if (r.sub) { const s = Y.subById(r.sub); return Math.round(s.amount / (s.cycle === 'year' ? 365 : Y.monthDays(Y.ym(r.date)))); }
+  return null;
+};
+Y.amortProgress = r => {
+  if (!r.plan) return null;
+  const p = Y.planById(r.plan); const total = Y.diffDays(p.start, Y.addMonths(p.start, p.months));
+  return Y.clamp(Y.diffDays(p.start, Y.TODAY) / total, 0, 1);
+};
+
+/* ---------------- 字段表：类型决定图标、编辑器、筛选运算符 */
+Y.FIELDS = [
+  { k: 'date', label: '日期', type: 'date', icon: 'calendar', w: 92 },
+  { k: 'merchant', label: '商户', type: 'text', icon: 'type', w: 196, primary: true },
+  { k: 'amount', label: '金额', type: 'money', icon: 'hash', w: 144, right: true },
+  { k: 'cat', label: '分类', type: 'select', icon: 'circle-chevron-down', w: 104, options: Y.CATS, empty: '未归类' },
+  { k: 'status', label: '状态', type: 'status', icon: 'circle-check', w: 100, options: ['confirmed', 'pending', 'excluded', 'planned'] },
+  { k: 'account', label: '账户', type: 'select', icon: 'wallet', w: 108, options: Y.ACCOUNTS },
+  { k: 'tags', label: '标签', type: 'multi', icon: 'list-checks', w: 150, options: Y.TAGS },
+  { k: 'attach', label: '附件', type: 'attach', icon: 'paperclip', w: 72 },
+  { k: 'sub', label: '关联订阅', type: 'link', icon: 'link', w: 136 },
+  { k: 'cycle', label: '订阅周期', type: 'lookup', icon: 'arrow-up-right', w: 120, ro: '引用字段：从「关联订阅」带出，改订阅本身才会变' },
+  { k: 'daily', label: '日均成本', type: 'formula', icon: 'sigma', w: 128, right: true, ro: '公式：金额 ÷ 作用天数（订阅按周期、摊销按月数）' },
+  { k: 'amort', label: '摊销进度', type: 'progress', icon: 'gauge', w: 150, ro: '进度：已过天数 ÷ 摊销总天数，随日期自动走' },
+  { k: 'source', label: '来源', type: 'source', icon: 'file-text', w: 120, ro: '来源由导入决定' },
+  { k: 'note', label: '备注', type: 'text', icon: 'pencil', w: 200 }
+];
+Y.field = k => Y.FIELDS.find(f => f.k === k);
+Y.TYPE_LABEL = { date: '日期', text: '文本', money: '金额', select: '单选', status: '单选 · 状态', multi: '多选', attach: '附件', link: '关联', lookup: '查找引用', formula: '公式', progress: '进度', source: '单选 · 来源' };
+Y.val = (r, k) => {
+  if (k === 'cycle') return r.sub ? Y.CYCLE[Y.subById(r.sub).cycle] : null;
+  if (k === 'daily') return Y.dailyCost(r);
+  if (k === 'amort') return Y.amortProgress(r);
+  return r[k];
+};
+/* 文本化（排序、搜索、导出共用） */
+Y.text = (r, k) => {
+  const v = Y.val(r, k);
+  if (k === 'amount' || k === 'daily') return v == null ? '' : Y.yuan(v);
+  if (k === 'status') return Y.ST[v].label;
+  if (k === 'source') return Y.SOURCES[v].name;
+  if (k === 'sub') return v ? Y.subById(v).name : (r.plan ? Y.planById(r.plan).name : '');
+  if (k === 'tags') return v.join(' ');
+  if (k === 'amort') return v == null ? '' : Math.round(v * 100) + '%';
+  if (k === 'cat') return v || '未归类';
+  return v == null ? '' : String(v);
+};
+
+/* ---------------- 视图配置：筛选 / 分组 / 排序 / 字段 / 列宽 / 着色，每个视图各自记住 */
+Y.OPS = {
+  text: [['has', '包含'], ['nhas', '不包含'], ['empty', '为空']],
+  money: [['gte', '≥'], ['lte', '≤']],
+  select: [['in', '是'], ['nin', '不是'], ['empty', '为空']],
+  status: [['in', '是'], ['nin', '不是']],
+  source: [['in', '是'], ['nin', '不是']],
+  multi: [['any', '包含任一'], ['none', '不含']],
+  date: [['month', '本月'], ['last7', '最近 7 天'], ['past', '今天及以前'], ['future', '未来']]
+};
+Y.match = (r, f) => {
+  const fd = Y.field(f.k); const v = Y.val(r, f.k);
+  switch (f.op) {
+    case 'has': return Y.text(r, f.k).toLowerCase().includes(String(f.v || '').toLowerCase());
+    case 'nhas': return !Y.text(r, f.k).toLowerCase().includes(String(f.v || '').toLowerCase());
+    case 'empty': return v == null || v === '' || (Array.isArray(v) && !v.length);
+    case 'gte': return f.v == null || v >= f.v;
+    case 'lte': return f.v == null || v <= f.v;
+    case 'in': return !f.v || !f.v.length || f.v.includes(v == null ? '__none' : v);
+    case 'nin': return !f.v || !f.v.includes(v == null ? '__none' : v);
+    case 'any': return !f.v || !f.v.length || f.v.some(t => v.includes(t));
+    case 'none': return !f.v || !f.v.some(t => v.includes(t));
+    case 'month': return Y.ym(r.date) === Y.ym(Y.TODAY);
+    case 'last7': return r.date <= Y.TODAY && Y.diffDays(r.date, Y.TODAY) < 7;
+    case 'past': return r.date <= Y.TODAY;
+    case 'future': return r.date > Y.TODAY;
+  }
+  return fd ? true : true;
+};
+Y.applyView = (list, cfg) => {
+  let out = list;
+  const fs = (cfg.filters || []).filter(f => f.on !== false);
+  if (fs.length) out = out.filter(r => cfg.conj === 'or' ? fs.some(f => Y.match(r, f)) : fs.every(f => Y.match(r, f)));
+  if (cfg.q) { const q = cfg.q.toLowerCase(); out = out.filter(r => (r.merchant + ' ' + r.note + ' ' + (r.cat || '未归类') + ' ' + Y.yuan(r.amount)).toLowerCase().includes(q)); }
+  const sorts = cfg.sorts && cfg.sorts.length ? cfg.sorts : [{ k: 'date', dir: 'desc' }];
+  out = out.slice().sort((a, b) => {
+    for (const s of sorts) {
+      const va = Y.val(a, s.k), vb = Y.val(b, s.k);
+      let c = 0;
+      if (typeof va === 'number' || typeof vb === 'number') c = (va == null ? -Infinity : va) - (vb == null ? -Infinity : vb);
+      else c = Y.text(a, s.k).localeCompare(Y.text(b, s.k), 'zh-CN');
+      if (s.k === 'date' && c === 0) c = a.time.localeCompare(b.time);
+      if (c) return s.dir === 'desc' ? -c : c;
+    }
+    return 0;
+  });
+  return out;
+};
+Y.GROUPS = {
+  none: { label: '不分组' },
+  status: { label: '状态', key: r => r.status, name: k => Y.ST[k].label, order: ['pending', 'confirmed', 'planned', 'excluded'] },
+  cat: { label: '分类', key: r => r.cat || '__none', name: k => k === '__none' ? '未归类' : k, order: ['__none'].concat(Y.CATS) },
+  week: { label: '周', key: r => r.date > Y.TODAY ? '__future' : Y.weekStart(r.date), name: k => k === '__future' ? '未到 · 未来日期（不计入合计）' : Y.md(k) + ' 周' + (k === Y.weekStart(Y.TODAY) ? ' · 本周 · 进行中' : ''), order: null },
+  account: { label: '账户', key: r => r.account, name: k => k, order: Y.ACCOUNTS },
+  source: { label: '来源', key: r => r.source, name: k => Y.SOURCES[k].name, order: Object.keys(Y.SOURCES) }
+};
+Y.groupList = (list, g, dir) => {
+  const G = Y.GROUPS[g]; if (!G || !G.key) return [{ key: '__all', name: '', items: list }];
+  const map = new Map();
+  list.forEach(r => { const k = G.key(r); if (!map.has(k)) map.set(k, []); map.get(k).push(r); });
+  let keys = Array.from(map.keys());
+  if (G.order) keys.sort((a, b) => G.order.indexOf(a) - G.order.indexOf(b));
+  else keys.sort((a, b) => dir === 'asc' ? a.localeCompare(b) : b.localeCompare(a));
+  return keys.map(k => ({ key: k, name: G.name(k), items: map.get(k) }));
+};
+/* 条件着色：只开放预设的语义规则，不开放任意颜色（会和语义色打架） */
+Y.COLOR_RULES = [
+  { id: 'pending', label: '待确认的行', desc: '左侧琥珀标记 + 状态徽章', test: r => r.status === 'pending' },
+  { id: 'planned', label: '未到的行', desc: '整行降为辅助色，金额加「不计入」', test: r => r.status === 'planned' },
+  { id: 'uncat', label: '未归类', desc: '分类格显示琥珀「未归类」', test: r => !r.cat },
+  { id: 'big', label: '大额 ≥ ¥500', desc: '金额格加灰底，只用明度不用色相', test: r => r.amount >= 50000 }
+];
+const DEF = { filters: [], conj: 'and', sorts: [{ k: 'date', dir: 'desc' }], group: 'none', hidden: [], widths: {}, order: null, colors: { pending: true, planned: true, uncat: true, big: true }, density: 'normal', collapsed: [] };
+Y.views = {
+  defaults: id => JSON.parse(JSON.stringify(Object.assign({}, DEF, (Y.VIEW_DEFAULTS || {})[id] || {}))),
+  load(id) { const d = Y.views.defaults(id); const s = Y.store.get('view.' + id, null); return s ? Object.assign(d, s) : d; },
+  save(id, cfg) { Y.store.set('view.' + id, cfg); Y.emit('viewsaved', id); },
+  reset(id) { Y.store.del('view.' + id); },
+  dirty(id) { const s = Y.store.get('view.' + id, null); if (!s) return false; return JSON.stringify(Object.assign(Y.views.defaults(id), s)) !== JSON.stringify(Y.views.defaults(id)); }
+};
+Y.VIEW_DEFAULTS = {
+  table: { group: 'week', hidden: ['cycle', 'source', 'note'], collapsed: ['__future'] },
+  board: { group: 'status', filters: [{ k: 'date', op: 'past', on: true }] },
+  calendar: {},
+  gantt: {},
+  pending: { filters: [{ k: 'status', op: 'in', v: ['pending'] }], sorts: [{ k: 'amount', dir: 'desc' }] },
+  big: { filters: [{ k: 'amount', op: 'gte', v: 50000 }], sorts: [{ k: 'amount', dir: 'desc' }], group: 'cat' }
+};
+})();
+
+/* 云枢 v8 kit-ui.js —— 外壳（侧栏/顶栏/视图页签）、浮层、提示、Toast + 撤销、⌘K 命令面板、记录详情抽屉。 */
+(function () {
+'use strict';
+const Y = window.Y, $ = Y.$, $$ = Y.$$, esc = Y.esc, I = Y.icon;
+
+/* ---------------- 视图页签：所有账本视图共用；每个页签是一个视图，记住自己的配置 */
+Y.VIEWS = [
+  { id: 'table', type: 'table', icon: 'table', name: '全部流水', href: 'ledger-table.html' },
+  { id: 'board', type: 'board', icon: 'kanban', name: '核对看板', href: 'ledger-board.html' },
+  { id: 'calendar', type: 'calendar', icon: 'calendar-days', name: '本月日历', href: 'ledger-calendar.html' },
+  { id: 'gantt', type: 'gantt', icon: 'gantt', name: '周期 · 订阅与摊销', href: 'ledger-gantt.html' }
+];
+Y.shell = opt => {
+  Y.injectSprite();
+  const nav = (id, ic, label, href, extra) => '<a href="' + href + '" class="' + (opt.nav === id ? 'on' : '') + '">' + I(ic) + '<span class="ell">' + label + '</span>' + (extra || '') + '</a>';
+  const sub = (id, label, href) => '<a href="' + href + '" class="sub ' + (opt.page === id ? 'on' : '') + '"><span class="ell">' + label + '</span></a>';
+  const app = Y.html(`<div class="app" id="app">
+  <aside class="sb" aria-label="导航">
+    <div class="sb-top"><div class="lights"><i></i><i></i><i></i></div></div>
+    <div class="sb-brand"><span class="logo">${I('wallet', 'i14')}</span>云枢<span class="badge badge-outline ml" style="height:20px">v8</span></div>
+    <nav class="sb-nav">
+      ${nav('today', 'sun', '今日', '../visual-v5/today.html')}
+      ${nav('ledger', 'receipt-text', '账本', 'ledger-table.html', '<span class="ml tnum">' + Y.db.all.filter(r => r.status === 'pending').length + ' 待确认</span>')}
+      ${opt.nav === 'ledger' ? sub('table', '表格 · 全部流水', 'ledger-table.html') + sub('board', '看板 · 核对', 'ledger-board.html') + sub('calendar', '日历 · 本月', 'ledger-calendar.html') + sub('gantt', '甘特 · 周期', 'ledger-gantt.html') + sub('views', '视图管理', 'view-switcher.html') : ''}
+      ${nav('review', 'chart-column', '回顾', '3d-spend.html')}
+      ${opt.nav === 'review' ? sub('3d-spend', '3D · 支出地形', '3d-spend.html') : ''}
+      ${nav('holdings', 'briefcase', '持仓（只读）', '3d-portfolio.html')}
+      ${nav('subs', 'repeat', '订阅', '../visual-v5/subs.html')}
+    </nav>
+    <div class="sb-foot">
+      <div class="sb-note"><b>${I('scale', 'i12')}口径</b>只算已确认 · 未来不进合计<br>缺数据不补，画缺口 · 北京时间<br>截至 ${Y.NOW}</div>
+      <nav class="sb-nav" style="margin-top:6px">${nav('settings', 'settings-2', '设置', '../visual-v5/settings.html')}</nav>
+    </div>
+  </aside>
+  <main class="inset">
+    <header class="hdr">
+      <button class="btn btn-ghost btn-icon" data-act="sb" data-tip="收起/展开侧栏|⌘B" aria-label="收起侧栏">${I('panel-left')}</button>
+      <div class="vsep"></div>
+      <div class="crumb">${(opt.crumbs || []).map((c, i, a) => i === a.length - 1 ? '<b>' + esc(c) + '</b>' : esc(c) + '<span class="sep">/</span>').join('')}</div>
+      <span class="demo-note" data-tip="演示数据|整套账本是为展示视图与交互构造的，不是真实流水；口径照常执行">${I('info', 'i12')}演示数据 · 非真实</span>
+      <div class="ml row" style="gap:4px">
+        ${opt.hdrRight || ''}
+        <button class="btn btn-outline" data-act="cmdk" style="width:220px;justify-content:flex-start;color:var(--muted-foreground)">${I('search', 'i14')}<span>搜索或执行命令</span><kbd class="ml">⌘K</kbd></button>
+        <button class="btn btn-ghost btn-icon" data-act="keys" data-tip="快捷键|?" aria-label="快捷键">${I('keyboard')}</button>
+        <button class="btn btn-ghost btn-icon" data-act="theme" data-tip="切换深浅色" aria-label="切换深浅色">${I('sun', 'i-light')}${I('moon', 'i-dark')}</button>
+      </div>
+    </header>
+    ${opt.tabs ? '<div class="vtabs" role="tablist" aria-label="视图"></div>' : ''}
+    <div class="tbar" id="tbar"${opt.toolbar === false ? ' hidden' : ''}></div>
+    <div class="main grow" id="main" style="position:relative;display:flex;flex-direction:column;min-height:0"></div>
+  </main>
+</div>`);
+  document.body.appendChild(app);
+  document.head.insertAdjacentHTML('beforeend', '<style>html:not(.dark) .i-dark,html.dark .i-light{display:none}.main{overflow:hidden}</style>');
+  if (opt.tabs) Y.renderTabs(opt.page);
+  app.addEventListener('click', e => {
+    const a = e.target.closest('[data-act]'); if (!a) return;
+    const act = a.dataset.act;
+    if (act === 'sb') Y.toggleSidebar();
+    if (act === 'cmdk') Y.cmdk.open();
+    if (act === 'theme') Y.toggleTheme();
+    if (act === 'keys') Y.showKeys();
+  });
+  if (Y.store.get('sb-off', false)) app.classList.add('sb-off');
+  Y.mountLayers();
+  return { app, main: $('#main'), tbar: $('#tbar') };
+};
+Y.toggleSidebar = () => { const a = $('#app'); a.classList.toggle('sb-off'); Y.store.set('sb-off', a.classList.contains('sb-off')); setTimeout(() => Y.emit('resize'), 220); };
+Y.renderTabs = active => {
+  const el = $('.vtabs'); if (!el) return;
+  el.innerHTML = Y.VIEWS.map(v => '<a role="tab" href="' + v.href + '" class="vtab' + (v.id === active ? ' on' : '') + '" aria-selected="' + (v.id === active) + '" data-view="' + v.id + '">' + I(v.icon, 'i14') + esc(v.name) + (Y.views.dirty(v.id) ? '<span class="dirty" data-tip="此视图的筛选/分组/列宽已被你改过|配置只存在本机，不影响数据"></span>' : '') + '</a>').join('') +
+    '<a href="view-switcher.html" class="btn btn-ghost btn-xs vtab-add' + (active === 'views' ? ' on' : '') + '" data-tip="视图管理|新建、复制、改配置">' + I('plus', 'i14') + '视图</a>';
+};
+Y.on('viewsaved', () => { const on = $('.vtab.on'); Y.renderTabs(on ? on.dataset.view : 'views'); });
+
+/* ---------------- 浮层层级：⌘K > popover > hovercard > 抽屉；Esc 由上往下关 */
+Y.mountLayers = () => {
+  if ($('#y-tip')) return;
+  document.body.insertAdjacentHTML('beforeend', '<div class="tip" id="y-tip" role="tooltip"></div><div class="hcard" id="y-hcard"></div><div class="pop" id="y-pop"></div><div class="toasts" id="y-toasts" aria-live="polite"></div><div class="scrim" id="y-scrim"></div><aside class="drawer" id="y-drawer" aria-label="记录详情"></aside><div class="cmdk" id="y-cmdk" role="dialog" aria-label="命令面板"></div><div class="sr" id="y-live" aria-live="assertive"></div>');
+  initTip(); initCmdk(); initDrawer();
+  document.addEventListener('keydown', globalKeys, true);
+};
+Y.say = msg => { const l = $('#y-live'); l.textContent = ''; setTimeout(() => (l.textContent = msg), 30); };
+
+/* tooltip：data-tip="标题|说明"，鼠标与键盘焦点都触发 */
+let tipT = 0, tipAttr = false; /* tipAttr：当前提示来自 data-tip（离开时自动收）；图表自己调 Y.tip.show 的提示不被它收掉 */
+function initTip() {
+  const show = el => { const [a, b] = el.dataset.tip.split('|'); Y.tip.show('<b>' + esc(a) + '</b>' + (b ? '<span class="t2">' + esc(b) + '</span>' : ''), el.getBoundingClientRect()); tipAttr = true; };
+  document.addEventListener('pointerover', e => { const el = e.target.closest('[data-tip]'); clearTimeout(tipT); if (!el) { if (tipAttr) Y.tip.hide(); return; } tipT = setTimeout(() => show(el), 280); });
+  document.addEventListener('focusin', e => { const el = e.target.closest('[data-tip]'); if (el && el.matches(':focus-visible')) show(el); });
+  document.addEventListener('focusout', () => Y.tip.hide());
+  document.addEventListener('pointerdown', () => { clearTimeout(tipT); Y.tip.hide(); });
+}
+Y.tip = {
+  show(htmlStr, at) {
+    tipAttr = false; const t = $('#y-tip'); t.innerHTML = htmlStr; t.classList.add('on');
+    const w = t.offsetWidth, hgt = t.offsetHeight;
+    let x, y;
+    if (at.width != null) { x = at.left + at.width / 2 - w / 2; y = at.top - hgt - 8; if (y < 8) y = at.bottom + 8; }
+    else { x = at.x + 14; y = at.y + 14; if (x + w > innerWidth - 8) x = at.x - w - 14; if (y + hgt > innerHeight - 8) y = at.y - hgt - 14; }
+    t.style.left = Y.clamp(x, 8, innerWidth - w - 8) + 'px'; t.style.top = Y.clamp(y, 8, innerHeight - hgt - 8) + 'px';
+  },
+  hide() { tipAttr = false; const t = $('#y-tip'); if (t) t.classList.remove('on'); }
+};
+
+/* popover：同一时间只开一个；点外面 / Esc 关闭；焦点回到触发按钮 */
+let popAnchor = null, popClose = null;
+Y.pop = {
+  open(anchor, content, o = {}) {
+    if (popAnchor === anchor) return Y.pop.close();
+    Y.pop.close();
+    const p = $('#y-pop'); p.innerHTML = ''; p.style.width = o.w ? o.w + 'px' : '';
+    if (typeof content === 'string') p.innerHTML = content; else p.appendChild(content);
+    popAnchor = anchor; popClose = o.onClose || null; anchor.setAttribute('aria-expanded', 'true');
+    Y.pop.place();
+    requestAnimationFrame(() => p.classList.add('open'));
+    const f = p.querySelector('input,button,[tabindex]'); if (f && o.focus !== false) setTimeout(() => f.focus(), 30);
+    return p;
+  },
+  place() {
+    if (!popAnchor) return; const p = $('#y-pop'); const r = popAnchor.getBoundingClientRect();
+    let x = r.left, y = r.bottom + 6; const w = p.offsetWidth, hh = p.offsetHeight;
+    if (x + w > innerWidth - 8) x = r.right - w;
+    if (y + hh > innerHeight - 8) y = Math.max(8, r.top - hh - 6);
+    p.style.left = Math.max(8, x) + 'px'; p.style.top = y + 'px';
+  },
+  close(refocus) {
+    const p = $('#y-pop'); if (!p || !popAnchor) return;
+    p.classList.remove('open'); popAnchor.setAttribute('aria-expanded', 'false');
+    const a = popAnchor; popAnchor = null; if (popClose) popClose(); popClose = null;
+    if (refocus) a.focus();
+  },
+  isOpen: () => !!popAnchor,
+  anchor: () => popAnchor
+};
+document.addEventListener('pointerdown', e => { if (popAnchor && !e.target.closest('#y-pop') && !popAnchor.contains(e.target)) Y.pop.close(); });
+
+/* hovercard：悬停 450ms 出摘要；移入卡片不消失 */
+let hcT = 0, hcFor = null;
+Y.hover = (root, sel, render) => {
+  root.addEventListener('pointerover', e => {
+    const el = e.target.closest(sel); if (!el || el === hcFor) return;
+    clearTimeout(hcT); hcT = setTimeout(() => { const c = render(el); if (!c) return; hcFor = el; const hc = $('#y-hcard'); hc.innerHTML = c; const r = el.getBoundingClientRect(); let x = r.left, y = r.bottom + 6; if (y + hc.offsetHeight > innerHeight - 8) y = r.top - hc.offsetHeight - 6; hc.style.left = Y.clamp(x, 8, innerWidth - 310) + 'px'; hc.style.top = y + 'px'; hc.classList.add('on'); }, 450);
+  });
+  root.addEventListener('pointerout', e => { const to = e.relatedTarget; if (to && (to.closest('#y-hcard') || (hcFor && hcFor.contains(to)))) return; clearTimeout(hcT); Y.hideHover(); });
+};
+Y.hideHover = () => { hcFor = null; const hc = $('#y-hcard'); if (hc) hc.classList.remove('on'); };
+document.addEventListener('pointerout', e => { if (e.target.closest && e.target.closest('#y-hcard') && !(e.relatedTarget && e.relatedTarget.closest('#y-hcard'))) Y.hideHover(); });
+
+/* ---------------- toast + 撤销栈（每个批量/编辑动作都能撤） */
+const undoStack = [];
+Y.undo = {
+  push(label, fn) { const u = { label, fn }; undoStack.push(u); return u; },
+  pop() { const u = undoStack.pop(); if (!u) return Y.toast('没有可撤销的操作'); u.fn(); Y.toast('已撤销：' + u.label, { icon: 'undo' }); }
+};
+Y.toast = (msg, o = {}) => {
+  const box = $('#y-toasts'); const t = document.createElement('div'); t.className = 'toast' + (o.tone ? ' ' + o.tone : '');
+  t.innerHTML = (o.icon ? I(o.icon) : '') + '<span>' + esc(msg) + '</span>' + (o.undo ? '<button class="btn btn-xs">' + I('undo', 'i12') + '撤销 <kbd style="background:transparent;border:0;color:inherit;opacity:.7">⌘Z</kbd></button>' : '');
+  if (o.undo) t.querySelector('button').onclick = () => { const i = undoStack.indexOf(o.undoRef); if (i >= 0) undoStack.splice(i, 1); o.undo(); kill(); Y.toast('已撤销', { icon: 'undo' }); };
+  box.appendChild(t); while (box.children.length > 3) box.firstElementChild.remove();
+  const kill = () => { t.classList.add('out'); setTimeout(() => t.remove(), 200); };
+  setTimeout(kill, o.ms || (o.undo ? 5200 : 2600));
+  return t;
+};
+/* 一步带撤销的修改：改数据 → toast → ⌘Z */
+Y.edit = (ids, patchFn, label) => {
+  const befores = [];
+  ids.forEach(id => { const r = Y.db.get(id); const p = patchFn(r); if (p) befores.push([id, Y.db.update(id, p)]); });
+  if (!befores.length) return 0;
+  const ref = { label, fn: () => befores.slice().reverse().forEach(([id, b]) => Y.db.update(id, b)) };
+  undoStack.push(ref);
+  Y.toast(label, { undo: ref.fn, undoRef: ref, icon: 'check' });
+  return befores.length;
+};
+
+/* ---------------- 快捷键 */
+Y.KEYS = [['⌘K', '命令面板'], ['⌘Z', '撤销上一步'], ['Esc', '关闭浮层 / 取消编辑'], ['?', '显示快捷键']];
+Y.showKeys = () => {
+  const el = Y.html('<div style="padding:4px 4px 8px;width:300px"><div class="pop-h">' + I('keyboard', 'i14') + '快捷键</div>' + Y.KEYS.map(k => '<div class="mi" style="cursor:default"><span>' + esc(k[1]) + '</span><span class="ml row" style="gap:3px">' + k[0].split(' ').map(x => '<kbd>' + esc(x) + '</kbd>').join('') + '</span></div>').join('') + '</div>');
+  Y.pop.open($('[data-act=keys]'), el, { focus: false });
+};
+Y.layerOpen = () => $('#y-cmdk').classList.contains('on') || Y.pop.isOpen() || $('#y-drawer').classList.contains('on');
+function globalKeys(e) {
+  const mod = e.metaKey || e.ctrlKey;
+  const typing = e.target.closest && e.target.closest('input,textarea,select,[contenteditable]');
+  if (mod && e.key.toLowerCase() === 'k') { e.preventDefault(); e.stopPropagation(); Y.cmdk.toggle(); return; }
+  if (mod && e.key.toLowerCase() === 'b') { e.preventDefault(); Y.toggleSidebar(); return; }
+  if (mod && e.key.toLowerCase() === 'z' && !typing) { e.preventDefault(); e.stopPropagation(); Y.undo.pop(); return; }
+  if (e.key === 'Escape') {
+    if ($('#y-cmdk').classList.contains('on')) { e.preventDefault(); e.stopPropagation(); return Y.cmdk.close(); }
+    if (Y.pop.isOpen()) { e.preventDefault(); e.stopPropagation(); return Y.pop.close(true); }
+    if ($('#y-hcard').classList.contains('on')) { Y.hideHover(); }
+    if ($('#y-drawer').classList.contains('on') && !typing) { e.preventDefault(); e.stopPropagation(); return Y.drawer.close(); }
+  }
+  if (e.key === '?' && !typing && !mod) { e.preventDefault(); Y.showKeys(); }
+}
+
+/* ---------------- ⌘K 命令面板：子序列模糊匹配 + 记录搜索 */
+const cmds = [];
+Y.cmdk = {
+  add(list) { cmds.push(...list); },
+  open() { const c = $('#y-cmdk'); Y.pop.close(); c.classList.add('on'); $('#y-scrim').classList.add('on'); const i = c.querySelector('input'); i.value = ''; render(''); setTimeout(() => i.focus(), 20); },
+  close() { $('#y-cmdk').classList.remove('on'); if (!$('#y-drawer').classList.contains('on')) $('#y-scrim').classList.remove('on'); },
+  toggle() { $('#y-cmdk').classList.contains('on') ? Y.cmdk.close() : Y.cmdk.open(); }
+};
+let cmdSel = 0, cmdItems = [];
+const fuzzy = (q, s) => { if (!q) return { score: 1, hit: [] }; let i = 0, score = 0, last = -2; const hit = []; for (let j = 0; j < s.length && i < q.length; j++) { if (s[j].toLowerCase() === q[i].toLowerCase()) { hit.push(j); score += j === last + 1 ? 3 : 1; last = j; i++; } } return i === q.length ? { score, hit } : null; };
+const mark = (s, hit) => s.split('').map((c, i) => hit.includes(i) ? '<mark>' + esc(c) + '</mark>' : esc(c)).join('');
+function render(q) {
+  const list = $('#y-cmdk .cmdk-list');
+  const found = [];
+  cmds.forEach(c => { const m = fuzzy(q, c.label + ' ' + (c.kw || '')); if (m) found.push(Object.assign({}, c, { score: m.score, hit: m.hit.filter(i => i < c.label.length) })); });
+  if (q && Y.openRecord) Y.db.all.filter(r => (r.merchant + Y.yuan(r.amount)).toLowerCase().includes(q.toLowerCase())).slice(0, 6).forEach(r => found.push({ group: '记录', label: r.merchant + ' · ' + Y.yuan(r.amount, true) + ' · ' + Y.md(r.date), icon: Y.ST[r.status].icon, run: () => Y.openRecord(r.id), score: 0, hit: [] }));
+  found.sort((a, b) => (a.group === '记录') - (b.group === '记录') || b.score - a.score);
+  cmdItems = found; cmdSel = 0;
+  let g = null, h = '';
+  found.forEach((c, i) => { if (c.group !== g) { g = c.group; h += '<div class="cmdk-g">' + esc(g) + '</div>'; } h += '<button class="mi' + (i === 0 ? ' act' : '') + '" data-i="' + i + '" role="option">' + I(c.icon || 'chevron-right') + '<span class="ell">' + mark(c.label, c.hit) + '</span>' + (c.kbd ? '<span class="ml">' + c.kbd.split(' ').map(k => '<kbd>' + k + '</kbd>').join(' ') + '</span>' : '') + '</button>'; });
+  list.innerHTML = h || '<div class="empty" style="padding:28px">' + I('search', 'i20') + '<p>没有匹配「' + esc(q) + '」的命令或记录</p></div>';
+}
+function initCmdk() {
+  const c = $('#y-cmdk');
+  c.innerHTML = '<div class="cmdk-in">' + I('search') + '<input placeholder="输入命令或商户名…" aria-label="命令"><kbd>Esc</kbd></div><div class="cmdk-list" role="listbox"></div><div class="cmdk-f"><span><kbd>↑</kbd> <kbd>↓</kbd> 选择</span><span><kbd>↵</kbd> 执行</span><span class="ml">支持拼写不连续：「qrdk」→「确认待处理」</span></div>';
+  const inp = c.querySelector('input');
+  inp.addEventListener('input', () => render(inp.value.trim()));
+  inp.addEventListener('keydown', e => {
+    const n = cmdItems.length;
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); if (!n) return; cmdSel = (cmdSel + (e.key === 'ArrowDown' ? 1 : n - 1)) % n; $$('.cmdk-list .mi', c).forEach((b, i) => b.classList.toggle('act', i === cmdSel)); const a = c.querySelector('.mi.act'); if (a) a.scrollIntoView({ block: 'nearest' }); }
+    if (e.key === 'Enter') { e.preventDefault(); run(cmdSel); }
+  });
+  c.addEventListener('click', e => { const b = e.target.closest('.mi'); if (b) run(+b.dataset.i); });
+  c.addEventListener('pointermove', e => { const b = e.target.closest('.mi'); if (b) { cmdSel = +b.dataset.i; $$('.cmdk-list .mi', c).forEach((x, i) => x.classList.toggle('act', i === cmdSel)); } });
+  $('#y-scrim').addEventListener('click', () => { Y.cmdk.close(); Y.drawer.close(); });
+  const run = i => { const it = cmdItems[i]; if (!it) return; Y.cmdk.close(); setTimeout(it.run, 10); };
+  Y.cmdk.add(Y.VIEWS.map(v => ({ group: '切换视图', label: '打开视图：' + v.name, icon: v.icon, kw: v.type, run: () => (location.href = v.href) })));
+  Y.cmdk.add([
+    { group: '切换视图', label: '视图管理（筛选/分组/排序/字段）', icon: 'settings-2', kw: 'views config', run: () => (location.href = 'view-switcher.html') },
+    { group: '切换视图', label: '3D · 支出地形', icon: 'box', kw: '3d spend', run: () => (location.href = '3d-spend.html') },
+    { group: '切换视图', label: '3D · 持仓风险空间', icon: 'box', kw: '3d portfolio', run: () => (location.href = '3d-portfolio.html') },
+    { group: '通用', label: '切换深色 / 浅色', icon: 'moon', kbd: '', kw: 'theme dark light', run: Y.toggleTheme },
+    { group: '通用', label: '收起 / 展开侧栏', icon: 'panel-left', kbd: '⌘ B', run: Y.toggleSidebar },
+    { group: '通用', label: '撤销上一步', icon: 'undo', kbd: '⌘ Z', run: () => Y.undo.pop() },
+    { group: '通用', label: '重置演示数据与全部视图配置', icon: 'rotate-ccw', kw: 'reset', run: () => { Y.store.clearAll(); location.reload(); } },
+    { group: '通用', label: '显示快捷键', icon: 'keyboard', kbd: '?', run: () => Y.showKeys() }
+  ]);
+}
+
+/* ---------------- 记录详情抽屉：全部字段 + 关联 + 留痕；↑↓ 换上一条/下一条 */
+let dr = { id: null, list: null };
+function initDrawer() {
+  const d = $('#y-drawer');
+  d.addEventListener('click', e => {
+    const a = e.target.closest('[data-dr]'); if (!a) return;
+    const act = a.dataset.dr, r = Y.db.get(dr.id);
+    if (act === 'close') Y.drawer.close();
+    if (act === 'prev' || act === 'next') Y.drawer.step(act === 'next' ? 1 : -1);
+    if (act === 'confirm') { const why = Y.canConfirm(r); if (why) return Y.toast(why, { icon: 'clock', tone: 'warn' }); Y.edit([r.id], () => ({ status: 'confirmed' }), '已确认 ' + r.merchant + ' ' + Y.yuan(r.amount, true) + '，计入合计'); }
+    if (act === 'exclude') Y.edit([r.id], () => ({ status: 'excluded' }), '已标为不计入：' + r.merchant);
+    if (act === 'cat') { const box = Y.html('<div style="width:200px"></div>'); Y.CATS.forEach(c => { const b = Y.html('<button class="mi">' + (r.cat === c ? I('check', 'i14') : '<span class="chk"></span>') + esc(c) + '</button>'); b.onclick = () => { Y.pop.close(); Y.edit([r.id], () => ({ cat: c }), '分类改为「' + c + '」'); }; box.appendChild(b); }); Y.pop.open(a, box); }
+  });
+  d.addEventListener('keydown', e => { if (e.target.closest('input,textarea')) return; if (e.key === 'ArrowDown' || e.key === 'j') { e.preventDefault(); Y.drawer.step(1); } if (e.key === 'ArrowUp' || e.key === 'k') { e.preventDefault(); Y.drawer.step(-1); } });
+  d.addEventListener('change', e => { if (e.target.dataset.note != null) Y.edit([dr.id], () => ({ note: e.target.value }), '备注已保存'); });
+  Y.on('change', ({ id }) => { if (dr.id === id && d.classList.contains('on')) Y.drawer.render(); });
+}
+Y.drawer = {
+  open(id, list) { dr = { id, list: list || dr.list }; Y.drawer.render(); const d = $('#y-drawer'); d.classList.add('on'); $('#y-scrim').classList.add('on'); setTimeout(() => d.querySelector('[data-dr=close]').focus(), 60); Y.emit('drawer', id); },
+  close() { $('#y-drawer').classList.remove('on'); $('#y-scrim').classList.remove('on'); Y.emit('drawer', null); },
+  step(k) { if (!dr.list) return; const i = dr.list.indexOf(dr.id); const n = dr.list[i + k]; if (n) { dr.id = n; Y.drawer.render(); Y.emit('drawer', n); } },
+  current: () => dr.id,
+  render() {
+    const r = Y.db.get(dr.id); if (!r) return;
+    const st = Y.ST[r.status], i = dr.list ? dr.list.indexOf(r.id) : -1;
+    const fieldRow = f => {
+      const v = Y.val(r, f.k), lock = Y.lockOf(r, f.k);
+      let cell = Y.cellHTML ? Y.cellHTML(r, f) : esc(Y.text(r, f.k));
+      if (f.k === 'cat') cell = '<button class="btn btn-ghost btn-xs" data-dr="cat" style="margin-left:-8px">' + (r.cat ? '<span class="chip">' + esc(r.cat) + '</span>' : '<span class="chip warn">' + I('circle-help', 'i12') + '未归类</span>') + I('chevron-down', 'i12') + '</button>';
+      if (f.k === 'note') cell = '<input class="input" data-note style="width:100%" value="' + esc(r.note) + '" placeholder="加备注，回车保存">';
+      return '<div class="k">' + I(f.icon, 'i14') + esc(f.label) + '</div><div class="v">' + cell + (lock ? '<span class="mf" data-tip="不可编辑|' + esc(lock) + '">' + I('lock', 'i12') + '</span>' : f.ro ? '<span class="mf" data-tip="' + esc(Y.TYPE_LABEL[f.type]) + '|' + esc(f.ro) + '">' + I('info', 'i12') + '</span>' : '') + '</div>';
+    };
+    const same = Y.db.all.filter(x => x.merchant === r.merchant && x.date <= Y.TODAY).slice(-8);
+    const mx = Math.max(...same.map(x => x.amount), 1);
+    const sub = r.sub && Y.subById(r.sub), plan = r.plan && Y.planById(r.plan);
+    const why = r.status === 'confirmed' ? (r.date <= Y.TODAY ? '计入合计' : '') : r.status === 'pending' ? '待确认，不计入合计' : r.status === 'planned' ? '未到，不计入合计' : '不计入：' + (r.dup ? '疑似重复导入' : '你标的');
+    $('#y-drawer').innerHTML = `
+      <div class="drawer-h"><span class="badge ${st.badge}">${I(st.icon)}${st.label}</span><b class="ell fm" style="font-size:14px">${esc(r.merchant)}</b>
+        <span class="ml row" style="gap:2px"><span class="xs mf tnum" style="margin-right:4px">${i >= 0 ? (i + 1) + ' / ' + dr.list.length : ''}</span>
+        <button class="btn btn-ghost btn-icon btn-xs" data-dr="prev" data-tip="上一条|↑ 或 K" aria-label="上一条">${I('chevron-up')}</button>
+        <button class="btn btn-ghost btn-icon btn-xs" data-dr="next" data-tip="下一条|↓ 或 J" aria-label="下一条">${I('chevron-down')}</button>
+        <button class="btn btn-ghost btn-icon btn-xs" data-dr="close" data-tip="关闭|Esc" aria-label="关闭">${I('x')}</button></span></div>
+      <div class="drawer-b" tabindex="-1">
+        <div class="row" style="align-items:baseline;gap:10px"><span class="tnum fs" style="font-size:30px;letter-spacing:-.02em${r.status === 'excluded' ? ';text-decoration:line-through;color:var(--muted-foreground)' : ''}">${Y.yuan(r.amount, true)}</span><span class="xs mf">${esc(why)}</span></div>
+        <div class="xs mf" style="margin-top:2px">${Y.mdz(r.date)} 周${Y.WD[Y.wd(r.date)]} ${esc(r.time)} · ${esc(r.account)} · ${esc(Y.SOURCES[r.source].name)}</div>
+        <div class="row" style="margin-top:12px;gap:6px">
+          ${r.status !== 'confirmed' && r.status !== 'excluded' ? '<button class="btn btn-primary btn-xs" data-dr="confirm">' + I('circle-check', 'i14') + '确认这笔</button>' : ''}
+          ${r.status !== 'excluded' ? '<button class="btn btn-outline btn-xs" data-dr="exclude">' + I('ban', 'i14') + '不计入</button>' : ''}
+        </div>
+        <div class="sec"><div class="sec-t">全部字段 · ${Y.FIELDS.length} 个</div><div class="kv">${Y.FIELDS.filter(f => f.k !== 'status').map(fieldRow).join('')}</div></div>
+        ${sub ? `<div class="sec"><div class="sec-t">${I('link', 'i12')}关联订阅</div><div class="card" style="padding:12px;border:1px solid var(--border);border-radius:8px"><div class="row"><b class="fm">${esc(sub.name)}</b><span class="chip ml">${Y.CYCLE[sub.cycle]} ${Y.yuan(sub.amount, true)}</span></div><div class="xs mf" style="margin-top:4px">${sub.endNote ? esc(sub.endNote) : '自 ' + sub.since + ' 起'} · 年化 ${Y.yuan(sub.cycle === 'year' ? sub.amount : sub.amount * 12, true)}</div></div></div>` : ''}
+        ${plan ? `<div class="sec"><div class="sec-t">${I('gauge', 'i12')}${plan.kind === 'install' ? '分期' : '摊销'} · ${esc(plan.name)}</div><div class="row"><div class="prog"><i style="width:${Math.round(Y.amortProgress(r) * 100)}%"></i></div><span class="xs tnum">${Math.round(Y.amortProgress(r) * 100)}%</span></div><div class="xs mf" style="margin-top:4px">${plan.start} → ${Y.planEnd(plan)} · 日均 ${Y.yuan(Y.dailyCost(r), true)}</div></div>` : ''}
+        <div class="sec"><div class="sec-t">${I('history', 'i12')}同商户最近 ${same.length} 笔</div>
+          <div style="display:flex;align-items:flex-end;gap:4px;height:48px">${same.map(x => '<span data-tip="' + Y.yuan(x.amount, true) + '|' + Y.md(x.date) + ' · ' + Y.ST[x.status].label + '" style="flex:1;max-width:28px;height:' + Math.max(3, Math.round(x.amount / mx * 46)) + 'px;border-radius:3px 3px 0 0;' + (Y.countable(x) ? 'background:var(--c1)' : 'border:1px dashed var(--ring);border-bottom:0') + (x.id === r.id ? ';outline:2px solid var(--c4);outline-offset:1px' : '') + '"></span>').join('')}</div>
+          <div class="xs mf" style="margin-top:6px">实心 = 已确认；虚框 = 未计入；蓝框 = 当前这笔</div></div>
+        <div class="sec"><div class="sec-t">${I('history', 'i12')}留痕</div><div class="tl">
+          <div class="tl-i">${r.source === 'manual' ? '你手动记了这笔' : '从「' + esc(Y.SOURCES[r.source].name) + '」导入'} · ${Y.md(r.date)}</div>
+          ${r.cat ? '<div class="tl-i">归类规则「' + esc(r.merchant) + ' → ' + esc(r.cat) + '」命中</div>' : '<div class="tl-i">没有命中归类规则 → 未归类</div>'}
+          ${r.status === 'confirmed' ? '<div class="tl-i pos">已确认，计入合计</div>' : ''}
+        </div></div>
+      </div>`;
+  }
+};
+})();
+</script>
+</head>
+<body>
+<script>
+(function () {
+'use strict';
+const Y = window.Y, I = Y.icon, esc = Y.esc, $ = Y.$, $$ = Y.$$;
+const { main, tbar } = Y.shell({ nav: 'review', page: '3d-spend', crumbs: ['回顾', '3D · 支出地形'], tabs: false });
+
+/* ───────── 数据：12 个月 × 分类，整数分。9–11 月直接由账本里「已确认且不晚于今天」的记录汇总（与表格/看板同一批数据）；
+   2025-12～2026-08 是生成的历史月（同为演示数据）。null = 缺口（数据没进来，不补）；0 = 真实为 0。 */
+const MONTHS = []; for (let m = '2025-12-01'; MONTHS.length < 12; m = Y.addMonths(m, 1)) MONTHS.push(m.slice(0, 7));
+const PARTIAL = '2026-11', LEDGER_FROM = '2026-09';
+const ROWS_ALL = ['居住', '购物', '餐饮', '交通', '家庭', '健康', '其他', '未归类', '软件', '订阅', '云服务']; /* 后 → 前：大的放后面，不挡小的 */
+const val = {}; ROWS_ALL.forEach(c => (val[c] = {}));
+MONTHS.filter(m => m >= LEDGER_FROM).forEach(m => ROWS_ALL.forEach(c => (val[c][m] = 0)));
+Y.db.all.forEach(r => { if (!Y.countable(r)) return; const ym = Y.ym(r.date); if (ym < LEDGER_FROM || ym > PARTIAL) return; const c = r.cat || '未归类'; val[c][ym] += r.amount; });
+const R = Y.rng(1207);
+const jit = (c, k = .12) => Math.round(c * (1 + (R() * 2 - 1) * k));
+const SEASON = {
+  餐饮: { '2025-12': 1.25, '2026-01': 1.1, '2026-02': 1.65, '2026-05': 1.12, '2026-08': 1.15 },
+  交通: { '2026-02': 3.1, '2026-05': 1.6, '2026-07': 1.2, '2026-08': 1.35 },
+  购物: { '2025-12': 1.45, '2026-02': 1.3, '2026-03': .8, '2026-06': 2.2 },
+  家庭: { '2026-01': 1.45, '2026-02': 1.35, '2026-07': 1.3, '2026-08': 1.35 },
+  其他: { '2026-02': 6 }, 健康: { '2026-03': 2.2 }
+};
+const NOTE = {}; /* 单格说明（tooltip / 切片里都会出现） */
+MONTHS.filter(m => m < LEDGER_FROM).forEach(m => {
+  const s = c => (SEASON[c] && SEASON[c][m]) || 1;
+  val['居住'][m] = 420000;
+  val['餐饮'][m] = jit(88000 * s('餐饮'));
+  val['交通'][m] = m === '2026-04' ? null : jit(52000 * s('交通'));
+  val['购物'][m] = jit(150000 * s('购物')) + (m >= '2026-06' ? 83325 : 0);
+  val['健康'][m] = jit(15000 * s('健康'), .3) + (m === '2026-07' ? 240000 : 0);
+  val['家庭'][m] = jit(33000 * s('家庭'));
+  val['其他'][m] = jit(6000 * s('其他'), .3);
+  val['未归类'][m] = jit(4500, .5);
+  val['订阅'][m] = Y.SUBS.filter(x => x.cat === '订阅' && x.since.slice(0, 7) <= m && (!x.endAt || x.endAt.slice(0, 7) >= m)).reduce((a, x) => a + x.amount, 0);
+  val['软件'][m] = 6800 + Math.round(R() * 4000);
+  val['云服务'][m] = m >= '2026-02' ? 8800 : 0; /* 腾讯云 2 月才开：之前是真实的 0，不是缺口 */
+});
+NOTE['交通|2026-04'] = '缺口：4 月 ETC/加油卡账单没导入，这一格不知道是多少，不补';
+NOTE['交通|2026-02'] = '春节往返车票';
+NOTE['购物|2026-06'] = '618 + MacBook 分期首期';
+NOTE['健康|2026-07'] = '健身年卡 ¥2,400.00 一次付清（摊销见甘特视图）';
+NOTE['其他|2026-02'] = '春节人情';
+Y.db.all.forEach(r => { if (Y.countable(r) && r.plan && r.amount >= 50000) { const k = (r.cat || '未归类') + '|' + Y.ym(r.date); NOTE[k] = '含' + r.merchant + ' ' + Y.yuan(r.amount, true) + '，一次付清（摊销见甘特视图）'; } });
+NOTE['云服务|2025-12'] = NOTE['云服务|2026-01'] = '真实为 0：腾讯云 2026-02 才开始扣费';
+const monLabel = m => (m === '2025-12' || m === '2026-01' ? m.slice(2, 4) + '年' : '') + (+m.slice(5)) + '月';
+const monLong = m => m.slice(0, 4) + ' 年 ' + (+m.slice(5)) + ' 月';
+const complete = m => m !== PARTIAL;
+const median = a => { const s = a.slice().sort((x, y) => x - y); const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+const stats = {};
+ROWS_ALL.forEach(c => { const v = MONTHS.filter(complete).map(m => val[c][m]).filter(x => x != null); stats[c] = { mean: v.reduce((a, b) => a + b, 0) / v.length, med: median(v), n: v.length, sum: v.reduce((a, b) => a + b, 0) }; });
+
+/* ───────── 场景几何（世界坐标：x = 月，z = 分类，y 向上为负） */
+const PX = 52, PZ = 44, BW = 32, BD = 28, H = 250;
+let rows, D, W = MONTHS.length * PX, max, ticks;
+let showHousing = Y.store.get('3d.housing', false), sel = Y.store.get('3d.sel', '餐饮'), mode = '3d';
+const PRESETS = { iso: { yaw: -32, el: 28, s: 1 }, top: { yaw: 0, el: 90, s: 1.06 }, front: { yaw: 0, el: 0, s: 1 }, side: { yaw: 90, el: 0, s: 1.08 } };
+const cam = Object.assign({}, PRESETS.iso);
+let labels = [], anim = 0, hot = null;
+
+main.innerHTML = `<div class="sp">
+  <section class="vp" id="vp" tabindex="0" aria-label="3D 支出地形：拖拽或方向键旋转，滚轮或加减号缩放，点柱子看 2D 切片；同样的数在「表格」里">
+    <div class="stage"><div class="world" id="world"></div></div>
+    <div class="vp-ov vp-top" id="vptop"></div>
+    <div class="vp-ov vp-legend" id="legend"></div>
+    <div class="vp-ov vp-hint">${I('move', 'i12')} 拖拽旋转 · 滚轮缩放 · 点柱子看切片<br><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 旋转 <kbd>+</kbd><kbd>−</kbd> 缩放 <kbd>1</kbd>–<kbd>4</kbd> 视角 <kbd>0</kbd> 复位</div>
+    <div class="tblwrap hide" id="tblwrap"></div>
+  </section>
+  <aside class="panel" id="panel" aria-label="2D 切片"></aside>
+</div>`;
+const vp = $('#vp'), world = $('#world'), panel = $('#panel');
+
+tbar.innerHTML = `
+  <div class="seg" role="group" aria-label="视角">
+    <button data-p="iso" data-tip="等轴 3D|总览：哪里有峰（1）">${I('box', 'i14')}等轴 3D</button>
+    <button data-p="top" data-tip="俯视 = 热力图|只看顶面颜色，月 × 类一眼扫完（2）">${I('table', 'i14')}俯视 = 热力图</button>
+    <button data-p="front" data-tip="正视 = 按月|每个月最高的那类（3）">${I('chart-column', 'i14')}正视 = 按月</button>
+    <button data-p="side" data-tip="侧视 = 按分类|每类全年的最高点（4）">${I('layers', 'i14')}侧视 = 按分类</button>
+  </div>
+  <button class="btn btn-ghost btn-icon" data-z="out" aria-label="缩小" data-tip="缩小|− 或滚轮">${I('chevron-down')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="in" aria-label="放大" data-tip="放大|+ 或滚轮">${I('chevron-up')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="reset" aria-label="复位视角" data-tip="复位视角|0">${I('rotate-ccw')}</button>
+  <div class="vsep" style="margin:0 6px"></div>
+  <label class="btn btn-ghost" style="gap:8px" data-tip="居住是每月固定 ¥4,200.00 的一堵墙|不影响比例尺，但会抢走找峰值的注意力，默认不放进地形"><input type="checkbox" class="sw" id="housing">含居住</label>
+  <div class="seg" role="group" aria-label="呈现"><button data-m="3d">${I('box', 'i14')}3D</button><button data-m="table">${I('table', 'i14')}数据表</button></div>
+  <span class="ml row xs mf" style="gap:6px">${I('info', 'i14')}<span><b class="fm" style="color:var(--foreground)">3D 只用来找峰值；读数请看右侧 2D 切片</b></span></span>`;
+$('#housing').checked = showHousing;
+
+/* ───────── 构建场景（只在数据/行变化时重建；旋转只改 transform） */
+function niceStep(mx) { const raw = mx / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+function build() {
+  rows = showHousing ? ROWS_ALL : ROWS_ALL.slice(1);
+  D = rows.length * PZ;
+  max = Math.max(...rows.flatMap(c => MONTHS.map(m => val[c][m] || 0)));
+  const step = niceStep(max / 100) * 100; ticks = []; for (let t = step; t <= max; t += step) ticks.push(t);
+  const hOf = v => v / max * H;
+  let h = '';
+  /* 地面：网格线与「0 / 缺口」格子都画在地面这张平面里（同一平面不打架） */
+  let fl = '';
+  for (let i = 0; i <= MONTHS.length; i++) fl += `<i class="gl" style="left:${i * PX}px;top:0;width:1px;height:${D}px"></i>`;
+  for (let j = 0; j <= rows.length; j++) fl += `<i class="gl" style="top:${j * PZ}px;left:0;height:1px;width:${W}px"></i>`;
+  rows.forEach((c, j) => MONTHS.forEach((m, i) => {
+    const v = val[c][m];
+    if (v === 0 || v == null) fl += `<i class="tile ${v == null ? 'gap' : 'zero'}${m === PARTIAL ? ' part' : ''}" data-r="${j}" data-c="${i}" style="left:${i * PX + (PX - BW) / 2}px;top:${j * PZ + (PZ - BD) / 2}px;width:${BW}px;height:${BD}px"></i>`;
+  }));
+  h += `<div class="floor" style="width:${W}px;height:${D}px;transform:translate3d(${-W / 2}px,0,${-D / 2}px) rotateX(90deg)">${fl}</div>`;
+  /* 三面墙：背面 + 左右；墙的正面朝内，背面隐藏 → 永远只看到远处那两面 */
+  const WH = H + 24;
+  const wallLines = len => ticks.map(t => `<i class="gl" style="top:${WH - hOf(t)}px"></i>`).join('');
+  h += `<div class="wall" style="width:${W}px;height:${WH}px;transform:translate3d(${-W / 2}px,${-WH}px,${-D / 2}px)">${wallLines()}</div>`;
+  h += `<div class="wall" style="width:${D}px;height:${WH}px;transform:translate3d(${-W / 2}px,${-WH}px,${D / 2}px) rotateY(90deg)">${wallLines()}</div>`;
+  h += `<div class="wall" style="width:${D}px;height:${WH}px;transform:translate3d(${W / 2}px,${-WH}px,${-D / 2}px) rotateY(-90deg)">${wallLines()}</div>`;
+  /* 柱子：前、左、右、顶四个面（相机永远在地面以上、偏航 ≤ 90°，底面和背面看不到，不画） */
+  rows.forEach((c, j) => MONTHS.forEach((m, i) => {
+    const v = val[c][m]; if (!v) return;
+    const bh = Math.max(2, hOf(v)), cx = -W / 2 + i * PX + PX / 2, cz = -D / 2 + j * PZ + PZ / 2;
+    const p = Math.round(Math.sqrt(v / max) * 100); /* 色阶按 √ 走：小类也有可分辨的明度；高度仍是线性 */
+    h += `<div class="bar${m === PARTIAL ? ' partial' : ''}${c === sel ? ' sel' : ''}" data-r="${j}" data-c="${i}" style="--bar:color-mix(in oklab,var(--h4) ${p}%,var(--h1));transform:translate3d(${cx}px,0,${cz}px)">` +
+      `<div class="f fr" style="width:${BW}px;height:${bh}px;transform:translate3d(${-BW / 2}px,${-bh}px,${BD / 2}px)"></div>` +
+      `<div class="f rt" style="width:${BD}px;height:${bh}px;transform:translate3d(${BW / 2}px,${-bh}px,${BD / 2}px) rotateY(90deg)"></div>` +
+      `<div class="f lf" style="width:${BD}px;height:${bh}px;transform:translate3d(${-BW / 2}px,${-bh}px,${-BD / 2}px) rotateY(-90deg)"></div>` +
+      `<div class="f tp" style="width:${BW}px;height:${BD}px;transform:translate3d(${-BW / 2}px,${-bh}px,${-BD / 2}px) rotateX(90deg)"></div></div>`;
+  }));
+  /* 公告板标签：始终正对镜头（反向旋转），不会镜像 */
+  labels = [];
+  const L = (kind, text, x, y, z, extra) => { labels.push({ kind, x, y, z }); return `<div class="lbl ${kind}${extra || ''}" data-li="${labels.length - 1}">${text}</div>`; };
+  MONTHS.forEach((m, i) => (h += L('mon', (+m.slice(5)) + '月' + (m === PARTIAL ? '*' : ''), -W / 2 + i * PX + PX / 2, 0, D / 2 + 20, m === PARTIAL ? ' part' : '')));
+  rows.forEach((c, j) => (h += L('cat', esc(c), 0, -2, -D / 2 + j * PZ + PZ / 2, c === sel ? ' on' : '').replace('class="lbl cat', 'data-cat="' + esc(c) + '" class="lbl cat')));
+  ticks.forEach(t => (h += L('tick', Y.yuanShort(t), 0, -hOf(t), -D / 2)));
+  rows.forEach((c, j) => MONTHS.forEach((m, i) => { if (val[c][m] == null) h += L('gapl', '缺口', -W / 2 + i * PX + PX / 2, -14, -D / 2 + j * PZ + PZ / 2); }));
+  world.innerHTML = h;
+  labels.forEach((l, k) => (l.el = world.querySelector('[data-li="' + k + '"]')));
+  apply();
+  renderLegend();
+}
+
+/* ───────── 相机：world = translate · scale · rotateX(−仰角) · rotateY(偏航)；标签 = 反向旋转（公告板） */
+const rad = d => d * Math.PI / 180;
+function apply() {
+  const { yaw, el, s } = cam;
+  const ty = s * (H / 2) * Math.cos(rad(el)) * .92 - (1 - Math.cos(rad(el))) * 10;
+  world.style.transform = `translate3d(0,${ty}px,0) scale3d(${s},${s},${s}) rotateX(${-el}deg) rotateY(${yaw}deg)`;
+  const bb = `rotateY(${-yaw}deg) rotateX(${el}deg) scale(${1 / s}) translate(-50%,-50%)`;
+  const zExt = Math.hypot(Math.sin(rad(yaw)), Math.sin(rad(el)) * Math.cos(rad(yaw)));
+  const xExt = Math.hypot(Math.cos(rad(yaw)), Math.sin(rad(el)) * Math.sin(rad(yaw)));
+  const yExt = Math.cos(rad(el));
+  /* 金额刻度：贴在最远的那条竖棱（两面可见墙的交线，网格线在这里汇合）外侧，沿对角线再让出 34px */
+  const cy_ = Math.cos(rad(yaw)), sy_ = Math.sin(rad(yaw));
+  const corners = [[-W / 2, -D / 2], [-W / 2, D / 2], [W / 2, -D / 2], [W / 2, D / 2]].map(([x, z]) => ({ x, z, sx: x * cy_ + z * sy_, dz: -x * sy_ + z * cy_ }));
+  if (Math.abs(yaw) > 60) corners.sort((a, b) => (Math.abs(a.sx - b.sx) > 1 ? a.sx - b.sx : b.dz - a.dz)); /* 侧视：远角会被前排柱子挡住，改用屏幕最左、离你最近的那条棱 */
+  else corners.sort((a, b) => (Math.abs(a.dz - b.dz) > 1 ? a.dz - b.dz : a.sx - b.sx));
+  const c0 = corners[0], cl = Math.hypot(c0.x, c0.z);
+  const tk = { x: c0.x + 34 * c0.x / cl, z: c0.z + 34 * c0.z / cl };
+  for (const l of labels) {
+    let x = l.x;
+    if (l.kind === 'cat') x = yaw <= 0 ? W / 2 + 44 : -W / 2 - 44;
+    let z = l.z;
+    if (l.kind === 'tick') { x = tk.x; z = tk.z; }
+    l.el.style.transform = `translate3d(${x}px,${l.y}px,${z}px) ${bb}`;
+    const off = (l.kind === 'cat' && zExt < .3) || (l.kind === 'mon' && xExt < .3) || (l.kind === 'tick' && yExt < .3) || (l.kind === 'gapl' && el > 80);
+    l.el.classList.toggle('off', off);
+  }
+  for (const k in PRESETS) { const p = PRESETS[k]; const b = tbar.querySelector('[data-p="' + k + '"]'); if (b) b.classList.toggle('on', Math.abs(p.yaw - yaw) < 1 && Math.abs(p.el - el) < 1); }
+  $('#vptop').innerHTML = `<span class="badge badge-outline tnum" style="max-width:none">2025-12 → 2026-11</span><span class="badge badge-outline tnum" style="max-width:none">偏航 ${Math.round(yaw)}° · 仰角 ${Math.round(el)}° · ${Math.round(s * 100)}%</span>`;
+}
+const ease = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+function animateTo(t, ms = 700) {
+  cancelAnimationFrame(anim);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { Object.assign(cam, t); return apply(); }
+  const from = Object.assign({}, cam), t0 = performance.now();
+  const step = now => { const k = Math.min(1, (now - t0) / ms), e = ease(k); cam.yaw = from.yaw + (t.yaw - from.yaw) * e; cam.el = from.el + (t.el - from.el) * e; cam.s = from.s + (t.s - from.s) * e; apply(); if (k < 1) anim = requestAnimationFrame(step); };
+  anim = requestAnimationFrame(step);
+}
+const setPreset = k => { animateTo(PRESETS[k]); Y.say({ iso: '等轴 3D', top: '俯视，相当于热力图', front: '正视，按月', side: '侧视，按分类' }[k]); };
+const zoomBy = f => { cancelAnimationFrame(anim); cam.s = Y.clamp(cam.s * f, .55, 1.9); apply(); };
+const rotateBy = (dy, de) => { cancelAnimationFrame(anim); cam.yaw = Y.clamp(cam.yaw + dy, -90, 90); cam.el = Y.clamp(cam.el + de, 0, 90); apply(); };
+
+/* ───────── 交互：拖拽轨道（超过 4px 才算拖，之前的按下仍可当点击）、悬停高亮行列、点击下钻 */
+let drag = null;
+vp.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || mode !== '3d' || e.target.closest('.vp-legend,.lbl.cat')) return;
+  drag = { x: e.clientX, y: e.clientY, yaw: cam.yaw, el: cam.el, moved: false, id: e.pointerId, down: e.target.closest('.bar,.tile') };
+  vp.focus({ preventScroll: true });
+});
+vp.addEventListener('pointermove', e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; vp.setPointerCapture(drag.id); vp.classList.add('dragging'); cancelAnimationFrame(anim); setHot(null); Y.tip.hide(); }
+    if (drag.moved) { cam.yaw = Y.clamp(drag.yaw + dx * .35, -90, 90); cam.el = Y.clamp(drag.el + dy * .3, 0, 90); apply(); }
+    return;
+  }
+  if (mode !== '3d') return;
+  const b = e.target.closest('.bar,.tile');
+  if (b !== hot) setHot(b);
+  if (b) Y.tip.show(tipHTML(rows[+b.dataset.r], MONTHS[+b.dataset.c]), { x: e.clientX, y: e.clientY }); else Y.tip.hide();
+});
+const endDrag = e => {
+  if (!drag) return;
+  const d = drag; drag = null; vp.classList.remove('dragging');
+  if (d.moved) { try { vp.releasePointerCapture(d.id); } catch (er) {} return; }
+  if (d.down && e.type === 'pointerup') { selectCat(rows[+d.down.dataset.r], +d.down.dataset.c); }
+};
+vp.addEventListener('pointerup', endDrag);
+vp.addEventListener('pointercancel', endDrag);
+vp.addEventListener('pointerleave', () => { if (!drag) { setHot(null); Y.tip.hide(); } });
+vp.addEventListener('wheel', e => { if (mode !== '3d') return; e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.08 : 1 / 1.08); }, { passive: false });
+vp.addEventListener('keydown', e => {
+  if (mode !== '3d' || e.metaKey || e.ctrlKey) return;
+  const k = e.key, map = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+  if (map[k]) { e.preventDefault(); rotateBy(...map[k]); }
+  else if (k === '+' || k === '=') { e.preventDefault(); zoomBy(1.1); }
+  else if (k === '-' || k === '_') { e.preventDefault(); zoomBy(1 / 1.1); }
+  else if ('1234'.includes(k) && k.length === 1) { e.preventDefault(); setPreset(['iso', 'top', 'front', 'side'][+k - 1]); }
+  else if (k === '0') { e.preventDefault(); setPreset('iso'); }
+});
+world.addEventListener('click', e => { const l = e.target.closest('.lbl.cat'); if (l) selectCat(l.dataset.cat); });
+function setHot(b) {
+  hot = b;
+  world.classList.toggle('hovering', !!b);
+  const r = b ? b.dataset.r : null, c = b ? b.dataset.c : null;
+  $$('.bar,.tile', world).forEach(x => { x.classList.toggle('hot', !!b && x.dataset.r === r && x.dataset.c === c); x.classList.toggle('rc', !!b && (x.dataset.r === r || x.dataset.c === c)); });
+}
+function tipHTML(c, m) {
+  const v = val[c][m], st = stats[c], note = NOTE[c + '|' + m];
+  if (v == null) return '<b>缺口 · 不知道</b><span class="t2">' + esc(c) + ' · ' + monLong(m) + '</span><br>' + esc(note || '这一格的数据没进来，不补');
+  let s = '<b class="tnum">' + Y.yuan(v, true) + '</b><span class="t2">' + esc(c) + ' · ' + monLong(m) + '</span>';
+  if (m === PARTIAL) s += '<br>截至 11-20，不完整：不和其它月比较<br>另有支付宝 11-07～11-09 缺口';
+  else if (v === 0) s += '<br>真实为 0（没有扣费），不是缺口';
+  else if (st.med > 0) { const k = v / st.med; s += '<br>是该类完整月中位数的 ' + (k >= 10 ? Math.round(k) : k.toFixed(1)) + ' 倍'; }
+  if (note && v !== 0) s += '<br>' + esc(note);
+  return s;
+}
+tbar.addEventListener('click', e => {
+  const p = e.target.closest('[data-p]'); if (p) return setPreset(p.dataset.p);
+  const z = e.target.closest('[data-z]'); if (z) return z.dataset.z === 'reset' ? setPreset('iso') : zoomBy(z.dataset.z === 'in' ? 1.12 : 1 / 1.12);
+  const md = e.target.closest('[data-m]'); if (md) setMode(md.dataset.m);
+});
+$('#housing').addEventListener('change', e => { showHousing = e.target.checked; Y.store.set('3d.housing', showHousing); if (!showHousing && sel === '居住') sel = '餐饮'; build(); renderPanel(); if (mode === 'table') renderTable(); Y.toast(showHousing ? '已放入居住（每月固定 ¥4,200.00）' : '已移出居住：地形只看会波动的支出', { icon: 'layers' }); });
+
+/* ───────── 下钻：选中一类 → 右侧 2D 切片（精确读数） */
+function selectCat(c, pulseCol) {
+  sel = c; Y.store.set('3d.sel', c);
+  $$('.bar', world).forEach(b => b.classList.toggle('sel', rows[+b.dataset.r] === c));
+  $$('.lbl.cat', world).forEach(l => l.classList.toggle('on', l.dataset.cat === c));
+  if (pulseCol != null) { const b = world.querySelector('.bar[data-r="' + rows.indexOf(c) + '"][data-c="' + pulseCol + '"]'); if (b) { b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); } }
+  renderPanel(); if (mode === 'table') renderTable();
+  Y.say('已选中' + c + '，右侧显示 12 个月切片');
+}
+function barPath(x, y, w, base, r) { r = Math.min(r, w / 2, Math.max(0, base - y)); return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`; }
+function renderPanel() {
+  const c = sel, st = stats[c];
+  const vs = MONTHS.map(m => val[c][m]);
+  const mx = Math.max(...vs.map(v => v || 0), 1), step = niceStep(mx / 100) * 100, top = Math.ceil(mx / step) * step;
+  const Wc = 312, Hc = 176, ml = 4, mt = 22, mb = 22, band = (Wc - ml * 2) / 12, bw = 14, base = Hc - mb, y = v => base - v / top * (base - mt);
+  const peakI = vs.reduce((bi, v, i) => (complete(MONTHS[i]) && v != null && v > (vs[bi] == null || !complete(MONTHS[bi]) ? -1 : vs[bi]) ? i : bi), 0);
+  let svg = `<svg class="slice" width="${Wc}" height="${Hc}" viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="${esc(c)} 12 个月已确认支出">`;
+  for (let t = 0; t <= top; t += step) svg += `<line x1="0" x2="${Wc}" y1="${y(t)}" y2="${y(t)}" stroke="var(--border)"/><text x="${Wc}" y="${y(t) - 3}" text-anchor="end">${t ? Y.yuanShort(t) : ''}</text>`;
+  vs.forEach((v, i) => {
+    const m = MONTHS[i], x = ml + i * band + (band - bw) / 2;
+    if (v == null) svg += `<rect x="${x}" y="${base - 30}" width="${bw}" height="30" rx="2" fill="none" stroke="var(--state-warning)" stroke-dasharray="3 2"/><text x="${x + bw / 2}" y="${base - 34}" text-anchor="middle" style="fill:var(--state-warning)">缺口</text>`;
+    else if (v === 0) svg += `<rect x="${x}" y="${base - 2}" width="${bw}" height="2" fill="var(--c2)"/><text x="${x + bw / 2}" y="${base - 6}" text-anchor="middle">0</text>`;
+    else if (m === PARTIAL) svg += `<path d="${barPath(x + .5, y(v), bw - 1, base, 3)}" fill="none" stroke="var(--c2)" stroke-dasharray="3 2"/>`;
+    else svg += `<path class="hb" d="${barPath(x, y(v), bw, base, 3)}" fill="${i === peakI ? 'var(--c1)' : 'var(--c3)'}"/>`;
+    svg += `<rect x="${ml + i * band}" y="${mt - 10}" width="${band}" height="${base - mt + 10}" fill="transparent" data-i="${i}" style="cursor:default"/>`;
+    svg += `<text x="${x + bw / 2}" y="${Hc - 6}" text-anchor="middle"${m === PARTIAL ? ' style="font-style:italic"' : ''}>${(+m.slice(5))}${m === PARTIAL ? '*' : ''}</text>`;
+  });
+  const pv = vs[peakI]; svg += `<text x="${ml + peakI * band + band / 2}" y="${y(pv) - 5}" text-anchor="middle" style="fill:var(--foreground);font-weight:500">${Y.yuanShort(pv)}</text>`;
+  if (st.mean > 0) svg += `<line x1="0" x2="${Wc}" y1="${y(st.mean)}" y2="${y(st.mean)}" stroke="var(--c8)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  svg += '</svg>';
+  const ratio = st.med > 0 ? pv / st.med : 0;
+  const peaks = [];
+  rows.forEach(cc => MONTHS.forEach((m, i) => { const v = val[cc][m]; if (v && stats[cc].med > 0 && complete(m)) peaks.push({ c: cc, m, i, v, k: v / stats[cc].med }); }));
+  peaks.sort((a, b) => b.k - a.k);
+  panel.innerHTML = `
+    <div class="p-h"><div class="grow"><h2>2D 切片 · ${esc(c)}</h2><div class="xs mf">12 个月已确认支出（演示数据）· 点任意柱子或左侧分类名切换</div></div>
+      <span class="badge badge-outline">${I('chart-column')}精确读数</span></div>
+    <div>${svg}<div class="row xs mf" style="gap:14px;margin-top:4px"><span class="row" style="gap:6px"><svg width="18" height="4"><line x1="0" x2="18" y1="2" y2="2" stroke="var(--c8)" stroke-width="1.5" stroke-dasharray="4 3"/></svg>完整月均 ${Y.yuan(Math.round(st.mean), true)}</span><span class="row" style="gap:6px"><svg width="12" height="10"><rect x=".5" y=".5" width="11" height="9" rx="1.5" fill="none" stroke="var(--c2)" stroke-dasharray="3 2"/></svg>11 月不完整</span><span class="row" style="gap:6px"><svg width="12" height="10"><rect width="12" height="10" rx="1.5" fill="var(--c1)"/></svg>峰值月</span></div></div>
+    <div class="vals">${MONTHS.map((m, i) => { const v = vs[i]; return `<div class="${i === peakI ? 'pk' : ''}"><span class="m">${monLabel(m)}${m === PARTIAL ? '（至 20 日）' : ''}</span><span class="v${v == null ? ' t-warn' : ''}">${v == null ? '缺口' : Y.yuan(v)}</span></div>`; }).join('')}</div>
+    <div class="sm">${st.n} 个完整月均 <b class="fm tnum">${Y.yuan(Math.round(st.mean), true)}</b>；峰值 ${monLong(MONTHS[peakI])} <b class="fm tnum">${Y.yuan(pv, true)}</b>${ratio >= 1.3 ? '，是中位数的 ' + ratio.toFixed(1) + ' 倍' : '，全年平稳'}。${val[c][PARTIAL] != null ? '11 月截至 20 日 ' + Y.yuan(val[c][PARTIAL], true) + '，不参与比较。' : ''}${MONTHS.some(m => val[c][m] == null) ? '<span class="t-warn">有缺口的月份不进均值，也不补。</span>' : ''}</div>
+    <div><div class="sec-t">${I('trending-up', 'i12')}异常峰值 · 按「比该类中位数高几倍」排</div>
+      ${peaks.slice(0, 3).map((p, n) => `<button class="peak" data-pc="${esc(p.c)}" data-pi="${p.i}"><span class="n">${n + 1}</span><span class="grow ell">${esc(p.c)} · ${monLong(p.m)}<span class="xs mf"> ${esc(NOTE[p.c + '|' + p.m] || '')}</span></span><span class="tnum fm">${p.k.toFixed(1)}×</span></button>`).join('')}</div>
+    <div class="note"><b>何时不用 3D</b><br>要读准确数、要比相邻两格、或者数据只有一个维度（现金流瀑布、单条趋势）时，一律用 2D。这里是「月 × 类」两个类别轴 + 一个量，任务是先找峰再读数，才用 3D，而且随时能压平成俯视热力图。</div>`;
+  const svgEl = panel.querySelector('svg');
+  svgEl.addEventListener('pointermove', e => { const t = e.target.closest('[data-i]'); if (!t) return Y.tip.hide(); const i = +t.dataset.i; Y.tip.show(tipHTML(c, MONTHS[i]), { x: e.clientX, y: e.clientY }); });
+  svgEl.addEventListener('pointerleave', () => Y.tip.hide());
+  panel.querySelectorAll('.peak').forEach(b => b.addEventListener('click', () => selectCat(b.dataset.pc, +b.dataset.pi)));
+}
+function renderLegend() {
+  $('#legend').innerHTML = `
+    <div class="lg"><i class="ramp">${[10, 30, 50, 70, 90].map(p => `<span style="background:color-mix(in oklab,var(--h4) ${p}%,var(--h1))"></span>`).join('')}</i>高度 = 当月已确认支出；颜色同高度（俯视即热力图）</div>
+    <div class="lg"><i class="sw-part"></i>11 月*：截至 11-20，不完整，不比较</div>
+    <div class="lg"><i class="sw-gap"></i>缺口：数据没进来，不补</div>
+    <div class="lg"><i class="sw-zero"></i>空格：真实为 0（没有扣费）</div>
+    <div class="lg xs" style="color:var(--muted-foreground)">${showHousing ? '含居住（固定 ¥4,200.00/月）' : '未含居住（固定 ¥4,200.00/月）· 工具栏可放入'} · 比例尺最高 ${Y.yuan(max, true)}</div>`;
+}
+/* ───────── 数据表：同一份矩阵，键盘与读屏可达 */
+function setMode(m) {
+  mode = m; tbar.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#tblwrap').classList.toggle('hide', m !== 'table');
+  $('.stage').classList.toggle('hide', m === 'table'); $('#legend').classList.toggle('hide', m === 'table'); $('.vp-hint').classList.toggle('hide', m === 'table'); $('#vptop').classList.toggle('hide', m === 'table');
+  tbar.querySelectorAll('[data-p],[data-z]').forEach(b => (b.disabled = m === 'table'));
+  vp.style.cursor = m === 'table' ? 'default' : '';
+  if (m === 'table') renderTable();
+}
+function renderTable() {
+  const tw = $('#tblwrap');
+  tw.innerHTML = `<table class="mtx"><caption class="sr">月 × 分类 已确认支出（元）</caption><thead><tr><th>分类</th>${MONTHS.map(m => `<th class="${m === PARTIAL ? 'part' : ''}">${monLabel(m)}${m === PARTIAL ? '*' : ''}</th>`).join('')}<th>完整月合计</th></tr></thead><tbody>${rows.map(c => {
+    const mx = Math.max(...MONTHS.filter(complete).map(m => val[c][m] || 0));
+    return `<tr tabindex="0" data-cat="${esc(c)}" class="${c === sel ? 'on' : ''}"><td>${esc(c)}</td>${MONTHS.map(m => { const v = val[c][m]; return `<td class="${v == null ? 'gap' : ''}${m === PARTIAL ? ' part' : ''}${v === mx && complete(m) && v ? ' mx' : ''}">${v == null ? '缺口' : Y.yuan(v)}</td>`; }).join('')}<td class="fm">${Y.yuan(stats[c].sum)}</td></tr>`;
+  }).join('')}</tbody></table>
+  <p class="xs mf" style="margin-top:10px">* 11 月截至 11-20，不完整，不计入「完整月合计」。缺口不补、不进合计。粗体 = 该类全年最高的完整月。回车或点击一行 = 在右侧看切片。</p>`;
+  tw.querySelectorAll('tbody tr').forEach(tr => { tr.addEventListener('click', () => selectCat(tr.dataset.cat)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') selectCat(tr.dataset.cat); }); });
+}
+
+Y.cmdk.add([
+  { group: '3D 支出地形', label: '视角：等轴 3D', icon: 'box', kbd: '1', run: () => setPreset('iso') },
+  { group: '3D 支出地形', label: '视角：俯视 = 热力图', icon: 'table', kbd: '2', run: () => setPreset('top') },
+  { group: '3D 支出地形', label: '视角：正视 = 按月', icon: 'chart-column', kbd: '3', run: () => setPreset('front') },
+  { group: '3D 支出地形', label: '视角：侧视 = 按分类', icon: 'layers', kbd: '4', run: () => setPreset('side') },
+  { group: '3D 支出地形', label: '切换 3D / 数据表', icon: 'table', run: () => setMode(mode === '3d' ? 'table' : '3d') },
+  { group: '3D 支出地形', label: '放入 / 移出居住', icon: 'layers', run: () => $('#housing').click() }
+].concat(ROWS_ALL.map(c => ({ group: '3D 支出地形', label: '看切片：' + c, icon: 'chart-column', kw: 'slice', run: () => selectCat(c) }))));
+Y.KEYS.push(['← → ↑ ↓', '旋转视角（先点一下图）'], ['+ −', '缩放'], ['1 2 3 4', '等轴 / 俯视 / 正视 / 侧视'], ['0', '复位视角']);
+
+if (!ROWS_ALL.includes(sel) || (!showHousing && sel === '居住')) sel = '餐饮';
+build();
+setMode(Y.param('mode') === 'table' ? 'table' : '3d');
+renderPanel();
+const pv = Y.param('view'); if (pv && PRESETS[pv]) { Object.assign(cam, PRESETS[pv]); apply(); }
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

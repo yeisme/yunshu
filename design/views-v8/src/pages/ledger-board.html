@@ -1,0 +1,241 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 账本 · 看板视图 · v8</title>
+<!--@KIT_CSS-->
+<style>
+//@INC:_grid.css
+.board{flex:1;min-height:0;display:flex;gap:12px;padding:12px;overflow-x:auto;overflow-y:hidden;background:color-mix(in srgb,var(--muted) 45%,var(--background))}
+.bcol{width:272px;flex:none;display:flex;flex-direction:column;min-height:0;border-radius:12px;background:var(--background);border:1px solid var(--border);transition:width .22s cubic-bezier(.2,.8,.2,1),box-shadow .12s,border-color .12s}
+.bcol-h{display:flex;align-items:center;gap:8px;padding:10px 10px 8px 12px;flex:none}
+.bcol-h b{font-weight:500;font-size:13px}
+.bcol-h .n{font-size:12px;color:var(--muted-foreground)}
+.bcol-s{padding:0 12px 10px;font-size:12px;color:var(--muted-foreground);border-bottom:1px solid var(--border);flex:none;display:flex;align-items:baseline;gap:6px;min-height:31px}
+.bcol-s .tnum{color:var(--foreground);font-weight:500;font-size:13px}
+.bcol-b{flex:1;min-height:0;overflow-y:auto;padding:8px;display:flex;flex-direction:column;gap:8px}
+.bcol.over{border-color:var(--foreground);box-shadow:0 0 0 1px var(--foreground)}
+.bcol.deny{border-style:dashed;border-color:var(--state-negative)}
+.drop-hint{display:none;margin:8px 8px 0;padding:8px 10px;border-radius:8px;border:1px dashed var(--ring);font-size:12px;line-height:17px;color:var(--muted-foreground)}
+.dragging-on .drop-hint{display:block}
+.bcol.over .drop-hint{border-color:var(--foreground);color:var(--foreground)}
+.bcol.deny .drop-hint{border-color:var(--state-negative);color:var(--state-negative)}
+.bcol.cold{width:44px}
+.bcol.cold .bcol-s,.bcol.cold .bcol-b,.bcol.cold .drop-hint{display:none}
+.bcol.cold .bcol-h{flex-direction:column;padding:10px 0;gap:10px;height:100%}
+.bcol.cold .bcol-h b{writing-mode:vertical-rl;letter-spacing:.1em}
+.bcol.cold .chev{transform:rotate(-90deg)}
+.card2{position:relative;padding:10px 12px;border-radius:10px;border:1px solid var(--border);background:var(--card);cursor:grab;outline:none;transition:border-color .12s,opacity .12s,transform .12s}
+.card2:hover{border-color:color-mix(in srgb,var(--foreground) 30%,var(--border))}
+.card2:focus-visible{box-shadow:0 0 0 2px var(--foreground)}
+.card2.dragging{opacity:.35}
+.card2.lifted{transform:rotate(-1.5deg) translateY(-2px);box-shadow:var(--shadow-pop);border-color:var(--foreground);cursor:grabbing}
+.card2 .t{display:flex;align-items:center;gap:6px;font-size:13px;font-weight:500}
+.card2 .a{font-size:18px;font-weight:600;letter-spacing:-.01em;margin-top:2px}
+.card2 .m{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:6px;font-size:12px;color:var(--muted-foreground)}
+.card2.pl .a{color:var(--muted-foreground)}
+.card2.ex .a{text-decoration:line-through;color:var(--muted-foreground)}
+.card2 .lk{position:absolute;right:10px;top:10px;color:var(--muted-foreground)}
+.more{height:30px;border-radius:8px;border:1px dashed var(--border);font-size:12px;color:var(--muted-foreground);flex:none}
+.more:hover{color:var(--foreground);border-color:var(--ring)}
+.kpi-in{display:flex;align-items:baseline;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.kpi-in b{font-size:15px;color:var(--foreground);font-weight:600}
+.grab-help{position:absolute;left:50%;bottom:16px;transform:translateX(-50%);z-index:20;display:none;align-items:center;gap:8px;height:36px;padding:0 14px;border-radius:10px;background:var(--primary);color:var(--primary-foreground);font-size:12px;box-shadow:var(--shadow-pop)}
+.grab-help.on{display:flex}
+.grab-help kbd{background:transparent;color:inherit;border-color:color-mix(in srgb,var(--primary-foreground) 30%,transparent)}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+//@INC:_cfgui.js
+(function () {
+'use strict';
+const I = Y.icon, esc = Y.esc, $$ = Y.$$;
+const VID = 'board';
+const { main, tbar } = Y.shell({ nav: 'ledger', page: 'board', crumbs: ['账本', '核对看板'], tabs: true });
+const cfg = Y.views.load(VID);
+cfg.filters = cfg.filters.filter(f => f.op !== 'past'); /* 旧默认迁移：未到列改为折叠显示 */
+if (!cfg.coldCols) cfg.coldCols = ['planned'];
+if (!cfg.boardSort) cfg.boardSort = 'date';
+const persist = () => Y.views.save(VID, cfg);
+
+tbar.innerHTML = `
+  <span class="xs mf" style="margin:0 6px 0 4px">分列依据</span>
+  <span class="seg" id="gb"><button data-g="status">${I('circle-check', 'i14')}状态</button><button data-g="cat">${I('tags', 'i14')}分类</button></span>
+  <button class="btn btn-ghost" data-p="filter">${I('filter', 'i14')}筛选<span class="cnt" data-c="filter"></span></button>
+  <span class="seg" id="sb"><button data-s="date">按日期</button><button data-s="amount">按金额</button></span>
+  <label class="search" style="width:200px;margin-left:4px">${I('search', 'i14')}<input id="q" placeholder="搜商户、金额" value="${esc(cfg.q || '')}"></label>
+  <div class="ml row" style="gap:14px">
+    <span class="kpi-in" data-tip="只算已确认|待确认、未到、不计入都不在这里">已确认合计 <b class="tnum" id="kpi">—</b></span>
+    <span class="xs mf row" style="gap:4px">${I('move', 'i14')}拖卡片换列 = 改字段 · 键盘：空格拿起</span>
+  </div>`;
+main.insertAdjacentHTML('beforeend', '<div class="board" id="board" role="list" aria-label="看板"></div><div class="grab-help" id="gh"></div>');
+const board = document.getElementById('board');
+
+const COLS = {
+  status: () => [
+    { key: 'pending', name: '待确认', icon: 'circle-help', tone: 't-warn', hint: '拖到这里 = 退回待确认，从合计里拿出来' },
+    { key: 'confirmed', name: '已确认', icon: 'circle-check', tone: 't-pos', hint: '拖到这里 = 确认这笔，计入合计' },
+    { key: 'excluded', name: '不计入', icon: 'ban', tone: 't-neu', hint: '拖到这里 = 保留记录但不计入（重复/争议）' },
+    { key: 'planned', name: '未到', icon: 'clock', tone: 't-info', hint: '未到的账由订阅/分期推算，不能手动拖进来' }
+  ],
+  cat: () => [{ key: '__none', name: '未归类', icon: 'circle-help', tone: 't-warn', hint: '不能拖回未归类：归过类的账只能改成别的类' }].concat(Y.CATS.map(c => ({ key: c, name: c, icon: 'tags', tone: 'mf', hint: '拖到这里 = 归到「' + c + '」' })))
+};
+const keyOf = r => cfg.group === 'cat' ? (r.cat || '__none') : r.status;
+/* 拖拽规则：哪些目标列能接，为什么不能 */
+const denyWhy = (r, to) => {
+  if (cfg.group === 'cat') return to === '__none' ? '归过类的账不能退回「未归类」' : null;
+  if (to === 'planned') return '「未到」由订阅/分期推算，不能手动放进去';
+  if (r.status === 'planned' && to === 'pending') return '未到的账到 ' + Y.mdz(r.date) + ' 扣款后会自动进「待确认」，不用手动拖';
+  if (r.status === 'planned' && to !== 'excluded') return '未来日期的账不能确认——到 ' + Y.mdz(r.date) + ' 扣款后才会进合计';
+  if (to === 'confirmed' && Y.canConfirm(r)) return Y.canConfirm(r);
+  return null;
+};
+const LIMIT = 24;
+const shown = {};
+let list = [], drag = null, grab = null;
+
+function cardHTML(r) {
+  const st = Y.ST[r.status], lock = r.source !== 'manual';
+  return `<div class="card2${r.status === 'planned' ? ' pl' : ''}${r.status === 'excluded' ? ' ex' : ''}" draggable="true" tabindex="0" role="listitem" data-id="${r.id}" aria-roledescription="可拖动卡片" aria-label="${esc(r.merchant)} ${Y.yuan(r.amount, true)} ${st.label}">
+    <div class="t"><span class="ell">${esc(r.merchant)}</span></div>
+    <div class="a tnum">${Y.yuan(r.amount, true)}</div>
+    <div class="m"><span class="tnum">${Y.md(r.date)} 周${Y.WD[Y.wd(r.date)]}</span><span>·</span><span>${esc(r.account)}</span>
+      ${cfg.group === 'cat' ? '<span class="badge ' + st.badge + '" style="height:20px">' + I(st.icon) + st.label + '</span>' : (r.cat ? '<span class="chip">' + esc(r.cat) + '</span>' : '<span class="chip warn">' + I('circle-help', 'i12') + '未归类</span>')}
+      ${r.tags.map(t => '<span class="chip out">' + esc(t) + '</span>').join('')}${r.attach ? '<span class="row" style="gap:2px">' + I('paperclip', 'i12') + r.attach + '</span>' : ''}</div>
+    ${lock ? '<span class="lk" data-tip="导入的账|金额与日期以「' + esc(Y.SOURCES[r.source].name) + '」为准">' + I('lock', 'i12') + '</span>' : ''}
+  </div>`;
+}
+function render(flipId, fromRect) {
+  list = Y.applyView(Y.db.all, Object.assign({}, cfg, { sorts: [{ k: cfg.boardSort, dir: 'desc' }] }));
+  const cols = COLS[cfg.group]();
+  board.innerHTML = cols.map(c => {
+    const items = list.filter(r => keyOf(r) === c.key), t = Y.tally(items), cold = cfg.coldCols.includes(cfg.group === 'cat' ? 'c:' + c.key : c.key);
+    const n = shown[c.key] || LIMIT;
+    const sum = cfg.group === 'status'
+      ? (c.key === 'confirmed' ? '<span class="tnum" data-colsum="' + c.key + '">' + Y.yuan(t.counted, true) + '</span>计入合计' : '<span class="tnum">' + Y.yuan(items.reduce((s, r) => s + r.amount, 0), true) + '</span>' + (c.key === 'excluded' ? '不计入' : c.key === 'planned' ? '未到 · 不计入' : '未计入合计'))
+      : '已确认 <span class="tnum" data-colsum="' + c.key + '">' + Y.yuan(t.counted, true) + '</span>' + (t.pending.n ? ' · ' + t.pending.n + ' 笔待确认' : '');
+    return `<section class="bcol${cold ? ' cold' : ''}" data-col="${esc(c.key)}" aria-label="${esc(c.name)} ${items.length} 张">
+      <div class="bcol-h"><button class="btn btn-ghost btn-icon btn-xs" data-cold="${esc(c.key)}" aria-label="${cold ? '展开' : '收起'}${esc(c.name)}" data-tip="${cold ? '展开' : '收起'}此列">${I('chevron-down', 'i14 chev')}</button><span class="${c.tone}">${I(c.icon, 'i14')}</span><b>${esc(c.name)}</b><span class="n tnum">${items.length}</span></div>
+      <div class="bcol-s">${sum}</div>
+      <div class="drop-hint" data-hint>${esc(c.hint)}</div>
+      <div class="bcol-b">${items.slice(0, n).map(cardHTML).join('')}${items.length > n ? '<button class="more" data-more="' + esc(c.key) + '">还有 ' + (items.length - n) + ' 张 · 再显示 ' + Math.min(LIMIT, items.length - n) + ' 张</button>' : ''}${items.length ? '' : '<div class="xs mf" style="padding:16px 4px;text-align:center">' + (c.key === 'pending' ? '清完了' : '空') + '</div>'}</div>
+    </section>`;
+  }).join('');
+  const kpi = document.getElementById('kpi'); Y.tween(kpi, Y.tally(list).counted);
+  document.querySelectorAll('#gb [data-g]').forEach(b => b.classList.toggle('on', b.dataset.g === cfg.group));
+  document.querySelectorAll('#sb [data-s]').forEach(b => b.classList.toggle('on', b.dataset.s === cfg.boardSort));
+  const fc = tbar.querySelector('[data-c=filter]'); fc.textContent = cfg.filters.length || ''; fc.style.display = cfg.filters.length ? '' : 'none';
+  if (flipId && fromRect) { const el = board.querySelector('[data-id="' + flipId + '"]'); if (el) { const to = el.getBoundingClientRect(); el.scrollIntoView({ block: 'nearest' }); const to2 = el.getBoundingClientRect(); el.animate([{ transform: 'translate(' + (fromRect.left - to2.left) + 'px,' + (fromRect.top - to2.top) + 'px)', boxShadow: 'var(--shadow-pop)' }, { transform: 'none' }], { duration: 320, easing: 'cubic-bezier(.2,.8,.2,1)' }); el.focus({ preventScroll: true }); void to; } }
+}
+/* 移动 = 改一个字段（状态或分类），走统一的 Y.edit：有 toast、能 ⌘Z */
+function moveTo(id, to) {
+  const r = Y.db.get(id), why = denyWhy(r, to);
+  if (keyOf(r) === to) return false;
+  if (why) { Y.toast(why, { icon: 'circle-alert', tone: 'warn', ms: 3600 }); Y.say('不能放下：' + why); return false; }
+  const from = board.querySelector('[data-id="' + id + '"]'), rect = from && from.getBoundingClientRect();
+  const before = Y.tally(list).counted;
+  const name = cfg.group === 'cat' ? '归到「' + to + '」' : '改为' + Y.ST[to].label;
+  Y.edit([id], () => cfg.group === 'cat' ? { cat: to } : { status: to }, r.merchant + ' ' + Y.yuan(r.amount, true) + ' ' + name);
+  render(id, rect);
+  const delta = Y.tally(list).counted - before;
+  if (delta) Y.say('合计' + (delta > 0 ? '增加 ' : '减少 ') + Y.yuan(Math.abs(delta), true));
+  return true;
+}
+
+/* HTML5 拖拽：dragstart 记下卡片；dragover 判断能不能放并高亮；drop 改字段 */
+board.addEventListener('dragstart', e => {
+  const c = e.target.closest('.card2'); if (!c) return;
+  drag = { id: c.dataset.id }; c.classList.add('dragging'); board.classList.add('dragging-on');
+  e.dataTransfer.effectAllowed = 'move'; e.dataTransfer.setData('text/plain', c.dataset.id);
+  const r = Y.db.get(drag.id);
+  $$('.bcol', board).forEach(col => { const k = col.dataset.col; if (k === keyOf(r)) return; const why = denyWhy(r, k); col.classList.toggle('deny', !!why); if (why) col.querySelector('[data-hint]').textContent = why; });
+  Y.tip.hide(); Y.hideHover();
+});
+board.addEventListener('dragover', e => {
+  if (!drag) return; const col = e.target.closest('.bcol'); if (!col) return;
+  const r = Y.db.get(drag.id), k = col.dataset.col;
+  $$('.bcol.over', board).forEach(x => x !== col && x.classList.remove('over'));
+  if (k === keyOf(r)) return;
+  if (denyWhy(r, k)) { e.dataTransfer.dropEffect = 'none'; return; }
+  e.preventDefault(); e.dataTransfer.dropEffect = 'move'; col.classList.add('over');
+  if (col.classList.contains('cold')) { clearTimeout(drag.t); drag.t = setTimeout(() => toggleCold(k, false), 500); } /* 拖着悬停 0.5s 自动展开收起的列 */
+});
+board.addEventListener('dragleave', e => { const col = e.target.closest('.bcol'); if (col && !col.contains(e.relatedTarget)) col.classList.remove('over'); });
+board.addEventListener('drop', e => { const col = e.target.closest('.bcol'); if (!col || !drag) return; e.preventDefault(); const id = drag.id; endDrag(); moveTo(id, col.dataset.col); });
+board.addEventListener('dragend', endDrag);
+function endDrag() { if (!drag) return; clearTimeout(drag.t); drag = null; board.classList.remove('dragging-on'); $$('.bcol', board).forEach(c => c.classList.remove('over', 'deny')); $$('.card2.dragging', board).forEach(c => c.classList.remove('dragging')); COLS[cfg.group]().forEach(c => { const h = board.querySelector('.bcol[data-col="' + CSS.escape(c.key) + '"] [data-hint]'); if (h) h.textContent = c.hint; }); }
+
+/* 键盘拖拽：空格拿起 → ←→ 选列 → 空格放下 / Esc 取消；方向键在卡片间移动焦点；↵ 打开详情 */
+const colKeys = () => $$('.bcol', board).map(c => c.dataset.col);
+const gh = document.getElementById('gh');
+function setTarget(k) {
+  const r = Y.db.get(grab.id); grab.to = k;
+  $$('.bcol', board).forEach(c => { c.classList.toggle('over', c.dataset.col === k && !denyWhy(r, k) && k !== keyOf(r)); c.classList.toggle('deny', c.dataset.col === k && !!denyWhy(r, k)); });
+  const why = k === keyOf(r) ? '原位' : denyWhy(r, k);
+  gh.innerHTML = I('move', 'i14') + '已拿起「' + esc(r.merchant) + '」→ <b>' + esc(COLS[cfg.group]().find(c => c.key === k).name) + '</b>' + (why && k !== keyOf(r) ? '（不能放：' + esc(why) + '）' : '') + '<span style="opacity:.7;margin-left:6px"><kbd>←</kbd> <kbd>→</kbd> 选列 · <kbd>空格</kbd> 放下 · <kbd>Esc</kbd> 取消</span>';
+  Y.say('目标列：' + COLS[cfg.group]().find(c => c.key === k).name + (why && k !== keyOf(r) ? '，不能放下，' + why : ''));
+}
+function dropGrab(cancel) {
+  if (!grab) return; const g = grab; grab = null; gh.classList.remove('on');
+  $$('.bcol', board).forEach(c => c.classList.remove('over', 'deny'));
+  const el = board.querySelector('[data-id="' + g.id + '"]'); if (el) el.classList.remove('lifted');
+  if (cancel) { Y.say('已取消'); if (el) el.focus(); return; }
+  if (!moveTo(g.id, g.to) && el) el.focus();
+}
+board.addEventListener('keydown', e => {
+  const c = e.target.closest('.card2'); if (!c || Y.layerOpen()) return;
+  if (grab) {
+    const ks = colKeys(), i = ks.indexOf(grab.to);
+    if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); setTarget(ks[Y.clamp(i + (e.key === 'ArrowRight' ? 1 : -1), 0, ks.length - 1)]); }
+    else if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); dropGrab(false); }
+    else if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dropGrab(true); }
+    return;
+  }
+  if (e.key === ' ') { e.preventDefault(); grab = { id: c.dataset.id }; c.classList.add('lifted'); gh.classList.add('on'); setTarget(keyOf(Y.db.get(c.dataset.id))); return; }
+  if (e.key === 'Enter') { e.preventDefault(); openCard(c); return; }
+  const cards = el => $$('.card2', el);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const cs = cards(c.closest('.bcol')); const n = cs[cs.indexOf(c) + (e.key === 'ArrowDown' ? 1 : -1)]; if (n) n.focus(); }
+  if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') { e.preventDefault(); const cols = $$('.bcol:not(.cold)', board); const ci = cols.indexOf(c.closest('.bcol')); const idx = cards(c.closest('.bcol')).indexOf(c); for (let k = ci + (e.key === 'ArrowRight' ? 1 : -1); k >= 0 && k < cols.length; k += e.key === 'ArrowRight' ? 1 : -1) { const cs = cards(cols[k]); if (cs.length) { cs[Math.min(idx, cs.length - 1)].focus(); break; } } }
+});
+document.addEventListener('keydown', e => { if (grab && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); dropGrab(true); } }, true);
+const openCard = c => { const col = c.closest('.bcol'); Y.drawer.open(c.dataset.id, $$('.card2', col).map(x => x.dataset.id)); };
+Y.openRecord = id => Y.drawer.open(id, list.map(r => r.id));
+
+function toggleCold(k, force) {
+  const key = cfg.group === 'cat' ? 'c:' + k : k, i = cfg.coldCols.indexOf(key);
+  const want = force != null ? force : i < 0;
+  if (want && i < 0) cfg.coldCols.push(key); if (!want && i >= 0) cfg.coldCols.splice(i, 1);
+  persist();
+  const col = board.querySelector('.bcol[data-col="' + CSS.escape(k) + '"]'); if (!col) return;
+  col.classList.toggle('cold', want);
+  const b = col.querySelector('[data-cold]'); b.setAttribute('aria-label', (want ? '展开' : '收起') + k);
+}
+board.addEventListener('click', e => {
+  const cb = e.target.closest('[data-cold]'); if (cb) return toggleCold(cb.dataset.cold);
+  const m = e.target.closest('[data-more]'); if (m) { shown[m.dataset.more] = (shown[m.dataset.more] || LIMIT) + LIMIT; return render(); }
+  const c = e.target.closest('.card2'); if (c && !e.target.closest('.lk')) openCard(c);
+});
+tbar.addEventListener('click', e => {
+  const g = e.target.closest('[data-g]'); if (g) { cfg.group = g.dataset.g; persist(); render(); return; }
+  const s = e.target.closest('[data-s]'); if (s) { cfg.boardSort = s.dataset.s; persist(); render(); return; }
+  const p = e.target.closest('[data-p=filter]'); if (p) Y.pop.open(p, Y.cfgUI.filterPanel(cfg, () => { persist(); render(); }), { w: 420 });
+});
+let qT = 0; document.getElementById('q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { cfg.q = e.target.value.trim(); persist(); render(); }, 120); });
+Y.on('change', () => { if (!drag && !grab) { const f = document.activeElement && document.activeElement.closest && document.activeElement.closest('.card2'); const id = f && f.dataset.id; render(); if (id) { const el = board.querySelector('[data-id="' + id + '"]'); if (el) el.focus({ preventScroll: true }); } } });
+
+Y.cmdk.add([
+  { group: '当前视图', label: '分列：按状态', icon: 'circle-check', run: () => { cfg.group = 'status'; persist(); render(); } },
+  { group: '当前视图', label: '分列：按分类（拖动 = 归类）', icon: 'tags', kw: 'gl', run: () => { cfg.group = 'cat'; persist(); render(); } },
+  { group: '当前视图', label: '展开「未到」列', icon: 'clock', run: () => toggleCold('planned', false) },
+  { group: '当前视图', label: '确认待处理：把焦点放到第一张待确认卡片', icon: 'circle-help', kw: 'qrdk', run: () => { const c = board.querySelector('.bcol[data-col=pending] .card2'); if (c) c.focus(); } }
+]);
+Y.KEYS.push(['Tab', '在卡片间移动焦点'], ['↑ ↓ ← →', '换卡片 / 换列'], ['Space', '拿起卡片；再按一次放下'], ['← →', '拿起后选择目标列'], ['↵', '打开记录详情']);
+render();
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

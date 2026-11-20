@@ -1,0 +1,175 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 账本 · 表格视图 · v8</title>
+<!--@KIT_CSS-->
+<style>
+//@INC:_grid.css
+.gapline{display:flex;align-items:center;gap:8px;height:32px;padding:0 12px;border-bottom:1px solid var(--border);font-size:12px;color:var(--muted-foreground);flex:none}
+.gapline .ic{color:var(--state-warning)}
+.batch{position:absolute;left:50%;bottom:52px;z-index:20;display:flex;align-items:center;gap:4px;height:44px;padding:0 6px 0 14px;border-radius:12px;background:var(--primary);color:var(--primary-foreground);box-shadow:var(--shadow-pop);transform:translate(-50%,16px);opacity:0;pointer-events:none;transition:transform .2s cubic-bezier(.2,.8,.2,1),opacity .15s;font-size:13px;white-space:nowrap}
+.batch.on{transform:translate(-50%,0);opacity:1;pointer-events:auto}
+.batch .btn{color:inherit;height:30px}
+.batch .btn:hover{background:color-mix(in srgb,var(--primary-foreground) 14%,transparent)}
+.batch .vsep{background:color-mix(in srgb,var(--primary-foreground) 22%,transparent)}
+.batch .n{display:inline-grid;place-items:center;min-width:22px;height:22px;padding:0 6px;border-radius:999px;background:var(--primary-foreground);color:var(--primary);font-weight:600;font-size:12px}
+.qa{width:340px;padding:4px}
+.qa .f{display:grid;grid-template-columns:56px 1fr;align-items:center;gap:8px;padding:4px 8px}
+.qa label{font-size:12px;color:var(--muted-foreground)}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+//@INC:_cfgui.js
+//@INC:_grid.js
+(function () {
+'use strict';
+const I = Y.icon, esc = Y.esc;
+const VID = 'table';
+const { main, tbar } = Y.shell({ nav: 'ledger', page: 'table', crumbs: ['账本', '全部流水'], tabs: true });
+const cfg = Y.views.load(VID);
+const persist = () => Y.views.save(VID, cfg);
+
+/* 工具条：筛选 / 分组 / 排序 / 字段 / 着色 → popover 里是与视图管理页同一套面板 */
+tbar.innerHTML = `
+  <button class="btn btn-ghost" data-p="filter">${I('filter', 'i14')}筛选<span class="cnt" data-c="filter"></span></button>
+  <button class="btn btn-ghost" data-p="group">${I('group', 'i14')}<span data-c="group">分组</span></button>
+  <button class="btn btn-ghost" data-p="sort">${I('sort', 'i14')}<span data-c="sort">排序</span></button>
+  <button class="btn btn-ghost" data-p="fields">${I('columns', 'i14')}字段<span class="xs mf" data-c="fields"></span></button>
+  <button class="btn btn-ghost" data-p="colors">${I('palette', 'i14')}着色</button>
+  <div class="vsep" style="margin:0 6px"></div>
+  <label class="search" style="width:220px">${I('search', 'i14')}<input id="q" placeholder="搜商户、备注、金额" value="${esc(cfg.q || '')}"><kbd>/</kbd></label>
+  <div class="ml row" style="gap:6px">
+    <span class="seg"><button data-d="normal">标准</button><button data-d="compact">紧凑</button></span>
+    <button class="btn btn-ghost btn-icon" id="reload" data-tip="重新读取|保留当前画面，不闪骨架" aria-label="重新读取">${I('refresh-cw', 'i14')}</button>
+    <button class="btn btn-primary" id="add">${I('plus', 'i14')}记一笔</button>
+  </div>`;
+const gap = Y.GAPS[0];
+main.insertAdjacentHTML('beforeend', `<div class="gapline">${I('triangle-alert', 'i14')}<span><b class="fm" style="color:var(--foreground)">数据缺口</b> · ${esc(gap.why)}：这 3 天支付宝的账没有进来，表格不补、合计不含它们。</span><button class="btn btn-ghost btn-xs ml" id="fixgap">去补导入</button></div><div id="gw" style="flex:1;min-height:0;display:flex;flex-direction:column"></div>
+  <div class="batch" id="batch" role="toolbar" aria-label="批量操作"></div>`);
+
+const G = Y.Grid(document.getElementById('gw'), {
+  cfg, onCfg: () => { persist(); syncBar(); },
+  onOpen: id => Y.drawer.open(id, G.rows.map(r => r.id)),
+  onSel: sel => batchBar(sel),
+  onExternalCfg: () => { document.getElementById('q').value = cfg.q || ''; syncBar(); },
+  empty: c => `<div class="empty">${I('search', 'i32')}<h3>没有符合条件的账</h3><p>${c.filters.length ? '当前 ' + c.filters.length + ' 个筛选条件' + (c.q ? '，加上搜索「' + esc(c.q) + '」' : '') : '搜索「' + esc(c.q || '') + '」'}没有命中。这不等于「这段时间没花钱」——只是这个视图里看不到。</p><div class="row" style="margin-top:4px"><button class="btn btn-outline btn-xs" data-empty="clear">清除筛选与搜索</button>${c.filters.length > 1 ? '<button class="btn btn-ghost btn-xs" data-empty="pop">只去掉最后一个条件</button>' : ''}</div></div>`
+});
+Y.openRecord = id => Y.drawer.open(id, G.rows.map(r => r.id));
+
+const syncBar = () => {
+  const n = cfg.filters.length, c = tbar.querySelector('[data-c=filter]');
+  c.textContent = n || ''; c.style.display = n ? '' : 'none';
+  tbar.querySelector('[data-p=filter]').classList.toggle('on', n > 0);
+  tbar.querySelector('[data-c=group]').textContent = cfg.group && cfg.group !== 'none' ? '按' + Y.GROUPS[cfg.group].label + '分组' : '分组';
+  tbar.querySelector('[data-c=sort]').textContent = cfg.sorts.length ? cfg.sorts.map(s => Y.field(s.k).label + (s.dir === 'asc' ? '↑' : '↓')).join('、') : '排序';
+  tbar.querySelector('[data-c=fields]').textContent = cfg.hidden.length ? '隐藏 ' + cfg.hidden.length : '';
+  tbar.querySelectorAll('[data-d]').forEach(b => b.classList.toggle('on', b.dataset.d === cfg.density));
+};
+const changed = () => { persist(); syncBar(); G.update(); };
+tbar.addEventListener('click', e => {
+  const b = e.target.closest('[data-p]');
+  if (b) { const P = { filter: Y.cfgUI.filterPanel, group: Y.cfgUI.groupPanel, sort: Y.cfgUI.sortPanel, fields: Y.cfgUI.fieldsPanel, colors: Y.cfgUI.colorsPanel }[b.dataset.p]; Y.pop.open(b, P(cfg, changed), { w: b.dataset.p === 'filter' ? 420 : b.dataset.p === 'fields' ? 320 : 300 }); return; }
+  const d = e.target.closest('[data-d]'); if (d) { cfg.density = d.dataset.d; persist(); syncBar(); G.applyCols(); }
+});
+let qT = 0;
+document.getElementById('q').addEventListener('input', e => { clearTimeout(qT); qT = setTimeout(() => { cfg.q = e.target.value.trim(); persist(); G.update(); }, 120); });
+document.getElementById('q').addEventListener('keydown', e => { if (e.key === 'Escape' || e.key === 'ArrowDown' || e.key === 'Enter') { e.preventDefault(); e.stopPropagation(); G.grid.focus(); if (!G.act && G.rows[0]) G.setAct(G.rows[0].id, G.fields()[0].k); } });
+document.addEventListener('keydown', e => { if (e.key === '/' && !e.target.closest('input,textarea') && !Y.layerOpen()) { e.preventDefault(); document.getElementById('q').focus(); } });
+document.getElementById('fixgap').onclick = () => Y.toast('演示：这里会打开「导入」并预选支付宝 11-07～11-09', { icon: 'upload' });
+
+/* 批量条：选中 ≥1 行时浮出；合计照样只算已确认 */
+const batch = document.getElementById('batch');
+function batchBar(sel) {
+  if (!sel.size) { batch.classList.remove('on'); return; }
+  const rs = Array.from(sel).map(Y.db.get).filter(Boolean), t = Y.tally(rs);
+  const canC = rs.filter(r => r.status === 'pending' && !Y.canConfirm(r)).length;
+  batch.innerHTML = `<span class="n tnum">${sel.size}</span><span>已选 · 合计 <b class="tnum fm">${Y.yuan(rs.reduce((s, r) => s + r.amount, 0), true)}</b><span style="opacity:.7">（已确认 ${Y.yuan(t.counted, true)}）</span></span><div class="vsep" style="margin:0 6px"></div>
+    <button class="btn btn-ghost" data-b="confirm"${canC ? '' : ' disabled'}>${I('circle-check', 'i14')}确认 ${canC || ''}</button>
+    <button class="btn btn-ghost" data-b="cat">${I('tags', 'i14')}归类${I('chevron-down', 'i12')}</button>
+    <button class="btn btn-ghost" data-b="tag">${I('list-checks', 'i14')}加标签${I('chevron-down', 'i12')}</button>
+    <button class="btn btn-ghost" data-b="exclude">${I('ban', 'i14')}不计入</button>
+    <div class="vsep" style="margin:0 6px"></div>
+    <button class="btn btn-ghost btn-icon" data-b="clear" data-tip="清除选择|Esc" aria-label="清除选择">${I('x', 'i14')}</button>`;
+  batch.classList.add('on');
+}
+batch.addEventListener('click', e => {
+  const b = e.target.closest('[data-b]'); if (!b) return;
+  const ids = Array.from(G.sel), act = b.dataset.b;
+  if (act === 'clear') return G.clearSel();
+  if (act === 'confirm') {
+    const rs = ids.map(Y.db.get), future = rs.filter(r => r.status === 'pending' && Y.canConfirm(r)).length;
+    const before = Y.tally(Y.db.all).counted;
+    const n = Y.edit(ids, r => r.status === 'pending' && !Y.canConfirm(r) ? { status: 'confirmed' } : null, '批量确认');
+    const delta = Y.tally(Y.db.all).counted - before;
+    Y.toast('已确认 ' + n + ' 笔，合计 +' + Y.yuan(delta, true) + (future ? '；' + future + ' 笔未到的跳过' : ''), { icon: 'circle-check' });
+  }
+  if (act === 'exclude') Y.edit(ids, r => r.status !== 'excluded' ? { status: 'excluded' } : null, ids.length + ' 笔标为不计入');
+  if (act === 'cat' || act === 'tag') {
+    const list = act === 'cat' ? Y.CATS : Y.TAGS;
+    const box = Y.html('<div style="width:200px"><div class="pop-h">' + (act === 'cat' ? '把 ' + ids.length + ' 笔归到' : '给 ' + ids.length + ' 笔加标签') + '</div></div>');
+    list.forEach(c => { const m = Y.html('<button class="mi"><span class="chip' + (act === 'tag' ? ' out' : '') + '">' + esc(c) + '</span></button>'); m.onclick = () => { Y.pop.close(); act === 'cat' ? Y.edit(ids, r => r.cat !== c ? { cat: c } : null, ids.length + ' 笔归到「' + c + '」') : Y.edit(ids, r => r.tags.includes(c) ? null : { tags: r.tags.concat(c) }, ids.length + ' 笔加上「' + c + '」'); G.update(); batchBar(G.sel); }; box.appendChild(m); });
+    return Y.pop.open(b, box);
+  }
+  G.update(); batchBar(G.sel);
+});
+Y.on('change', () => batchBar(G.sel));
+
+/* 记一笔：飞书「表单视图」在个人账本里改造成这张快速表单；手动记的账才允许改金额/日期 */
+document.getElementById('add').onclick = e => {
+  const f = Y.html(`<form class="qa" novalidate><div class="pop-h">${I('plus', 'i14')}记一笔（手动）<span class="ml">↵ 保存</span></div>
+    <div class="f"><label>商户</label><input class="input" name="m" required placeholder="例如：楼下面馆"></div>
+    <div class="f"><label>金额</label><input class="input tnum" name="a" inputmode="decimal" placeholder="0.00"></div>
+    <div class="f"><label>日期</label><input class="input" type="date" name="d" value="${Y.TODAY}" max="${Y.TODAY}"></div>
+    <div class="f"><label>分类</label><select class="input" name="c"><option value="">未归类</option>${Y.CATS.map(c => '<option>' + c + '</option>').join('')}</select></div>
+    <div class="f"><label></label><div class="xs mf" id="qa-err">手动记的账直接是「已确认」；只能记今天及以前。</div></div>
+    <div class="row" style="padding:4px 8px 8px;justify-content:flex-end"><button type="button" class="btn btn-ghost btn-xs" data-x>取消</button><button class="btn btn-primary btn-xs">保存</button></div></form>`);
+  f.querySelector('[data-x]').onclick = () => Y.pop.close();
+  f.addEventListener('submit', ev => {
+    ev.preventDefault();
+    const m = f.m.value.trim(), a = Y.parseYuan(f.a.value), d = f.d.value, err = f.querySelector('#qa-err');
+    const bad = !m ? '商户不能为空' : (a == null || a === 0) ? '金额格式不对：最多两位小数，例如 32.50' : (!d || d > Y.TODAY) ? '日期不能晚于今天（未来不进账本，订阅续费会自动生成「未到」）' : null;
+    if (bad) { err.textContent = bad; err.className = 'xs t-neg'; f.animate([{ transform: 'translateX(-3px)' }, { transform: 'translateX(3px)' }, { transform: 'none' }], { duration: 180 }); return; }
+    const r = Y.db.add({ date: d, merchant: m, amount: a, cat: f.c.value || null, account: '现金', note: '' });
+    Y.pop.close(); G.update();
+    const undoAdd = () => { Y.db.remove(r.id); G.update(); };
+    const ref = Y.undo.push('记一笔 ' + m, undoAdd);
+    Y.toast('已记 ' + m + ' ' + Y.yuan(a, true) + '，已确认并计入合计', { icon: 'circle-check', undo: undoAdd, undoRef: ref });
+    setTimeout(() => { if (G.rows.some(x => x.id === r.id)) G.setAct(r.id, 'merchant'); }, 450);
+  });
+  Y.pop.open(e.currentTarget, f, { w: 340 });
+};
+
+/* ⌘K 与快捷键 */
+const quick = (label, fn, icon, kw) => ({ group: '当前视图', label, icon, kw, run: () => { fn(); persist(); syncBar(); G.update(); } });
+Y.cmdk.add([
+  quick('筛选：只看待确认', () => (cfg.filters = [{ k: 'status', op: 'in', v: ['pending'] }]), 'circle-help', 'qrdk pending'),
+  quick('筛选：未归类', () => (cfg.filters = [{ k: 'cat', op: 'empty' }]), 'tags', 'wgl'),
+  quick('筛选：大额 ≥ ¥500', () => (cfg.filters = [{ k: 'amount', op: 'gte', v: 50000 }]), 'arrow-up', 'big'),
+  quick('清除筛选与搜索', () => { cfg.filters = []; cfg.q = ''; document.getElementById('q').value = ''; }, 'x', 'clear'),
+  quick('分组：按周', () => (cfg.group = 'week'), 'group'), quick('分组：按分类', () => (cfg.group = 'cat'), 'group'),
+  quick('分组：按状态', () => (cfg.group = 'status'), 'group'), quick('取消分组', () => (cfg.group = 'none'), 'group'),
+  { group: '当前视图', label: '选中全部待确认', icon: 'list-checks', kw: 'select pending', run: () => G.select(G.rows.filter(r => r.status === 'pending').map(r => r.id), true) },
+  { group: '当前视图', label: '确认待处理（打开核对看板）', icon: 'kanban', kw: 'qrdk', run: () => (location.href = 'ledger-board.html') },
+  { group: '当前视图', label: '重置本视图配置', icon: 'rotate-ccw', run: () => { Y.views.reset(VID); location.reload(); } },
+  { group: '当前视图', label: '记一笔', icon: 'plus', run: () => document.getElementById('add').click() }
+]);
+Y.KEYS.push(['↑ ↓ ← →', '在单元格间移动'], ['↵', '编辑；编辑中 = 保存'], ['Tab', '保存并跳到下一格'], ['Esc', '取消编辑 / 清除选择'], ['⇧ ↵', '展开记录详情'], ['Space', '选中 / 取消选中当前行'], ['⌘ A', '全选当前视图'], ['/', '搜索']);
+
+/* 加载：首读超过 300ms 才出骨架（骨架与真表同列宽同行高，换内容不跳）；重新读取保留画面，只压暗 + 顶部进度条 */
+const latency = Y.param('latency') != null ? +Y.param('latency') : 650;
+const fetchData = ms => new Promise(res => setTimeout(res, ms));
+syncBar();
+const skT = setTimeout(() => { G.skeleton(16); if (Y.param('hold') != null) window.__ready = true; }, 300);
+fetchData(latency).then(() => {
+  clearTimeout(skT); G.render(); G.grid.classList.add('fade-in');
+  window.__ready = true;
+});
+document.getElementById('reload').onclick = () => { const w = document.getElementById('gw'); w.classList.add('loading'); fetchData(900).then(() => { w.classList.remove('loading'); G.update(); Y.toast('已是最新 · ' + Y.NOW, { icon: 'check' }); }); };
+})();
+</script>
+</body>
+</html>

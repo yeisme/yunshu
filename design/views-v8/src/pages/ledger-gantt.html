@@ -1,0 +1,540 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 账本 · 甘特视图：订阅与摊销（v8）</title>
+<!--@KIT_CSS-->
+<style>
+.gw{display:flex;flex-direction:column;flex:1;min-height:0}
+.gbody{flex:1;min-height:0;display:flex;overflow-y:auto;overflow-x:hidden;--paneW:348px}
+.gl{width:var(--paneW);flex:none;border-right:1px solid var(--border);min-width:0}
+.gdiv{width:9px;margin:0 -5px 0 -4px;flex:none;cursor:col-resize;position:relative;z-index:5;touch-action:none}
+.gdiv:after{content:"";position:absolute;left:3px;top:0;bottom:0;width:2px;border-radius:2px;background:transparent;transition:background .12s}
+.gdiv:hover:after,.gdiv.on:after,.gdiv:focus-visible:after{background:var(--state-info)}
+.gdiv:focus-visible{outline:none}
+.gr{flex:1;min-width:0;overflow-x:auto;overflow-y:hidden;position:relative}
+.gl-h{height:44px;display:grid;grid-template-columns:minmax(0,1fr) 100px 52px;align-items:end;gap:8px;padding:0 12px 8px;font-size:12px;color:var(--muted-foreground);border-bottom:1px solid var(--border)}
+.r{text-align:right}
+.gg-h{height:32px;display:flex;align-items:center;gap:6px;padding:0 12px;background:var(--muted);border-bottom:1px solid var(--border);font-size:13px;cursor:pointer;user-select:none;outline:none;white-space:nowrap}
+.gg-h:focus-visible{box-shadow:inset 0 0 0 2px var(--ring)}
+.gg-h.ph{cursor:default;padding:0}
+.gg-h .chev{transition:transform .2s}
+.gg-h.col .chev{transform:rotate(-90deg)}
+.gg{display:grid;grid-template-rows:1fr;transition:grid-template-rows .26s cubic-bezier(.2,.8,.2,1)}
+.gg.col{grid-template-rows:0fr}
+.gg-in{min-height:0;overflow:hidden}
+.gl-r{height:36px;display:grid;grid-template-columns:minmax(0,1fr) 100px 52px;align-items:center;white-space:nowrap;gap:8px;padding:0 12px;border-bottom:1px solid var(--border);font-size:13px;outline:none;cursor:default}
+.gl-r .nm{display:flex;align-items:center;gap:6px;min-width:0}
+.gl-r .nm span.ell{min-width:0}
+.gl-r .badge{height:18px;padding:0 6px;font-size:11px}
+.gl-r.sel,.gt-r.sel{background:color-mix(in srgb,var(--muted) 85%,transparent)}
+.gl-r:focus-visible{box-shadow:inset 2px 0 0 var(--foreground)}
+.gt{position:relative}
+.gt-bg{position:absolute;inset:0;pointer-events:none}
+.gt-bg i{position:absolute;top:0;bottom:0;width:1px;background:var(--border)}
+.gt-bg .nocov{position:absolute;top:44px;background:repeating-linear-gradient(135deg,color-mix(in srgb,var(--foreground) 7%,transparent) 0 1px,transparent 1px 7px)}
+.gt-bg .nocov span{position:absolute;left:8px;top:8px;font-size:11px;color:var(--muted-foreground);white-space:nowrap;background:var(--background);padding:0 4px;border-radius:4px}
+.gt-h{position:relative;height:44px;border-bottom:1px solid var(--border)}
+.gt-h span{position:absolute;bottom:5px;padding-left:6px;font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden}
+.gt-h span b{color:var(--foreground);font-weight:500}
+.gt-r{position:relative;height:36px;border-bottom:1px solid var(--border)}
+.gt-today{position:absolute;top:30px;bottom:0;width:0;border-left:1.5px solid var(--state-info);pointer-events:none;z-index:3}
+.gt-today-l{position:absolute;top:2px;transform:translateX(-50%);font-size:11px;font-weight:500;color:var(--state-info);background:var(--background);padding:1px 6px;border-radius:999px;border:1px solid color-mix(in srgb,var(--state-info) 45%,transparent);z-index:4;white-space:nowrap;pointer-events:none}
+.bar{position:absolute;top:9px;height:18px;border-radius:4px;font-size:11px;line-height:16px;padding:0 6px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;border:1px solid transparent;font-variant-numeric:tabular-nums;user-select:none;touch-action:none;transition:box-shadow .12s,opacity .12s}
+.bar:hover{box-shadow:0 0 0 2px color-mix(in srgb,var(--ring) 60%,transparent)}
+.bar.done{background:var(--c3);color:var(--foreground)}
+html.dark .bar.done{color:var(--foreground)}
+.bar.cur{background:linear-gradient(90deg,var(--c1) 0 var(--p),transparent var(--p));border-color:var(--c1)}
+.bar.fut{border:1px dashed color-mix(in srgb,var(--state-info) 75%,transparent);color:var(--state-info);background:transparent}
+.bar.unk{border:1px dotted var(--ring);color:var(--muted-foreground);background:transparent}
+.bar.pend:before{content:"";position:absolute;left:3px;top:5px;width:6px;height:6px;border-radius:50%;background:var(--state-warning)}
+.bar.am{background:linear-gradient(90deg,var(--c1) 0 var(--p),var(--track) var(--p));border-color:var(--border);text-align:right;color:var(--foreground);padding-right:8px}
+.bar.am.fut{background:transparent;border:1px dashed color-mix(in srgb,var(--state-info) 75%,transparent);color:var(--state-info);text-align:left;padding-left:8px}
+.bar.ins{text-align:center;padding:0 2px}
+.bar.dg{cursor:grab}
+.bar.dragging{cursor:grabbing;box-shadow:0 6px 16px -4px rgb(0 0 0/.3);z-index:6;background:var(--state-info-bg)}
+.bar .rz{position:absolute;right:0;top:0;bottom:0;width:10px;cursor:ew-resize}
+.bar .rz:after{content:"";position:absolute;right:3px;top:4px;bottom:4px;width:2px;border-radius:1px;background:currentColor;opacity:.6}
+.pay{position:absolute;top:14px;width:8px;height:8px;margin-left:-4px;transform:rotate(45deg);background:var(--foreground);border-radius:1px;z-index:2;border:1.5px solid var(--background);box-sizing:content-box}
+.cap{position:absolute;top:9px;height:18px;display:inline-flex;align-items:center;gap:4px;padding:0 6px;border:1px solid var(--border);border-radius:999px;font-size:11px;color:var(--muted-foreground);white-space:nowrap;background:var(--background)}
+.gl-strip{height:132px;border-top:1px solid var(--border);padding:12px 12px;display:flex;flex-direction:column;gap:4px;font-size:12px}
+.gl-strip .k{display:flex;align-items:center;gap:6px}
+.gl-strip .k b{margin-left:auto;font-variant-numeric:tabular-nums;font-weight:600;font-size:13px}
+.gl-strip .k i{width:12px;height:10px;border-radius:2px;flex:none}
+.gt-strip{position:relative;height:132px;border-top:1px solid var(--border)}
+.gt-strip .base{position:absolute;left:0;right:0;bottom:24px;height:1px;background:var(--border)}
+.smb{position:absolute;bottom:24px;display:flex;flex-direction:column;justify-content:flex-end;align-items:stretch}
+.smb .v{font-size:11px;line-height:14px;text-align:center;font-variant-numeric:tabular-nums;color:var(--muted-foreground);white-space:nowrap;margin-bottom:2px}
+.smb .v.fm{color:var(--foreground)}
+.smb .p{border:1px dashed color-mix(in srgb,var(--state-info) 75%,transparent);border-bottom:0;border-radius:3px 3px 0 0}
+.smb .c{background:var(--c1);border-radius:0}
+.smb .c:first-child,.smb .v+.c{border-radius:3px 3px 0 0}
+.smb .nd{height:2px;background:var(--ring);border-radius:2px}
+.smb-l{position:absolute;bottom:5px;font-size:11px;color:var(--muted-foreground);transform:translateX(-50%);white-space:nowrap}
+.lg{display:flex;align-items:center;gap:12px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.lg .it{display:inline-flex;align-items:center;gap:5px}
+.lg .it i{display:inline-block;width:18px;height:10px;border-radius:2px}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(function () {
+'use strict';
+const $ = Y.$, $$ = Y.$$, esc = Y.esc, I = Y.icon;
+const S = Y.shell({ nav: 'ledger', page: 'gantt', crumbs: ['账本', '周期 · 订阅与摊销'], tabs: true });
+const VID = 'gantt', DEF_W = 348;
+const cfg = Y.views.load(VID);
+cfg.zoom = cfg.zoom || 'quarter'; cfg.paneW = cfg.paneW || DEF_W; cfg.collapsed = cfg.collapsed || [];
+/* 只存和默认不同的部分，避免「已修改」误报 */
+const saveCfg = () => { const o = JSON.parse(JSON.stringify(cfg)); if (o.zoom === 'quarter') delete o.zoom; if (o.paneW === DEF_W) delete o.paneW; Y.views.save(VID, o); };
+const T0 = '2026-07-01', T1 = '2027-06-30', ND = Y.diffDays(T0, T1) + 1;
+const COVER_FROM = Y.db.all.reduce((m, r) => (r.date < m ? r.date : m), '9999-12-31');
+const LAST = Y.db.all.reduce((m, r) => (r.date > m ? r.date : m), '0000-00-00');
+let ppd = 2.4, selRow = 's1', SEGS = new Map();
+const X = d => Y.diffDays(T0, d) * ppd;
+const clampD = d => (d < T0 ? T0 : d > T1 ? T1 : d);
+const sumOf = l => l.reduce((s, r) => s + r.amount, 0);
+
+/* 摊销计划的起止改动存在它那笔付款记录上（pstart / pmonths），这样走 Y.edit：有 toast、能 ⌘Z、跨页同一份补丁 */
+const ORIG = {};
+Y.PLANS.forEach(p => (ORIG[p.id] = { start: p.start, months: p.months }));
+const planRec = p => Y.db.all.find(r => r.plan === p.id && Y.planById(r.plan).kind === 'amort');
+function syncPlans() {
+  Y.PLANS.forEach(p => { const r = p.kind === 'amort' ? planRec(p) : null; const o = ORIG[p.id]; p.start = (r && r.pstart) || o.start; p.months = (r && r.pmonths) || o.months; });
+}
+const planDays = p => Y.diffDays(p.start, Y.addMonths(p.start, p.months));
+const planDaily = p => Math.round(p.amount / planDays(p));
+const subDaily = s => Math.round(s.cycle === 'year' ? s.amount / 365 : s.amount * 12 / 365);
+
+const GROUPS = [
+  { id: 'sub', name: '订阅', icon: 'repeat', rows: () => Y.SUBS.map(s => ({ kind: 'sub', id: s.id, name: s.name, s })) },
+  { id: 'amort', name: '摊销', icon: 'gauge', rows: () => Y.PLANS.filter(p => p.kind === 'amort').map(p => ({ kind: 'amort', id: p.id, name: p.name, p })) },
+  { id: 'install', name: '分期', icon: 'layers', rows: () => Y.PLANS.filter(p => p.kind === 'install').map(p => ({ kind: 'install', id: p.id, name: p.name, p })) }
+];
+const allRows = () => GROUPS.flatMap(g => g.rows());
+const rowById = id => allRows().find(r => r.id === id);
+const rowDaily = row => (row.kind === 'sub' ? subDaily(row.s) : planDaily(row.p));
+const isActive = row => row.kind === 'sub' ? row.s.since <= Y.TODAY && (!row.s.endAt || row.s.endAt >= Y.TODAY) : row.p.start <= Y.TODAY && Y.planEnd(row.p) >= Y.TODAY;
+const recStatus = r => (r ? r.status : null);
+
+/* ---------- 订阅：每个扣款周期一段。扣款日优先用账本里的真实/预计记录，没有记录才按规则推算 */
+function subSegs(row) {
+  const s = row.s;
+  const recs = Y.db.all.filter(r => r.sub === s.id);
+  const byM = new Map(recs.map(r => [Y.ym(r.date), r]));
+  const pts = [];
+  if (s.cycle === 'month') {
+    for (let k = -1; k <= 13; k++) {
+      const ym = Y.ym(Y.addMonths(T0, k));
+      const rec = byM.get(ym);
+      pts.push({ d: rec ? rec.date : ym + '-' + String(Math.min(s.day, Y.monthDays(ym))).padStart(2, '0'), rec });
+    }
+  } else {
+    for (let y = 2025; y <= 2027; y++) {
+      const ym = y + '-' + String(s.month).padStart(2, '0');
+      const rec = byM.get(ym);
+      pts.push({ d: rec ? rec.date : ym + '-' + String(s.day).padStart(2, '0'), rec });
+    }
+  }
+  const valid = pts.filter(x => x.d >= s.since && (!s.endAt || x.d <= s.endAt)).sort((a, b) => a.d.localeCompare(b.d));
+  return valid.map((x, i) => {
+    const nextD = valid[i + 1] ? valid[i + 1].d : Y.addMonths(x.d, s.cycle === 'year' ? 12 : 1);
+    let end = Y.addDays(nextD, -1);
+    if (s.endAt && end > s.endAt) end = s.endAt;
+    let st = recStatus(x.rec);
+    if (!st) st = x.d > Y.TODAY ? 'projected' : x.d < COVER_FROM ? 'unknown' : 'missing';
+    return { type: 'sub', row, start: x.d, end, rec: x.rec || null, st, amount: s.amount, prev: valid[i - 1] ? valid[i - 1].d : null, next: valid[i + 1] ? valid[i + 1].d : null, last: i === valid.length - 1 };
+  }).filter(g => g.end >= T0 && g.start <= T1);
+}
+/* ---------- 分期：12 段，每段一期 */
+function installSegs(row) {
+  const p = row.p;
+  const recs = Y.db.all.filter(r => r.plan === p.id);
+  const byM = new Map(recs.map(r => [Y.ym(r.date), r]));
+  const out = [];
+  for (let k = 0; k < p.months; k++) {
+    const st0 = Y.addMonths(p.start, k), end = Y.addDays(Y.addMonths(p.start, k + 1), -1);
+    const rec = byM.get(Y.ym(st0)) || null;
+    let st = recStatus(rec);
+    if (!st) st = st0 > Y.TODAY ? 'projected' : st0 < COVER_FROM ? 'unknown' : 'missing';
+    out.push({ type: 'install', row, k, start: st0, end, rec, st, amount: p.per });
+  }
+  return out.filter(g => g.end >= T0 && g.start <= T1);
+}
+function amortSeg(row) {
+  const p = row.p, rec = planRec(p);
+  return { type: 'amort', row, start: p.start, end: Y.planEnd(p), rec, st: p.start > Y.TODAY ? 'notstarted' : 'running', amount: p.amount };
+}
+/* 锁：能不能拖？返回 null = 能拖；否则是一句给用户看的原因 */
+function lockReason(seg) {
+  if (seg.type === 'amort') return seg.row.p.start > Y.TODAY ? null : '「' + seg.row.name + '」已从 ' + seg.row.p.start + ' 开始摊销，起止日锁定——改了会让已经过去的日均变成另一个数；要调整请记一笔调整';
+  if (seg.type === 'install') return '分期按银行的还款计划扣，期数和扣款日由账单决定，不能拖';
+  if (seg.st === 'planned' && seg.rec) return null;
+  if (seg.st === 'projected') return '这一期还没有生成预计记录（12 月以后按规则推算），不能单独改';
+  if (seg.st === 'unknown') return '9 月前账本没有记录，这一期只是按规则推算的';
+  return '已经扣过的期以「' + (seg.rec ? Y.SOURCES[seg.rec.source].name : '来源') + '」原始行为准，扣款日不可改';
+}
+const ST_LABEL = { confirmed: '已确认', pending: '待确认 · 未计入', planned: '未到 · 不计入', excluded: '不计入', projected: '未到 · 按规则推算', unknown: '9 月前无记录', missing: '应扣未见记录', running: '摊销中', notstarted: '未开始' };
+
+/* ---------- 画：左侧清单 + 右侧时间轴（行高一致，靠同一个纵向滚动对齐） */
+S.tbar.innerHTML =
+  '<span class="xs mf">缩放</span><div class="seg" id="zoom" role="radiogroup" aria-label="缩放"><button data-z="quarter" role="radio">季 · 全年</button><button data-z="month" role="radio">月 · 按天</button></div>' +
+  '<button class="btn btn-outline btn-xs" data-today data-tip="滚到今天|月视图下有用">' + I('crosshair', 'i12') + '今天</button>' +
+  '<div class="vsep" style="margin:0 8px"></div>' +
+  '<div class="lg"><span class="it"><i style="background:var(--c3)"></i>已扣</span><span class="it"><i style="background:linear-gradient(90deg,var(--c1) 0 55%,transparent 55%);box-shadow:inset 0 0 0 1px var(--c1)"></i>本期（今天分界）</span><span class="it"><i style="border:1px dashed var(--state-info)"></i>未到 · 不计入</span><span class="it"><i style="border:1px dotted var(--ring)"></i>无记录</span><span class="it"><i style="width:8px;height:8px;transform:rotate(45deg);background:var(--foreground);border-radius:1px"></i>付款日</span></div>' +
+  '<span class="ml xs mf row" style="gap:6px">' + I('move', 'i12') + '拖未开始的摊销条改起始日，拖右端改月数；未到的订阅期可拖改扣款日</span>';
+S.main.innerHTML = '<div class="gw"><div class="gbody" id="gbody"><div class="gl" id="gl" role="rowgroup" aria-label="周期项目"></div><div class="gdiv" id="gdiv" role="separator" aria-orientation="vertical" aria-label="拖动调整左栏宽度" tabindex="0" data-tip="拖动调整宽度|双击恢复"></div><div class="gr" id="gr"></div></div></div>';
+const gbody = $('#gbody'), gl = $('#gl'), gr = $('#gr'), gdiv = $('#gdiv');
+
+function computeScale() {
+  gbody.style.setProperty('--paneW', cfg.paneW + 'px');
+  const avail = Math.max(300, gr.clientWidth - 8);
+  ppd = cfg.zoom === 'month' ? 5 : avail / ND;
+}
+function nameCell(row) {
+  let tag = '';
+  if (row.kind === 'sub' && row.s.endAt) tag = '<span class="badge badge-outline" data-tip="' + esc(row.s.endNote || '已取消') + '">已取消</span>';
+  if (row.kind === 'amort' && row.p.start > Y.TODAY) tag = '<span class="badge badge-info">' + I('clock', 'i12') + '未开始</span>';
+  return '<span class="nm"><span class="ell">' + esc(row.name) + '</span>' + tag + '</span>';
+}
+function amtCell(row) {
+  if (row.kind === 'sub') return Y.yuan(row.s.amount) + '<span class="mf">/' + (row.s.cycle === 'year' ? '年' : '月') + '</span>';
+  if (row.kind === 'install') return Y.yuan(row.p.per) + '<span class="mf">×' + row.p.months + '</span>';
+  return Y.yuan(row.p.amount) + '<span class="mf">/' + row.p.months + '月</span>';
+}
+function leftHTML() {
+  let h = '<div class="gl-h"><span>项目</span><span class="r">金额 / 周期</span><span class="r" data-tip="日均成本|公式：金额 ÷ 作用天数">日均</span></div>';
+  GROUPS.forEach(g => {
+    const rows = g.rows(), col = cfg.collapsed.includes(g.id);
+    const act = rows.filter(isActive), daily = act.reduce((s, r) => s + rowDaily(r), 0);
+    h += '<div class="gg-h' + (col ? ' col' : '') + '" data-g="' + g.id + '" role="button" tabindex="0" aria-expanded="' + !col + '">' + I('chevron-down', 'i14 chev') + I(g.icon, 'i14') + '<b class="fm">' + g.name + '</b><span class="xs mf">' + rows.length + '</span>' +
+      '<span class="ml xs mf tnum" data-tip="进行中的每天在付多少|日均 = 金额 ÷ 作用天数；未开始、已结束的不算">进行中 ' + act.length + ' · 日均 ' + Y.yuan(daily) + '</span></div>';
+    h += '<div class="gg' + (col ? ' col' : '') + '" data-g="' + g.id + '"><div class="gg-in">' + rows.map(r =>
+      '<div class="gl-r' + (selRow === r.id ? ' sel' : '') + '" data-row="' + r.id + '" tabindex="' + (selRow === r.id ? 0 : -1) + '" role="row" aria-selected="' + (selRow === r.id) + '">' + nameCell(r) + '<span class="r tnum">' + amtCell(r) + '</span><span class="r tnum">' + Y.yuan(rowDaily(r)) + '</span></div>').join('') + '</div></div>';
+  });
+  const sd = stripData();
+  const conf = sd.reduce((s, m) => s + m.conf, 0), plan = sd.reduce((s, m) => s + m.plan, 0);
+  h += '<div class="gl-strip"><div class="fm" style="font-size:13px">每月订阅 + 分期扣款</div><div class="xs mf" data-tip="为什么不含摊销|摊销是一次性付款（车险、体检……），按扣款看会在付款那个月冒一根尖，单独看上面的摊销条">现金口径 · 摊销是一次性付款，不进这条</div>' +
+    '<div class="k" style="margin-top:6px"><i style="background:var(--c1)"></i>已确认 · ' + Y.md(COVER_FROM).replace('-', '/') + ' 起<b>' + Y.yuan(conf, true) + '</b></div>' +
+    '<div class="k"><i style="border:1px dashed var(--state-info)"></i><span>预计 · 不计入</span><b class="mf" style="font-weight:500">' + Y.yuan(plan, true) + '</b></div>' +
+    '<div class="k"><i style="height:2px;background:var(--ring)"></i>7–8 月无记录，不画 0</div></div>';
+  return h;
+}
+function barHTML(seg, i) {
+  const k = seg.row.id + ':' + i; SEGS.set(k, seg);
+  const a = clampD(seg.start), b = clampD(seg.end);
+  const x1 = X(a), x2 = X(Y.addDays(b, 1)) - 2, w = Math.max(3, x2 - x1);
+  const lock = lockReason(seg);
+  let cls = 'bar', style = 'left:' + x1.toFixed(1) + 'px;width:' + w.toFixed(1) + 'px', label = '';
+  if (seg.type === 'amort') {
+    const p = seg.row.p;
+    if (seg.st === 'notstarted') { cls += ' am fut'; label = Y.yuan(p.amount, true) + ' · ' + p.months + ' 个月 · 日均 ' + Y.yuan(planDaily(p), true) + ' · 未开始'; }
+    else { const pct = Y.clamp(Y.diffDays(p.start, Y.TODAY) / planDays(p), 0, 1); cls += ' am'; style += ';--p:' + (pct * 100).toFixed(1) + '%'; label = Y.yuan(p.amount, true) + ' · 日均 ' + Y.yuan(planDaily(p), true) + ' · 已摊 ' + Math.round(pct * 100) + '%'; }
+  } else {
+    const st = seg.st;
+    if (st === 'planned' || st === 'projected') cls += ' fut';
+    else if (st === 'unknown' || st === 'missing') cls += ' unk';
+    else if (seg.start <= Y.TODAY && seg.end >= Y.TODAY) { cls += ' cur'; style += ';--p:' + ((Y.diffDays(seg.start, Y.TODAY) + .6) / (Y.diffDays(seg.start, seg.end) + 1) * 100).toFixed(1) + '%'; }
+    else cls += ' done';
+    if (st === 'pending') cls += ' pend';
+    if (seg.type === 'install') { cls += ' ins'; label = w > 26 ? (seg.k + 1) + '/' + seg.row.p.months : ''; }
+  }
+  if (!lock) cls += ' dg';
+  const rz = !lock && seg.type === 'amort' ? '<i class="rz" aria-hidden="true"></i>' : '';
+  return '<div class="' + cls + '" style="' + style + '" data-k="' + k + '"' + (lock ? ' data-lock="1"' : '') + '>' + (w > 60 ? esc(label) : '') + rz + '</div>';
+}
+function rowBars(row) {
+  if (row.kind === 'sub') {
+    const segs = subSegs(row);
+    let h = segs.map(barHTML).join('');
+    const last = segs[segs.length - 1];
+    if (row.s.endAt && last) h += '<span class="cap" style="left:' + (X(Y.addDays(clampD(last.end), 1)) + 6).toFixed(1) + 'px">' + I('ban', 'i12') + '已取消 · 用到 ' + Y.md(row.s.endAt) + '</span>';
+    return h;
+  }
+  if (row.kind === 'install') return installSegs(row).map(barHTML).join('');
+  const seg = amortSeg(row);
+  let h = barHTML(seg, 0);
+  if (seg.rec && seg.rec.date >= T0) h += '<i class="pay" style="left:' + (X(seg.rec.date) + ppd / 2).toFixed(1) + 'px" data-tip="' + Y.md(seg.rec.date) + ' 付款 ' + Y.yuan(seg.rec.amount, true) + '|' + Y.ST[seg.rec.status].label + ' · 付款日和摊销起始日可以不同"></i>';
+  return h;
+}
+
+/* ---------- 底部：每月订阅 + 分期扣款。已确认实心；未到 / 推算虚框「预计」，不进左边的合计；9 月前无记录画短横，不画 0 */
+function stripData() {
+  const inst = Y.PLANS.find(p => p.kind === 'install');
+  const payM = new Set(Array.from({ length: inst.months }, (_, k) => Y.ym(Y.addMonths(inst.start, k))));
+  const out = [];
+  for (let m = T0; m <= T1; m = Y.addMonths(m, 1)) {
+    const ym = Y.ym(m);
+    let conf = 0, plan = 0;
+    Y.db.all.forEach(r => {
+      if (Y.ym(r.date) !== ym) return;
+      const rec = r.sub || (r.plan && Y.planById(r.plan).kind === 'install');
+      if (!rec) return;
+      if (Y.countable(r)) conf += r.amount; else if (r.status === 'planned') plan += r.amount;
+    });
+    if (ym > Y.ym(LAST)) { /* 账本只推算到 12 月；之后按订阅 / 分期规则推算，只算「预计」 */
+      Y.SUBS.forEach(s => {
+        const d = ym + '-' + String(Math.min(s.day, Y.monthDays(ym))).padStart(2, '0');
+        const hit = s.cycle === 'month' ? true : +ym.slice(5) === s.month;
+        if (hit && d >= s.since && (!s.endAt || d <= s.endAt)) plan += s.amount;
+      });
+      if (payM.has(ym)) plan += inst.per;
+    }
+    out.push({ ym, m, conf, plan, nodata: ym < Y.ym(COVER_FROM) });
+  }
+  return out;
+}
+function stripHTML() {
+  const sd = stripData();
+  const mx = Math.max(...sd.map(d => d.conf + d.plan), 1);
+  const H = 70;
+  let h = '<div class="gt-strip"><div class="base"></div>';
+  sd.forEach(d => {
+    const x1 = X(d.m), x2 = X(Y.addMonths(d.m, 1)), w = x2 - x1, bw = Math.max(6, Math.min(w - 14, 46));
+    const left = x1 + (w - bw) / 2;
+    const tot = d.conf + d.plan;
+    const tip = (+d.ym.slice(5)) + ' 月|' + (d.nodata ? '账本从 9 月开始，这个月没有记录（不是 0）' : '已确认 ' + Y.yuan(d.conf, true) + (d.plan ? '；预计 ' + Y.yuan(d.plan, true) + '，不计入' : ''));
+    let inner;
+    if (d.nodata) inner = '<span class="v">无记录</span><span class="nd"></span>';
+    else inner = '<span class="v' + (d.conf ? ' fm' : '') + '">' + (d.plan && !d.conf ? '预计 ' : '') + Y.yuanShort(tot) + '</span>' +
+      (d.plan ? '<span class="p" style="height:' + Math.max(2, Math.round(d.plan / mx * H)) + 'px"></span>' : '') +
+      (d.conf ? '<span class="c" style="height:' + Math.max(2, Math.round(d.conf / mx * H)) + 'px"></span>' : '');
+    h += '<div class="smb" style="left:' + left.toFixed(1) + 'px;width:' + bw.toFixed(1) + 'px" data-tip="' + esc(tip) + '">' + inner + '</div>';
+    h += '<span class="smb-l" style="left:' + (x1 + w / 2).toFixed(1) + 'px">' + (+d.ym.slice(5)) + '月</span>';
+  });
+  return h + '</div>';
+}
+function rightHTML() {
+  SEGS = new Map();
+  const W = Math.ceil(ND * ppd);
+  const months = []; for (let m = T0; m <= T1; m = Y.addMonths(m, 1)) months.push(m);
+  const XT = X(Y.TODAY) + ppd * 0.625; /* 15:00 */
+  let h = '<div class="gt" style="width:' + W + 'px">';
+  h += '<div class="gt-bg">' + months.map(m => '<i style="left:' + X(m).toFixed(1) + 'px"></i>').join('') +
+    '<div class="nocov" style="left:0;width:' + X(COVER_FROM).toFixed(1) + 'px;bottom:132px"><span>9 月前账本无记录</span></div></div>';
+  h += '<div class="gt-h">' + months.map(m => { const w = X(Y.addMonths(m, 1)) - X(m); const mo = +m.slice(5, 7); return '<span style="left:' + X(m).toFixed(1) + 'px;width:' + w.toFixed(1) + 'px">' + (mo === 1 || m === T0 ? '<b>' + m.slice(0, 4) + '</b> · ' : '') + mo + '月</span>'; }).join('') +
+    '<span class="gt-today-l" style="left:' + XT.toFixed(1) + 'px;bottom:auto;padding-left:6px">今天 ' + Y.md(Y.TODAY) + '</span></div>';
+  GROUPS.forEach(g => {
+    const col = cfg.collapsed.includes(g.id);
+    h += '<div class="gg-h ph' + (col ? ' col' : '') + '" data-g="' + g.id + '"></div>';
+    h += '<div class="gg' + (col ? ' col' : '') + '" data-g="' + g.id + '"><div class="gg-in">' + g.rows().map(r => '<div class="gt-r' + (selRow === r.id ? ' sel' : '') + '" data-row="' + r.id + '">' + rowBars(r) + '</div>').join('') + '</div></div>';
+  });
+  h += stripHTML();
+  h += '<div class="gt-today" style="left:' + XT.toFixed(1) + 'px"></div>';
+  return h + '</div>';
+}
+function render() {
+  syncPlans();
+  computeScale();
+  const sl = gr.scrollLeft;
+  const hadFocus = !!(document.activeElement && document.activeElement.closest && document.activeElement.closest('.gl-r'));
+  gl.innerHTML = leftHTML();
+  gr.innerHTML = rightHTML();
+  gr.scrollLeft = sl;
+  if (hadFocus && selRow) { const el = gl.querySelector('.gl-r[data-row="' + selRow + '"]'); if (el) el.focus({ preventScroll: true }); }
+  $$('#zoom button').forEach(b => { b.classList.toggle('on', b.dataset.z === cfg.zoom); b.setAttribute('aria-checked', b.dataset.z === cfg.zoom); });
+}
+function scrollToday(smooth) { gr.scrollTo({ left: Math.max(0, X(Y.TODAY) - gr.clientWidth * 0.35), behavior: smooth ? 'smooth' : 'auto' }); }
+
+/* ---------- 悬停：值在前 */
+function segTip(seg) {
+  const name = esc(seg.row.name);
+  if (seg.type === 'amort') {
+    const p = seg.row.p, pct = Y.clamp(Y.diffDays(p.start, Y.TODAY) / planDays(p), 0, 1);
+    return '<b>' + Y.yuan(planDaily(p), true) + ' / 天</b><span class="t2">' + name + ' · ' + Y.yuan(p.amount, true) + ' 摊 ' + p.months + ' 个月</span><span class="t2">' + p.start + ' → ' + Y.planEnd(p) + ' · ' + (seg.st === 'notstarted' ? '未开始，可拖动' : '已摊 ' + Math.round(pct * 100) + '%，起止日锁定') + '</span>';
+  }
+  const per = seg.type === 'install' ? '第 ' + (seg.k + 1) + '/' + seg.row.p.months + ' 期 · ' : '';
+  const days = Y.diffDays(seg.start, seg.end) + 1;
+  return '<b>' + Y.yuan(seg.amount, true) + '</b><span class="t2">' + name + ' · ' + per + Y.md(seg.start) + ' → ' + Y.md(seg.end) + '（' + days + ' 天）</span><span class="t2">日均 ' + Y.yuan(Math.round(seg.amount / days), true) + ' · ' + ST_LABEL[seg.st] + (lockReason(seg) ? '' : ' · 可拖动改扣款日') + '</span>';
+}
+let tipRaf = 0, drag = null;
+gr.addEventListener('pointermove', e => {
+  if (drag) return onDragMove(e);
+  const b = e.target.closest('.bar');
+  cancelAnimationFrame(tipRaf);
+  if (!b) return;
+  tipRaf = requestAnimationFrame(() => { const seg = SEGS.get(b.dataset.k); if (seg) Y.tip.show(segTip(seg), { x: e.clientX, y: e.clientY }); });
+});
+gr.addEventListener('pointerleave', () => { if (!drag) { cancelAnimationFrame(tipRaf); Y.tip.hide(); } });
+
+/* ---------- 拖：pointer events + setPointerCapture。未开始的摊销条：拖身改起始日（按天吸附），拖右端改月数（按月吸附）；未到且有预计记录的订阅期：拖改扣款日 */
+gr.addEventListener('pointerdown', e => {
+  if (e.button !== 0) return;
+  const b = e.target.closest('.bar'); if (!b) return;
+  const seg = SEGS.get(b.dataset.k); if (!seg) return;
+  drag = { b, seg, mode: e.target.classList.contains('rz') ? 'resize' : 'move', x0: e.clientX, moved: false, pid: e.pointerId, next: null };
+  b.setPointerCapture(e.pointerId);
+  e.preventDefault();
+  selectRow(seg.row.id);
+});
+function onDragMove(e) {
+  const d = drag, dx = e.clientX - d.x0;
+  if (!d.moved) {
+    if (Math.abs(dx) < 4) return;
+    d.moved = true;
+    const why = lockReason(d.seg);
+    if (why) { d.refused = true; Y.tip.hide(); Y.toast(why, { icon: 'lock', tone: 'warn', ms: 4600 }); return; }
+    d.b.classList.add('dragging');
+  }
+  if (d.refused) return;
+  const s = d.seg;
+  if (s.type === 'amort') {
+    const p = s.row.p;
+    if (d.mode === 'move') {
+      let ns = Y.addDays(p.start, Math.round(dx / ppd));
+      if (ns <= Y.TODAY) ns = Y.addDays(Y.TODAY, 1);
+      if (Y.addMonths(ns, p.months) > Y.addDays(T1, 1)) ns = Y.addMonths(Y.addDays(T1, 1), -p.months);
+      d.next = { start: ns, months: p.months };
+      d.b.style.transform = 'translateX(' + (Y.diffDays(p.start, ns) * ppd).toFixed(1) + 'px)';
+    } else {
+      const w0 = X(Y.addMonths(p.start, p.months)) - X(p.start);
+      const mo = Y.clamp(Math.round((w0 + dx) / (30.44 * ppd)), 1, 24);
+      d.next = { start: p.start, months: mo };
+      d.b.style.width = (X(Y.addMonths(p.start, mo)) - X(p.start) - 2).toFixed(1) + 'px';
+    }
+    const n = d.next, days = Y.diffDays(n.start, Y.addMonths(n.start, n.months));
+    d.b.firstChild && d.b.firstChild.nodeType === 3 && (d.b.firstChild.textContent = Y.yuan(p.amount, true) + ' · ' + n.months + ' 个月 · 日均 ' + Y.yuan(Math.round(p.amount / days), true));
+    Y.tip.show('<b>' + Y.yuan(Math.round(p.amount / days), true) + ' / 天</b><span class="t2">' + esc(p.name) + ' · ' + n.start + ' → ' + Y.addDays(Y.addMonths(n.start, n.months), -1) + '</span><span class="t2">' + n.months + ' 个月 · ' + days + ' 天 · 日均是公式，跟着变；松手保存，⌘Z 撤销</span>', { x: e.clientX, y: e.clientY });
+  } else {
+    const lo = Y.addDays(s.prev && s.prev > Y.TODAY ? s.prev : Y.TODAY, 1);
+    const hi = s.next ? Y.addDays(s.next, -1) : Y.addDays(s.start, 27);
+    let nd = Y.addDays(s.start, Math.round(dx / ppd));
+    if (nd < lo) nd = lo; if (nd > hi) nd = hi;
+    d.next = { date: nd };
+    d.b.style.transform = 'translateX(' + (Y.diffDays(s.start, nd) * ppd).toFixed(1) + 'px)';
+    Y.tip.show('<b>' + Y.mdz(nd) + '</b><span class="t2">' + esc(s.row.name) + ' 预计扣款日 ' + Y.md(s.start) + ' → ' + Y.md(nd) + '</span><span class="t2">只改这一期 · 日历视图里同一笔也会动</span>', { x: e.clientX, y: e.clientY });
+  }
+}
+function endDrag(e, cancel) {
+  if (!drag) return;
+  const d = drag; drag = null; Y.tip.hide();
+  try { d.b.releasePointerCapture(d.pid); } catch (_) {}
+  if (!d.moved) return;
+  if (cancel || d.refused || !d.next) return render();
+  commit(d.seg, d.next);
+}
+gr.addEventListener('pointerup', e => endDrag(e, false));
+gr.addEventListener('pointercancel', e => endDrag(e, true));
+gr.addEventListener('dblclick', e => { const b = e.target.closest('.bar'); if (b) { const seg = SEGS.get(b.dataset.k); if (seg) openDetail(seg.row.id); } });
+document.addEventListener('keydown', e => { if (drag && e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); endDrag(e, true); } }, true);
+
+function commit(seg, n) {
+  if (seg.type === 'amort') {
+    const p = seg.row.p, r = planRec(p);
+    if (!r) { Y.toast('找不到这笔摊销的付款记录，没法保存', { icon: 'circle-alert' }); return render(); }
+    if (n.start === p.start && n.months === p.months) return render();
+    const days = Y.diffDays(n.start, Y.addMonths(n.start, n.months));
+    Y.edit([r.id], () => ({ pstart: n.start, pmonths: n.months }), p.name + '：' + Y.md(n.start) + ' 起摊 ' + n.months + ' 个月，日均 ' + Y.yuan(Math.round(p.amount / days), true));
+  } else {
+    if (!seg.rec || n.date === seg.start) return render();
+    Y.edit([seg.rec.id], () => ({ date: n.date }), seg.row.name + ' 预计扣款日 ' + Y.md(seg.start) + ' → ' + Y.md(n.date) + '（只改这一期）');
+  }
+}
+
+/* ---------- 选择、键盘、详情 */
+function visibleRows() { return GROUPS.filter(g => !cfg.collapsed.includes(g.id)).flatMap(g => g.rows().map(r => r.id)); }
+function selectRow(id, focus) {
+  selRow = id;
+  $$('.gl-r,.gt-r').forEach(el => { const on = el.dataset.row === id; el.classList.toggle('sel', on); if (el.classList.contains('gl-r')) { el.tabIndex = on ? 0 : -1; el.setAttribute('aria-selected', on); } });
+  if (focus) { const el = gl.querySelector('.gl-r[data-row="' + id + '"]'); if (el) el.focus({ preventScroll: false }); }
+}
+function firstFutureSubSeg(row) { return subSegs(row).find(s => s.st === 'planned' && s.rec && s.start > Y.TODAY); }
+function nudge(id, k) {
+  const row = rowById(id); if (!row) return;
+  if (row.kind === 'amort') {
+    const seg = amortSeg(row), why = lockReason(seg);
+    if (why) return Y.toast(why, { icon: 'lock', tone: 'warn', ms: 4600 });
+    const ns = Y.addDays(row.p.start, k);
+    if (ns <= Y.TODAY) return Y.toast('摊销起始日不能早于明天', { icon: 'ban', tone: 'warn' });
+    return commit(seg, { start: ns, months: row.p.months });
+  }
+  if (row.kind === 'sub') {
+    const seg = firstFutureSubSeg(row);
+    if (!seg) return Y.toast(row.s.endAt ? '「' + row.name + '」已取消，没有未到的扣款可以挪' : '「' + row.name + '」近期没有未到的预计扣款', { icon: 'ban', tone: 'warn' });
+    const nd = Y.addDays(seg.start, k);
+    if (nd <= Y.TODAY || (seg.next && nd >= seg.next) || (seg.prev && nd <= seg.prev)) return Y.toast('扣款日只能在上一期和下一期之间、且在今天之后', { icon: 'ban', tone: 'warn' });
+    return commit(seg, { date: nd });
+  }
+  Y.toast(lockReason({ type: 'install' }), { icon: 'lock', tone: 'warn' });
+}
+function openDetail(id) {
+  const row = rowById(id); if (!row) return;
+  let recs;
+  if (row.kind === 'sub') recs = Y.db.all.filter(r => r.sub === row.s.id);
+  else recs = Y.db.all.filter(r => r.plan === row.p.id);
+  recs.sort((a, b) => a.date.localeCompare(b.date));
+  const ids = recs.map(r => r.id);
+  const pick = recs.filter(r => r.date <= Y.TODAY).pop() || recs[0];
+  if (pick) return Y.drawer.open(pick.id, ids);
+  const anchor = gl.querySelector('.gl-r[data-row="' + id + '"]');
+  const p = row.p || {};
+  Y.pop.open(anchor, '<div style="padding:8px 10px;width:280px"><b class="fm">' + esc(row.name) + '</b><div class="xs mf" style="margin-top:4px">账本里还没有这项的记录（付款在 ' + (p.rec || '账本覆盖之前') + '）。<br>' + (p.start ? p.start + ' → ' + Y.planEnd(p) + ' · 日均 ' + Y.yuan(planDaily(p), true) : '') + '</div></div>', { focus: false });
+}
+Y.openRecord = rid => { const r = Y.db.get(rid); if (!r) return; const row = r.sub || r.plan; if (row) selectRow(row); const ids = Y.db.all.filter(x => (r.sub && x.sub === r.sub) || (r.plan && x.plan === r.plan)).map(x => x.id); Y.drawer.open(rid, ids.length ? ids : [rid]); };
+
+gl.addEventListener('click', e => {
+  const gh = e.target.closest('.gg-h'); if (gh) return toggleGroup(gh.dataset.g);
+  const r = e.target.closest('.gl-r'); if (r) selectRow(r.dataset.row, true);
+});
+gl.addEventListener('dblclick', e => { const r = e.target.closest('.gl-r'); if (r) openDetail(r.dataset.row); });
+gl.addEventListener('keydown', e => {
+  if (Y.layerOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  const gh = e.target.closest('.gg-h');
+  if (gh && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); return toggleGroup(gh.dataset.g); }
+  const r = e.target.closest('.gl-r'); if (!r) return;
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+    e.preventDefault();
+    const vis = visibleRows(), i = vis.indexOf(r.dataset.row);
+    selectRow(vis[Y.clamp(i + (e.key === 'ArrowDown' ? 1 : -1), 0, vis.length - 1)], true);
+  }
+  if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); nudge(r.dataset.row, e.key === 'ArrowRight' ? 1 : -1); }
+  if (e.key === 'Enter') { e.preventDefault(); openDetail(r.dataset.row); }
+});
+/* 分组折叠：两栏同时动，同一时长，所以始终对齐 */
+function toggleGroup(gid) {
+  const col = !cfg.collapsed.includes(gid);
+  cfg.collapsed = col ? cfg.collapsed.concat(gid) : cfg.collapsed.filter(x => x !== gid);
+  $$('[data-g="' + gid + '"]').forEach(el => el.classList.toggle('col', col));
+  const h = gl.querySelector('.gg-h[data-g="' + gid + '"]'); if (h) h.setAttribute('aria-expanded', !col);
+  if (col && selRow && GROUPS.find(g => g.id === gid).rows().some(r => r.id === selRow)) selRow = null;
+  saveCfg();
+}
+/* 左栏宽度：拖分隔条，宽度记在视图里；季视图要跟着重新铺满 */
+gdiv.addEventListener('pointerdown', e => {
+  const w0 = cfg.paneW, x0 = e.clientX; gdiv.setPointerCapture(e.pointerId); gdiv.classList.add('on');
+  let raf = 0;
+  const mv = ev => { cfg.paneW = Y.clamp(Math.round(w0 + ev.clientX - x0), 220, 520); gbody.style.setProperty('--paneW', cfg.paneW + 'px'); if (cfg.zoom === 'quarter') { cancelAnimationFrame(raf); raf = requestAnimationFrame(render); } };
+  const up = () => { gdiv.removeEventListener('pointermove', mv); gdiv.removeEventListener('pointerup', up); gdiv.classList.remove('on'); saveCfg(); render(); };
+  gdiv.addEventListener('pointermove', mv); gdiv.addEventListener('pointerup', up);
+});
+gdiv.addEventListener('dblclick', () => { cfg.paneW = DEF_W; saveCfg(); render(); });
+gdiv.addEventListener('keydown', e => { if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); cfg.paneW = Y.clamp(cfg.paneW + (e.key === 'ArrowRight' ? 16 : -16), 220, 520); saveCfg(); render(); } });
+function setZoom(z) { if (z === cfg.zoom) return; cfg.zoom = z; saveCfg(); render(); scrollToday(false); }
+S.tbar.addEventListener('click', e => {
+  const z = e.target.closest('[data-z]'); if (z) return setZoom(z.dataset.z);
+  if (e.target.closest('[data-today]')) { scrollToday(true); selectRow(selRow || 's1'); }
+});
+let rz = 0;
+window.addEventListener('resize', () => { cancelAnimationFrame(rz); rz = requestAnimationFrame(render); });
+Y.on('resize', () => render());
+Y.on('change', () => render());
+
+Y.cmdk.add([
+  { group: '甘特', label: '缩放：季（全年一屏）', icon: 'gantt', kw: 'zoom quarter', run: () => setZoom('quarter') },
+  { group: '甘特', label: '缩放：月（按天）', icon: 'gantt', kw: 'zoom month', run: () => setZoom('month') },
+  { group: '甘特', label: '滚到今天', icon: 'crosshair', kw: 'today', run: () => scrollToday(true) },
+  { group: '甘特', label: '收起全部分组', icon: 'chevron-up', run: () => GROUPS.forEach(g => { if (!cfg.collapsed.includes(g.id)) toggleGroup(g.id); }) },
+  { group: '甘特', label: '展开全部分组', icon: 'chevron-down', run: () => GROUPS.forEach(g => { if (cfg.collapsed.includes(g.id)) toggleGroup(g.id); }) },
+  { group: '甘特', label: '看未开始的摊销：雪季卡', icon: 'gauge', kw: 'amort ski', run: () => { selectRow('p3', true); } }
+]);
+Y.KEYS.push(['↑ ↓', '选择行'], ['← →', '挪动未开始的条 / 下一期扣款（1 天）'], ['↵', '打开详情'], ['拖拽', '改起始日；拖右端改月数'], ['Esc', '拖动中取消']);
+
+render();
+if (cfg.zoom === 'month') scrollToday(false);
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

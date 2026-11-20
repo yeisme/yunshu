@@ -1,0 +1,85 @@
+/* _grid.css —— 网格与配置面板样式（表格页、视图管理页共用） */
+.grid-wrap{position:relative;flex:1;min-height:0;display:flex;flex-direction:column}
+.grid{flex:1;min-height:0;overflow:auto;outline:none;font-size:13px;--rh:40px;overscroll-behavior:contain}
+.grid:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--ring) 45%,transparent)}
+.thead,.tfoot{position:sticky;z-index:4;background:var(--background)}
+.thead{top:0}.tfoot{bottom:0}
+.tr{display:grid;grid-template-columns:var(--cols);width:max-content;min-width:100%;height:var(--rh);overflow:hidden;transition:height .17s ease,opacity .17s ease,background .12s}
+.td,.th{display:flex;align-items:center;gap:6px;min-width:0;padding:0 10px;border-bottom:1px solid var(--border);background:var(--background);white-space:nowrap;position:relative}
+.td.r,.th .r{justify-content:flex-end}
+.th-row{height:36px}
+.th{padding:0}
+.th-b{display:flex;align-items:center;gap:6px;width:100%;height:100%;padding:0 10px;font-size:12px;font-weight:500;color:var(--muted-foreground);text-align:left;min-width:0}
+.th-b.r{justify-content:flex-end}
+.th-b:hover{color:var(--foreground);background:var(--muted)}
+.th-b .ro{font-size:10px;line-height:14px;padding:0 4px;border-radius:4px;border:1px solid var(--border);color:var(--muted-foreground);flex:none}
+.th:not(:last-child):after{content:"";position:absolute;right:0;top:9px;bottom:9px;width:1px;background:var(--border)}
+.rz{position:absolute;right:-4px;top:0;bottom:0;width:9px;cursor:col-resize;z-index:3}
+.rz:after{content:"";position:absolute;left:3px;top:6px;bottom:6px;width:3px;border-radius:2px}
+.rz:hover:after,.resizing .rz:after{background:var(--state-info)}
+.resizing{cursor:col-resize;user-select:none}
+.c0{justify-content:center;padding:0;position:sticky;z-index:2}
+.tbody .tr:hover .td{background:color-mix(in srgb,var(--muted) 60%,var(--background))}
+.tbody .tr.sel .td{background:color-mix(in srgb,var(--state-info) 7%,var(--background))}
+.td.act{box-shadow:inset 0 0 0 2px var(--foreground);border-radius:2px;z-index:3}
+.td.editing{box-shadow:inset 0 0 0 2px var(--state-info);padding:0;z-index:5;overflow:visible}
+.td.bad{box-shadow:inset 0 0 0 2px var(--state-negative)}
+.cell-in{width:100%;height:100%;border:0;outline:0;background:var(--background);padding:0 10px;font-size:13px;font-variant-numeric:tabular-nums}
+.cell-in{box-shadow:inset 0 0 0 2px var(--state-info);border-radius:2px}
+.tr:has(.editing){overflow:visible;position:relative;z-index:6}
+.cell-in.r{text-align:right}
+.cell-hint{position:absolute;right:0;top:calc(100% + 4px);font-size:11px;white-space:nowrap;color:var(--muted-foreground);background:var(--popover);border:1px solid var(--border);border-radius:6px;padding:2px 6px;box-shadow:var(--shadow-pop)}
+.td .chip{max-width:100%}
+.td.big{background:color-mix(in srgb,var(--muted) 85%,var(--background))!important}
+.td.big .amt{font-weight:600}
+.mini{font-size:11px;line-height:16px;padding:0 5px;border-radius:4px;border:1px dashed var(--ring);color:var(--muted-foreground);flex:none}
+.mini.info{border-color:color-mix(in srgb,var(--state-info) 60%,transparent);color:var(--state-info)}
+.tr.c-planned .td{color:var(--muted-foreground)}
+.tr.c-planned .amt{color:var(--muted-foreground)}
+.tr.c-excluded .amt{text-decoration:line-through;color:var(--muted-foreground)}
+.mark{position:absolute;left:0;top:6px;bottom:6px;width:3px;border-radius:0 3px 3px 0}
+.tr.c-pending .mark{background:var(--state-warning)}
+.tr.stale{opacity:.55}
+.tr.stale .td:first-child:after{content:"";position:absolute;inset:0;border-left:2px dotted var(--ring)}
+.open{position:absolute;right:6px;top:50%;transform:translateY(-50%);width:24px;height:24px;border-radius:6px;display:grid;place-items:center;color:var(--muted-foreground);background:var(--background);border:1px solid var(--border);opacity:0;transition:opacity .1s}
+.tr:hover .open,.td.act .open{opacity:1}
+.open:hover{color:var(--foreground)}
+.link .ic{flex:none}
+.tr.gh{height:38px;grid-template-columns:1fr;background:var(--muted)}
+.tr.gh .gh-b{display:flex;align-items:center;gap:10px;height:100%;padding:0 12px;position:sticky;left:0;width:max-content;font-size:13px;border-bottom:1px solid var(--border)}
+.tr.gh{border-bottom:1px solid var(--border);background:color-mix(in srgb,var(--muted) 55%,var(--background))}
+.tr.gh b{font-weight:500}
+.chev{transition:transform .18s ease}
+.tr.gh.col .chev{transform:rotate(-90deg)}
+.gh-sum{color:var(--foreground)}
+.tr.leave{height:0!important;opacity:0}
+.tr.enter{animation:rowIn .22s cubic-bezier(.2,.8,.2,1) both}
+@keyframes rowIn{from{height:0;opacity:0}}
+.tf{height:36px}
+.tf .td{border-bottom:0;border-top:1px solid var(--border);gap:8px}
+.sk-row .sk{height:10px}
+.grid-empty{position:absolute;inset:36px 0 0 0;display:grid;place-items:center;background:var(--background);animation:fadeIn .2s ease}
+.refetch{position:absolute;left:0;right:0;top:35px;height:2px;overflow:hidden;opacity:0;pointer-events:none}
+.grid-wrap.loading .grid{opacity:.55;pointer-events:none;transition:opacity .15s}
+.grid-wrap.loading .refetch{opacity:1}
+.grid-wrap.loading .refetch:after{content:"";position:absolute;top:0;bottom:0;width:30%;background:var(--state-info);animation:bar 1s ease-in-out infinite}
+@keyframes bar{from{left:-30%}to{left:100%}}
+/* 配置面板 */
+.cfg{padding:2px}
+.cfg-h{display:flex;align-items:center;gap:8px;padding:8px 8px 8px;font-size:13px;font-weight:500}
+.cfg-presets{display:flex;flex-wrap:wrap;gap:6px;padding:0 8px 10px}
+.cfg-presets .chip,.cfg-opts .chip{cursor:pointer;height:24px}
+.chip.out.on{background:var(--primary);color:var(--primary-foreground);border-color:var(--primary)}
+.cfg-row{display:flex;flex-wrap:wrap;align-items:center;gap:6px;padding:6px 8px;border-radius:8px;position:relative}
+.cfg-row:hover{background:color-mix(in srgb,var(--muted) 60%,transparent)}
+.cfg-w{width:28px;flex:none}
+.cfg-val{flex-basis:100%;padding-left:34px}
+.cfg-opts{display:flex;flex-wrap:wrap;gap:4px}
+.input.sel{height:28px;padding:0 6px;font-size:12px;border-radius:6px}
+.input.bad{border-color:var(--state-negative)}
+.grip{color:var(--muted-foreground);cursor:grab;display:grid;place-items:center}
+.cfg-row.dragging{opacity:.4}
+.cfg-row.drop-before{box-shadow:inset 0 2px 0 var(--state-info)}
+.cfg-row.drop-after{box-shadow:inset 0 -2px 0 var(--state-info)}
+.cfg-row.fld{flex-wrap:nowrap;height:34px;padding:0 6px}
+.le{outline:none}

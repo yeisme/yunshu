@@ -1,0 +1,491 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 账本 · 日历视图（v8）</title>
+<!--@KIT_CSS-->
+<style>
+.cal-wrap{display:flex;flex:1;min-height:0}
+.cal-l{flex:1;min-width:0;display:flex;flex-direction:column;gap:12px;padding:12px 16px 14px}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--border);border-radius:10px;flex:none}
+.kpi{padding:9px 16px 10px;border-left:1px solid var(--border);min-width:0}
+.kpi:first-child{border-left:0}
+.kpi .l{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground);height:18px;white-space:nowrap}
+.kpi .v{font-size:20px;font-weight:600;letter-spacing:-.02em;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.kpi .v small{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-left:4px;letter-spacing:0}
+.kpi .s{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kpi .s[data-tip]{text-decoration:underline dotted;text-underline-offset:3px;cursor:help}
+.cal{flex:1;min-height:0;display:grid;grid-template-columns:repeat(7,minmax(0,1fr)) 104px;grid-template-rows:22px repeat(var(--weeks,6),minmax(0,1fr));gap:4px}
+.cal.slide-n{animation:calN .24s cubic-bezier(.2,.8,.2,1)}
+.cal.slide-p{animation:calP .24s cubic-bezier(.2,.8,.2,1)}
+@keyframes calN{from{opacity:0;transform:translateX(24px)}}
+@keyframes calP{from{opacity:0;transform:translateX(-24px)}}
+.wh{display:flex;align-items:center;padding-left:8px;font-size:12px;color:var(--muted-foreground)}
+.wh.r{justify-content:flex-end;padding:0 10px 0 0}
+.day{position:relative;min-height:0;display:flex;flex-direction:column;gap:2px;padding:5px 6px 5px 7px;border-radius:8px;border:1px solid transparent;background:var(--h0);cursor:pointer;outline:none;transition:background .15s,border-color .15s,opacity .15s,box-shadow .15s}
+.day:hover{border-color:var(--ring)}
+.day.h1{background:var(--h1)}.day.h2{background:var(--h2)}
+.day.h3{background:var(--h3);color:var(--h-ink-dark)}.day.h4{background:var(--h4);color:var(--h-ink-dark)}
+.day.h3 .mf,.day.h4 .mf,.day.h3 .st,.day.h4 .st{color:inherit;opacity:.78}
+.day .dn{display:flex;align-items:center;gap:4px;height:16px;font-size:12px;line-height:1}
+.day .dn .more{margin-left:auto;font-size:11px;opacity:.75}
+.day .amt{font-size:13px;font-weight:600;line-height:18px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.day .st{display:inline-flex;align-items:center;gap:4px;font-size:11px;line-height:16px;color:var(--muted-foreground);white-space:nowrap}
+.day .ar{display:flex;align-items:center;gap:6px;min-width:0;height:18px}
+.day .pd{display:inline-flex;align-items:center;gap:2px;margin-left:auto;font-size:11px;font-weight:500;color:var(--state-warning);white-space:nowrap;flex:none}
+.day.h3 .pd,.day.h4 .pd{color:inherit}
+.day .lst{display:flex;flex-direction:column;gap:2px;min-height:0;overflow:hidden}
+.tbadge{display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;font-size:10px;font-weight:500;background:var(--state-info);color:#fff}
+html.dark .tbadge{color:#0A0A0A}
+.day.today{box-shadow:inset 0 0 0 2px var(--state-info)}
+.day.fut{background:var(--background);border:1px dashed color-mix(in srgb,var(--state-info) 55%,transparent)}
+.day.fut:hover{border-color:var(--state-info)}
+.day.gap{background-color:var(--background);background-image:repeating-linear-gradient(135deg,color-mix(in srgb,var(--foreground) 11%,transparent) 0 1px,transparent 1px 6px);border-color:var(--border)}
+.day.gap .amt{color:var(--muted-foreground);font-weight:500}
+.day.nocov{background:transparent;border:1px dotted var(--border);cursor:default}
+.day.out{opacity:.42}
+.day.out:hover{opacity:.7}
+.day.sel:after{content:"";position:absolute;inset:-3px;border:2px solid var(--foreground);border-radius:10px;pointer-events:none}
+.day:focus-visible:after{content:"";position:absolute;inset:-3px;border:2px solid color-mix(in srgb,var(--ring) 90%,transparent);border-radius:10px;pointer-events:none}
+.day.sel:focus-visible:after{border-color:var(--foreground)}
+.rc{display:flex;align-items:center;gap:4px;height:18px;padding:0 5px;border-radius:5px;font-size:11px;line-height:1;background:color-mix(in srgb,var(--background) 88%,transparent);color:var(--foreground);white-space:nowrap;overflow:hidden;flex:none;cursor:pointer}
+.rc .n{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rc .a{font-variant-numeric:tabular-nums;color:var(--muted-foreground)}
+.rc.pend:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--state-warning);flex:none}
+.rc.plan{border:1px dashed color-mix(in srgb,var(--state-info) 70%,transparent);background:var(--background)}
+.rc.plan .a{color:var(--state-info)}
+.rc.excl .n,.rc.excl .a{text-decoration:line-through}
+.rc.can-drag{cursor:grab}
+.rc:hover{background:var(--background);box-shadow:0 0 0 1px var(--ring)}
+.wk{display:flex;flex-direction:column;justify-content:center;align-items:flex-end;gap:1px;padding:0 10px;border-radius:8px;border:1px solid var(--border);font-variant-numeric:tabular-nums;min-height:0}
+.wk b{font-size:14px;font-weight:600}
+.wk.cur{border-color:color-mix(in srgb,var(--state-info) 55%,transparent)}
+/* 拖拽态 */
+body.dragging .day.cand{border:1px dashed var(--state-info)}
+body.dragging .day:not(.cand){opacity:.55}
+.day.drop-ok{background:var(--state-info-bg)!important;border:1px solid var(--state-info)!important;opacity:1!important}
+.day.drop-no{cursor:not-allowed}
+.rc.is-drag,.dr.is-drag{opacity:.4}
+/* 图例 */
+.legend{display:flex;align-items:center;gap:10px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.legend .lgi{display:inline-flex;align-items:center;gap:4px}
+.legend .lgi i{display:inline-block;width:12px;height:12px;border-radius:3px}
+.legend .ramp{display:inline-flex;align-items:center;gap:2px}
+.legend .ramp span{display:inline-flex;flex-direction:column;align-items:center;gap:2px;font-size:10px;line-height:1}
+.legend .ramp i{width:26px;height:10px;border-radius:2px}
+/* 右侧当天明细 */
+.dp{width:328px;flex:none;border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0;transition:margin-right .24s cubic-bezier(.2,.8,.2,1),opacity .2s}
+.dp.off{margin-right:-329px;opacity:0;pointer-events:none}
+.dp-h{display:flex;align-items:flex-start;gap:8px;padding:12px 10px 10px 16px;border-bottom:1px solid var(--border)}
+.dp-b{flex:1;overflow:auto;padding:12px 12px 12px 16px;display:flex;flex-direction:column;gap:12px}
+.dp-f{display:flex;align-items:center;gap:6px;padding:10px 16px;border-top:1px solid var(--border)}
+.note{display:flex;gap:8px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.note b{color:var(--foreground);font-weight:500}
+.note.gapn{background-image:repeating-linear-gradient(135deg,color-mix(in srgb,var(--foreground) 6%,transparent) 0 1px,transparent 1px 6px)}
+.bk{display:grid;gap:4px}
+.bk-r{display:grid;grid-template-columns:76px 1fr 52px;align-items:center;gap:8px;font-size:12px}
+.bk-r b{font-weight:600;text-align:right;font-variant-numeric:tabular-nums}
+.bk-bar{height:6px;border-radius:999px;background:var(--track);overflow:hidden}
+.bk-bar i{display:block;height:100%;border-radius:inherit;background:var(--c1)}
+.dl{display:flex;flex-direction:column}
+.dr{display:grid;grid-template-columns:40px 1fr auto 18px;align-items:center;gap:8px;height:36px;padding:0 6px;margin:0 -6px;border-radius:6px;font-size:13px;cursor:pointer;outline:none}
+.dr:hover,.dr:focus-visible{background:var(--muted)}
+.dr.can-drag{cursor:grab}
+.dr.excl .nm,.dr.excl .am{text-decoration:line-through;color:var(--muted-foreground)}
+.dr .am{font-variant-numeric:tabular-nums;font-weight:500}
+.dr.plan .am{color:var(--state-info)}
+.dr .grip{opacity:0;color:var(--muted-foreground)}
+.dr.can-drag:hover .grip{opacity:1}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(function () {
+'use strict';
+const $ = Y.$, $$ = Y.$$, esc = Y.esc, I = Y.icon;
+const S = Y.shell({ nav: 'ledger', page: 'calendar', crumbs: ['账本', '本月日历'], tabs: true });
+const VID = 'calendar';
+const cfg = Y.views.load(VID); if (!cfg.scale) cfg.scale = 'amount';
+/* 只把和默认不同的东西存下来，免得「已修改」小蓝点误报 */
+const saveCfg = () => { const o = JSON.parse(JSON.stringify(cfg)); if (o.scale === 'amount') delete o.scale; Y.views.save(VID, o); };
+const COVER_FROM = Y.db.all.reduce((m, r) => (r.date < m ? r.date : m), '9999-12-31');
+const LAST = Y.db.all.reduce((m, r) => (r.date > m ? r.date : m), '0000-00-00');
+const M_MIN = Y.ym(COVER_FROM), M_MAX = Y.ym(LAST);
+const hm = (location.hash.match(/m=(\d{4}-\d{2})/) || [])[1];
+let month = hm && hm >= M_MIN && hm <= M_MAX ? hm : Y.ym(Y.TODAY);
+let focusDay = month === Y.ym(Y.TODAY) ? Y.TODAY : month + '-01';
+let selDay = focusDay, panelOpen = true;
+/* 色阶：5 档灰（--h0…--h4）。金额档沿用 v5 C8：0 / ≤50 / 50–200 / 200–500 / >500 */
+const TH = { amount: [5000, 20000, 50000], count: [1, 2, 3] };
+const LEG = { amount: ['0.00', '≤50', '–200', '–500', '>500'], count: ['0 笔', '1', '2', '3', '≥4'] };
+const sumOf = l => l.reduce((s, r) => s + r.amount, 0);
+const TONE = { positive: 't-pos', warning: 't-warn', info: 't-info', neutral: 't-neu' };
+
+/* ---------- 每日数据：口径函数只在 kit 里有一份（Y.countable），这里只做分组 */
+const byDay = () => { const m = new Map(); Y.db.all.forEach(r => { if (!m.has(r.date)) m.set(r.date, []); m.get(r.date).push(r); }); return m; };
+function dayInfo(d, map) {
+  const list = (map.get(d) || []).slice().sort((a, b) => b.amount - a.amount);
+  const conf = list.filter(Y.countable);
+  return { d, list, conf, sum: sumOf(conf), n: conf.length, pend: list.filter(r => r.status === 'pending'), plan: list.filter(r => r.status === 'planned'), gap: Y.gapOf(d), fut: d > Y.TODAY, nocov: d < COVER_FROM };
+}
+/* -1 = 不上色（未到 / 缺口 / 未覆盖）；0 = 真实的 0；1–4 = 明度档 */
+function level(x) {
+  if (x.fut || x.gap || x.nocov) return -1;
+  const v = cfg.scale === 'count' ? x.n : x.sum;
+  if (v <= 0) return 0;
+  return 1 + TH[cfg.scale].filter(t => v > t).length;
+}
+/* 拖拽规则：未到的账可以挪到未来；导入的已发生账日期锁定（Y.lockOf）；手记的已发生账可在过去之间挪 */
+function canDrag(r) {
+  if (r.status === 'planned') return null;
+  if (r.status === 'excluded') return '「不计入」的账不参与合计，不用改日期';
+  return Y.lockOf(r, 'date');
+}
+function canDrop(r, d) {
+  if (!d || r.date === d) return 'same';
+  if (r.status === 'planned') return d > Y.TODAY ? null : '未到的账只能挪到未来的日子——过去的日子要等真实扣款进来';
+  if (d > Y.TODAY) return '已经发生的账不能挪到未来';
+  if (d < COVER_FROM) return '这天在账本覆盖范围之前';
+  return null;
+}
+
+/* ---------- 工具栏 + 骨架 */
+S.tbar.innerHTML = `
+  <div class="row" style="gap:2px">
+    <button class="btn btn-ghost btn-icon" data-m="-1" aria-label="上个月" data-tip="上个月|PgUp">${I('chevron-left')}</button>
+    <button class="btn btn-ghost btn-icon" data-m="1" aria-label="下个月" data-tip="下个月|PgDn">${I('chevron-right')}</button>
+  </div>
+  <b class="fm" id="mtitle" style="min-width:104px;font-size:15px" aria-live="polite"></b>
+  <button class="btn btn-outline btn-xs" data-today data-tip="回到今天|T">今天</button>
+  <div class="vsep" style="margin:0 8px"></div>
+  <span class="xs mf">色阶</span>
+  <div class="seg" id="scale" role="radiogroup" aria-label="色阶"><button data-s="amount" role="radio">按金额</button><button data-s="count" role="radio">按笔数</button></div>
+  <div class="legend ml" id="legend"></div>`;
+S.main.innerHTML = `<div class="cal-wrap"><section class="cal-l"><div class="kpis" id="kpis"></div><div class="cal" id="cal" role="grid" aria-label="月历：方向键移动，回车看当天明细"></div></section><aside class="dp" id="dp" aria-label="当天明细"></aside></div>`;
+const cal = $('#cal'), dp = $('#dp');
+
+function renderLegend() {
+  const L = LEG[cfg.scale];
+  $('#legend').innerHTML = `<span class="ramp" data-tip="色阶只算已确认|${cfg.scale === 'amount' ? '当天已确认支出（元）' : '当天已确认笔数'}；待确认、未到不上色">少${[0, 1, 2, 3, 4].map(i => `<span><i style="background:var(--h${i})${i === 0 ? ';box-shadow:inset 0 0 0 1px var(--border)' : ''}"></i>${L[i]}</span>`).join('')}多</span>
+    <span class="lgi" data-tip="来源缺口|这几天某个来源没有数据：画斜线，不当成 0"><i style="background:repeating-linear-gradient(135deg,var(--ring) 0 1px,transparent 1px 4px);box-shadow:inset 0 0 0 1px var(--border)"></i>缺口</span>
+    <span class="lgi" data-tip="未到|未来的账只列出来，不进合计"><i style="border:1px dashed var(--state-info)"></i>未到</span>
+    <span class="lgi t-warn" data-tip="待确认笔数|格子右上的数字是这天还没核对的笔数，不进色阶、不进合计">${I('circle-help', 'i12')}待确认</span>
+    <span class="lgi" data-tip="未覆盖|账本开始之前，没有任何来源"><i style="border:1px dotted var(--ring)"></i>未覆盖</span>`;
+  $$('#scale button').forEach(b => { b.classList.toggle('on', b.dataset.s === cfg.scale); b.setAttribute('aria-checked', b.dataset.s === cfg.scale); });
+}
+
+/* ---------- KPI：本月已确认 / 日均（分母去掉缺口天） / 待确认 / 未到 */
+function renderKpis() {
+  const inM = Y.db.all.filter(r => Y.ym(r.date) === month);
+  const t = Y.tally(inM);
+  const conf = sumOf(inM.filter(Y.countable));
+  const curM = Y.ym(Y.TODAY);
+  const first = month + '-01', last = month + '-' + String(Y.monthDays(month)).padStart(2, '0');
+  const upto = month < curM ? last : month === curM ? Y.TODAY : null;
+  let full = 0, fullSum = 0, gapDays = 0, gapSum = 0;
+  if (upto) {
+    const map = byDay();
+    for (let d = first; d <= upto; d = Y.addDays(d, 1)) {
+      const s = sumOf((map.get(d) || []).filter(Y.countable));
+      if (Y.gapOf(d)) { gapDays++; gapSum += s; } else { full++; fullSum += s; }
+    }
+  }
+  const avg = full ? Math.round(fullSum / full) : null;
+  const ml = +month.slice(5) + ' 月';
+  const avgTip = upto ? `日均怎么算|${Y.mdz(first)}～${Y.mdz(upto)} 共 ${full + gapDays} 天${gapDays ? `，去掉支付宝缺口 ${gapDays} 天（这几天的 ${Y.yuan(gapSum, true)} 也不进分子）` : ''}，按 ${full} 个完整的天平均；不按整月 ${Y.monthDays(month)} 天摊` : '';
+  $('#kpis').innerHTML = `
+    <div class="kpi"><div class="l">${I('circle-check', 'i12 t-pos')}${ml}已确认支出</div><div class="v">${upto ? Y.yuan(conf, true) : '—'}</div><div class="s">${month === curM ? '截至 ' + Y.NOW + ' · 只算已确认' : month < curM ? '整月 · 只算已确认' : '还没开始，没有已确认的账'}</div></div>
+    <div class="kpi"><div class="l">${I('calendar', 'i12')}日均</div><div class="v">${avg == null ? '—' : Y.yuan(avg, true)}${avg == null ? '' : '<small>/ 天</small>'}</div><div class="s"${avgTip ? ` data-tip="${esc(avgTip)}"` : ''}>${upto ? `÷ ${full} 天${gapDays ? ` · 已去掉缺口 ${gapDays} 天` : ''}` : '未开始，不算日均'}</div></div>
+    <div class="kpi"><div class="l">${I('circle-help', 'i12 t-warn')}待确认</div><div class="v">${t.pending.n}<small>笔</small></div><div class="s">${t.pending.n ? Y.yuan(t.pending.sum, true) + ' · 未计入合计' : '清完了'}</div></div>
+    <div class="kpi"><div class="l">${I('clock', 'i12 t-info')}未到</div><div class="v">${t.planned.n}<small>笔</small></div><div class="s">${t.planned.n ? Y.yuan(t.planned.sum, true) + ' · 不计入合计' : '本月没有预计的账'}</div></div>`;
+}
+
+/* ---------- 月格 */
+function chipHTML(r) {
+  const k = r.status;
+  const cls = 'rc' + (k === 'planned' ? ' plan' : '') + (k === 'pending' ? ' pend' : '') + (k === 'excluded' ? ' excl' : '') + (canDrag(r) === null ? ' can-drag' : '');
+  return '<div class="' + cls + '" draggable="true" data-id="' + r.id + '"><span class="n">' + esc(r.merchant) + '</span><span class="a">' + Y.yuan(r.amount) + '</span></div>';
+}
+function dayLabel(x) {
+  if (x.nocov) return Y.mdz(x.d) + '，未覆盖';
+  if (x.fut) return Y.mdz(x.d) + '，未到，' + x.plan.length + ' 笔预计';
+  if (x.gap) return Y.mdz(x.d) + '，缺支付宝，已确认 ' + Y.yuan(x.sum) + ' 元（不全）';
+  return Y.mdz(x.d) + '，已确认 ' + Y.yuan(x.sum) + ' 元，' + x.n + ' 笔';
+}
+function dayHTML(x) {
+  const out = Y.ym(x.d) !== month, lv = level(x);
+  const cls = ['day'];
+  if (lv >= 0) cls.push('h' + lv);
+  if (x.fut) cls.push('fut');
+  if (x.gap) cls.push('gap');
+  if (x.nocov) cls.push('nocov');
+  if (out) cls.push('out');
+  if (x.d === Y.TODAY) cls.push('today');
+  if (x.d === selDay && panelOpen) cls.push('sel');
+  const items = out || x.nocov ? [] : x.fut ? x.plan : x.list;
+  /* 格子高度只够 2 行小签；缺口天要多占一行说明，只放 1 个 */
+  const shown = items.slice(0, x.gap ? 1 : 2), more = items.length - shown.length;
+  const pd = x.pend.length ? '<span class="pd" aria-label="' + x.pend.length + ' 笔待确认">' + I('circle-help', 'i12') + x.pend.length + '</span>' : '';
+  let amt;
+  if (x.nocov) amt = '<span class="st">' + I('circle-dashed', 'i12') + '未覆盖</span>';
+  else if (x.fut) amt = x.plan.length ? '<span class="st t-info">' + I('clock', 'i12') + x.plan.length + ' 笔未到</span>' : '<span class="st">未到</span>';
+  else if (x.gap) amt = '<span class="amt">' + Y.yuan(x.sum) + '</span><span class="st">不全</span>' + pd + '</div><div class="ar"><span class="st">' + I('circle-dashed', 'i12') + '缺支付宝</span>';
+  else amt = '<span class="amt">' + (cfg.scale === 'count' ? x.n + ' 笔' : Y.yuan(x.sum)) + '</span>' + pd;
+  const dn = out ? (+x.d.slice(5, 7)) + '/' + (+x.d.slice(8)) : String(+x.d.slice(8));
+  return '<div class="' + cls.join(' ') + '" role="gridcell" tabindex="' + (x.d === focusDay ? 0 : -1) + '" data-d="' + x.d + '" aria-label="' + esc(dayLabel(x)) + '" aria-selected="' + (x.d === selDay && panelOpen) + '">' +
+    '<div class="dn"><span class="tnum' + (x.d === Y.TODAY ? ' fm' : '') + '">' + dn + '</span>' + (x.d === Y.TODAY ? '<span class="tbadge">今天</span>' : '') + (more > 0 ? '<span class="more tnum">+' + more + '</span>' : '') + '</div>' +
+    '<div class="ar">' + amt + '</div><div class="lst">' + shown.map(chipHTML).join('') + '</div></div>';
+}
+function weekHTML(ws, xs) {
+  const cur = ws === Y.weekStart(Y.TODAY);
+  const allFut = xs.every(x => x.fut), noCov = xs.every(x => x.nocov), someNoCov = xs.some(x => x.nocov);
+  const sum = xs.reduce((s, x) => s + x.sum, 0), gaps = xs.filter(x => x.gap).length;
+  const futN = xs.reduce((s, x) => s + x.plan.length, 0);
+  const tag = cur ? '<span class="xs t-info">进行中</span>' : allFut ? '<span class="xs mf">未到</span>' : noCov ? '<span class="xs mf">未覆盖</span>' : someNoCov ? '<span class="xs mf">部分未覆盖</span>' : gaps ? '<span class="xs mf">含缺口 ' + gaps + ' 天</span>' : '<span class="xs mf">已结</span>';
+  const tip = '周 ' + Y.md(ws) + '～' + Y.md(Y.addDays(ws, 6)) + '|' + (allFut || noCov ? '没有已确认的账' : '已确认 ' + Y.yuan(sum, true) + '（只算已确认）') + (futN ? '；未到 ' + futN + ' 笔不计入' : '') + (gaps ? '；含支付宝缺口 ' + gaps + ' 天，金额不全' : '');
+  return '<div class="wk' + (cur ? ' cur' : '') + '" data-tip="' + esc(tip) + '"><span class="xs mf">' + Y.md(ws) + ' 周</span><b class="tnum">' + (allFut || noCov ? '—' : Y.yuan(sum)) + '</b>' + tag + '</div>';
+}
+function renderGrid(dir) {
+  const map = byDay();
+  const first = month + '-01', last = month + '-' + String(Y.monthDays(month)).padStart(2, '0');
+  const start = Y.weekStart(first), end = Y.addDays(Y.weekStart(last), 6);
+  const weeks = (Y.diffDays(start, end) + 1) / 7;
+  cal.style.setProperty('--weeks', weeks);
+  let h = Y.WD.map(w => '<div class="wh" role="columnheader">' + w + '</div>').join('') + '<div class="wh r" role="columnheader">周合计</div>';
+  for (let w = 0; w < weeks; w++) {
+    const xs = [];
+    for (let i = 0; i < 7; i++) xs.push(dayInfo(Y.addDays(start, w * 7 + i), map));
+    h += xs.map(dayHTML).join('') + weekHTML(Y.addDays(start, w * 7), xs);
+  }
+  cal.innerHTML = h;
+  if (dir) { cal.classList.remove('slide-n', 'slide-p'); void cal.offsetWidth; cal.classList.add(dir > 0 ? 'slide-n' : 'slide-p'); }
+  $('#mtitle').textContent = month.slice(0, 4) + ' 年 ' + (+month.slice(5)) + ' 月';
+  $$('[data-m]').forEach(b => { const k = +b.dataset.m; b.disabled = k < 0 ? month <= M_MIN : month >= M_MAX; });
+}
+
+/* ---------- 悬停：值在前、名在后；只算已确认，待确认另起一行 */
+function dayTip(x) {
+  const date = Y.mdz(x.d) + ' 周' + Y.WD[Y.wd(x.d)];
+  if (x.nocov) return '<b>未覆盖</b><span class="t2">' + date + ' · 账本从 ' + Y.mdz(COVER_FROM) + ' 开始，这天没有任何来源</span>';
+  if (x.fut) {
+    const rows = x.plan.slice(0, 5).map(r => '<div class="tr"><b class="tnum">' + Y.yuan(r.amount) + '</b><span class="k">' + esc(r.merchant) + '</span></div>').join('');
+    return '<b>' + (x.plan.length ? Y.yuan(sumOf(x.plan), true) : '—') + '</b><span class="t2">' + date + ' · 未到' + (x.plan.length ? ' · ' + x.plan.length + ' 笔预计，不计入合计' : '，没有预计的账') + '</span>' + (rows ? '<div style="margin-top:6px;display:grid;gap:2px">' + rows + '</div>' : '');
+  }
+  const byCat = new Map();
+  x.conf.forEach(r => { const c = r.cat || '未归类'; byCat.set(c, (byCat.get(c) || 0) + r.amount); });
+  const rows = Array.from(byCat).sort((a, b) => b[1] - a[1]).slice(0, 6).map(([c, v]) => '<div class="tr"><b class="tnum">' + Y.yuan(v) + '</b><span class="k"><i class="key"></i>' + esc(c) + '</span></div>').join('');
+  const why = x.gap ? ' · 缺支付宝，金额不全' : (!x.list.length ? ' · 各来源都覆盖了这天，所以是真实的 0' : '');
+  return '<b>' + Y.yuan(x.sum, true) + '</b><span class="t2">' + date + ' · 已确认 ' + x.n + ' 笔' + why + '</span>' +
+    (rows ? '<div style="margin-top:6px;display:grid;gap:2px">' + rows + '</div>' : '') +
+    (x.pend.length ? '<span class="t2" style="display:block;margin-top:6px">另有待确认 ' + x.pend.length + ' 笔 ' + Y.yuan(sumOf(x.pend), true) + '，未计入</span>' : '');
+}
+let tipRaf = 0;
+cal.addEventListener('pointermove', e => {
+  if (document.body.classList.contains('dragging')) return;
+  const c = e.target.closest('.day');
+  cancelAnimationFrame(tipRaf);
+  if (!c) return Y.tip.hide();
+  tipRaf = requestAnimationFrame(() => Y.tip.show(dayTip(dayInfo(c.dataset.d, byDay())), { x: e.clientX, y: e.clientY }));
+});
+cal.addEventListener('pointerleave', () => { cancelAnimationFrame(tipRaf); Y.tip.hide(); });
+
+/* ---------- 右侧当天明细（可收起，带滑动） */
+function rowHTML(r) {
+  const st = Y.ST[r.status], drag = canDrag(r) === null;
+  return '<div class="dr' + (r.status === 'excluded' ? ' excl' : '') + (r.status === 'planned' ? ' plan' : '') + (drag ? ' can-drag' : '') + '" draggable="true" data-id="' + r.id + '" tabindex="0" role="button" aria-label="' + esc(r.merchant + ' ' + Y.yuan(r.amount) + ' 元，' + st.label) + '">' +
+    '<span class="xs mf tnum">' + esc(r.time) + '</span>' +
+    '<span class="ell"><span class="nm">' + esc(r.merchant) + '</span><span class="xs mf"> · ' + esc(r.cat || '未归类') + '</span></span>' +
+    '<span class="am">' + (drag ? '<span class="grip">' + I('grip', 'i12') + '</span> ' : '') + Y.yuan(r.amount) + '</span>' +
+    '<span class="' + TONE[st.tone] + '" data-tip="' + st.label + (r.status === 'confirmed' ? '|计入合计' : '|不计入合计') + '">' + I(st.icon, 'i14') + '</span></div>';
+}
+function renderPanel() {
+  dp.classList.toggle('off', !panelOpen);
+  if (!panelOpen) return;
+  const x = dayInfo(selDay, byDay());
+  const list = x.list.slice().sort((a, b) => a.time.localeCompare(b.time));
+  let summary;
+  if (x.nocov) summary = '账本覆盖范围之前';
+  else if (x.fut) summary = x.plan.length ? '未到 · ' + x.plan.length + ' 笔预计 ' + Y.yuan(sumOf(x.plan), true) + '，不计入' : '未到 · 没有预计的账';
+  else summary = '已确认 ' + Y.yuan(x.sum, true) + ' · ' + x.n + ' 笔' + (x.pend.length ? ' · 待确认 ' + x.pend.length + ' 笔未计入' : '');
+  let notice = '';
+  if (x.gap) notice = '<div class="note gapn">' + I('circle-dashed', 'i14') + '<div><b>来源缺口</b><br>' + esc(x.gap.why) + '。这天的合计只含招商、微信，<b>不补、不估</b>，也不进日均。</div></div>';
+  else if (!x.fut && !x.nocov && !list.length) notice = '<div class="note">' + I('circle-check', 'i14 t-pos') + '<div><b>真实的 0.00</b><br>各来源都覆盖了这天，没有任何账——这是「没花钱」，不是「没数据」。</div></div>';
+  else if (x.nocov) notice = '<div class="note">' + I('circle-dashed', 'i14') + '<div><b>未覆盖</b><br>账本从 ' + Y.mdz(COVER_FROM) + ' 开始。之前没有来源，显示为空，不显示 0。</div></div>';
+  else if (x.fut) notice = '<div class="note">' + I('clock', 'i14 t-info') + '<div><b>未到</b><br>按订阅 / 分期推算的预计扣款。可以拖到别的未来日子；到期扣款后才会变成待确认。</div></div>';
+  const byCat = new Map();
+  x.conf.forEach(r => { const c = r.cat || '未归类'; byCat.set(c, (byCat.get(c) || 0) + r.amount); });
+  const cats = Array.from(byCat).sort((a, b) => b[1] - a[1]);
+  const mx = cats.length ? cats[0][1] : 1;
+  const bk = cats.length > 1 ? '<div><div class="sec-t">按分类 · 只算已确认</div><div class="bk">' + cats.map(([c, v]) => '<div class="bk-r"><b>' + Y.yuan(v) + '</b><span class="bk-bar"><i style="width:' + Math.max(3, Math.round(v / mx * 100)) + '%"></i></span><span class="xs mf ell">' + esc(c) + '</span></div>').join('') + '</div></div>' : '';
+  const dragN = list.filter(r => canDrag(r) === null).length;
+  dp.innerHTML = '<div class="dp-h"><div class="grow"><div class="row" style="gap:6px"><b class="fm" style="font-size:15px">' + Y.mdz(selDay) + ' 周' + Y.WD[Y.wd(selDay)] + '</b>' + (selDay === Y.TODAY ? '<span class="tbadge">今天</span>' : '') + '</div><div class="xs mf" style="margin-top:2px">' + summary + '</div></div>' +
+    '<button class="btn btn-ghost btn-icon btn-xs" data-close aria-label="收起当天明细" data-tip="收起明细|Esc">' + I('x') + '</button></div>' +
+    '<div class="dp-b">' + notice + bk +
+    '<div><div class="sec-t">' + list.length + ' 笔' + (list.length ? ' · 点开看详情' : '') + (dragN ? ' · 带 ' + I('grip', 'i12') + ' 的可拖到别的日子' : '') + '</div><div class="dl">' + (list.map(rowHTML).join('') || '<div class="xs mf" style="padding:8px 0">这天没有记录</div>') + '</div></div></div>' +
+    '<div class="dp-f xs mf">' + I('scale', 'i12') + '合计只算已确认；待确认、未到、不计入单列</div>';
+}
+function render(dir) {
+  const hadFocus = cal.contains(document.activeElement);
+  renderLegend(); renderKpis(); renderGrid(dir); renderPanel();
+  if (hadFocus) focusCell(); /* 数据变了重画后，焦点还在原来那天，键盘可以接着走 */
+}
+/* 鼠标点、程序 focus 都同步「当前日」，方向键从真正有焦点的那天出发 */
+cal.addEventListener('focusin', e => {
+  const c = e.target.closest('.day'); if (!c || c.dataset.d === focusDay) return;
+  const old = cal.querySelector('.day[tabindex="0"]'); if (old && old !== c) old.tabIndex = -1;
+  c.tabIndex = 0; focusDay = c.dataset.d;
+});
+
+/* ---------- 导航与选择 */
+function setMonth(m, dir) {
+  if (m < M_MIN || m > M_MAX || m === month) return false;
+  month = m;
+  history.replaceState(null, '', '#m=' + m);
+  if (Y.ym(focusDay) !== m) focusDay = m === Y.ym(Y.TODAY) ? Y.TODAY : m + '-01';
+  render(dir);
+  return true;
+}
+function shiftMonth(k, keepFocus) {
+  const m = Y.ym(Y.addMonths(month + '-01', k));
+  const d = Y.addMonths(focusDay, k);
+  if (m < M_MIN || m > M_MAX) return;
+  focusDay = Y.ym(d) === m ? d : m + '-01';
+  setMonth(m, k);
+  if (keepFocus) focusCell();
+}
+function focusCell() { const el = cal.querySelector('[data-d="' + focusDay + '"]'); if (el) el.focus({ preventScroll: true }); }
+function moveFocus(d) {
+  const m = Y.ym(d);
+  if (m < M_MIN || m > M_MAX) return;
+  const old = cal.querySelector('[tabindex="0"]');
+  focusDay = d;
+  if (m !== month) { setMonth(m, d > month ? 1 : -1); focusCell(); return; }
+  if (old) old.tabIndex = -1;
+  const el = cal.querySelector('[data-d="' + d + '"]');
+  if (el) { el.tabIndex = 0; el.focus({ preventScroll: true }); }
+}
+function selectDay(d) {
+  if (d < COVER_FROM && Y.ym(d) < M_MIN) return;
+  focusDay = d; selDay = d; panelOpen = true;
+  if (Y.ym(d) !== month && Y.ym(d) >= M_MIN && Y.ym(d) <= M_MAX) { setMonth(Y.ym(d), d > month ? 1 : -1); }
+  else { renderGrid(); renderPanel(); }
+  focusCell();
+}
+function openRec(id) {
+  const r = Y.db.get(id); if (!r) return;
+  const ids = Y.db.all.filter(x => x.date === r.date).sort((a, b) => a.time.localeCompare(b.time)).map(x => x.id);
+  Y.drawer.open(id, ids);
+}
+Y.openRecord = id => { const r = Y.db.get(id); if (!r) return; selDay = r.date; focusDay = r.date; panelOpen = true; if (Y.ym(r.date) !== month) setMonth(Y.ym(r.date), 1); else render(); openRec(id); };
+
+S.tbar.addEventListener('click', e => {
+  const m = e.target.closest('[data-m]'); if (m) return shiftMonth(+m.dataset.m);
+  if (e.target.closest('[data-today]')) { focusDay = Y.TODAY; selDay = Y.TODAY; panelOpen = true; if (!setMonth(Y.ym(Y.TODAY), Y.TODAY > month ? 1 : -1)) render(); focusCell(); return; }
+  const s = e.target.closest('[data-s]');
+  if (s && s.dataset.s !== cfg.scale) { cfg.scale = s.dataset.s; saveCfg(); render(); Y.toast('色阶改为「' + s.textContent + '」，已记在这个视图里', { icon: 'check' }); }
+});
+cal.addEventListener('click', e => {
+  const chip = e.target.closest('.rc');
+  if (chip) { e.stopPropagation(); return openRec(chip.dataset.id); }
+  const c = e.target.closest('.day');
+  if (c && !c.classList.contains('nocov')) selectDay(c.dataset.d);
+});
+dp.addEventListener('click', e => {
+  if (e.target.closest('[data-close]')) { panelOpen = false; renderGrid(); renderPanel(); focusCell(); return; }
+  const r = e.target.closest('.dr'); if (r) openRec(r.dataset.id);
+});
+dp.addEventListener('keydown', e => { const r = e.target.closest('.dr'); if (r && (e.key === 'Enter' || e.key === ' ')) { e.preventDefault(); openRec(r.dataset.id); } });
+
+/* ---------- 键盘：方向键移动日期，回车开当天，PgUp/PgDn 换月，T 回今天 */
+cal.addEventListener('keydown', e => {
+  if (Y.layerOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  const step = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7 }[e.key];
+  if (step) { e.preventDefault(); return moveFocus(Y.addDays(focusDay, step)); }
+  if (e.key === 'Home') { e.preventDefault(); return moveFocus(Y.weekStart(focusDay)); }
+  if (e.key === 'End') { e.preventDefault(); return moveFocus(Y.addDays(Y.weekStart(focusDay), 6)); }
+  if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); return selectDay(focusDay); }
+});
+document.addEventListener('keydown', e => {
+  if (e.defaultPrevented || Y.layerOpen() || e.metaKey || e.ctrlKey || e.altKey) return;
+  if (e.target.closest && e.target.closest('input,textarea,select')) return;
+  if (e.key === 'PageUp' || e.key === 'PageDown') { e.preventDefault(); shiftMonth(e.key === 'PageUp' ? -1 : 1, true); }
+  if (e.key === 't' || e.key === 'T') { e.preventDefault(); focusDay = Y.TODAY; selDay = Y.TODAY; panelOpen = true; if (!setMonth(Y.ym(Y.TODAY), Y.TODAY > month ? 1 : -1)) render(); focusCell(); }
+  if (e.key === 'Escape' && panelOpen) { /* Esc 由 kit 先处理浮层（会 preventDefault）；没有浮层时才收起明细 */ panelOpen = false; renderGrid(); renderPanel(); focusCell(); }
+});
+
+/* ---------- 拖拽（HTML5 draggable）：未到的账改日期；导入的已发生账拒绝并说明原因 */
+let dragId = null, lastOver = null, lastWhy = null;
+function endDrag() {
+  dragId = null; lastOver = null;
+  document.body.classList.remove('dragging');
+  $$('.drop-ok,.drop-no,.cand,.is-drag').forEach(x => x.classList.remove('drop-ok', 'drop-no', 'cand', 'is-drag'));
+}
+document.addEventListener('dragstart', e => {
+  const el = e.target.closest && e.target.closest('.rc,.dr'); if (!el) return;
+  const r = Y.db.get(el.dataset.id); if (!r) return;
+  const why = canDrag(r);
+  if (why) { e.preventDefault(); Y.toast(why, { icon: 'lock', tone: 'warn', ms: 4200 }); return; }
+  dragId = r.id; lastWhy = null;
+  e.dataTransfer.setData('text/plain', r.id);
+  e.dataTransfer.effectAllowed = 'move';
+  Y.tip.hide();
+  requestAnimationFrame(() => {
+    if (dragId !== r.id) return; /* 已经放下了（很快的拖），别再把拖拽态加回去 */
+    document.body.classList.add('dragging'); el.classList.add('is-drag');
+    $$('.day', cal).forEach(c => c.classList.toggle('cand', canDrop(r, c.dataset.d) === null));
+  });
+  Y.say('开始拖动 ' + r.merchant + '，可放到虚线框的日子');
+});
+cal.addEventListener('dragover', e => {
+  if (!dragId) return;
+  const c = e.target.closest('.day'); if (!c) return;
+  const why = canDrop(Y.db.get(dragId), c.dataset.d);
+  if (lastOver && lastOver !== c) lastOver.classList.remove('drop-ok', 'drop-no');
+  lastOver = c; lastWhy = why;
+  if (why) { c.classList.add('drop-no'); e.dataTransfer.dropEffect = 'none'; return; }
+  e.preventDefault();
+  e.dataTransfer.dropEffect = 'move';
+  c.classList.add('drop-ok');
+});
+cal.addEventListener('dragleave', e => { const c = e.target.closest('.day'); if (c && !c.contains(e.relatedTarget)) c.classList.remove('drop-ok', 'drop-no'); });
+cal.addEventListener('drop', e => {
+  const c = e.target.closest('.day');
+  if (!c || !dragId) return;
+  e.preventDefault();
+  const id = dragId, r = Y.db.get(id), d = c.dataset.d, why = canDrop(r, d);
+  endDrag();
+  if (why) { if (why !== 'same') Y.toast(why, { icon: 'ban', tone: 'warn' }); return; }
+  const from = r.date;
+  selDay = d; focusDay = d; panelOpen = true;
+  Y.edit([id], () => ({ date: d }), r.merchant + (r.status === 'planned' ? ' 预计日 ' : ' 日期 ') + Y.md(from) + ' → ' + Y.md(d) + (r.sub ? '（只改这一期）' : ''));
+  Y.say('已移到 ' + Y.mdz(d));
+});
+document.addEventListener('dragend', () => {
+  if (!dragId) return;
+  const why = lastWhy;
+  endDrag();
+  if (why && why !== 'same') Y.toast(why, { icon: 'ban', tone: 'warn' });
+});
+
+/* ---------- 数据变了（含撤销、别的页改过）就重画 */
+Y.on('change', () => render());
+
+/* ---------- ⌘K 与快捷键说明 */
+Y.cmdk.add([
+  { group: '日历', label: '回到今天', icon: 'calendar', kbd: 'T', run: () => { focusDay = Y.TODAY; selDay = Y.TODAY; panelOpen = true; if (!setMonth(Y.ym(Y.TODAY), -1)) render(); focusCell(); } },
+  { group: '日历', label: '上个月', icon: 'chevron-left', kbd: 'PgUp', run: () => shiftMonth(-1, true) },
+  { group: '日历', label: '下个月', icon: 'chevron-right', kbd: 'PgDn', run: () => shiftMonth(1, true) },
+  { group: '日历', label: '色阶：按金额', icon: 'palette', kw: 'scale amount', run: () => { cfg.scale = 'amount'; saveCfg(); render(); } },
+  { group: '日历', label: '色阶：按笔数', icon: 'palette', kw: 'scale count', run: () => { cfg.scale = 'count'; saveCfg(); render(); } },
+  { group: '日历', label: '看支付宝缺口那几天', icon: 'circle-dashed', kw: 'gap', run: () => { const g = Y.GAPS[0]; selDay = g.from; focusDay = g.from; panelOpen = true; if (!setMonth(Y.ym(g.from), -1)) render(); focusCell(); } }
+]);
+Y.KEYS.push(['← → ↑ ↓', '移动日期'], ['↵', '打开当天明细'], ['PgUp PgDn', '上 / 下个月'], ['T', '回到今天'], ['拖拽', '未到的账改到别的未来日子']);
+
+render();
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

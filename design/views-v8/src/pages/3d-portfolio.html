@@ -1,0 +1,347 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 持仓 · 3D 风险空间 · v8</title>
+<!--@KIT_CSS-->
+<style>
+/* ── 3D 持仓风险空间：SVG 伪 3D（JS 自己做投影 + 画家算法排序）。正视/俯视时退化为正交投影 = 可以直接读数的 2D 图 ── */
+.sp{flex:1;display:flex;min-height:0}
+.vp{flex:1;min-width:0;position:relative;overflow:hidden;touch-action:none;user-select:none;-webkit-user-select:none}
+.vp svg.plot{position:absolute;inset:0;width:100%;height:100%;cursor:grab;outline:none}
+.vp svg.plot:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--ring) 70%,transparent)}
+.vp.dragging svg.plot{cursor:grabbing}
+.plot text{font-size:12px;fill:var(--muted-foreground);font-variant-numeric:tabular-nums}
+.plot .ttl{fill:var(--foreground);font-weight:500}
+.plot .nm{fill:var(--foreground);paint-order:stroke;stroke:var(--background);stroke-width:4px;stroke-linejoin:round}
+.plot .nm.on{fill:var(--c4);font-weight:600}
+.plot .tk{paint-order:stroke;stroke:var(--background);stroke-width:3px;stroke-linejoin:round}
+.plot .zone{fill:var(--state-positive);paint-order:stroke;stroke:var(--background);stroke-width:3px;font-weight:500}
+.vp-ov{position:absolute;z-index:2;font-size:12px;line-height:18px;color:var(--muted-foreground);pointer-events:none}
+.vp-top{left:16px;top:12px;display:flex;gap:8px;pointer-events:auto}
+.kpi-s{display:flex;flex-direction:column;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:color-mix(in oklab,var(--background) 90%,transparent);min-width:118px}
+.kpi-s b{font-size:18px;line-height:24px;font-weight:600;color:var(--foreground);font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.vp-legend{left:16px;right:16px;bottom:12px;display:flex;flex-wrap:wrap;align-items:center;gap:4px 18px;padding:8px 12px;border:1px solid var(--border);border-radius:8px;background:color-mix(in oklab,var(--background) 90%,transparent)}
+.lg{display:flex;align-items:center;gap:8px}
+.vp-hint{position:static;flex-basis:100%;display:flex;gap:6px;align-items:center;border-top:1px solid var(--border);padding-top:4px;margin-top:2px}
+.vp-hint kbd{margin:0 1px}
+.panel{width:344px;flex:none;border-left:1px solid var(--border);overflow:auto;padding:16px 16px 20px;display:flex;flex-direction:column;gap:16px}
+.p-h{display:flex;align-items:flex-start;gap:8px}
+.p-h h2{font-size:15px;font-weight:500;line-height:22px}
+.dgrid{display:grid;grid-template-columns:1fr 1fr;gap:10px 16px;margin-top:12px}
+.dgrid .k{font-size:12px;color:var(--muted-foreground)}
+.dgrid .v{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;letter-spacing:-.01em}
+.reading{margin-top:12px;padding:10px 12px;border-radius:8px;background:var(--muted);font-size:13px;line-height:20px}
+.hl{display:flex;flex-direction:column}
+.hl button{display:flex;align-items:center;gap:8px;height:28px;padding:0 8px;border-radius:6px;font-size:13px;text-align:left}
+.hl button:hover,.hl button:focus-visible,.hl button.hov{background:var(--muted)}
+.hl button.on{background:var(--muted);font-weight:500}
+.hl .wbar{width:56px;height:6px;border-radius:999px;background:var(--track);overflow:hidden;flex:none}
+.hl .wbar i{display:block;height:100%;background:var(--c2);border-radius:inherit}
+.hl button.on .wbar i{background:var(--c4)}
+.thin{display:flex;align-items:center;gap:8px;padding:6px 8px;border:1px dashed var(--ring);border-radius:8px;font-size:13px}
+.note{border:1px dashed var(--ring);border-radius:8px;padding:10px 12px;font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.note b{color:var(--foreground);font-weight:500}
+.tblwrap{position:absolute;inset:0;overflow:auto;padding:16px;background:var(--background);z-index:3}
+.ht{border-collapse:collapse;font-size:13px;width:100%}
+.ht th,.ht td{height:36px;padding:0 10px;border-bottom:1px solid var(--border);white-space:nowrap;text-align:right;font-variant-numeric:tabular-nums}
+.ht th{font-size:12px;font-weight:500;color:var(--muted-foreground);position:sticky;top:0;background:var(--background)}
+.ht th:first-child,.ht td:first-child,.ht th:nth-child(2),.ht td:nth-child(2){text-align:left}
+.ht tbody tr{cursor:pointer}.ht tbody tr:hover td,.ht tbody tr.on td{background:var(--muted)}
+.ht tr.thinrow td{color:var(--muted-foreground)}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(function () {
+'use strict';
+const Y = window.Y, I = Y.icon, esc = Y.esc, $ = Y.$, $$ = Y.$$;
+const { main, tbar } = Y.shell({ nav: 'holdings', page: '3d-portfolio', crumbs: ['持仓（只读）', '3D · 风险空间'], tabs: false });
+
+/* ───────── 演示持仓（只读）：近 12 个月周净值算出的年化波动、年化收益、与组合其余部分（去掉它自己）的相关性。
+   权重是「占整体的份额」→ 用气泡面积，不占空间轴（三根轴都留给可以连续比较的量）。 */
+const TOTAL = 48620000; /* 演示总市值，分 */
+const HOLD = [
+  { n: '沪深300 指数基金', k: '指数', w: 21, risk: 18.2, ret: 5.8, corr: .91 },
+  { n: '标普 500 QDII', k: 'QDII', w: 14, risk: 15.6, ret: 11.4, corr: .34 },
+  { n: '中短债基金', k: '债基', w: 11, risk: 1.9, ret: 3.1, corr: .06 },
+  { n: '纳斯达克 100 QDII', k: 'QDII', w: 9, risk: 22.8, ret: 14.2, corr: .41 },
+  { n: '中证 500 指数基金', k: '指数', w: 8, risk: 22.4, ret: 7.1, corr: .86 },
+  { n: '红利低波 ETF', k: 'ETF', w: 7, risk: 12.3, ret: 8.6, corr: .63 },
+  { n: '黄金 ETF', k: '商品', w: 6, risk: 13.8, ret: 16.4, corr: -.07 },
+  { n: '货币基金', k: '货基', w: 5, risk: .3, ret: 1.8, corr: .01 },
+  { n: '恒生科技 ETF', k: 'ETF', w: 4, risk: 31.5, ret: -3.9, corr: .57 },
+  { n: '可转债基金', k: '债基', w: 3, risk: 10.8, ret: 4.6, corr: .69 },
+  { n: '消费行业主动基金', k: '主动', w: 3, risk: 25.7, ret: -6.2, corr: .87 },
+  { n: '某电池龙头', k: '个股', w: 2, risk: 40.6, ret: 9.3, corr: .72 },
+  { n: '某白酒个股', k: '个股', w: 2, risk: 28.9, ret: -1.8, corr: .78 },
+  { n: '日经 225 QDII', k: 'QDII', w: 1, risk: 19.4, ret: 12.1, corr: .29, stale: '11-14' }
+];
+const THIN = [
+  { n: '港股创新药基金', k: '主动', w: 2.5, months: 7 },
+  { n: 'AI 主题 ETF', k: 'ETF', w: 1.5, months: 4 }
+];
+const AX = { risk: [0, 45], ret: [-8, 18], corr: [-.2, 1] };
+const toX = v => (v - AX.risk[0]) / (AX.risk[1] - AX.risk[0]) * 2 - 1;
+const toY = v => (v - AX.ret[0]) / (AX.ret[1] - AX.ret[0]) * 2 - 1;
+const toZ = v => 1 - (v - AX.corr[0]) / (AX.corr[1] - AX.corr[0]) * 2; /* 低相关在前（离你近），高相关在后 */
+HOLD.forEach((h, i) => { h.i = i; h.x = toX(h.risk); h.y = toY(h.ret); h.z = toZ(h.corr); h.rr = h.ret / h.risk; });
+const pct = (v, sign) => (sign && v > 0 ? '+' : v < 0 ? '−' : '') + Math.abs(v).toFixed(1) + '%';
+const reading = h => {
+  if (h.risk < 1) return '现金类：几乎不波动，收益也低，适合放随时要用的钱';
+  if (h.corr >= .8) return (h.ret >= 5 ? '有收益，但' : '') + '和组合其余部分高度同涨同跌（相关 ' + h.corr.toFixed(2) + '），分散作用弱';
+  if (h.corr <= .3 && h.rr >= .5) return '低相关，收益/波动比 ' + h.rr.toFixed(2) + ' —— 真分散';
+  if (h.ret < 0) return '近 12 个月亏损，波动 ' + h.risk + '%' + (h.corr >= .5 ? '，而且和组合一起跌' : '');
+  if (h.risk >= 30) return '波动很大（' + h.risk + '%），按 ' + h.w + '% 的权重对整体影响有限';
+  if (h.corr <= .3) return '低相关，但收益/波动比一般（' + h.rr.toFixed(2) + '）';
+  return '中等相关（' + h.corr.toFixed(2) + '），收益/波动比 ' + h.rr.toFixed(2);
+};
+const wAvgCorr = HOLD.reduce((a, h) => a + h.w * h.corr, 0) / HOLD.reduce((a, h) => a + h.w, 0);
+const top3 = HOLD.slice().sort((a, b) => b.w - a.w).slice(0, 3).reduce((a, h) => a + h.w, 0);
+const plotted = HOLD.reduce((a, h) => a + h.w, 0);
+
+/* ───────── 相机：偏航/仰角/缩放 + 透视强度 pf（0 = 正交，1 = 透视）。预设视角把 pf 收到 0，读数不失真 */
+const PRESETS = { iso: { yaw: -36, el: 22, z: 1, pf: 1 }, front: { yaw: 0, el: 0, z: 1.05, pf: 0 }, top: { yaw: 0, el: 90, z: 1.05, pf: 0 } };
+const cam = Object.assign({}, PRESETS.iso);
+const DC = 4.4;
+let Wv = 800, Hv = 600, S = 200, CX = 400, CY = 300;
+let sel = 0, hov = null, mode = '3d', anim = 0;
+const rad = d => d * Math.PI / 180;
+function proj(x, y, z) {
+  const cy = Math.cos(rad(cam.yaw)), sy = Math.sin(rad(cam.yaw)), ce = Math.cos(rad(cam.el)), se = Math.sin(rad(cam.el));
+  const x1 = x * cy + z * sy, z1 = -x * sy + z * cy;
+  const y2 = y * ce - z1 * se, d = y * se + z1 * ce;
+  const k = 1 + cam.pf * (DC / (DC - d) - 1);
+  return { x: CX + x1 * S * k, y: CY - y2 * S * k, d, k };
+}
+
+main.innerHTML = `<div class="sp">
+  <section class="vp" id="vp">
+    <svg class="plot" id="plot" tabindex="0" role="img" aria-label="持仓 3D 散点：横轴风险、竖轴收益、纵深相关性、气泡面积为权重。拖拽或方向键旋转；同样的数在数据表里"></svg>
+    <div class="vp-ov vp-top" id="vptop"></div>
+    <div class="vp-ov vp-legend" id="legend"></div>
+    <div class="tblwrap hide" id="tblwrap"></div>
+  </section>
+  <aside class="panel" id="panel" aria-label="持仓详情"></aside>
+</div>`;
+const vp = $('#vp'), svg = $('#plot'), panel = $('#panel');
+tbar.innerHTML = `
+  <div class="seg" role="group" aria-label="视角">
+    <button data-p="iso" data-tip="等轴 3D|看三者关系：谁在「真分散角」（1）">${I('box', 'i14')}等轴 3D</button>
+    <button data-p="front" data-tip="正视 = 经典风险收益图|正交投影，可直接读数（2）">${I('chart-column', 'i14')}正视 = 风险×收益</button>
+    <button data-p="top" data-tip="俯视 = 风险×相关|正交投影：谁和组合同涨同跌（3）">${I('table', 'i14')}俯视 = 风险×相关</button>
+  </div>
+  <button class="btn btn-ghost btn-icon" data-z="out" aria-label="缩小" data-tip="缩小|− 或滚轮">${I('chevron-down')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="in" aria-label="放大" data-tip="放大|+ 或滚轮">${I('chevron-up')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="reset" aria-label="复位视角" data-tip="复位视角|0">${I('rotate-ccw')}</button>
+  <div class="vsep" style="margin:0 6px"></div>
+  <div class="seg" role="group" aria-label="呈现"><button data-m="3d">${I('box', 'i14')}3D</button><button data-m="table">${I('table', 'i14')}数据表</button></div>
+  <span class="ml row xs mf" style="gap:6px">${I('info', 'i14')}<span><b class="fm" style="color:var(--foreground)">权重是面积，不占轴</b> · 正视/俯视为正交投影，可直接读数</span></span>`;
+
+/* ───────── 画：远处三面（地面 + 两面墙）→ 真分散角 → 投影 → 落线与气泡（按深度由远到近）→ 标签 → 命中圈 */
+const RISK_T = [0, 10, 20, 30, 40], RET_T = [-5, 0, 5, 10, 15], CORR_T = [0, .25, .5, .75, 1];
+const f1 = v => v.toFixed(1);
+const ln = (a, b, at) => `<line x1="${f1(a.x)}" y1="${f1(a.y)}" x2="${f1(b.x)}" y2="${f1(b.y)}" ${at}/>`;
+const pg = (ps, at) => `<polygon points="${ps.map(p => f1(p.x) + ',' + f1(p.y)).join(' ')}" ${at}/>`;
+const tx = (p, s, at) => `<text x="${f1(p.x)}" y="${f1(p.y)}" ${at || ''}>${s}</text>`;
+const mctx = document.createElement('canvas').getContext('2d');
+const tw = (s, w) => { mctx.font = (w || 400) + ' 12px ' + getComputedStyle(document.body).fontFamily; return mctx.measureText(s).width; };
+const rOf = h => Math.sqrt(h.w / 21) * 26; /* 面积 ∝ 权重：21% → 半径 26px */
+let S0 = 200;
+/* 按「等轴」预设的投影包围盒把盒子放进 KPI 行与底部图例之间；自由旋转时比例尺不跟着呼吸 */
+function layout() {
+  const r = vp.getBoundingClientRect(); Wv = r.width; Hv = r.height; svg.setAttribute('viewBox', `0 0 ${Wv} ${Hv}`);
+  const save = Object.assign({}, cam); Object.assign(cam, PRESETS.iso); S = 1; CX = 0; CY = 0;
+  const ps = []; for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) ps.push(proj(x, y, z));
+  Object.assign(cam, save);
+  const mnx = Math.min(...ps.map(p => p.x)), mxx = Math.max(...ps.map(p => p.x)), mny = Math.min(...ps.map(p => p.y)), mxy = Math.max(...ps.map(p => p.y));
+  const L = 84, Rr = Wv - 136, T = 118, B = Hv - 74 - 52;
+  S0 = Math.min((Rr - L) / (mxx - mnx), (B - T) / (mxy - mny));
+  CX = (L + Rr) / 2 - (mnx + mxx) / 2 * S0; CY = (T + B) / 2 - (mny + mxy) / 2 * S0;
+}
+function render() {
+  S = S0 * cam.z;
+  const P = proj;
+  const xb = P(-1, 0, 0).d < P(1, 0, 0).d ? -1 : 1, zb = P(0, 0, -1).d < P(0, 0, 1).d ? -1 : 1;
+  const face = 'fill="var(--muted)" fill-opacity=".5" stroke="var(--border)"', gl = 'stroke="var(--border)"', z0 = 'stroke="var(--ring)" stroke-width="1.4"';
+  let g = '';
+  g += pg([P(-1, -1, -1), P(1, -1, -1), P(1, -1, 1), P(-1, -1, 1)], face);
+  g += pg([P(-1, -1, zb), P(1, -1, zb), P(1, 1, zb), P(-1, 1, zb)], face);
+  g += pg([P(xb, -1, -1), P(xb, -1, 1), P(xb, 1, 1), P(xb, 1, -1)], face);
+  RISK_T.forEach(t => { const x = toX(t); g += ln(P(x, -1, -1), P(x, -1, 1), gl) + ln(P(x, -1, zb), P(x, 1, zb), gl); });
+  CORR_T.forEach(t => { const z = toZ(t); g += ln(P(-1, -1, z), P(1, -1, z), gl) + ln(P(xb, -1, z), P(xb, 1, z), gl); });
+  RET_T.forEach(t => { const y = toY(t); g += ln(P(-1, y, zb), P(1, y, zb), t === 0 ? z0 : gl) + ln(P(xb, y, -1), P(xb, y, 1), t === 0 ? z0 : gl); });
+  /* 真分散角：低相关（≤ 0.3）且低波动（≤ 20%）的地面区域 */
+  const zx = toX(20), zz = toZ(.3), zone = [P(-1, -1, 1), P(zx, -1, 1), P(zx, -1, zz), P(-1, -1, zz)];
+  if (Math.sin(rad(cam.el)) > .1) g += pg(zone, 'fill="var(--state-positive)" fill-opacity=".07" stroke="var(--state-positive)" stroke-dasharray="4 3" stroke-width="1.2"');
+  const se = Math.sin(rad(cam.el));
+  const items = HOLD.map(h => ({ h, p: P(h.x, h.y, h.z), f: P(h.x, -1, h.z) })).sort((a, b) => a.p.d - b.p.d);
+  items.forEach(o => { const r = rOf(o.h) * o.f.k * cam.z; if (se > .05) g += `<ellipse cx="${f1(o.f.x)}" cy="${f1(o.f.y)}" rx="${f1(r)}" ry="${f1(r * se)}" fill="var(--foreground)" fill-opacity=".08"/>`; });
+  const dmin = items[0].p.d, dmax = items[items.length - 1].p.d;
+  items.forEach(o => {
+    const h = o.h, on = h.i === sel, ho = h.i === hov, r = rOf(h) * o.p.k * cam.z, near = (o.p.d - dmin) / (dmax - dmin || 1);
+    if (se > .05 || on || ho) g += ln(o.p, o.f, `stroke="${on || ho ? 'var(--c4)' : 'var(--ring)'}" stroke-dasharray="2 3"`);
+    g += `<circle cx="${f1(o.p.x)}" cy="${f1(o.p.y)}" r="${f1(r)}" fill="${on || ho ? 'var(--c4)' : 'var(--c2)'}" fill-opacity="${on || ho ? .92 : (.42 + .48 * near).toFixed(2)}" stroke="var(--background)" stroke-width="2"/>`;
+    if (h.stale) g += `<circle cx="${f1(o.p.x)}" cy="${f1(o.p.y)}" r="${f1(r + 3.5)}" fill="none" stroke="var(--state-warning)" stroke-width="1.5" stroke-dasharray="3 2"/>`;
+  });
+  /* 读数辅助线：选中/悬停的点投到两面墙上；正视时横向辅助线改投到有刻度的那一侧 */
+  const vEdges = [[-1, -1], [-1, 1], [1, -1], [1, 1]].map(([x, z]) => ({ x, z, s: P(x, 0, z).x }));
+  const ve = vEdges.sort((a, b) => a.s - b.s)[0];
+  const xg = cam.el < 5 && Math.abs(cam.yaw) < 5 ? ve.x : xb;
+  [sel, hov].filter((v, k, a) => v != null && a.indexOf(v) === k).forEach(i => {
+    const h = HOLD[i], p = P(h.x, h.y, h.z), a = P(h.x, h.y, zb), b = P(xg, h.y, h.z);
+    g += ln(p, a, 'stroke="var(--c4)" stroke-dasharray="3 3" stroke-opacity=".8"') + ln(p, b, 'stroke="var(--c4)" stroke-dasharray="3 3" stroke-opacity=".8"');
+    g += `<circle cx="${f1(a.x)}" cy="${f1(a.y)}" r="2.5" fill="var(--c4)"/><circle cx="${f1(b.x)}" cy="${f1(b.y)}" r="2.5" fill="var(--c4)"/>`;
+  });
+  /* 坐标轴：各取离你最近、最外侧的那条棱；轴被压成一个点时（如正视下的相关性）就不画 */
+  const ctr = P(0, 0, 0);
+  const out = (a, b, px) => { const m = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; let dx = m.x - ctr.x, dy = m.y - ctr.y; const L = Math.hypot(dx, dy) || 1; return { x: dx / L * px, y: dy / L * px, len: Math.hypot(a.x - b.x, a.y - b.y), m }; };
+  const rz = P(0, -1, 1).y >= P(0, -1, -1).y ? 1 : -1;
+  const ra = P(-1, -1, rz), rb = P(1, -1, rz), ro = out(ra, rb, 16);
+  if (ro.len > 60) {
+    RISK_T.forEach(t => { const p = P(toX(t), -1, rz); g += tx({ x: p.x + ro.x, y: p.y + ro.y + 4 }, t + '%', 'class="tk" text-anchor="middle"'); });
+    const o2 = out(ra, rb, 52); g += tx({ x: ro.m.x + o2.x, y: ro.m.y + o2.y + 4 }, '年化波动率（风险）', 'class="ttl tk" text-anchor="middle"');
+  }
+  const cx_ = P(1, -1, 0).x >= P(-1, -1, 0).x ? 1 : -1;
+  const ca = P(cx_, -1, 1), cb = P(cx_, -1, -1), co = out(ca, cb, 16);
+  if (co.len > 60) {
+    CORR_T.forEach(t => { const p = P(cx_, -1, toZ(t)); g += tx({ x: p.x + co.x, y: p.y + co.y + 4 }, t === 0 ? '0' : t.toFixed(2).replace(/0$/, ''), 'class="tk" text-anchor="' + (co.x > 4 ? 'start' : co.x < -4 ? 'end' : 'middle') + '"'); });
+    const o2 = out(ca, cb, 44); g += tx({ x: co.m.x + o2.x, y: co.m.y + o2.y + 4 }, '与组合相关性', 'class="ttl tk" text-anchor="' + (co.x > 4 ? 'start' : co.x < -4 ? 'end' : 'middle') + '"');
+  }
+  const va = P(ve.x, -1, ve.z), vbp = P(ve.x, 1, ve.z);
+  if (Math.hypot(va.x - vbp.x, va.y - vbp.y) > 60) {
+    RET_T.forEach(t => { const p = P(ve.x, toY(t), ve.z); g += tx({ x: p.x - 10, y: p.y + 4 }, (t > 0 ? '+' : t < 0 ? '−' : '') + Math.abs(t) + '%', 'class="tk" text-anchor="end"'); });
+    g += tx({ x: vbp.x - 10, y: vbp.y - 14 }, '年化收益', 'class="ttl tk" text-anchor="end"');
+  }
+  if (se > .1) { const zc = zone[1]; g += tx({ x: zc.x - 8, y: zc.y - 8 }, '真分散角', 'class="zone" text-anchor="end"'); } /* 贴在区域「波动 20%、相关 −0.2」那个角里，避开气泡标签 */
+  /* 选择性直接标注：选中、悬停、权重前 5；放不下就换边，再放不下就不标（悬停仍可读） */
+  const boxes = [];
+  const zoneM = HOLD.filter(h => h.corr <= .3 && h.risk <= 20 && h.rr >= .5 && h.risk >= 1).map(h => h.i); /* 真分散角里的也标出来 */
+  const want = [sel, hov].concat(HOLD.slice().sort((a, b) => b.w - a.w).slice(0, 4).map(h => h.i), zoneM).filter((v, k, a) => v != null && a.indexOf(v) === k);
+  want.forEach(i => {
+    const h = HOLD[i], p = P(h.x, h.y, h.z), r = rOf(h) * p.k * cam.z, w = tw(h.n, i === sel ? 600 : 400);
+    for (const side of [1, -1]) {
+      const x0 = side > 0 ? p.x + r + 6 : p.x - r - 6 - w, b = { x: x0, y: p.y - 9, w, h: 18 };
+      if (boxes.some(q => b.x < q.x + q.w && b.x + b.w > q.x && b.y < q.y + q.h && b.y + b.h > q.y) && i !== sel && i !== hov) continue;
+      boxes.push(b); g += tx({ x: x0, y: p.y + 4 }, esc(h.n), 'class="nm' + (i === sel || i === hov ? ' on' : '') + '"'); break;
+    }
+  });
+  items.forEach(o => { const r = rOf(o.h) * o.p.k * cam.z; g += `<circle data-h="${o.h.i}" cx="${f1(o.p.x)}" cy="${f1(o.p.y)}" r="${f1(Math.max(r + 4, 12))}" fill="transparent" style="cursor:pointer"/>`; });
+  svg.innerHTML = g;
+  for (const k in PRESETS) { const p = PRESETS[k], b = tbar.querySelector('[data-p="' + k + '"]'); if (b) b.classList.toggle('on', Math.abs(p.yaw - cam.yaw) < 1 && Math.abs(p.el - cam.el) < 1); }
+}
+
+/* ───────── 相机动画（预设视角走最短偏航路径；pf 同步收放） */
+const ease = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+const wrap = a => ((a + 180) % 360 + 360) % 360 - 180;
+function animateTo(t, ms = 700) {
+  cancelAnimationFrame(anim);
+  const from = Object.assign({}, cam), to = Object.assign({}, t);
+  while (to.yaw - from.yaw > 180) to.yaw -= 360; while (to.yaw - from.yaw < -180) to.yaw += 360;
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { Object.assign(cam, t); return render(); }
+  const t0 = performance.now();
+  const step = now => { const k = Math.min(1, (now - t0) / ms), e = ease(k); for (const key of ['yaw', 'el', 'z', 'pf']) cam[key] = from[key] + (to[key] - from[key]) * e; if (k === 1) cam.yaw = wrap(cam.yaw); render(); if (k < 1) anim = requestAnimationFrame(step); };
+  anim = requestAnimationFrame(step);
+}
+const setPreset = k => { animateTo(PRESETS[k]); Y.say({ iso: '等轴 3D', front: '正视：风险收益图，正交投影', top: '俯视：风险乘相关，正交投影' }[k]); };
+const zoomBy = f => { cancelAnimationFrame(anim); cam.z = Y.clamp(cam.z * f, .6, 2.2); render(); };
+const rotateBy = (dy, de) => { cancelAnimationFrame(anim); cam.yaw = wrap(cam.yaw + dy); cam.el = Y.clamp(cam.el + de, 0, 90); cam.pf = Math.min(1, cam.pf + .25); render(); };
+
+/* ───────── 交互：拖拽轨道 / 悬停联动 / 点击选中 / 滚轮缩放 / 键盘 */
+let drag = null;
+svg.addEventListener('pointerdown', e => { if (e.button !== 0) return; drag = { x: e.clientX, y: e.clientY, yaw: cam.yaw, el: cam.el, moved: false, id: e.pointerId, down: e.target.closest('[data-h]') }; svg.focus({ preventScroll: true }); });
+svg.addEventListener('pointermove', e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; svg.setPointerCapture(drag.id); vp.classList.add('dragging'); cancelAnimationFrame(anim); hov = null; Y.tip.hide(); }
+    if (drag.moved) { cam.yaw = wrap(drag.yaw + dx * .4); cam.el = Y.clamp(drag.el + dy * .3, 0, 90); cam.pf = Math.min(1, cam.pf + .05); render(); }
+    return;
+  }
+  const t = e.target.closest('[data-h]'), i = t ? +t.dataset.h : null;
+  if (i !== hov) setHov(i);
+  if (i != null) Y.tip.show(tipHTML(HOLD[i]), { x: e.clientX, y: e.clientY }); else Y.tip.hide();
+});
+const endDrag = e => { if (!drag) return; const d = drag; drag = null; vp.classList.remove('dragging'); if (d.moved) { try { svg.releasePointerCapture(d.id); } catch (er) {} return; } if (d.down && e.type === 'pointerup') select(+d.down.dataset.h); };
+svg.addEventListener('pointerup', endDrag); svg.addEventListener('pointercancel', endDrag);
+svg.addEventListener('pointerleave', () => { if (!drag) { setHov(null); Y.tip.hide(); } });
+svg.addEventListener('wheel', e => { e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.08 : 1 / 1.08); }, { passive: false });
+svg.addEventListener('keydown', e => {
+  if (e.metaKey || e.ctrlKey) return;
+  const k = e.key, map = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+  if (map[k]) { e.preventDefault(); rotateBy(...map[k]); }
+  else if (k === '+' || k === '=') { e.preventDefault(); zoomBy(1.1); }
+  else if (k === '-' || k === '_') { e.preventDefault(); zoomBy(1 / 1.1); }
+  else if ('123'.includes(k) && k.length === 1) { e.preventDefault(); setPreset(['iso', 'front', 'top'][+k - 1]); }
+  else if (k === '0') { e.preventDefault(); setPreset('iso'); }
+});
+function setHov(i) { hov = i; render(); $$('#hl button').forEach(b => b.classList.toggle('hov', +b.dataset.h === i)); }
+function select(i) { sel = i; render(); renderPanel(); if (mode === 'table') renderTable(); Y.say('已选中 ' + HOLD[i].n); }
+const tipHTML = h => `<b class="tnum">${pct(h.ret, true)} 年化收益</b><span class="t2">${esc(h.n)} · ${esc(h.k)}</span><br>波动 ${h.risk.toFixed(1)}% · 相关 ${h.corr.toFixed(2)} · 权重 ${h.w}%` + (h.stale ? '<br>价格过期：最后净值 ' + h.stale + '，位置按旧价算' : '');
+tbar.addEventListener('click', e => {
+  const p = e.target.closest('[data-p]'); if (p) return setPreset(p.dataset.p);
+  const z = e.target.closest('[data-z]'); if (z) return z.dataset.z === 'reset' ? setPreset('iso') : zoomBy(z.dataset.z === 'in' ? 1.12 : 1 / 1.12);
+  const md = e.target.closest('[data-m]'); if (md) setMode(md.dataset.m);
+});
+
+/* ───────── 右侧：详情 + 解读一句话 + 数据不足清单 + 何时不用 3D + 全部持仓（键盘可达的图例） */
+function renderPanel() {
+  const h = HOLD[sel], thinW = THIN.reduce((a, t) => a + t.w, 0);
+  panel.innerHTML = `
+    <div><div class="p-h"><div class="grow"><h2>${esc(h.n)}</h2><div class="xs mf">${esc(h.k)} · 近 12 个月周净值（演示数据）</div></div>${h.stale ? '<span class="badge badge-warning">' + I('clock') + '价格过期</span>' : '<span class="badge badge-outline">' + I('lock') + '只读</span>'}</div>
+    <div class="dgrid">
+      <div><div class="k">权重</div><div class="v">${h.w}%</div></div><div><div class="k">市值（演示）</div><div class="v">${Y.yuan(Math.round(TOTAL * h.w / 100), true)}</div></div>
+      <div><div class="k">年化收益</div><div class="v">${pct(h.ret, true)}</div></div><div><div class="k">年化波动</div><div class="v">${h.risk.toFixed(1)}%</div></div>
+      <div><div class="k">收益 ÷ 波动</div><div class="v">${h.rr.toFixed(2)}</div></div><div><div class="k">与组合其余部分相关</div><div class="v">${h.corr.toFixed(2)}</div></div>
+    </div>
+    <div class="reading">${esc(reading(h))}</div>
+    ${h.stale ? '<div class="xs t-warn" style="margin-top:8px">最后净值 ' + h.stale + '（QDII 净值延迟 + 海外假期），收益和位置按旧价算，可能不准</div>' : ''}</div>
+    <div><div class="sec-t">${I('circle-dashed', 'i12')}数据不足，不上图 · 合计 ${thinW}%</div><div class="col" style="gap:6px">${THIN.map(t => `<div class="thin"><span class="grow">${esc(t.n)}<div class="xs mf">只有 ${t.months} 个月净值，12 个月波动和相关性算不出来，不猜</div></span><span class="tnum xs">${t.w}%</span></div>`).join('')}</div></div>
+    <div class="note"><b>何时不用 3D</b><br>只比风险和收益时，「正视」这张 2D 图就够；要读准数看数据表。三个量都要连续比较、任务是找「哪几只真在分散」时，才转起来看。</div>
+    <div><div class="sec-t">全部上图持仓 · 按权重（悬停联动气泡）</div><div class="hl" id="hl">${HOLD.slice().sort((a, b) => b.w - a.w).map(x => `<button data-h="${x.i}" class="${x.i === sel ? 'on' : ''}"><span class="grow ell">${esc(x.n)}${x.stale ? ' <span class="t-warn xs">价格过期</span>' : ''}</span><span class="wbar"><i style="width:${(x.w / 21 * 100).toFixed(0)}%"></i></span><span class="tnum xs" style="width:30px;text-align:right">${x.w}%</span></button>`).join('')}</div></div>`;
+  $$('#hl button').forEach(b => { b.addEventListener('pointerenter', () => setHov(+b.dataset.h)); b.addEventListener('pointerleave', () => setHov(null)); b.addEventListener('focus', () => setHov(+b.dataset.h)); b.addEventListener('blur', () => setHov(null)); b.addEventListener('click', () => select(+b.dataset.h)); });
+}
+function renderTop() {
+  $('#vptop').innerHTML = `<div class="kpi-s"><span>上图持仓</span><b>${HOLD.length} 只 · ${plotted}%</b></div><div class="kpi-s"><span>按权重平均相关性</span><b>${wAvgCorr.toFixed(2)}</b></div><div class="kpi-s"><span>前 3 大持仓合计</span><b>${top3}%</b></div><div class="kpi-s" style="border-style:dashed"><span>数据不足 · 未上图</span><b>${THIN.length} 只 · ${THIN.reduce((a, t) => a + t.w, 0)}%</b></div>`;
+  $('#legend').innerHTML = `
+    <div class="lg"><svg width="30" height="26"><circle cx="15" cy="13" r="${f1(rOf({ w: 5 }))}" fill="var(--c2)" fill-opacity=".7" stroke="var(--background)" stroke-width="2"/></svg>气泡面积 = 权重（图例 5%）</div>
+    <div class="lg"><svg width="44" height="14"><line x1="22" x2="22" y1="0" y2="10" stroke="var(--ring)" stroke-dasharray="2 3"/><ellipse cx="22" cy="11" rx="9" ry="3" fill="var(--foreground)" fill-opacity=".1"/></svg>落线 + 地面影子 = 风险×相关的位置</div>
+    <div class="lg"><svg width="44" height="14"><circle cx="22" cy="7" r="5.5" fill="none" stroke="var(--state-warning)" stroke-width="1.5" stroke-dasharray="3 2"/></svg>价格过期：位置按旧价算</div>
+    <div class="lg"><svg width="44" height="14"><rect x="6" y="2" width="32" height="10" rx="2" fill="var(--state-positive)" fill-opacity=".08" stroke="var(--state-positive)" stroke-dasharray="4 3"/></svg>真分散角：相关 ≤ 0.3 且波动 ≤ 20%</div>
+    <div class="vp-hint">${I('move', 'i12')} 拖拽旋转 · 滚轮缩放 · 点气泡看详情 · <kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 旋转 <kbd>+</kbd><kbd>−</kbd> 缩放 <kbd>1</kbd>–<kbd>3</kbd> 视角 <kbd>0</kbd> 复位</div>`;
+}
+/* ───────── 数据表：同一份数，键盘可达 */
+function setMode(m) {
+  mode = m; tbar.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#tblwrap').classList.toggle('hide', m !== 'table');
+  tbar.querySelectorAll('[data-p],[data-z]').forEach(b => (b.disabled = m === 'table'));
+  if (m === 'table') renderTable();
+}
+function renderTable() {
+  const rows = HOLD.slice().sort((a, b) => b.w - a.w);
+  $('#tblwrap').innerHTML = `<table class="ht"><caption class="sr">持仓风险收益相关性</caption><thead><tr><th>持仓</th><th>类型</th><th>权重</th><th>市值（演示）</th><th>年化收益</th><th>年化波动</th><th>收益 ÷ 波动</th><th>与组合相关</th><th>状态</th></tr></thead><tbody>
+    ${rows.map(h => `<tr tabindex="0" data-h="${h.i}" class="${h.i === sel ? 'on' : ''}"><td>${esc(h.n)}</td><td>${esc(h.k)}</td><td>${h.w}%</td><td>${Y.yuan(Math.round(TOTAL * h.w / 100))}</td><td>${pct(h.ret, true)}</td><td>${h.risk.toFixed(1)}%</td><td>${h.rr.toFixed(2)}</td><td>${h.corr.toFixed(2)}</td><td>${h.stale ? '<span class="badge badge-warning">' + I('clock') + '价格过期 ' + h.stale + '</span>' : '<span class="mf">正常</span>'}</td></tr>`).join('')}
+    ${THIN.map(t => `<tr class="thinrow"><td>${esc(t.n)}</td><td>${esc(t.k)}</td><td>${t.w}%</td><td>${Y.yuan(Math.round(TOTAL * t.w / 100))}</td><td>—</td><td>—</td><td>—</td><td>—</td><td><span class="badge badge-dashed">数据不足 · 不上图</span></td></tr>`).join('')}
+  </tbody></table><p class="xs mf" style="margin-top:10px">演示数据。收益、波动按近 12 个月周净值年化；相关性是与「组合去掉它自己」的相关。净值不足 12 个月的不算、不猜。回车或点击一行 = 在右侧看详情。</p>`;
+  $$('#tblwrap tbody tr[data-h]').forEach(tr => { tr.addEventListener('click', () => select(+tr.dataset.h)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') select(+tr.dataset.h); }); });
+}
+
+Y.cmdk.add([
+  { group: '3D 持仓', label: '视角：等轴 3D', icon: 'box', kbd: '1', run: () => setPreset('iso') },
+  { group: '3D 持仓', label: '视角：正视 = 风险收益图', icon: 'chart-column', kbd: '2', run: () => setPreset('front') },
+  { group: '3D 持仓', label: '视角：俯视 = 风险×相关', icon: 'table', kbd: '3', run: () => setPreset('top') },
+  { group: '3D 持仓', label: '切换 3D / 数据表', icon: 'table', run: () => setMode(mode === '3d' ? 'table' : '3d') }
+].concat(HOLD.map(h => ({ group: '3D 持仓', label: '看持仓：' + h.n, icon: 'briefcase', run: () => select(h.i) }))));
+Y.KEYS.push(['← → ↑ ↓', '旋转视角（先点一下图）'], ['+ −', '缩放'], ['1 2 3', '等轴 / 正视 / 俯视'], ['0', '复位视角']);
+
+layout();
+const pv = Y.param('view'); if (pv && PRESETS[pv]) Object.assign(cam, PRESETS[pv]);
+render(); renderPanel(); renderTop();
+setMode(Y.param('mode') === 'table' ? 'table' : '3d');
+new ResizeObserver(() => { layout(); render(); }).observe(vp);
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

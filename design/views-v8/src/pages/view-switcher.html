@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 账本 · 视图管理 · v8</title>
+<!--@KIT_CSS-->
+<style>
+//@INC:_grid.css
+.vm{flex:1;min-height:0;display:grid;grid-template-columns:268px minmax(0,1fr) 360px}
+.vl{border-right:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.vl-h,.vc-h,.vp-h{display:flex;align-items:center;gap:8px;height:48px;padding:0 12px;border-bottom:1px solid var(--border);flex:none}
+.vl-b{flex:1;overflow:auto;padding:8px}
+.vl-g{padding:10px 8px 4px;font-size:12px;color:var(--muted-foreground);font-weight:500}
+.vi{display:grid;grid-template-columns:18px 1fr auto;gap:2px 8px;align-items:center;padding:8px;border-radius:8px;cursor:pointer;position:relative;outline:none}
+.vi:hover{background:var(--muted)}
+.vi.on{background:var(--muted)}
+.vi:focus-visible{box-shadow:0 0 0 2px var(--ring)}
+.vi .nm{font-size:13px;font-weight:500;display:flex;align-items:center;gap:6px;min-width:0}
+.vi .sm2{grid-column:2/4;font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.vi .dirty{width:6px;height:6px;border-radius:50%;background:var(--state-info);flex:none}
+.vi .ext{color:var(--muted-foreground)}
+.vi .ren{height:24px;font-size:13px;padding:0 6px;width:100%}
+.vi.dragging{opacity:.4}.vi.drop-before{box-shadow:inset 0 2px 0 var(--state-info)}.vi.drop-after{box-shadow:inset 0 -2px 0 var(--state-info)}
+.vc{display:flex;flex-direction:column;min-height:0;min-width:0}
+.vc-h .t{font-size:14px;font-weight:500}
+.vp{border-left:1px solid var(--border);display:flex;flex-direction:column;min-height:0}
+.vp-b{flex:1;overflow:auto;padding:6px}
+.vp-f{border-top:1px solid var(--border);padding:10px 12px;display:flex;flex-direction:column;gap:8px;flex:none}
+.persist{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.saved-pulse{animation:pulse .6s ease}
+@keyframes pulse{0%{color:var(--state-positive)}100%{color:var(--muted-foreground)}}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+//@INC:_cfgui.js
+//@INC:_grid.js
+(function () {
+'use strict';
+const I = Y.icon, esc = Y.esc, $ = Y.$, $$ = Y.$$;
+const { main, tbar } = Y.shell({ nav: 'ledger', page: 'views', crumbs: ['账本', '视图管理'], tabs: true, toolbar: false });
+/* 视图清单：表格类可以在本页直接配置与预览；看板/日历/甘特各自页面里配置（同一套配置结构） */
+const BUILTIN = [
+  { id: 'table', type: 'table', name: '全部流水' },
+  { id: 'pending', type: 'table', name: '待确认' },
+  { id: 'big', type: 'table', name: '大额支出' },
+  { id: 'board', type: 'board', name: '核对看板', href: 'ledger-board.html' },
+  { id: 'calendar', type: 'calendar', name: '本月日历', href: 'ledger-calendar.html' },
+  { id: 'gantt', type: 'gantt', name: '周期 · 订阅与摊销', href: 'ledger-gantt.html' }
+];
+const TYPES = { table: ['table', '表格'], board: ['kanban', '看板'], calendar: ['calendar-days', '日历'], gantt: ['gantt', '甘特'] };
+let custom = Y.store.get('customViews', []);
+let names = Y.store.get('viewNames', {});
+let order = Y.store.get('viewOrder', null);
+const all = () => { const v = BUILTIN.concat(custom); const o = order || v.map(x => x.id); return v.slice().sort((a, b) => (o.indexOf(a.id) + 1 || 99) - (o.indexOf(b.id) + 1 || 99)); };
+const nameOf = v => names[v.id] || v.name;
+let cur = Y.param('v') || Y.store.get('lastView', 'pending');
+if (!all().some(v => v.id === cur && v.type === 'table')) cur = 'pending';
+let cfg = Y.views.load(cur), tab = Y.store.get('cfgTab', 'filter');
+
+main.innerHTML = `<div class="vm">
+  <aside class="vl"><div class="vl-h"><b class="fm">视图</b><span class="xs mf">${all().length} 个 · 拖动排序</span><button class="btn btn-outline btn-xs ml" id="new">${I('plus', 'i12')}新建</button></div><div class="vl-b" id="vl" role="listbox" aria-label="视图列表"></div>
+    <div class="xs mf" style="padding:10px 14px;border-top:1px solid var(--border);line-height:18px">${I('info', 'i12')} 每个视图各自记住：筛选、分组、排序、显示哪些列、列宽、行高、着色、折叠了哪些组。只存在本机，不改数据。</div></aside>
+  <section class="vc"><div class="vc-h"><span id="vt-ic"></span><span class="t" id="vt"></span><span class="xs mf ell" id="vsum"></span><span class="ml xs mf tnum" id="vcount"></span></div><div id="gw" style="flex:1;min-height:0;display:flex;flex-direction:column"></div></section>
+  <aside class="vp"><div class="vp-h"><span class="seg" id="tabs" style="width:100%;justify-content:space-between">
+    <button data-t="filter">筛选</button><button data-t="group">分组</button><button data-t="sort">排序</button><button data-t="fields">字段</button><button data-t="colors">着色</button></span></div>
+    <div class="vp-b" id="vp"></div>
+    <div class="vp-f"><div class="persist" id="persist">${I('check', 'i12')}<span>已自动保存到「<b class="fm" id="pname"></b>」</span></div>
+      <div class="row"><button class="btn btn-outline btn-xs" id="saveas">${I('copy', 'i12')}另存为新视图</button><button class="btn btn-ghost btn-xs" id="reset">${I('rotate-ccw', 'i12')}还原默认</button></div></div></aside>
+</div>`;
+const G = Y.Grid($('#gw'), {
+  cfg, label: '视图预览',
+  onCfg: () => saveCfg(),
+  onOpen: id => Y.drawer.open(id, G.rows.map(r => r.id)),
+  onTally: t => { $('#vcount').textContent = '显示 ' + t.all.n + ' / ' + Y.db.all.length + ' 条 · 已确认 ' + Y.yuan(t.counted, true); },
+  empty: () => '<div class="empty">' + I('filter', 'i32') + '<h3>这个视图现在是空的</h3><p>条件之间是「' + (cfg.conj === 'or' ? '任一满足' : '全部满足') + '」，可能互相矛盾。</p><button class="btn btn-outline btn-xs" data-empty="pop">去掉最后一个条件</button></div>'
+});
+Y.openRecord = id => Y.drawer.open(id, G.rows.map(r => r.id));
+function saveCfg() {
+  Y.views.save(cur, cfg); renderList(); head();
+  const p = $('#persist'); p.classList.remove('saved-pulse'); void p.offsetWidth; p.classList.add('saved-pulse');
+}
+function head() {
+  const v = all().find(x => x.id === cur);
+  $('#vt-ic').innerHTML = I(TYPES[v.type][0], 'i14'); $('#vt').textContent = nameOf(v); $('#pname').textContent = nameOf(v);
+  $('#vsum').textContent = Y.cfgUI.summary(cfg) || '无筛选 · 默认排序';
+}
+function renderList() {
+  const vs = all(); let h = '', g = null;
+  vs.forEach((v, i) => {
+    const grp = v.type === 'table' ? '表格 · 可在此配置' : '其他视图 · 在各自页面配置';
+    if (grp !== g) { g = grp; h += '<div class="vl-g">' + grp + '</div>'; }
+    const c = Y.views.load(v.id);
+    h += '<div class="vi' + (v.id === cur ? ' on' : '') + '" role="option" aria-selected="' + (v.id === cur) + '" tabindex="' + (v.id === cur ? 0 : -1) + '" draggable="true" data-v="' + v.id + '" data-i="' + i + '">' + I(TYPES[v.type][0], 'i14') +
+      '<span class="nm"><span class="ell">' + esc(nameOf(v)) + '</span>' + (Y.views.dirty(v.id) ? '<span class="dirty" title="改过默认配置"></span>' : '') + '</span>' +
+      (v.href ? '<span class="ext" data-tip="在自己的页面里配置|' + esc(TYPES[v.type][1]) + '视图有专属的配置项">' + I('arrow-up-right', 'i14') + '</span>' : '<button class="btn btn-ghost btn-icon btn-xs" data-menu aria-label="更多">' + I('ellipsis', 'i14') + '</button>') +
+      '<span class="sm2">' + esc(v.type === 'table' ? (Y.cfgUI.summary(c) || '无筛选') : v.type === 'board' ? '按' + (c.group === 'cat' ? '分类' : '状态') + '分列 · 拖动改字段' : v.type === 'calendar' ? '按日期铺 · 色阶 = 已确认金额' : '订阅 / 摊销 / 分期的周期') + '</span></div>';
+  });
+  $('#vl').innerHTML = h;
+}
+function renderPanel() {
+  $$('#tabs [data-t]').forEach(b => b.classList.toggle('on', b.dataset.t === tab));
+  const P = { filter: Y.cfgUI.filterPanel, group: Y.cfgUI.groupPanel, sort: Y.cfgUI.sortPanel, fields: Y.cfgUI.fieldsPanel, colors: Y.cfgUI.colorsPanel }[tab];
+  const vp = $('#vp'); vp.innerHTML = ''; vp.appendChild(P(cfg, () => { saveCfg(); G.update(); }));
+}
+function switchTo(id) {
+  const v = all().find(x => x.id === id); if (!v) return;
+  if (v.href) { location.href = v.href; return; }
+  cur = id; Y.store.set('lastView', id); cfg = Y.views.load(id); G.cfg = cfg; G.clearSel();
+  renderList(); head(); renderPanel(); G.update();
+  const el = $('.vi.on'); if (el) el.focus({ preventScroll: true });
+  Y.say('已切换到视图 ' + nameOf(v) + '，' + (Y.cfgUI.summary(cfg) || '无筛选'));
+}
+function rename(id) {
+  const el = $('.vi[data-v="' + id + '"] .nm'); const v = all().find(x => x.id === id);
+  el.innerHTML = '<input class="input ren" value="' + esc(nameOf(v)) + '" aria-label="视图名">';
+  const inp = el.querySelector('input'); inp.focus(); inp.select();
+  let done = false;
+  const fin = ok => { if (done) return; done = true; const n = inp.value.trim(); if (ok && n) { names[id] = n; Y.store.set('viewNames', names); } renderList(); head(); };
+  inp.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') fin(true); if (e.key === 'Escape') { e.preventDefault(); fin(false); } });
+  inp.addEventListener('blur', () => fin(true));
+}
+function dup(id, nm) {
+  const nid = 'c' + Date.now().toString(36); const v = all().find(x => x.id === id);
+  custom.push({ id: nid, type: 'table', name: nm || nameOf(v) + ' 副本' }); Y.store.set('customViews', custom);
+  Y.views.save(nid, JSON.parse(JSON.stringify(id === cur ? cfg : Y.views.load(id))));
+  if (order) { order.push(nid); Y.store.set('viewOrder', order); }
+  switchTo(nid); Y.toast('已新建视图「' + (nm || nameOf(v) + ' 副本') + '」，配置照抄', { icon: 'copy' });
+}
+$('#vl').addEventListener('click', e => {
+  const it = e.target.closest('.vi'); if (!it) return;
+  if (e.target.closest('[data-menu]')) {
+    const id = it.dataset.v, isCustom = custom.some(c => c.id === id);
+    const box = Y.html('<div style="width:200px"><button class="mi" data-a="rename">' + I('pencil', 'i14') + '重命名<span class="ml"><kbd>F2</kbd></span></button><button class="mi" data-a="dup">' + I('copy', 'i14') + '复制视图</button><button class="mi" data-a="reset">' + I('rotate-ccw', 'i14') + '还原默认配置</button>' + (isCustom ? '<div class="pop-sep"></div><button class="mi btn-danger" data-a="del">' + I('trash', 'i14') + '删除视图</button>' : '<div class="xs mf" style="padding:6px 8px">内置视图不能删，只能还原</div>') + '</div>');
+    box.addEventListener('click', ev => {
+      const a = ev.target.closest('[data-a]'); if (!a) return; Y.pop.close();
+      if (a.dataset.a === 'rename') rename(id);
+      if (a.dataset.a === 'dup') dup(id);
+      if (a.dataset.a === 'reset') { const old = Y.views.load(id); Y.views.reset(id); if (id === cur) { cfg = Y.views.load(id); G.cfg = cfg; renderPanel(); G.update(); } renderList(); head(); Y.undo.push('还原视图', () => { Y.views.save(id, old); if (id === cur) { cfg = old; G.cfg = cfg; renderPanel(); G.update(); } renderList(); head(); }); Y.toast('已还原默认配置', { icon: 'rotate-ccw' }); }
+      if (a.dataset.a === 'del') { const snap = custom.slice(); custom = custom.filter(c => c.id !== id); Y.store.set('customViews', custom); Y.undo.push('删除视图', () => { custom = snap; Y.store.set('customViews', custom); renderList(); }); if (cur === id) switchTo('table'); else renderList(); Y.toast('已删除视图（配置可撤销恢复）', { icon: 'trash' }); }
+    });
+    return Y.pop.open(e.target.closest('[data-menu]'), box);
+  }
+  switchTo(it.dataset.v);
+});
+$('#vl').addEventListener('dblclick', e => { const it = e.target.closest('.vi'); if (it && !all().find(v => v.id === it.dataset.v).href) rename(it.dataset.v); });
+$('#vl').addEventListener('keydown', e => {
+  const it = e.target.closest('.vi'); if (!it || e.target.closest('input')) return;
+  const items = $$('.vi'), i = items.indexOf(it);
+  if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); const n = items[Y.clamp(i + (e.key === 'ArrowDown' ? 1 : -1), 0, items.length - 1)]; n.focus(); if (!all().find(v => v.id === n.dataset.v).href) switchTo(n.dataset.v); }
+  if (e.key === 'Enter') switchTo(it.dataset.v);
+  if (e.key === 'F2') { e.preventDefault(); rename(it.dataset.v); }
+});
+Y.cfgUI.dragList($('#vl'), '.vi', (from, to) => { const ids = all().map(v => v.id); const [m] = ids.splice(from, 1); ids.splice(to, 0, m); order = ids; Y.store.set('viewOrder', order); renderList(); });
+$('#tabs').addEventListener('click', e => { const b = e.target.closest('[data-t]'); if (!b) return; tab = b.dataset.t; Y.store.set('cfgTab', tab); renderPanel(); });
+$('#saveas').onclick = () => dup(cur, Y.cfgUI.summary(cfg).split(' · ')[0] || nameOf(all().find(v => v.id === cur)) + ' 副本');
+$('#reset').onclick = () => { Y.views.reset(cur); cfg = Y.views.load(cur); G.cfg = cfg; renderList(); head(); renderPanel(); G.update(); Y.toast('已还原「' + $('#vt').textContent + '」的默认配置', { icon: 'rotate-ccw' }); };
+$('#new').onclick = e => {
+  const box = Y.html('<div style="width:260px"><div class="pop-h">新建视图 · 选类型</div>' + Object.keys(TYPES).map(t => '<button class="mi" data-nt="' + t + '">' + I(TYPES[t][0], 'i14') + TYPES[t][1] + '<span class="ml">' + (t === 'table' ? '在此配置' : '打开已有页') + '</span></button>').join('') + '<div class="pop-sep"></div><div class="xs mf" style="padding:6px 8px;line-height:17px">没有「画廊」和「表单」：流水没有封面图；表单改成了表格页的「记一笔」。</div></div>');
+  box.addEventListener('click', ev => { const b = ev.target.closest('[data-nt]'); if (!b) return; Y.pop.close(); if (b.dataset.nt === 'table') { const nid = 'c' + Date.now().toString(36); custom.push({ id: nid, type: 'table', name: '新表格视图' }); Y.store.set('customViews', custom); Y.views.save(nid, Y.views.defaults('x')); switchTo(nid); setTimeout(() => rename(nid), 60); } else location.href = BUILTIN.find(v => v.type === b.dataset.nt).href; });
+  Y.pop.open(e.currentTarget, box);
+};
+Y.cmdk.add(all().filter(v => v.type === 'table').map(v => ({ group: '视图管理', label: '切到视图：' + nameOf(v), icon: 'table', run: () => switchTo(v.id) })).concat([{ group: '视图管理', label: '另存当前配置为新视图', icon: 'copy', run: () => $('#saveas').click() }]));
+Y.KEYS.push(['↑ ↓', '在视图列表里切换'], ['F2', '重命名视图'], ['↵', '编辑单元格（预览区同表格页）']);
+cfg.density = cfg.density || 'compact';
+renderList(); head(); renderPanel(); G.render();
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

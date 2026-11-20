@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 回顾 · 3D 支出地形 · v8</title>
+<!--@KIT_CSS-->
+<style>
+/* ── 3D 支出地形：CSS 3D transform（perspective + preserve-3d），立方体的面是 DOM，浏览器负责深度排序与命中测试 ── */
+.sp{flex:1;display:flex;min-height:0}
+.vp{flex:1;min-width:0;position:relative;overflow:hidden;cursor:grab;outline:none;touch-action:none;user-select:none;-webkit-user-select:none}
+.vp:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--ring) 70%,transparent)}
+.vp.dragging{cursor:grabbing}
+.stage{position:absolute;inset:0;perspective:2400px;perspective-origin:50% 40%}
+.world{position:absolute;left:50%;top:47%;width:0;height:0;transform-style:preserve-3d}
+.world>*{position:absolute;left:0;top:0;transform-origin:0 0}
+.bar{transform-style:preserve-3d;width:0;height:0}
+.bar>.f{position:absolute;left:0;top:0;transform-origin:0 0;backface-visibility:hidden;-webkit-backface-visibility:hidden;transition:opacity .15s}
+/* 明度台阶：顶面 = 色阶本色（俯视即热力图），正面压暗 12%，侧面压暗 26%；暗色下压暗更多 */
+.bar>.tp{background:var(--bar);box-shadow:inset 0 0 0 .5px rgb(0 0 0/.12)}
+.bar>.fr{background:color-mix(in oklab,var(--bar),#000 12%)}
+.bar>.lf,.bar>.rt{background:color-mix(in oklab,var(--bar),#000 26%)}
+html.dark .bar>.fr{background:color-mix(in oklab,var(--bar),#000 24%)}
+html.dark .bar>.lf,html.dark .bar>.rt{background:color-mix(in oklab,var(--bar),#000 42%)}
+html.dark .bar>.tp{box-shadow:inset 0 0 0 .5px rgb(255 255 255/.14)}
+/* 11 月不完整：半透明 + 虚线描边 */
+.bar.partial>.f{background:color-mix(in oklab,var(--bar) 30%,transparent)!important;outline:1px dashed var(--c2);outline-offset:-1px}
+.bar.sel{--bar:color-mix(in oklab,var(--c4) 72%,var(--h1))!important}
+.bar.hot{--bar:var(--c4)!important}
+.world.hovering .bar:not(.rc)>.f{opacity:.22}
+.world.hovering .bar.rc:not(.hot)>.f{opacity:.9}
+.bar.pulse>.f{animation:pulse 1.1s ease 2}
+@keyframes pulse{50%{opacity:.25}}
+.floor{background:color-mix(in oklab,var(--background) 88%,var(--muted));border:1px solid var(--border);backface-visibility:hidden}
+.floor .gl{position:absolute;background:var(--border)}
+.tile{position:absolute;border-radius:2px}
+.tile.zero{border:1px solid var(--ring)}
+.tile.zero.part{border-style:dashed}
+.tile.gap{border:1px dashed var(--state-warning);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Cpath d='M-1 7L7 -1' stroke='%23D97706' stroke-width='1' opacity='.7'/%3E%3C/svg%3E")}
+.tile.hot{outline:2px solid var(--c4);outline-offset:1px}
+.wall{backface-visibility:hidden;background:color-mix(in oklab,var(--muted) 45%,transparent);border:1px solid var(--border)}
+.wall .gl{position:absolute;left:0;right:0;height:1px;background:var(--border)}
+.wall .gl.z{background:var(--ring);opacity:.6}
+.lbl{white-space:nowrap;font-size:12px;line-height:16px;color:var(--muted-foreground);pointer-events:none;transition:opacity .2s;font-variant-numeric:tabular-nums}
+.lbl.cat{color:var(--foreground);font-weight:500;pointer-events:auto;cursor:pointer;padding:2px 6px;border-radius:6px}
+.lbl.cat:hover{background:var(--muted)}
+.lbl.cat.on{background:var(--c4);color:#fff}
+.lbl.gapl{color:var(--state-warning);font-weight:500;font-size:11px}
+.lbl.mon.part{color:var(--foreground)}
+.lbl.off{opacity:0!important;pointer-events:none!important}
+.vp-ov{position:absolute;z-index:2;font-size:12px;line-height:18px;color:var(--muted-foreground);pointer-events:none}
+.vp-legend{left:16px;bottom:14px;display:flex;flex-direction:column;gap:5px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:color-mix(in oklab,var(--background) 88%,transparent);pointer-events:auto}
+.lg{display:flex;align-items:center;gap:8px}
+.lg i{display:inline-block;flex:none}
+.lg i.ramp{display:flex}
+.ramp{width:64px;height:8px;border-radius:2px;display:flex;overflow:hidden}
+.ramp span{flex:1}
+.sw-part{width:14px;height:12px;border:1px dashed var(--c2);background:color-mix(in oklab,var(--h3) 30%,transparent)}
+.sw-gap{width:14px;height:12px;border:1px dashed var(--state-warning);background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='6' height='6'%3E%3Cpath d='M-1 7L7 -1' stroke='%23D97706' stroke-width='1' opacity='.7'/%3E%3C/svg%3E")}
+.sw-zero{width:14px;height:12px;border:1px solid var(--ring)}
+.vp-hint{right:16px;bottom:14px;text-align:right}
+.vp-hint kbd{margin:0 1px}
+.vp-top{left:16px;top:12px;display:flex;align-items:center;gap:8px;pointer-events:auto}
+.panel{width:344px;flex:none;border-left:1px solid var(--border);overflow:auto;padding:16px 16px 20px;display:flex;flex-direction:column;gap:16px}
+.p-h{display:flex;align-items:flex-start;gap:8px}
+.p-h h2{font-size:15px;font-weight:500;line-height:22px}
+.vals{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;font-size:12px;line-height:22px}
+.vals div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border)}
+.vals .m{color:var(--muted-foreground)}
+.vals .v{font-variant-numeric:tabular-nums}
+.vals .pk .v{font-weight:600}
+.peak{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:8px;text-align:left;font-size:13px}
+.peak:hover,.peak:focus-visible{background:var(--muted)}
+.peak .n{width:18px;height:18px;border-radius:5px;background:var(--muted);display:grid;place-items:center;font-size:11px;color:var(--muted-foreground);flex:none}
+.note{border:1px dashed var(--ring);border-radius:8px;padding:10px 12px;font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.note b{color:var(--foreground);font-weight:500}
+.tblwrap{position:absolute;inset:0;overflow:auto;padding:16px;background:var(--background)}
+.mtx{border-collapse:collapse;font-size:12px;width:100%}
+.mtx th,.mtx td{height:34px;padding:0 8px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.mtx th{font-weight:500;color:var(--muted-foreground);position:sticky;top:0;background:var(--background);z-index:1}
+.mtx th:first-child,.mtx td:first-child{text-align:left;position:sticky;left:0;background:var(--background)}
+.mtx tbody tr{cursor:pointer}
+.mtx tbody tr:hover td,.mtx tbody tr.on td{background:var(--muted)}
+.mtx td.mx{font-weight:600}
+.mtx td.gap{color:var(--state-warning)}
+.mtx td.part,.mtx th.part{color:var(--muted-foreground);font-style:italic}
+.slice text{font-size:11px;fill:var(--muted-foreground);font-variant-numeric:tabular-nums}
+.slice .hb:hover{fill:var(--c4)}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(function () {
+'use strict';
+const Y = window.Y, I = Y.icon, esc = Y.esc, $ = Y.$, $$ = Y.$$;
+const { main, tbar } = Y.shell({ nav: 'review', page: '3d-spend', crumbs: ['回顾', '3D · 支出地形'], tabs: false });
+
+/* ───────── 数据：12 个月 × 分类，整数分。9–11 月直接由账本里「已确认且不晚于今天」的记录汇总（与表格/看板同一批数据）；
+   2025-12～2026-08 是生成的历史月（同为演示数据）。null = 缺口（数据没进来，不补）；0 = 真实为 0。 */
+const MONTHS = []; for (let m = '2025-12-01'; MONTHS.length < 12; m = Y.addMonths(m, 1)) MONTHS.push(m.slice(0, 7));
+const PARTIAL = '2026-11', LEDGER_FROM = '2026-09';
+const ROWS_ALL = ['居住', '购物', '餐饮', '交通', '家庭', '健康', '其他', '未归类', '软件', '订阅', '云服务']; /* 后 → 前：大的放后面，不挡小的 */
+const val = {}; ROWS_ALL.forEach(c => (val[c] = {}));
+MONTHS.filter(m => m >= LEDGER_FROM).forEach(m => ROWS_ALL.forEach(c => (val[c][m] = 0)));
+Y.db.all.forEach(r => { if (!Y.countable(r)) return; const ym = Y.ym(r.date); if (ym < LEDGER_FROM || ym > PARTIAL) return; const c = r.cat || '未归类'; val[c][ym] += r.amount; });
+const R = Y.rng(1207);
+const jit = (c, k = .12) => Math.round(c * (1 + (R() * 2 - 1) * k));
+const SEASON = {
+  餐饮: { '2025-12': 1.25, '2026-01': 1.1, '2026-02': 1.65, '2026-05': 1.12, '2026-08': 1.15 },
+  交通: { '2026-02': 3.1, '2026-05': 1.6, '2026-07': 1.2, '2026-08': 1.35 },
+  购物: { '2025-12': 1.45, '2026-02': 1.3, '2026-03': .8, '2026-06': 2.2 },
+  家庭: { '2026-01': 1.45, '2026-02': 1.35, '2026-07': 1.3, '2026-08': 1.35 },
+  其他: { '2026-02': 6 }, 健康: { '2026-03': 2.2 }
+};
+const NOTE = {}; /* 单格说明（tooltip / 切片里都会出现） */
+MONTHS.filter(m => m < LEDGER_FROM).forEach(m => {
+  const s = c => (SEASON[c] && SEASON[c][m]) || 1;
+  val['居住'][m] = 420000;
+  val['餐饮'][m] = jit(88000 * s('餐饮'));
+  val['交通'][m] = m === '2026-04' ? null : jit(52000 * s('交通'));
+  val['购物'][m] = jit(150000 * s('购物')) + (m >= '2026-06' ? 83325 : 0);
+  val['健康'][m] = jit(15000 * s('健康'), .3) + (m === '2026-07' ? 240000 : 0);
+  val['家庭'][m] = jit(33000 * s('家庭'));
+  val['其他'][m] = jit(6000 * s('其他'), .3);
+  val['未归类'][m] = jit(4500, .5);
+  val['订阅'][m] = Y.SUBS.filter(x => x.cat === '订阅' && x.since.slice(0, 7) <= m && (!x.endAt || x.endAt.slice(0, 7) >= m)).reduce((a, x) => a + x.amount, 0);
+  val['软件'][m] = 6800 + Math.round(R() * 4000);
+  val['云服务'][m] = m >= '2026-02' ? 8800 : 0; /* 腾讯云 2 月才开：之前是真实的 0，不是缺口 */
+});
+NOTE['交通|2026-04'] = '缺口：4 月 ETC/加油卡账单没导入，这一格不知道是多少，不补';
+NOTE['交通|2026-02'] = '春节往返车票';
+NOTE['购物|2026-06'] = '618 + MacBook 分期首期';
+NOTE['健康|2026-07'] = '健身年卡 ¥2,400.00 一次付清（摊销见甘特视图）';
+NOTE['其他|2026-02'] = '春节人情';
+Y.db.all.forEach(r => { if (Y.countable(r) && r.plan && r.amount >= 50000) { const k = (r.cat || '未归类') + '|' + Y.ym(r.date); NOTE[k] = '含' + r.merchant + ' ' + Y.yuan(r.amount, true) + '，一次付清（摊销见甘特视图）'; } });
+NOTE['云服务|2025-12'] = NOTE['云服务|2026-01'] = '真实为 0：腾讯云 2026-02 才开始扣费';
+const monLabel = m => (m === '2025-12' || m === '2026-01' ? m.slice(2, 4) + '年' : '') + (+m.slice(5)) + '月';
+const monLong = m => m.slice(0, 4) + ' 年 ' + (+m.slice(5)) + ' 月';
+const complete = m => m !== PARTIAL;
+const median = a => { const s = a.slice().sort((x, y) => x - y); const k = s.length >> 1; return s.length % 2 ? s[k] : (s[k - 1] + s[k]) / 2; };
+const stats = {};
+ROWS_ALL.forEach(c => { const v = MONTHS.filter(complete).map(m => val[c][m]).filter(x => x != null); stats[c] = { mean: v.reduce((a, b) => a + b, 0) / v.length, med: median(v), n: v.length, sum: v.reduce((a, b) => a + b, 0) }; });
+
+/* ───────── 场景几何（世界坐标：x = 月，z = 分类，y 向上为负） */
+const PX = 52, PZ = 44, BW = 32, BD = 28, H = 250;
+let rows, D, W = MONTHS.length * PX, max, ticks;
+let showHousing = Y.store.get('3d.housing', false), sel = Y.store.get('3d.sel', '餐饮'), mode = '3d';
+const PRESETS = { iso: { yaw: -32, el: 28, s: 1 }, top: { yaw: 0, el: 90, s: 1.06 }, front: { yaw: 0, el: 0, s: 1 }, side: { yaw: 90, el: 0, s: 1.08 } };
+const cam = Object.assign({}, PRESETS.iso);
+let labels = [], anim = 0, hot = null;
+
+main.innerHTML = `<div class="sp">
+  <section class="vp" id="vp" tabindex="0" aria-label="3D 支出地形：拖拽或方向键旋转，滚轮或加减号缩放，点柱子看 2D 切片；同样的数在「表格」里">
+    <div class="stage"><div class="world" id="world"></div></div>
+    <div class="vp-ov vp-top" id="vptop"></div>
+    <div class="vp-ov vp-legend" id="legend"></div>
+    <div class="vp-ov vp-hint">${I('move', 'i12')} 拖拽旋转 · 滚轮缩放 · 点柱子看切片<br><kbd>←</kbd><kbd>→</kbd><kbd>↑</kbd><kbd>↓</kbd> 旋转 <kbd>+</kbd><kbd>−</kbd> 缩放 <kbd>1</kbd>–<kbd>4</kbd> 视角 <kbd>0</kbd> 复位</div>
+    <div class="tblwrap hide" id="tblwrap"></div>
+  </section>
+  <aside class="panel" id="panel" aria-label="2D 切片"></aside>
+</div>`;
+const vp = $('#vp'), world = $('#world'), panel = $('#panel');
+
+tbar.innerHTML = `
+  <div class="seg" role="group" aria-label="视角">
+    <button data-p="iso" data-tip="等轴 3D|总览：哪里有峰（1）">${I('box', 'i14')}等轴 3D</button>
+    <button data-p="top" data-tip="俯视 = 热力图|只看顶面颜色，月 × 类一眼扫完（2）">${I('table', 'i14')}俯视 = 热力图</button>
+    <button data-p="front" data-tip="正视 = 按月|每个月最高的那类（3）">${I('chart-column', 'i14')}正视 = 按月</button>
+    <button data-p="side" data-tip="侧视 = 按分类|每类全年的最高点（4）">${I('layers', 'i14')}侧视 = 按分类</button>
+  </div>
+  <button class="btn btn-ghost btn-icon" data-z="out" aria-label="缩小" data-tip="缩小|− 或滚轮">${I('chevron-down')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="in" aria-label="放大" data-tip="放大|+ 或滚轮">${I('chevron-up')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="reset" aria-label="复位视角" data-tip="复位视角|0">${I('rotate-ccw')}</button>
+  <div class="vsep" style="margin:0 6px"></div>
+  <label class="btn btn-ghost" style="gap:8px" data-tip="居住是每月固定 ¥4,200.00 的一堵墙|不影响比例尺，但会抢走找峰值的注意力，默认不放进地形"><input type="checkbox" class="sw" id="housing">含居住</label>
+  <div class="seg" role="group" aria-label="呈现"><button data-m="3d">${I('box', 'i14')}3D</button><button data-m="table">${I('table', 'i14')}数据表</button></div>
+  <span class="ml row xs mf" style="gap:6px">${I('info', 'i14')}<span><b class="fm" style="color:var(--foreground)">3D 只用来找峰值；读数请看右侧 2D 切片</b></span></span>`;
+$('#housing').checked = showHousing;
+
+/* ───────── 构建场景（只在数据/行变化时重建；旋转只改 transform） */
+function niceStep(mx) { const raw = mx / 4, p = Math.pow(10, Math.floor(Math.log10(raw))); const n = raw / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; }
+function build() {
+  rows = showHousing ? ROWS_ALL : ROWS_ALL.slice(1);
+  D = rows.length * PZ;
+  max = Math.max(...rows.flatMap(c => MONTHS.map(m => val[c][m] || 0)));
+  const step = niceStep(max / 100) * 100; ticks = []; for (let t = step; t <= max; t += step) ticks.push(t);
+  const hOf = v => v / max * H;
+  let h = '';
+  /* 地面：网格线与「0 / 缺口」格子都画在地面这张平面里（同一平面不打架） */
+  let fl = '';
+  for (let i = 0; i <= MONTHS.length; i++) fl += `<i class="gl" style="left:${i * PX}px;top:0;width:1px;height:${D}px"></i>`;
+  for (let j = 0; j <= rows.length; j++) fl += `<i class="gl" style="top:${j * PZ}px;left:0;height:1px;width:${W}px"></i>`;
+  rows.forEach((c, j) => MONTHS.forEach((m, i) => {
+    const v = val[c][m];
+    if (v === 0 || v == null) fl += `<i class="tile ${v == null ? 'gap' : 'zero'}${m === PARTIAL ? ' part' : ''}" data-r="${j}" data-c="${i}" style="left:${i * PX + (PX - BW) / 2}px;top:${j * PZ + (PZ - BD) / 2}px;width:${BW}px;height:${BD}px"></i>`;
+  }));
+  h += `<div class="floor" style="width:${W}px;height:${D}px;transform:translate3d(${-W / 2}px,0,${-D / 2}px) rotateX(90deg)">${fl}</div>`;
+  /* 三面墙：背面 + 左右；墙的正面朝内，背面隐藏 → 永远只看到远处那两面 */
+  const WH = H + 24;
+  const wallLines = len => ticks.map(t => `<i class="gl" style="top:${WH - hOf(t)}px"></i>`).join('');
+  h += `<div class="wall" style="width:${W}px;height:${WH}px;transform:translate3d(${-W / 2}px,${-WH}px,${-D / 2}px)">${wallLines()}</div>`;
+  h += `<div class="wall" style="width:${D}px;height:${WH}px;transform:translate3d(${-W / 2}px,${-WH}px,${D / 2}px) rotateY(90deg)">${wallLines()}</div>`;
+  h += `<div class="wall" style="width:${D}px;height:${WH}px;transform:translate3d(${W / 2}px,${-WH}px,${-D / 2}px) rotateY(-90deg)">${wallLines()}</div>`;
+  /* 柱子：前、左、右、顶四个面（相机永远在地面以上、偏航 ≤ 90°，底面和背面看不到，不画） */
+  rows.forEach((c, j) => MONTHS.forEach((m, i) => {
+    const v = val[c][m]; if (!v) return;
+    const bh = Math.max(2, hOf(v)), cx = -W / 2 + i * PX + PX / 2, cz = -D / 2 + j * PZ + PZ / 2;
+    const p = Math.round(Math.sqrt(v / max) * 100); /* 色阶按 √ 走：小类也有可分辨的明度；高度仍是线性 */
+    h += `<div class="bar${m === PARTIAL ? ' partial' : ''}${c === sel ? ' sel' : ''}" data-r="${j}" data-c="${i}" style="--bar:color-mix(in oklab,var(--h4) ${p}%,var(--h1));transform:translate3d(${cx}px,0,${cz}px)">` +
+      `<div class="f fr" style="width:${BW}px;height:${bh}px;transform:translate3d(${-BW / 2}px,${-bh}px,${BD / 2}px)"></div>` +
+      `<div class="f rt" style="width:${BD}px;height:${bh}px;transform:translate3d(${BW / 2}px,${-bh}px,${BD / 2}px) rotateY(90deg)"></div>` +
+      `<div class="f lf" style="width:${BD}px;height:${bh}px;transform:translate3d(${-BW / 2}px,${-bh}px,${-BD / 2}px) rotateY(-90deg)"></div>` +
+      `<div class="f tp" style="width:${BW}px;height:${BD}px;transform:translate3d(${-BW / 2}px,${-bh}px,${-BD / 2}px) rotateX(90deg)"></div></div>`;
+  }));
+  /* 公告板标签：始终正对镜头（反向旋转），不会镜像 */
+  labels = [];
+  const L = (kind, text, x, y, z, extra) => { labels.push({ kind, x, y, z }); return `<div class="lbl ${kind}${extra || ''}" data-li="${labels.length - 1}">${text}</div>`; };
+  MONTHS.forEach((m, i) => (h += L('mon', (+m.slice(5)) + '月' + (m === PARTIAL ? '*' : ''), -W / 2 + i * PX + PX / 2, 0, D / 2 + 20, m === PARTIAL ? ' part' : '')));
+  rows.forEach((c, j) => (h += L('cat', esc(c), 0, -2, -D / 2 + j * PZ + PZ / 2, c === sel ? ' on' : '').replace('class="lbl cat', 'data-cat="' + esc(c) + '" class="lbl cat')));
+  ticks.forEach(t => (h += L('tick', Y.yuanShort(t), 0, -hOf(t), -D / 2)));
+  rows.forEach((c, j) => MONTHS.forEach((m, i) => { if (val[c][m] == null) h += L('gapl', '缺口', -W / 2 + i * PX + PX / 2, -14, -D / 2 + j * PZ + PZ / 2); }));
+  world.innerHTML = h;
+  labels.forEach((l, k) => (l.el = world.querySelector('[data-li="' + k + '"]')));
+  apply();
+  renderLegend();
+}
+
+/* ───────── 相机：world = translate · scale · rotateX(−仰角) · rotateY(偏航)；标签 = 反向旋转（公告板） */
+const rad = d => d * Math.PI / 180;
+function apply() {
+  const { yaw, el, s } = cam;
+  const ty = s * (H / 2) * Math.cos(rad(el)) * .92 - (1 - Math.cos(rad(el))) * 10;
+  world.style.transform = `translate3d(0,${ty}px,0) scale3d(${s},${s},${s}) rotateX(${-el}deg) rotateY(${yaw}deg)`;
+  const bb = `rotateY(${-yaw}deg) rotateX(${el}deg) scale(${1 / s}) translate(-50%,-50%)`;
+  const zExt = Math.hypot(Math.sin(rad(yaw)), Math.sin(rad(el)) * Math.cos(rad(yaw)));
+  const xExt = Math.hypot(Math.cos(rad(yaw)), Math.sin(rad(el)) * Math.sin(rad(yaw)));
+  const yExt = Math.cos(rad(el));
+  /* 金额刻度：贴在最远的那条竖棱（两面可见墙的交线，网格线在这里汇合）外侧，沿对角线再让出 34px */
+  const cy_ = Math.cos(rad(yaw)), sy_ = Math.sin(rad(yaw));
+  const corners = [[-W / 2, -D / 2], [-W / 2, D / 2], [W / 2, -D / 2], [W / 2, D / 2]].map(([x, z]) => ({ x, z, sx: x * cy_ + z * sy_, dz: -x * sy_ + z * cy_ }));
+  if (Math.abs(yaw) > 60) corners.sort((a, b) => (Math.abs(a.sx - b.sx) > 1 ? a.sx - b.sx : b.dz - a.dz)); /* 侧视：远角会被前排柱子挡住，改用屏幕最左、离你最近的那条棱 */
+  else corners.sort((a, b) => (Math.abs(a.dz - b.dz) > 1 ? a.dz - b.dz : a.sx - b.sx));
+  const c0 = corners[0], cl = Math.hypot(c0.x, c0.z);
+  const tk = { x: c0.x + 34 * c0.x / cl, z: c0.z + 34 * c0.z / cl };
+  for (const l of labels) {
+    let x = l.x;
+    if (l.kind === 'cat') x = yaw <= 0 ? W / 2 + 44 : -W / 2 - 44;
+    let z = l.z;
+    if (l.kind === 'tick') { x = tk.x; z = tk.z; }
+    l.el.style.transform = `translate3d(${x}px,${l.y}px,${z}px) ${bb}`;
+    const off = (l.kind === 'cat' && zExt < .3) || (l.kind === 'mon' && xExt < .3) || (l.kind === 'tick' && yExt < .3) || (l.kind === 'gapl' && el > 80);
+    l.el.classList.toggle('off', off);
+  }
+  for (const k in PRESETS) { const p = PRESETS[k]; const b = tbar.querySelector('[data-p="' + k + '"]'); if (b) b.classList.toggle('on', Math.abs(p.yaw - yaw) < 1 && Math.abs(p.el - el) < 1); }
+  $('#vptop').innerHTML = `<span class="badge badge-outline tnum" style="max-width:none">2025-12 → 2026-11</span><span class="badge badge-outline tnum" style="max-width:none">偏航 ${Math.round(yaw)}° · 仰角 ${Math.round(el)}° · ${Math.round(s * 100)}%</span>`;
+}
+const ease = k => k < .5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2;
+function animateTo(t, ms = 700) {
+  cancelAnimationFrame(anim);
+  if (matchMedia('(prefers-reduced-motion: reduce)').matches) { Object.assign(cam, t); return apply(); }
+  const from = Object.assign({}, cam), t0 = performance.now();
+  const step = now => { const k = Math.min(1, (now - t0) / ms), e = ease(k); cam.yaw = from.yaw + (t.yaw - from.yaw) * e; cam.el = from.el + (t.el - from.el) * e; cam.s = from.s + (t.s - from.s) * e; apply(); if (k < 1) anim = requestAnimationFrame(step); };
+  anim = requestAnimationFrame(step);
+}
+const setPreset = k => { animateTo(PRESETS[k]); Y.say({ iso: '等轴 3D', top: '俯视，相当于热力图', front: '正视，按月', side: '侧视，按分类' }[k]); };
+const zoomBy = f => { cancelAnimationFrame(anim); cam.s = Y.clamp(cam.s * f, .55, 1.9); apply(); };
+const rotateBy = (dy, de) => { cancelAnimationFrame(anim); cam.yaw = Y.clamp(cam.yaw + dy, -90, 90); cam.el = Y.clamp(cam.el + de, 0, 90); apply(); };
+
+/* ───────── 交互：拖拽轨道（超过 4px 才算拖，之前的按下仍可当点击）、悬停高亮行列、点击下钻 */
+let drag = null;
+vp.addEventListener('pointerdown', e => {
+  if (e.button !== 0 || mode !== '3d' || e.target.closest('.vp-legend,.lbl.cat')) return;
+  drag = { x: e.clientX, y: e.clientY, yaw: cam.yaw, el: cam.el, moved: false, id: e.pointerId, down: e.target.closest('.bar,.tile') };
+  vp.focus({ preventScroll: true });
+});
+vp.addEventListener('pointermove', e => {
+  if (drag) {
+    const dx = e.clientX - drag.x, dy = e.clientY - drag.y;
+    if (!drag.moved && Math.hypot(dx, dy) > 4) { drag.moved = true; vp.setPointerCapture(drag.id); vp.classList.add('dragging'); cancelAnimationFrame(anim); setHot(null); Y.tip.hide(); }
+    if (drag.moved) { cam.yaw = Y.clamp(drag.yaw + dx * .35, -90, 90); cam.el = Y.clamp(drag.el + dy * .3, 0, 90); apply(); }
+    return;
+  }
+  if (mode !== '3d') return;
+  const b = e.target.closest('.bar,.tile');
+  if (b !== hot) setHot(b);
+  if (b) Y.tip.show(tipHTML(rows[+b.dataset.r], MONTHS[+b.dataset.c]), { x: e.clientX, y: e.clientY }); else Y.tip.hide();
+});
+const endDrag = e => {
+  if (!drag) return;
+  const d = drag; drag = null; vp.classList.remove('dragging');
+  if (d.moved) { try { vp.releasePointerCapture(d.id); } catch (er) {} return; }
+  if (d.down && e.type === 'pointerup') { selectCat(rows[+d.down.dataset.r], +d.down.dataset.c); }
+};
+vp.addEventListener('pointerup', endDrag);
+vp.addEventListener('pointercancel', endDrag);
+vp.addEventListener('pointerleave', () => { if (!drag) { setHot(null); Y.tip.hide(); } });
+vp.addEventListener('wheel', e => { if (mode !== '3d') return; e.preventDefault(); zoomBy(e.deltaY < 0 ? 1.08 : 1 / 1.08); }, { passive: false });
+vp.addEventListener('keydown', e => {
+  if (mode !== '3d' || e.metaKey || e.ctrlKey) return;
+  const k = e.key, map = { ArrowLeft: [-5, 0], ArrowRight: [5, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+  if (map[k]) { e.preventDefault(); rotateBy(...map[k]); }
+  else if (k === '+' || k === '=') { e.preventDefault(); zoomBy(1.1); }
+  else if (k === '-' || k === '_') { e.preventDefault(); zoomBy(1 / 1.1); }
+  else if ('1234'.includes(k) && k.length === 1) { e.preventDefault(); setPreset(['iso', 'top', 'front', 'side'][+k - 1]); }
+  else if (k === '0') { e.preventDefault(); setPreset('iso'); }
+});
+world.addEventListener('click', e => { const l = e.target.closest('.lbl.cat'); if (l) selectCat(l.dataset.cat); });
+function setHot(b) {
+  hot = b;
+  world.classList.toggle('hovering', !!b);
+  const r = b ? b.dataset.r : null, c = b ? b.dataset.c : null;
+  $$('.bar,.tile', world).forEach(x => { x.classList.toggle('hot', !!b && x.dataset.r === r && x.dataset.c === c); x.classList.toggle('rc', !!b && (x.dataset.r === r || x.dataset.c === c)); });
+}
+function tipHTML(c, m) {
+  const v = val[c][m], st = stats[c], note = NOTE[c + '|' + m];
+  if (v == null) return '<b>缺口 · 不知道</b><span class="t2">' + esc(c) + ' · ' + monLong(m) + '</span><br>' + esc(note || '这一格的数据没进来，不补');
+  let s = '<b class="tnum">' + Y.yuan(v, true) + '</b><span class="t2">' + esc(c) + ' · ' + monLong(m) + '</span>';
+  if (m === PARTIAL) s += '<br>截至 11-20，不完整：不和其它月比较<br>另有支付宝 11-07～11-09 缺口';
+  else if (v === 0) s += '<br>真实为 0（没有扣费），不是缺口';
+  else if (st.med > 0) { const k = v / st.med; s += '<br>是该类完整月中位数的 ' + (k >= 10 ? Math.round(k) : k.toFixed(1)) + ' 倍'; }
+  if (note && v !== 0) s += '<br>' + esc(note);
+  return s;
+}
+tbar.addEventListener('click', e => {
+  const p = e.target.closest('[data-p]'); if (p) return setPreset(p.dataset.p);
+  const z = e.target.closest('[data-z]'); if (z) return z.dataset.z === 'reset' ? setPreset('iso') : zoomBy(z.dataset.z === 'in' ? 1.12 : 1 / 1.12);
+  const md = e.target.closest('[data-m]'); if (md) setMode(md.dataset.m);
+});
+$('#housing').addEventListener('change', e => { showHousing = e.target.checked; Y.store.set('3d.housing', showHousing); if (!showHousing && sel === '居住') sel = '餐饮'; build(); renderPanel(); if (mode === 'table') renderTable(); Y.toast(showHousing ? '已放入居住（每月固定 ¥4,200.00）' : '已移出居住：地形只看会波动的支出', { icon: 'layers' }); });
+
+/* ───────── 下钻：选中一类 → 右侧 2D 切片（精确读数） */
+function selectCat(c, pulseCol) {
+  sel = c; Y.store.set('3d.sel', c);
+  $$('.bar', world).forEach(b => b.classList.toggle('sel', rows[+b.dataset.r] === c));
+  $$('.lbl.cat', world).forEach(l => l.classList.toggle('on', l.dataset.cat === c));
+  if (pulseCol != null) { const b = world.querySelector('.bar[data-r="' + rows.indexOf(c) + '"][data-c="' + pulseCol + '"]'); if (b) { b.classList.remove('pulse'); void b.offsetWidth; b.classList.add('pulse'); } }
+  renderPanel(); if (mode === 'table') renderTable();
+  Y.say('已选中' + c + '，右侧显示 12 个月切片');
+}
+function barPath(x, y, w, base, r) { r = Math.min(r, w / 2, Math.max(0, base - y)); return `M${x},${base}V${y + r}Q${x},${y} ${x + r},${y}H${x + w - r}Q${x + w},${y} ${x + w},${y + r}V${base}Z`; }
+function renderPanel() {
+  const c = sel, st = stats[c];
+  const vs = MONTHS.map(m => val[c][m]);
+  const mx = Math.max(...vs.map(v => v || 0), 1), step = niceStep(mx / 100) * 100, top = Math.ceil(mx / step) * step;
+  const Wc = 312, Hc = 176, ml = 4, mt = 22, mb = 22, band = (Wc - ml * 2) / 12, bw = 14, base = Hc - mb, y = v => base - v / top * (base - mt);
+  const peakI = vs.reduce((bi, v, i) => (complete(MONTHS[i]) && v != null && v > (vs[bi] == null || !complete(MONTHS[bi]) ? -1 : vs[bi]) ? i : bi), 0);
+  let svg = `<svg class="slice" width="${Wc}" height="${Hc}" viewBox="0 0 ${Wc} ${Hc}" role="img" aria-label="${esc(c)} 12 个月已确认支出">`;
+  for (let t = 0; t <= top; t += step) svg += `<line x1="0" x2="${Wc}" y1="${y(t)}" y2="${y(t)}" stroke="var(--border)"/><text x="${Wc}" y="${y(t) - 3}" text-anchor="end">${t ? Y.yuanShort(t) : ''}</text>`;
+  vs.forEach((v, i) => {
+    const m = MONTHS[i], x = ml + i * band + (band - bw) / 2;
+    if (v == null) svg += `<rect x="${x}" y="${base - 30}" width="${bw}" height="30" rx="2" fill="none" stroke="var(--state-warning)" stroke-dasharray="3 2"/><text x="${x + bw / 2}" y="${base - 34}" text-anchor="middle" style="fill:var(--state-warning)">缺口</text>`;
+    else if (v === 0) svg += `<rect x="${x}" y="${base - 2}" width="${bw}" height="2" fill="var(--c2)"/><text x="${x + bw / 2}" y="${base - 6}" text-anchor="middle">0</text>`;
+    else if (m === PARTIAL) svg += `<path d="${barPath(x + .5, y(v), bw - 1, base, 3)}" fill="none" stroke="var(--c2)" stroke-dasharray="3 2"/>`;
+    else svg += `<path class="hb" d="${barPath(x, y(v), bw, base, 3)}" fill="${i === peakI ? 'var(--c1)' : 'var(--c3)'}"/>`;
+    svg += `<rect x="${ml + i * band}" y="${mt - 10}" width="${band}" height="${base - mt + 10}" fill="transparent" data-i="${i}" style="cursor:default"/>`;
+    svg += `<text x="${x + bw / 2}" y="${Hc - 6}" text-anchor="middle"${m === PARTIAL ? ' style="font-style:italic"' : ''}>${(+m.slice(5))}${m === PARTIAL ? '*' : ''}</text>`;
+  });
+  const pv = vs[peakI]; svg += `<text x="${ml + peakI * band + band / 2}" y="${y(pv) - 5}" text-anchor="middle" style="fill:var(--foreground);font-weight:500">${Y.yuanShort(pv)}</text>`;
+  if (st.mean > 0) svg += `<line x1="0" x2="${Wc}" y1="${y(st.mean)}" y2="${y(st.mean)}" stroke="var(--c8)" stroke-width="1.5" stroke-dasharray="4 3"/>`;
+  svg += '</svg>';
+  const ratio = st.med > 0 ? pv / st.med : 0;
+  const peaks = [];
+  rows.forEach(cc => MONTHS.forEach((m, i) => { const v = val[cc][m]; if (v && stats[cc].med > 0 && complete(m)) peaks.push({ c: cc, m, i, v, k: v / stats[cc].med }); }));
+  peaks.sort((a, b) => b.k - a.k);
+  panel.innerHTML = `
+    <div class="p-h"><div class="grow"><h2>2D 切片 · ${esc(c)}</h2><div class="xs mf">12 个月已确认支出（演示数据）· 点任意柱子或左侧分类名切换</div></div>
+      <span class="badge badge-outline">${I('chart-column')}精确读数</span></div>
+    <div>${svg}<div class="row xs mf" style="gap:14px;margin-top:4px"><span class="row" style="gap:6px"><svg width="18" height="4"><line x1="0" x2="18" y1="2" y2="2" stroke="var(--c8)" stroke-width="1.5" stroke-dasharray="4 3"/></svg>完整月均 ${Y.yuan(Math.round(st.mean), true)}</span><span class="row" style="gap:6px"><svg width="12" height="10"><rect x=".5" y=".5" width="11" height="9" rx="1.5" fill="none" stroke="var(--c2)" stroke-dasharray="3 2"/></svg>11 月不完整</span><span class="row" style="gap:6px"><svg width="12" height="10"><rect width="12" height="10" rx="1.5" fill="var(--c1)"/></svg>峰值月</span></div></div>
+    <div class="vals">${MONTHS.map((m, i) => { const v = vs[i]; return `<div class="${i === peakI ? 'pk' : ''}"><span class="m">${monLabel(m)}${m === PARTIAL ? '（至 20 日）' : ''}</span><span class="v${v == null ? ' t-warn' : ''}">${v == null ? '缺口' : Y.yuan(v)}</span></div>`; }).join('')}</div>
+    <div class="sm">${st.n} 个完整月均 <b class="fm tnum">${Y.yuan(Math.round(st.mean), true)}</b>；峰值 ${monLong(MONTHS[peakI])} <b class="fm tnum">${Y.yuan(pv, true)}</b>${ratio >= 1.3 ? '，是中位数的 ' + ratio.toFixed(1) + ' 倍' : '，全年平稳'}。${val[c][PARTIAL] != null ? '11 月截至 20 日 ' + Y.yuan(val[c][PARTIAL], true) + '，不参与比较。' : ''}${MONTHS.some(m => val[c][m] == null) ? '<span class="t-warn">有缺口的月份不进均值，也不补。</span>' : ''}</div>
+    <div><div class="sec-t">${I('trending-up', 'i12')}异常峰值 · 按「比该类中位数高几倍」排</div>
+      ${peaks.slice(0, 3).map((p, n) => `<button class="peak" data-pc="${esc(p.c)}" data-pi="${p.i}"><span class="n">${n + 1}</span><span class="grow ell">${esc(p.c)} · ${monLong(p.m)}<span class="xs mf"> ${esc(NOTE[p.c + '|' + p.m] || '')}</span></span><span class="tnum fm">${p.k.toFixed(1)}×</span></button>`).join('')}</div>
+    <div class="note"><b>何时不用 3D</b><br>要读准确数、要比相邻两格、或者数据只有一个维度（现金流瀑布、单条趋势）时，一律用 2D。这里是「月 × 类」两个类别轴 + 一个量，任务是先找峰再读数，才用 3D，而且随时能压平成俯视热力图。</div>`;
+  const svgEl = panel.querySelector('svg');
+  svgEl.addEventListener('pointermove', e => { const t = e.target.closest('[data-i]'); if (!t) return Y.tip.hide(); const i = +t.dataset.i; Y.tip.show(tipHTML(c, MONTHS[i]), { x: e.clientX, y: e.clientY }); });
+  svgEl.addEventListener('pointerleave', () => Y.tip.hide());
+  panel.querySelectorAll('.peak').forEach(b => b.addEventListener('click', () => selectCat(b.dataset.pc, +b.dataset.pi)));
+}
+function renderLegend() {
+  $('#legend').innerHTML = `
+    <div class="lg"><i class="ramp">${[10, 30, 50, 70, 90].map(p => `<span style="background:color-mix(in oklab,var(--h4) ${p}%,var(--h1))"></span>`).join('')}</i>高度 = 当月已确认支出；颜色同高度（俯视即热力图）</div>
+    <div class="lg"><i class="sw-part"></i>11 月*：截至 11-20，不完整，不比较</div>
+    <div class="lg"><i class="sw-gap"></i>缺口：数据没进来，不补</div>
+    <div class="lg"><i class="sw-zero"></i>空格：真实为 0（没有扣费）</div>
+    <div class="lg xs" style="color:var(--muted-foreground)">${showHousing ? '含居住（固定 ¥4,200.00/月）' : '未含居住（固定 ¥4,200.00/月）· 工具栏可放入'} · 比例尺最高 ${Y.yuan(max, true)}</div>`;
+}
+/* ───────── 数据表：同一份矩阵，键盘与读屏可达 */
+function setMode(m) {
+  mode = m; tbar.querySelectorAll('[data-m]').forEach(b => b.classList.toggle('on', b.dataset.m === m));
+  $('#tblwrap').classList.toggle('hide', m !== 'table');
+  $('.stage').classList.toggle('hide', m === 'table'); $('#legend').classList.toggle('hide', m === 'table'); $('.vp-hint').classList.toggle('hide', m === 'table'); $('#vptop').classList.toggle('hide', m === 'table');
+  tbar.querySelectorAll('[data-p],[data-z]').forEach(b => (b.disabled = m === 'table'));
+  vp.style.cursor = m === 'table' ? 'default' : '';
+  if (m === 'table') renderTable();
+}
+function renderTable() {
+  const tw = $('#tblwrap');
+  tw.innerHTML = `<table class="mtx"><caption class="sr">月 × 分类 已确认支出（元）</caption><thead><tr><th>分类</th>${MONTHS.map(m => `<th class="${m === PARTIAL ? 'part' : ''}">${monLabel(m)}${m === PARTIAL ? '*' : ''}</th>`).join('')}<th>完整月合计</th></tr></thead><tbody>${rows.map(c => {
+    const mx = Math.max(...MONTHS.filter(complete).map(m => val[c][m] || 0));
+    return `<tr tabindex="0" data-cat="${esc(c)}" class="${c === sel ? 'on' : ''}"><td>${esc(c)}</td>${MONTHS.map(m => { const v = val[c][m]; return `<td class="${v == null ? 'gap' : ''}${m === PARTIAL ? ' part' : ''}${v === mx && complete(m) && v ? ' mx' : ''}">${v == null ? '缺口' : Y.yuan(v)}</td>`; }).join('')}<td class="fm">${Y.yuan(stats[c].sum)}</td></tr>`;
+  }).join('')}</tbody></table>
+  <p class="xs mf" style="margin-top:10px">* 11 月截至 11-20，不完整，不计入「完整月合计」。缺口不补、不进合计。粗体 = 该类全年最高的完整月。回车或点击一行 = 在右侧看切片。</p>`;
+  tw.querySelectorAll('tbody tr').forEach(tr => { tr.addEventListener('click', () => selectCat(tr.dataset.cat)); tr.addEventListener('keydown', e => { if (e.key === 'Enter') selectCat(tr.dataset.cat); }); });
+}
+
+Y.cmdk.add([
+  { group: '3D 支出地形', label: '视角：等轴 3D', icon: 'box', kbd: '1', run: () => setPreset('iso') },
+  { group: '3D 支出地形', label: '视角：俯视 = 热力图', icon: 'table', kbd: '2', run: () => setPreset('top') },
+  { group: '3D 支出地形', label: '视角：正视 = 按月', icon: 'chart-column', kbd: '3', run: () => setPreset('front') },
+  { group: '3D 支出地形', label: '视角：侧视 = 按分类', icon: 'layers', kbd: '4', run: () => setPreset('side') },
+  { group: '3D 支出地形', label: '切换 3D / 数据表', icon: 'table', run: () => setMode(mode === '3d' ? 'table' : '3d') },
+  { group: '3D 支出地形', label: '放入 / 移出居住', icon: 'layers', run: () => $('#housing').click() }
+].concat(ROWS_ALL.map(c => ({ group: '3D 支出地形', label: '看切片：' + c, icon: 'chart-column', kw: 'slice', run: () => selectCat(c) }))));
+Y.KEYS.push(['← → ↑ ↓', '旋转视角（先点一下图）'], ['+ −', '缩放'], ['1 2 3 4', '等轴 / 俯视 / 正视 / 侧视'], ['0', '复位视角']);
+
+if (!ROWS_ALL.includes(sel) || (!showHousing && sel === '居住')) sel = '餐饮';
+build();
+setMode(Y.param('mode') === 'table' ? 'table' : '3d');
+renderPanel();
+const pv = Y.param('view'); if (pv && PRESETS[pv]) { Object.assign(cam, PRESETS[pv]); apply(); }
+window.__ready = true;
+})();
+</script>
+</body>
+</html>
