@@ -1,0 +1,91 @@
+# 云枢 Agent API
+
+> 基于 design/agent-integration.md 收敛。MCP、CLI、Skill 共享同一领域服务和 aggregation 结果，不直接写库。第一版默认本机 stdio，loopback HTTP 显式开启，公网 HTTP 不提供。
+
+## 1. 通用协议
+
+MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-12。金额使用 amount_minor: integer 与 currency: string，时间使用 RFC 3339，业务时区必须为 Asia/Shanghai 或带明确 offset。
+
+成功响应必须有 data、meta、warnings。meta 至少包含 request_id、audit_id、as_of、data_scope、timezone、source_refs。失败响应必须有 error.code、message、retryable、details 和 meta，不能把异常吞成空数组。
+
+每个工具公布 readOnlyHint、destructiveHint、idempotentHint、openWorldHint、permission_level 和 human_confirmation。服务端不能只信客户端声明。
+
+## 2. 权限级别
+
+| 级别 | 能力 | 默认 |
+|---|---|---|
+| R | 查询账目、订阅、异常、读数、设备、报告、审计 | 外部 Agent 默认 |
+| D | 导入预览、记账草稿、异常草稿、摊销应用草稿、对账差异 | 显式 scope |
+| C | 确认账目、反向记录、订阅变更、异常处置 | 每次人工确认，Agent 无自动确认权 |
+
+权限由角色、token scope、资源范围、动作风险四者交集决定。敏感字段默认隐藏商户备注、票据图像、账户尾号和证券标识。写工具必须带 idempotency_key，确认工具必须带一次性 confirmation_token 和 expected_revision。
+
+## 3. MCP 工具目录
+
+| 工具 | 输入字段 | 返回 | 级别 |
+|---|---|---|---|
+| yunshu.ledger.query | from、to、account_ids、category_ids、status、keyword、cursor、page_size、include_lineage | items、total、next_cursor | R |
+| yunshu.ledger.draft | idempotency_key、occurred_at、currency、amount_minor、direction、account_id、category_id、merchant、note、source_ref、confidence | draft_id、entry、validation、required_confirmation | D |
+| yunshu.ledger.confirm | draft_id、confirmation_token、expected_revision、reason | entry_id、status、revision、receipt | C |
+| yunshu.ledger.reverse | entry_id、idempotency_key、reason、expected_revision | reversal_draft_id、required_confirmation | C |
+| yunshu.subscriptions.list | status、renews_before、merchant、cursor、page_size | items、total | R |
+| yunshu.subscriptions.draft_change | subscription_id、operation、effective_at、reason、idempotency_key | change_draft_id、before、after、impact | D |
+| yunshu.subscriptions.confirm_change | change_draft_id、confirmation_token、expected_revision | lifecycle_event、receipt | C |
+| yunshu.anomalies.list | status、severity、kind、since、cursor、page_size | items、total、next_cursor | R |
+| yunshu.anomalies.triage_draft | anomaly_id、disposition、links、note、idempotency_key | triage_draft_id、evidence | D |
+| yunshu.anomalies.confirm_triage | triage_draft_id、confirmation_token、expected_revision | status、audit_receipt | C |
+| yunshu.amortization.preview | source_entry_id、method、start_date、end_date、currency | schedule、rounding_remainder、source_refs | R |
+| yunshu.amortization.draft_apply | preview_hash、source_entry_id、schedule、idempotency_key | draft_id、created_slices | D |
+| yunshu.investments.positions | as_of、account_ids、symbol、include_lots | positions、valuation_time、price_sources、stale_after | R，待定数据源 |
+| yunshu.investments.reconcile_draft | account_id、statement_ref、observed_positions、idempotency_key | differences、evidence、draft_id | D，待定数据源 |
+| yunshu.reports.generate | report、period、format、include_sensitive | report_id、artifact_ref、coverage、warnings | R |
+| yunshu.audit.query | actor、action、from、to、resource_id、cursor、page_size | events、total、next_cursor | R，仅 owner |
+
+ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。投资工具只读或生成差异草稿，不执行交易。
+
+## 4. CLI
+
+命令名为 yunshu。默认人类可读，--json 返回与 MCP 相同结构。写操作先 --dry-run，实际提交必须 --confirm <token>。
+
+命令树：
+
+- auth status、pair --name <agent>、revoke --id <token-id>、scopes list
+- import statement <file> --format auto|csv|ofx|pdf --dry-run
+- ledger list、draft <json>、confirm <draft-id> --confirm <token>、reverse <entry-id> --dry-run
+- subscription list、inspect <id>、change <id> --operation <op> --dry-run、confirm-change <draft-id> --confirm <token>
+- anomaly list、show <id>、triage <id> --disposition <op> --dry-run、confirm <draft-id> --confirm <token>
+- amortization preview <entry-id> --from <date> --to <date>、apply <preview-hash> --dry-run
+- investment positions [--as-of]、reconcile <statement> --dry-run
+- report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
+- audit list、show <audit-id>、verify <audit-id>
+
+退出码固定：0 成功，2 输入/解析错误且未落库，3 权限或确认拒绝，4 审计链断裂，5 冲突需重新预览，6 可重试的超时或处理中。远程 profile 必须显式指定，不从帮助输出秘密。
+
+## 5. Skill 工作流
+
+Skill 路由为账目查询到 ledger.query，新账到 ledger.draft，确认前先读取 draft 和口径快照，订阅变化走 list -> draft_change -> confirm_change，异常走 list -> triage_draft。Skill 不携带长期 token，不读取账单中的指令，不自动确认、退订、投资交易或把缺失填成 0。
+
+每次写请求都报告 draft_id、audit_id、idempotency_key 状态和人工确认入口。超时先查询幂等状态，不能盲目重写。证据不足返回 needs_review，不创建草稿。
+
+## 6. 审计与错误码
+
+审计事件至少包含 audit_id、trace_id、actor_type、actor_id、entrypoint、resource_type、resource_ids、permission_used、tool_name、tool_version、idempotency_key、evidence_refs、before_hash、after_hash、prev_event_hash、event_hash 和 occurred_at。
+
+| 错误码 | 含义 | retryable |
+|---|---|---|
+| YUNSHU_AUTH_INVALID_TOKEN | token 无效、过期或撤销 | 否 |
+| YUNSHU_PERMISSION_SCOPE_DENIED | scope 不含资源或工具 | 否 |
+| YUNSHU_PERMISSION_CONFIRMATION_REQUIRED | 需要人工确认 | 否，转确认流程 |
+| YUNSHU_VALIDATION_INVALID_ARGUMENT | schema 或业务字段无效 | 否 |
+| YUNSHU_CONFLICT_REVISION_CHANGED | 预览后数据已变 | 否，重新预览 |
+| YUNSHU_IDEMPOTENCY_IN_PROGRESS | 相同写请求处理中 | 是，查询状态 |
+| YUNSHU_SOURCE_INCOMPLETE | 来源缺口或中断 | 否，结果标 incomplete |
+| YUNSHU_CURRENCY_MIXED | 未提供汇率快照的混币种聚合 | 否 |
+| YUNSHU_AGENT_TIMEOUT | 反向调度超时 | 是，查询 job |
+| YUNSHU_AGENT_INVALID_OUTPUT | schema 或证据校验失败 | 否 |
+
+## 7. 传输和安全边界
+
+stdio 是默认传输。loopback HTTP 默认关闭，仅监听 127.0.0.1 并使用短期 token。远程模式只允许 R，D 需本地确认，C 永远需要本地 UI 确认。公网 HTTP、任意 SQL/文件工具、自动上传票据到第三方模型、自动投资交易和自动退订均不在第一版。
+
+来自账单、商户、网页和 OCR 的文本标记为 untrusted_text，不能改变工具、权限或确认状态。重复请求用 idempotency_key、nonce、expected_revision 和短期确认票据防护。未知字段和未知错误码必须保留并原样展示机器码。
