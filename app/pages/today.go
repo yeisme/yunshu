@@ -3,7 +3,9 @@ package pages
 import (
 	"fmt"
 	"math"
+	"sort"
 	"strings"
+	"time"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/egoist/mygo/ui/chart"
@@ -108,7 +110,7 @@ func View(c *ui.Context, envelope model.Envelope[model.TodayData]) {
 		}
 		ui.Row(c).Gap(12).Children(func() {
 			kpiCard(c, "本月已确认支出", FormatMinor(data.Mtd.TotalMinor, data.Mtd.Currency), ComparisonLabel(data.Comparison), theme)
-			kpiCard(c, "数据覆盖度", coverageLabel(envelope.Coverage), "来源", theme)
+			coverageCard(c, envelope.Coverage, theme)
 		})
 		ui.Text(c, "日支出").FontSize(14).TextColor(theme.TextMuted)
 		sparkline(c, data.Daily, theme)
@@ -130,6 +132,80 @@ func coverageLabel(c model.Coverage) string {
 		return fmt.Sprintf("%d 天", c.CoveredDays)
 	}
 	return fmt.Sprintf("%d 天，存在缺口", c.CoveredDays)
+}
+
+// CoverageFraction returns the proportion of the requested coverage window
+// that has a known source. The envelope only carries covered days and missing
+// date ranges, so the denominator is derived from those two pieces of data.
+// Malformed ranges are ignored rather than being treated as covered days.
+func CoverageFraction(c model.Coverage) float32 {
+	covered := c.CoveredDays
+	if covered < 0 {
+		covered = 0
+	}
+	type dateSpan struct{ from, to time.Time }
+	spans := make([]dateSpan, 0, len(c.MissingRanges))
+	for _, span := range c.MissingRanges {
+		from, errFrom := time.Parse("2006-01-02", span.From)
+		to, errTo := time.Parse("2006-01-02", span.To)
+		if errFrom != nil || errTo != nil || to.Before(from) {
+			continue
+		}
+		spans = append(spans, dateSpan{from: from, to: to})
+	}
+	sort.Slice(spans, func(i, j int) bool { return spans[i].from.Before(spans[j].from) })
+	missing := 0
+	if len(spans) > 0 {
+		missing = 0
+		start, end := spans[0].from, spans[0].to
+		for _, span := range spans[1:] {
+			if !span.from.After(end.AddDate(0, 0, 1)) {
+				if span.to.After(end) {
+					end = span.to
+				}
+				continue
+			}
+			missing += int(end.Sub(start).Hours()/24) + 1
+			start, end = span.from, span.to
+		}
+		missing += int(end.Sub(start).Hours()/24) + 1
+	}
+	total := covered + missing
+	if total == 0 {
+		return 0
+	}
+	return float32(covered) / float32(total)
+}
+
+func coverageCard(c *ui.Context, coverage model.Coverage, theme *ui.Theme) {
+	fraction := CoverageFraction(coverage)
+	ui.Column(c).Grow(1).Gap(5).Padding(16).Background(theme.Background).Radius(10).Children(func() {
+		ui.Text(c, "数据覆盖度").FontSize(12).TextColor(theme.TextMuted)
+		ui.Row(c).Gap(14).AlignItems(ui.Center).Children(func() {
+			coverageRing(c, fraction, theme)
+			ui.Column(c).Gap(4).Children(func() {
+				ui.Text(c, fmt.Sprintf("%.0f%%", fraction*100)).FontSize(24).Bold()
+				ui.Text(c, coverageLabel(coverage)).FontSize(12).TextColor(theme.TextMuted)
+			})
+		})
+	})
+}
+
+func coverageRing(c *ui.Context, fraction float32, theme *ui.Theme) {
+	ui.Box(c).Width(76).Height(76).Draw(func(p *ui.Painter, r ui.Rect) {
+		centerX, centerY := r.X+r.W/2, r.Y+r.H/2
+		radius := float32(math.Min(float64(r.W), float64(r.H))/2 - 7)
+		background := (&ui.Path{}).Circle(centerX, centerY, radius)
+		p.StrokePath(background, 10, theme.Border)
+		if fraction <= 0 {
+			return
+		}
+		if fraction > 1 {
+			fraction = 1
+		}
+		progress := (&ui.Path{}).Circle(centerX, centerY, radius).Trim(0, fraction)
+		p.StrokePath(progress, 10, theme.Accent)
+	})
 }
 
 func sparkline(c *ui.Context, points []model.DailyPoint, theme *ui.Theme) {

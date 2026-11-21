@@ -7,6 +7,22 @@ import (
 	"yunshu/app/pages"
 )
 
+func TestCoverageFractionMergesMissingRanges(t *testing.T) {
+	got := pages.CoverageFraction(model.Coverage{
+		CoveredDays: 21,
+		MissingRanges: []model.DateRange{
+			{From: "2026-11-19", To: "2026-11-21"},
+			{From: "2026-11-20", To: "2026-11-22"},
+		},
+	})
+	if got != float32(21)/25 {
+		t.Fatalf("coverage fraction = %v, want %v", got, float32(21)/25)
+	}
+	if got := pages.CoverageFraction(model.Coverage{CoveredDays: 0, MissingRanges: []model.DateRange{{From: "bad", To: "2026-11-01"}}}); got != 0 {
+		t.Fatalf("malformed coverage fraction = %v, want 0", got)
+	}
+}
+
 func TestShellDefaultsToTodayAndNavigatesAllRoutes(t *testing.T) {
 	shell := NewShell(func() model.Envelope[model.TodayData] { return model.EmptyToday() })
 	if shell.Route() != model.RouteToday {
