@@ -355,6 +355,18 @@ func TestTodayShowsPendingAndCoverage(t *testing.T) {
 
 保留 web/ 作为唯一可发布工程。webapp/ 归档后删除，不继续并行维护。归档保留它的对账向量、planner vectors、字段契约 diff 和验证脚本思路，不能把 React mock 数据当生产事实源。
 
+当前仓库状态补充：并行提交 fbdc163 已先行删除 webapp/，且没有建立 archive/yunshu-v11-webapp-reference 标签。若施工从当前 HEAD 开始，先用父提交读取迁移材料，再执行本节的对账门禁。
+
+~~~sh
+cd /Users/yeisme/workspace/yunshu
+git show fbdc163^:webapp/src/lib/aggregation.ts > web/testdata/migration/aggregation-reference.ts
+git show fbdc163^:webapp/src/lib/planner.ts > web/testdata/migration/planner-reference.ts
+git show fbdc163^:webapp/scripts/verify.mjs > web/scripts/verify-contract.mjs
+pnpm --dir web run check
+~~~
+
+如果归档标签仍需建立，应在恢复材料并完成 79/79 对账后，从包含 webapp/ 的提交创建标签。不得把当前没有 webapp/ 的 HEAD 误标为归档来源。
+
 ## D.2 迁移清单
 
 | 来源 | 迁移目标 | 验收 |
