@@ -1,0 +1,66 @@
+// 浏览器预览垫片：只在「不是 MyGo 窗口」时安装（bun run dev:web、截图）。
+// 应用里每个调用都走 window.mygo → Go；这里回放的是同一批 Go 服务真实跑出的响应（go run . snapshot），
+// 不是手写数据。界面会在顶栏标「浏览器预览」。
+import { isMyGo } from "mygo-runtime";
+
+type Json = unknown;
+interface Snapshot {
+  real: Record<string, Json>;
+  demo: Record<string, Json>;
+  "Planner.Goals": Json;
+  "BalanceSheet.Snapshot": Json;
+  "Planner.Simulate": Record<string, Record<string, Json>>;
+}
+
+export const isPreview = () => (globalThis as { mygo?: { preview?: boolean } }).mygo?.preview === true;
+
+export async function installPreviewRuntime(): Promise<void> {
+  if (isMyGo()) return;
+  const snap = (await import("./go-snapshot.json")).default as unknown as Snapshot;
+  let dataset: "real" | "demo" = "real";
+  const handlers: Record<string, (args: unknown[]) => Json> = {
+    "Workspace.Info": () => snap[dataset]["Workspace.Info"],
+    "Workspace.SetDataset": ([key]) => {
+      if (key !== "real" && key !== "demo") throw new Error(`unknown dataset "${String(key)}"`);
+      dataset = key;
+      return snap[dataset]["Workspace.Info"];
+    },
+    "Ledger.Today": () => snap[dataset]["Ledger.Today"],
+    "Ledger.Entries": () => snap[dataset]["Ledger.Entries"],
+    "Planner.Goals": () => snap["Planner.Goals"],
+    "BalanceSheet.Snapshot": () => snap["BalanceSheet.Snapshot"],
+    "Planner.Simulate": ([goal, pace]) => {
+      const grid = snap["Planner.Simulate"][String(goal)] ?? {};
+      const keys = Object.keys(grid).map(Number).sort((a, b) => a - b);
+      const want = Number(pace);
+      const near = keys.reduce((best, k) => (Math.abs(k - want) < Math.abs(best - want) ? k : best), keys[0] ?? 0);
+      return grid[String(near)];
+    },
+  };
+  const callWith = (method: string, args: unknown[]) =>
+    new Promise((resolve, reject) => {
+      const h = handlers[method];
+      if (!h) return reject(new Error(`preview: ${method} was not recorded`));
+      setTimeout(() => {
+        try {
+          resolve(structuredClone(h(args)));
+        } catch (e) {
+          reject(e);
+        }
+      }, 80);
+    });
+  const noop = () => () => {};
+  Object.assign(globalThis, {
+    mygo: {
+      preview: true,
+      callWith,
+      call: (method: string, ...args: unknown[]) => callWith(method, args),
+      on: noop,
+      once: noop,
+      platform: "browser",
+      locale: "zh-CN",
+      dir: "ltr",
+      windowActive: true,
+    },
+  });
+}
