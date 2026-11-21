@@ -24,18 +24,45 @@ func (s TodayService) Today() model.Envelope[model.TodayData] {
 }
 
 type Shell struct {
-	mu       sync.RWMutex
-	route    model.Route
-	selected int
-	today    model.Envelope[model.TodayData]
-	host     *pages.Host
-	hostErr  error
-	window   *mygo.Window
+	mu         sync.RWMutex
+	route      model.Route
+	selected   int
+	today      model.Envelope[model.TodayData]
+	provider   TodayProvider
+	uiServices ui.Services
+	refreshing bool
+	host       *pages.Host
+	hostErr    error
+	window     *mygo.Window
 }
 
 func NewShell(today TodayProvider) *Shell {
-	service := TodayService{Provider: today}
-	return &Shell{route: model.RouteToday, today: service.Today()}
+	return &Shell{route: model.RouteToday, provider: today}
+}
+
+// refreshToday coalesces requests and keeps SQLite waits off the frame thread.
+func (s *Shell) refreshToday() {
+	s.mu.Lock()
+	if s.refreshing {
+		s.mu.Unlock()
+		return
+	}
+	s.refreshing = true
+	s.mu.Unlock()
+	go func() {
+		next := (TodayService{Provider: s.provider}).Today()
+		s.mu.Lock()
+		s.today, s.refreshing = next, false
+		services := s.uiServices
+		s.mu.Unlock()
+		services.Invalidate()
+	}()
+}
+
+func (s *Shell) todaySnapshot() model.Envelope[model.TodayData] {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.today
 }
 
 func (s *Shell) Route() model.Route { s.mu.RLock(); defer s.mu.RUnlock(); return s.route }
@@ -47,6 +74,9 @@ func (s *Shell) Navigate(route model.Route) {
 			s.route, s.selected = route, i
 			s.hostErr = nil
 			s.mu.Unlock()
+			if route.IsNative() {
+				s.refreshToday()
+			}
 			if s.host != nil && !route.IsNative() {
 				err := s.host.Switch(route)
 				s.mu.Lock()
@@ -73,6 +103,9 @@ func (s *Shell) Selected() int { s.mu.RLock(); defer s.mu.RUnlock(); return s.se
 func (s *Shell) NavigationError() error { s.mu.RLock(); defer s.mu.RUnlock(); return s.hostErr }
 
 func (s *Shell) view(c *ui.Context) {
+	s.mu.Lock()
+	s.uiServices = c.Services()
+	s.mu.Unlock()
 	if c.Shortcut(0, ui.KeyDown) {
 		s.moveSelection(1)
 	}
@@ -94,7 +127,8 @@ func (s *Shell) view(c *ui.Context) {
 		ui.Column(c).Grow(1).Fill().Children(func() {
 			ui.Text(c, fmt.Sprintf("云枢  ·  %s", current.Label())).Padding(18, 24, 10, 24).FontSize(17).Bold()
 			if current.IsNative() {
-				pages.View(c, s.today)
+				ui.Button(c, "刷新账单").OnClick(s.refreshToday)
+				pages.View(c, s.todaySnapshot())
 			} else if err := s.NavigationError(); err != nil {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {
 					ui.Text(c, "页面宿主不可用").FontSize(16).Bold()

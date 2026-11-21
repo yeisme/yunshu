@@ -1,21 +1,52 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
+	"os"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"yunshu/app/model"
 	"yunshu/app/pages"
+	"yunshu/internal/store"
 )
 
 func main() {
-	shell := NewShell(nil)
-	mygo.Bind(TodayService{})
+	mygo.App.SetName(store.AppName)
+	local := &localToday{}
+	defer local.close()
+	if len(os.Args) > 1 && os.Args[1] == "today" {
+		asOf := time.Now()
+		if len(os.Args) == 3 {
+			var err error
+			asOf, err = time.Parse(time.RFC3339, os.Args[2])
+			if err != nil {
+				log.Fatal(err)
+			}
+		} else if len(os.Args) != 2 {
+			log.Fatal("usage: today [RFC3339 as_of]")
+		}
+		result := (TodayService{Provider: func() model.Envelope[model.TodayData] { return local.query(asOf) }}).Today()
+		if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	provider := func() model.Envelope[model.TodayData] { return local.query(time.Now()) }
+	shell := NewShell(provider)
+	mygo.Bind(TodayService{Provider: provider})
 	mygo.App.WhenReady(func() {
 		shell.window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "云枢", Width: 1280, Height: 840, MinWidth: 900, MinHeight: 600, StateKey: "main", Content: ui.View(shell.view),
 		})
+		shell.window.OnFocus(func() {
+			if shell.Route().IsNative() {
+				shell.refreshToday()
+			}
+		})
+		shell.refreshToday()
 		shell.host = pages.NewHost(shell.window)
 		for _, route := range model.Routes {
 			if !route.IsNative() {

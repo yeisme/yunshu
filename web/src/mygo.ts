@@ -43,9 +43,7 @@ export interface BalanceSheetScreen {
   health: HealthPoint[];
 }
 
-/** Budget is "本月支出占可支配" for the gauge. Unavailable without an income basis (no guessing). */
 export interface Budget {
-  /** observed|unavailable */
   state: string;
   disposable_minor: number | null;
   spent_minor: number | null;
@@ -54,33 +52,27 @@ export interface Budget {
   unavailable_cause: string;
 }
 
-/** CategoryShare is aggregation §7 in the ui-contract §4 shape. Uncategorized is a virtual row that is always kept. */
 export interface CategoryShare {
   category_id: string;
   name: string;
   amount_minor: number;
   share: number | null;
   delta_minor: number | null;
-  /** up|down|flat|unknown */
   direction: string;
   entry_count: number;
 }
 
-/** Comparison is aggregation §3 (previous_mtd_expense) in the ui-contract §2 shape. */
 export interface Comparison {
-  /** comparable|not_comparable|zero_base|unavailable */
   state: string;
   current_minor: number | null;
   previous_minor: number | null;
   delta_minor: number | null;
   ratio: number | null;
   truncated: boolean;
-  /** e.g. 10-01 至 10-21 */
   previous_label: string;
   reason: string;
 }
 
-/** DailyPoint is aggregation §4: observed|no_record|future|unavailable. Amounts only for observed days. */
 export interface DailyPoint {
   business_date: string;
   state: string;
@@ -101,7 +93,6 @@ export interface EntriesPage {
   rows: EntryRow[];
 }
 
-/** EntryRow is one row of the ledger screen (ui-contract §3), also used for "recent entries". */
 export interface EntryRow {
   entry_id: string;
   business_date: string;
@@ -268,25 +259,20 @@ export interface Installment {
   fee_rate_monthly: number;
 }
 
-/** LedgerEntry is domain-model §2.1. */
 export interface LedgerEntry {
   entry_id: string;
   occurred_at: string;
   business_date: string;
   amount_minor: number;
   currency: string;
-  /** expense|income|refund|transfer */
   direction: string;
   account_id: string;
   category_id: string | null;
   merchant_name: string | null;
   note: string | null;
-  /** pending|confirmed|excluded */
   status: string;
-  /** missing_evidence|amount_inferred|source_conflict|duplicate_candidate|invalid_mapping */
   pending_reason: string | null;
   confirmed_at: string | null;
-  /** duplicate|not_personal|user_excluded|reversed */
   excluded_reason: string | null;
   dedupe_key: string;
   import_batch_id: string | null;
@@ -333,13 +319,11 @@ export interface LoanPlan {
   rate_source: string;
 }
 
-/** Meta is the envelope every aggregation carries (ui-contract §1, aggregation §15). */
 export interface Meta {
   request_id: string;
   as_of: string;
   timezone: string;
   data_scope: string;
-  /** complete|partial|empty|unavailable|not_comparable|future_only */
   coverage_state: string;
   formula_id: string;
   formula_version: string;
@@ -347,7 +331,6 @@ export interface Meta {
   warnings: string[];
 }
 
-/** MonthPoint is aggregation §6: observed|zero|missing_coverage|unavailable. */
 export interface MonthPoint {
   month: string;
   state: string;
@@ -355,7 +338,6 @@ export interface MonthPoint {
   is_current: boolean;
 }
 
-/** MtdExpense is aggregation §2 (mtd_expense). TotalMinor is null when there is no source (empty). */
 export interface MtdExpense {
   meta: Meta;
   period_label: string;
@@ -392,7 +374,6 @@ export interface Pace {
   source: string;
 }
 
-/** PendingItem and PendingQueue are aggregation §8. */
 export interface PendingItem {
   entry_id: string;
   business_date: string;
@@ -438,22 +419,17 @@ export interface SimulateResult {
   formula_id: string;
 }
 
-/** Source is domain-model §11 (source). */
 export interface Source {
   source_id: string;
   name: string;
-  /** csv|ofx|health_connect|probe|manual|other */
   source_type: string;
   last_success_at: string | null;
   coverage_start: string | null;
   coverage_end: string | null;
-  /** active|stale|failed|never_succeeded */
   status: string;
 }
 
-/** SourceCoverage is aggregation §9. */
 export interface SourceCoverage {
-  /** complete|partial|empty|unknown */
   state: string;
   covered: number;
   required: number;
@@ -474,7 +450,6 @@ export interface Thresholds {
   liquidity_ratio: Threshold;
 }
 
-/** TodayData is GET /ui/today (ui-contract §2), plus the series the today page charts. */
 export interface TodayData {
   period_label: string;
   mtd: MtdExpense;
@@ -495,11 +470,9 @@ export interface TodayScreen {
   data: TodayData;
 }
 
-/** WeekPoint is aggregation §5. Weeks run Monday 00:00 to Monday 00:00, Asia/Shanghai. */
 export interface WeekPoint {
   week_start: string;
   week_end: string;
-  /** closed|open|future|no_record|unavailable */
   state: string;
   amount_minor: number | null;
   entry_count: number;

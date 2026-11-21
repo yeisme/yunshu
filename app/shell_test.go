@@ -42,8 +42,8 @@ func TestTodayEnvelopeStatesChooseDistinctRenderingDecisions(t *testing.T) {
 	partial := model.Envelope[model.TodayData]{State: model.StatePartial}
 	errorState := model.ErrorToday("YUNSHU_TEST", "读取失败", true)
 
-	if pages.ModeFor(complete) != pages.RenderData || pages.ModeFor(partial) != pages.RenderData {
-		t.Fatalf("complete and partial should render data")
+	if pages.ModeFor(complete) != pages.RenderData || pages.ModeFor(partial) != pages.RenderPartial {
+		t.Fatalf("complete and partial must select distinct data modes")
 	}
 	if pages.ModeFor(empty) != pages.RenderEmpty || pages.EmptyMessage(empty) != "还没有账单" {
 		t.Fatalf("empty state must show the empty copy")

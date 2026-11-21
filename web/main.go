@@ -1,10 +1,13 @@
 package main
 
 import (
+	"encoding/json"
 	"log"
 	"os"
+	"time"
 
 	"github.com/egoist/mygo"
+	"yunshu/internal/store"
 )
 
 // 云枢 desktop app. Every exported method of the bound services below is callable from the page:
@@ -16,7 +19,7 @@ import (
 //	Workspace    持久化真实账本 / 演示数据
 //	Importer     CSV 预览与一次决定式提交
 func main() {
-	mygo.App.SetName("Yunshu")
+	mygo.App.SetName(store.AppName)
 	// Binding generation must not open or mutate a user's database.
 	if os.Getenv("MYGO_GENERATE") == "" {
 		store, err := OpenStore("")
@@ -37,6 +40,9 @@ func main() {
 			}
 		}
 	}
+	if len(os.Args) > 1 && runLedgerCommand(os.Args[1:]) {
+		return
+	}
 	if len(os.Args) == 3 && os.Args[1] == "snapshot" {
 		if err := writeSnapshot(os.Args[2]); err != nil {
 			log.Fatal(err)
@@ -47,7 +53,7 @@ func main() {
 	mygo.Bind(Planner{})
 	mygo.Bind(BalanceSheet{})
 	mygo.Bind(Workspace{})
-	mygo.Bind(&Importer{store: appStore})
+	mygo.Bind(newImporter(appStore))
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{
@@ -66,4 +72,45 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// The small headless commands call the exact same methods as the bindings.
+func runLedgerCommand(args []string) bool {
+	var result any
+	switch args[0] {
+	case "import-csv":
+		if len(args) != 2 {
+			log.Fatal("usage: import-csv <file>")
+		}
+		importer := newImporter(appStore)
+		preview, err := importer.PreviewCSV(args[1])
+		if err != nil {
+			log.Fatal(err)
+		}
+		result, err = importer.CommitImport(preview)
+		if err != nil {
+			log.Fatal(err)
+		}
+	case "today":
+		if len(args) == 2 {
+			asOf, err := time.Parse(time.RFC3339, args[1])
+			if err != nil {
+				log.Fatal(err)
+			}
+			realClock = func() time.Time { return asOf }
+		} else if len(args) != 1 {
+			log.Fatal("usage: today [RFC3339 as_of]")
+		}
+		var err error
+		result, err = (Ledger{}).Today()
+		if err != nil {
+			log.Fatal(err)
+		}
+	default:
+		return false
+	}
+	if err := json.NewEncoder(os.Stdout).Encode(result); err != nil {
+		log.Fatal(err)
+	}
+	return true
 }

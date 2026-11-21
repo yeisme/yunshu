@@ -33,20 +33,20 @@ func (Workspace) Info() (WorkspaceInfo, error) {
 			return WorkspaceInfo{}, err
 		}
 	}
-	return WorkspaceInfo{Dataset: d.key, Datasets: []DatasetInfo{{Key: "real", Label: "真实数据", Description: "SQLite 本地账本", EntryCount: n}, {Key: "demo", Label: demo.label, Description: demo.description, EntryCount: len(demo.entries)}}, AsOf: d.asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
+	return WorkspaceInfo{Dataset: d.Key(), Datasets: []DatasetInfo{{Key: "real", Label: "真实数据", Description: "SQLite 本地账本", EntryCount: n}, demo.Info()}, AsOf: d.AsOf().Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
 }
 func (w Workspace) SetDataset(key string) (WorkspaceInfo, error) {
 	if key != "real" && key != "demo" {
 		return WorkspaceInfo{}, fmt.Errorf("unknown dataset %q", key)
 	}
 	mu.RLock()
-	s := appStore
+	s, now := appStore, realClock
 	mu.RUnlock()
 	if key == "real" {
 		if s == nil {
 			return WorkspaceInfo{}, fmt.Errorf("SQLite store is not ready")
 		}
-		if _, err := s.Dataset(s.now()); err != nil {
+		if _, err := s.Dataset(now()); err != nil {
 			return WorkspaceInfo{}, err
 		}
 	}

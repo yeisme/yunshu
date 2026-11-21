@@ -1,0 +1,361 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	_ "embed"
+	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo"
+	_ "modernc.org/sqlite"
+	"yunshu/internal/ledger"
+	"yunshu/internal/model"
+)
+
+//go:embed schema.sql
+var schemaSQL string
+
+const schemaVersion = 1
+
+// AppName is the legacy web application name used by both executables.
+const AppName = "Yunshu"
+
+type Store struct {
+	db  *sql.DB
+	mu  sync.Mutex
+	now func() time.Time
+}
+
+// UserDBPath deliberately uses the legacy web app name for both executables.
+func UserDBPath() (string, error) {
+	dir, err := mygo.App.Path(mygo.PathUserData)
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "yunshu.db"), nil
+}
+
+// OpenStore("") uses MyGo's per-user application directory, never the repository.
+func OpenStore(path string) (*Store, error) {
+	if path == "" {
+		var err error
+		path, err = UserDBPath()
+		if err != nil {
+			return nil, err
+		}
+	}
+	if path != ":memory:" {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			return nil, err
+		}
+	}
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	s := &Store{db: db, now: time.Now}
+	for _, q := range []string{`PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`} {
+		if _, err = db.Exec(q); err != nil {
+			db.Close()
+			return nil, err
+		}
+	}
+	if err = s.Migrate(context.Background()); err != nil {
+		db.Close()
+		return nil, err
+	}
+	return s, nil
+}
+func (s *Store) Close() error { return s.db.Close() }
+func (s *Store) Migrate(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY NOT NULL)`); err != nil {
+		return err
+	}
+	var v int
+	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&v); err != nil {
+		return err
+	}
+	if v > schemaVersion {
+		return fmt.Errorf("unsupported schema_version %d", v)
+	}
+	if v < 1 {
+		if _, err = tx.ExecContext(ctx, schemaSQL); err != nil {
+			return err
+		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, schemaVersion); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+func (s *Store) CountEntries() (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM ledger_entries`).Scan(&n)
+	return n, err
+}
+func validCurrency(s string) bool {
+	return len(s) == 3 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z' && s[2] >= 'A' && s[2] <= 'Z'
+}
+func nullable(v *string) any {
+	if v == nil {
+		return nil
+	}
+	return *v
+}
+
+const entryColumns = `entry_id,occurred_at,business_date,amount_minor,currency,direction,account_id,category_id,merchant_name,note,status,pending_reason,confirmed_at,excluded_reason,dedupe_key,import_batch_id,lineage_id,external_ref`
+
+// normalizeEntry derives the business date server-side; a client cannot override it.
+func normalizeEntry(e model.LedgerEntry) (model.LedgerEntry, error) {
+	t, err := time.Parse(time.RFC3339, e.OccurredAt)
+	if err != nil {
+		return e, fmt.Errorf("occurred_at: %w", err)
+	}
+	e.BusinessDate = t.In(model.Shanghai).Format("2006-01-02")
+	if !strings.HasPrefix(e.EntryID, "led_") || e.AmountMinor < 0 || !validCurrency(e.Currency) || e.AccountID == "" || e.LineageID == "" || e.DedupeKey == "" {
+		return e, fmt.Errorf("invalid ledger entry %s", e.EntryID)
+	}
+	if e.ConfirmedAt != nil {
+		if _, err := time.Parse(time.RFC3339, *e.ConfirmedAt); err != nil {
+			return e, fmt.Errorf("confirmed_at: %w", err)
+		}
+	}
+	return e, nil
+}
+func insertEntry(tx *sql.Tx, e model.LedgerEntry) (bool, error) {
+	e, err := normalizeEntry(e)
+	if err != nil {
+		return false, err
+	}
+	if e.ExternalRef != nil {
+		var n int
+		// external_ref is unique within a source; an exact dedupe replay is allowed.
+		if err := tx.QueryRow(`SELECT COUNT(*) FROM ledger_entries e JOIN lineage_records old ON old.lineage_id=e.lineage_id JOIN lineage_records incoming ON incoming.lineage_id=? WHERE old.source_id=incoming.source_id AND e.external_ref=? AND e.dedupe_key<>?`, e.LineageID, *e.ExternalRef, e.DedupeKey).Scan(&n); err != nil {
+			return false, err
+		}
+		if n > 0 {
+			return false, fmt.Errorf("external_ref already exists in this source")
+		}
+	}
+	result, err := tx.Exec(`INSERT INTO ledger_entries (`+entryColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`, e.EntryID, e.OccurredAt, e.BusinessDate, e.AmountMinor, e.Currency, e.Direction, e.AccountID, nullable(e.CategoryID), nullable(e.MerchantName), nullable(e.Note), e.Status, nullable(e.PendingReason), nullable(e.ConfirmedAt), nullable(e.ExcludedReason), e.DedupeKey, nullable(e.ImportBatchID), e.LineageID, nullable(e.ExternalRef))
+	if err != nil {
+		return false, err
+	}
+	n, err := result.RowsAffected()
+	if err != nil || n == 0 {
+		return false, err
+	}
+	refs, err := json.Marshal(e.SourceRefs)
+	if err != nil {
+		return false, err
+	}
+	if e.Revision <= 0 {
+		e.Revision = 1
+	}
+	_, err = tx.Exec(`INSERT INTO ledger_entry_metadata(entry_id,revision,source_refs) VALUES(?,?,?)`, e.EntryID, e.Revision, string(refs))
+	return true, err
+}
+func (s *Store) InsertEntry(e model.LedgerEntry) (bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return false, err
+	}
+	defer tx.Rollback()
+	added, err := insertEntry(tx, e)
+	if err != nil {
+		return false, err
+	}
+	return added, tx.Commit()
+}
+
+type queryer interface {
+	Query(string, ...any) (*sql.Rows, error)
+	QueryRow(string, ...any) *sql.Row
+}
+
+func entries(q queryer) ([]model.LedgerEntry, error) {
+	rows, err := q.Query(`SELECT ` + entryColumns + ` FROM ledger_entries ORDER BY occurred_at,entry_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.LedgerEntry{}
+	for rows.Next() {
+		var e model.LedgerEntry
+		var a, b, c, d, f, g, h, i sql.NullString
+		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i); err != nil {
+			return nil, err
+		}
+		for _, p := range []struct {
+			dst **string
+			v   sql.NullString
+		}{{&e.CategoryID, a}, {&e.MerchantName, b}, {&e.Note, c}, {&e.PendingReason, d}, {&e.ConfirmedAt, f}, {&e.ExcludedReason, g}, {&e.ImportBatchID, h}, {&e.ExternalRef, i}} {
+			if p.v.Valid {
+				v := p.v.String
+				*p.dst = &v
+			}
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	rows.Close()
+	for i := range out {
+		var raw string
+		if err := q.QueryRow(`SELECT revision,source_refs FROM ledger_entry_metadata WHERE entry_id=?`, out[i].EntryID).Scan(&out[i].Revision, &raw); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(raw), &out[i].SourceRefs); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}
+func (s *Store) Entries() ([]model.LedgerEntry, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	rows, err := entries(tx)
+	if err != nil {
+		return nil, err
+	}
+	return rows, tx.Commit()
+}
+func sources(q queryer) ([]model.Source, error) {
+	rows, err := q.Query(`SELECT source_id,name,source_type,last_success_at,coverage_start,coverage_end,status FROM ledger_sources ORDER BY source_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []model.Source{}
+	for rows.Next() {
+		var x model.Source
+		var a, b, c sql.NullString
+		if err := rows.Scan(&x.SourceID, &x.Name, &x.SourceType, &a, &b, &c, &x.Status); err != nil {
+			return nil, err
+		}
+		if a.Valid {
+			x.LastSuccessAt = &a.String
+		}
+		if b.Valid {
+			x.CoverageStart = &b.String
+		}
+		if c.Valid {
+			x.CoverageEnd = &c.String
+		}
+		out = append(out, x)
+	}
+	return out, rows.Err()
+}
+func accounts(q queryer) (map[string]model.Account, error) {
+	rows, err := q.Query(`SELECT account_id,name,account_type,institution,currency,status,source_id FROM ledger_accounts`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := map[string]model.Account{}
+	for rows.Next() {
+		var a model.Account
+		var b, c sql.NullString
+		if err := rows.Scan(&a.AccountID, &a.Name, &a.AccountType, &b, &a.Currency, &a.Status, &c); err != nil {
+			return nil, err
+		}
+		if b.Valid {
+			a.Institution = &b.String
+		}
+		if c.Valid {
+			a.SourceID = &c.String
+		}
+		out[a.AccountID] = a
+	}
+	return out, rows.Err()
+}
+
+// Dataset reads entries, sources and accounts in one SQLite snapshot. A process mutex
+// alone cannot guard against an import committed by the other executable.
+func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	es, err := entries(tx)
+	if err != nil {
+		return nil, err
+	}
+	ss, err := sources(tx)
+	if err != nil {
+		return nil, err
+	}
+	as, err := accounts(tx)
+	if err != nil {
+		return nil, err
+	}
+	if err = tx.Commit(); err != nil {
+		return nil, err
+	}
+	return ledger.NewSnapshot(asOf, es, ss, as)
+}
+
+// Seed is opt-in only (--seed-demo); the four historical bills are never a default dataset.
+func (s *Store) Seed(d model.LedgerSeed) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	tx, err := s.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, a := range d.Accounts {
+		if _, err = tx.Exec(`INSERT INTO ledger_accounts VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, a.AccountID, a.Name, a.AccountType, nullable(a.Institution), a.Currency, a.Status, nullable(a.SourceID)); err != nil {
+			return err
+		}
+	}
+	for _, c := range d.Categories {
+		if _, err = tx.Exec(`INSERT INTO ledger_categories VALUES(?) ON CONFLICT DO NOTHING`, c.CategoryID); err != nil {
+			return err
+		}
+	}
+	for _, src := range d.Sources {
+		if _, err = tx.Exec(`INSERT INTO ledger_sources VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, src.SourceID, src.Name, src.SourceType, nullable(src.LastSuccessAt), nullable(src.CoverageStart), nullable(src.CoverageEnd), src.Status); err != nil {
+			return err
+		}
+	}
+	for _, e := range d.Entries {
+		source := e.SourceRefs[0]
+		if _, err = tx.Exec(`INSERT INTO import_batches VALUES(?,?,?,'applied',1,1,0,0,?,?) ON CONFLICT DO NOTHING`, *e.ImportBatchID, source, "seed", d.At.Format(time.RFC3339), d.At.Format(time.RFC3339)); err != nil {
+			return err
+		}
+		raw, _ := json.Marshal(e)
+		if _, err = tx.Exec(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, e.LineageID, source, "seed", e.EntryID, nullable(e.MerchantName), d.At.Format(time.RFC3339), string(raw)); err != nil {
+			return err
+		}
+		if _, err = insertEntry(tx, e); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}

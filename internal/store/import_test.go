@@ -1,4 +1,4 @@
-package main
+package store
 
 import (
 	"os"
@@ -6,6 +6,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"yunshu/internal/model"
 )
 
 func TestParseAmountMinor(t *testing.T) {
@@ -32,6 +33,7 @@ func TestParseAmountMinor(t *testing.T) {
 		})
 	}
 }
+
 func TestCSVPreviewCommitDedupeAndFailureReport(t *testing.T) {
 	s := testStore(t)
 	i := &Importer{store: s}
@@ -82,7 +84,7 @@ func TestCSVPreviewCommitDedupeAndFailureReport(t *testing.T) {
 	if len(es) != 2 {
 		t.Fatalf("stored=%+v", es)
 	}
-	var original LedgerEntry
+	var original model.LedgerEntry
 	for _, e := range es {
 		if e.Note != nil && *e.Note == "原始备注" {
 			original = e
@@ -99,6 +101,7 @@ func TestCSVPreviewCommitDedupeAndFailureReport(t *testing.T) {
 		t.Fatalf("raw lineage=%s", raw)
 	}
 }
+
 func TestCSVConfiguredMapping(t *testing.T) {
 	s := testStore(t)
 	i := &Importer{store: s}
@@ -115,6 +118,7 @@ func TestCSVConfiguredMapping(t *testing.T) {
 		t.Fatalf("commit=%+v %v", r, err)
 	}
 }
+
 func TestCSVWithinFileNormalizedMerchantDuplicates(t *testing.T) {
 	s := testStore(t)
 	i := &Importer{store: s}
@@ -130,6 +134,7 @@ func TestCSVWithinFileNormalizedMerchantDuplicates(t *testing.T) {
 		t.Fatalf("result=%+v err=%v", r, err)
 	}
 }
+
 func TestCommitCannotPromoteTamperedDraft(t *testing.T) {
 	s := testStore(t)
 	i := &Importer{store: s}
@@ -154,6 +159,7 @@ func TestCommitCannotPromoteTamperedDraft(t *testing.T) {
 		t.Fatal("unpreviewed commit accepted")
 	}
 }
+
 func TestCSVInvalidRowsDoNotCreateFakeSource(t *testing.T) {
 	s := testStore(t)
 	r := importCSV(t, s, "date,amount,merchant\n2026-11-20,NaN,坏金额\n")
@@ -164,10 +170,11 @@ func TestCSVInvalidRowsDoNotCreateFakeSource(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if d.mtd().TotalMinor != nil {
+	if d.MonthSpend().TotalMinor != nil {
 		t.Fatal("failed import fabricated coverage")
 	}
 }
+
 func TestCSVCommitTransactionRollsBack(t *testing.T) {
 	s := testStore(t)
 	i := &Importer{store: s}
@@ -191,6 +198,7 @@ func TestCSVCommitTransactionRollsBack(t *testing.T) {
 		}
 	}
 }
+
 func TestConcurrentImportIsIdempotent(t *testing.T) {
 	s := testStore(t)
 	a, b := &Importer{store: s}, &Importer{store: s}
@@ -233,5 +241,21 @@ func TestConcurrentImportIsIdempotent(t *testing.T) {
 	}
 	if added != 1 || dupes != 1 {
 		t.Fatalf("added=%d duplicates=%d", added, dupes)
+	}
+}
+
+func TestCSVExternalRefUniqueWithinSource(t *testing.T) {
+	s := testStore(t)
+	i := &Importer{store: s}
+	p, err := i.PreviewCSV("date,amount,merchant,external_ref\n2026-11-20,10.00,A,same-ref\n2026-11-20,20.00,B,same-ref\n")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = i.CommitImport(p); err == nil {
+		t.Fatal("conflicting external_ref accepted")
+	}
+	n, err := s.CountEntries()
+	if err != nil || n != 0 {
+		t.Fatalf("failed batch not rolled back: %d %v", n, err)
 	}
 }

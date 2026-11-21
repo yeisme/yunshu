@@ -15,15 +15,18 @@ import (
 type RenderMode string
 
 const (
-	RenderData  RenderMode = "data"
-	RenderEmpty RenderMode = "empty"
-	RenderError RenderMode = "error"
+	RenderData    RenderMode = "data"
+	RenderEmpty   RenderMode = "empty"
+	RenderPartial RenderMode = "partial"
+	RenderError   RenderMode = "error"
 )
 
 func ModeFor[T any](envelope model.Envelope[T]) RenderMode {
 	switch envelope.State {
 	case model.StateEmpty:
 		return RenderEmpty
+	case model.StatePartial:
+		return RenderPartial
 	case model.StateError:
 		return RenderError
 	default:
@@ -79,18 +82,25 @@ func EmptyMessage[T any](envelope model.Envelope[T]) string {
 	if ModeFor(envelope) == RenderEmpty {
 		return "还没有账单"
 	}
-	if ModeFor(envelope) == RenderError && envelope.Error != nil {
-		return envelope.Error.Message
+	if ModeFor(envelope) == RenderError {
+		if envelope.Error != nil {
+			return envelope.Error.Message
+		}
+		return "读取本地账本失败"
 	}
 	return ""
 }
 
 func View(c *ui.Context, envelope model.Envelope[model.TodayData]) {
 	theme := c.Theme()
+	if envelope.State == "" {
+		ui.Text(c, "正在读取账本…").TextColor(theme.TextMuted)
+		return
+	}
 	if message := EmptyMessage(envelope); message != "" {
 		ui.Column(c).Fill().Center().Gap(10).Children(func() {
 			ui.Text(c, message).FontSize(20).Bold()
-			if envelope.State == model.StateError {
+			if envelope.State == model.StateError && envelope.Error != nil && envelope.Error.Retryable {
 				ui.Text(c, "请检查本地数据源后重试").FontSize(13).TextColor(theme.TextMuted)
 			}
 		})
@@ -115,7 +125,7 @@ func View(c *ui.Context, envelope model.Envelope[model.TodayData]) {
 		ui.Text(c, "日支出").FontSize(14).TextColor(theme.TextMuted)
 		sparkline(c, data.Daily, theme)
 		ui.Text(c, "最近 3 笔").FontSize(14).TextColor(theme.TextMuted)
-		recent(c, data.RecentEntries, data.Mtd.Currency, theme)
+		recent(c, data.RecentEntries, theme)
 	})
 }
 
@@ -215,31 +225,45 @@ func sparkline(c *ui.Context, points []model.DailyPoint, theme *ui.Theme) {
 	}
 	xs := make([]float32, len(points))
 	ys := make([]float32, len(points))
-	maxValue := float64(1)
+	minValue, maxValue := float64(0), float64(0)
+	observed := 0
 	for i, point := range points {
 		if len(points) > 1 {
 			xs[i] = float32(i) / float32(len(points)-1)
 		}
 		ys[i] = float32(math.NaN())
 		if point.State == "observed" && point.AmountMinor != nil {
-			maxValue = math.Max(maxValue, float64(*point.AmountMinor))
+			value := float64(*point.AmountMinor)
+			minValue, maxValue = math.Min(minValue, value), math.Max(maxValue, value)
+			observed++
 		}
 	}
+	if observed == 0 {
+		ui.Text(c, "暂无日支出记录").FontSize(13).TextColor(theme.TextMuted)
+		return
+	}
+	span := max(maxValue-minValue, 1)
 	for i, point := range points {
 		if point.State == "observed" && point.AmountMinor != nil {
-			ys[i] = float32(float64(*point.AmountMinor) / maxValue)
+			ys[i] = 0.08 + 0.84*float32((float64(*point.AmountMinor)-minValue)/span)
 		}
 	}
 	chart.Plot(c, chart.Axes{}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
 			p.StrokePath(chart.Line(r, xs, ys, chart.CurveMonotone), 2.5, theme.Accent)
+			// A one-day observation must be visible even when no line can be drawn.
+			for i, y := range ys {
+				if !math.IsNaN(float64(y)) {
+					p.FillPath((&ui.Path{}).Circle(chart.X(r, xs[i]), chart.Y(r, y), 3), theme.Accent)
+				}
+			}
 		})
 	}).Height(120).Background(theme.Background).Radius(8)
 }
 
-func recent(c *ui.Context, entries []model.EntryRow, currency string, theme *ui.Theme) {
+func recent(c *ui.Context, entries []model.EntryRow, theme *ui.Theme) {
 	if len(entries) == 0 {
-		ui.Text(c, "暂无已确认流水").FontSize(13).TextColor(theme.TextMuted)
+		ui.Text(c, "暂无流水").FontSize(13).TextColor(theme.TextMuted)
 		return
 	}
 	limit := len(entries)
@@ -254,7 +278,17 @@ func recent(c *ui.Context, entries []model.EntryRow, currency string, theme *ui.
 			}
 			ui.Row(c).Gap(12).Children(func() {
 				ui.Text(c, name).Grow(1)
-				ui.Text(c, FormatMinor(&entry.AmountMinor, currency)).TextColor(theme.TextMuted)
+				value := entry.AmountMinor
+				if entry.Direction == "refund" {
+					value = -value
+				}
+				if entry.Status == "pending" {
+					ui.Text(c, "待确认").TextColor(theme.TextMuted)
+				}
+				if entry.Status == "excluded" {
+					ui.Text(c, "不计入").TextColor(theme.TextMuted)
+				}
+				ui.Text(c, FormatMinor(&value, entry.Currency)).TextColor(theme.TextMuted)
 			})
 		}
 	})
