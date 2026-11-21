@@ -25,10 +25,16 @@ interface Row {
 }
 
 /** 日支出柱 + 本月累计面积（双轴）。柱用 SparseChart 的同一套稀疏语法；超大单日画断口并标实际金额（refs/02 §1）。 */
-export function DailySpendChart({ points, today, height = 260 }: { points: DailyPoint[]; today: string; height?: number }) {
+export function DailySpendChart({ points, today, previous, height = 260 }: {
+  points: DailyPoint[];
+  today: string;
+  /** 上月同期累计（已确认）：画成右轴上的对照虚线；上月不可比时不画 */
+  previous?: { minor: number; label: string } | null;
+  height?: number;
+}) {
   const t = useChartTheme();
   if (!points.some((p) => p.state === "observed")) {
-    return <EmptyState variant={points.some((p) => p.state === "unavailable") ? "not_configured" : "empty_period"} compact />;
+    return <EmptyState variant={points.some((p) => p.state === "unavailable") ? "partial" : "zero"} layout="compact" />;
   }
   const rows: Row[] = points.map((p) => ({
     d: String(Number(p.business_date.slice(8))),
@@ -44,6 +50,7 @@ export function DailySpendChart({ points, today, height = 260 }: { points: Daily
   // 断口：最大单日超过第二名 4 倍时，柱轴封顶在第二名的 1.6 倍，最大那根画断口。
   const cap = vals.length > 1 && top > second * 4 ? Math.ceil((second * 1.6) / 10) * 10 : undefined;
   const todayLabel = String(Number(today.slice(8)));
+  const prevYuan = previous ? previous.minor / 100 : null;
   return (
     <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
       <ComposedChart data={rows} margin={{ top: 22, right: 4, left: 4, bottom: 0 }} barCategoryGap="22%">
@@ -59,7 +66,15 @@ export function DailySpendChart({ points, today, height = 260 }: { points: Daily
         <CartesianGrid vertical={false} />
         <XAxis dataKey="d" tickLine={false} axisLine={false} tickMargin={8} interval={4} />
         <YAxis yAxisId="day" tickLine={false} axisLine={false} width={52} domain={cap ? [0, cap] : [0, "auto"]} allowDataOverflow={!!cap} tickFormatter={(v: number) => moneyAxis(v * 100)} />
-        <YAxis yAxisId="cum" orientation="right" tickLine={false} axisLine={false} width={52} tickFormatter={(v: number) => moneyAxis(v * 100)} />
+        <YAxis
+          yAxisId="cum"
+          orientation="right"
+          tickLine={false}
+          axisLine={false}
+          width={52}
+          domain={[0, (dataMax: number) => Math.max(dataMax, prevYuan ?? 0) * 1.05]}
+          tickFormatter={(v: number) => moneyAxis(v * 100)}
+        />
         <ChartTooltip
           cursor={{ fill: "var(--muted)", opacity: 0.6 }}
           content={({ active, payload }) => {
@@ -84,6 +99,16 @@ export function DailySpendChart({ points, today, height = 260 }: { points: Daily
           shape={sparseBarShape("hatch-daily", { solid: t.series1, accent: t.accent, muted: t.muted }, { surface: t.surface, fg: t.fg, format: (v) => moneyLabel(Math.round(v * 100)) })}
         />
         <ReferenceLine yAxisId="day" x={todayLabel} stroke={t.accent} strokeDasharray="3 3" label={{ value: "今天", position: "top", fill: t.accent, fontSize: 11 }} />
+        {prevYuan != null && (
+          <ReferenceLine
+            yAxisId="cum"
+            y={prevYuan}
+            stroke={t.reference}
+            strokeDasharray="5 4"
+            ifOverflow="extendDomain"
+            label={{ value: `上月同期累计 ${moneyLabel(previous!.minor)}`, position: "insideTopLeft", fill: t.reference, fontSize: 11 }}
+          />
+        )}
       </ComposedChart>
     </ChartContainer>
   );

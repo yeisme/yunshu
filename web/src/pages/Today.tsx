@@ -1,17 +1,17 @@
 import { lazy, Suspense } from "react";
-import { CalendarDays, ChartPie, CircleCheck, ClockAlert, FileText, Gauge, Layers, Wallet } from "lucide-react";
+import { ChartBarBig, ChartColumnBig, ChartPie, CircleCheck, ClockAlert, FileText, Flame, Gauge, LayoutGrid, Layers, Wallet } from "lucide-react";
 import { Ledger, type DailyPoint, type MonthPoint, type TodayData, type WeekPoint } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
-import { money, moneyLabel, monthLabel, mmdd, percent, timeHM, PENDING_REASON } from "@/lib/format";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { money, moneyCompact, moneyLabel, monthLabel, mmdd, percent, timeHM, PENDING_REASON } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { KpiCard } from "@/components/yunshu/KpiCard";
 import { DeltaBadge, deltaStateOf } from "@/components/yunshu/DeltaBadge";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
-import { EmptyState } from "@/components/yunshu/EmptyState";
+import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import { EntriesTable } from "@/components/yunshu/EntriesTable";
+import { Section } from "@/components/yunshu/Section";
 import { DailySpendChart } from "@/components/yunshu/charts/DailySpendChart";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
 import { Donut } from "@/components/yunshu/charts/Donut";
@@ -45,24 +45,6 @@ const monthsToSparse = (m: MonthPoint[]): SparsePoint[] =>
     note: p.state === "zero" ? "有来源，支出 0" : p.state === "missing_coverage" ? "来源未覆盖" : p.is_current ? "本月截至今天" : undefined,
   }));
 
-function Section({ title, icon, description, children, className, action }: { title: string; icon: React.ReactNode; description?: string; children: React.ReactNode; className?: string; action?: React.ReactNode }) {
-  return (
-    <Card className={className}>
-      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
-        <div className="flex flex-col gap-1">
-          <CardTitle className="flex items-center gap-2 text-base font-medium">
-            {icon}
-            {title}
-          </CardTitle>
-          {description && <CardDescription>{description}</CardDescription>}
-        </div>
-        {action}
-      </CardHeader>
-      <CardContent>{children}</CardContent>
-    </Card>
-  );
-}
-
 function Kpis({ d, asOf }: { d: TodayData; asOf: string }) {
   const c = d.comparison;
   const cumulative = d.daily.map((p: DailyPoint) => (p.cumulative_minor == null ? null : p.cumulative_minor / 100));
@@ -75,7 +57,7 @@ function Kpis({ d, asOf }: { d: TodayData; asOf: string }) {
     <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
       <KpiCard
         label="本月已确认支出"
-        icon={<Wallet className="size-4" strokeWidth={1.5} />}
+        icon={<Wallet className="size-4" strokeWidth={1.75} />}
         value={money(d.mtd.total_minor)}
         unknown={d.mtd.total_minor == null}
         badge={<DeltaBadge state={deltaStateOf(c)} ratio={c.ratio} reason={c.state === "not_comparable" ? "不可比" : undefined} />}
@@ -89,7 +71,7 @@ function Kpis({ d, asOf }: { d: TodayData; asOf: string }) {
       />
       <KpiCard
         label="待确认"
-        icon={<ClockAlert className="size-4" strokeWidth={1.5} />}
+        icon={<ClockAlert className="size-4" strokeWidth={1.75} />}
         value={d.pending.cleared ? "清完了" : `${d.pending.count} 笔`}
         badge={d.pending.cleared ? <StatusBadge status="confirmed" /> : <StatusBadge status="pending" />}
         conclusion={d.pending.cleared ? "没有要处理的" : `${money(d.pending.amount_minor)} 不计入合计`}
@@ -97,7 +79,7 @@ function Kpis({ d, asOf }: { d: TodayData; asOf: string }) {
       />
       <KpiCard
         label="本月占可支配"
-        icon={<Gauge className="size-4" strokeWidth={1.5} />}
+        icon={<Gauge className="size-4" strokeWidth={1.75} />}
         value={d.budget.state === "observed" ? percent(d.budget.ratio) : "—"}
         unknown={d.budget.state !== "observed"}
         conclusion={d.budget.state === "observed" ? `可支配 ${money(d.budget.disposable_minor, "CNY", { whole: true })} / 月` : "算不出：没有收入口径"}
@@ -106,7 +88,7 @@ function Kpis({ d, asOf }: { d: TodayData; asOf: string }) {
       />
       <KpiCard
         label="来源覆盖"
-        icon={<FileText className="size-4" strokeWidth={1.5} />}
+        icon={<FileText className="size-4" strokeWidth={1.75} />}
         value={`${cov.covered}/${cov.required}`}
         badge={
           <span className={cov.state === "complete" ? "inline-flex h-6 items-center rounded-full bg-positive-bg px-2 text-xs font-medium text-positive" : "inline-flex h-6 items-center rounded-full bg-[var(--state-warning-bg)] px-2 text-xs font-medium text-warning"}>
@@ -123,6 +105,14 @@ function Kpis({ d, asOf }: { d: TodayData; asOf: string }) {
 
 const Fallback = () => <Skeleton className="h-52 w-full" />;
 
+/** 对照线：已结束的周 / 完整月的均值（至少两个才画，免得拿一个点当基准） */
+function avgRef(values: (number | null)[], label: string) {
+  const v = values.filter((x): x is number => x != null);
+  if (v.length < 2) return null;
+  const avg = Math.round(v.reduce((a, b) => a + b, 0) / v.length);
+  return { value: avg, label: `${label} ${moneyCompact(avg)}` };
+}
+
 export default function TodayPage() {
   const { version } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
@@ -135,23 +125,41 @@ export default function TodayPage() {
       </div>
     );
   }
-  if (today.error || !today.data) return <EmptyState variant="unavailable" onAction={today.reload} />;
+  if (today.error || !today.data) return <LoadError error={today.error} onRetry={today.reload} />;
   const { data: d, meta } = today.data;
-  if (meta.coverage_state === "empty") return <EmptyState variant="no_source" onAction={() => undefined} />;
+  if (meta.coverage_state === "empty") return <EmptyState variant="no_data" />;
   const total = d.mtd.total_minor ?? 0;
+  const c = d.comparison;
+  const lagging = d.source_coverage.sources.filter((s) => s.coverage_end && s.coverage_end < meta.as_of.slice(0, 10));
+  const weekRef = avgRef(d.weekly.filter((w) => w.state === "closed").map((w) => w.amount_minor), "已结周均值");
+  const monthRef = avgRef(d.monthly_trend.filter((m) => !m.is_current && m.state === "observed").map((m) => m.total_minor), "完整月均值");
   return (
     <div className="grid gap-4">
+      {lagging.length > 0 && (
+        <EmptyState
+          variant="partial"
+          layout="banner"
+          title={`${lagging.map((s) => s.name).join("、")}只覆盖到 ${lagging.map((s) => mmdd(s.coverage_end ?? "")).join("、")}`}
+          description="之后几天在这些来源里的支出还没进来：合计只算已覆盖的部分，缺的日子画缺口、不画 0。"
+          actionLabel="看来源"
+          onAction={() => (location.hash = "/settings")}
+        />
+      )}
       <Kpis d={d} asOf={meta.as_of} />
       <div className="grid gap-4 xl:grid-cols-3">
         <Section
           className="xl:col-span-2"
           title="每日支出"
-          icon={<CalendarDays className="size-4" strokeWidth={1.5} />}
-          description={`柱 = 当日已确认；线 = 本月累计（右轴）。${d.comparison.state === "not_comparable" ? "上月同期无记录，不画对照线。" : ""}悬停看金额与笔数。`}
+          icon={ChartColumnBig}
+          description={`柱 = 当日已确认；线 = 本月累计（右轴）；${c.state === "not_comparable" ? "上月同期无记录，不画对照线" : `虚线 = 上月同期（${c.previous_label}）累计`}。悬停看金额与笔数。`}
         >
-          <DailySpendChart points={d.daily} today={meta.as_of.slice(0, 10)} />
+          <DailySpendChart
+            points={d.daily}
+            today={meta.as_of.slice(0, 10)}
+            previous={(c.state === "comparable" || c.state === "zero_base") && c.previous_minor != null ? { minor: c.previous_minor, label: c.previous_label } : null}
+          />
         </Section>
-        <Section title="占可支配" icon={<Gauge className="size-4" strokeWidth={1.5} />} description="本月已确认支出 ÷（税后收入 − 月供）">
+        <Section title="占可支配" icon={Gauge} description="本月已确认支出 ÷（税后收入 − 月供）">
           <Suspense fallback={<Fallback />}>
             <BudgetGauge budget={d.budget} />
           </Suspense>
@@ -163,24 +171,24 @@ export default function TodayPage() {
         </Section>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Section title="周对比" icon={<Layers className="size-4" strokeWidth={1.5} />} description="周一起算；已结实心、本周虚线、无记录断线、未到虚框、缺口斜线">
-          <SparseChart points={weeksToSparse(d.weekly)} format={(v) => moneyLabel(v)} shareBase={total || undefined} ariaLabel="本月各周支出" />
+        <Section title="周对比" icon={Layers} description="周一起算；已结实心、本周虚线、无记录断线、未到虚框、缺口斜线；虚线是已结周的均值">
+          <SparseChart points={weeksToSparse(d.weekly)} format={(v) => moneyLabel(v)} compactFormat={moneyCompact} shareBase={total || undefined} reference={weekRef} ariaLabel="本月各周支出" />
         </Section>
-        <Section title="近 6 个月" icon={<ChartPie className="size-4" strokeWidth={1.5} />} description="来源没覆盖的月份是缺口，不画成 0">
-          <SparseChart points={monthsToSparse(d.monthly_trend)} format={(v) => moneyLabel(v)} valueLabels="all" ariaLabel="近 6 个月支出" legend={false} />
+        <Section title="近 6 个月" icon={ChartBarBig} description="来源没覆盖的月份是缺口，不画成 0；虚线是完整月均值（不含本月）">
+          <SparseChart points={monthsToSparse(d.monthly_trend)} format={(v) => moneyLabel(v)} compactFormat={moneyCompact} valueLabels="all" reference={monthRef} ariaLabel="近 6 个月支出" />
         </Section>
       </div>
       <div className="grid gap-4 lg:grid-cols-2">
-        <Section title="逐日热力" icon={<CalendarDays className="size-4" strokeWidth={1.5} />} description="颜色越深花得越多；灰格无记录，浅格未到">
+        <Section title="逐日热力" icon={Flame} description="颜色越深花得越多；灰格无记录，浅格未到">
           <Suspense fallback={<Fallback />}>
             <CalendarHeatmap points={d.daily} month={d.period_label} />
           </Suspense>
         </Section>
-        <Section title="分类构成" icon={<ChartPie className="size-4" strokeWidth={1.5} />} description="未归类置顶并标琥珀；环比箭头只在上月可比时出现">
+        <Section title="分类构成" icon={ChartPie} description="未归类置顶并标琥珀；环比箭头只在上月可比时出现">
           <Tabs defaultValue="bars">
             <TabsList className="mb-3">
-              <TabsTrigger value="bars">横条</TabsTrigger>
-              <TabsTrigger value="treemap">树图</TabsTrigger>
+              <TabsTrigger value="bars"><ChartBarBig className="size-4" strokeWidth={1.75} aria-hidden />横条</TabsTrigger>
+              <TabsTrigger value="treemap"><LayoutGrid className="size-4" strokeWidth={1.75} aria-hidden />树图</TabsTrigger>
             </TabsList>
             <TabsContent value="bars">
               <CategoryBars rows={d.categories} />
@@ -193,8 +201,8 @@ export default function TodayPage() {
           </Tabs>
         </Section>
       </div>
-      <Section title="最近入账" icon={<CircleCheck className="size-4" strokeWidth={1.5} />} description="来自 Ledger.Entries；待确认灰显、不计入划线，都不进合计">
-        {entries.data ? <EntriesTable rows={entries.data.rows} /> : entries.error ? <EmptyState variant="unavailable" compact onAction={entries.reload} /> : <Skeleton className="h-64" />}
+      <Section title="最近入账" icon={CircleCheck} description="来自 Go 的 Ledger.Entries；待确认灰显、不计入划线，都不进合计；点一行看详情">
+        {entries.data ? <EntriesTable rows={entries.data.rows} /> : entries.error ? <LoadError error={entries.error} onRetry={entries.reload} layout="compact" /> : <Skeleton className="h-64" />}
       </Section>
     </div>
   );

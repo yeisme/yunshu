@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { CalendarClock, Car, ChevronDown, Globe, House, Target, Timer, TrendingUp, Trophy } from "lucide-react";
+import { CalendarClock, CalendarRange, Car, ChevronDown, CircleHelp, Coins, Globe, House, Target, Timer, TrendingUp, Trophy } from "lucide-react";
 import { Planner, type Goal, type SimulateResult } from "@/mygo";
 import { useGo } from "@/lib/go";
 import { daysBetween, money, percent } from "@/lib/format";
@@ -9,8 +9,10 @@ import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgressRing";
-import { EmptyState } from "@/components/yunshu/EmptyState";
+import { LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { Section } from "@/components/yunshu/Section";
+import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
 import { cn } from "@/lib/utils";
 
 const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
@@ -44,12 +46,12 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
   return (
-    <Card className="gap-4">
+    <Card className="gap-5">
       <CardHeader className="gap-2">
         <div className="flex items-start justify-between gap-3">
-          <CardTitle className="flex items-center gap-2 text-base font-medium">
-            <span className="grid size-8 place-items-center rounded-lg bg-muted">
-              <Icon className="size-4" strokeWidth={1.5} />
+          <CardTitle className="flex items-center gap-2.5 text-base font-semibold">
+            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+              <Icon className="size-4" strokeWidth={1.75} aria-hidden />
             </span>
             <span className="flex flex-col">
               {g.name}
@@ -79,24 +81,24 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
         </div>
         <div className="grid grid-cols-3 gap-2 rounded-lg border p-3 text-center">
           <div>
-            <div className="flex items-center justify-center gap-1 text-[11px] text-muted-foreground"><Timer className="size-3.5" strokeWidth={1.5} />还剩</div>
-            <div className="num text-lg font-semibold">{daysLeft} 天</div>
-            <div className="num text-[11px] text-muted-foreground">到位 {g.funds_needed_by}</div>
+            <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground"><Timer className="size-3.5" strokeWidth={1.75} aria-hidden />还剩</div>
+            <div className="num text-base font-semibold">{daysLeft} 天</div>
+            <div className="num text-xs text-muted-foreground">到位 {g.funds_needed_by}</div>
           </div>
           <div>
-            <div className="flex items-center justify-center gap-1 text-[11px] text-muted-foreground"><Target className="size-3.5" strokeWidth={1.5} />每月需存</div>
-            <div className="num text-lg font-semibold">{money(g.required_monthly.pmt_minor, "CNY", { whole: true })}</div>
-            <div className="text-[11px] text-muted-foreground">{g.required_monthly.n} 期 · 不假设收益</div>
+            <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground"><Target className="size-3.5" strokeWidth={1.75} aria-hidden />每月需存</div>
+            <div className="num text-base font-semibold">{money(g.required_monthly.pmt_minor, "CNY", { whole: true })}</div>
+            <div className="text-xs text-muted-foreground">{g.required_monthly.n} 期 · 不假设收益</div>
           </div>
           <div>
-            <div className="flex items-center justify-center gap-1 text-[11px] text-muted-foreground"><CalendarClock className="size-3.5" strokeWidth={1.5} />按现在速度</div>
-            <div className="num text-lg font-semibold">{g.projected_date ?? "—"}</div>
-            <div className={cn("text-[11px]", (g.late_months ?? 1) > 0 ? "text-negative" : "text-positive")}>{lateText(g.late_months)}</div>
+            <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground"><CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden />按现在速度</div>
+            <div className="num text-base font-semibold">{g.projected_date ?? "—"}</div>
+            <div className={cn("text-xs", (g.late_months ?? 1) > 0 ? "text-negative" : "text-positive")}>{lateText(g.late_months)}</div>
           </div>
         </div>
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between text-sm">
-            <span className="flex items-center gap-1.5 text-muted-foreground"><TrendingUp className="size-4" strokeWidth={1.5} />试算：每月存</span>
+            <span className="flex items-center gap-1.5 text-muted-foreground"><TrendingUp className="size-4" strokeWidth={1.75} aria-hidden />试算：每月存</span>
             <span className="num font-medium">{money(pace, "CNY", { whole: true })}</span>
           </div>
           <Slider value={[pace]} min={0} max={top} step={5000} onValueChange={(v) => setPace(v[0] ?? 0)} aria-label={`${g.short_name}每月存入试算`} />
@@ -117,9 +119,12 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
           </p>
         )}
         <Separator />
-        <button type="button" className="flex items-center justify-between text-left text-sm font-medium" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
-          为什么是「{tier.label}」{g.feasibility.levers.length > 0 && `· ${g.feasibility.levers.length} 个可调杠杆`}
-          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} />
+        <button type="button" className="-mx-1 flex items-center justify-between gap-2 rounded-md px-1 py-1 text-left text-sm font-medium hover:bg-muted/60" onClick={() => setOpen((o) => !o)} aria-expanded={open}>
+          <span className="flex items-center gap-2">
+            <CircleHelp className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+            为什么是「{tier.label}」{g.feasibility.levers.length > 0 && `· ${g.feasibility.levers.length} 个可调杠杆`}
+          </span>
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
         </button>
         {open && (
           <div className="flex flex-col gap-2 text-sm">
@@ -142,15 +147,15 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
 export default function GoalsPage() {
   const goals = useGo(() => Planner.goals(), []);
   if (goals.loading && !goals.data) return <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[520px]" />)}</div>;
-  if (goals.error || !goals.data) return <EmptyState variant="unavailable" onAction={goals.reload} />;
+  if (goals.error || !goals.data) return <LoadError error={goals.error} onRetry={goals.reload} />;
   const s = goals.data;
   const sorted = [...s.goals].sort((a, b) => a.priority_rank - b.priority_rank);
   return (
     <div className="flex flex-col gap-4">
-      <Card className="flex-row flex-wrap items-center justify-between gap-4 p-5">
+      <Card className="flex-row flex-wrap items-center justify-between gap-4 p-6">
         <div className="flex flex-col gap-1">
           <span className="text-sm text-muted-foreground">每月可支配结余（按优先级分给目标）</span>
-          <span className="num text-3xl font-semibold">{money(s.profile.surplus_minor)}</span>
+          <span className="num text-3xl leading-tight font-semibold tracking-tight">{money(s.profile.surplus_minor)}</span>
           <span className="num text-xs text-muted-foreground">
             收入 {money(s.profile.income_minor, "CNY", { whole: true })} − 支出 {money(s.profile.expense_minor, "CNY", { whole: true })} − 月供 {money(s.profile.debt_service_minor)} · {s.profile.income_basis}
           </span>
@@ -159,11 +164,19 @@ export default function GoalsPage() {
           <Badge variant="outline">{s.data_note}</Badge>
           {s.achieved.map((a) => (
             <span key={a.goal_id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Trophy className="size-3.5 text-positive" strokeWidth={1.5} />已达成：{a.name} {money(a.amount_minor, "CNY", { whole: true })} · {a.achieved_at} · 转成设备资产
+              <Trophy className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden />已达成：{a.name} {money(a.amount_minor, "CNY", { whole: true })} · {a.achieved_at} · 转成设备资产
             </span>
           ))}
         </div>
       </Card>
+      <div className="grid gap-4 lg:grid-cols-2">
+        <Section title="每月需存 vs 现在速度" icon={Coins} description="深条 = 按期达成每月要存（不假设收益），蓝条 = 现在的速度；下面把三个目标加总，对照每月可支配结余">
+          <RequiredVsPace goals={sorted} surplus={s.profile.surplus_minor} />
+        </Section>
+        <Section title="到位日 vs 预计达成" icon={CalendarRange} description="按现在速度推算的达成日，对照资金必须到位的那天；连线越长偏得越多">
+          <DeadlineTimeline goals={sorted} asOf={s.meta.as_of.slice(0, 10)} />
+        </Section>
+      </div>
       <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
         {sorted.map((g) => <GoalCard key={g.goal_id} g={g} asOf={s.meta.as_of.slice(0, 10)} />)}
       </div>

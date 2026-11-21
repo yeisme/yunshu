@@ -1,3 +1,4 @@
+import type { SimpleIcon } from "simple-icons";
 import { ICONS } from "@/lib/icons";
 import { recognizeBrand, type BrandMatch } from "@/lib/brands";
 import { useTheme } from "@/lib/theme";
@@ -27,7 +28,19 @@ export interface BrandIconProps {
   className?: string;
 }
 
-/** 品牌徽记三级降级：simple-icons 品牌图形 → 品牌色首字 → 分类图标。title 里写识别路径，方便查误识别。 */
+/** simple-icons 的单色字形（24×24 path），按品牌色或前景色填充 */
+function Glyph({ icon, color, className }: { icon: SimpleIcon; color: string; className: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} fill={color} role="img" aria-label={icon.title}>
+      <path d={icon.path} />
+    </svg>
+  );
+}
+
+/**
+ * 品牌徽记三级降级：① simple-icons 品牌字形 → ② 品牌色 + 首字 → ③ 分类图标（Lucide）。
+ * data-brand-tier 标出走到了哪一级；title 里写识别路径（精确 / 别名 / 模糊），方便查误识别。
+ */
 export function BrandIcon({ merchant, categoryId, size = "md", match, className }: BrandIconProps) {
   const { resolved } = useTheme();
   const m = match ?? recognizeBrand(merchant);
@@ -37,20 +50,20 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, className 
     const color = dark && luminance(b.hex) < 0.18 ? "var(--foreground)" : `#${b.hex}`;
     return (
       <span
+        data-brand-tier="glyph"
         className={cn("grid shrink-0 place-items-center", SIZE[size], className)}
         style={{ background: `color-mix(in oklab, #${b.hex} ${dark ? 22 : 12}%, transparent)` }}
         title={`${b.name}（${m.via === "exact" ? "精确" : m.via === "alias" ? "别名" : "模糊"}识别：${merchant ?? ""}）`}
       >
-        <svg viewBox="0 0 24 24" className={GLYPH[size]} fill={color} aria-label={b.name} role="img">
-          <path d={b.icon.path} />
-        </svg>
+        <Glyph icon={b.icon} color={color} className={GLYPH[size]} />
       </span>
     );
   }
   if (b) {
     return (
       <span
-        className={cn("grid shrink-0 place-items-center font-semibold text-white", SIZE[size], size === "sm" ? "text-[11px]" : "text-sm", className)}
+        data-brand-tier="initial"
+        className={cn("grid shrink-0 place-items-center font-semibold text-white", SIZE[size], size === "sm" ? "text-xs" : "text-sm", className)}
         style={{ background: `#${b.hex}` }}
         title={`${b.name}（品牌图形未收录，用首字）`}
         aria-label={b.name}
@@ -61,7 +74,7 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, className 
   }
   const Icon = ICONS.category[CATEGORY_ICON[categoryId ?? ""] ?? "uncategorized"];
   return (
-    <span className={cn("grid shrink-0 place-items-center bg-muted text-muted-foreground", SIZE[size], className)} title={merchant ? `未识别品牌：${merchant}` : "未知商户"}>
+    <span data-brand-tier="category" className={cn("grid shrink-0 place-items-center bg-muted text-muted-foreground", SIZE[size], className)} title={merchant ? `未识别品牌：${merchant}` : "未知商户"}>
       <Icon className={GLYPH[size]} strokeWidth={1.5} aria-hidden />
     </span>
   );

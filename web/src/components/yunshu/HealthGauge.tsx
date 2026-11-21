@@ -1,3 +1,4 @@
+import { Fragment } from "react";
 import { CircleCheck, TriangleAlert, OctagonAlert, type LucideIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 
@@ -32,35 +33,62 @@ export interface HealthGaugeProps {
   className?: string;
 }
 
+/** 标签横向推开到至少相隔 min%（保持左右顺序、整体居中于原簇）；游标本身留在真实位置，用引线连到标签。 */
+function spreadLabels(xs: number[], min: number): number[] {
+  const out = [...xs];
+  for (let it = 0; it < 30; it++) {
+    let moved = false;
+    for (let k = 1; k < out.length; k++) {
+      const gap = (out[k] ?? 0) - (out[k - 1] ?? 0);
+      if (gap < min - 1e-6) {
+        const d = (min - gap) / 2;
+        out[k - 1] = (out[k - 1] ?? 0) - d;
+        out[k] = (out[k] ?? 0) + d;
+        moved = true;
+      }
+    }
+    if (!moved) break;
+  }
+  return out;
+}
+
 /** 红黄绿阈值条 + 每个时点一个游标 + 下方「现在 / 买车后 / 买房后」三列推演（plan-v10 §6.2）。 */
 export function HealthGauge({ title, formula, format, green, red, higherIsBetter = false, max, points, className }: HealthGaugeProps) {
   const pos = (v: number) => Math.min(100, Math.max(0, (v / max) * 100));
   const zones = higherIsBetter
     ? [{ from: 0, to: pos(red), tier: "red" as Tier }, { from: pos(red), to: pos(green), tier: "yellow" as Tier }, { from: pos(green), to: 100, tier: "green" as Tier }]
     : [{ from: 0, to: pos(green), tier: "green" as Tier }, { from: pos(green), to: pos(red), tier: "yellow" as Tier }, { from: pos(red), to: 100, tier: "red" as Tier }];
+  const marks = points
+    .flatMap((p, i) => (p.value == null ? [] : [{ key: p.label, label: p.label, i, value: p.value, tier: p.tier, x: pos(p.value) }]))
+    .sort((a, b) => a.x - b.x);
+  const labelX = spreadLabels(marks.map((m) => m.x), 9);
   return (
     <div className={cn("flex flex-col gap-3", className)}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-sm font-medium">{title}</span>
+        <span className="text-sm font-semibold">{title}</span>
         <span className="text-xs text-muted-foreground">{formula}</span>
       </div>
-      <div className="relative pt-7 pb-4">
+      <div className="relative pt-8 pb-4">
         <div className="flex h-2 overflow-hidden rounded-full">
           {zones.map((z) => (
             <span key={z.tier} style={{ width: `${z.to - z.from}%`, background: TIER[z.tier].color, opacity: 0.28 }} />
           ))}
         </div>
-        {points.map((p, i) =>
-          p.value == null ? null : (
-            <span key={p.label} className={cn("absolute flex -translate-x-1/2 items-center", i === 1 ? "top-5 flex-col-reverse" : "top-0 flex-col")} style={{ left: `${pos(p.value)}%`, marginTop: i === 2 ? -12 : 0 }} title={`${p.label} ${format(p.value)}`}>
-              <span className={cn("text-[10px] leading-none whitespace-nowrap", i === 0 ? "font-semibold text-foreground" : "text-muted-foreground", i === 1 && "mt-1")}>
-                {i === 0 ? "现在" : p.label.replace("后", "")}
-              </span>
-              <span className={cn("w-[3px] rounded-full ring-2 ring-card", i === 2 ? "mt-0.5 h-[28px]" : i === 1 ? "h-4" : "mt-0.5 h-4")} style={{ background: i === 0 ? "var(--foreground)" : TIER[p.tier].color }} />
+        {/* 引线：标签（被推开后的位置）→ 游标（真实位置）。离得远时就是一根竖线。 */}
+        <svg aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-8 w-full overflow-visible" viewBox="0 0 100 32" preserveAspectRatio="none">
+          {marks.map((m, k) => (
+            <line key={m.key} x1={labelX[k]} y1={15} x2={m.x} y2={28} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" className="text-muted-foreground/60" />
+          ))}
+        </svg>
+        {marks.map((m, k) => (
+          <Fragment key={m.key}>
+            <span className={cn("absolute top-0 -translate-x-1/2 text-xs leading-none whitespace-nowrap", m.i === 0 ? "font-semibold text-foreground" : "text-muted-foreground")} style={{ left: `${labelX[k]}%` }}>
+              {m.i === 0 ? "现在" : m.label.replace("后", "")}
             </span>
-          ),
-        )}
-        <div className="num mt-1.5 flex justify-between text-[10px] text-muted-foreground">
+            <span className="absolute top-7 h-4 w-[3px] -translate-x-1/2 rounded-full ring-2 ring-card" style={{ left: `${m.x}%`, background: m.i === 0 ? "var(--foreground)" : TIER[m.tier].color }} title={`${m.label} ${format(m.value)}`} />
+          </Fragment>
+        ))}
+        <div className="num mt-1.5 flex justify-between text-xs text-muted-foreground">
           <span>0</span>
           <span style={{ marginLeft: `${pos(higherIsBetter ? red : green) - 8}%` }}>{format(higherIsBetter ? red : green)}</span>
           <span>{format(higherIsBetter ? green : red)}</span>
@@ -72,12 +100,12 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
           const t = TIER[p.tier];
           return (
             <div key={p.label} className="rounded-lg border px-2.5 py-2">
-              <div className="text-[11px] text-muted-foreground">
+              <div className="text-xs text-muted-foreground">
                 {p.label}
                 {p.date && <span className="num ml-1">{p.date.slice(0, 7)}</span>}
               </div>
               <div className="num text-base font-semibold">{p.value == null ? "—" : format(p.value)}</div>
-              <div className={cn("flex items-center gap-1 text-[11px] font-medium", t.cls)}>
+              <div className={cn("flex items-center gap-1 text-xs font-medium", t.cls)}>
                 <t.icon className="size-3.5" strokeWidth={1.5} />
                 {t.text}
               </div>

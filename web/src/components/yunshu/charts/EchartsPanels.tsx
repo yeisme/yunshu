@@ -92,7 +92,7 @@ export function CategoryTreemap({ rows }: { rows: CategoryShare[] }) {
       ],
     };
   }, [rows, t]);
-  if (!rows.some((r) => r.amount_minor > 0)) return <EmptyState variant="empty_period" compact />;
+  if (!rows.some((r) => r.amount_minor > 0)) return <EmptyState variant="zero" compact />;
   return <EChart option={option} height={210} ariaLabel="本月分类构成树图" />;
 }
 
@@ -126,7 +126,7 @@ export function BudgetGauge({ budget }: { budget: Budget }) {
     };
   }, [budget, t]);
   if (budget.state !== "observed") {
-    return <EmptyState variant="not_configured" compact title="算不出占比" description={budget.unavailable_cause || "缺少收入口径"} />;
+    return <EmptyState variant="unavailable" layout="compact" title="算不出占比" description={budget.unavailable_cause || "缺少收入口径"} />;
   }
   return <EChart option={option} height={190} ariaLabel={`本月支出占可支配 ${percent(budget.ratio)}`} />;
 }

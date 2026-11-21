@@ -10,7 +10,7 @@ const ARROW: Record<string, string> = { up: "↑", down: "↓", flat: "→", unk
 /** 分类构成横向条（refs/02 §4）：按金额降序，「未归类」永远置顶且标琥珀；环比箭头只在可比时出现。 */
 export function CategoryBars({ rows }: { rows: CategoryShare[] }) {
   const total = rows.reduce((s, r) => s + r.amount_minor, 0);
-  if (total === 0) return <EmptyState variant="empty_period" compact />;
+  if (total === 0) return <EmptyState variant="zero" layout="compact" />;
   const sorted = [...rows.filter((r) => r.category_id === "uncategorized" && r.amount_minor > 0), ...rows.filter((r) => r.category_id !== "uncategorized" && r.amount_minor > 0)];
   const topUp = sorted.filter((r) => r.direction === "up").sort((a, b) => (b.delta_minor ?? 0) - (a.delta_minor ?? 0))[0]?.category_id;
   const data = sorted.map((r) => ({ ...r, yuan: r.amount_minor / 100, tag: `${moneyLabel(r.amount_minor)} · ${percent(r.share, 0)} ${ARROW[r.direction] ?? ""}`.trim() }));

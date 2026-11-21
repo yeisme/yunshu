@@ -25,6 +25,13 @@ export function moneyLabel(minor: number | null | undefined, currency = "CNY"): 
   return money(minor, currency, { whole: minor % 100 === 0 });
 }
 
+/** 窄图柱顶标签：≥ 1 万元缩成「¥1.16万」，否则取整元。精确到分的数仍在悬停提示里。 */
+export function moneyCompact(minor: number): string {
+  const v = Math.abs(minor) / 100;
+  const sign = minor < 0 ? "−" : "";
+  return v >= 10000 ? `${sign}¥${(v / 10000).toFixed(2)}万` : `${sign}¥${intFmt.format(Math.round(v))}`;
+}
+
 /** 轴刻度用：万元起缩写，保留一位小数。 */
 export function moneyAxis(minor: number): string {
   const v = minor / 100;
@@ -60,3 +67,28 @@ export const PENDING_REASON: Record<string, string> = {
   duplicate_candidate: "疑似重复",
   invalid_mapping: "归类冲突",
 };
+
+/** 业务日加减天数（YYYY-MM-DD，按日历日，不受时区影响）。 */
+export function addDays(ymd: string, n: number): string {
+  const t = Date.UTC(+ymd.slice(0, 4), +ymd.slice(5, 7) - 1, +ymd.slice(8, 10)) + n * 86400000;
+  return new Date(t).toISOString().slice(0, 10);
+}
+
+/** 业务日加减月份，日号超出目标月就落在月末（1-31 + 1 月 = 2-28/29）。 */
+export function addMonths(ymd: string, k: number, day = +ymd.slice(8, 10)): string {
+  const y = +ymd.slice(0, 4);
+  const m = +ymd.slice(5, 7) - 1 + k;
+  const last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return new Date(Date.UTC(y, m, Math.min(day, last))).toISOString().slice(0, 10);
+}
+
+/** 「今天 / 明天 / 3 天后 / 2 天前」。 */
+export function relDays(n: number): string {
+  if (n === 0) return "今天";
+  if (n === 1) return "明天";
+  if (n === -1) return "昨天";
+  return n > 0 ? `${n} 天后` : `${-n} 天前`;
+}
+
+/** RFC 3339 → 业务日（北京时间写入的时间戳前 10 位就是业务日）。 */
+export const ymdOf = (rfc3339: string) => rfc3339.slice(0, 10);

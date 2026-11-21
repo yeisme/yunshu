@@ -1,0 +1,90 @@
+import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
+import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { EmptyState } from "@/components/yunshu/EmptyState";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import type { LedgerDay, MerchantCompare } from "@/lib/derive/ledger";
+import { money, moneyAxis, moneyCompact, mmdd } from "@/lib/format";
+import { useChartTheme } from "@/lib/chart-theme";
+import { cn } from "@/lib/utils";
+
+const config = {
+  confirmed: { label: "已确认", color: "var(--series-1)" },
+  pending: { label: "待确认（不计入）", color: "var(--state-warning)" },
+} satisfies ChartConfig;
+
+/** 近 30 天每日：已确认实心、待确认琥珀描边叠在上面（不计入）；缺口日画斜线底；虚线是覆盖日的日均。 */
+export function LedgerDailyChart({ days, average, height = 220 }: { days: LedgerDay[]; average: number | null; height?: number }) {
+  const t = useChartTheme();
+  if (!days.some((d) => d.state === "observed" || d.pending_minor > 0)) {
+    return <EmptyState variant={days.every((d) => d.state === "gap") ? "partial" : "zero"} layout="compact" />;
+  }
+  const max = Math.max(...days.map((d) => (d.confirmed_minor + d.pending_minor) / 100), 1);
+  const data = days.map((d) => ({ ...d, label: mmdd(d.date), confirmed: d.confirmed_minor / 100, pending: d.pending_minor / 100, gap: d.state === "gap" ? max : 0 }));
+  return (
+    <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
+      <ComposedChart data={data} margin={{ top: 16, right: 8, left: 4, bottom: 0 }} barCategoryGap="22%">
+        <defs>
+          <pattern id="hatch-ledger" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
+            <line x1="0" y1="0" x2="0" y2="6" stroke={t.muted} strokeOpacity="0.4" strokeWidth="1.5" />
+          </pattern>
+        </defs>
+        <CartesianGrid vertical={false} />
+        <XAxis xAxisId="d" dataKey="label" tickLine={false} axisLine={false} interval={4} tickMargin={8} />
+        <XAxis xAxisId="gap" dataKey="label" hide />
+        <YAxis tickLine={false} axisLine={false} width={52} tickFormatter={(v: number) => moneyAxis(v * 100)} />
+        <ChartTooltip
+          cursor={{ fill: "var(--muted)", opacity: 0.6 }}
+          content={({ active, payload }) => {
+            const d = active && payload?.[0] ? (payload[0].payload as LedgerDay) : null;
+            if (!d) return null;
+            return (
+              <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                <div className="mb-1 font-medium">{mmdd(d.date)} · {d.state === "gap" ? "缺口（来源没覆盖）" : d.state === "no_record" ? "无记录（来源已覆盖）" : `${d.count} 笔已确认`}</div>
+                {d.state === "observed" && <div className="num">已确认 {money(d.confirmed_minor)}</div>}
+                {d.pending_minor > 0 && <div className="num text-warning">待确认 {money(d.pending_minor)}（不计入）</div>}
+              </div>
+            );
+          }}
+        />
+        <Bar xAxisId="gap" dataKey="gap" fill="url(#hatch-ledger)" maxBarSize={18} isAnimationActive={false} />
+        <Bar xAxisId="d" dataKey="confirmed" stackId="s" fill="var(--color-confirmed)" maxBarSize={18} isAnimationActive={false} />
+        <Bar xAxisId="d" dataKey="pending" stackId="s" fill="transparent" stroke="var(--color-pending)" strokeDasharray="3 2" radius={[3, 3, 0, 0]} maxBarSize={18} isAnimationActive={false} />
+        {average != null && average > 0 && (
+          <ReferenceLine xAxisId="d" y={average / 100} stroke={t.reference} strokeDasharray="5 4" label={{ value: `日均 ${moneyCompact(average)}`, position: "insideTopRight", fill: t.reference, fontSize: 11 }} />
+        )}
+      </ComposedChart>
+    </ChartContainer>
+  );
+}
+
+/** 商户 Top：本期实心条，上期细灰条在下面做对照；前一段没覆盖就只画本期并写明。 */
+export function MerchantCompareBars({ rows, prevCovered }: { rows: MerchantCompare[]; prevCovered: boolean }) {
+  if (rows.length === 0) return <EmptyState variant="zero" layout="compact" title="这 30 天没有已确认支出" />;
+  const max = Math.max(...rows.map((r) => Math.max(r.now_minor, r.prev_minor ?? 0)), 1);
+  return (
+    <ul className="flex flex-col gap-3">
+      {rows.map((r) => {
+        const delta = r.prev_minor == null ? null : r.now_minor - r.prev_minor;
+        return (
+          <li key={r.merchant} className="grid grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-3">
+            <span className="flex min-w-0 items-center gap-2">
+              <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
+              <span className="truncate text-sm">{r.merchant}</span>
+            </span>
+            <span className="flex flex-col gap-1" title={`本期 ${money(r.now_minor)}${r.prev_minor == null ? "" : ` · 上期 ${money(r.prev_minor)}`}`}>
+              <span className="h-2.5 rounded-full bg-[var(--series-1)]" style={{ width: `${Math.max(1.5, (r.now_minor / max) * 100)}%` }} />
+              {r.prev_minor != null && <span className="h-1 rounded-full bg-muted-foreground/40" style={{ width: `${Math.max(r.prev_minor ? 1.5 : 0, (r.prev_minor / max) * 100)}%` }} />}
+            </span>
+            <span className="flex min-w-24 flex-col items-end">
+              <span className="num text-sm font-medium">{money(r.now_minor)}</span>
+              <span className={cn("num text-xs", delta == null ? "text-muted-foreground" : delta > 0 ? "text-negative" : delta < 0 ? "text-positive" : "text-muted-foreground")}>
+                {delta == null ? (prevCovered ? "—" : "上期无覆盖") : delta === 0 ? "持平" : `${delta > 0 ? "多" : "少"} ${money(Math.abs(delta))}`}
+              </span>
+            </span>
+          </li>
+        );
+      })}
+    </ul>
+  );
+}
+

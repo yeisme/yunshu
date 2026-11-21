@@ -7,6 +7,8 @@ export interface KpiCardProps {
   icon?: ReactNode;
   /** 大数字（已格式化） */
   value: ReactNode;
+  /** 大数字后的单位或小字（例如「/ 月」） */
+  unit?: ReactNode;
   /** 右上角徽章（DeltaBadge / StatusBadge） */
   badge?: ReactNode;
   /** 一句结论 */
@@ -20,25 +22,31 @@ export interface KpiCardProps {
   className?: string;
 }
 
-/** KPI 卡：label → 大数字 → 右上徽章 → 结论 → 注脚 五层（refs/04 §2），右下可嵌 sparkline / donut。 */
-export function KpiCard({ label, icon, value, badge, conclusion, footnote, visual, unknown, className }: KpiCardProps) {
+/**
+ * KPI 卡：label → 大数字 → 右上徽章 → 结论 → 注脚 五层（refs/04 §2），右下可嵌 sparkline / donut。
+ * 字号梯级：大数字 30 半粗 / 结论 14 / 注脚 12；内边距 24。
+ */
+export function KpiCard({ label, icon, value, unit, badge, conclusion, footnote, visual, unknown, className }: KpiCardProps) {
   return (
-    <Card className={cn("relative gap-3 overflow-hidden p-5", className)}>
-      <div className="flex items-start justify-between gap-3">
-        <span className="flex items-center gap-1.5 text-sm text-muted-foreground">
+    <Card className={cn("relative gap-3 p-6", className)}>
+      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+        <span className="flex items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground [&_svg]:text-muted-foreground">
           {icon}
           {label}
         </span>
         {badge && <span className="shrink-0">{badge}</span>}
       </div>
       <div className="flex items-end justify-between gap-3">
-        <div className={cn("num text-3xl font-semibold tracking-tight", unknown && "text-muted-foreground")}>{value}</div>
+        <div className={cn("num flex items-baseline gap-1 text-3xl leading-none font-semibold tracking-tight", unknown && "text-muted-foreground")}>
+          {value}
+          {unit && <span className="text-sm font-normal tracking-normal text-muted-foreground">{unit}</span>}
+        </div>
         {visual && <div className="shrink-0">{visual}</div>}
       </div>
       {(conclusion || footnote) && (
-        <div className="flex flex-col gap-0.5">
+        <div className="flex flex-col gap-1">
           {conclusion && <div className="text-sm font-medium">{conclusion}</div>}
-          {footnote && <div className="text-xs text-muted-foreground">{footnote}</div>}
+          {footnote && <div className="text-xs leading-5 text-muted-foreground">{footnote}</div>}
         </div>
       )}
     </Card>

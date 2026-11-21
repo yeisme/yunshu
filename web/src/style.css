@@ -73,7 +73,7 @@
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.708 0 0);
+    --ring: oklch(0.62 0.19 259);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -87,7 +87,7 @@
     --sidebar-accent: oklch(0.97 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.708 0 0);
+    --sidebar-ring: oklch(0.62 0.19 259);
     /* design/refs/05 §1 语义色：只做小面积（徽章、图标、数字、细线），必须同时有文字或图标 */
     --state-positive: #16a34a;
     --state-negative: #dc2626;
@@ -123,7 +123,7 @@
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.556 0 0);
+    --ring: oklch(0.7 0.16 255);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -136,7 +136,7 @@
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.556 0 0);
+    --sidebar-ring: oklch(0.7 0.16 255);
     --state-positive: #4ade80;
     --state-negative: #f87171;
     --state-warning: #fbbf24;
@@ -174,9 +174,50 @@
   .num {
     font-variant-numeric: tabular-nums;
   }
+  /* 焦点环：所有可点元素在键盘聚焦（focus-visible）时都有系统蓝描边；鼠标点击不出现。
+     :where() 把优先级压到 0，shadcn 组件自带的 focus-visible:ring 仍然优先。 */
+  :where(a, button, summary, [role="button"], [role="tab"], [role="row"], [tabindex]:not([tabindex="-1"])):focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+  :where(tr[tabindex]):focus-visible {
+    outline-offset: -2px;
+  }
 }
 
-/* 缺口斜线（SparseChart 与图表的 unavailable 状态） */
+/* Recharts 3 的图表根 svg 可以聚焦（←→ 逐点看提示）；shadcn ChartContainer 把它的轮廓藏了，键盘聚焦时补回来 */
+.recharts-surface:focus-visible,
+.recharts-wrapper:focus-visible {
+  outline: 2px solid var(--ring) !important;
+  outline-offset: 2px;
+  border-radius: 4px;
+}
+
+/* 跳到正文：只在键盘聚焦时出现（Tab 第一下） */
+.skip-link {
+  position: absolute;
+  left: 0.75rem;
+  top: -3rem;
+  z-index: 50;
+  border-radius: 0.5rem;
+  background: var(--primary);
+  color: var(--primary-foreground);
+  padding: 0.5rem 0.75rem;
+  font-size: 0.875rem;
+  transition: top 0.15s;
+}
+.skip-link:focus-visible {
+  top: 0.75rem;
+}
+
+/* 缺口斜线（SparseChart 与图表的 unavailable 状态）；深色下线条再亮一点，免得糊成一片 */
 .hatch {
   background-image: repeating-linear-gradient(135deg, color-mix(in oklab, var(--muted-foreground) 35%, transparent) 0 1px, transparent 1px 5px);
+}
+.dark .hatch {
+  background-image: repeating-linear-gradient(135deg, color-mix(in oklab, var(--muted-foreground) 50%, transparent) 0 1px, transparent 1px 5px);
+}
+/* 试用期条纹（订阅甘特） */
+.trial-stripes {
+  background-image: repeating-linear-gradient(135deg, color-mix(in oklab, var(--state-info) 45%, transparent) 0 3px, transparent 3px 7px);
 }
