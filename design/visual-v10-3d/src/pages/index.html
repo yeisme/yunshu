@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · v10 3D 图表（Three.js）· 入口与新旧对比</title>
+<!--@KIT_CSS-->
+<style>
+.ix{flex:1;overflow:auto;padding:20px 24px 28px}
+.ix h1{font-size:22px;font-weight:600;letter-spacing:-.01em}
+.ix .lead{font-size:13px;color:var(--muted-foreground);margin-top:4px;max-width:880px}
+.cards{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;margin-top:18px}
+.card{border:1px solid var(--border);border-radius:10px;overflow:hidden;display:flex;flex-direction:column;background:var(--card)}
+.card img{display:block;width:100%;aspect-ratio:16/10;object-fit:cover;object-position:28% 22%;border-bottom:1px solid var(--border);background:var(--muted)}
+.card .b{padding:12px 14px 14px;display:flex;flex-direction:column;gap:6px;flex:1}
+.card h3{font-size:15px;font-weight:500;display:flex;align-items:center;gap:8px}
+.card p{font-size:12.5px;line-height:19px;color:var(--muted-foreground)}
+.card p b{color:var(--foreground);font-weight:500}
+.card .ft{margin-top:auto;display:flex;gap:6px;align-items:center;padding-top:6px}
+.sec2{margin-top:26px}
+.sec2 h2{font-size:15px;font-weight:500;margin-bottom:10px;display:flex;align-items:center;gap:8px}
+.vs{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+.vs figure{border:1px solid var(--border);border-radius:10px;overflow:hidden}
+.vs img{display:block;width:100%;aspect-ratio:16/9;object-fit:cover;object-position:30% 30%}
+.vs figcaption{padding:8px 12px;font-size:12px;color:var(--muted-foreground);border-top:1px solid var(--border)}
+.cmp{border-collapse:collapse;width:100%;font-size:12.5px;margin-top:12px}
+.cmp th,.cmp td{border-bottom:1px solid var(--border);padding:8px 10px;text-align:left;vertical-align:top;line-height:18px}
+.cmp th{font-weight:500;color:var(--muted-foreground);font-size:12px}
+.cmp td:first-child{color:var(--muted-foreground);white-space:nowrap}
+.chain{display:flex;gap:10px;align-items:stretch;flex-wrap:wrap}
+.chain>div{flex:1;min-width:200px;border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12.5px;line-height:19px}
+.chain b{font-weight:500}
+.chain .ar{flex:none;min-width:0;border:0;display:grid;place-items:center;color:var(--muted-foreground);padding:0}
+.rules{display:grid;grid-template-columns:1fr 1fr;gap:10px}
+.rules>div{border:1px dashed var(--ring);border-radius:8px;padding:10px 12px;font-size:12.5px;line-height:19px;color:var(--muted-foreground)}
+.rules b{color:var(--foreground);font-weight:500}
+@media (max-width:1279px){.cards{grid-template-columns:1fr 1fr}.vs{grid-template-columns:1fr}}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(function () {
+'use strict';
+const Y = window.Y, I = Y.icon;
+const { main, tbar } = Y.shell({ page: 'index', crumbs: ['3D 图表', '入口 · 新旧对比'] });
+tbar.innerHTML = `<span class="xs mf row" style="gap:6px">${I('info', 'i14')}三张图都是真 Three.js（WebGL）：真实光照、投影、可旋转缩放；每张旁边都有 2D 精确读数；离线可开，WebGL 不可用时自动降级 2D。</span>`;
+Y.engine('入口页 · 无 3D', 'badge-outline');
+main.innerHTML = `<div class="ix">
+  <h1>云枢 v10 · 3D 图表（Three.js 重做）</h1>
+  <p class="lead">上一版（v8）用 CSS transform 拼的伪 3D：能转能点，但没有光、没有影、没有材质，柱子是五张纸。这一版换成 Three.js r160：圆角柱接主光与半球光、软阴影落在地台上、惯性旋转、视角动画、按需渲染。三张图各自回答一个具体问题，<b>3D 只负责「找」，读数在右侧 2D</b>。</p>
+  <div class="cards">
+    <a class="card" href="3d-terrain.html"><img src="shots/3d-terrain.png" alt="支出地形截图"><div class="b"><h3>${I('mountain')}支出地形 <span class="badge badge-outline">重做</span></h3><p><b>问：</b>哪个月哪一类冒尖？<br>12 月 × 10 类 × 金额。新增<b>水位面</b>（拖滑杆，露出水面的格子就是峰）和<b>「高度 = 相对中位数」</b>（各类拉到同一把尺，平地上冒出来的才是异常）。俯视 = 热力图时主光转到正上方，影子不污染颜色。</p><div class="ft"><span class="badge badge-outline">132 根圆角柱</span><span class="badge badge-outline">4 个视角</span></div></div></a>
+    <a class="card" href="3d-wealth.html"><img src="shots/3d-wealth.png" alt="资产净值空间截图"><div class="b"><h3>${I('landmark')}资产净值空间 <span class="badge badge-outline">新</span></h3><p><b>问：</b>负债哪年开始下降？资产哪年超过负债？<br>玻璃地板 = 0 线：资产柱立在上面，负债柱挂在下面；一根净值管线在 <b>2022</b> 穿出地板。Z 向四条车道（合计 / 金融 / 车与设备 / 住房）看每一类自己的轨迹。正视 = 2D 合计图。</p><div class="ft"><span class="badge badge-outline">可钻到地板下面看</span></div></div></a>
+    <a class="card" href="3d-goals.html"><img src="shots/3d-goals.png" alt="目标宇宙截图"><div class="b"><h3>${I('orbit')}目标宇宙 <span class="badge badge-outline">新</span></h3><p><b>问：</b>我的目标在时间上怎么分布？哪些在逼近？<br>中心是今天，距离 = 剩余时间（对数环），扇区 = 类别，大小 = 金额，颜色 = 可行性。尾迹 = 3 个月前的位置，越长逼近越快。<b>「如果推迟 N 个月」</b>滑杆：星球往里收、颜色变红。</p><div class="ft"><span class="badge badge-outline">9 颗星球</span><span class="badge badge-outline">推迟模拟</span></div></div></a>
+  </div>
+  <div class="sec2"><h2>${I('layers')}同一份数据，新旧两版</h2>
+    <div class="vs"><figure><img src="../views-v8/shots/3d-spend.png" alt="v8 CSS 伪 3D"><figcaption>v8 · CSS 3D（每根柱 4 张 DOM 面，浏览器排深度）</figcaption></figure><figure><img src="shots/3d-terrain.png" alt="v10 Three.js"><figcaption>v10 · Three.js（同一份 12 × 11 数据，逐格一致，可对照）</figcaption></figure></div>
+    <table class="cmp"><thead><tr><th></th><th>v8 · CSS 伪 3D</th><th>v10 · Three.js</th></tr></thead><tbody>
+      <tr><td>光照与材质</td><td>三个面手调明度（顶面本色、正面 −12%、侧面 −26%）</td><td>半球光 + 弱环境光 + 一盏投影主光；MeshStandardMaterial（roughness 0.56，非金属），圆角棱接高光</td></tr>
+      <tr><td>阴影</td><td>无</td><td>PCF 2048² 软阴影落在地台与柱上；俯视时主光自动转到头顶，阴影藏进柱底，热力图颜色不被压暗</td></tr>
+      <tr><td>交互</td><td>拖动 / 滚轮 / 方向键 / 预设视角</td><td>同上 + 惯性、右键平移、双击复位、视角缓动、选中后镜头飞过去；视场角随预设变化（俯视/正视用 9° 近似正交 = 真 2D）</td></tr>
+      <tr><td>标签</td><td>DOM 公告板</td><td>HTML 浮层逐帧投影（真字、深浅色跟 CSS），按镜头方位换边、轴被压扁时自动收起，星球标签做了避让</td></tr>
+      <tr><td>性能</td><td>DOM 节点约 700 个，转动时整树重排</td><td>静止 0 帧（按需渲染）；转动时 60 fps，见 README 实测</td></tr>
+      <tr><td>离线</td><td>单文件，天然离线</td><td>vendor/ 本地 three（经典脚本，file:// 可用）→ CDN（SRI 校验）→ 2D 等价图</td></tr>
+    </tbody></table>
+  </div>
+  <div class="sec2"><h2>${I('cpu')}Three.js 怎么来、离线怎么办</h2>
+    <div class="chain"><div><b>① 本地 vendor</b><br>vendor/three.r160.min.js：官方 three@0.160.0 的 build 原样包成经典脚本（file:// 双击可用，不需要服务器）</div><div class="ar">${I('arrow-right')}</div><div><b>② jsDelivr CDN</b><br>本地文件缺失时 import 同版本；import map 带 SHA-384，字节被改就拒绝加载</div><div class="ar">${I('arrow-right')}</div><div><b>③ 2D 等价图</b><br>离线又没 vendor，或显卡 / WebGL 不可用：整块换成 2D（热力图 / 发散柱 / 罗盘），右侧读数照常</div></div>
+    <p class="xs mf" style="margin-top:8px">测降级：页面地址后加 <kbd>?three=none</kbd>（强制 2D）、<kbd>?three=cdn</kbd>（跳过本地）、<kbd>?webgl=0</kbd>（模拟 WebGL 不可用）。</p>
+  </div>
+  <div class="sec2"><h2>${I('scale')}3D 适用边界（延续 v8 的五条，这一版补了两条）</h2>
+    <div class="rules">
+      <div><b>用 3D：</b>三个维度都要比、至少两个是位置；任务是「找」（峰、拐点、逼近）不是「读」；能转、能一键退回 2D；旁边有精确读数；遮挡可控（柱 ≲ 150、点 ≲ 50）。</div>
+      <div><b>不用 3D：</b>合计 / 预算 / 对账数字、占比（3D 饼与环）、单维序列（瀑布、单条趋势）、今日页与通知、静态导出与打印、手机小屏。</div>
+      <div><b>新增 ①：影子不许落在编码颜色的面上</b>（俯视热力图时主光转顶），颜色是数据时不加雾、不做色调映射。</div>
+      <div><b>新增 ②：3D 只当「比喻」时要明说。</b>目标宇宙的第三维没有新数据，它的价值是总览与「逼近」的直觉；所以它的默认读数入口是右侧时间线，不是星球。</div>
+    </div>
+  </div>
+</div>`;
+window.__ready = true;
+})();
+</script>
+</body>
+</html>

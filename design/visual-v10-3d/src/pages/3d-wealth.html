@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 资产 · 3D 资产净值空间 · v10（Three.js）</title>
+<!--@IMPORTMAP-->
+<!--@KIT_CSS-->
+<style>
+.lb.lane{color:var(--foreground);font-weight:500}
+.lb.ev{font-size:12px;font-weight:500;padding:2px 7px;border-radius:6px;background:var(--background);border:1px solid var(--border);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.06)}
+.lb.ev.neg{color:var(--state-negative);border-color:color-mix(in oklab,var(--state-negative) 40%,var(--border))}
+.lb.ev.pos{color:var(--state-positive);border-color:color-mix(in oklab,var(--state-positive) 40%,var(--border))}
+.lb.nw{color:var(--c4);font-weight:600;font-size:12px}
+.lb.yr.on{color:var(--foreground);font-weight:600}
+.lb.tick{font-size:11px}
+.sw-a{background:#52525B}.sw-l{background:var(--g-debt)}
+.ans{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ans>div{border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.ans .l{font-size:12px;color:var(--muted-foreground);display:flex;align-items:center;gap:6px}
+.ans .v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:24px}
+.ans .s{font-size:12px;color:var(--muted-foreground);line-height:16px}
+.bs{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;font-size:12px;line-height:22px}
+.bs>div{display:flex;justify-content:space-between;border-bottom:1px solid var(--border)}
+.bs .t{color:var(--muted-foreground)}
+.fb-chart{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(async function () {
+'use strict';
+<!--@INC:wealth-1-data.js-->
+<!--@INC:wealth-2-scene.js-->
+<!--@INC:wealth-3-panel.js-->
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,139 @@
+{
+  "measuredAt": "2026-11-21T02:53:45.281Z",
+  "gpu": "ANGLE (Apple, ANGLE Metal Renderer: Apple M6, Unspecified Version)",
+  "note": "headless Chrome（--headless=new，ANGLE Metal），rAF 帧率受 60Hz 封顶；throughput = 连续渲染 120 帧后 readPixels 同步，测的是不封顶的渲染吞吐",
+  "results": {
+    "3d-terrain.html @1440×900 DPR2": {
+      "bench": {
+        "frames": 181,
+        "fps": 60,
+        "p95FrameMs": 16.8,
+        "worstFrameMs": 16.8,
+        "renderCallMs": 1.62,
+        "drawCalls": 134,
+        "trianglesPerFrame": 34314,
+        "sceneMeshes": 125,
+        "sceneTriangles": 34328,
+        "geometries": 136,
+        "textures": 2,
+        "programs": 7,
+        "pixelRatio": 2,
+        "canvas": "838×785"
+      },
+      "throughput": {
+        "msPerFrame": 0.46,
+        "uncappedFps": 2194
+      }
+    },
+    "3d-terrain.html @1100×760 DPR2": {
+      "bench": {
+        "frames": 181,
+        "fps": 60,
+        "p95FrameMs": 16.8,
+        "worstFrameMs": 16.8,
+        "renderCallMs": 1.77,
+        "drawCalls": 134,
+        "trianglesPerFrame": 34314,
+        "sceneMeshes": 125,
+        "sceneTriangles": 34328,
+        "geometries": 136,
+        "textures": 2,
+        "programs": 7,
+        "pixelRatio": 2,
+        "canvas": "726×645"
+      },
+      "throughput": {
+        "msPerFrame": 0.38,
+        "uncappedFps": 2649
+      }
+    },
+    "3d-wealth.html @1440×900 DPR2": {
+      "bench": {
+        "frames": 181,
+        "fps": 60,
+        "p95FrameMs": 16.7,
+        "worstFrameMs": 16.8,
+        "renderCallMs": 1.74,
+        "drawCalls": 118,
+        "trianglesPerFrame": 21098,
+        "sceneMeshes": 113,
+        "sceneTriangles": 21094,
+        "geometries": 105,
+        "textures": 1,
+        "programs": 8,
+        "pixelRatio": 2,
+        "canvas": "838×785"
+      },
+      "throughput": {
+        "msPerFrame": 0.41,
+        "uncappedFps": 2429
+      }
+    },
+    "3d-wealth.html @1100×760 DPR2": {
+      "bench": {
+        "frames": 181,
+        "fps": 60,
+        "p95FrameMs": 16.8,
+        "worstFrameMs": 16.8,
+        "renderCallMs": 1.28,
+        "drawCalls": 118,
+        "trianglesPerFrame": 21098,
+        "sceneMeshes": 113,
+        "sceneTriangles": 21094,
+        "geometries": 105,
+        "textures": 1,
+        "programs": 8,
+        "pixelRatio": 2,
+        "canvas": "726×645"
+      },
+      "throughput": {
+        "msPerFrame": 0.33,
+        "uncappedFps": 3008
+      }
+    },
+    "3d-goals.html @1440×900 DPR2": {
+      "bench": {
+        "frames": 180,
+        "fps": 60,
+        "p95FrameMs": 16.8,
+        "worstFrameMs": 16.8,
+        "renderCallMs": 0.8,
+        "drawCalls": 37,
+        "trianglesPerFrame": 29108,
+        "sceneMeshes": 20,
+        "sceneTriangles": 29090,
+        "geometries": 20,
+        "textures": 1,
+        "programs": 5,
+        "pixelRatio": 2,
+        "canvas": "838×785"
+      },
+      "throughput": {
+        "msPerFrame": 0.35,
+        "uncappedFps": 2844
+      }
+    },
+    "3d-goals.html @1100×760 DPR2": {
+      "bench": {
+        "frames": 180,
+        "fps": 60,
+        "p95FrameMs": 16.8,
+        "worstFrameMs": 16.8,
+        "renderCallMs": 0.77,
+        "drawCalls": 37,
+        "trianglesPerFrame": 29108,
+        "sceneMeshes": 20,
+        "sceneTriangles": 29090,
+        "geometries": 20,
+        "textures": 1,
+        "programs": 5,
+        "pixelRatio": 2,
+        "canvas": "726×645"
+      },
+      "throughput": {
+        "msPerFrame": 0.33,
+        "uncappedFps": 3053
+      }
+    }
+  }
+}

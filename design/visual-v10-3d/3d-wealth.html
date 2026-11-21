@@ -1,0 +1,837 @@
+<!doctype html>
+<!-- 生成文件：改 src/ 后运行 node tools/build.mjs。three.js 从 vendor/ 本地加载（离线可用），缺失时走 jsDelivr（SRI 校验），再不行降级为 2D。 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 资产 · 3D 资产净值空间 · v10（Three.js）</title>
+<script type="importmap">{"integrity":{"https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js":"sha384-8/hf5tabFfIo0BPku31TKUvGIKpWGYaMwNtlSNqNyZzXgZCMd4lnOGWbJElML9dv"}}</script>
+<style>
+/* ── 云枢 v10-3d kit.css ── 令牌照抄 v8 kit.css（shadcn neutral oklch 原值 + refs/05 语义色 / 图表 8 色）。
+   新增：--g-*（给 Three.js 读的 hex：WebGL 不认 oklch）、3D 视口与浮层、1100 宽时侧栏收成图标轨。 */
+:root{
+  --background:oklch(1 0 0);--foreground:oklch(.145 0 0);--card:oklch(1 0 0);--popover:oklch(1 0 0);
+  --muted:oklch(.97 0 0);--muted-foreground:oklch(.556 0 0);--accent:oklch(.97 0 0);
+  --border:oklch(.922 0 0);--input:oklch(.922 0 0);--ring:oklch(.708 0 0);
+  --primary:oklch(.205 0 0);--primary-foreground:oklch(.985 0 0);--secondary:oklch(.97 0 0);
+  --sidebar:oklch(.985 0 0);--radius:10px;--track:oklch(.97 0 0);
+  --state-positive:#16A34A;--state-negative:#DC2626;--state-warning:#D97706;--state-info:#2563EB;--state-neutral:#71717A;
+  --state-success-bg:#F0FDF4;--state-danger-bg:#FEF2F2;--state-warning-bg:#FFFBEB;--state-info-bg:#EFF6FF;
+  --c1:#3F3F46;--c2:#71717A;--c3:#A1A1AA;--c4:#2563EB;--c5:#16A34A;--c6:#DC2626;--c7:#D97706;--c8:#0EA5E9;
+  --h0:#F4F4F5;--h1:#E4E4E7;--h2:#A1A1AA;--h3:#71717A;--h4:#3F3F46;
+  /* 3D 场景色（hex，Three.js 直接读）：地台、线、墙线、视口底 */
+  --g-bg:#FAFAFA;--g-floor:#F4F4F5;--g-floor-edge:#E4E4E7;--g-line:#D4D4D8;--g-line-soft:#E4E4E7;--g-ink:#3F3F46;--g-sel:#2563EB;--g-debt:#B4838A;--g-debt-2:#CFA9AE;--g-debt-3:#E2C7CA;
+  --shadow-pop:0 10px 15px -3px rgb(0 0 0/.08),0 4px 6px -4px rgb(0 0 0/.08);
+  --scrim:rgb(0 0 0/.32);color-scheme:light}
+html.dark{
+  --background:oklch(.145 0 0);--foreground:oklch(.985 0 0);--card:oklch(.205 0 0);--popover:oklch(.205 0 0);
+  --muted:oklch(.269 0 0);--muted-foreground:oklch(.708 0 0);--accent:oklch(.269 0 0);
+  --border:oklch(1 0 0/10%);--input:oklch(1 0 0/15%);--ring:oklch(.556 0 0);
+  --primary:oklch(.922 0 0);--primary-foreground:oklch(.205 0 0);--secondary:oklch(.269 0 0);
+  --sidebar:oklch(.18 0 0);--track:oklch(.269 0 0);
+  --state-positive:#4ADE80;--state-negative:#F87171;--state-warning:#FBBF24;--state-info:#60A5FA;--state-neutral:#A1A1AA;
+  --state-success-bg:#052E16;--state-danger-bg:#450A0A;--state-warning-bg:#422006;--state-info-bg:#172554;
+  --c1:#E4E4E7;--c2:#A1A1AA;--c3:#71717A;--c4:#60A5FA;--c5:#4ADE80;--c6:#F87171;--c7:#FBBF24;--c8:#38BDF8;
+  --h0:#1F1F22;--h1:#3F3F46;--h2:#71717A;--h3:#A1A1AA;--h4:#E4E4E7;
+  --g-bg:#17171A;--g-floor:#212125;--g-floor-edge:#2E2E33;--g-line:#3A3A40;--g-line-soft:#2C2C31;--g-ink:#E4E4E7;--g-sel:#60A5FA;--g-debt:#9A6A71;--g-debt-2:#7A555B;--g-debt-3:#5E4448;
+  --shadow-pop:0 10px 24px -6px rgb(0 0 0/.6),0 0 0 1px oklch(1 0 0/6%);
+  --scrim:rgb(0 0 0/.55);color-scheme:dark}
+*{box-sizing:border-box;margin:0;padding:0;border-color:var(--border)}
+html,body{height:100%}
+body{font:14px/1.5 "Geist","Inter",-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue","Microsoft YaHei",sans-serif;color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased;overflow:hidden}
+button,input,select,textarea{font:inherit;color:inherit}
+button{background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.tnum,.num{font-variant-numeric:tabular-nums}
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.i12{width:12px;height:12px}.ic.i14{width:14px;height:14px}.ic.i20{width:20px;height:20px}
+:focus-visible{outline:2px solid color-mix(in srgb,var(--ring) 70%,transparent);outline-offset:1px}
+.xs{font-size:12px;line-height:16px}.sm{font-size:13px;line-height:18px}
+.mf{color:var(--muted-foreground)}.fm{font-weight:500}.fs{font-weight:600}
+.t-pos{color:var(--state-positive)}.t-neg{color:var(--state-negative)}.t-warn{color:var(--state-warning)}.t-info{color:var(--state-info)}
+.row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.ml{margin-left:auto}
+.ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+.hide,[hidden]{display:none!important}
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:32px;padding:0 12px;border-radius:8px;font-size:13px;font-weight:500;white-space:nowrap;line-height:1;transition:background .12s,opacity .12s}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{opacity:.9}
+.btn-outline{background:var(--background);border:1px solid var(--input)}.btn-outline:hover{background:var(--muted)}
+.btn-ghost:hover,.btn-ghost.on{background:var(--muted)}
+.btn-icon{width:32px;padding:0}.btn-xs{height:26px;padding:0 8px;font-size:12px;border-radius:6px;gap:4px}
+.btn[disabled]{opacity:.45;pointer-events:none}
+kbd{display:inline-flex;align-items:center;font-family:inherit;font-size:11px;font-weight:500;line-height:1;color:var(--muted-foreground);background:var(--muted);border:1px solid var(--border);border-radius:4px;padding:2px 5px;min-width:18px;justify-content:center}
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:160px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;border:1px solid transparent;flex:none;overflow:hidden}
+.badge .ic{width:12px;height:12px}
+.badge-outline{border-color:var(--border)}
+.badge-positive{background:var(--state-success-bg);color:var(--state-positive)}
+.badge-warning{background:var(--state-warning-bg);color:var(--state-warning)}
+.badge-info{background:var(--state-info-bg);color:var(--state-info)}
+.badge-danger{background:var(--state-danger-bg);color:var(--state-negative)}
+.dot{width:8px;height:8px;border-radius:50%;background:currentColor;flex:none;display:inline-block}
+.seg{display:inline-flex;align-items:center;gap:2px;height:32px;padding:2px;border-radius:8px;background:var(--muted);flex:none}
+.seg button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:12px;font-weight:500;color:var(--muted-foreground);white-space:nowrap}
+.seg button:hover{color:var(--foreground)}
+.seg button.on{background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.08)}
+html.dark .seg button.on{background:var(--card)}
+.sw{appearance:none;width:28px;height:16px;border-radius:999px;background:var(--input);position:relative;cursor:pointer;flex:none;transition:background .15s}
+.sw:after{content:"";position:absolute;left:2px;top:2px;width:12px;height:12px;border-radius:50%;background:var(--background);box-shadow:0 1px 2px rgb(0 0 0/.2);transition:transform .15s}
+.sw:checked{background:var(--primary)}.sw:checked:after{transform:translateX(12px)}
+/* 滑杆：shadcn Slider 形态（轨道 muted，已填 primary，圆钮白底描边） */
+.rng{appearance:none;-webkit-appearance:none;height:16px;background:transparent;cursor:pointer;width:160px}
+.rng::-webkit-slider-runnable-track{height:4px;border-radius:999px;background:linear-gradient(to right,var(--primary) var(--p,0%),var(--muted) var(--p,0%))}
+.rng::-webkit-slider-thumb{-webkit-appearance:none;width:14px;height:14px;border-radius:50%;background:var(--background);border:1.5px solid var(--primary);margin-top:-5px;box-shadow:0 1px 2px rgb(0 0 0/.15)}
+/* shell：inset 侧栏 + 顶栏（v5/v8 同一家族） */
+.app{display:flex;height:100vh;background:var(--sidebar)}
+.sb{width:232px;flex:none;display:flex;flex-direction:column;gap:6px;padding:0 8px 8px}
+.sb-top{height:44px;display:flex;align-items:center;padding-left:12px}
+.lights{display:flex;gap:8px}.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;border:.5px solid rgb(0 0 0/.18)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+.sb-brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:15px;font-weight:600}
+.logo{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-foreground);display:grid;place-items:center;flex:none}
+.sb-nav{display:flex;flex-direction:column;gap:1px}
+.sb-nav a{display:flex;align-items:center;gap:8px;height:32px;padding:0 8px;border-radius:8px;font-size:13px;cursor:pointer}
+.sb-nav a:hover{background:var(--muted)}.sb-nav a.on{background:var(--muted);font-weight:500}
+.sb-nav a .ml{font-size:12px;color:var(--muted-foreground)}
+.sb-label{padding:12px 10px 4px;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.sb-foot{margin-top:auto}
+.sb-note{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:var(--background);font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.sb-note b{display:flex;align-items:center;gap:6px;color:var(--foreground);font-weight:500;margin-bottom:2px}
+.inset{flex:1;min-width:0;margin:8px 8px 8px 0;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden;position:relative}
+.hdr{height:48px;flex:none;display:flex;align-items:center;gap:8px;padding:0 12px;border-bottom:1px solid var(--border)}
+.crumb{display:flex;align-items:center;gap:6px;font-size:13px;color:var(--muted-foreground);white-space:nowrap}
+.crumb b{color:var(--foreground);font-weight:500}
+.crumb .sep{opacity:.5}
+.vsep{width:1px;height:16px;background:var(--border);flex:none}
+.tbar{display:flex;align-items:center;gap:6px;padding:8px 12px;border-bottom:1px solid var(--border);flex:none;min-height:48px}
+.tbar .btn{height:30px}
+.demo-note{display:inline-flex;align-items:center;gap:6px;height:24px;padding:0 8px;border-radius:6px;border:1px dashed color-mix(in srgb,var(--state-warning) 70%,transparent);color:var(--state-warning);font-size:12px;font-weight:500;white-space:nowrap}
+.main{flex:1;min-height:0;position:relative;display:flex;overflow:hidden}
+html:not(.dark) .i-dark,html.dark .i-light{display:none}
+/* tooltip / toast */
+.tip{position:fixed;z-index:80;pointer-events:none;background:var(--primary);color:var(--primary-foreground);font-size:12px;line-height:17px;border-radius:6px;padding:7px 9px;max-width:300px;opacity:0;transition:opacity .08s}
+.tip.on{opacity:1}
+.tip b{display:block;font-weight:600;font-size:13px}
+.tip .t2{opacity:.72}
+.tip .tr{display:flex;justify-content:space-between;gap:14px}
+.tip .tr span:last-child{font-variant-numeric:tabular-nums}
+.toasts{position:fixed;z-index:90;left:50%;bottom:20px;transform:translateX(-50%);display:flex;flex-direction:column;gap:8px;align-items:center;pointer-events:none}
+.toast{display:flex;align-items:center;gap:10px;min-height:38px;padding:8px 14px;border-radius:10px;background:var(--primary);color:var(--primary-foreground);font-size:13px;box-shadow:var(--shadow-pop);animation:toastIn .2s ease}
+@keyframes toastIn{from{opacity:0;transform:translateY(8px)}}
+.toast.out{opacity:0;transform:translateY(8px);transition:.18s}
+/* ── 3D 视口 ── */
+.sp{flex:1;display:flex;min-height:0;min-width:0}
+.vp{flex:1;min-width:0;position:relative;overflow:hidden;cursor:grab;outline:none;touch-action:none;user-select:none;-webkit-user-select:none;background:var(--g-bg)}
+.vp>canvas{position:absolute;inset:0;width:100%!important;height:100%!important;display:block}
+.vp:focus-visible{box-shadow:inset 0 0 0 2px color-mix(in srgb,var(--ring) 70%,transparent)}
+.vp.dragging{cursor:grabbing}.vp.panning{cursor:move}.vp.pointing{cursor:pointer}
+.lbls{position:absolute;inset:0;pointer-events:none;overflow:hidden;z-index:1}
+.lb{position:absolute;left:0;top:0;white-space:nowrap;font-size:12px;line-height:16px;color:var(--muted-foreground);font-variant-numeric:tabular-nums;will-change:transform;transition:opacity .15s}
+.lb.k{color:var(--foreground);font-weight:500}
+.lb.pill{padding:1px 6px;border-radius:6px;background:color-mix(in oklab,var(--background) 82%,transparent)}
+.lb.on{background:var(--g-sel);color:#fff;padding:1px 6px;border-radius:6px}
+.lb.dim{opacity:.28}
+.lb.warn{color:var(--state-warning);font-weight:500;font-size:11px}
+.ov{position:absolute;z-index:2;font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.ov .badge,#engine{max-width:none}
+.ov-tr{right:14px;top:12px}
+.ov-tl{left:14px;top:12px;display:flex;gap:6px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 28px)}
+.ov-card{padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:color-mix(in oklab,var(--background) 90%,transparent)}
+.ov-bl{left:14px;bottom:14px;display:flex;flex-direction:column;gap:3px;font-size:11.5px;line-height:17px;padding:8px 10px}
+.ov-br{right:14px;bottom:12px;text-align:right;font-size:11.5px;line-height:17px}
+.ov-bc{left:50%;bottom:14px;transform:translateX(-50%);display:flex;align-items:center;gap:10px;color:var(--foreground)}
+.lg{display:flex;align-items:center;gap:8px;white-space:nowrap}
+.lg i{display:inline-block;flex:none}.lg i.ramp{display:flex}
+.sw-box{width:14px;height:12px;border-radius:2px}
+.fps{font-variant-numeric:tabular-nums}
+.fallback{position:absolute;inset:0;display:flex;flex-direction:column;padding:16px;gap:12px;overflow:auto;background:var(--background);z-index:3}
+.fb-banner{display:flex;gap:10px;align-items:flex-start;padding:10px 12px;border:1px dashed var(--ring);border-radius:8px;font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.fb-banner b{color:var(--foreground);font-weight:500}
+/* 右侧 2D 读数面板 */
+.panel{width:360px;flex:none;border-left:1px solid var(--border);overflow:auto;padding:16px 16px 20px;display:flex;flex-direction:column;gap:16px;background:var(--background)}
+.p-h{display:flex;align-items:flex-start;gap:8px}
+.p-h h2{font-size:15px;font-weight:500;line-height:22px}
+.sec-t{font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:8px;display:flex;align-items:center;gap:6px}
+.vals{display:grid;grid-template-columns:1fr 1fr;gap:0 16px;font-size:12px;line-height:22px}
+.vals>div{display:flex;justify-content:space-between;gap:8px;border-bottom:1px solid var(--border)}
+.vals .m{color:var(--muted-foreground)}.vals .v{font-variant-numeric:tabular-nums}
+.vals .pk .v{font-weight:600}
+.note{border:1px dashed var(--ring);border-radius:8px;padding:10px 12px;font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.note b{color:var(--foreground);font-weight:500}
+.li{display:flex;align-items:center;gap:8px;width:100%;padding:6px 8px;border-radius:8px;text-align:left;font-size:13px}
+.li:hover,.li:focus-visible,.li.on{background:var(--muted)}
+.li .n{width:18px;height:18px;border-radius:5px;background:var(--muted);display:grid;place-items:center;font-size:11px;color:var(--muted-foreground);flex:none}
+.tbl{border-collapse:collapse;font-size:12px;width:100%}
+.tbl th,.tbl td{height:28px;padding:0 6px;border-bottom:1px solid var(--border);text-align:right;white-space:nowrap;font-variant-numeric:tabular-nums}
+.tbl th{font-weight:500;color:var(--muted-foreground)}
+.tbl th:first-child,.tbl td:first-child{text-align:left;padding-left:0}
+.tbl tr.on td{background:var(--muted)}
+.tbl tbody tr{cursor:pointer}.tbl tbody tr:hover td{background:var(--muted)}
+.kpi{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.kpi>div{border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.kpi .l{font-size:12px;color:var(--muted-foreground)}
+.kpi .v{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums;line-height:26px}
+.kpi .s{font-size:12px;color:var(--muted-foreground)}
+.svg2d text{font-size:11px;fill:var(--muted-foreground);font-variant-numeric:tabular-nums}
+.svg2d .k{fill:var(--foreground);font-weight:500}
+/* 1100 宽：侧栏收成 56px 图标轨，面板 308px */
+@media (max-width:1279px){
+  .sb{width:56px;padding:0 6px 8px}
+  .sb-top{padding-left:6px}.lights{gap:5px}.lights i{width:10px;height:10px}
+  .sb-brand{padding:0 10px}.sb-brand .t,.sb-nav a .t,.sb-nav a .ml,.sb-label,.sb-note{display:none}
+  .sb-nav a{justify-content:center;padding:0}
+  .panel{width:308px;padding:14px 12px 18px}
+  .hide-narrow{display:none!important}
+}
+@media (prefers-reduced-motion:reduce){*,*:before,*:after{transition-duration:.01ms!important;animation-duration:.01ms!important}}
+</style>
+<style>
+.lb.lane{color:var(--foreground);font-weight:500}
+.lb.ev{font-size:12px;font-weight:500;padding:2px 7px;border-radius:6px;background:var(--background);border:1px solid var(--border);color:var(--foreground);box-shadow:0 1px 2px rgb(0 0 0/.06)}
+.lb.ev.neg{color:var(--state-negative);border-color:color-mix(in oklab,var(--state-negative) 40%,var(--border))}
+.lb.ev.pos{color:var(--state-positive);border-color:color-mix(in oklab,var(--state-positive) 40%,var(--border))}
+.lb.nw{color:var(--c4);font-weight:600;font-size:12px}
+.lb.yr.on{color:var(--foreground);font-weight:600}
+.lb.tick{font-size:11px}
+.sw-a{background:#52525B}.sw-l{background:var(--g-debt)}
+.ans{display:grid;grid-template-columns:1fr 1fr;gap:8px}
+.ans>div{border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.ans .l{font-size:12px;color:var(--muted-foreground);display:flex;align-items:center;gap:6px}
+.ans .v{font-size:17px;font-weight:600;font-variant-numeric:tabular-nums;line-height:24px}
+.ans .s{font-size:12px;color:var(--muted-foreground);line-height:16px}
+.bs{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;font-size:12px;line-height:22px}
+.bs>div{display:flex;justify-content:space-between;border-bottom:1px solid var(--border)}
+.bs .t{color:var(--muted-foreground)}
+.fb-chart{flex:1;min-height:0;display:flex;align-items:center;justify-content:center}
+</style>
+<script>
+/* 云枢 v10-3d kit.js —— 工具 / 主题 / 图标 / 外壳 / 提示 / Three.js 三级加载 / 3D 舞台（相机、光照、阴影、轨道、标签、拾取、测速）。
+   约定：支出金额用整数「分」；资产与目标用「元」。北京时间，今天 = 2026-11-21（演示数据）。 */
+(function () {
+'use strict';
+const Y = (window.Y = {});
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => Array.from(r.querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+Y.$ = $; Y.$$ = $$; Y.esc = esc;
+Y.clamp = (v, a, b) => Math.max(a, Math.min(b, v));
+Y.lerp = (a, b, k) => a + (b - a) * k;
+const NS = 'yunshu.v10-3d.';
+Y.store = {
+  get(k, d) { try { const v = localStorage.getItem(NS + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
+  set(k, v) { try { localStorage.setItem(NS + k, JSON.stringify(v)); } catch (e) {} }
+};
+const P = new URLSearchParams(location.search);
+Y.param = k => P.get(k);
+if (P.has('reset')) { try { Object.keys(localStorage).filter(k => k.startsWith(NS)).forEach(k => localStorage.removeItem(k)); } catch (e) {} }
+const bus = {};
+Y.on = (e, f) => (bus[e] = bus[e] || []).push(f);
+Y.emit = (e, d) => (bus[e] || []).forEach(f => f(d));
+Y.setTheme = (t, save = true) => { document.documentElement.classList.toggle('dark', t === 'dark'); if (save) Y.store.set('theme', t); Y.emit('theme', t); };
+Y.isDark = () => document.documentElement.classList.contains('dark');
+Y.toggleTheme = () => Y.setTheme(Y.isDark() ? 'light' : 'dark');
+Y.setTheme(P.get('theme') || Y.store.get('theme') || (matchMedia('(prefers-color-scheme: dark)').matches ? 'dark' : 'light'), false);
+Y.css = n => getComputedStyle(document.documentElement).getPropertyValue(n).trim();
+Y.reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+Y.TODAY = '2026-11-21';
+
+/* 金额 */
+const group = n => String(n).replace(/\B(?=(\d{3})+$)/g, ',');
+Y.group = group;
+Y.yuan = (fen, sym) => { if (fen == null || isNaN(fen)) return '—'; const neg = fen < 0; fen = Math.abs(Math.round(fen)); return (neg ? '−' : '') + (sym ? '¥' : '') + group(Math.floor(fen / 100)) + '.' + String(fen % 100).padStart(2, '0'); };
+Y.yuanShort = fen => { const v = fen / 100; if (v >= 10000) return (v / 10000).toFixed(v >= 100000 ? 0 : 1).replace(/\.0$/, '') + '万'; return group(Math.round(v)); };
+/* 元 → 「¥12.3万」「¥8,600」；sign=true 带正负号 */
+Y.wan = (y, o = {}) => {
+  if (y == null || isNaN(y)) return '—';
+  const neg = y < 0, a = Math.abs(y), s = neg ? '−' : (o.sign && y > 0 ? '+' : '');
+  if (a >= 10000) { const d = o.d ?? (a >= 1e6 ? 0 : 1); return s + '¥' + (a / 10000).toFixed(a >= 1e6 && o.d == null ? 1 : d).replace(/\.0$/, '') + '万'; }
+  return s + '¥' + group(Math.round(a));
+};
+Y.int = (y, sym = true) => (y < 0 ? '−' : '') + (sym ? '¥' : '') + group(Math.round(Math.abs(y)));
+
+/* 图标：Lucide 同名 path，1.5 描边 */
+const IC = {
+  wallet: '<path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/>',
+  sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2"/><path d="M12 20v2"/><path d="m4.93 4.93 1.41 1.41"/><path d="m17.66 17.66 1.41 1.41"/><path d="M2 12h2"/><path d="M20 12h2"/><path d="m6.34 17.66-1.41 1.41"/><path d="m19.07 4.93-1.41 1.41"/>',
+  moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+  'chart-column': '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9"/><path d="M13 17V5"/><path d="M8 17v-3"/>',
+  'chart-line': '<path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/>',
+  mountain: '<path d="m8 3 4 8 5-5 5 15H2L8 3z"/>',
+  landmark: '<path d="M3 22h18"/><path d="M6 18v-7"/><path d="M10 18v-7"/><path d="M14 18v-7"/><path d="M18 18v-7"/><path d="M12 2 20 7H4z"/>',
+  orbit: '<circle cx="12" cy="12" r="3"/><circle cx="19" cy="5" r="2"/><circle cx="5" cy="19" r="2"/><path d="M10.4 21.9a10 10 0 0 0 9.941-15.416"/><path d="M13.5 2.1a10 10 0 0 0-9.841 15.416"/>',
+  'panel-left': '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/>',
+  info: '<circle cx="12" cy="12" r="10"/><path d="M12 16v-4"/><path d="M12 8h.01"/>',
+  box: '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
+  table: '<path d="M12 3v18"/><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/>',
+  grid: '<rect width="18" height="18" x="3" y="3" rx="2"/><path d="M3 9h18"/><path d="M3 15h18"/><path d="M9 3v18"/><path d="M15 3v18"/>',
+  layers: '<path d="m12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65"/><path d="m22 12.65-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/>',
+  'rotate-ccw': '<path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/>',
+  'zoom-in': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M11 8v6"/><path d="M8 11h6"/>',
+  'zoom-out': '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/><path d="M8 11h6"/>',
+  move: '<path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/><path d="M2 12h20"/><path d="M12 2v20"/>',
+  keyboard: '<path d="M10 8h.01"/><path d="M12 12h.01"/><path d="M14 8h.01"/><path d="M16 12h.01"/><path d="M18 8h.01"/><path d="M6 8h.01"/><path d="M7 16h10"/><path d="M8 12h.01"/><rect width="20" height="16" x="2" y="4" rx="2"/>',
+  scale: '<path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="m2 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10"/><path d="M12 3v18"/><path d="M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/>',
+  'triangle-alert': '<path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4"/><path d="M12 17h.01"/>',
+  'circle-check': '<circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/>',
+  'circle-alert': '<circle cx="12" cy="12" r="10"/><path d="M12 8v4"/><path d="M12 16h.01"/>',
+  calendar: '<path d="M8 2v4"/><path d="M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18"/>',
+  clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
+  waves: '<path d="M2 6c.6.5 1.2 1 2.5 1C7 7 7 5 9.5 5c2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 12c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/><path d="M2 18c.6.5 1.2 1 2.5 1 2.5 0 2.5-2 5-2 2.6 0 2.4 2 5 2 2.5 0 2.5-2 5-2 1.3 0 1.9.5 2.5 1"/>',
+  gauge: '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
+  target: '<circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/>',
+  house: '<path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+  car: '<path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2"/><circle cx="7" cy="17" r="2"/><path d="M9 17h6"/><circle cx="17" cy="17" r="2"/>',
+  'graduation-cap': '<path d="M21.42 10.922a1 1 0 0 0-.019-1.838L12.83 5.18a2 2 0 0 0-1.66 0L2.6 9.08a1 1 0 0 0 0 1.832l8.57 3.908a2 2 0 0 0 1.66 0z"/><path d="M22 10v6"/><path d="M6 12.5V16a6 3 0 0 0 12 0v-3.5"/>',
+  plane: '<path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/>',
+  'heart-pulse': '<path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/>',
+  shield: '<path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/>',
+  users: '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/>',
+  hourglass: '<path d="M5 22h14"/><path d="M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22"/><path d="M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/>',
+  'trending-up': '<path d="m22 7-8.5 8.5-5-5L2 17"/><path d="M16 7h6v6"/>',
+  'trending-down': '<path d="m22 17-8.5-8.5-5 5L2 7"/><path d="M16 17h6v-6"/>',
+  crosshair: '<circle cx="12" cy="12" r="10"/><path d="M22 12h-4"/><path d="M6 12H2"/><path d="M12 6V2"/><path d="M12 22v-4"/>',
+  'arrow-right': '<path d="M5 12h14"/><path d="m12 5 7 7-7 7"/>',
+  x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+  'chevron-left': '<path d="m15 18-6-6 6-6"/>',
+  laptop: '<path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/>',
+  eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
+  cpu: '<rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2"/><path d="M15 20v2"/><path d="M2 15h2"/><path d="M2 9h2"/><path d="M20 15h2"/><path d="M20 9h2"/><path d="M9 2v2"/><path d="M9 20v2"/>'
+};
+Y.icon = (n, cls) => '<svg class="ic' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24" aria-hidden="true">' + (IC[n] || '') + '</svg>';
+const I = Y.icon;
+
+/* 外壳：和 v8 同一家族（inset 侧栏 + 顶栏 + 工具条），导航换成本轮三张 3D 图 */
+Y.shell = opt => {
+  const nav = (id, ic, label, href, extra) => '<a href="' + href + '" class="' + (opt.page === id ? 'on' : '') + '" title="' + esc(label) + '">' + I(ic) + '<span class="t ell">' + label + '</span>' + (extra || '') + '</a>';
+  document.body.insertAdjacentHTML('afterbegin', `<div class="app" id="app">
+  <aside class="sb" aria-label="导航">
+    <div class="sb-top"><div class="lights"><i></i><i></i><i></i></div></div>
+    <div class="sb-brand"><span class="logo">${I('wallet', 'i14')}</span><span class="t">云枢</span><span class="t badge badge-outline ml" style="height:20px">v10 · 3D</span></div>
+    <div class="sb-label">3D 图表 · Three.js</div>
+    <nav class="sb-nav">
+      ${nav('index', 'layers', '入口 · 新旧对比', 'index.html')}
+      ${nav('terrain', 'mountain', '支出地形', '3d-terrain.html', '<span class="ml">回顾</span>')}
+      ${nav('wealth', 'landmark', '资产净值空间', '3d-wealth.html', '<span class="ml">资产</span>')}
+      ${nav('goals', 'orbit', '目标宇宙', '3d-goals.html', '<span class="ml">目标</span>')}
+    </nav>
+    <div class="sb-label">上一版 · CSS 伪 3D</div>
+    <nav class="sb-nav">
+      ${nav('v8s', 'box', 'v8 支出地形', '../views-v8/3d-spend.html')}
+      ${nav('v8p', 'box', 'v8 持仓风险空间', '../views-v8/3d-portfolio.html')}
+    </nav>
+    <div class="sb-foot"><div class="sb-note"><b>${I('scale', 'i12')}3D 的分工</b>3D 只负责「找」：峰值、拐点、逼近。<br>读数一律看右侧 2D，数值精确到分。</div></div>
+  </aside>
+  <main class="inset">
+    <header class="hdr">
+      <div class="crumb">${(opt.crumbs || []).map((c, i, a) => i === a.length - 1 ? '<b>' + esc(c) + '</b>' : esc(c) + '<span class="sep">/</span>').join('')}</div>
+      <span class="demo-note" title="为展示 3D 构造的演示数据；口径照常执行">${I('info', 'i12')}演示数据 · 非真实</span>
+      <div class="ml row" style="gap:4px">
+        ${opt.hdrRight || ''}
+        <span class="badge badge-outline" id="engine" title="渲染引擎与加载来源">${I('cpu')}<span>加载中…</span></span>
+        <button class="btn btn-ghost btn-icon" data-act="theme" aria-label="切换深浅色" title="切换深浅色">${I('sun', 'i-light')}${I('moon', 'i-dark')}</button>
+      </div>
+    </header>
+    <div class="tbar" id="tbar"></div>
+    <div class="main" id="main"></div>
+  </main>
+</div><div class="tip" id="y-tip" role="tooltip"></div><div class="toasts" id="y-toasts" aria-live="polite"></div><div class="sr" id="y-live" aria-live="assertive"></div>`);
+  $('#app').addEventListener('click', e => { const a = e.target.closest('[data-act]'); if (a && a.dataset.act === 'theme') Y.toggleTheme(); });
+  return { main: $('#main'), tbar: $('#tbar') };
+};
+Y.engine = (txt, tone) => { const e = $('#engine'); if (!e) return; e.querySelector('span').textContent = txt; e.className = 'badge ' + (tone || 'badge-outline'); };
+Y.say = msg => { const l = $('#y-live'); if (!l) return; l.textContent = ''; setTimeout(() => (l.textContent = msg), 30); };
+Y.tip = {
+  show(h, at) {
+    const t = $('#y-tip'); t.innerHTML = h; t.classList.add('on');
+    const w = t.offsetWidth, hh = t.offsetHeight;
+    let x = at.x + 16, y = at.y + 16;
+    if (x + w > innerWidth - 8) x = at.x - w - 16;
+    if (y + hh > innerHeight - 8) y = at.y - hh - 16;
+    t.style.left = Y.clamp(x, 8, innerWidth - w - 8) + 'px'; t.style.top = Y.clamp(y, 8, innerHeight - hh - 8) + 'px';
+  },
+  hide() { const t = $('#y-tip'); if (t) t.classList.remove('on'); }
+};
+Y.toast = (msg, icon) => {
+  const box = $('#y-toasts'); const t = document.createElement('div'); t.className = 'toast';
+  t.innerHTML = (icon ? I(icon) : '') + '<span>' + esc(msg) + '</span>'; box.appendChild(t);
+  while (box.children.length > 2) box.firstElementChild.remove();
+  setTimeout(() => { t.classList.add('out'); setTimeout(() => t.remove(), 200); }, 2400);
+};
+Y.seg = (el, val) => $$('[data-v]', el).forEach(b => b.classList.toggle('on', b.dataset.v === String(val)));
+Y.rangeFill = r => r.style.setProperty('--p', ((r.value - r.min) / (r.max - r.min) * 100) + '%');
+
+/* ── Three.js 三级加载：① 本地 vendor（经典脚本，file:// 双击可用）→ ② jsDelivr CDN（import map 里带 SRI，字节被改就拒绝）→ ③ 页面自己的 2D 等价图
+   ?three=local|cdn|none 可强制走某一级（测降级用）；?webgl=0 模拟显卡/WebGL 不可用。 */
+const CDN = 'https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.min.js';
+const loadScript = src => new Promise((res, rej) => { const s = document.createElement('script'); s.src = src; s.onload = res; s.onerror = () => rej(new Error('加载失败 ' + src)); document.head.appendChild(s); });
+Y.loadThree = async () => {
+  const want = P.get('three') || 'auto';
+  if (want === 'none') return { THREE: null, via: 'none', why: '已用 ?three=none 强制使用 2D' };
+  if (want !== 'cdn') {
+    try { await loadScript('vendor/three.r160.min.js'); if (window.THREE && window.THREE.WebGLRenderer) return { THREE: window.THREE, via: 'local' }; } catch (e) { console.warn('本地 three 不可用', e.message); }
+  }
+  if (want !== 'local') {
+    try { const m = await Promise.race([import(CDN), new Promise((_, rej) => setTimeout(() => rej(new Error('CDN 超时 6s')), 6000))]); if (m && m.WebGLRenderer) return { THREE: m, via: 'cdn' }; } catch (e) { console.warn('CDN three 不可用', e.message); }
+  }
+  return { THREE: null, via: 'none', why: '离线，且本地 vendor/three.r160.min.js 不在（或被拦截）' };
+};
+/* 页面启动：3D 建不起来就整页换成 2D 等价图（数据、交互、右侧读数不变） */
+Y.boot = async ({ build3D, build2D }) => {
+  const { THREE, via, why } = await Y.loadThree();
+  let stage = null, reason = why;
+  if (THREE) { try { stage = build3D(THREE, via); } catch (e) { reason = 'WebGL 不可用（' + e.message + '）'; stage = null; console.warn(e); } }
+  if (stage) Y.engine('Three.js r' + THREE.REVISION + ' · ' + (via === 'local' ? '本地' : 'CDN') + ' · WebGL' + (stage.renderer.capabilities.isWebGL2 ? '2' : '1'));
+  else { Y.engine('2D 降级', 'badge-warning'); build2D(reason); }
+  window.__three = { via: stage ? via : 'none', reason: stage ? null : reason };
+  return stage;
+};
+
+/* ── 3D 舞台 ── 世界 Y 轴朝上；相机用 {方位角 az, 仰角 el, 缩放 zoom, 视场 fov, 注视点 t} 描述，距离由「场景包围球 ÷ sin(半视场)」自动算，所以换窗口宽高不会出框 */
+Y.stage = (THREE, host, o) => {
+  if (P.get('webgl') === '0') throw new Error('已用 ?webgl=0 模拟');
+  const D2R = Math.PI / 180;
+  const renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  renderer.toneMapping = THREE.NoToneMapping; /* 不做色调映射：图表色要和 2D 令牌对得上，不能被 ACES 压暗 */
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFShadowMap; /* PCF + radius 才有可调的柔边；PCFSoft 会忽略 radius */
+  host.prepend(renderer.domElement);
+  renderer.domElement.setAttribute('aria-hidden', 'true');
+  const scene = new THREE.Scene();
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 500);
+  const R = o.radius, T0 = new THREE.Vector3().fromArray(o.target || [0, 0, 0]);
+  /* 灯光：天空/地面半球光（柔和环境）+ 很弱的环境光（暗部不死黑）+ 一盏投影的方向光（主光，左上前方）。灯固定在世界里，转视角时影子不跟着跑 */
+  const hemi = new THREE.HemisphereLight(0xffffff, 0xd4d4d8, 1.2);
+  const amb = new THREE.AmbientLight(0xffffff, 0.3);
+  const key = new THREE.DirectionalLight(0xffffff, 2.0);
+  const L = new THREE.Vector3().fromArray(o.light || [-0.5, 1, 0.65]).normalize(), UP = new THREE.Vector3(0, 1, 0);
+  key.position.copy(L).multiplyScalar(R * 3).add(T0); key.target.position.copy(T0);
+  key.castShadow = true; key.shadow.mapSize.set(2048, 2048); key.shadow.radius = 3.5; key.shadow.bias = -0.0006; key.shadow.normalBias = 0.025;
+  Object.assign(key.shadow.camera, { left: -R * 1.1, right: R * 1.1, top: R * 1.1, bottom: -R * 1.1, near: R * 0.5, far: R * 6 });
+  key.shadow.camera.updateProjectionMatrix();
+  scene.add(hemi, amb, key, key.target);
+  const S = { THREE, renderer, scene, camera, host, hemi, amb, key, pickables: [], R };
+  const st = Object.assign({ az: 0, el: 30, zoom: 1, fov: 30, tx: T0.x, ty: T0.y, tz: T0.z }, o.presets[o.home]);
+  if (o.presets[o.home].t) { [st.tx, st.ty, st.tz] = o.presets[o.home].t; }
+  S.st = st;
+  const lim = Object.assign({ elMin: 4, elMax: 89.4, azMin: -180, azMax: 180, zMin: 0.45, zMax: 2.2 }, o.limits);
+  let W = 1, H = 1;
+  const applyCam = () => {
+    const vf = st.fov * D2R, aspect = W / H, hf = 2 * Math.atan(Math.tan(vf / 2) * aspect);
+    const d = (o.fitR || R) / Math.sin(Math.min(vf, hf) / 2) * st.zoom;
+    const a = st.az * D2R, e = st.el * D2R;
+    camera.position.set(st.tx + d * Math.cos(e) * Math.sin(a), st.ty + d * Math.sin(e), st.tz + d * Math.cos(e) * Math.cos(a));
+    camera.fov = st.fov; camera.aspect = aspect; camera.near = Math.max(0.05, d - R * 2.5); camera.far = d + R * 3;
+    camera.updateProjectionMatrix(); camera.lookAt(st.tx, st.ty, st.tz);
+    S.dist = d;
+  };
+  const clampSt = () => {
+    st.el = Y.clamp(st.el, lim.elMin, lim.elMax); st.zoom = Y.clamp(st.zoom, lim.zMin, lim.zMax);
+    if (lim.azMin > -180 || lim.azMax < 180) st.az = Y.clamp(st.az, lim.azMin, lim.azMax);
+    else st.az = ((st.az + 540) % 360) - 180;
+    if (o.panBox) { const b = o.panBox; st.tx = Y.clamp(st.tx, b[0], b[1]); st.ty = Y.clamp(st.ty, b[2], b[3]); st.tz = Y.clamp(st.tz, b[4], b[5]); }
+  };
+  /* 标签：HTML 浮层，每帧把 3D 锚点投影到屏幕（字是真字：清晰、可选中样式、深浅色跟 CSS 走） */
+  const layer = document.createElement('div'); layer.className = 'lbls'; host.appendChild(layer);
+  const labels = []; const pv = new THREE.Vector3();
+  S.label = (html, pos, cls = '', opt = {}) => {
+    const el = document.createElement('div'); el.className = 'lb ' + cls; el.innerHTML = html; layer.appendChild(el);
+    const l = { el, p: new THREE.Vector3().fromArray(pos), ax: opt.ax ?? -50, ay: opt.ay ?? -50, dx: opt.dx || 0, dy: opt.dy || 0, show: true, vis: true, g: opt.g || '' };
+    labels.push(l); return l;
+  };
+  S.clearLabels = g => { for (let i = labels.length - 1; i >= 0; i--) if (!g || labels[i].g === g) { labels[i].el.remove(); labels.splice(i, 1); } };
+  S.toScreen = (p, out = {}) => { pv.copy(p).project(camera); out.x = (pv.x + 1) / 2 * W; out.y = (1 - pv.y) / 2 * H; out.z = pv.z; return out; };
+  const placeLabels = () => {
+    for (const l of labels) {
+      if (!l.show) { if (l.vis) { l.el.style.display = 'none'; l.vis = false; } continue; }
+      pv.copy(l.p).project(camera);
+      if (pv.z > 1) { if (l.vis) { l.el.style.display = 'none'; l.vis = false; } continue; }
+      if (!l.vis) { l.el.style.display = ''; l.vis = true; }
+      l.el.style.transform = 'translate(' + ((pv.x + 1) / 2 * W + l.dx).toFixed(1) + 'px,' + ((1 - pv.y) / 2 * H + l.dy).toFixed(1) + 'px) translate(' + l.ax + '%,' + l.ay + '%)';
+    }
+  };
+  /* 渲染：按需重绘（静止时 0 帧，不耗电）；动画 / 惯性 / 测速期间连续重绘 */
+  let raf = 0, anim = null, inertia = false; const vel = { az: 0, el: 0 };
+  const fr = []; let lastT = 0; S.cpu = [];
+  S.render = () => { if (!raf) raf = requestAnimationFrame(frame); };
+  const ease = k => (k < 0.5 ? 4 * k * k * k : 1 - Math.pow(-2 * k + 2, 3) / 2);
+  function frame(t) {
+    raf = 0; let again = false;
+    if (anim) {
+      const k = Math.min(1, (t - anim.t0) / anim.ms), e = ease(k);
+      for (const kk in anim.to) st[kk] = anim.from[kk] + (anim.to[kk] - anim.from[kk]) * e;
+      if (k < 1) again = true; else { const cb = anim.done; anim = null; cb && cb(); }
+    }
+    if (inertia) { st.az += vel.az; st.el += vel.el; vel.az *= 0.9; vel.el *= 0.9; clampSt(); if (Math.abs(vel.az) + Math.abs(vel.el) < 0.03) inertia = false; else again = true; }
+    if (S.benchOn) { st.az += 0.4; st.el = 28 + Math.sin(t / 700) * 10; again = true; }
+    if (o.onFrame && o.onFrame(t)) again = true;
+    applyCam();
+    if (o.lightTop) { const k = Y.clamp((st.el - 58) / 26, 0, 1), s = k * k * (3 - 2 * k); key.position.copy(L).lerp(UP, s).normalize().multiplyScalar(R * 3).add(T0); }
+    o.beforeRender && o.beforeRender(camera, st);
+    const c0 = performance.now(); renderer.render(scene, camera); S.cpu.push(performance.now() - c0); if (S.cpu.length > 240) S.cpu.shift();
+    placeLabels();
+    if (lastT) { fr.push(t - lastT); if (fr.length > 60) fr.shift(); }
+    lastT = again ? t : 0;
+    if (o.onFps && fr.length > 8 && again) o.onFps(1000 / (fr.reduce((a, b) => a + b, 0) / fr.length));
+    if (again) S.render(); else if (o.onIdle) o.onIdle();
+  }
+  S.animate = (to, ms = 700, done) => {
+    if (to.az != null) { let d = to.az - st.az; d = ((d + 540) % 360) - 180; to.az = st.az + d; }
+    if (Y.reduced()) { Object.assign(st, to); clampSt(); S.render(); done && done(); return; }
+    const from = {}; for (const k in to) from[k] = st[k];
+    anim = { from, to, t0: performance.now(), ms, done }; inertia = false; S.render();
+  };
+  S.preset = (name, ms) => { const p = o.presets[name]; const to = { az: p.az, el: p.el, zoom: p.zoom ?? 1, fov: p.fov ?? 30 }; const t = p.t || [T0.x, T0.y, T0.z]; to.tx = t[0]; to.ty = t[1]; to.tz = t[2]; S.animate(to, ms ?? 750); S.curPreset = name; };
+  S.isPreset = name => { const p = o.presets[name]; return Math.abs(((p.az - st.az + 540) % 360) - 180) < 1.5 && Math.abs(p.el - st.el) < 1.5 && Math.abs((p.fov ?? 30) - st.fov) < 1; };
+  /* 拾取：每帧最多一次射线检测 */
+  const ray = new THREE.Raycaster(), ndc = new THREE.Vector2();
+  S.pick = (cx, cy) => {
+    const r = host.getBoundingClientRect(); ndc.set((cx - r.left) / r.width * 2 - 1, -((cy - r.top) / r.height) * 2 + 1);
+    ray.setFromCamera(ndc, camera);
+    const hits = ray.intersectObjects(S.pickables.filter(m => m.visible), false);
+    return hits.length ? { obj: hits[0].object, point: hits[0].point, data: hits[0].object.userData } : null;
+  };
+  let hov = null, hovQ = null, hovRaf = 0;
+  const doHover = () => { hovRaf = 0; const e = hovQ; if (!e) return; const h = S.pick(e.clientX, e.clientY); const same = (h && h.obj) === (hov && hov.obj); hov = h; host.classList.toggle('pointing', !!h); if (!same && o.onHover) o.onHover(h); if (o.onHoverMove) o.onHoverMove(h, e); };
+  S.clearHover = () => { if (hov && o.onHover) o.onHover(null); hov = null; host.classList.remove('pointing'); Y.tip.hide(); };
+  /* 手势：左键拖 = 旋转（超过 4px 才算拖，否则算点击）；右键 / Shift+拖 = 平移；滚轮 = 缩放；双击 = 复位；方向键 / + − / 0 */
+  let drag = null;
+  host.addEventListener('contextmenu', e => e.preventDefault());
+  host.addEventListener('pointerdown', e => {
+    if (e.target.closest('.ov,.fallback')) return;
+    drag = { x: e.clientX, y: e.clientY, lx: e.clientX, ly: e.clientY, moved: false, id: e.pointerId, pan: e.button === 2 || e.shiftKey };
+    anim = null; inertia = false; host.focus({ preventScroll: true });
+  });
+  host.addEventListener('pointermove', e => {
+    if (drag) {
+      const dx = e.clientX - drag.lx, dy = e.clientY - drag.ly;
+      if (!drag.moved && Math.hypot(e.clientX - drag.x, e.clientY - drag.y) > 4) { drag.moved = true; try { host.setPointerCapture(drag.id); } catch (er) {} host.classList.add(drag.pan ? 'panning' : 'dragging'); S.clearHover(); }
+      if (drag.moved) {
+        if (drag.pan) {
+          const k = S.dist * Math.tan(st.fov * D2R / 2) * 2 / H, a = st.az * D2R;
+          st.tx += (-dx * Math.cos(a) - dy * Math.sin(a) * (o.panY ? 0 : 1)) * k; st.tz += (dx * Math.sin(a) - dy * Math.cos(a) * (o.panY ? 0 : 1)) * k;
+          if (o.panY) st.ty += dy * k;
+        } else { vel.az = -dx * 0.3; vel.el = dy * 0.25; st.az += vel.az; st.el += vel.el; }
+        clampSt(); drag.lx = e.clientX; drag.ly = e.clientY; S.curPreset = null; S.render(); o.onUser && o.onUser();
+      }
+      return;
+    }
+    if (e.target.closest('.ov,.fallback')) { if (hov) S.clearHover(); return; }
+    hovQ = e; if (!hovRaf) hovRaf = requestAnimationFrame(doHover);
+  });
+  const up = e => {
+    if (!drag) return; const d = drag; drag = null; host.classList.remove('dragging', 'panning');
+    if (d.moved) { try { host.releasePointerCapture(d.id); } catch (er) {} if (!d.pan && !Y.reduced() && Math.abs(vel.az) + Math.abs(vel.el) > 0.4) { inertia = true; S.render(); } return; }
+    if (e.type === 'pointerup' && e.button === 0 && o.onClick) o.onClick(S.pick(e.clientX, e.clientY), e);
+  };
+  host.addEventListener('pointerup', up); host.addEventListener('pointercancel', up);
+  host.addEventListener('pointerleave', () => { if (!drag) S.clearHover(); });
+  host.addEventListener('wheel', e => { e.preventDefault(); anim = null; st.zoom *= Math.exp(e.deltaY * (e.ctrlKey ? 0.01 : 0.0012)); clampSt(); S.curPreset = null; S.render(); o.onUser && o.onUser(); }, { passive: false });
+  host.addEventListener('dblclick', e => { if (e.target.closest('.ov')) return; S.preset(o.home); Y.say('视角已复位'); o.onReset && o.onReset(); });
+  host.addEventListener('keydown', e => {
+    if (e.metaKey || e.ctrlKey || e.altKey) return;
+    const k = e.key, m = { ArrowLeft: [-6, 0], ArrowRight: [6, 0], ArrowUp: [0, 5], ArrowDown: [0, -5] };
+    if (m[k]) { e.preventDefault(); S.animate({ az: st.az + m[k][0], el: Y.clamp(st.el + m[k][1], lim.elMin, lim.elMax) }, 160); }
+    else if (k === '+' || k === '=') { e.preventDefault(); S.zoomBy(1 / 1.15); }
+    else if (k === '-' || k === '_') { e.preventDefault(); S.zoomBy(1.15); }
+    else if (k === '0') { e.preventDefault(); S.preset(o.home); }
+    else if (o.keys && o.keys[k]) { e.preventDefault(); o.keys[k](); }
+  });
+  host.tabIndex = 0;
+  S.zoomBy = f => S.animate({ zoom: Y.clamp(st.zoom * f, lim.zMin, lim.zMax) }, 220);
+  /* 尺寸：跟着容器走（1440×900 / 1100×760 / 拖窗口都对） */
+  const fit = () => { W = Math.max(1, host.clientWidth); H = Math.max(1, host.clientHeight); renderer.setSize(W, H, false); S.W = W; S.H = H; S.render(); };
+  new ResizeObserver(fit).observe(host); fit();
+  /* 深浅色：页面在 onTheme 里换材质色；这里换灯 */
+  S.applyTheme = () => {
+    const dark = Y.isDark();
+    hemi.color.set(dark ? 0xdbe4ff : 0xffffff); hemi.groundColor.set(dark ? 0x1c1c20 : 0xcfcfd4); hemi.intensity = dark ? 1.0 : 1.2;
+    amb.intensity = dark ? 0.3 : 0.3; key.intensity = dark ? 1.8 : 2.0;
+    o.onTheme && o.onTheme(dark); S.render();
+  };
+  Y.on('theme', () => S.applyTheme());
+  /* 测速：① 持续旋转 N 毫秒，按 rAF 间隔算帧率（受显示器 60Hz 封顶）；② 不封顶吞吐：连续渲染 n 帧后 readPixels 强制等 GPU 做完 */
+  S.bench = (ms = 3000) => new Promise(res => {
+    const times = [], cpu0 = S.cpu.length; let prev = 0; const t0 = performance.now(); S.benchOn = true; S.cpu.length = 0; S.render();
+    const tick = t => { if (prev) times.push(t - prev); prev = t; if (t - t0 < ms) requestAnimationFrame(tick); else { S.benchOn = false; const s = times.slice().sort((a, b) => a - b), avg = times.reduce((a, b) => a + b, 0) / times.length; const c = S.cpu.slice().sort((a, b) => a - b); res({ frames: times.length, fps: +(1000 / avg).toFixed(1), p95FrameMs: +s[Math.floor(s.length * 0.95)].toFixed(2), worstFrameMs: +s[s.length - 1].toFixed(2), renderCallMs: +(c.reduce((a, b) => a + b, 0) / c.length).toFixed(2), ...S.stats() }); } };
+    requestAnimationFrame(tick); void cpu0;
+  });
+  S.throughput = (n = 120) => {
+    const gl = renderer.getContext(), px = new Uint8Array(4); const az0 = st.az;
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const t0 = performance.now();
+    for (let i = 0; i < n; i++) { st.az = az0 + i * 0.5; applyCam(); renderer.render(scene, camera); }
+    gl.readPixels(0, 0, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, px);
+    const ms = (performance.now() - t0) / n; st.az = az0; S.render();
+    return { msPerFrame: +ms.toFixed(2), uncappedFps: Math.round(1000 / ms) };
+  };
+  S.stats = () => { applyCam(); renderer.render(scene, camera); const i = renderer.info; let meshes = 0, tris = 0; scene.traverse(m => { if (m.isMesh && m.visible) { meshes++; const g = m.geometry; tris += (g.index ? g.index.count : g.attributes.position.count) / 3; } }); return { drawCalls: i.render.calls, trianglesPerFrame: i.render.triangles, sceneMeshes: meshes, sceneTriangles: Math.round(tris), geometries: i.memory.geometries, textures: i.memory.textures, programs: i.programs.length, pixelRatio: renderer.getPixelRatio(), canvas: W + '×' + H }; };
+  S.applyTheme(); clampSt();
+  return S;
+};
+
+/* 圆角盒：BoxGeometry 的分段重排到边缘带，再把每个顶点推到「内盒 + 半径 r」的球面上 —— 棱上有高光，不再是塑料方块。底面贴地 y=0。 */
+Y.roundedBox = (THREE, w, h, d, r, s = 2) => {
+  r = Math.min(r, w / 2 - 1e-4, h / 2 - 1e-4, d / 2 - 1e-4);
+  const n = 2 * s + 1, g = new THREE.BoxGeometry(w, h, d, n, n, n);
+  const pos = g.attributes.position, nor = g.attributes.normal, half = [w / 2, h / 2, d / 2], v = [0, 0, 0];
+  for (let i = 0; i < pos.count; i++) {
+    v[0] = pos.getX(i); v[1] = pos.getY(i); v[2] = pos.getZ(i);
+    for (let a = 0; a < 3; a++) { const L = half[a] * 2, gi = Math.round((v[a] + half[a]) / L * n); v[a] = gi <= s ? -half[a] + r * (gi / s) : half[a] - r * ((n - gi) / s); }
+    const q = v.map((c, a) => Y.clamp(c, -half[a] + r, half[a] - r)), dv = v.map((c, a) => c - q[a]), len = Math.hypot(...dv);
+    if (len > 1e-6) { const nn = dv.map(c => c / len); pos.setXYZ(i, q[0] + nn[0] * r, q[1] + nn[1] * r + h / 2, q[2] + nn[2] * r); nor.setXYZ(i, nn[0], nn[1], nn[2]); }
+    else pos.setXYZ(i, v[0], v[1] + h / 2, v[2]);
+  }
+  pos.needsUpdate = true; nor.needsUpdate = true; return g;
+};
+/* 斜线纹理（缺口 / 不完整用）：canvas 画，深浅色各一张 */
+Y.hatch = (THREE, color, bg, size = 64, gap = 10) => {
+  const c = document.createElement('canvas'); c.width = c.height = size; const x = c.getContext('2d');
+  x.fillStyle = bg; x.fillRect(0, 0, size, size); x.strokeStyle = color; x.lineWidth = 2.2;
+  for (let i = -size; i < size * 2; i += gap) { x.beginPath(); x.moveTo(i, size); x.lineTo(i + size, 0); x.stroke(); }
+  const t = new THREE.CanvasTexture(c); t.wrapS = t.wrapT = THREE.RepeatWrapping; t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
+};
+})();
+</script>
+</head>
+<body>
+<script>
+(async function () {
+'use strict';
+/* ========= 3D 资产净值空间 · 数据（万元，年末；2026 = 截至 11-20）=========
+   故事：2019 买房，首付几乎全靠亲友借款 + 装修贷 → 负债第一次超过资产；房价 2021 起回落；负债 2020 见顶后逐年还；2022 年资产重新超过负债。
+   结论句全部由数据算出来，不手写。 */
+const Y = window.Y, I = Y.icon, esc = Y.esc, $ = Y.$, $$ = Y.$$;
+const { main, tbar } = Y.shell({ page: 'wealth', crumbs: ['资产', '3D · 资产净值空间'] });
+const YEARS = [2015, 2016, 2017, 2018, 2019, 2020, 2021, 2022, 2023, 2024, 2025, 2026];
+const PART = 2026;
+const A = { 现金: [1.2, 2.6, 4.8, 8.5, 2.2, 3.0, 4.1, 5.6, 7.9, 9.8, 12.4, 14.6], 投资: [0, 0.8, 2.6, 6.9, 1.0, 2.4, 4.6, 6.1, 9.8, 14.2, 19.6, 24.3], 房产: [0, 0, 0, 0, 380, 381, 362, 340, 326, 318, 312, 309], 车与设备: [0.6, 0.8, 1.1, 1.3, 6.0, 22.0, 19.5, 16.9, 14.6, 12.8, 11.2, 10.1] };
+const L = { 房贷: [0, 0, 0, 0, 266, 259.5, 252.8, 245.9, 238.8, 231.5, 224.0, 216.4], 亲友借款: [0, 0, 0, 0, 114, 112, 108, 98, 84, 66, 46, 30], 车贷: [0, 0, 0, 0, 0, 12, 8.2, 4.2, 0, 0, 0, 0], 消费贷: [0.9, 0.6, 0.3, 0, 25, 31, 24, 16, 9, 4, 1.5, 0.6] };
+const NOTE = { 2019: '买房：首付靠亲友借款 114 万 + 装修贷 25 万', 2020: '买车（车贷 12 万）+ 婚礼消费贷', 2021: '房价开始回落', 2023: '车贷还清', 2025: '消费贷基本还清' };
+const r1 = x => Math.round(x * 10) / 10;
+const sumAt = (o, i) => r1(Object.values(o).reduce((s, a) => s + a[i], 0));
+const TA = YEARS.map((_, i) => sumAt(A, i)), TL = YEARS.map((_, i) => sumAt(L, i)), NW = YEARS.map((_, i) => r1(TA[i] - TL[i]));
+/* 关键年份：由数据算 */
+const peakI = TL.reduce((b, v, i) => (v > TL[b] ? i : b), 0);
+const firstNeg = NW.findIndex(v => v < 0);
+const crossI = NW.findIndex((v, i) => i > firstNeg && v >= 0 && NW[i - 1] < 0);
+const crossT = crossI > 0 ? (0 - NW[crossI - 1]) / (NW[crossI] - NW[crossI - 1]) : 0;
+const W2 = v => Y.wan(v * 10000, { d: 1 });
+/* 车道：前 → 后。合计在最前（正视时它挡住后面的分项，正好就是 2D 合计图） */
+const LANES = [
+  { id: 'tot', name: '合计', up: [['资产合计', TA]], down: [['负债合计', TL]] },
+  { id: 'fin', name: '金融', up: [['现金', A.现金], ['投资', A.投资]], down: [['消费贷', L.消费贷]] },
+  { id: 'car', name: '车与设备', up: [['车与设备', A.车与设备]], down: [['车贷', L.车贷]] },
+  { id: 'home', name: '住房', up: [['房产', A.房产]], down: [['房贷', L.房贷], ['亲友借款', L.亲友借款]] }
+];
+const S0 = { selI: Y.param('y') ? YEARS.indexOf(+Y.param('y')) : crossI, lanes: Y.param('lanes') !== '0', r: Y.param('r') === '2d' ? '2d' : '3d' };
+if (S0.selI < 0) S0.selI = crossI;
+main.innerHTML = `<div class="sp">
+  <section class="vp" id="vp" aria-label="3D 资产净值空间：拖动旋转（可以转到玻璃地板下面看负债），滚轮缩放，双击复位，点柱子选年份">
+    <div class="ov ov-tl" id="vptop"></div>
+    <div class="ov ov-bl ov-card" id="legend"></div>
+    <div class="ov ov-br" id="hint"><div>${I('move', 'i12')} 拖动旋转 · 往上拖可到地板下面 · 滚轮缩放 · 双击复位</div><div class="fps" id="fps">静止时不重绘</div></div>
+  </section>
+  <aside class="panel" id="panel" aria-label="2D 精确读数"></aside>
+</div>`;
+tbar.innerHTML = `
+  <div class="seg" id="presets" role="group" aria-label="视角">
+    <button data-v="iso" title="等轴：资产在玻璃地板上，负债挂在地板下（1）">${I('box', 'i14')}等轴</button>
+    <button data-v="front" title="正视 = 2D 合计图：上柱资产、下柱负债、蓝线净值（2）">${I('chart-column', 'i14')}正视<span class="hide-narrow"> = 2D</span></button>
+    <button data-v="below" title="仰视：从地板下面看负债一年年变浅（3）">${I('trending-down', 'i14')}仰视负债</button>
+  </div>
+  <button class="btn btn-ghost btn-icon" data-z="out" aria-label="缩小" title="缩小（−）">${I('zoom-out')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="in" aria-label="放大" title="放大（+）">${I('zoom-in')}</button>
+  <button class="btn btn-ghost btn-icon" data-z="reset" aria-label="复位视角" title="复位（0 / 双击）">${I('rotate-ccw')}</button>
+  <div class="vsep"></div>
+  <label class="btn btn-ghost" style="gap:8px" title="关掉只看合计与净值线"><input type="checkbox" class="sw" id="lanes">分项车道</label>
+  <div class="seg" id="rmode" role="group" aria-label="呈现"><button data-v="3d">${I('box', 'i14')}3D</button><button data-v="2d">${I('chart-column', 'i14')}2D</button></div>
+  <span class="ml row xs mf hide-narrow" style="gap:6px">${I('info', 'i14')}2015–2026 · 年末口径 · 2026 截至 11-20</span>`;
+$('#lanes').checked = S0.lanes; Y.seg($('#rmode'), S0.r);
+const vp = $('#vp'), panel = $('#panel');
+
+/* ========= 3D：玻璃地板（y=0）上资产柱、下挂负债柱；Z 向四条车道；前方一根净值管线穿过地板 ========= */
+const PX = 1, PZ = 1.25, HM = 3.0, VMAX = 420, SC = HM / VMAX, CW = 0.56, D2R = Math.PI / 180;
+let G = null, hot = null;
+const hexRGB = h => { h = h.replace('#', ''); return [0, 2, 4].map(i => parseInt(h.slice(i, i + 2), 16) / 255); };
+const mixS = (a, b, k) => a.map((x, i) => x + (b[i] - x) * k);
+let PAL = {};
+const readPal = () => { const g = n => hexRGB(Y.css(n)); PAL = { 资产合计: mixS(g('--c1'), g('--g-bg'), 0.18), 房产: g('--h3'), 车与设备: g('--h2'), 现金: g('--h2'), 投资: g('--h3'), 负债合计: g('--g-debt'), 房贷: g('--g-debt'), 亲友借款: g('--g-debt-2'), 车贷: g('--g-debt'), 消费贷: g('--g-debt-2'), nw: g('--c4'), neg: g('--c6'), pos: g('--c5'), bg: g('--g-bg'), floor: g('--g-floor'), line: g('--g-line'), soft: g('--g-line-soft'), sel: g('--g-sel') }; };
+const W = YEARS.length * PX, cx = i => -W / 2 + i * PX + PX / 2, z0 = (LANES.length - 1) * PZ / 2, cz = k => z0 - k * PZ, ZNW = cz(0) + 0.66, ZB = cz(LANES.length - 1) - 0.75;
+function build3D(THREE) {
+  const st = Y.stage(THREE, vp, {
+    radius: 8.2, fitR: 7.4, target: [0, 0, 0], light: [-0.6, 0.8, 0.28], home: 'iso',
+    presets: { iso: { az: -30, el: 14, fov: 28, zoom: 1.1, t: [-0.7, 0.15, 0.6] }, front: { az: 0, el: 0, fov: 9, zoom: 0.86, t: [0, 0, 0] }, below: { az: -24, el: -24, fov: 28, zoom: 1.02, t: [0, -0.5, 0.4] } },
+    limits: { elMin: -42, elMax: 72, zMin: 0.45, zMax: 1.9 },
+    onHover: h => { hot = h ? h.data : null; recolor(); },
+    onHoverMove: (h, e) => { if (h) Y.tip.show(tipHTML(h.data), { x: e.clientX, y: e.clientY }); else Y.tip.hide(); },
+    onClick: h => { if (h) selectYear(h.data.i, true); },
+    onTheme: () => { readPal(); if (G) recolor(); },
+    beforeRender: () => frameUpdate(),
+    onFps: f => { $('#fps').textContent = Math.round(f) + ' fps · ' + (G.st.renderer.info.render.triangles / 1000).toFixed(1) + 'k 三角形/帧'; },
+    onIdle: () => { $('#fps').textContent = '静止时不重绘 · 动起来才渲染'; },
+    keys: { 1: () => preset('iso'), 2: () => preset('front'), 3: () => preset('below') }
+  });
+  G = { THREE, st, cols: [], lanes: [], nwPts: [], laneLbl: [] };
+  readPal();
+  const root = new THREE.Group(); st.scene.add(root);
+  const DZ = LANES.length * PZ;
+  /* 玻璃地板 = 零线：半透明，能看到下面挂着的负债；接资产柱的影子 */
+  G.floor = new THREE.Mesh(new THREE.PlaneGeometry(W + 1.2, DZ + 1.6), new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.62, roughness: 0.35, depthWrite: false, side: THREE.DoubleSide }));
+  G.floor.rotation.x = -Math.PI / 2; G.floor.position.z = (cz(0) + cz(LANES.length - 1)) / 2 + 0.2; G.floor.receiveShadow = true; G.floor.renderOrder = 2; root.add(G.floor);
+  const gp = [];
+  for (let i = 0; i <= YEARS.length; i++) gp.push(-W / 2 + i * PX, 0.002, ZB + 0.15, -W / 2 + i * PX, 0.002, ZNW + 0.35);
+  const gg = new THREE.BufferGeometry(); gg.setAttribute('position', new THREE.Float32BufferAttribute(gp, 3));
+  G.grid = new THREE.LineSegments(gg, new THREE.LineBasicMaterial({ transparent: true, opacity: 0.7 })); root.add(G.grid);
+  /* 背板：±100 / 200 / 300 / 400 万刻度线，0 线加粗 */
+  G.back = new THREE.Mesh(new THREE.PlaneGeometry(W + 1.2, 2 * HM + 0.8), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.55, depthWrite: false })); G.back.position.set(0, 0, ZB); root.add(G.back);
+  const bp = []; [-400, -300, -200, -100, 100, 200, 300, 400].forEach(v => bp.push(-W / 2 - 0.6, v * SC, ZB + 0.003, W / 2 + 0.6, v * SC, ZB + 0.003));
+  const bg = new THREE.BufferGeometry(); bg.setAttribute('position', new THREE.Float32BufferAttribute(bp, 3));
+  G.backLines = new THREE.LineSegments(bg, new THREE.LineBasicMaterial()); root.add(G.backLines);
+  const zg = new THREE.BufferGeometry(); zg.setAttribute('position', new THREE.Float32BufferAttribute([-W / 2 - 0.6, 0, ZB + 0.004, W / 2 + 0.6, 0, ZB + 0.004], 3));
+  G.zeroLine = new THREE.LineSegments(zg, new THREE.LineBasicMaterial()); root.add(G.zeroLine);
+  [-400, -200, 0, 200, 400].forEach(v => st.label((v > 0 ? '+' : v < 0 ? '−' : '') + (v ? Math.abs(v) + '万' : '0 = 资产负债相等'), [-W / 2 - 0.6, v * SC, ZB], 'tick', { ax: -100, dx: -6 }));
+  /* 柱：每条车道每年一组；上 = 资产（可堆两段），下 = 负债（可堆两段）。2026 不完整 → 半透明 */
+  LANES.forEach((ln, k) => {
+    const lg = new THREE.Group(); root.add(lg); G.lanes.push(lg);
+    const dep = k === 0 ? 0.78 : CW;
+    YEARS.forEach((yr, i) => {
+      [['up', ln.up], ['down', ln.down]].forEach(([dir, segs]) => {
+        let y0 = 0;
+        segs.forEach(([name, arr]) => {
+          const v = arr[i]; if (!v) return;
+          const h = Math.max(0.012, v * SC);
+          const mat = new THREE.MeshStandardMaterial({ roughness: 0.6 });
+          if (yr === PART) Object.assign(mat, { transparent: true, opacity: 0.45, depthWrite: false });
+          const m = new THREE.Mesh(Y.roundedBox(THREE, CW, h, dep, 0.035, 1), mat);
+          m.position.set(cx(i), dir === 'up' ? y0 : -(y0 + h), cz(k)); m.castShadow = dir === 'up' && yr !== PART; m.receiveShadow = true;
+          m.userData = { kind: 'col', i, k, name, v, dir };
+          lg.add(m); st.pickables.push(m); G.cols.push(m); y0 += h;
+        });
+      });
+    });
+    G.laneLbl.push(st.label(esc(ln.name), [-W / 2 - 0.25, 0.02, cz(k)], 'lane', { ax: -100, g: 'lane' + k }));
+  });
+  /* 净值管线：逐年折线（不做平滑，平滑会在年与年之间编出不存在的峰谷）；年点小球，负值用负向色 */
+  const pts = NW.map((v, i) => new THREE.Vector3(cx(i), v * SC, ZNW));
+  const path = new THREE.CurvePath(); for (let i = 1; i < pts.length; i++) path.add(new THREE.LineCurve3(pts[i - 1], pts[i]));
+  G.tube = new THREE.Mesh(new THREE.TubeGeometry(path, 220, 0.03, 8, false), new THREE.MeshStandardMaterial({ roughness: 0.35 })); G.tube.castShadow = true; root.add(G.tube);
+  const sg = new THREE.SphereGeometry(0.075, 20, 14);
+  pts.forEach((p, i) => { const s = new THREE.Mesh(sg, new THREE.MeshStandardMaterial({ roughness: 0.35 })); s.position.copy(p); s.castShadow = true; s.userData = { kind: 'nw', i }; root.add(s); st.pickables.push(s); G.nwPts.push(s); });
+  /* 事件：资产重新超过负债（净值穿过地板的那一点，按年线性插值）、负债见顶 */
+  const cxp = cx(crossI - 1) + crossT * PX;
+  G.ring = new THREE.Mesh(new THREE.TorusGeometry(0.2, 0.022, 10, 48), new THREE.MeshStandardMaterial({ roughness: 0.4 })); G.ring.rotation.x = -Math.PI / 2; G.ring.position.set(cxp, 0.004, ZNW); root.add(G.ring);
+  st.label(`${I('trending-up', 'i12')} ${YEARS[crossI]} 资产重新超过负债`, [cxp, 0.05, ZNW], 'ev pos', { ay: -150 });
+  st.label(`${I('trending-down', 'i12')} 负债 ${YEARS[peakI]} 见顶 ${W2(TL[peakI])}，${YEARS[peakI + 1]} 起下降`, [cx(peakI), -TL[peakI] * SC, cz(0)], 'ev neg', { ay: 40 });
+  st.label('净值 ' + W2(NW[NW.length - 1]) + '*', [cx(YEARS.length - 1), NW[NW.length - 1] * SC, ZNW], 'nw', { ax: 0, dx: 12 });
+  G.ly = YEARS.map((yr, i) => st.label(String(yr) + (yr === PART ? '*' : ''), [cx(i), 0, ZNW + 0.95], 'yr'));
+  /* 选中年份：一张淡蓝竖切片 */
+  G.slice = new THREE.Mesh(new THREE.PlaneGeometry(DZ + 1.4, 2 * HM + 0.5), new THREE.MeshBasicMaterial({ transparent: true, opacity: 0.08, depthWrite: false, side: THREE.DoubleSide }));
+  G.slice.rotation.y = Math.PI / 2; G.slice.position.set(cx(S0.selI), 0, (ZNW + ZB) / 2); root.add(G.slice);
+  setLanes(S0.lanes); recolor();
+  return st;
+}
+function recolor() {
+  if (!G) return;
+  const S = G.THREE.SRGBColorSpace, set = (m, a) => m.color.setRGB(a[0], a[1], a[2], S);
+  set(G.floor.material, PAL.floor); set(G.grid.material, PAL.line); set(G.back.material, mixS(PAL.floor, PAL.bg, 0.3)); set(G.backLines.material, PAL.soft); set(G.zeroLine.material, mixS(PAL.line, [0, 0, 0], 0.25));
+  set(G.tube.material, PAL.nw); set(G.ring.material, PAL.pos); set(G.slice.material, PAL.sel);
+  G.cols.forEach(m => {
+    const d = m.userData, isHot = hot && hot.kind === 'col' && hot.i === d.i && hot.k === d.k && hot.name === d.name;
+    let c = PAL[d.name] || PAL.资产合计;
+    if (hot && hot.i !== d.i) c = mixS(c, PAL.bg, 0.45);
+    set(m.material, isHot ? mixS(c, PAL.sel, 0.6) : c);
+    m.material.emissive.setRGB(...(isHot ? PAL.sel : [0, 0, 0]), S); m.material.emissiveIntensity = isHot ? 0.15 : 0;
+  });
+  G.nwPts.forEach((s, i) => { set(s.material, NW[i] < 0 ? PAL.neg : PAL.nw); s.scale.setScalar(hot && hot.kind === 'nw' && hot.i === i ? 1.5 : i === S0.selI ? 1.3 : 1); });
+  G.ly.forEach((l, i) => l.el.classList.toggle('on', i === S0.selI));
+  G.slice.position.x = cx(S0.selI);
+  G.st.render();
+}
+function setLanes(on) { S0.lanes = on; if (G) { G.lanes.forEach((g, k) => (g.visible = k === 0 || on)); G.laneLbl.forEach((l, k) => (l.show = k === 0 || on)); G.st.render(); } }
+let lastTop = '';
+function frameUpdate() {
+  const s = G.st.st;
+  const t = `<span class="badge badge-outline tnum">资产 / 负债 / 净值 · 年末 · 万元</span><span class="badge badge-outline tnum">方位 ${Math.round(s.az)}° · 仰角 ${Math.round(s.el)}°${s.el < 0 ? '（在地板下面）' : ''}</span>`;
+  if (t !== lastTop) { $('#vptop').innerHTML = t; lastTop = t; }
+  for (const k of ['iso', 'front', 'below']) { const b = $('#presets [data-v="' + k + '"]'); const on = G.st.isPreset(k); if (b.classList.contains('on') !== on) b.classList.toggle('on', on); }
+}
+function preset(k) { if (G) { G.st.preset(k); Y.say({ iso: '等轴', front: '正视，等于 2D 合计图', below: '仰视，从地板下面看负债' }[k]); } }
+function tipHTML(d) {
+  const i = d.i, yr = YEARS[i], part = yr === PART ? '（截至 11-20）' : '';
+  if (d.kind === 'nw') return `<b>净值 ${W2(NW[i])}</b><span class="t2">${yr} 年末${part}</span><div class="tr"><span>资产</span><span>${W2(TA[i])}</span></div><div class="tr"><span>负债</span><span>${W2(TL[i])}</span></div>${i ? `<div class="tr"><span>比上年</span><span>${Y.wan((NW[i] - NW[i - 1]) * 10000, { sign: true, d: 1 })}</span></div>` : ''}${NW[i] < 0 ? '<br>负债大于资产' : ''}`;
+  const prev = i ? (d.dir === 'up' ? (A[d.name] || TA) : (L[d.name] || TL))[i - 1] : null;
+  return `<b>${W2(d.v)}</b><span class="t2">${esc(d.name)} · ${yr} 年末${part}</span>${prev != null ? `<div class="tr"><span>比上年</span><span>${Y.wan((d.v - prev) * 10000, { sign: true, d: 1 })}</span></div>` : ''}${NOTE[yr] ? '<br>' + esc(NOTE[yr]) : ''}`;
+}
+
+/* ========= 2D：同一份数的发散柱 + 净值线（右栏小图 / 降级时的整块大图共用一个函数） ========= */
+function chart2D(Wc, Hc, big) {
+  const ml = big ? 60 : 46, mr = 8, mt = 22, mb = 22, band = (Wc - ml - mr) / YEARS.length, bw = band * (big ? 0.5 : 0.56);
+  const top = 450, y0 = mt + (Hc - mt - mb) / 2, y = v => y0 - v / top * ((Hc - mt - mb) / 2), xc = i => ml + i * band + band / 2;
+  let s = `<svg class="svg2d" viewBox="0 0 ${Wc} ${Hc}" width="100%" role="img" aria-label="资产、负债与净值 2015–2026">`;
+  s += `<rect x="${xc(S0.selI) - band / 2}" y="${mt - 8}" width="${band}" height="${Hc - mt - mb + 16}" fill="var(--muted)"/>`;
+  [-400, -200, 200, 400].forEach(v => (s += `<line x1="${ml}" x2="${Wc - mr}" y1="${y(v)}" y2="${y(v)}" stroke="var(--border)"/><text x="${ml - 4}" y="${y(v) + 4}" text-anchor="end">${v > 0 ? '+' : '−'}${Math.abs(v)}万</text>`));
+  YEARS.forEach((yr, i) => {
+    const op = yr === PART ? ' fill-opacity=".45"' : '';
+    s += `<rect x="${xc(i) - bw / 2}" y="${y(TA[i])}" width="${bw}" height="${Math.max(0.8, y(0) - y(TA[i]))}" rx="1.5" fill="var(--c1)"${op}/>`;
+    if (TL[i]) s += `<rect x="${xc(i) - bw / 2}" y="${y(0)}" width="${bw}" height="${Math.max(0.8, y(-TL[i]) - y(0))}" rx="1.5" fill="var(--g-debt)"${op}/>`;
+    s += `<rect class="hb" x="${xc(i) - band / 2}" y="${mt - 8}" width="${band}" height="${Hc - mt - mb + 16}" fill="transparent" data-i="${i}"/>`;
+    if (big || i % 2 === 1 || i === S0.selI) s += `<text x="${xc(i)}" y="${Hc - 6}" text-anchor="middle"${i === S0.selI ? ' class="k"' : ''}>${big ? yr : String(yr).slice(2)}${yr === PART ? '*' : ''}</text>`;
+  });
+  s += `<line x1="${ml}" x2="${Wc - mr}" y1="${y(0)}" y2="${y(0)}" stroke="var(--foreground)" stroke-opacity=".5"/>`;
+  s += `<polyline points="${NW.map((v, i) => xc(i) + ',' + y(v)).join(' ')}" fill="none" stroke="var(--c4)" stroke-width="${big ? 2.5 : 2}" stroke-linejoin="round"/>`;
+  NW.forEach((v, i) => (s += `<circle cx="${xc(i)}" cy="${y(v)}" r="${big ? 4 : 3}" fill="${v < 0 ? 'var(--c6)' : 'var(--c4)'}" stroke="var(--background)" stroke-width="1.2"/>`));
+  const cxp = xc(crossI - 1) + crossT * band;
+  s += `<line x1="${cxp}" x2="${cxp}" y1="${mt - 6}" y2="${Hc - mb}" stroke="var(--c5)" stroke-dasharray="3 3"/><text x="${cxp + 4}" y="${mt + 2}" class="k" style="fill:var(--state-positive)">${YEARS[crossI]} 资产 &gt; 负债</text>`;
+  s += `<text x="${xc(peakI)}" y="${y(-TL[peakI]) + 13}" text-anchor="middle" class="k" style="fill:var(--state-negative)">${YEARS[peakI]} 负债见顶</text>`;
+  return s + '</svg>';
+}
+function renderPanel() {
+  const i = S0.selI, yr = YEARS[i], lastFull = YEARS.length - 2;
+  const dec = (TL[peakI] - TL[lastFull]) / (lastFull - peakI);
+  const bs = (o, sign) => Object.keys(o).map(k => `<div><span class="t">${k}</span><span class="tnum">${o[k][i] ? (sign < 0 ? '−' : '') + W2(o[k][i]) : '—'}</span></div>`).join('');
+  panel.innerHTML = `
+    <div class="p-h"><div class="grow"><h2>2D 精确读数 · 资产负债</h2><div class="xs mf">年末口径（2026 截至 11-20）· 单位万元，精确到 0.1 万</div></div><span class="badge badge-outline">${I('chart-column')}精确读数</span></div>
+    <div class="ans">
+      <div><div class="l">${I('trending-down', 'i12')}负债哪年开始下降</div><div class="v">${YEARS[peakI + 1]} 年</div><div class="s">${YEARS[peakI]} 见顶 ${W2(TL[peakI])}，之后平均每年少 ${W2(dec)}</div></div>
+      <div><div class="l">${I('trending-up', 'i12')}资产哪年重新超过负债</div><div class="v">${YEARS[crossI]} 年</div><div class="s">净值 ${Y.wan(NW[crossI] * 10000, { sign: true, d: 1 })}（${YEARS[crossI - 1]} 年 ${W2(NW[crossI - 1])}）</div></div>
+      <div><div class="l">${I('scale', 'i12')}现在的净值</div><div class="v">${W2(NW[NW.length - 1])}</div><div class="s">截至 11-20 · 负债率 ${Math.round(TL[TL.length - 1] / TA[TA.length - 1] * 100)}%</div></div>
+      <div><div class="l">${I('triangle-alert', 'i12')}负债大于资产的年份</div><div class="v">${YEARS[firstNeg]}–${YEARS[crossI - 1]}</div><div class="s">最低 ${W2(Math.min(...NW))}（${YEARS[NW.indexOf(Math.min(...NW))]}，买房 + 借首付）</div></div>
+    </div>
+    <div>${chart2D(328, 200, false)}<div class="row xs mf" style="gap:12px;flex-wrap:wrap"><span class="row" style="gap:6px"><i class="sw-box" style="background:var(--c1)"></i>资产合计</span><span class="row" style="gap:6px"><i class="sw-box" style="background:var(--g-debt)"></i>负债合计</span><span class="row" style="gap:6px"><svg width="16" height="8"><line x1="0" x2="16" y1="4" y2="4" stroke="var(--c4)" stroke-width="2"/></svg>净值（红点 = 负）</span></div></div>
+    <table class="tbl" aria-label="逐年资产负债"><thead><tr><th>年末</th><th>资产</th><th>负债</th><th>净值</th></tr></thead><tbody>${YEARS.map((y2, k) => `<tr data-i="${k}" class="${k === i ? 'on' : ''}"><td>${y2}${y2 === PART ? '*' : ''}${k === peakI ? ' <span class="xs t-neg">见顶</span>' : ''}${k === crossI ? ' <span class="xs t-pos">转正</span>' : ''}</td><td>${r1(TA[k]).toFixed(1)}</td><td>${r1(TL[k]).toFixed(1)}</td><td class="${NW[k] < 0 ? 't-neg' : ''}">${NW[k] < 0 ? '−' : ''}${Math.abs(NW[k]).toFixed(1)}</td></tr>`).join('')}</tbody></table>
+    <div><div class="sec-t">${I('calendar', 'i12')}${yr} 年末明细${yr === PART ? '（截至 11-20）' : ''}${NOTE[yr] ? ' · ' + esc(NOTE[yr]) : ''}</div><div class="bs">${bs(A, 1)}${bs(L, -1)}</div></div>
+    <div class="note"><b>3D 在这里看的是「每一类自己的轨迹」</b>：房产在跌、房贷在还、投资在涨，堆成 2D 面积图时只有最底下那层读得准。合计、拐点、精确数都在这一栏；导出与打印用 2D。</div>`;
+  const svg = panel.querySelector('svg');
+  svg.addEventListener('pointermove', e => { const t = e.target.closest('[data-i]'); if (!t) return Y.tip.hide(); Y.tip.show(tipHTML({ kind: 'nw', i: +t.dataset.i }), { x: e.clientX, y: e.clientY }); });
+  svg.addEventListener('pointerleave', () => Y.tip.hide());
+  svg.addEventListener('click', e => { const t = e.target.closest('[data-i]'); if (t) selectYear(+t.dataset.i, true); });
+  $$('tbody tr', panel).forEach(tr => tr.addEventListener('click', () => selectYear(+tr.dataset.i, true)));
+}
+function selectYear(i, user) { S0.selI = i; recolor(); renderPanel(); if (S0.r === '2d') render2D(window.__three && window.__three.reason); if (user) Y.say('已选中 ' + YEARS[i] + ' 年'); }
+function render2D(reason) {
+  let f = $('.fallback', vp); if (!f) { f = document.createElement('div'); f.className = 'fallback'; vp.appendChild(f); }
+  f.innerHTML = (reason ? `<div class="fb-banner">${I('triangle-alert', 'i14')}<div><b>3D 不可用，已切到 2D</b>（${esc(reason)}）。数据、选中年份、右侧读数不受影响。<br>恢复：把 <b>vendor/three.r160.min.js</b> 放回本目录，或联网刷新（jsDelivr 同版本，SHA-384 校验）。</div></div>` : `<div class="fb-banner">${I('chart-column', 'i14')}<div><b>2D 发散柱 + 净值线</b> = 3D 的「正视」。上柱资产、下柱负债、蓝线净值；导出 / 打印 / 小屏用这一版。</div></div>`) + `<div class="fb-chart">${chart2D(760, 470, true)}</div>`;
+  const svg = f.querySelector('svg');
+  svg.addEventListener('pointermove', e => { const t = e.target.closest('[data-i]'); if (!t) return Y.tip.hide(); Y.tip.show(tipHTML({ kind: 'nw', i: +t.dataset.i }), { x: e.clientX, y: e.clientY }); });
+  svg.addEventListener('pointerleave', () => Y.tip.hide());
+  svg.addEventListener('click', e => { const t = e.target.closest('[data-i]'); if (t) selectYear(+t.dataset.i, true); });
+}
+$('#presets').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (b) preset(b.dataset.v); });
+tbar.addEventListener('click', e => { const z = e.target.closest('[data-z]'); if (!z || !G) return; if (z.dataset.z === 'reset') preset('iso'); else G.st.zoomBy(z.dataset.z === 'in' ? 1 / 1.18 : 1.18); });
+$('#lanes').addEventListener('change', e => { setLanes(e.target.checked); Y.toast(e.target.checked ? '已显示分项车道：住房 / 车与设备 / 金融' : '只看合计与净值线', 'layers'); });
+$('#rmode').addEventListener('click', e => { const b = e.target.closest('[data-v]'); if (!b || b.disabled) return; S0.r = b.dataset.v; Y.seg($('#rmode'), S0.r); if (S0.r === '2d') render2D(null); else { const f = $('.fallback', vp); if (f) f.remove(); if (G) G.st.render(); } });
+$('#legend').innerHTML = `<div class="lg"><i class="sw-box sw-a"></i>地板以上 = 资产（灰阶分类）<i class="sw-box sw-l" style="margin-left:8px"></i>地板以下 = 负债</div>
+  <div class="lg"><svg width="18" height="8"><line x1="0" x2="18" y1="4" y2="4" stroke="var(--c4)" stroke-width="2.5"/></svg>净值管线：穿过地板 = 资产与负债相等</div>
+  <div class="lg">2026* 截至 11-20（半透明）· 玻璃地板就是 0 线</div>`;
+const stage = await Y.boot({ build3D, build2D: reason => { S0.r = '2d'; Y.seg($('#rmode'), '2d'); $('#rmode [data-v="3d"]').disabled = true; $$('#presets button,[data-z]').forEach(b => (b.disabled = true)); $('#lanes').disabled = true; render2D(reason); } });
+if (stage) { const v = Y.param('view'); if (v && ['iso', 'front', 'below'].includes(v)) G.st.preset(v, 0); if (S0.r === '2d') render2D(null); }
+renderPanel();
+window.__t = { G: () => G, S0, selectYear, preset, YEARS, NW, TA, TL };
+window.__perf = async ms => (G ? { bench: await G.st.bench(ms || 3000), throughput: G.st.throughput(120) } : null);
+window.__ready = true;
+
+})();
+</script>
+</body>
+</html>

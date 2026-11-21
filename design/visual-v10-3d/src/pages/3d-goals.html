@@ -1,0 +1,46 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 目标 · 3D 目标宇宙 · v10（Three.js）</title>
+<!--@IMPORTMAP-->
+<!--@KIT_CSS-->
+<style>
+.lb.pl{font-size:11.5px;line-height:14px;text-align:center;color:var(--foreground);font-weight:500;text-shadow:0 0 3px var(--g-bg),0 0 3px var(--g-bg)}
+.lb.pl small{display:block;font-weight:400;color:var(--muted-foreground);font-size:11px}
+.lb.pl.dim{opacity:.25}
+.lb.pl.on{background:none;color:var(--g-sel);padding:0}
+.lb.ring{font-size:11px;color:var(--muted-foreground);opacity:.9}
+.lb.sec{font-size:12px;font-weight:500;color:var(--muted-foreground);display:flex;align-items:center;gap:4px}
+.lb.sun{font-size:12px;font-weight:600;color:var(--foreground);background:var(--background);border:1px solid var(--border);border-radius:6px;padding:1px 6px}
+.st-g{color:var(--state-positive)}.st-y{color:var(--state-warning)}.st-r{color:var(--state-negative)}
+.lol{display:grid;grid-template-columns:76px 1fr 64px;align-items:center;gap:6px;height:24px;font-size:12px;padding:0 4px;border-radius:6px;width:100%;text-align:left}
+.lol:hover,.lol.on{background:var(--muted)}
+.lol svg{display:block}
+.lol .r{text-align:right;font-variant-numeric:tabular-nums}
+.prog{height:8px;border-radius:999px;background:var(--track);overflow:hidden}.prog i{display:block;height:100%;border-radius:inherit}
+.facts{display:grid;grid-template-columns:1fr 1fr;gap:0 14px;font-size:12px;line-height:24px}
+.facts>div{display:flex;justify-content:space-between;border-bottom:1px solid var(--border)}
+.facts .t{color:var(--muted-foreground)}.facts .v{font-variant-numeric:tabular-nums;font-weight:500}
+.sens{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}
+.sens>div{border:1px solid var(--border);border-radius:8px;padding:6px 8px;font-size:12px}
+.sens .k{color:var(--muted-foreground)}.sens .v{font-weight:600;font-variant-numeric:tabular-nums}
+.dl{display:flex;align-items:center;gap:10px;padding:8px 12px}
+.dl .v{min-width:120px;font-weight:500;font-variant-numeric:tabular-nums}
+.kpi-c{border:1px solid var(--border);border-radius:8px;padding:8px 10px}
+.polar text{font-size:11px;fill:var(--muted-foreground)}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(async function () {
+'use strict';
+<!--@INC:goals-1-data.js-->
+<!--@INC:goals-2-scene.js-->
+<!--@INC:goals-3-panel.js-->
+})();
+</script>
+</body>
+</html>

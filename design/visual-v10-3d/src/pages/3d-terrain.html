@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 回顾 · 3D 支出地形 · v10（Three.js）</title>
+<!--@IMPORTMAP-->
+<!--@KIT_CSS-->
+<style>
+.lb.cat{pointer-events:auto;cursor:pointer;padding:1px 6px;border-radius:6px;color:var(--foreground);font-weight:500}
+.lb.cat:hover{background:var(--muted)}
+.lb.mon.part{font-style:italic}
+.lb.tick{font-size:11px}
+.lb.water{color:var(--c8);font-weight:500;background:color-mix(in oklab,var(--background) 85%,transparent);padding:1px 6px;border-radius:6px;border:1px solid color-mix(in oklab,var(--c8) 45%,transparent)}
+.ramp{width:72px;height:8px;border-radius:2px;display:flex;overflow:hidden}.ramp span{flex:1}
+.sw-part{width:14px;height:12px;border:1px dashed var(--c2);border-radius:2px}
+.sw-gap{width:14px;height:12px;border:1px solid var(--state-warning);border-radius:2px;background:repeating-linear-gradient(-45deg,var(--state-warning) 0 1.5px,transparent 1.5px 4.5px)}
+.sw-zero{width:14px;height:12px;border:1px solid var(--ring);border-radius:2px}
+.wl{display:flex;align-items:center;gap:10px;padding:8px 12px}
+.wl .v{min-width:96px;font-variant-numeric:tabular-nums;font-weight:500}
+.hm{border-collapse:separate;border-spacing:3px;font-size:11px;font-variant-numeric:tabular-nums}
+.hm th{font-weight:500;color:var(--muted-foreground);padding:0 4px;white-space:nowrap}
+.hm th.r{text-align:right}
+.hm td{min-width:46px;height:32px;border-radius:5px;text-align:center;cursor:pointer;color:var(--foreground)}
+.hm td.ink{color:#fff}html.dark .hm td.ink{color:#18181B}
+.hm td.gap{border:1px solid var(--state-warning);color:var(--state-warning);background:repeating-linear-gradient(-45deg,color-mix(in srgb,var(--state-warning) 30%,transparent) 0 1.5px,transparent 1.5px 5px)}
+.hm td.zero{border:1px solid var(--ring);color:var(--muted-foreground)}
+.hm td.part{outline:1px dashed var(--c2);outline-offset:-1px;font-style:italic}
+.hm td.on{box-shadow:0 0 0 2px var(--g-sel)}
+.hm td.wet{opacity:.35}
+.hbars{display:flex;flex-direction:column;gap:2px}
+.hrow{display:grid;grid-template-columns:44px 1fr 72px;align-items:center;gap:8px;height:20px;font-size:12px;padding:0 4px;border-radius:5px;text-align:left}
+.hrow:hover{background:var(--muted)}.hrow.on{background:var(--muted);font-weight:500}
+.hrow .trk{height:6px;border-radius:3px;background:var(--track);overflow:hidden}.hrow .trk i{display:block;height:100%;border-radius:3px;background:var(--c3)}
+.hrow.on .trk i{background:var(--g-sel)}
+.hrow span:last-child{text-align:right}
+.hb{cursor:pointer}
+.hb:hover{opacity:.8}
+</style>
+<!--@KIT_JS-->
+</head>
+<body>
+<script>
+(async function () {
+'use strict';
+<!--@INC:terrain-1-data.js-->
+<!--@INC:terrain-2-scene.js-->
+<!--@INC:terrain-2b-build.js-->
+<!--@INC:terrain-2c-frame.js-->
+<!--@INC:terrain-3-ui.js-->
+<!--@INC:terrain-4-panel.js-->
+})();
+</script>
+</body>
+</html>
