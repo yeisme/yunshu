@@ -7,9 +7,8 @@ import (
 	"time"
 )
 
-// In-memory mock data (no database yet). Two datasets share one aggregation code path:
-//   - real: the four bills actually imported on 2026-11-20 (sparse; last month has no records)
-//   - demo: a deterministic, generated ledger from 2026-05-01 so every chart has comparable months
+// SQLite-backed real data and deterministic demo data share one aggregation path.
+// The historical four-bill fixture is used only by explicit seed import and tests.
 
 var cst = time.FixedZone("Asia/Shanghai", 8*3600)
 
@@ -30,17 +29,28 @@ var (
 	mu       sync.RWMutex
 	current  = "real"
 	datasets = map[string]*dataset{}
+	appStore *Store
 )
 
 func init() {
-	datasets["real"] = buildReal()
 	datasets["demo"] = buildDemo()
 }
 
-func active() *dataset {
+func setAppStore(s *Store) { mu.Lock(); appStore = s; mu.Unlock() }
+
+func active() (*dataset, error) {
 	mu.RLock()
-	defer mu.RUnlock()
-	return datasets[current]
+	key, s := current, appStore
+	demo := datasets["demo"]
+	mu.RUnlock()
+	if key == "demo" {
+		return demo, nil
+	}
+	if s == nil {
+		return nil, fmt.Errorf("SQLite store is not ready")
+	}
+	// Read afresh so imports become visible without restarting; errors must not look empty.
+	return s.Dataset(s.now().In(cst))
 }
 
 func strp(s string) *string { return &s }
@@ -121,7 +131,7 @@ func buildReal() *dataset {
 		{"2026-11-01 10:12", 108800, "腾讯云", "", "acct_cloud", "src_csv_import", "confirmed", ""},
 		{"2026-11-03 09:30", 8800, "腾讯云", "", "acct_cloud", "src_csv_import", "confirmed", ""},
 		{"2026-11-05 14:05", 2150, "腾讯云", "", "acct_cloud", "src_csv_import", "confirmed", ""},
-		{"2026-11-05 14:06", 2150, "腾讯云", "", "acct_cloud", "src_csv_import", "pending", "source_conflict"},
+		{"2026-11-05 14:06", 2150, "腾讯云", "", "acct_cloud", "src_csv_import_conflict", "pending", "source_conflict"},
 	} {
 		d.add(i+1, s)
 	}

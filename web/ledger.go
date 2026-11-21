@@ -92,14 +92,20 @@ func (d *dataset) coveredRange(from, to time.Time) bool {
 }
 
 // MonthSpend is aggregation §2 (mtd_expense) for the month containing as_of.
-func (Ledger) MonthSpend() (MtdExpense, error) { return active().mtd(), nil }
+func (Ledger) MonthSpend() (MtdExpense, error) {
+	d, err := active()
+	if err != nil {
+		return MtdExpense{}, err
+	}
+	return d.mtd(), nil
+}
 
 func (d *dataset) mtd() MtdExpense {
 	start := monthStart(d.asOf)
 	end := minTime(d.asOf, start.AddDate(0, 1, 0))
 	out := MtdExpense{PeriodLabel: start.Format("2006-01"), MonthStart: start.Format(time.RFC3339), PeriodEnd: end.Format(time.RFC3339), Currency: "CNY"}
 	if len(d.sources) == 0 {
-		out.Meta = d.meta("mtd_expense", "confirmed_only", "empty", nil, "还没有账单")
+		out.Meta = d.meta("mtd_expense", "confirmed_only", "empty", nil, "还没有账单，导入第一份")
 		return out
 	}
 	total, n, ids := d.sum(start, end.Add(time.Nanosecond), nil)
@@ -125,9 +131,18 @@ func deref(s *string) string {
 
 // Compare is aggregation §3: this month to date vs the same span last month. No records last month
 // means not comparable — no percentage is ever produced against nothing.
-func (Ledger) Compare() (Comparison, error) { return active().compare(), nil }
+func (Ledger) Compare() (Comparison, error) {
+	d, err := active()
+	if err != nil {
+		return Comparison{}, err
+	}
+	return d.compare(), nil
+}
 
 func (d *dataset) compare() Comparison {
+	if len(d.sources) == 0 {
+		return Comparison{State: "not_comparable", Reason: "还没有账单，导入第一份"}
+	}
 	start := monthStart(d.asOf)
 	cur, _, _ := d.sum(start, d.asOf.Add(time.Nanosecond), nil)
 	prevStart := start.AddDate(0, -1, 0)
@@ -157,7 +172,13 @@ func (d *dataset) compare() Comparison {
 }
 
 // DailyExpense is aggregation §4: every day of the month as observed|no_record|future|unavailable.
-func (Ledger) DailyExpense() ([]DailyPoint, error) { return active().daily(), nil }
+func (Ledger) DailyExpense() ([]DailyPoint, error) {
+	d, err := active()
+	if err != nil {
+		return nil, err
+	}
+	return d.daily(), nil
+}
 
 func (d *dataset) daily() []DailyPoint {
 	start := monthStart(d.asOf)
@@ -188,7 +209,13 @@ func (d *dataset) daily() []DailyPoint {
 }
 
 // WeeklyExpense is aggregation §5 for every Monday-based week touching the current month.
-func (Ledger) WeeklyExpense() ([]WeekPoint, error) { return active().weekly(), nil }
+func (Ledger) WeeklyExpense() ([]WeekPoint, error) {
+	d, err := active()
+	if err != nil {
+		return nil, err
+	}
+	return d.weekly(), nil
+}
 
 func (d *dataset) weekly() []WeekPoint {
 	start := monthStart(d.asOf)
@@ -222,7 +249,13 @@ func (d *dataset) weekly() []WeekPoint {
 
 // MonthlyTrend is aggregation §6: six months including the current one. A month with no source
 // coverage is missing_coverage (null), which must never be drawn like a zero month.
-func (Ledger) MonthlyTrend() ([]MonthPoint, error) { return active().monthly(), nil }
+func (Ledger) MonthlyTrend() ([]MonthPoint, error) {
+	d, err := active()
+	if err != nil {
+		return nil, err
+	}
+	return d.monthly(), nil
+}
 
 func (d *dataset) monthly() []MonthPoint {
 	cur := monthStart(d.asOf)
@@ -248,7 +281,13 @@ func (d *dataset) monthly() []MonthPoint {
 
 // CategoryBreakdown is aggregation §7 for the current month to date, with deltas against the
 // same span last month only when that span is comparable.
-func (Ledger) CategoryBreakdown() ([]CategoryShare, error) { return active().categoriesMTD(), nil }
+func (Ledger) CategoryBreakdown() ([]CategoryShare, error) {
+	d, err := active()
+	if err != nil {
+		return nil, err
+	}
+	return d.categoriesMTD(), nil
+}
 
 func (d *dataset) categoriesMTD() []CategoryShare {
 	start := monthStart(d.asOf)
@@ -296,7 +335,13 @@ func (d *dataset) categoriesMTD() []CategoryShare {
 }
 
 // PendingQueue is aggregation §8: pending entries are listed separately and never counted.
-func (Ledger) PendingQueue() (PendingQueue, error) { return active().pending(), nil }
+func (Ledger) PendingQueue() (PendingQueue, error) {
+	d, err := active()
+	if err != nil {
+		return PendingQueue{}, err
+	}
+	return d.pending(), nil
+}
 
 func (d *dataset) pending() PendingQueue {
 	q := PendingQueue{Items: []PendingItem{}}
@@ -337,7 +382,14 @@ func (d *dataset) row(i int) EntryRow {
 // from/to are business dates (inclusive); limit <= 0 means no limit.
 func (Ledger) Entries(from, to, status string, limit int) (EntriesPage, error) {
 	logCall("Ledger.Entries")
-	d := active()
+	d, err := active()
+	if err != nil {
+		return EntriesPage{}, err
+	}
+	return d.entriesPage(from, to, status, limit), nil
+}
+
+func (d *dataset) entriesPage(from, to, status string, limit int) EntriesPage {
 	rows := []EntryRow{}
 	refs := []string{}
 	for i := len(d.entries) - 1; i >= 0; i-- {
@@ -354,7 +406,11 @@ func (Ledger) Entries(from, to, status string, limit int) (EntriesPage, error) {
 			break
 		}
 	}
-	return EntriesPage{Meta: d.meta("ledger_rows", "all_statuses", "complete", refs), Rows: rows}, nil
+	coverage := "complete"
+	if len(d.sources) == 0 {
+		coverage = "empty"
+	}
+	return EntriesPage{Meta: d.meta("ledger_rows", "all_statuses", coverage, refs), Rows: rows}
 }
 
 func (d *dataset) coverage() SourceCoverage {
@@ -388,7 +444,10 @@ func (d *dataset) budget(spent int64) Budget {
 // Today is GET /ui/today (ui-contract §2): one call for everything the today page shows.
 func (Ledger) Today() (TodayScreen, error) {
 	logCall("Ledger.Today")
-	d := active()
+	d, err := active()
+	if err != nil {
+		return TodayScreen{}, err
+	}
 	m := d.mtd()
 	confirmed := 0
 	for i := range d.entries {
@@ -396,7 +455,7 @@ func (Ledger) Today() (TodayScreen, error) {
 			confirmed++
 		}
 	}
-	recent, _ := Ledger{}.Entries("", "", "all", 8)
+	recent := d.entriesPage("", "", "all", 8)
 	var spent int64
 	if m.TotalMinor != nil {
 		spent = *m.TotalMinor

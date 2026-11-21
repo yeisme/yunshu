@@ -4,11 +4,9 @@ import (
 	"fmt"
 	"log"
 	"runtime"
-	"sort"
 	"time"
 )
 
-// logCall records every bound call the page makes, so `mygo dev` output shows the page really calls Go.
 func logCall(method string) {
 	mu.RLock()
 	key := current
@@ -16,33 +14,44 @@ func logCall(method string) {
 	log.Printf("bound call %s (dataset=%s)", method, key)
 }
 
-// Workspace reports and switches the mock dataset the Go side serves.
+// Workspace switches between persisted real data and the isolated, generated demo.
 type Workspace struct{}
 
-// Info describes the current dataset and the runtime.
-func (Workspace) Info() WorkspaceInfo {
-	logCall("Workspace.Info")
-	mu.RLock()
-	key := current
-	mu.RUnlock()
-	d := datasets[key]
-	list := []DatasetInfo{}
-	for _, ds := range datasets {
-		list = append(list, DatasetInfo{Key: ds.key, Label: ds.label, Description: ds.description, EntryCount: len(ds.entries)})
+func (Workspace) Info() (WorkspaceInfo, error) {
+	d, err := active()
+	if err != nil {
+		return WorkspaceInfo{}, err
 	}
-	sort.Slice(list, func(a, b int) bool { return list[a].Key > list[b].Key })
-	return WorkspaceInfo{Dataset: key, Datasets: list, AsOf: d.asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai",
-		GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}
+	mu.RLock()
+	s := appStore
+	demo := datasets["demo"]
+	mu.RUnlock()
+	n := 0
+	if s != nil {
+		n, err = s.CountEntries()
+		if err != nil {
+			return WorkspaceInfo{}, err
+		}
+	}
+	return WorkspaceInfo{Dataset: d.key, Datasets: []DatasetInfo{{Key: "real", Label: "真实数据", Description: "SQLite 本地账本", EntryCount: n}, {Key: "demo", Label: demo.label, Description: demo.description, EntryCount: len(demo.entries)}}, AsOf: d.asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
 }
-
-// SetDataset switches between "real" and "demo".
 func (w Workspace) SetDataset(key string) (WorkspaceInfo, error) {
-	if _, ok := datasets[key]; !ok {
+	if key != "real" && key != "demo" {
 		return WorkspaceInfo{}, fmt.Errorf("unknown dataset %q", key)
+	}
+	mu.RLock()
+	s := appStore
+	mu.RUnlock()
+	if key == "real" {
+		if s == nil {
+			return WorkspaceInfo{}, fmt.Errorf("SQLite store is not ready")
+		}
+		if _, err := s.Dataset(s.now()); err != nil {
+			return WorkspaceInfo{}, err
+		}
 	}
 	mu.Lock()
 	current = key
 	mu.Unlock()
-	logCall("Workspace.SetDataset")
-	return w.Info(), nil
+	return w.Info()
 }

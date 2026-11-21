@@ -10,6 +10,11 @@ func useDataset(t *testing.T, key string) {
 }
 
 func TestRealSnapshotFollowsAggregationSpec(t *testing.T) {
+	store := testStore(t)
+	if err := store.Seed(buildReal()); err != nil {
+		t.Fatal(err)
+	}
+	installTestStore(t, store)
 	useDataset(t, "real")
 	s, err := Ledger{}.Today()
 	if err != nil {
@@ -43,6 +48,7 @@ func TestRealSnapshotFollowsAggregationSpec(t *testing.T) {
 }
 
 func TestDemoIsComparable(t *testing.T) {
+	installTestStore(t, testStore(t))
 	useDataset(t, "demo")
 	defer useDataset(t, "real")
 	c, _ := Ledger{}.Compare()

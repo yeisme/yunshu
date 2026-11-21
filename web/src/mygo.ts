@@ -214,6 +214,47 @@ export interface HealthPoint {
   metrics: HealthMetrics;
 }
 
+export interface ImportDraft {
+  row: number;
+  entry: LedgerEntry;
+  raw_row: string;
+}
+
+export interface ImportFailure {
+  row: number;
+  reason: string;
+}
+
+export interface ImportMapping {
+  date: string;
+  amount: string;
+  merchant: string;
+  note: string;
+  currency: string;
+  direction: string;
+  status: string;
+  account: string;
+  external_ref: string;
+}
+
+export interface ImportPreview {
+  preview_id: string;
+  batch_id: string;
+  source_id: string;
+  file_hash: string;
+  mapping: ImportMapping;
+  drafts: ImportDraft[];
+  failures: ImportFailure[];
+  duplicate_count: number;
+}
+
+export interface ImportResult {
+  imported: number;
+  duplicates: number;
+  failure_report: ImportFailure[];
+  entry_ids: string[];
+}
+
 export interface Indicator {
   value: number | null;
   /** green|yellow|red */
@@ -225,6 +266,34 @@ export interface Installment {
   original_minor: number;
   term_months: number;
   fee_rate_monthly: number;
+}
+
+/** LedgerEntry is domain-model §2.1. */
+export interface LedgerEntry {
+  entry_id: string;
+  occurred_at: string;
+  business_date: string;
+  amount_minor: number;
+  currency: string;
+  /** expense|income|refund|transfer */
+  direction: string;
+  account_id: string;
+  category_id: string | null;
+  merchant_name: string | null;
+  note: string | null;
+  /** pending|confirmed|excluded */
+  status: string;
+  /** missing_evidence|amount_inferred|source_conflict|duplicate_candidate|invalid_mapping */
+  pending_reason: string | null;
+  confirmed_at: string | null;
+  /** duplicate|not_personal|user_excluded|reversed */
+  excluded_reason: string | null;
+  dedupe_key: string;
+  import_batch_id: string | null;
+  lineage_id: string;
+  external_ref: string | null;
+  revision: number;
+  source_refs: string[];
 }
 
 export interface Lever {
@@ -511,10 +580,15 @@ export const BalanceSheet = {
   snapshot: bind<[], BalanceSheetScreen>("BalanceSheet.Snapshot", () => []),
 } as const;
 
-/** Workspace reports and switches the mock dataset the Go side serves. */
+/** Workspace switches between persisted real data and the isolated, generated demo. */
 export const Workspace = {
-  /** Info describes the current dataset and the runtime. */
   info: bind<[], WorkspaceInfo>("Workspace.Info", () => []),
-  /** SetDataset switches between "real" and "demo". */
   setDataset: bind<[string], WorkspaceInfo>("Workspace.SetDataset", (key: string) => [key]),
+} as const;
+
+/** Importer keeps previews server-side: commit cannot promote or alter a submitted draft. */
+export const Importer = {
+  commitImport: bind<[ImportPreview], ImportResult>("Importer.CommitImport", (batch: ImportPreview) => [batch]),
+  configureMapping: bind<[ImportMapping], void>("Importer.ConfigureMapping", (mapping: ImportMapping) => [mapping]),
+  previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
 } as const;

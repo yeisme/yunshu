@@ -14,10 +14,20 @@ func writeSnapshot(path string) error {
 		if _, err := (Workspace{}).SetDataset(key); err != nil {
 			return err
 		}
-		today, _ := Ledger{}.Today()
-		entries, _ := Ledger{}.Entries("", "", "all", 60)
+		today, err := (Ledger{}).Today()
+		if err != nil {
+			return err
+		}
+		entries, err := (Ledger{}).Entries("", "", "all", 60)
+		if err != nil {
+			return err
+		}
+		info, err := (Workspace{}).Info()
+		if err != nil {
+			return err
+		}
 		out[key] = map[string]any{
-			"Workspace.Info": Workspace{}.Info(),
+			"Workspace.Info": info,
 			"Ledger.Today":   today,
 			"Ledger.Entries": entries,
 		}
