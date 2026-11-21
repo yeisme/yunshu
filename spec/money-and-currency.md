@@ -1,0 +1,154 @@
+# 金额与币种施工规则
+
+本文补充 spec/domain-model.md §1、§2.1 与 spec/aggregation.md §1、§2、§7、§10、§16。旧 spec 只写原则时，以本文的可判定规则为准。
+
+## 1. amount_minor 字段
+
+- amount_minor 是有符号 64 位存储容器，业务写入必须 >=0，方向由 direction 表达。
+- 最大值为 9,223,372,036,854,775,807。解析、乘法、分摊和汇率换算必须 checked arithmetic。
+- 任一中间结果溢出返回 YUNSHU_AMOUNT_OVERFLOW，整行不入账，不能截断或取模。
+- 输入使用 decimal parser，不使用 binary float。0.1+0.2 表达式必须拒绝。
+- currency 必须是 ISO 4217 大写三字母。首版现金制只聚合同一币种，默认 CNY。
+- amount_minor=0 是真实零额，不能表达缺失。缺失使用 null 或 pending_reason=amount_inferred。
+
+## 2. 负数方向矩阵
+
+| 输入语义 | 存储 amount_minor | direction | 进入支出聚合 | signed_amount |
+|---|---:|---|---|---:|
+| 消费 | 正整数 | expense | 是 | +amount_minor |
+| 退款 | 正整数 | refund | 是 | -amount_minor |
+| 收入 | 正整数 | income | 否 | 0 |
+| 转账 | 正整数 | transfer | 否 | 0 |
+| 零额调整 | 0 | expense/refund | 按 direction | 0 |
+| 缺失金额 | null/不建账 | pending | 否 | 不定义 |
+| 负号消费输入 | 绝对值 | refund 或待定 | 仅方向明确时 | 依 direction |
+
+明确 direction 与符号冲突时进入 pending_reason=source_conflict。不得仅凭负号确认退款，除非来源规则明确规定负数表示退款。
+
+## 3. 舍入和分摊
+
+- 元转分最多两位小数，少一位右补零，超过两位返回 YUNSHU_AMOUNT_PRECISION。
+- 直线摊销 q=floor(amount_minor/n)，r=amount_minor-q*n，前 n-1 片 q，最后一片 q+r，切片之和必须等于源账。
+- 按比例分摊先 floor 每片 exact，余数按最大余数法分配，余数相同按 source_ref 稳定排序。
+- 汇率换算为 round_half_away_from_zero(source_minor*rate_num/rate_den)。
+- 百分比展示最多两位小数，比较和存储使用未舍入 decimal。除数为 0 返回 null。
+- rounded result 必须记录 rounding_mode、rate_ref 或 schedule_hash。
+
+## 4. 多币种和汇率
+
+- 单 currency 查询遇到其他币种返回 YUNSHU_CURRENCY_MIXED，不能丢弃后声称 complete。
+- 不允许隐式 1:1 换算。
+- 只有同时提供 rate_source、rate_timestamp、conversion_as_of、rate_num、rate_den 才可折算。
+- 汇率缺失、过期或晚于 conversion_as_of 时，目标金额为 null，Envelope 为 partial 或 error，并写 warning。
+- 汇率来源和更新时间进入 refs，历史报告保存原 snapshot。
+- 首版不做实时汇率抓取，只接受已确认快照。
+
+## 5. 金额边界矩阵
+
+| 条件 | 必须行为 |
+|---|---|
+| 超 int64 | YUNSHU_AMOUNT_OVERFLOW |
+| 超两位小数 | YUNSHU_AMOUNT_PRECISION |
+| 小写 currency | 拒绝或显式规范化，不能静默混用 |
+| amount_minor<0 | storage rejected |
+| refund | amount_minor 正数、direction=refund |
+| 缺金额 | null/pending，不写 0 |
+| 缺汇率 | partial/error，不能 1:1 |
+| 除零 | ratio=null |
+| 分摊余数 | 最后切片或最大余数法，合计守恒 |
+| NaN/Infinity | YUNSHU_INVALID_ARGUMENT |
+
+## 6. 十个金额解析测试
+
+| # | 输入 | 期望 |
+|---:|---|---|
+| 1 | -88.00，无 direction | 仅在来源规则允许时转 8800/refund |
+| 2 | ¥1,088.00 | amount_minor=108800 |
+| 3 | 88 | amount_minor=8800 |
+| 4 | 0.1 | amount_minor=10 |
+| 5 | 0.1+0.2 | 拒绝表达式 |
+| 6 | 88.999 | YUNSHU_AMOUNT_PRECISION |
+| 7 | 92233720368547758.07 | int64 最大值，允许 |
+| 8 | 92233720368547758.08 | YUNSHU_AMOUNT_OVERFLOW |
+| 9 | -0.00 | 数值 0，不是缺失 |
+| 10 | 空字符串 | pending/失败报告，不写 0 |
+
+## 7. 施工级接口
+
+Money 必须含 Minor int64 和 Currency string。ParseMoney 接收原始字符串、默认币种和来源方向，Error 非空时不得返回部分 Money。聚合函数接收带币种 Money，不接收裸 int64。
+
+汇率 snapshot 字段为 rate_ref、rate_timestamp、conversion_as_of、rate_num、rate_den、rounding_mode。conversion_as_of 晚于查询 as_of 返回 YUNSHU_INVALID_ARGUMENT。
+
+## 8. 实现验收
+
+- 任一转换前后断言整数合计守恒。
+- overflow 测试确认数据库没有新增 entry。
+- CNY 与 USD 混合查询返回 YUNSHU_CURRENCY_MIXED。
+- 缺汇率确认目标金额 null 且有 warning。
+- 退款和同额消费净支出为 0，两个 source_refs 均保留。
+
+## 9. 现 spec 冲突
+
+| 现 spec 说什么 | 本文说什么 | 建议 |
+|---|---|---|
+| domain-model.md 说 INTEGER 且方向另存 | 本文明确 int64 上限和 checked arithmetic | Store 补 overflow 测试 |
+| aggregation.md 只说首版 CNY | 本文规定混币种拒绝，折算需 snapshot | Binding 禁止隐式汇率 |
+| aggregation.md 未规定按比例余数归属 | 本文规定最大余数法和稳定排序 | schedule 保存 rounding metadata |
+| agent-api.md 只规定整数分 | 本文补充解析、精度和错误码 | CLI/MCP 复用 parser |
+
+## 10. 测试命令
+
+go test ./web -run 'Test.*Amount|Test.*Currency|Test.*Rounding' -count=1
+
+## 11. 施工级金额接口
+
+~~~go
+type Money struct {
+    Minor int64
+    Currency string
+}
+type ParseMoneyResult struct {
+    Money *Money
+    Raw string
+    Warning *string
+    Error *ServiceError
+}
+~~~
+
+ParseMoney 接收原始字符串、默认币种和来源方向。Error 非空时不得返回部分 Money。Money.Minor 永远非负。聚合函数接收带币种 Money，不接收裸 int64。
+
+## 12. 汇率快照
+
+| 字段 | 类型 | 约束 |
+|---|---|---|
+| rate_ref | TEXT | 必填 |
+| rate_timestamp | TIMESTAMP | 必填 |
+| conversion_as_of | TIMESTAMP | 不晚于查询 as_of |
+| rate_num | INTEGER | >0 |
+| rate_den | INTEGER | >0 |
+| rounding_mode | TEXT | half_away_from_zero |
+
+conversion_as_of 晚于查询 as_of 返回 YUNSHU_INVALID_ARGUMENT。历史报告保留原 snapshot。
+
+## 13. 额外解析测试
+
+| # | 输入 | direction | 期望 |
+|---:|---|---|---|
+| 11 | +88.00 | expense | 8800 |
+| 12 | +88.00 | income | 8800，不进支出 |
+| 13 | ¥-88.00 | refund | 正 8800，退款 |
+| 14 | 1,000.10 | expense | 100010 |
+| 15 | 1. | expense | 100 |
+| 16 | .10 | expense | 10，若 parser 允许 |
+| 17 | 1e3 | expense | 拒绝科学计数法 |
+| 18 | NaN | expense | 拒绝 |
+| 19 | 92233720368547758.08 | expense | overflow |
+| 20 | 0.00 | expense | 非空指针 0 |
+
+## 14. 不变量和差异
+
+- 任何摊销 schedule 的切片和必须等于源账。
+- 任何汇率换算必须可由 rate_ref、rate_num、rate_den 重放。
+- 任何负数都不能写入 amount_minor。
+- web/import.go 当前 parseAmountMinor 已处理符号和小数，但新错误码、checked multiplication 和多币种转换仍待实现。
+- 该差异只记录，不在本任务改代码。
