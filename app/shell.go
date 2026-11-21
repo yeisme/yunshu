@@ -29,6 +29,7 @@ type Shell struct {
 	selected int
 	today    model.Envelope[model.TodayData]
 	host     *pages.Host
+	hostErr  error
 	window   *mygo.Window
 }
 
@@ -44,9 +45,17 @@ func (s *Shell) Navigate(route model.Route) {
 		if candidate == route {
 			s.mu.Lock()
 			s.route, s.selected = route, i
+			s.hostErr = nil
 			s.mu.Unlock()
 			if s.host != nil && !route.IsNative() {
-				_ = s.host.Switch(route)
+				err := s.host.Switch(route)
+				s.mu.Lock()
+				// A slow WebView creation must not overwrite the error for a
+				// newer route selected while it was in flight.
+				if s.route == route {
+					s.hostErr = err
+				}
+				s.mu.Unlock()
 			}
 			return
 		}
@@ -60,6 +69,8 @@ func (s *Shell) NavigateIndex(index int) {
 }
 
 func (s *Shell) Selected() int { s.mu.RLock(); defer s.mu.RUnlock(); return s.selected }
+
+func (s *Shell) NavigationError() error { s.mu.RLock(); defer s.mu.RUnlock(); return s.hostErr }
 
 func (s *Shell) view(c *ui.Context) {
 	if c.Shortcut(0, ui.KeyDown) {
@@ -84,6 +95,11 @@ func (s *Shell) view(c *ui.Context) {
 			ui.Text(c, fmt.Sprintf("云枢  ·  %s", current.Label())).Padding(18, 24, 10, 24).FontSize(17).Bold()
 			if current.IsNative() {
 				pages.View(c, s.today)
+			} else if err := s.NavigationError(); err != nil {
+				ui.Column(c).Fill().Center().Gap(8).Children(func() {
+					ui.Text(c, "页面宿主不可用").FontSize(16).Bold()
+					ui.Text(c, err.Error()).FontSize(12).TextColor(c.Theme().TextMuted)
+				})
 			} else if s.host != nil {
 				s.host.View(c, current)
 			}
