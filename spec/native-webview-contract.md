@@ -131,6 +131,13 @@ go test ./web -run 'Test.*Envelope|Test.*Service' -count=1
 
 当前 app/pages/host.go 使用缓存 WebView 和占位 LoadHTML，当前 app/main.go 绑定 TodayService 而非 web/ SQLite-backed service。该差异说明 native shell 已有宿主能力，但生产数据接线尚未完成。
 
+## 15. 共享不变量
+
+- 一个 request_id 只能对应一个 intent、一个 as_of 和一个 formula。
+- 页面缓存只能保存交互状态，不能跨 as_of 复用 complete 业务快照。
+- native 与 webview 对同一金额的显示必须能追溯到同一 refs 集合。
+- 任何 binding 版本不兼容都必须停止渲染并返回 compatibility error。
+
 
 
 ## 15. Binding 版本兼容
