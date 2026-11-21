@@ -257,11 +257,12 @@ function Rings({ data, state, error, onRetry }: { data: TodayData | null; state:
   return (
     <section className="border-b border-border/80 pb-5" data-testid="today-rings">
       <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">节奏与水位</h2><p className="mt-1 text-xs text-muted-foreground">环形只表达已知比例，缺口保持可见</p></div>{state !== "complete" && <StateMark state={state} />}</div>
-      {state === "error" ? <InlineState state={state} error={error} onRetry={onRetry} /> : <div className="grid grid-cols-1 gap-4 min-[640px]:grid-cols-3">
+      <div className="grid grid-cols-1 gap-4 min-[640px]:grid-cols-3">
         <ProgressRing label="来源覆盖" value={coverageValue} state={coverageState} conclusion={coverageState === "empty" ? "还没有来源" : coverageState === "partial" ? "部分来源已过期" : "来源覆盖完整"} detail={coverageAvailable ? `${coverage.covered}/${coverage.required} 个来源` : "需要先导入账单"} />
         <ProgressRing label="归类进度" value={categoryValue} state={categoryState} conclusion={categoryState === "empty" ? "还没有账目" : categoryState === "partial" ? `${uncategorized} 笔待归类` : "每笔都有分类"} detail={categoryAvailable ? `${categoryTotal - uncategorized}/${categoryTotal} 笔已归类` : "不把未知当成已归类"} />
         <ProgressRing label="预算水位" value={budgetValue} state={budgetState} conclusion={budgetState === "empty" ? "没有收入口径" : budgetValue != null && budgetValue >= 0.9 ? "接近可支配上限" : "在可支配范围内"} detail={budgetAvailable ? `${money(data.budget.spent_minor)} / ${money(data.budget.disposable_minor)}` : data?.budget.unavailable_cause || "不显示伪精确比例"} />
-      </div>}
+      </div>
+      {state === "error" && <InlineState state={state} error={error} onRetry={onRetry} />}
     </section>
   );
 }
