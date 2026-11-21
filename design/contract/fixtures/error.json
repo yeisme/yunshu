@@ -1,0 +1,19 @@
+{
+  "request_id": "req_fixture_error",
+  "state": "error",
+  "data": null,
+  "as_of": "2026-11-21T15:00:00+08:00",
+  "coverage": {
+    "covered_days": 0,
+    "missing_ranges": [],
+    "sources": []
+  },
+  "formula": "agg-v1",
+  "refs": [],
+  "warnings": [],
+  "error": {
+    "code": "YUNSHU_STORAGE_UNAVAILABLE",
+    "message": "账本存储暂时不可用",
+    "retryable": true
+  }
+}
