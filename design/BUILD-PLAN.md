@@ -359,6 +359,7 @@ func TestTodayShowsPendingAndCoverage(t *testing.T) {
 
 ~~~sh
 cd /Users/yeisme/workspace/yunshu
+mkdir -p web/scripts web/testdata/migration
 git show fbdc163^:webapp/src/lib/aggregation.ts > web/testdata/migration/aggregation-reference.ts
 git show fbdc163^:webapp/src/lib/planner.ts > web/testdata/migration/planner-reference.ts
 git show fbdc163^:webapp/scripts/verify.mjs > web/scripts/verify-contract.mjs
