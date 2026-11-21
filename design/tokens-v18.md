@@ -28,7 +28,7 @@
 | line.hairline | #E5E5E5 | rgba(255,255,255,.14) | 分栏、列表分隔 |
 | line.focus | #0A84FF | #0A84FF | 键盘焦点与当前选择 |
 
-灰阶色度为零。大面积区域不使用语义色，不使用渐变，不使用玻璃拟态。
+灰阶色度为零。大面积区域不使用语义色，不使用渐变。系统级 popover、通知 HUD 和 Quick Look 浮层允许可选毛玻璃，开启 reduced-transparency 时必须回退为 surface.raised。正文、Today 主指标、表格和图表容器保持不透明。
 边框优先于阴影，阴影只允许用于 dialog 与 popover。
 
 ## 3. 发丝线与系统蓝
@@ -47,7 +47,7 @@ Webview 的分隔线是 1px CSS border，native 的分隔线是一个设备像�
 | state.positive | #16A34A | #4ADE80 | 已确认、下降、节省 |
 | state.negative | #DC2626 | #F87171 | 错误、异常、超支 |
 | state.warning | #D97706 | #FBBF24 | 待确认、过期、缺口 |
-| state.info | #2563EB | #60A5FA | 未来、说明、进行中 |
+| state.info | ink.muted | ink.muted | 非交互说明、未来、进行中；交互焦点统一使用 color.system-blue |
 | state.neutral | #71717A | #A1A1AA | 无记录、未评估 |
 | state.positive-bg | #F0FDF4 | #052E16 | 仅用于小徽章底 |
 | state.negative-bg | #FEF2F2 | #450A0A | 仅用于小徽章底 |
@@ -83,7 +83,7 @@ Sparkline 无坐标轴，线宽 1.5px，末点直径 3px。
 | 正文 | 14px / 400 / line-height 1.5 |
 | 辅助文字 | 12px / 400 / line-height 1.5 |
 | 主金额 | 30px / 600 / tabular-nums |
-| Today 主指标 | 28px / 600 / tabular-nums |
+| Today 主指标 | 30px / 600 / tabular-nums |
 | 表格金额 | 14px / 400 / tabular-nums / right |
 
 字重只用 400、500、600。金额和日期必须启用 tabular-nums。
@@ -141,7 +141,7 @@ complete 在正常页面可以静默，empty/partial/error 需要显式出现。
 
 品牌 key 使用 brand.<brand-key>，未知品牌使用 brand.unknown。
 状态 key 使用 status.complete、status.empty、status.partial、status.error。
-分类 key 使用 cat.housing、cat.food、cat.transport、cat.subscription、cat.cloud、cat.software、cat.shopping、cat.health、cat.family、cat.travel、cat.education、cat.other、cat.uncategorized。
+分类 key 使用 cat.housing、cat.food、cat.transport、cat.subscription、cat.cloud、cat.software、cat.shopping、cat.health、cat.family、cat.other、cat.uncategorized。目标分类使用独立的 goal_cat.housing、goal_cat.vehicle、goal_cat.travel、goal_cat.education、goal_cat.other 命名空间。
 来源 key 使用 source.csv、source.bank、source.wallet、source.manual、source.import、source.unknown。
 动作 key 使用 action.search、action.refresh、action.csv_import、action.csv_export、action.classify、action.confirm、action.retry、action.close、action.more、action.add、action.undo。
 

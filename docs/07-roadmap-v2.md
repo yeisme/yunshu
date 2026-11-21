@@ -44,7 +44,7 @@
 ### 周三：R2 口径回归
 
 - 用固定 fixture 覆盖本月、上月较短、跨月、未来、退款、0 元、无来源、部分来源和查询失败。
-- 实现 aggregation 的 formula_id、版本、coverage_state 和 source_refs。
+- 实现 aggregation 的 formula、版本、顶层 state、coverage 和 refs。
 - 明确同币种聚合和混币种拒绝路径。
 - 产出：口径回归表，每条包含输入、公式、期望状态、组成账目。
 - 验收：同一查询从 UI、导出和 CLI 得到相同快照。
@@ -94,7 +94,7 @@
 - 本月与上月同期按北京时间切日，当前日结束边界是 as_of，不是 23:59。
 - 上月没有记录时返回 not_comparable，不返回百分比。
 - 上月较短时返回 truncated=true。
-- 来源存在但区间无账返回 0，来源不存在返回 empty，查询失败返回 unavailable。
+- 来源存在但区间无账返回 complete 且金额为 0，来源不存在返回 empty，查询失败返回顶层 error；业务 unavailable 下沉到 payload 并令顶层 partial。
 - 退款抵减支出，收入和转账不混入支出。
 - 未来账目和未来预计扣费不进入已发生合计。
 - 缺来源、多币种、重复候选和 stale 价格都带 warnings 或稳定错误码。

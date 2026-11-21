@@ -6,7 +6,7 @@
 
 查询先解析 from、to 为带 offset 的时间区间 [from,to)，再按 Asia/Shanghai 计算 business_date。默认 as_of 为查询开始时刻，查询执行期间不改变。账目只有 status=confirmed 才进入确认口径，pending 与 excluded 单列。direction=expense 为正支出，direction=refund 为负抵减，income 与 transfer 不进入支出。
 
-coverage_state 枚举为 complete|partial|empty|unavailable|not_comparable|future_only。没有来源是 empty，来源存在但时间段无账是 complete 且结果为 0，来源覆盖不完整是 partial，查询失败是 unavailable。不可比不返回百分比。
+顶层 envelope.state 只允许 complete|empty|partial|error，定义见 design/contract/CONTRACT.md。业务子项仍可使用 unavailable|not_comparable|future_only|unknown，但这些状态下沉到 payload，顶层通常为 partial；只有查询、存储或参数失败才是 error。没有来源是 empty，来源存在但时间段无账是 complete 且结果为 0。不可比不返回百分比。
 
 多币种查询默认拒绝混合聚合并返回 YUNSHU_CURRENCY_MIXED。只有调用方传入已确认的汇率快照、汇率来源和 conversion_as_of 才可折算。第一施工切片只对同一 currency 聚合。
 
@@ -16,7 +16,7 @@ coverage_state 枚举为 complete|partial|empty|unavailable|not_comparable|futur
 
 给定本地业务月 M 和 as_of，定义 month_start=当月1日00:00，period_end=min(as_of,下月1日00:00)。
 
-公式：mtd_expense_minor = Σ signed_amount_minor。signed_amount_minor 在 direction=expense 时为 amount_minor，在 direction=refund 时为 -amount_minor。条件是 status=confirmed、currency=C、occurred_at >= month_start、occurred_at < period_end、occurred_at <= as_of。
+公式：mtd_expense_minor = Σ signed_amount_minor。服务端先把 occurred_at 解析为带 offset 的瞬时值并派生 business_date=Asia/Shanghai 日期，再以 business_date 落在本地月 [month_start, period_end) 且 occurred_at_epoch_ms <= as_of_epoch_ms 过滤。禁止直接用 RFC3339 字符串比较跨 offset 的 occurred_at。
 
 跨月账目按 occurred_at 转换后的 business_date 归属。未来账目不进入，即使已确认。没有来源返回 empty 与空值，不能返回 0。来源部分覆盖时返回当前已确认数和 partial，不得声称完整。
 

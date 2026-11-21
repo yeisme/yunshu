@@ -98,6 +98,8 @@ type Envelope[T any] struct {
     State     string   `json:"state"`
     Data      *T       `json:"data"`
     AsOf      string   `json:"as_of"`
+    Timezone  string   `json:"timezone"`
+    DataScope string   `json:"data_scope"`
     Coverage  Coverage `json:"coverage"`
     Formula   string   `json:"formula"`
     Refs      []string `json:"refs"`
@@ -128,6 +130,8 @@ AsOf 是 RFC3339 字符串而不是 JSON number。Data 在 error 状态必须为
 | state | ENUM | 是 | 仅 complete、empty、partial、error |
 | data | object/null | 是 | error 为 null，其余状态按 intent schema |
 | as_of | RFC3339 | 是 | 服务端固定查询快照时间，带 +08:00 或原始 offset |
+| timezone | TEXT | 是 | v1 固定 Asia/Shanghai |
+| data_scope | TEXT | 是 | 机器可读的日期、来源和筛选范围摘要 |
 | coverage | Coverage | 是 | 四态都必须存在，error 可为已知覆盖或空覆盖 |
 | formula | TEXT | 是 | 见第 6 节版本规则 |
 | refs | array of TEXT | 是 | 无引用时为 []，不得为 null |
@@ -135,6 +139,25 @@ AsOf 是 RFC3339 字符串而不是 JSON number。Data 在 error 状态必须为
 | error | Error/null | 是 | 仅 error 状态非 null |
 
 ### 4.3 Coverage 结构
+
+所有绑定使用下表，废弃别名在 service 边界拒绝。
+
+| code | retryable | 语义 |
+|---|---:|---|
+| YUNSHU_INVALID_ARGUMENT | 否 | 字段、日期或枚举非法 |
+| YUNSHU_INVALID_RANGE | 否 | from 晚于 to |
+| YUNSHU_NOT_FOUND | 否 | 资源不存在 |
+| YUNSHU_PERMISSION_DENIED | 否 | capability 或 scope 不允许 |
+| YUNSHU_CONFIRMATION_REQUIRED | 否 | 需要人工确认票据 |
+| YUNSHU_REVISION_CONFLICT | 否 | expected revision 已变化 |
+| YUNSHU_IDEMPOTENCY_CONFLICT | 否 | 同 key 输入不同 |
+| YUNSHU_IDEMPOTENCY_IN_PROGRESS | 是 | 相同写请求处理中 |
+| YUNSHU_AUTH_INVALID_TOKEN | 否 | token 无效、过期或撤销 |
+| YUNSHU_CURRENCY_MIXED | 否 | 混币种且无汇率快照 |
+| YUNSHU_STORAGE_BUSY | 是 | SQLite 暂时锁定 |
+| YUNSHU_STORAGE_UNAVAILABLE | 是 | 存储不可用 |
+| YUNSHU_IMPORT_RETRYABLE | 是 | 临时导入失败 |
+| YUNSHU_FORMULA_UNSUPPORTED | 否 | 无法重放历史公式 |
 
 ~~~json
 {
@@ -261,7 +284,7 @@ intent 本身标识具体公式，例如 ledger.mtd_expense 固定使用 agg-v1�
 
 - 迁移期服务可以同时提供旧 Meta 和新 Envelope，但同一方法不得在同一请求中混用两种 shape。
 - native 与 webview 先消费 fixtures，再切换到新绑定。fixtures 的字段顺序不重要，字段存在和类型重要。
-- 旧 coverage_state=unavailable 映射到 envelope error，同时把原 unavailable 原因放入 error.code 或 warnings。
+- 旧 coverage_state=unavailable 映射到 payload 子项的 state=unavailable，顶层 envelope 使用 partial 并写入 warnings。只有查询、存储或参数真正失败时才使用顶层 error。
 - 旧 not_comparable、future_only 保留在 Comparison、DailyPoint、MonthPoint 等 payload 的 state 字段。
 - 旧 formula_id/formula_version 映射表必须由 Go 服务维护，前端不得依据字符串前缀推导。
 - 任何新 intent 必须同时提供 complete、empty、partial、error 的 fixture 或明确说明某态不适用并由契约评审批准。

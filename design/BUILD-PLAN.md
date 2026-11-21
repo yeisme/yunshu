@@ -121,11 +121,12 @@
 | as_of | TEXT RFC3339 | NOT NULL | 说明统计截止时刻 |
 | timezone | TEXT IANA | NOT NULL | 解释日期边界 |
 | data_scope | TEXT | NOT NULL | 说明 workspace、账户和筛选范围 |
-| coverage_state | TEXT | enum complete/partial/empty/error | 说明来源是否完整 |
-| formula_id | TEXT | NOT NULL | 标识统计口径 |
-| formula_version | TEXT | NOT NULL | 允许前后端拒绝隐式漂移 |
-| source_refs | ARRAY<TEXT> | 可为空 | 指向账目、读数或导入批次 |
+| state | TEXT | enum complete/partial/empty/error | 顶层 Envelope 四态 |
+| coverage | OBJECT | covered_days/missing_ranges/sources | 说明来源是否完整 |
+| formula | TEXT | NOT NULL | canonical 口径版本 |
+| refs | ARRAY<TEXT> | 可为空 | 指向账目、读数或导入批次 |
 | warnings | ARRAY<TEXT> | 可为空 | 展示缺口、延迟或重复风险 |
+| error | OBJECT/null | error 时必填 | code、message、retryable |
 
 ## A.5 路由与深链
 
@@ -160,6 +161,8 @@ mygo://balance
 # B. Native Today 施工方案
 
 ## B.1 组件树伪代码
+
+Today native 的施工布局采用 64%/36% 发丝线双栏。左栏放本月已确认支出、同期比较、sparkline 和最近 3–6 笔，右栏放分类占比细环、来源覆盖或待确认队列。预算、收入、应急金和长期目标没有 v1 真实口径，在对应数据可用前显示 unavailable，不得替换主 KPI。
 
 以下伪代码表达责任和数据边界，不是可直接编译的实现。
 
@@ -218,13 +221,13 @@ func (app *DesktopApp) todayNative(c *ui.Context) {
 
 | Today 区块 | Go service 入口 | 必填字段 | 缺字段或失败时 |
 |---|---|---|---|
-| 本月支出 KPI | Ledger.MonthSpend | amount_minor、currency、as_of、formula_version | 显示破折号和数据不足，不显示 0 |
-| 可用余额 KPI | BalanceSheet.Snapshot | assets_minor、liabilities_minor、available_minor | 显示未配置账户并给打开账户动作 |
+| 本月支出 KPI | Ledger.MonthSpend | amount_minor、currency、as_of、formula | 显示破折号和数据不足，不显示 0 |
+| 本月已确认支出 KPI | Ledger.MonthSpend | amount_minor、currency、as_of、formula | v1 无预算/收入口径，不显示可支配结余或储蓄率 |
 | 待处理徽章 | Workspace.Pending | pending_count、source_refs | 显示破折号，保留刷新动作 |
-| 支出 sparkline | Ledger.DailySpend | date、amount_minor、coverage_state | 缺失日期为 gap，不插入零 |
+| 支出 sparkline | Ledger.DailySpend | date、amount_minor、state | 缺失日期为 gap，不插入零 |
 | 分类 donut | Ledger.CategoryTotals | category_id、label、amount_minor | 无分类显示未分类，无数据显示 empty |
 | 最近三笔 | Ledger.Recent | entry_id、occurred_at、merchant、amount_minor、status | 缺商户显示未命名 |
-| 来源提示 | 所有查询 envelope | coverage_state、warnings、source_refs | partial 显示提示条，error 显示重试 |
+| 来源提示 | 所有查询 envelope | state、coverage、warnings、refs | partial 显示提示条，error 显示重试 |
 
 ## B.4 Widget 组合
 
@@ -303,7 +306,7 @@ func TestTodayShowsPendingAndCoverage(t *testing.T) {
 - lib/api 只包裹生成的 mygo.ts 客户端，禁止绕过 IPC 请求本地 mock。
 - lib/format 负责金额、日期、缺口和多币种显示，不改变数值。
 - lib/route 只解析 native 下发的 route intent，不创建第二个主窗口 history。
-- lib/telemetry 记录 request_id、route、formula_version、coverage_state 和耗时，不记录完整敏感账目。
+- lib/telemetry 记录 request_id、route、formula、state、coverage 和耗时，不记录完整敏感账目。
 
 ## C.2 页面边界
 
@@ -372,9 +375,9 @@ pnpm --dir web run check
 
 | 来源 | 迁移目标 | 验收 |
 |---|---|---|
-| webapp/src/lib/aggregation.ts | web/ Go table tests 或 JSON fixtures | 79 组结果逐字段相等 |
-| webapp/src/lib/planner.ts | web/ planner tests 或 fixtures | G3-G5 向量逐字段相等 |
-| webapp/scripts/verify.mjs | web/scripts/verify-contract.mjs 或 Go test | 字段、口径、计划和净值检查可重复 |
+| 归档 portable/aggregation.ts | web/ Go table tests 或 JSON fixtures | 79 组结果逐字段相等 |
+| 归档 portable/planner.ts | web/ planner tests 或 fixtures | G3-G5 向量逐字段相等 |
+| 归档 tests/verify.mjs | web/scripts/verify-contract.mjs 或 Go test | 字段、口径、计划和净值检查可重复 |
 | webapp/src/lib/contract.ts | 生成 binding 的契约测试 | 缺字段时构建或测试失败 |
 | webapp/src/lib/format.ts | web 侧展示工具 | 格式化不改变 service 数值 |
 | webapp/src/components | 只挑选 web 工程缺失的通用 UI | 每个迁移组件有页面引用和测试 |
@@ -387,20 +390,18 @@ pnpm --dir web run check
 cd /Users/yeisme/workspace/yunshu
 
 # 1. 建立可回滚标签
-git tag archive/yunshu-v11-webapp-reference HEAD
+git tag archive/yunshu-v11-webapp-reference <commit-containing-webapp>
 
 # 2. 复制向量和验证逻辑到 web 的迁移分支，逐项运行
-cp webapp/scripts/verify.mjs web/scripts/verify-contract.mjs
+git show <commit-containing-webapp>:webapp/scripts/verify.mjs > web/scripts/verify-contract.mjs
 mkdir -p web/testdata/migration
-cp webapp/src/lib/aggregation.ts web/testdata/migration/aggregation-reference.ts
-cp webapp/src/lib/planner.ts web/testdata/migration/planner-reference.ts
+git show <commit-containing-webapp>:webapp/src/lib/aggregation.ts > web/testdata/migration/aggregation-reference.ts
+git show <commit-containing-webapp>:webapp/src/lib/planner.ts > web/testdata/migration/planner-reference.ts
 pnpm --dir web run check
-pnpm --dir webapp run verify
+node web/scripts/verify-contract.mjs
 
 # 3. 删除重复工程，形成独立删除提交
-git rm -r webapp
-git add web/scripts/verify-contract.mjs web/testdata/migration
-git commit -m 'chore: 归档并删除重复 webapp 工程（T-yunshu-v13-buildplan）'
+# 当前 HEAD 已无 webapp/。删除提交由历史任务保留，不能在当前工作树重复执行。
 
 # 4. 删除后的全量验证
 pnpm --dir web run check
@@ -408,12 +409,12 @@ pnpm --dir web run check
 # 5. 需要回滚时恢复删除提交
 git revert <webapp-delete-commit>
 # 或从归档标签恢复指定路径
-git restore --source=archive/yunshu-v11-webapp-reference -- webapp
+git restore --source=archive/yunshu-v11-webapp-reference -- webapp  # 仅在隔离迁移 worktree 恢复
 ~~~
 
 ## D.4 收口闸门
 
-- 没有迁移 79 组对账向量前，不删除 webapp/。
+- webapp/ 已从当前工作树删除，79 组向量必须从归档提交或 $HOME/yunwan/docs/archive/yunshu-webapp-mock-20261121/ 恢复后迁移；不得再对当前目录执行 find webapp 或 pnpm --dir webapp。
 - 没有确认 Go service 输出和 UI contract 字段一致前，不把 mock API 接回生产页面。
 - 删除必须是单独提交，方便回滚和审查。
 - 归档标签必须在删除提交前创建，并记录到发布记录。
@@ -425,20 +426,20 @@ git restore --source=archive/yunshu-v11-webapp-reference -- webapp
 
 | 阶段 | 范围 | 产出 | 依赖 | 估算 |
 |---|---|---|---|---:|
-| P0 | 基线与契约冻结 | route、envelope、fixture 清单 | 无 | 1 人日 |
-| P1 | native shell spike | 壳、路由、chart 编译样例 | P0 | 1.5 人日 |
-| P2 | native Today | KPI、短列表、sparkline、donut | P1 | 2.5 人日 |
-| P3 | webview surface split | 页面 surface 缓存和桥接 | P0、P1 | 1.5 人日 |
-| P4 | 深链和状态 | OnOpenURL、通知、恢复 | P2、P3 | 1.5 人日 |
-| P5 | 图表与 3D 性能 | 预算、dynamic import、trace | P3 | 2 人日 |
-| P6 | webapp consolidation | 向量迁移、归档、删除 | P0、P3 | 2 人日 |
-| P7 | 发布验收 | 端到端、可访问性、回滚演练 | P2-P6 | 1.5 人日 |
+| UI-P0 | 基线与契约冻结 | route、envelope、fixture 清单 | 无 | 1 人日 |
+| UI-P1 | native shell spike | 壳、路由、chart 编译样例 | UI-P0 | 1.5 人日 |
+| UI-P2 | native Today | KPI、短列表、sparkline、donut | UI-P1 | 2.5 人日 |
+| UI-P3 | webview surface split | 页面 surface 缓存和桥接 | UI-P0、UI-P1 | 1.5 人日 |
+| UI-P4 | 深链和状态 | OnOpenURL、通知、恢复 | UI-P2、UI-P3 | 1.5 人日 |
+| UI-P5 | 图表与 3D 性能 | 预算、dynamic import、trace | UI-P3 | 2 人日 |
+| UI-P6 | archive vector consolidation | 归档向量迁移与删除验证 | UI-P0、UI-P3 | 2 人日 |
+| UI-P7 | 发布验收 | 端到端、可访问性、回滚演练 | UI-P2–UI-P6 | 1.5 人日 |
 
 基线施工总量为 11.5 人日，另预留 2 人日处理 native chart API 版本差异和 3D 生命周期问题。总计划为 13.5 人日。
 
-## E.2 P0 基线与契约冻结
+## E.2 UI-P0 基线与契约冻结
 
-范围：从 spec/domain-model.md 和 spec/aggregation.md 生成查询字段清单，确定 route intent、data envelope、coverage state、formula version，并把 webapp 的 79 组向量列成迁移索引。
+范围：从 spec/domain-model.md 和 spec/aggregation.md 生成查询字段清单，确定 route intent、data envelope、coverage state、formula version，并把归档中的 79 组向量列成迁移索引。当前工作树没有 webapp/。
 
 可验收产出：一份可审查的 route/envelope 表，complete、empty、partial、error 四套 fixture，79 组向量的 source、target、expected hash。
 
@@ -448,7 +449,7 @@ git restore --source=archive/yunshu-v11-webapp-reference -- webapp
 cd /Users/yeisme/workspace/yunshu
 pnpm --dir web run typecheck
 test -f web/src/mygo.ts && echo P0_TYPED_CLIENT_OK
-find webapp -type f \( -name '*aggregation*' -o -name '*planner*' \) | sort
+find "$HOME/yunwan/docs/archive/yunshu-webapp-mock-20261121" -type f \( -name '*aggregation*' -o -name '*planner*' \) | sort
 ~~~
 
 期望输出：
@@ -459,7 +460,7 @@ webapp/src/lib/aggregation.ts
 webapp/src/lib/planner.ts
 ~~~
 
-## E.3 P1 Native shell spike
+## E.3 UI-P1 Native shell spike
 
 范围：建立 native root、sidebar、toolbar、router 和 webview placeholder，编译一张 line chart 和一个 sector chart，验证 ThemeSystem、OnOpenURL 和 NewTester。
 
@@ -480,7 +481,7 @@ pnpm run typecheck
 ok   yunshu  (cached)
 ~~~
 
-## E.4 P2 Native Today
+## E.4 UI-P2 Native Today
 
 范围：接入 Ledger、BalanceSheet、Workspace 查询，完成 KPI、徽章、coverage notice、最近三笔和两个小图，加入 empty、partial、error 和 dark mode 状态。
 
@@ -500,7 +501,7 @@ ok   yunshu  ...
 TODAY_SNAPSHOT_OK
 ~~~
 
-## E.5 P3 Webview surface split
+## E.5 UI-P3 Webview surface split
 
 范围：在 window 创建时建立 Ledger、Review、Subscriptions、Goals、Balance surface。隐藏 surface 时保留 DOM、滚动、筛选、图表实例和 3D camera，由 native router 注入 route intent。
 
@@ -521,7 +522,7 @@ built
 ok   yunshu
 ~~~
 
-## E.6 P4 深链、通知与状态恢复
+## E.6 UI-P4 深链、通知与状态恢复
 
 范围：接入 mygo:// URL parser、OnOpenURL、通知 action 和快捷键，定义无效实体、未知 query 和版本不兼容 state 的处理。
 
@@ -540,7 +541,7 @@ go test ./... -run 'DeepLink|Route|State'
 ok   yunshu  ...
 ~~~
 
-## E.7 P5 图表与 3D 性能
+## E.7 UI-P5 图表与 3D 性能
 
 范围：对所有图表加入 viewport lazy mount、dispose 和数据点预算，Three.js 改为 route-level dynamic import，建立 CDP trace 和 3D 进入性能样本。
 
@@ -561,9 +562,9 @@ find web -type f \( -name '*.js' -o -name '*.map' \) -print0 | xargs -0 grep -l 
 # 只有 balance 相关的 route chunk 命中 three
 ~~~
 
-## E.8 P6 webapp consolidation
+## E.8 UI-P6 archive vector consolidation
 
-范围：迁移 aggregation、planner 向量和 contract 检查，运行两套对账，创建归档标签，再用独立提交删除 webapp。
+范围：从归档恢复 aggregation、planner 向量和 contract 检查，运行 Go 对账并记录 79/79 结果。webapp/ 已删除，不再执行目录内脚本。
 
 可验收产出：79/79 对账通过且 0 差异，web 的 Go tests 和 typed client check 通过，删除提交只包含 webapp 删除和已迁移 fixture，归档标签可恢复完整 webapp。
 
@@ -571,10 +572,10 @@ find web -type f \( -name '*.js' -o -name '*.map' \) -print0 | xargs -0 grep -l 
 
 ~~~sh
 cd /Users/yeisme/workspace/yunshu
-pnpm --dir webapp run verify
+node web/scripts/verify-contract.mjs
 pnpm --dir web run check
 git show --stat --format='%h %s' <webapp-delete-commit>
-git ls-tree -r --name-only archive/yunshu-v11-webapp-reference -- webapp | head
+git ls-tree -r --name-only archive/yunshu-v11-webapp-reference -- webapp | head  # 只读归档，不读当前工作树
 ~~~
 
 期望输出：
@@ -586,7 +587,7 @@ ok   yunshu
 webapp/README.md
 ~~~
 
-## E.9 P7 发布验收
+## E.9 UI-P7 发布验收
 
 范围：真机启动、深链、通知、主题、无障碍、snapshot、性能和回滚演练，并确认旧 docs/spec 未被实现阶段误改。
 
@@ -597,7 +598,7 @@ webapp/README.md
 ~~~sh
 cd /Users/yeisme/workspace/yunshu
 pnpm --dir web run check
-git diff --quiet HEAD -- web/ webapp/ docs/ spec/ && echo SOURCES_UNTOUCHED
+git diff --quiet HEAD -- web/ app/ internal/ && echo SOURCES_UNTOUCHED
 ~~~
 
 期望输出：
@@ -612,12 +613,12 @@ RELEASE_ACCEPTED
 
 | 风险 | 严重度 | 触发条件 | 处理 |
 |---|---|---|---|
-| Go 与前端口径漂移 | P0 | 两边重新计算同一指标 | 只允许 Go service 生产计算，79 组向量进入 Go tests |
+| Go 与前端口径漂移 | P0 | 两边重新计算同一指标 | 只允许 Go service 生产计算，79 组归档向量进入 Go tests |
 | 路由双写 | P1 | React hash 和 native router 同时改主路由 | native router 唯一拥有 history |
 | webview 被反复重建 | P1 | 切换页面后滚动、筛选和 3D camera 丢失 | 创建时建立 surface，切换只隐藏 |
 | MyGo chart 版本差异 | P1 | main 文档 API 与 v0.10.0 不同 | P1 编译 spike，失败则使用 Painter 自绘或 webview 图表 |
 | 3D bundle 污染首屏 | P1 | Three.js 进入主 chunk | route-level dynamic import 和 bundle CI 门禁 |
-| partial 被显示为 0 | P0 | 缺数据被 aggregation 当零 | coverage_state、null 和 UI empty/partial 分支强制区分 |
+| partial 被显示为 0 | P0 | 缺数据被 aggregation 当零 | envelope.state、null 和 UI empty/partial 分支强制区分 |
 | 主题对比度不足 | P2 | native token 与 web token 不一致 | 共享 token 生成和暗色 snapshot |
 | 删除 webapp 过早 | P1 | 向量尚未迁移 | 归档标签、79/79 门禁、独立删除提交 |
 

@@ -15,5 +15,7 @@
     "code": "YUNSHU_STORAGE_UNAVAILABLE",
     "message": "账本存储暂时不可用",
     "retryable": true
-  }
+  },
+  "timezone": "Asia/Shanghai",
+  "data_scope": "2026-11 full ledger"
 }

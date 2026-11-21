@@ -4,9 +4,9 @@
 
 ## 1. 通用响应
 
-响应必须包含 data 与 meta。meta 至少有 request_id、as_of、timezone=Asia/Shanghai、data_scope、coverage_state、formula_id、formula_version、source_refs、warnings。
+响应必须是 design/contract/CONTRACT.md 定义的顶层 Envelope<T>，包含 request_id、state、data、as_of、timezone=Asia/Shanghai、data_scope、coverage、formula、refs、warnings、error。禁止嵌套 meta。
 
-coverage_state=unavailable 时必须显示失败原因和重试动作，不能显示上次结果。empty 显示导入第一份动作，partial 显示已覆盖来源数，not_comparable 显示不可比原因，future_only 显示预计而非已发生。
+顶层 error 只表示查询失败。业务子项 unavailable、not_comparable、future_only 保留在 data 内，顶层使用 partial 并显示缺口。empty 显示导入第一份动作，partial 显示已覆盖来源数。
 
 ## 2. 今日屏幕 today
 
@@ -55,7 +55,7 @@ coverage_state=unavailable 时必须显示失败原因和重试动作，不能�
 
 ## 6. 跨域屏幕的待定契约
 
-plan-v6 中的异常、身体、饮食、设备、资产、读数可以使用领域模型，但在来源适配未定前统一返回 coverage_state=unavailable 或 empty。不得用视觉稿样例值替代真实数据。资产市值需要价格源，健康读数需要 Health Connect 映射，设备需要探针来源，缺一项就显示具体缺口和“配置来源”动作。
+plan-v6 中的异常、身体、饮食、设备、资产、读数可以使用领域模型，但在来源适配未定前统一返回顶层 partial，业务字段保留 state=unavailable 或 empty。不得用视觉稿样例值替代真实数据。资产市值需要价格源，健康读数需要 Health Connect 映射，设备需要探针来源，缺一项就显示具体缺口和“配置来源”动作。
 
 ## 7. 交互和可访问性
 

@@ -6,7 +6,7 @@
 
 MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-12。金额使用 amount_minor: integer 与 currency: string，时间使用 RFC 3339，业务时区必须为 Asia/Shanghai 或带明确 offset。
 
-成功响应必须有 data、meta、warnings。meta 至少包含 request_id、audit_id、as_of、data_scope、timezone、source_refs。失败响应必须有 error.code、message、retryable、details 和 meta，不能把异常吞成空数组。
+成功响应必须是 CONTRACT.md 的顶层 Envelope<T>，包含 request_id、state、data、as_of、timezone、data_scope、coverage、formula、refs、warnings、error。写操作的 audit_id 放在 receipt data 中。失败响应使用同一 error.code、message、retryable 字段，不能把异常吞成空数组。
 
 每个工具公布 readOnlyHint、destructiveHint、idempotentHint、openWorldHint、permission_level 和 human_confirmation。服务端不能只信客户端声明。
 
@@ -74,15 +74,16 @@ Skill 路由为账目查询到 ledger.query，新账到 ledger.draft，确认前
 | 错误码 | 含义 | retryable |
 |---|---|---|
 | YUNSHU_AUTH_INVALID_TOKEN | token 无效、过期或撤销 | 否 |
-| YUNSHU_PERMISSION_SCOPE_DENIED | scope 不含资源或工具 | 否 |
-| YUNSHU_PERMISSION_CONFIRMATION_REQUIRED | 需要人工确认 | 否，转确认流程 |
-| YUNSHU_VALIDATION_INVALID_ARGUMENT | schema 或业务字段无效 | 否 |
-| YUNSHU_CONFLICT_REVISION_CHANGED | 预览后数据已变 | 否，重新预览 |
+| YUNSHU_PERMISSION_DENIED | scope 不含资源或工具 | 否 |
+| YUNSHU_CONFIRMATION_REQUIRED | 需要人工确认 | 否，转确认流程 |
+| YUNSHU_INVALID_ARGUMENT | schema 或业务字段无效 | 否 |
+| YUNSHU_REVISION_CONFLICT | 预览后数据已变 | 否，重新预览 |
 | YUNSHU_IDEMPOTENCY_IN_PROGRESS | 相同写请求处理中 | 是，查询状态 |
-| YUNSHU_SOURCE_INCOMPLETE | 来源缺口或中断 | 否，结果标 incomplete |
 | YUNSHU_CURRENCY_MIXED | 未提供汇率快照的混币种聚合 | 否 |
-| YUNSHU_AGENT_TIMEOUT | 反向调度超时 | 是，查询 job |
-| YUNSHU_AGENT_INVALID_OUTPUT | schema 或证据校验失败 | 否 |
+| YUNSHU_STORAGE_BUSY | SQLite 暂时锁定 | 是 |
+| YUNSHU_STORAGE_UNAVAILABLE | 存储不可用 | 是 |
+| YUNSHU_IMPORT_RETRYABLE | 临时导入失败 | 是 |
+| YUNSHU_FORMULA_UNSUPPORTED | 无法重放历史公式 | 否 |
 
 ## 7. 传输和安全边界
 

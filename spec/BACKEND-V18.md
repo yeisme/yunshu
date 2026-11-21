@@ -39,7 +39,8 @@ ledger_entries 保持 domain-model.md §2.1 的 18 个字段。既有约束继�
 - currency TEXT NOT NULL，首版聚合只允许同币种。
 - direction 为 expense、income、refund、transfer。
 - status 为 pending、confirmed、excluded。
-- dedupe_key UNIQUE，重复导入不得新建第二条确认账。
+- dedupe_key TEXT NOT NULL，作为跨来源匹配指纹时不得设全局唯一。
+- 同来源硬幂等由 `UNIQUE(source_id, external_ref)`（external_ref 非空时）保证，跨来源候选使用非唯一 `match_fingerprint` 索引并进入 pending。
 - lineage_id REFERENCES lineage_records，lineage 不可更新和删除。
 
 既有 ledger_sources、ledger_accounts、ledger_categories、import_batches、lineage_records 和 ledger_entry_metadata 不删除。任何新增外键必须先通过现有数据完整性检查。
@@ -49,15 +50,15 @@ ledger_entries 保持 domain-model.md §2.1 的 18 个字段。既有约束继�
 | 实体 | 字段 | 类型 | 约束 |
 |---|---|---|---|
 | subscription | subscription_id | TEXT | PK，sub_ 前缀 |
-| subscription | account_id | TEXT | NOT NULL，FK account |
+| subscription | account_id | TEXT | 可空，FK account；未绑定账户不得填假值 |
 | subscription | source_id | TEXT | NOT NULL，FK source |
 | subscription | merchant_name | TEXT | NOT NULL |
-| subscription | plan_name | TEXT | NOT NULL |
-| subscription | price_minor | INTEGER | NOT NULL，>=0 |
+| subscription | plan_name | TEXT | 可空，未知不填空字符串 |
+| subscription | price_minor | INTEGER | 可空，未知或变额不填 0 |
 | subscription | currency | TEXT | ISO 4217 |
 | subscription | billing_period | TEXT | weekly、monthly、quarterly、half_yearly、yearly、irregular、unknown |
 | subscription | next_renewal_at | TIMESTAMP | 可空，未知不猜 |
-| subscription | lifecycle_status | TEXT | trial、active、paused、cancelled_pending、ended |
+| subscription | lifecycle_status | TEXT | trial、active、cancelled_pending_end、suspected_stopped、ended |
 | subscription | revision | INTEGER | NOT NULL，正整数 |
 | goal | goal_id | TEXT | PK，goal_ 前缀 |
 | goal | name | TEXT | NOT NULL |
@@ -66,51 +67,57 @@ ledger_entries 保持 domain-model.md §2.1 的 18 个字段。既有约束继�
 | goal | funds_needed_by | DATE | NOT NULL，不能晚于 target_date 除非有 reason |
 | goal | target_amount_minor | INTEGER | 可空，目标未知不填零 |
 | goal | priority_rank | INTEGER | NOT NULL，非负且同 owner 唯一 |
-| goal | status | TEXT | active、achieved、paused、cancelled |
+| goal | status | TEXT | draft、active、paused、achieved、converted、overdue、cancelled |
 | goal | source_id | TEXT | 可空，FK source |
-| asset | asset_id | TEXT | PK，asset_ 前缀 |
+| asset | asset_id | TEXT | PK，ast_ 前缀 |
+| asset | asset_type | TEXT | security、cash、property、other |
 | asset | account_id | TEXT | NOT NULL，FK account |
-| asset | asset_class | TEXT | cash、fixed_income、equity、mixed、locked、self_use |
+| asset | asset_class | TEXT | 可空，cash、fixed_income、equity、mixed、locked、self_use |
 | asset | quantity_decimal | TEXT | 可空，定点字符串 |
 | asset | market_value_minor | INTEGER | 可空，缺价格时 null |
 | asset | currency | TEXT | ISO 4217 |
 | asset | valuation_status | TEXT | observed、stale、unavailable、pending |
 | asset | valuation_at | TIMESTAMP | 可空 |
 | asset | valuation_source_id | TEXT | 可空，FK source |
-| liability | liability_id | TEXT | PK，liab_ 前缀 |
+| liability | liability_id | TEXT | PK，lia_ 前缀 |
 | liability | account_id | TEXT | 可空，FK account |
 | liability | liability_type | TEXT | mortgage、auto_loan、credit_card、consumer_loan、bnpl、other |
-| liability | balance_minor | INTEGER | 可空，unlinked 不得填 0 |
+| liability | principal_minor | INTEGER | 可空，未知不填 0 |
+| liability | billed_minor | INTEGER | 可空，已出账金额 |
+| liability | unbilled_minor | INTEGER | 可空，未出账金额 |
+| liability | unbilled_known | BOOLEAN | NOT NULL，未知未出账时为 false |
 | liability | currency | TEXT | ISO 4217 |
 | liability | link_status | TEXT | linked、manual、unlinked |
 | liability | due_on | DATE | 可空 |
-| health_reading | reading_id | TEXT | PK，read_ 前缀 |
+| health_reading | reading_id | TEXT | PK，rd_ 前缀 |
 | health_reading | source_id | TEXT | NOT NULL，FK source |
-| health_reading | metric | TEXT | weight、sleep、water、exercise、lab |
+| health_reading | metric | TEXT | weight、sleep_duration、sleep_start、exercise、water、lab_value、other |
 | health_reading | observed_at | TIMESTAMP | NOT NULL |
 | health_reading | value_decimal | TEXT | 定点字符串，不能用 float 存金额或读数 |
 | health_reading | unit | TEXT | NOT NULL |
-| health_reading | quality | TEXT | observed、estimated、missing |
-| health_reading | status | TEXT | accepted、pending、rejected |
-| anomaly | anomaly_id | TEXT | PK，anom_ 前缀 |
-| anomaly | kind | TEXT | duplicate、coverage_gap、stale_valuation、import_conflict、outlier |
-| anomaly | status | TEXT | open、triaged、resolved、ignored |
-| anomaly | severity | TEXT | info、warning、critical |
-| anomaly | resource_refs | JSON | NOT NULL，至少一个可定位引用 |
-| anomaly | detected_at | TIMESTAMP | NOT NULL |
-| anomaly | revision | INTEGER | NOT NULL |
-| agent_audit | audit_id | TEXT | PK，aud_ 前缀，不复用 |
-| agent_audit | trace_id | TEXT | NOT NULL |
-| agent_audit | actor_type | TEXT | user、agent、system |
-| agent_audit | entrypoint | TEXT | native、webview、cli、mcp、import |
-| agent_audit | action | TEXT | NOT NULL，稳定动作名 |
-| agent_audit | resource_refs | JSON | NOT NULL |
-| agent_audit | idempotency_key | TEXT | 可空，写操作必填 |
-| agent_audit | expected_revision | INTEGER | 可空，变更操作必填 |
-| agent_audit | evidence_refs | JSON | NOT NULL |
-| agent_audit | prev_event_hash | TEXT | 链首为空，其余必填 |
-| agent_audit | event_hash | TEXT | NOT NULL，SHA-256 |
-| agent_audit | created_at | TIMESTAMP | NOT NULL |
+| health_reading | quality | TEXT | observed、estimated、invalid |
+| health_reading | status | TEXT | accepted、pending、excluded |
+| event_case | case_id | TEXT | PK，case_ 前缀 |
+| event_case | kind | TEXT | threshold、duplicate、unknown_merchant、amount_change、source_gap、cancelled_but_charged、expiry_risk、offline、backup_stale、capacity_projection、reading_out_of_range、goal_deadline、goal_shortfall、goal_conversion |
+| event_case | status | TEXT | detected、open、resolved、ignored、observing、archived |
+| event_case | severity | TEXT | urgent、attention、notice |
+| event_case | resource_refs | JSON | NOT NULL，至少一个可定位引用 |
+| event_case | detected_at | TIMESTAMP | NOT NULL |
+| event_case | revision | INTEGER | NOT NULL |
+| audit_events | audit_id | TEXT | PK，aud_ 前缀，不复用 |
+| audit_events | trace_id | TEXT | NOT NULL |
+| audit_events | actor_type | TEXT | user、agent、scheduler、system、rule |
+| audit_events | actor_id | TEXT | NOT NULL |
+| audit_events | entrypoint | TEXT | native、webview、cli、mcp、import |
+| audit_events | action | TEXT | NOT NULL，稳定动作名 |
+| audit_events | resource_refs | JSON | NOT NULL |
+| audit_events | permission_used | TEXT | NOT NULL |
+| audit_events | idempotency_key | TEXT | 可空，写操作必填 |
+| audit_events | expected_revision | INTEGER | 可空，变更操作必填 |
+| audit_events | evidence_refs | JSON | NOT NULL |
+| audit_events | prev_event_hash | TEXT | 链首为空，其余必填 |
+| audit_events | event_hash | TEXT | NOT NULL，SHA-256 |
+| audit_events | occurred_at | TIMESTAMP | NOT NULL |
 
 ### 2.3 导入和审核实体
 
@@ -152,19 +159,19 @@ ledger_entries 保持 domain-model.md §2.1 的 18 个字段。既有约束继�
 
 | 表 | 外键 | 必需索引 | 唯一约束 |
 |---|---|---|---|
-| ledger_entries | account_id、category_id、import_batch_id、lineage_id | business_date、status、account_id、dedupe_key | dedupe_key |
+| ledger_entries | account_id、category_id、import_batch_id、lineage_id | business_date、status、account_id、match_fingerprint | UNIQUE(source_id, external_ref)（external_ref 非空） |
 | subscriptions | account_id、source_id | lifecycle_status、next_renewal_at | source_id + merchant_name + plan_name |
-| goals | source_id | status、target_date | priority_rank + status |
+| goals | source_id | status、target_date、priority_rank | 部分唯一 priority_rank WHERE status IN (active,overdue) |
 | assets | account_id、valuation_source_id | valuation_status、valuation_at | account_id + asset_id |
 | liabilities | account_id | link_status、due_on | liability_id |
 | health_readings | source_id | metric + observed_at、status | source_id + observed_at + metric |
-| anomalies | resource_refs 不建关系 FK | status + severity、detected_at | anomaly_id |
-| agent_audits | 无跨域强 FK，保留 resource_refs | trace_id、created_at、action | event_hash、idempotency_key + action |
+| event_cases | resource_refs 不建关系 FK | status + severity、detected_at | open dedupe_key |
+| audit_events | 无跨域强 FK，保留 resource_refs | trace_id、occurred_at、action | event_hash、idempotency_key + action |
 | import_jobs | source_id | status、content_hash | content_hash + source_id |
 | review_queue | import_job_id | status、assigned_to | import_job_id + draft_id |
 | confirmation_tickets | draft_id | status、expires_at | token_hash、draft_id + issued |
 
-所有连接必须执行 PRAGMA foreign_keys=ON。删除策略默认 RESTRICT。需要保留历史的实体使用 archived、ended 或 rejected 状态，不用物理删除。
+所有连接必须执行 PRAGMA foreign_keys=ON。目标唯一性使用部分唯一索引 goals_active_priority(priority_rank) WHERE status IN (active,overdue)，不得把 priority_rank 与 status 组成全局唯一约束。删除策略默认 RESTRICT。需要保留历史的实体使用 archived、ended 或 excluded 状态，不用物理删除。
 
 ## 3. Go 四层接口
 
@@ -185,12 +192,14 @@ type Envelope[T any] struct {
     RequestID string
     State string
     Data *T
-    AsOf time.Time
+    AsOf string
+    Timezone string
+    DataScope string
     Coverage Coverage
     Formula string
     Refs []string
     Warnings []string
-    Error *ServiceError
+    Error *Error
 }
 
 type ServiceError struct {
@@ -371,11 +380,11 @@ CSV adapter 使用现有 ImportMapping、PreviewCSV 和 CommitImport，但外层
 
 ### 6.2 图片
 
-图片默认本地处理。只保存 content_hash、mime、尺寸、capture 时间和 storage_ref。OCR 结果是 draft candidate，字段 confidence 和 evidence_ref 逐字段保存。低置信度、金额方向不明、重复候选一律 pending。
+图片默认本地处理。数据库与 audit_events 永不保存原图正文。票据原图进入本地加密对象存储，默认保留 30 天，确认时可选择立即删除。只保存 content_hash、mime、尺寸、capture 时间和 storage_ref。OCR 结果是 draft candidate，字段 confidence 和 evidence_ref 逐字段保存。低置信度、金额方向不明、重复候选一律 pending。删除动作写入 audit_events。
 
 ### 6.3 语音
 
-语音先生成短期 job。STT 原文默认只存在本地临时目录，解析后的金额、日期、商户、分类和 confidence 写 draft。确认前不得写 confirmed。音频删除策略必须能由 audit 追溯但不保存原文。
+语音先生成短期 job。STT 原文只存在本地临时目录，数据库与 audit_events 不保存音频正文。解析后的金额、日期、商户、分类和 confidence 写 draft。确认或取消后 24 小时清除，离线未确认任务最多保留 7 天后自动删除，删除动作由 audit_events 追溯。
 
 ### 6.4 dedupe 与 lineage
 

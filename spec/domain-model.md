@@ -35,7 +35,9 @@
 | pending_reason | TEXT | pending 时必填，missing_evidence|amount_inferred|source_conflict|duplicate_candidate|invalid_mapping |
 | confirmed_at | TIMESTAMP | confirmed 时必填，其余为空 |
 | excluded_reason | TEXT | excluded 时必填，duplicate|not_personal|user_excluded|reversed |
-| dedupe_key | TEXT | NOT NULL，由来源指纹、金额、业务日、商户规范名组成 |
+| dedupe_key | TEXT | NOT NULL，保留来源指纹、金额、业务日、商户规范名组成的匹配指纹，不设全局 UNIQUE |
+| match_fingerprint | TEXT | NOT NULL，非唯一索引，跨来源疑似重复进入 pending |
+| external_ref | TEXT | 可空，同来源外部引用；非空时与 source_id 组成硬幂等键 |
 | import_batch_id | TEXT | 可空，手工补录为空，导入记录必填 |
 | lineage_id | TEXT | NOT NULL，引用 lineage_record.lineage_id |
 | external_ref | TEXT | 可空，同来源内唯一 |
@@ -46,7 +48,7 @@
 - direction=expense 才进入支出聚合。refund 作为负向抵减，仍保留正的 amount_minor。
 - status=pending 与 status=excluded 永不进入确认合计。
 - occurred_at 在当前查询时刻之后的账目不进入已发生统计。未来账目可进入提醒，但必须标 future。
-- 原始金额、原始商户、原始行不能覆盖写入。修正通过新 lineage 或状态事件完成。
+- 原始金额、原始商户、原始行不能覆盖写入。修正通过新 lineage 或状态事件完成。同来源 external_ref 重放不得新建第二条确认账；跨来源相似记录必须保留并进入 duplicate_candidate pending。
 
 ### 2.3 状态机
 

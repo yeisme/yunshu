@@ -23,19 +23,19 @@
 
 | 阶段 | 目标 | 依赖 | 迁移策略 | 回滚点 | 机器验收 |
 |---|---|---|---|---|---|
-| P0 | 现状基线与契约接线 | 无 | 只读盘点，不写库 | 不产生 schema 变更 | go test、fixture JSON 校验 |
-| P1 | 存储安全基线 | P0 | schema v1 原样备份，新增 backup manifest | 恢复 v1 DB 与 manifest | integrity_check、foreign_key_check |
-| P2 | 账户/分类/来源归一化 | P1 | expand，新增表和索引，双读旧 ledger | 删除未引用新表，保留原 ledger | FK、唯一键、行数和 hash 对账 |
-| P3 | ImportJob/ReviewQueue 统一导入 | P1、P2 | expand/contract，旧 CSV 适配器写新 job | 切回 CSV adapter，pending 不丢 | preview、retry、dedupe、确认测试 |
-| P4 | Domain/Repository/Service/Binding 分层 | P2、P3 | 先旁路读取，再切 binding | binding 回退旧 service | 同快照聚合逐字段相等 |
-| P5 | Envelope 与双形态共享服务 | P4 | 旧 Meta adapter 与 v1 Envelope 双读 | feature flag 回旧 Meta | 四 fixture 解码和错误快照 |
-| P6 | 目标/资产/负债/读数/异常实体 | P2、P4 | 每实体一迁移，外键先行 | 关闭 intent，保留表和备份 | checksum、FK、聚合不变式 |
-| P7 | Agent draft→ticket→commit | P3、P4、P5 | 新表旁路写 draft，确认后事务提交 | 未确认 draft 过期，不回滚历史 | 幂等、revision、审计链 |
-| P8 | 观测性与恢复演练 | P1-P7 | append-only audit、backup manifest、metrics | 最近校验通过的备份恢复 | restore smoke、RPO/RTO |
+| BE-P0 | 现状基线与契约接线 | 无 | 只读盘点，不写库 | 不产生 schema 变更 | go test、fixture JSON 校验 |
+| BE-P1 | 存储安全基线 | BE-P0 | schema v1 原样备份，新增 backup manifest；最小 audit_events 进入 schema v2 | 恢复 v1 DB 与 manifest | integrity_check、foreign_key_check |
+| BE-P2 | 账户/分类/来源归一化 | BE-P1 | expand，新增表和索引，双读旧 ledger | 删除未引用新表，保留原 ledger | FK、唯一键、行数和 hash 对账 |
+| BE-P3 | ImportJob/ReviewQueue 与审计统一导入 | BE-P1、BE-P2 | expand/contract，旧 CSV 适配器写新 job，补齐 audit_events | 切回 CSV adapter，pending 不丢 | preview、retry、dedupe、确认测试 |
+| BE-P4 | Domain/Repository/Service/Binding 分层 | BE-P2、BE-P3 | 先旁路读取，再切 binding | binding 回退旧 service | 同快照聚合逐字段相等 |
+| BE-P5 | Envelope 与双形态共享服务 | BE-P4 | 旧 Meta adapter 与 v1 Envelope 双读 | feature flag 回旧 Meta | 四 fixture 解码和错误快照 |
+| BE-P6 | 目标/资产/负债/读数/事件单实体 | BE-P2、BE-P4、R7 门 | 每实体一迁移，外键先行；只有 R7 真实来源样本评审通过才解锁 | 关闭 intent，保留表和备份 | checksum、FK、聚合不变式 |
+| BE-P7 | Agent draft→ticket→commit | BE-P3、BE-P4、BE-P5 | 新表旁路写 draft，确认后事务提交 | 未确认 draft 过期，不回滚历史 | 幂等、revision、审计链 |
+| BE-P8 | 观测性与恢复演练 | BE-P1–BE-P7 | append-only audit、backup manifest、metrics | 最近校验通过的备份恢复 | restore smoke、RPO/RTO |
 
-依赖主线为 P0 → P1 → P2 → P3 → P4 → P5 → P7 → P8。P6 在 P4 后并行，但不能阻塞账本和导入上线。
+依赖主线为 BE-P0 → BE-P1 → BE-P2 → BE-P3 → BE-P4 → BE-P5 → BE-P7 → BE-P8。BE-P6 在 BE-P4 后并行，但受 R7 真实来源门禁，不能阻塞账本和导入上线。
 
-## 2. P0 基线与契约接线
+## 2. BE-P0 基线与契约接线
 
 ### 范围
 
@@ -46,7 +46,7 @@
 
 ### 迁移策略
 
-P0 不执行 schema 写入。读取现有数据库的 schema_version、表名、行数和 PRAGMA integrity_check，输出 manifest。每个快照同时记录 DB 文件 hash、formula、as_of 和 source refs。
+BE-P0 不执行 schema 写入。读取现有数据库的 schema_version、表名、行数和 PRAGMA integrity_check，输出 manifest。每个快照同时记录 DB 文件 hash、formula、as_of 和 source refs。
 
 ### 数据不变式
 
@@ -58,7 +58,7 @@ P0 不执行 schema 写入。读取现有数据库的 schema_version、表名、
 
 ### 回滚与验收
 
-回滚只删除 P0 生成的 manifest，不触碰用户 DB。
+回滚只删除 BE-P0 生成的 manifest，不触碰用户 DB。
 
 ~~~sh
 cd /Users/yeisme/workspace/yunshu/web
@@ -66,7 +66,7 @@ go test ./...
 python3 -c 'import json,glob; [json.load(open(f)) for f in glob.glob("../design/contract/fixtures/*.json")]; print("FIXTURES_OK")'
 ~~~
 
-## 3. P1 存储安全基线
+## 3. BE-P1 存储安全基线
 
 ### 范围
 
@@ -94,14 +94,14 @@ go test ./... -run 'TestStoreMigration|TestStoreReopen|TestStoreReadFailure'
 
 不变式是 schema_version 单调递增、旧表行数不减少、外键无孤儿、同一 backup manifest 的 hash 可复算。
 
-## 4. P2 账户、分类、来源归一化
+## 4. BE-P2 账户、分类、来源归一化
 
 ### 范围与顺序
 
 1. source：先建立 source_id 和覆盖时间，因为所有导入与 coverage 都依赖它。
 2. account：再建立 account_id、currency、source_id 外键，ledger_entry.account_id 必须可解析。
 3. category：建立 category_id、kind、sort_order，允许账目 category_id 为空表示未归类。
-4. subscription、goal 等依赖 source/account/category 的实体延后到 P6。
+4. subscription、goal 等依赖 source/account/category 的实体延后到 BE-P6。
 
 ### 迁移策略
 
@@ -118,7 +118,7 @@ go test ./... -run 'TestStore|TestRealSnapshot|TestDemo'
 
 验收不变式包括：COUNT ledger_entries 不变，SUM amount_minor 不变，COUNT DISTINCT dedupe_key 不变，所有 account/category/source FK 可解析，same snapshot 的聚合 hash 不变。
 
-## 5. P3 ImportJob、ReviewQueue 与统一导入
+## 5. BE-P3 ImportJob、ReviewQueue 与统一导入
 
 ### 入口统一
 
@@ -128,7 +128,7 @@ CSV、图片和语音都先创建 ImportJob。现有 PreviewCSV 变成 adapter�
 
 ### 导入字段与来源 lineage
 
-- 原始文件、图片或音频只保存 content_hash、mime、size、captured_at、storage_ref，默认不保存可回放原文。
+- 数据库与 audit_events 永不保存原图或音频原文。票据原图进入本地加密对象存储，默认保留 30 天，确认时可选择立即删除；音频确认或取消后 24 小时清除，离线未确认任务最多保留 7 天后自动删除。删除动作写入 audit_events，可追溯但不保留正文。
 - OCR/STT 结果保存 extractor、extractor_version、confidence、raw_label 和字段级 evidence_ref。
 - 每个候选账目必须带 source_id、lineage_id、import_batch_id、dedupe_key 和原始 locator。
 - 同 source 的 external_ref 重复直接标为 duplicate_candidate，不能覆盖已确认记录。
@@ -151,7 +151,7 @@ go test ./web -run 'TestCSV|TestImport|TestCommit|TestDedupe'
 
 不变式是 import_job.accepted_count + duplicate_count + error_count <= row_count，任何 confirmed entry 都有 lineage，任一 source/external_ref 不会产生两个不同 entry_id。
 
-## 6. P4 四层切分与查询边界
+## 6. BE-P4 四层切分与查询边界
 
 ### 四层职责
 
@@ -177,7 +177,7 @@ go vet ./...
 go test ./... -run 'TestRealSnapshot|TestDemoIsComparable|TestSimulate'
 ~~~
 
-## 7. P5 Envelope 与双形态共享服务
+## 7. BE-P5 Envelope 与双形态共享服务
 
 native 与 webview 都调用同一个 domain service。native 不直接打开 SQLite 文件，webview 不直接访问 SQL。两者只看到 binding 返回的 Envelope。
 
@@ -201,21 +201,21 @@ for f in design/contract/fixtures/*.json; do python3 -c "import json;json.load(o
 grep -q Envelope design/contract/CONTRACT.md && echo ENVELOPE_SPEC_OK
 ~~~
 
-## 8. P6 新实体扩展
+## 8. BE-P6 新实体扩展
 
-P6 按依赖顺序加入 subscription、goal、asset、liability、health_reading、anomaly、agent_audit。每一张表先只读，写入口在对应状态机和审计验收完成后打开。
+BE-P6 按依赖顺序加入 subscription、goal、asset、liability、health_reading、event_case。每一张表先只读，写入口在对应状态机和审计验收完成后打开。audit_events 已在 schema v2/v3 建立。
 
 ### 依赖顺序
 
 source → account/category → subscription/goal → asset/liability → health_reading → anomaly → agent_audit。
 
-AgentAudit 可以在 P3 首次出现最小表，但完整链路依赖 ImportJob、ReviewQueue 和 ConfirmationTicket。subscription 依赖 source/account；goal 依赖 currency、target_date 和可选 asset；asset/liability 依赖 account 和 valuation/source；health_reading 依赖 source 与 measurement metadata；anomaly 依赖 ledger/subscription/asset/reading refs。
+audit_events 可以在 BE-P3 补齐完整字段，但最小表在 BE-P1/schema v2 已建立。subscription 依赖 source/account；goal 依赖 currency、target_date 和可选 asset；asset/liability 依赖 account 和 valuation/source；health_reading 依赖 source 与 measurement metadata；event_case 依赖 ledger/subscription/asset/reading refs。
 
 ### 验收
 
 每个实体迁移都必须通过：表存在、外键检查、唯一约束检查、fixture decode、旧聚合快照 hash 不变。单实体失败只关闭该 intent，不阻断已有 ledger 查询。
 
-## 9. P7 Agent/MCP/CLI 写操作
+## 9. BE-P7 Agent/MCP/CLI 写操作
 
 写操作固定为 draft → confirmation ticket → commit 三步。
 
@@ -225,7 +225,7 @@ AgentAudit 可以在 P3 首次出现最小表，但完整链路依赖 ImportJob�
 
 MCP、CLI 和内置 Agent 共享同一 domain service 与 tool registry。MCP 默认 stdio/loopback，CLI 默认本地 profile，远程必须显式配对。Agent 不得直接写 SQLite。
 
-## 10. P8 观测性、备份与恢复
+## 10. BE-P8 观测性、备份与恢复
 
 ### 必记字段
 
@@ -251,14 +251,14 @@ MCP、CLI 和内置 Agent 共享同一 domain service 与 tool registry。MCP �
 
 | 风险 | 触发 | 应对 |
 |---|---|---|
-| native shell 与 DB 脱节 | native 自己读 mock 或独立文件 | P5 先接 binding，禁止 native 读 SQLite |
+| native shell 与 DB 脱节 | native 自己读 mock 或独立文件 | BE-P5 先接 binding，禁止 native 读 SQLite |
 | 新旧 Meta 并存漂移 | 页面读取不同元数据 | 单一 Envelope adapter，fixture 门禁 |
-| 导入自动确认误记账 | OCR/STT 直接写 confirmed | P3 所有非人工输入默认 pending |
+| 导入自动确认误记账 | OCR/STT 直接写 confirmed | BE-P3 所有非人工输入默认 pending |
 | schema 迁移丢数据 | down migration 或半提交 | expand/contract、冷备份、hash 对账 |
 | Agent 越权写库 | MCP/CLI 绕过 service | token capability、confirmation ticket、审计 |
 | 视觉识别隐私和成本 | 云端默认上传票据 | 本地优先，云端需显式 opt-in 和脱敏 |
 
-下周优先顺序：先实现 P1 备份 manifest 与 P2 source/account/category 对账脚本，再做 P5 Envelope adapter。不要先做 3D、自动投资交易或云端视觉识别。
+下周优先顺序：先实现 BE-P1 备份 manifest 与 BE-P2 source/account/category 对账脚本，再做 BE-P5 Envelope adapter。不要先做 3D、自动投资交易或云端视觉识别。
 
 ## 12. v1 明确不做
 

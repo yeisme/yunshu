@@ -114,30 +114,7 @@
         "source_ref_count": 1,
         "revision": 1
       }
-    ],
-    "source_coverage": {
-      "state": "partial",
-      "covered": 1,
-      "required": 1,
-      "sources": [
-        {
-          "source_id": "src_alipay",
-          "name": "支付宝",
-          "status": "stale",
-          "coverage_start": "2026-11-01",
-          "coverage_end": "2026-11-18",
-          "last_success_at": "2026-11-18T09:00:00+08:00"
-        }
-      ]
-    },
-    "budget": {
-      "state": "unavailable",
-      "disposable_minor": null,
-      "spent_minor": null,
-      "ratio": null,
-      "basis": "no_income_basis",
-      "unavailable_cause": "没有收入口径"
-    }
+    ]
   },
   "as_of": "2026-11-21T15:00:00+08:00",
   "coverage": {
@@ -168,5 +145,7 @@
   "warnings": [
     "支付宝只覆盖到2026-11-18，缺口未补零"
   ],
-  "error": null
+  "error": null,
+  "timezone": "Asia/Shanghai",
+  "data_scope": "2026-11 full ledger; source=src_alipay"
 }
