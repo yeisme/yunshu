@@ -183,7 +183,7 @@ function DailySparkline({ points, today, state, error, onRetry }: { points: Dail
                 const point = active && payload?.[0]?.payload as SparkPoint | undefined;
                 if (!point || point.amount == null) return null;
                 return (
-                  <div className="rounded-md border bg-popover px-2.5 py-1.5 text-xs shadow-sm">
+                  <div className="rounded-md border bg-popover px-2.5 py-1.5 text-xs">
                     <span className="num font-medium">{point.label} · {money(Math.round(point.amount * 100))}</span>
                     <span className="ml-2 text-muted-foreground">{point.count} 笔</span>
                   </div>
@@ -228,7 +228,7 @@ function ProgressRing({ label, value, state, conclusion, detail }: { label: stri
       <div className="relative size-[76px]" role="img" aria-label={`${label}：${state === "error" ? "读取失败" : value == null ? "暂无数据" : `${Math.round(pct * 100)}%`}`}>
         <svg viewBox="0 0 76 76" className="size-full -rotate-90" aria-hidden="true">
           <circle cx="38" cy="38" r={radius} fill="none" stroke="var(--border)" strokeWidth="6" strokeDasharray={state === "partial" ? "4 4" : undefined} />
-          {state !== "empty" && state !== "error" && <circle cx="38" cy="38" r={radius} fill="none" stroke={state === "partial" ? "var(--state-warning)" : "#0A84FF"} strokeWidth="6" strokeLinecap="round" strokeDasharray={`${dash} ${circumference - dash}`} className="transition-[stroke-dasharray] duration-200" />}
+          {state !== "empty" && state !== "error" && <circle cx="38" cy="38" r={radius} fill="none" stroke={state === "partial" ? "var(--state-warning)" : "var(--series-1)"} strokeWidth="6" strokeLinecap="round" strokeDasharray={`${dash} ${circumference - dash}`} className="transition-[stroke-dasharray] duration-200" />}
         </svg>
         <span className={cn("num absolute inset-0 grid place-items-center text-sm font-semibold", state === "error" && "text-negative", state === "empty" && "text-muted-foreground")}>{state === "error" ? "!" : value == null ? "—" : `${Math.round(pct * 100)}%`}</span>
       </div>
@@ -257,7 +257,7 @@ function Rings({ data, state, error, onRetry }: { data: TodayData | null; state:
   return (
     <section className="border-b border-border/80 pb-5" data-testid="today-rings">
       <div className="mb-4 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">节奏与水位</h2><p className="mt-1 text-xs text-muted-foreground">环形只表达已知比例，缺口保持可见</p></div>{state !== "complete" && <StateMark state={state} />}</div>
-      {state === "error" ? <InlineState state={state} error={error} onRetry={onRetry} /> : <div className="grid grid-cols-1 gap-5 min-[640px]:grid-cols-3 min-[900px]:grid-cols-1">
+      {state === "error" ? <InlineState state={state} error={error} onRetry={onRetry} /> : <div className="grid grid-cols-1 gap-4 min-[640px]:grid-cols-3">
         <ProgressRing label="来源覆盖" value={coverageValue} state={coverageState} conclusion={coverageState === "empty" ? "还没有来源" : coverageState === "partial" ? "部分来源已过期" : "来源覆盖完整"} detail={coverageAvailable ? `${coverage.covered}/${coverage.required} 个来源` : "需要先导入账单"} />
         <ProgressRing label="归类进度" value={categoryValue} state={categoryState} conclusion={categoryState === "empty" ? "还没有账目" : categoryState === "partial" ? `${uncategorized} 笔待归类` : "每笔都有分类"} detail={categoryAvailable ? `${categoryTotal - uncategorized}/${categoryTotal} 笔已归类` : "不把未知当成已归类"} />
         <ProgressRing label="预算水位" value={budgetValue} state={budgetState} conclusion={budgetState === "empty" ? "没有收入口径" : budgetValue != null && budgetValue >= 0.9 ? "接近可支配上限" : "在可支配范围内"} detail={budgetAvailable ? `${money(data.budget.spent_minor)} / ${money(data.budget.disposable_minor)}` : data?.budget.unavailable_cause || "不显示伪精确比例"} />
