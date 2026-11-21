@@ -1,0 +1,178 @@
+<!doctype html>
+<!-- 云枢 v10 · 目标总览：每个目标一张卡（进度环 / 资金需求·已存·还差 / 倒计时 / 可行性 / 每月需存），按紧迫度排 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 目标 · v10</title>
+<!--@KIT_CSS-->
+</head>
+<body>
+<!--@SPRITE-->
+<div class="app">
+<!--@SIDEBAR:goals-->
+ <main class="inset">
+  <header class="hdr">
+   <button class="btn btn-ghost btn-icon btn-sm" data-tip="收起侧栏"><svg class="ic"><use href="#i-panel-left"/></svg></button><span class="sep"></span>
+   <h2>目标</h2><span class="xs mf sub">把想要的东西倒推成每月要存多少 · 数据截至 <span data-k="asof"></span> · 北京时间</span>
+   <div class="hdr-r">
+    <div class="seg" data-seg="mode"><button class="on" data-v="demo">演示数据</button><button data-v="real">你的真实数据</button></div>
+    <button class="btn btn-primary btn-sm" style="margin-left:8px"><svg class="ic"><use href="#i-circle-plus"/></svg>新建目标</button>
+   </div>
+  </header>
+  <div class="scroll"><div class="flow">
+<div class="banner" id="banner"><svg class="ic"><use href="#i-triangle-alert"/></svg><div class="grow"><b>演示数据·非真实</b>　云枢现在只有 11 月 3 笔真实账目（¥1,197.50），没有收入、资产、负债记录。本页的收入、余额、目标都是为了演示口径构造的；切到「你的真实数据」看真实情况下这页长什么样。</div></div>
+
+<div id="demoView" style="display:flex;flex-direction:column;gap:16px">
+<section class="kpis">
+ <div class="card kpi"><div class="card-h"><span class="sm mf">每月需存合计</span><span class="kpi-v" data-k="reqSum"></span>
+   <div class="card-act"><span class="badge badge-destructive" data-k="gapBadge"></span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-wallet"/></svg><span>可支配结余 <span data-k="sur"></span>/月</span></div><div class="mf" data-k="surWhy"></div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">进行中的目标</span><span class="kpi-v" data-k="nGoals"></span>
+   <div class="card-act"><span class="badge badge-outline" data-tip="可行性三档|轻松达成：按期，且每月能分到的钱 ≥ 需存的 1.2 倍|需调整：能按期但偏紧，或晚一点、收益要求在期限允许范围内|不现实：推迟、收益、预算单独都救不回来"><svg class="ic t-neu"><use href="#i-info"/></svg>怎么判</span></div></div>
+  <div class="card-f"><div class="fm" data-k="tierMix"></div><div class="mf">另有 1 个地基（应急金）和 1 个已完成</div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">最近的资金到位日</span><span class="kpi-v" data-k="nextDays"></span>
+   <div class="card-act"><span class="badge badge-outline"><svg class="ic t-neu"><use href="#i-hourglass"/></svg><span data-k="nextName"></span></span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-flag"/></svg><span data-k="nextLine"></span></div><div class="mf" data-k="nextWhy"></div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">资金需求合计</span><span class="kpi-v" data-k="needSum"></span>
+   <div class="card-act"><span class="badge badge-outline" data-k="pctAll"></span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-piggy-bank"/></svg><span>已存 <span data-k="savedSum"></span> · 已付 <span data-k="paidSum"></span></span></div><div class="mf">房、车只算首付和税费；贷款部分在「资产负债」里看</div></div></div>
+</section>
+
+<div class="row" style="justify-content:space-between;flex-wrap:wrap;gap:12px">
+ <div class="row"><h2>目标</h2><span class="xs mf" id="sortWhy"></span></div>
+ <div class="seg" data-seg="sort"><button class="on" data-v="urg">紧迫度</button><button data-v="due">资金到位日</button><button data-v="rank">优先级</button></div>
+</div>
+<section class="gcards" id="cards"></section>
+
+<section class="card">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-split"/></svg><h2>这个月的结余怎么分</h2></div><span class="sm mf"><span data-k="m0"></span> 存入日 · 先补应急金，再按优先级给每个目标「每月需存」；分不到的就是缺口，不拿收益假设去填</span>
+  <div class="card-act"><span class="badge badge-outline" data-tip="可支配结余|收入 − 已确认支出 − 当月月供|口径见 plan §4 G9"><svg class="ic t-neu"><use href="#i-scale"/></svg>口径</span></div></div>
+ <div class="card-c"><div class="wf"><div id="wfbar"></div><div class="wf-rows" id="wfrows"></div></div></div>
+</section>
+
+
+
+<div class="g2">
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-life-buoy"/></svg><h2>地基 · 应急金</h2></div><span class="sm mf">不是目标，是所有目标的前提：先补满它，结余才分给目标；目标资金不算进它</span></div>
+  <div class="card-c" id="ef"></div>
+ </section>
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-circle-check"/></svg><h2>已完成</h2></div><span class="sm mf">达成后，消费型目标变成一笔「自用资产」，按月摊销</span></div>
+  <div class="card-c" id="done"></div>
+ </section>
+</div>
+<div class="note" style="padding:0 2px 8px"><svg class="ic" style="color:var(--state-neutral)"><use href="#i-info"/></svg><span><b>四个口径</b>：进度 = 已存 + 已付（订金、机票这类已确认账目）；每月需存 = 按 0% 收益倒推；预计达成 = 按当前速度（近 3 个完整月实际划拨，不足 3 个月用你的计划值）；可行性 = 按收支和优先级算出的容量。</span></div>
+</div>
+
+<div id="realView" style="display:none;flex-direction:column;gap:16px">
+ <section class="card"><div class="empty empty-xl"><svg class="ic i32"><use href="#i-target"/></svg><b>还没有目标</b><span>从模板开始：填金额和日期，云枢马上能倒推「每月需存」。<br>可行性要等收入和支出攒够 3 个完整月才能判断，在那之前显示「数据不足」，不猜。</span>
+  <div class="row" style="margin-top:12px;gap:8px"><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-house"/></svg>买房</button><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-car"/></svg>买车</button><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-plane"/></svg>旅行</button><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-circle-plus"/></svg>自定义</button></div></div></section>
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-list-checks"/></svg><h2>现在能算什么、不能算什么</h2></div><span class="sm mf">以你今天的真实数据为准：11 月已确认 3 笔 ¥1,197.50（11 月过了 20 天），1 个来源</span></div>
+  <div class="card-c" style="padding-top:4px" id="chk"></div>
+ </section>
+</div>
+  </div></div>
+ </main>
+</div>
+<!--@KIT_JS-->
+<script>
+(function () {
+var $ = function (id) { return document.getElementById(id); }, yuan = U.yuan, ic = U.ic, tip = U.tip;
+var GO = Y.GOALS.slice(), F = {}, PR = {}, RQ = {}, PJ = {};
+GO.forEach(function (g) { F[g.id] = Y.feas(g); PR[g.id] = Y.progress(g); RQ[g.id] = Y.reqM(g); PJ[g.id] = Y.proj(g, g.pace.v); });
+var sur = Y.surplusNow(), PL = Y.planOf('plan'), m0 = PL.months[0], reqSum = Y.sum(GO.map(function (g) { return RQ[g.id].pmt; }));
+var COL = { trip: 'var(--c3)', house: 'var(--c1)', car: 'var(--c2)' };
+
+function kpis() {
+  var gap = reqSum - sur.v, next = GO.slice().sort(function (a, b) { return Y.dn(a.needBy) - Y.dn(b.needBy); })[0], cnt = { easy: 0, adjust: 0, unreal: 0 };
+  GO.forEach(function (g) { cnt[F[g.id].tier]++; });
+  var needSum = Y.sum(GO.map(function (g) { return PR[g.id].need; })), savedSum = Y.sum(GO.map(function (g) { return PR[g.id].saved; })), paidSum = Y.sum(GO.map(function (g) { return PR[g.id].paid; }));
+  U.fill({ asof: Y.AS_OF_T, reqSum: yuan(reqSum), sur: yuan(sur.v), gapBadge: gap > 0 ? ic('triangle-alert') + '缺 ' + yuan(gap) + '/月' : ic('circle-check') + '够',
+    surWhy: '收入 ' + yuan(sur.income) + ' − 支出 ' + yuan(sur.expense) + ' − 月供 ' + yuan(sur.debt) + ' · 演示',
+    nGoals: GO.length + ' 个', tierMix: '<span class="row" style="gap:10px"><span class="row" style="gap:4px"><i class="tdot td-g"></i>轻松 ' + cnt.easy + '</span><span class="row" style="gap:4px"><i class="tdot td-y"></i>需调整 ' + cnt.adjust + '</span><span class="row" style="gap:4px"><i class="tdot td-r"></i>不现实 ' + cnt.unreal + '</span></span>',
+    nextDays: U.days(next.needBy) + ' 天', nextName: next.short, nextLine: next.short + ' · ' + next.needBy + ' 前要备齐 ' + yuan(PR[next.id].need), nextWhy: next.needWhy + ' · 死线 ' + next.date,
+    needSum: yuan(needSum), pctAll: '已完成 ' + Math.round((savedSum + paidSum) / needSum * 100) + '%', savedSum: yuan(savedSum), paidSum: yuan(paidSum), m0: m0.d });
+}
+
+function waterfall() {
+  var rows = [{ id: 'ef', name: '应急金 · 地基', icon: 'life-buoy', req: Math.max(0, Math.round(m0.efT - Y.efNow().bal)), got: m0.ef, note: '已满 ' + (Y.efNow().bal / (m0.efT / 6)).toFixed(1) + ' 个月' }];
+  PL.order.forEach(function (id) { var g = Y.G[id]; rows.push({ id: id, g: g, name: g.short + ' · ' + g.name.split(' · ')[0], icon: g.icon, req: RQ[id].pmt, got: m0.alloc[id] }); });
+  var total = Math.max(sur.v, reqSum), segs = '', W = 100;
+  rows.forEach(function (r) { if (r.got > 0) segs += '<i style="width:' + (r.got / total * W) + '%;background:' + COL[r.id] + '"' + tip(r.name + '|分到 ' + yuan(r.got) + ' / 需 ' + yuan(r.req)) + '></i>'; });
+  var gap = reqSum - sur.v; if (gap > 0) segs += '<i class="gap" style="width:' + (gap / total * W) + '%"' + tip('缺口 ' + yuan(gap) + '/月|三个目标的「每月需存」加起来超过结余|按优先级，排在最后的买车分不够') + '></i>';
+  $('wfbar').innerHTML = '<div class="wf-bar">' + segs + '<div class="wf-cap" style="left:' + (sur.v / total * 100) + '%"><span>结余 ' + yuan(sur.v) + '</span></div></div>' +
+    '<div class="legend" style="margin-top:14px">' + rows.filter(function (r) { return r.g; }).map(function (r) { return '<span><i style="background:' + COL[r.id] + '"></i>' + r.g.short + '</span>'; }).join('') + '<span><i style="border:1px dashed var(--state-negative)"></i>分不到（缺口）</span><span class="ml">柱长 = 需存与结余中较大者</span></div>';
+  var h = '<div class="h"></div><div class="h">按优先级</div><div class="h r">每月需存</div><div class="h r">分到</div><div class="h r">还缺</div><div class="h">状态</div>';
+  rows.forEach(function (r, i) {
+    var miss = Math.max(0, r.req - r.got), st = r.id === 'ef' ? '<span class="badge badge-outline">' + ic('circle-check', 't-neu') + r.note + '</span>' : miss > 0 ? '<span class="badge badge-destructive">' + ic('triangle-alert') + '分不够</span>' : '<span class="badge badge-outline">' + ic('circle-check', 't-neu') + '分够了</span>';
+    h += '<div><span class="rank">' + (i === 0 ? '0' : i) + '</span></div><div class="row" style="gap:8px">' + ic(r.icon, 'mf') + '<span style="overflow:hidden;text-overflow:ellipsis">' + r.name + '</span></div><div class="r">' + (r.req ? yuan(r.req) : '—') + '</div><div class="r fm">' + yuan(r.got) + '</div><div class="r' + (miss ? ' t-neg fm' : ' mf') + '">' + (miss ? yuan(miss) : '—') + '</div><div>' + st + '</div>';
+  });
+  $('wfrows').innerHTML = h;
+}
+
+function card(g) {
+  var f = F[g.id], pr = PR[g.id], rq = RQ[g.id], pj = PJ[g.id], late = pj.date ? Y.monthsLate(pj.date, g.needBy) : Infinity, lv = Y.levers(g)[0];
+  var paceTxt = g.pace.src === 'observed' ? '当前每月 · 近 3 月实际' : '当前每月 · 你的计划';
+  return '<section class="card gcard" data-href="goal-detail.html#' + g.id + '"' + tip(g.short + ' · 点开看倒推|拖动「每月存多少」看达成日怎么变') + '>' +
+    '<div class="gc-h"><span class="ico-box">' + ic(g.icon) + '</span><div class="t"><b>' + g.short + ' · ' + g.name.split(' · ')[0] + '</b><span>' + U.KIND[g.kind] + ' · 优先级 ' + g.rank + ' · ' + U.flexTxt(g) + '</span></div>' + U.tierBadge(f.tier) + '</div>' +
+    '<div class="gc-b">' + U.ring(pr) + '<dl class="nums"><dt>资金需求</dt><dd>' + yuan(pr.need) + '</dd><dt>已存' + (pr.paid ? ' + 已付' : '') + '</dt><dd>' + yuan(pr.saved) + (pr.paid ? ' + ' + yuan(pr.paid) : '') + '</dd><dt>还差</dt><dd>' + yuan(pr.remain) + '</dd>' + (pr.auto ? '<dt>自动来源</dt><dd class="mf" style="font-weight:400">公积金 +' + yuan(pr.auto) + '/月</dd>' : '') + '</dl></div>' +
+    '<div class="gc-m"><div class="pair"><div><span>每月需存（' + rq.n + ' 次）</span><b>' + yuan(rq.pmt) + '</b></div><div><span>' + paceTxt + '</span><b' + (g.pace.v < rq.pmt ? ' class="t-neg"' : '') + '>' + yuan(g.pace.v) + '</b></div></div>' +
+    '<div class="mt" data-chart="mini" data-opt=\'{"id":"' + g.id + '"}\'></div>' +
+    '<div class="row xs" style="gap:6px"><svg class="ic i12 mf"><use href="#i-flag"/></svg><span class="mf">资金到位 ' + g.needBy + ' · 还有 ' + U.span(g.needBy) + '</span><span class="ml fm ' + (late > 0 ? 't-neg' : '') + '">预计 ' + (pj.date ? pj.date.slice(0, 7) + ' · ' + U.lateTxt(late) : '达不成') + '</span></div></div>' +
+    '<div class="gc-f"><div><b>为什么是「' + f.label + '」</b>　' + f.why[0] + '</div>' + (lv ? '<div><b>可以</b>　' + lv.t + '：' + lv.s + '</div>' : '<div><b>保持</b>　按计划每月存 ' + yuan(g.pace.v) + '，' + pj.date + ' 前存够</div>') + '</div></section>';
+}
+var SORTS = { urg: ['按「余量比」排：(资金到位日 − 预计达成日) ÷ 剩余天数，越负越靠前', function (a, b) { return Y.urgency(a) - Y.urgency(b); }],
+  due: ['按资金到位日排', function (a, b) { return Y.dn(a.needBy) - Y.dn(b.needBy); }], rank: ['按你设的优先级排（结余按这个顺序分）', function (a, b) { return a.rank - b.rank; }] };
+function cards(k) { var s = SORTS[k]; $('sortWhy').textContent = s[0]; $('cards').innerHTML = GO.slice().sort(s[1]).map(card).join(''); U.render(); }
+U.SEG.sort = cards;
+
+/* 迷你时间条：今天 → 资金到位日（旗）；按当前速度的预计达成（菱形）；晚于资金到位日的部分标红 */
+U.R.mini = function (el, o) {
+  var g = Y.G[o.id], pj = PJ[g.id], W = Math.max(200, el.clientWidth), H = 30, t0 = Y.dn(Y.AS_OF), tN = Y.dn(g.needBy), tP = pj.date ? Y.dn(pj.date) : null;
+  var t1 = Math.max(tN, tP || tN) + (Math.max(tN, tP || tN) - t0) * 0.08, X = function (t) { return 6 + (t - t0) / (t1 - t0) * (W - 12); }, s = '', y = 15, pr = PR[g.id];
+  s += '<rect class="g-track" x="6" y="' + (y - 3) + '" width="' + U.r1(W - 12) + '" height="6" rx="3"/>';
+  var xp = X(Math.min(tP || t1, t1)), xn = X(tN);
+  s += '<rect class="g-prog" x="6" y="' + (y - 3) + '" width="' + U.r1(Math.max(2, Math.min(xn, xp) - 6)) + '" height="6" rx="3" opacity=".28"/>';
+  if (tP && tP > tN) s += '<rect class="g-late" x="' + U.r1(xn) + '" y="' + (y - 5) + '" width="' + U.r1(xp - xn) + '" height="10" rx="2"/>';
+  s += '<line x1="6.5" x2="6.5" y1="' + (y - 8) + '" y2="' + (y + 8) + '" style="stroke:var(--foreground)" stroke-width="1.5"/>';
+  s += '<path class="g-flag" d="M' + U.r1(xn) + ' ' + (y + 8) + 'V' + (y - 10) + 'l7 3-7 3"/>';
+  if (tP) s += '<path class="' + (tP > tN ? 'g-dia-late' : 'g-dia-ok') + '" d="M' + U.r1(xp) + ' ' + (y - 6) + 'l6 6-6 6-6-6z"' + tip('预计 ' + pj.date + '|按当前速度 ' + yuan(g.pace.v) + '/月' + (pr.auto ? ' + 公积金 ' + yuan(pr.auto) : '') + '|' + (tP > tN ? '比资金到位日' : '比资金到位日') + U.lateTxt(Y.monthsLate(pj.date, g.needBy))) + '/>';
+  s += '<rect class="g-hit" x="0" y="0" width="' + U.r1(xn + 4) + '" height="' + H + '"' + tip('资金到位日 ' + g.needBy + '|' + g.needWhy + '|死线 ' + g.date) + '/>';
+  el.innerHTML = U.svg(W, H, s);
+};
+
+function foundation() {
+  var ef = Y.efNow(), h = Y.healthNow(), mo = h.emergency, tgt = Y.A.efMonths * h.outflow;
+  $('ef').innerHTML = '<div class="row" style="gap:16px;align-items:center"><div style="flex:1;min-width:0"><div class="row" style="align-items:baseline;gap:8px"><span class="kpi-v">' + mo.toFixed(1) + ' 个月</span><span class="mf sm">目标 ' + Y.A.efMonths + ' 个月 = ' + yuan(tgt) + '</span></div>' +
+    '<div class="xs mf" style="margin-top:4px">' + ef.items.map(function (a) { return a.name + ' ' + yuan(Y.val(a)); }).join(' · ') + ' ÷ 每月开销与月供 ' + yuan(h.outflow) + '</div></div>' + U.hBadge(h.tier.emergency) + '</div>' +
+    '<div class="xs mf" style="margin-top:12px;line-height:18px">刚过 6 个月的线。买车后每月多一笔月供，应急金会掉到 <b class="t-warn">' + Y.healthAfter('car').emergency.toFixed(1) + ' 个月</b>，计划会先补它再分给买房（见「时间轴」）。</div>';
+  var d = Y.DONE[0], a = Y.ASSETS.filter(function (x) { return x.id === d.became; })[0];
+  $('done').innerHTML = '<div class="li"><span class="ico-box">' + ic('laptop') + '</span><div class="t"><b>' + d.name + ' · ' + yuan(d.amt) + '</b><span>' + d.achieved + ' 达成 · ' + d.note + '</span></div><div style="text-align:right"><b class="num fm">' + yuan(Y.val(a)) + '</b><div class="xs mf">摊销余额 · 不是二手价</div></div></div>';
+}
+
+function real() {
+  var rows = [
+    ['circle-check', 't-neu', '每月需存', '只依赖目标金额、资金到位日和你已经存下的钱；建好目标就能算', '<span class="badge badge-outline">能算</span>'],
+    ['circle-dashed', 't-neu', '预计达成日', '需要至少 1 次划拨记录；不足 3 个完整月时用你填的计划值，并标「计划」', '<span class="badge badge-dashed">等第一次划拨</span>'],
+    ['circle-help', 't-warn', '可行性（轻松 / 需调整 / 不现实）', '需要 ≥ 3 个完整月的收入和支出。现在：收入 0 个月；支出 0 个完整月（11 月只有 20 天）', '<span class="badge badge-dashed">数据不足</span>'],
+    ['circle-help', 't-warn', '资产负债与四个健康指标', '没有任何账户余额、估值或负债记录。缺的不按 0 算，显示「未接入」', '<span class="badge badge-dashed">未接入</span>'],
+    ['circle-help', 't-warn', '配置与再平衡', '需要每个目标资金的持仓类别（现金 / 固收 / 权益）', '<span class="badge badge-dashed">未接入</span>']];
+  $('chk').innerHTML = rows.map(function (r) { return '<div class="chk">' + ic(r[0], r[1]) + '<div><b class="fm">' + r[2] + '</b><span>' + r[3] + '</span></div>' + r[4] + '</div>'; }).join('') +
+    '<div class="row" style="margin-top:12px;gap:8px"><button class="btn btn-outline btn-sm">' + ic('user-pen') + '先用自报数字试算</button><span class="xs mf">自报的收入和余额会标「自报」，不进任何已发生合计</span></div>';
+}
+U.SEG.mode = function (v) {
+  $('demoView').style.display = v === 'demo' ? 'flex' : 'none'; $('realView').style.display = v === 'real' ? 'flex' : 'none';
+  $('banner').querySelector('.grow').innerHTML = v === 'demo' ? '<b>演示数据·非真实</b>　云枢现在只有 11 月 3 笔真实账目（¥1,197.50），没有收入、资产、负债记录。本页的收入、余额、目标都是为了演示口径构造的；切到「你的真实数据」看真实情况下这页长什么样。' : '<b>你的真实数据</b>　这是云枢今天真实能给出的东西：不编收入，不把缺的数据当 0。';
+  history.replaceState(null, '', v === 'real' ? '#real' : '#'); U.render();
+};
+U.boot(function () {
+  kpis(); waterfall(); cards('urg'); foundation(); real();
+  if (location.hash === '#real') { U.setSeg('mode', 'real'); U.SEG.mode('real'); }
+});
+})();
+</script>
+</body>
+</html>

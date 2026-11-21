@@ -1,0 +1,128 @@
+<!doctype html>
+<!-- 云枢 v10 · 时间轴：所有目标和负债放在一条时间线上（学 v6 订阅泳道）；每月结余流向；三种排序情景 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 时间轴 · v10</title>
+<!--@KIT_CSS-->
+</head>
+<body>
+<!--@SPRITE-->
+<div class="app">
+<!--@SIDEBAR:timeline-->
+ <main class="inset">
+  <header class="hdr">
+   <button class="btn btn-ghost btn-icon btn-sm" data-tip="收起侧栏"><svg class="ic"><use href="#i-panel-left"/></svg></button><span class="sep"></span>
+   <h2>时间轴</h2><span class="xs mf sub">所有目标和负债在一条线上 · 看清谁和谁抢钱 · 截至 <span data-k="asof"></span></span>
+   <div class="hdr-r"><div class="seg" data-seg="sc"><button class="on" data-v="plan">当前顺序 · 房在车前</button><button data-v="carFirst">车排到房前</button><button data-v="noCar">不买车</button></div></div>
+  </header>
+  <div class="scroll"><div class="flow">
+<div class="banner"><svg class="ic"><use href="#i-triangle-alert"/></svg><div class="grow"><b>演示数据·非真实</b>　按「容量计划」逐月模拟：每个存入日先补应急金，再按优先级给每个目标「每月需存」，分不到的往后顺延；不假设任何收益，不含市值变动。切换上面的情景，整页重算。</div></div>
+<section class="card"><div class="stats" id="stats"></div></section>
+<section class="card">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-chart-gantt"/></svg><h2>目标与负债</h2></div><span class="sm mf" id="gSub"></span>
+  <div class="card-act"><span class="badge badge-outline">含演示</span></div></div>
+ <div class="card-c"><div class="plot" data-chart="gantt" data-opt='{}'></div>
+  <div class="legend" style="margin-top:12px"><span><i style="height:3px!important;background:var(--c3)"></i>已经在存</span><span><i style="height:0!important;border-top:2px dashed var(--c2);border-radius:0!important;width:14px!important"></i>计划在存</span><span><svg width="12" height="12"><path class="g-flag" d="M2 12V1l8 3-8 3"/></svg>资金到位日</span><span><svg width="12" height="12"><path d="M2 12V1l8 3-8 3" style="fill:none;stroke:var(--foreground)" stroke-width="1.2"/></svg>死线</span><span><svg width="12" height="12"><path class="g-dia-ok" d="M6 0l6 6-6 6-6-6z"/></svg>存够（按期）</span><span><svg width="12" height="12"><path class="g-dia-warn" d="M6 0l6 6-6 6-6-6z"/></svg>晚于到位日</span><span><svg width="12" height="12"><path class="g-dia-late" d="M6 0l6 6-6 6-6-6z"/></svg>晚于死线</span><span><i class="g-loan" style="background:color-mix(in srgb,var(--c3) 35%,transparent);border:1px solid var(--c3)"></i>在还的负债</span><span><i style="border:1px dashed var(--c2)"></i>计划中的贷款</span></div></div>
+</section>
+<section class="card">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-chart-bar-stacked"/></svg><h2>每月结余流向</h2></div><span class="sm mf">柱子 = 那个存入日的可支配结余怎么分；横线以下是当月要还的月供</span></div>
+ <div class="card-c"><div class="plot" data-chart="flow" data-opt='{}'></div>
+  <div class="legend" style="margin-top:10px"><span><i style="background:url(#)" class="lg-lk"></i>补应急金</span><span><i class="lg-cs"></i>旅行</span><span><i class="lg-eq"></i>买房</span><span><i class="lg-fx"></i>买车</span><span><i style="border:1px dashed var(--ring)"></i>没分出去</span><span><i style="background:var(--c3);opacity:.5"></i>月供</span></div></div>
+</section>
+<section class="card">
+ <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-route"/></svg><h2>冲突与连锁</h2></div><span class="sm mf">一个目标的变化怎么传到别的目标和健康指标上</span></div>
+ <div class="card-c" style="padding-top:4px"><div class="lv" id="chain"></div></div>
+</section>
+  </div></div>
+ </main>
+</div>
+<!--@KIT_JS-->
+<script>
+(function () {
+var $ = function (id) { return document.getElementById(id); }, yuan = U.yuan, ic = U.ic, tip = U.tip, r1 = U.r1;
+var SC = 'plan', PL, NAME = { plan: '当前顺序 · 房在车前', carFirst: '车排到房前', noCar: '不买车' };
+var X0 = '2026-11-01', X1 = '2031-01-01', COL = { trip: 'var(--c3)', house: 'var(--c1)', car: 'var(--c2)' };
+function st(id) { return PL.st[id]; }
+function lateOf(g, s) { return s && s.done ? Y.monthsLate(s.done, g.needBy) : Infinity; }
+function stats() {
+  var cells = Y.GOALS.map(function (g) { var s = st(g.id); if (!s) return '<div class="stat"><span class="xs mf fm">' + g.short + '</span><span class="v mf">不买</span><span class="xs mf">这个情景里去掉了</span></div>';
+    var late = lateOf(g, s), f = Y.feas(g, PL);
+    return '<div class="stat"><span class="xs mf fm row" style="gap:6px">' + ic(g.icon, 'i12') + g.short + ' · 存够</span><span class="v">' + (s.done ? s.done.slice(0, 7) : '达不成') + '</span><span class="xs row" style="gap:6px">' + U.tierBadge(f.tier) + '<span class="mf">' + (late <= 0 ? '比到位日' + U.lateTxt(late) : U.lateTxt(late)) + '</span></span></div>'; });
+  var hh = Y.healthAfter('house', PL);
+  cells.push('<div class="stat"><span class="xs mf fm">买房后 · 月供收入比</span><span class="v ' + (hh ? U.HT[hh.tier.dti][0] : '') + '">' + (hh ? U.pct(hh.dti) : '—') + '</span><span class="xs mf">' + (hh ? '负债率 ' + U.pct(hh.debtRatio) + ' · 应急金 ' + hh.emergency.toFixed(1) + ' 个月' : '') + '</span></div>');
+  $('stats').style.gridTemplateColumns = 'repeat(' + cells.length + ',minmax(0,1fr))'; $('stats').innerHTML = cells.join('');
+  $('gSub').textContent = NAME[SC] + ' · ' + X0.slice(0, 7) + ' 至 ' + Y.addM(X1, -1).slice(0, 7) + ' · 今天左边是已经发生的，右边是计划';
+}
+U.R.gantt = function (el) {
+  var W = Math.max(520, el.clientWidth), LW = 196, PR = 40, RH = 38, AX = 26, t0 = Y.dn(X0), t1 = Y.dn(X1), pw = W - LW - PR;
+  function X(t) { return LW + (Math.max(t0, Math.min(t1, t)) - t0) / (t1 - t0) * pw; }
+  var rows = [{ k: 'ef' }].concat(Y.GOALS.map(function (g) { return { k: 'goal', g: g }; }));
+  Y.LIABS.forEach(function (l) { if (l.loan || l.inst) rows.push({ k: 'liab', l: l }); });
+  Y.GOALS.forEach(function (g) { if (g.loans) rows.push({ k: 'plan', g: g }); });
+  var H = AX + rows.length * RH + 6, s = '<defs><pattern id="hatch4" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.4" height="4" style="fill:var(--c3)"/></pattern></defs>';
+  var xt = Math.round(X(Y.dn(Y.AS_OF))) + .5; s += '<rect class="g-futbg" x="' + xt + '" y="' + (AX - 8) + '" width="' + r1(LW + pw - xt) + '" height="' + (H - AX + 8) + '" rx="4"/>';
+  for (var y = 2027; y <= 2030; y++) { var xx = Math.round(X(Y.dn(y + '-01-01'))) + .5; s += '<line class="g-vgrid" x1="' + xx + '" x2="' + xx + '" y1="' + (AX - 8) + '" y2="' + H + '"/><text class="g-ax" x="' + (xx + 5) + '" y="12">' + y + '</text>'; }
+  rows.forEach(function (r, i) {
+    var yc = AX + i * RH + RH / 2, g = r.g, lab = '', sub = '', body = '';
+    if (r.k === 'ef') { lab = '应急金 · 地基'; sub = '目标 6 个月开销与月供'; var tops = PL.months.filter(function (m) { return m.ef > 0; });
+      body += '<line x1="' + r1(X(t0)) + '" x2="' + r1(X(t1)) + '" y1="' + yc + '" y2="' + yc + '" style="stroke:var(--c3)" stroke-width="4" stroke-linecap="round"/>';
+      tops.forEach(function (m) { var x = X(Y.dn(m.d)); body += '<rect x="' + r1(x - 4) + '" y="' + (yc - 8) + '" width="8" height="16" rx="2" style="fill:var(--state-warning)"' + tip(m.d + ' 补应急金|' + yuan(m.ef) + '|月供变多，6 个月的线跟着抬高') + '/>'; });
+      if (tops.length) body += '<text class="g-sub" x="' + r1(X(Y.dn(tops[0].d)) + 8) + '" y="' + (yc - 9) + '" style="fill:var(--state-warning)">补 ' + yuan(tops[0].ef) + '</text>'; }
+    if (r.k === 'goal') { var sg = st(g.id); lab = g.short + ' · 优先级 ' + (PL.order.indexOf(g.id) + 1 || '—'); sub = U.wan(Y.need(g)) + ' · ' + U.flexTxt(g);
+      if (!sg) { body += '<text class="g-sub" x="' + r1(X(Y.dn(Y.AS_OF)) + 8) + '" y="' + (yc + 4) + '">这个情景里不买</text>'; }
+      else { var tc = Y.dn(g.created), td = sg.done ? Y.dn(sg.done) : t1, late = lateOf(g, sg), xn = X(Y.dn(g.needBy)), xd = X(Y.dn(g.date));
+        body += '<line x1="' + r1(X(tc)) + '" x2="' + xt + '" y1="' + yc + '" y2="' + yc + '" style="stroke:var(--c3)" stroke-width="4" stroke-linecap="round"/><line x1="' + xt + '" x2="' + r1(X(td)) + '" y1="' + yc + '" y2="' + yc + '" style="stroke:var(--c2)" stroke-width="2" stroke-dasharray="5 3"/>';
+        if (g.id === 'house') { Y.glide(g).forEach(function (z) { var xz = X(Y.dn(z.d)); body += '<line x1="' + r1(xz) + '" x2="' + r1(xz) + '" y1="' + (yc - 7) + '" y2="' + (yc + 7) + '" style="stroke:var(--ring)"/><text class="g-sub" x="' + r1(xz + 4) + '" y="' + (yc + 15) + '">' + (z.to === 'stable' ? '→ 稳健' : '→ 现金') + '</text>'; }); body += '<text class="g-sub" x="' + r1(xt + 6) + '" y="' + (yc + 15) + '">平衡桶</text>'; }
+        if (late > 0) body += '<rect class="g-late" x="' + r1(xn) + '" y="' + (yc - 5) + '" width="' + r1(X(td) - xn) + '" height="10" rx="2"/>';
+        body += '<path class="g-flag" d="M' + r1(xn) + ' ' + (yc + 9) + 'V' + (yc - 12) + 'l7 3-7 3"' + tip(g.short + ' 资金到位日 ' + g.needBy + '|' + g.needWhy) + '/>';
+        if (xd - xn > 5) body += '<path d="M' + r1(xd) + ' ' + (yc + 9) + 'V' + (yc - 12) + 'l7 3-7 3" style="fill:var(--card);stroke:var(--foreground)" stroke-width="1.1"' + tip(g.short + ' 死线 ' + g.date) + '/>';
+        if (sg.done) { var cls = late <= 0 ? 'g-dia-ok' : Y.dn(sg.done) <= Y.dn(g.date) ? 'g-dia-warn' : 'g-dia-late', xp = X(td);
+          body += '<path class="' + cls + '" d="M' + r1(xp) + ' ' + (yc - 7) + 'l7 7-7 7-7-7z"' + tip(g.short + ' 存够 ' + sg.done + '|' + (late <= 0 ? '比资金到位日' + U.lateTxt(late) : U.lateTxt(late) + '（可接受 ' + g.maxDelay + ' 个月）') + '|每月需存 ' + yuan(sg.req) + ' · 余量 ' + (sg.avgRatio === Infinity ? '—' : Math.round((sg.avgRatio - 1) * 100) + '%')) + '/>';
+          body += '<text class="g-lbl" x="' + r1(xp + (xp > W - 150 ? -10 : 10)) + '" y="' + (yc - 9) + '" text-anchor="' + (xp > W - 150 ? 'end' : 'start') + '"' + (late > 0 ? ' style="fill:var(--state-negative)"' : '') + '>' + sg.done.slice(0, 7) + (late > 0 ? ' · ' + U.lateTxt(late) : '') + '</text>'; } } }
+    if (r.k === 'liab') { var l = r.l, first = l.loan ? l.loan.first : l.inst.first, n = l.loan ? l.loan.n : l.inst.n, end = Y.addM(first, n - 1), o = Y.liabAt(l);
+      lab = l.name.replace(' · 某银行', ''); sub = (o.pay ? U.yuan2(o.pay) + '/月' : '') + ' · 到 ' + end.slice(0, 7);
+      body += '<rect class="g-loan" x="' + r1(X(Y.dn(first))) + '" y="' + (yc - 6) + '" width="' + r1(X(Y.dn(end)) - X(Y.dn(first))) + '" height="12" rx="3"' + tip(l.name + '|' + first + ' 至 ' + end + '|剩 ' + o.left + ' 期，月供 ' + U.yuan2(o.pay)) + '/><text class="g-sub" x="' + r1(X(Y.dn(end)) + 6) + '" y="' + (yc + 4) + '">还清 ' + end.slice(2, 7) + '</text>'; }
+    if (r.k === 'plan') { var sg2 = st(g.id), mp = Y.sum(g.loans.map(function (L) { return Y.pmt(L.P, L.ra, L.n); })), nn = g.loans[0].n;
+      lab = (g.cat === 'housing' ? '房贷' : '车贷') + ' · 计划'; sub = yuan(mp) + '/月 · ' + (nn / 12) + ' 年';
+      if (sg2 && sg2.buy) { var bs = Y.addM(sg2.buy, 1), be = Y.addM(bs, nn - 1); body += '<rect class="g-loanp" x="' + r1(X(Y.dn(bs))) + '" y="' + (yc - 6) + '" width="' + r1(X(Y.dn(be)) - X(Y.dn(bs))) + '" height="12" rx="3"' + tip((g.cat === 'housing' ? '房贷' : '车贷') + '（计划）|' + bs + ' 起 ' + (nn / 12) + ' 年|月供 ' + yuan(mp) + ' · 演示利率') + '/>' + (Y.dn(be) > t1 ? '<text class="g-sub" x="' + r1(X(t1) + 4) + '" y="' + (yc + 4) + '">→ ' + be.slice(0, 4) + '</text>' : '<text class="g-sub" x="' + r1(X(Y.dn(be)) + 6) + '" y="' + (yc + 4) + '">' + be.slice(2, 7) + '</text>'); }
+      else body += '<text class="g-sub" x="' + r1(xt + 8) + '" y="' + (yc + 4) + '">不买就没有</text>'; }
+    if (i === 1 + Y.GOALS.length) s += '<line class="g-grid" x1="0" x2="' + W + '" y1="' + (AX + i * RH - 1) + '" y2="' + (AX + i * RH - 1) + '"/>';
+    s += '<g><text class="g-lbl2" x="6" y="' + (yc + 1) + '">' + lab + '</text><text class="g-sub" x="6" y="' + (yc + 15) + '">' + sub + '</text>' + body + '</g>';
+  });
+  s += '<line class="g-now2" x1="' + xt + '" x2="' + xt + '" y1="' + (AX - 8) + '" y2="' + H + '"/><text class="g-now2t" x="' + (xt + 4) + '" y="' + (AX - 12) + '">今天</text>';
+  el.innerHTML = U.svg(W, H + 4, s);
+};
+U.R.flow = function (el) {
+  var W = Math.max(520, el.clientWidth), H = 150, LB = 40, AX = 18, L = 48, Rr = 16, M = PL.months.filter(function (m) { return Y.dn(m.d) < Y.dn(X1); }), n = M.length, cw = (W - L - Rr) / n, bw = Math.max(3, cw * .7), mx = 1500000, mxd = 1000000, z = H;
+  function Yv(v) { return z - v / mx * H; } function Yd(v) { return z + v / mxd * LB; }
+  var s = '<defs><pattern id="hatch5" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.5" height="4" style="fill:var(--state-warning)"/></pattern></defs>';
+  [0, 500000, 1000000, 1500000].forEach(function (v) { var yy = Math.round(Yv(v)) + .5; s += '<line class="' + (v ? 'g-grid' : 'g-base') + '" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + yy + '" y2="' + yy + '"/><text class="g-ax num" x="' + (L - 6) + '" y="' + (yy + 4) + '" text-anchor="end">' + (v ? U.wan(v, 1) : '0') + '</text>'; });
+  M.forEach(function (m, i) { var x = L + cw * i + (cw - bw) / 2, y0 = z, parts = [['ef', m.ef, 'url(#hatch5)', '补应急金']];
+    PL.order.forEach(function (id) { parts.push([id, m.alloc[id] || 0, COL[id], Y.G[id].short]); });
+    parts.forEach(function (p) { if (p[1] <= 0) return; var h = p[1] / mx * H; y0 -= h; s += '<rect x="' + r1(x) + '" y="' + r1(y0) + '" width="' + r1(bw) + '" height="' + r1(h) + '" style="fill:' + p[2] + '"/>'; });
+    if (m.free > 0) { var hf = m.free / mx * H; s += '<rect x="' + r1(x + .5) + '" y="' + r1(y0 - hf) + '" width="' + r1(bw - 1) + '" height="' + r1(hf) + '" style="fill:none;stroke:var(--ring)" stroke-dasharray="2 2"/>'; }
+    if (m.debt > 0) s += '<rect x="' + r1(x) + '" y="' + (z + 1) + '" width="' + r1(bw) + '" height="' + r1(Yd(m.debt) - z) + '" style="fill:var(--c3);opacity:.5"/>';
+    s += '<rect class="g-hit" x="' + r1(L + cw * i) + '" y="0" width="' + r1(cw) + '" height="' + (H + LB + AX) + '"' + tip(m.d + '|结余 ' + yuan(m.sur) + '（月供 ' + yuan(m.debt) + '）|' + parts.filter(function (p) { return p[1] > 0; }).map(function (p) { return p[3] + ' ' + yuan(p[1]); }).join(' · ') + (m.free > 0 ? ' · 没分出去 ' + yuan(m.free) : '')) + '/>';
+    if (m.d.slice(5, 7) === '01') s += '<text class="g-ax" x="' + r1(L + cw * i) + '" y="' + (H + LB + 14) + '">' + m.d.slice(0, 4) + '</text>'; });
+  el.innerHTML = U.svg(W, H + LB + AX, s);
+};
+function chain() {
+  var L = [], sc = PL.st, PLp = Y.planOf('plan');
+  if (sc.car && sc.car.buy) { var mi = PL.months.filter(function (m) { return m.ef > 0; })[0], hc = Y.healthAfter('car', PL);
+    L.push(['car', '买车 ' + sc.car.buy + '：之后每月多 ' + yuan(Y.pmt(9000000, 0.04, 36)) + ' 月供', '应急金从 ' + Y.healthNow().emergency.toFixed(1) + ' 个月掉到 ' + hc.emergency.toFixed(1) + ' 个月' + (mi ? '；' + mi.d + ' 先补应急金 ' + yuan(mi.ef) + '，买房那个月只分到 ' + yuan(mi.alloc.house || 0) + '，之后靠余量追回' : '') + '。']); }
+  L.push(['circle-check', '2027-10 消费贷还清：每月多出 ' + yuan(Y.liabNow()[3].pay), '这笔钱按优先级流给排在前面、还没分够的目标。']);
+  if (sc.house && sc.house.buy) { var hh = Y.healthAfter('house', PL), hp = Y.sum(Y.G.house.loans.map(function (x) { return Y.pmt(x.P, x.ra, x.n); }));
+    L.push(['house', '买房 ' + sc.house.buy + '：月供 ' + yuan(hp) + (hh.debt > hp ? ' + 其他 ' + yuan(hh.debt - hp) : ''), '月供收入比 ' + U.pct(hh.dti) + '、负债率 ' + U.pct(hh.debtRatio) + '、应急金 ' + hh.emergency.toFixed(1) + ' 个月；房租 ' + yuan(Y.P.rent) + ' 从下个月起不再付。']); }
+  if (SC !== 'plan') { var a = PLp.st, b = PL.st; L.push(['git-compare', '和「当前顺序」比', Y.GOALS.map(function (g) { var x = a[g.id], y = b[g.id]; return g.short + ' ' + (x && x.done ? x.done.slice(0, 7) : '—') + ' → ' + (y ? (y.done ? y.done.slice(0, 7) : '达不成') : '不买'); }).join(' · ') + '。']); }
+  else L.push(['git-compare', '换个顺序看看', '「车排到房前」：车按期，买房仍按期但余量从 18% 降到 4%；「不买车」：买房余量 35%，买房后月供收入比降到 26.6%。点右上角切换。']);
+  $('chain').innerHTML = L.map(function (r) { return '<div><span class="n">' + ic(r[0], 'i12') + '</span><div><b>' + r[1] + '</b><span>' + r[2] + '</span></div></div>'; }).join('');
+}
+function all() { PL = Y.planOf(SC); document.body.dataset.sc = SC; stats(); chain(); U.render(); }
+U.SEG.sc = function (v) { SC = v; history.replaceState(null, '', '#' + v); all(); };
+U.boot(function () { U.fill({ asof: Y.AS_OF_T }); var h = location.hash.slice(1); if (h === 'carFirst' || h === 'noCar') { SC = h; U.setSeg('sc', h); } PL = Y.planOf(SC); document.body.dataset.sc = SC; stats(); chain(); });
+})();
+</script>
+</body>
+</html>

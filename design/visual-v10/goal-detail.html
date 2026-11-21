@@ -1,0 +1,1505 @@
+<!doctype html>
+<!-- 生成文件：改 src/ 后运行 node tools/build.mjs（单文件，CSS/JS/图标全部内联，无外链） -->
+<!-- 云枢 v10 · 单目标详情：大数字 + 预计达成 vs 死线时间轴 + 倒推滑块（真交互）+ 资金来源拆解 + 贷款 + 调整杠杆 + 风险提示。#house（默认）/ #car / #trip -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 目标详情 · v10</title>
+<style>
+/* ── v5 公共样式（逐字沿用 visual-v5/today.html）── */
+/* ── shadcn/ui neutral 令牌（refs/03）+ 语义色 7 token 与图表 8 色（refs/05） ── */
+:root{--background:#FFFFFF;--foreground:#252525;--card:#FFFFFF;--muted:#F6F6F6;--muted-foreground:#8D8D8D;--border:#EBEBEB;--input:#EBEBEB;--ring:#B3B3B3;--primary:#333333;--primary-foreground:#FAFAFA;--secondary:#F6F6F6;--sidebar:#FAFAFA;--popover:#FFFFFF;--radius:10px;
+--state-positive:#16A34A;--state-negative:#DC2626;--state-warning:#D97706;--state-info:#2563EB;--state-neutral:#71717A;--state-success-bg:#F0FDF4;--state-danger-bg:#FEF2F2;
+--c1:#3F3F46;--c2:#71717A;--c3:#A1A1AA;--c4:#2563EB;--c5:#16A34A;--c6:#DC2626;--c7:#D97706;--c8:#0EA5E9;--track:#F6F6F6;
+--h0:#F6F6F6;--h1:#D4D4D8;--h2:#A1A1AA;--h3:#71717A;--h4:#3F3F46;color-scheme:light}
+@media (prefers-color-scheme:dark){:root{--background:#252525;--foreground:#FAFAFA;--card:#2A2A2A;--muted:#444444;--muted-foreground:#B3B3B3;--border:rgba(255,255,255,.1);--input:rgba(255,255,255,.15);--ring:#8D8D8D;--primary:#EBEBEB;--primary-foreground:#333333;--secondary:#444444;--sidebar:#1F1F1F;--popover:#2E2E2E;
+--state-positive:#4ADE80;--state-negative:#F87171;--state-warning:#FBBF24;--state-info:#60A5FA;--state-neutral:#A1A1AA;--state-success-bg:#052E16;--state-danger-bg:#450A0A;
+--c1:#E4E4E7;--c2:#A1A1AA;--c3:#71717A;--c4:#60A5FA;--c5:#4ADE80;--c6:#F87171;--c7:#FBBF24;--c8:#38BDF8;--track:#3A3A3A;
+--h0:#333333;--h1:#52525B;--h2:#71717A;--h3:#A1A1AA;--h4:#E4E4E7;color-scheme:dark}}
+*{box-sizing:border-box;margin:0;padding:0;border-color:var(--border)}
+html,body{height:100%}
+body{font:14px/1.5 "Geist","Inter",-apple-system,BlinkMacSystemFont,"PingFang SC","Helvetica Neue",sans-serif;color:var(--foreground);background:var(--background);-webkit-font-smoothing:antialiased;overflow:hidden}
+button{font:inherit;color:inherit;background:none;border:0;cursor:pointer}
+a{color:inherit;text-decoration:none}
+.sprite{position:absolute;width:0;height:0}
+.num,td,.kpi-v,.tnum{font-variant-numeric:tabular-nums}
+/* Lucide 规格：1.5 描边、圆头圆角、无填充、currentColor；16 / 20 两档 */
+.ic{width:16px;height:16px;flex:none;fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.ic.i20{width:20px;height:20px}.ic.i12{width:12px;height:12px}.ic.i32{width:32px;height:32px;stroke-width:1.25}
+:focus-visible{outline:3px solid color-mix(in srgb,var(--ring) 50%,transparent);outline-offset:1px}
+h1,.h1{font-size:24px;font-weight:600;line-height:32px;letter-spacing:-.02em}
+h2,.h2{font-size:16px;font-weight:500;line-height:24px}
+.xs{font-size:12px;line-height:16px}.sm{font-size:14px;line-height:20px}
+.mf{color:var(--muted-foreground)}.fm{font-weight:500}.fg{color:var(--foreground)}
+.t-pos{color:var(--state-positive)}.t-neg{color:var(--state-negative)}.t-warn{color:var(--state-warning)}.t-info{color:var(--state-info)}.t-neu{color:var(--state-neutral)}
+.row{display:flex;align-items:center;gap:8px}.grow{flex:1;min-width:0}.ml{margin-left:auto}
+.kpi-v{font-size:30px;font-weight:600;line-height:36px;letter-spacing:-.02em;white-space:nowrap}
+.lights{display:flex;gap:8px;align-items:center;flex:none}
+.lights i{width:12px;height:12px;border-radius:50%;background:#FF5F57;border:.5px solid rgba(0,0,0,.18)}
+.lights i:nth-child(2){background:#FEBC2E}.lights i:nth-child(3){background:#28C840}
+/* button */
+.btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:36px;padding:0 16px;border-radius:8px;font-size:14px;font-weight:500;white-space:nowrap;line-height:1}
+.btn-primary{background:var(--primary);color:var(--primary-foreground)}.btn-primary:hover{opacity:.9}
+.btn-outline{background:var(--background);border:1px solid var(--input)}.btn-outline:hover{background:var(--muted)}
+.btn-ghost:hover{background:var(--muted)}
+.btn-icon{width:36px;padding:0}.btn-sm{height:32px;padding:0 12px;gap:6px}.btn-icon.btn-sm{width:32px;padding:0}
+.btn-xs{height:28px;padding:0 10px;font-size:12px;gap:6px;border-radius:6px}
+.input{display:flex;align-items:center;gap:8px;height:36px;padding:0 12px;border:1px solid var(--input);border-radius:8px;color:var(--muted-foreground);font-size:14px;background:var(--background)}
+.input span{flex:1;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+kbd{font-family:inherit;font-size:12px;font-weight:500;line-height:1;color:var(--muted-foreground);background:var(--muted);border-radius:4px;padding:3px 5px}
+/* badge：高 22 · px 8 · full · 12/500；5 变体 */
+.badge{display:inline-flex;align-items:center;gap:4px;height:22px;max-width:120px;padding:0 8px;border-radius:999px;font-size:12px;font-weight:500;line-height:1;white-space:nowrap;border:1px solid transparent;flex:none}
+.badge .ic{width:12px;height:12px}
+.badge-outline{border-color:var(--border);color:var(--foreground)}
+.badge-secondary{background:var(--secondary);color:var(--foreground)}
+.badge-destructive{background:var(--state-danger-bg);color:var(--state-negative)}
+.badge-positive{background:var(--state-success-bg);color:var(--state-positive)}
+.badge-warning{background:color-mix(in srgb,var(--state-warning) 12%,transparent);color:var(--state-warning)}
+.badge-dashed{border:1px dashed var(--ring);color:var(--muted-foreground)}
+.dot{width:8px;height:8px;border-radius:50%;flex:none;background:currentColor}
+/* card（五层 KPI） */
+.card{background:var(--card);border:1px solid var(--border);border-radius:var(--radius);min-width:0}
+.card-h{position:relative;display:flex;flex-direction:column;gap:6px;padding:20px 24px 0}
+.card-h.bb{padding-bottom:16px;border-bottom:1px solid var(--border)}
+.card-t{display:flex;align-items:center;gap:8px}
+.card-act{position:absolute;right:16px;top:16px;display:flex;gap:8px;align-items:center}
+.card-c{padding:16px 24px 20px}
+.card-f{display:flex;flex-direction:column;align-items:flex-start;gap:4px;padding:12px 24px 20px;font-size:14px;line-height:20px}
+.card-f .fm{display:flex;align-items:center;gap:6px}
+.kpi .card-f{position:relative}.kpi .card-f:has(.spark){padding-right:100px}
+.kpi .spark{position:absolute;right:20px;bottom:20px}
+.kpi-row{display:flex;align-items:center;gap:12px}
+/* 对比句 */
+.diff{display:inline-flex;align-items:center;gap:6px;font-weight:500}
+.diff .ic{width:16px;height:16px}
+/* table */
+.tbl{width:100%;border-collapse:collapse;font-size:14px}
+.tbl th{height:40px;padding:0 12px;text-align:left;font-size:12px;font-weight:500;color:var(--muted-foreground);border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl td{height:44px;padding:0 12px;border-bottom:1px solid var(--border);white-space:nowrap}
+.tbl tr:last-child td{border-bottom:0}
+.tbl tbody tr{cursor:default}.tbl tbody tr:hover td{background:var(--muted)}
+.tbl tr.sel td{background:var(--muted)}
+.tbl .r{text-align:right}.tbl .w{width:100%}.tbl .c{text-align:center}
+.tbl th:first-child,.tbl td:first-child{padding-left:16px}.tbl th:last-child,.tbl td:last-child{padding-right:16px}
+.cell{display:inline-flex;align-items:center;gap:8px}
+.ico-box{width:28px;height:28px;border-radius:8px;border:1px solid var(--border);display:grid;place-items:center;color:var(--muted-foreground);flex:none}
+.strike{text-decoration:line-through;color:var(--muted-foreground)}
+/* tabs */
+.tabs{display:flex;gap:4px;border-bottom:1px solid var(--border)}
+.tab{position:relative;display:inline-flex;align-items:center;gap:6px;height:40px;padding:0 12px;font-size:14px;font-weight:500;color:var(--muted-foreground);cursor:pointer}
+.tab.on{color:var(--foreground)}.tab.on:after{content:"";position:absolute;left:8px;right:8px;bottom:-1px;height:1px;background:var(--foreground)}
+.tab .badge{height:20px;padding:0 6px}
+/* 分段控件：高 32 · 圆角 8 · 选中 bg-white shadow-xs */
+.seg{display:inline-flex;align-items:center;gap:2px;height:32px;padding:2px;border-radius:8px;background:var(--muted);flex:none}
+.seg button{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 10px;border-radius:6px;font-size:13px;font-weight:500;color:var(--muted-foreground);white-space:nowrap}
+.seg button:hover{color:var(--foreground)}
+.seg button.on{background:var(--background);color:var(--foreground);box-shadow:0 1px 2px rgba(0,0,0,.06)}
+.seg button .ic{width:14px;height:14px}
+.seg .demo-tag{font-size:11px;color:var(--muted-foreground);font-weight:400}
+/* 筛选条 */
+.filter{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.filter .input{width:280px;height:32px}
+.fbtn{display:inline-flex;align-items:center;gap:6px;height:32px;padding:0 10px;border:1px dashed var(--ring);border-radius:8px;font-size:12px;font-weight:500;white-space:nowrap}
+.fbtn:hover{background:var(--muted)}.fbtn .sep{height:14px}
+.fbtn .badge{height:20px;padding:0 6px;border-radius:4px}
+/* progress（高 8 · full · 轨道 muted · 填充按语义色） */
+.progress{height:8px;border-radius:999px;background:var(--track);overflow:hidden;min-width:60px;flex:1}
+.progress i{display:block;height:100%;border-radius:999px;background:var(--primary)}
+.progress.p-warn i{background:var(--state-warning)}.progress.p-pos i{background:var(--state-positive)}.progress.p-info i{background:var(--state-info)}
+.sep{width:1px;height:16px;background:var(--border);flex:none}
+.hr{height:1px;background:var(--border)}
+/* 空态：图标 32 neutral + 16/500 + 14 muted + 1 按钮；不用插画 */
+.empty{display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;text-align:center;color:var(--muted-foreground);font-size:14px;padding:16px}
+.empty>.ic{color:var(--state-neutral);margin-bottom:4px}
+.empty b{color:var(--foreground);font-size:16px;font-weight:500}.empty .btn{margin-top:8px;color:var(--foreground)}
+/* 骨架：只用 bg-muted 圆角块，无动画 */
+.skel{display:block;background:var(--muted);border-radius:6px;height:12px}
+.skel-wrap{display:none}.loading .skel-wrap{display:block}.loading .when-loaded{display:none}
+/* 时间轴：竖线 1px · 节点 8px 圆点 */
+.timeline{position:relative;list-style:none;padding-left:20px}
+.timeline:before{content:"";position:absolute;left:3.5px;top:8px;bottom:8px;width:1px;background:var(--border)}
+.timeline li{position:relative;padding:0 0 16px}
+.timeline li:last-child{padding-bottom:0}
+.timeline li:before{content:"";position:absolute;left:-20px;top:6px;width:8px;height:8px;border-radius:50%;background:var(--tl,var(--state-neutral))}
+.timeline .tl-t{display:flex;align-items:center;gap:8px;font-weight:500}
+.timeline .tl-d{font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.tl-pos{--tl:var(--state-positive)}.tl-warn{--tl:var(--state-warning)}.tl-info{--tl:var(--state-info)}.tl-neu{--tl:var(--state-neutral)}
+/* 证据抽屉：右侧 380px · border-l */
+.drawer{position:fixed;z-index:40;top:8px;right:8px;bottom:8px;width:380px;display:flex;flex-direction:column;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);transform:translateX(410px);transition:transform .18s ease}
+.drawer.on{transform:none}
+.drawer-h{display:flex;align-items:center;gap:8px;height:56px;padding:0 12px 0 20px;border-bottom:1px solid var(--border);flex:none}
+.drawer-b{flex:1;overflow:auto;padding:20px;display:flex;flex-direction:column;gap:20px}
+.drawer-f{display:flex;gap:8px;padding:12px 20px;border-top:1px solid var(--border);flex:none}
+.kv{display:grid;grid-template-columns:84px 1fr;gap:8px 12px;font-size:13px;line-height:20px}
+.kv dt{color:var(--muted-foreground)}.kv dd{min-width:0}
+.raw{font:12px/18px ui-monospace,"SF Mono",Menlo,monospace;background:var(--muted);border-radius:8px;padding:10px 12px;white-space:pre;overflow:auto;color:var(--foreground)}
+.sec-t{display:flex;align-items:center;gap:8px;font-size:12px;font-weight:500;color:var(--muted-foreground);margin-bottom:10px}
+/* chart 通用：只画水平网格，无轴线无刻度线 */
+.plot{position:relative;width:100%}
+.plot svg{display:block;overflow:visible}
+.g-grid{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-base{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-ax{fill:var(--muted-foreground);font-size:12px}
+.g-lbl{fill:var(--foreground);font-size:12px;font-weight:500;paint-order:stroke;stroke:var(--card);stroke-width:3px;stroke-linejoin:round}
+.g-sub{fill:var(--muted-foreground);font-size:11px}
+[data-now]{fill:var(--foreground);font-weight:600}
+.g-hl{fill:var(--muted)}.g-hit{fill:transparent}
+.g-c1{fill:var(--c1)}.g-c2{fill:var(--c2)}.g-c3{fill:var(--c3)}.g-c4{fill:var(--c4)}.g-c5{fill:var(--c5)}.g-c6{fill:var(--c6)}.g-c7{fill:var(--c7)}
+.g-none{fill:var(--c3);opacity:.6}
+.g-fut{fill:none;stroke:var(--state-info);stroke-width:1;stroke-dasharray:3 2;opacity:.55}
+.g-gap{fill:var(--card)}
+.g-today{stroke:var(--state-info);stroke-width:1;stroke-dasharray:3 3}
+.g-todayt{fill:var(--state-info);font-size:12px;font-weight:500}
+.g-cum{fill:none;stroke:var(--c4);stroke-width:1.5;stroke-linejoin:round}
+.g-dot{fill:var(--card);stroke:var(--c4);stroke-width:2}
+.g-ref{stroke:var(--c8);stroke-width:1;stroke-dasharray:4 3}
+.g-reft{fill:var(--c8);font-size:12px;font-weight:500}
+.g-out{fill:none;stroke:var(--c3);stroke-width:1;stroke-dasharray:3 2}
+.g-mid{stroke:var(--c3);stroke-width:1}
+.g-now{fill:var(--c3);fill-opacity:.3;stroke:var(--c3);stroke-width:1;stroke-dasharray:3 2}
+.g-demo{fill:var(--c3)}
+.legend{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-size:12px;color:var(--muted-foreground)}
+.legend span{display:inline-flex;align-items:center;gap:6px;white-space:nowrap}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:2px;flex:none}
+.lg-c1{background:var(--c1)}.lg-c2{background:var(--c2)}.lg-c3{background:var(--c3)}.lg-c4{background:var(--c4)}.lg-c7{background:var(--c7)}
+.lg-area{background:linear-gradient(var(--c4),transparent);opacity:.5}
+.lg-out{border:1px dashed var(--c3)}.lg-fut{border:1px dashed var(--state-info)}.lg-none{height:2px!important;background:var(--c3);border-radius:1px}
+.lg-ref{height:0!important;border-top:1px dashed var(--c8);border-radius:0!important;width:14px!important}
+/* C6 sparkline：24 高 · 无轴 · c4 · 末点实心 */
+.sparkline{display:block;height:24px;overflow:visible}
+.sparkline .sl{fill:none;stroke:var(--c4);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.sparkline .se{fill:var(--c4)}.sparkline .sg{fill:none;stroke:var(--c3);stroke-width:1;stroke-dasharray:2 2}
+.sparkline .sd{fill:var(--c4);opacity:.35}
+/* C7 donut：直径 56 · 环宽 8 · 轨道 #F6F6F6 · c4 · 中心 14/600 */
+.donut{position:relative;width:56px;height:56px;flex:none}
+.donut svg{width:56px;height:56px;transform:rotate(-90deg)}
+.donut .dt{fill:none;stroke:var(--track);stroke-width:8}
+.donut .dp{fill:none;stroke:var(--c4);stroke-width:8;stroke-linecap:butt}
+.donut b{position:absolute;inset:0;display:grid;place-items:center;font-size:14px;font-weight:600;font-variant-numeric:tabular-nums}
+/* C8 heat：格 28×28 圆角 6；5 档明度 */
+.heat{display:grid;grid-template-columns:repeat(7,28px);gap:4px}
+.heat .hw{font-size:11px;color:var(--muted-foreground);text-align:center;line-height:16px}
+.heat .hc{width:28px;height:28px;border-radius:6px;background:var(--h0);position:relative;cursor:default}
+.heat .hc.l1{background:var(--h1)}.heat .hc.l2{background:var(--h2)}.heat .hc.l3{background:var(--h3)}.heat .hc.l4{background:var(--h4)}
+.heat .hc.fut{background:none;border:1px dashed color-mix(in srgb,var(--state-info) 55%,transparent)}
+.heat .hc.out{background:none}
+.heat .hc.today{box-shadow:inset 0 0 0 2px var(--state-info)}
+.heat .hc.sel{outline:2px solid var(--foreground);outline-offset:1px}
+.heat .hc span{position:absolute;left:4px;top:2px;font-size:10px;line-height:12px;color:var(--muted-foreground)}
+.heat .hc.l3 span,.heat .hc.l4 span{color:var(--background)}
+.heat-lg{display:flex;align-items:center;gap:4px;font-size:12px;color:var(--muted-foreground)}
+.heat-lg i{width:12px;height:12px;border-radius:3px;display:inline-block}
+/* C9 水位条：轨道 #F6F6F6 高 6 */
+.level{height:6px;border-radius:999px;background:var(--track);overflow:hidden;flex:1;min-width:80px}
+.level i{display:block;height:100%;border-radius:999px}
+.lv-pos i{background:var(--state-positive)}.lv-info i{background:var(--state-info)}.lv-warn i{background:var(--state-warning)}
+/* C5 scatter */
+.sc-zone{fill:var(--state-danger-bg)}
+.sc-zt{fill:var(--state-negative);font-size:12px;font-weight:500}
+.sc-pt{fill:var(--c1);fill-opacity:.85;stroke:var(--card);stroke-width:1.5}
+.sc-pt.bad{fill:var(--c6)}.sc-pt.real{fill:var(--c4)}
+.sc-un{fill:var(--card);stroke:var(--c2);stroke-width:1.5;stroke-dasharray:2 1.5}
+/* popover / tooltip：唯一允许阴影处 */
+.popover{position:fixed;z-index:60;pointer-events:none;background:var(--popover);color:var(--muted-foreground);border:1px solid var(--border);border-radius:8px;padding:6px 10px;font-size:12px;line-height:18px;box-shadow:0 10px 15px -3px rgba(0,0,0,.1),0 4px 6px -4px rgba(0,0,0,.1);opacity:0;transition:opacity .1s;white-space:nowrap}
+.popover.on{opacity:1}
+.popover b{display:block;color:var(--foreground);font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums}
+/* ── 外壳：inset 侧栏 + 顶栏 ── */
+.app{display:flex;height:100vh;background:var(--sidebar)}
+.sb{width:240px;flex:none;display:flex;flex-direction:column;gap:8px;padding:0 8px 8px}
+.sb-top{height:44px;display:flex;align-items:center;padding-left:12px}
+.sb-brand{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;font-size:16px;font-weight:600}
+.logo{width:24px;height:24px;border-radius:6px;background:var(--primary);color:var(--primary-foreground);display:grid;place-items:center}
+.logo .ic{width:14px;height:14px}
+.sb-qc{display:flex;gap:8px;padding:0 8px}.sb-qc .grow{flex:1;justify-content:flex-start}
+.sb-label{padding:8px 16px 0;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.sb-nav{display:flex;flex-direction:column;gap:2px;padding:0 8px}
+.sb-nav a{display:flex;align-items:center;gap:8px;height:36px;padding:0 8px;border-radius:8px;font-size:14px;color:var(--foreground);cursor:pointer}
+.sb-nav a:hover{background:var(--muted)}.sb-nav a.on{background:var(--muted);font-weight:500}
+.sb-nav .badge{margin-left:auto;height:20px;min-width:20px;justify-content:center;padding:0 6px}
+.sb-nav .ell{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0}
+.sb-foot{margin-top:auto;display:flex;flex-direction:column;gap:8px}
+.sb-note{margin:0 8px;padding:12px;border:1px solid var(--border);border-radius:8px;background:var(--background);font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.sb-note b{display:flex;align-items:center;gap:6px;color:var(--foreground);font-weight:500;margin-bottom:2px}
+.inset{flex:1;min-width:0;margin:8px 8px 8px 0;background:var(--background);border:1px solid var(--border);border-radius:var(--radius);display:flex;flex-direction:column;overflow:hidden;container-type:inline-size;container-name:main}
+.hdr{height:56px;flex:none;display:flex;align-items:center;gap:8px;padding:0 16px;border-bottom:1px solid var(--border)}
+.hdr h2{white-space:nowrap}
+.hdr .sub{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
+.hdr-r{margin-left:auto;display:flex;align-items:center;gap:4px;flex:none}.hdr-r .input{width:220px;margin-right:4px;height:32px}
+.scroll{flex:1;overflow:auto}
+.flow{display:flex;flex-direction:column;gap:16px;padding:16px 24px 24px;max-width:1200px;margin:0 auto}
+.kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+.g2{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+.g32{display:grid;grid-template-columns:minmax(0,3fr) minmax(0,2fr);gap:16px}
+.g23{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:16px}
+@container main (max-width:1040px){.hdr-r .input{width:180px}.kpis{grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.flow{padding:16px}}
+@container main (max-width:820px){.kpis{grid-template-columns:repeat(2,minmax(0,1fr))}.g2,.g32,.g23{grid-template-columns:minmax(0,1fr)}.hdr-r .input{display:none}}
+@container main (max-width:700px){.hdr .sub{display:none}}
+/* 图表补充：文字语义色、分类横条行 */
+.g-neg{fill:var(--state-negative)}.g-pos{fill:var(--state-positive)}
+svg use.ic{fill:none;stroke:currentColor;stroke-width:1.5;stroke-linecap:round;stroke-linejoin:round}
+.cat-row{display:grid;grid-template-columns:84px minmax(60px,1fr) 88px 40px 84px;align-items:center;gap:12px;height:32px;font-size:13px}
+.cat-n{display:flex;align-items:center;gap:6px;white-space:nowrap;overflow:hidden}
+.cat-tr{height:8px;border-radius:4px;background:var(--track);overflow:hidden}
+.cat-tr i{display:block;height:100%;border-radius:4px}
+.cat-a{text-align:right;font-weight:500}.cat-p{text-align:right;font-size:12px}
+.cat-d{display:inline-flex;align-items:center;gap:4px;font-size:12px;font-weight:500;white-space:nowrap}
+.hist-n{fill:var(--foreground);font-size:12px;font-weight:600}
+.h-pend{fill:none;stroke:var(--state-warning);stroke-width:1;stroke-dasharray:3 2}
+.stat{display:flex;flex-direction:column;gap:4px;padding:16px 20px;min-width:0}
+.stat+.stat{border-left:1px solid var(--border)}
+.stat .v{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap}
+.stats{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+@container main (max-width:820px){.stats{grid-template-columns:repeat(2,minmax(0,1fr))}.stat:nth-child(3){border-left:0}.stat:nth-child(n+3){border-top:1px solid var(--border)}}
+.li{display:flex;align-items:center;gap:12px;min-height:52px;padding:8px 0;border-bottom:1px solid var(--border)}
+.li:last-child{border-bottom:0}
+.li .t{display:flex;flex-direction:column;min-width:0;flex:1}
+.li .t b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.li .t span{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.demo-note{display:inline-flex;align-items:center;gap:6px;font-size:12px;color:var(--muted-foreground)}
+.progress.p-warn,.progress.p-pos,.progress.p-info,.progress:has(i[style*="state-"]),.level{max-width:120px}
+/* ── v6 增补：令牌不变，只加组件 ── */
+.badge-info{background:color-mix(in srgb,var(--state-info) 12%,transparent);color:var(--state-info)}
+.badge-solid{background:var(--primary);color:var(--primary-foreground)}
+.tag{display:inline-flex;align-items:center;gap:4px;height:18px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:500;line-height:1;white-space:nowrap;flex:none;color:var(--muted-foreground);border:1px dashed var(--ring)}
+.tag-real{border:1px solid var(--border);color:var(--foreground)}
+.tag-real:before{content:"";width:6px;height:6px;border-radius:50%;background:var(--c4)}
+.note{display:flex;align-items:center;gap:8px;font-size:12px;line-height:16px;color:var(--muted-foreground);min-width:0}
+.note>.ic{color:var(--state-warning);width:14px;height:14px}
+.note b{color:var(--foreground);font-weight:500}
+.crumb{display:flex;align-items:center;gap:6px;font-size:16px;font-weight:500;white-space:nowrap}
+.crumb a{color:var(--muted-foreground);font-weight:400}.crumb a:hover{color:var(--foreground)}
+.crumb .ic{color:var(--muted-foreground);width:14px;height:14px}
+.sb-nav .badge-destructive{background:var(--state-danger-bg);color:var(--state-negative)}
+.sb-label{padding-top:12px}
+.kpi .card-act .badge{max-width:132px}
+.mono{font:12px/18px ui-monospace,"SF Mono",Menlo,monospace}
+.sev{display:inline-grid;place-items:center;width:16px;height:16px;flex:none}
+.sev svg{width:12px;height:12px;overflow:visible}
+.s3{color:var(--state-negative)}.s2{color:var(--state-warning)}.s1{color:var(--state-neutral)}
+/* 生命周期四步条 */
+.steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.step{position:relative;display:flex;flex-direction:column;gap:4px;padding:16px 20px 18px;min-width:0}
+.step+.step{border-left:1px solid var(--border)}
+.step .k{display:flex;align-items:center;gap:6px;font-size:12px;line-height:16px;color:var(--muted-foreground);font-weight:500}
+.step .k .n{width:18px;height:18px;border-radius:50%;border:1px solid var(--border);display:grid;place-items:center;font-size:11px;color:var(--foreground)}
+.step .v{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap;letter-spacing:-.01em}
+.step .s{font-size:12px;line-height:18px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.step .progress{max-width:none;margin:4px 0 2px;height:6px}
+.step.now{background:linear-gradient(var(--muted),var(--muted)) top/100% 2px no-repeat}
+/* 两栏收件箱 */
+.page-col{flex:1;min-height:0;display:flex;flex-direction:column}
+.top-band{flex:none;border-bottom:1px solid var(--border)}
+.split{flex:1;min-height:0;display:grid;grid-template-columns:372px minmax(0,1fr)}
+.pane{min-height:0;overflow:auto}
+.pane-l{border-right:1px solid var(--border);display:flex;flex-direction:column}
+.inbox-h{position:sticky;top:0;z-index:2;background:var(--background);padding:12px 16px 0;border-bottom:1px solid var(--border)}
+.inbox-h .tabs{border-bottom:0;margin:0 -4px}
+.ibx{display:flex;gap:10px;padding:12px 16px;border-bottom:1px solid var(--border);cursor:pointer;position:relative}
+.ibx:hover{background:var(--muted)}
+.ibx.sel{background:var(--muted)}
+.ibx.sel:before{content:"";position:absolute;left:0;top:10px;bottom:10px;width:2px;border-radius:2px;background:var(--foreground)}
+.ibx .t{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.ibx .t b{font-weight:500;font-size:14px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ibx .t span{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ibx .m{display:flex;flex-direction:column;align-items:flex-end;gap:4px;font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.ibx.closed b{color:var(--muted-foreground);font-weight:400}
+.grp-t{padding:10px 16px 6px;font-size:12px;font-weight:500;color:var(--muted-foreground);background:var(--sidebar);border-bottom:1px solid var(--border)}
+.det{padding:20px 28px 32px;display:flex;flex-direction:column;gap:20px;max-width:880px}
+.det-h{display:flex;flex-direction:column;gap:8px}
+.det-h h1{font-size:20px;line-height:28px}
+.det-s{font-size:15px;line-height:24px}
+.acts{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.why{font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.rule{display:grid;grid-template-columns:auto 1fr auto;gap:4px 12px;align-items:center;padding:12px 16px;border:1px solid var(--border);border-radius:8px;font-size:13px}
+.rule .mf{font-size:12px}
+.who{flex:none;display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:4px;background:var(--muted);font-size:11px;font-weight:500;color:var(--foreground)}
+.who .ic{width:12px;height:12px}
+/* 议程（接下来） */
+.agenda{display:flex;flex-direction:column}
+.ag{display:grid;grid-template-columns:56px 1fr;gap:12px;padding:10px 0;border-bottom:1px solid var(--border)}
+.ag:last-child{border-bottom:0}
+.ag-d{display:flex;flex-direction:column;font-variant-numeric:tabular-nums}
+.ag-d b{font-size:14px;font-weight:600;line-height:20px}.ag-d span{font-size:12px;color:var(--muted-foreground);line-height:16px}
+.ag-i{display:flex;flex-direction:column;gap:6px;min-width:0}
+.ag-r{display:flex;align-items:center;gap:8px;min-width:0;font-size:13px;line-height:20px}
+.ag-r .grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.amt-fut{font-weight:500;font-variant-numeric:tabular-nums;color:var(--muted-foreground);border-bottom:1px dashed color-mix(in srgb,var(--state-info) 60%,transparent)}
+/* 各域小卡 */
+.doms{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:16px}
+.dom{display:flex;flex-direction:column;gap:8px;padding:16px 18px;min-width:0}
+.dom-h{display:flex;align-items:center;gap:8px;font-size:13px;font-weight:500;color:var(--muted-foreground)}
+.dom-h .tag{margin-left:auto}
+.dom-v{font-size:20px;font-weight:600;line-height:28px;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dom-s{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container main (max-width:1040px){.doms{grid-template-columns:repeat(3,minmax(0,1fr))}}
+/* 命令面板 ⌘K（dialog：允许阴影） */
+.overlay{position:fixed;inset:0;z-index:70;background:rgba(0,0,0,.5);display:none;align-items:flex-start;justify-content:center;padding-top:12vh}
+.overlay.on{display:flex}
+.cmdk{width:640px;max-width:calc(100vw - 48px);background:var(--popover);border:1px solid var(--border);border-radius:14px;box-shadow:0 20px 25px -5px rgba(0,0,0,.1),0 8px 10px -6px rgba(0,0,0,.1);overflow:hidden}
+.cmdk-in{display:flex;align-items:center;gap:10px;height:52px;padding:0 16px;border-bottom:1px solid var(--border);font-size:15px}
+.cmdk-in .ic{color:var(--muted-foreground)}
+.cmdk-in .q{flex:1}.cmdk-in .q:after{content:"";display:inline-block;width:1px;height:18px;background:var(--foreground);vertical-align:-3px;margin-left:1px}
+.cmdk-l{max-height:420px;overflow:auto;padding:6px}
+.cmdk-g{padding:8px 10px 4px;font-size:12px;font-weight:500;color:var(--muted-foreground)}
+.cmdk-i{display:flex;align-items:center;gap:10px;height:40px;padding:0 10px;border-radius:8px;font-size:14px;cursor:default}
+.cmdk-i .grow{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.cmdk-i .mf{font-size:12px;white-space:nowrap}
+.cmdk-i.on{background:var(--muted)}
+.cmdk-i mark{background:none;color:inherit;font-weight:600;text-decoration:underline;text-underline-offset:3px;text-decoration-color:var(--ring)}
+.cmdk-f{display:flex;align-items:center;gap:14px;height:40px;padding:0 16px;border-top:1px solid var(--border);font-size:12px;color:var(--muted-foreground)}
+.cmdk-f span{display:inline-flex;align-items:center;gap:4px}
+/* 体检参考范围行 */
+.lab{display:grid;grid-template-columns:120px minmax(80px,1fr) 60px 128px;align-items:center;gap:12px;height:44px;border-bottom:1px solid var(--border);font-size:13px}
+.lab:last-child{border-bottom:0}
+.lab .nm{display:flex;flex-direction:column;line-height:16px}.lab .nm span{font-size:11px;color:var(--muted-foreground)}
+.lab .val{text-align:right;font-weight:600;font-variant-numeric:tabular-nums}
+/* 学菜打卡格 */
+.cook{display:grid;grid-template-columns:44px repeat(12,minmax(20px,1fr));gap:6px 6px;align-items:center}
+.cook .rl{font-size:12px;color:var(--muted-foreground);white-space:nowrap}
+.cook .cl{height:22px;border-radius:4px;background:none;border:1px solid var(--border)}
+.cook .cl.k2{background:var(--c1);border-color:var(--c1)}
+.cook .cl.k1{background:var(--c3);border-color:var(--c3)}
+.cook .cl.kp{border:1px dashed var(--state-info);background:color-mix(in srgb,var(--state-info) 8%,transparent)}
+.cook .cl.hol{background:repeating-linear-gradient(135deg,transparent 0 3px,var(--border) 3px 4px)}
+.cook .wl{font-size:11px;color:var(--muted-foreground);text-align:center;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cook .wl.now{color:var(--state-info);font-weight:500}
+.lg-k2{background:var(--c1)}.lg-k1{background:var(--c3)}.lg-k0{border:1px solid var(--ring)}.lg-kp{border:1px dashed var(--state-info)}
+.lg-hatch{background:repeating-linear-gradient(135deg,transparent 0 2px,var(--c3) 2px 3px)}
+.lg-tri{width:0!important;height:0!important;border-radius:0!important;border-left:5px solid transparent;border-right:5px solid transparent;border-bottom:9px solid var(--state-negative)}
+.lg-ring{border-radius:50%!important;border:1.5px dashed var(--state-info)}
+.lg-dot1{border-radius:50%!important;background:var(--c1)}.lg-dot4{border-radius:50%!important;background:var(--c4)}
+.lg-sq{border:1.5px solid var(--state-warning);border-radius:1px!important}
+.lg-bar2{background:var(--c2)}.lg-bar3{background:var(--c3)}
+.lg-warn{background:var(--state-warning)}.lg-neg{background:var(--state-negative)}.lg-dash{border:1px dashed var(--ring)}
+.lg-band{background:var(--muted);border:1px solid var(--border)}
+/* 设备行 */
+.dev{display:grid;grid-template-columns:220px minmax(0,1fr) 120px;align-items:center;gap:16px;padding:12px 0;border-bottom:1px solid var(--border)}
+.dev:last-child{border-bottom:0}
+.dev .nm{display:flex;align-items:center;gap:10px;min-width:0}
+.dev .nm .t{display:flex;flex-direction:column;min-width:0}.dev .nm b{font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.dev .nm span{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.dev .pct{text-align:right;display:flex;flex-direction:column;align-items:flex-end;font-variant-numeric:tabular-nums}
+.dev .pct b{font-weight:600}.dev .pct span{font-size:12px;color:var(--muted-foreground)}
+.kvs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px}
+.kvs>div{border:1px solid var(--border);border-radius:8px;padding:10px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.kvs b{font-size:16px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}.kvs span{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 图表补充 */
+.g-band{fill:var(--muted)}
+.g-futbg{fill:var(--muted);opacity:.45}
+.g-vgrid{stroke:var(--border);stroke-width:1;shape-rendering:crispEdges}
+.g-life{stroke:var(--c3);stroke-width:4;stroke-linecap:round}
+.g-life2{stroke:var(--c3);stroke-width:4;stroke-linecap:round;stroke-dasharray:1 5}
+.g-lifef{stroke:var(--c3);stroke-width:1.5;stroke-dasharray:3 3;opacity:.8}
+.g-trial{stroke-width:8;stroke-linecap:butt}
+.g-pt1{fill:var(--c1)}.g-pt4{fill:var(--c4)}
+.g-ptf{fill:var(--card);stroke:var(--state-info);stroke-width:1.5;stroke-dasharray:2 1.5}
+.g-ptn{fill:var(--card);stroke:var(--state-negative);stroke-width:1.5;stroke-dasharray:2 1.5}
+.g-neg-f{fill:var(--state-negative)}.g-warn-f{fill:var(--state-warning)}
+.g-warn-s{fill:none;stroke:var(--state-warning);stroke-width:1.5}
+.g-q{fill:var(--card);stroke:var(--c2);stroke-width:1.2;stroke-dasharray:2 2}
+.g-qt{fill:var(--muted-foreground);font-size:10px;font-weight:600}
+.g-lbl2{fill:var(--foreground);font-size:13px;font-weight:500}
+.g-ln1{fill:none;stroke:var(--c1);stroke-width:1.5;stroke-linejoin:round}
+.g-ln4{fill:none;stroke:var(--c4);stroke-width:1.5;stroke-linejoin:round;stroke-linecap:round}
+.g-lnp{fill:none;stroke:var(--c3);stroke-width:1.5;stroke-dasharray:4 3}
+.g-node{fill:var(--card);stroke:var(--border);stroke-width:1}
+.g-node.me{stroke:var(--foreground)}
+.g-node.risk{stroke:var(--state-warning)}
+.g-edge{fill:none;stroke:var(--ring);stroke-width:1}
+.g-edge.risk{stroke:var(--state-warning);stroke-dasharray:3 2}
+.g-up{fill:var(--c2)}
+.g-now2{stroke:var(--foreground);stroke-width:1;stroke-dasharray:3 3;opacity:.6}
+.g-now2t{fill:var(--foreground);font-size:12px;font-weight:500}
+.g-fbar{fill:color-mix(in srgb,var(--state-info) 10%,transparent);stroke:var(--state-info);stroke-width:1;stroke-dasharray:3 2}
+.g-nbar{fill:color-mix(in srgb,var(--state-negative) 10%,transparent);stroke:var(--state-negative);stroke-width:1;stroke-dasharray:3 2}
+.g-wsq{fill:var(--card);stroke:var(--state-warning);stroke-width:1.5}
+.g-out2{fill:none;stroke:var(--ring);stroke-width:1;stroke-dasharray:3 2}
+
+/* ── v10 增补：令牌不变，只加组件（规划域） ── */
+.sb{overflow-y:auto;overflow-x:hidden}
+.sb-nav a{height:34px}
+.sb-nav .tag{margin-left:auto}
+@media (max-height:820px){.sb-note{display:none}}
+.banner{display:flex;align-items:flex-start;gap:10px;padding:10px 14px;border:1px dashed var(--ring);border-radius:8px;font-size:12px;line-height:18px;color:var(--muted-foreground);background:var(--background)}
+.banner>.ic{color:var(--state-warning);margin-top:1px;width:14px;height:14px}
+.banner b{color:var(--foreground);font-weight:600}
+.banner .grow{min-width:0}
+.kpi-s{font-size:12px;line-height:18px;color:var(--muted-foreground)}
+.hero{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.hero>div{padding:18px 22px;display:flex;flex-direction:column;gap:4px;min-width:0}
+.hero>div+div{border-left:1px solid var(--border)}
+.hero .k{font-size:12px;color:var(--muted-foreground);font-weight:500;display:flex;gap:6px;align-items:center;white-space:nowrap}
+.hero .v{font-size:28px;font-weight:600;line-height:36px;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap}
+.hero .s{font-size:12px;line-height:18px;color:var(--muted-foreground)}
+@container main (max-width:1040px){.hero{grid-template-columns:repeat(2,minmax(0,1fr))}.hero>div:nth-child(3){border-left:0}.hero>div:nth-child(n+3){border-top:1px solid var(--border)}.hero .v{font-size:24px}}
+/* 目标卡 */
+.gcards{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px}
+@container main (max-width:1040px){.gcards{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gcard{display:flex;flex-direction:column;cursor:pointer;transition:border-color .12s}
+.gcard:hover{border-color:var(--ring)}
+.gc-h{display:flex;align-items:center;gap:10px;padding:16px 18px 0;min-width:0}
+.gc-h .t{display:flex;flex-direction:column;min-width:0;flex:1}
+.gc-h .t b{font-weight:600;font-size:15px;line-height:20px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-h .t span{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.gc-b{display:flex;gap:16px;align-items:center;padding:14px 18px 10px}
+.gc-m{padding:0 18px 12px;display:flex;flex-direction:column;gap:8px}
+.gc-f{margin-top:auto;padding:12px 18px 14px;border-top:1px solid var(--border);font-size:12px;line-height:18px;color:var(--muted-foreground);display:flex;flex-direction:column;gap:4px}
+.gc-f b{color:var(--foreground);font-weight:500}
+.ring{position:relative;width:84px;height:84px;flex:none}
+.ring svg{width:84px;height:84px;transform:rotate(-90deg)}
+.ring .rt{fill:none;stroke:var(--track);stroke-width:8}
+.ring .rp{fill:none;stroke:var(--c1);stroke-width:8}
+.ring .rpaid{fill:none;stroke:var(--c3);stroke-width:8}
+.ring b{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;font-size:17px;font-weight:600;line-height:20px;font-variant-numeric:tabular-nums}
+.ring b small{font-size:10px;font-weight:500;color:var(--muted-foreground);line-height:12px}
+.nums{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:13px;line-height:20px;min-width:0;flex:1}
+.nums dt{color:var(--muted-foreground);white-space:nowrap}.nums dd{text-align:right;font-weight:500;font-variant-numeric:tabular-nums;white-space:nowrap}
+.pair{display:grid;grid-template-columns:1fr 1fr;border:1px solid var(--border);border-radius:8px}
+.pair>div{padding:8px 12px;display:flex;flex-direction:column;min-width:0}
+.pair>div+div{border-left:1px solid var(--border)}
+.pair span{font-size:11px;line-height:16px;color:var(--muted-foreground);white-space:nowrap}
+.pair b{font-size:15px;line-height:22px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.mt{position:relative;height:30px}
+.mt svg{display:block;overflow:visible}
+.tier-ic{display:inline-flex}
+.rank{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;border:1px solid var(--border);font-size:11px;font-weight:600;color:var(--muted-foreground);flex:none}
+/* 瀑布：本月结余怎么分 */
+.wf{display:flex;flex-direction:column;gap:10px}
+.wf-bar{position:relative;height:28px;border-radius:6px;background:var(--track);overflow:visible;display:flex}
+.wf-bar i{display:block;height:100%;position:relative;border-right:2px solid var(--card)}
+.wf-bar i:first-child{border-radius:6px 0 0 6px}
+.wf-bar .gap{background:repeating-linear-gradient(135deg,transparent 0 4px,color-mix(in srgb,var(--state-negative) 35%,transparent) 4px 5px);border:1px dashed var(--state-negative);border-radius:0 6px 6px 0}
+.wf-cap{position:absolute;top:-6px;bottom:-6px;width:0;border-left:2px solid var(--foreground)}
+.wf-cap span{position:absolute;top:-18px;left:-1px;font-size:11px;font-weight:600;white-space:nowrap;transform:translateX(-50%)}
+.wf-rows{display:grid;grid-template-columns:28px minmax(0,1.4fr) repeat(3,minmax(0,1fr)) 96px;gap:0 12px;font-size:13px}
+.wf-rows>div{height:36px;display:flex;align-items:center;border-bottom:1px solid var(--border);min-width:0;white-space:nowrap}
+.wf-rows>.h{height:30px;font-size:12px;color:var(--muted-foreground);font-weight:500}
+.wf-rows .r{justify-content:flex-end;font-variant-numeric:tabular-nums}
+.sw{display:inline-block;width:10px;height:10px;border-radius:2px;flex:none}
+/* 滑块（真交互） */
+.slider{display:flex;flex-direction:column;gap:6px}
+.sl-top{display:flex;align-items:baseline;gap:10px}
+.sl-v{font-size:30px;font-weight:600;line-height:36px;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+input[type=range].rng{-webkit-appearance:none;appearance:none;width:100%;height:28px;background:transparent;cursor:pointer;margin:0}
+input[type=range].rng::-webkit-slider-runnable-track{height:6px;border-radius:999px;background:linear-gradient(to right,var(--primary) 0 var(--p,50%),var(--track) var(--p,50%) 100%)}
+input[type=range].rng::-webkit-slider-thumb{-webkit-appearance:none;width:22px;height:22px;border-radius:50%;background:var(--background);border:2px solid var(--primary);margin-top:-8px;box-shadow:0 1px 3px rgba(0,0,0,.15)}
+input[type=range].rng::-moz-range-track{height:6px;border-radius:999px;background:var(--track)}
+input[type=range].rng::-moz-range-progress{height:6px;border-radius:999px;background:var(--primary)}
+input[type=range].rng::-moz-range-thumb{width:18px;height:18px;border-radius:50%;background:var(--background);border:2px solid var(--primary)}
+input[type=range].rng:focus-visible{outline:none}
+input[type=range].rng:focus-visible::-webkit-slider-thumb{box-shadow:0 0 0 4px color-mix(in srgb,var(--ring) 50%,transparent)}
+.ticks{position:relative;height:34px;margin:0 11px}
+.ticks span{position:absolute;top:0;width:1px;height:8px;background:var(--ring);cursor:pointer}
+button.chip{cursor:pointer;background:var(--background)}button.chip:hover{background:var(--muted)}
+.outs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));border:1px solid var(--border);border-radius:8px}
+.outs>div{padding:10px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.outs>div+div{border-left:1px solid var(--border)}
+.outs span{font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap}
+.outs b{font-size:18px;line-height:26px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.outs em{font-style:normal;font-size:12px;line-height:16px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+@container main (max-width:1040px){.outs{grid-template-columns:repeat(2,minmax(0,1fr))}.outs>div:nth-child(3){border-left:0}.outs>div:nth-child(n+3){border-top:1px solid var(--border)}}
+/* 健康指标 */
+.hm{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@container main (max-width:1040px){.hm{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.hm .card-c{display:flex;flex-direction:column;gap:10px;padding-top:12px}
+.hm-v{display:flex;align-items:baseline;gap:8px}
+.hm-v b{font-size:28px;line-height:34px;font-weight:600;letter-spacing:-.02em;font-variant-numeric:tabular-nums}
+.gauge{position:relative;height:30px}
+.gauge svg{display:block;overflow:visible}
+.hm-th{font-size:11px;line-height:16px;color:var(--muted-foreground)}
+.hm-after{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--border);margin:0 -24px -20px;padding:0}
+.hm-after>div{padding:8px 12px 10px;display:flex;flex-direction:column;gap:1px;min-width:0}
+.hm-after>div:first-child{padding-left:24px}
+.hm-after>div+div{border-left:1px solid var(--border)}
+.hm-after span{font-size:11px;line-height:14px;color:var(--muted-foreground);white-space:nowrap}
+.hm-after b{font-size:14px;line-height:20px;font-weight:600;font-variant-numeric:tabular-nums;display:flex;align-items:center;gap:5px;white-space:nowrap}
+.tdot{width:7px;height:7px;border-radius:50%;flex:none;display:inline-block}
+.td-g{background:var(--state-positive)}.td-y{background:var(--state-warning)}.td-r{background:var(--state-negative)}
+.src{display:inline-flex;align-items:center;gap:4px;height:20px;padding:0 6px;border-radius:4px;font-size:11px;font-weight:500;white-space:nowrap;background:var(--muted);color:var(--foreground)}
+.src.self{background:none;border:1px dashed var(--ring);color:var(--muted-foreground)}
+.src.stale{background:color-mix(in srgb,var(--state-warning) 12%,transparent);color:var(--state-warning)}
+.grp td{background:var(--sidebar);font-size:12px;font-weight:500;color:var(--muted-foreground);height:32px}
+.tbl tbody tr.grp:hover td{background:var(--sidebar)}
+/* 投资分桶 */
+.buckets{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}
+@container main (max-width:1040px){.buckets{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.bk{display:flex;flex-direction:column}
+.bk-h{padding:16px 18px 10px;display:flex;flex-direction:column;gap:2px;border-bottom:1px solid var(--border)}
+.bk-h b{font-size:16px;font-weight:600;display:flex;align-items:center;gap:8px}
+.bk-b{padding:12px 18px;display:flex;flex-direction:column;gap:8px;font-size:12px}
+.rg{display:grid;grid-template-columns:40px 1fr 64px;align-items:center;gap:8px}
+.rg .tr{position:relative;height:8px;border-radius:4px;background:var(--track)}
+.rg .tr i{position:absolute;top:0;bottom:0;border-radius:4px;background:var(--c2)}
+.rg .tr i.eq{background:var(--c1)}
+.rg span:last-child{text-align:right;font-variant-numeric:tabular-nums;font-weight:500}
+.bk-f{margin-top:auto;padding:10px 18px 14px;border-top:1px solid var(--border);display:flex;flex-wrap:wrap;gap:6px}
+.chip{display:inline-flex;align-items:center;gap:5px;height:24px;padding:0 8px;border-radius:6px;border:1px solid var(--border);font-size:12px;white-space:nowrap}
+.chip b{font-weight:600;font-variant-numeric:tabular-nums}
+.mixrow{display:grid;grid-template-columns:230px minmax(200px,1fr) 230px;gap:16px;align-items:center;padding:12px 0;border-bottom:1px solid var(--border)}
+.mixrow:last-child{border-bottom:0}
+.mixrow .nm{display:flex;align-items:center;gap:10px;min-width:0}
+.mixrow .nm .t{display:flex;flex-direction:column;min-width:0}.mixrow .nm b{font-weight:500}.mixrow .nm span{font-size:12px;color:var(--muted-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mixrow .st{display:flex;flex-direction:column;gap:4px;font-size:12px;line-height:16px;min-width:0}
+.lg-eq{background:var(--c1)}.lg-fx{background:var(--c2)}.lg-cs{background:var(--c3)}.lg-lk{background:repeating-linear-gradient(135deg,var(--c2) 0 2px,transparent 2px 4px);border:1px solid var(--c2)}
+.lg-band2{border:1.5px solid var(--foreground);background:none;height:12px!important;border-radius:2px!important}
+.g-tgt{stroke:var(--foreground);stroke-width:2}
+.g-cap{fill:none;stroke:var(--foreground);stroke-width:1.5}
+.g-flag{fill:var(--foreground)}
+.g-late{fill:color-mix(in srgb,var(--state-negative) 14%,transparent);stroke:var(--state-negative);stroke-width:1;stroke-dasharray:3 2}
+.g-lateln{stroke:var(--state-negative);stroke-width:2}
+.g-dia-ok{fill:var(--state-positive)}.g-dia-warn{fill:var(--state-warning)}.g-dia-late{fill:var(--state-negative)}
+.g-track{fill:var(--track)}
+.g-prog{fill:var(--c1)}.g-prog2{fill:var(--c2)}.g-prog3{fill:var(--c3)}
+.g-plan{fill:none;stroke:var(--c2);stroke-width:1;stroke-dasharray:3 2}
+.g-loan{fill:color-mix(in srgb,var(--c3) 35%,transparent);stroke:var(--c3);stroke-width:1}
+.g-loanp{fill:none;stroke:var(--c2);stroke-width:1;stroke-dasharray:3 2}
+.g-need{stroke:var(--foreground);stroke-width:1;stroke-dasharray:4 3}
+.g-step{fill:none;stroke:var(--c1);stroke-width:2;stroke-linejoin:round}
+.g-stepf{fill:none;stroke:var(--c2);stroke-width:1.5;stroke-dasharray:4 3}
+.g-band3{fill:var(--muted)}
+.g-hatch2{fill:url(#hatch2)}
+.lv{display:flex;flex-direction:column}
+.lv>div{display:grid;grid-template-columns:24px 1fr;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px;line-height:20px}
+.lv>div:last-child{border-bottom:0}
+.lv .n{width:22px;height:22px;border-radius:6px;border:1px solid var(--border);display:grid;place-items:center;font-size:11px;font-weight:600;color:var(--muted-foreground)}
+.lv b{font-weight:600}
+.lv span{display:block;color:var(--muted-foreground);font-size:12px;line-height:18px}
+.risk{display:flex;flex-direction:column}
+.risk>div{display:flex;gap:10px;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px;line-height:20px}
+.risk>div:last-child{border-bottom:0}
+.risk .ic{margin-top:2px}
+.risk span{display:block;color:var(--muted-foreground);font-size:12px;line-height:18px}
+.empty-xl{padding:40px 16px}
+.chk{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;padding:10px 0;border-bottom:1px solid var(--border);font-size:13px}
+.chk:last-child{border-bottom:0}
+.chk span{display:block;font-size:12px;color:var(--muted-foreground)}
+
+.kvs.k2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.g32>.card,.g2>.card{min-width:0}
+.card-c{min-width:0}
+@container main (max-width:1040px){.g32,.g2{grid-template-columns:minmax(0,1fr)}.mixrow{grid-template-columns:200px minmax(160px,1fr) 200px}}
+</style>
+</head>
+<body>
+<svg class="sprite" width="0" height="0" aria-hidden="true"><defs>
+<symbol id="i-sun" viewBox="0 0 24 24"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/></symbol>
+<symbol id="i-receipt-text" viewBox="0 0 24 24"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M14 8H8M16 12H8M13 16H8"/></symbol>
+<symbol id="i-chart-column" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="M18 17V9M13 17V5M8 17v-3"/></symbol>
+<symbol id="i-repeat" viewBox="0 0 24 24"><path d="m17 2 4 4-4 4"/><path d="M3 11v-1a4 4 0 0 1 4-4h14"/><path d="m7 22-4-4 4-4"/><path d="M21 13v1a4 4 0 0 1-4 4H3"/></symbol>
+<symbol id="i-settings-2" viewBox="0 0 24 24"><path d="M20 7h-9M14 17H5"/><circle cx="17" cy="17" r="3"/><circle cx="7" cy="7" r="3"/></symbol>
+<symbol id="i-circle-check" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-circle-help" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M9.09 9a3 3 0 0 1 5.83 1c0 2-3 3-3 3M12 17h.01"/></symbol>
+<symbol id="i-clock-alert" viewBox="0 0 24 24"><path d="M12 6v6l4 2"/><path d="M16 21.16a10 10 0 1 1 5-13.516"/><path d="M20 11.5v6M20 21.5h.01"/></symbol>
+<symbol id="i-triangle-alert" viewBox="0 0 24 24"><path d="m21.73 18-8-14a2 2 0 0 0-3.48 0l-8 14A2 2 0 0 0 4 21h16a2 2 0 0 0 1.73-3"/><path d="M12 9v4M12 17h.01"/></symbol>
+<symbol id="i-clock" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/></symbol>
+<symbol id="i-circle-dashed" viewBox="0 0 24 24"><path d="M10.1 2.18a10 10 0 0 1 3.8 0M13.9 21.82a10 10 0 0 1-3.8 0M17.61 3.72a10 10 0 0 1 2.69 2.7M2.18 13.9a10 10 0 0 1 0-3.8M20.28 17.61a10 10 0 0 1-2.7 2.69M21.82 10.1a10 10 0 0 1 0 3.8M3.72 6.39a10 10 0 0 1 2.7-2.69M6.39 20.28a10 10 0 0 1-2.69-2.7"/></symbol>
+<symbol id="i-minus" viewBox="0 0 24 24"><path d="M5 12h14"/></symbol>
+<symbol id="i-lock" viewBox="0 0 24 24"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></symbol>
+<symbol id="i-loader" viewBox="0 0 24 24"><path d="M12 2v4M16.2 7.8l2.9-2.9M18 12h4M16.2 16.2l2.9 2.9M12 18v4M4.9 19.1l2.9-2.9M2 12h4M4.9 4.9l2.9 2.9"/></symbol>
+<symbol id="i-calendar-clock" viewBox="0 0 24 24"><path d="M21 7.5V6a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h3.5M16 2v4M8 2v4M3 10h5"/><path d="M17.5 17.5 16 16.3V14"/><circle cx="16" cy="16" r="6"/></symbol>
+<symbol id="i-trending-down" viewBox="0 0 24 24"><path d="M22 17 13.5 8.5 8.5 13.5 2 7"/><path d="M16 17h6v-6"/></symbol>
+<symbol id="i-trending-up" viewBox="0 0 24 24"><path d="M22 7 13.5 15.5 8.5 10.5 2 17"/><path d="M16 7h6v6"/></symbol>
+<symbol id="i-arrow-down-right" viewBox="0 0 24 24"><path d="m7 7 10 10M17 7v10H7"/></symbol>
+<symbol id="i-arrow-up-right" viewBox="0 0 24 24"><path d="M7 7h10v10M7 17 17 7"/></symbol>
+<symbol id="i-arrow-right" viewBox="0 0 24 24"><path d="M5 12h14M12 5l7 7-7 7"/></symbol>
+<symbol id="i-arrow-up-wide-narrow" viewBox="0 0 24 24"><path d="m3 8 4-4 4 4M7 4v16M11 12h10M11 16h7M11 20h4"/></symbol>
+<symbol id="i-chart-pie" viewBox="0 0 24 24"><path d="M21 12c.55 0 1-.45.95-1A10 10 0 0 0 13 2.05c-.55-.05-1 .4-1 .95v8a1 1 0 0 0 1 1z"/><path d="M21.21 15.89A10 10 0 1 1 8 2.83"/></symbol>
+<symbol id="i-calendar-days" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01M16 18h.01"/></symbol>
+<symbol id="i-tags" viewBox="0 0 24 24"><path d="m15 5 6.3 6.3a2.4 2.4 0 0 1 0 3.4L17 19"/><path d="M9.59 5.59A2 2 0 0 0 8.17 5H3a1 1 0 0 0-1 1v5.17a2 2 0 0 0 .59 1.41l5.7 5.71a2.43 2.43 0 0 0 3.42 0l3.58-3.58a2.43 2.43 0 0 0 0-3.42z"/><circle cx="6.5" cy="9.5" r=".5" fill="currentColor"/></symbol>
+<symbol id="i-file-text" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M10 9H8M16 13H8M16 17H8"/></symbol>
+<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3"/></symbol>
+<symbol id="i-refresh-cw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/><path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></symbol>
+<symbol id="i-download" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M7 10l5 5 5-5M12 15V3"/></symbol>
+<symbol id="i-upload" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4M17 8l-5-5-5 5M12 3v12"/></symbol>
+<symbol id="i-wand-sparkles" viewBox="0 0 24 24"><path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3M5 6v4M19 14v4M10 2v2M7 8H3M21 16h-4M11 3H9"/></symbol>
+<symbol id="i-ellipsis" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="19" cy="12" r="1"/><circle cx="5" cy="12" r="1"/></symbol>
+<symbol id="i-ellipsis-vertical" viewBox="0 0 24 24"><circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+<symbol id="i-panel-left" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><path d="M9 3v18"/></symbol>
+<symbol id="i-x" viewBox="0 0 24 24"><path d="M18 6 6 18M6 6l12 12"/></symbol>
+<symbol id="i-cloud" viewBox="0 0 24 24"><path d="M17.5 19H9a7 7 0 1 1 6.71-9h1.79a4.5 4.5 0 1 1 0 9Z"/></symbol>
+<symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 16v-4M12 8h.01"/></symbol>
+<symbol id="i-chevron-down" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+<symbol id="i-circle-plus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M8 12h8M12 8v8"/></symbol>
+<symbol id="i-wallet" viewBox="0 0 24 24"><path d="M19 7V4a1 1 0 0 0-1-1H5a2 2 0 0 0 0 4h15a1 1 0 0 1 1 1v4h-3a2 2 0 0 0 0 4h3a1 1 0 0 0 1-1v-2a1 1 0 0 0-1-1"/><path d="M3 5v14a2 2 0 0 0 2 2h15a1 1 0 0 0 1-1v-4"/></symbol>
+<symbol id="i-external-link" viewBox="0 0 24 24"><path d="M15 3h6v6M10 14 21 3M18 13v6a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h6"/></symbol>
+<symbol id="i-ban" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.9 4.9 14.2 14.2"/></symbol>
+<symbol id="i-history" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5M12 7v5l4 2"/></symbol>
+<symbol id="i-plug" viewBox="0 0 24 24"><path d="M12 22v-5M9 8V2M15 8V2M18 8v5a4 4 0 0 1-4 4h-4a4 4 0 0 1-4-4V8Z"/></symbol>
+<symbol id="i-scale" viewBox="0 0 24 24"><path d="m16 16 3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1ZM2 16l3-8 3 8c-.87.65-1.92 1-3 1s-2.13-.35-3-1Z"/><path d="M7 21h10M12 3v18M3 7h2c2 0 5-1 7-2 2 1 5 2 7 2h2"/></symbol>
+<symbol id="i-sun-moon" viewBox="0 0 24 24"><path d="M12 8a2.83 2.83 0 0 0 4 4 4 4 0 1 1-4-4M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M6.3 17.7l-1.4 1.4M19.1 4.9l-1.4 1.4"/></symbol>
+<symbol id="i-siren" viewBox="0 0 24 24"><path d="M7 18v-6a5 5 0 1 1 10 0v6"/><path d="M5 21a1 1 0 0 0 1 1h12a1 1 0 0 0 1-1v-1a2 2 0 0 0-2-2H7a2 2 0 0 0-2 2z"/><path d="M21 12h1M18.5 4.5 18 5M2 12h1M12 2v1M4.929 4.929l.707.707M12 12v6"/></symbol>
+<symbol id="i-heart-pulse" viewBox="0 0 24 24"><path d="M19 14c1.49-1.46 3-3.21 3-5.5A5.5 5.5 0 0 0 16.5 3c-1.76 0-3 .5-4.5 2-1.5-1.5-2.74-2-4.5-2A5.5 5.5 0 0 0 2 8.5c0 2.3 1.5 4.05 3 5.5l7 7Z"/><path d="M3.22 12H9.5l.5-1 2 4.5 2-7 1.5 3.5h5.27"/></symbol>
+<symbol id="i-utensils" viewBox="0 0 24 24"><path d="M3 2v7c0 1.1.9 2 2 2h4a2 2 0 0 0 2-2V2M7 2v20"/><path d="M21 15V2a5 5 0 0 0-5 5v6c0 1.1.9 2 2 2h3Zm0 0v7"/></symbol>
+<symbol id="i-server" viewBox="0 0 24 24"><rect width="20" height="8" x="2" y="2" rx="2"/><rect width="20" height="8" x="2" y="14" rx="2"/><line x1="6" x2="6.01" y1="6" y2="6"/><line x1="6" x2="6.01" y1="18" y2="18"/></symbol>
+<symbol id="i-house" viewBox="0 0 24 24"><path d="M15 21v-8a1 1 0 0 0-1-1h-4a1 1 0 0 0-1 1v8"/><path d="M3 10a2 2 0 0 1 .709-1.528l7-5.999a2 2 0 0 1 2.582 0l7 5.999A2 2 0 0 1 21 10v9a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></symbol>
+<symbol id="i-bell" viewBox="0 0 24 24"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></symbol>
+<symbol id="i-globe" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20M2 12h20"/></symbol>
+<symbol id="i-key-round" viewBox="0 0 24 24"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"/><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"/></symbol>
+<symbol id="i-hard-drive" viewBox="0 0 24 24"><line x1="22" x2="2" y1="12" y2="12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/><line x1="6" x2="6.01" y1="16" y2="16"/><line x1="10" x2="10.01" y1="16" y2="16"/></symbol>
+<symbol id="i-archive" viewBox="0 0 24 24"><rect width="20" height="5" x="2" y="3" rx="1"/><path d="M4 8v11a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8M10 12h4"/></symbol>
+<symbol id="i-activity" viewBox="0 0 24 24"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></symbol>
+<symbol id="i-zap" viewBox="0 0 24 24"><path d="M4 14a1 1 0 0 1-.78-1.63l9.9-10.2a.5.5 0 0 1 .86.46l-1.92 6.02A1 1 0 0 0 13 10h7a1 1 0 0 1 .78 1.63l-9.9 10.2a.5.5 0 0 1-.86-.46l1.92-6.02A1 1 0 0 0 11 14z"/></symbol>
+<symbol id="i-music" viewBox="0 0 24 24"><path d="M9 18V5l12-2v13"/><circle cx="6" cy="18" r="3"/><circle cx="18" cy="16" r="3"/></symbol>
+<symbol id="i-tv" viewBox="0 0 24 24"><rect width="20" height="15" x="2" y="7" rx="2"/><path d="m17 2-5 5-5-5"/></symbol>
+<symbol id="i-image" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></symbol>
+<symbol id="i-dumbbell" viewBox="0 0 24 24"><path d="M14.4 14.4 9.6 9.6"/><path d="M18.657 21.485a2 2 0 1 1-2.829-2.828l-1.767 1.768a2 2 0 1 1-2.829-2.829l6.364-6.364a2 2 0 1 1 2.829 2.829l-1.768 1.767a2 2 0 1 1 2.828 2.829z"/><path d="m21.5 21.5-1.4-1.4M3.9 3.9 2.5 2.5"/><path d="M6.404 12.768a2 2 0 1 1-2.829-2.829l1.768-1.767a2 2 0 1 1-2.828-2.829l2.828-2.828a2 2 0 1 1 2.829 2.828l1.767-1.768a2 2 0 1 1 2.829 2.829z"/></symbol>
+<symbol id="i-droplet" viewBox="0 0 24 24"><path d="M12 22a7 7 0 0 0 7-7c0-2-1-3.9-3-5.5s-3.5-4-4-6.5c-.5 2.5-2 4.9-4 6.5C6 11.1 5 13 5 15a7 7 0 0 0 7 7z"/></symbol>
+<symbol id="i-moon" viewBox="0 0 24 24"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></symbol>
+<symbol id="i-chef-hat" viewBox="0 0 24 24"><path d="M17 21a1 1 0 0 0 1-1v-5.35c0-.457.316-.844.727-1.041a4 4 0 0 0-2.134-7.589 5 5 0 0 0-9.186 0 4 4 0 0 0-2.134 7.588c.411.198.727.585.727 1.041V20a1 1 0 0 0 1 1Z"/><path d="M6 17h12"/></symbol>
+<symbol id="i-soup" viewBox="0 0 24 24"><path d="M12 21a9 9 0 0 0 9-9H3a9 9 0 0 0 9 9Z"/><path d="M7 21h10M19.5 12 22 6"/><path d="M16.25 3c.27.1.8.53.75 1.36-.06.83-.93 1.2-1 2.02-.05.78.34 1.24.73 1.62M11.25 3c.27.1.8.53.74 1.36-.05.83-.93 1.2-.98 2.02-.06.78.33 1.24.72 1.62M6.25 3c.27.1.8.53.75 1.36-.06.83-.93 1.2-1 2.02-.05.78.34 1.24.74 1.62"/></symbol>
+<symbol id="i-shopping-cart" viewBox="0 0 24 24"><circle cx="8" cy="21" r="1"/><circle cx="19" cy="21" r="1"/><path d="M2.05 2.05h2l2.66 12.42a2 2 0 0 0 2 1.58h9.78a2 2 0 0 0 1.95-1.57l1.65-7.43H5.12"/></symbol>
+<symbol id="i-stethoscope" viewBox="0 0 24 24"><path d="M11 2v2M5 2v2M5 3H4a2 2 0 0 0-2 2v4a6 6 0 0 0 12 0V5a2 2 0 0 0-2-2h-1"/><path d="M8 15a6 6 0 0 0 12 0v-3"/><circle cx="20" cy="10" r="2"/></symbol>
+<symbol id="i-ghost" viewBox="0 0 24 24"><path d="M9 10h.01M15 10h.01"/><path d="M12 2a8 8 0 0 0-8 8v12l3-3 2.5 2.5L12 19l2.5 2.5L17 19l3 3V10a8 8 0 0 0-8-8z"/></symbol>
+<symbol id="i-copy" viewBox="0 0 24 24"><rect width="14" height="14" x="8" y="8" rx="2"/><path d="M4 16c-1.1 0-2-.9-2-2V4c0-1.1.9-2 2-2h10c1.1 0 2 .9 2 2"/></symbol>
+<symbol id="i-store" viewBox="0 0 24 24"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2 2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"/></symbol>
+<symbol id="i-eye" viewBox="0 0 24 24"><path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/></symbol>
+<symbol id="i-eye-off" viewBox="0 0 24 24"><path d="M10.733 5.076a10.744 10.744 0 0 1 11.205 6.575 1 1 0 0 1 0 .696 10.747 10.747 0 0 1-1.444 2.49M14.084 14.158a3 3 0 0 1-4.242-4.242"/><path d="M17.479 17.499a10.75 10.75 0 0 1-15.417-5.151 1 1 0 0 1 0-.696 10.75 10.75 0 0 1 4.446-5.143M2 2l20 20"/></symbol>
+<symbol id="i-user" viewBox="0 0 24 24"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></symbol>
+<symbol id="i-scan-search" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/><circle cx="12" cy="12" r="3"/><path d="m16 16-1.9-1.9"/></symbol>
+<symbol id="i-network" viewBox="0 0 24 24"><rect x="16" y="16" width="6" height="6" rx="1"/><rect x="2" y="16" width="6" height="6" rx="1"/><rect x="9" y="2" width="6" height="6" rx="1"/><path d="M5 16v-3a1 1 0 0 1 1-1h12a1 1 0 0 1 1 1v3M12 12V8"/></symbol>
+<symbol id="i-gift" viewBox="0 0 24 24"><rect x="3" y="8" width="18" height="4" rx="1"/><path d="M12 8v13M19 12v7a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2v-7"/><path d="M7.5 8a2.5 2.5 0 0 1 0-5A4.8 8 0 0 1 12 8a4.8 8 0 0 1 4.5-5 2.5 2.5 0 0 1 0 5"/></symbol>
+<symbol id="i-arrow-left-right" viewBox="0 0 24 24"><path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"/></symbol>
+<symbol id="i-calendar-x" viewBox="0 0 24 24"><path d="M8 2v4M16 2v4"/><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M3 10h18M14 14l-4 4M10 14l4 4"/></symbol>
+<symbol id="i-hourglass" viewBox="0 0 24 24"><path d="M5 22h14M5 2h14"/><path d="M17 22v-4.172a2 2 0 0 0-.586-1.414L12 12l-4.414 4.414A2 2 0 0 0 7 17.828V22M7 2v4.172a2 2 0 0 0 .586 1.414L12 12l4.414-4.414A2 2 0 0 0 17 6.172V2"/></symbol>
+<symbol id="i-target" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><circle cx="12" cy="12" r="6"/><circle cx="12" cy="12" r="2"/></symbol>
+<symbol id="i-camera" viewBox="0 0 24 24"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></symbol>
+<symbol id="i-plus" viewBox="0 0 24 24"><path d="M5 12h14M12 5v14"/></symbol>
+<symbol id="i-link" viewBox="0 0 24 24"><path d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71"/><path d="M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></symbol>
+<symbol id="i-chevron-right" viewBox="0 0 24 24"><path d="m9 18 6-6-6-6"/></symbol>
+<symbol id="i-chevron-left" viewBox="0 0 24 24"><path d="m15 18-6-6 6-6"/></symbol>
+<symbol id="i-arrow-left" viewBox="0 0 24 24"><path d="m12 19-7-7 7-7M19 12H5"/></symbol>
+<symbol id="i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+<symbol id="i-undo-2" viewBox="0 0 24 24"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 5.5 5.5 5.5 5.5 0 0 1-5.5 5.5H11"/></symbol>
+<symbol id="i-smartphone" viewBox="0 0 24 24"><rect width="14" height="20" x="5" y="2" rx="2"/><path d="M12 18h.01"/></symbol>
+<symbol id="i-laptop" viewBox="0 0 24 24"><path d="M20 16V7a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v9m16 0H4m16 0 1.28 2.55a1 1 0 0 1-.9 1.45H3.62a1 1 0 0 1-.9-1.45L4 16"/></symbol>
+<symbol id="i-cpu" viewBox="0 0 24 24"><rect width="16" height="16" x="4" y="4" rx="2"/><rect width="6" height="6" x="9" y="9" rx="1"/><path d="M15 2v2M15 20v2M2 15h2M2 9h2M20 15h2M20 9h2M9 2v2M9 20v2"/></symbol>
+<symbol id="i-cloud-off" viewBox="0 0 24 24"><path d="m2 2 20 20M5.782 5.782A7 7 0 0 0 9 19h8.5a4.5 4.5 0 0 0 1.307-.193M21.532 16.5A4.5 4.5 0 0 0 17.5 10h-1.79A7.008 7.008 0 0 0 10 5.07"/></symbol>
+<symbol id="i-shield-check" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-inbox" viewBox="0 0 24 24"><path d="M22 12h-6l-2 3h-4l-2-3H2"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></symbol>
+<symbol id="i-command" viewBox="0 0 24 24"><path d="M15 6v12a3 3 0 1 0 3-3H6a3 3 0 1 0 3 3V6a3 3 0 1 0-3 3h12a3 3 0 1 0-3-3"/></symbol>
+<symbol id="i-delete" viewBox="0 0 24 24"><path d="M10 5a2 2 0 0 0-1.344.519l-6.328 5.74a1 1 0 0 0 0 1.481l6.328 5.741A2 2 0 0 0 10 19h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2z"/><path d="m12 9 6 6M18 9l-6 6"/></symbol>
+<symbol id="i-list-filter" viewBox="0 0 24 24"><path d="M3 6h18M7 12h10M10 18h4"/></symbol>
+<symbol id="i-glass-water" viewBox="0 0 24 24"><path d="M5.116 4.104A1 1 0 0 1 6.11 3h11.78a1 1 0 0 1 .994 1.105L17.19 20.21A2 2 0 0 1 15.2 22H8.8a2 2 0 0 1-2-1.79z"/><path d="M6 12a5 5 0 0 1 6 0 5 5 0 0 0 6 0"/></symbol>
+<symbol id="i-clipboard-list" viewBox="0 0 24 24"><rect width="8" height="4" x="8" y="2" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2M12 11h4M12 16h4M8 11h.01M8 16h.01"/></symbol>
+<symbol id="i-corner-down-left" viewBox="0 0 24 24"><path d="m9 10-5 5 5 5"/><path d="M20 4v7a4 4 0 0 1-4 4H4"/></symbol>
+<symbol id="i-arrow-up" viewBox="0 0 24 24"><path d="m5 12 7-7 7 7M12 19V5"/></symbol>
+<symbol id="i-arrow-down" viewBox="0 0 24 24"><path d="M12 5v14M19 12l-7 7-7-7"/></symbol>
+<symbol id="i-qr-code" viewBox="0 0 24 24"><rect width="5" height="5" x="3" y="3" rx="1"/><rect width="5" height="5" x="16" y="3" rx="1"/><rect width="5" height="5" x="3" y="16" rx="1"/><path d="M21 16h-3a2 2 0 0 0-2 2v3M21 21v.01M12 7v3a2 2 0 0 1-2 2H7M3 12h.01M12 3h.01M12 16v.01M16 12h1M21 12v.01M12 21v-1"/></symbol>
+<symbol id="i-bed" viewBox="0 0 24 24"><path d="M2 4v16M2 8h18a2 2 0 0 1 2 2v10M2 17h20M6 8v9"/></symbol>
+<symbol id="i-book-open" viewBox="0 0 24 24"><path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+<symbol id="i-mic" viewBox="0 0 24 24"><path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2M12 19v3"/></symbol>
+<symbol id="i-mic-off" viewBox="0 0 24 24"><path d="m2 2 20 20M18.89 13.23A7 7 0 0 0 19 12v-2M5 10v2a7 7 0 0 0 12 5M15 9.34V5a3 3 0 0 0-5.68-1.33M9 9v3a3 3 0 0 0 5.12 2.12M12 19v3"/></symbol>
+<symbol id="i-audio-lines" viewBox="0 0 24 24"><path d="M2 10v3M6 6v11M10 3v18M14 8v7M18 5v13M22 10v3"/></symbol>
+<symbol id="i-keyboard" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M6 8h.01M10 8h.01M14 8h.01M18 8h.01M6 12h.01M10 12h.01M14 12h.01M18 12h.01M7 16h10"/></symbol>
+<symbol id="i-clipboard-paste" viewBox="0 0 24 24"><path d="M15 2H9a1 1 0 0 0-1 1v2a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V3a1 1 0 0 0-1-1Z"/><path d="M8 4H6a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-2M16 4h2a2 2 0 0 1 2 2v4M21 14H11M15 10l-4 4 4 4"/></symbol>
+<symbol id="i-image-up" viewBox="0 0 24 24"><path d="M10.3 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v10l-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/><path d="m14 19.5 3-3 3 3M17 22v-5.5"/><circle cx="9" cy="9" r="2"/></symbol>
+<symbol id="i-scan-text" viewBox="0 0 24 24"><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2M7 8h8M7 12h10M7 16h6"/></symbol>
+<symbol id="i-sparkle" viewBox="0 0 24 24"><path d="M12 3c.5 4.8 1.9 7.4 9 9-7.1 1.6-8.5 4.2-9 9-.5-4.8-1.9-7.4-9-9 7.1-1.6 8.5-4.2 9-9Z"/></symbol>
+<symbol id="i-list-checks" viewBox="0 0 24 24"><path d="m3 17 2 2 4-4M3 7l2 2 4-4M13 6h8M13 12h8M13 18h8"/></symbol>
+<symbol id="i-git-compare" viewBox="0 0 24 24"><circle cx="18" cy="18" r="3"/><circle cx="6" cy="6" r="3"/><path d="M13 6h3a2 2 0 0 1 2 2v7M11 18H8a2 2 0 0 1-2-2V9"/></symbol>
+<symbol id="i-circle-x" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m15 9-6 6M9 9l6 6"/></symbol>
+<symbol id="i-timer" viewBox="0 0 24 24"><path d="M10 2h4M12 14l3-3"/><circle cx="12" cy="14" r="8"/></symbol>
+<symbol id="i-plug-zap" viewBox="0 0 24 24"><path d="M6.3 20.3a2.4 2.4 0 0 0 3.4 0L12 18l-6-6-2.3 2.3a2.4 2.4 0 0 0 0 3.4Z"/><path d="m2 22 3-3M7.5 13.5 10 11M10.5 16.5 13 14M18 3l-4 4h6l-4 4"/></symbol>
+<symbol id="i-message-square" viewBox="0 0 24 24"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2Z"/></symbol>
+<symbol id="i-send" viewBox="0 0 24 24"><path d="M14.54 21.69a.5.5 0 0 0 .94-.03l6.5-19a.5.5 0 0 0-.64-.63l-19 6.5a.5.5 0 0 0-.02.93l7.93 3.18a2 2 0 0 1 1.11 1.11ZM21.85 2.15 10.91 13.09"/></symbol>
+<symbol id="i-square-stop" viewBox="0 0 24 24"><rect x="6" y="6" width="12" height="12" rx="2"/></symbol>
+<symbol id="i-rotate-ccw" viewBox="0 0 24 24"><path d="M3 12a9 9 0 1 0 9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"/><path d="M3 3v5h5"/></symbol>
+<symbol id="i-zoom-in" viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="m21 21-4.3-4.3M11 8v6M8 11h6"/></symbol>
+<symbol id="i-focus" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M3 7V5a2 2 0 0 1 2-2h2M17 3h2a2 2 0 0 1 2 2v2M21 17v2a2 2 0 0 1-2 2h-2M7 21H5a2 2 0 0 1-2-2v-2"/></symbol>
+<symbol id="i-layers" viewBox="0 0 24 24"><path d="M12.83 2.18a2 2 0 0 0-1.66 0L2.6 6.08a1 1 0 0 0 0 1.83l8.58 3.91a2 2 0 0 0 1.66 0l8.58-3.9a1 1 0 0 0 0-1.83Z"/><path d="m22 17.65-9.17 4.16a2 2 0 0 1-1.66 0L2 17.65M22 12.65l-9.17 4.16a2 2 0 0 1-1.66 0L2 12.65"/></symbol>
+<symbol id="i-badge-check" viewBox="0 0 24 24"><path d="M3.85 8.62a4 4 0 0 1 4.78-4.77 4 4 0 0 1 6.74 0 4 4 0 0 1 4.78 4.78 4 4 0 0 1 0 6.74 4 4 0 0 1-4.77 4.78 4 4 0 0 1-6.75 0 4 4 0 0 1-4.78-4.77 4 4 0 0 1 0-6.76Z"/><path d="m9 12 2 2 4-4"/></symbol>
+<symbol id="i-building-2" viewBox="0 0 24 24"><path d="M6 22V4a2 2 0 0 1 2-2h8a2 2 0 0 1 2 2v18ZM6 12H4a2 2 0 0 0-2 2v6a2 2 0 0 0 2 2h2M18 9h2a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2h-2M10 6h4M10 10h4M10 14h4M10 18h4"/></symbol>
+<symbol id="i-car" viewBox="0 0 24 24"><path d="M19 17h2c.6 0 1-.4 1-1v-3c0-.9-.7-1.7-1.5-1.9C18.7 10.6 16 10 16 10s-1.3-1.4-2.2-2.3c-.5-.4-1.1-.7-1.8-.7H5c-.6 0-1.1.4-1.4.9l-1.4 2.9A3.7 3.7 0 0 0 2 12v4c0 .6.4 1 1 1h2M9 17h6"/><circle cx="7" cy="17" r="2"/><circle cx="17" cy="17" r="2"/></symbol>
+<symbol id="i-shopping-bag" viewBox="0 0 24 24"><path d="M6 2 3 6v14a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2V6l-3-4ZM3 6h18M16 10a4 4 0 0 1-8 0"/></symbol>
+<symbol id="i-app-window" viewBox="0 0 24 24"><rect x="2" y="4" width="20" height="16" rx="2"/><path d="M10 4v4M2 8h20M6 4v4"/></symbol>
+<symbol id="i-users" viewBox="0 0 24 24"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2M22 21v-2a4 4 0 0 0-3-3.87M16 3.13a4 4 0 0 1 0 7.75"/><circle cx="9" cy="7" r="4"/></symbol>
+<symbol id="i-fuel" viewBox="0 0 24 24"><path d="M3 22h12M4 9h10M14 22V4a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v18M14 13h2a2 2 0 0 1 2 2v2a2 2 0 0 0 4 0V9.83a2 2 0 0 0-.59-1.42L18 5"/></symbol>
+<symbol id="i-train" viewBox="0 0 24 24"><rect x="4" y="3" width="16" height="16" rx="2"/><path d="M4 11h16M12 3v8M8 19l-2 3M18 22l-2-3M8 15h.01M16 15h.01"/></symbol>
+<symbol id="i-hash" viewBox="0 0 24 24"><path d="M4 9h16M4 15h16M10 3 8 21M16 3l-2 18"/></symbol>
+<symbol id="i-pen-line" viewBox="0 0 24 24"><path d="M12 20h9M16.38 3.62a1 1 0 0 1 3 3L7.37 18.64a2 2 0 0 1-.86.5l-2.87.84a.5.5 0 0 1-.62-.62l.84-2.87a2 2 0 0 1 .5-.86Z"/></symbol>
+<symbol id="i-split" viewBox="0 0 24 24"><path d="M16 3h5v5M8 3H3v5M12 22v-8.3a4 4 0 0 0-1.17-2.87L3 3M15 9l6-6"/></symbol>
+<symbol id="i-square-dashed" viewBox="0 0 24 24"><path d="M5 3a2 2 0 0 0-2 2M19 3a2 2 0 0 1 2 2M21 19a2 2 0 0 1-2 2M5 21a2 2 0 0 1-2-2M9 3h1M9 21h1M14 3h1M14 21h1M3 9v1M21 9v1M3 14v1M21 14v1"/></symbol>
+<symbol id="i-plane" viewBox="0 0 24 24"><path d="M17.8 19.2 16 11l3.5-3.5C21 6 21.5 4 21 3c-1-.5-3 0-4.5 1.5L13 8 4.8 6.2c-.5-.1-.9.1-1.1.5l-.3.5c-.2.5-.1 1 .3 1.3L9 12l-2 3H4l-1 1 3 2 2 3 1-1v-3l3-2 3.5 5.3c.3.4.8.5 1.3.3l.5-.2c.4-.3.6-.7.5-1.2z"/></symbol>
+<symbol id="i-piggy-bank" viewBox="0 0 24 24"><path d="M19 5c-1.5 0-2.8 1.4-3 2-3.5-1.5-11-.3-11 5 0 1.8 0 3 2 4.5V20h4v-2h3v2h4v-4c1-.5 1.7-1 2-2h2v-4h-2c0-1-.5-1.5-1-2V5z"/><path d="M2 9v1c0 1.1.9 2 2 2h1"/><path d="M16 11h.01"/></symbol>
+<symbol id="i-landmark" viewBox="0 0 24 24"><path d="M3 22h18"/><path d="M6 18v-7M10 18v-7M14 18v-7M18 18v-7"/><path d="m12 2 8 5H4z"/></symbol>
+<symbol id="i-credit-card" viewBox="0 0 24 24"><rect width="20" height="14" x="2" y="5" rx="2"/><path d="M2 10h20"/></symbol>
+<symbol id="i-flag" viewBox="0 0 24 24"><path d="M4 15s1-1 4-1 5 2 8 2 4-1 4-1V3s-1 1-4 1-5-2-8-2-4 1-4 1z"/><path d="M4 22v-7"/></symbol>
+<symbol id="i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+<symbol id="i-sliders-horizontal" viewBox="0 0 24 24"><path d="M21 4h-7M10 4H3M21 12h-9M8 12H3M21 20h-5M12 20H3M14 2v4M8 10v4M16 18v4"/></symbol>
+<symbol id="i-life-buoy" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24M14.83 9.17l4.24-4.24M14.83 14.83l4.24 4.24M9.17 14.83l-4.24 4.24"/><circle cx="12" cy="12" r="4"/></symbol>
+<symbol id="i-banknote" viewBox="0 0 24 24"><rect width="20" height="12" x="2" y="6" rx="2"/><circle cx="12" cy="12" r="2"/><path d="M6 12h.01M18 12h.01"/></symbol>
+<symbol id="i-coins" viewBox="0 0 24 24"><circle cx="8" cy="8" r="6"/><path d="M18.09 10.37A6 6 0 1 1 10.34 18"/><path d="M7 6h1v4"/><path d="m16.71 13.88.7.71-2.82 2.82"/></symbol>
+<symbol id="i-chart-line" viewBox="0 0 24 24"><path d="M3 3v16a2 2 0 0 0 2 2h16"/><path d="m19 9-5 5-4-4-3 3"/></symbol>
+<symbol id="i-chart-gantt" viewBox="0 0 24 24"><path d="M10 6h8M12 16h6M3 3v16a2 2 0 0 0 2 2h16M8 11h7"/></symbol>
+<symbol id="i-milestone" viewBox="0 0 24 24"><path d="M18 6H5a2 2 0 0 0-2 2v3a2 2 0 0 0 2 2h13l4-3.5L18 6Z"/><path d="M12 13v8M12 3v3"/></symbol>
+<symbol id="i-route" viewBox="0 0 24 24"><circle cx="6" cy="19" r="3"/><path d="M9 19h8.5a3.5 3.5 0 0 0 0-7h-11a3.5 3.5 0 0 1 0-7H15"/><circle cx="18" cy="5" r="3"/></symbol>
+<symbol id="i-percent" viewBox="0 0 24 24"><path d="M19 5 5 19"/><circle cx="6.5" cy="6.5" r="2.5"/><circle cx="17.5" cy="17.5" r="2.5"/></symbol>
+<symbol id="i-octagon-alert" viewBox="0 0 24 24"><path d="M12 16h.01M12 8v4"/><path d="M15.31 2a2 2 0 0 1 1.42.59l4.68 4.68A2 2 0 0 1 22 8.69v6.62a2 2 0 0 1-.59 1.42l-4.68 4.68a2 2 0 0 1-1.42.59H8.69a2 2 0 0 1-1.42-.59l-4.68-4.68A2 2 0 0 1 2 15.31V8.69a2 2 0 0 1 .59-1.42l4.68-4.68A2 2 0 0 1 8.69 2z"/></symbol>
+<symbol id="i-shield-alert" viewBox="0 0 24 24"><path d="M20 13c0 5-3.5 7.5-7.66 8.95a1 1 0 0 1-.67-.01C7.5 20.5 4 18 4 13V6a1 1 0 0 1 1-1c2 0 4.5-1.2 6.24-2.72a1.17 1.17 0 0 1 1.52 0C14.51 3.81 17 5 19 5a1 1 0 0 1 1 1z"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-circle-alert" viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 8v4M12 16h.01"/></symbol>
+<symbol id="i-ticket" viewBox="0 0 24 24"><path d="M2 9a3 3 0 0 1 0 6v2a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-2a3 3 0 0 1 0-6V7a2 2 0 0 0-2-2H4a2 2 0 0 0-2 2Z"/><path d="M13 5v2M13 17v2M13 11v2"/></symbol>
+<symbol id="i-move-horizontal" viewBox="0 0 24 24"><path d="m18 8 4 4-4 4M2 12h20M6 8l-4 4 4 4"/></symbol>
+<symbol id="i-calendar-range" viewBox="0 0 24 24"><rect width="18" height="18" x="3" y="4" rx="2"/><path d="M16 2v4M3 10h18M8 2v4M17 14h-6M13 18H7M7 14h.01M17 18h.01"/></symbol>
+<symbol id="i-trending-up-down" viewBox="0 0 24 24"><path d="M14.83 17.83 12 15l-2.83 2.83"/><path d="m3 3 7.17 7.17a2 2 0 0 1 0 2.83L3 20"/></symbol>
+<symbol id="i-chart-bar-stacked" viewBox="0 0 24 24"><path d="M11 13v4M15 5v4M3 3v16a2 2 0 0 0 2 2h16"/><rect x="7" y="13" width="9" height="4" rx="1"/><rect x="7" y="5" width="12" height="4" rx="1"/></symbol>
+<symbol id="i-anchor" viewBox="0 0 24 24"><path d="M12 22V8M5 12H2a10 10 0 0 0 20 0h-3"/><circle cx="12" cy="5" r="3"/></symbol>
+<symbol id="i-arrow-down-to-line" viewBox="0 0 24 24"><path d="M12 17V3M6 11l6 6 6-6M19 21H5"/></symbol>
+<symbol id="i-list-ordered" viewBox="0 0 24 24"><path d="M10 12h11M10 18h11M10 6h11M4 10h2M4 6h1v4M6 18H4c0-1 2-2 2-3s-1-1.5-2-1"/></symbol>
+<symbol id="i-file-check" viewBox="0 0 24 24"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"/><path d="M14 2v4a2 2 0 0 0 2 2h4M9 15l2 2 4-4"/></symbol>
+<symbol id="i-user-pen" viewBox="0 0 24 24"><path d="M11.5 15H7a4 4 0 0 0-4 4v2M21.38 16.62a1 1 0 0 0-3-3l-4.01 4.02a2 2 0 0 0-.51.85l-.84 2.87a.5.5 0 0 0 .62.62l2.87-.84a2 2 0 0 0 .85-.51z"/><circle cx="10" cy="7" r="4"/></symbol>
+</defs></svg>
+<div class="app">
+ <aside class="sb">
+  <div class="sb-top"><div class="lights"><i></i><i></i><i></i></div></div>
+  <div class="sb-brand"><span class="logo"><svg class="ic"><use href="#i-wallet"/></svg></span>云枢</div>
+  <div class="sb-qc"><a href="../visual-v5/settings.html#sources" class="btn btn-primary btn-sm grow"><svg class="ic"><use href="#i-upload"/></svg>导入账单</a><button class="btn btn-outline btn-icon btn-sm" data-tip="命令面板|⌘K 搜全部域，或直接执行动作"><svg class="ic"><use href="#i-command"/></svg></button></div>
+  <nav class="sb-nav">
+   <a href="../visual-v6/today.html"><svg class="ic"><use href="#i-sun"/></svg>今日</a>
+   <a href="../visual-v6/alerts.html"><svg class="ic"><use href="#i-siren"/></svg>异常<span class="badge badge-secondary">7</span></a>
+  </nav>
+  <div class="sb-label">钱 · 已经发生的</div>
+  <nav class="sb-nav">
+   <a href="../visual-v5/ledger.html"><svg class="ic"><use href="#i-receipt-text"/></svg>账本</a>
+   <a href="../visual-v5/review.html"><svg class="ic"><use href="#i-chart-column"/></svg>回顾</a>
+   <a href="../visual-v6/subs.html"><svg class="ic"><use href="#i-repeat"/></svg>订阅</a>
+  </nav>
+  <div class="sb-label">规划 · 还没发生的</div>
+  <nav class="sb-nav">
+   <a href="goals.html" data-nav="goals" class="on" aria-current="page"><svg class="ic"><use href="#i-target"/></svg><span class="ell">目标</span><span class="tag">演示</span></a>
+   <a href="timeline.html" data-nav="timeline"><svg class="ic"><use href="#i-chart-gantt"/></svg><span class="ell">时间轴</span><span class="tag">演示</span></a>
+   <a href="assets-liabilities.html" data-nav="assets"><svg class="ic"><use href="#i-scale"/></svg><span class="ell">资产负债</span><span class="tag">演示</span></a>
+   <a href="investment-plan.html" data-nav="invest"><svg class="ic"><use href="#i-layers"/></svg><span class="ell">配置</span><span class="tag">演示</span></a>
+  </nav>
+  <div class="sb-label">生活</div>
+  <nav class="sb-nav">
+   <a href="../visual-v6/body.html"><svg class="ic"><use href="#i-heart-pulse"/></svg>身体</a>
+   <a href="../visual-v6/devices.html"><svg class="ic"><use href="#i-server"/></svg>设备</a>
+  </nav>
+  <div class="sb-foot">
+   <div class="sb-note"><b><svg class="ic i12"><use href="#i-scale"/></svg>规划口径</b>计划不进任何已发生合计 · 倒推按 0% 收益 · 估值都标来源和时间</div>
+   <nav class="sb-nav"><a href="../visual-v5/settings.html"><svg class="ic"><use href="#i-settings-2"/></svg>设置</a></nav>
+  </div>
+ </aside>
+
+ <main class="inset">
+  <header class="hdr">
+   <button class="btn btn-ghost btn-icon btn-sm" data-tip="收起侧栏"><svg class="ic"><use href="#i-panel-left"/></svg></button><span class="sep"></span>
+   <div class="crumb"><a href="goals.html">目标</a><svg class="ic"><use href="#i-chevron-right"/></svg><span id="crumb"></span></div><span id="hdrBadge" style="margin-left:4px"></span>
+   <div class="hdr-r">
+    <div class="seg" data-seg="goal"><button data-v="trip">旅行</button><button data-v="house">买房</button><button data-v="car">买车</button></div>
+    <button class="btn btn-outline btn-sm" style="margin-left:8px"><svg class="ic"><use href="#i-pen-line"/></svg>编辑目标</button>
+   </div>
+  </header>
+  <div class="scroll"><div class="flow">
+<div class="banner"><svg class="ic"><use href="#i-triangle-alert"/></svg><div class="grow"><b>演示数据·非真实</b>　目标、余额、收入和贷款利率都是演示假设；公式是真的，拖动滑块会按 plan 里的倒推公式实时重算。</div></div>
+
+<section class="card"><div class="hero" id="hero"></div></section>
+
+<section class="card">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-calendar-range"/></svg><h2>预计达成 vs 死线</h2></div><span class="sm mf" id="tlSub"></span>
+  <div class="card-act" id="tlBadge"></div></div>
+ <div class="card-c"><div class="plot" data-chart="tl" data-opt='{}'></div>
+  <div class="legend" style="margin-top:10px"><span><svg width="12" height="12"><path class="g-flag" d="M2 12V1l8 3-8 3"/></svg>资金到位日</span><span><svg width="12" height="12"><path d="M2 12V1l8 3-8 3" style="fill:none;stroke:var(--foreground)" stroke-width="1.2"/></svg>死线</span><span><svg width="12" height="12"><path class="g-dia-ok" d="M6 0l6 6-6 6-6-6z"/></svg>预计达成（早于到位日）</span><span><svg width="12" height="12"><path class="g-dia-warn" d="M6 0l6 6-6 6-6-6z"/></svg>晚于到位日、没过死线</span><span><svg width="12" height="12"><path class="g-dia-late" d="M6 0l6 6-6 6-6-6z"/></svg>晚于死线</span><span><i class="lg-band"></i>你能接受的推迟</span></div></div>
+</section>
+
+<section class="card" id="sliderCard">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-sliders-horizontal"/></svg><h2>倒推：每月存多少</h2></div><span class="sm mf">拖动看预计达成日怎么变 · 方向键每次 ¥100 · 收益是假设，不是预测</span>
+  <div class="card-act"><button class="btn btn-outline btn-xs" id="reset"><svg class="ic i12"><use href="#i-rotate-ccw"/></svg>回到当前速度</button></div></div>
+ <div class="card-c" style="display:flex;flex-direction:column;gap:14px">
+  <div class="g32" style="align-items:start">
+   <div class="slider">
+    <div class="sl-top"><span class="sl-v" id="slv"></span><span class="mf sm">/ 月，从结余里存</span><span class="ml xs mf" id="slAuto"></span></div>
+    <input type="range" class="rng" id="pace" min="0" max="1000000" step="10000" value="0" aria-label="每月从结余里存多少（每格 100 元）">
+    <div class="ticks" id="ticks" style="height:10px"></div><div class="row" id="chips" style="gap:6px;flex-wrap:wrap"></div>
+   </div>
+   <div style="display:flex;flex-direction:column;gap:8px">
+    <div class="row" style="gap:8px;flex-wrap:wrap"><span class="xs mf fm">假设年化收益</span><div class="seg" data-seg="ret" id="retSeg"><button class="on" data-v="0">0% · 储蓄口径</button><button data-v="0.02">2%</button><button data-v="0.04">4%</button></div></div>
+    <div class="xs mf" id="retWhy" style="line-height:18px"></div>
+   </div>
+  </div>
+  <div class="outs">
+   <div><span>预计达成</span><b id="oDate"></b><em id="oDateS"></em></div>
+   <div><span>比资金到位日</span><b id="oLate"></b><em id="oLateS"></em></div>
+   <div><span>按期需要的年化</span><b id="oR"></b><em id="oRS"></em></div>
+   <div><span>这样存的话</span><b id="oTier" style="font-size:14px;line-height:26px"></b><em id="oTierS" style="white-space:normal;line-height:16px"></em></div>
+  </div>
+  <div class="plot" data-chart="acc" data-opt='{}'></div>
+  <div class="legend"><span><i class="lg-c1" style="height:3px!important"></i>按你拖的速度累计</span><span><i class="lg-ref" style="border-top-color:var(--c2)"></i>按「每月需存」累计</span><span><i class="lg-ref" style="border-top-color:var(--foreground)"></i>资金需求</span><span class="ml" id="accNote"></span></div>
+  <div class="note" id="other"></div>
+ </div>
+</section>
+
+<div class="g32">
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-coins"/></svg><h2>资金从哪来</h2></div><span class="sm mf">一分钱只属于一个目标；估值标来源与时间，过期不替你补</span></div>
+  <div class="card-c"><div id="srcBar"></div><div id="srcList" style="margin-top:8px"></div></div>
+ </section>
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf" id="rIcon"><use href="#i-landmark"/></svg><h2 id="rTitle">贷款与月供</h2></div><span class="sm mf" id="rSub"></span></div>
+  <div class="card-c" id="rBody"></div>
+ </section>
+</div>
+
+<div class="g2">
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-route"/></svg><h2>可行性依据与调整杠杆</h2></div><span class="sm mf">按你的收支和优先级算；每一条杠杆单独就能改结论，选哪条你定</span></div>
+  <div class="card-c" style="padding-top:8px"><div id="why" class="xs" style="display:flex;flex-direction:column;gap:4px;padding:6px 0 10px;border-bottom:1px solid var(--border)"></div><div class="lv" id="levers"></div></div>
+ </section>
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-shield-alert"/></svg><h2>风险提示</h2></div><span class="sm mf">算不进公式、但会改变结论的事</span></div>
+  <div class="card-c" style="padding-top:4px"><div class="risk" id="risk"></div></div>
+ </section>
+</div>
+  </div></div>
+ </main>
+</div>
+<script>
+/* == 云枢 v10 · 规划引擎（上）：时间、假设、演示数据 ==================================
+   演示数据·非真实。五页共用同一份数据、同一套公式：页面上的每个数字都从这里算，没有手写合计。
+   公式编号 G1–G12 / H1–H5 / I1–I4 与 design/plan-v10-goals.md 一一对应。
+   金额一律整数分（minor）。演示里利率乘除用 JS 双精度、结果按规则取整到分；
+   后端必须用定点十进制（plan §4.0），并用 plan §11 的验收向量对账。 */
+var Y = (function () {
+'use strict';
+var AS_OF = '2026-11-21', AS_OF_T = '2026-11-21 15:00', CDAY = 10;
+
+/* -- 日期：UTC 日序号，避免时区漂移；业务切日仍按北京时间（plan §4.0） -- */
+function p2(n) { return (n < 10 ? '0' : '') + n; }
+function dn(s) { return Date.UTC(+s.slice(0, 4), +s.slice(5, 7) - 1, +s.slice(8, 10)) / 864e5; }
+function ds(n) { return new Date(n * 864e5).toISOString().slice(0, 10); }
+function ym(s) { return s.slice(0, 7); }
+function addM(s, k) {
+  var y = +s.slice(0, 4), m = +s.slice(5, 7) - 1 + k, d = +s.slice(8, 10);
+  y += Math.floor(m / 12); m = ((m % 12) + 12) % 12;
+  var last = new Date(Date.UTC(y, m + 1, 0)).getUTCDate();
+  return y + '-' + p2(m + 1) + '-' + p2(Math.min(d, last));
+}
+var T0 = dn(AS_OF);
+/* G3 存入日序列：as_of 之后第一个「每月 10 日」起，每月一次 */
+var C0 = (function () { var s = AS_OF.slice(0, 8) + p2(CDAY); return dn(s) > T0 ? s : addM(s, 1); })();
+function cdates(until) { var r = [], s = C0; while (dn(s) <= dn(until)) { r.push(s); s = addM(s, 1); } return r; }
+function nC(until) { return cdates(until).length; }
+function monthsLate(a, b) { return (dn(a) - dn(b)) / 30.4375; } /* a 比 b 晚几个月；负 = 早 */
+function sum(a) { return a.reduce(function (t, x) { return t + (x || 0); }, 0); }
+
+/* -- 规划假设（都不是预测；界面上一律标「假设」） -- */
+var A = {
+  efMonths: 6,                  /* 应急金目标月数 */
+  buffer: 1.2,                  /* 「轻松」要求：可分配给它的钱 ≥ 每月需存 × 1.2 */
+  redLine: 0.08,                /* 所需年化 > 8%：不现实，不论期限 */
+  equityStress: 0.40,           /* 权益压力回撤假设：A 股宽基历史上多次 ≥ 40% */
+  drift: { abs: 5, rel: 0.25 }, /* 5/25 再平衡规则 */
+  /* I1 期限分桶：按距「资金到位日」的月数；区间是上下限，不是产品推荐 */
+  buckets: [
+    { id: 'cash', name: '现金', range: '6 个月内', lo: 0, hi: 6, cash: [80, 100], fixed: [0, 20], equity: [0, 0], loss: 0, ceil: 0, liq: 'T+0 / T+1',
+      why: '半年内要用的钱，任何回撤都来不及补；连短债的小幅波动也不该承担。只放活期、货币基金这类随取、几乎不波动的现金类。' },
+    { id: 'stable', name: '稳健', range: '6 个月–2 年', lo: 6, hi: 24, cash: [10, 40], fixed: [60, 90], equity: [0, 10], loss: 4, ceil: 0.02, liq: '≤ T+3',
+      why: '一两年内要用。固收类的回撤通常几个月能修复；权益最多 10%，按 40% 压力回撤算，整体最多亏约 4%，靠推迟一两个月能补回。' },
+    { id: 'balanced', name: '平衡', range: '2–5 年', lo: 24, hi: 60, cash: [5, 20], fixed: [50, 90], equity: [0, 30], loss: 12, ceil: 0.04, liq: '≤ T+7',
+      why: '有时间等一轮修复，但不够等一轮大熊市。权益上限 30% → 压力情形整体约亏 12%；下限是 0：存得够就不必冒险。' },
+    { id: 'growth', name: '成长', range: '5 年以上', lo: 60, hi: 1e9, cash: [0, 10], fixed: [20, 60], equity: [30, 70], loss: 28, ceil: 0.06, liq: '可锁定',
+      why: '五年以上，现金会被通胀慢慢吃掉，权益的长期回报才有机会兑现；上限 70% 对应压力情形约亏 28%，前提是你真的能五年不动它。' }
+  ],
+  /* H2–H5 红黄绿阈值（依据见 plan §6） */
+  th: {
+    debtRatio: { g: 0.50, r: 0.70 },  /* < 50% 绿 · 50–70% 黄 · ≥ 70% 红 */
+    dti:       { g: 0.30, r: 0.50 },  /* < 30% 绿 · 30–50% 黄 · ≥ 50% 红（税后到手收入） */
+    emergency: { g: 6, r: 3 },        /* ≥ 6 月绿 · 3–6 黄 · < 3 红 */
+    liquidity: { g: 2, r: 1 }         /* ≥ 2 绿 · 1–2 黄 · < 1 红 */
+  }
+};
+
+/* -- 收支画像（演示）：口径见 plan §4 G9 -- */
+var P = {
+  income: 2400000,        /* 月均税后到手收入：近 6 个完整月工资入账 */
+  incomeBasis: '近 6 个完整月工资入账均值',
+  expense: 960000,        /* 月均已确认支出（不含还本金、不含目标划拨），含房租 */
+  rent: 380000,           /* 房租：买房后的下一个月起从支出里去掉 */
+  housingAfter: 45000,    /* 买房后的物业与维修预留 */
+  expenseBasis: '近 6 个完整月已确认支出均值'
+};
+
+/* -- 资产（演示）：每一项都带估值来源与时间（H1 诚实底线） --
+   cls: cash 现金类 / fixed 固收类 / equity 权益类 / locked 锁定（公积金）/ use 自用（设备、车、房）
+   src: statement 对账单 · nav 基金净值 · amort 摊销余额 · model 折旧模型 · self 自估 · broker 中介 · appraisal 评估 */
+var ASSETS = [
+  { id: 'a1', name: '招行 · 活期', cls: 'cash', liq: 'T+0', mv: 2130000, src: 'statement', at: '2026-11-20', stale: 7, goal: null },
+  { id: 'a2', name: '货币基金 · 应急', cls: 'cash', liq: 'T+1', mv: 4500000, src: 'statement', at: '2026-11-20', stale: 7, goal: 'ef' },
+  { id: 'a3', name: '货币基金 · 旅行', cls: 'cash', liq: 'T+1', mv: 860000, src: 'statement', at: '2026-11-20', stale: 7, goal: 'trip' },
+  { id: 'a4', name: '定期存款 · 1 年', cls: 'fixed', liq: '2027-06-18 到期 · 提前支取损失利息', mv: 10000000, cost: 10000000, src: 'statement', at: '2026-11-01', stale: 45, goal: 'house' },
+  { id: 'a5', name: '短债基金 · 房', cls: 'fixed', liq: 'T+1', mv: 6000000, cost: 5920000, src: 'nav', at: '2026-11-20', stale: 3, goal: 'house' },
+  { id: 'a6', name: '宽基指数基金', cls: 'equity', liq: 'T+1', mv: 11640000, cost: 12000000, src: 'nav', at: '2026-11-20', stale: 3, goal: 'house' },
+  { id: 'a7', name: '住房公积金', cls: 'locked', liq: '仅购房 / 租房可提取', mv: 8800000, src: 'statement', at: '2026-09-30', stale: 45, goal: 'house', auto: 240000 },
+  { id: 'a8', name: '货币基金 · 车', cls: 'cash', liq: 'T+1', mv: 600000, src: 'statement', at: '2026-11-20', stale: 7, goal: 'car' },
+  { id: 'a9', name: '短债基金 · 车', cls: 'fixed', liq: 'T+1', mv: 2200000, cost: 2170000, src: 'nav', at: '2026-11-20', stale: 3, goal: 'car' },
+  { id: 'a10', name: 'MacBook Pro', cls: 'use', liq: '自用', price: 1499900, bought: '2026-08-15', life: 36, src: 'amort', goal: null, from: 'mac' },
+  { id: 'a11', name: '手机', cls: 'use', liq: '自用', price: 699900, bought: '2025-10-20', life: 24, src: 'amort', goal: null }
+];
+/* -- 负债（演示）：信用卡标「是否含未出账」；未接入的写「未接入」，不当 0 -- */
+var LIABS = [
+  { id: 'l1', name: '招行信用卡', type: 'card', billed: 432000, unbilled: 218000, unbilledKnown: true, due: '2026-12-08', note: '每月全额还款 · 免息' },
+  { id: 'l2', name: '花呗', type: 'bnpl', billed: 124000, unbilled: null, unbilledKnown: false, due: '2026-12-10', note: '本期账单；未出账未接入',
+    inst: { what: '耳机分期', orig: 180000, n: 12, fee: 0.006, first: '2026-05-10' } },
+  { id: 'l3', name: '京东白条', type: 'bnpl', linked: false, note: '未接入：不知道 ≠ 0' },
+  { id: 'l4', name: '消费贷 · 某银行', type: 'consumer', loan: { P: 2600000, ra: 0.058, n: 24, first: '2025-11-15' }, note: '等额本息 · 每月 15 日' }
+];
+
+/* -- 目标（演示）：字段定义见 plan §3.1 --
+   kind: one_time 一次性 · financed 首付+贷款 · recurring 周期性
+   flex: fixed 死线不能动 · soft 可晚 maxDelay 个月 · flexible 随时
+   pace: 当前速度；src=observed 近 3 个完整月实际划拨均值 / planned 你填的计划值（不足 3 个月时） */
+var GOALS = [
+  { id: 'trip', name: '春节前出游 · 2 人 7 天', short: '旅行', icon: 'plane', kind: 'one_time', cat: 'travel',
+    target: 1600000, extra: [], date: '2027-01-23', needBy: '2027-01-15', needWhy: '尾款与酒店在出发前一周付清',
+    flex: 'fixed', maxDelay: 0, rank: 1, risk: 'cash', cancellable: true, refundFee: 120000,
+    paid: [{ d: '2026-11-08', amt: 486000, what: '机票 2 张（已确认账目）' }],
+    pace: { v: 200000, src: 'planned' }, created: '2026-10-28', mix: { cash: 100, fixed: 0, equity: 0 } },
+  { id: 'house', name: '首套房 · 首付与税费', short: '买房', icon: 'house', kind: 'financed', cat: 'housing',
+    price: 220000000, down: 0.30, extra: [{ label: '契税与交易税费（估）', amt: 3000000 }, { label: '装修与家具预留', amt: 12000000 }],
+    loans: [{ name: '公积金贷款', P: 60000000, ra: 0.026, n: 360 }, { name: '商业贷款', P: 94000000, ra: 0.0305, n: 360 }],
+    date: '2029-11-30', needBy: '2029-10-31', needWhy: '网签前一个月首付与税费到位',
+    flex: 'soft', maxDelay: 6, rank: 2, risk: 'balanced', pace: { v: 900000, src: 'observed' }, created: '2025-12-01',
+    mix: { cash: 10, fixed: 65, equity: 25 }, family: { amt: 20000000, note: '父母口头说可以支持，未到账' } },
+  { id: 'car', name: '通勤用车 · 新能源', short: '买车', icon: 'car', kind: 'financed', cat: 'vehicle',
+    price: 15000000, down: 0.40, extra: [{ label: '购置税（新能源减半，估）', amt: 660000 }, { label: '首年保险与上牌', amt: 600000 }],
+    loans: [{ name: '车贷', P: 9000000, ra: 0.04, n: 36 }],
+    date: '2027-11-30', needBy: '2027-11-23', needWhy: '提车前一周付首付与税费',
+    flex: 'soft', maxDelay: 1, rank: 3, risk: 'stable', pace: { v: 150000, src: 'observed' }, created: '2026-06-01',
+    mix: { cash: 20, fixed: 80, equity: 0 }, dep: { y1: 0.20, after: 0.12 } }
+];
+var DONE = [{ id: 'mac', name: '换电脑', amt: 1499900, achieved: '2026-08-15', became: 'a10', note: '达成后转成「设备」资产，按 36 个月直线摊销' }];
+var G = {}; GOALS.forEach(function (g) { G[g.id] = g; });
+
+/* == 云枢 v10 · 规划引擎（下）：公式 ==================================================== */
+
+/* -- 估值：设备 = 摊销余额（按月直线、余数落在最后一期；不是二手价） -- */
+function monthsSince(a, b) {
+  var k = (+b.slice(0, 4) - +a.slice(0, 4)) * 12 + (+b.slice(5, 7) - +a.slice(5, 7));
+  if (+b.slice(8, 10) < +a.slice(8, 10)) k--; return Math.max(0, k);
+}
+function val(a, at) {
+  at = at || AS_OF;
+  if (a.src === 'amort') { if (dn(at) < dn(a.bought)) return 0; var k = Math.min(a.life, monthsSince(a.bought, at)), q = Math.floor(a.price / a.life); return k >= a.life ? 0 : a.price - q * k; }
+  return a.mv;
+}
+function staleDays(a) { return a.at ? T0 - dn(a.at) : null; }
+function isStale(a) { return a.stale != null && !!a.at && staleDays(a) > a.stale; }
+
+/* -- G7 月供（等额本息）、剩余本金、总利息；G8 分期实际年化（IRR） -- */
+function pmt(P, ra, n) { var i = ra / 12; if (!i) return Math.ceil(P / n); return Math.round(P * i / (1 - Math.pow(1 + i, -n))); }
+function loanBal(P, ra, n, k) { if (k >= n) return 0; var i = ra / 12, m = pmt(P, ra, n); if (!i) return Math.max(0, P - m * k); var f = Math.pow(1 + i, k); return Math.max(0, Math.round(P * f - m * (f - 1) / i)); }
+function interest(P, ra, n) { return pmt(P, ra, n) * n - P; }
+function epPmt1(P, ra, n) { return Math.round(P / n + P * ra / 12); } /* 等额本金首月 */
+function instApr(fee, n) { var pay = 1 / n + fee, lo = 1e-9, hi = 1; for (var k = 0; k < 100; k++) { var i = (lo + hi) / 2, pv = pay * (1 - Math.pow(1 + i, -n)) / i; if (pv > 1) lo = i; else hi = i; } return (lo + hi) / 2 * 12; }
+function paidCount(first, n, at) { var k = 0, s = first; while (k < n && dn(s) <= dn(at)) { k++; s = addM(s, 1); } return k; }
+
+/* -- 负债在某时刻的状态 -- */
+function liabAt(l, at) {
+  at = at || AS_OF;
+  var o = { id: l.id, name: l.name, type: l.type, note: l.note, linked: l.linked !== false, balance: 0, shortTerm: 0, pay: 0, left: 0, end: null, apr: null, src: l };
+  if (!o.linked) { o.balance = null; o.shortTerm = null; return o; }
+  if (l.type === 'card') { o.balance = l.billed + (l.unbilled || 0); o.shortTerm = o.balance; o.apr = 0; }
+  if (l.type === 'bnpl') {
+    o.balance = l.billed; o.apr = 0;
+    if (l.inst) { var I = l.inst, k = paidCount(I.first, I.n, at); o.instLeft = I.n - k; o.instPrin = I.orig - Math.floor(I.orig * k / I.n); o.instFee = Math.round(I.orig * I.fee) * (I.n - k);
+      o.instPay = Math.floor(I.orig / I.n) + Math.round(I.orig * I.fee); o.instApr = instApr(I.fee, I.n); o.end = addM(I.first, I.n - 1);
+      if (o.instLeft > 0) { o.balance += o.instPrin; o.pay = o.instPay; o.left = o.instLeft; } }
+    o.shortTerm = o.balance;
+  }
+  if (l.type === 'consumer') { var L = l.loan, kk = paidCount(L.first, L.n, at); o.balance = loanBal(L.P, L.ra, L.n, kk); o.pay = kk < L.n ? pmt(L.P, L.ra, L.n) : 0; o.left = L.n - kk; o.end = addM(L.first, L.n - 1); o.apr = L.ra; o.shortTerm = o.balance; }
+  return o;
+}
+function liabNow() { return LIABS.map(function (l) { return liabAt(l); }); }
+/* 某个月（存入日 d 所在月）要还的钱：现有负债 + 已买目标的贷款（购买次月起） */
+function debtIn(d, buys) {
+  var t = 0;
+  LIABS.forEach(function (l) {
+    var first = l.loan ? l.loan.first : l.inst ? l.inst.first : null, n = l.loan ? l.loan.n : l.inst ? l.inst.n : 0; if (!first) return;
+    var end = addM(first, n - 1), next = addM(first, paidCount(first, n, AS_OF));
+    if (ym(d) >= ym(next) && ym(d) <= ym(end)) t += l.loan ? pmt(l.loan.P, l.loan.ra, l.loan.n) : Math.floor(l.inst.orig / l.inst.n) + Math.round(l.inst.orig * l.inst.fee);
+  });
+  GOALS.forEach(function (g) { var b = buys && buys[g.id]; if (!b || !g.loans) return; var st = addM(b, 1);
+    g.loans.forEach(function (L) { var en = addM(st, L.n - 1); if (ym(d) >= ym(st) && ym(d) <= ym(en)) t += pmt(L.P, L.ra, L.n); }); });
+  return t;
+}
+function efNow() { var a = ASSETS.filter(function (x) { return x.cls === 'cash' && (!x.goal || x.goal === 'ef'); }); return { bal: sum(a.map(function (x) { return val(x); })), items: a }; }
+
+/* -- G1 资金需求 · G2 进度 -- */
+function gAssets(id) { return ASSETS.filter(function (a) { return a.goal === id; }); }
+function saved(g) { return sum(gAssets(g.id).map(function (a) { return val(a); })); }
+function autoIn(g) { return sum(gAssets(g.id).map(function (a) { return a.auto || 0; })); }
+function paidAmt(g) { return sum((g.paid || []).map(function (p) { return p.amt; })); }
+function downAmt(g) { return g.kind === 'financed' ? Math.round(g.price * g.down) : 0; }
+function loanTotal(g) { return g.kind === 'financed' ? g.price - downAmt(g) : 0; }
+function need(g) { return (g.kind === 'financed' ? downAmt(g) : g.target) + sum((g.extra || []).map(function (e) { return e.amt; })); }
+function progress(g) { var s = saved(g), p = paidAmt(g), n = need(g); return { saved: s, paid: p, total: s + p, need: n, remain: Math.max(0, n - s - p), pct: Math.min(1, (s + p) / n), auto: autoIn(g) }; }
+
+/* -- G4 每月需存（倒推）· G5 预计达成日 · G6 所需年化 -- */
+function rm(ra) { return Math.pow(1 + ra, 1 / 12) - 1; }  /* 规划收益：年化 → 月（复利等价） */
+function fv(S, c, n, ra) { var i = rm(ra); if (!i) return S + c * n; var f = Math.pow(1 + i, n); return S * f + c * (f - 1) / i; }
+function reqM(g, ra) {
+  ra = ra || 0; var n = nC(g.needBy), pr = progress(g), rest = pr.need - pr.paid;
+  if (n === 0) return { n: 0, pmt: null, lump: Math.max(0, rest - pr.saved) };
+  var i = rm(ra), f = i ? Math.pow(1 + i, n) : 1, ann = i ? (f - 1) / i : n, gap = rest - pr.saved * f - pr.auto * ann;
+  return { n: n, pmt: gap > 0 ? Math.ceil(gap / ann / 100) * 100 : 0, gap: gap };
+}
+function proj(g, pace, ra) {
+  var i = rm(ra || 0), pr = progress(g), bal = pr.saved, tgt = pr.need - pr.paid, c = pace + pr.auto;
+  if (bal >= tgt) return { date: AS_OF, k: 0 };
+  if (c <= 0 && !(i > 0 && bal > 0)) return { date: null, k: Infinity };
+  for (var k = 1; k <= 720; k++) { bal = bal * (1 + i) + c; if (bal >= tgt) return { date: addM(C0, k - 1), k: k }; }
+  return { date: null, k: Infinity };
+}
+function reqR(g, pace) {
+  var n = nC(g.needBy), pr = progress(g), c = pace + pr.auto, tgt = pr.need - pr.paid;
+  if (fv(pr.saved, c, n, 0) >= tgt) return 0; if (n === 0 || fv(pr.saved, c, n, 3) < tgt) return Infinity;
+  var lo = 0, hi = 3; for (var k = 0; k < 64; k++) { var m = (lo + hi) / 2; if (fv(pr.saved, c, n, m) >= tgt) hi = m; else lo = m; } return hi;
+}
+function reqRSeries(g, series) {
+  var pr = progress(g), tgt = pr.need - pr.paid, n = series.length;
+  function f(ra) { var i = rm(ra), v = pr.saved; for (var k = 0; k < n; k++) v = v * (1 + i) + series[k] + pr.auto; return v; }
+  if (f(0) >= tgt) return 0; if (n === 0 || f(3) < tgt) return Infinity;
+  var lo = 0, hi = 3; for (var j = 0; j < 64; j++) { var m = (lo + hi) / 2; if (f(m) >= tgt) hi = m; else lo = m; } return hi;
+}
+
+/* -- G9 可支配结余 -- */
+function surplusNow() { var debt = debtIn(C0, {}); return { income: P.income, expense: P.expense, debt: debt, v: P.income - P.expense - debt }; }
+
+/* -- G10 容量计划：逐月瀑布。0) 应急金补到 6 个月 → 1) 按优先级给「每月需存」→ 2) 剩余补给落后的目标 → 3) 还剩就是未分配 -- */
+function plan(order, opt) {
+  opt = opt || {}; var K = opt.months || 66, gs = order.map(function (id) { return G[id]; }), st = {}, buys = {}, months = [];
+  gs.forEach(function (g) { var pr = progress(g), rq = reqM(g); st[g.id] = { bal: pr.total, need: pr.need, req: rq.pmt || 0, auto: pr.auto, cum: 0, cumReq: 0, done: null, buy: null, alloc: [], hist: [], ratios: [] }; });
+  var efBal = efNow().bal, freeCum = 0;
+  for (var k = 0; k < K; k++) {
+    var d = addM(C0, k), exp = P.expense;
+    if (buys.house && ym(d) > ym(buys.house)) exp = exp - P.rent + P.housingAfter;
+    var debt = debtIn(d, buys), sur = P.income - exp - debt, avail = sur, row = { d: d, sur: sur, debt: debt, exp: exp, ef: 0, alloc: {}, free: 0 };
+    var efT = A.efMonths * (exp + debt), e = Math.max(0, Math.min(efT - efBal, avail)); efBal += e; avail -= e; row.ef = e; row.efBal = efBal; row.efT = efT;
+    gs.forEach(function (g) { var s = st[g.id]; row.alloc[g.id] = 0; if (s.done) return;
+      if (dn(d) <= dn(g.needBy)) { s.cumReq += s.req; if (s.req > 0) s.ratios.push(avail / s.req); }
+      var room = Math.max(0, s.need - s.bal - s.auto), a = Math.max(0, Math.min(s.req, room, avail)); row.alloc[g.id] = a; avail -= a; s.cum += a; });
+    gs.forEach(function (g) { var s = st[g.id]; if (s.done || avail <= 0) return;
+      var room = Math.max(0, s.need - s.bal - s.auto - row.alloc[g.id]), behind = dn(d) > dn(g.needBy) ? room : Math.max(0, s.cumReq - s.cum), a = Math.min(room, behind, avail);
+      if (a > 0) { row.alloc[g.id] += a; avail -= a; s.cum += a; } });
+    gs.forEach(function (g) { var s = st[g.id]; if (s.done) { s.hist.push(null); return; } s.bal += row.alloc[g.id] + s.auto; s.alloc.push(row.alloc[g.id]); s.hist.push(s.bal);
+      if (s.bal >= s.need) { s.done = d; s.buy = dn(d) > dn(g.needBy) ? d : g.needBy; buys[g.id] = s.buy; } });
+    row.free = avail; freeCum += avail; row.freeCum = freeCum; months.push(row);
+  }
+  gs.forEach(function (g) { var s = st[g.id]; s.avgRatio = s.ratios.length ? sum(s.ratios) / s.ratios.length : Infinity; s.minRatio = s.ratios.length ? Math.min.apply(null, s.ratios) : Infinity; });
+  return { order: order, months: months, st: st, buys: buys };
+}
+var PLANS = {};
+function planOf(key) {
+  var orders = { plan: ['trip', 'house', 'car'], carFirst: ['trip', 'car', 'house'], noCar: ['trip', 'house'] };
+  return PLANS[key] || (PLANS[key] = plan(orders[key]));
+}
+
+/* -- H1–H5 健康指标 -- */
+function tierLow(v, t) { return v < t.g ? 'g' : v < t.r ? 'y' : 'r'; }
+function tierHigh(v, t) { return v >= t.g ? 'g' : v >= t.r ? 'y' : 'r'; }
+function mk(x) {
+  x.netWorth = x.assets - x.liab; x.debtRatio = x.assets > 0 ? x.liab / x.assets : null; x.dti = x.debt / x.income;
+  x.emergency = x.liquid / x.outflow; x.liquidity = x.shortTerm > 0 ? x.liquid / x.shortTerm : Infinity;
+  x.tier = { debtRatio: tierLow(x.debtRatio, A.th.debtRatio), dti: tierLow(x.dti, A.th.dti), emergency: tierHigh(x.emergency, A.th.emergency), liquidity: tierHigh(x.liquidity, A.th.liquidity) };
+  var ts = [x.tier.debtRatio, x.tier.dti, x.tier.emergency, x.tier.liquidity]; x.worst = ts.indexOf('r') >= 0 ? 'r' : ts.indexOf('y') >= 0 ? 'y' : 'g'; return x;
+}
+function healthNow() {
+  var L = liabNow(), debt = debtIn(C0, {});
+  return mk({ d: AS_OF, assets: sum(ASSETS.map(function (a) { return val(a); })), liab: sum(L.map(function (o) { return o.balance || 0; })), debt: debt, income: P.income,
+    outflow: P.expense + debt, liquid: efNow().bal, shortTerm: sum(L.map(function (o) { return o.shortTerm || 0; })) });
+}
+function carValue(g, buy, at) { var m = Math.max(0, monthsSince(buy, at)); return m <= 12 ? Math.round(g.price * (1 - g.dep.y1 * m / 12)) : Math.round(g.price * (1 - g.dep.y1) * Math.pow(1 - g.dep.after, (m - 12) / 12)); }
+/* 估算 d（某个存入日）这一刻的指标：只算计划里会发生的购买、借款和储蓄；r=0，不含市值变动 */
+function healthAt(d, PL) {
+  var buys = {}; Object.keys(PL.buys).forEach(function (id) { if (dn(PL.buys[id]) < dn(d)) buys[id] = PL.buys[id]; });
+  var exp = P.expense; if (buys.house) exp = exp - P.rent + P.housingAfter;
+  var debt = debtIn(d, buys), idx = -1; PL.months.forEach(function (m, i) { if (dn(m.d) < dn(d)) idx = i; });
+  var row = idx >= 0 ? PL.months[idx] : null, liquid = row ? row.efBal + row.freeCum : efNow().bal, assets = liquid, liab = 0, st = 0;
+  GOALS.forEach(function (g) { var s = PL.st[g.id];
+    if (!s) { assets += saved(g); return; }
+    if (buys[g.id]) { if (g.cat === 'housing') assets += g.price; else if (g.cat === 'vehicle') assets += carValue(g, buys[g.id], d);
+      (g.loans || []).forEach(function (L) { liab += loanBal(L.P, L.ra, L.n, paidCount(addM(buys[g.id], 1), L.n, d)); }); return; }
+    var h = idx >= 0 ? s.hist[idx] : null; assets += (h == null ? progress(g).total : h) - paidAmt(g); });
+  ASSETS.filter(function (a) { return a.cls === 'use'; }).forEach(function (a) { assets += val(a, d); });
+  LIABS.forEach(function (l) { var o = liabAt(l, d); if (o.balance) { liab += o.balance; st += o.shortTerm; } });
+  return mk({ d: d, assets: assets, liab: liab, debt: debt, income: P.income, outflow: exp + debt, liquid: liquid, shortTerm: st });
+}
+function nextC(after) { var s = C0; while (dn(s) <= dn(after)) s = addM(s, 1); return s; }
+function healthAfter(id, PL) { PL = PL || planOf('plan'); var b = PL.buys[id]; return b ? healthAt(nextC(b), PL) : null; }
+
+/* -- I1 分桶 · I2 权益上限 · I3 偏离 · I4 降档日 -- */
+function monthsTo(g, at) { return monthsLate(g.needBy, at || AS_OF); }
+function bucketOf(g, at) { var m = monthsTo(g, at); for (var i = 0; i < A.buckets.length; i++) if (m >= A.buckets[i].lo && m < A.buckets[i].hi) return A.buckets[i]; return A.buckets[0]; }
+function mixNow(g) {
+  var as = gAssets(g.id), tot = sum(as.map(function (a) { return val(a); })), by = { cash: 0, fixed: 0, equity: 0, locked: 0 };
+  as.forEach(function (a) { by[a.cls] += val(a); });
+  return { tot: tot, by: by, pct: { cash: by.cash / tot * 100, fixed: by.fixed / tot * 100, equity: by.equity / tot * 100, locked: by.locked / tot * 100 } };
+}
+function eqCap(g) {
+  var b = bucketOf(g), pr = progress(g), rq = reqM(g).pmt || 0, budget = g.maxDelay * (rq + pr.auto), loss = pr.saved > 0 ? budget / (A.equityStress * pr.saved) * 100 : 0;
+  return { bucket: b.equity[1], loss: loss, cap: Math.min(b.equity[1], Math.floor(loss)), budget: budget, binds: Math.floor(loss) < b.equity[1] ? 'loss' : 'bucket' };
+}
+function drift(g) {
+  var m = mixNow(g), t = g.mix, out = [];
+  ['cash', 'fixed', 'equity'].forEach(function (c) { var act = c === 'fixed' ? m.pct.fixed + m.pct.locked : m.pct[c], d = act - t[c];
+    var trig = Math.abs(d) >= A.drift.abs || (t[c] > 0 && Math.abs(d) >= 1 && Math.abs(d) / t[c] >= A.drift.rel); out.push({ c: c, target: t[c], act: act, d: d, trig: trig }); });
+  return out;
+}
+function rebalance(g) {
+  var m = mixNow(g), t = g.mix.equity / 100, eq = m.by.equity, sell = Math.max(0, Math.round(eq - t * m.tot)), monthly = (reqM(g).pmt || 0) + autoIn(g);
+  var newMoney = t > 0 ? Math.max(0, eq / t - m.tot) : Infinity; return { sell: sell, newMoney: newMoney, months: monthly > 0 ? Math.ceil(newMoney / monthly) : Infinity };
+}
+function glide(g) { return [60, 24, 6].map(function (m) { var d = addM(g.needBy, -m); return { m: m, d: d, to: m === 60 ? 'balanced' : m === 24 ? 'stable' : 'cash' }; }).filter(function (x) { return dn(x.d) > T0; }); }
+
+/* -- G11 可行性三档（+ 数据不足）· G12 紧迫度 -- */
+var TIER = { easy: '轻松达成', adjust: '需调整', unreal: '不现实', insufficient: '数据不足' };
+var HN = { debtRatio: '负债率', dti: '月供收入比', emergency: '应急金', liquidity: '流动性比例' };
+function fmtH(k, v) { return k === 'emergency' ? v.toFixed(1) + ' 个月' : k === 'liquidity' ? (v === Infinity ? '∞' : v.toFixed(1)) : (v * 100).toFixed(1) + '%'; }
+function feas(g, PL) {
+  PL = PL || planOf('plan'); var s = PL.st[g.id], b = bucketOf(g), ceil = Math.min(b.ceil, A.redLine), n = nC(g.needBy);
+  var series = s.alloc.slice(0, n), rStar = reqRSeries(g, series), onTime = !!s.done && dn(s.done) <= dn(g.needBy), late = s.done ? monthsLate(s.done, g.needBy) : Infinity;
+  var post = g.kind === 'financed' ? healthAfter(g.id, PL) : null, why = [], tier;
+  var give = series.length ? Math.min.apply(null, series) : 0, avgGive = series.length ? sum(series) / series.length : 0;
+  if (onTime) {
+    if (s.avgRatio >= A.buffer) { tier = 'easy'; why.push('按优先级，每月能分给它的钱是需存的 ' + s.avgRatio.toFixed(1) + ' 倍'); }
+    else { tier = 'adjust'; why.push('能按期，但余量只有 ' + Math.round((s.avgRatio - 1) * 100) + '%（轻松要求 ≥ ' + Math.round((A.buffer - 1) * 100) + '%）：收入少一点或多一笔开销就会晚'); }
+  } else {
+    var byDelay = late <= g.maxDelay, byRet = rStar <= ceil;
+    tier = byDelay || byRet ? 'adjust' : 'unreal';
+    why.push('按优先级每月只能分到约 ' + Math.round(avgGive / 100) + ' 元，需 ' + Math.round((s.req || 0) / 100) + ' 元');
+    why.push(s.done ? '全靠储蓄最早 ' + s.done.slice(0, 7) + '，晚 ' + late.toFixed(1) + ' 个月（可接受 ' + g.maxDelay + ' 个月）' : '按现在的收支存不够');
+    why.push('要按期得靠 ' + (rStar === Infinity ? '> 300%' : (rStar * 100).toFixed(1) + '%') + ' 年化，' + b.name + '桶最多假设 ' + (ceil * 100).toFixed(0) + '%');
+  }
+  if (post) { var bad = []; ['debtRatio', 'dti', 'emergency', 'liquidity'].forEach(function (k) { if (post.tier[k] !== 'g') bad.push(HN[k] + ' ' + fmtH(k, post[k])); });
+    if (post.worst === 'r') { tier = 'unreal'; why.push('买后进红区：' + bad.join('、')); } else if (post.worst === 'y') { if (tier === 'easy') tier = 'adjust'; why.push('买后进黄区：' + bad.join('、')); } }
+  return { tier: tier, label: TIER[tier], onTime: onTime, late: late, rStar: rStar, ceil: ceil, minRatio: s.minRatio, avgRatio: s.avgRatio, done: s.done, buy: s.buy, post: post, why: why, bucket: b, give: give, avgGive: avgGive, req: s.req };
+}
+function urgency(g) { var pr = proj(g, g.pace.v), rem = dn(g.needBy) - T0; if (!pr.date) return -Infinity; return (dn(g.needBy) - dn(pr.date)) / rem; }
+/* 调整杠杆：每一条单独就能让目标回到按期（或说清代价），用户挑一条或组合；引擎只算，不替你选 */
+function levers(g, PL) {
+  PL = PL || planOf('plan'); var f = feas(g, PL), s = PL.st[g.id], n = nC(g.needBy), pr = progress(g), out = [], rq = s.req || 0;
+  var afford = pr.total + sum(s.alloc.slice(0, n)) + pr.auto * n, extra = sum((g.extra || []).map(function (e) { return e.amt; }));
+  if (f.tier === 'easy') return out;
+  var pj = proj(g, g.pace.v), lateP = pj.date ? monthsLate(pj.date, g.needBy) : Infinity;
+  if (g.pace.v < rq) out.push({ k: 'pace', t: '把速度提到需存', v: rq - g.pace.v, s: (g.pace.src === 'observed' ? '近 3 个月实际' : '你的计划') + ' ' + Math.round(g.pace.v / 100).toLocaleString('en-US') + ' 元/月，按这个速度' + (pj.date ? '晚 ' + lateP.toFixed(1) + ' 个月' : '达不成') + '；每月再多 ' + Math.round((rq - g.pace.v) / 100).toLocaleString('en-US') + ' 元就按期' });
+  if (!f.onTime) {
+    out.push({ k: 'more', t: '每月多存', v: Math.max(0, rq - Math.round(f.avgGive)), s: '需 ' + Math.round(rq / 100).toLocaleString('en-US') + ' 元/月，按现在的优先级平均只分到 ' + Math.round(f.avgGive / 100).toLocaleString('en-US') + ' 元' });
+    if (s.done) out.push({ k: 'delay', t: '推迟', v: s.done, s: '全靠储蓄最早 ' + s.done.slice(0, 7) + (f.late > g.maxDelay ? '，比你能接受的晚 ' + (f.late - g.maxDelay).toFixed(1) + ' 个月' : '，在你能接受的范围内') });
+  }
+  if (g.kind === 'financed' && !f.onTime) {
+    var dr = Math.floor((afford - extra) / g.price * 100) / 100, pr2 = Math.floor((afford - extra) / g.down / 1000000) * 1000000;
+    if (dr > 0 && dr < g.down) { var newLoan = g.price - Math.round(g.price * dr), mp = sum(g.loans.map(function (L) { return pmt(Math.round(L.P * newLoan / loanTotal(g)), L.ra, L.n); }));
+      out.push({ k: 'down', t: '降首付比例', v: dr, pay: mp, s: '首付 ' + Math.round(dr * 100) + '% 可按期；贷款 ' + (newLoan / 1e6).toFixed(1) + ' 万，月供约 ' + Math.round(mp / 100).toLocaleString('en-US') + ' 元（原 ' + Math.round(sum(g.loans.map(function (L) { return pmt(L.P, L.ra, L.n); })) / 100).toLocaleString('en-US') + ' 元）' }); }
+    out.push({ k: 'price', t: '降预算', v: pr2, s: '首付比例不变，总价 ≤ ' + (pr2 / 1e6).toFixed(0) + ' 万可按期' });
+  } else if (!f.onTime) out.push({ k: 'cut', t: '降目标', v: afford, s: '目标 ≤ ' + Math.floor(afford / 100).toLocaleString('en-US') + ' 元可按期' });
+  var idx = PL.order.indexOf(g.id);
+  if (!f.onTime && idx > 0) { var o2 = PL.order.slice(); o2.splice(idx, 1); o2.splice(idx - 1, 0, g.id); var Q = plan(o2), other = PL.order[idx - 1], qa = Q.st[g.id], qb = Q.st[other], ob = PL.st[other];
+    out.push({ k: 'swap', t: '排到「' + G[other].short + '」前面', v: o2, s: '它' + (qa.done && dn(qa.done) <= dn(g.needBy) ? '按期' : '仍晚') + '；' + G[other].short + (qb.done ? (dn(qb.done) <= dn(G[other].needBy) ? '仍按期，余量 ' + Math.round((qb.avgRatio - 1) * 100) + '%（原 ' + Math.round((ob.avgRatio - 1) * 100) + '%）' : '推迟到 ' + qb.done.slice(0, 7)) : '达不成') }); }
+  if (g.id === 'house' && PL.st.car) { var nc = planOf('noCar'), ha = healthAfter('house', nc), hb = f.post;
+    if (ha && hb) out.push({ k: 'nocar', t: '不买车（或买房后再买）', v: ha.dti, s: '买房后月供收入比 ' + (hb.dti * 100).toFixed(1) + '% → ' + (ha.dti * 100).toFixed(1) + '%，余量 ' + Math.round((f.avgRatio - 1) * 100) + '% → ' + Math.round((nc.st.house.avgRatio - 1) * 100) + '%' }); }
+  if (f.onTime && g.maxDelay > 0) { var g2 = Object.assign({}, g, { needBy: addM(g.needBy, g.maxDelay) }), r2 = reqM(g2).pmt;
+    out.push({ k: 'soft', t: '用掉你允许的 ' + g.maxDelay + ' 个月', v: r2, s: '资金到位日放到 ' + g2.needBy + '，每月需存降到 ' + Math.round(r2 / 100).toLocaleString('en-US') + ' 元' }); }
+  return out;
+}
+
+/* -- H1 净值历史（演示）：从今天的余额往回推 12 个月；每月拆成「存入 / 市值 / 折旧」 -- */
+function history() {
+  var ret = [0.018, -0.026, 0.031, -0.042, 0.009, 0.024, -0.011, 0.016, -0.007, 0.029, -0.019, -0.012];
+  var save = [1050000, 980000, 1120000, 1010000, 1090000, 940000, 1060000, 1130000, 1020000, 1080000, 1110000, 860000];
+  var cls = { cash: 0, fixed: 0, equity: 0, locked: 0 }; ASSETS.forEach(function (a) { if (cls[a.cls] != null) cls[a.cls] += val(a); });
+  var pts = [], cur = { cash: cls.cash, fixed: cls.fixed, equity: cls.equity, locked: cls.locked };
+  function snap(d, c, flags) { var use = sum(ASSETS.filter(function (a) { return a.cls === 'use'; }).map(function (a) { return val(a, d); }));
+    var liab = sum(LIABS.map(function (l) { var o = liabAt(l, d); return o.balance || 0; }));
+    var as = c.cash + c.fixed + c.equity + c.locked + use; return { d: d, cash: c.cash, fixed: c.fixed, equity: c.equity, locked: c.locked, use: use, assets: as, liab: liab, nw: as - liab, flags: flags || [] }; }
+  pts.push(snap(AS_OF, cur, ['公积金沿用 09-30 对账单（已过期）']));
+  var tot = { save: 0, mkt: 0, dep: 0 };
+  for (var j = 0; j < 12; j++) {
+    var d = ds(dn(addM('2026-11-01', -j)) - 1);  /* 2026-10-31, 09-30 … 2025-11-30 */
+    var sv = save[j], ce = Math.round(sv * 0.25), cf = Math.round(sv * 0.55), cc = sv - ce - cf, r = ret[j];
+    var eq0 = Math.round((cur.equity - ce) / (1 + r)), fx0 = Math.round((cur.fixed - cf) / 1.0016), lk0 = cur.locked - 240000, cs0 = cur.cash - cc;
+    if (d === '2026-07-31') cs0 += 1499900; /* 8 月买电脑：现金换成设备 */
+    var mkt = (cur.equity - ce - eq0) + (cur.fixed - cf - fx0) + 0;
+    tot.save += sv; tot.mkt += mkt;
+    cur = { cash: cs0, fixed: fx0, equity: eq0, locked: lk0 };
+    var fl = []; if (d === '2026-02-28') fl.push('指数基金净值缺 4 个交易日（春节），沿用节前净值'); if (d === '2026-06-30') fl.push('公积金对账单未更新，沿用 05-31');
+    pts.push(snap(d, cur, fl));
+  }
+  pts.reverse();
+  var first = pts[0], last = pts[pts.length - 1];
+  tot.dep = (first.use + 1499900) - last.use;  /* 期间设备账面减少（加回新买的电脑） */
+  tot.delta = last.nw - first.nw; tot.flow = tot.delta - tot.mkt + tot.dep; /* 结余（含公积金缴存、还掉的本金）= 变化 − 市值 + 折旧 */
+  return { pts: pts, tot: tot };
+}
+
+return {
+  AS_OF: AS_OF, AS_OF_T: AS_OF_T, C0: C0, A: A, P: P, ASSETS: ASSETS, LIABS: LIABS, GOALS: GOALS, G: G, DONE: DONE, TIER: TIER,
+  dn: dn, ds: ds, addM: addM, ym: ym, nC: nC, cdates: cdates, monthsLate: monthsLate, monthsTo: monthsTo, sum: sum,
+  val: val, staleDays: staleDays, isStale: isStale, pmt: pmt, loanBal: loanBal, interest: interest, epPmt1: epPmt1, instApr: instApr,
+  liabAt: liabAt, liabNow: liabNow, debtIn: debtIn, efNow: efNow, gAssets: gAssets, saved: saved, autoIn: autoIn, paidAmt: paidAmt,
+  downAmt: downAmt, loanTotal: loanTotal, need: need, progress: progress, reqM: reqM, proj: proj, reqR: reqR, reqRSeries: reqRSeries, fv: fv,
+  surplusNow: surplusNow, plan: plan, planOf: planOf, healthNow: healthNow, healthAt: healthAt, healthAfter: healthAfter, carValue: carValue,
+  bucketOf: bucketOf, HN: HN, fmtH: fmtH, mixNow: mixNow, eqCap: eqCap, drift: drift, rebalance: rebalance, glide: glide, feas: feas, urgency: urgency, levers: levers, history: history
+};
+})();
+
+/* == 云枢 v10 · 公共界面脚本：格式化、悬停提示、分段控件、图表渲染循环（逐字共用） == */
+var U = (function () {
+'use strict';
+function r1(v) { return Math.round(v * 10) / 10; }
+function yuan(f) { if (f == null || isNaN(f)) return '—'; var n = Math.round(f / 100); return (n < 0 ? '−' : '') + '¥' + Math.abs(n).toLocaleString('en-US'); }      /* 规划数字：到元 */
+function yuan2(f) { if (f == null) return '—'; return (f < 0 ? '−' : '') + '¥' + (Math.abs(f) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 }); } /* 账目：到分 */
+function wan(f, d) { return (f / 1e6).toFixed(d == null ? 1 : d).replace(/\.0+$/, '') + ' 万'; }
+function pct(v, d) { if (v == null || isNaN(v)) return '—'; if (v === Infinity) return '∞'; return (v * 100).toFixed(d == null ? 1 : d) + '%'; }
+function ymd(s) { return s ? s : '—'; }
+function ymz(s) { return s ? s.slice(0, 4) + ' 年 ' + (+s.slice(5, 7)) + ' 月' : '—'; }
+function md(s) { return s.slice(5); }
+function days(s) { return Y.dn(s) - Y.dn(Y.AS_OF); }
+function span(s) { var d = days(s); if (d < 0) return '已过 ' + (-d) + ' 天'; if (d <= 90) return d + ' 天'; var m = Math.round(d / 30.4375); if (m < 24) return m + ' 个月'; var y = Math.floor(m / 12), mm = m % 12; return y + ' 年' + (mm ? ' ' + mm + ' 个月' : ''); }
+function lateTxt(m, short) { if (m === Infinity || m == null) return '达不成'; var a = Math.abs(m); var t = a < 1 ? Math.round(a * 30.4375) + ' 天' : a.toFixed(1) + ' 个月'; return (m > 0 ? '晚 ' : '早 ') + t; }
+function esc(s) { return String(s).replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); }
+function tip(t) { return ' data-tip="' + esc(t) + '"'; }
+function ic(id, c) { return '<svg class="ic' + (c ? ' ' + c : '') + '"><use href="#i-' + id + '"/></svg>'; }
+function svg(W, H, s) { return '<svg width="' + W + '" height="' + H + '" viewBox="0 0 ' + W + ' ' + H + '">' + s + '</svg>'; }
+var TB = { easy: ['badge-positive', 'circle-check'], adjust: ['badge-warning', 'triangle-alert'], unreal: ['badge-destructive', 'octagon-alert'], insufficient: ['badge-dashed', 'circle-help'] };
+function tierBadge(t, extra) { var b = TB[t]; return '<span class="badge ' + b[0] + '"' + (extra || '') + '>' + ic(b[1]) + Y.TIER[t] + '</span>'; }
+var HT = { g: ['t-pos', '健康'], y: ['t-warn', '注意'], r: ['t-neg', '危险'] };
+var HB = { g: 'badge-positive', y: 'badge-warning', r: 'badge-destructive' };
+function hBadge(t) { return '<span class="badge ' + HB[t] + '">' + ic(t === 'g' ? 'circle-check' : t === 'y' ? 'triangle-alert' : 'octagon-alert') + HT[t][1] + '</span>'; }
+var SRC = { statement: '对账单', nav: '基金净值', amort: '摊销余额', model: '折旧模型', self: '自估', broker: '中介报价', appraisal: '评估报告', plan: '计划值' };
+function srcTag(a) { var st = Y.isStale(a), cls = a.src === 'self' ? ' self' : st ? ' stale' : ''; return '<span class="src' + cls + '"' + tip(SRC[a.src] + (a.at ? ' · ' + a.at : '') + '|' + (st ? '已 ' + Y.staleDays(a) + ' 天未更新，超过 ' + a.stale + ' 天视为过期；沿用最后一次的值，不替你补算' : a.src === 'amort' ? '按购入价 ÷ 使用月数直线摊销后的账面余额，不是二手价' : '在有效期内')) + '>' + (st ? ic('clock-alert', 'i12') : '') + SRC[a.src] + (a.at ? ' · ' + md(a.at) : '') + '</span>'; }
+var KIND = { one_time: '一次性', financed: '首付 + 贷款', recurring: '周期性' };
+var FLEX = { fixed: '死线不能动', soft: '可晚', flexible: '随时都行' };
+function flexTxt(g) { return g.flex === 'soft' ? '最多晚 ' + g.maxDelay + ' 个月' : FLEX[g.flex]; }
+
+/* 悬停提示：data-tip="标题|行2|行3" */
+var pop = document.createElement('div'); pop.className = 'popover';
+function place(x, y) { var r = pop.getBoundingClientRect(); pop.style.left = Math.max(8, Math.min(x + 14, innerWidth - r.width - 8)) + 'px'; pop.style.top = Math.min(y + 16, innerHeight - r.height - 8) + 'px'; }
+document.addEventListener('mousemove', function (e) {
+  var t = e.target, hit = t.closest && t.closest('[data-tip]');
+  if (!hit) { pop.classList.remove('on'); return; }
+  pop.innerHTML = hit.dataset.tip.split('|').map(function (l, i) { return i ? l : '<b>' + l + '</b>'; }).join('<br>');
+  pop.classList.add('on'); place(e.clientX, e.clientY);
+});
+/* 分段控件：.seg[data-seg=name] → SEG[name](value) */
+var SEG = {}, R = {};
+document.addEventListener('click', function (e) {
+  var b = e.target.closest && e.target.closest('.seg [data-v]'); if (!b) return; var g = b.closest('.seg');
+  g.querySelectorAll('[data-v]').forEach(function (x) { x.classList.toggle('on', x === b); x.setAttribute('aria-pressed', x === b); });
+  if (SEG[g.dataset.seg]) SEG[g.dataset.seg](b.dataset.v, g);
+});
+document.addEventListener('click', function (e) { var h = e.target.closest && e.target.closest('[data-href]'); if (h && !e.target.closest('a,button,input')) location.href = h.dataset.href; });
+function setSeg(name, v) { var g = document.querySelector('.seg[data-seg="' + name + '"]'); if (!g) return; g.querySelectorAll('[data-v]').forEach(function (x) { x.classList.toggle('on', x.dataset.v === v); }); }
+function render() { document.querySelectorAll('[data-chart]').forEach(function (el) { var o = JSON.parse(el.dataset.opt || '{}'); if (R[el.dataset.chart]) R[el.dataset.chart](el, o); }); }
+function fill(K) { document.querySelectorAll('[data-k]').forEach(function (el) { var v = K[el.dataset.k]; if (v != null) el.innerHTML = v; }); }
+function boot(page) {
+  document.body.appendChild(pop);
+  try { if (page) page(); render(); } catch (err) { console.error(err); throw err; }
+  var w = 0; new ResizeObserver(function () { if (innerWidth !== w) { w = innerWidth; render(); } }).observe(document.body);
+  window.__ready = true;
+}
+/* 进度环：已存（深）+ 已付（浅）；颜色永远中性，判定只看徽章 */
+function ring(pr, size) {
+  var r = 36, C = 2 * Math.PI * r, a = Math.min(1, pr.saved / pr.need), b = Math.min(1 - a, pr.paid / pr.need);
+  return '<div class="ring"' + tip('进度 ' + Math.round(pr.pct * 100) + '%|已存 ' + yuan(pr.saved) + (pr.paid ? ' · 已付 ' + yuan(pr.paid) : '') + '|资金需求 ' + yuan(pr.need)) + '><svg viewBox="0 0 84 84"><circle class="rt" cx="42" cy="42" r="' + r + '"/>' +
+    (b > 0 ? '<circle class="rpaid" cx="42" cy="42" r="' + r + '" stroke-dasharray="' + r1((a + b) * C) + ' ' + r1(C) + '"/>' : '') +
+    '<circle class="rp" cx="42" cy="42" r="' + r + '" stroke-dasharray="' + r1(a * C) + ' ' + r1(C) + '"/></svg><b>' + Math.round(pr.pct * 100) + '%<small>已完成</small></b></div>';
+}
+return { r1: r1, yuan: yuan, yuan2: yuan2, wan: wan, pct: pct, ymd: ymd, ymz: ymz, md: md, days: days, span: span, lateTxt: lateTxt, esc: esc, tip: tip, ic: ic, svg: svg,
+  tierBadge: tierBadge, hBadge: hBadge, HT: HT, SRC: SRC, srcTag: srcTag, KIND: KIND, flexTxt: flexTxt, SEG: SEG, R: R, setSeg: setSeg, render: render, fill: fill, boot: boot, ring: ring };
+})();
+</script>
+<script>
+(function () {
+var $ = function (id) { return document.getElementById(id); }, yuan = U.yuan, ic = U.ic, tip = U.tip, r1 = U.r1;
+var g, pr, rq, f, sur, avail, higher, lower, PACE, RET = 0, MAX, B, PJ, LATE;
+var SEV = { easy: 0, adjust: 1, unreal: 2 }, BYSEV = ['easy', 'adjust', 'unreal'];
+function worse(a, b) { return SEV[a] >= SEV[b] ? a : b; }
+function setup(id) {
+  g = Y.G[id] || Y.G.house; pr = Y.progress(g); rq = Y.reqM(g); f = Y.feas(g); sur = Y.surplusNow(); B = Y.bucketOf(g);
+  var order = Y.planOf('plan').order, i = order.indexOf(g.id);
+  higher = order.slice(0, i).map(function (x) { return Y.G[x]; }); lower = order.slice(i + 1).map(function (x) { return Y.G[x]; });
+  avail = sur.v - Y.sum(higher.map(function (h) { return Y.reqM(h).pmt; }));
+  MAX = Math.ceil(Math.max(rq.pmt, g.pace.v) * 1.8 / 500) * 500; PACE = g.pace.v; RET = 0;
+  U.setSeg('goal', g.id); U.setSeg('ret', '0');
+  document.querySelectorAll('#retSeg [data-v]').forEach(function (b) { var dis = +b.dataset.v > B.ceil + 1e-9; b.disabled = dis; b.style.opacity = dis ? .4 : 1; b.style.cursor = dis ? 'not-allowed' : ''; if (dis) b.dataset.tip = B.name + '桶不假设 ' + U.pct(+b.dataset.v, 0) + '|距资金到位 ' + Math.round(Y.monthsTo(g)) + ' 个月，规划最多假设 ' + U.pct(B.ceil, 0); else delete b.dataset.tip; });
+  var sl = $('pace'); sl.max = MAX; sl.value = PACE; PACE = +sl.value;
+}
+function hero() {
+  var ex = (g.extra || []).map(function (e) { return e.label.replace(/（.*）/, '') + ' ' + yuan(e.amt); });
+  $('crumb').textContent = g.short + ' · ' + g.name; $('hdrBadge').innerHTML = U.tierBadge(f.tier, tip('按你的收支和优先级：' + f.label + '|' + f.why.join('|')));
+  $('hero').innerHTML =
+    '<div><span class="k">' + ic('target', 'i12') + '资金需求</span><span class="v">' + yuan(pr.need) + '</span><span class="s">' + (g.kind === 'financed' ? '首付 ' + Math.round(g.down * 100) + '% ' + yuan(Y.downAmt(g)) + ' + ' + ex.join(' + ') + ' · 总价 ' + U.wan(g.price, 0) : '目标 ' + yuan(g.target) + ' · ' + U.KIND[g.kind] + (g.cancellable ? ' · 可取消' : '')) + '</span></div>' +
+    '<div><span class="k">' + ic('piggy-bank', 'i12') + '已存' + (pr.paid ? ' + 已付' : '') + '</span><span class="v">' + yuan(pr.total) + '</span><span class="s">完成 ' + Math.round(pr.pct * 100) + '%' + (pr.paid ? ' · 已存 ' + yuan(pr.saved) + ' · 已付 ' + yuan(pr.paid) : ' · ' + Y.gAssets(g.id).length + ' 个来源') + '</span></div>' +
+    '<div><span class="k">' + ic('hourglass', 'i12') + '还差</span><span class="v">' + yuan(pr.remain) + '</span><span class="s">资金到位 ' + g.needBy + ' · 还有 ' + U.span(g.needBy) + ' · 死线 ' + g.date + '</span></div>' +
+    '<div><span class="k">' + ic('calendar-clock', 'i12') + '每月需存 · 倒推</span><span class="v">' + yuan(rq.pmt) + '</span><span class="s">' + rq.n + ' 次存入（每月 10 日）· 按 0% 收益' + (pr.auto ? ' · 另有公积金 +' + yuan(pr.auto) + '/月自动' : '') + '</span></div>';
+  $('tlSub').textContent = '今天 ' + Y.AS_OF + ' → 资金到位 ' + g.needBy + '（' + g.needWhy + '）→ 死线 ' + g.date + (f.done ? ' · 按收支和优先级，全靠储蓄最早 ' + f.done : '');
+  $('slAuto').textContent = pr.auto ? '另有公积金 +' + yuan(pr.auto) + '/月自动进来' : '';
+}
+function ticks() {
+  var T = [[g.pace.v, g.pace.src === 'observed' ? '近 3 月实际' : '你的计划'], [rq.pmt, '每月需存'], [avail, '按优先级能分到'], [sur.v, '全部结余']].filter(function (t) { return t[0] >= 0 && t[0] <= MAX; });
+  T.sort(function (a, b) { return a[0] - b[0]; });
+  $('ticks').innerHTML = T.map(function (t, i) { return '<span data-set="' + t[0] + '" style="left:' + (t[0] / MAX * 100) + '%"' + tip(t[1] + ' ' + yuan(t[0]) + '|点一下把滑块放到这里') + '></span>'; }).join('');
+  $('chips').innerHTML = T.map(function (t) { return '<button class="chip" data-set="' + t[0] + '"' + tip('把滑块放到「' + t[1] + '」') + '>' + t[1] + ' <b>' + yuan(t[0]) + '</b></button>'; }).join('') + '<span class="xs mf" style="margin-left:4px">点一下直接跳过去</span>';
+}
+function verdict() {
+  PJ = Y.proj(g, PACE, RET); LATE = PJ.date ? Y.monthsLate(PJ.date, g.needBy) : Infinity;
+  var rs = Y.reqR(g, PACE), ceil = Math.min(B.ceil, Y.A.redLine), t, why;
+  if (LATE <= 0) { if (RET > 0 && Y.proj(g, PACE, 0).date && Y.monthsLate(Y.proj(g, PACE, 0).date, g.needBy) > 0) { t = 'adjust'; why = '要靠 ' + U.pct(RET, 0) + ' 的收益假设才按期'; }
+    else if (PACE >= rq.pmt * Y.A.buffer) { t = 'easy'; why = '比需存多 ' + Math.round((PACE / Math.max(1, rq.pmt) - 1) * 100) + '%，有余量'; }
+    else { t = 'adjust'; why = '按期，但余量不到 ' + Math.round((Y.A.buffer - 1) * 100) + '%'; } }
+  else if (LATE <= g.maxDelay) { t = 'adjust'; why = '晚 ' + LATE.toFixed(1) + ' 个月，在你能接受的 ' + g.maxDelay + ' 个月内'; }
+  else if (rs <= ceil) { t = 'adjust'; why = '要按期需 ' + U.pct(rs) + ' 年化，在' + B.name + '桶允许的 ' + U.pct(ceil, 0) + ' 内'; }
+  else { t = 'unreal'; why = g.flex === 'fixed' ? '死线不能动，又存不够' : '推迟超出 ' + g.maxDelay + ' 个月，收益也补不上'; }
+  if (PACE > sur.v) { t = worse(t, 'adjust'); why += '；超过全部结余，要压缩支出'; }
+  else if (PACE > avail) { t = worse(t, 'adjust'); why += '；超过按优先级能分到的，会挤占' + higher.map(function (h) { return h.short; }).join('、'); }
+  if (f.post) { if (f.post.worst === 'r') t = 'unreal'; else if (f.post.worst === 'y') { t = worse(t, 'adjust'); why += '；买后指标进黄区'; } }
+  return { t: t, why: why, rs: rs, ceil: ceil };
+}
+function update() {
+  var v = verdict(), sl = $('pace');
+  sl.style.setProperty('--p', (PACE / MAX * 100) + '%'); $('slv').textContent = yuan(PACE);
+  $('oDate').textContent = PJ.date || '达不成'; $('oDateS').textContent = PJ.date ? PJ.k + ' 次存入后' + (RET ? ' · 含 ' + U.pct(RET, 0) + ' 收益假设' : '') : '每月存入加自动来源 ≤ 0';
+  var lc = LATE <= 0 ? 't-pos' : PJ.date && Y.dn(PJ.date) <= Y.dn(g.date) ? 't-warn' : 't-neg';
+  $('oLate').className = lc; $('oLate').textContent = U.lateTxt(LATE);
+  $('oLateS').textContent = LATE <= 0 ? '死线 ' + g.date + ' 之前' : (LATE <= g.maxDelay ? '在你能接受的 ' + g.maxDelay + ' 个月内' : g.flex === 'fixed' ? '死线不能动' : '超出你能接受的 ' + g.maxDelay + ' 个月');
+  $('oR').className = v.rs === 0 ? '' : v.rs <= v.ceil ? 't-warn' : 't-neg';
+  $('oR').textContent = v.rs === 0 ? '不需要' : v.rs === Infinity ? '> 300%' : U.pct(v.rs);
+  $('oRS').textContent = v.rs === 0 ? '0% 收益也按期' : B.name + '桶最多假设 ' + U.pct(v.ceil, 0) + (v.rs > Y.A.redLine ? ' · 超过 8% 红线' : '');
+  $('oTier').innerHTML = U.tierBadge(v.t); $('oTierS').textContent = v.why; $('oTierS').title = v.why;
+  var b = $('tlBadge'); b.innerHTML = '<span class="badge ' + (LATE <= 0 ? 'badge-positive' : lc === 't-warn' ? 'badge-warning' : 'badge-destructive') + '">' + ic(LATE <= 0 ? 'circle-check' : 'clock-alert') + (PJ.date ? U.lateTxt(LATE) : '达不成') + '</span>';
+  var left = avail - PACE, parts = [];
+  if (PACE > avail && higher.length) parts.push('超出按优先级能分到的 ' + yuan(avail) + '，多出的 ' + yuan(PACE - avail) + ' 要从' + higher.map(function (h) { return '「' + h.short + '」'; }).join('') + '挪（它排在前面）');
+  lower.forEach(function (lg) { var lr = Y.reqM(lg).pmt, give = Math.max(0, Math.min(left, lr)), lp = Y.proj(lg, give); left -= give;
+    parts.push('「' + lg.short + '」每月剩 <b>' + yuan(give) + '</b>（需 ' + yuan(lr) + '）→ 预计 ' + (lp.date ? lp.date.slice(0, 7) + '，' + U.lateTxt(Y.monthsLate(lp.date, lg.needBy)) : '达不成')); });
+  $('other').innerHTML = ic('split') + '<span><b>对其他目标</b>　' + (parts.length ? parts.join('；') : '它排在最后，不影响别的目标') + '。本月可支配结余 ' + yuan(sur.v) + '。</span>';
+  U.R.tl($('tlPlot')); U.R.acc($('accPlot'));
+}
+/* 时间轴：今天 → 资金到位（实心旗）→ 死线（空心旗）；你能接受的推迟画浅带；预计达成画菱形，晚于到位日的一段标黄、晚于死线标红 */
+U.R.tl = function (el) {
+  if (!el || !g) return; el.id = 'tlPlot';
+  var W = Math.max(320, el.clientWidth), H = 92, y = 46, t0 = Y.dn(Y.AS_OF), tN = Y.dn(g.needBy), tD = Y.dn(g.date), tT = Y.dn(Y.addM(g.needBy, g.maxDelay)), cap = f.done ? Y.dn(f.done) : null;
+  var tP = PJ && PJ.date ? Y.dn(PJ.date) : null, end = Math.max(tD, tT, tP || 0, cap || 0), t1 = end + (end - t0) * 0.07, L = 12, Rr = 12;
+  function X(t) { return L + (Math.min(t, t1) - t0) / (t1 - t0) * (W - L - Rr); }
+  var s = '<line class="g-base" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + (y + .5) + '" y2="' + (y + .5) + '"/>';
+  var yr = +Y.AS_OF.slice(0, 4) + 1, span = (t1 - t0) / 30.4375;
+  if (span > 8) { for (; Y.dn(yr + '-01-01') < t1; yr++) { var xx = Math.round(X(Y.dn(yr + '-01-01'))) + .5; s += '<line class="g-vgrid" x1="' + xx + '" x2="' + xx + '" y1="' + (y - 20) + '" y2="' + (y + 20) + '"/><text class="g-ax" x="' + (xx + 4) + '" y="' + (H - 2) + '">' + yr + '</text>'; } }
+  else { var m = Y.addM(Y.AS_OF.slice(0, 8) + '01', 1); for (; Y.dn(m) < t1; m = Y.addM(m, 1)) { var xm = Math.round(X(Y.dn(m))) + .5; s += '<line class="g-vgrid" x1="' + xm + '" x2="' + xm + '" y1="' + (y - 20) + '" y2="' + (y + 20) + '"/><text class="g-ax" x="' + (xm + 4) + '" y="' + (H - 2) + '">' + (+m.slice(5, 7)) + '月</text>'; } }
+  if (g.maxDelay > 0) s += '<rect class="g-band3" x="' + r1(X(tN)) + '" y="' + (y - 14) + '" width="' + r1(X(tT) - X(tN)) + '" height="28" rx="3"' + tip('你能接受的推迟|资金到位日后 ' + g.maxDelay + ' 个月内（到 ' + Y.ds(tT) + '）') + '/>';
+  if (tP && tP > tN) { var xa = X(tN), xb = X(Math.min(tP, tD)); s += '<rect x="' + r1(xa) + '" y="' + (y - 5) + '" width="' + r1(Math.max(0, xb - xa)) + '" height="10" rx="2" style="fill:color-mix(in srgb,var(--state-warning) 18%,transparent);stroke:var(--state-warning)" stroke-width="1" stroke-dasharray="3 2"/>';
+    if (tP > tD) s += '<rect class="g-late" x="' + r1(X(tD)) + '" y="' + (y - 5) + '" width="' + r1(X(tP) - X(tD)) + '" height="10" rx="2"/>'; }
+  s += '<line x1="' + (L + .5) + '" x2="' + (L + .5) + '" y1="' + (y - 16) + '" y2="' + (y + 16) + '" style="stroke:var(--foreground)" stroke-width="1.5"/><text class="g-lbl" x="' + L + '" y="' + (y - 22) + '">今天</text>';
+  var xn = X(tN), xd = X(tD);
+  s += '<path class="g-flag" d="M' + r1(xn) + ' ' + (y + 10) + 'V' + (y - 14) + 'l8 3.5-8 3.5"' + tip('资金到位日 ' + g.needBy + '|' + g.needWhy) + '/><path d="M' + r1(xd) + ' ' + (y + 10) + 'V' + (y - 14) + 'l8 3.5-8 3.5" style="fill:var(--card);stroke:var(--foreground)" stroke-width="1.2"' + tip('死线 ' + g.date + '|' + U.flexTxt(g)) + '/>';
+  var close = xd - xn < 70;
+  s += '<text class="g-sub" x="' + r1(xn - 4) + '" y="' + (y + 26) + '" text-anchor="end">到位 ' + g.needBy.slice(2) + '</text><text class="g-sub" x="' + r1(xd + (close ? 4 : -4)) + '" y="' + (y + 26) + '" text-anchor="' + (close ? 'start' : 'end') + '">死线 ' + g.date.slice(2) + '</text>';
+  if (cap && (!tP || Math.abs(X(cap) - X(tP)) > 6) && Math.abs(X(cap) - X(tN)) > 90 && Math.abs(X(cap) - X(tD)) > 90) s += '<path d="M' + r1(X(cap)) + ' ' + (y - 6) + 'l6 6-6 6-6-6z" style="fill:var(--card);stroke:var(--foreground)" stroke-width="1.2"' + tip('全靠储蓄最早 ' + f.done + '|按你的收支和优先级，每月把能分到的都给它') + '/><text class="g-sub" x="' + r1(X(cap)) + '" y="' + (y + 40) + '" text-anchor="middle">容量最早 ' + f.done.slice(0, 7) + '</text>';
+  if (tP) { var cls = tP <= tN ? 'g-dia-ok' : tP <= tD ? 'g-dia-warn' : 'g-dia-late', xp = X(tP), anc = xp > W - 150 ? 'end' : xp < 150 ? 'start' : 'middle';
+    s += '<path class="' + cls + '" d="M' + r1(xp) + ' ' + (y - 8) + 'l8 8-8 8-8-8z"' + tip('预计达成 ' + PJ.date + '|每月 ' + yuan(PACE) + (pr.auto ? ' + 公积金 ' + yuan(pr.auto) : '') + (RET ? ' · ' + U.pct(RET, 0) + ' 收益假设' : '') + '|比资金到位日' + U.lateTxt(LATE)) + '/>';
+    s += '<text class="g-lbl" x="' + r1(xp) + '" y="' + (y - 16) + '" text-anchor="' + anc + '"' + (tP > tD ? ' style="fill:var(--state-negative)"' : '') + '>预计 ' + PJ.date + ' · ' + U.lateTxt(LATE) + '</text>'; }
+  else s += '<text class="g-lbl" x="' + (W - Rr) + '" y="' + (y - 16) + '" text-anchor="end" style="fill:var(--state-negative)">按这个速度达不成 →</text>';
+  el.innerHTML = U.svg(W, H, s);
+};
+/* 累计曲线：按你拖的速度（实线）vs 按「每月需存」（虚线）vs 资金需求（横虚线）；每次存入画一个台阶 */
+U.R.acc = function (el) {
+  if (!el || !g) return; el.id = 'accPlot';
+  var W = Math.max(320, el.clientWidth), H = 150, AX = 18, L = 64, Rr = 92, T = 12, i = Math.pow(1 + RET, 1 / 12) - 1, tgt = pr.need;
+  var K = Math.min(84, Math.max(Y.nC(Y.addM(g.needBy, g.maxDelay)), PJ && PJ.date ? PJ.k : 0, 3) + 2), mx = tgt * 1.08;
+  function X(k) { return L + k / K * (W - L - Rr); } function Yv(v) { return T + (1 - Math.min(v, mx) / mx) * (H - T); }
+  var s = '', a = pr.saved, b = pr.saved, pa = 'M' + X(0) + ' ' + r1(Yv(a + pr.paid)), pb = pa, hits = '', kN = Y.nC(g.needBy);
+  [0, tgt / 2].forEach(function (v, j) { var yy = Math.round(Yv(v)) + .5; s += '<line class="' + (j ? 'g-grid' : 'g-base') + '" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + yy + '" y2="' + yy + '"/><text class="g-ax num" x="' + (L - 8) + '" y="' + (yy + 4) + '" text-anchor="end">' + (j ? U.wan(v) : '0') + '</text>'; });
+  var yt = Math.round(Yv(tgt)) + .5; s += '<line class="g-need" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + yt + '" y2="' + yt + '"/><text class="g-lbl num" x="' + (W - Rr + 8) + '" y="' + (yt + 4) + '">需求 ' + U.wan(tgt) + '</text>';
+  var xN = Math.round(X(kN)) + .5; s += '<line class="g-now2" x1="' + xN + '" x2="' + xN + '" y1="' + T + '" y2="' + H + '"/><text class="g-now2t" x="' + (xN + 4) + '" y="' + (H - 4) + '">到位 ' + g.needBy.slice(2, 7) + '</text>';
+  for (var k = 1; k <= K; k++) { a = a * (1 + i) + PACE + pr.auto; b = b + rq.pmt + pr.auto; pa += 'H' + r1(X(k)) + 'V' + r1(Yv(a + pr.paid)); pb += 'L' + r1(X(k)) + ' ' + r1(Yv(Math.min(b, tgt) + pr.paid));
+    hits += '<rect class="g-hit" x="' + r1(X(k - .5)) + '" y="0" width="' + r1(X(1) - X(0)) + '" height="' + (H + AX) + '"' + tip(Y.addM(Y.C0, k - 1) + ' · 第 ' + k + ' 次存入|按你拖的速度累计 ' + yuan(a + pr.paid) + '|按每月需存累计 ' + yuan(Math.min(b, tgt) + pr.paid)) + '/>'; }
+  s += '<path class="g-lnp" style="stroke:var(--c2)" d="' + pb + '"/><path class="g-step" d="' + pa + '"/>';
+  if (PJ && PJ.date && PJ.k <= K) s += '<path class="' + (LATE <= 0 ? 'g-dia-ok' : Y.dn(PJ.date) <= Y.dn(g.date) ? 'g-dia-warn' : 'g-dia-late') + '" d="M' + r1(X(PJ.k)) + ' ' + (yt - 7) + 'l7 7-7 7-7-7z"/>';
+  if (Math.abs(Yv(a + pr.paid) - yt) > 16) s += '<text class="g-lbl num" x="' + (W - Rr + 8) + '" y="' + r1(Math.max(T + 10, Math.min(H - 20, Yv(a + pr.paid) + 4))) + '">' + U.wan(Math.min(a + pr.paid, mx)) + '</text>';
+  s += '<text class="g-ax" x="' + L + '" y="' + (H + 14) + '">' + Y.C0.slice(0, 7) + '</text><text class="g-ax" x="' + (W - Rr) + '" y="' + (H + 14) + '" text-anchor="end">' + Y.addM(Y.C0, K - 1).slice(0, 7) + '</text>';
+  el.innerHTML = U.svg(W, H + AX, s + hits);
+  $('accNote').textContent = '从已有 ' + U.wan(pr.total) + ' 开始 · 每格一次存入（每月 10 日）';
+};
+var CLS = { cash: ['现金类', 'var(--c3)'], fixed: ['固收类', 'var(--c2)'], equity: ['权益类', 'var(--c1)'], locked: ['锁定', 'var(--c2)'] };
+function sources() {
+  var as = Y.gAssets(g.id), segs = [], n = rq.n, fut = Math.max(0, pr.need - pr.total - pr.auto * n);
+  as.forEach(function (a) { segs.push([Y.val(a), CLS[a.cls][1], a.name + '|' + yuan(Y.val(a)) + ' · ' + CLS[a.cls][0] + '|' + U.SRC[a.src] + ' ' + (a.at || ''), a.cls === 'locked']); });
+  (g.paid || []).forEach(function (p) { segs.push([p.amt, 'var(--c3)', '已付 · ' + p.what + '|' + yuan(p.amt) + ' · ' + p.d + '|已经花掉，不会再增长', 'paid']); });
+  if (pr.auto) segs.push([pr.auto * n, 'none', '公积金未来缴存|' + n + ' × ' + yuan(pr.auto) + ' = ' + yuan(pr.auto * n) + '|自动进来，不占结余', 'fut2']);
+  segs.push([fut, 'none', '未来要存|' + n + ' 次 × 约 ' + yuan(rq.pmt) + ' = ' + yuan(fut) + '|这就是「每月需存」的来源', 'fut']);
+  var tot = pr.need, h = '<div class="wf-bar" style="height:22px">';
+  segs.forEach(function (sg) { if (sg[0] <= 0) return; var st = 'width:' + (sg[0] / tot * 100) + '%;';
+    st += sg[3] === true ? 'background:repeating-linear-gradient(135deg,var(--c2) 0 2px,transparent 2px 5px)' : sg[3] === 'paid' ? 'background:var(--c3);opacity:.55' : sg[3] === 'fut2' ? 'background:none;outline:1px dashed var(--c2);outline-offset:-2px' : sg[3] === 'fut' ? 'background:none;outline:1px dashed var(--ring);outline-offset:-2px' : 'background:' + sg[1];
+    h += '<i style="' + st + '"' + tip(sg[2]) + '></i>'; });
+  $('srcBar').innerHTML = h + '</div><div class="legend" style="margin-top:8px"><span><i class="lg-cs"></i>现金类</span><span><i class="lg-fx"></i>固收类</span><span><i class="lg-eq"></i>权益类</span><span><i class="lg-lk"></i>锁定（公积金）</span><span><i class="lg-dash"></i>未来要存</span><span class="ml">合计 = 资金需求 ' + yuan(tot) + '</span></div>';
+  var rows = as.map(function (a) { var v = Y.val(a), gain = a.cost != null ? v - a.cost : null;
+    return '<tr><td><div class="cell"><span class="sw" style="background:' + CLS[a.cls][1] + '"></span><div><div class="fm">' + a.name + '</div><div class="xs mf">' + CLS[a.cls][0] + ' · ' + a.liq + '</div></div></div></td><td class="r"><b class="num">' + yuan(v) + '</b>' + (gain ? '<div class="xs ' + (gain < 0 ? 't-neg' : 'mf') + '">' + (gain < 0 ? '浮亏 ' : '浮盈 ') + yuan(Math.abs(gain)) + '</div>' : '') + '</td><td>' + U.srcTag(a) + '</td></tr>'; });
+  (g.paid || []).forEach(function (p) { rows.push('<tr><td><div class="cell"><span class="sw" style="background:var(--c3);opacity:.55"></span><div><div class="fm">已付 · ' + p.what + '</div><div class="xs mf">' + p.d + ' · 进度里算「已付」</div></div></div></td><td class="r"><b class="num">' + yuan(p.amt) + '</b></td><td><span class="src">账本 · 已确认</span></td></tr>'); });
+  if (pr.auto) rows.push('<tr><td><div class="cell"><span class="sw" style="outline:1px dashed var(--c2)"></span><div><div class="fm">公积金未来缴存</div><div class="xs mf">' + n + ' 个月 × ' + yuan(pr.auto) + ' · 只能用于住房</div></div></div></td><td class="r num">' + yuan(pr.auto * n) + '</td><td><span class="src self">按缴存基数推</span></td></tr>');
+  rows.push('<tr><td><div class="cell"><span class="sw" style="outline:1px dashed var(--ring)"></span><div><div class="fm">未来 ' + n + ' 次存入</div><div class="xs mf">每月 10 日 · 每次约 ' + yuan(rq.pmt) + '</div></div></div></td><td class="r num">' + yuan(fut) + '</td><td><span class="src self">计划值</span></td></tr>');
+  if (g.family) rows.push('<tr><td><div class="cell"><span class="sw" style="border:1px dashed var(--ring)"></span><div><div class="fm mf">家人支持 · 不计入</div><div class="xs mf">' + g.family.note + '；到账后再算进来</div></div></div></td><td class="r num mf strike">' + yuan(g.family.amt) + '</td><td><span class="badge badge-dashed">承诺 ≠ 资产</span></td></tr>');
+  $('srcList').innerHTML = '<table class="tbl"><tbody>' + rows.join('') + '</tbody></table>';
+}
+function right() {
+  if (g.kind === 'financed') {
+    var P = Y.loanTotal(g), tp = 0, ti = 0, rows = g.loans.map(function (L) { var m = Y.pmt(L.P, L.ra, L.n), it = Y.interest(L.P, L.ra, L.n); tp += m; ti += it;
+      return '<tr><td><div class="fm">' + L.name + '</div><div class="xs mf">' + (L.ra * 100).toFixed(2) + '% · ' + (L.n / 12) + ' 年</div></td><td class="r num">' + U.wan(L.P) + '</td><td class="r num fm">' + yuan(m) + '</td><td class="r num mf">' + yuan(it) + '</td></tr>'; });
+    rows.push('<tr><td class="fm">合计</td><td class="r num fm">' + U.wan(P) + '</td><td class="r num fm">' + yuan(tp) + '</td><td class="r num fm">' + yuan(ti) + '</td></tr>');
+    var own = tp / Y.P.income, post = f.post, ep = Y.sum(g.loans.map(function (L) { return Y.epPmt1(L.P, L.ra, L.n); })), epI = Y.sum(g.loans.map(function (L) { return Math.round(L.P * L.ra / 12 * (L.n + 1) / 2); }));
+    $('rIcon').innerHTML = '<use href="#i-landmark"/>'; $('rTitle').textContent = '贷款与月供'; $('rSub').textContent = '等额本息 · 利率为演示假设，以银行审批为准';
+    var t = Y.A.th.dti, ot = own < t.g ? 'g' : own < t.r ? 'y' : 'r';
+    $('rBody').innerHTML = '<table class="tbl"><thead><tr><th>贷款 · 利率 · 期限</th><th class="r">本金</th><th class="r">月供</th><th class="r">总利息</th></tr></thead><tbody>' + rows.join('') + '</tbody></table>' +
+      '<div class="kvs" style="margin-top:14px"><div><span>只算这笔 · 月供收入比</span><b class="' + U.HT[ot][0] + '">' + U.pct(own) + '</b><span>月供 ' + yuan(tp) + ' ÷ 税后 ' + yuan(Y.P.income) + '</span></div>' +
+      (post ? '<div' + tip('买入后的下一个月|' + (post.debt > tp ? '加上计划里同时在还的其他贷款' : '没有其他贷款') + '|负债率 ' + U.pct(post.debtRatio) + ' · 应急金 ' + post.emergency.toFixed(1) + ' 个月') + '><span>买入后 · 含其他贷款</span><b class="' + U.HT[post.tier.dti][0] + '">' + U.pct(post.dti) + '</b><span>月供合计 ' + yuan(post.debt) + ' · 负债率 ' + U.pct(post.debtRatio) + '</span></div>' : '') +
+      '<div><span>换成等额本金</span><b>' + yuan(ep) + '</b><span>首月，逐月递减 · 总利息少 ' + yuan(ti - epI) + '</span></div></div>' +
+      (g.cat === 'vehicle' ? '<div class="note" style="margin-top:12px">' + ic('trending-down') + '<span><b>落地即损失</b>　购置税、保险、上牌 ' + yuan(Y.sum(g.extra.map(function (e) { return e.amt; }))) + ' 是花掉的钱，不是资产：买车当天净值就少这么多；第一年再按 ' + Math.round(g.dep.y1 * 100) + '% 折旧约 ' + yuan(g.price * g.dep.y1) + '（演示假设）。</span></div>' : '<div class="note" style="margin-top:12px">' + ic('percent') + '<span>商贷利率每上调 0.5 个百分点，月供多 <b>' + yuan(Y.sum(g.loans.map(function (L) { return L.name === '商业贷款' ? Y.pmt(L.P, L.ra + 0.005, L.n) - Y.pmt(L.P, L.ra, L.n) : 0; }))) + '</b>；公积金贷款额度和利率按所在城市规定。</span></div>');
+  } else {
+    var refund = pr.paid - (g.refundFee || 0);
+    $('rIcon').innerHTML = '<use href="#i-ticket"/>'; $('rTitle').textContent = '取消与退款'; $('rSub').textContent = '可取消的目标要知道「现在不去了，能拿回多少」';
+    $('rBody').innerHTML = '<div class="kvs"><div><span>已付</span><b>' + yuan(pr.paid) + '</b><span>' + g.paid.map(function (p) { return p.what; }).join('、') + '</span></div><div><span>现在取消 · 退票费</span><b class="t-neg">' + yuan(g.refundFee) + '</b><span>演示 · 以航司规则为准</span></div><div><span>能拿回</span><b>' + yuan(refund + pr.saved) + '</b><span>退款 ' + yuan(refund) + ' + 货基 ' + yuan(pr.saved) + '（T+1）</span></div></div>' +
+      '<div class="note" style="margin-top:12px">' + ic('info') + '<span>取消后，目标资金回到「未分配」，按优先级流向下一个目标；已付的退票费作为一笔已确认支出留在账本里。</span></div>';
+  }
+}
+function whyLev() {
+  $('why').innerHTML = '<div class="row" style="gap:8px;margin-bottom:2px">' + U.tierBadge(f.tier) + '<span class="mf">按你的收支（结余 ' + yuan(sur.v) + '/月）和优先级 ' + g.rank + '</span></div>' + f.why.map(function (w) { return '<div class="row" style="gap:6px;align-items:flex-start">' + ic('minus', 'i12 mf') + '<span>' + w + '</span></div>'; }).join('');
+  var lv = Y.levers(g);
+  $('levers').innerHTML = lv.length ? lv.map(function (l, i) { return '<div><span class="n">' + (i + 1) + '</span><div><b>' + l.t + '</b><span>' + l.s + '</span></div></div>'; }).join('') :
+    '<div><span class="n">' + ic('check', 'i12') + '</span><div><b>不需要调整</b><span>按' + (g.pace.src === 'planned' ? '你的计划' : '当前速度') + '每月 ' + yuan(g.pace.v) + '，' + Y.proj(g, g.pace.v).date + ' 存够，比资金到位日' + U.lateTxt(Y.monthsLate(Y.proj(g, g.pace.v).date, g.needBy)) + '</span></div></div>';
+}
+function risks() {
+  var R = [], eq = Y.mixNow(g);
+  if (g.id === 'house') {
+    var a7 = Y.ASSETS.filter(function (a) { return a.id === 'a7'; })[0], a6 = Y.ASSETS.filter(function (a) { return a.id === 'a6'; })[0], loss = Math.round(Y.val(a6) * Y.A.equityStress), months = loss / (rq.pmt + pr.auto);
+    var f2 = Y.feas(g), cut = f2.avgRatio * rq.pmt - Y.P.income * 0.1;
+    R.push(['landmark', 't-warn', '公积金什么时候能用', '公积金 ' + yuan(Y.val(a7)) + ' 算进了进度，但能不能付首付、什么时候到账看所在城市政策；有的城市要先付首付再提取，钱可能晚 1–2 个月到位。']);
+    R.push(['clock-alert', 't-warn', '估值过期', '公积金余额来自 ' + a7.at + ' 对账单（已 ' + Y.staleDays(a7) + ' 天，超过 ' + a7.stale + ' 天算过期）。之后的缴存（约 ' + yuan(pr.auto * 2) + '）云枢不替你补，等新对账单。']);
+    R.push(['trending-down', 't-warn', '权益波动', '宽基指数基金 ' + yuan(Y.val(a6)) + '（成本 ' + yuan(a6.cost) + '）占这个目标 ' + eq.pct.equity.toFixed(1) + '%，超过平衡桶上限 30%。按 40% 压力回撤可能少 ' + yuan(loss) + ' ≈ 推迟 ' + months.toFixed(1) + ' 个月。<a class="fg" style="text-decoration:underline;text-underline-offset:3px" href="investment-plan.html">去配置看再平衡</a>']);
+    R.push(['percent', 't-neu', '利率和政策', '月供按演示利率算；商贷随 LPR 调整，首付比例下限由政策决定（你选了 ' + Math.round(g.down * 100) + '%）。']);
+    R.push(['house', 't-neu', '房价', '按今天的总价 ' + U.wan(g.price, 0) + ' 算，没有假设涨跌；总价每变 10 万，首付约变 ' + yuan(100000 * g.down * 100) + '。']);
+    R.push(['wallet', 't-neu', '收入', '按近 6 个月均值不变，没假设涨薪。收入少 10%（' + yuan(Y.P.income * 0.1) + '/月）时，按优先级能分给它的钱只剩需存的 ' + (cut / rq.pmt * 100).toFixed(0) + '%。']);
+  } else if (g.id === 'car') {
+    var ha = Y.healthAfter('car');
+    R.push(['trending-down', 't-warn', '车是会贬值的自用资产', '净值里按折旧模型计入（第一年 ' + Math.round(g.dep.y1 * 100) + '%、之后每年 ' + Math.round(g.dep.after * 100) + '%，演示假设），但不算流动资产、不算应急金，也不能拿来抵其他目标。']);
+    R.push(['life-buoy', 't-warn', '应急金会被月供拉低', '买车后每月多 ' + yuan(Y.sum(g.loans.map(function (L) { return Y.pmt(L.P, L.ra, L.n); }))) + ' 月供，应急金从 ' + Y.healthNow().emergency.toFixed(1) + ' 个月掉到 ' + ha.emergency.toFixed(1) + ' 个月；计划会先补应急金，再分给买房。']);
+    R.push(['percent', 't-neu', '购置税和车价', '新能源购置税减半是按现行政策的演示估算，以提车时为准；车价按今天的报价，不假设降价。']);
+    R.push(['scale', 't-neu', '和买房抢钱', '排在买房后面时它分不到钱；排到前面它能按期，但买房的余量从 ' + Math.round((Y.feas(Y.G.house).avgRatio - 1) * 100) + '% 降到约 4%。<a class="fg" style="text-decoration:underline;text-underline-offset:3px" href="timeline.html#carFirst">去时间轴对比</a>']);
+  } else {
+    R.push(['calendar-clock', 't-warn', '出发日是硬死线', '晚了就不是这趟旅行了，所以没有「推迟」这条杠杆：只能多存或降预算。']);
+    R.push(['banknote', 't-neu', '只能放现金类', '两个月内要用，任何会波动的东西都不碰：货币基金 T+1 赎回，不假设收益。']);
+    R.push(['ticket', 't-neu', '可以取消', '现在取消要付退票费 ' + yuan(g.refundFee) + '（演示）；临近出发，可退的部分会越来越少。']);
+    R.push(['globe', 't-neu', '如果是境外游', '外币按出发前的汇率换，云枢不预测汇率；预算里留 5% 汇率余量更稳。']);
+  }
+  $('risk').innerHTML = R.map(function (r) { return '<div>' + ic(r[0], r[1]) + '<div><b class="fm">' + r[2] + '</b><span>' + r[3] + '</span></div></div>'; }).join('');
+}
+function all(id) { setup(id); hero(); ticks(); sources(); right(); whyLev(); risks(); update(); U.render(); }
+var sl = $('pace');
+sl.addEventListener('input', function () { PACE = +sl.value; update(); });
+['ticks', 'chips'].forEach(function (id) { $(id).addEventListener('click', function (e) { var t = e.target.closest('[data-set]'); if (!t) return; PACE = Math.round(+t.dataset.set / 10000) * 10000; sl.value = PACE; PACE = +sl.value; update(); }); });
+$('reset').addEventListener('click', function () { PACE = g.pace.v; sl.value = PACE; update(); });
+U.SEG.ret = function (v) { RET = +v; $('retWhy').innerHTML = retWhy(); update(); };
+function retWhy() { return '「' + B.name + '」桶（距资金到位 ' + Math.round(Y.monthsTo(g)) + ' 个月）规划最多假设 ' + U.pct(B.ceil, 0) + '，再高就是在赌行情。默认 0%：不假设收益，倒推最保守；选了收益，结论最多是「需调整」。'; }
+U.SEG.goal = function (v) { history.replaceState(null, '', '#' + v); all(v); $('retWhy').innerHTML = retWhy(); };
+window.addEventListener('hashchange', function () { all(location.hash.slice(1)); });
+U.boot(function () { all(location.hash.slice(1) || 'house'); $('retWhy').innerHTML = retWhy(); });
+})();
+</script>
+</body>
+</html>

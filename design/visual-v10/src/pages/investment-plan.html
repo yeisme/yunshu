@@ -1,0 +1,117 @@
+<!doctype html>
+<!-- 云枢 v10 · 配置：按「钱什么时候要用」分四个期限桶，只给资产类别区间与理由；当前 vs 建议偏离；再平衡与降档提醒 -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 配置 · v10</title>
+<!--@KIT_CSS-->
+</head>
+<body>
+<!--@SPRITE-->
+<div class="app">
+<!--@SIDEBAR:invest-->
+ <main class="inset">
+  <header class="hdr">
+   <button class="btn btn-ghost btn-icon btn-sm" data-tip="收起侧栏"><svg class="ic"><use href="#i-panel-left"/></svg></button><span class="sep"></span>
+   <h2>配置</h2><span class="xs mf sub">按钱什么时候要用分层 · 只给资产类别区间，不推荐产品 · 截至 <span data-k="asof"></span></span>
+   <div class="hdr-r"><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-sliders-horizontal"/></svg>调整目标配比</button></div>
+  </header>
+  <div class="scroll"><div class="flow">
+<div class="banner"><svg class="ic"><use href="#i-shield-alert"/></svg><div class="grow"><b>边界</b>　云枢只给资产类别（现金类 / 固收类 / 权益类）的区间和理由；不推荐具体基金或理财产品，不预测收益，也不承诺任何配置不亏损。区间是上下限，不是建议买什么。<b style="margin-left:8px">演示数据·非真实</b>　持仓与金额都是演示。</div></div>
+<section class="buckets" id="buckets"></section>
+<section class="card">
+ <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-git-compare"/></svg><h2>当前 vs 建议</h2></div><span class="sm mf">每个目标的钱单独看：期限决定它在哪个桶；偏离按 5/25 规则（差 5 个百分点，或差目标值的 25%）才提醒</span>
+  <div class="card-act"><span class="badge badge-warning" id="driftN"></span></div></div>
+ <div class="card-c" style="padding-top:4px" id="mix"></div>
+ <div class="legend" style="padding:0 24px 18px"><span><i class="lg-cs"></i>现金类</span><span><i class="lg-fx"></i>固收类</span><span><i class="lg-lk"></i>公积金（锁定，按固收算）</span><span><i class="lg-eq"></i>权益类</span><span><svg width="14" height="12"><path d="M7 1v10" style="stroke:var(--foreground)" stroke-width="2"/></svg>你的目标配比（权益）</span><span><svg width="14" height="12"><path d="M3 1h8M3 11h8M7 1v10" style="fill:none;stroke:var(--state-warning)" stroke-width="1.5"/></svg>权益上限</span></div>
+</section>
+<div class="g32">
+ <section class="card">
+  <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-arrow-down-to-line"/></svg><h2>下滑路径 · 买房</h2></div><span class="sm mf">越接近资金到位日，权益上限越低；你能接受的推迟决定了另一条上限，两条取低的</span></div>
+  <div class="card-c"><div class="plot" data-chart="glide" data-opt='{}'></div>
+   <div class="legend" style="margin-top:10px"><span><i style="height:2px!important;background:var(--c2)"></i>桶上限（按剩余期限）</span><span><i style="height:0!important;border-top:1.5px dashed var(--c2);border-radius:0!important;width:14px!important"></i>亏损预算上限</span><span><i style="height:3px!important;background:var(--foreground)"></i>实际生效的上限</span><span><i style="border-radius:50%;background:var(--state-warning)"></i>现在的权益占比</span></div></div>
+ </section>
+ <section class="card">
+  <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-bell"/></svg><h2>再平衡与降档提醒</h2></div><span class="sm mf">只提醒、不交易；先用新存进来的钱调，尽量不卖</span></div>
+  <div class="card-c" style="padding-top:4px"><div class="lv" id="reb"></div></div>
+ </section>
+</div>
+<section class="card">
+ <div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-list-checks"/></svg><h2>规则（云枢会做 / 不会做）</h2></div><span class="sm mf">配置是规划的一部分，不是投资建议</span></div>
+ <div class="card-c"><div class="kvs" id="rules"></div></div>
+</section>
+  </div></div>
+ </main>
+</div>
+<!--@KIT_JS-->
+<script>
+(function () {
+var $ = function (id) { return document.getElementById(id); }, yuan = U.yuan, ic = U.ic, tip = U.tip, r1 = U.r1;
+var ITEMS = [{ id: 'ef', name: '应急金', icon: 'life-buoy', bucket: Y.A.buckets[0], assets: Y.efNow().items, mix: { cash: 100, fixed: 0, equity: 0 }, cap: 0, sub: '随时要用 · 永远在现金桶' }].concat(Y.GOALS.map(function (g) {
+  return { id: g.id, g: g, name: g.short, icon: g.icon, bucket: Y.bucketOf(g), assets: Y.gAssets(g.id), mix: g.mix, cap: Y.eqCap(g).cap, capInfo: Y.eqCap(g), sub: '距资金到位 ' + Math.round(Y.monthsTo(g)) + ' 个月' }; }));
+function mixOf(as) { var t = Y.sum(as.map(function (a) { return Y.val(a); })), b = { cash: 0, fixed: 0, equity: 0, locked: 0 }; as.forEach(function (a) { b[a.cls] += Y.val(a); }); return { t: t, b: b, p: { cash: b.cash / t * 100, fixed: b.fixed / t * 100, locked: b.locked / t * 100, equity: b.equity / t * 100 } }; }
+function buckets() {
+  $('buckets').innerHTML = Y.A.buckets.map(function (b) {
+    var its = ITEMS.filter(function (x) { return x.bucket.id === b.id; });
+    var rg = [['现金类', b.cash, ''], ['固收类', b.fixed, ''], ['权益类', b.equity, 'eq']].map(function (r) { return '<div class="rg"><span class="mf">' + r[0] + '</span><div class="tr"' + tip(r[0] + ' ' + r[1][0] + '–' + r[1][1] + '%|' + (r[2] && r[1][1] === 0 ? '这一层不放权益' : '区间是上下限，不是推荐比例')) + '><i class="' + r[2] + '" style="left:' + r[1][0] + '%;width:' + Math.max(1.5, r[1][1] - r[1][0]) + '%"></i></div><span>' + (r[1][0] === r[1][1] ? r[1][0] + '%' : r[1][0] + '–' + r[1][1] + '%') + '</span></div>'; }).join('');
+    return '<div class="card bk"><div class="bk-h"><b>' + b.name + '<span class="badge badge-outline">' + b.range + '</span></b><span class="xs mf">流动性 ' + b.liq + ' · 亏损预算 ≤ ' + b.loss + '% · 规划最多假设 ' + (b.ceil * 100).toFixed(0) + '% 年化</span></div>' +
+      '<div class="bk-b">' + rg + '<div class="xs" style="line-height:18px;margin-top:4px">' + b.why + '</div></div>' +
+      '<div class="bk-f">' + (its.length ? its.map(function (x) { return '<span class="chip">' + ic(x.icon, 'i12') + x.name + ' <b>' + yuan(mixOf(x.assets).t) + '</b></span>'; }).join('') : '<span class="xs mf">现在没有目标在这一层（5 年以上的目标，比如养老，会在这里）</span>') + '</div></div>'; }).join('');
+}
+function mixRows() {
+  var n = 0;
+  $('mix').innerHTML = ITEMS.map(function (x) {
+    var m = mixOf(x.assets), W = 100, segs = '', acc = 0, eqAct = m.p.equity, fixAct = m.p.fixed + m.p.locked, drifts = [];
+    [['cash', 'var(--c3)', ''], ['fixed', 'var(--c2)', ''], ['locked', 'url(#hatch3)', ''], ['equity', 'var(--c1)', '']].forEach(function (c) { var w = m.p[c[0]]; if (w <= 0) return; segs += '<rect x="' + acc + '%" y="4" width="' + w + '%" height="14" style="fill:' + c[1] + '"' + tip({ cash: '现金类', fixed: '固收类', locked: '公积金', equity: '权益类' }[c[0]] + ' ' + w.toFixed(1) + '%|' + yuan(m.b[c[0]])) + '/>'; acc += w; });
+    var tE = 100 - x.mix.equity, cap = 100 - x.cap;
+    [['现金', m.p.cash, x.mix.cash], ['固收', fixAct, x.mix.fixed], ['权益', eqAct, x.mix.equity]].forEach(function (d) { var dd = d[1] - d[2]; if (Math.abs(dd) >= Y.A.drift.abs || (d[2] > 0 && Math.abs(dd) >= 1 && Math.abs(dd) / d[2] >= Y.A.drift.rel)) drifts.push(d[0] + ' ' + (dd > 0 ? '+' : '−') + Math.abs(dd).toFixed(1) + ' 个百分点'); });
+    var over = eqAct > x.cap + 0.05; if (drifts.length || over) n++;
+    var st = drifts.length || over ? '<span class="badge badge-warning">' + ic('triangle-alert') + (over ? '权益超上限' : '偏离') + '</span><span class="mf">' + drifts.join(' · ') + (over ? (drifts.length ? ' · ' : '') + '上限 ' + x.cap + '%' : '') + '</span>' : '<span class="badge badge-outline">' + ic('circle-check', 't-neu') + '在区间内</span><span class="mf">实际 ' + Math.round(m.p.cash) + ' / ' + Math.round(fixAct) + ' / ' + Math.round(eqAct) + '（现金 / 固收 / 权益）</span>';
+    var svg = '<svg width="100%" height="24" style="overflow:visible"><defs><pattern id="hatch3" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.6" height="4" style="fill:var(--c2)"/></pattern></defs><rect x="0" y="4" width="100%" height="14" rx="3" class="g-track"/>' + segs +
+      (x.mix.equity > 0 ? '<line x1="' + tE + '%" x2="' + tE + '%" y1="0" y2="22" class="g-tgt"' + tip('目标配比|现金 ' + x.mix.cash + '% · 固收 ' + x.mix.fixed + '% · 权益 ' + x.mix.equity + '%') + '/>' : '') +
+      (x.cap > 0 ? '<path d="M' + 0 + ' 0" /><line x1="' + cap + '%" x2="' + cap + '%" y1="-2" y2="24" style="stroke:var(--state-warning)" stroke-width="1.5" stroke-dasharray="3 2"' + tip('权益上限 ' + x.cap + '%|' + (x.capInfo ? (x.capInfo.binds === 'loss' ? '按你能接受的推迟算出的亏损预算更紧' : x.bucket.name + '桶上限') : '')) + '/>' : '') + '</svg>';
+    return '<div class="mixrow"><div class="nm"><span class="ico-box">' + ic(x.icon) + '</span><div class="t"><b>' + x.name + ' · ' + yuan(m.t) + '</b><span>' + x.bucket.name + '桶 · ' + x.sub + '</span></div></div><div>' + svg + '<div class="xs mf" style="margin-top:4px">目标配比 ' + x.mix.cash + ' / ' + x.mix.fixed + ' / ' + x.mix.equity + ' · 权益上限 ' + x.cap + '%' + (x.capInfo ? '（桶 ' + x.capInfo.bucket + '% · 亏损预算 ' + Math.floor(x.capInfo.loss) + '%）' : '') + '</div></div><div class="st">' + st + '</div></div>';
+  }).join('');
+  $('driftN').innerHTML = ic('triangle-alert') + n + ' 处要处理';
+}
+function reb() {
+  var h = Y.G.house, rb = Y.rebalance(h), m = Y.mixNow(h), gl = Y.glide(h), car = Y.G.car, cg = Y.glide(car), cm = Y.mixNow(car), PL = Y.planOf('plan');
+  var idx = 0; PL.months.forEach(function (r, i) { if (Y.dn(r.d) <= Y.dn(gl[0].d)) idx = i; }); var balAt = PL.st.house.hist[idx], eqMax = Math.round(balAt * 0.10);
+  var L = [
+    ['triangle-alert', 't-warn', '买房：权益 ' + m.pct.equity.toFixed(1) + '%，目标 ' + h.mix.equity + '%、上限 30%', '两种做法任选：卖出约 <b>' + yuan(rb.sell) + '</b> 权益换成现金类 / 固收类；或者接下来约 <b>' + rb.months + ' 个月</b>的新存款全放现金和固收，不卖也能回到 ' + h.mix.equity + '%。'],
+    ['triangle-alert', 't-warn', '买房：现金类 0%，目标 ' + h.mix.cash + '%', '定期 2027-06-18 到期后，本金先留在现金类；网签前要随时能付的钱不能全在 T+1 以上。'],
+    ['arrow-down-to-line', 't-neu', '买房：' + gl[0].d + ' 降到稳健桶（权益上限 10%）', '按计划那时这个目标约 ' + U.wan(balAt) + '，权益最多 ' + yuan(eqMax) + '；现在的 ' + yuan(m.by.equity) + ' 要在那之前逐步降下来。提前 1 个月提醒。'],
+    ['arrow-down-to-line', 't-neu', '买房：' + gl[1].d + ' 降到现金桶', '资金到位前 6 个月，首付和税费全部换成现金类；公积金按城市规则办提取。'],
+    ['arrow-down-to-line', 't-neu', '买车：' + cg[0].d + ' 进入现金桶', '短债 ' + yuan(cm.by.fixed) + ' 届时换成现金类（固收上限 20%）；现在 ' + Math.round(cm.pct.cash) + ' / ' + Math.round(cm.pct.fixed) + ' / 0 在稳健桶区间内。'],
+    ['circle-check', 't-neu', '旅行、应急金：在区间内', '都在现金类，不需要动。']];
+  $('reb').innerHTML = L.map(function (r, i) { return '<div><span class="n">' + ic(r[0], 'i12 ' + r[1]) + '</span><div><b>' + r[2] + '</b><span>' + r[3] + '</span></div></div>'; }).join('');
+  $('rules').innerHTML = [['repeat', '5/25 才提醒', '某类资产偏离目标 ≥ 5 个百分点，或偏离目标值的 25%，才提醒；小偏离不打扰。'],
+    ['calendar-clock', '每月存入日检查', '和划拨同一天检查一次；跨桶前 1 个月提醒降档。'],
+    ['piggy-bank', '先用新钱调', '新存进来的钱优先补低配的类别，尽量不卖出，少交费用、少择时。'],
+    ['ban', '不会做的', '不自动交易，不推荐具体产品，不预测收益，不承诺任何配置不亏；也不会为了让目标「可行」去调高收益假设。']].map(function (x) { return '<div><span class="row" style="gap:6px">' + ic(x[0], 'i12') + x[1] + '</span><b style="font-size:13px;font-weight:400;white-space:normal;line-height:19px">' + x[2] + '</b></div>'; }).join('');
+}
+/* 下滑路径：桶上限（阶梯）、亏损预算上限（随余额增长而下降）、两者取低 = 生效上限；现在的权益占比一个点 */
+U.R.glide = function (el) {
+  var g = Y.G.house, PL = Y.planOf('plan'), st = PL.st.house, W = Math.max(320, el.clientWidth), H = 180, AX = 18, L = 40, Rr = 96, T = 10, ymax = 60;
+  var t0 = Y.dn(Y.AS_OF), t1 = Y.dn(g.needBy), cap = Y.eqCap(g), req = st.req, au = Y.autoIn(g);
+  function X(t) { return L + (t - t0) / (t1 - t0) * (W - L - Rr); } function Yp(p) { return T + (1 - Math.min(p, ymax) / ymax) * (H - T); }
+  var s = ''; [0, 30, 60].forEach(function (v) { var yy = Math.round(Yp(v)) + .5; s += '<line class="' + (v ? 'g-grid' : 'g-base') + '" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + yy + '" y2="' + yy + '"/><text class="g-ax num" x="' + (L - 8) + '" y="' + (yy + 4) + '" text-anchor="end">' + v + '%</text>'; });
+  var gl = Y.glide(g), d24 = Y.dn(gl[0].d), d6 = Y.dn(gl[1].d);
+  var bk = 'M' + X(t0) + ' ' + Yp(30) + 'H' + r1(X(d24)) + 'V' + Yp(10) + 'H' + r1(X(d6)) + 'V' + Yp(0) + 'H' + r1(X(t1));
+  var lc = '', eff = '';
+  for (var k = 0; k <= st.hist.length; k++) { var d = k === 0 ? Y.AS_OF : Y.addM(Y.C0, k - 1); if (Y.dn(d) > t1) break; var bal = k === 0 ? Y.saved(g) : st.hist[k - 1] - Y.paidAmt(g); if (bal == null) break;
+    var lp = Math.min(ymax, g.maxDelay * (req + au) / (Y.A.equityStress * bal) * 100), bp = Y.dn(d) < d24 ? 30 : Y.dn(d) < d6 ? 10 : 0, x = r1(X(Y.dn(d)));
+    lc += (k ? 'L' : 'M') + x + ' ' + r1(Yp(lp)); eff += (k ? 'L' : 'M') + x + ' ' + r1(Yp(Math.min(lp, bp))); }
+  s += '<path d="' + bk + '" style="fill:none;stroke:var(--c2)" stroke-width="2"/><path d="' + lc + '" style="fill:none;stroke:var(--c2)" stroke-width="1.5" stroke-dasharray="4 3"/><path d="' + eff + '" style="fill:none;stroke:var(--foreground)" stroke-width="2.5" stroke-linejoin="round"/>';
+  var m = Y.mixNow(g); s += '<circle cx="' + X(t0) + '" cy="' + r1(Yp(m.pct.equity)) + '" r="5" style="fill:var(--state-warning);stroke:var(--card)" stroke-width="2"' + tip('现在 ' + m.pct.equity.toFixed(1) + '%|超过桶上限 30%|目标 ' + g.mix.equity + '%') + '/><text class="g-lbl" x="' + (X(t0) + 9) + '" y="' + r1(Yp(m.pct.equity) - 6) + '" style="fill:var(--state-warning)">现在 ' + m.pct.equity.toFixed(1) + '%</text>';
+  [[d24, '降到稳健 ' + gl[0].d.slice(2)], [d6, '降到现金 ' + gl[1].d.slice(2)]].forEach(function (z) { var xx = Math.round(X(z[0])) + .5; s += '<line class="g-vgrid" x1="' + xx + '" x2="' + xx + '" y1="' + T + '" y2="' + H + '"/><text class="g-sub" x="' + (xx + 4) + '" y="' + (Yp(30) - 6) + '">' + z[1] + '</text>'; });
+  s += '<text class="g-lbl" x="' + (W - Rr + 8) + '" y="' + (Yp(0) - 4) + '">到位 ' + g.needBy.slice(2) + '</text><text class="g-sub" x="' + (W - Rr + 8) + '" y="' + (Yp(0) + 12) + '">全部现金类</text>';
+  s += '<text class="g-ax" x="' + L + '" y="' + (H + 14) + '">今天</text><text class="g-ax" x="' + r1(X(Y.dn('2028-01-01'))) + '" y="' + (H + 14) + '" text-anchor="middle">2028</text><text class="g-ax" x="' + r1(X(Y.dn('2029-01-01'))) + '" y="' + (H + 14) + '" text-anchor="middle">2029</text>';
+  el.innerHTML = U.svg(W, H + AX, s);
+};
+U.boot(function () { U.fill({ asof: Y.AS_OF_T }); buckets(); mixRows(); reb(); });
+})();
+</script>
+</body>
+</html>

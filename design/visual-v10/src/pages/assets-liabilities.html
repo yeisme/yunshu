@@ -1,0 +1,131 @@
+<!doctype html>
+<!-- 云枢 v10 · 资产负债：净值曲线 + 四个健康指标（红黄绿）+ 资产构成（标估值来源与时间）+ 负债构成（标是否含未出账） -->
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>云枢 · 资产负债 · v10</title>
+<!--@KIT_CSS-->
+</head>
+<body>
+<!--@SPRITE-->
+<div class="app">
+<!--@SIDEBAR:assets-->
+ <main class="inset">
+  <header class="hdr">
+   <button class="btn btn-ghost btn-icon btn-sm" data-tip="收起侧栏"><svg class="ic"><use href="#i-panel-left"/></svg></button><span class="sep"></span>
+   <h2>资产负债</h2><span class="xs mf sub">净值 = 资产 − 负债 · 每个估值都标来源和时间 · 截至 <span data-k="asof"></span></span>
+   <div class="hdr-r"><button class="btn btn-outline btn-sm"><svg class="ic"><use href="#i-refresh-cw"/></svg>更新估值</button><button class="btn btn-primary btn-sm" style="margin-left:8px"><svg class="ic"><use href="#i-circle-plus"/></svg>添加资产或负债</button></div>
+  </header>
+  <div class="scroll"><div class="flow">
+<div class="banner"><svg class="ic"><use href="#i-triangle-alert"/></svg><div class="grow"><b>演示数据·非真实</b>　云枢还没有接入任何账户余额、基金净值或负债记录；下面的余额、估值、利率都是演示。规则是真的：缺估值显示「未接入」不当 0，过期估值标黄、不替你补。</div></div>
+<section class="kpis">
+ <div class="card kpi"><div class="card-h"><span class="sm mf">净值</span><span class="kpi-v" data-k="nw"></span><div class="card-act"><span class="badge badge-outline" data-k="nwD"></span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-scale"/></svg><span data-k="nwEq"></span></div><div class="mf">含 1 项过期估值（公积金）· 白条未接入</div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">资产</span><span class="kpi-v" data-k="as"></span><div class="card-act"><span class="badge badge-outline" data-k="asN"></span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-banknote"/></svg><span data-k="asLiq"></span></div><div class="mf" data-k="asRest"></div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">负债</span><span class="kpi-v" data-k="li"></span><div class="card-act"><span class="badge badge-warning"><svg class="ic"><use href="#i-circle-help"/></svg>1 项未接入</span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-credit-card"/></svg><span data-k="liCard"></span></div><div class="mf">花呗未出账未接入 · 白条未接入：不知道 ≠ 0</div></div></div>
+ <div class="card kpi"><div class="card-h"><span class="sm mf">近 12 个月净值变化</span><span class="kpi-v" data-k="d12"></span><div class="card-act"><span class="badge badge-outline">拆开看</span></div></div>
+  <div class="card-f"><div class="fm"><svg class="ic mf"><use href="#i-chart-line"/></svg><span data-k="d12a"></span></div><div class="mf" data-k="d12b"></div></div></div>
+</section>
+<section class="hm" id="hm"></section>
+<section class="card">
+ <div class="card-h"><div class="card-t"><svg class="ic i20 mf"><use href="#i-chart-line"/></svg><h2>净值曲线</h2></div><span class="sm mf">每月末一次快照 + 今天 · 上方是资产、下方是负债、折线是净值 · 空心点 = 那次有估值过期或缺失</span>
+  <div class="card-act"><span class="badge badge-outline">含过期估值 3 处</span></div></div>
+ <div class="card-c"><div class="plot" data-chart="nw" data-opt='{}'></div>
+  <div class="legend" style="margin-top:10px"><span><i class="lg-cs"></i>现金类</span><span><i class="lg-fx"></i>固收类</span><span><i class="lg-eq"></i>权益类</span><span><i class="lg-lk"></i>公积金</span><span><i style="border:1px solid var(--c2)"></i>自用（摊销余额）</span><span><i style="background:var(--c3);opacity:.6"></i>负债</span><span><i style="height:2px!important;background:var(--foreground)"></i>净值</span><span><i style="border-radius:50%;border:1.5px solid var(--foreground);background:var(--card)"></i>估值过期 / 缺失</span></div></div>
+</section>
+<div class="g2">
+ <section class="card"><div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-wallet"/></svg><h2>资产构成</h2></div><span class="sm mf">按能多快变成现金分组；「用途」= 划给了哪个目标，一分钱只属于一处</span></div>
+  <div class="card-c" style="padding:0 0 4px;overflow-x:auto"><table class="tbl" id="atbl"></table></div></section>
+ <section class="card"><div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-credit-card"/></svg><h2>负债构成</h2></div><span class="sm mf">余额含不含未出账要写明；分期手续费折成实际年化</span></div>
+  <div class="card-c" style="padding:0 0 4px;overflow-x:auto"><table class="tbl" id="ltbl"></table></div></section>
+</div>
+<section class="card"><div class="card-h bb"><div class="card-t"><svg class="ic i20 mf"><use href="#i-scale"/></svg><h2>车和房怎么算（立场）</h2></div><span class="sm mf">它们既是资产又会带来负债，口径不说清，净值就会骗人</span></div>
+ <div class="card-c"><div class="kvs" id="stance"></div></div></section>
+  </div></div>
+ </main>
+</div>
+<!--@KIT_JS-->
+<script>
+(function () {
+var $ = function (id) { return document.getElementById(id); }, yuan = U.yuan, ic = U.ic, tip = U.tip, r1 = U.r1;
+var H = Y.healthNow(), HC = Y.healthAfter('car'), HH = Y.healthAfter('house'), HI = Y.history(), L = Y.liabNow();
+var CL = { cash: '现金类', fixed: '固收类', equity: '权益类', locked: '锁定', use: '自用' }, SW = { cash: 'var(--c3)', fixed: 'var(--c2)', equity: 'var(--c1)' };
+function kpis() {
+  var by = {}; Y.ASSETS.forEach(function (a) { by[a.cls] = (by[a.cls] || 0) + Y.val(a); }), card = L[0];
+  U.fill({ asof: Y.AS_OF_T, nw: yuan(H.netWorth), nwD: '近 12 月 ' + (HI.tot.delta >= 0 ? '+' : '') + yuan(HI.tot.delta), nwEq: '资产 ' + yuan(H.assets) + ' − 负债 ' + yuan(H.liab),
+    as: yuan(H.assets), asN: Y.ASSETS.length + ' 项', asLiq: '随时能用 ' + yuan(by.cash) + '（现金类）', asRest: '固收 ' + yuan(by.fixed) + ' · 权益 ' + yuan(by.equity) + ' · 公积金 ' + yuan(by.locked) + ' · 自用 ' + yuan(by.use),
+    li: yuan(H.liab), liCard: '信用卡 ' + yuan(card.balance) + '，含未出账 ' + yuan(card.src.unbilled),
+    d12: (HI.tot.delta >= 0 ? '+' : '') + yuan(HI.tot.delta), d12a: '结余 +' + yuan(HI.tot.flow) + ' · 市值 ' + (HI.tot.mkt >= 0 ? '+' : '') + yuan(HI.tot.mkt), d12b: '设备折旧 −' + yuan(HI.tot.dep) + ' · 「结余」含公积金缴存和还掉的本金' });
+}
+var M = [
+  { k: 'debtRatio', n: '负债率', f: '负债 ÷ 资产', max: 1, ticks: [0.5, 0.7], low: true, fmt: function (v) { return U.pct(v); }, th: '< 50% 健康 · 50–70% 注意 · ≥ 70% 危险', why: '金融理财师教材的负债比率参考上限是 50%；到 70% 时，资产跌 30% 净值就归零', icon: 'scale' },
+  { k: 'dti', n: '月供收入比', f: '每月要还的钱 ÷ 税后到手收入', max: 0.8, ticks: [0.3, 0.5], low: true, fmt: function (v) { return U.pct(v); }, th: '< 30% 健康 · 30–50% 注意 · ≥ 50% 危险', why: '28/36 规则的住房线约 30%；50% 是房贷监管指引里「月房产支出与收入比」的上限，是银行能借给你的极限，不是健康线', icon: 'calendar-clock' },
+  { k: 'emergency', n: '应急金', f: '未划给目标的现金类 ÷ 每月开销与月供', max: 12, ticks: [3, 6], low: false, fmt: function (v) { return v.toFixed(1) + ' 个月'; }, th: '≥ 6 个月健康 · 3–6 注意 · < 3 危险', why: '理财教材的流动性比率参考 3–6 个月；单一收入来源取上限 6 个月', icon: 'life-buoy' },
+  { k: 'liquidity', n: '流动性比例', f: '未划给目标的现金类 ÷ 短期负债（信用卡、花呗白条、消费贷）', max: 4, ticks: [1, 2], low: false, fmt: function (v) { return v === Infinity ? '无短期负债' : v.toFixed(1) + ' 倍'; }, th: '≥ 2 倍健康 · 1–2 注意 · < 1 危险', why: '借用流动比率 2:1 的经验值；低于 1 说明手上的钱还不清短期债，往往在滚动借', icon: 'droplet' }];
+function gauge(m, v, t) {
+  var W = 240, H = 30, X = function (x) { return 4 + Math.min(1, Math.max(0, x / m.max)) * (W - 8); }, s = '<rect class="g-track" x="4" y="9" width="' + (W - 8) + '" height="6" rx="3"/>';
+  m.ticks.forEach(function (x) { var xx = Math.round(X(x)) + .5; s += '<line x1="' + xx + '" x2="' + xx + '" y1="5" y2="19" style="stroke:var(--ring)"/><text class="g-ax" x="' + xx + '" y="30" text-anchor="middle" style="font-size:10px">' + (m.k === 'emergency' ? x + ' 月' : m.k === 'liquidity' ? x + ' 倍' : Math.round(x * 100) + '%') + '</text>'; });
+  var zones = m.low ? ['健康', '注意', '危险'] : ['危险', '注意', '健康'], b = [0].concat(m.ticks).concat([m.max]);
+  zones.forEach(function (z, i) { s += '<text class="g-sub" x="' + r1((X(b[i]) + X(b[i + 1])) / 2) + '" y="3" text-anchor="middle" style="font-size:9px;dominant-baseline:hanging">' + z + '</text>'; });
+  var col = t === 'g' ? 'var(--state-positive)' : t === 'y' ? 'var(--state-warning)' : 'var(--state-negative)';
+  s += '<circle cx="' + r1(X(v === Infinity ? m.max : v)) + '" cy="12" r="6" style="fill:' + col + ';stroke:var(--card)" stroke-width="2"/>';
+  return '<svg width="100%" height="' + (H + 4) + '" viewBox="0 0 ' + W + ' ' + (H + 4) + '" preserveAspectRatio="none" style="overflow:visible">' + s + '</svg>';
+}
+function health() {
+  $('hm').innerHTML = M.map(function (m) { var v = H[m.k], t = H.tier[m.k];
+    var after = [['现在', H], ['买车后 ' + (HC ? HC.d.slice(2, 7) : ''), HC], ['买房后 ' + (HH ? HH.d.slice(2, 7) : ''), HH]].map(function (a) { var x = a[1]; return '<div' + tip(a[0] + '|' + m.n + ' ' + (x ? m.fmt(x[m.k]) : '—') + '|按「当前顺序」计划推算，不含市值变动') + '><span>' + a[0] + '</span><b><i class="tdot td-' + (x ? x.tier[m.k] : 'g') + '"></i>' + (x ? m.fmt(x[m.k]) : '—') + '</b></div>'; }).join('');
+    return '<div class="card"><div class="card-h"><div class="card-t">' + ic(m.icon, 'mf') + '<span class="fm">' + m.n + '</span></div><span class="xs mf">' + m.f + '</span><div class="card-act">' + U.hBadge(t) + '</div></div>' +
+      '<div class="card-c"><div class="hm-v"><b class="' + U.HT[t][0] + '">' + m.fmt(v) + '</b></div><div class="gauge">' + gauge(m, v, t) + '</div><div class="hm-th"' + tip('依据|' + m.why) + '>' + m.th + ' ' + ic('info', 'i12') + '</div>' +
+      '<div class="hm-after">' + after + '</div></div></div>'; }).join('');
+}
+U.R.nw = function (el) {
+  var P = HI.pts, W = Math.max(400, el.clientWidth), H = 230, AX = 20, L = 56, Rr = 110, T = 10, n = P.length, cw = (W - L - Rr) / n, bw = Math.min(34, cw * .56);
+  var mx = Math.max.apply(null, P.map(function (p) { return p.assets; })) * 1.06, mn = Math.max.apply(null, P.map(function (p) { return p.liab; })) * 1.6, z = T + (H - T) * mx / (mx + mn);
+  function Yv(v) { return z - v / mx * (z - T); } function Yl(v) { return z + v / mn * (H - z); }
+  var s = '<defs><pattern id="hatch2" width="4" height="4" patternUnits="userSpaceOnUse" patternTransform="rotate(45)"><rect width="1.5" height="4" style="fill:var(--c2)"/></pattern></defs>';
+  [0, 250000, 500000].forEach(function (yuanV) { var v = yuanV * 100; if (v > mx) return; var yy = Math.round(Yv(v)) + .5; s += '<line class="' + (v ? 'g-grid' : 'g-base') + '" x1="' + L + '" x2="' + (W - Rr) + '" y1="' + yy + '" y2="' + yy + '"/><text class="g-ax num" x="' + (L - 8) + '" y="' + (yy + 4) + '" text-anchor="end">' + (v ? U.wan(v, 0) : '0') + '</text>'; });
+  var line = '', dots = '';
+  P.forEach(function (p, i) { var x = L + cw * i + (cw - bw) / 2, y0 = z;
+    [['cash', 'var(--c3)'], ['fixed', 'var(--c2)'], ['equity', 'var(--c1)'], ['locked', 'url(#hatch2)'], ['use', 'none']].forEach(function (c) { var h = p[c[0]] / mx * (z - T); if (h <= 0) return; y0 -= h;
+      s += '<rect x="' + r1(x) + '" y="' + r1(y0) + '" width="' + r1(bw) + '" height="' + r1(h) + '" style="fill:' + c[1] + ';opacity:' + (c[0] === 'use' ? 1 : .55) + (c[0] === 'use' ? ';stroke:var(--c2)' : '') + '"/>'; });
+    s += '<rect x="' + r1(x) + '" y="' + r1(z + 1) + '" width="' + r1(bw) + '" height="' + r1(Yl(p.liab) - z) + '" rx="1" style="fill:var(--c3);opacity:.6"/>';
+    var cx = r1(L + cw * i + cw / 2), cy = r1(Yv(p.nw)); line += (i ? 'L' : 'M') + cx + ' ' + cy;
+    dots += '<circle cx="' + cx + '" cy="' + cy + '" r="' + (p.flags.length ? 4 : 3) + '" style="fill:' + (p.flags.length ? 'var(--card)' : 'var(--foreground)') + ';stroke:var(--foreground)" stroke-width="1.5"/>';
+    var lbl = i === n - 1 ? '今天' : (+p.d.slice(5, 7)) + '月'; if (i % 2 === 0 || i === n - 1) s += '<text class="g-ax" x="' + cx + '" y="' + (H + 15) + '" text-anchor="middle"' + (i === n - 1 ? ' data-now="1"' : '') + '>' + (i === 0 || p.d.slice(5, 7) === '01' ? p.d.slice(2, 4) + '年' : '') + lbl + '</text>';
+    dots += '<rect class="g-hit" x="' + r1(L + cw * i) + '" y="0" width="' + r1(cw) + '" height="' + (H + AX) + '"' + tip((i === n - 1 ? '今天 ' : '') + p.d + '|净值 ' + yuan(p.nw) + '|资产 ' + yuan(p.assets) + ' · 负债 ' + yuan(p.liab) + (p.flags.length ? '|⚠ ' + p.flags.join('；') : '') + '|演示数据') + '/>'; });
+  s += '<path d="' + line + '" style="fill:none;stroke:var(--foreground)" stroke-width="2" stroke-linejoin="round"/>' + dots;
+  var last = P[n - 1]; s += '<text class="g-lbl num" x="' + (W - Rr + 10) + '" y="' + r1(Yv(last.nw) + 4) + '">净值 ' + U.wan(last.nw) + '</text><text class="g-sub num" x="' + (W - Rr + 10) + '" y="' + r1(Yl(last.liab) + 4) + '">负债 ' + U.wan(last.liab) + '</text>';
+  s += '<text class="g-sub" x="' + (W - Rr + 10) + '" y="' + r1(Yv(last.nw) + 20) + '">12 个月前 ' + U.wan(P[0].nw) + '</text>';
+  el.innerHTML = U.svg(W, H + AX, s);
+};
+function tables() {
+  var goalName = function (id) { return id === 'ef' ? '应急金' : id ? Y.G[id].short : null; }, rows = '', grp = ['cash', 'fixed', 'equity', 'locked', 'use'];
+  grp.forEach(function (c) { var as = Y.ASSETS.filter(function (a) { return a.cls === c; }); rows += '<tr class="grp"><td colspan="4">' + CL[c] + ' · ' + yuan(Y.sum(as.map(function (a) { return Y.val(a); }))) + '</td></tr>';
+    as.forEach(function (a) { var g = goalName(a.goal), v = Y.val(a), gain = a.cost != null ? v - a.cost : null;
+      rows += '<tr><td><div class="fm">' + a.name + '</div><div class="xs mf">' + a.liq + '</div></td><td class="r"><b class="num">' + yuan(v) + '</b>' + (gain ? '<div class="xs ' + (gain < 0 ? 't-neg' : 'mf') + '">成本 ' + yuan(a.cost) + '</div>' : a.src === 'amort' ? '<div class="xs mf">购入 ' + yuan(a.price) + ' · ' + a.life + ' 个月</div>' : '') + '</td><td>' + U.srcTag(a) + '</td><td>' + (g ? '<span class="chip">' + (a.goal === 'ef' ? ic('life-buoy', 'i12') : ic(Y.G[a.goal].icon, 'i12')) + g + '</span>' : '<span class="xs mf">未分配</span>') + '</td></tr>'; }); });
+  $('atbl').innerHTML = '<thead><tr><th>资产</th><th class="r">金额</th><th>估值来源 · 时间</th><th>用途</th></tr></thead><tbody>' + rows + '</tbody>';
+  var lr = L.map(function (o) {
+    if (!o.linked) return '<tr><td><div class="fm">' + o.name + '</div><div class="xs mf">' + o.note + '</div></td><td class="r mf">未接入</td><td class="mf">—</td><td><span class="badge badge-dashed">' + ic('circle-help') + '不知道</span></td></tr>';
+    var l = o.src, sub = '', ub = '';
+    if (o.type === 'card') { sub = '已出账 ' + yuan(l.billed) + ' · 未出账 ' + yuan(l.unbilled) + ' · ' + U.md(l.due) + ' 还'; ub = '<span class="badge badge-outline">' + ic('circle-check', 't-neu') + '含未出账</span>'; }
+    if (o.type === 'bnpl') { sub = '本期 ' + yuan(l.billed) + (o.instLeft ? ' · ' + l.inst.what + '剩 ' + o.instLeft + ' 期，本金 ' + yuan(o.instPrin) : ''); ub = '<span class="badge badge-warning">' + ic('circle-help') + '不含未出账</span>'; }
+    if (o.type === 'consumer') { sub = '剩 ' + o.left + ' 期 · 到 ' + o.end + ' · ' + l.note; ub = '<span class="xs mf">—</span>'; }
+    var rate = o.type === 'consumer' ? (o.apr * 100).toFixed(2) + '%' : o.instApr ? '<span' + tip('分期实际年化|名义月费率 ' + (l.inst.fee * 100).toFixed(1) + '% × 12 = ' + (l.inst.fee * 1200).toFixed(1) + '%，但本金每月在减少|按现金流折算（IRR）实际约 ' + (o.instApr * 100).toFixed(1) + '%') + '>分期 ' + (o.instApr * 100).toFixed(1) + '%</span>' : '0%（全额还款）';
+    return '<tr><td><div class="fm">' + o.name + '</div><div class="xs mf">' + sub + '</div></td><td class="r"><b class="num">' + yuan(o.balance) + '</b>' + (o.pay ? '<div class="xs mf">月供 ' + U.yuan2(o.pay) + '</div>' : '') + '</td><td>' + rate + '</td><td>' + ub + '</td></tr>'; }).join('');
+  lr += '<tr class="grp"><td colspan="4">规划中（目标达成后才产生，不进现在的合计）</td></tr>';
+  Y.GOALS.filter(function (g) { return g.loans; }).forEach(function (g) { var P = Y.loanTotal(g), m = Y.sum(g.loans.map(function (x) { return Y.pmt(x.P, x.ra, x.n); }));
+    lr += '<tr><td><div class="fm mf">' + (g.cat === 'housing' ? '房贷' : '车贷') + ' · ' + g.short + '</div><div class="xs mf">计划 ' + (Y.planOf('plan').buys[g.id] || '—') + ' 后开始 · 演示利率</div></td><td class="r mf num">' + U.wan(P) + '</td><td class="mf">月供 ' + yuan(m) + '</td><td><a class="chip" href="goal-detail.html#' + g.id + '">' + ic(g.icon, 'i12') + '看目标</a></td></tr>'; });
+  $('ltbl').innerHTML = '<thead><tr><th>负债</th><th class="r">余额</th><th>年化</th><th>未出账</th></tr></thead><tbody>' + lr + '</tbody>';
+  $('stance').innerHTML = [['house', '房、车 = 自用资产', '按估值计入净值（房：成交价，之后标自估 / 中介 / 评估；车：折旧模型），但不算流动资产，不进应急金和流动性比例。'],
+    ['landmark', '贷款 = 负债', '房贷、车贷全额计入负债；月供进月供收入比。资产估值不确定，所以负债率总和估值来源一起显示。'],
+    ['trending-down', '买车当天净值会降', '税费保险是花掉的钱，不是资产；之后每月折旧。买车目标的风险提示里提前算给你看。'],
+    ['laptop', '设备按摊销余额', '大额消费按使用月数直线摊销，余额计入资产；不是二手价，也不能拿来抵目标。']].map(function (x) { return '<div><span class="row" style="gap:6px">' + ic(x[0], 'i12') + x[1] + '</span><b style="font-size:13px;font-weight:400;white-space:normal;line-height:19px">' + x[2] + '</b></div>'; }).join('');
+}
+U.boot(function () { kpis(); health(); tables(); });
+})();
+</script>
+</body>
+</html>
