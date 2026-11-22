@@ -4,6 +4,10 @@
 import { isMyGo } from "mygo-runtime";
 
 type Json = unknown;
+type LegacyToday = {
+  meta: { request_id: string; as_of: string; timezone: string; data_scope: string; formula_id: string; formula_version: string; source_refs: string[]; warnings: string[]; coverage_state: string };
+  data: Record<string, Json>;
+};
 interface Snapshot {
   real: Record<string, Json>;
   demo: Record<string, Json>;
@@ -18,6 +22,44 @@ export async function installPreviewRuntime(): Promise<void> {
   if (isMyGo()) return;
   const snap = (await import("./go-snapshot.json")).default as unknown as Snapshot;
   let dataset: "real" | "demo" = "real";
+  const todayEnvelope = (): Json => {
+    const legacy = snap[dataset]["Ledger.Today"] as LegacyToday;
+    const data = { ...legacy.data };
+    delete data.source_coverage;
+    delete data.budget;
+    const sourceCoverage = legacy.data.source_coverage as { sources?: Array<Record<string, Json>> } | undefined;
+    const sources = sourceCoverage?.sources ?? [];
+    const asOfDate = legacy.meta.as_of.slice(0, 10);
+    const coverageEnds = sources.map((source) => String(source.coverage_end ?? "")).filter(Boolean).sort();
+    const lastCoverageDate = coverageEnds.at(-1) ?? asOfDate;
+    const nextDate = new Date(Date.parse(lastCoverageDate + "T00:00:00Z") + 86400000).toISOString().slice(0, 10);
+    const missingRanges = lastCoverageDate < asOfDate ? [{ from: nextDate, to: asOfDate, reason: "source_lag" }] : [];
+    const coverage = {
+      covered_days: sources.length > 0 ? Number((legacy.data.daily as Array<{ state: string }> | undefined)?.filter((point) => point.state === "observed").length ?? 0) : 0,
+      missing_ranges: missingRanges,
+      sources: sources.map((source) => ({
+        source_id: source.source_id,
+        name: source.name,
+        status: source.status,
+        coverage_start: source.coverage_start,
+        coverage_end: source.coverage_end,
+        last_success_at: source.last_success_at,
+      })),
+    };
+    return {
+      request_id: legacy.meta.request_id,
+      state: legacy.meta.coverage_state === "empty" ? "empty" : legacy.meta.coverage_state === "partial" ? "partial" : "complete",
+      data,
+      as_of: legacy.meta.as_of,
+      timezone: legacy.meta.timezone,
+      data_scope: legacy.meta.data_scope,
+      coverage,
+      formula: "agg-v1",
+      refs: legacy.meta.source_refs,
+      warnings: legacy.meta.warnings,
+      error: null,
+    };
+  };
   const handlers: Record<string, (args: unknown[]) => Json> = {
     "Workspace.Info": () => snap[dataset]["Workspace.Info"],
     "Workspace.SetDataset": ([key]) => {
@@ -26,6 +68,7 @@ export async function installPreviewRuntime(): Promise<void> {
       return snap[dataset]["Workspace.Info"];
     },
     "Ledger.Today": () => snap[dataset]["Ledger.Today"],
+    "LedgerEnvelope.Today": todayEnvelope,
     "Ledger.Entries": () => snap[dataset]["Ledger.Entries"],
     "Planner.Goals": () => snap["Planner.Goals"],
     "BalanceSheet.Snapshot": () => snap["BalanceSheet.Snapshot"],
