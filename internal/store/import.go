@@ -61,10 +61,19 @@ type Importer struct {
 	store    *Store
 	mu       sync.Mutex
 	mapping  ImportMapping
+	sourceID string
 	previews map[string]ImportPreview
 }
 
 func NewImporter(s *Store) *Importer { return &Importer{store: s} }
+
+// ConfigureSource associates repeat exports with the same upstream source.
+// Without a source hint each file is its own source (legacy CSV behavior).
+func (i *Importer) ConfigureSource(sourceID string) {
+	i.mu.Lock()
+	defer i.mu.Unlock()
+	i.sourceID = strings.TrimSpace(sourceID)
+}
 
 func (i *Importer) ConfigureMapping(mapping ImportMapping) {
 	i.mu.Lock()
@@ -118,6 +127,16 @@ func normalizeMerchant(s string) string {
 	return strings.Join(strings.Fields(strings.ToLower(norm.NFKC.String(s))), " ")
 }
 func hashText(s string) string { h := sha256.Sum256([]byte(s)); return hex.EncodeToString(h[:]) }
+
+// matchFingerprint is a candidate key only. Distinguish currencies and refunds.
+func matchFingerprint(e model.LedgerEntry) string {
+	merchant := ""
+	if e.MerchantName != nil {
+		merchant = normalizeMerchant(*e.MerchantName)
+	}
+	fields, _ := json.Marshal([]any{e.AmountMinor, e.BusinessDate, merchant, e.Currency, e.Direction})
+	return hashText(string(fields))
+}
 func dedupeKey(source string, e model.LedgerEntry) string {
 	m := ""
 	if e.MerchantName != nil {
@@ -227,7 +246,7 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 	}
 	status := get(m.Status)
 	confirmed := strings.EqualFold(status, "confirmed") || status == "已确认"
-	e := model.LedgerEntry{OccurredAt: at.Format(time.RFC3339), BusinessDate: at.In(model.Shanghai).Format("2006-01-02"), AmountMinor: minor, Currency: currency, Direction: direction, AccountID: account, MerchantName: &merchant, Status: "pending", PendingReason: strp("missing_evidence"), ImportBatchID: &p.BatchID, Revision: 1, SourceRefs: []string{p.SourceID}}
+	e := model.LedgerEntry{OccurredAt: at.Format(time.RFC3339Nano), BusinessDate: at.In(model.Shanghai).Format(time.DateOnly), AmountMinor: minor, Currency: currency, Direction: direction, AccountID: account, MerchantName: &merchant, Status: "pending", PendingReason: strp("missing_evidence"), ImportBatchID: &p.BatchID, Revision: 1, SourceRefs: []string{p.SourceID}}
 	if confirmed {
 		e.Status = "confirmed"
 		e.PendingReason = nil
@@ -240,9 +259,9 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		e.ExternalRef = &v
 	}
 	e.DedupeKey = dedupeKey(p.SourceID, e)
-	e.EntryID = "led_" + e.DedupeKey
-	e.LineageID = "lin_" + hashText(fmt.Sprintf("%s:%d", p.FileHash, line))
 	raw, _ := json.Marshal(row)
+	e.LineageID = "lin_" + hashText(fmt.Sprintf("%s:%s:%d", p.SourceID, hashText(string(raw)), line))
+	e.EntryID = "led_" + strings.TrimPrefix(e.LineageID, "lin_")
 	return ImportDraft{Row: line, Entry: e, RawRow: string(raw)}, nil
 }
 func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
@@ -285,6 +304,10 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 	}
 	fileHash := hashText(content)
 	p := ImportPreview{PreviewID: "preview_" + model.NewRequestID(), BatchID: "imp_" + fileHash, SourceID: "src_csv_" + fileHash, FileHash: fileHash, Mapping: mapping, Drafts: []ImportDraft{}, Failures: []ImportFailure{}}
+	if i.sourceID != "" {
+		p.SourceID = i.sourceID
+		p.BatchID = "imp_" + hashText(p.SourceID+":"+fileHash)
+	}
 	existing := map[string]bool{}
 	if i.store == nil {
 		return ImportPreview{}, errors.New("store unavailable")
@@ -293,8 +316,14 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	candidates := map[string]bool{}
 	for _, e := range entries {
-		existing[e.DedupeKey] = true
+		if e.SourceID == p.SourceID {
+			existing[importIdentity(e)] = true
+			existing["lineage:"+e.LineageID] = true
+		} else {
+			candidates[e.MatchFingerprint] = true
+		}
 	}
 	for {
 		row, readErr := r.Read()
@@ -318,10 +347,13 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 			p.Failures = append(p.Failures, ImportFailure{lineNo, err.Error()})
 			continue
 		}
-		if existing[d.Entry.DedupeKey] {
+		key := importIdentity(d.Entry)
+		if existing[key] {
 			p.DuplicateCount++
+		} else if candidates[matchFingerprint(d.Entry)] {
+			d.Entry = duplicateCandidate(d.Entry)
 		}
-		existing[d.Entry.DedupeKey] = true
+		existing[key] = true
 		p.Drafts = append(p.Drafts, d)
 	}
 	if i.previews == nil {
@@ -378,7 +410,28 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 			return ImportResult{}, err
 		}
 		locator := fmt.Sprintf("row:%d", d.Row)
-		if _, err = tx.Exec(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, e.LineageID, p.SourceID, hashText(d.RawRow), locator, nullable(e.MerchantName), now, d.RawRow); err != nil {
+		// A v1 row used a different ID hash. Resolve the immutable lineage by
+		// its natural key, which is independent of the version of the export.
+		rawHash := hashText(d.RawRow)
+		var replay bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM ledger_entries e JOIN lineage_records l USING(lineage_id) WHERE l.source_id=? AND l.locator=? AND l.content_hash=?)`, p.SourceID, locator, rawHash).Scan(&replay); err != nil {
+			return ImportResult{}, err
+		}
+		if replay {
+			out.Duplicates++
+			continue
+		}
+		var candidate bool
+		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM ledger_entries WHERE match_fingerprint=? AND source_id<>?)`, e.MatchFingerprint, p.SourceID).Scan(&candidate); err != nil {
+			return ImportResult{}, err
+		}
+		if candidate && e.Status != "excluded" {
+			e = duplicateCandidate(e)
+		}
+		if _, err = tx.Exec(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, e.LineageID, p.SourceID, rawHash, locator, nullable(e.MerchantName), now, d.RawRow); err != nil {
+			return ImportResult{}, err
+		}
+		if err := tx.QueryRow(`SELECT lineage_id FROM lineage_records WHERE source_id=? AND content_hash=? AND locator=?`, p.SourceID, rawHash, locator).Scan(&e.LineageID); err != nil {
 			return ImportResult{}, err
 		}
 		added, err := insertEntry(tx, e)
@@ -392,7 +445,7 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 			out.Duplicates++
 		}
 	}
-	if _, err = tx.Exec(`INSERT INTO ledger_sources VALUES(?,'CSV 导入','csv',?,?,?,'active') ON CONFLICT(source_id) DO UPDATE SET last_success_at=excluded.last_success_at`, p.SourceID, now, start, end); err != nil {
+	if _, err = tx.Exec(`INSERT INTO ledger_sources VALUES(?,'CSV 导入','csv',?,?,?,'active') ON CONFLICT(source_id) DO UPDATE SET last_success_at=excluded.last_success_at, coverage_start=excluded.coverage_start, coverage_end=excluded.coverage_end`, p.SourceID, now, start, end); err != nil {
 		return ImportResult{}, err
 	}
 	if _, err = tx.Exec(`UPDATE import_batches SET accepted_count=accepted_count+?,duplicate_count=duplicate_count+?,finished_at=? WHERE import_batch_id=?`, out.Imported, out.Duplicates, now, p.BatchID); err != nil {
@@ -402,6 +455,18 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 		return ImportResult{}, err
 	}
 	return out, nil
+}
+
+func importIdentity(e model.LedgerEntry) string {
+	if e.ExternalRef != nil {
+		return "ref:" + *e.ExternalRef
+	}
+	return "lineage:" + e.LineageID
+}
+
+func duplicateCandidate(e model.LedgerEntry) model.LedgerEntry {
+	e.Status, e.ConfirmedAt, e.PendingReason = "pending", nil, strp("duplicate_candidate")
+	return e
 }
 
 func strp(s string) *string { return &s }

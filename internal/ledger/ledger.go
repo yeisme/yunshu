@@ -16,7 +16,7 @@ func (d *Dataset) meta(formula, scope, coverage string, refs []string, warnings 
 	if warnings == nil {
 		warnings = []string{}
 	}
-	return model.Meta{RequestID: model.NewRequestID(), AsOf: d.asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai", DataScope: scope,
+	return model.Meta{RequestID: model.NewRequestID(), AsOf: d.asOf.Format(time.RFC3339Nano), Timezone: "Asia/Shanghai", DataScope: scope,
 		CoverageState: coverage, FormulaID: formula, FormulaVersion: formulaVersion, SourceRefs: refs, Warnings: warnings}
 }
 
@@ -30,23 +30,42 @@ func signed(e *model.LedgerEntry) int64 {
 	return 0
 }
 
-// sum is the shared confirmed-expense filter (aggregation §1–§2) over [from, to) ∩ (−∞, asOf].
-func (d *Dataset) Sum(from, to time.Time, pred func(*model.LedgerEntry) bool) (total int64, n int, ids []string) {
+// The canonical filter uses Beijing business_date and occurred_at_epoch_ms.
+// The nanosecond checks preserve exact boundaries within the same millisecond.
+func (d *Dataset) visitConfirmed(from, to time.Time, visit func(*model.LedgerEntry) bool) {
+	first := from.In(model.Shanghai).Format(time.DateOnly)
+	last := to.Add(-time.Nanosecond).In(model.Shanghai).Format(time.DateOnly)
+	fromMS, toMS, asOfMS := from.UnixMilli(), to.UnixMilli(), d.asOf.UnixMilli()
 	for i := range d.entries {
 		e, t := &d.entries[i], d.times[i]
-		if e.Status != "confirmed" || e.Currency != "CNY" || (e.Direction != "expense" && e.Direction != "refund") {
+		if e.Status != "confirmed" || (e.Direction != "expense" && e.Direction != "refund") {
 			continue
 		}
-		if t.Before(from) || !t.Before(to) || t.After(d.asOf) {
+		epochMS := e.OccurredAtEpochMS
+		if e.BusinessDate < first || e.BusinessDate > last || epochMS < fromMS || epochMS > toMS || epochMS > asOfMS ||
+			(epochMS == fromMS && t.Before(from)) || (epochMS == toMS && !t.Before(to)) || (epochMS == asOfMS && t.After(d.asOf)) {
 			continue
 		}
-		if pred != nil && !pred(e) {
-			continue
+		if !visit(e) {
+			return
 		}
-		total += signed(e)
-		n++
-		ids = append(ids, e.EntryID)
 	}
+}
+
+func (d *Dataset) hasNonCNY(from, to time.Time) (found bool) {
+	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool { found = e.Currency != "CNY"; return !found })
+	return found
+}
+
+func (d *Dataset) Sum(from, to time.Time, pred func(*model.LedgerEntry) bool) (total int64, n int, ids []string) {
+	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool {
+		if e.Currency == "CNY" && (pred == nil || pred(e)) {
+			total += signed(e)
+			n++
+			ids = append(ids, e.EntryID)
+		}
+		return true
+	})
 	return
 }
 
@@ -87,7 +106,7 @@ func (d *Dataset) coveredRange(from, to time.Time) bool {
 func (d *Dataset) MonthSpend() model.MtdExpense {
 	start := monthStart(d.asOf)
 	end := minTime(d.asOf, start.AddDate(0, 1, 0))
-	out := model.MtdExpense{PeriodLabel: start.Format("2006-01"), MonthStart: start.Format(time.RFC3339), PeriodEnd: end.Format(time.RFC3339), Currency: "CNY"}
+	out := model.MtdExpense{PeriodLabel: start.Format("2006-01"), MonthStart: start.Format(time.RFC3339), PeriodEnd: end.Format(time.RFC3339Nano), Currency: "CNY"}
 	if len(d.sources) == 0 {
 		out.Meta = d.meta("mtd_expense", "confirmed_only", "empty", nil, "还没有账单，导入第一份")
 		return out
@@ -121,17 +140,10 @@ func (d *Dataset) Compare() model.Comparison {
 	}
 	start := monthStart(d.asOf)
 	cur, _, _ := d.Sum(start, d.asOf.Add(time.Nanosecond), nil)
-	prevStart := start.AddDate(0, -1, 0)
-	daysInPrev := start.AddDate(0, 0, -1).Day()
-	var prevEnd time.Time
-	truncated := false
-	if d.asOf.Day() <= daysInPrev {
-		prevEnd = time.Date(prevStart.Year(), prevStart.Month(), d.asOf.Day(), d.asOf.Hour(), d.asOf.Minute(), d.asOf.Second(), 0, model.Shanghai)
-	} else {
-		prevEnd, truncated = start, true
-	}
+	prevStart, prevEnd := d.previousWindow()
+	truncated := d.asOf.Day() > start.AddDate(0, 0, -1).Day()
 	label := fmt.Sprintf("%s 至 %s", prevStart.Format("01-02"), prevEnd.Add(-time.Nanosecond).Format("01-02"))
-	prev, n, _ := d.Sum(prevStart, prevEnd.Add(time.Nanosecond), nil)
+	prev, n, _ := d.Sum(prevStart, prevEnd, nil)
 	c := model.Comparison{CurrentMinor: &cur, Truncated: truncated, PreviousLabel: label}
 	switch {
 	case n == 0:
@@ -145,6 +157,17 @@ func (d *Dataset) Compare() model.Comparison {
 		c.State, c.PreviousMinor, c.DeltaMinor, c.Ratio = "comparable", &prev, &delta, &ratio
 	}
 	return c
+}
+
+// previousWindow returns the same local span last month with an exclusive end.
+func (d *Dataset) previousWindow() (time.Time, time.Time) {
+	start := monthStart(d.asOf)
+	previous := start.AddDate(0, -1, 0)
+	if d.asOf.Day() > start.AddDate(0, 0, -1).Day() {
+		return previous, start
+	}
+	end := previous.Add(d.asOf.Sub(start)).Add(time.Nanosecond)
+	return previous, end
 }
 
 // DailyExpense is aggregation §4: every day of the month as observed|no_record|future|unavailable.
@@ -236,8 +259,7 @@ func (d *Dataset) MonthlyTrend() []model.MonthPoint {
 func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 	start := monthStart(d.asOf)
 	cmp := d.Compare()
-	prevStart := start.AddDate(0, -1, 0)
-	prevEnd := prevStart.Add(d.asOf.Sub(start))
+	prevStart, prevEnd := d.previousWindow()
 	total, _, _ := d.Sum(start, d.asOf.Add(time.Nanosecond), nil)
 	rows := []model.CategoryShare{}
 	add := func(id, name string, match func(*model.LedgerEntry) bool) {
@@ -248,7 +270,7 @@ func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 			row.Share = &s
 		}
 		if cmp.State == "comparable" || cmp.State == "zero_base" {
-			prev, _, _ := d.Sum(prevStart, prevEnd.Add(time.Nanosecond), match)
+			prev, _, _ := d.Sum(prevStart, prevEnd, match)
 			delta := amt - prev
 			row.DeltaMinor = &delta
 			switch {
@@ -269,9 +291,17 @@ func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 		id := c.CategoryID
 		add(id, c.Name, func(e *model.LedgerEntry) bool { return e.CategoryID != nil && *e.CategoryID == id })
 	}
+	orders := make(map[string]int, len(d.categories)+1)
+	orders["uncategorized"] = len(d.categories) + 1
+	for _, category := range d.categories {
+		orders[category.CategoryID] = category.SortOrder
+	}
 	sort.SliceStable(rows, func(a, b int) bool {
 		if rows[a].AmountMinor != rows[b].AmountMinor {
 			return rows[a].AmountMinor > rows[b].AmountMinor
+		}
+		if x, y := orders[rows[a].CategoryID], orders[rows[b].CategoryID]; x != y {
+			return x < y
 		}
 		return rows[a].Name < rows[b].Name
 	})
@@ -321,7 +351,7 @@ func (d *Dataset) Entries(from, to, status string, limit int) model.EntriesPage 
 	refs := []string{}
 	for i := len(d.entries) - 1; i >= 0; i-- {
 		e := &d.entries[i]
-		if d.times[i].After(d.asOf) || (status != "" && status != "all" && e.Status != status) {
+		if e.OccurredAtEpochMS > d.asOf.UnixMilli() || d.times[i].After(d.asOf) || (status != "" && status != "all" && e.Status != status) {
 			continue
 		}
 		if (from != "" && e.BusinessDate < from) || (to != "" && e.BusinessDate > to) {

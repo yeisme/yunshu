@@ -26,26 +26,30 @@ type Meta struct {
 
 // LedgerEntry is domain-model §2.1.
 type LedgerEntry struct {
-	EntryID        string   `json:"entry_id"`
-	OccurredAt     string   `json:"occurred_at"`
-	BusinessDate   string   `json:"business_date"`
-	AmountMinor    int64    `json:"amount_minor"`
-	Currency       string   `json:"currency"`
-	Direction      string   `json:"direction"` // expense|income|refund|transfer
-	AccountID      string   `json:"account_id"`
-	CategoryID     *string  `json:"category_id"`
-	MerchantName   *string  `json:"merchant_name"`
-	Note           *string  `json:"note"`
-	Status         string   `json:"status"`         // pending|confirmed|excluded
-	PendingReason  *string  `json:"pending_reason"` // missing_evidence|amount_inferred|source_conflict|duplicate_candidate|invalid_mapping
-	ConfirmedAt    *string  `json:"confirmed_at"`
-	ExcludedReason *string  `json:"excluded_reason"` // duplicate|not_personal|user_excluded|reversed
-	DedupeKey      string   `json:"dedupe_key"`
-	ImportBatchID  *string  `json:"import_batch_id"`
-	LineageID      string   `json:"lineage_id"`
-	ExternalRef    *string  `json:"external_ref"`
-	Revision       int      `json:"revision"`
-	SourceRefs     []string `json:"source_refs"`
+	EntryID        string  `json:"entry_id"`
+	OccurredAt     string  `json:"occurred_at"`
+	BusinessDate   string  `json:"business_date"`
+	AmountMinor    int64   `json:"amount_minor"`
+	Currency       string  `json:"currency"`
+	Direction      string  `json:"direction"` // expense|income|refund|transfer
+	AccountID      string  `json:"account_id"`
+	CategoryID     *string `json:"category_id"`
+	MerchantName   *string `json:"merchant_name"`
+	Note           *string `json:"note"`
+	Status         string  `json:"status"`         // pending|confirmed|excluded
+	PendingReason  *string `json:"pending_reason"` // missing_evidence|amount_inferred|source_conflict|duplicate_candidate|invalid_mapping
+	ConfirmedAt    *string `json:"confirmed_at"`
+	ExcludedReason *string `json:"excluded_reason"` // duplicate|not_personal|user_excluded|reversed
+	DedupeKey      string  `json:"dedupe_key"`
+	ImportBatchID  *string `json:"import_batch_id"`
+	LineageID      string  `json:"lineage_id"`
+	ExternalRef    *string `json:"external_ref"`
+	// Storage projection; omitted from the legacy Importer JSON contract.
+	SourceID          string   `json:"-"`
+	MatchFingerprint  string   `json:"-"`
+	OccurredAtEpochMS int64    `json:"-"`
+	Revision          int      `json:"revision"`
+	SourceRefs        []string `json:"source_refs"`
 }
 
 // Account is domain-model §3.

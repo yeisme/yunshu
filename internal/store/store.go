@@ -6,6 +6,7 @@ import (
 	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -21,15 +22,19 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 1
+const schemaVersion = 2
+
+//go:embed migration_v2.sql
+var migrationV2Copy string
 
 // AppName is the legacy web application name used by both executables.
 const AppName = "Yunshu"
 
 type Store struct {
-	db  *sql.DB
-	mu  sync.Mutex
-	now func() time.Time
+	db   *sql.DB
+	path string
+	mu   sync.Mutex
+	now  func() time.Time
 }
 
 // UserDBPath deliberately uses the legacy web app name for both executables.
@@ -55,18 +60,23 @@ func OpenStore(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	db, err := sql.Open("sqlite", path)
+	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	if path != ":memory:" {
+		var err error
+		path, err = filepath.Abs(path)
+		if err != nil {
+			return nil, err
+		}
+		u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
+		u.RawQuery = "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+		dsn = u.String()
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	s := &Store{db: db, now: time.Now}
-	for _, q := range []string{`PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000`} {
-		if _, err = db.Exec(q); err != nil {
-			db.Close()
-			return nil, err
-		}
-	}
+	s := &Store{db: db, path: path, now: time.Now}
 	if err = s.Migrate(context.Background()); err != nil {
 		db.Close()
 		return nil, err
@@ -92,13 +102,23 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if v > schemaVersion {
 		return fmt.Errorf("unsupported schema_version %d", v)
 	}
-	if v < 1 {
+	switch v {
+	case 0:
 		if _, err = tx.ExecContext(ctx, schemaSQL); err != nil {
 			return err
 		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, schemaVersion); err != nil {
-			return err
+	case 1:
+		if err = s.backupV1(ctx); err != nil {
+			return fmt.Errorf("backup schema v1: %w", err)
 		}
+		if err = migrateV2(ctx, tx); err != nil {
+			return fmt.Errorf("migrate schema v1 to v2: %w", err)
+		}
+	case schemaVersion:
+		return tx.Commit()
+	}
+	if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, schemaVersion); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -117,7 +137,7 @@ func nullable(v *string) any {
 	return *v
 }
 
-const entryColumns = `entry_id,occurred_at,business_date,amount_minor,currency,direction,account_id,category_id,merchant_name,note,status,pending_reason,confirmed_at,excluded_reason,dedupe_key,import_batch_id,lineage_id,external_ref`
+const entryColumns = `entry_id,occurred_at,business_date,amount_minor,currency,direction,account_id,category_id,merchant_name,note,status,pending_reason,confirmed_at,excluded_reason,dedupe_key,import_batch_id,lineage_id,external_ref,source_id,match_fingerprint,occurred_at_epoch_ms`
 
 // normalizeEntry derives the business date server-side; a client cannot override it.
 func normalizeEntry(e model.LedgerEntry) (model.LedgerEntry, error) {
@@ -125,7 +145,9 @@ func normalizeEntry(e model.LedgerEntry) (model.LedgerEntry, error) {
 	if err != nil {
 		return e, fmt.Errorf("occurred_at: %w", err)
 	}
-	e.BusinessDate = t.In(model.Shanghai).Format("2006-01-02")
+	e.BusinessDate = t.In(model.Shanghai).Format(time.DateOnly)
+	e.OccurredAtEpochMS = t.UnixMilli()
+	e.MatchFingerprint = matchFingerprint(e)
 	if !strings.HasPrefix(e.EntryID, "led_") || e.AmountMinor < 0 || !validCurrency(e.Currency) || e.AccountID == "" || e.LineageID == "" || e.DedupeKey == "" {
 		return e, fmt.Errorf("invalid ledger entry %s", e.EntryID)
 	}
@@ -141,17 +163,23 @@ func insertEntry(tx *sql.Tx, e model.LedgerEntry) (bool, error) {
 	if err != nil {
 		return false, err
 	}
+	if err := tx.QueryRow(`SELECT source_id FROM lineage_records WHERE lineage_id=?`, e.LineageID).Scan(&e.SourceID); err != nil {
+		return false, err
+	}
 	if e.ExternalRef != nil {
-		var n int
-		// external_ref is unique within a source; an exact dedupe replay is allowed.
-		if err := tx.QueryRow(`SELECT COUNT(*) FROM ledger_entries e JOIN lineage_records old ON old.lineage_id=e.lineage_id JOIN lineage_records incoming ON incoming.lineage_id=? WHERE old.source_id=incoming.source_id AND e.external_ref=? AND e.dedupe_key<>?`, e.LineageID, *e.ExternalRef, e.DedupeKey).Scan(&n); err != nil {
+		var fingerprint string
+		err := tx.QueryRow(`SELECT match_fingerprint FROM ledger_entries WHERE source_id=? AND external_ref=?`, e.SourceID, *e.ExternalRef).Scan(&fingerprint)
+		if err == nil {
+			if fingerprint == e.MatchFingerprint {
+				return false, nil
+			}
+			return false, fmt.Errorf("external_ref already exists in this source with different transaction data")
+		}
+		if err != sql.ErrNoRows {
 			return false, err
 		}
-		if n > 0 {
-			return false, fmt.Errorf("external_ref already exists in this source")
-		}
 	}
-	result, err := tx.Exec(`INSERT INTO ledger_entries (`+entryColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(dedupe_key) DO NOTHING`, e.EntryID, e.OccurredAt, e.BusinessDate, e.AmountMinor, e.Currency, e.Direction, e.AccountID, nullable(e.CategoryID), nullable(e.MerchantName), nullable(e.Note), e.Status, nullable(e.PendingReason), nullable(e.ConfirmedAt), nullable(e.ExcludedReason), e.DedupeKey, nullable(e.ImportBatchID), e.LineageID, nullable(e.ExternalRef))
+	result, err := tx.Exec(`INSERT INTO ledger_entries (`+entryColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entry_id) DO NOTHING`, e.EntryID, e.OccurredAt, e.BusinessDate, e.AmountMinor, e.Currency, e.Direction, e.AccountID, nullable(e.CategoryID), nullable(e.MerchantName), nullable(e.Note), e.Status, nullable(e.PendingReason), nullable(e.ConfirmedAt), nullable(e.ExcludedReason), e.DedupeKey, nullable(e.ImportBatchID), e.LineageID, nullable(e.ExternalRef), e.SourceID, e.MatchFingerprint, e.OccurredAtEpochMS)
 	if err != nil {
 		return false, err
 	}
@@ -190,7 +218,7 @@ type queryer interface {
 }
 
 func entries(q queryer) ([]model.LedgerEntry, error) {
-	rows, err := q.Query(`SELECT ` + entryColumns + ` FROM ledger_entries ORDER BY occurred_at,entry_id`)
+	rows, err := q.Query(`SELECT ` + entryColumns + ` FROM ledger_entries ORDER BY occurred_at_epoch_ms,entry_id`)
 	if err != nil {
 		return nil, err
 	}
@@ -199,7 +227,7 @@ func entries(q queryer) ([]model.LedgerEntry, error) {
 	for rows.Next() {
 		var e model.LedgerEntry
 		var a, b, c, d, f, g, h, i sql.NullString
-		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i); err != nil {
+		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i, &e.SourceID, &e.MatchFingerprint, &e.OccurredAtEpochMS); err != nil {
 			return nil, err
 		}
 		for _, p := range []struct {

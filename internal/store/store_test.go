@@ -129,7 +129,7 @@ func TestStoreUsesMyGoUserData(t *testing.T) {
 	}
 }
 
-func TestLedgerSchemaHasExactly18Fields(t *testing.T) {
+func TestLedgerSchemaPreservesLegacyFieldsAndAddsV2Projection(t *testing.T) {
 	s := testStore(t)
 	rows, err := s.db.Query(`PRAGMA table_info(ledger_entries)`)
 	if err != nil {
@@ -149,7 +149,7 @@ func TestLedgerSchemaHasExactly18Fields(t *testing.T) {
 	if err := rows.Err(); err != nil {
 		t.Fatal(err)
 	}
-	want := []string{"entry_id", "occurred_at", "business_date", "amount_minor", "currency", "direction", "account_id", "category_id", "merchant_name", "note", "status", "pending_reason", "confirmed_at", "excluded_reason", "dedupe_key", "import_batch_id", "lineage_id", "external_ref"}
+	want := []string{"entry_id", "occurred_at", "business_date", "amount_minor", "currency", "direction", "account_id", "category_id", "merchant_name", "note", "status", "pending_reason", "confirmed_at", "excluded_reason", "dedupe_key", "import_batch_id", "lineage_id", "external_ref", "source_id", "match_fingerprint", "occurred_at_epoch_ms"}
 	if !reflect.DeepEqual(got, want) {
 		t.Fatalf("schema=%v", got)
 	}

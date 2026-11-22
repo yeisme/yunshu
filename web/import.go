@@ -13,6 +13,8 @@ type Importer struct{ service *store.Importer }
 
 func newImporter(s *Store) *Importer                       { return &Importer{service: store.NewImporter(s)} }
 func (i *Importer) ConfigureMapping(mapping ImportMapping) { i.service.ConfigureMapping(mapping) }
+// ConfigureSource identifies an upstream source across exports in this importer session.
+func (i *Importer) ConfigureSource(sourceID string) { i.service.ConfigureSource(sourceID) }
 func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 	return i.service.PreviewCSV(pathOrContent)
 }

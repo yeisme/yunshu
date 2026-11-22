@@ -50,6 +50,12 @@ func main() {
 		return
 	}
 	mygo.Bind(Ledger{})
+	if envelopeBindingEnabled() {
+		mygo.BindAs("LedgerEnvelope", envelopeLedger{})
+		mygo.BindAs("PlannerEnvelope", envelopePlanner{})
+		mygo.BindAs("BalanceSheetEnvelope", envelopeBalanceSheet{})
+		mygo.BindAs("WorkspaceEnvelope", envelopeWorkspace{})
+	}
 	mygo.Bind(Planner{})
 	mygo.Bind(BalanceSheet{})
 	mygo.Bind(Workspace{})
@@ -91,7 +97,7 @@ func runLedgerCommand(args []string) bool {
 		if err != nil {
 			log.Fatal(err)
 		}
-	case "today":
+	case "today", "today-envelope":
 		if len(args) == 2 {
 			asOf, err := time.Parse(time.RFC3339, args[1])
 			if err != nil {
@@ -101,10 +107,14 @@ func runLedgerCommand(args []string) bool {
 		} else if len(args) != 1 {
 			log.Fatal("usage: today [RFC3339 as_of]")
 		}
-		var err error
-		result, err = (Ledger{}).Today()
-		if err != nil {
-			log.Fatal(err)
+		if args[0] == "today-envelope" {
+			result = (envelopeLedger{}).Today()
+		} else {
+			var err error
+			result, err = (Ledger{}).Today()
+			if err != nil {
+				log.Fatal(err)
+			}
 		}
 	default:
 		return false

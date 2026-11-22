@@ -80,6 +80,12 @@ func (d *Dataset) add(i int, s entrySpec) {
 }
 
 func (d *Dataset) finish() *Dataset {
+	// The original offset is retained in OccurredAt. Canonical query fields
+	// are derived from its instant, including for non-SQL fixtures.
+	for i, at := range d.times {
+		d.entries[i].BusinessDate = at.In(model.Shanghai).Format(time.DateOnly)
+		d.entries[i].OccurredAtEpochMS = at.UnixMilli()
+	}
 	idx := make([]int, len(d.entries))
 	for i := range idx {
 		idx[i] = i

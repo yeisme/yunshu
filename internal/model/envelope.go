@@ -12,6 +12,8 @@ type Envelope[T any] struct {
 	State     string   `json:"state"`
 	Data      *T       `json:"data"`
 	AsOf      string   `json:"as_of"`
+	Timezone  string   `json:"timezone"`
+	DataScope string   `json:"data_scope"`
 	Coverage  Coverage `json:"coverage"`
 	Formula   string   `json:"formula"`
 	Refs      []string `json:"refs"`
@@ -61,7 +63,7 @@ type TodayPayload struct {
 	PeriodLabel    string          `json:"period_label"`
 	Mtd            MtdPayload      `json:"mtd"`
 	Comparison     Comparison      `json:"comparison"`
-	Pending        PendingQueue    `json:"pending"`
+	Pending        PendingPayload  `json:"pending"`
 	ConfirmedCount int             `json:"confirmed_count"`
 	Daily          []DailyPoint    `json:"daily"`
 	Weekly         []WeekPoint     `json:"weekly"`
@@ -72,12 +74,48 @@ type TodayPayload struct {
 	Budget         Budget          `json:"budget"`
 }
 
+// PendingPayload keeps a real zero distinct from an unknown amount in an empty ledger.
+type PendingPayload struct {
+	Count       int           `json:"count"`
+	AmountMinor *int64        `json:"amount_minor"`
+	Cleared     bool          `json:"cleared"`
+	Items       []PendingItem `json:"items"`
+}
+
+// LedgerTodayPayload is the v21 wire payload. The native compatibility
+// projection still carries Budget and SourceCoverage until its consumer migrates.
+type LedgerTodayPayload struct {
+	PeriodLabel    string          `json:"period_label"`
+	Mtd            MtdPayload      `json:"mtd"`
+	Comparison     Comparison      `json:"comparison"`
+	Pending        ReviewPayload   `json:"pending"`
+	ConfirmedCount int             `json:"confirmed_count"`
+	Daily          []DailyPoint    `json:"daily"`
+	Weekly         []WeekPoint     `json:"weekly"`
+	MonthlyTrend   []MonthPoint    `json:"monthly_trend"`
+	Categories     []CategoryShare `json:"categories"`
+	RecentEntries  []EntryRow      `json:"recent_entries"`
+}
+
+// ReviewPayload carries the full ledger row shape used by the v21 fixture.
+type ReviewPayload struct {
+	Count       int        `json:"count"`
+	AmountMinor *int64     `json:"amount_minor"`
+	Cleared     bool       `json:"cleared"`
+	Items       []EntryRow `json:"items"`
+}
+
+type LedgerEntriesPayload struct {
+	Rows  []EntryRow `json:"rows"`
+	State string     `json:"state,omitempty"`
+}
+
 func TodayPayloadFromLegacy(data TodayData) TodayPayload {
 	m := data.Mtd
 	return TodayPayload{PeriodLabel: data.PeriodLabel, Mtd: MtdPayload{
 		PeriodLabel: m.PeriodLabel, MonthStart: m.MonthStart, PeriodEnd: m.PeriodEnd,
 		TotalMinor: m.TotalMinor, Currency: m.Currency, EntryCount: m.EntryCount},
-		Comparison: data.Comparison, Pending: data.Pending, ConfirmedCount: data.ConfirmedCount,
+		Comparison: data.Comparison, Pending: PendingPayload{Count: data.Pending.Count, AmountMinor: &data.Pending.AmountMinor, Cleared: data.Pending.Cleared, Items: data.Pending.Items}, ConfirmedCount: data.ConfirmedCount,
 		Daily: data.Daily, Weekly: data.Weekly, MonthlyTrend: data.MonthlyTrend,
 		Categories: data.Categories, RecentEntries: data.RecentEntries, SourceCoverage: data.SourceCoverage, Budget: data.Budget}
 }

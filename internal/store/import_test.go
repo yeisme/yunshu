@@ -119,18 +119,18 @@ func TestCSVConfiguredMapping(t *testing.T) {
 	}
 }
 
-func TestCSVWithinFileNormalizedMerchantDuplicates(t *testing.T) {
+func TestCSVSameSourceSimilarRowsWithoutRefsRemainDistinct(t *testing.T) {
 	s := testStore(t)
 	i := &Importer{store: s}
 	p, err := i.PreviewCSV("date,amount,merchant\n2026-11-20,88.00, ACME  SHOP \n2026/11/20,88.00,ａｃｍｅ shop\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if p.DuplicateCount != 1 {
+	if p.DuplicateCount != 0 {
 		t.Fatalf("duplicates=%d", p.DuplicateCount)
 	}
 	r, err := i.CommitImport(p)
-	if err != nil || r.Imported != 1 || r.Duplicates != 1 {
+	if err != nil || r.Imported != 2 || r.Duplicates != 0 {
 		t.Fatalf("result=%+v err=%v", r, err)
 	}
 }

@@ -31,6 +31,17 @@ export interface AssetValuation {
   auto_inflow_minor: number | null;
 }
 
+export interface BalancePayload {
+  assumption_set_id: string;
+  data_note: string;
+  thresholds: Thresholds;
+  assets: AssetValuation[];
+  liabilities: Liability[];
+  net_worth_series: NetWorthPoint[];
+  net_worth_change: NetWorthChange;
+  health: HealthPoint[];
+}
+
 export interface BalanceSheetScreen {
   meta: Meta;
   assumption_set_id: string;
@@ -73,6 +84,21 @@ export interface Comparison {
   reason: string;
 }
 
+export interface Coverage {
+  covered_days: number;
+  missing_ranges: DateRange[];
+  sources: CoverageSource[];
+}
+
+export interface CoverageSource {
+  source_id: string;
+  name: string;
+  status: string;
+  coverage_start: string | null;
+  coverage_end: string | null;
+  last_success_at: string | null;
+}
+
 export interface DailyPoint {
   business_date: string;
   state: string;
@@ -86,6 +112,12 @@ export interface DatasetInfo {
   label: string;
   description: string;
   entry_count: number;
+}
+
+export interface DateRange {
+  from: string;
+  to: string;
+  reason: string;
 }
 
 export interface EntriesPage {
@@ -108,6 +140,194 @@ export interface EntryRow {
   pending_reason: string | null;
   source_ref_count: number;
   revision: number;
+}
+
+export interface EnvelopeBalancePayload {
+  request_id: string;
+  state: string;
+  data: BalancePayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeCategoryShare {
+  request_id: string;
+  state: string;
+  data: CategoryShare[] | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeComparison {
+  request_id: string;
+  state: string;
+  data: Comparison | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeDailyPoint {
+  request_id: string;
+  state: string;
+  data: DailyPoint[] | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeGoalsPayload {
+  request_id: string;
+  state: string;
+  data: GoalsPayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeLedgerEntriesPayload {
+  request_id: string;
+  state: string;
+  data: LedgerEntriesPayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeLedgerTodayPayload {
+  request_id: string;
+  state: string;
+  data: LedgerTodayPayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeMonthPoint {
+  request_id: string;
+  state: string;
+  data: MonthPoint[] | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeMtdPayload {
+  request_id: string;
+  state: string;
+  data: MtdPayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeReviewPayload {
+  request_id: string;
+  state: string;
+  data: ReviewPayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeSimulateResult {
+  request_id: string;
+  state: string;
+  data: SimulateResult | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeWeekPoint {
+  request_id: string;
+  state: string;
+  data: WeekPoint[] | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeWorkspaceInfo {
+  request_id: string;
+  state: string;
+  data: WorkspaceInfo | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface Error {
+  code: string;
+  message: string;
+  retryable: boolean;
 }
 
 export interface ExtraCost {
@@ -170,6 +390,14 @@ export interface GoalProgress {
   remain_minor: number;
   pct: number;
   auto_inflow_minor: number;
+}
+
+export interface GoalsPayload {
+  assumption_set_id: string;
+  data_note: string;
+  profile: Profile;
+  goals: Goal[];
+  achieved: AchievedGoal[];
 }
 
 export interface GoalsScreen {
@@ -259,6 +487,11 @@ export interface Installment {
   fee_rate_monthly: number;
 }
 
+export interface LedgerEntriesPayload {
+  rows: EntryRow[];
+  state?: string;
+}
+
 export interface LedgerEntry {
   entry_id: string;
   occurred_at: string;
@@ -280,6 +513,19 @@ export interface LedgerEntry {
   external_ref: string | null;
   revision: number;
   source_refs: string[];
+}
+
+export interface LedgerTodayPayload {
+  period_label: string;
+  mtd: MtdPayload;
+  comparison: Comparison;
+  pending: ReviewPayload;
+  confirmed_count: number;
+  daily: DailyPoint[];
+  weekly: WeekPoint[];
+  monthly_trend: MonthPoint[];
+  categories: CategoryShare[];
+  recent_entries: EntryRow[];
 }
 
 export interface Lever {
@@ -348,6 +594,15 @@ export interface MtdExpense {
   entry_count: number;
 }
 
+export interface MtdPayload {
+  period_label: string;
+  month_start: string;
+  period_end: string;
+  total_minor: number | null;
+  currency: string;
+  entry_count: number;
+}
+
 export interface NetWorthChange {
   delta_minor: number;
   savings_minor: number;
@@ -403,6 +658,13 @@ export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
   pmt_r2_minor: number;
+}
+
+export interface ReviewPayload {
+  count: number;
+  amount_minor: number | null;
+  cleared: boolean;
+  items: EntryRow[];
 }
 
 /** SimulateResult is POST /plan/simulate (plan-v10 §8): pure, same input → same output, never persisted. */
@@ -529,6 +791,32 @@ export const Ledger = {
   weeklyExpense: bind<[], WeekPoint[]>("Ledger.WeeklyExpense", () => []),
 } as const;
 
+export const LedgerEnvelope = {
+  categoryBreakdown: bind<[], EnvelopeCategoryShare>("LedgerEnvelope.CategoryBreakdown", () => []),
+  compare: bind<[], EnvelopeComparison>("LedgerEnvelope.Compare", () => []),
+  dailyExpense: bind<[], EnvelopeDailyPoint>("LedgerEnvelope.DailyExpense", () => []),
+  entries: bind<[string, string, string, number], EnvelopeLedgerEntriesPayload>("LedgerEnvelope.Entries", (from: string, to: string, status: string, limit: number) => [from, to, status, limit]),
+  monthSpend: bind<[], EnvelopeMtdPayload>("LedgerEnvelope.MonthSpend", () => []),
+  monthlyTrend: bind<[], EnvelopeMonthPoint>("LedgerEnvelope.MonthlyTrend", () => []),
+  pendingQueue: bind<[], EnvelopeReviewPayload>("LedgerEnvelope.PendingQueue", () => []),
+  today: bind<[], EnvelopeLedgerTodayPayload>("LedgerEnvelope.Today", () => []),
+  weeklyExpense: bind<[], EnvelopeWeekPoint>("LedgerEnvelope.WeeklyExpense", () => []),
+} as const;
+
+export const PlannerEnvelope = {
+  goals: bind<[], EnvelopeGoalsPayload>("PlannerEnvelope.Goals", () => []),
+  simulate: bind<[string, number, number], EnvelopeSimulateResult>("PlannerEnvelope.Simulate", (goalID: string, paceMinor: number, annualRate: number) => [goalID, paceMinor, annualRate]),
+} as const;
+
+export const BalanceSheetEnvelope = {
+  snapshot: bind<[], EnvelopeBalancePayload>("BalanceSheetEnvelope.Snapshot", () => []),
+} as const;
+
+/** Workspace.Info is a query. SetDataset remains a legacy command. */
+export const WorkspaceEnvelope = {
+  info: bind<[], EnvelopeWorkspaceInfo>("WorkspaceEnvelope.Info", () => []),
+} as const;
+
 /** Planner serves the goal-driven planning screen (plan-v10 §8: GET /ui/goals, POST /plan/simulate). */
 export const Planner = {
   /**
@@ -563,5 +851,7 @@ export const Workspace = {
 export const Importer = {
   commitImport: bind<[ImportPreview], ImportResult>("Importer.CommitImport", (batch: ImportPreview) => [batch]),
   configureMapping: bind<[ImportMapping], void>("Importer.ConfigureMapping", (mapping: ImportMapping) => [mapping]),
+  /** ConfigureSource identifies an upstream source across exports in this importer session. */
+  configureSource: bind<[string], void>("Importer.ConfigureSource", (sourceID: string) => [sourceID]),
   previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
 } as const;
