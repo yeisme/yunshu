@@ -37,10 +37,11 @@ var migrationV2Copy string
 const AppName = "Yunshu"
 
 type Store struct {
-	db   *sql.DB
-	path string
-	mu   sync.Mutex
-	now  func() time.Time
+	db              *sql.DB
+	path            string
+	mu              sync.Mutex
+	now             func() time.Time
+	backupRetention int
 }
 
 // UserDBPath deliberately uses the legacy web app name for both executables.
@@ -73,9 +74,7 @@ func OpenStore(path string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		u := url.URL{Scheme: "file", Path: filepath.ToSlash(path)}
-		u.RawQuery = "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
-		dsn = u.String()
+		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate")
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -89,60 +88,57 @@ func OpenStore(path string) (*Store, error) {
 	}
 	return s, nil
 }
+func sqliteFileURI(path, query string) string {
+	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
+	return u.String()
+}
+
+// OpenMaintenance opens an explicit existing database without upgrading or
+// creating it, so backing up/rolling back an old schema is not itself a migration.
+func OpenMaintenance(path string) (*Store, error) {
+	if path == "" {
+		return nil, fmt.Errorf("database path is required")
+	}
+	path, err := filepath.Abs(path)
+	if err != nil {
+		return nil, err
+	}
+	info, err := os.Lstat(path)
+	if err != nil {
+		return nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("not a regular database file: %s", path)
+	}
+	db, err := sql.Open("sqlite", sqliteFileURI(path, "mode=rw&_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"))
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(1)
+	return &Store{db: db, path: path, now: time.Now}, nil
+}
+
 func (s *Store) Close() error { return s.db.Close() }
 func (s *Store) Migrate(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY NOT NULL)`); err != nil {
-		return err
-	}
-	v, err := readSchemaVersion(tx)
-	if err != nil {
-		return err
-	}
-	switch v {
-	case 0:
-		if _, err = tx.ExecContext(ctx, schemaSQL); err != nil {
+	upgraded := false
+	for {
+		done, err := s.migrateOne(ctx)
+		if err != nil {
 			return err
 		}
-	case 1:
-		if err = s.backupV1(ctx); err != nil {
-			return fmt.Errorf("backup schema v1: %w", err)
-		}
-		if err = migrateV2(ctx, tx); err != nil {
-			return fmt.Errorf("migrate schema v1 to v2: %w", err)
-		}
-		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(2)`); err != nil {
-			return err
-		}
-	case 2, 3:
-	case schemaVersion:
-		return tx.Commit()
-	default:
-		return fmt.Errorf("unsupported schema_version %d", v)
-	}
-	if v < 3 {
-		if err = migrateV3(ctx, tx); err != nil {
-			return fmt.Errorf("migrate schema v2 to v3: %w", err)
-		}
-		if v != 0 {
-			if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(3)`); err != nil {
-				return err
+		if done {
+			// Do not touch retained recovery points on a no-op startup.
+			if upgraded && s.path != ":memory:" {
+				if err := pruneBackups(s.migrationBackupDir(), s.retention()); err != nil && !os.IsNotExist(err) {
+					return fmt.Errorf("schema is current; migration backup rotation failed: %w", err)
+				}
 			}
+			return nil
 		}
+		upgraded = true
 	}
-	if _, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4); err != nil {
-		return fmt.Errorf("migrate schema v3 to v4: %w", err)
-	}
-	if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, schemaVersion); err != nil {
-		return err
-	}
-	return tx.Commit()
 }
 func readSchemaVersion(q queryer) (int, error) {
 	var version int

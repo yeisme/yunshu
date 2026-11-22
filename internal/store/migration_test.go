@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	_ "embed"
-	"os"
 	"path/filepath"
 	"testing"
 	"time"
@@ -73,11 +72,11 @@ func TestMigrateV1ThroughV4PreservesRowsAndBackup(t *testing.T) {
 	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 4 || version != 4 {
 		t.Fatalf("version history=%d/%d: %v", count, version, err)
 	}
-	files, err := filepath.Glob(path + ".v1-backup-*/yunshu-v1.db")
+	files, err := filepath.Glob(filepath.Join(s.migrationBackupDir(), "yunshu-v1-*.db"))
 	if err != nil || len(files) != 1 {
 		t.Fatalf("backups=%v: %v", files, err)
 	}
-	if _, err = os.Stat(filepath.Join(filepath.Dir(files[0]), "manifest.json")); err != nil {
+	if err = Verify(files[0]); err != nil {
 		t.Fatal(err)
 	}
 	old, err := sql.Open("sqlite", files[0])
