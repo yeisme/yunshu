@@ -1,0 +1,18 @@
+# Go / 构建产物
+*.test
+web/build/
+spike/native/yunshu-native-spike
+
+# Node
+node_modules/
+web/node_modules/
+dist/
+
+# 面板/agent 运行时目录（不是项目资产）
+.pi/
+.pi-bg/
+
+# 本地临时
+*.tmp
+.DS_Store
+.firecrawl/
