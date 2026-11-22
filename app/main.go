@@ -34,13 +34,22 @@ func main() {
 		}
 		return
 	}
+	traceWindow := os.Getenv("YUNSHU_NATIVE_WINDOW_LOG") == "1"
 	provider := func() model.Envelope[model.TodayData] { return local.query(time.Now()) }
 	shell := NewShell(provider)
+	shell.traceWindow = traceWindow
+	shell.ledger = local
 	mygo.Bind(TodayService{Provider: provider})
 	mygo.App.WhenReady(func() {
 		shell.window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "云枢", Width: 1280, Height: 840, MinWidth: 900, MinHeight: 600, StateKey: "main", Content: ui.View(shell.view),
 		})
+		if traceWindow {
+			shell.window.OnShow(func() {
+				width, height := shell.window.Size()
+				log.Printf("NATIVE_WINDOW_SHOWN id=%d title=%q size=%dx%d", shell.window.ID(), shell.window.Title(), width, height)
+			})
+		}
 		shell.window.OnFocus(func() {
 			if shell.Route().IsNative() {
 				shell.refreshToday()

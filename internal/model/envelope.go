@@ -82,8 +82,7 @@ type PendingPayload struct {
 	Items       []PendingItem `json:"items"`
 }
 
-// LedgerTodayPayload is the v21 wire payload. The native compatibility
-// projection still carries Budget and SourceCoverage until its consumer migrates.
+// LedgerTodayPayload is the shared native and webview Today wire payload.
 type LedgerTodayPayload struct {
 	PeriodLabel    string          `json:"period_label"`
 	Mtd            MtdPayload      `json:"mtd"`

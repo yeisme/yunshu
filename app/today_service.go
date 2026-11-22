@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"log"
 	"sync"
 	"time"
@@ -18,21 +19,32 @@ type localToday struct {
 	done bool
 }
 
-func (s *localToday) query(asOf time.Time) model.Envelope[model.TodayPayload] {
+func (s *localToday) withStore(fn func(*store.Store) error) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.done {
-		return ledger.TodayError(asOf, nil)
+		return errors.New("local ledger is closed")
 	}
 	if s.db == nil {
 		db, err := store.OpenStore("")
 		if err != nil {
-			log.Printf("open local ledger: %v", err)
-			return ledger.TodayError(asOf, err)
+			return err
 		}
 		s.db = db
 	}
-	return ledger.TodayEnvelope(s.db, asOf)
+	return fn(s.db)
+}
+
+func (s *localToday) query(asOf time.Time) model.Envelope[model.LedgerTodayPayload] {
+	var result model.Envelope[model.LedgerTodayPayload]
+	if err := s.withStore(func(db *store.Store) error {
+		result = ledger.TodayEnvelope(db, asOf)
+		return nil
+	}); err != nil {
+		log.Printf("open local ledger: %v", err)
+		return ledger.TodayError(asOf, err)
+	}
+	return result
 }
 
 func (s *localToday) close() {

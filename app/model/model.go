@@ -55,7 +55,7 @@ type MtdExpense = shared.MtdPayload
 type Comparison = shared.Comparison
 type DailyPoint = shared.DailyPoint
 type EntryRow = shared.EntryRow
-type TodayData = shared.TodayPayload
+type TodayData = shared.LedgerTodayPayload
 
 func EmptyToday() Envelope[TodayData] {
 	return Envelope[TodayData]{RequestID: shared.NewRequestID(), State: StateEmpty, Data: &TodayData{Daily: []DailyPoint{}, RecentEntries: []EntryRow{}}, AsOf: time.Now().In(shared.Shanghai).Format(time.RFC3339), Refs: []string{}, Warnings: []string{}}

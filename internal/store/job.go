@@ -342,6 +342,7 @@ func (i *Importer) commit(previewID, key string) (ImportResult, bool, error) {
 		if err != nil {
 			return out, false, err
 		}
+		out.Pending = job.PendingCount
 		return out, true, tx.Commit()
 	}
 	if job.Status != JobPreviewed || job.AttemptID != attempt {
@@ -385,15 +386,11 @@ func finishCommit(tx *sql.Tx, jobID, now string, p ImportPreview, out ImportResu
 	if len(p.Failures) > 0 {
 		status = JobPartiallyCommitted
 	}
-	var pending int
-	if err := tx.QueryRow(`SELECT count(*) FROM review_queue WHERE import_job_id=?`, jobID).Scan(&pending); err != nil {
-		return err
-	}
 	receipt, err := json.Marshal(out)
 	if err != nil {
 		return err
 	}
-	if _, err = tx.Exec(`UPDATE import_job SET status=?,finished_at=?,row_count=?,accepted_count=?,pending_count=?,duplicate_count=?,error_count=?,receipt=?,committed_preview_id=? WHERE import_job_id=?`, status, now, len(p.Drafts)+len(p.Failures), out.Imported-pending, pending, out.Duplicates, len(p.Failures), string(receipt), p.PreviewID, jobID); err != nil {
+	if _, err = tx.Exec(`UPDATE import_job SET status=?,finished_at=?,row_count=?,accepted_count=?,pending_count=?,duplicate_count=?,error_count=?,receipt=?,committed_preview_id=? WHERE import_job_id=?`, status, now, len(p.Drafts)+len(p.Failures), out.Imported-out.Pending, out.Pending, out.Duplicates, len(p.Failures), string(receipt), p.PreviewID, jobID); err != nil {
 		return err
 	}
 	return jobAudit(tx, jobID, status, now)
@@ -404,6 +401,20 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 	if err != nil {
 		return ImportPreview{}, err
 	}
+	return i.previewCSV(content)
+}
+
+// PreviewCSVFile is the explicit file-picker boundary; selected paths are
+// always read as paths, even when their names contain commas or newlines.
+func (i *Importer) PreviewCSVFile(path string) (ImportPreview, error) {
+	content, err := readCSVFile(path)
+	if err != nil {
+		return ImportPreview{}, err
+	}
+	return i.previewCSV(content)
+}
+
+func (i *Importer) previewCSV(content string) (ImportPreview, error) {
 	i.mu.Lock()
 	source, mapping := i.sourceID, i.mapping
 	i.mu.Unlock()
@@ -436,7 +447,7 @@ func (i *Importer) CommitImport(batch ImportPreview) (ImportResult, error) {
 	}
 	if replayed {
 		out.Duplicates += out.Imported
-		out.Imported = 0
+		out.Imported, out.Pending = 0, 0
 		out.EntryIDs = []string{}
 	}
 	return out, nil

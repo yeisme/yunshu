@@ -16,7 +16,7 @@ type snapshotReader func(time.Time) (*Dataset, error)
 func (r snapshotReader) Dataset(at time.Time) (*Dataset, error) { return r(at) }
 
 func TestTodayEnvelopeEmptyVersusObservedZero(t *testing.T) {
-	read := func(sources []model.Source) model.Envelope[model.TodayPayload] {
+	read := func(sources []model.Source) model.Envelope[model.LedgerTodayPayload] {
 		return TodayEnvelope(snapshotReader(func(at time.Time) (*Dataset, error) {
 			if at != asOf {
 				t.Fatalf("snapshot as_of=%s", at)

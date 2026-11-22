@@ -35,7 +35,7 @@ func TestNativeAndWebShareDatabase(t *testing.T) {
 	t.Setenv("APPDATA", config)
 	t.Setenv("MYGO_GENERATE", "")
 	const asOf = "2026-11-21T15:00:00+08:00"
-	var empty model.Envelope[model.TodayPayload]
+	var empty model.Envelope[model.LedgerTodayPayload]
 	runJSON(t, &empty, native, "today", asOf)
 	if empty.State != model.StateEmpty || empty.Data == nil || empty.Data.Mtd.TotalMinor != nil || pages.EmptyMessage(empty) != "还没有账单" {
 		t.Fatalf("native empty = %+v", empty)
@@ -75,22 +75,21 @@ func TestNativeAndWebShareDatabase(t *testing.T) {
 	}
 
 	var bound model.TodayScreen
-	var envelope model.Envelope[model.TodayPayload]
+	var envelope model.Envelope[model.LedgerTodayPayload]
 	runJSON(t, &bound, web, "today", asOf)
 	runJSON(t, &envelope, native, "today", asOf)
-	if envelope.State != model.StatePartial || envelope.Data == nil || envelope.Coverage.CoveredDays != 1 || len(envelope.Coverage.MissingRanges) != 2 {
+	if envelope.State != model.StatePartial || envelope.Data == nil || envelope.Coverage.CoveredDays != 1 || len(envelope.Coverage.MissingRanges) != 3 {
 		t.Fatalf("native should show partial coverage: %+v", envelope)
 	}
 	if envelope.AsOf != bound.Meta.AsOf || !reflect.DeepEqual(envelope.Refs, bound.Meta.SourceRefs) {
 		t.Fatalf("snapshot context mismatch: native=%+v web=%+v", envelope, bound.Meta)
 	}
-	// Independently compare JSON keys/values; remove only the two legacy Meta
-	// envelopes, not amounts, recent entry IDs, or coverage source fields.
-	legacyFields := jsonObject(t, bound.Data)
-	delete(legacyFields["mtd"].(map[string]any), "meta")
-	nativeFields := jsonObject(t, envelope.Data)
-	if !reflect.DeepEqual(legacyFields, nativeFields) {
-		t.Fatalf("legacy vs native mismatch:\nweb: %v\nnative: %v", legacyFields, nativeFields)
+	// The legacy payload still carries budget, source coverage and the old
+	// pending row shape; the shared financial facts must remain compatible.
+	legacy := model.TodayPayloadFromLegacy(bound.Data)
+	if !reflect.DeepEqual(legacy.Mtd, envelope.Data.Mtd) || legacy.Pending.Count != envelope.Data.Pending.Count ||
+		!reflect.DeepEqual(legacy.Daily, envelope.Data.Daily) || !reflect.DeepEqual(legacy.RecentEntries, envelope.Data.RecentEntries) {
+		t.Fatal("legacy financial facts diverged from the shared Today contract")
 	}
 	data := envelope.Data
 	if data.Mtd.TotalMinor == nil || *data.Mtd.TotalMinor != 8600 || data.Pending.Count != 1 || len(data.RecentEntries) != 3 {
@@ -107,13 +106,13 @@ func TestNativeAndWebShareDatabase(t *testing.T) {
 	}
 	t.Logf("web import: imported=%d duplicates=%d first_entry_id=%s", imported.Imported, imported.Duplicates, imported.EntryIDs[0])
 	t.Logf("native: state=%s total_minor=%d pending=%d covered_days=%d missing_ranges=%d merchant=%q", envelope.State, *data.Mtd.TotalMinor, data.Pending.Count, envelope.Coverage.CoveredDays, len(envelope.Coverage.MissingRanges), "共享账本验收")
-	t.Log("SAME_FILE_AND_TODAY_FIELDS_OK (excluding legacy nested Meta; shared as_of and refs checked)")
+	t.Log("LEGACY_SHARED_FILE_OK mtd pending_count daily recent as_of refs")
 
 	// A corrupt DB must produce a fresh error, not the last successful result.
 	if err := os.WriteFile(path, []byte("not sqlite"), 0600); err != nil {
 		t.Fatal(err)
 	}
-	envelope = model.Envelope[model.TodayPayload]{}
+	envelope = model.Envelope[model.LedgerTodayPayload]{}
 	runJSON(t, &envelope, native, "today", asOf)
 	if envelope.State != model.StateError || envelope.Data != nil || envelope.Error == nil || envelope.Error.Code != "YUNSHU_STORAGE_UNAVAILABLE" || envelope.Error.Retryable || pages.ModeFor(envelope) != pages.RenderError {
 		t.Fatalf("native corrupt DB=%+v", envelope)

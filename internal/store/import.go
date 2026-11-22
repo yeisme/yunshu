@@ -54,6 +54,7 @@ type ImportPreview struct {
 type ImportResult struct {
 	Imported      int             `json:"imported"`
 	Duplicates    int             `json:"duplicates"`
+	Pending       int             `json:"-"` // Newly imported rows queued for review; keep the web wire format stable.
 	FailureReport []ImportFailure `json:"failure_report"`
 	EntryIDs      []string        `json:"entry_ids"`
 }
@@ -292,22 +293,27 @@ func readCSV(pathOrContent string) (string, error) {
 	if !strings.ContainsAny(content, "\n\r") {
 		// Existing paths may themselves contain a comma. Missing path errors stay visible.
 		if _, err := os.Stat(pathOrContent); err == nil || !strings.Contains(content, ",") {
-			f, err := os.Open(pathOrContent)
-			if err != nil {
-				return "", err
-			}
-			defer f.Close()
-			b, err := io.ReadAll(io.LimitReader(f, limit+1))
-			if err != nil {
-				return "", err
-			}
-			if len(b) > limit {
-				return "", errors.New("CSV exceeds 16 MiB")
-			}
-			content = string(b)
+			return readCSVFile(pathOrContent)
 		}
 	}
 	return content, nil
+}
+
+func readCSVFile(path string) (string, error) {
+	const limit = 16 << 20
+	f, err := os.Open(path)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, limit+1))
+	if err != nil {
+		return "", err
+	}
+	if len(b) > limit {
+		return "", errors.New("CSV exceeds 16 MiB")
+	}
+	return string(b), nil
 }
 
 func parseCSV(q queryer, content, source, previewID string, requested ImportMapping, now time.Time, legacy bool, failures *[]RowFailure) (ImportPreview, error) {
@@ -498,6 +504,7 @@ func commitCSV(tx *sql.Tx, jobID string, p ImportPreview, now string) (ImportRes
 				if err := enqueueReview(tx, jobID, e, now); err != nil {
 					return ImportResult{}, err
 				}
+				out.Pending++
 			} else if e.Status == "confirmed" {
 				if err := appendAudit(tx, auditEvent{trace: jobID, actor: "legacy_csv_adapter", actorType: "system", entrypoint: "import", action: "import.confirm", resource: e.EntryID, evidence: e.LineageID, after: digestJSON(e), at: now}); err != nil {
 					return ImportResult{}, err

@@ -13,14 +13,16 @@ type Reader interface {
 	Dataset(asOf time.Time) (*Dataset, error)
 }
 
-// TodayEnvelope adapts the existing Today aggregation to the native contract.
-// It never re-sums entries or publishes data from a previous request on error.
-func TodayEnvelope(reader Reader, asOf time.Time) model.Envelope[model.TodayPayload] {
+const todayScope = "confirmed_only; currency=CNY"
+
+// TodayEnvelope reads a fresh snapshot and returns the same Today contract as
+// the webview's Dataset.ContractToday binding, without legacy nested Meta.
+func TodayEnvelope(reader Reader, asOf time.Time) model.Envelope[model.LedgerTodayPayload] {
 	d, err := reader.Dataset(asOf)
 	if err != nil {
 		return TodayError(asOf, err)
 	}
-	return d.todayEnvelope()
+	return d.ContractToday()
 }
 
 const Formula = "agg-v1"
@@ -32,8 +34,8 @@ func emptyCoverage() model.Coverage {
 	return model.Coverage{MissingRanges: []model.DateRange{}, Sources: []model.CoverageSource{}}
 }
 
-func TodayError(asOf time.Time, err error) model.Envelope[model.TodayPayload] {
-	return ReadError[model.TodayPayload](asOf, "confirmed_only; currency=CNY", Formula, err)
+func TodayError(asOf time.Time, err error) model.Envelope[model.LedgerTodayPayload] {
+	return ReadError[model.LedgerTodayPayload](asOf, todayScope, Formula, err)
 }
 
 func ReadError[T any](asOf time.Time, scope, formula string, err error) model.Envelope[T] {
@@ -62,7 +64,7 @@ func (d *Dataset) todayEnvelope() model.Envelope[model.TodayPayload] {
 	screen := d.Today()
 	data := model.TodayPayloadFromLegacy(screen.Data)
 	envelope := model.Envelope[model.TodayPayload]{RequestID: screen.Meta.RequestID, State: model.StateComplete,
-		Data: &data, AsOf: screen.Meta.AsOf, Timezone: model.Shanghai.String(), DataScope: d.scope("confirmed_only; currency=CNY"), Coverage: d.todayCoverage(), Formula: Formula,
+		Data: &data, AsOf: screen.Meta.AsOf, Timezone: model.Shanghai.String(), DataScope: d.scope(todayScope), Coverage: d.todayCoverage(), Formula: Formula,
 		Refs: screen.Meta.SourceRefs, Warnings: screen.Meta.Warnings}
 	switch {
 	case len(d.sources) == 0:
@@ -92,7 +94,7 @@ func (d *Dataset) scope(filter string) string {
 // ContractToday is the v21 payload, with no legacy source_coverage or budget.
 func (d *Dataset) ContractToday() model.Envelope[model.LedgerTodayPayload] {
 	if d.hasNonCNY(monthStart(d.asOf).AddDate(0, -5, 0), d.asOf.Add(time.Nanosecond)) {
-		return ReadError[model.LedgerTodayPayload](d.asOf, d.scope("confirmed_only; currency=CNY"), Formula, ErrCurrencyMixed)
+		return ReadError[model.LedgerTodayPayload](d.asOf, d.scope(todayScope), Formula, ErrCurrencyMixed)
 	}
 	env := d.todayEnvelope()
 	data := env.Data

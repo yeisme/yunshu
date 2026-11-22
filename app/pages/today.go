@@ -4,7 +4,6 @@ import (
 	"fmt"
 	"math"
 	"sort"
-	"strings"
 	"time"
 
 	"github.com/egoist/mygo/ui"
@@ -39,11 +38,10 @@ func FormatMinor(minor *int64, currency string) string {
 		return "—"
 	}
 	negative := *minor < 0
-	value := *minor
+	whole, fraction := *minor/100, *minor%100
 	if negative {
-		value = -value
+		whole, fraction = -whole, -fraction
 	}
-	whole, fraction := value/100, value%100
 	digits := fmt.Sprintf("%d", whole)
 	for i := len(digits) - 3; i > 0; i -= 3 {
 		digits = digits[:i] + "," + digits[i:]
@@ -72,8 +70,11 @@ func ComparisonLabel(c model.Comparison) string {
 		}
 		return "持平"
 	case "zero_base":
-		return "上月为 0"
+		return "上月为 0，百分比不可用"
 	default:
+		if c.Reason != "" {
+			return c.Reason
+		}
 		return "暂不可比"
 	}
 }
@@ -106,17 +107,24 @@ func View(c *ui.Context, envelope model.Envelope[model.TodayData]) {
 		})
 		return
 	}
-	data := model.TodayData{}
-	if envelope.Data != nil {
-		data = *envelope.Data
+	if envelope.Data == nil {
+		ui.Text(c, "今日数据不可用").TextColor(theme.TextMuted)
+		return
 	}
-	ui.Column(c).Fill().Gap(18).Padding(28).Children(func() {
+	data := *envelope.Data
+	ui.Column(c).FillWidth().Gap(18).Padding(28).Children(func() {
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
 			ui.Text(c, "今日").FontSize(24).Bold()
-			ui.Text(c, strings.ToUpper(envelope.State)).FontSize(11).TextColor(theme.TextMuted)
+			label := "数据完整"
+			if ModeFor(envelope) == RenderPartial {
+				label = "数据不完整"
+			}
+			ui.Text(c, label).FontSize(12).TextColor(theme.TextMuted)
 		})
-		if len(envelope.Warnings) > 0 {
-			ui.Text(c, envelope.Warnings[0]).FontSize(12).TextColor(theme.TextMuted)
+		for _, warning := range envelope.Warnings {
+			if warning != data.Comparison.Reason { // The KPI already displays this comparison.
+				ui.Text(c, warning).FontSize(12).TextColor(theme.TextMuted)
+			}
 		}
 		ui.Row(c).FillWidth().Gap(0).Children(func() {
 			ui.Column(c).Grow(64).Gap(14).Padding(0, 18, 0, 0).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
@@ -130,8 +138,8 @@ func View(c *ui.Context, envelope model.Envelope[model.TodayData]) {
 			})
 			ui.Column(c).Grow(36).Gap(14).Padding(0, 0, 0, 18).Children(func() {
 				coverageCard(c, envelope.Coverage, theme)
-				ui.Text(c, "待处理").FontSize(14).TextColor(theme.TextMuted)
-				pending(c, data, theme)
+				ui.Text(c, fmt.Sprintf("待处理 %d 条", data.Pending.Count)).FontSize(14).Bold()
+				pending(c, data.Pending.Items, theme)
 			})
 		})
 	})
@@ -209,16 +217,12 @@ func coverageCard(c *ui.Context, coverage model.Coverage, theme *ui.Theme) {
 	})
 }
 
-func pending(c *ui.Context, data model.TodayData, theme *ui.Theme) {
-	if len(data.Pending.Items) == 0 {
+func pending(c *ui.Context, items []model.EntryRow, theme *ui.Theme) {
+	if len(items) == 0 {
 		ui.Text(c, "暂无待处理事项").FontSize(13).TextColor(theme.TextMuted)
 		return
 	}
-	limit := len(data.Pending.Items)
-	if limit > 6 {
-		limit = 6
-	}
-	for _, item := range data.Pending.Items[:limit] {
+	for _, item := range items[:min(3, len(items))] {
 		name := "未命名商户"
 		if item.MerchantName != nil && *item.MerchantName != "" {
 			name = *item.MerchantName
@@ -226,7 +230,7 @@ func pending(c *ui.Context, data model.TodayData, theme *ui.Theme) {
 		ui.Row(c).Gap(12).Children(func() {
 			ui.Text(c, name).Grow(1)
 			ui.Text(c, "待确认").TextColor(theme.TextMuted)
-			ui.Text(c, FormatMinor(&item.AmountMinor, item.Currency)).TextColor(theme.TextMuted)
+			ui.Text(c, entryAmount(item)).TextColor(theme.TextMuted)
 		})
 	}
 }
@@ -248,15 +252,12 @@ func coverageRing(c *ui.Context, fraction float32, theme *ui.Theme) {
 	})
 }
 
-func sparkline(c *ui.Context, points []model.DailyPoint, theme *ui.Theme) {
-	if len(points) == 0 {
-		ui.Text(c, "暂无日支出记录").FontSize(13).TextColor(theme.TextMuted)
-		return
-	}
-	xs := make([]float32, len(points))
-	ys := make([]float32, len(points))
+// dailyCoordinates leaves NaN breaks for unknown, future and no-record days.
+// A genuine observed zero still produces a drawable coordinate.
+func dailyCoordinates(points []model.DailyPoint) (xs, ys []float32, observed int) {
+	xs = make([]float32, len(points))
+	ys = make([]float32, len(points))
 	minValue, maxValue := float64(0), float64(0)
-	observed := 0
 	for i, point := range points {
 		if len(points) > 1 {
 			xs[i] = float32(i) / float32(len(points)-1)
@@ -268,15 +269,20 @@ func sparkline(c *ui.Context, points []model.DailyPoint, theme *ui.Theme) {
 			observed++
 		}
 	}
-	if observed == 0 {
-		ui.Text(c, "暂无日支出记录").FontSize(13).TextColor(theme.TextMuted)
-		return
-	}
 	span := max(maxValue-minValue, 1)
 	for i, point := range points {
 		if point.State == "observed" && point.AmountMinor != nil {
 			ys[i] = 0.08 + 0.84*float32((float64(*point.AmountMinor)-minValue)/span)
 		}
+	}
+	return xs, ys, observed
+}
+
+func sparkline(c *ui.Context, points []model.DailyPoint, theme *ui.Theme) {
+	xs, ys, observed := dailyCoordinates(points)
+	if observed == 0 {
+		ui.Text(c, "暂无日支出记录").FontSize(13).TextColor(theme.TextMuted)
+		return
 	}
 	chart.Plot(c, chart.Axes{}, func(area ui.Element) {
 		area.Draw(func(p *ui.Painter, r ui.Rect) {
@@ -308,18 +314,22 @@ func recent(c *ui.Context, entries []model.EntryRow, theme *ui.Theme) {
 			}
 			ui.Row(c).Gap(12).Children(func() {
 				ui.Text(c, name).Grow(1)
-				value := entry.AmountMinor
-				if entry.Direction == "refund" {
-					value = -value
-				}
 				if entry.Status == "pending" {
 					ui.Text(c, "待确认").TextColor(theme.TextMuted)
 				}
 				if entry.Status == "excluded" {
 					ui.Text(c, "不计入").TextColor(theme.TextMuted)
 				}
-				ui.Text(c, FormatMinor(&value, entry.Currency)).TextColor(theme.TextMuted)
+				ui.Text(c, entryAmount(entry)).TextColor(theme.TextMuted)
 			})
 		}
 	})
+}
+
+func entryAmount(row model.EntryRow) string {
+	minor := row.AmountMinor
+	if row.Direction == "refund" {
+		minor = -minor
+	}
+	return FormatMinor(&minor, row.Currency)
 }

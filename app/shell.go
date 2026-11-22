@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"log"
 	"sync"
 
 	"github.com/egoist/mygo"
@@ -24,16 +25,22 @@ func (s TodayService) Today() model.Envelope[model.TodayData] {
 }
 
 type Shell struct {
-	mu         sync.RWMutex
-	route      model.Route
-	selected   int
-	today      model.Envelope[model.TodayData]
-	provider   TodayProvider
-	uiServices ui.Services
-	refreshing bool
-	host       *pages.Host
-	hostErr    error
-	window     *mygo.Window
+	mu            sync.RWMutex
+	route         model.Route
+	selected      int
+	today         model.Envelope[model.TodayData]
+	provider      TodayProvider
+	uiServices    ui.Services
+	refreshing    bool
+	refreshAgain  bool
+	traceWindow   bool
+	tracedRequest string
+	ledger        *localToday
+	importing     bool
+	importSummary string
+	host          *pages.Host
+	hostErr       error
+	window        *mygo.Window
 }
 
 func NewShell(today TodayProvider) *Shell {
@@ -44,18 +51,25 @@ func NewShell(today TodayProvider) *Shell {
 func (s *Shell) refreshToday() {
 	s.mu.Lock()
 	if s.refreshing {
+		s.refreshAgain = true
 		s.mu.Unlock()
 		return
 	}
 	s.refreshing = true
 	s.mu.Unlock()
 	go func() {
-		next := (TodayService{Provider: s.provider}).Today()
-		s.mu.Lock()
-		s.today, s.refreshing = next, false
-		services := s.uiServices
-		s.mu.Unlock()
-		services.Invalidate()
+		for {
+			next := (TodayService{Provider: s.provider}).Today()
+			s.mu.Lock()
+			again := s.refreshAgain
+			s.today, s.refreshing, s.refreshAgain = next, again, false
+			services := s.uiServices
+			s.mu.Unlock()
+			services.Invalidate()
+			if !again {
+				return
+			}
+		}
 	}()
 }
 
@@ -124,11 +138,15 @@ func (s *Shell) view(c *ui.Context) {
 	current := s.Route()
 	ui.Row(c).Fill().Children(func() {
 		s.sidebar(c)
-		ui.Column(c).Grow(1).Fill().Children(func() {
+		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
 			ui.Text(c, fmt.Sprintf("云枢  ·  %s", current.Label())).Padding(18, 24, 10, 24).FontSize(17).Bold()
 			if current.IsNative() {
-				ui.Button(c, "刷新账单").OnClick(s.refreshToday)
-				pages.View(c, s.todaySnapshot())
+				s.importControls(c)
+				today := s.todaySnapshot()
+				ui.Scroll(c).Grow(1).FillWidth().Children(func() {
+					pages.View(c, today)
+				})
+				s.traceTodayView(today)
 			} else if err := s.NavigationError(); err != nil {
 				ui.Column(c).Fill().Center().Gap(8).Children(func() {
 					ui.Text(c, "页面宿主不可用").FontSize(16).Bold()
@@ -141,9 +159,27 @@ func (s *Shell) view(c *ui.Context) {
 	})
 }
 
+// traceTodayView records structure after the native layout has consumed the
+// envelope. It is opt-in and never logs merchant names or individual entries.
+func (s *Shell) traceTodayView(today model.Envelope[model.TodayData]) {
+	if !s.traceWindow || today.RequestID == "" || today.RequestID == s.tracedRequest {
+		return
+	}
+	s.tracedRequest = today.RequestID // only read/written by the frame callback
+	if (today.State != model.StateComplete && today.State != model.StatePartial) || today.Data == nil {
+		log.Printf("NATIVE_TODAY_VIEW state=%s message=%q", today.State, pages.EmptyMessage(today))
+		return
+	}
+	d := today.Data
+	log.Printf("NATIVE_TODAY_VIEW state=%s as_of=%s kpi=%q mtd_count=%d comparison=%q daily_points=%d coverage_days=%d missing_ranges=%d pending=%d recent_rendered=%d import_button=CSV",
+		today.State, today.AsOf, pages.FormatMinor(d.Mtd.TotalMinor, d.Mtd.Currency), d.Mtd.EntryCount,
+		pages.ComparisonLabel(d.Comparison), len(d.Daily), today.Coverage.CoveredDays,
+		len(today.Coverage.MissingRanges), d.Pending.Count, min(len(d.RecentEntries), 3))
+}
+
 func (s *Shell) sidebar(c *ui.Context) {
 	theme := c.Theme()
-	ui.Column(c).Width(220).Fill().Padding(16).Gap(4).Background(theme.Background).Children(func() {
+	ui.Column(c).Width(220).Shrink(0).FillHeight().Padding(16).Gap(4).Background(theme.Background).Children(func() {
 		ui.Text(c, "云枢").FontSize(21).Bold().Margin(0, 0, 0, 18)
 		for i, route := range model.Routes {
 			route, i := route, i
