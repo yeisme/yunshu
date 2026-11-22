@@ -155,6 +155,20 @@ func (s *Store) CountEntries() (int, error) {
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM ledger_entries`).Scan(&n)
 	return n, err
 }
+
+// CountEntriesByStatus is a read-only diagnostic used by integration checks and
+// does not expose the SQLite handle to application bindings.
+func (s *Store) CountEntriesByStatus(status string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM ledger_entries WHERE status=?`, status).Scan(&n)
+	return n, err
+}
+
+func (s *Store) AuditEventCount(action string) (int, error) {
+	var n int
+	err := s.db.QueryRow(`SELECT COUNT(*) FROM audit_events WHERE action=?`, action).Scan(&n)
+	return n, err
+}
 func validCurrency(s string) bool {
 	return len(s) == 3 && s[0] >= 'A' && s[0] <= 'Z' && s[1] >= 'A' && s[1] <= 'Z' && s[2] >= 'A' && s[2] <= 'Z'
 }

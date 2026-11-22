@@ -72,7 +72,17 @@ func (i *Importer) CommitImportWithActor(batch ImportPreview, idempotencyKey, ac
 	}
 	i.keys[idempotencyKey] = batch.FileHash
 	i.mu.Unlock()
-	result, err := i.service.Commit(batch.PreviewID, idempotencyKey)
+	var result ImportResult
+	var err error
+	// The legacy binding has a stable preview-derived key and must preserve
+	// the content-level replay contract: a second commit reports 0 imported
+	// and the rows as duplicates. Custom request keys retain the durable job
+	// receipt semantics used by CommitImportWithIdempotency.
+	if idempotencyKey == "import:"+batch.PreviewID {
+		result, err = i.service.CommitImport(batch)
+	} else {
+		result, err = i.service.Commit(batch.PreviewID, idempotencyKey)
+	}
 	afterHash := ""
 	if err == nil {
 		b, _ := json.Marshal(result)

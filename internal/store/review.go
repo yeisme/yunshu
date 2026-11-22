@@ -108,6 +108,26 @@ type ReviewItem struct {
 	ExpectedRevision int
 }
 
+// PendingReviewIDs returns the durable review tickets for imported drafts.
+// It is intentionally read-only; callers still need IssueReviewTicket and
+// CommitReview to perform an authenticated, audited state transition.
+func (s *Store) PendingReviewIDs() ([]ReviewItem, error) {
+	rows, err := s.db.Query(`SELECT review_id,revision FROM review_queue WHERE status='pending' ORDER BY created_at,review_id`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []ReviewItem{}
+	for rows.Next() {
+		var item ReviewItem
+		if err := rows.Scan(&item.ReviewID, &item.ExpectedRevision); err != nil {
+			return nil, err
+		}
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
 type ReviewCommand struct {
 	ActorID, Entrypoint, Action, Reason string
 	Items                               []ReviewItem
