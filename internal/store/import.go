@@ -242,7 +242,7 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 	}
 	account := get(m.Account)
 	if account == "" {
-		account = "acct_csv_" + strings.ToLower(currency)
+		account = defaultCSVAccount(p.SourceID, currency)
 	}
 	status := get(m.Status)
 	confirmed := strings.EqualFold(status, "confirmed") || status == "已确认"
@@ -406,9 +406,6 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 		if e.BusinessDate > end {
 			end = e.BusinessDate
 		}
-		if _, err = tx.Exec(`INSERT INTO ledger_accounts VALUES(?,?,'other',NULL,?,'active',?) ON CONFLICT DO NOTHING`, e.AccountID, "CSV 导入账户", e.Currency, p.SourceID); err != nil {
-			return ImportResult{}, err
-		}
 		locator := fmt.Sprintf("row:%d", d.Row)
 		// A v1 row used a different ID hash. Resolve the immutable lineage by
 		// its natural key, which is independent of the version of the export.
@@ -420,6 +417,13 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 		if replay {
 			out.Duplicates++
 			continue
+		}
+		// A source-specific default ID prevents unrelated CSV sources from
+		// sharing an account. The stable ID also gives unnamed accounts a
+		// deterministic, unique display label without guessing an institution.
+		accountName := csvAccountName(e.AccountID)
+		if _, err = tx.Exec(`INSERT INTO ledger_accounts VALUES(?,?,'other',NULL,?,'active',?) ON CONFLICT(account_id) DO NOTHING`, e.AccountID, accountName, e.Currency, p.SourceID); err != nil {
+			return ImportResult{}, err
 		}
 		var candidate bool
 		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM ledger_entries WHERE match_fingerprint=? AND source_id<>?)`, e.MatchFingerprint, p.SourceID).Scan(&candidate); err != nil {

@@ -22,7 +22,7 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 2
+const schemaVersion = 3
 
 //go:embed migration_v2.sql
 var migrationV2Copy string
@@ -95,12 +95,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 	if _, err = tx.ExecContext(ctx, `CREATE TABLE IF NOT EXISTS schema_version (version INTEGER PRIMARY KEY NOT NULL)`); err != nil {
 		return err
 	}
-	var v int
-	if err = tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&v); err != nil {
+	v, err := readSchemaVersion(tx)
+	if err != nil {
 		return err
-	}
-	if v > schemaVersion {
-		return fmt.Errorf("unsupported schema_version %d", v)
 	}
 	switch v {
 	case 0:
@@ -114,14 +111,29 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if err = migrateV2(ctx, tx); err != nil {
 			return fmt.Errorf("migrate schema v1 to v2: %w", err)
 		}
+		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(2)`); err != nil {
+			return err
+		}
+	case 2:
 	case schemaVersion:
 		return tx.Commit()
+	default:
+		return fmt.Errorf("unsupported schema_version %d", v)
+	}
+	if err = migrateV3(ctx, tx); err != nil {
+		return fmt.Errorf("migrate schema v2 to v3: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, schemaVersion); err != nil {
 		return err
 	}
 	return tx.Commit()
 }
+func readSchemaVersion(q queryer) (int, error) {
+	var version int
+	err := q.QueryRow(`SELECT COALESCE(MAX(version),0) FROM schema_version`).Scan(&version)
+	return version, err
+}
+
 func (s *Store) CountEntries() (int, error) {
 	var n int
 	err := s.db.QueryRow(`SELECT COUNT(*) FROM ledger_entries`).Scan(&n)
@@ -179,6 +191,15 @@ func insertEntry(tx *sql.Tx, e model.LedgerEntry) (bool, error) {
 			return false, err
 		}
 	}
+	if e.CategoryID != nil {
+		var known bool
+		if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM category WHERE category_id=?)`, *e.CategoryID).Scan(&known); err != nil {
+			return false, err
+		}
+		if !known {
+			e.CategoryID = nil
+		}
+	}
 	result, err := tx.Exec(`INSERT INTO ledger_entries (`+entryColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entry_id) DO NOTHING`, e.EntryID, e.OccurredAt, e.BusinessDate, e.AmountMinor, e.Currency, e.Direction, e.AccountID, nullable(e.CategoryID), nullable(e.MerchantName), nullable(e.Note), e.Status, nullable(e.PendingReason), nullable(e.ConfirmedAt), nullable(e.ExcludedReason), e.DedupeKey, nullable(e.ImportBatchID), e.LineageID, nullable(e.ExternalRef), e.SourceID, e.MatchFingerprint, e.OccurredAtEpochMS)
 	if err != nil {
 		return false, err
@@ -217,8 +238,12 @@ type queryer interface {
 	QueryRow(string, ...any) *sql.Row
 }
 
-func entries(q queryer) ([]model.LedgerEntry, error) {
-	rows, err := q.Query(`SELECT ` + entryColumns + ` FROM ledger_entries ORDER BY occurred_at_epoch_ms,entry_id`)
+func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
+	query := `SELECT ` + entryColumns + ` FROM ledger_entries ORDER BY occurred_at_epoch_ms,entry_id`
+	if normalized {
+		query = normalizedEntriesSQL
+	}
+	rows, err := q.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -239,6 +264,7 @@ func entries(q queryer) ([]model.LedgerEntry, error) {
 				*p.dst = &v
 			}
 		}
+		e.MerchantName = canonicalMerchant(e.MerchantName)
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -264,14 +290,22 @@ func (s *Store) Entries() ([]model.LedgerEntry, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	rows, err := entries(tx)
+	v, err := readSchemaVersion(tx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := entries(tx, v >= 3)
 	if err != nil {
 		return nil, err
 	}
 	return rows, tx.Commit()
 }
-func sources(q queryer) ([]model.Source, error) {
-	rows, err := q.Query(`SELECT source_id,name,source_type,last_success_at,coverage_start,coverage_end,status FROM ledger_sources ORDER BY source_id`)
+func sources(q queryer, normalized bool) ([]model.Source, error) {
+	query := legacySourcesSQL
+	if normalized {
+		query = normalizedSourcesSQL
+	}
+	rows, err := q.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -296,8 +330,12 @@ func sources(q queryer) ([]model.Source, error) {
 	}
 	return out, rows.Err()
 }
-func accounts(q queryer) (map[string]model.Account, error) {
-	rows, err := q.Query(`SELECT account_id,name,account_type,institution,currency,status,source_id FROM ledger_accounts`)
+func accounts(q queryer, normalized bool) (map[string]model.Account, error) {
+	query := legacyAccountsSQL
+	if normalized {
+		query = normalizedAccountsSQL
+	}
+	rows, err := q.Query(query)
 	if err != nil {
 		return nil, err
 	}
@@ -330,15 +368,19 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 		return nil, err
 	}
 	defer tx.Rollback()
-	es, err := entries(tx)
+	v, err := readSchemaVersion(tx)
 	if err != nil {
 		return nil, err
 	}
-	ss, err := sources(tx)
+	es, err := entries(tx, v >= 3)
 	if err != nil {
 		return nil, err
 	}
-	as, err := accounts(tx)
+	ss, err := sources(tx, v >= 3)
+	if err != nil {
+		return nil, err
+	}
+	as, err := accounts(tx, v >= 3)
 	if err != nil {
 		return nil, err
 	}
