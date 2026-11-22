@@ -3,6 +3,7 @@
 // 不是手写数据。界面会在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
 import visualSnapshots from "./go-visual-v28.json";
+import partialNoDataSnapshot from "./partial_no_data.json";
 
 type Json = unknown;
 type LegacyToday = {
@@ -24,9 +25,13 @@ export async function installPreviewRuntime(): Promise<void> {
   const snap = (await import("./go-snapshot.json")).default as unknown as Snapshot;
   type Dataset = "real" | "demo";
   const visualKey = new URLSearchParams(location.search).get("visual");
-  const visual = visualKey && visualKey in visualSnapshots ? visualSnapshots[visualKey as keyof typeof visualSnapshots] : null;
+  const visual = visualKey === "partial_no_data"
+    ? partialNoDataSnapshot
+    : visualKey && visualKey in visualSnapshots
+      ? visualSnapshots[visualKey as keyof typeof visualSnapshots]
+      : null;
   let dataset: Dataset = "real";
-  const visualInfo = visual ? { dataset: "visual", datasets: [{ key: "visual", label: visualKey === "empty" ? "空库" : visualKey === "partial" ? "有缺口" : visualKey === "error" ? "错误" : "有数据", description: "来自真实 Go envelope 的截图状态", entry_count: visual.data?.recent_entries?.length ?? 0 }], as_of: visual.as_of, timezone: visual.timezone, go_version: "go1.27.4", platform: "darwin/arm64" } : null;
+  const visualInfo = visual ? { dataset: "visual", datasets: [{ key: "visual", label: visualKey === "empty" ? "空库" : visualKey === "partial" || visualKey === "partial_no_data" ? "有缺口" : visualKey === "error" ? "错误" : "有数据", description: "来自真实 Go envelope 的截图状态", entry_count: visual.data?.recent_entries?.length ?? 0 }], as_of: visual.as_of, timezone: visual.timezone, go_version: "go1.27.4", platform: "darwin/arm64" } : null;
   const todayEnvelope = (): Json => {
     if (visual) return visual;
     const legacy = snap[dataset]["Ledger.Today"] as LegacyToday;
