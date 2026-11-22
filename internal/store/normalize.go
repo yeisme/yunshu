@@ -39,6 +39,7 @@ const legacySourcesSQL = `SELECT source_id,name,source_type,last_success_at,cove
 FROM ledger_sources ORDER BY source_id`
 
 const normalizedSourcesSQL = `SELECT s.source_id,s.name,s.source_type,s.last_success_at,s.coverage_start,s.coverage_end,s.status FROM source s
+WHERE json_extract(s.metadata,'$.import_capture_only') IS NOT 1 OR EXISTS (SELECT 1 FROM ledger_sources l WHERE l.source_id=s.source_id)
 UNION ALL
 SELECT l.source_id,l.name,l.source_type,l.last_success_at,l.coverage_start,l.coverage_end,l.status
 FROM ledger_sources l LEFT JOIN source s USING(source_id) WHERE s.source_id IS NULL ORDER BY source_id`

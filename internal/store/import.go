@@ -2,6 +2,7 @@ package store
 
 import (
 	"crypto/sha256"
+	"database/sql"
 	"encoding/csv"
 	"encoding/hex"
 	"encoding/json"
@@ -11,6 +12,7 @@ import (
 	"math/big"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -62,7 +64,6 @@ type Importer struct {
 	mu       sync.Mutex
 	mapping  ImportMapping
 	sourceID string
-	previews map[string]ImportPreview
 }
 
 func NewImporter(s *Store) *Importer { return &Importer{store: s} }
@@ -82,6 +83,7 @@ func (i *Importer) ConfigureMapping(mapping ImportMapping) {
 }
 
 var amountPattern = regexp.MustCompile(`^[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)(?:\.[0-9]{1,2})?$`)
+var excessPrecision = regexp.MustCompile(`^[+-]?(?:[0-9]+|[0-9]{1,3}(?:,[0-9]{3})+)\.[0-9]{3,}$`)
 
 func parseAmountMinor(raw string) (int64, error) {
 	s := strings.TrimSpace(raw)
@@ -101,7 +103,10 @@ func parseAmountMinor(raw string) (int64, error) {
 	}
 	s = sign + s
 	if !amountPattern.MatchString(s) {
-		return 0, fmt.Errorf("invalid amount %q", raw)
+		if excessPrecision.MatchString(s) {
+			return 0, csvFieldError{"YUNSHU_AMOUNT_PRECISION", "amount", errors.New("金额超过两位小数")}
+		}
+		return 0, errors.New("invalid amount")
 	}
 	s = strings.ReplaceAll(s, ",", "")
 	negative := strings.HasPrefix(s, "-")
@@ -116,7 +121,7 @@ func parseAmountMinor(raw string) (int64, error) {
 	}
 	n, ok := new(big.Int).SetString(p[0]+fraction, 10)
 	if !ok || !n.IsInt64() {
-		return 0, errors.New("amount overflows int64")
+		return 0, csvFieldError{"YUNSHU_AMOUNT_OVERFLOW", "amount", errors.New("amount overflows int64")}
 	}
 	if negative {
 		return -n.Int64(), nil
@@ -142,7 +147,12 @@ func dedupeKey(source string, e model.LedgerEntry) string {
 	if e.MerchantName != nil {
 		m = normalizeMerchant(*e.MerchantName)
 	}
-	return hashText(fmt.Sprintf("%s|%d|%s|%s", source, e.AmountMinor, e.BusinessDate, m))
+	ref := ""
+	if e.ExternalRef != nil {
+		ref = norm.NFKC.String(strings.TrimSpace(*e.ExternalRef))
+	}
+	escape := strings.NewReplacer(`\`, `\\`, `|`, `\|`)
+	return hashText(strings.Join([]string{escape.Replace(source), fmt.Sprint(e.AmountMinor), e.BusinessDate, escape.Replace(m), escape.Replace(ref)}, "|"))
 }
 func parseCSVTime(raw string) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil {
@@ -155,51 +165,44 @@ func parseCSVTime(raw string) (time.Time, error) {
 	}
 	return time.Time{}, fmt.Errorf("invalid date %q", raw)
 }
-func pickHeader(h []string, names ...string) string {
-	for _, n := range names {
-		for _, s := range h {
-			if strings.ToLower(strings.TrimSpace(s)) == n {
-				return s
+func resolveMapping(headers []string, mapping ImportMapping) (ImportMapping, error) {
+	fields := []struct {
+		dst     *string
+		aliases []string
+	}{
+		{&mapping.Date, []string{"date", "occurred_at", "日期", "交易日期", "时间"}},
+		{&mapping.Amount, []string{"amount", "金额", "交易金额"}},
+		{&mapping.Merchant, []string{"merchant", "merchant_name", "商户", "商户名称", "交易对方"}},
+		{&mapping.Note, []string{"note", "备注"}}, {&mapping.Currency, []string{"currency", "币种"}},
+		{&mapping.Status, []string{"status", "状态"}}, {&mapping.Direction, []string{"direction", "方向"}},
+		{&mapping.Account, []string{"account_id", "账户"}}, {&mapping.ExternalRef, []string{"external_ref", "流水号"}},
+	}
+	used := map[string]bool{}
+	for _, f := range fields {
+		if *f.dst != "" {
+			*f.dst = strings.TrimSpace(norm.NFKC.String(*f.dst))
+		} else {
+			for _, h := range headers {
+				if !slices.Contains(f.aliases, strings.ToLower(h)) {
+					continue
+				}
+				if *f.dst != "" {
+					return ImportMapping{}, errors.New("YUNSHU_DUPLICATE_MAPPING: ambiguous CSV columns")
+				}
+				*f.dst = h
 			}
 		}
+		if *f.dst == "" {
+			continue
+		}
+		if used[*f.dst] {
+			return ImportMapping{}, errors.New("YUNSHU_DUPLICATE_MAPPING: column is mapped more than once")
+		}
+		used[*f.dst] = true
 	}
-	return ""
+	return mapping, nil
 }
-func defaultMapping(h []string) ImportMapping {
-	return ImportMapping{
-		Date: pickHeader(h, "date", "occurred_at", "日期", "交易日期", "时间"), Amount: pickHeader(h, "amount", "金额", "交易金额"), Merchant: pickHeader(h, "merchant", "merchant_name", "商户", "商户名称", "交易对方"), Note: pickHeader(h, "note", "备注"), Currency: pickHeader(h, "currency", "币种"), Status: pickHeader(h, "status", "状态"), Direction: pickHeader(h, "direction", "方向"), Account: pickHeader(h, "account_id", "账户"), ExternalRef: pickHeader(h, "external_ref", "流水号")}
-}
-func mergeMapping(a, b ImportMapping) ImportMapping {
-	if a.Date != "" {
-		b.Date = a.Date
-	}
-	if a.Amount != "" {
-		b.Amount = a.Amount
-	}
-	if a.Merchant != "" {
-		b.Merchant = a.Merchant
-	}
-	if a.Note != "" {
-		b.Note = a.Note
-	}
-	if a.Currency != "" {
-		b.Currency = a.Currency
-	}
-	if a.Status != "" {
-		b.Status = a.Status
-	}
-	if a.Direction != "" {
-		b.Direction = a.Direction
-	}
-	if a.Account != "" {
-		b.Account = a.Account
-	}
-	if a.ExternalRef != "" {
-		b.ExternalRef = a.ExternalRef
-	}
-	return b
-}
-func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line int, now time.Time) (ImportDraft, error) {
+func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line int, now time.Time, legacy bool) (ImportDraft, error) {
 	get := func(name string) string {
 		for idx, s := range h {
 			if s == name && idx < len(row) {
@@ -210,13 +213,16 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 	}
 	at, err := parseCSVTime(get(m.Date))
 	if err != nil {
-		return ImportDraft{}, err
+		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_ARGUMENT", "occurred_at", errors.New("invalid transaction date")}
 	}
 	minor, err := parseAmountMinor(get(m.Amount))
 	if err != nil {
-		return ImportDraft{}, err
+		code, _ := classifyCSVFailure(err)
+		return ImportDraft{}, csvFieldError{code, "amount", err}
 	}
 	direction := strings.ToLower(get(m.Direction))
+	explicitDirection := direction != ""
+	negative := minor < 0
 	if direction == "" {
 		direction = "expense"
 		if minor < 0 {
@@ -224,7 +230,7 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		}
 	}
 	if direction != "expense" && direction != "income" && direction != "refund" && direction != "transfer" {
-		return ImportDraft{}, errors.New("invalid direction")
+		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_MAPPING", "direction", errors.New("invalid direction")}
 	}
 	if minor < 0 {
 		minor = -minor
@@ -234,14 +240,15 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		currency = "CNY"
 	}
 	if !validCurrency(currency) {
-		return ImportDraft{}, errors.New("invalid currency")
+		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_MAPPING", "currency", errors.New("invalid currency")}
 	}
 	merchant := get(m.Merchant)
 	if merchant == "" {
-		return ImportDraft{}, errors.New("merchant is empty")
+		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_ARGUMENT", "merchant", errors.New("merchant is empty")}
 	}
 	account := get(m.Account)
-	if account == "" {
+	invalidAccount := !legacy && account != "" && !strings.HasPrefix(account, "acct_")
+	if account == "" || invalidAccount {
 		account = defaultCSVAccount(p.SourceID, currency)
 	}
 	status := get(m.Status)
@@ -251,6 +258,18 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		e.Status = "confirmed"
 		e.PendingReason = nil
 		e.ConfirmedAt = strp(now.Format(time.RFC3339))
+	}
+	if negative && explicitDirection && direction != "refund" {
+		e.Status, e.ConfirmedAt, e.PendingReason = "pending", nil, strp("source_conflict")
+	} else if !legacy {
+		e.Status, e.ConfirmedAt = "pending", nil
+		e.PendingReason = strp("missing_evidence")
+		if negative && !explicitDirection {
+			e.PendingReason = strp("amount_inferred")
+		}
+		if (get(m.Account) == "" || invalidAccount) && !negative {
+			e.PendingReason = strp("invalid_mapping")
+		}
 	}
 	if v := get(m.Note); v != "" {
 		e.Note = &v
@@ -264,34 +283,54 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 	e.EntryID = "led_" + strings.TrimPrefix(e.LineageID, "lin_")
 	return ImportDraft{Row: line, Entry: e, RawRow: string(raw)}, nil
 }
-func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
+func readCSV(pathOrContent string) (string, error) {
 	content := pathOrContent
+	const limit = 16 << 20
+	if len(content) > limit {
+		return "", errors.New("CSV exceeds 16 MiB")
+	}
 	if !strings.ContainsAny(content, "\n\r") {
 		// Existing paths may themselves contain a comma. Missing path errors stay visible.
 		if _, err := os.Stat(pathOrContent); err == nil || !strings.Contains(content, ",") {
-			b, err := os.ReadFile(pathOrContent)
+			f, err := os.Open(pathOrContent)
 			if err != nil {
-				return ImportPreview{}, err
+				return "", err
+			}
+			defer f.Close()
+			b, err := io.ReadAll(io.LimitReader(f, limit+1))
+			if err != nil {
+				return "", err
+			}
+			if len(b) > limit {
+				return "", errors.New("CSV exceeds 16 MiB")
 			}
 			content = string(b)
 		}
 	}
-	r := csv.NewReader(strings.NewReader(strings.TrimPrefix(content, "\ufeff")))
+	return content, nil
+}
+
+func parseCSV(q queryer, content, source, previewID string, requested ImportMapping, now time.Time, legacy bool, failures *[]RowFailure) (ImportPreview, error) {
+	input := strings.TrimPrefix(content, "\ufeff")
+	r := csv.NewReader(strings.NewReader(input))
 	r.FieldsPerRecord = -1
 	headers, err := r.Read()
 	if err != nil {
 		return ImportPreview{}, fmt.Errorf("CSV header: %w", err)
 	}
 	seenHeaders := map[string]bool{}
-	for _, h := range headers {
+	for n, h := range headers {
+		h = strings.TrimSpace(norm.NFKC.String(h))
+		headers[n] = h
 		if seenHeaders[h] {
-			return ImportPreview{}, fmt.Errorf("duplicate column %q", h)
+			return ImportPreview{}, errors.New("YUNSHU_DUPLICATE_MAPPING: duplicate CSV column")
 		}
 		seenHeaders[h] = true
 	}
-	mapping := mergeMapping(i.mapping, defaultMapping(headers))
+	mapping, err := resolveMapping(headers, requested)
+	if err != nil {
+		return ImportPreview{}, err
+	}
 	for _, name := range []string{mapping.Date, mapping.Amount, mapping.Merchant} {
 		if name == "" || !seenHeaders[name] {
 			return ImportPreview{}, errors.New("CSV requires date, amount and merchant mappings")
@@ -303,16 +342,12 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 		}
 	}
 	fileHash := hashText(content)
-	p := ImportPreview{PreviewID: "preview_" + model.NewRequestID(), BatchID: "imp_" + fileHash, SourceID: "src_csv_" + fileHash, FileHash: fileHash, Mapping: mapping, Drafts: []ImportDraft{}, Failures: []ImportFailure{}}
-	if i.sourceID != "" {
-		p.SourceID = i.sourceID
-		p.BatchID = "imp_" + hashText(p.SourceID+":"+fileHash)
+	p := ImportPreview{PreviewID: previewID, BatchID: "imp_" + fileHash, SourceID: source, FileHash: fileHash, Mapping: mapping, Drafts: []ImportDraft{}, Failures: []ImportFailure{}}
+	if source != "src_csv_"+fileHash {
+		p.BatchID = "imp_" + hashText(source+":"+fileHash)
 	}
 	existing := map[string]bool{}
-	if i.store == nil {
-		return ImportPreview{}, errors.New("store unavailable")
-	}
-	entries, err := i.store.Entries()
+	entries, err := entries(q, true)
 	if err != nil {
 		return ImportPreview{}, err
 	}
@@ -326,29 +361,33 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 		}
 	}
 	for {
+		start := r.InputOffset()
 		row, readErr := r.Read()
+		raw := input[start:r.InputOffset()]
 		if readErr == io.EOF {
 			break
 		}
 		if readErr != nil {
-			p.Failures = append(p.Failures, ImportFailure{Reason: readErr.Error()})
+			line := 0
 			if pe, ok := readErr.(*csv.ParseError); ok {
-				p.Failures[len(p.Failures)-1].Row = pe.StartLine
+				line = pe.StartLine
 			}
+			addCSVFailure(&p, failures, line, raw, "YUNSHU_CSV_ROW_INVALID", "row", readErr.Error())
 			continue
 		}
 		lineNo, _ := r.FieldPos(0)
 		if len(row) != len(headers) {
-			p.Failures = append(p.Failures, ImportFailure{lineNo, "column count does not match header"})
+			addCSVFailure(&p, failures, lineNo, raw, "YUNSHU_INVALID_MAPPING", "columns", "column count does not match header")
 			continue
 		}
-		d, err := draftCSV(row, headers, mapping, p, lineNo, time.Now().In(model.Shanghai))
+		d, err := draftCSV(row, headers, mapping, p, lineNo, now, legacy)
 		if err != nil {
-			p.Failures = append(p.Failures, ImportFailure{lineNo, err.Error()})
+			code, field := classifyCSVFailure(err)
+			addCSVFailure(&p, failures, lineNo, raw, code, field, err.Error())
 			continue
 		}
 		key := importIdentity(d.Entry)
-		if existing[key] {
+		if existing[key] || existing["lineage:"+d.Entry.LineageID] {
 			p.DuplicateCount++
 		} else if candidates[matchFingerprint(d.Entry)] {
 			d.Entry = duplicateCandidate(d.Entry)
@@ -356,41 +395,51 @@ func (i *Importer) PreviewCSV(pathOrContent string) (ImportPreview, error) {
 		existing[key] = true
 		p.Drafts = append(p.Drafts, d)
 	}
-	if i.previews == nil {
-		i.previews = map[string]ImportPreview{}
-	}
-	// Clone to prevent direct Go callers mutating the server-side copy.
-	raw, _ := json.Marshal(p)
-	var saved ImportPreview
-	if err := json.Unmarshal(raw, &saved); err != nil {
-		return ImportPreview{}, err
-	}
-	i.previews[p.PreviewID] = saved
 	return p, nil
 }
-func (i *Importer) CommitImport(batch ImportPreview) (ImportResult, error) {
-	i.mu.Lock()
-	defer i.mu.Unlock()
-	p, ok := i.previews[batch.PreviewID]
-	if !ok {
-		return ImportResult{}, errors.New("unknown preview; preview CSV before committing")
-	}
-	// Only the server-side preview is authoritative; the client supplies its token.
-	return i.store.commitPreview(p)
+
+// RowFailure is the durable detailed report; the legacy adapter still emits
+// only {row, reason} to avoid changing its generated binding contract.
+type RowFailure struct {
+	Row       int    `json:"row"`
+	Locator   string `json:"locator"`
+	Code      string `json:"code"`
+	Field     string `json:"field"`
+	Message   string `json:"message"`
+	Retryable bool   `json:"retryable"`
+	RawHash   string `json:"raw_hash"`
 }
-func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
+
+func addCSVFailure(p *ImportPreview, report *[]RowFailure, line int, raw, code, field, message string) {
+	p.Failures = append(p.Failures, ImportFailure{line, message})
+	*report = append(*report, RowFailure{Row: line, Locator: fmt.Sprintf("csv:line:%d", line), Code: code, Field: field, Message: message, RawHash: "sha256:" + hashText(raw)})
+}
+
+func classifyCSVFailure(err error) (string, string) {
+	var issue csvFieldError
+	if errors.As(err, &issue) {
+		return issue.code, issue.field
+	}
+	return "YUNSHU_INVALID_ARGUMENT", "row"
+}
+
+type csvFieldError struct {
+	code, field string
+	cause       error
+}
+
+func (e csvFieldError) Error() string { return e.cause.Error() }
+
+func commitCSV(tx *sql.Tx, jobID string, p ImportPreview, now string) (ImportResult, error) {
 	out := ImportResult{FailureReport: p.Failures, EntryIDs: []string{}}
 	if len(p.Drafts) == 0 {
 		return out, nil
 	}
-	tx, err := s.db.Begin()
-	if err != nil {
-		return out, err
+	var legacySourceExists bool
+	if err := tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ledger_sources WHERE source_id=?)`, p.SourceID).Scan(&legacySourceExists); err != nil {
+		return ImportResult{}, err
 	}
-	defer tx.Rollback()
-	now := s.now().In(model.Shanghai).Format(time.RFC3339)
+	var err error
 	if _, err = tx.Exec(`INSERT INTO import_batches VALUES(?,?,?,'applied',?,0,0,?,?,?) ON CONFLICT DO NOTHING`, p.BatchID, p.SourceID, p.FileHash, len(p.Drafts)+len(p.Failures), len(p.Failures), now, now); err != nil {
 		return ImportResult{}, err
 	}
@@ -445,8 +494,22 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 		if added {
 			out.Imported++
 			out.EntryIDs = append(out.EntryIDs, e.EntryID)
+			if e.Status == "pending" {
+				if err := enqueueReview(tx, jobID, e, now); err != nil {
+					return ImportResult{}, err
+				}
+			} else if e.Status == "confirmed" {
+				if err := appendAudit(tx, auditEvent{trace: jobID, actor: "legacy_csv_adapter", actorType: "system", entrypoint: "import", action: "import.confirm", resource: e.EntryID, evidence: e.LineageID, after: digestJSON(e), at: now}); err != nil {
+					return ImportResult{}, err
+				}
+			}
 		} else {
 			out.Duplicates++
+			if e.ExternalRef != nil {
+				if err := appendDuplicateEvidence(tx, e, jobID, now); err != nil {
+					return ImportResult{}, err
+				}
+			}
 		}
 	}
 	if _, err = tx.Exec(`INSERT INTO ledger_sources VALUES(?,'CSV 导入','csv',?,?,?,'active') ON CONFLICT(source_id) DO UPDATE SET last_success_at=excluded.last_success_at, coverage_start=excluded.coverage_start, coverage_end=excluded.coverage_end`, p.SourceID, now, start, end); err != nil {
@@ -455,8 +518,12 @@ func (s *Store) commitPreview(p ImportPreview) (ImportResult, error) {
 	if _, err = tx.Exec(`UPDATE import_batches SET accepted_count=accepted_count+?,duplicate_count=duplicate_count+?,finished_at=? WHERE import_batch_id=?`, out.Imported, out.Duplicates, now, p.BatchID); err != nil {
 		return ImportResult{}, err
 	}
-	if err = tx.Commit(); err != nil {
-		return ImportResult{}, err
+	// The compatibility INSERT trigger does not update an existing normalized
+	// source. Publish freshness on its first legacy write without replacing metadata.
+	if !legacySourceExists {
+		if _, err = tx.Exec(`UPDATE source SET last_success_at=?,coverage_start=?,coverage_end=?,status='active' WHERE source_id=? AND last_success_at IS NULL`, now, start, end, p.SourceID); err != nil {
+			return ImportResult{}, err
+		}
 	}
 	return out, nil
 }

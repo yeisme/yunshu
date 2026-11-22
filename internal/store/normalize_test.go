@@ -99,7 +99,7 @@ func TestNormalizeV2BackfillIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM source),(SELECT count(*) FROM account),(SELECT count(*) FROM category),(SELECT count(*) FROM migration_review_queue),(SELECT count(*) FROM schema_version),last_synced_at FROM source`).Scan(&sources, &accounts, &categories, &reviews, &versions, &synced); err != nil {
 		t.Fatal(err)
 	}
-	if sources != 1 || accounts != 1 || categories != 10 || reviews != 1 || versions != 2 || synced != "2026-11-21T08:00:00+08:00" {
+	if sources != 1 || accounts != 1 || categories != 10 || reviews != 1 || versions != 3 || synced != "2026-11-21T08:00:00+08:00" {
 		t.Fatalf("sources=%d accounts=%d categories=%d reviews=%d versions=%d synced=%q", sources, accounts, categories, reviews, versions, synced)
 	}
 	var ordered string
@@ -197,7 +197,22 @@ func TestNormalizeMerchantAliasesAndCategoryNull(t *testing.T) {
 func TestNormalizeForeignKeysAndDowngrade(t *testing.T) {
 	s := v2Fixture(t)
 	before := fingerprint(t, s)
-	migrateStore(t, s)
+	// Exercise the v3 downgrade routine on an actual v3 fixture, not a v4 database.
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	if err = migrateV3(ctx, tx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = tx.Exec(`INSERT INTO schema_version VALUES(3)`); err != nil {
+		t.Fatal(err)
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
 	// The account exists in the legacy table only, not in the v3 FK target.
 	execSQL(t, s.db, `INSERT INTO ledger_accounts VALUES('acct_legacy_only','仅旧账户','other',NULL,'CNY','active',NULL);
  DELETE FROM account WHERE account_id='acct_legacy_only'; INSERT INTO ledger_categories VALUES ('cat_legacy_only');`)
@@ -208,7 +223,6 @@ func TestNormalizeForeignKeysAndDowngrade(t *testing.T) {
 	rejectsSQL(t, s.db, `DELETE FROM source WHERE source_id='src_cloud'`)
 	assertFKClean(t, s.db)
 	execSQL(t, s.db, `UPDATE source SET metadata='{"local":true}'`)
-	ctx := context.Background()
 	if err := s.DowngradeV2(ctx); err == nil {
 		t.Fatal("discarded v3 metadata")
 	}

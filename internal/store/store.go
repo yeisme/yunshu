@@ -22,7 +22,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 3
+const schemaVersion = 4
+
+//go:embed schema_v4.sql
+var schemaV4 string
+
+//go:embed migration_v4.sql
+var migrationV4 string
 
 //go:embed migration_v2.sql
 var migrationV2Copy string
@@ -114,14 +120,24 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(2)`); err != nil {
 			return err
 		}
-	case 2:
+	case 2, 3:
 	case schemaVersion:
 		return tx.Commit()
 	default:
 		return fmt.Errorf("unsupported schema_version %d", v)
 	}
-	if err = migrateV3(ctx, tx); err != nil {
-		return fmt.Errorf("migrate schema v2 to v3: %w", err)
+	if v < 3 {
+		if err = migrateV3(ctx, tx); err != nil {
+			return fmt.Errorf("migrate schema v2 to v3: %w", err)
+		}
+		if v != 0 {
+			if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(3)`); err != nil {
+				return err
+			}
+		}
+	}
+	if _, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4); err != nil {
+		return fmt.Errorf("migrate schema v3 to v4: %w", err)
 	}
 	if _, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, schemaVersion); err != nil {
 		return err
@@ -229,6 +245,11 @@ func (s *Store) InsertEntry(e model.LedgerEntry) (bool, error) {
 	added, err := insertEntry(tx, e)
 	if err != nil {
 		return false, err
+	}
+	if added && e.Status == "pending" {
+		if err := enqueueReview(tx, "", e, nowText(s.now())); err != nil {
+			return false, err
+		}
 	}
 	return added, tx.Commit()
 }
@@ -423,8 +444,14 @@ func (s *Store) Seed(d model.LedgerSeed) error {
 		if _, err = tx.Exec(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, e.LineageID, source, "seed", e.EntryID, nullable(e.MerchantName), d.At.Format(time.RFC3339), string(raw)); err != nil {
 			return err
 		}
-		if _, err = insertEntry(tx, e); err != nil {
+		added, err := insertEntry(tx, e)
+		if err != nil {
 			return err
+		}
+		if added && e.Status == "pending" {
+			if err = enqueueReview(tx, "", e, nowText(d.At)); err != nil {
+				return err
+			}
 		}
 	}
 	return tx.Commit()
