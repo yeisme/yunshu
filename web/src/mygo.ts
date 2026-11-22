@@ -31,6 +31,24 @@ export interface AssetValuation {
   auto_inflow_minor: number | null;
 }
 
+export interface AuditEvent {
+  audit_id: string;
+  trace_id: string;
+  actor_id: string;
+  actor_type: string;
+  entrypoint: string;
+  action: string;
+  permission_used: string;
+  resource_ids: string[];
+  evidence_refs: string[];
+  idempotency_key?: string;
+  expected_revision?: number;
+  before_hash?: string;
+  after_hash?: string;
+  event_hash: string;
+  occurred_at: string;
+}
+
 export interface BalancePayload {
   assumption_set_id: string;
   data_note: string;
@@ -82,6 +100,31 @@ export interface Comparison {
   truncated: boolean;
   previous_label: string;
   reason: string;
+}
+
+export interface ConfirmationReceipt {
+  status: string;
+  revision: number;
+  audit_id: string;
+  receipt_id: string;
+}
+
+export interface ConfirmationRequest {
+  confirmation_token: string;
+  expected_revision: number;
+  ticket: ConfirmationTicket;
+}
+
+export interface ConfirmationTicket {
+  ticket_id: string;
+  draft_id: string;
+  token_hash: string;
+  summary_hash: string;
+  expected_revision: number;
+  actor_id: string;
+  entrypoint: string;
+  expires_at: string;
+  status: string;
 }
 
 export interface Coverage {
@@ -849,9 +892,33 @@ export const Workspace = {
 
 /** Importer keeps previews server-side: commit cannot promote or alter a submitted draft. */
 export const Importer = {
+  /** AuditEvents returns local audit metadata. Raw CSV, OCR and audio bodies are absent. */
+  auditEvents: bind<[], AuditEvent[]>("Importer.AuditEvents", () => []),
   commitImport: bind<[ImportPreview], ImportResult>("Importer.CommitImport", (batch: ImportPreview) => [batch]),
+  commitImportWithActor: bind<[ImportPreview, string, string], ImportResult>("Importer.CommitImportWithActor", (batch: ImportPreview, idempotencyKey: string, actorType: string) => [batch, idempotencyKey, actorType]),
+  /**
+   * CommitImportWithIdempotency separates request replay protection from the
+   * content-level dedupe_key computed by the storage importer.
+   */
+  commitImportWithIdempotency: bind<[ImportPreview, string], ImportResult>("Importer.CommitImportWithIdempotency", (batch: ImportPreview, idempotencyKey: string) => [batch, idempotencyKey]),
   configureMapping: bind<[ImportMapping], void>("Importer.ConfigureMapping", (mapping: ImportMapping) => [mapping]),
   /** ConfigureSource identifies an upstream source across exports in this importer session. */
   configureSource: bind<[string], void>("Importer.ConfigureSource", (sourceID: string) => [sourceID]),
   previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
+  /**
+   * PreviewCSVAs records whether a human or scheduler initiated the capture.
+   * Both paths still produce a frozen preview before any commit can occur.
+   */
+  previewCSVAs: bind<[string, string], ImportPreview>("Importer.PreviewCSVAs", (pathOrContent: string, actorType: string) => [pathOrContent, actorType]),
+} as const;
+
+/**
+ * AgentWriteService is the binding boundary for C-level writes. It validates
+ * the one-time confirmation token and optimistic revision before a domain
+ * commit is allowed to run.
+ */
+export const AgentWriteService = {
+  ledgerConfirm: bind<[ConfirmationRequest], ConfirmationReceipt>("AgentWriteService.LedgerConfirm", (req: ConfirmationRequest) => [req]),
+  subscriptionsConfirmChange: bind<[ConfirmationRequest], ConfirmationReceipt>("AgentWriteService.SubscriptionsConfirmChange", (req: ConfirmationRequest) => [req]),
+  validateConfirmation: bind<[ConfirmationRequest], ConfirmationReceipt>("AgentWriteService.ValidateConfirmation", (req: ConfirmationRequest) => [req]),
 } as const;

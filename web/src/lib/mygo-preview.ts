@@ -2,6 +2,7 @@
 // 应用里每个调用都走 window.mygo → Go；这里回放的是同一批 Go 服务真实跑出的响应（go run . snapshot），
 // 不是手写数据。界面会在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
+import visualSnapshots from "./go-visual-v28.json";
 
 type Json = unknown;
 type LegacyToday = {
@@ -21,8 +22,13 @@ export const isPreview = () => (globalThis as { mygo?: { preview?: boolean } }).
 export async function installPreviewRuntime(): Promise<void> {
   if (isMyGo()) return;
   const snap = (await import("./go-snapshot.json")).default as unknown as Snapshot;
-  let dataset: "real" | "demo" = "real";
+  type Dataset = "real" | "demo";
+  const visualKey = new URLSearchParams(location.search).get("visual");
+  const visual = visualKey && visualKey in visualSnapshots ? visualSnapshots[visualKey as keyof typeof visualSnapshots] : null;
+  let dataset: Dataset = "real";
+  const visualInfo = visual ? { dataset: "visual", datasets: [{ key: "visual", label: visualKey === "empty" ? "空库" : visualKey === "partial" ? "有缺口" : visualKey === "error" ? "错误" : "有数据", description: "来自真实 Go envelope 的截图状态", entry_count: visual.data?.recent_entries?.length ?? 0 }], as_of: visual.as_of, timezone: visual.timezone, go_version: "go1.27.4", platform: "darwin/arm64" } : null;
   const todayEnvelope = (): Json => {
+    if (visual) return visual;
     const legacy = snap[dataset]["Ledger.Today"] as LegacyToday;
     const data = { ...legacy.data };
     delete data.source_coverage;
@@ -61,7 +67,7 @@ export async function installPreviewRuntime(): Promise<void> {
     };
   };
   const handlers: Record<string, (args: unknown[]) => Json> = {
-    "Workspace.Info": () => snap[dataset]["Workspace.Info"],
+    "Workspace.Info": () => visualInfo ?? snap[dataset]["Workspace.Info"],
     "Workspace.SetDataset": ([key]) => {
       if (key !== "real" && key !== "demo") throw new Error(`unknown dataset "${String(key)}"`);
       dataset = key;
