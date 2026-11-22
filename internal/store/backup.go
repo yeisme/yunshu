@@ -35,7 +35,7 @@ type Manifest struct {
 	File          string             `json:"file"`
 	Path          string             `json:"-"`
 	Migration     *MigrationManifest `json:"migration,omitempty"`
-	AuditHeadHash string `json:"audit_head_hash,omitempty"`
+	AuditHeadHash string             `json:"audit_head_hash,omitempty"`
 }
 
 type MigrationManifest struct {
@@ -262,8 +262,10 @@ func inspectSnapshot(ctx context.Context, path string) (Manifest, error) {
 			return m, err
 		}
 		m.RowCounts[name] = count
-		if name=="audit_events" && count>0 {
-			if err=db.QueryRowContext(ctx,`SELECT event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1`).Scan(&m.AuditHeadHash);err!=nil{return m,err}
+		if name == "audit_events" && count > 0 {
+			if err = db.QueryRowContext(ctx, `SELECT event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1`).Scan(&m.AuditHeadHash); err != nil {
+				return m, err
+			}
 		}
 	}
 	return m, nil

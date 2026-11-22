@@ -154,18 +154,26 @@ func TestReviewExpiryAndDuplicateEvidence(t *testing.T) {
 	const prefix = "date,amount,merchant,external_ref,note\n2026-11-20,3.00,merchant,ref,"
 	for _, note := range []string{"one", "two", "two"} {
 		p, err := i.PreviewCSV(prefix + note + "\n")
-		if err != nil { t.Fatal(err) }
-		if _, err = i.CommitImport(p); err != nil { t.Fatal(err) }
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = i.CommitImport(p); err != nil {
+			t.Fatal(err)
+		}
 	}
-	checkCount(t,s,`SELECT count(*) FROM ledger_entries`,1)
-	checkCount(t,s,`SELECT count(*) FROM review_queue WHERE revision=2 AND json_array_length(evidence_refs)=2`,1)
-	checkCount(t,s,`SELECT count(*) FROM audit_events WHERE action='review.append_evidence'`,1)
-	s.now = func() time.Time { return testAsOf.AddDate(0,0,30) }
-	if n,err := s.ExpireReviews();err!=nil||n!=1 { t.Fatalf("expiry=%d: %v",n,err) }
-	if n,err := s.ExpireReviews();err!=nil||n!=0 { t.Fatalf("expiry replay=%d: %v",n,err) }
-	checkCount(t,s,`SELECT count(*) FROM review_queue WHERE status='expired' AND revision=3`,1)
-	checkCount(t,s,`SELECT count(*) FROM ledger_entries WHERE status='pending'`,1)
-	checkCount(t,s,`SELECT count(*) FROM audit_events WHERE action='review.expire'`,1)
+	checkCount(t, s, `SELECT count(*) FROM ledger_entries`, 1)
+	checkCount(t, s, `SELECT count(*) FROM review_queue WHERE revision=2 AND json_array_length(evidence_refs)=2`, 1)
+	checkCount(t, s, `SELECT count(*) FROM audit_events WHERE action='review.append_evidence'`, 1)
+	s.now = func() time.Time { return testAsOf.AddDate(0, 0, 30) }
+	if n, err := s.ExpireReviews(); err != nil || n != 1 {
+		t.Fatalf("expiry=%d: %v", n, err)
+	}
+	if n, err := s.ExpireReviews(); err != nil || n != 0 {
+		t.Fatalf("expiry replay=%d: %v", n, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM review_queue WHERE status='expired' AND revision=3`, 1)
+	checkCount(t, s, `SELECT count(*) FROM ledger_entries WHERE status='pending'`, 1)
+	checkCount(t, s, `SELECT count(*) FROM audit_events WHERE action='review.expire'`, 1)
 }
 
 func TestReviewLegacyCSVExplicitConfirmationIsAudited(t *testing.T) {
