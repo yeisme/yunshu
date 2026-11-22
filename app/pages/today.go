@@ -118,14 +118,22 @@ func View(c *ui.Context, envelope model.Envelope[model.TodayData]) {
 		if len(envelope.Warnings) > 0 {
 			ui.Text(c, envelope.Warnings[0]).FontSize(12).TextColor(theme.TextMuted)
 		}
-		ui.Row(c).Gap(12).Children(func() {
-			kpiCard(c, "本月已确认支出", FormatMinor(data.Mtd.TotalMinor, data.Mtd.Currency), ComparisonLabel(data.Comparison), theme)
-			coverageCard(c, envelope.Coverage, theme)
+		ui.Row(c).FillWidth().Gap(0).Children(func() {
+			ui.Column(c).Grow(64).Gap(14).Padding(0, 18, 0, 0).BorderWidth(0, 1, 0, 0).BorderColor(theme.Border).Children(func() {
+				ui.Row(c).Gap(12).Children(func() {
+					kpiCard(c, "本月已确认支出", FormatMinor(data.Mtd.TotalMinor, data.Mtd.Currency), ComparisonLabel(data.Comparison), theme)
+				})
+				ui.Text(c, "日支出").FontSize(14).TextColor(theme.TextMuted)
+				sparkline(c, data.Daily, theme)
+				ui.Text(c, "最近 3 笔").FontSize(14).TextColor(theme.TextMuted)
+				recent(c, data.RecentEntries, theme)
+			})
+			ui.Column(c).Grow(36).Gap(14).Padding(0, 0, 0, 18).Children(func() {
+				coverageCard(c, envelope.Coverage, theme)
+				ui.Text(c, "待处理").FontSize(14).TextColor(theme.TextMuted)
+				pending(c, data, theme)
+			})
 		})
-		ui.Text(c, "日支出").FontSize(14).TextColor(theme.TextMuted)
-		sparkline(c, data.Daily, theme)
-		ui.Text(c, "最近 3 笔").FontSize(14).TextColor(theme.TextMuted)
-		recent(c, data.RecentEntries, theme)
 	})
 }
 
@@ -201,10 +209,32 @@ func coverageCard(c *ui.Context, coverage model.Coverage, theme *ui.Theme) {
 	})
 }
 
+func pending(c *ui.Context, data model.TodayData, theme *ui.Theme) {
+	if len(data.Pending.Items) == 0 {
+		ui.Text(c, "暂无待处理事项").FontSize(13).TextColor(theme.TextMuted)
+		return
+	}
+	limit := len(data.Pending.Items)
+	if limit > 6 {
+		limit = 6
+	}
+	for _, item := range data.Pending.Items[:limit] {
+		name := "未命名商户"
+		if item.MerchantName != nil && *item.MerchantName != "" {
+			name = *item.MerchantName
+		}
+		ui.Row(c).Gap(12).Children(func() {
+			ui.Text(c, name).Grow(1)
+			ui.Text(c, "待确认").TextColor(theme.TextMuted)
+			ui.Text(c, FormatMinor(&item.AmountMinor, item.Currency)).TextColor(theme.TextMuted)
+		})
+	}
+}
+
 func coverageRing(c *ui.Context, fraction float32, theme *ui.Theme) {
 	ui.Box(c).Width(76).Height(76).Draw(func(p *ui.Painter, r ui.Rect) {
 		centerX, centerY := r.X+r.W/2, r.Y+r.H/2
-		radius := float32(math.Min(float64(r.W), float64(r.H))/2 - 7)
+		radius := float32(r.W/2 - 7)
 		background := (&ui.Path{}).Circle(centerX, centerY, radius)
 		p.StrokePath(background, 10, theme.Border)
 		if fraction <= 0 {
