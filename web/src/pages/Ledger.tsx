@@ -16,6 +16,7 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
+import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 
 /** 账本（本轮只读）：近 30 天两张对照图 + 全部流水（分组 / 筛选 / 列显隐 / 行详情）。写操作要 expected_revision，等后端接上再开。 */
 export default function LedgerPage() {
@@ -48,6 +49,7 @@ export default function LedgerPage() {
   const sum = (xs: typeof list) => xs.reduce((s, r) => s + r.amount_minor, 0);
   return (
     <div className="grid gap-4">
+      <DemoDataBanner marker="演示数据 · 非真实" />
       <div className="flex items-center justify-between border-b pb-4"><div><h1 className="text-xl font-semibold">账本</h1><p className="mt-1 text-xs text-muted-foreground">待确认账目不会直接进入合计。</p></div><Button size="sm" onClick={() => setImportOpen(true)}><FileUp className="size-4" />导入 CSV</Button></div>
       <PendingQueue rows={pending} notice={notice} onNotice={setNotice} />
       <div className="grid gap-4 sm:grid-cols-3">

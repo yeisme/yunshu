@@ -14,6 +14,7 @@ import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Section } from "@/components/yunshu/Section";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
 import { cn } from "@/lib/utils";
+import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 
 const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
   easy: { label: "轻松达成", tone: "positive", cls: "bg-positive-bg text-positive" },
@@ -152,6 +153,7 @@ export default function GoalsPage() {
   const sorted = [...s.goals].sort((a, b) => a.priority_rank - b.priority_rank);
   return (
     <div className="flex flex-col gap-4">
+      <DemoDataBanner marker="演示数据 · 非真实" />
       <Card className="flex-row flex-wrap items-center justify-between gap-4 p-6">
         <div className="flex flex-col gap-1">
           <span className="text-sm text-muted-foreground">每月可支配结余（按优先级分给目标）</span>

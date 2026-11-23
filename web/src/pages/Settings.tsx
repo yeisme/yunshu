@@ -6,6 +6,7 @@ import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { AppearanceSection, PolicySection } from "@/components/yunshu/settings/PolicySection";
+import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 
 /**
  * 设置：来源 · 归类规则 · 确认历史 · 口径 · 外观（design/visual-v5/settings.html）。
@@ -37,6 +38,7 @@ export default function SettingsPage() {
 
   return (
     <div className="grid items-start gap-4 xl:grid-cols-2">
+      <div className="xl:col-span-2"><DemoDataBanner marker="演示数据 · 非真实" /></div>
       <div className="flex flex-col gap-4">
         <SourcesSection sources={d.source_coverage.sources} asOf={asOf} assets={sheet.data?.assets ?? null} liabilities={sheet.data?.liabilities ?? null} onRefresh={refresh} />
         {entries.error ? (

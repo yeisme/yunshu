@@ -18,6 +18,7 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
+import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
 import { cn } from "@/lib/utils";
 
@@ -169,6 +170,7 @@ export default function SubsPage() {
 
   return (
     <div className="grid gap-4">
+      <DemoDataBanner marker="演示数据 · 非真实" />
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label="未来 30 天预计扣费"

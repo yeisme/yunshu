@@ -16,7 +16,7 @@ var cst = model.Shanghai
 
 var (
 	mu        sync.RWMutex
-	current   = "real"
+	current   = "demo"
 	demo      = ledger.Demo()
 	appStore  *Store
 	realClock = time.Now

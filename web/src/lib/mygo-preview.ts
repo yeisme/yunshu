@@ -30,7 +30,7 @@ export async function installPreviewRuntime(): Promise<void> {
     : visualKey && visualKey in visualSnapshots
       ? visualSnapshots[visualKey as keyof typeof visualSnapshots]
       : null;
-  let dataset: Dataset = "real";
+  let dataset: Dataset = "demo";
   const visualInfo = visual ? { dataset: "visual", datasets: [{ key: "visual", label: visualKey === "empty" ? "空库" : visualKey === "partial" || visualKey === "partial_no_data" ? "有缺口" : visualKey === "error" ? "错误" : "有数据", description: "来自真实 Go envelope 的截图状态", entry_count: visual.data?.recent_entries?.length ?? 0 }], as_of: visual.as_of, timezone: visual.timezone, go_version: "go1.27.4", platform: "darwin/arm64" } : null;
   const todayEnvelope = (): Json => {
     if (visual) return visual;

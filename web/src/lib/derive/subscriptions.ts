@@ -287,6 +287,9 @@ export const DEMO_PROFILES: SubscriptionProfile[] = [
     next_renewal_at: "2026-12-08", note: "12-08 到期，过期后博客会打不开",
   },
   { merchant_name: "Netflix", plan_name: "标准", renewal: "auto", price_change: { from_minor: 6800, to_minor: 7800, effective_on: "2026-12-12", source: "11-15 官方邮件通知" } },
+  { merchant_name: "GitHub Copilot", plan_name: "个人开发者", renewal: "auto", category_id: "cat_software", billing_period: "monthly", price_minor: 7000, next_renewal_at: "2026-12-15", note: "演示档案：用于展示软件订阅周期" },
+  { merchant_name: "Microsoft 365", plan_name: "个人版", renewal: "auto", category_id: "cat_software", billing_period: "monthly", price_minor: 4900, next_renewal_at: "2026-12-18", note: "演示档案：用于展示软件订阅周期" },
+  { merchant_name: "Dropbox", plan_name: "Plus", renewal: "auto", category_id: "cat_cloud", billing_period: "monthly", price_minor: 7900, next_renewal_at: "2026-12-21", note: "演示档案：用于展示云服务周期" },
 ];
 
 export const PERIOD_TEXT: Record<BillingPeriod, string> = {

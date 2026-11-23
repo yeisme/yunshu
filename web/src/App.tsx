@@ -141,7 +141,7 @@ export default function App() {
           </div>
           {preview && <Badge variant="outline" className="hidden text-muted-foreground lg:inline-flex">浏览器预览：回放 Go 服务录下的真实响应</Badge>}
           <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
-            {route !== "goals" && route !== "balance" && <DatasetSwitch />}
+            <DatasetSwitch />
             <ThemeSwitch />
           </div>
         </header>

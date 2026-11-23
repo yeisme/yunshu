@@ -14,6 +14,7 @@ import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { NetWorthChart } from "@/components/yunshu/charts/NetWorthChart";
 import { AllocationCompare } from "@/components/yunshu/charts/BalanceCharts";
 import { Section } from "@/components/yunshu/Section";
+import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 
 const CLASS_LABEL: Record<string, string> = { cash: "现金类", fixed_income: "固收", equity: "权益", mixed: "混合", locked: "锁定", self_use: "自用" };
 const SOURCE_LABEL: Record<string, string> = { statement: "对账单", nav: "基金净值", amortized: "摊销余额（不是二手价）", market: "行情", self_estimate: "自估", broker_quote: "中介报价", appraisal: "评估报告" };
@@ -35,6 +36,7 @@ export default function AssetsLiabilitiesPage() {
   const staleAssets = s.assets.filter((x) => x.valuation_status === "stale");
   return (
     <div className="grid gap-4">
+      <DemoDataBanner marker="演示数据 · 非真实" />
       {staleAssets.length > 0 && (
         <EmptyState
           variant="stale"
