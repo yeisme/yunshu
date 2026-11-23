@@ -1,0 +1,1110 @@
+import { useSyncExternalStore } from "react";
+import { addMonths, money } from "@/lib/format";
+
+/**
+ * 事业损益前端模型与本地状态层（严格对齐 spec/venture-pnl.md §2–§6）。
+ *
+ * 后端 Venture Go 绑定尚未合入 web/src/mygo.ts；本模块先以本地类型 + 演示数据驱动，
+ * 界面统一标明「演示数据」。待后端生成绑定后，将 useVentures / ventureActions 替换为 Go 调用即可。
+ */
+
+export type VentureKind = "content" | "service" | "product" | "other";
+export type VentureStatus = "active" | "paused" | "ended";
+export type VentureSubjectKind = "entry" | "subscription" | "asset";
+export type VentureLinkRole = "cost" | "revenue" | "both" | "shared";
+export type VentureAttribution = "direct" | "allocated";
+export type VentureCostBucket = "subscription" | "amortization" | "one_time";
+
+export interface Venture {
+  venture_id: string;
+  name: string;
+  kind: VentureKind;
+  started_on: string;
+  ended_on: string | null;
+  status: VentureStatus;
+  revenue_target_minor: number | null;
+  notes: string | null;
+  created_at: string;
+  /** 产出计量单位（如「期视频」「篇专栏」），可空 */
+  output_unit: string | null;
+  /** 每月产出数（YYYY-MM -> 数量）；缺失或 null 时不估算单位成本 */
+  monthly_outputs: Record<string, number | null>;
+}
+
+export interface VentureLink {
+  link_id: string;
+  venture_id: string;
+  subject_kind: VentureSubjectKind;
+  /** 账目 entry_id / 订阅 subscription_id / 资产 asset_id */
+  subject_id: string;
+  /** 展示用名称（商户名、订阅名或资产名） */
+  subject_label: string;
+  category_id: string | null;
+  role: VentureLinkRole;
+  /** 分摊比例（基点，10000 = 100%），必须显式展示，不许静默 100% */
+  share_bp: number;
+  attribution: VentureAttribution;
+  /** 成本构成归类（收入侧为 null） */
+  cost_bucket: VentureCostBucket | null;
+  /** 收入来源标签（如「创作激励」「充电/赞赏」「商单」） */
+  revenue_source: string | null;
+  /** 原始单期/单笔金额（分），按 share_bp 折算后才计入事业损益 */
+  amount_minor: number;
+  /** 业务发生日（YYYY-MM-DD） */
+  business_date: string;
+  /** 若为周期性成本（订阅/摊销），覆盖哪些月份（YYYY-MM）用于月度损益图 */
+  recurring_months?: string[];
+  note: string | null;
+}
+
+export interface MonthlyPnlPoint {
+  month: string;
+  revenue_minor: number;
+  cost_minor: number;
+  net_minor: number;
+  output_count: number | null;
+}
+
+export interface CostBreakdownItem {
+  bucket: VentureCostBucket;
+  label: string;
+  amount_minor: number;
+  ratio: number;
+}
+
+export interface RevenueSourceItem {
+  source: string;
+  amount_minor: number;
+  ratio: number;
+}
+
+export interface VenturePnl {
+  venture: Venture;
+  links: VentureLink[];
+  as_of_month: string;
+  total_revenue_minor: number;
+  total_cost_minor: number;
+  total_net_minor: number;
+  month_revenue_minor: number;
+  month_cost_minor: number;
+  month_net_minor: number;
+  /** 回本进度比值（收入 / 成本）；成本为 0 时为 null */
+  payback_ratio: number | null;
+  paid_back: boolean;
+  /** 预计回本月份 YYYY-MM；已回本或近 3 月均净收益 ≤ 0 时为 null */
+  projected_payback_month: string | null;
+  projected_payback_reason: string;
+  monthly: MonthlyPnlPoint[];
+  cost_breakdown: CostBreakdownItem[];
+  revenue_sources: RevenueSourceItem[];
+  /** 当月产出数；缺失时 unit_cost_minor 与 unit_revenue_minor 必须为 null */
+  current_output_count: number | null;
+  unit_cost_minor: number | null;
+  unit_revenue_minor: number | null;
+  /** 成本侧的 share_bp 范围提示，用于卡片透出分摊透明度 */
+  cost_share_range: { min_bp: number; max_bp: number } | null;
+}
+
+export interface VenturesOverview {
+  items: VenturePnl[];
+  total_revenue_minor: number;
+  total_cost_minor: number;
+  total_net_minor: number;
+  paid_back_count: number;
+  investing_count: number;
+}
+
+export const VENTURE_KIND_LABEL: Record<VentureKind, string> = {
+  content: "内容创作",
+  service: "服务咨询",
+  product: "产品开发",
+  other: "其他事业",
+};
+
+export const VENTURE_STATUS_META: Record<VentureStatus, { label: string; tone: "positive" | "warning" | "neutral" }> = {
+  active: { label: "进行中", tone: "positive" },
+  paused: { label: "已暂停", tone: "warning" },
+  ended: { label: "已结束", tone: "neutral" },
+};
+
+export const COST_BUCKET_LABEL: Record<VentureCostBucket, string> = {
+  subscription: "订阅",
+  amortization: "设备摊销",
+  one_time: "一次性",
+};
+
+export const SUBJECT_KIND_LABEL: Record<VentureSubjectKind, string> = {
+  entry: "账目",
+  subscription: "订阅",
+  asset: "资产摊销",
+};
+
+export const LINK_ROLE_LABEL: Record<VentureLinkRole, string> = {
+  cost: "成本",
+  revenue: "收入",
+  both: "收支共用",
+  shared: "分摊费用",
+};
+
+/** 将基点 share_bp 转成可读百分比（如 6000 -> "60%"，1250 -> "12.5%"） */
+export function formatShareBp(shareBp: number): string {
+  const pct = shareBp / 100;
+  return Number.isInteger(pct) ? `${pct}%` : `${pct.toFixed(1)}%`;
+}
+
+/** 显式分摊文案：不许静默 100%（spec/venture-pnl.md §6.1） */
+export function shareDisclosureText(shareBp: number, role: VentureLinkRole): string {
+  const pct = formatShareBp(shareBp);
+  if (role === "revenue") return `按 ${pct} 计入事业收入`;
+  return `按 ${pct} 计入事业成本`;
+}
+
+/** 计算按 share_bp 折算后的分摊金额（整数分） */
+export function allocatedMinor(amountMinor: number, shareBp: number): number {
+  return Math.round((amountMinor * shareBp) / 10000);
+}
+
+/** 订阅 merchant 名转为与 subscriptions.ts 一致的 slug（用于反向标签匹配） */
+export function subscriptionSlug(name: string): string {
+  return name.toLowerCase().replace(/\s+/g, "-");
+}
+
+/** 回本进度诚实文案（spec/venture-pnl.md §6.3） */
+export function paybackStatusText(pnl: Pick<VenturePnl, "payback_ratio" | "paid_back" | "total_cost_minor">): string {
+  if (pnl.total_cost_minor <= 0 || pnl.payback_ratio == null) {
+    return "暂无已归属成本，无法计算回本进度";
+  }
+  const pct = Math.round(pnl.payback_ratio * 100);
+  if (pnl.paid_back) {
+    return `已回本 · 累计回收 ${pct}%`;
+  }
+  return `还在投入期，已回收 ${pct}%`;
+}
+
+const DEMO_AS_OF_MONTH = "2026-11";
+const DEMO_MONTHS = ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"];
+
+const INITIAL_VENTURES: Venture[] = [
+  {
+    venture_id: "vn_video",
+    name: "视频创作",
+    kind: "content",
+    started_on: "2026-06-01",
+    ended_on: null,
+    status: "active",
+    revenue_target_minor: 500000,
+    notes: "B 站数码与工具效率频道；大会员与网盘同时自用，按比例分摊进成本。",
+    created_at: "2026-06-01T10:00:00+08:00",
+    output_unit: "期视频",
+    monthly_outputs: {
+      "2026-06": 2,
+      "2026-07": 3,
+      "2026-08": 3,
+      "2026-09": 4,
+      "2026-10": 4,
+      "2026-11": 4,
+    },
+  },
+  {
+    venture_id: "vn_indie",
+    name: "独立开发工具",
+    kind: "product",
+    started_on: "2026-08-01",
+    ended_on: null,
+    status: "active",
+    revenue_target_minor: 800000,
+    notes: "个人桌面小工具与 CLI 插件，目前处于早期投入与口碑积累阶段。",
+    created_at: "2026-08-01T09:30:00+08:00",
+    output_unit: "个版本",
+    monthly_outputs: {},
+  },
+  {
+    venture_id: "vn_writing",
+    name: "技术专栏连载",
+    kind: "content",
+    started_on: "2026-07-01",
+    ended_on: null,
+    status: "paused",
+    revenue_target_minor: null,
+    notes: "暂停更新中，保留历史收支与仍在分摊的协作工具费用。",
+    created_at: "2026-07-05T14:20:00+08:00",
+    output_unit: "篇专栏",
+    monthly_outputs: {},
+  },
+];
+
+const INITIAL_LINKS: VentureLink[] = [
+  // —— 视频创作：成本侧（订阅 + 设备摊销 + 一次性） ——
+  {
+    link_id: "vln_01",
+    venture_id: "vn_video",
+    subject_kind: "subscription",
+    subject_id: "b站大会员",
+    subject_label: "B站大会员",
+    category_id: "cat_subscription",
+    role: "cost",
+    share_bp: 6000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 2500,
+    business_date: "2026-11-22",
+    recurring_months: ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "60% 用于高清投稿与素材参考，40% 个人追番",
+  },
+  {
+    link_id: "vln_02",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "led_demo_0452",
+    subject_label: "B站大会员（11月账单）",
+    category_id: "cat_subscription",
+    role: "cost",
+    share_bp: 6000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 2500,
+    business_date: "2026-11-22",
+    note: "关联账本单笔核对（演示链接，与订阅分摊一致）",
+  },
+  {
+    link_id: "vln_03",
+    venture_id: "vn_video",
+    subject_kind: "subscription",
+    subject_id: "adobe",
+    subject_label: "Adobe",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 8800,
+    business_date: "2026-11-26",
+    recurring_months: ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "仅用于剪辑与封面制作，全额归视频创作",
+  },
+  {
+    link_id: "vln_04",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "led_demo_0457",
+    subject_label: "Adobe（11月账单）",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 8800,
+    business_date: "2026-11-26",
+    note: "纯剪辑使用",
+  },
+  {
+    link_id: "vln_05",
+    venture_id: "vn_video",
+    subject_kind: "subscription",
+    subject_id: "百度网盘",
+    subject_label: "百度网盘",
+    category_id: "cat_subscription",
+    role: "cost",
+    share_bp: 5000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 2500,
+    business_date: "2026-11-11",
+    recurring_months: ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "50% 存工程素材；20% 归技术专栏，30% 个人留存",
+  },
+  {
+    link_id: "vln_06",
+    venture_id: "vn_video",
+    subject_kind: "asset",
+    subject_id: "ast_mic_kit",
+    subject_label: "麦克风与补光灯套件（12月摊销）",
+    category_id: "cat_shopping",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "amortization",
+    revenue_source: null,
+    amount_minor: 12000,
+    business_date: "2026-06-15",
+    recurring_months: ["2026-06", "2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "设备总价 ¥1,440 按 12 个月摊销",
+  },
+  {
+    link_id: "vln_07",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "ent_bgm_pack",
+    subject_label: "商用配乐与音效素材包",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "one_time",
+    revenue_source: null,
+    amount_minor: 19900,
+    business_date: "2026-08-12",
+    note: "一次性买断版权素材",
+  },
+  // —— 视频创作：收入侧 ——
+  {
+    link_id: "vln_08",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_06",
+    subject_label: "B站创作激励（6月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "创作激励",
+    amount_minor: 12800,
+    business_date: "2026-06-28",
+    note: "冷启动首月激励",
+  },
+  {
+    link_id: "vln_09",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_07",
+    subject_label: "B站创作激励（7月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "创作激励",
+    amount_minor: 26500,
+    business_date: "2026-07-28",
+    note: null,
+  },
+  {
+    link_id: "vln_10",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_08",
+    subject_label: "B站创作激励 + 充电（8月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "创作激励",
+    amount_minor: 41000,
+    business_date: "2026-08-29",
+    note: null,
+  },
+  {
+    link_id: "vln_11",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_09",
+    subject_label: "工具测评商单（9月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "商单",
+    amount_minor: 95000,
+    business_date: "2026-09-24",
+    note: "首单软广植入",
+  },
+  {
+    link_id: "vln_12",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_10",
+    subject_label: "B站创作激励（10月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "创作激励",
+    amount_minor: 62000,
+    business_date: "2026-10-28",
+    note: null,
+  },
+  {
+    link_id: "vln_13",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_11a",
+    subject_label: "B站创作激励（11月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "创作激励",
+    amount_minor: 98000,
+    business_date: "2026-11-25",
+    note: null,
+  },
+  {
+    link_id: "vln_14",
+    venture_id: "vn_video",
+    subject_kind: "entry",
+    subject_id: "rev_video_11b",
+    subject_label: "B站充电与赞赏（11月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "充电/赞赏",
+    amount_minor: 26000,
+    business_date: "2026-11-27",
+    note: null,
+  },
+
+  // —— 独立开发工具：仍在投入期（已回收 < 100%），未记录产出数 ——
+  {
+    link_id: "vln_21",
+    venture_id: "vn_indie",
+    subject_kind: "subscription",
+    subject_id: "jetbrains",
+    subject_label: "JetBrains",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 8000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 8900,
+    business_date: "2026-11-19",
+    recurring_months: ["2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "80% 用于独立开发，20% 业余学习",
+  },
+  {
+    link_id: "vln_22",
+    venture_id: "vn_indie",
+    subject_kind: "entry",
+    subject_id: "led_demo_0448",
+    subject_label: "JetBrains（11月账单）",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 8000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 8900,
+    business_date: "2026-11-19",
+    note: "按 80% 计入",
+  },
+  {
+    link_id: "vln_23",
+    venture_id: "vn_indie",
+    subject_kind: "subscription",
+    subject_id: "vercel",
+    subject_label: "Vercel",
+    category_id: "cat_cloud",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 2000,
+    business_date: "2026-11-16",
+    recurring_months: ["2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "官网与文档托管",
+  },
+  {
+    link_id: "vln_24",
+    venture_id: "vn_indie",
+    subject_kind: "subscription",
+    subject_id: "cloudflare",
+    subject_label: "Cloudflare",
+    category_id: "cat_cloud",
+    role: "cost",
+    share_bp: 7000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 2000,
+    business_date: "2026-11-10",
+    recurring_months: ["2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "70% 归工具分发 CDN，30% 个人站点",
+  },
+  {
+    link_id: "vln_25",
+    venture_id: "vn_indie",
+    subject_kind: "subscription",
+    subject_id: "github-copilot",
+    subject_label: "GitHub Copilot",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 6000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 7000,
+    business_date: "2026-11-15",
+    recurring_months: ["2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "60% 归独立开发，40% 日常学习",
+  },
+  {
+    link_id: "vln_26",
+    venture_id: "vn_indie",
+    subject_kind: "asset",
+    subject_id: "ast_mac_mini",
+    subject_label: "Mac mini 开发机（24月摊销）",
+    category_id: "cat_shopping",
+    role: "cost",
+    share_bp: 5000,
+    attribution: "allocated",
+    cost_bucket: "amortization",
+    revenue_source: null,
+    amount_minor: 22000,
+    business_date: "2026-08-03",
+    recurring_months: ["2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "按 50% 分摊给独立开发，其余为个人日常使用",
+  },
+  {
+    link_id: "vln_27",
+    venture_id: "vn_indie",
+    subject_kind: "entry",
+    subject_id: "ent_apple_dev",
+    subject_label: "Apple 开发者年费",
+    category_id: "cat_software",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "one_time",
+    revenue_source: null,
+    amount_minor: 68800,
+    business_date: "2026-08-05",
+    note: "签名与公证必需费用",
+  },
+  {
+    link_id: "vln_28",
+    venture_id: "vn_indie",
+    subject_kind: "entry",
+    subject_id: "rev_indie_09",
+    subject_label: "早鸟买断授权（9月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "买断授权",
+    amount_minor: 18000,
+    business_date: "2026-09-20",
+    note: null,
+  },
+  {
+    link_id: "vln_29",
+    venture_id: "vn_indie",
+    subject_kind: "entry",
+    subject_id: "rev_indie_10",
+    subject_label: "买断授权与赞助（10月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "买断授权",
+    amount_minor: 36000,
+    business_date: "2026-10-26",
+    note: null,
+  },
+  {
+    link_id: "vln_30",
+    venture_id: "vn_indie",
+    subject_kind: "entry",
+    subject_id: "rev_indie_11",
+    subject_label: "买断授权与赞助（11月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "买断授权",
+    amount_minor: 44000,
+    business_date: "2026-11-24",
+    note: null,
+  },
+
+  // —— 技术专栏连载：已暂停，投入期且月净收益 ≤ 0 ——
+  {
+    link_id: "vln_31",
+    venture_id: "vn_writing",
+    subject_kind: "subscription",
+    subject_id: "notion",
+    subject_label: "Notion",
+    category_id: "cat_subscription",
+    role: "cost",
+    share_bp: 4000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 3200,
+    business_date: "2026-11-25",
+    recurring_months: ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "40% 用于专栏草稿与大纲，60% 个人知识库",
+  },
+  {
+    link_id: "vln_32",
+    venture_id: "vn_writing",
+    subject_kind: "subscription",
+    subject_id: "百度网盘",
+    subject_label: "百度网盘",
+    category_id: "cat_subscription",
+    role: "cost",
+    share_bp: 2000,
+    attribution: "allocated",
+    cost_bucket: "subscription",
+    revenue_source: null,
+    amount_minor: 2500,
+    business_date: "2026-11-11",
+    recurring_months: ["2026-07", "2026-08", "2026-09", "2026-10", "2026-11"],
+    note: "与视频创作共享订阅：此处按 20% 计入（两事业合计 70% ≤ 100%）",
+  },
+  {
+    link_id: "vln_33",
+    venture_id: "vn_writing",
+    subject_kind: "entry",
+    subject_id: "ent_cover_art",
+    subject_label: "专栏封面插画约稿",
+    category_id: "cat_other",
+    role: "cost",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: "one_time",
+    revenue_source: null,
+    amount_minor: 35000,
+    business_date: "2026-07-10",
+    note: "一次性视觉委托",
+  },
+  {
+    link_id: "vln_34",
+    venture_id: "vn_writing",
+    subject_kind: "entry",
+    subject_id: "rev_writing_08",
+    subject_label: "专栏读者订阅分成（8月）",
+    category_id: "cat_other",
+    role: "revenue",
+    share_bp: 10000,
+    attribution: "direct",
+    cost_bucket: null,
+    revenue_source: "专栏分成",
+    amount_minor: 14500,
+    business_date: "2026-08-30",
+    note: null,
+  },
+];
+
+/** 判断某条 link 是否仅为账本单笔镜像（防止与同月订阅重复累加进演示合计） */
+function isEntryMirrorOfSubscription(link: VentureLink, allLinks: VentureLink[]): boolean {
+  if (link.subject_kind !== "entry" || link.role === "revenue") return false;
+  const labelPrefix = link.subject_label.replace(/（.*?）/g, "").trim().toLowerCase();
+  return allLinks.some(
+    (other) =>
+      other.venture_id === link.venture_id &&
+      other.subject_kind === "subscription" &&
+      other.subject_label.trim().toLowerCase() === labelPrefix,
+  );
+}
+
+/** 严格按 spec/venture-pnl.md §3 计算单个事业的损益、回本进度与单位经济 */
+export function deriveVenturePnl(venture: Venture, allLinks: VentureLink[], asOfMonth = DEMO_AS_OF_MONTH): VenturePnl {
+  const links = allLinks.filter((l) => l.venture_id === venture.venture_id);
+  const startMonth = venture.started_on.slice(0, 7);
+  const months = DEMO_MONTHS.filter((m) => m >= startMonth && m <= asOfMonth);
+  if (months.length === 0) months.push(asOfMonth);
+
+  const monthMap = new Map<string, MonthlyPnlPoint>(
+    months.map((m) => [
+      m,
+      { month: m, revenue_minor: 0, cost_minor: 0, net_minor: 0, output_count: venture.monthly_outputs[m] ?? null },
+    ]),
+  );
+
+  const bucketTotals: Record<VentureCostBucket, number> = {
+    subscription: 0,
+    amortization: 0,
+    one_time: 0,
+  };
+  const revenueSourceTotals = new Map<string, number>();
+
+  let totalRevenue = 0;
+  let totalCost = 0;
+  let minCostShareBp = Number.POSITIVE_INFINITY;
+  let maxCostShareBp = 0;
+
+  for (const link of links) {
+    // 演示中账本单笔与对应周期订阅均保留挂载用于双向演示，汇总金额时不重复双计
+    if (isEntryMirrorOfSubscription(link, links)) continue;
+
+    const alloc = allocatedMinor(link.amount_minor, link.share_bp);
+    const activeMonths =
+      link.recurring_months && link.recurring_months.length > 0
+        ? link.recurring_months.filter((m) => m >= startMonth && m <= asOfMonth)
+        : [link.business_date.slice(0, 7)];
+
+    const isRevenue = link.role === "revenue";
+    for (const m of activeMonths) {
+      let bucket = monthMap.get(m);
+      if (!bucket) {
+        bucket = { month: m, revenue_minor: 0, cost_minor: 0, net_minor: 0, output_count: venture.monthly_outputs[m] ?? null };
+        monthMap.set(m, bucket);
+      }
+      if (isRevenue) {
+        bucket.revenue_minor += alloc;
+        totalRevenue += alloc;
+        const src = link.revenue_source || "其他收入";
+        revenueSourceTotals.set(src, (revenueSourceTotals.get(src) ?? 0) + alloc);
+      } else {
+        bucket.cost_minor += alloc;
+        totalCost += alloc;
+        const cb: VentureCostBucket =
+          link.cost_bucket ?? (link.subject_kind === "subscription" ? "subscription" : link.subject_kind === "asset" ? "amortization" : "one_time");
+        bucketTotals[cb] += alloc;
+      }
+    }
+    if (!isRevenue) {
+      minCostShareBp = Math.min(minCostShareBp, link.share_bp);
+      maxCostShareBp = Math.max(maxCostShareBp, link.share_bp);
+    }
+  }
+
+  const monthly = [...monthMap.values()]
+    .sort((a, b) => a.month.localeCompare(b.month))
+    .map((pt) => ({ ...pt, net_minor: pt.revenue_minor - pt.cost_minor }));
+
+  const currentPoint = monthly.find((m) => m.month === asOfMonth) ?? monthly[monthly.length - 1] ?? {
+    month: asOfMonth,
+    revenue_minor: 0,
+    cost_minor: 0,
+    net_minor: 0,
+    output_count: null,
+  };
+
+  const totalNet = totalRevenue - totalCost;
+  const paybackRatio = totalCost > 0 ? totalRevenue / totalCost : null;
+  const paidBack = paybackRatio != null && paybackRatio >= 1;
+
+  // 预计回本日期：未回本时按近 3 个月均净收益推算；≤ 0 时诚实说明无法推算
+  let projectedPaybackMonth: string | null = null;
+  let projectedPaybackReason = "";
+  if (totalCost <= 0) {
+    projectedPaybackReason = "暂无已归属成本";
+  } else if (paidBack) {
+    // 找累计净收益首次转正的月份
+    let cum = 0;
+    let hitMonth: string | null = null;
+    for (const pt of monthly) {
+      cum += pt.net_minor;
+      if (cum >= 0) {
+        hitMonth = pt.month;
+        break;
+      }
+    }
+    projectedPaybackMonth = hitMonth ?? asOfMonth;
+    projectedPaybackReason = hitMonth ? `已于 ${hitMonth} 达成回本` : "已达成回本";
+  } else {
+    const recent = monthly.slice(-3);
+    const avgNet = recent.length > 0 ? recent.reduce((s, x) => s + x.net_minor, 0) / recent.length : 0;
+    if (avgNet > 0) {
+      const gap = totalCost - totalRevenue;
+      const needMonths = Math.max(1, Math.ceil(gap / avgNet));
+      projectedPaybackMonth = addMonths(`${asOfMonth}-01`, needMonths, 1).slice(0, 7);
+      projectedPaybackReason = `按近 ${recent.length} 个月均净收益 +${money(Math.round(avgNet), "CNY", { whole: true })}/月推算`;
+    } else {
+      projectedPaybackMonth = null;
+      projectedPaybackReason = "近 3 月均净收益 ≤ 0，暂无法推算回本日期";
+    }
+  }
+
+  const costBreakdown: CostBreakdownItem[] = (["subscription", "amortization", "one_time"] as VentureCostBucket[]).map((b) => ({
+    bucket: b,
+    label: COST_BUCKET_LABEL[b],
+    amount_minor: bucketTotals[b],
+    ratio: totalCost > 0 ? bucketTotals[b] / totalCost : 0,
+  }));
+
+  const revenueSources: RevenueSourceItem[] = [...revenueSourceTotals.entries()]
+    .sort((a, b) => b[1] - a[1])
+    .map(([source, amount_minor]) => ({
+      source,
+      amount_minor,
+      ratio: totalRevenue > 0 ? amount_minor / totalRevenue : 0,
+    }));
+
+  const currentOutput = currentPoint.output_count;
+  const hasValidOutput = currentOutput != null && currentOutput > 0;
+  const unitCostMinor = hasValidOutput ? Math.round(currentPoint.cost_minor / currentOutput) : null;
+  const unitRevenueMinor = hasValidOutput ? Math.round(currentPoint.revenue_minor / currentOutput) : null;
+
+  return {
+    venture,
+    links,
+    as_of_month: asOfMonth,
+    total_revenue_minor: totalRevenue,
+    total_cost_minor: totalCost,
+    total_net_minor: totalNet,
+    month_revenue_minor: currentPoint.revenue_minor,
+    month_cost_minor: currentPoint.cost_minor,
+    month_net_minor: currentPoint.net_minor,
+    payback_ratio: paybackRatio,
+    paid_back: paidBack,
+    projected_payback_month: projectedPaybackMonth,
+    projected_payback_reason: projectedPaybackReason,
+    monthly,
+    cost_breakdown: costBreakdown,
+    revenue_sources: revenueSources,
+    current_output_count: hasValidOutput ? currentOutput : null,
+    unit_cost_minor: unitCostMinor,
+    unit_revenue_minor: unitRevenueMinor,
+    cost_share_range: Number.isFinite(minCostShareBp) ? { min_bp: minCostShareBp, max_bp: maxCostShareBp } : null,
+  };
+}
+
+export function deriveAllVenturesOverview(ventures: Venture[], links: VentureLink[]): VenturesOverview {
+  const items = ventures.map((v) => deriveVenturePnl(v, links));
+  const total_revenue_minor = items.reduce((s, i) => s + i.total_revenue_minor, 0);
+  const total_cost_minor = items.reduce((s, i) => s + i.total_cost_minor, 0);
+  const total_net_minor = total_revenue_minor - total_cost_minor;
+  const paid_back_count = items.filter((i) => i.paid_back).length;
+  const investing_count = items.filter((i) => !i.paid_back && i.total_cost_minor > 0).length;
+  return { items, total_revenue_minor, total_cost_minor, total_net_minor, paid_back_count, investing_count };
+}
+
+/** 校验 Σ share_bp ≤ 10000（spec/venture-pnl.md §6.5）：不允许同一笔合计超过 100% */
+export function allocatedShareBpForSubject(
+  links: VentureLink[],
+  subjectKind: VentureSubjectKind,
+  subjectId: string,
+  excludeLinkId?: string,
+): number {
+  const normId = subjectKind === "subscription" ? subscriptionSlug(subjectId) : subjectId;
+  return links
+    .filter((l) => {
+      if (excludeLinkId && l.link_id === excludeLinkId) return false;
+      if (l.subject_kind !== subjectKind) return false;
+      const otherNorm = l.subject_kind === "subscription" ? subscriptionSlug(l.subject_id) : l.subject_id;
+      return otherNorm === normId;
+    })
+    .reduce((sum, l) => sum + l.share_bp, 0);
+}
+
+/** 生成 spec/venture-pnl.md §4.3 口径的事业月报文本 */
+export function formatMonthlyReport(pnl: VenturePnl): string {
+  const costLines = pnl.links
+    .filter((l) => l.role !== "revenue" && !isEntryMirrorOfSubscription(l, pnl.links))
+    .filter((l) => (l.recurring_months ? l.recurring_months.includes(pnl.as_of_month) : l.business_date.startsWith(pnl.as_of_month)))
+    .map((l) => `${l.subject_label} ${formatShareBp(l.share_bp)} ${money(allocatedMinor(l.amount_minor, l.share_bp), "CNY", { whole: true })}`);
+  const revLines = pnl.links
+    .filter((l) => l.role === "revenue" && l.business_date.startsWith(pnl.as_of_month))
+    .map((l) => `${l.revenue_source ?? l.subject_label} ${money(allocatedMinor(l.amount_minor, l.share_bp), "CNY", { whole: true })}`);
+  const paybackPct = pnl.payback_ratio == null ? "—" : `${Math.round(pnl.payback_ratio * 100)}%`;
+  const unitLine =
+    pnl.current_output_count != null && pnl.unit_cost_minor != null
+      ? `产出 ${pnl.current_output_count} ${pnl.venture.output_unit ?? "期"} ｜ 单期成本 ${money(pnl.unit_cost_minor, "CNY", { whole: true })}`
+      : "未记录产出数，无法计算单期成本";
+  return [
+    `${pnl.venture.name} · ${pnl.as_of_month} 月报（演示数据）`,
+    `收入 ${money(pnl.month_revenue_minor, "CNY", { whole: true })}${revLines.length ? `（${revLines.join(" + ")}）` : ""}`,
+    `成本 ${money(pnl.month_cost_minor, "CNY", { whole: true })}${costLines.length ? `（${costLines.join(" + ")}）` : ""}`,
+    `净收益 ${money(pnl.month_net_minor, "CNY", { sign: true, whole: true })} ｜ 回本进度 ${paybackPct} ｜ 累计净 ${money(pnl.total_net_minor, "CNY", { sign: true, whole: true })}`,
+    unitLine,
+  ].join("\n");
+}
+
+// —— 轻量级响应式 Store（跨 事业 / 账本 / 订阅 三页实时联动） ——
+
+export interface VentureStoreState {
+  ventures: Venture[];
+  links: VentureLink[];
+  /** 是否为演示数据模式（后端绑定落地前恒为 true） */
+  isMock: true;
+}
+
+let state: VentureStoreState = {
+  ventures: INITIAL_VENTURES,
+  links: INITIAL_LINKS,
+  isMock: true,
+};
+
+let seq = 100;
+const listeners = new Set<() => void>();
+
+function emit() {
+  for (const fn of listeners) fn();
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
+
+function getSnapshot(): VentureStoreState {
+  return state;
+}
+
+export function useVentures(): VentureStoreState {
+  return useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+}
+
+export interface CreateVentureInput {
+  name: string;
+  kind: VentureKind;
+  started_on: string;
+  revenue_target_minor: number | null;
+  output_unit: string | null;
+  notes: string | null;
+}
+
+export interface UpsertLinkInput {
+  venture_id: string;
+  subject_kind: VentureSubjectKind;
+  subject_id: string;
+  subject_label: string;
+  category_id: string | null;
+  role: VentureLinkRole;
+  share_bp: number;
+  cost_bucket: VentureCostBucket | null;
+  revenue_source?: string | null;
+  amount_minor: number;
+  business_date: string;
+  recurring_months?: string[];
+  note: string | null;
+}
+
+export const ventureActions = {
+  createVenture(input: CreateVentureInput): Venture {
+    const id = `vn_custom_${++seq}`;
+    const next: Venture = {
+      venture_id: id,
+      name: input.name.trim(),
+      kind: input.kind,
+      started_on: input.started_on,
+      ended_on: null,
+      status: "active",
+      revenue_target_minor: input.revenue_target_minor,
+      notes: input.notes?.trim() || null,
+      created_at: new Date().toISOString(),
+      output_unit: input.output_unit?.trim() || null,
+      monthly_outputs: {},
+    };
+    state = { ...state, ventures: [next, ...state.ventures] };
+    emit();
+    return next;
+  },
+
+  updateVentureStatus(ventureId: string, status: VentureStatus) {
+    state = {
+      ...state,
+      ventures: state.ventures.map((v) =>
+        v.venture_id === ventureId
+          ? { ...v, status, ended_on: status === "ended" ? "2026-11-23" : null }
+          : v,
+      ),
+    };
+    emit();
+  },
+
+  setMonthlyOutput(ventureId: string, month: string, count: number | null) {
+    state = {
+      ...state,
+      ventures: state.ventures.map((v) =>
+        v.venture_id === ventureId
+          ? { ...v, monthly_outputs: { ...v.monthly_outputs, [month]: count != null && count > 0 ? count : null } }
+          : v,
+      ),
+    };
+    emit();
+  },
+
+  addLink(input: UpsertLinkInput): { ok: true; link: VentureLink } | { ok: false; error: string } {
+    const bp = Math.round(input.share_bp);
+    if (bp <= 0 || bp > 10000) {
+      return { ok: false, error: "分摊比例必须在 1% 到 100% 之间" };
+    }
+    const used = allocatedShareBpForSubject(state.links, input.subject_kind, input.subject_id);
+    if (used + bp > 10000) {
+      const remain = Math.max(0, 10000 - used);
+      return {
+        ok: false,
+        error: `同一笔费用合计不能超过 100%（已分配 ${formatShareBp(used)}，最多还可分配 ${formatShareBp(remain)}）`,
+      };
+    }
+    const link: VentureLink = {
+      link_id: `vln_${++seq}`,
+      venture_id: input.venture_id,
+      subject_kind: input.subject_kind,
+      subject_id: input.subject_kind === "subscription" ? subscriptionSlug(input.subject_id) : input.subject_id,
+      subject_label: input.subject_label,
+      category_id: input.category_id,
+      role: input.role,
+      share_bp: bp,
+      attribution: bp === 10000 ? "direct" : "allocated",
+      cost_bucket: input.role === "revenue" ? null : input.cost_bucket,
+      revenue_source: input.role === "revenue" ? (input.revenue_source ?? "手动挂入") : null,
+      amount_minor: input.amount_minor,
+      business_date: input.business_date,
+      recurring_months: input.recurring_months,
+      note: input.note?.trim() || null,
+    };
+    state = { ...state, links: [link, ...state.links] };
+    emit();
+    return { ok: true, link };
+  },
+
+  updateLinkShare(linkId: string, shareBp: number): { ok: true } | { ok: false; error: string } {
+    const target = state.links.find((l) => l.link_id === linkId);
+    if (!target) return { ok: false, error: "未找到该关联记录" };
+    const bp = Math.round(shareBp);
+    if (bp <= 0 || bp > 10000) return { ok: false, error: "分摊比例必须在 1% 到 100% 之间" };
+    const usedElsewhere = allocatedShareBpForSubject(state.links, target.subject_kind, target.subject_id, linkId);
+    if (usedElsewhere + bp > 10000) {
+      const remain = Math.max(0, 10000 - usedElsewhere);
+      return {
+        ok: false,
+        error: `同一笔费用合计不能超过 100%（其他事业已占 ${formatShareBp(usedElsewhere)}，此项上限 ${formatShareBp(remain)}）`,
+      };
+    }
+    state = {
+      ...state,
+      links: state.links.map((l) =>
+        l.link_id === linkId ? { ...l, share_bp: bp, attribution: bp === 10000 ? "direct" : "allocated" } : l,
+      ),
+    };
+    emit();
+    return { ok: true };
+  },
+
+  removeLink(linkId: string) {
+    state = { ...state, links: state.links.filter((l) => l.link_id !== linkId) };
+    emit();
+  },
+
+  /** 用于空态体验或一键恢复演示数据 */
+  clearAllForEmptyPreview() {
+    state = { ...state, ventures: [], links: [] };
+    emit();
+  },
+
+  resetDemoData() {
+    state = { ventures: INITIAL_VENTURES, links: INITIAL_LINKS, isMock: true };
+    emit();
+  },
+};
+
+/** 查某条账目当前挂在哪些事业上 */
+export function linksForEntry(links: VentureLink[], entryId: string): VentureLink[] {
+  return links.filter((l) => l.subject_kind === "entry" && l.subject_id === entryId);
+}
+
+/** 查某个订阅当前挂在哪些事业上（同时兼容 subscription_id 与 merchant_name） */
+export function linksForSubscription(links: VentureLink[], subscriptionIdOrMerchant: string): VentureLink[] {
+  const norm = subscriptionSlug(subscriptionIdOrMerchant);
+  return links.filter((l) => l.subject_kind === "subscription" && subscriptionSlug(l.subject_id) === norm);
+}

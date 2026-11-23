@@ -20,6 +20,7 @@ import {
   Bed,
   Bell,
   BookOpen,
+  Briefcase,
   Building2,
   CalendarClock,
   CalendarDays,
@@ -292,7 +293,7 @@ export const ICON_LIBRARY: Record<string, IconSpec> = {
 
 /** 语义入口：页面按用途取图标，不直接写 lucide 名。 */
 export const ICONS = {
-  nav: { today: Sun, ledger: ReceiptText, review: ChartColumn, subs: Repeat, settings: Settings2, goals: Target, balance: Scale },
+  nav: { today: Sun, ledger: ReceiptText, review: ChartColumn, subs: Repeat, settings: Settings2, goals: Target, ventures: Briefcase, balance: Scale },
   status: { confirmed: CircleCheck, pending: ClockAlert, anomaly: TriangleAlert, future: Clock, noRecord: CircleDashed, closed: Lock, running: Loader, failed: CircleX },
   trend: { down: TrendingDown, up: TrendingUp, downRight: ArrowDownRight, upRight: ArrowUpRight, flat: ArrowRight, notComparable: Minus },
   data: { pie: ChartPie, calendar: CalendarDays, tags: Tags, source: FileText, largest: ArrowUpWideNarrow, history: History, layers: Layers },

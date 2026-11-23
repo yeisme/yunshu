@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
-import { Cpu, Database, FlaskConical, Monitor, Moon, ReceiptText, Repeat, Scale, Settings2, Sun, Target, type LucideIcon } from "lucide-react";
+import { Briefcase, Cpu, Database, FlaskConical, Monitor, Moon, ReceiptText, Repeat, Scale, Settings2, Sun, Target, type LucideIcon } from "lucide-react";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,25 +12,28 @@ import { cn } from "@/lib/utils";
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const GoalsPage = lazy(() => import("@/pages/Goals"));
+const VenturesPage = lazy(() => import("@/pages/Ventures"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
 const LedgerPage = lazy(() => import("@/pages/Ledger"));
 const SubsPage = lazy(() => import("@/pages/Subs"));
 const SettingsPage = lazy(() => import("@/pages/Settings"));
 
-type Route = "today" | "ledger" | "goals" | "balance" | "subs" | "settings";
+type Route = "today" | "ledger" | "goals" | "ventures" | "balance" | "subs" | "settings";
 const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
   { route: "today", label: "今日", icon: Sun, group: "钱" },
   { route: "ledger", label: "账本", icon: ReceiptText, group: "钱" },
   { route: "goals", label: "目标", icon: Target, group: "规划" },
+  { route: "ventures", label: "事业", icon: Briefcase, group: "规划" },
   { route: "balance", label: "资产负债", icon: Scale, group: "规划" },
   { route: "subs", label: "订阅", icon: Repeat, group: "生活" },
   { route: "settings", label: "设置", icon: Settings2, group: "生活" },
 ];
-const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", goals: "目标", balance: "资产负债", subs: "订阅", settings: "设置" };
+const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", goals: "目标", ventures: "事业", balance: "资产负债", subs: "订阅", settings: "设置" };
 const SUBTITLE: Record<Route, string> = {
   today: "本月到现在为止 · 只算已确认",
   ledger: "每一笔都能回答「算不算」",
   goals: "目标倒推每月要存多少",
+  ventures: "投入与回报的因果账 · 分摊比例显式可见",
   balance: "净值、负债与四项健康指标",
   subs: "一切按周期扣的钱：开始 → 当前周期 → 下次扣费 → 结束",
   settings: "来源 · 归类规则 · 确认历史 · 口径 · 外观",
@@ -150,6 +153,7 @@ export default function App() {
             {route === "today" && <TodayPage />}
             {route === "ledger" && <LedgerPage />}
             {route === "goals" && <GoalsPage />}
+            {route === "ventures" && <VenturesPage />}
             {route === "balance" && <AssetsPage />}
             {route === "subs" && <SubsPage />}
             {route === "settings" && <SettingsPage />}

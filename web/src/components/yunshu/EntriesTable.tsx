@@ -13,6 +13,7 @@ import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChartDetailSheet } from "./ChartDetailSheet";
+import { EntryVentureSection, VentureEntryTags } from "./VentureAttributionControl";
 import { BrandIcon } from "./BrandIcon";
 import { MoneyCell } from "./MoneyCell";
 import { StatusBadge, type EntryStatus } from "./StatusBadge";
@@ -60,7 +61,8 @@ function EntryDetail({ row, onClose }: { row: EntryRow | null; onClose: () => vo
               <dt className="flex items-center gap-1.5 text-muted-foreground"><Fingerprint className="size-4" strokeWidth={1.75} aria-hidden />账目编号</dt>
               <dd className="truncate text-right font-mono text-xs leading-5" title={row.entry_id}>{row.entry_id}</dd>
             </dl>
-            <p className="border-t px-6 py-4 text-xs text-muted-foreground">
+            <EntryVentureSection row={row} />
+            <p className="mt-4 border-t pt-4 text-xs text-muted-foreground">
               只读：确认、改分类、标不计入需要后端的 expected_revision 与审计记录，接上之后在这里操作。
             </p>
           </>
@@ -95,6 +97,7 @@ export function EntriesTable({ rows, pageSize = 12 }: { rows: EntryRow[]; pageSi
           <span className="flex min-w-0 items-center gap-2.5">
             <BrandIcon merchant={c.row.original.merchant_name} categoryId={c.row.original.category_id} size="sm" />
             <span className="truncate font-medium">{c.row.original.merchant_name ?? "未知商户"}</span>
+            <VentureEntryTags entryId={c.row.original.entry_id} />
           </span>
         ),
         aggregatedCell: () => null,

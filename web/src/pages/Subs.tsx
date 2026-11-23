@@ -20,6 +20,7 @@ import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { SubscriptionVentureSection, VentureSubscriptionTags } from "@/components/yunshu/VentureAttributionControl";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
 import { cn } from "@/lib/utils";
 
@@ -69,7 +70,10 @@ function SubDetail({ s, asOf, chargeLabel }: { s: Subscription; asOf: string; ch
             <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? "套餐未知（不猜）"} · {cadenceText(s)}</span>
           </div>
         </div>
-        <StatusChip s={s} asOf={asOf} />
+        <div className="flex flex-wrap items-center gap-2">
+          <StatusChip s={s} asOf={asOf} />
+          <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
+        </div>
         <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
           <dt className="text-muted-foreground">开始</dt>
           <dd className="num text-right">{s.started_on ? `${s.started_on}${s.started_at_earliest_record ? "（最早记录，可能更早）" : ""}` : "早于最早记录"}</dd>
@@ -91,6 +95,7 @@ function SubDetail({ s, asOf, chargeLabel }: { s: Subscription; asOf: string; ch
           )}
         </dl>
         {s.note && <p className="text-xs text-muted-foreground">{s.note}{s.declared ? " · 演示档案" : ""}</p>}
+        <SubscriptionVentureSection subscription={s} />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <span className="text-xs text-muted-foreground">扣费序列（新的在上；{chargeLabel}，待确认不计入）</span>
@@ -304,7 +309,10 @@ export default function SubsPage() {
                   <li key={`${s.subscription_id}-${f.date}`} className="flex items-center gap-3 py-2.5 first:pt-0 last:pb-0">
                     <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="md" />
                     <div className="flex min-w-0 flex-1 flex-col">
-                      <span className="truncate text-sm font-medium">{s.merchant_name} · {mmdd(f.date)}</span>
+                      <span className="flex flex-wrap items-center gap-1.5 text-sm font-medium">
+                        <span className="truncate">{s.merchant_name} · {mmdd(f.date)}</span>
+                        <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
+                      </span>
                       <span className="text-xs text-muted-foreground">{what}{s.declared ? " · 演示" : ""}</span>
                     </div>
                     <span className={cn("num shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", d <= 3 ? "bg-[var(--state-warning-bg)] text-warning" : "bg-muted text-muted-foreground")}>{relDays(d)}</span>
@@ -339,8 +347,11 @@ export default function SubsPage() {
                   <TableCell>
                     <span className="flex min-w-0 items-center gap-2.5">
                       <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
-                      <span className="flex min-w-0 flex-col">
-                        <span className="truncate font-medium">{s.merchant_name}</span>
+                      <span className="flex min-w-0 flex-col gap-0.5">
+                        <span className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate font-medium">{s.merchant_name}</span>
+                          <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
+                        </span>
                         <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? cadenceText(s)}</span>
                       </span>
                     </span>

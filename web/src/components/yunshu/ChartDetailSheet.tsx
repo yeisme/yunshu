@@ -1,5 +1,6 @@
 import { useEffect, useRef, type ReactNode } from "react";
 import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { cn } from "@/lib/utils";
 
 export interface ChartDetailSheetProps {
   open: boolean;
@@ -10,10 +11,11 @@ export interface ChartDetailSheetProps {
   children: ReactNode;
   evidence?: ReactNode;
   actions?: ReactNode;
+  className?: string;
 }
 
 /** Shared right-side drilldown surface for chart and summary interactions. */
-export function ChartDetailSheet({ open, onClose, onClosed, title, subtitle, children, evidence, actions }: ChartDetailSheetProps) {
+export function ChartDetailSheet({ open, onClose, onClosed, title, subtitle, children, evidence, actions, className }: ChartDetailSheetProps) {
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   useEffect(() => {
@@ -35,7 +37,7 @@ export function ChartDetailSheet({ open, onClose, onClosed, title, subtitle, chi
     <Sheet open={open} onOpenChange={(next) => !next && onClose()}>
       <SheetContent
         side="right"
-        className="w-full gap-0 sm:max-w-md"
+        className={cn("w-full gap-0 sm:max-w-md", className)}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           onClose();
