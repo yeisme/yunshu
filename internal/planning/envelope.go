@@ -47,6 +47,24 @@ func (s *Service) SnapshotEnvelope() model.Envelope[BalancePayload] {
 	return planEnvelope(screen.Meta, balanceFormula, BalancePayload{screen.AssumptionSetID, screen.DataNote, screen.Thresholds, screen.Assets, screen.Liabilities, screen.NetWorthSeries, screen.NetWorthChange, screen.Health})
 }
 
+func (s *Service) ShockRunwayEnvelope(in ShockInput) model.Envelope[ShockResult] {
+	if s.err != nil {
+		return ledger.ReadError[ShockResult](time.Now(), "plan.shock_runway; dataset=demo", "shock-v1", s.err)
+	}
+	data, err := s.ShockRunway(in)
+	if err != nil {
+		at, _ := time.Parse(time.RFC3339, s.plan.AsOf)
+		return ledger.ReadError[ShockResult](at, "plan.shock_runway; dataset=demo", "shock-v1", ledger.ErrInvalidArgument)
+	}
+	state := model.StatePartial
+	if data.State == model.StateEmpty {
+		state = model.StateEmpty
+	}
+	return model.Envelope[ShockResult]{RequestID: model.NewRequestID(), State: state, Data: &data, AsOf: s.plan.AsOf,
+		Timezone: model.Shanghai.String(), DataScope: "plan.shock_runway; dataset=demo", Coverage: data.Coverage,
+		Formula: "shock-v1", Refs: []string{"design/agy-v18-exploration.md"}, Warnings: data.Warnings}
+}
+
 func (s *Service) SimulateEnvelope(goalID string, paceMinor int64, annualRate float64) model.Envelope[SimulateResult] {
 	if s.err != nil {
 		return ledger.ReadError[SimulateResult](time.Now(), "plan; dataset=demo", planFormula, s.err)
