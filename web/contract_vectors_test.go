@@ -10,6 +10,7 @@ import (
 
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
+	"yunshu/internal/planning"
 )
 
 // Reconcile the migration catalog against SQLite, deterministic Go fixtures,
@@ -60,7 +61,7 @@ func TestContractVectors(t *testing.T) {
 		}
 	}
 	// Replay a null metric through the persisted fixture type and wire codec.
-	var nullMetric HealthPoint
+	var nullMetric planning.HealthPoint
 	if err := json.Unmarshal([]byte(`{"metrics":{"dti":{"value":null,"tier":"unknown"}}}`), &nullMetric); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func allQueriesHaveEnvelopeMetadata(t *testing.T) bool {
 
 func amount(got *int64, want int64) bool   { return got != nil && *got == want }
 func dateIs(got *string, want string) bool { return got != nil && *got == want }
-func hasUnlinkedNull(ls []Liability) bool {
+func hasUnlinkedNull(ls []planning.Liability) bool {
 	for _, l := range ls {
 		if l.LinkStatus == "unlinked" && l.BalanceMinor == nil {
 			return true
@@ -225,10 +226,14 @@ func hasUnlinkedNull(ls []Liability) bool {
 func TestLedgerEnvelopeRolloutFlagAndLegacyIsolation(t *testing.T) {
 	s := testStore(t)
 	installTestStore(t, s)
-	t.Setenv("YUNSHU_LEDGER_ENVELOPE", "0")
+	t.Setenv("YUNSHU_LEDGER_ENVELOPE", "")
 	t.Setenv("MYGO_GENERATE", "")
+	if !envelopeBindingEnabled() {
+		t.Fatal("envelope must be registered by default")
+	}
+	t.Setenv("YUNSHU_LEDGER_ENVELOPE", "0")
 	if envelopeBindingEnabled() {
-		t.Fatal("envelope should be opt-in")
+		t.Fatal("explicit legacy-only registration not respected")
 	}
 	old, err := (Ledger{}).Today()
 	if err != nil || old.Meta.CoverageState != "empty" {

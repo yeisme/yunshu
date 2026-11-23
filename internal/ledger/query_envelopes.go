@@ -7,14 +7,15 @@ import (
 	"yunshu/internal/model"
 )
 
-const confirmedScope = "confirmed_only; currency=CNY"
+// ConfirmedScope is the scope label for CNY expense intents.
+const ConfirmedScope = "confirmed_only; currency=CNY"
 
 func expenseWindow[T any](d *Dataset, from, end time.Time, data, empty T) model.Envelope[T] {
 	if d.hasNonCNY(from, end) {
-		return ReadError[T](d.asOf, d.scope(confirmedScope), Formula, ErrCurrencyMixed)
+		return ReadError[T](d.asOf, d.scope(ConfirmedScope), Formula, ErrCurrencyMixed)
 	}
 	_, _, refs := d.Sum(from, end, nil)
-	return contractLedgerWindow(d, from, end.Add(-time.Nanosecond), confirmedScope, refs, data, empty)
+	return contractLedgerWindow(d, from, end.Add(-time.Nanosecond), ConfirmedScope, refs, data, empty)
 }
 
 func (d *Dataset) ContractComparison() model.Envelope[model.Comparison] {
@@ -104,7 +105,7 @@ func (d *Dataset) ContractEntries(from, to, status string, limit int) model.Enve
 		}
 	}
 	if from != "" && to != "" && end.Before(start) {
-		return invalid()
+		return ReadError[model.LedgerEntriesPayload](d.asOf, scope, Formula, ErrInvalidRange)
 	}
 	page := d.Entries(from, to, status, limit)
 	empty := model.LedgerEntriesPayload{Rows: []model.EntryRow{}}

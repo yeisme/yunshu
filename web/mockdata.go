@@ -14,35 +14,34 @@ import (
 
 var cst = model.Shanghai
 
-type dataset = ledger.Dataset
-
 var (
 	mu        sync.RWMutex
 	current   = "real"
-	datasets  = map[string]*dataset{}
+	demo      = ledger.Demo()
 	appStore  *Store
 	realClock = time.Now
 )
 
-func init() {
-	datasets["demo"] = ledger.Demo()
-}
-
 func setAppStore(s *Store) { mu.Lock(); appStore = s; mu.Unlock() }
 
-func active() (*dataset, error) {
+func activeReader() (ledger.Reader, time.Time) {
 	mu.RLock()
 	key, s, now := current, appStore, realClock
-	demo := datasets["demo"]
 	mu.RUnlock()
 	if key == "demo" {
-		return demo, nil
+		return ledger.ReaderFunc(func(time.Time) (*ledger.Dataset, error) { return demo, nil }), demo.AsOf()
 	}
 	if s == nil {
-		return nil, fmt.Errorf("SQLite store is not ready")
+		return ledger.ReaderFunc(func(time.Time) (*ledger.Dataset, error) {
+			return nil, fmt.Errorf("SQLite store is not ready")
+		}), now()
 	}
-	// Read afresh so imports become visible without restarting; errors must not look empty.
-	return s.Dataset(now())
+	return s, now()
+}
+
+func active() (*ledger.Dataset, error) {
+	reader, asOf := activeReader()
+	return reader.Dataset(asOf)
 }
 
 func buildReal() model.LedgerSeed { return ledger.HistoricalSample().SeedData() }

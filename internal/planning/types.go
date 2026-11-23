@@ -1,4 +1,6 @@
-package main
+package planning
+
+import "yunshu/internal/model"
 
 // Planning types: goal (plan-v10 §3.1), liability (§3.4), asset extension (§3.5), screens (§8).
 
@@ -141,7 +143,7 @@ type Thresholds struct {
 }
 
 type GoalsScreen struct {
-	Meta            Meta           `json:"meta"`
+	Meta            model.Meta     `json:"meta"`
 	AssumptionSetID string         `json:"assumption_set_id"`
 	DataNote        string         `json:"data_note"`
 	Profile         Profile        `json:"profile"`
@@ -231,7 +233,7 @@ type HealthPoint struct {
 }
 
 type BalanceSheetScreen struct {
-	Meta            Meta             `json:"meta"`
+	Meta            model.Meta       `json:"meta"`
 	AssumptionSetID string           `json:"assumption_set_id"`
 	DataNote        string           `json:"data_note"`
 	Thresholds      Thresholds       `json:"thresholds"`

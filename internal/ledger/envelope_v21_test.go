@@ -108,12 +108,16 @@ func TestContractEntriesDegradationAndInvalidArguments(t *testing.T) {
 		t.Fatalf("future query = %+v", future)
 	}
 	for _, result := range []model.Envelope[model.LedgerEntriesPayload]{
-		d.ContractEntries("bad date", "", "all", 10), d.ContractEntries("2026-11-09", "2026-11-01", "all", 10),
+		d.ContractEntries("bad date", "", "all", 10),
 		d.ContractEntries("", "", "unknown", 10), d.ContractEntries("", "", "all", 101),
 	} {
-		if result.State != model.StateError || result.Data != nil || result.Error == nil || result.Error.Code != "YUNSHU_INVALID_ARGUMENT" || result.Error.Retryable {
+		if result.State != model.StateError || result.Data != nil || result.Error == nil || result.Error.Code != model.CodeInvalidArgument || result.Error.Retryable {
 			t.Fatalf("invalid query = %+v", result)
 		}
+	}
+	reversed := d.ContractEntries("2026-11-09", "2026-11-01", "all", 10)
+	if reversed.State != model.StateError || reversed.Data != nil || reversed.Error == nil || reversed.Error.Code != model.CodeInvalidRange || reversed.Error.Retryable {
+		t.Fatalf("reversed date range = %+v", reversed)
 	}
 }
 

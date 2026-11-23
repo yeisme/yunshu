@@ -3,6 +3,8 @@ package main
 import (
 	"encoding/json"
 	"os"
+
+	"yunshu/internal/planning"
 )
 
 // writeSnapshot records real responses of the bound services so the page can be previewed in a plain
@@ -41,9 +43,9 @@ func writeSnapshot(path string) error {
 	if err != nil {
 		return err
 	}
-	sims := map[string]map[int64]SimulateResult{}
+	sims := map[string]map[int64]planning.SimulateResult{}
 	for _, g := range goals.Goals {
-		sims[g.GoalID] = map[int64]SimulateResult{}
+		sims[g.GoalID] = map[int64]planning.SimulateResult{}
 		top := g.RequiredMonthly.PmtMinor * 2
 		if top < 2*g.Pace.VMinor {
 			top = 2 * g.Pace.VMinor

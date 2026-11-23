@@ -8,63 +8,39 @@ import (
 	"yunshu/internal/model"
 )
 
-// Reader is the snapshot boundary shared by desktop clients.
-type Reader interface {
-	Dataset(asOf time.Time) (*Dataset, error)
-}
-
-const todayScope = "confirmed_only; currency=CNY"
-
-// TodayEnvelope reads a fresh snapshot and returns the same Today contract as
-// the webview's Dataset.ContractToday binding, without legacy nested Meta.
-func TodayEnvelope(reader Reader, asOf time.Time) model.Envelope[model.LedgerTodayPayload] {
-	d, err := reader.Dataset(asOf)
-	if err != nil {
-		return TodayError(asOf, err)
-	}
-	return d.ContractToday()
-}
-
 const Formula = "agg-v1"
 
 var ErrCurrencyMixed = errors.New("aggregate would mix currencies")
 var ErrInvalidArgument = errors.New("invalid query argument")
-
-func emptyCoverage() model.Coverage {
-	return model.Coverage{MissingRanges: []model.DateRange{}, Sources: []model.CoverageSource{}}
-}
-
-func TodayError(asOf time.Time, err error) model.Envelope[model.LedgerTodayPayload] {
-	return ReadError[model.LedgerTodayPayload](asOf, todayScope, Formula, err)
-}
+var ErrInvalidRange = errors.New("query end precedes start")
 
 func ReadError[T any](asOf time.Time, scope, formula string, err error) model.Envelope[T] {
-	problem := &model.Error{Code: "YUNSHU_STORAGE_UNAVAILABLE", Message: "读取本地账本失败", Retryable: true}
-	if errors.Is(err, ErrCurrencyMixed) {
-		problem = &model.Error{Code: "YUNSHU_CURRENCY_MIXED", Message: "账期含其他币种，不能按 CNY 合计", Retryable: false}
-	}
-	if errors.Is(err, ErrInvalidArgument) {
-		problem = &model.Error{Code: "YUNSHU_INVALID_ARGUMENT", Message: "查询参数无效", Retryable: false}
+	problem := model.Error{Code: model.CodeStorageUnavailable, Message: "读取本地账本失败", Retryable: true}
+	switch {
+	case errors.Is(err, ErrCurrencyMixed):
+		problem = model.Error{Code: model.CodeCurrencyMixed, Message: "账期含其他币种，不能按 CNY 合计"}
+	case errors.Is(err, ErrInvalidRange):
+		problem = model.Error{Code: model.CodeInvalidRange, Message: "开始日期不能晚于结束日期"}
+	case errors.Is(err, ErrInvalidArgument):
+		problem = model.Error{Code: model.CodeInvalidArgument, Message: "查询参数无效"}
 	}
 	var sqliteErr interface{ Code() int }
 	if errors.As(err, &sqliteErr) {
 		switch sqliteErr.Code() & 0xff {
 		case 5, 6: // SQLITE_BUSY, SQLITE_LOCKED, including extended result codes.
-			problem.Code, problem.Message = "YUNSHU_STORAGE_BUSY", "本地账本暂时被占用"
+			problem = model.Error{Code: model.CodeStorageBusy, Message: "本地账本暂时被占用", Retryable: true}
 		case 11, 26: // SQLITE_CORRUPT, SQLITE_NOTADB.
 			problem.Retryable = false
 		}
 	}
-	return model.Envelope[T]{RequestID: model.NewRequestID(), State: model.StateError,
-		AsOf: asOf.In(model.Shanghai).Format(time.RFC3339Nano), Timezone: model.Shanghai.String(), DataScope: scope, Formula: formula,
-		Coverage: emptyCoverage(), Refs: []string{}, Warnings: []string{}, Error: problem}
+	return model.ErrorEnvelope[T](asOf, scope, formula, problem)
 }
 
 func (d *Dataset) todayEnvelope() model.Envelope[model.TodayPayload] {
 	screen := d.Today()
 	data := model.TodayPayloadFromLegacy(screen.Data)
 	envelope := model.Envelope[model.TodayPayload]{RequestID: screen.Meta.RequestID, State: model.StateComplete,
-		Data: &data, AsOf: screen.Meta.AsOf, Timezone: model.Shanghai.String(), DataScope: d.scope(todayScope), Coverage: d.todayCoverage(), Formula: Formula,
+		Data: &data, AsOf: screen.Meta.AsOf, Timezone: model.Shanghai.String(), DataScope: d.scope(ConfirmedScope), Coverage: d.todayCoverage(), Formula: Formula,
 		Refs: screen.Meta.SourceRefs, Warnings: screen.Meta.Warnings}
 	switch {
 	case len(d.sources) == 0:
@@ -94,7 +70,7 @@ func (d *Dataset) scope(filter string) string {
 // ContractToday is the v21 payload, with no legacy source_coverage or budget.
 func (d *Dataset) ContractToday() model.Envelope[model.LedgerTodayPayload] {
 	if d.hasNonCNY(monthStart(d.asOf).AddDate(0, -5, 0), d.asOf.Add(time.Nanosecond)) {
-		return ReadError[model.LedgerTodayPayload](d.asOf, d.scope(todayScope), Formula, ErrCurrencyMixed)
+		return ReadError[model.LedgerTodayPayload](d.asOf, d.scope(ConfirmedScope), Formula, ErrCurrencyMixed)
 	}
 	env := d.todayEnvelope()
 	data := env.Data
@@ -154,7 +130,7 @@ func (d *Dataset) contractPending() model.ReviewPayload {
 // ContractMonthSpend keeps the same coverage and filter as the current-month KPI.
 func (d *Dataset) ContractMonthSpend() model.Envelope[model.MtdPayload] {
 	if d.hasNonCNY(monthStart(d.asOf), d.asOf.Add(time.Nanosecond)) {
-		return ReadError[model.MtdPayload](d.asOf, d.scope("confirmed_only; currency=CNY"), Formula, ErrCurrencyMixed)
+		return ReadError[model.MtdPayload](d.asOf, d.scope(ConfirmedScope), Formula, ErrCurrencyMixed)
 	}
 	env := d.todayEnvelope()
 	return project(env, &env.Data.Mtd)
@@ -213,7 +189,7 @@ func (d *Dataset) todayCoverage() model.Coverage {
 }
 
 func (d *Dataset) coverageBetween(from, to time.Time) model.Coverage {
-	coverage := emptyCoverage()
+	coverage := model.EmptyCoverage()
 	if len(d.sources) == 0 {
 		return coverage
 	}

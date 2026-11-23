@@ -1,13 +1,8 @@
 package main
 
-import "yunshu/internal/model"
-
-// Ledger is the 口径 service: every number on the today page is computed here from ledger entries,
-// following spec/aggregation.md §1–§9 (confirmed-only, Asia/Shanghai business days, refunds as
-// negative, pending/excluded never in totals, unknown ≠ 0).
+// Ledger preserves the legacy Meta and list payloads. Business rules live in
+// internal/ledger; this adapter does not compute totals.
 type Ledger struct{}
-
-func newRequestID() string { return model.NewRequestID() }
 
 // MonthSpend is aggregation §2 (mtd_expense) for the month containing as_of.
 func (Ledger) MonthSpend() (MtdExpense, error) {
