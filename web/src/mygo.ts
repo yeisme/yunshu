@@ -150,6 +150,15 @@ export interface CreateVentureInput {
   notes: string | null;
 }
 
+export interface Cuttable {
+  category: string;
+  label: string;
+  monthly_minor: number;
+  runway_extension_months: number | null;
+  prevents_depletion: boolean;
+  selected: boolean;
+}
+
 export interface DailyPoint {
   business_date: string;
   state: string;
@@ -323,6 +332,20 @@ export interface EnvelopeReviewPayload {
   request_id: string;
   state: string;
   data: ReviewPayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeShockResult {
+  request_id: string;
+  state: string;
+  data: ShockResult | null;
   as_of: string;
   timezone: string;
   data_scope: string;
@@ -717,6 +740,29 @@ export interface ReviewPayload {
   items: EntryRow[];
 }
 
+export interface ShockInput {
+  income_stop_months: number;
+  one_off_minor: number;
+  fixed_cost_pct: number;
+  cut_categories?: string[];
+}
+
+export interface ShockResult {
+  state: string;
+  runway_months: number | null;
+  depletion_date: string | null;
+  depletion_note?: string;
+  monthly_gap_minor: number;
+  liquid_minor: number;
+  rigid_monthly_minor: number;
+  cuttable_list: Cuttable[];
+  deferrable_goals: string[];
+  coverage: Coverage;
+  assumptions: string[];
+  warnings: string[];
+  unavailable_cause?: string;
+}
+
 export interface SimulateResult {
   goal_id: string;
   pace_minor: number;
@@ -964,6 +1010,7 @@ export const LedgerEnvelope = {
 
 export const PlannerEnvelope = {
   goals: bind<[], EnvelopeGoalsPayload>("PlannerEnvelope.Goals", () => []),
+  previewShockRunway: bind<[ShockInput], EnvelopeShockResult>("PlannerEnvelope.PreviewShockRunway", (in_: ShockInput) => [in_]),
   simulate: bind<[string, number, number], EnvelopeSimulateResult>("PlannerEnvelope.Simulate", (goalID: string, paceMinor: number, annualRate: number) => [goalID, paceMinor, annualRate]),
 } as const;
 
@@ -977,6 +1024,8 @@ export const WorkspaceEnvelope = {
 
 export const Planner = {
   goals: bind<[], GoalsScreen>("Planner.Goals", () => []),
+  /** PreviewShockRunway is read-only and follows the selected workspace dataset. */
+  previewShockRunway: bind<[ShockInput], ShockResult>("Planner.PreviewShockRunway", (in_: ShockInput) => [in_]),
   simulate: bind<[string, number, number], SimulateResult>("Planner.Simulate", (goalID: string, paceMinor: number, annualRate: number) => [goalID, paceMinor, annualRate]),
 } as const;
 

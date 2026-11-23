@@ -21,6 +21,26 @@ func (Planner) Goals() (planning.GoalsScreen, error) { return planningService.Go
 func (Planner) Simulate(goalID string, paceMinor int64, annualRate float64) (planning.SimulateResult, error) {
 	return planningService.Simulate(goalID, paceMinor, annualRate)
 }
+
+// PreviewShockRunway is read-only and follows the selected workspace dataset.
+func (Planner) PreviewShockRunway(in planning.ShockInput) (planning.ShockResult, error) {
+	return shockPlanningService().ShockRunway(in)
+}
+
+func (envelopePlanner) PreviewShockRunway(in planning.ShockInput) model.Envelope[planning.ShockResult] {
+	return shockPlanningService().ShockRunwayEnvelope(in)
+}
+
+func shockPlanningService() *planning.Service {
+	mu.RLock()
+	key, clock := current, realClock
+	mu.RUnlock()
+	if key == "real" {
+		return planning.ForLiveShock(clock())
+	}
+	return planningService
+}
+
 func (BalanceSheet) Snapshot() (planning.BalanceSheetScreen, error) {
 	return planningService.Snapshot()
 }
