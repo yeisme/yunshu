@@ -13,7 +13,7 @@ const config = {
 } satisfies ChartConfig;
 
 /** 近 30 天每日：已确认实心、待确认琥珀描边叠在上面（不计入）；缺口日画斜线底；虚线是覆盖日的日均。 */
-export function LedgerDailyChart({ days, average, height = 220 }: { days: LedgerDay[]; average: number | null; height?: number }) {
+export function LedgerDailyChart({ days, average, height = 220, onDayClick }: { days: LedgerDay[]; average: number | null; height?: number; onDayClick?: (day: LedgerDay) => void }) {
   const t = useChartTheme();
   if (!days.some((d) => d.state === "observed" || d.pending_minor > 0)) {
     return <EmptyState variant={days.every((d) => d.state === "gap") ? "partial" : "zero"} layout="compact" />;
@@ -22,7 +22,7 @@ export function LedgerDailyChart({ days, average, height = 220 }: { days: Ledger
   const data = days.map((d) => ({ ...d, label: mmdd(d.date), confirmed: d.confirmed_minor / 100, pending: d.pending_minor / 100, gap: d.state === "gap" ? max : 0 }));
   return (
     <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
-      <ComposedChart data={data} margin={{ top: 16, right: 8, left: 4, bottom: 0 }} barCategoryGap="22%">
+      <ComposedChart data={data} margin={{ top: 16, right: 8, left: 4, bottom: 0 }} barCategoryGap="22%" onClick={(state) => { const day = (state as { activePayload?: Array<{ payload?: LedgerDay }> } | null)?.activePayload?.[0]?.payload; if (day) onDayClick?.(day); }}>
         <defs>
           <pattern id="hatch-ledger" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
             <line x1="0" y1="0" x2="0" y2="6" stroke={t.chartGap} strokeOpacity="0.7" strokeWidth="1.5" />
@@ -58,15 +58,15 @@ export function LedgerDailyChart({ days, average, height = 220 }: { days: Ledger
 }
 
 /** 商户 Top：本期实心条，上期细灰条在下面做对照；前一段没覆盖就只画本期并写明。 */
-export function MerchantCompareBars({ rows, prevCovered }: { rows: MerchantCompare[]; prevCovered: boolean }) {
+export function MerchantCompareBars({ rows, prevCovered, onMerchantClick }: { rows: MerchantCompare[]; prevCovered: boolean; onMerchantClick?: (row: MerchantCompare) => void }) {
   if (rows.length === 0) return <EmptyState variant="zero" layout="compact" title="这 30 天没有已确认支出" />;
   if (rows.length < 3) {
     return (
       <div className="grid gap-2" data-sparse-tier="too_sparse" aria-label="本期商户紧凑列表">
-        {rows.map((r) => <div key={r.merchant} className="flex items-center justify-between gap-3 border-b border-border/70 py-2 last:border-0">
+        {rows.map((r) => <button type="button" key={r.merchant} onClick={() => onMerchantClick?.(r)} className="flex w-full items-center justify-between gap-3 border-b border-border/70 py-2 text-left last:border-0">
           <span className="flex min-w-0 items-center gap-2"><BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" /><span className="truncate text-sm">{r.merchant}</span></span>
           <span className="num shrink-0 text-sm font-medium">{money(r.now_minor)}</span>
-        </div>)}
+        </button>)}
         <p className="text-xs text-muted-foreground">本期只有 {rows.length} 个商户，已收紧为列表。至少有 3 个商户时再显示对比条。</p>
       </div>
     );
@@ -78,6 +78,7 @@ export function MerchantCompareBars({ rows, prevCovered }: { rows: MerchantCompa
         const delta = r.prev_minor == null ? null : r.now_minor - r.prev_minor;
         return (
           <li key={r.merchant} className="grid grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-3">
+            <button type="button" className="col-span-3 grid grid-cols-[minmax(0,8rem)_1fr_auto] items-center gap-3 text-left" onClick={() => onMerchantClick?.(r)}>
             <span className="flex min-w-0 items-center gap-2">
               <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
               <span className="truncate text-sm">{r.merchant}</span>
@@ -92,6 +93,7 @@ export function MerchantCompareBars({ rows, prevCovered }: { rows: MerchantCompa
                 {delta == null ? (prevCovered ? "—" : "上期无覆盖") : delta === 0 ? "持平" : `${delta > 0 ? "多" : "少"} ${money(Math.abs(delta))}`}
               </span>
             </span>
+            </button>
           </li>
         );
       })}

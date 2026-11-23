@@ -12,7 +12,7 @@ import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import { ChartDetailSheet } from "./ChartDetailSheet";
 import { BrandIcon } from "./BrandIcon";
 import { MoneyCell } from "./MoneyCell";
 import { StatusBadge, type EntryStatus } from "./StatusBadge";
@@ -33,19 +33,16 @@ function countsWhy(r: EntryRow): string {
 }
 
 /** 关掉详情后焦点回到打开它的那一行（受控打开没有 Trigger，Radix 不会自动还焦点） */
-function EntryDetail({ row, onClose, onClosed }: { row: EntryRow | null; onClose: () => void; onClosed: () => void }) {
+function EntryDetail({ row, onClose }: { row: EntryRow | null; onClose: () => void }) {
   const m = row ? recognizeBrand(row.merchant_name) : null;
   return (
-    <Sheet open={row != null} onOpenChange={(o) => !o && onClose()}>
-      <SheetContent side="right" className="w-full gap-0 sm:max-w-md" onCloseAutoFocus={(e) => (e.preventDefault(), onClosed())}>
+    <ChartDetailSheet open={row != null} onClose={onClose} title={row?.merchant_name ?? "未知商户"} subtitle={row ? `${VIA[m?.via ?? "none"]}${m?.matched ? ` · 命中「${m.matched}」` : ""}` : undefined} evidence={row ? <p className="text-xs text-muted-foreground">{row.source_ref_count > 0 ? `${row.source_ref_count} 条来源引用 · 第 ${row.revision} 版` : "无来源可追"}</p> : undefined}>
         {row && (
           <>
-            <SheetHeader className="gap-3 border-b p-6">
               <div className="flex items-center gap-3">
                 <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="lg" match={m ?? undefined} />
                 <div className="flex min-w-0 flex-col">
-                  <SheetTitle className="truncate text-base">{row.merchant_name ?? "未知商户"}</SheetTitle>
-                  <SheetDescription className="text-xs">{VIA[m?.via ?? "none"]}{m?.matched ? ` · 命中「${m.matched}」` : ""}</SheetDescription>
+                  <span className="text-xs text-muted-foreground">{row.business_date}</span>
                 </div>
               </div>
               <div className="flex items-end justify-between gap-3">
@@ -53,7 +50,6 @@ function EntryDetail({ row, onClose, onClosed }: { row: EntryRow | null; onClose
                 <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} />
               </div>
               <p className="text-xs text-muted-foreground">{countsWhy(row)}</p>
-            </SheetHeader>
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 p-6 text-sm">
               <dt className="flex items-center gap-1.5 text-muted-foreground"><CalendarDays className="size-4" strokeWidth={1.75} aria-hidden />发生</dt>
               <dd className="num text-right">{row.business_date} {timeHM(row.occurred_at)} · 北京时间</dd>
@@ -61,18 +57,15 @@ function EntryDetail({ row, onClose, onClosed }: { row: EntryRow | null; onClose
               <dd className={cn("text-right", row.category_id == null && "text-warning")}>{row.category_name}</dd>
               <dt className="flex items-center gap-1.5 text-muted-foreground"><Wallet className="size-4" strokeWidth={1.75} aria-hidden />账户</dt>
               <dd className="text-right">{row.account_name || "—"}</dd>
-              <dt className="flex items-center gap-1.5 text-muted-foreground"><Layers className="size-4" strokeWidth={1.75} aria-hidden />来源引用</dt>
-              <dd className="num text-right">{row.source_ref_count} 条 · 第 {row.revision} 版</dd>
               <dt className="flex items-center gap-1.5 text-muted-foreground"><Fingerprint className="size-4" strokeWidth={1.75} aria-hidden />账目编号</dt>
               <dd className="truncate text-right font-mono text-xs leading-5" title={row.entry_id}>{row.entry_id}</dd>
             </dl>
-            <p className="mt-auto border-t px-6 py-4 text-xs text-muted-foreground">
+            <p className="border-t px-6 py-4 text-xs text-muted-foreground">
               只读：确认、改分类、标不计入需要后端的 expected_revision 与审计记录，接上之后在这里操作。
             </p>
           </>
         )}
-      </SheetContent>
-    </Sheet>
+    </ChartDetailSheet>
   );
 }
 
@@ -90,7 +83,6 @@ export function EntriesTable({ rows, pageSize = 12 }: { rows: EntryRow[]; pageSi
   const [selected, setSelected] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
-  const openerRef = useRef<HTMLElement | null>(null);
   const data = useMemo(() => (status === "all" ? rows : rows.filter((r) => r.status === status)), [rows, status]);
   const counts = useMemo(() => rows.reduce<Record<string, number>>((m, r) => ({ ...m, [r.status]: (m[r.status] ?? 0) + 1 }), {}), [rows]);
   const columns = useMemo<ColumnDef<EntryRow>[]>(
@@ -235,7 +227,6 @@ export function EntriesTable({ rows, pageSize = 12 }: { rows: EntryRow[]; pageSi
               const grouped = row.getIsGrouped();
               const open = () => {
                 if (grouped) return row.toggleExpanded();
-                openerRef.current = bodyRef.current?.querySelectorAll<HTMLElement>("tr[data-row]")[i] ?? null;
                 setSelected(row.original.entry_id);
               };
               return (
@@ -283,7 +274,7 @@ export function EntriesTable({ rows, pageSize = 12 }: { rows: EntryRow[]; pageSi
           </Button>
         </div>
       )}
-      <EntryDetail row={detail} onClose={() => setSelected(null)} onClosed={() => openerRef.current?.focus()} />
+      <EntryDetail row={detail} onClose={() => setSelected(null)} />
     </div>
   );
 }

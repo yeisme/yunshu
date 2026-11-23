@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { CalendarClock, CalendarRange, Car, ChevronDown, CircleHelp, Coins, Globe, House, Target, Timer, TrendingUp, Trophy } from "lucide-react";
 import { Planner, type Goal, type SimulateResult } from "@/mygo";
 import { useGo } from "@/lib/go";
@@ -15,6 +15,7 @@ import { Section } from "@/components/yunshu/Section";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
 import { cn } from "@/lib/utils";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 
 const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
   easy: { label: "轻松达成", tone: "positive", cls: "bg-positive-bg text-positive" },
@@ -147,6 +148,7 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
 
 export default function GoalsPage() {
   const goals = useGo(() => Planner.goals(), []);
+  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   if (goals.loading && !goals.data) return <div className="grid gap-4 lg:grid-cols-3">{[0, 1, 2].map((i) => <Skeleton key={i} className="h-[520px]" />)}</div>;
   if (goals.error || !goals.data) return <LoadError error={goals.error} onRetry={goals.reload} />;
   const s = goals.data;
@@ -173,10 +175,10 @@ export default function GoalsPage() {
       </Card>
       <div className="grid gap-4 lg:grid-cols-2">
         <Section title="每月需存 vs 现在速度" icon={Coins} description="深条 = 按期达成每月要存（不假设收益），蓝条 = 现在的速度；下面把三个目标加总，对照每月可支配结余">
-          <RequiredVsPace goals={sorted} surplus={s.profile.surplus_minor} />
+          <button type="button" className="block w-full text-left" onClick={() => setDrill({ title: "每月需存 vs 现在速度", subtitle: "收入、支出与月供构成", body: <div className="grid gap-2 text-sm">{sorted.map((g) => <div key={g.goal_id} className="flex justify-between gap-4"><span>{g.short_name}</span><span className="num">需存 {money(g.required_monthly.pmt_minor)} · 速度 {money(g.pace.v_minor + g.progress.auto_inflow_minor)}</span></div>)}</div>, evidence: <p className="text-xs text-muted-foreground">Planner.Goals.profile · {s.profile.income_basis} · {s.profile.expense_basis}</p> })}><RequiredVsPace goals={sorted} surplus={s.profile.surplus_minor} /></button>
         </Section>
         <Section title="到位日 vs 预计达成" icon={CalendarRange} description="按现在速度推算的达成日，对照资金必须到位的那天；连线越长偏得越多">
-          <DeadlineTimeline goals={sorted} asOf={s.meta.as_of.slice(0, 10)} />
+          <button type="button" className="block w-full text-left" onClick={() => setDrill({ title: "到位日 vs 预计达成", subtitle: "目标资金到位计划与里程碑", body: <div className="divide-y">{sorted.map((g) => <div key={g.goal_id} className="grid gap-1 py-2 text-sm"><div className="flex justify-between"><span>{g.short_name}</span><span className="num">{g.projected_date ?? "达不成"}</span></div><span className="text-xs text-muted-foreground">到位日 {g.funds_needed_by} · {g.required_monthly.n} 期 · {g.feasibility.label}</span></div>)}</div>, evidence: <p className="text-xs text-muted-foreground">Planner.Simulate · 当前速度来自 {sorted[0]?.pace.source ?? "未知"}</p> })}><DeadlineTimeline goals={sorted} asOf={s.meta.as_of.slice(0, 10)} /></button>
         </Section>
       </div>
       <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
@@ -185,6 +187,7 @@ export default function GoalsPage() {
       <p className="text-xs text-muted-foreground">
         结论按你现在的优先级（旅行 → 买房 → 买车）计算；换优先级会改变下游目标的结论。规划收益只是假设，所需年化 &gt; 8% 一律不靠收益救。
       </p>
+      <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>{drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}</ChartDetailSheet>
     </div>
   );
 }

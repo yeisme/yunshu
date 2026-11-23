@@ -1,3 +1,4 @@
+import { useState, type ReactNode } from "react";
 import { Building2, ChartLine, ChartNoAxesCombined, HeartPulse, Landmark, Plug, TriangleAlert, Wallet } from "lucide-react";
 import { BalanceSheet, type HealthMetrics, type Indicator } from "@/mygo";
 import { useGo } from "@/lib/go";
@@ -15,6 +16,7 @@ import { NetWorthChart } from "@/components/yunshu/charts/NetWorthChart";
 import { AllocationCompare } from "@/components/yunshu/charts/BalanceCharts";
 import { Section } from "@/components/yunshu/Section";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 
 const CLASS_LABEL: Record<string, string> = { cash: "现金类", fixed_income: "固收", equity: "权益", mixed: "混合", locked: "锁定", self_use: "自用" };
 const SOURCE_LABEL: Record<string, string> = { statement: "对账单", nav: "基金净值", amortized: "摊销余额（不是二手价）", market: "行情", self_estimate: "自估", broker_quote: "中介报价", appraisal: "评估报告" };
@@ -24,6 +26,7 @@ const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "
 
 export default function AssetsLiabilitiesPage() {
   const sheet = useGo(() => BalanceSheet.snapshot(), []);
+  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   if (sheet.loading && !sheet.data) return <div className="grid gap-4"><Skeleton className="h-36" /><Skeleton className="h-80" /></div>;
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
   const s = sheet.data;
@@ -75,10 +78,10 @@ export default function AssetsLiabilitiesPage() {
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
         <Section className="xl:col-span-2" title="净值曲线" icon={ChartLine} description="资产按类别叠在 0 上方，负债画在下方；空心点 = 那个月末有估值缺项（悬停看是哪一项）">
-          <NetWorthChart points={s.net_worth_series} />
+          <button type="button" className="block w-full text-left" onClick={() => { const point = s.net_worth_series.at(-1); const prev = s.net_worth_series.at(-2); setDrill({ title: `净值快照 · ${point?.d ?? "未知月份"}`, subtitle: "资产负债快照与环比归因", body: point ? <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm"><dt>净值</dt><dd className="num text-right">{money(point.nw_minor)}</dd><dt>资产</dt><dd className="num text-right">{money(point.assets_minor)}</dd><dt>负债</dt><dd className="num text-right">{money(point.liabilities_minor)}</dd><dt>环比</dt><dd className="num text-right">{prev ? money(point.nw_minor - prev.nw_minor, "CNY", { sign: true }) : "无数据"}</dd></dl> : <p className="text-sm text-muted-foreground">无数据</p>, evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot · {point?.flags?.length ? point.flags.join("、") : "来源快照"}</p> }); }}><NetWorthChart points={s.net_worth_series} /></button>
         </Section>
         <Section title="资产构成 · 现在 vs 12 个月前" icon={ChartNoAxesCombined} description="粗条现在、细条 12 个月前；右侧是变化额与占比变化（自用资产按摊销余额，不是二手价）">
-          <AllocationCompare series={s.net_worth_series} />
+          <button type="button" className="block w-full text-left" onClick={() => { const asset = s.assets[0]; setDrill({ title: `资产估值 · ${asset?.name ?? "未知资产"}`, subtitle: "估值来源与新鲜度", body: asset ? <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm"><dt>估值</dt><dd className="num text-right">{money(asset.market_value_minor)}</dd><dt>来源</dt><dd className="text-right">{asset.valuation_source}</dd><dt>时间</dt><dd className="num text-right">{asset.valuation_at ?? "无数据"}</dd><dt>过期</dt><dd className="text-right">{asset.stale_days == null ? "无数据" : `${asset.stale_days} 天`}</dd></dl> : <p className="text-sm text-muted-foreground">无数据</p>, evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot.assets</p> }); }}><AllocationCompare series={s.net_worth_series} /></button>
         </Section>
       </div>
       <Section
@@ -92,6 +95,7 @@ export default function AssetsLiabilitiesPage() {
           <HealthGauge title="应急金" formula="未划拨现金 ÷ (月支出 + 月供)" format={(v) => `${v.toFixed(1)} 个月`} green={6} red={3} higherIsBetter max={12} points={gauge("emergency_months")} />
           <HealthGauge title="流动性比例" formula="未划拨现金 ÷ 短期负债" format={(v) => `${v.toFixed(1)} 倍`} green={2} red={1} higherIsBetter max={10} points={gauge("liquidity_ratio")} />
       </Section>
+      <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>{drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}</ChartDetailSheet>
       <div className="grid gap-4 xl:grid-cols-2">
         <Section title={`资产 · ${s.assets.length} 项`} icon={Wallet} description="每一项都带估值来源与时间；过期的标出来，不悄悄当最新">
             <Table>

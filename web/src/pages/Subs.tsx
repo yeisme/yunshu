@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useMemo, useState, type ReactNode } from "react";
 import {
   BellRing, CalendarClock, CalendarRange, ChartGantt, CircleCheck, CircleHelp, Hourglass, Info, ListChecks, OctagonAlert, Receipt, Repeat, Rows3, TrendingUp,
 } from "lucide-react";
@@ -19,6 +19,7 @@ import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
 import { cn } from "@/lib/utils";
 
@@ -122,6 +123,7 @@ export default function SubsPage() {
   const [kind, setKind] = useState<Kind>("subscription");
   const [flag, setFlag] = useState<Flag>("any");
   const [selected, setSelected] = useState<string | null>(null);
+  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   const demo = info?.dataset === "demo";
   const asOf = entries.data?.meta.as_of.slice(0, 10) ?? "";
   const earliest = today.data?.data.source_coverage.sources.map((s) => s.coverage_start).filter((d): d is string => !!d).sort()[0] ?? null;
@@ -252,7 +254,7 @@ export default function SubsPage() {
         {rows.length === 0 ? (
           <EmptyState variant="zero" layout="compact" title="没有符合条件的订阅" description="换个筛选；订阅要至少两期相邻扣费才认得出周期。" />
         ) : (
-          <LifecycleGantt subs={rows} from={from} to={rangeEnd} asOf={asOf} selected={selected} onSelect={(id) => setSelected((cur) => (cur === id ? null : id))} chargeLabel={chargeLabel} />
+          <LifecycleGantt subs={rows} from={from} to={rangeEnd} asOf={asOf} selected={selected} onSelect={(id) => { setSelected((cur) => (cur === id ? null : id)); const sub = rows.find((x) => x.subscription_id === id); setDrill(sub ? { title: sub.merchant_name, subtitle: `${sub.billing_period} · ${sub.charges.length} 笔扣费`, body: <div className="divide-y">{sub.charges.map((c) => <div key={c.entry_id} className="flex justify-between py-2 text-sm"><span>{c.date} · {c.status}</span><span className="num">{money(c.amount_minor)}</span></div>)}</div>, evidence: <p className="text-xs text-muted-foreground">扣费序列与周期推断来自 Ledger.Entries{sub.price_changes.length ? ` · ${sub.price_changes.length} 条涨价记录` : ""}</p> } : null); }} chargeLabel={chargeLabel} />
         )}
         {sel && <SubDetail s={sel} asOf={asOf} chargeLabel={chargeLabel} />}
         {derived.irregular.length > 0 && (
@@ -275,7 +277,7 @@ export default function SubsPage() {
           }
           contentClassName="flex flex-col gap-3"
         >
-          <ForecastBars days={fc.days} />
+          <button type="button" className="block w-full text-left" onClick={() => { const day = fc.days.find((d) => d.items.length || d.prev_items.length); setDrill({ title: `未来扣费 · ${day?.date ?? asOf}`, subtitle: "预计扣费与往期对照", body: day ? <div className="divide-y">{day.items.length ? day.items.map((it) => <div key={it.name} className="flex justify-between py-2 text-sm"><span>{it.name}</span><span className="num">{it.amount_minor == null ? "金额不定" : money(it.amount_minor)}</span></div>) : <p className="py-2 text-sm text-muted-foreground">无数据，非 0</p>}{day.prev_items.length === 0 && <p className="py-2 text-xs text-muted-foreground">对照日无数据，非 0</p>}</div> : <p className="text-sm text-muted-foreground">无数据，非 0</p>, evidence: <p className="text-xs text-muted-foreground">Planner forecast · {day?.prev_date ?? "无来源可追"}</p> }); }}><ForecastBars days={fc.days} /></button>
           <ForecastLegend />
           {(fc.unknown.length > 0 || fc.variable.length > 0) && (
             <p className="text-xs text-muted-foreground">
@@ -366,6 +368,7 @@ export default function SubsPage() {
           </TableBody>
         </Table>
       </Section>
+      <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>{drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}</ChartDetailSheet>
     </div>
   );
 }
