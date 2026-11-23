@@ -140,6 +140,16 @@ export interface CoverageSource {
   last_success_at: string | null;
 }
 
+export interface CreateVentureInput {
+  name: string;
+  kind: string;
+  started_on: string;
+  ended_on: string | null;
+  status: string;
+  revenue_target_minor: number | null;
+  notes: string | null;
+}
+
 export interface DailyPoint {
   business_date: string;
   state: string;
@@ -585,6 +595,16 @@ export interface Liability {
   note: string;
 }
 
+export interface LinkSubjectInput {
+  venture_id: string;
+  subject_kind: string;
+  subject_id: string;
+  role: string;
+  share_bp: number;
+  attribution: string;
+  note: string | null;
+}
+
 export interface LoanPlan {
   name: string;
   principal_minor: number;
@@ -761,6 +781,91 @@ export interface TodayScreen {
   data: TodayData;
 }
 
+export interface UpdateVentureInput {
+  venture_id: string;
+  name: string;
+  kind: string;
+  started_on: string;
+  ended_on: string | null;
+  status: string;
+  revenue_target_minor: number | null;
+  notes: string | null;
+}
+
+export interface VentureLinkItem {
+  link_id: string;
+  subject_kind: string;
+  subject_id: string;
+  label: string;
+  role: string;
+  share_bp: number;
+  attribution: string;
+  source_amount_minor: number;
+  allocated_minor: number;
+  contribution: string;
+  disclosure: string;
+  note: string | null;
+}
+
+export interface VentureLinkRecord {
+  link_id: string;
+  venture_id: string;
+  subject_kind: string;
+  subject_id: string;
+  role: string;
+  share_bp: number;
+  attribution: string;
+  note: string | null;
+}
+
+export interface VenturePnL {
+  venture_id: string;
+  venture_name: string;
+  kind: string;
+  status: string;
+  from: string;
+  to: string;
+  currency: string;
+  revenue_minor: number;
+  cost_minor: number;
+  entry_cost_minor: number;
+  subscription_cost_minor: number;
+  asset_amort_minor: number;
+  net_minor: number;
+  payback_bp: number | null;
+  revenue_target_minor: number | null;
+  target_progress_bp: number | null;
+  output_count: number;
+  unit_cost_minor: number | null;
+  unit_revenue_minor: number | null;
+  links: VentureLinkItem[];
+  assumptions: string[];
+}
+
+export interface VenturePnLSummary {
+  from: string;
+  to: string;
+  currency: string;
+  total_revenue_minor: number;
+  total_cost_minor: number;
+  total_net_minor: number;
+  paid_back_count: number;
+  venture_count: number;
+  items: VenturePnL[];
+}
+
+export interface VentureRecord {
+  venture_id: string;
+  name: string;
+  kind: string;
+  started_on: string;
+  ended_on: string | null;
+  status: string;
+  revenue_target_minor: number | null;
+  notes: string | null;
+  created_at: string;
+}
+
 export interface WeekPoint {
   week_start: string;
   week_end: string;
@@ -781,6 +886,32 @@ export interface WorkspaceInfo {
 }
 
 // ---- Services ----
+
+/** Ventures exposes Venture P&L CRUD, subject linking, and P&L calculations to the frontend. */
+export const Ventures = {
+  /** ArchiveVenture marks a venture as ended and sets ended_on if unset. */
+  archiveVenture: bind<[string], VentureRecord>("Ventures.ArchiveVenture", (ventureID: string) => [ventureID]),
+  /** CreateVenture creates a new venture with a vn_ ID. */
+  createVenture: bind<[CreateVentureInput], VentureRecord>("Ventures.CreateVenture", (input: CreateVentureInput) => [input]),
+  /** LinkSubject links an entry, subscription, or asset to a venture with explicit share_bp (0..10000). */
+  linkSubject: bind<[string, string, string, string, number], VentureLinkRecord>("Ventures.LinkSubject", (ventureID: string, subjectKind: string, subjectID: string, role: string, shareBp: number) => [ventureID, subjectKind, subjectID, role, shareBp]),
+  /** LinkSubjectDetail links a subject to a venture with explicit attribution and note. */
+  linkSubjectDetail: bind<[LinkSubjectInput], VentureLinkRecord>("Ventures.LinkSubjectDetail", (input: LinkSubjectInput) => [input]),
+  /** ListVentureLinks lists all subject links for a venture. */
+  listVentureLinks: bind<[string], VentureLinkRecord[]>("Ventures.ListVentureLinks", (ventureID: string) => [ventureID]),
+  /** ListVentures returns all ventures. */
+  listVentures: bind<[], VentureRecord[]>("Ventures.ListVentures", () => []),
+  /** UnlinkSubject removes a subject link from a venture. */
+  unlinkSubject: bind<[string, string, string], void>("Ventures.UnlinkSubject", (ventureID: string, subjectKind: string, subjectID: string) => [ventureID, subjectKind, subjectID]),
+  /** UpdateVenture updates an existing venture. */
+  updateVenture: bind<[UpdateVentureInput], VentureRecord>("Ventures.UpdateVenture", (input: UpdateVentureInput) => [input]),
+  /** VenturePnLAll computes P&L across all ventures for inclusive dates [from, to]. */
+  venturePnLAll: bind<[string, string], VenturePnLSummary>("Ventures.VenturePnLAll", (from: string, to: string) => [from, to]),
+  /** VenturePnLOf computes P&L for one venture across inclusive dates [from, to]. */
+  venturePnLOf: bind<[string, string, string], VenturePnL>("Ventures.VenturePnLOf", (ventureID: string, from: string, to: string) => [ventureID, from, to]),
+  /** VenturePnLOfWithOutput computes P&L for one venture with a manually recorded output count. */
+  venturePnLOfWithOutput: bind<[string, string, string, number], VenturePnL>("Ventures.VenturePnLOfWithOutput", (ventureID: string, from: string, to: string, outputCount: number) => [ventureID, from, to, outputCount]),
+} as const;
 
 /**
  * Ledger preserves the legacy Meta and list payloads. Business rules live in

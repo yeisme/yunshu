@@ -343,7 +343,7 @@ func TestDraftMigrationV4BackupAndStartupCleanup(t *testing.T) {
 	if err = Verify(f[0]); err != nil {
 		t.Fatal(err)
 	}
-	if v, err := readSchemaVersion(s.db); err != nil || v != 5 {
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
 		t.Fatalf("upgraded version=%d: %v", v, err)
 	}
 	checkCount(t, s, `SELECT count(*) FROM ledger_entries`, 1)

@@ -178,7 +178,7 @@ func TestBackupBeforeEveryMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, v := range []int{1, 2, 3, 4} {
+	for _, v := range []int{1, 2, 3, 4, 5} {
 		f := migrationFiles(t, s, v)
 		if len(f) != 1 {
 			t.Fatalf("v%d backups=%v", v, f)
