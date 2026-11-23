@@ -17,13 +17,15 @@ type Route string
 const (
 	RouteToday         Route = "/today"
 	RouteLedger        Route = "/ledger"
-	RouteReview        Route = "/review"
-	RouteSubscriptions Route = "/subscriptions"
 	RouteGoals         Route = "/goals"
 	RouteBalance       Route = "/balance"
+	RouteSubscriptions Route = "/subs"
+	RouteSettings      Route = "/settings"
 )
 
-var Routes = []Route{RouteToday, RouteLedger, RouteReview, RouteSubscriptions, RouteGoals, RouteBalance}
+// Routes is deliberately the same six-entry set as web/src/App.tsx NAV.
+// Today is rendered by the native shell; the other five routes are WebViews.
+var Routes = []Route{RouteToday, RouteLedger, RouteGoals, RouteBalance, RouteSubscriptions, RouteSettings}
 
 func (r Route) Label() string {
 	switch r {
@@ -31,14 +33,14 @@ func (r Route) Label() string {
 		return "今日"
 	case RouteLedger:
 		return "账本"
-	case RouteReview:
-		return "回顾"
-	case RouteSubscriptions:
-		return "订阅"
 	case RouteGoals:
 		return "目标"
 	case RouteBalance:
 		return "资产负债"
+	case RouteSubscriptions:
+		return "订阅"
+	case RouteSettings:
+		return "设置"
 	default:
 		return string(r)
 	}

@@ -1,7 +1,7 @@
 package pages
 
 import (
-	"fmt"
+	"log"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
@@ -11,13 +11,21 @@ import (
 // Host owns one cached WebView per non-native route. Hiding a route removes
 // it from the native layout but does not destroy its DOM or browser state.
 type Host struct {
-	window *mygo.Window
-	views  map[model.Route]*mygo.WebView
-	active model.Route
+	window     *mygo.Window
+	views      map[model.Route]*mygo.WebView
+	urls       map[model.Route]string
+	active     model.Route
+	testLoader func(model.Route) error
 }
 
 func NewHost(window *mygo.Window) *Host {
-	return &Host{window: window, views: make(map[model.Route]*mygo.WebView)}
+	return &Host{window: window, views: make(map[model.Route]*mygo.WebView), urls: make(map[model.Route]string)}
+}
+
+// NewHostWithLoader is used by route-level tests to exercise caching and
+// switching without requiring a native window or a display server.
+func NewHostWithLoader(loader func(model.Route) error) *Host {
+	return &Host{testLoader: loader, views: make(map[model.Route]*mygo.WebView), urls: make(map[model.Route]string)}
 }
 
 func (h *Host) Ensure(route model.Route) error {
@@ -27,14 +35,25 @@ func (h *Host) Ensure(route model.Route) error {
 	if _, ok := h.views[route]; ok {
 		return nil
 	}
-	view, err := h.window.NewWebView(mygo.WebViewOptions{BackgroundColor: "light-dark(#ffffff, #252525)"})
+	if _, ok := h.urls[route]; ok {
+		return nil
+	}
+	url := RouteURL(route)
+	if h.testLoader != nil {
+		if err := h.testLoader(route); err != nil {
+			return err
+		}
+		h.urls[route] = url
+		return nil
+	}
+	view, err := h.window.NewWebView(mygo.WebViewOptions{URL: url, BackgroundColor: "light-dark(#ffffff, #252525)"})
 	if err != nil {
 		return err
 	}
-	// The production URL is replaced by the existing web/ frontend when the
-	// packaged app serves it. LoadHTML keeps this shell independently runnable.
-	view.Page().LoadHTML(hostHTML(route), routeURL(route))
-	h.views[route] = view
+	// The WebView loads the same hash route as web/src/App.tsx. MyGo resolves
+	// the relative URL against the packaged web frontend (or its dev server).
+	log.Printf("NATIVE_WEBVIEW_ROUTE route=%s url=%s", route, url)
+	h.views[route], h.urls[route] = view, url
 	return nil
 }
 
@@ -43,12 +62,21 @@ func (h *Host) Switch(route model.Route) error {
 		return err
 	}
 	h.active = route
+	log.Printf("NATIVE_WEBVIEW_SWITCH route=%s url=%s cached=%t", route, h.LoadedURL(route), h.Cached(route))
 	return nil
 }
 
 func (h *Host) Active() model.Route { return h.active }
 
-func (h *Host) Cached(route model.Route) bool { _, ok := h.views[route]; return ok }
+func (h *Host) Cached(route model.Route) bool {
+	if _, ok := h.urls[route]; ok {
+		return true
+	}
+	_, ok := h.views[route]
+	return ok
+}
+
+func (h *Host) LoadedURL(route model.Route) string { return h.urls[route] }
 
 func (h *Host) View(c *ui.Context, route model.Route) {
 	if view := h.views[route]; view != nil && !view.IsDestroyed() {
@@ -60,8 +88,6 @@ func (h *Host) View(c *ui.Context, route model.Route) {
 	})
 }
 
-func routeURL(route model.Route) string { return "yunshu://webview" + string(route) }
-
-func hostHTML(route model.Route) string {
-	return fmt.Sprintf(`<!doctype html><html><head><meta charset="utf-8"><style>body{font-family:-apple-system,BlinkMacSystemFont,sans-serif;margin:32px;color:#202124;background:#fff}small{color:#70757a}</style></head><body><h1>%s</h1><p>webview 宿主占位页</p><small>route=%s · web/ frontend will be loaded here</small></body></html>`, route.Label(), route)
-}
+// RouteURL is the native-to-webview contract: App.tsx reads the route from
+// location.hash, so every non-native page must be loaded as /#/route.
+func RouteURL(route model.Route) string { return "/#" + string(route) }
