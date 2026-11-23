@@ -22,7 +22,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 4
+const schemaVersion = 5
+
+//go:embed schema_v5.sql
+var schemaV5 string
+
+//go:embed migration_v5.sql
+var migrationV5 string
 
 //go:embed schema_v4.sql
 var schemaV4 string
@@ -135,7 +141,8 @@ func (s *Store) Migrate(ctx context.Context) error {
 					return fmt.Errorf("schema is current; migration backup rotation failed: %w", err)
 				}
 			}
-			return nil
+			_, err := s.expireDrafts(ctx)
+			return err
 		}
 		upgraded = true
 	}

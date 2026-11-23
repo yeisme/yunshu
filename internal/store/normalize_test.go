@@ -99,7 +99,7 @@ func TestNormalizeV2BackfillIdempotent(t *testing.T) {
 	if err := s.db.QueryRow(`SELECT (SELECT count(*) FROM source),(SELECT count(*) FROM account),(SELECT count(*) FROM category),(SELECT count(*) FROM migration_review_queue),(SELECT count(*) FROM schema_version),last_synced_at FROM source`).Scan(&sources, &accounts, &categories, &reviews, &versions, &synced); err != nil {
 		t.Fatal(err)
 	}
-	if sources != 1 || accounts != 1 || categories != 10 || reviews != 1 || versions != 3 || synced != "2026-11-21T08:00:00+08:00" {
+	if sources != 1 || accounts != 1 || categories != 10 || reviews != 1 || versions != schemaVersion-1 || synced != "2026-11-21T08:00:00+08:00" {
 		t.Fatalf("sources=%d accounts=%d categories=%d reviews=%d versions=%d synced=%q", sources, accounts, categories, reviews, versions, synced)
 	}
 	var ordered string

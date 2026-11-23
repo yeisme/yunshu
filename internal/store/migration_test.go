@@ -43,7 +43,7 @@ func execSQL(t *testing.T, db *sql.DB, statement string, args ...any) {
 	}
 }
 
-func TestMigrateV1ThroughV4PreservesRowsAndBackup(t *testing.T) {
+func TestMigrateV1ThroughCurrentPreservesRowsAndBackup(t *testing.T) {
 	const original = "2026-10-31T19:12:00.123Z"
 	path := legacyDB(t, original, false)
 	s, err := OpenStore(path)
@@ -69,7 +69,7 @@ func TestMigrateV1ThroughV4PreservesRowsAndBackup(t *testing.T) {
 		t.Fatalf("migrated = %+v", e)
 	}
 	var count, version int
-	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 4 || version != 4 {
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
 		t.Fatalf("version history=%d/%d: %v", count, version, err)
 	}
 	files, err := filepath.Glob(filepath.Join(s.migrationBackupDir(), "yunshu-v1-*.db"))

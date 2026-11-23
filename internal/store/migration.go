@@ -91,13 +91,15 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = migrateV3(ctx, tx); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4)
+		_, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4+"\n"+schemaV5+"\n"+migrationV5)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
 		err = migrateV3(ctx, tx)
 	case 3:
 		_, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4)
+	case 4:
+		_, err = tx.ExecContext(ctx, schemaV5+"\n"+migrationV5)
 	}
 	if err != nil {
 		return err

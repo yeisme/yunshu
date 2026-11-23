@@ -60,6 +60,7 @@ AND NOT EXISTS (SELECT 1 FROM json_each(r.evidence_refs) WHERE value=?)`, entry.
 }
 
 type auditEvent struct {
+	id                                                                                 string // Optional caller-assigned ID for a receipt in the same transaction.
 	trace, actor, actorType, entrypoint, action, resource, evidence, before, after, at string
 	revision                                                                           int
 	key                                                                                string
@@ -72,7 +73,10 @@ func appendAudit(tx *sql.Tx, a auditEvent) error {
 	if err := tx.QueryRow(`SELECT coalesce((SELECT event_hash FROM audit_events ORDER BY rowid DESC LIMIT 1),'')`).Scan(&prev); err != nil {
 		return err
 	}
-	id := "aud_" + model.NewRequestID()
+	id := a.id
+	if id == "" {
+		id = "aud_" + model.NewRequestID()
+	}
 	refs, _ := json.Marshal([]string{a.resource})
 	evidence, _ := json.Marshal([]string{a.evidence})
 	if a.evidenceRefs != "" {

@@ -54,7 +54,7 @@ func TestBackupManifestAndSHA256(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if disk.SchemaVersion != 4 || !disk.CreatedAt.Equal(testAsOf) || disk.AppVersion == "" || len(disk.SHA256) != 64 || disk.Bytes <= 0 || disk.RowCounts["backup_parent"] != 1 || disk.RowCounts["backup_child"] != 1 || disk.RowCounts["ledger_entries"] != 1 || disk.AuditHeadHash != auditHead || !backupName.MatchString(disk.File) {
+	if disk.SchemaVersion != schemaVersion || !disk.CreatedAt.Equal(testAsOf) || disk.AppVersion == "" || len(disk.SHA256) != 64 || disk.Bytes <= 0 || disk.RowCounts["backup_parent"] != 1 || disk.RowCounts["backup_child"] != 1 || disk.RowCounts["ledger_entries"] != 1 || disk.AuditHeadHash != auditHead || !backupName.MatchString(disk.File) {
 		t.Fatalf("manifest=%+v", disk)
 	}
 	t.Logf("BACKUP_MANIFEST_OK schema_version=%d bytes=%d sha256=%s parent_rows=%d child_rows=%d", disk.SchemaVersion, disk.Bytes, disk.SHA256, disk.RowCounts["backup_parent"], disk.RowCounts["backup_child"])
@@ -178,7 +178,7 @@ func TestBackupBeforeEveryMigration(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, v := range []int{1, 2, 3} {
+	for _, v := range []int{1, 2, 3, 4} {
 		f := migrationFiles(t, s, v)
 		if len(f) != 1 {
 			t.Fatalf("v%d backups=%v", v, f)
@@ -191,10 +191,10 @@ func TestBackupBeforeEveryMigration(t *testing.T) {
 			t.Fatalf("v%d manifest=%+v: %v", v, m, err)
 		}
 	}
-	if got, err := readSchemaVersion(s.db); err != nil || got != 4 {
+	if got, err := readSchemaVersion(s.db); err != nil || got != schemaVersion {
 		t.Fatalf("version=%d err=%v", got, err)
 	}
-	t.Log("MIGRATION_BACKUP_OK v1=1 v2=1 v3=1 repeat_no_new_snapshots=true")
+	t.Log("MIGRATION_BACKUP_OK v1=1 v2=1 v3=1 v4=1 repeat_no_new_snapshots=true")
 }
 
 func TestBackupMigrationFailureRetainsPreviousSchema(t *testing.T) {
