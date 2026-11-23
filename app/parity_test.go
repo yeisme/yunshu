@@ -17,10 +17,38 @@ import (
 
 // Parity uses the production web executable's headless binding entrance,
 // not a reimplementation of active() or the aggregation in this test.
+func TestNativeDatasetSelection(t *testing.T) {
+	t.Setenv(datasetEnv, "")
+	defaultMode, err := newLocalToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if defaultMode.Dataset() != "demo" || defaultMode.DatasetLabel() != "演示数据 · 非真实" {
+		t.Fatalf("default dataset = %s/%s", defaultMode.Dataset(), defaultMode.DatasetLabel())
+	}
+	defaultMode.close()
+	t.Setenv(datasetEnv, "real")
+	realMode, err := newLocalToday()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if realMode.Dataset() != "real" || realMode.DatasetLabel() != "真实数据" {
+		t.Fatalf("real dataset = %s/%s", realMode.Dataset(), realMode.DatasetLabel())
+	}
+	realMode.close()
+	t.Setenv(datasetEnv, "bogus")
+	if _, err := newLocalToday(); err == nil {
+		t.Fatal("invalid dataset must be rejected")
+	}
+}
+
 func TestNativeWebTodayParity(t *testing.T) {
+	// This fixture exercises the persisted SQLite/real path. Production defaults
+	// to demo, so make the test's dataset choice explicit for both binaries.
+	t.Setenv(datasetEnv, "real")
 	root := t.TempDir()
 	web := filepath.Join(root, "web")
-	buildForTest(t, "../web", web)
+	buildForDataset(t, "../web", web, "real")
 	dbPath := isolatedLedgerPath(t, root)
 	local := &localToday{}
 	defer local.close()
@@ -113,6 +141,120 @@ func TestNativeWebTodayParity(t *testing.T) {
 		t.Fatalf("expected the same SQLite file throughout: %v", err)
 	}
 	t.Log("PARITY_SAME_SQLITE_FILE_OK fixture=testdata/e2e/tencent.csv native_imported=18 web_binding=LedgerEnvelope.Today")
+}
+
+func TestNativeWebDemoParity(t *testing.T) {
+	t.Setenv(datasetEnv, "demo")
+	root := t.TempDir()
+	web := filepath.Join(root, "web")
+	buildForDataset(t, "../web", web, "demo")
+	local := &localToday{dataset: "demo"}
+	defer local.close()
+	asOf := demoDataset.AsOf()
+	native := (TodayService{Provider: func() model.Envelope[model.LedgerTodayPayload] { return local.query(asOf) }}).Today()
+	var webView json.RawMessage
+	runJSON(t, &webView, web, "today-envelope", asOf.Format(time.RFC3339))
+	assertSameToday(t, native, webView)
+	if native.Data == nil || native.Data.Mtd.TotalMinor == nil {
+		t.Fatalf("demo payload missing MTD: %+v", native)
+	}
+	if *native.Data.Mtd.TotalMinor != 752471 || native.Data.Mtd.EntryCount != 39 || native.Data.Pending.Count != 25 {
+		t.Fatalf("demo facts = mtd=%v entries=%d pending=%d", *native.Data.Mtd.TotalMinor, native.Data.Mtd.EntryCount, native.Data.Pending.Count)
+	}
+	if len(demoDataset.Entries("", "", "all", 0).Rows) != 477 {
+		t.Fatalf("demo entries = %d, want 477", len(demoDataset.Entries("", "", "all", 0).Rows))
+	}
+	t.Logf("DEMO_PARITY_EQUAL mtd=%d mtd_entries=%d pending=%d all_entries=%d", *native.Data.Mtd.TotalMinor, native.Data.Mtd.EntryCount, native.Data.Pending.Count, len(demoDataset.Entries("", "", "all", 0).Rows))
+}
+
+func TestDemoImportDoesNotPolluteGeneratedDataset(t *testing.T) {
+	t.Setenv(datasetEnv, "demo")
+	root := t.TempDir()
+	isolatedLedgerPath(t, root)
+	demo := &localToday{dataset: "demo"}
+	defer demo.close()
+	csv := filepath.Join(root, "demo-import.csv")
+	if err := os.WriteFile(csv, []byte("date,amount,merchant,status\n2026-11-30,12.34,demo isolation,confirmed\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	before := demo.query(demoDataset.AsOf())
+	preview, err := demo.previewCSVFile(csv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	result, err := demo.commitCSV(preview)
+	if err != nil || result.Imported != 1 {
+		t.Fatalf("demo import = %+v, %v", result, err)
+	}
+	after := demo.query(demoDataset.AsOf())
+	if !reflect.DeepEqual(before.Data, after.Data) || len(demoDataset.Entries("", "", "all", 0).Rows) != 477 {
+		t.Fatal("demo generated snapshot changed after SQLite import")
+	}
+	real := &localToday{}
+	defer real.close()
+	gotReal := real.query(demoDataset.AsOf())
+	if gotReal.Data == nil || gotReal.Data.Mtd.TotalMinor == nil || *gotReal.Data.Mtd.TotalMinor != 1234 {
+		t.Fatalf("real SQLite did not receive demo-mode import: %+v", gotReal)
+	}
+	t.Logf("DEMO_IMPORT_ISOLATED demo_entries=477 real_imported=%d real_mtd=%d", result.Imported, *gotReal.Data.Mtd.TotalMinor)
+}
+
+// buildForDataset copies the web binding into a temporary module and makes
+// the dataset default explicit. This lets parity tests exercise the real and
+// demo production paths without editing the web checkout or its generated files.
+func buildForDataset(t *testing.T, source, output, dataset string) {
+	t.Helper()
+	sourceCopy := output + ".src"
+	if err := os.MkdirAll(sourceCopy, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(filepath.Dir(source), "internal"), filepath.Join(filepath.Dir(output), "internal")); err != nil && !os.IsExist(err) {
+		t.Fatal(err)
+	}
+	if err := filepath.Walk(source, func(path string, info os.FileInfo, walkErr error) error {
+		if walkErr != nil {
+			return walkErr
+		}
+		rel, err := filepath.Rel(source, path)
+		if err != nil {
+			return err
+		}
+		if rel == "." {
+			return nil
+		}
+		if info.IsDir() {
+			if rel == "node_modules" || rel == "dist" || rel == "build" {
+				return filepath.SkipDir
+			}
+			return os.MkdirAll(filepath.Join(sourceCopy, rel), 0700)
+		}
+		keep := filepath.Ext(path) == ".go" || filepath.Base(path) == "go.mod" || filepath.Base(path) == "go.sum" || strings.HasPrefix(filepath.ToSlash(rel), "mock/")
+		if !keep {
+			return nil
+		}
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if filepath.Base(path) == "mockdata.go" {
+			data = []byte(strings.Replace(string(data), `current   = "demo"`, `current   = "`+dataset+`"`, 1))
+		}
+		if filepath.Base(path) == "go.mod" {
+			internalPath, err := filepath.Abs(filepath.Join("..", "internal"))
+			if err != nil {
+				return err
+			}
+			data = []byte(strings.Replace(string(data), "replace yunshu/internal => ../internal", "replace yunshu/internal => "+internalPath, 1))
+		}
+		dst := filepath.Join(sourceCopy, rel)
+		if err := os.MkdirAll(filepath.Dir(dst), 0700); err != nil {
+			return err
+		}
+		return os.WriteFile(dst, data, 0600)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	buildForTest(t, sourceCopy, output)
 }
 
 func assertSameToday(t *testing.T, native model.Envelope[model.LedgerTodayPayload], web json.RawMessage) {

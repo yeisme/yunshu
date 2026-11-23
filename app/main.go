@@ -15,7 +15,10 @@ import (
 
 func main() {
 	mygo.App.SetName(store.AppName)
-	local := &localToday{}
+	local, err := newLocalToday()
+	if err != nil {
+		log.Fatal(err)
+	}
 	defer local.close()
 	if len(os.Args) > 1 && os.Args[1] == "today" {
 		asOf := time.Now()

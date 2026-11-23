@@ -139,7 +139,18 @@ func (s *Shell) view(c *ui.Context) {
 	ui.Row(c).Fill().Children(func() {
 		s.sidebar(c)
 		ui.Column(c).Grow(1).FillHeight().MinWidth(0).Children(func() {
-			ui.Text(c, fmt.Sprintf("云枢  ·  %s", current.Label())).Padding(18, 24, 10, 24).FontSize(17).Bold()
+			ui.Row(c).AlignItems(ui.Center).Gap(10).Padding(18, 24, 10, 24).Children(func() {
+				ui.Text(c, fmt.Sprintf("云枢  ·  %s", current.Label())).FontSize(17).Bold()
+				if s.ledger != nil {
+					label := s.ledger.DatasetLabel()
+					text := ui.Text(c, label).FontSize(12)
+					if s.ledger.IsDemo() {
+						text.TextColor(c.Theme().Warning)
+					} else {
+						text.TextColor(c.Theme().TextMuted)
+					}
+				}
+			})
 			if current.IsNative() {
 				s.importControls(c)
 				today := s.todaySnapshot()

@@ -23,9 +23,12 @@ import (
 // TestNativeAndWebShareDatabase invokes both executables, with no access to the
 // real user profile. The headless commands use the production binding methods.
 func TestNativeAndWebShareDatabase(t *testing.T) {
+	// This test intentionally validates the persisted SQLite/real path. The
+	// production default is demo, so both subprocesses must be explicit.
+	t.Setenv(datasetEnv, "real")
 	root := t.TempDir()
 	web, native := filepath.Join(root, "web"), filepath.Join(root, "native")
-	buildForTest(t, "../web", web)
+	buildForDataset(t, "../web", web, "real")
 	buildForTest(t, ".", native)
 
 	home := filepath.Join(root, "profile")
