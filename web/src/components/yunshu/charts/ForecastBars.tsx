@@ -21,8 +21,12 @@ const KIND_TEXT: Record<string, string> = { renewal: "预计", trial_convert: "�
  */
 export function ForecastBars({ days, height = 232 }: { days: ForecastDay[]; height?: number }) {
   const t = useChartTheme();
+  const populatedDays = days.filter((d) => d.items.length);
   if (!days.some((d) => d.items.length || d.prev_items.length)) {
     return <EmptyState variant="zero" layout="compact" title="未来 30 天没有可预计的扣费" description="周期未知的订阅不预计：至少要两期相邻扣费才能给出周期（aggregation §11）。" />;
+  }
+  if (populatedDays.length < 3) {
+    return <div className="grid gap-2 border border-dashed border-border p-3" data-sparse-tier="too_sparse" role="status"><p className="text-sm font-medium">未来扣费数据不足，暂不画 30 天图</p><p className="text-xs text-muted-foreground">只有 {populatedDays.length} 天有预计扣费，其余日期没有足够数据形成趋势。</p></div>;
   }
   const data = days.map((d) => ({
     ...d,

@@ -60,6 +60,17 @@ export function LedgerDailyChart({ days, average, height = 220 }: { days: Ledger
 /** 商户 Top：本期实心条，上期细灰条在下面做对照；前一段没覆盖就只画本期并写明。 */
 export function MerchantCompareBars({ rows, prevCovered }: { rows: MerchantCompare[]; prevCovered: boolean }) {
   if (rows.length === 0) return <EmptyState variant="zero" layout="compact" title="这 30 天没有已确认支出" />;
+  if (rows.length < 3) {
+    return (
+      <div className="grid gap-2" data-sparse-tier="too_sparse" aria-label="本期商户紧凑列表">
+        {rows.map((r) => <div key={r.merchant} className="flex items-center justify-between gap-3 border-b border-border/70 py-2 last:border-0">
+          <span className="flex min-w-0 items-center gap-2"><BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" /><span className="truncate text-sm">{r.merchant}</span></span>
+          <span className="num shrink-0 text-sm font-medium">{money(r.now_minor)}</span>
+        </div>)}
+        <p className="text-xs text-muted-foreground">本期只有 {rows.length} 个商户，已收紧为列表。至少有 3 个商户时再显示对比条。</p>
+      </div>
+    );
+  }
   const max = Math.max(...rows.map((r) => Math.max(r.now_minor, r.prev_minor ?? 0)), 1);
   return (
     <ul className="flex flex-col gap-3">

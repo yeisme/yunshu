@@ -26,6 +26,11 @@ const dot = "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded
  * 键盘：整张图一个 Tab 位，↑↓ 在订阅间移动，Enter 选中看详情。
  */
 export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, chargeLabel }: LifecycleGanttProps) {
+  const usable = subs.filter((s) => s.charges.length >= 2 || s.forecasts.length > 0 || s.next_renewal_at);
+  if (usable.length < 2) {
+    const subject = subs[0];
+    return <div className="grid gap-2 border border-dashed border-border p-3" data-sparse-tier="too_sparse" role="status"><p className="text-sm font-medium">数据不足，暂不画生命周期甘特</p><p className="text-xs text-muted-foreground">{subject ? "只有 " + subs.length + " 个订阅" + ((subject.billing_period === "unknown" || subject.billing_period === "irregular") ? "且周期未知" : "，可用周期证据不足") + "，甘特不成立。" : "还没有足够的订阅周期数据。"}</p></div>;
+  }
   const total = Math.max(1, daysBetween(from, to));
   const x = (d: string) => Math.max(0, Math.min(100, (daysBetween(from, d) / total) * 100));
   const months: string[] = [];

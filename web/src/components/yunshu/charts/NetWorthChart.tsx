@@ -2,6 +2,7 @@ import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis }
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { NetWorthPoint } from "@/mygo";
 import { money, moneyAxis } from "@/lib/format";
+import { sparseTier } from "@/components/yunshu/SparseChart";
 
 const config = {
   cash: { label: "现金类", color: "var(--series-accent)" },
@@ -15,6 +16,10 @@ const config = {
 
 /** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；有缺项的月末快照画空心点并在悬停里写明（plan-v10 §6.1）。 */
 export function NetWorthChart({ points, height = 300 }: { points: NetWorthPoint[]; height?: number }) {
+  const tier = sparseTier(points.length);
+  if (tier === "too_sparse") {
+    return <div className="grid gap-2 border border-dashed border-border p-3" data-sparse-tier={tier} role="status"><p className="text-sm font-medium">净值曲线数据不足</p><p className="text-xs text-muted-foreground">只有 {points.length} 个估值点，暂不拉伸为空图。补充更多月末估值后再显示曲线。</p></div>;
+  }
   const rows = points.map((p) => ({
     d: p.d.slice(2, 7).replace("-", "/"),
     date: p.d,

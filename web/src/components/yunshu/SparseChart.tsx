@@ -9,6 +9,17 @@ import { cn } from "@/lib/utils";
  */
 export type SparseState = "observed" | "open" | "no_record" | "future" | "gap";
 
+/**
+ * 图表数据覆盖密度。阈值按观察到的业务日数量计算，不把 gap/no_record 当成观测值。
+ */
+export type SparseTier = "dense" | "sparse" | "too_sparse";
+
+export function sparseTier(observedDays: number): SparseTier {
+  if (observedDays >= 10) return "dense";
+  if (observedDays >= 3) return "sparse";
+  return "too_sparse";
+}
+
 export interface SparsePoint {
   key: string;
   /** x 轴文字 */
