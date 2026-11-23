@@ -103,6 +103,11 @@
     --series-3: #a1a1aa;
     --series-accent: #2563eb;
     --series-reference: #0ea5e9;
+    --chart-gap: #a1a1aa;
+    --chart-zero: #e4e4e7;
+    --chart-low: #dbeafe;
+    --chart-mid: #93c5fd;
+    --chart-high: #3b82f6;
 }
 
 .dark {
@@ -150,6 +155,11 @@
     --series-3: #71717a;
     --series-accent: #60a5fa;
     --series-reference: #38bdf8;
+    --chart-gap: #a1a1aa;
+    --chart-zero: #3f3f46;
+    --chart-low: #1d4ed8;
+    --chart-mid: #3b82f6;
+    --chart-high: #93c5fd;
 }
 
 @layer base {

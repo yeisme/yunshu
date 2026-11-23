@@ -6,7 +6,7 @@ import { money, moneyLabel, percent } from "@/lib/format";
 import { useChartTheme, type ChartTheme } from "@/lib/chart-theme";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 
-const tip = (t: ChartTheme) => ({ backgroundColor: t.surface, borderColor: t.grid, textStyle: { color: t.fg, fontSize: 12 }, extraCssText: "border-radius:8px;box-shadow:0 4px 16px rgba(0,0,0,.12)" });
+const tip = (t: ChartTheme) => ({ backgroundColor: t.surface, borderColor: t.grid, textStyle: { color: t.fg, fontSize: 12 }, extraCssText: "border-radius:8px;box-shadow:0 4px 16px color-mix(in srgb, var(--foreground) 12%, transparent)" });
 
 /** 逐日日历热力（ECharts calendar + heatmap）：无记录灰格、未到虚格、缺口斜线格；颜色只表示有记录的金额。 */
 export function CalendarHeatmap({ points, month }: { points: DailyPoint[]; month: string }) {
@@ -29,12 +29,12 @@ export function CalendarHeatmap({ points, month }: { points: DailyPoint[]; month
         type: "piecewise",
         dimension: 1,
         pieces: [
-          { lt: 0, color: t.dark ? "#3f3f46" : "#f4f4f5" },
-          { value: 0, color: t.dark ? "#27272a" : "#e4e4e7" },
-          { gt: 0, lte: max * 0.15, color: t.dark ? "#1e3a8a" : "#dbeafe" },
-          { gt: max * 0.15, lte: max * 0.4, color: t.dark ? "#1d4ed8" : "#93c5fd" },
-          { gt: max * 0.4, lte: max * 0.75, color: t.dark ? "#3b82f6" : "#3b82f6" },
-          { gt: max * 0.75, color: t.dark ? "#93c5fd" : "#1d4ed8" },
+          { lt: 0, color: t.chartGap },
+          { value: 0, color: t.chartZero },
+          { gt: 0, lte: max * 0.15, color: t.chartLow },
+          { gt: max * 0.15, lte: max * 0.4, color: t.chartMid },
+          { gt: max * 0.4, lte: max * 0.75, color: t.chartHigh },
+          { gt: max * 0.75, color: t.series3 },
         ],
       },
       calendar: {
@@ -79,14 +79,14 @@ export function CategoryTreemap({ rows }: { rows: CategoryShare[] }) {
           nodeClick: false,
           breadcrumb: { show: false },
           left: 0, right: 0, top: 0, bottom: 0,
-          label: { show: true, formatter: (x: { name: string; value: number }) => `${x.name}\n${moneyLabel(Math.round(x.value * 100))}`, fontSize: 12, lineHeight: 16, color: "#fff" },
+          label: { show: true, formatter: (x: { name: string; value: number }) => `${x.name}\n${moneyLabel(Math.round(x.value * 100))}`, fontSize: 12, lineHeight: 16, color: t.fg },
           itemStyle: { borderColor: t.surface, borderWidth: 2, gapWidth: 2, borderRadius: 4 },
           data: rows.filter((r) => r.amount_minor > 0).map((r, i) => ({
             name: r.name,
             value: r.amount_minor / 100,
             share: r.share,
             itemStyle: { color: r.category_id === "uncategorized" ? t.warning : shades[i % shades.length] },
-            label: { color: i % shades.length >= 2 && r.category_id !== "uncategorized" ? (t.dark ? "#fff" : "#18181b") : "#fff" },
+            label: { color: t.fg },
           })),
         },
       ],
@@ -112,7 +112,7 @@ export function BudgetGauge({ budget }: { budget: Budget }) {
           radius: "96%",
           center: ["50%", "58%"],
           progress: { show: true, width: 12, roundCap: true, itemStyle: { color: v >= 90 ? t.negative : v >= 70 ? t.warning : t.accent } },
-          axisLine: { lineStyle: { width: 12, color: [[0.7, t.dark ? "#27272a" : "#f4f4f5"], [0.9, t.dark ? "#422006" : "#fef3c7"], [1, t.dark ? "#450a0a" : "#fee2e2"]] } },
+          axisLine: { lineStyle: { width: 12, color: [[0.7, t.muted], [0.9, t.warning], [1, t.negative]] } },
           axisTick: { show: false },
           splitLine: { show: false },
           axisLabel: { distance: -32, color: t.muted, fontSize: 10, formatter: (x: number) => (x % 50 === 0 ? `${x}%` : "") },

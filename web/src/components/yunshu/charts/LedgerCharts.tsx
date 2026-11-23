@@ -25,7 +25,7 @@ export function LedgerDailyChart({ days, average, height = 220 }: { days: Ledger
       <ComposedChart data={data} margin={{ top: 16, right: 8, left: 4, bottom: 0 }} barCategoryGap="22%">
         <defs>
           <pattern id="hatch-ledger" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(45)">
-            <line x1="0" y1="0" x2="0" y2="6" stroke={t.muted} strokeOpacity="0.4" strokeWidth="1.5" />
+            <line x1="0" y1="0" x2="0" y2="6" stroke={t.chartGap} strokeOpacity="0.7" strokeWidth="1.5" />
           </pattern>
         </defs>
         <CartesianGrid vertical={false} />

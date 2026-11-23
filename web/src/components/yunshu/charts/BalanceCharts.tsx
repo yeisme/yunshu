@@ -31,8 +31,8 @@ export function AllocationCompare({ series }: { series: NetWorthPoint[] }) {
                 <span className="text-xs text-muted-foreground">{v.note}</span>
               </span>
               <span className="flex flex-col gap-1" title={`现在 ${money(v.now)} · 12 个月前 ${money(v.then)}`}>
-                <span className="h-2.5 rounded-full bg-[var(--series-1)]" style={{ width: `${Math.max(1, (v.now / max) * 100)}%` }} />
-                <span className="h-1 rounded-full bg-muted-foreground/40" style={{ width: `${Math.max(v.then ? 1 : 0, (v.then / max) * 100)}%` }} />
+                <span className="h-2.5 rounded-full bg-[var(--series-3)]" style={{ width: `${Math.max(1, (v.now / max) * 100)}%` }} />
+                <span className="h-1 rounded-full bg-[var(--series-2)]" style={{ width: `${Math.max(v.then ? 1 : 0, (v.then / max) * 100)}%` }} />
               </span>
               <span className="flex min-w-28 flex-col items-end">
                 <span className="num text-sm font-medium">{money(v.now, "CNY", { whole: true })}</span>
@@ -45,8 +45,8 @@ export function AllocationCompare({ series }: { series: NetWorthPoint[] }) {
         })}
       </ul>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-4 rounded-full bg-[var(--series-1)]" aria-hidden />现在（{last.d}）</span>
-        <span className="inline-flex items-center gap-1.5"><i className="h-1 w-4 rounded-full bg-muted-foreground/40" aria-hidden />12 个月前（{first.d}）</span>
+        <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-4 rounded-full bg-[var(--series-3)]" aria-hidden />现在（{last.d}）</span>
+        <span className="inline-flex items-center gap-1.5"><i className="h-1 w-4 rounded-full bg-[var(--series-2)]" aria-hidden />12 个月前（{first.d}）</span>
       </div>
     </div>
   );

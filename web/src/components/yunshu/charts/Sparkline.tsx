@@ -15,7 +15,7 @@ export function Sparkline({ values, width = 112, height = 36, color = "var(--ser
             connectNulls={false}
             isAnimationActive={false}
             dot={(p: { cx?: number; cy?: number; index?: number }) =>
-              p.cx != null && p.cy != null && (p.index === last || p.index === highlightIndex) ? <circle key={p.index} cx={p.cx} cy={p.cy} r={p.index === highlightIndex ? 3 : 2.5} fill={p.index === highlightIndex ? "#0A84FF" : color} /> : <g key={p.index} />
+              p.cx != null && p.cy != null && (p.index === last || p.index === highlightIndex) ? <circle key={p.index} cx={p.cx} cy={p.cy} r={p.index === highlightIndex ? 3 : 2.5} fill={p.index === highlightIndex ? "var(--state-info)" : color} /> : <g key={p.index} />
             }
           />
       </LineChart>

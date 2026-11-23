@@ -28,7 +28,7 @@ export function RequiredVsPace({ goals, surplus }: { goals: Goal[]; surplus: num
                 {g.short_name}
               </span>
               <span className="flex flex-col gap-1">
-                <span className="h-2.5 rounded-full bg-[var(--series-1)]" style={{ width: `${(need / max) * 100}%` }} title={`每月需存 ${money(need)}`} />
+                <span className="h-2.5 rounded-full bg-[var(--series-3)]" style={{ width: `${(need / max) * 100}%` }} title={`每月需存 ${money(need)}`} />
                 <span className="h-2.5 rounded-full bg-[var(--series-accent)]" style={{ width: `${Math.max(1, (pace / max) * 100)}%` }} title={`现在速度 ${money(pace)}`} />
               </span>
               <span className="flex min-w-28 flex-col items-end">
@@ -50,7 +50,7 @@ export function RequiredVsPace({ goals, surplus }: { goals: Goal[]; surplus: num
           {rows.reduce<{ left: number; els: React.ReactNode[] }>(
             (acc, { g, need }, i) => {
               const w = (need / scaleTotal) * 100;
-              acc.els.push(<span key={g.goal_id} className="absolute inset-y-0 border-r border-card" style={{ left: `${acc.left}%`, width: `${w}%`, background: `color-mix(in oklab, var(--series-1) ${85 - i * 22}%, transparent)` }} title={`${g.short_name} ${money(need)}`} />);
+              acc.els.push(<span key={g.goal_id} className="absolute inset-y-0 border-r border-card" style={{ left: `${acc.left}%`, width: `${w}%`, background: `color-mix(in oklab, var(--series-3) ${85 - i * 22}%, transparent)` }} title={`${g.short_name} ${money(need)}`} />);
               acc.left += w;
               return acc;
             },
@@ -64,7 +64,7 @@ export function RequiredVsPace({ goals, surplus }: { goals: Goal[]; surplus: num
         </div>
       </div>
       <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
-        <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-4 rounded-full bg-[var(--series-1)]" aria-hidden />每月需存（不假设收益）</span>
+        <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-4 rounded-full bg-[var(--series-3)]" aria-hidden />每月需存（不假设收益）</span>
         <span className="inline-flex items-center gap-1.5"><i className="h-2.5 w-4 rounded-full bg-[var(--series-accent)]" aria-hidden />现在速度（含公积金自动）</span>
       </div>
     </div>

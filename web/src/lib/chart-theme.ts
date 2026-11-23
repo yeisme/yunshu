@@ -13,6 +13,11 @@ export interface ChartTheme {
   series3: string;
   accent: string;
   reference: string;
+  chartGap: string;
+  chartZero: string;
+  chartLow: string;
+  chartMid: string;
+  chartHigh: string;
   positive: string;
   negative: string;
   warning: string;
@@ -40,6 +45,11 @@ export function useChartTheme(): ChartTheme {
       series3: read("--series-3"),
       accent: read("--series-accent"),
       reference: read("--series-reference"),
+      chartGap: read("--chart-gap"),
+      chartZero: read("--chart-zero"),
+      chartLow: read("--chart-low"),
+      chartMid: read("--chart-mid"),
+      chartHigh: read("--chart-high"),
       positive: read("--state-positive"),
       negative: read("--state-negative"),
       warning: read("--state-warning"),
