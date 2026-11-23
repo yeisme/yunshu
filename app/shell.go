@@ -129,7 +129,7 @@ func (s *Shell) view(c *ui.Context) {
 	if c.Shortcut(0, ui.KeyEnter) {
 		s.NavigateIndex(s.Selected())
 	}
-	for i, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6} {
+	for i, key := range []ui.Key{ui.Key1, ui.Key2, ui.Key3, ui.Key4, ui.Key5, ui.Key6, ui.Key7} {
 		if c.Shortcut(ui.Cmd, key) {
 			s.NavigateIndex(i)
 		}

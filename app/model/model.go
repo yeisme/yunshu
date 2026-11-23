@@ -18,14 +18,15 @@ const (
 	RouteToday         Route = "/today"
 	RouteLedger        Route = "/ledger"
 	RouteGoals         Route = "/goals"
+	RouteVentures      Route = "/ventures"
 	RouteBalance       Route = "/balance"
 	RouteSubscriptions Route = "/subs"
 	RouteSettings      Route = "/settings"
 )
 
-// Routes is deliberately the same six-entry set as web/src/App.tsx NAV.
-// Today is rendered by the native shell; the other five routes are WebViews.
-var Routes = []Route{RouteToday, RouteLedger, RouteGoals, RouteBalance, RouteSubscriptions, RouteSettings}
+// Routes is deliberately the same seven-entry set as web/src/App.tsx NAV.
+// Today is rendered by the native shell; the other six routes are WebViews.
+var Routes = []Route{RouteToday, RouteLedger, RouteGoals, RouteVentures, RouteBalance, RouteSubscriptions, RouteSettings}
 
 func (r Route) Label() string {
 	switch r {
@@ -35,6 +36,8 @@ func (r Route) Label() string {
 		return "账本"
 	case RouteGoals:
 		return "目标"
+	case RouteVentures:
+		return "事业"
 	case RouteBalance:
 		return "资产负债"
 	case RouteSubscriptions:
