@@ -16,7 +16,6 @@ export interface AchievedGoal {
 export interface AssetValuation {
   asset_id: string;
   name: string;
-  /** cash|fixed_income|equity|mixed|locked|self_use */
   asset_class: string;
   liquidity: string;
   market_value_minor: number;
@@ -25,7 +24,6 @@ export interface AssetValuation {
   valuation_at: string | null;
   stale_after_days: number | null;
   stale_days: number | null;
-  /** observed|stale|unavailable|pending */
   valuation_status: string;
   goal_id: string | null;
   auto_inflow_minor: number | null;
@@ -376,12 +374,10 @@ export interface Error {
 export interface ExtraCost {
   label: string;
   amount_minor: number;
-  /** estimate|quote|contract */
   basis: string;
 }
 
 export interface Feasibility {
-  /** easy|adjust|unreal|insufficient_data */
   tier: string;
   label: string;
   reasons: string[];
@@ -397,16 +393,13 @@ export interface Goal {
   goal_id: string;
   name: string;
   short_name: string;
-  /** one_time|financed|recurring */
   kind: string;
-  /** housing|vehicle|travel|education|other */
   category: string;
   currency: string;
   priority_rank: number;
   target_date: string;
   funds_needed_by: string;
   lead_reason: string;
-  /** fixed|soft|flexible */
   date_flexibility: string;
   max_delay_months: number;
   target_amount_minor: number | null;
@@ -469,7 +462,6 @@ export interface HealthMetrics {
 }
 
 export interface HealthPoint {
-  /** now|after_car|after_house */
   key: string;
   label: string;
   d: string;
@@ -519,7 +511,6 @@ export interface ImportResult {
 
 export interface Indicator {
   value: number | null;
-  /** green|yellow|red */
   tier: string;
 }
 
@@ -580,9 +571,7 @@ export interface Lever {
 export interface Liability {
   liability_id: string;
   name: string;
-  /** mortgage|auto_loan|credit_card|consumer_loan|bnpl|other */
   type: string;
-  /** linked|manual|unlinked (unlinked balance is null, not 0) */
   link_status: string;
   balance_minor: number | null;
   billed_minor: number | null;
@@ -601,7 +590,6 @@ export interface LoanPlan {
   principal_minor: number;
   annual_rate: number;
   term_months: number;
-  /** annuity|equal_principal */
   method: string;
   payment_minor: number;
   total_interest_minor: number;
@@ -668,7 +656,6 @@ export interface NetWorthPoint {
 
 export interface Pace {
   v_minor: number;
-  /** observed|planned */
   source: string;
 }
 
@@ -710,7 +697,6 @@ export interface ReviewPayload {
   items: EntryRow[];
 }
 
-/** SimulateResult is POST /plan/simulate (plan-v10 §8): pure, same input → same output, never persisted. */
 export interface SimulateResult {
   goal_id: string;
   pace_minor: number;
@@ -784,7 +770,7 @@ export interface WeekPoint {
   month_overlap: boolean;
 }
 
-/** WorkspaceInfo describes which mock dataset the Go side is serving. */
+/** WorkspaceInfo describes the selected dataset and the available choices. */
 export interface WorkspaceInfo {
   dataset: string;
   datasets: DatasetInfo[];
@@ -797,9 +783,8 @@ export interface WorkspaceInfo {
 // ---- Services ----
 
 /**
- * Ledger is the 口径 service: every number on the today page is computed here from ledger entries,
- * following spec/aggregation.md §1–§9 (confirmed-only, Asia/Shanghai business days, refunds as
- * negative, pending/excluded never in totals, unknown ≠ 0).
+ * Ledger preserves the legacy Meta and list payloads. Business rules live in
+ * internal/ledger; this adapter does not compute totals.
  */
 export const Ledger = {
   /**
@@ -855,32 +840,16 @@ export const BalanceSheetEnvelope = {
   snapshot: bind<[], EnvelopeBalancePayload>("BalanceSheetEnvelope.Snapshot", () => []),
 } as const;
 
-/** Workspace.Info is a query. SetDataset remains a legacy command. */
 export const WorkspaceEnvelope = {
   info: bind<[], EnvelopeWorkspaceInfo>("WorkspaceEnvelope.Info", () => []),
 } as const;
 
-/** Planner serves the goal-driven planning screen (plan-v10 §8: GET /ui/goals, POST /plan/simulate). */
 export const Planner = {
-  /**
-   * Goals returns every active goal with its progress (G2), required monthly saving (G4),
-   * projection (G5), urgency (G12) and feasibility tier with levers (G11).
-   */
   goals: bind<[], GoalsScreen>("Planner.Goals", () => []),
-  /**
-   * Simulate recomputes one goal for a what-if monthly pace (minor units) and planning return
-   * (annual, 0 by default). It is pure: nothing is stored.
-   */
   simulate: bind<[string, number, number], SimulateResult>("Planner.Simulate", (goalID: string, paceMinor: number, annualRate: number) => [goalID, paceMinor, annualRate]),
 } as const;
 
-/**
- * BalanceSheet serves GET /ui/balance-sheet (plan-v10 §6, §8): valuations with their sources,
- * liabilities (unlinked = null, never 0), the net-worth series and the four health indicators
- * now and after each planned purchase.
- */
 export const BalanceSheet = {
-  /** Snapshot returns assets, liabilities, net worth history and health indicators. */
   snapshot: bind<[], BalanceSheetScreen>("BalanceSheet.Snapshot", () => []),
 } as const;
 
