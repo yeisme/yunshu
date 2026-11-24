@@ -1,10 +1,15 @@
-import { useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import {
+  AlertTriangle,
   ArrowDownRight,
   ArrowUpRight,
   CalendarClock,
   ChartBarBig,
-  FileText,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  CircleAlert,
+  Download,
   FlaskConical,
   Layers,
   Link2,
@@ -15,11 +20,26 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { Ventures as VenturesApi } from "@/mygo";
+import {
+  BalanceSheet,
+  Ledger,
+  Ventures as VenturesApi,
+  type AssetValuation,
+  type EntryRow,
+} from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -30,22 +50,32 @@ import {
   type CrossVentureLinkRef,
 } from "@/components/yunshu/VentureLinkDialog";
 import { VentureMonthlyReportPanel } from "@/components/yunshu/VentureMonthlyReportPanel";
+import { DEMO_PROFILES, deriveSubscriptions } from "@/lib/derive/subscriptions";
 import { money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   allocatedMinor,
   COST_BUCKET_LABEL,
+  deriveMonthlyReport,
+  deriveMonthlyReportFromGoPnl,
+  derivePaybackBarLayout,
+  detectUnattributedCandidates,
+  formatMonthlyReportMarkdown,
   formatShareBp,
+  invalidateRealVenturesCache,
   LINK_ROLE_LABEL,
-  paybackStatusText,
+  monthDateRange,
+  recentCompleteMonths,
   shareDisclosureText,
   SUBJECT_KIND_LABEL,
+  type UnattributedCandidate,
   validateCrossVentureShare,
   VENTURE_KIND_LABEL,
   VENTURE_STATUS_META,
   ventureActions,
   type VentureCostBucket,
   type VentureLink,
+  type VentureLinkRole,
   type VenturePnl,
   type VentureStatus,
 } from "@/lib/ventures";
@@ -57,6 +87,123 @@ const BUCKET_BAR_COLOR: Record<VentureCostBucket, string> = {
 };
 
 const QUICK_SHARES = [0, 2000, 4000, 5000, 6000, 8000, 10000];
+
+function safeFileSegment(name: string): string {
+  return name.trim().replace(/[\\/:*?"<>|\s]+/g, "-") || "venture";
+}
+
+export interface PaybackProgressBarProps {
+  pnl: Pick<VenturePnl, "payback_ratio" | "paid_back" | "total_cost_minor" | "total_revenue_minor">;
+  ventureName: string;
+  compact?: boolean;
+}
+
+/**
+ * 带 100% 基准线与超额色阶的回本进度条（VentureCard 与 VentureDetailSheet 共用）：
+ * - 无成本（payback_ratio == null）：显示中性虚线槽与「—」，不伪装 0%
+ * - 未回本（<100%）：系统蓝进度条 + 右侧 100% 基准线 + 「还差 ¥X」
+ * - 已回本（≥100%）：0–100% 浅绿基准段 + 100% 垂直基准线 + >100% 深绿超额段 + 「已回本 · 超出 ¥X」
+ */
+export function PaybackProgressBar({ pnl, ventureName, compact = false }: PaybackProgressBarProps) {
+  const layout = derivePaybackBarLayout(pnl);
+  if (!layout.applicable) {
+    return (
+      <div className="flex flex-col gap-1.5" data-testid="payback-progress-bar">
+        <div className="flex items-center justify-between gap-2 text-xs">
+          <span className="font-medium text-muted-foreground">暂无成本 · 回本不适用</span>
+          <span className="num text-muted-foreground">—</span>
+        </div>
+        <div
+          className={cn(
+            "w-full rounded-full border border-dashed border-muted-foreground/45 bg-transparent",
+            compact ? "h-2" : "h-2.5",
+          )}
+          aria-label={`${ventureName}本期成本为 0，回本进度不适用`}
+        />
+      </div>
+    );
+  }
+
+  const benchmarkAtEnd = layout.baselineLeftPct >= 100;
+
+  return (
+    <div className="flex flex-col gap-1.5" data-testid="payback-progress-bar">
+      <div className="flex items-center justify-between gap-2 text-xs">
+        <span className={cn("num font-medium", layout.paidBack ? "text-positive" : "text-foreground")}>
+          {layout.gapLabel}
+        </span>
+        <span className="num text-muted-foreground">
+          {layout.paidBack ? `累计回收 ${layout.pct}%` : `已回收 ${layout.pct}%`}
+        </span>
+      </div>
+
+      <div
+        className={cn("relative w-full rounded-full bg-muted", compact ? "h-2" : "h-2.5")}
+        role="progressbar"
+        aria-label={`${ventureName}回本进度`}
+        aria-valuemin={0}
+        aria-valuemax={Math.max(100, layout.pct)}
+        aria-valuenow={layout.pct}
+        aria-valuetext={`${layout.pct}%，${layout.gapLabel}`}
+      >
+        <div className="relative h-full w-full overflow-hidden rounded-full">
+          {layout.paidBack ? (
+            <>
+              <div
+                className={cn(
+                  "absolute inset-y-0 left-0 transition-all",
+                  layout.surplusWidthPct > 0
+                    ? "bg-[color-mix(in_oklab,var(--state-positive)_52%,var(--background))]"
+                    : "rounded-full bg-[var(--state-positive)]",
+                )}
+                style={{ width: `${layout.baseWidthPct}%` }}
+              />
+              {layout.surplusWidthPct > 0 && (
+                <div
+                  className="absolute inset-y-0 rounded-r-full bg-[var(--state-positive)] transition-all"
+                  style={{
+                    left: `${layout.baselineLeftPct}%`,
+                    width: `${layout.surplusWidthPct}%`,
+                  }}
+                />
+              )}
+            </>
+          ) : (
+            <div
+              className="h-full rounded-full bg-[var(--series-accent)] transition-all"
+              style={{ width: `${layout.baseWidthPct}%` }}
+            />
+          )}
+        </div>
+        {/* 100% 回本基准线 */}
+        <span
+          className="pointer-events-none absolute -top-0.5 -bottom-0.5 w-0.5 rounded-full bg-foreground/70"
+          style={{ left: benchmarkAtEnd ? "calc(100% - 2px)" : `${layout.baselineLeftPct}%` }}
+          aria-hidden="true"
+        />
+      </div>
+
+      <div className="num relative flex items-center justify-between text-[11px] text-muted-foreground">
+        <span>0%</span>
+        {!benchmarkAtEnd && layout.baselineLeftPct >= 18 && layout.baselineLeftPct <= 82 ? (
+          <span
+            className="absolute text-foreground/80"
+            style={{ left: `${layout.baselineLeftPct}%`, transform: "translateX(-50%)" }}
+          >
+            100% 基准
+          </span>
+        ) : null}
+        <span>
+          {benchmarkAtEnd
+            ? "100% 基准线"
+            : layout.baselineLeftPct < 18 || layout.baselineLeftPct > 82
+              ? `100% 基准 · 上限 ${layout.scaleMaxPct}%`
+              : `${layout.scaleMaxPct}%`}
+        </span>
+      </div>
+    </div>
+  );
+}
 
 export interface VentureDetailSheetProps {
   pnl: VenturePnl | null;
@@ -75,7 +222,7 @@ export interface VentureDetailSheetProps {
   onRefresh?: () => void | Promise<void>;
 }
 
-/** 事业详情抽屉：复用 ChartDetailSheet，提供「损益概览」（四区）与「事业月报」（spec §4.3）双视图，以及真实/演示挂账与取消挂载操作。 */
+/** 事业详情抽屉：复用 ChartDetailSheet，提供「损益概览」（含待归因入口、回本基准线可视化、归因编辑弹窗）与「事业月报」（含 Markdown 导出）。 */
 export function VentureDetailSheet({
   pnl,
   onClose,
@@ -88,101 +235,131 @@ export function VentureDetailSheet({
   onRefresh,
 }: VentureDetailSheetProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "report">("overview");
-  const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
-  const [editPct, setEditPct] = useState("60");
-  const [editError, setEditError] = useState<string | null>(null);
-  const [savingEdit, setSavingEdit] = useState(false);
+  const [reportMonth, setReportMonth] = useState<string>(pnl?.as_of_month ?? asOfYmd.slice(0, 7));
+  const [exportingMd, setExportingMd] = useState(false);
+  const [exportedMd, setExportedMd] = useState(false);
+
+  const [editingLink, setEditingLink] = useState<VentureLink | null>(null);
   const [attachOpen, setAttachOpen] = useState(false);
   const [unlinkTarget, setUnlinkTarget] = useState<VentureLink | null>(null);
   const [outputEditing, setOutputEditing] = useState(false);
   const [outputDraft, setOutputDraft] = useState("");
   const [liveMsg, setLiveMsg] = useState("");
 
-  const startEditShare = (link: VentureLink) => {
-    setEditingLinkId(link.link_id);
-    setEditPct(String(link.share_bp / 100));
-    setEditError(null);
+  // 待归因候选数据源与快速挂载面板状态
+  const [unattributedOpen, setUnattributedOpen] = useState(false);
+  const [workspaceEntries, setWorkspaceEntries] = useState<EntryRow[]>([]);
+  const [workspaceAssets, setWorkspaceAssets] = useState<AssetValuation[]>([]);
+
+  const ventureId = pnl?.venture.venture_id ?? null;
+  const asOfMonth = pnl?.as_of_month ?? asOfYmd.slice(0, 7);
+
+  useEffect(() => {
+    const months = recentCompleteMonths(asOfMonth, 6);
+    setReportMonth(months[0] ?? asOfMonth);
+    setExportedMd(false);
+    setUnattributedOpen(false);
+  }, [ventureId, asOfMonth]);
+
+  useEffect(() => {
+    if (!ventureId) return;
+    let cancelled = false;
+    Promise.allSettled([
+      Ledger.entries("2000-01-01", asOfYmd, "all", 150),
+      BalanceSheet.snapshot(),
+    ]).then(([entriesRes, balRes]) => {
+      if (cancelled) return;
+      setWorkspaceEntries(entriesRes.status === "fulfilled" ? (entriesRes.value?.rows ?? []) : []);
+      setWorkspaceAssets(balRes.status === "fulfilled" ? (balRes.value?.assets ?? []) : []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [ventureId, asOfYmd, isRealMode]);
+
+  const workspaceSubs = useMemo(
+    () =>
+      deriveSubscriptions(workspaceEntries, {
+        asOf: asOfYmd,
+        earliest: null,
+        profiles: !isRealMode ? DEMO_PROFILES : [],
+      }).subs,
+    [workspaceEntries, asOfYmd, isRealMode],
+  );
+
+  const unattributedCandidates = useMemo<UnattributedCandidate[]>(() => {
+    if (!pnl) return [];
+    return detectUnattributedCandidates({
+      pnl,
+      allVentureLinks,
+      subscriptions: workspaceSubs,
+      entries: workspaceEntries,
+      assets: workspaceAssets,
+      isRealMode,
+      asOfYmd,
+    });
+  }, [pnl, allVentureLinks, workspaceSubs, workspaceEntries, workspaceAssets, isRealMode, asOfYmd]);
+
+  const handlePanelAnnounce = (msg: string) => {
+    const matched = msg.match(/^已切换至 (\d{4}-\d{2}) 事业月报$/);
+    if (matched?.[1]) {
+      setReportMonth(matched[1]);
+      setExportedMd(false);
+    }
+    setLiveMsg(msg);
   };
 
-  const commitEditShare = async (link: VentureLink) => {
-    const pct = Number(editPct);
-    if (!Number.isFinite(pct) || pct < 0 || pct > 100) {
-      setEditError("请输入 0 到 100 之间的比例");
-      return;
-    }
-    const nextBp = Math.round(pct * 100);
-    const check = validateCrossVentureShare(allVentureLinks, {
-      venture_id: link.venture_id,
-      subject_kind: link.subject_kind,
-      subject_id: link.subject_id,
-      share_bp: nextBp,
-      exclude_link_id: link.link_id,
-      upsertSameVenture: isRealMode,
-    });
-    if (!check.ok) {
-      setEditError(check.error ?? "跨事业分摊超过 100%");
-      return;
-    }
-
-    if (isRealMode) {
-      setSavingEdit(true);
-      setEditError(null);
-      try {
-        if (link.note) {
-          await VenturesApi.linkSubjectDetail({
-            venture_id: link.venture_id,
-            subject_kind: link.subject_kind,
-            subject_id: link.subject_id,
-            role: link.role,
-            share_bp: nextBp,
-            attribution: nextBp === 10000 ? "direct" : "allocated",
-            note: link.note,
-          });
-        } else {
-          await VenturesApi.linkSubject(
-            link.venture_id,
-            link.subject_kind,
-            link.subject_id,
-            link.role,
-            nextBp,
-          );
-        }
-        setLiveMsg(`已将「${link.subject_label}」分摊比例更新为 ${formatShareBp(nextBp)}`);
-        setEditingLinkId(null);
-        await onRefresh?.();
-      } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
-        setEditError(`更新失败：${msg}`);
-        setLiveMsg(`更新分摊比例失败：${msg}`);
-      } finally {
-        setSavingEdit(false);
+  const handleExportMarkdown = async () => {
+    if (!pnl || exportingMd) return;
+    setExportingMd(true);
+    try {
+      let report;
+      if (isRealMode) {
+        const { from, to } = monthDateRange(reportMonth);
+        const recOut = realMonthlyOutputs?.[reportMonth] ?? null;
+        const goMonthPnl =
+          recOut != null && recOut > 0
+            ? await VenturesApi.venturePnLOfWithOutput(pnl.venture.venture_id, from, to, recOut)
+            : await VenturesApi.venturePnLOf(pnl.venture.venture_id, from, to);
+        report = deriveMonthlyReportFromGoPnl(goMonthPnl, pnl, reportMonth);
+      } else {
+        report = deriveMonthlyReport(pnl, reportMonth, { isDemo: true });
       }
-      return;
+      const markdown = formatMonthlyReportMarkdown(report, pnl);
+      const filename = `${safeFileSegment(pnl.venture.name)}-${reportMonth}-月报.md`;
+      const blob = new Blob([markdown], { type: "text/markdown;charset=utf-8" });
+      const url = URL.createObjectURL(blob);
+      const anchor = document.createElement("a");
+      anchor.href = url;
+      anchor.download = filename;
+      anchor.style.display = "none";
+      document.body.appendChild(anchor);
+      anchor.click();
+      document.body.removeChild(anchor);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      setExportedMd(true);
+      setLiveMsg(`已导出 ${pnl.venture.name} ${reportMonth} 月报 Markdown（${filename}）`);
+      setTimeout(() => setExportedMd(false), 2200);
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e);
+      setLiveMsg(`导出 Markdown 失败：${msg}`);
+    } finally {
+      setExportingMd(false);
     }
-
-    const res = ventureActions.updateLinkShare(link.link_id, nextBp);
-    if (!res.ok) {
-      setEditError(res.error);
-      return;
-    }
-    setLiveMsg(`已将「${link.subject_label}」分摊比例更新为 ${formatShareBp(nextBp)}`);
-    setEditingLinkId(null);
-    setEditError(null);
   };
 
   const statusMeta = pnl ? VENTURE_STATUS_META[pnl.venture.status] : null;
-  const paybackBarPct = pnl?.payback_ratio != null ? Math.min(100, Math.max(0, Math.round(pnl.payback_ratio * 100))) : 0;
 
   return (
     <>
       <ChartDetailSheet
         open={pnl != null}
         onClose={() => {
-          setEditingLinkId(null);
-          setEditError(null);
+          setEditingLink(null);
           setActiveTab("overview");
           setOutputEditing(false);
           setUnlinkTarget(null);
+          setUnattributedOpen(false);
           onClose();
         }}
         className="sm:max-w-xl"
@@ -198,7 +375,7 @@ export function VentureDetailSheet({
               <div className="flex flex-wrap items-center gap-2">
                 {!isRealMode && (
                   <span className="inline-flex items-center gap-1 rounded-md bg-[var(--state-warning-bg)] px-1.5 py-0.5 font-medium text-warning">
-                    <FlaskConical className="size-3" aria-hidden />
+                    <FlaskConical className="size-3" aria-hidden="true" />
                     演示数据
                   </span>
                 )}
@@ -215,7 +392,7 @@ export function VentureDetailSheet({
           pnl ? (
             <div className="flex w-full items-center justify-between gap-2">
               <Button size="sm" onClick={() => setAttachOpen(true)} data-testid="open-venture-link-dialog-btn">
-                <Plus className="size-4" strokeWidth={1.75} aria-hidden />
+                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 挂一笔账到事业
               </Button>
               <Button
@@ -228,7 +405,6 @@ export function VentureDetailSheet({
                   setLiveMsg(next === "report" ? "已切换到事业月报视图" : "已返回损益概览视图");
                 }}
               >
-                <FileText className="size-4" strokeWidth={1.75} aria-hidden />
                 {activeTab === "report" ? "返回概览" : "事业月报"}
               </Button>
             </div>
@@ -236,10 +412,76 @@ export function VentureDetailSheet({
         }
       >
         {pnl && (
-          <div className="flex flex-col gap-5">
+          <div className="flex flex-col gap-4">
             <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="venture-sheet-live">
               {liveMsg}
             </div>
+
+            {/* 顶部未归因提示入口：仅在存在「role 已设但 share_bp=0」或「明显相关未挂项」时出现 */}
+            {unattributedCandidates.length > 0 && (
+              <div className="flex flex-col gap-2" data-testid="unattributed-section">
+                <button
+                  type="button"
+                  aria-expanded={unattributedOpen}
+                  data-testid="unattributed-entry-btn"
+                  onClick={() => setUnattributedOpen((v) => !v)}
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Badge
+                      variant="outline"
+                      className="num h-5 shrink-0 gap-1 rounded-full border-warning/35 bg-[var(--state-warning-bg)] px-2 text-[11px] font-medium text-warning"
+                    >
+                      <CircleAlert className="size-3" aria-hidden="true" />
+                      {unattributedCandidates.length} 项待归因
+                    </Badge>
+                    <span className="truncate text-muted-foreground">
+                      {unattributedCandidates
+                        .slice(0, 2)
+                        .map((c) => c.label)
+                        .join("、")}
+                      {unattributedCandidates.length > 2 ? " 等" : ""}
+                    </span>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 font-medium text-foreground">
+                    {unattributedOpen ? "收起" : "快速挂载"}
+                    {unattributedOpen ? (
+                      <ChevronDown className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <ChevronRight className="size-3.5" aria-hidden="true" />
+                    )}
+                  </span>
+                </button>
+
+                {unattributedOpen && (
+                  <div
+                    className="flex flex-col gap-2 rounded-lg border bg-muted/15 p-2.5"
+                    data-testid="unattributed-panel"
+                  >
+                    <p className="text-[11px] text-muted-foreground">
+                      以下为比例 0% 或尚未挂载的相关订阅/设备/账目，确认后才会计入事业损益：
+                    </p>
+                    <ul className="flex max-h-68 flex-col divide-y overflow-y-auto rounded-md border bg-background">
+                      {unattributedCandidates.map((cand) => (
+                        <QuickUnattributedRow
+                          key={cand.candidate_id}
+                          candidate={cand}
+                          ventureId={pnl.venture.venture_id}
+                          ventureName={pnl.venture.name}
+                          asOfMonth={pnl.as_of_month}
+                          isRealMode={isRealMode}
+                          allVentureLinks={allVentureLinks}
+                          onDone={async (msg) => {
+                            setLiveMsg(msg);
+                            await onRefresh?.();
+                          }}
+                        />
+                      ))}
+                    </ul>
+                  </div>
+                )}
+              </div>
+            )}
 
             <Tabs
               value={activeTab}
@@ -256,7 +498,7 @@ export function VentureDetailSheet({
               </TabsList>
 
               <TabsContent value="overview" className="mt-0 flex flex-col gap-6">
-                {/* 一、顶部大数字：累计净收益 + 回本进度 + 预计回本日期 + 单位经济 */}
+                {/* 一、顶部大数字：累计净收益 + 回本进度（带 100% 基准线）+ 预计回本日期 + 单位经济 */}
                 <section aria-label="核心损益指标" className="flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex flex-col gap-1">
@@ -268,9 +510,9 @@ export function VentureDetailSheet({
                         )}
                       >
                         {pnl.total_net_minor >= 0 ? (
-                          <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden />
+                          <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                         ) : (
-                          <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden />
+                          <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                         )}
                         {money(pnl.total_net_minor, "CNY", { sign: true })}
                       </div>
@@ -313,7 +555,7 @@ export function VentureDetailSheet({
                   <div className="grid grid-cols-2 gap-3 rounded-lg border p-3">
                     <div className="flex flex-col gap-0.5">
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <ArrowUpRight className="size-3.5 text-positive" aria-hidden />
+                        <ArrowUpRight className="size-3.5 text-positive" aria-hidden="true" />
                         累计收入
                       </span>
                       <span className="num text-base font-semibold text-positive">+{money(pnl.total_revenue_minor)}</span>
@@ -321,7 +563,7 @@ export function VentureDetailSheet({
                     </div>
                     <div className="flex flex-col gap-0.5 border-l pl-3">
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                        <ArrowDownRight className="size-3.5 text-negative" aria-hidden />
+                        <ArrowDownRight className="size-3.5 text-negative" aria-hidden="true" />
                         累计成本（按 share_bp 折算）
                       </span>
                       <span className="num text-base font-semibold text-negative">−{money(pnl.total_cost_minor)}</span>
@@ -329,41 +571,16 @@ export function VentureDetailSheet({
                     </div>
                   </div>
 
-                  {/* 回本进度条与预计回本日期 */}
+                  {/* 回本进度条（含 100% 基准线与超额色阶）与预计回本日期 */}
                   <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3.5">
-                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
-                      <span className={cn("font-medium", pnl.paid_back ? "text-positive" : "text-foreground")}>
-                        {paybackStatusText(pnl)}
-                      </span>
-                      <span className="num flex items-center gap-1 text-muted-foreground">
-                        <CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden />
+                    <PaybackProgressBar pnl={pnl} ventureName={pnl.venture.name} />
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-2 text-[11px] text-muted-foreground">
+                      <span>{pnl.projected_payback_reason}</span>
+                      <span className="num flex items-center gap-1">
+                        <CalendarClock className="size-3" strokeWidth={1.75} aria-hidden="true" />
                         预计回本：{pnl.projected_payback_month ?? "暂无法推算"}
                       </span>
                     </div>
-                    {pnl.payback_ratio == null ? (
-                      <div
-                        className="h-2 w-full rounded-full border border-dashed border-muted-foreground/45 bg-transparent"
-                        aria-label="本期成本为 0，回本进度不适用"
-                      />
-                    ) : (
-                      <div
-                        className="h-2 w-full overflow-hidden rounded-full bg-muted"
-                        role="progressbar"
-                        aria-label="回本进度"
-                        aria-valuemin={0}
-                        aria-valuemax={100}
-                        aria-valuenow={paybackBarPct}
-                      >
-                        <div
-                          className={cn(
-                            "h-full rounded-full transition-all",
-                            pnl.paid_back ? "bg-[var(--state-positive)]" : "bg-[var(--series-accent)]",
-                          )}
-                          style={{ width: `${paybackBarPct}%` }}
-                        />
-                      </div>
-                    )}
-                    <p className="text-[11px] text-muted-foreground">{pnl.projected_payback_reason}</p>
                   </div>
 
                   {/* 单位经济（诚实性：缺失产出数时绝不估算） */}
@@ -379,7 +596,7 @@ export function VentureDetailSheet({
                             setOutputEditing(true);
                           }}
                         >
-                          <Pencil className="size-3" aria-hidden />
+                          <Pencil className="size-3" aria-hidden="true" />
                           {pnl.current_output_count != null ? "修改产出数" : "记录本月产出"}
                         </Button>
                       ) : null}
@@ -441,7 +658,7 @@ export function VentureDetailSheet({
                 <section aria-label="月度损益柱状图" className="flex flex-col gap-3 border-t pt-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                      <ChartBarBig className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+                      <ChartBarBig className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                       月度损益
                     </h3>
                     <span className="num text-xs text-muted-foreground">
@@ -458,7 +675,7 @@ export function VentureDetailSheet({
                 <section aria-label="成本构成" className="flex flex-col gap-3 border-t pt-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                      <PieChart className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+                      <PieChart className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                       成本构成
                     </h3>
                     <span className="num text-xs text-muted-foreground">合计 {money(pnl.total_cost_minor)}</span>
@@ -493,7 +710,7 @@ export function VentureDetailSheet({
                   {pnl.revenue_sources.length > 0 && (
                     <div className="mt-2 flex flex-col gap-1.5 rounded-lg border bg-muted/20 p-3">
                       <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-                        <Layers className="size-3.5" strokeWidth={1.75} aria-hidden />
+                        <Layers className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                         收入来源分布
                       </span>
                       <div className="flex flex-wrap gap-2">
@@ -512,11 +729,11 @@ export function VentureDetailSheet({
                   )}
                 </section>
 
-                {/* 四、关联清单（每行显式显示 share_bp，支持改比例与二次确认取消挂载） */}
+                {/* 四、关联清单（每行显式显示 share_bp，支持「编辑」弹窗改 role 与 share_bp，及二次确认取消挂载） */}
                 <section aria-label="关联清单" className="flex flex-col gap-3 border-t pt-5">
                   <div className="flex items-center justify-between gap-2">
                     <h3 className="flex items-center gap-1.5 text-sm font-semibold">
-                      <Link2 className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+                      <Link2 className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                       关联清单
                     </h3>
                     <span className="num text-xs text-muted-foreground">{pnl.links.length} 项</span>
@@ -530,7 +747,6 @@ export function VentureDetailSheet({
                       {pnl.links.map((link) => {
                         const isRev = link.role === "revenue";
                         const alloc = allocatedMinor(link.amount_minor, link.share_bp);
-                        const isEditing = editingLinkId === link.link_id;
                         return (
                           <li key={link.link_id} className="flex flex-col gap-2 p-3" data-testid={`venture-link-row-${link.link_id}`}>
                             <div className="flex items-start justify-between gap-3">
@@ -578,86 +794,37 @@ export function VentureDetailSheet({
                               </div>
                             </div>
 
-                            {isEditing ? (
-                              <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-2.5">
-                                <div className="flex flex-wrap items-center gap-1.5">
-                                  {QUICK_SHARES.map((bp) => (
-                                    <Button
-                                      key={bp}
-                                      size="xs"
-                                      variant={Number(editPct) * 100 === bp ? "secondary" : "outline"}
-                                      onClick={() => setEditPct(String(bp / 100))}
-                                    >
-                                      {formatShareBp(bp)}
-                                    </Button>
-                                  ))}
-                                  <div className="flex items-center gap-1">
-                                    <Input
-                                      type="number"
-                                      min={0}
-                                      max={100}
-                                      step={5}
-                                      value={editPct}
-                                      onChange={(e) => setEditPct(e.target.value)}
-                                      className="num h-6 w-16 px-2 text-xs"
-                                      aria-label="自定义分摊百分比"
-                                    />
-                                    <span className="text-xs text-muted-foreground">%</span>
-                                  </div>
-                                </div>
-                                {editError && (
-                                  <p className="text-xs text-negative" role="alert">
-                                    {editError}
-                                  </p>
-                                )}
-                                <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                                  <span className="num">
-                                    调整后按 {editPct || 0}% 计入：
-                                    {money(allocatedMinor(link.amount_minor, Math.round((Number(editPct) || 0) * 100)))}
-                                  </span>
-                                  <div className="flex items-center gap-1.5">
-                                    <Button
-                                      size="xs"
-                                      disabled={savingEdit}
-                                      onClick={() => void commitEditShare(link)}
-                                    >
-                                      {savingEdit ? "保存中…" : "保存比例"}
-                                    </Button>
-                                    <Button
-                                      size="xs"
-                                      variant="ghost"
-                                      disabled={savingEdit}
-                                      onClick={() => setEditingLinkId(null)}
-                                    >
-                                      取消
-                                    </Button>
-                                  </div>
-                                </div>
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                              <span className="num">
+                                {link.business_date}
+                                {link.recurring_months?.length ? ` · 覆盖 ${link.recurring_months.length} 个月` : ""}
+                                {link.cost_bucket ? ` · ${COST_BUCKET_LABEL[link.cost_bucket]}` : ""}
+                              </span>
+                              <div className="flex items-center gap-1">
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  data-testid={`edit-link-btn-${link.link_id}`}
+                                  aria-label={`编辑「${link.subject_label}」归因与比例`}
+                                  onClick={() => setEditingLink(link)}
+                                >
+                                  <Pencil className="size-3" aria-hidden="true" />
+                                  编辑
+                                </Button>
+                                <Button
+                                  type="button"
+                                  size="xs"
+                                  variant="ghost"
+                                  className="text-negative hover:text-negative"
+                                  data-testid={`unlink-btn-${link.link_id}`}
+                                  onClick={() => setUnlinkTarget(link)}
+                                >
+                                  <Trash2 className="size-3" aria-hidden="true" />
+                                  取消挂载
+                                </Button>
                               </div>
-                            ) : (
-                              <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                                <span className="num">
-                                  {link.business_date}
-                                  {link.recurring_months?.length ? ` · 覆盖 ${link.recurring_months.length} 个月` : ""}
-                                  {link.cost_bucket ? ` · ${COST_BUCKET_LABEL[link.cost_bucket]}` : ""}
-                                </span>
-                                <div className="flex items-center gap-1">
-                                  <Button size="xs" variant="ghost" onClick={() => startEditShare(link)}>
-                                    改比例
-                                  </Button>
-                                  <Button
-                                    size="xs"
-                                    variant="ghost"
-                                    className="text-negative hover:text-negative"
-                                    data-testid={`unlink-btn-${link.link_id}`}
-                                    onClick={() => setUnlinkTarget(link)}
-                                  >
-                                    <Trash2 className="size-3" aria-hidden />
-                                    取消挂载
-                                  </Button>
-                                </div>
-                              </div>
-                            )}
+                            </div>
                           </li>
                         );
                       })}
@@ -666,7 +833,35 @@ export function VentureDetailSheet({
                 </section>
               </TabsContent>
 
-              <TabsContent value="report" className="mt-0">
+              <TabsContent value="report" className="mt-0 flex flex-col gap-4">
+                {/* Markdown 导出动作栏：调用 Blob + a[download] 生成可归档月报，并以 aria-live 播报 */}
+                <div className="flex items-center justify-between gap-3 rounded-lg border bg-muted/20 px-3.5 py-2.5">
+                  <div className="flex min-w-0 flex-1 flex-col">
+                    <span className="num truncate text-xs font-medium text-foreground">
+                      Markdown 月报归档 · {reportMonth}
+                    </span>
+                    <span className="truncate text-[11px] text-muted-foreground">
+                      含收支明细、净收益与回本进度
+                    </span>
+                  </div>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="shrink-0"
+                    disabled={exportingMd}
+                    data-testid="export-monthly-report-md-btn"
+                    onClick={() => void handleExportMarkdown()}
+                  >
+                    {exportedMd ? (
+                      <Check className="size-3 text-positive" aria-hidden="true" />
+                    ) : (
+                      <Download className="size-3" aria-hidden="true" />
+                    )}
+                    {exportingMd ? "生成中…" : exportedMd ? "已导出" : "导出 Markdown"}
+                  </Button>
+                </div>
+
                 <VentureMonthlyReportPanel
                   pnl={pnl}
                   isRealMode={isRealMode}
@@ -678,13 +873,28 @@ export function VentureDetailSheet({
                       ventureActions.setMonthlyOutput(pnl.venture.venture_id, month, count);
                     }
                   }}
-                  onAnnounce={setLiveMsg}
+                  onAnnounce={handlePanelAnnounce}
                 />
               </TabsContent>
             </Tabs>
           </div>
         )}
       </ChartDetailSheet>
+
+      {pnl && (
+        <EditAttributionDialog
+          link={editingLink}
+          ventureName={pnl.venture.name}
+          isRealMode={isRealMode}
+          allVentureLinks={allVentureLinks}
+          onClose={() => setEditingLink(null)}
+          onSaved={async (msg) => {
+            setLiveMsg(msg);
+            setEditingLink(null);
+            await onRefresh?.();
+          }}
+        />
+      )}
 
       {pnl && (
         <VentureLinkDialog
@@ -696,6 +906,7 @@ export function VentureDetailSheet({
           isRealMode={isRealMode}
           allVentureLinks={allVentureLinks}
           onSuccess={async () => {
+            invalidateRealVenturesCache();
             await onRefresh?.();
           }}
           onAnnounce={setLiveMsg}
@@ -709,11 +920,464 @@ export function VentureDetailSheet({
           isRealMode={isRealMode}
           onClose={() => setUnlinkTarget(null)}
           onConfirmed={async () => {
+            invalidateRealVenturesCache();
             await onRefresh?.();
           }}
           onAnnounce={setLiveMsg}
         />
       )}
     </>
+  );
+}
+
+/** 快速挂载行：用于「N 项待归因」面板内的一键挂载与比例设置 */
+function QuickUnattributedRow({
+  candidate,
+  ventureId,
+  ventureName,
+  asOfMonth,
+  isRealMode,
+  allVentureLinks,
+  onDone,
+}: {
+  candidate: UnattributedCandidate;
+  ventureId: string;
+  ventureName: string;
+  asOfMonth: string;
+  isRealMode: boolean;
+  allVentureLinks: CrossVentureLinkRef[];
+  onDone: (msg: string) => void | Promise<void>;
+}) {
+  const [role, setRole] = useState<VentureLinkRole>(candidate.suggested_role);
+  const [pctText, setPctText] = useState<string>(String(candidate.suggested_share_bp / 100));
+  const [err, setErr] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  const pctNum = Number(pctText);
+  const shareBp = Number.isFinite(pctNum) ? Math.round(pctNum * 100) : -1;
+  const check = validateCrossVentureShare(allVentureLinks, {
+    venture_id: ventureId,
+    subject_kind: candidate.subject_kind,
+    subject_id: candidate.subject_id,
+    share_bp: shareBp,
+    exclude_link_id: candidate.existing_link?.link_id,
+    upsertSameVenture: isRealMode,
+  });
+
+  const mountNow = async () => {
+    if (!Number.isFinite(pctNum) || shareBp <= 0) {
+      setErr("请输入大于 0% 的分摊比例");
+      return;
+    }
+    if (!check.ok) {
+      setErr(check.error ?? "跨事业分摊超过 100%");
+      return;
+    }
+    setBusy(true);
+    setErr(null);
+    try {
+      if (isRealMode) {
+        await VenturesApi.linkSubjectDetail({
+          venture_id: ventureId,
+          subject_kind: candidate.subject_kind,
+          subject_id: candidate.subject_id,
+          role,
+          share_bp: shareBp,
+          attribution: shareBp === 10000 ? "direct" : "allocated",
+          note: candidate.existing_link?.note ?? "从待归因入口快速挂载",
+        });
+        invalidateRealVenturesCache();
+      } else if (candidate.existing_link) {
+        const res = ventureActions.updateLink(candidate.existing_link.link_id, {
+          role,
+          share_bp: shareBp,
+        });
+        if (!res.ok) {
+          setErr(res.error);
+          return;
+        }
+      } else {
+        const res = ventureActions.addLink({
+          venture_id: ventureId,
+          subject_kind: candidate.subject_kind,
+          subject_id: candidate.subject_id,
+          subject_label: candidate.label,
+          category_id: candidate.category_id,
+          role,
+          share_bp: shareBp,
+          cost_bucket:
+            role === "revenue"
+              ? null
+              : candidate.subject_kind === "subscription"
+                ? "subscription"
+                : candidate.subject_kind === "asset"
+                  ? "amortization"
+                  : "one_time",
+          revenue_source: role === "revenue" ? candidate.label : null,
+          amount_minor: candidate.amount_minor,
+          business_date: candidate.business_date,
+          recurring_months:
+            candidate.subject_kind === "subscription" || candidate.subject_kind === "asset"
+              ? [asOfMonth]
+              : undefined,
+          note: "从待归因入口快速挂载",
+        });
+        if (!res.ok) {
+          setErr(res.error);
+          return;
+        }
+      }
+      await onDone(`已将「${candidate.label}」按 ${formatShareBp(shareBp)}（${LINK_ROLE_LABEL[role]}）挂入「${ventureName}」`);
+    } catch (e) {
+      setErr(e instanceof Error ? e.message : String(e));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <li className="flex flex-col gap-2 p-2.5 text-xs" data-testid={`unattributed-row-${candidate.candidate_id}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-start gap-2">
+          <BrandIcon merchant={candidate.label} categoryId={candidate.category_id} size="sm" />
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="truncate font-medium text-foreground">{candidate.label}</span>
+              <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                {SUBJECT_KIND_LABEL[candidate.subject_kind]}
+              </Badge>
+            </div>
+            <span className="text-[11px] text-muted-foreground">{candidate.reason}</span>
+          </div>
+        </div>
+        <div className="flex shrink-0 flex-col items-end gap-0.5">
+          <span className="num font-medium text-foreground">
+            {candidate.amount_label ?? money(candidate.amount_minor)}
+          </span>
+          <span className="num text-[10px] text-muted-foreground">
+            上限 {formatShareBp(candidate.remaining_bp)}
+          </span>
+        </div>
+      </div>
+
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-1.5">
+          <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
+            <SelectTrigger size="sm" className="h-6 w-24 text-[11px]" aria-label={`选择「${candidate.label}」角色`}>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="cost">成本</SelectItem>
+              <SelectItem value="revenue">收入</SelectItem>
+              <SelectItem value="shared">分摊费用</SelectItem>
+              <SelectItem value="both">收支共用</SelectItem>
+            </SelectContent>
+          </Select>
+
+          <div className="flex items-center gap-1">
+            <Input
+              type="number"
+              min={1}
+              max={100}
+              step={5}
+              value={pctText}
+              onChange={(e) => {
+                setPctText(e.target.value);
+                setErr(null);
+              }}
+              aria-invalid={err != null || !check.ok}
+              className="num h-6 w-14 px-1.5 text-right text-xs"
+              aria-label={`「${candidate.label}」分摊比例百分比`}
+            />
+            <span className="text-muted-foreground">%</span>
+          </div>
+        </div>
+
+        <Button
+          type="button"
+          size="xs"
+          disabled={busy || !check.ok}
+          data-testid={`quick-mount-btn-${candidate.candidate_id}`}
+          onClick={() => void mountNow()}
+        >
+          {busy ? "挂载中…" : candidate.kind === "zero_share" ? "确认归因" : "快速挂载"}
+        </Button>
+      </div>
+
+      {(err || !check.ok) && (
+        <p className="text-[11px] text-negative" role="alert">
+          {err ?? check.error}
+        </p>
+      )}
+    </li>
+  );
+}
+
+/** 归因编辑弹窗：支持修改收支角色（role）、分摊比例（share_bp）与备注，实时校验同一对象跨事业 Σshare_bp ≤ 100% */
+function EditAttributionDialog({
+  link,
+  ventureName,
+  isRealMode,
+  allVentureLinks,
+  onClose,
+  onSaved,
+}: {
+  link: VentureLink | null;
+  ventureName: string;
+  isRealMode: boolean;
+  allVentureLinks: CrossVentureLinkRef[];
+  onClose: () => void;
+  onSaved: (msg: string) => void | Promise<void>;
+}) {
+  const roleSelectId = useId();
+  const pctInputId = useId();
+  const noteInputId = useId();
+  const errId = useId();
+
+  const [role, setRole] = useState<VentureLinkRole>("cost");
+  const [pctText, setPctText] = useState("60");
+  const [note, setNote] = useState("");
+  const [submitErr, setSubmitErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+
+  useEffect(() => {
+    if (!link) return;
+    setRole(link.role);
+    setPctText(String(link.share_bp / 100));
+    setNote(link.note ?? "");
+    setSubmitErr(null);
+  }, [link]);
+
+  const parsedPct = pctText.trim() === "" ? Number.NaN : Number(pctText);
+  const nextBp = Number.isFinite(parsedPct) ? Math.round(parsedPct * 100) : Number.NaN;
+
+  const check = useMemo(() => {
+    if (!link) return { ok: true, usedElsewhereBp: 0, remainingBp: 10000 };
+    if (!Number.isFinite(nextBp)) {
+      return {
+        ok: false,
+        usedElsewhereBp: 0,
+        remainingBp: 10000,
+        error: "请输入有效的分摊百分比（0 到 100）",
+      };
+    }
+    return validateCrossVentureShare(allVentureLinks, {
+      venture_id: link.venture_id,
+      subject_kind: link.subject_kind,
+      subject_id: link.subject_id,
+      share_bp: nextBp,
+      exclude_link_id: link.link_id,
+      upsertSameVenture: isRealMode,
+    });
+  }, [link, allVentureLinks, nextBp, isRealMode]);
+
+  const activeError = !check.ok ? (check.error ?? "跨事业分摊超过 100%") : submitErr;
+  const totalAcrossVenturesBp = Number.isFinite(nextBp) ? check.usedElsewhereBp + Math.max(0, nextBp) : check.usedElsewhereBp;
+  const sliderPct = Number.isFinite(parsedPct) ? Math.min(100, Math.max(0, parsedPct)) : 0;
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!link) return;
+    if (!check.ok) {
+      setSubmitErr(check.error ?? "跨事业分摊超限（Σshare_bp 不能超过 100%）");
+      return;
+    }
+    setSaving(true);
+    setSubmitErr(null);
+    try {
+      const trimmedNote = note.trim() || null;
+      if (isRealMode) {
+        await VenturesApi.linkSubjectDetail({
+          venture_id: link.venture_id,
+          subject_kind: link.subject_kind,
+          subject_id: link.subject_id,
+          role,
+          share_bp: nextBp,
+          attribution: nextBp === 10000 ? "direct" : "allocated",
+          note: trimmedNote,
+        });
+        invalidateRealVenturesCache();
+      } else {
+        const res = ventureActions.updateLink(link.link_id, {
+          role,
+          share_bp: nextBp,
+          note: trimmedNote,
+        });
+        if (!res.ok) {
+          setSubmitErr(res.error);
+          return;
+        }
+      }
+      await onSaved(
+        `已更新「${link.subject_label}」归因：${LINK_ROLE_LABEL[role]} · ${formatShareBp(nextBp)}`,
+      );
+    } catch (err) {
+      setSubmitErr(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  return (
+    <Dialog open={link != null} onOpenChange={(next) => !next && !saving && onClose()}>
+      <DialogContent className="sm:max-w-md" data-testid="edit-attribution-dialog">
+        <DialogHeader>
+          <DialogTitle>编辑归因与分摊</DialogTitle>
+          <DialogDescription>
+            {link
+              ? `修改「${link.subject_label}」在「${ventureName}」中的收支角色与分摊比例（Σshare_bp ≤ 100%）。`
+              : ""}
+          </DialogDescription>
+        </DialogHeader>
+
+        {link && (
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4">
+            <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
+              <div className="flex min-w-0 items-center gap-2">
+                <BrandIcon merchant={link.subject_label} categoryId={link.category_id} size="sm" />
+                <div className="flex min-w-0 flex-col">
+                  <span className="truncate font-medium text-foreground">{link.subject_label}</span>
+                  <span className="num text-[11px] text-muted-foreground">
+                    {SUBJECT_KIND_LABEL[link.subject_kind]} · {link.subject_id}
+                  </span>
+                </div>
+              </div>
+              <span className="num shrink-0 font-medium text-foreground">原额 {money(link.amount_minor)}</span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={roleSelectId} className="text-xs font-medium text-foreground">
+                收支角色（role）
+              </label>
+              <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
+                <SelectTrigger id={roleSelectId} size="sm" className="w-full" aria-label="收支角色" data-testid="edit-role-select">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cost">成本（cost）</SelectItem>
+                  <SelectItem value="revenue">收入（revenue）</SelectItem>
+                  <SelectItem value="both">收支共用（both）</SelectItem>
+                  <SelectItem value="shared">分摊费用（shared）</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+
+            <div className="flex flex-col gap-2 rounded-lg border bg-muted/20 p-3">
+              <div className="flex items-center justify-between gap-2">
+                <label htmlFor={pctInputId} className="text-xs font-medium text-foreground">
+                  分摊比例（share_bp）
+                </label>
+                <div className="flex items-center gap-1">
+                  <Input
+                    id={pctInputId}
+                    type="number"
+                    min={0}
+                    max={100}
+                    step={1}
+                    value={pctText}
+                    onChange={(e) => {
+                      setPctText(e.target.value);
+                      setSubmitErr(null);
+                    }}
+                    aria-invalid={activeError != null}
+                    aria-describedby={activeError ? errId : undefined}
+                    data-testid="edit-share-input"
+                    className="num h-7 w-18 px-2 text-right text-xs"
+                  />
+                  <span className="text-xs text-muted-foreground">%</span>
+                </div>
+              </div>
+
+              <Slider
+                value={[sliderPct]}
+                min={0}
+                max={100}
+                step={5}
+                onValueChange={([v]) => {
+                  setPctText(String(v ?? 0));
+                  setSubmitErr(null);
+                }}
+                aria-label="分摊比例滑杆"
+              />
+
+              <div className="flex flex-wrap items-center gap-1">
+                {QUICK_SHARES.map((bp) => {
+                  const pct = bp / 100;
+                  return (
+                    <Button
+                      key={bp}
+                      type="button"
+                      size="xs"
+                      variant={nextBp === bp ? "secondary" : "outline"}
+                      data-testid={`edit-share-quick-${pct}`}
+                      onClick={() => {
+                        setPctText(String(pct));
+                        setSubmitErr(null);
+                      }}
+                    >
+                      {pct}%
+                    </Button>
+                  );
+                })}
+              </div>
+
+              <div className="num flex flex-wrap items-center justify-between gap-2 pt-1 text-xs">
+                <span className="font-medium text-foreground">
+                  {Number.isFinite(nextBp) ? shareDisclosureText(Math.max(0, nextBp), role) : "请输入比例"}
+                </span>
+                <span className="text-muted-foreground">
+                  折算 {Number.isFinite(nextBp) ? money(allocatedMinor(link.amount_minor, Math.max(0, nextBp))) : "—"}
+                </span>
+              </div>
+
+              <p className="num text-[11px] text-muted-foreground">
+                其他事业已占 {formatShareBp(check.usedElsewhereBp)} · 当前可分配上限 {formatShareBp(check.remainingBp)} · 全事业合计将达{" "}
+                <strong className={cn("font-medium", totalAcrossVenturesBp > 10000 ? "text-negative" : "text-foreground")}>
+                  {formatShareBp(totalAcrossVenturesBp)}
+                </strong>
+              </p>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={noteInputId} className="text-xs font-medium text-foreground">
+                备注（可选）
+              </label>
+              <Input
+                id={noteInputId}
+                value={note}
+                onChange={(e) => setNote(e.target.value)}
+                placeholder="说明分摊依据，例如：60% 用于投稿与素材，40% 个人使用"
+                className="h-8 text-xs"
+              />
+            </div>
+
+            {activeError && (
+              <div
+                id={errId}
+                role="alert"
+                data-testid="edit-attribution-error"
+                className="flex items-start gap-2 rounded-md border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span>{activeError}</span>
+              </div>
+            )}
+
+            <DialogFooter>
+              <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                disabled={saving || !check.ok}
+                data-testid="edit-attribution-save-btn"
+              >
+                {saving ? "保存中…" : "保存并刷新 P&L"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
+      </DialogContent>
+    </Dialog>
   );
 }

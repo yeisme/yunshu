@@ -1,5 +1,13 @@
-import { useSyncExternalStore } from "react";
-import type { VenturePnL as GoVenturePnL } from "@/mygo";
+import { useEffect, useSyncExternalStore } from "react";
+import {
+  Ventures as VenturesApi,
+  type AssetValuation,
+  type EntryRow,
+  type VentureLinkRecord,
+  type VenturePnL as GoVenturePnL,
+  type VentureRecord,
+} from "@/mygo";
+import type { Subscription } from "@/lib/derive/subscriptions";
 import { addMonths, money } from "@/lib/format";
 
 /**
@@ -203,6 +211,75 @@ export function paybackStatusText(pnl: Pick<VenturePnl, "payback_ratio" | "paid_
     return `已回本 · 累计回收 ${pct}%`;
   }
   return `还在投入期，已回收 ${pct}%`;
+}
+
+export interface PaybackBarLayout {
+  applicable: boolean;
+  pct: number;
+  paidBack: boolean;
+  /** 进度条满槽对应的百分比上限：未回本为 100；已超 100% 时向上取整以容纳 100% 基准线与超额段 */
+  scaleMaxPct: number;
+  /** 100% 基准线在轨道中的横向位置（0–100） */
+  baselineLeftPct: number;
+  /** 0–100%（本金回收段）在轨道中的宽度（0–100） */
+  baseWidthPct: number;
+  /** >100%（超额净收益段）在轨道中的宽度（0–100） */
+  surplusWidthPct: number;
+  /** 差额或超额金额（分）：未回本为正数「还差」，已回本为净超出额（>= 0） */
+  gapOrSurplusMinor: number;
+  /** 简明回本差额标签，如「已回本 · 超出 ¥2,001.00」或「还差 ¥736.80」 */
+  gapLabel: string;
+}
+
+/** 计算带 100% 基准线与超额色阶的回本进度条几何分布与差额文案 */
+export function derivePaybackBarLayout(
+  pnl: Pick<VenturePnl, "payback_ratio" | "paid_back" | "total_cost_minor" | "total_revenue_minor">,
+): PaybackBarLayout {
+  if (pnl.total_cost_minor <= 0 || pnl.payback_ratio == null) {
+    return {
+      applicable: false,
+      pct: 0,
+      paidBack: false,
+      scaleMaxPct: 100,
+      baselineLeftPct: 100,
+      baseWidthPct: 0,
+      surplusWidthPct: 0,
+      gapOrSurplusMinor: 0,
+      gapLabel: "暂无成本（不适用）",
+    };
+  }
+  const pct = Math.max(0, Math.round(pnl.payback_ratio * 100));
+  const paidBack = pnl.paid_back || pct >= 100;
+  const diffMinor = pnl.total_revenue_minor - pnl.total_cost_minor;
+  if (!paidBack) {
+    const remainMinor = Math.max(0, -diffMinor);
+    return {
+      applicable: true,
+      pct,
+      paidBack: false,
+      scaleMaxPct: 100,
+      baselineLeftPct: 100,
+      baseWidthPct: Math.min(100, pct),
+      surplusWidthPct: 0,
+      gapOrSurplusMinor: remainMinor,
+      gapLabel: `还差 ${money(remainMinor)}`,
+    };
+  }
+  const surplusMinor = Math.max(0, diffMinor);
+  const scaleMaxPct = pct <= 100 ? 100 : Math.max(125, Math.ceil((pct + 15) / 50) * 50);
+  const baselineLeftPct = (100 / scaleMaxPct) * 100;
+  const surplusWidthPct = pct > 100 ? ((pct - 100) / scaleMaxPct) * 100 : 0;
+  return {
+    applicable: true,
+    pct,
+    paidBack: true,
+    scaleMaxPct,
+    baselineLeftPct,
+    baseWidthPct: baselineLeftPct,
+    surplusWidthPct,
+    gapOrSurplusMinor: surplusMinor,
+    gapLabel: surplusMinor > 0 ? `已回本 · 超出 ${money(surplusMinor)}` : "已回本 · 已持平",
+  };
 }
 
 const DEMO_AS_OF_MONTH = "2026-11";
@@ -725,9 +802,18 @@ const INITIAL_LINKS: VentureLink[] = [
   },
 ];
 
+/** 判断演示链路中某条关联应归为收入还是成本（避免 role=both 在单笔金额上同时加减抵消） */
+function linkActsAsRevenue(link: Pick<VentureLink, "role" | "subject_id" | "revenue_source" | "cost_bucket">): boolean {
+  if (link.role === "revenue") return true;
+  if (link.role === "both") {
+    return link.subject_id.startsWith("rev_") || (link.revenue_source != null && link.cost_bucket == null);
+  }
+  return false;
+}
+
 /** 判断某条 link 是否仅为账本单笔镜像（防止与同月订阅重复累加进演示合计） */
 function isEntryMirrorOfSubscription(link: VentureLink, allLinks: VentureLink[]): boolean {
-  if (link.subject_kind !== "entry" || link.role === "revenue") return false;
+  if (link.subject_kind !== "entry" || linkActsAsRevenue(link)) return false;
   const labelPrefix = link.subject_label.replace(/（.*?）/g, "").trim().toLowerCase();
   return allLinks.some(
     (other) =>
@@ -773,7 +859,7 @@ export function deriveVenturePnl(venture: Venture, allLinks: VentureLink[], asOf
         ? link.recurring_months.filter((m) => m >= startMonth && m <= asOfMonth)
         : [link.business_date.slice(0, 7)];
 
-    const isRevenue = link.role === "revenue";
+    const isRevenue = linkActsAsRevenue(link);
     for (const m of activeMonths) {
       let bucket = monthMap.get(m);
       if (!bucket) {
@@ -783,7 +869,7 @@ export function deriveVenturePnl(venture: Venture, allLinks: VentureLink[], asOf
       if (isRevenue) {
         bucket.revenue_minor += alloc;
         totalRevenue += alloc;
-        const src = link.revenue_source || "其他收入";
+        const src = link.revenue_source || link.subject_label || "其他收入";
         revenueSourceTotals.set(src, (revenueSourceTotals.get(src) ?? 0) + alloc);
       } else {
         bucket.cost_minor += alloc;
@@ -1052,7 +1138,8 @@ export function deriveMonthlyReport(
 
   for (const link of activeLinks) {
     const alloc = allocatedMinor(link.amount_minor, link.share_bp);
-    if (link.role === "revenue" || link.role === "both") {
+    const asRev = linkActsAsRevenue(link);
+    if (asRev) {
       revenue_items.push({
         link_id: link.link_id,
         label: link.subject_label,
@@ -1062,8 +1149,7 @@ export function deriveMonthlyReport(
         allocated_minor: alloc,
         note: link.note,
       });
-    }
-    if (link.role !== "revenue") {
+    } else {
       const bucket = linkCostBucket(link.subject_kind, link.cost_bucket);
       bucketItems[bucket].push({
         link_id: link.link_id,
@@ -1256,6 +1342,514 @@ export function formatMonthlyReport(pnl: VenturePnl, month = pnl.as_of_month, is
   return formatMonthlyReportText(deriveMonthlyReport(pnl, month, { isDemo }));
 }
 
+function mdCell(text: string | null | undefined): string {
+  if (!text) return "—";
+  return text.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+}
+
+/** 生成可归档的事业月报 Markdown 文档（含月份标题、收支明细、净收益、回本进度与单位经济） */
+export function formatMonthlyReportMarkdown(
+  report: VentureMonthlyReport,
+  pnl?: Pick<
+    VenturePnl,
+    | "as_of_month"
+    | "total_revenue_minor"
+    | "total_cost_minor"
+    | "total_net_minor"
+    | "payback_ratio"
+    | "paid_back"
+    | "projected_payback_month"
+    | "projected_payback_reason"
+    | "monthly"
+    | "venture"
+  >,
+): string {
+  const isCurrentAsOf = pnl != null && report.month === pnl.as_of_month;
+  const cumPoints = pnl ? pnl.monthly.filter((pt) => pt.month <= report.month) : [];
+  const cumRev = isCurrentAsOf ? pnl.total_revenue_minor : cumPoints.reduce((s, p) => s + p.revenue_minor, 0);
+  const cumCost = isCurrentAsOf ? pnl.total_cost_minor : cumPoints.reduce((s, p) => s + p.cost_minor, 0);
+  const paybackInfo = derivePaybackBarLayout({
+    payback_ratio: report.payback_ratio,
+    paid_back: report.paid_back,
+    total_cost_minor: pnl ? cumCost : report.cost_minor,
+    total_revenue_minor: pnl ? cumRev : report.revenue_minor,
+  });
+  const paybackPct = report.payback_ratio == null ? "—" : `${Math.round(report.payback_ratio * 100)}%`;
+
+  const lines: string[] = [
+    `# ${report.venture_name} · ${report.month} 事业月报${report.is_demo ? "（演示数据）" : ""}`,
+    "",
+  ];
+
+  if (pnl) {
+    lines.push(
+      `- **事业类型**：${VENTURE_KIND_LABEL[pnl.venture.kind]} ｜ **状态**：${VENTURE_STATUS_META[pnl.venture.status].label} ｜ **开始日期**：${pnl.venture.started_on} ｜ **口径**：${report.is_demo ? "演示会话数据" : "本地 SQLite 账本"}`,
+    );
+  } else {
+    lines.push(`- **统计月份**：${report.month} ｜ **口径**：${report.is_demo ? "演示会话数据" : "本地 SQLite 账本"}`);
+  }
+
+  lines.push(
+    "",
+    "## 一、核心损益与回本进度",
+    "",
+    "| 指标 | 数值 | 说明 |",
+    "| --- | ---: | --- |",
+    `| 本月收入（${report.month}） | +${money(report.revenue_minor)} | 共 ${report.revenue_items.length} 笔按 share_bp 折算 |`,
+    `| 本月成本（${report.month}） | −${money(report.cost_minor)} | 含订阅 / 设备摊销 / 一次性 |`,
+    `| 本月净收益 | ${money(report.net_minor, "CNY", { sign: true })} | 本月收入 − 本月成本 |`,
+    `| 累计净收益（截至 ${report.month}） | ${money(report.cumulative_net_minor, "CNY", { sign: true })} | 累计收入 ${money(cumRev)} − 累计成本 ${money(cumCost)} |`,
+    `| 回本进度 | ${paybackPct} | ${paybackInfo.gapLabel}${pnl?.projected_payback_month ? `（预计 ${pnl.projected_payback_month}）` : ""} |`,
+    `| 产出与单位经济 | ${report.output_count != null ? `${report.output_count} ${report.output_unit ?? "期"}` : "未记录"} | ${
+      report.output_count != null && report.unit_cost_minor != null && report.unit_revenue_minor != null
+        ? `单期成本 ${money(report.unit_cost_minor)} / 单期收入 ${money(report.unit_revenue_minor)}`
+        : "未记录产出数，无法计算单期成本"
+    } |`,
+    "",
+    "## 二、收入明细",
+    "",
+  );
+
+  if (report.revenue_items.length === 0) {
+    lines.push("> 本月未记录归属该事业的收入。", "");
+  } else {
+    lines.push(
+      "| 项目 | 来源 | 原始金额 | 分摊比例 | 计入金额 | 备注 |",
+      "| --- | --- | ---: | ---: | ---: | --- |",
+    );
+    for (const item of report.revenue_items) {
+      lines.push(
+        `| ${mdCell(item.label)} | ${mdCell(item.source)} | ${money(item.source_amount_minor)} | ${formatShareBp(item.share_bp)} | +${money(item.allocated_minor)} | ${mdCell(item.note)} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  lines.push("## 三、成本明细", "");
+  const allCostItems = report.cost_by_bucket.flatMap((b) => b.items.map((it) => ({ bucketLabel: b.label, item: it })));
+  if (allCostItems.length === 0 && report.cost_minor === 0) {
+    lines.push("> 本月未记录归属该事业的成本。", "");
+  } else {
+    lines.push(
+      "| 成本分类 | 项目 | 原始金额 | 分摊比例 | 计入金额 | 备注 |",
+      "| --- | --- | ---: | ---: | ---: | --- |",
+    );
+    for (const { bucketLabel, item } of allCostItems) {
+      lines.push(
+        `| ${mdCell(bucketLabel)} | ${mdCell(item.label)} | ${money(item.source_amount_minor)} | ${formatShareBp(item.share_bp)} | −${money(item.allocated_minor)} | ${mdCell(item.note)} |`,
+      );
+    }
+    lines.push("");
+  }
+
+  lines.push(
+    "## 四、口径与审计说明",
+    "",
+    `- 所有收支均按关联项显式 \`share_bp\` 比例折算计入，不静默按 100% 计入；同一对象跨事业分摊总和 ≤ 100%。`,
+    `- 单位经济仅在手工记录当月产出数后计算，缺省时不估算。`,
+    "",
+  );
+
+  return lines.join("\n");
+}
+
+export interface UnattributedCandidate {
+  candidate_id: string;
+  kind: "zero_share" | "unlinked";
+  subject_kind: VentureSubjectKind;
+  subject_id: string;
+  label: string;
+  category_id: string | null;
+  suggested_role: VentureLinkRole;
+  suggested_share_bp: number;
+  remaining_bp: number;
+  amount_minor: number;
+  amount_label?: string;
+  business_date: string;
+  reason: string;
+  existing_link?: VentureLink;
+}
+
+const PERSONAL_EXCLUDE_MERCHANTS = new Set([
+  "netflix",
+  "spotify",
+  "爱奇艺",
+  "网易云音乐",
+  "keep会员",
+  "keep",
+  "自如",
+  "物业费",
+  "国家电网",
+  "水费",
+  "燃气费",
+  "工资入账",
+  "季度奖金",
+]);
+
+function extractKeywords(text: string): string[] {
+  const lower = text.toLowerCase();
+  const dict = [
+    "b站",
+    "bilibili",
+    "大会员",
+    "视频",
+    "剪辑",
+    "创作",
+    "播客",
+    "数码",
+    "摄影",
+    "开发",
+    "代码",
+    "工具",
+    "插件",
+    "cli",
+    "云",
+    "域名",
+    "博客",
+    "专栏",
+    "写作",
+    "连载",
+    "小说",
+    "网盘",
+    "adobe",
+    "jetbrains",
+    "mac",
+  ];
+  return dict.filter((kw) => lower.includes(kw));
+}
+
+function matchSubscriptionToVenture(sub: Subscription, venture: Venture): { match: boolean; reason: string; suggestedBp: number } {
+  const nameLower = sub.merchant_name.toLowerCase();
+  const context = `${venture.name} ${venture.notes ?? ""}`;
+  const contextLower = context.toLowerCase();
+  const subText = `${sub.merchant_name} ${sub.plan_name ?? ""} ${sub.note ?? ""}`.toLowerCase();
+
+  // 1. 显式关键词命中（例如：事业备注或名称提到「B站」「网盘」「博客」「域名」「开发」）
+  if (contextLower.includes(nameLower)) {
+    return { match: true, reason: `事业名称/备注提及「${sub.merchant_name}」，尚未挂载`, suggestedBp: 6000 };
+  }
+  const ventureKws = extractKeywords(context);
+  for (const kw of ventureKws) {
+    if (subText.includes(kw)) {
+      return { match: true, reason: `订阅内容匹配「${kw}」，尚未归属「${venture.name}」`, suggestedBp: 5000 };
+    }
+  }
+
+  if (PERSONAL_EXCLUDE_MERCHANTS.has(nameLower)) {
+    return { match: false, reason: "", suggestedBp: 0 };
+  }
+
+  // 2. 按事业类型与分类高置信匹配
+  const subCostHint =
+    sub.monthly_minor != null
+      ? `${money(sub.monthly_minor)}/月`
+      : sub.price_minor != null
+        ? money(sub.price_minor)
+        : sub.variable
+          ? "变额订阅"
+          : "周期费用";
+
+  if (venture.kind === "product") {
+    if (sub.category_id === "cat_cloud" || sub.category_id === "cat_software") {
+      const catText = sub.category_id === "cat_cloud" ? "云服务" : "开发/效率软件";
+      return {
+        match: true,
+        reason: `${catText}订阅（${subCostHint}），尚未归属「${venture.name}」`,
+        suggestedBp: 8000,
+      };
+    }
+  } else if (venture.kind === "content") {
+    const isVideoLike = /视频|播客|剪辑|b站|测评/.test(contextLower);
+    const isWritingLike = /专栏|写作|小说|博客|文字|连载/.test(contextLower);
+    if (
+      isVideoLike &&
+      (nameLower === "setapp" ||
+        nameLower === "dropbox" ||
+        nameLower === "adobe" ||
+        nameLower === "b站大会员" ||
+        nameLower === "百度网盘")
+    ) {
+      return {
+        match: true,
+        reason: `创作工具/素材云盘订阅（${subCostHint}），尚未归属「${venture.name}」`,
+        suggestedBp: 5000,
+      };
+    }
+    if (isWritingLike && (nameLower === "wps" || nameLower === "个人域名" || nameLower === "notion")) {
+      return {
+        match: true,
+        reason: sub.note?.includes("博客") ? `个人域名（${sub.note}），尚未归属「${venture.name}」` : `写作/排版订阅（${subCostHint}），尚未归属「${venture.name}」`,
+        suggestedBp: 6000,
+      };
+    }
+  } else if (venture.kind === "service") {
+    if (sub.category_id === "cat_cloud" || sub.category_id === "cat_software") {
+      return {
+        match: true,
+        reason: `软件/云服务订阅（${subCostHint}），尚未归属「${venture.name}」`,
+        suggestedBp: 5000,
+      };
+    }
+  }
+
+  return { match: false, reason: "", suggestedBp: 0 };
+}
+
+/**
+ * 识别当前事业的「待归因项」：
+ * 1) 已挂入该事业且有 role、但 share_bp === 0（未计入损益）
+ * 2) 工作区中尚未挂入该事业、剩余可分配比例 > 0、且明显相关的订阅 / 设备资产 / 非工资账目
+ * 注意：仅做候选提示，绝不自动写入 P&L。
+ */
+export function detectUnattributedCandidates(params: {
+  pnl: VenturePnl;
+  allVentureLinks: Array<{ link_id?: string; venture_id: string; subject_kind: string; subject_id: string; share_bp: number }>;
+  subscriptions: Subscription[];
+  entries: EntryRow[];
+  assets: AssetValuation[];
+  isRealMode: boolean;
+  asOfYmd: string;
+}): UnattributedCandidate[] {
+  const { pnl, allVentureLinks, subscriptions, entries, assets, isRealMode, asOfYmd } = params;
+  const ventureId = pnl.venture.venture_id;
+  const out: UnattributedCandidate[] = [];
+
+  // 1. 已有 role 但 share_bp === 0 的关联项
+  for (const link of pnl.links) {
+    if (link.share_bp > 0) continue;
+    const check = validateCrossVentureShare(allVentureLinks, {
+      venture_id: ventureId,
+      subject_kind: link.subject_kind,
+      subject_id: link.subject_id,
+      share_bp: 0,
+      exclude_link_id: link.link_id,
+      upsertSameVenture: isRealMode,
+    });
+    if (check.remainingBp <= 0) continue;
+    out.push({
+      candidate_id: `zero_${link.link_id}`,
+      kind: "zero_share",
+      subject_kind: link.subject_kind,
+      subject_id: link.subject_id,
+      label: link.subject_label,
+      category_id: link.category_id,
+      suggested_role: link.role,
+      suggested_share_bp: Math.min(6000, check.remainingBp),
+      remaining_bp: check.remainingBp,
+      amount_minor: link.amount_minor,
+      business_date: link.business_date,
+      reason: `已设角色「${LINK_ROLE_LABEL[link.role]}」，但分摊比例为 0%（未计入损益）`,
+      existing_link: link,
+    });
+  }
+
+  const linkedSubSlugs = new Set(
+    pnl.links
+      .filter((l) => l.subject_kind === "subscription")
+      .flatMap((l) => [subscriptionSlug(l.subject_id), subscriptionSlug(l.subject_label)]),
+  );
+  const linkedAssetIds = new Set(pnl.links.filter((l) => l.subject_kind === "asset").map((l) => l.subject_id));
+  const linkedEntryIds = new Set(pnl.links.filter((l) => l.subject_kind === "entry").map((l) => l.subject_id));
+
+  // 2. 明显属于该事业但尚未挂载的订阅
+  const candidateSubMerchants = new Set<string>();
+  for (const sub of subscriptions) {
+    if (sub.lifecycle_status === "ended" || sub.lifecycle_status === "suspected_stopped") continue;
+    const nameSlug = subscriptionSlug(sub.merchant_name);
+    const idSlug = subscriptionSlug(sub.subscription_id);
+    if (linkedSubSlugs.has(nameSlug) || linkedSubSlugs.has(idSlug)) continue;
+
+    const subjectId = isRealMode ? sub.subscription_id : nameSlug;
+    const check = validateCrossVentureShare(allVentureLinks, {
+      venture_id: ventureId,
+      subject_kind: "subscription",
+      subject_id: subjectId,
+      share_bp: 0,
+      upsertSameVenture: isRealMode,
+    });
+    if (check.remainingBp <= 0) continue;
+
+    const m = matchSubscriptionToVenture(sub, pnl.venture);
+    if (!m.match) continue;
+    candidateSubMerchants.add(sub.merchant_name.trim().toLowerCase());
+    const lastChargeMinor = sub.charges.length > 0 ? sub.charges[sub.charges.length - 1]!.amount_minor : null;
+    const resolvedMinor = sub.monthly_minor ?? sub.price_minor ?? lastChargeMinor ?? 0;
+    const amountLabel =
+      sub.monthly_minor != null
+        ? `${money(sub.monthly_minor)}/月`
+        : sub.price_minor != null
+          ? money(sub.price_minor)
+          : sub.variable && lastChargeMinor != null
+            ? `变额 · 最近 ${money(lastChargeMinor)}`
+            : lastChargeMinor != null
+              ? money(lastChargeMinor)
+              : "—";
+    out.push({
+      candidate_id: `sub_${subjectId}`,
+      kind: "unlinked",
+      subject_kind: "subscription",
+      subject_id: subjectId,
+      label: sub.merchant_name,
+      category_id: sub.category_id,
+      suggested_role: "cost",
+      suggested_share_bp: Math.min(m.suggestedBp, check.remainingBp),
+      remaining_bp: check.remainingBp,
+      amount_minor: resolvedMinor,
+      amount_label: amountLabel,
+      business_date: sub.started_on ?? asOfYmd,
+      reason: m.reason,
+    });
+  }
+
+  // 3. 可按设备摊销的自用生产力资产（仅 self_use，排除理财/现金/公积金）
+  if (pnl.venture.kind !== "other") {
+    for (const asset of assets) {
+      if (asset.asset_class !== "self_use") continue;
+      if (linkedAssetIds.has(asset.asset_id)) continue;
+      if (!/mac|电脑|相机|镜头|麦克风|显示器|ipad|工作站/i.test(asset.name)) continue;
+      const check = validateCrossVentureShare(allVentureLinks, {
+        venture_id: ventureId,
+        subject_kind: "asset",
+        subject_id: asset.asset_id,
+        share_bp: 0,
+        upsertSameVenture: isRealMode,
+      });
+      if (check.remainingBp <= 0) continue;
+      out.push({
+        candidate_id: `ast_${asset.asset_id}`,
+        kind: "unlinked",
+        subject_kind: "asset",
+        subject_id: asset.asset_id,
+        label: asset.name,
+        category_id: "cat_shopping",
+        suggested_role: "cost",
+        suggested_share_bp: Math.min(5000, check.remainingBp),
+        remaining_bp: check.remainingBp,
+        amount_minor: asset.market_value_minor,
+        business_date: (asset.valuation_at ?? asOfYmd).slice(0, 10),
+        reason: "自用主力设备，可按使用比例折算月度摊销成本",
+      });
+    }
+  }
+
+  // 4. 明显相关但尚未挂载的单笔账目（关键词命中或非工资副业收入，避免与订阅重复提示）
+  const ventureTokens = extractKeywords(`${pnl.venture.name} ${pnl.venture.notes ?? ""}`);
+  const seenMerchantEntry = new Set<string>();
+  for (const row of entries) {
+    if (row.status !== "confirmed" || row.direction === "transfer") continue;
+    if (row.business_date < pnl.venture.started_on) continue;
+    if (linkedEntryIds.has(row.entry_id)) continue;
+    const merchant = (row.merchant_name ?? "").trim();
+    if (!merchant) continue;
+    const merchantLower = merchant.toLowerCase();
+    if (PERSONAL_EXCLUDE_MERCHANTS.has(merchantLower)) continue;
+    if (linkedSubSlugs.has(subscriptionSlug(merchant)) || candidateSubMerchants.has(merchantLower)) continue;
+
+    const check = validateCrossVentureShare(allVentureLinks, {
+      venture_id: ventureId,
+      subject_kind: "entry",
+      subject_id: row.entry_id,
+      share_bp: 0,
+      upsertSameVenture: isRealMode,
+    });
+    if (check.remainingBp <= 0) continue;
+
+    const isNonSalaryIncome = row.direction === "income";
+    const matchesKeyword = ventureTokens.some((kw) => merchantLower.includes(kw));
+    if (!isNonSalaryIncome && !matchesKeyword) continue;
+
+    const dedupeKey = `${row.direction}:${merchantLower}`;
+    if (seenMerchantEntry.has(dedupeKey)) continue;
+    seenMerchantEntry.add(dedupeKey);
+
+    out.push({
+      candidate_id: `ent_${row.entry_id}`,
+      kind: "unlinked",
+      subject_kind: "entry",
+      subject_id: row.entry_id,
+      label: merchant,
+      category_id: row.category_id,
+      suggested_role: isNonSalaryIncome ? "revenue" : "cost",
+      suggested_share_bp: Math.min(10000, check.remainingBp),
+      remaining_bp: check.remainingBp,
+      amount_minor: row.amount_minor,
+      business_date: row.business_date,
+      reason: isNonSalaryIncome
+        ? `非工资收入（${row.business_date}），尚未归属任何事业`
+        : `账目商户匹配当前事业关键词，尚未挂载`,
+    });
+  }
+
+  return out;
+}
+
+// —— 真实模式共享缓存（供账本 / 订阅页轻量读取与同步刷新） ——
+
+export interface RealVenturesSnapshot {
+  ventures: VentureRecord[];
+  links: VentureLinkRecord[];
+  loaded: boolean;
+}
+
+let realCache: RealVenturesSnapshot = { ventures: [], links: [], loaded: false };
+let realCacheSeq = 0;
+let realInflightKey = "";
+const realListeners = new Set<() => void>();
+
+function emitRealCache() {
+  for (const fn of realListeners) fn();
+}
+
+function subscribeRealCache(listener: () => void) {
+  realListeners.add(listener);
+  return () => realListeners.delete(listener);
+}
+
+function getRealCacheSnapshot(): RealVenturesSnapshot {
+  return realCache;
+}
+
+export function invalidateRealVenturesCache() {
+  realCacheSeq++;
+  realInflightKey = "";
+  realCache = { ...realCache, loaded: false };
+  emitRealCache();
+}
+
+export function useRealVentures(enabled: boolean, workspaceVersion: number): RealVenturesSnapshot {
+  const snap = useSyncExternalStore(subscribeRealCache, getRealCacheSnapshot, getRealCacheSnapshot);
+  useEffect(() => {
+    if (!enabled) return;
+    const key = `${workspaceVersion}:${realCacheSeq}`;
+    if (realInflightKey === key) return;
+    realInflightKey = key;
+    let cancelled = false;
+    VenturesApi.listVentures()
+      .then(async (list) => {
+        const ventures = list ?? [];
+        const linkLists = await Promise.all(
+          ventures.map((v) => VenturesApi.listVentureLinks(v.venture_id).catch(() => [] as VentureLinkRecord[])),
+        );
+        if (cancelled) return;
+        realCache = {
+          ventures,
+          links: linkLists.flat(),
+          loaded: true,
+        };
+        emitRealCache();
+      })
+      .catch(() => {
+        if (cancelled) return;
+        realCache = { ventures: [], links: [], loaded: true };
+        emitRealCache();
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [enabled, workspaceVersion, snap.loaded]);
+  return snap;
+}
+
 // —— 轻量级响应式 Store（跨 事业 / 账本 / 订阅 三页实时联动） ——
 
 export interface VentureStoreState {
@@ -1395,10 +1989,13 @@ export const ventureActions = {
     return { ok: true, link };
   },
 
-  updateLinkShare(linkId: string, shareBp: number): { ok: true } | { ok: false; error: string } {
+  updateLink(
+    linkId: string,
+    patch: { role?: VentureLinkRole; share_bp: number; note?: string | null },
+  ): { ok: true } | { ok: false; error: string } {
     const target = state.links.find((l) => l.link_id === linkId);
     if (!target) return { ok: false, error: "未找到该关联记录" };
-    const bp = Math.round(shareBp);
+    const bp = Math.round(patch.share_bp);
     const check = validateCrossVentureShare(state.links, {
       venture_id: target.venture_id,
       subject_kind: target.subject_kind,
@@ -1410,14 +2007,32 @@ export const ventureActions = {
     if (!check.ok) {
       return { ok: false, error: check.error ?? "跨事业分摊超过 100%" };
     }
+    const nextRole = patch.role ?? target.role;
     state = {
       ...state,
-      links: state.links.map((l) =>
-        l.link_id === linkId ? { ...l, share_bp: bp, attribution: bp === 10000 ? "direct" : "allocated" } : l,
-      ),
+      links: state.links.map((l) => {
+        if (l.link_id !== linkId) return l;
+        const nextCostBucket =
+          nextRole === "revenue" ? null : l.cost_bucket ?? linkCostBucket(l.subject_kind, null);
+        const nextRevSource =
+          nextRole === "revenue" || nextRole === "both" ? (l.revenue_source ?? l.subject_label) : null;
+        return {
+          ...l,
+          role: nextRole,
+          share_bp: bp,
+          attribution: bp === 10000 ? "direct" : "allocated",
+          cost_bucket: nextCostBucket,
+          revenue_source: nextRevSource,
+          note: patch.note !== undefined ? patch.note : l.note,
+        };
+      }),
     };
     emit();
     return { ok: true };
+  },
+
+  updateLinkShare(linkId: string, shareBp: number): { ok: true } | { ok: false; error: string } {
+    return this.updateLink(linkId, { share_bp: shareBp });
   },
 
   removeLink(linkId: string) {

@@ -1,31 +1,116 @@
-import { useState } from "react";
-import { Briefcase, FlaskConical, Plus, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { AlertTriangle, Briefcase, FlaskConical, Pencil, Plus, Trash2 } from "lucide-react";
+import { Ventures as VenturesApi } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { useWorkspace } from "@/lib/go";
 import type { EntryRow } from "@/mygo";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import {
   allocatedMinor,
   allocatedShareBpForSubject,
   formatShareBp,
+  invalidateRealVenturesCache,
+  LINK_ROLE_LABEL,
   linksForEntry,
   linksForSubscription,
   shareDisclosureText,
+  subscriptionSlug,
+  useRealVentures,
   useVentures,
+  validateCrossVentureShare,
   ventureActions,
   type VentureLink,
   type VentureLinkRole,
+  type VentureSubjectKind,
 } from "@/lib/ventures";
 
 const PRESET_BPS = [10000, 8000, 6000, 5000, 4000, 2000];
 
+interface SharedAttributionLink {
+  link_id: string;
+  venture_id: string;
+  subject_kind: VentureSubjectKind;
+  subject_id: string;
+  role: VentureLinkRole;
+  share_bp: number;
+  note: string | null;
+}
+
+function useActiveVentureData() {
+  const { info, version } = useWorkspace();
+  const isReal = info?.dataset === "real";
+  const demo = useVentures();
+  const real = useRealVentures(isReal, version);
+
+  return useMemo(() => {
+    if (!isReal) {
+      return {
+        isReal: false,
+        ventures: demo.ventures.map((v) => ({ venture_id: v.venture_id, name: v.name })),
+        links: demo.links.map((l): SharedAttributionLink => ({
+          link_id: l.link_id,
+          venture_id: l.venture_id,
+          subject_kind: l.subject_kind,
+          subject_id: l.subject_id,
+          role: l.role,
+          share_bp: l.share_bp,
+          note: l.note,
+        })),
+      };
+    }
+    return {
+      isReal: true,
+      ventures: real.ventures.map((v) => ({ venture_id: v.venture_id, name: v.name })),
+      links: real.links.map((l): SharedAttributionLink => ({
+        link_id: l.link_id,
+        venture_id: l.venture_id,
+        subject_kind: (["entry", "subscription", "asset"].includes(l.subject_kind)
+          ? l.subject_kind
+          : "entry") as VentureSubjectKind,
+        subject_id: l.subject_id,
+        role: (["cost", "revenue", "both", "shared"].includes(l.role)
+          ? l.role
+          : "cost") as VentureLinkRole,
+        share_bp: l.share_bp,
+        note: l.note,
+      })),
+    };
+  }, [isReal, demo.ventures, demo.links, real.ventures, real.links]);
+}
+
+function matchEntryLinks(links: SharedAttributionLink[], entryId: string): SharedAttributionLink[] {
+  return links.filter((l) => l.subject_kind === "entry" && l.subject_id === entryId);
+}
+
+function matchSubscriptionLinks(links: SharedAttributionLink[], subIdOrName: string, altName?: string): SharedAttributionLink[] {
+  const n1 = subscriptionSlug(subIdOrName);
+  const n2 = altName ? subscriptionSlug(altName) : null;
+  return links.filter((l) => {
+    if (l.subject_kind !== "subscription") return false;
+    const cur = subscriptionSlug(l.subject_id);
+    return cur === n1 || (n2 != null && cur === n2);
+  });
+}
+
 /** 订阅行/卡片上的紧凑归属标签：「视频创作 · 60%」（含悬停显式分摊说明） */
 export function VentureSubscriptionTags({ subscriptionIdOrName }: { subscriptionIdOrName: string }) {
-  const { ventures, links } = useVentures();
-  const matched = linksForSubscription(links, subscriptionIdOrName);
+  const { isReal, ventures, links } = useActiveVentureData();
+  const matched = isReal
+    ? matchSubscriptionLinks(links, subscriptionIdOrName)
+    : linksForSubscription(links as VentureLink[], subscriptionIdOrName);
   if (matched.length === 0) return null;
   const nameOf = new Map(ventures.map((v) => [v.venture_id, v.name]));
   return (
@@ -39,7 +124,7 @@ export function VentureSubscriptionTags({ subscriptionIdOrName }: { subscription
             className="num h-5 gap-1 px-1.5 text-[11px] font-normal text-foreground"
             title={`${vName} · ${shareDisclosureText(link.share_bp, link.role)}`}
           >
-            <Briefcase className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+            <Briefcase className="size-3 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             {vName} · {formatShareBp(link.share_bp)}
           </Badge>
         );
@@ -50,8 +135,8 @@ export function VentureSubscriptionTags({ subscriptionIdOrName }: { subscription
 
 /** 账本流水表里的紧凑归属标签 */
 export function VentureEntryTags({ entryId }: { entryId: string }) {
-  const { ventures, links } = useVentures();
-  const matched = linksForEntry(links, entryId);
+  const { isReal, ventures, links } = useActiveVentureData();
+  const matched = isReal ? matchEntryLinks(links, entryId) : linksForEntry(links as VentureLink[], entryId);
   if (matched.length === 0) return null;
   const nameOf = new Map(ventures.map((v) => [v.venture_id, v.name]));
   return (
@@ -65,7 +150,7 @@ export function VentureEntryTags({ entryId }: { entryId: string }) {
             className="num h-5 gap-1 px-1.5 text-[11px] font-normal text-muted-foreground"
             title={`${vName} · ${shareDisclosureText(link.share_bp, link.role)}`}
           >
-            <Briefcase className="size-3" strokeWidth={1.75} aria-hidden />
+            <Briefcase className="size-3" strokeWidth={1.75} aria-hidden="true" />
             {vName} · {formatShareBp(link.share_bp)}
           </Badge>
         );
@@ -76,11 +161,11 @@ export function VentureEntryTags({ entryId }: { entryId: string }) {
 
 /**
  * 账本行详情抽屉内的「归属事业」区块（spec/venture-pnl.md §4.2）：
- * 显示当前归属与 share_bp，支持修改比例、新增归属与取消挂载。
+ * 显示当前归属与 share_bp，支持「编辑」弹窗修改 role 与 share_bp、新增归属与取消挂载。
  */
 export function EntryVentureSection({ row }: { row: EntryRow }) {
-  const { ventures, links } = useVentures();
-  const matched = linksForEntry(links, row.entry_id);
+  const { isReal, ventures, links } = useActiveVentureData();
+  const matched = matchEntryLinks(links, row.entry_id);
   const usedBp = allocatedShareBpForSubject(links, "entry", row.entry_id);
   const remainBp = Math.max(0, 10000 - usedBp);
   const nameOf = new Map(ventures.map((v) => [v.venture_id, v.name]));
@@ -90,14 +175,52 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
   const [role, setRole] = useState<VentureLinkRole>(row.direction === "income" ? "revenue" : "cost");
   const [pct, setPct] = useState(String(Math.min(60, remainBp / 100 || 60)));
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [liveMsg, setLiveMsg] = useState("");
 
-  const handleAdd = () => {
+  const handleAdd = async () => {
     const targetVentureId = ventureId || ventures[0]?.venture_id;
     if (!targetVentureId) {
       setError("请先在「事业」页创建一个事业");
       return;
     }
     const bp = Math.round((Number(pct) || 0) * 100);
+    const check = validateCrossVentureShare(links, {
+      venture_id: targetVentureId,
+      subject_kind: "entry",
+      subject_id: row.entry_id,
+      share_bp: bp,
+      upsertSameVenture: isReal,
+    });
+    if (!check.ok) {
+      setError(check.error ?? "跨事业分摊超过 100%");
+      return;
+    }
+
+    if (isReal) {
+      setSaving(true);
+      setError(null);
+      try {
+        await VenturesApi.linkSubjectDetail({
+          venture_id: targetVentureId,
+          subject_kind: "entry",
+          subject_id: row.entry_id,
+          role,
+          share_bp: bp,
+          attribution: bp === 10000 ? "direct" : "allocated",
+          note: "从账本行详情反向挂载",
+        });
+        invalidateRealVenturesCache();
+        setLiveMsg(`已归属到「${nameOf.get(targetVentureId) ?? "事业"}」（${formatShareBp(bp)}）`);
+        setAdding(false);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const res = ventureActions.addLink({
       venture_id: targetVentureId,
       subject_kind: "entry",
@@ -117,20 +240,26 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
       return;
     }
     setError(null);
+    setLiveMsg(`已归属到「${nameOf.get(targetVentureId) ?? "事业"}」（${formatShareBp(bp)}）`);
     setAdding(false);
   };
 
   return (
     <div className="flex flex-col gap-3 border-t pt-4">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveMsg}
+      </div>
       <div className="flex items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-sm font-medium">
-          <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+          <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           归属事业
         </span>
-        <span className="inline-flex items-center gap-1 text-[11px] text-warning">
-          <FlaskConical className="size-3" aria-hidden />
-          演示归属
-        </span>
+        {!isReal && (
+          <span className="inline-flex items-center gap-1 text-[11px] text-warning">
+            <FlaskConical className="size-3" aria-hidden="true" />
+            演示归属
+          </span>
+        )}
       </div>
 
       {matched.length === 0 ? (
@@ -143,7 +272,11 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
             <EditableLinkRow
               key={link.link_id}
               link={link}
+              subjectLabel={row.merchant_name ?? row.entry_id}
               ventureName={nameOf.get(link.venture_id) ?? "事业"}
+              isReal={isReal}
+              allLinks={links}
+              onAnnounce={setLiveMsg}
             />
           ))}
         </ul>
@@ -170,8 +303,10 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
-                  <SelectItem value="cost">计入成本</SelectItem>
-                  <SelectItem value="revenue">计入收入</SelectItem>
+                  <SelectItem value="cost">成本（cost）</SelectItem>
+                  <SelectItem value="revenue">收入（revenue）</SelectItem>
+                  <SelectItem value="both">收支共用（both）</SelectItem>
+                  <SelectItem value="shared">分摊费用（shared）</SelectItem>
                 </SelectContent>
               </Select>
             </div>
@@ -205,18 +340,23 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
               {money(allocatedMinor(row.amount_minor, Math.round((Number(pct) || 0) * 100)), row.currency)}
               （剩余可分配 {formatShareBp(remainBp)}）
             </p>
-            {error && <p className="text-xs text-negative">{error}</p>}
+            {error && (
+              <p className="text-xs text-negative" role="alert">
+                {error}
+              </p>
+            )}
             <div className="flex items-center justify-end gap-1.5">
-              <Button size="xs" variant="ghost" onClick={() => setAdding(false)}>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 取消
               </Button>
-              <Button size="xs" onClick={handleAdd}>
-                保存归属
+              <Button type="button" size="xs" onClick={() => void handleAdd()} disabled={saving}>
+                {saving ? "保存中…" : "保存归属"}
               </Button>
             </div>
           </div>
         ) : (
           <Button
+            type="button"
             size="xs"
             variant="outline"
             className="self-start"
@@ -227,7 +367,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
               setAdding(true);
             }}
           >
-            <Plus className="size-3.5" aria-hidden />
+            <Plus className="size-3.5" aria-hidden="true" />
             {matched.length > 0 ? "再分摊到其他事业" : "挂到事业"}
           </Button>
         )
@@ -241,9 +381,10 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
  * 全额归事业（100%） / 按比例分摊（如 60%） / 不归事业（0%）。
  */
 export function SubscriptionVentureSection({ subscription }: { subscription: Subscription }) {
-  const { ventures, links } = useVentures();
-  const matched = linksForSubscription(links, subscription.subscription_id);
-  const usedBp = allocatedShareBpForSubject(links, "subscription", subscription.subscription_id);
+  const { isReal, ventures, links } = useActiveVentureData();
+  const subjectId = isReal ? subscription.subscription_id : subscriptionSlug(subscription.merchant_name);
+  const matched = matchSubscriptionLinks(links, subjectId, subscription.merchant_name);
+  const usedBp = allocatedShareBpForSubject(links, "subscription", subjectId);
   const remainBp = Math.max(0, 10000 - usedBp);
   const nameOf = new Map(ventures.map((v) => [v.venture_id, v.name]));
 
@@ -251,14 +392,52 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
   const [ventureId, setVentureId] = useState(ventures[0]?.venture_id ?? "");
   const [pct, setPct] = useState("60");
   const [error, setError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
+  const [liveMsg, setLiveMsg] = useState("");
 
-  const handleAdd = (overrideBp?: number) => {
+  const handleAdd = async (overrideBp?: number) => {
     const targetVentureId = ventureId || ventures[0]?.venture_id;
     if (!targetVentureId) {
       setError("请先在「事业」页创建一个事业");
       return;
     }
     const bp = overrideBp ?? Math.round((Number(pct) || 0) * 100);
+    const check = validateCrossVentureShare(links, {
+      venture_id: targetVentureId,
+      subject_kind: "subscription",
+      subject_id: subjectId,
+      share_bp: bp,
+      upsertSameVenture: isReal,
+    });
+    if (!check.ok) {
+      setError(check.error ?? "跨事业分摊超过 100%");
+      return;
+    }
+
+    if (isReal) {
+      setSaving(true);
+      setError(null);
+      try {
+        await VenturesApi.linkSubjectDetail({
+          venture_id: targetVentureId,
+          subject_kind: "subscription",
+          subject_id: subjectId,
+          role: "cost",
+          share_bp: bp,
+          attribution: bp === 10000 ? "direct" : "allocated",
+          note: bp === 10000 ? "全额归事业" : `按 ${formatShareBp(bp)} 分摊给事业`,
+        });
+        invalidateRealVenturesCache();
+        setLiveMsg(`已将「${subscription.merchant_name}」按 ${formatShareBp(bp)} 归属事业`);
+        setAdding(false);
+      } catch (e) {
+        setError(e instanceof Error ? e.message : String(e));
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
     const res = ventureActions.addLink({
       venture_id: targetVentureId,
       subject_kind: "subscription",
@@ -278,15 +457,19 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
       return;
     }
     setError(null);
+    setLiveMsg(`已将「${subscription.merchant_name}」按 ${formatShareBp(bp)} 归属事业`);
     setAdding(false);
   };
 
   return (
     <div className="mt-2 flex flex-col gap-2.5 border-t pt-3">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {liveMsg}
+      </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <Briefcase className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden />
-          归属事业（演示分摊）
+          <Briefcase className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          归属事业{isReal ? "" : "（演示分摊）"}
         </span>
         <span className="num text-[11px] text-muted-foreground">
           {usedBp === 0
@@ -303,7 +486,11 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
             <EditableLinkRow
               key={link.link_id}
               link={link}
+              subjectLabel={subscription.merchant_name}
               ventureName={nameOf.get(link.venture_id) ?? "事业"}
+              isReal={isReal}
+              allLinks={links}
+              onAnnounce={setLiveMsg}
             />
           ))}
         </ul>
@@ -326,7 +513,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
             </Select>
             <div className="flex flex-wrap items-center gap-1.5">
               {remainBp === 10000 && (
-                <Button size="xs" variant="outline" onClick={() => handleAdd(10000)}>
+                <Button type="button" size="xs" variant="outline" onClick={() => void handleAdd(10000)} disabled={saving}>
                   全额归事业（100%）
                 </Button>
               )}
@@ -335,6 +522,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
                 .map((bp) => (
                   <Button
                     key={bp}
+                    type="button"
                     size="xs"
                     variant={Number(pct) * 100 === bp ? "secondary" : "outline"}
                     onClick={() => setPct(String(bp / 100))}
@@ -355,18 +543,23 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
                 <span className="text-xs text-muted-foreground">%</span>
               </div>
             </div>
-            {error && <p className="text-xs text-negative">{error}</p>}
+            {error && (
+              <p className="text-xs text-negative" role="alert">
+                {error}
+              </p>
+            )}
             <div className="flex items-center justify-end gap-1.5">
-              <Button size="xs" variant="ghost" onClick={() => setAdding(false)}>
+              <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 取消
               </Button>
-              <Button size="xs" onClick={() => handleAdd()}>
-                按 {pct || 0}% 计入事业成本
+              <Button type="button" size="xs" onClick={() => void handleAdd()} disabled={saving}>
+                {saving ? "保存中…" : `按 ${pct || 0}% 计入事业成本`}
               </Button>
             </div>
           </div>
         ) : (
           <Button
+            type="button"
             size="xs"
             variant="outline"
             className="self-start"
@@ -377,7 +570,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
               setAdding(true);
             }}
           >
-            <Plus className="size-3.5" aria-hidden />
+            <Plus className="size-3.5" aria-hidden="true" />
             {matched.length > 0 ? "添加其他事业分摊" : "挂到事业（全额或按比例）"}
           </Button>
         )
@@ -386,20 +579,99 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
   );
 }
 
-function EditableLinkRow({ link, ventureName }: { link: VentureLink; ventureName: string }) {
-  const [editing, setEditing] = useState(false);
+function EditableLinkRow({
+  link,
+  subjectLabel,
+  ventureName,
+  isReal,
+  allLinks,
+  onAnnounce,
+}: {
+  link: SharedAttributionLink;
+  subjectLabel: string;
+  ventureName: string;
+  isReal: boolean;
+  allLinks: SharedAttributionLink[];
+  onAnnounce: (msg: string) => void;
+}) {
+  const roleId = useId();
+  const pctId = useId();
+  const errId = useId();
+  const [editOpen, setEditOpen] = useState(false);
+  const [role, setRole] = useState<VentureLinkRole>(link.role);
   const [pct, setPct] = useState(String(link.share_bp / 100));
   const [err, setErr] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
-  const save = () => {
-    const bp = Math.round((Number(pct) || 0) * 100);
-    const res = ventureActions.updateLinkShare(link.link_id, bp);
-    if (!res.ok) {
-      setErr(res.error);
+  useEffect(() => {
+    if (!editOpen) return;
+    setRole(link.role);
+    setPct(String(link.share_bp / 100));
+    setErr(null);
+  }, [editOpen, link]);
+
+  const parsedPct = pct.trim() === "" ? Number.NaN : Number(pct);
+  const nextBp = Number.isFinite(parsedPct) ? Math.round(parsedPct * 100) : Number.NaN;
+  const check = useMemo(() => {
+    if (!Number.isFinite(nextBp)) {
+      return { ok: false, usedElsewhereBp: 0, remainingBp: 10000, error: "请输入 0 到 100 之间的比例" };
+    }
+    return validateCrossVentureShare(allLinks, {
+      venture_id: link.venture_id,
+      subject_kind: link.subject_kind,
+      subject_id: link.subject_id,
+      share_bp: nextBp,
+      exclude_link_id: link.link_id,
+      upsertSameVenture: isReal,
+    });
+  }, [allLinks, link, nextBp, isReal]);
+
+  const activeError = !check.ok ? (check.error ?? "跨事业分摊超过 100%") : err;
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!check.ok) {
+      setErr(check.error ?? "跨事业分摊超过 100%");
       return;
     }
+    setSaving(true);
     setErr(null);
-    setEditing(false);
+    try {
+      if (isReal) {
+        await VenturesApi.linkSubjectDetail({
+          venture_id: link.venture_id,
+          subject_kind: link.subject_kind,
+          subject_id: link.subject_id,
+          role,
+          share_bp: nextBp,
+          attribution: nextBp === 10000 ? "direct" : "allocated",
+          note: link.note,
+        });
+        invalidateRealVenturesCache();
+      } else {
+        const res = ventureActions.updateLink(link.link_id, { role, share_bp: nextBp });
+        if (!res.ok) {
+          setErr(res.error);
+          return;
+        }
+      }
+      onAnnounce(`已更新「${subjectLabel}」在「${ventureName}」的归因：${LINK_ROLE_LABEL[role]} · ${formatShareBp(nextBp)}`);
+      setEditOpen(false);
+    } catch (ex) {
+      setErr(ex instanceof Error ? ex.message : String(ex));
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const remove = async () => {
+    if (isReal) {
+      await VenturesApi.unlinkSubject(link.venture_id, link.subject_kind, link.subject_id);
+      invalidateRealVenturesCache();
+    } else {
+      ventureActions.removeLink(link.link_id);
+    }
+    onAnnounce(`已从「${ventureName}」取消归属「${subjectLabel}」`);
   };
 
   return (
@@ -408,49 +680,104 @@ function EditableLinkRow({ link, ventureName }: { link: VentureLink; ventureName
         <div className="min-w-0">
           <span className="font-medium text-foreground">{ventureName}</span>
           <span className="num ml-1.5 text-muted-foreground">
-            · {shareDisclosureText(link.share_bp, link.role)}
+            · {LINK_ROLE_LABEL[link.role]} · {shareDisclosureText(link.share_bp, link.role)}
           </span>
         </div>
         <div className="flex shrink-0 items-center gap-1">
-          {!editing && (
-            <Button size="xs" variant="ghost" onClick={() => { setPct(String(link.share_bp / 100)); setErr(null); setEditing(true); }}>
-              改比例
-            </Button>
-          )}
           <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label={`编辑「${ventureName}」归因角色与分摊比例`}
+            onClick={() => setEditOpen(true)}
+          >
+            <Pencil className="size-3" aria-hidden="true" />
+            编辑
+          </Button>
+          <Button
+            type="button"
             size="xs"
             variant="ghost"
             className="text-negative hover:text-negative"
-            onClick={() => ventureActions.removeLink(link.link_id)}
+            onClick={() => void remove()}
             aria-label={`取消归属到 ${ventureName}`}
           >
-            <Trash2 className="size-3" aria-hidden />
+            <Trash2 className="size-3" aria-hidden="true" />
           </Button>
         </div>
       </div>
-      {editing && (
-        <div className="flex flex-col gap-1.5 pt-1">
-          <div className="flex items-center gap-1.5">
-            <Input
-              type="number"
-              min={1}
-              max={100}
-              value={pct}
-              onChange={(e) => setPct(e.target.value)}
-              className="num h-6 w-16 px-2 text-xs"
-              aria-label="修改分摊百分比"
-            />
-            <span className="text-muted-foreground">%</span>
-            <Button size="xs" onClick={save}>
-              确定
-            </Button>
-            <Button size="xs" variant="ghost" onClick={() => setEditing(false)}>
-              取消
-            </Button>
-          </div>
-          {err && <p className="text-xs text-negative">{err}</p>}
-        </div>
-      )}
+
+      <Dialog open={editOpen} onOpenChange={(next) => !next && !saving && setEditOpen(false)}>
+        <DialogContent className="sm:max-w-sm">
+          <DialogHeader>
+            <DialogTitle>编辑归因 · {ventureName}</DialogTitle>
+            <DialogDescription>
+              调整「{subjectLabel}」在该事业中的角色与分摊比例（同一对象 Σshare_bp ≤ 100%）。
+            </DialogDescription>
+          </DialogHeader>
+          <form onSubmit={(e) => void save(e)} noValidate className="flex flex-col gap-3">
+            <div className="flex flex-col gap-1">
+              <label htmlFor={roleId} className="text-xs font-medium text-foreground">
+                收支角色（role）
+              </label>
+              <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
+                <SelectTrigger id={roleId} size="sm" className="w-full" aria-label="收支角色">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="cost">成本（cost）</SelectItem>
+                  <SelectItem value="revenue">收入（revenue）</SelectItem>
+                  <SelectItem value="both">收支共用（both）</SelectItem>
+                  <SelectItem value="shared">分摊费用（shared）</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={pctId} className="text-xs font-medium text-foreground">
+                分摊比例（%）
+              </label>
+              <div className="flex items-center gap-1.5">
+                <Input
+                  id={pctId}
+                  type="number"
+                  min={0}
+                  max={100}
+                  step={5}
+                  value={pct}
+                  onChange={(e) => {
+                    setPct(e.target.value);
+                    setErr(null);
+                  }}
+                  aria-invalid={activeError != null}
+                  aria-describedby={activeError ? errId : undefined}
+                  className="num h-8 w-24 px-2 text-xs"
+                />
+                <span className="text-xs text-muted-foreground">
+                  %（剩余上限 {formatShareBp(check.remainingBp)}）
+                </span>
+              </div>
+            </div>
+            {activeError && (
+              <p
+                id={errId}
+                role="alert"
+                className="flex items-start gap-1.5 rounded-md border border-negative/40 bg-negative-bg px-2.5 py-2 text-xs text-negative"
+              >
+                <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                <span>{activeError}</span>
+              </p>
+            )}
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" onClick={() => setEditOpen(false)} disabled={saving}>
+                取消
+              </Button>
+              <Button type="submit" size="sm" disabled={saving || !check.ok} className={cn(saving && "opacity-75")}>
+                {saving ? "保存中…" : "保存"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
     </li>
   );
 }
