@@ -2,6 +2,8 @@
 // 应用里每个调用都走 window.mygo → Go；这里回放的是同一批 Go 服务真实跑出的响应（go run . snapshot），
 // 不是手写数据。界面会在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
+import type { BalanceSheetScreen, EntriesPage, GoalsScreen, ShockInput, TodayScreen } from "@/mygo";
+import { previewShockEnvelope } from "./shock-preview";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
 
@@ -89,6 +91,25 @@ export async function installPreviewRuntime(): Promise<void> {
       const want = Number(pace);
       const near = keys.reduce((best, k) => (Math.abs(k - want) < Math.abs(best - want) ? k : best), keys[0] ?? 0);
       return grid[String(near)];
+    },
+    "PlannerEnvelope.PreviewShockRunway": ([input]) =>
+      previewShockEnvelope((input ?? { income_stop_months: 0, one_off_minor: 0, fixed_cost_pct: 0 }) as ShockInput, {
+        dataset,
+        balance: snap["BalanceSheet.Snapshot"] as unknown as BalanceSheetScreen,
+        goals: snap["Planner.Goals"] as unknown as GoalsScreen,
+        entries: snap.demo["Ledger.Entries"] as unknown as EntriesPage,
+        today: snap.demo["Ledger.Today"] as unknown as TodayScreen,
+      }),
+    "Planner.PreviewShockRunway": ([input]) => {
+      const env = previewShockEnvelope((input ?? { income_stop_months: 0, one_off_minor: 0, fixed_cost_pct: 0 }) as ShockInput, {
+        dataset,
+        balance: snap["BalanceSheet.Snapshot"] as unknown as BalanceSheetScreen,
+        goals: snap["Planner.Goals"] as unknown as GoalsScreen,
+        entries: snap.demo["Ledger.Entries"] as unknown as EntriesPage,
+        today: snap.demo["Ledger.Today"] as unknown as TodayScreen,
+      });
+      if (env.error || !env.data) throw new Error(env.error?.message ?? "shock preview failed");
+      return env.data;
     },
   };
   const callWith = (method: string, args: unknown[]) =>

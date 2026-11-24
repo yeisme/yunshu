@@ -1,0 +1,765 @@
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  CalendarClock,
+  Check,
+  ChevronRight,
+  Clock,
+  FlaskConical,
+  Info,
+  RotateCcw,
+  Scissors,
+  ShieldAlert,
+  SlidersHorizontal,
+  Target,
+  TrendingDown,
+  Wallet,
+} from "lucide-react";
+import { PlannerEnvelope, type Cuttable, type EnvelopeShockResult, type ShockInput } from "@/mygo";
+import { useWorkspace } from "@/lib/go";
+import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Slider } from "@/components/ui/slider";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
+import { KpiCard } from "@/components/yunshu/KpiCard";
+import { Section } from "@/components/yunshu/Section";
+import { buildShockTrajectory, ShockRunwayChart } from "@/components/yunshu/charts/ShockRunwayChart";
+
+const ZERO_INPUT: ShockInput = {
+  income_stop_months: 0,
+  one_off_minor: 0,
+  fixed_cost_pct: 0,
+  cut_categories: [],
+};
+
+const MAX_ONE_OFF_YUAN = 200000;
+
+type DrillState = {
+  title: string;
+  subtitle?: string;
+  body: ReactNode;
+  evidence?: ReactNode;
+  actions?: ReactNode;
+};
+
+/**
+ * 现金流压力测试（Shock Runway）：
+ * 只读预览服务 PlannerEnvelope.PreviewShockRunway 的完整前端交互。
+ * 绝不修改账本、订阅或目标；真实数据缺失时诚实展示空态，不伪造数字。
+ */
+export default function ShockRunwayPage() {
+  const { info, version, setDataset } = useWorkspace();
+  const [incomeStopMonths, setIncomeStopMonths] = useState(0);
+  const [oneOffYuan, setOneOffYuan] = useState(0);
+  const [fixedCostPct, setFixedCostPct] = useState(0);
+  const [cutCategories, setCutCategories] = useState<string[]>([]);
+
+  const [env, setEnv] = useState<EnvelopeShockResult | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [err, setErr] = useState<Error | null>(null);
+  const [reloadTick, setReloadTick] = useState(0);
+  const [drill, setDrill] = useState<DrillState | null>(null);
+
+  const input = useMemo<ShockInput>(
+    () => ({
+      income_stop_months: incomeStopMonths,
+      one_off_minor: Math.round(oneOffYuan * 100),
+      fixed_cost_pct: fixedCostPct,
+      cut_categories: cutCategories,
+    }),
+    [incomeStopMonths, oneOffYuan, fixedCostPct, cutCategories],
+  );
+
+  // 支持 URL hash 查询参数预置状态（仅用于初次打开，用户随时可继续交互）
+  useEffect(() => {
+    const query = new URLSearchParams(location.search);
+    const stopParam = query.get("stop");
+    const oneOffParam = query.get("oneoff");
+    const pctParam = query.get("pct");
+    const cutsParam = query.get("cuts");
+    if (stopParam != null) setIncomeStopMonths(Math.min(12, Math.max(0, Number(stopParam) || 0)));
+    if (oneOffParam != null) setOneOffYuan(Math.min(MAX_ONE_OFF_YUAN, Math.max(0, Number(oneOffParam) || 0)));
+    if (pctParam != null) setFixedCostPct(Math.min(50, Math.max(0, Number(pctParam) || 0)));
+    if (cutsParam) setCutCategories(cutsParam.split(",").filter(Boolean));
+  }, []);
+
+  useEffect(() => {
+    let alive = true;
+    const timer = setTimeout(() => {
+      setLoading(true);
+      PlannerEnvelope.previewShockRunway(input).then(
+        (res) => {
+          if (!alive) return;
+          setEnv(res);
+          setErr(null);
+          setLoading(false);
+        },
+        (e: unknown) => {
+          if (!alive) return;
+          setEnv(null);
+          setErr(e instanceof Error ? e : new Error(String(e)));
+          setLoading(false);
+        },
+      );
+    }, 60);
+    return () => {
+      alive = false;
+      clearTimeout(timer);
+    };
+  }, [input, version, reloadTick]);
+
+  const toggleCut = (category: string) => {
+    setCutCategories((prev) => (prev.includes(category) ? prev.filter((c) => c !== category) : [...prev, category]));
+  };
+
+  const applyPreset = (preset: "zero" | "stop6" | "severe") => {
+    if (preset === "zero") {
+      setIncomeStopMonths(ZERO_INPUT.income_stop_months);
+      setOneOffYuan(0);
+      setFixedCostPct(0);
+      setCutCategories([]);
+    } else if (preset === "stop6") {
+      setIncomeStopMonths(6);
+      setOneOffYuan(0);
+      setFixedCostPct(0);
+    } else {
+      setIncomeStopMonths(6);
+      setOneOffYuan(50000);
+      setFixedCostPct(15);
+    }
+  };
+
+  const isDemoScope = info?.dataset === "demo" || (env?.data_scope.includes("dataset=demo") ?? false);
+
+  if (loading && !env) {
+    return (
+      <div className="grid gap-4">
+        <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
+          {[0, 1, 2, 3].map((i) => (
+            <Skeleton key={i} className="h-36" />
+          ))}
+        </div>
+        <Skeleton className="h-64" />
+        <Skeleton className="h-72" />
+      </div>
+    );
+  }
+
+  if (err || env?.state === "error" || env?.error) {
+    const errorObj = err ?? new Error(env?.error?.message ?? "压力测试计算失败");
+    return <LoadError error={errorObj} onRetry={() => setReloadTick((n) => n + 1)} />;
+  }
+
+  const res = env?.data ?? null;
+  const isEmpty = !res || env?.state === "empty" || res.state === "empty";
+
+  const openEvidenceSheet = () => {
+    setDrill({
+      title: "压力测试口径与来源证据",
+      subtitle: `${env?.formula ?? "plan-shock-v1"} · ${env?.data_scope ?? ""}`,
+      body: (
+        <div className="flex flex-col gap-4 text-sm">
+          {res?.warnings && res.warnings.length > 0 && (
+            <div className="rounded-lg border border-warning/40 bg-[var(--state-warning-bg)] p-3 text-xs text-warning">
+              <h3 className="mb-1 text-xs font-medium">风险与数据披露</h3>
+              <ul className="list-disc space-y-1 pl-4">
+                {res.warnings.map((w) => (
+                  <li key={w}>{w}</li>
+                ))}
+              </ul>
+            </div>
+          )}
+          <div>
+            <h3 className="mb-2 text-xs font-medium text-muted-foreground">计算假设</h3>
+            {res?.assumptions && res.assumptions.length > 0 ? (
+              <ul className="list-disc space-y-1.5 pl-4 text-xs leading-5 text-foreground">
+                {res.assumptions.map((a) => (
+                  <li key={a}>{a}</li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-muted-foreground">暂无可用假设说明</p>
+            )}
+          </div>
+          {res?.coverage?.sources && res.coverage.sources.length > 0 && (
+            <div>
+              <h3 className="mb-2 text-xs font-medium text-muted-foreground">数据来源与覆盖</h3>
+              <ul className="divide-y rounded-lg border text-xs">
+                {res.coverage.sources.map((s) => (
+                  <li key={s.source_id} className="flex items-center justify-between gap-2 px-3 py-2">
+                    <span className="font-medium">{s.name}</span>
+                    <span className="num text-muted-foreground">
+                      {s.coverage_start && s.coverage_end ? `${s.coverage_start} ~ ${s.coverage_end}` : s.status}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </div>
+      ),
+      evidence: (
+        <div className="flex flex-col gap-1 text-xs text-muted-foreground">
+          <span className="font-mono">formula: {env?.formula ?? "plan-shock-v1"}</span>
+          <span className="font-mono">scope: {env?.data_scope ?? "unknown"}</span>
+          <span className="num">as_of: {env?.as_of ?? "—"} · state: {env?.state ?? "empty"}</span>
+        </div>
+      ),
+      actions: (
+        <div className="flex w-full items-center justify-between gap-2">
+          <span className="text-xs text-muted-foreground">只读试算，不修改账本与目标</span>
+          <Button size="sm" variant="outline" onClick={() => setDrill(null)}>
+            关闭
+          </Button>
+        </div>
+      ),
+    });
+  };
+
+  if (isEmpty) {
+    return (
+      <div className="flex flex-col gap-4">
+        <Card className="p-6" data-testid="shock-empty-state">
+          <EmptyState
+            variant="unavailable"
+            icon={ShieldAlert}
+            title="数据不足，无法计算现金流跑道"
+            description={
+              res?.unavailable_cause ??
+              "缺少可动用流动资产、刚性月支出或完整来源覆盖；云枢不会用假设或演示数字替你填空。"
+            }
+            actionLabel="切换到演示数据试算"
+            onAction={() => void setDataset("demo")}
+          />
+          <div className="mt-2 flex justify-center gap-2">
+            <Button size="xs" variant="ghost" onClick={openEvidenceSheet}>
+              <Info className="size-3.5" aria-hidden />
+              查看缺失原因与口径
+            </Button>
+          </div>
+        </Card>
+        <ChartDetailSheet
+          open={drill != null}
+          onClose={() => setDrill(null)}
+          title={drill?.title ?? ""}
+          subtitle={drill?.subtitle}
+          evidence={drill?.evidence}
+          actions={drill?.actions}
+        >
+          {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
+        </ChartDetailSheet>
+      </div>
+    );
+  }
+
+  const selectedCutItems = res.cuttable_list.filter((c) => c.selected);
+  const selectedCutMonthly = selectedCutItems.reduce((s, c) => s + c.monthly_minor, 0);
+  const totalCuttableMonthly = res.cuttable_list.reduce((s, c) => s + c.monthly_minor, 0);
+
+  const runwayTone =
+    res.runway_months == null
+      ? "positive"
+      : res.runway_months < 3
+        ? "negative"
+        : res.runway_months < 6
+          ? "warning"
+          : "positive";
+
+  const runwayBadgeText =
+    res.runway_months == null
+      ? "安全缓冲"
+      : res.runway_months === 0
+        ? "当即见底"
+        : res.runway_months < 3
+          ? "高风险"
+          : res.runway_months < 6
+            ? "需预案"
+            : "缓冲尚可";
+
+  const isZeroShock = incomeStopMonths === 0 && oneOffYuan === 0 && fixedCostPct === 0;
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="shock-runway-page">
+      {/* 顶部精简工具行（唯一 h1 归属顶栏，此处用 h2 + 紧凑演示胶囊 + 场景预设，不挤占首屏） */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <h2 className="text-base font-semibold">现金流跑道试算</h2>
+          {isDemoScope && (
+            <span
+              className="inline-flex h-6 items-center gap-1.5 rounded-full border border-warning/40 bg-[var(--state-warning-bg)] px-2.5 text-xs font-medium text-warning"
+              role="status"
+              data-testid="shock-demo-banner"
+            >
+              <FlaskConical className="size-3.5 shrink-0" aria-hidden />
+              演示数据 · 估算非真实账户
+            </span>
+          )}
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant={isZeroShock && cutCategories.length === 0 ? "secondary" : "outline"}
+            onClick={() => applyPreset("zero")}
+            data-testid="preset-zero"
+          >
+            零冲击
+          </Button>
+          <Button
+            size="sm"
+            variant={incomeStopMonths === 6 && oneOffYuan === 0 && fixedCostPct === 0 ? "secondary" : "outline"}
+            onClick={() => applyPreset("stop6")}
+            data-testid="preset-stop6"
+          >
+            收入中断 6 月
+          </Button>
+          <Button
+            size="sm"
+            variant={incomeStopMonths === 6 && oneOffYuan === 50000 && fixedCostPct === 15 ? "secondary" : "outline"}
+            onClick={() => applyPreset("severe")}
+            data-testid="preset-severe"
+          >
+            断收 6 月 + 5 万冲击
+          </Button>
+          <Button
+            size="sm"
+            variant="ghost"
+            onClick={() => applyPreset("zero")}
+            aria-label="重置全部参数"
+          >
+            <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden />
+            重置
+          </Button>
+        </div>
+      </div>
+
+      {/* 四张核心 KPI 卡：跑道月数 / 见底日期 / 月缺口 / 可动用资产（aria-live 播报试算结果变化） */}
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-live="polite" aria-atomic="false">
+        <KpiCard
+          label="现金流跑道"
+          icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
+          value={res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}
+          unit={res.runway_months != null ? "个月" : undefined}
+          badge={
+            <span
+              className={cn(
+                "inline-flex h-6 items-center gap-1 rounded-full px-2.5 text-xs font-medium",
+                runwayTone === "positive" && "bg-positive-bg text-positive",
+                runwayTone === "warning" && "bg-[var(--state-warning-bg)] text-warning",
+                runwayTone === "negative" && "bg-negative-bg text-negative",
+              )}
+            >
+              {runwayBadgeText}
+            </span>
+          }
+          conclusion={
+            res.depletion_note
+              ? res.depletion_note
+              : res.runway_months === 0
+                ? "可动用流动资产已被一次性冲击耗尽"
+                : `当前冲击下可支撑约 ${res.runway_months?.toFixed(1)} 个月`
+          }
+          footnote={
+            incomeStopMonths > 0
+              ? `前 ${incomeStopMonths} 个月按刚性月支出消耗，之后恢复收入与常规支出`
+              : "收入未中断，按常规收支差额评估"
+          }
+        />
+
+        <KpiCard
+          label="预计见底日期"
+          icon={<CalendarClock className="size-4" strokeWidth={1.75} aria-hidden />}
+          value={res.depletion_date ?? "24 月内无"}
+          badge={
+            res.depletion_date ? (
+              <Badge variant="outline" className="border-negative/40 text-negative">
+                有限跑道
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="border-positive/40 text-positive">
+                安全
+              </Badge>
+            )
+          }
+          conclusion={
+            res.depletion_date
+              ? `若不补充资金，预计 ${res.depletion_date} 现金流见底`
+              : (res.depletion_note ?? "24 个月内不会见底")
+          }
+          footnote={`锚定基准日 ${env?.as_of.slice(0, 10) ?? "—"} · Asia/Shanghai`}
+        />
+
+        <KpiCard
+          label="月缺口"
+          icon={<TrendingDown className="size-4" strokeWidth={1.75} aria-hidden />}
+          value={money(res.monthly_gap_minor)}
+          unit="/ 月"
+          badge={
+            res.monthly_gap_minor > 0 ? (
+              <Badge variant="outline" className="border-warning/40 text-warning">
+                净消耗
+              </Badge>
+            ) : (
+              <Badge variant="outline" className="border-positive/40 text-positive">
+                无缺口
+              </Badge>
+            )
+          }
+          conclusion={
+            incomeStopMonths > 0
+              ? `中断期按刚性月支出 ${money(res.rigid_monthly_minor)} 计算`
+              : res.monthly_gap_minor === 0
+                ? "收入覆盖支出与月供，无月度缺口"
+                : `恢复后每月净消耗 ${money(res.monthly_gap_minor)}`
+          }
+          footnote={
+            selectedCutItems.length > 0
+              ? `已勾选 ${selectedCutItems.length} 项削减（恢复后省 ${money(selectedCutMonthly)}/月）`
+              : "勾选下方可削减分类可降低恢复后月缺口"
+          }
+        />
+
+        <KpiCard
+          label="冲击后可动用资产"
+          icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
+          value={money(res.liquid_minor, "CNY", { whole: true })}
+          badge={
+            oneOffYuan > 0 ? (
+              <Badge variant="outline" className="num text-negative">
+                −{money(Math.round(oneOffYuan * 100), "CNY", { whole: true })}
+              </Badge>
+            ) : undefined
+          }
+          conclusion={`刚性月支出 ${money(res.rigid_monthly_minor)}/月${fixedCostPct > 0 ? `（含 +${fixedCostPct}%）` : ""}`}
+          footnote="仅计入可随时动用的流动资产，不含锁定与自用资产"
+        />
+      </div>
+
+      {/* 参数滑杆区 + 现金流跑道曲线 */}
+      <div className="grid gap-4 xl:grid-cols-5">
+        <Section
+          className="xl:col-span-2"
+          title="三项压力参数"
+          icon={SlidersHorizontal}
+          description="实时调用后端只读试算（plan-shock-v1），不持久化"
+          contentClassName="flex flex-col gap-5"
+        >
+          {/* 滑杆 1：收入中断 0–12 月 */}
+          <div className="flex flex-col gap-2">
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <label htmlFor="slider-income-stop" className="font-medium">
+                收入中断时长
+              </label>
+              <span className="num font-semibold" data-testid="val-income-stop">
+                {incomeStopMonths} 个月
+              </span>
+            </div>
+            <Slider
+              id="slider-income-stop"
+              value={[incomeStopMonths]}
+              min={0}
+              max={12}
+              step={1}
+              onValueChange={(v) => setIncomeStopMonths(v[0] ?? 0)}
+              aria-label="收入中断月数（0 到 12 个月）"
+            />
+            <div className="num flex justify-between text-[11px] text-muted-foreground">
+              <span>0 月（无中断）</span>
+              <span>6 月</span>
+              <span>12 月</span>
+            </div>
+          </div>
+
+          {/* 滑杆 2：一次性支出 0–200,000 元 */}
+          <div className="flex flex-col gap-2 border-t pt-4">
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <label htmlFor="slider-one-off" className="font-medium">
+                一次性大额支出
+              </label>
+              <span className="num font-semibold" data-testid="val-one-off">
+                {money(Math.round(oneOffYuan * 100), "CNY", { whole: true })}
+              </span>
+            </div>
+            <Slider
+              id="slider-one-off"
+              value={[oneOffYuan]}
+              min={0}
+              max={MAX_ONE_OFF_YUAN}
+              step={5000}
+              onValueChange={(v) => setOneOffYuan(v[0] ?? 0)}
+              aria-label="一次性支出（0 到 200,000 元）"
+            />
+            <div className="num flex justify-between text-[11px] text-muted-foreground">
+              <span>¥0</span>
+              <span>¥100,000</span>
+              <span>¥200,000</span>
+            </div>
+          </div>
+
+          {/* 滑杆 3：固定成本上涨 0–50% */}
+          <div className="flex flex-col gap-2 border-t pt-4">
+            <div className="flex items-baseline justify-between gap-2 text-sm">
+              <label htmlFor="slider-fixed-pct" className="font-medium">
+                固定成本上涨
+              </label>
+              <span className="num font-semibold" data-testid="val-fixed-pct">
+                +{fixedCostPct}%
+              </span>
+            </div>
+            <Slider
+              id="slider-fixed-pct"
+              value={[fixedCostPct]}
+              min={0}
+              max={50}
+              step={1}
+              onValueChange={(v) => setFixedCostPct(v[0] ?? 0)}
+              aria-label="固定成本上涨百分比（0 到 50%）"
+            />
+            <div className="num flex justify-between text-[11px] text-muted-foreground">
+              <span>0%</span>
+              <span>+25%</span>
+              <span>+50%</span>
+            </div>
+          </div>
+
+          <div className="rounded-lg border border-dashed bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+            <span className="font-medium text-foreground">当前组合：</span>
+            断收 <span className="num font-medium text-foreground">{incomeStopMonths}</span> 月 · 一次性{" "}
+            <span className="num font-medium text-foreground">{money(Math.round(oneOffYuan * 100), "CNY", { whole: true })}</span> · 刚性上浮{" "}
+            <span className="num font-medium text-foreground">+{fixedCostPct}%</span> · 勾选削减{" "}
+            <span className="num font-medium text-foreground">{selectedCutItems.length}</span> 项
+          </div>
+        </Section>
+
+        <Section
+          className="xl:col-span-3"
+          title="未来 24 个月可动用资产走势"
+          icon={ShieldAlert}
+          description="依据后端 runway 与刚性月支出绘制；收入恢复后若不再净消耗则保守持平，不假设额外结余或投资收益"
+          action={
+            <Button size="xs" variant="outline" onClick={openEvidenceSheet}>
+              查看假设与证据
+            </Button>
+          }
+        >
+          <ShockRunwayChart
+            result={res}
+            incomeStopMonths={incomeStopMonths}
+            height={250}
+            onSelectPoint={(pt) => {
+              const rows = buildShockTrajectory(res, incomeStopMonths).slice(0, 13);
+              setDrill({
+                title: `逐月余额推演 · ${pt.month === 0 ? "起始点" : `第 ${pt.month} 个月`}`,
+                subtitle: `当前节点余额 ${money(pt.liquid_minor, "CNY", { whole: true })} · 公式 ${env?.formula ?? "plan-shock-v1"}`,
+                body: (
+                  <div className="flex flex-col gap-3">
+                    <p className="text-xs text-muted-foreground">
+                      展示前 12 个月末的保守剩余流动资产（扣除一次性支出 {money(Math.round(oneOffYuan * 100), "CNY", { whole: true })}，中断期按刚性月支出 {money(res.rigid_monthly_minor)}/月）。
+                    </p>
+                    <div className="divide-y rounded-lg border text-sm">
+                      {rows.map((r) => (
+                        <div
+                          key={r.month}
+                          className={cn(
+                            "flex items-center justify-between px-3 py-2",
+                            r.month === pt.month && "bg-muted/60 font-medium",
+                          )}
+                        >
+                          <span className="num">{r.month === 0 ? "现在（M0）" : `第 ${r.month} 个月`}</span>
+                          <span className={cn("num", r.liquid_minor === 0 && "text-negative")}>
+                            {money(r.liquid_minor, "CNY", { whole: true })}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ),
+                evidence: (
+                  <p className="text-xs text-muted-foreground">
+                    PlannerEnvelope.PreviewShockRunway · {env?.data_scope} · 刚性支出 {money(res.rigid_monthly_minor)}/月
+                  </p>
+                ),
+                actions: (
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
+                      打开完整假设与来源
+                    </Button>
+                    <Button size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                      关闭
+                    </Button>
+                  </div>
+                ),
+              });
+            }}
+          />
+        </Section>
+      </div>
+
+      {/* 下半区：可削减清单（可勾选） + 可推迟目标与诚实披露 */}
+      <div className="grid gap-4 xl:grid-cols-2">
+        <Section
+          title="可削减支出清单"
+          icon={Scissors}
+          description="按近 6 个完整月已确认均值估算，勾选后重新向后端试算；中断期已停止非刚性支出，勾选主要改善恢复后现金流"
+          action={
+            <span className="num text-xs text-muted-foreground">
+              已选 <strong className="font-medium text-foreground">{selectedCutItems.length}</strong>/{res.cuttable_list.length} · 省{" "}
+              <strong className="font-medium text-positive">{money(selectedCutMonthly)}</strong>/月
+            </span>
+          }
+          contentClassName="flex flex-col gap-2"
+        >
+          {res.cuttable_list.length === 0 ? (
+            <EmptyState
+              variant="zero"
+              layout="compact"
+              title="暂无可削减分类"
+              description="近 6 个完整月里没有可识别的非刚性分类支出。"
+            />
+          ) : (
+            <>
+              <ul className="divide-y rounded-lg border" data-testid="cuttable-list">
+                {res.cuttable_list.map((item) => (
+                  <CuttableRow key={item.category} item={item} onToggle={() => toggleCut(item.category)} />
+                ))}
+              </ul>
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
+                <span className="num">全部可削减潜力合计 {money(totalCuttableMonthly)}/月（不保证每笔均可随时停掉）</span>
+                {selectedCutItems.length > 0 && (
+                  <Button size="xs" variant="ghost" onClick={() => setCutCategories([])}>
+                    清空勾选
+                  </Button>
+                )}
+              </div>
+            </>
+          )}
+        </Section>
+
+        <div className="flex flex-col gap-4">
+          <Section
+            title="可推迟目标"
+            icon={Target}
+            description="仅列出未设死线（date_flexibility ≠ fixed）且允许延后的目标，可在冲击期暂缓储蓄"
+            action={
+              <Button size="xs" variant="ghost" onClick={() => (location.hash = "/goals")}>
+                去目标页
+                <ChevronRight className="size-3.5" aria-hidden />
+              </Button>
+            }
+          >
+            {res.deferrable_goals.length === 0 ? (
+              <EmptyState
+                variant="zero"
+                layout="compact"
+                title="没有可推迟的目标"
+                description="当前全部目标都是固定死线，或尚未设置可延后月数。"
+              />
+            ) : (
+              <ul className="divide-y rounded-lg border" data-testid="deferrable-goals">
+                {res.deferrable_goals.map((name) => (
+                  <li key={name} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
+                    <span className="flex items-center gap-2 font-medium">
+                      <Target className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+                      {name}
+                    </span>
+                    <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+                      冲击期可暂缓
+                    </Badge>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </Section>
+
+          <Section
+            title="口径与覆盖摘要"
+            icon={Info}
+            description={`覆盖 ${res.coverage.covered_days} 天 · ${res.coverage.missing_ranges.length > 0 ? `存在 ${res.coverage.missing_ranges.length} 段来源缺口` : "近 6 个完整月回溯无缺口"}`}
+            action={
+              <Button size="xs" variant="outline" onClick={openEvidenceSheet}>
+                完整假设与证据（{res.assumptions.length}）
+              </Button>
+            }
+          >
+            <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
+              {res.assumptions.slice(0, 2).map((a) => (
+                <p key={a} className="leading-5">
+                  · {a}
+                </p>
+              ))}
+              {res.warnings.length > 0 && (
+                <p className="pt-1 text-warning">
+                  注：{res.warnings[0]}（其余披露见「完整假设与证据」）
+                </p>
+              )}
+            </div>
+          </Section>
+        </div>
+      </div>
+
+      <ChartDetailSheet
+        open={drill != null}
+        onClose={() => setDrill(null)}
+        title={drill?.title ?? ""}
+        subtitle={drill?.subtitle}
+        evidence={drill?.evidence}
+        actions={drill?.actions}
+      >
+        {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
+      </ChartDetailSheet>
+    </div>
+  );
+}
+
+function CuttableRow({ item, onToggle }: { item: Cuttable; onToggle: () => void }) {
+  const effectText = item.prevents_depletion
+    ? "勾选后可避免见底"
+    : item.runway_extension_months != null && item.runway_extension_months > 0
+      ? `跑道 +${item.runway_extension_months.toFixed(1)} 月`
+      : "恢复后减少月支出";
+
+  return (
+    <li>
+      <button
+        type="button"
+        role="checkbox"
+        aria-checked={item.selected}
+        onClick={onToggle}
+        data-testid={`cut-${item.category}`}
+        className={cn(
+          "flex w-full items-center justify-between gap-3 px-3.5 py-3 text-left transition-colors hover:bg-muted/50",
+          item.selected && "bg-muted/40",
+        )}
+      >
+        <span className="flex min-w-0 items-center gap-3">
+          <span
+            className={cn(
+              "grid size-4 shrink-0 place-items-center rounded border transition-colors",
+              item.selected
+                ? "border-primary bg-primary text-primary-foreground"
+                : "border-muted-foreground/40 bg-background",
+            )}
+            aria-hidden
+          >
+            {item.selected && <Check className="size-3" strokeWidth={2.5} />}
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate text-sm font-medium">{item.label}</span>
+            <span className="text-xs text-muted-foreground">{effectText}</span>
+          </span>
+        </span>
+        <span className="flex shrink-0 items-center gap-2">
+          {item.selected && (
+            <Badge variant="outline" className="border-positive/40 bg-positive-bg text-[11px] text-positive">
+              已计入削减
+            </Badge>
+          )}
+          <span className="num text-sm font-semibold">−{money(item.monthly_minor)}/月</span>
+        </span>
+      </button>
+    </li>
+  );
+}
