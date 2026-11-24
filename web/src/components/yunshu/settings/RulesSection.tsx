@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, ChevronDown, CircleHelp, Sparkles, Tags, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, CircleHelp, GitBranch, Tags, TriangleAlert, Undo2, X } from "lucide-react";
 import type { CategoryShare, EntryRow } from "@/mygo";
 import { deriveRules, SYSTEM_CATEGORIES } from "@/lib/derive/settings";
 import { money, mmdd } from "@/lib/format";
@@ -61,7 +61,7 @@ export function RulesSection({ rows, categories }: { rows: EntryRow[]; categorie
 
       {(suggestions.length > 0 || unresolved.length > 0) && (
         <div className="flex flex-col gap-2">
-          <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><Sparkles className="size-3.5" strokeWidth={1.75} aria-hidden />建议（按商户名推断，未生效）</h3>
+          <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground"><GitBranch className="size-3.5" strokeWidth={1.75} aria-hidden />建议（按商户名推断，未生效）</h3>
           <ul className="flex flex-col gap-2">
             {suggestions.map((s) => {
               const d = decided[s.merchant];

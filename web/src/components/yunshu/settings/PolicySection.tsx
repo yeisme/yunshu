@@ -1,12 +1,16 @@
-import { CircleCheck, CircleHelp, Clock, Coins, Layers, Monitor, Moon, Palette, Scale, Sun, Timer } from "lucide-react";
+import { useState } from "react";
+import { ChevronDown, ChevronUp, CircleCheck, CircleHelp, Clock, Coins, Layers, Monitor, Moon, Palette, Scale, Sun, Timer } from "lucide-react";
 import type { TodayData } from "@/mygo";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
+import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Section } from "@/components/yunshu/Section";
+import { cn } from "@/lib/utils";
 
-/** 口径六条：界面上每个数字都按这六条算，不可改。例子用当前数据集的真数。 */
+/** 口径六条：默认收起，按需展开；界面上每个数字都按这六条算，不可改。 */
 export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }) {
+  const [expanded, setExpanded] = useState(false);
   const rules = [
     { icon: CircleCheck, title: "只算已确认", body: `待确认${d && d.pending.count ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ""}、不计入、未来日期的账，一律不进合计` },
     { icon: Coins, title: "金额用整数「分」存", body: "只在显示时转元；浮点会毁账本" },
@@ -20,20 +24,56 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
     },
   ];
   return (
-    <Section title="口径" icon={Scale} description="界面上每个数字都按这六条算，不可改">
-      <ol className="grid gap-3 sm:grid-cols-2">
-        {rules.map((r, i) => (
-          <li key={r.title} className="flex gap-3 rounded-lg border p-3">
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
-              <r.icon className="size-4" strokeWidth={1.75} aria-hidden />
-            </span>
-            <div className="flex min-w-0 flex-col gap-0.5">
-              <span className="text-sm font-semibold"><span className="num mr-1 text-muted-foreground">{i + 1}</span>{r.title}</span>
-              <span className="text-xs leading-5 text-muted-foreground">{r.body}</span>
-            </div>
-          </li>
-        ))}
-      </ol>
+    <Section
+      title="口径说明"
+      icon={Scale}
+      className={cn(!expanded && "gap-3 py-4")}
+      description="界面上每个数字都按这六条算，不可改"
+      action={
+        <Button
+          size="xs"
+          variant="outline"
+          aria-expanded={expanded}
+          aria-controls="settings-policy-list"
+          data-testid="toggle-policy-section"
+          onClick={() => setExpanded((v) => !v)}
+        >
+          {expanded ? (
+            <>
+              <ChevronUp className="size-3.5" aria-hidden />
+              收起
+            </>
+          ) : (
+            <>
+              <ChevronDown className="size-3.5" aria-hidden />
+              展开（{rules.length} 条）
+            </>
+          )}
+        </Button>
+      }
+    >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {expanded ? `已展开全部 ${rules.length} 条口径说明` : `口径说明已收起，共 ${rules.length} 条规则`}
+      </div>
+      {!expanded ? (
+        <p className="num text-xs text-muted-foreground" data-testid="policy-collapsed-summary">
+          只算已确认（本月 {d?.mtd.total_minor != null ? money(d.mtd.total_minor) : "—"}） · 待确认 {d?.pending.count ?? 0} 笔不计入 · 整数分 · 北京时间截至 {timeHM(asOf)}
+        </p>
+      ) : (
+        <ol id="settings-policy-list" className="grid gap-3 sm:grid-cols-2">
+          {rules.map((r, i) => (
+            <li key={r.title} className="flex gap-3 rounded-lg border p-3">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
+                <r.icon className="size-4" strokeWidth={1.75} aria-hidden />
+              </span>
+              <div className="flex min-w-0 flex-col gap-0.5">
+                <span className="text-sm font-semibold"><span className="num mr-1 text-muted-foreground">{i + 1}</span>{r.title}</span>
+                <span className="text-xs leading-5 text-muted-foreground">{r.body}</span>
+              </div>
+            </li>
+          ))}
+        </ol>
+      )}
     </Section>
   );
 }

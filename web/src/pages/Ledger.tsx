@@ -6,6 +6,7 @@ import { isPreview } from "@/lib/mygo-preview";
 import { money, mmdd } from "@/lib/format";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Section } from "@/components/yunshu/Section";
 import { KpiCard } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
@@ -125,8 +126,9 @@ export default function LedgerPage() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-3">
+      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="ledger-kpi-grid">
         <KpiCard
+          className="p-4 sm:col-span-2 sm:p-5 xl:col-span-1"
           label="近 30 天已确认"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(daily.total)}
@@ -144,6 +146,7 @@ export default function LedgerPage() {
           footnote={`${mmdd(daily.days[0]?.date ?? asOf)} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
         />
         <KpiCard
+          className="p-4 sm:p-5"
           label="待确认"
           icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${pending.length}`}
@@ -152,6 +155,7 @@ export default function LedgerPage() {
           footnote="确认后才进合计；点表格或待确认行看原因"
         />
         <KpiCard
+          className="p-4 sm:p-5"
           label="不计入"
           icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${excluded.length}`}
@@ -251,13 +255,40 @@ export default function LedgerPage() {
   );
 }
 
-/** 默认折叠的待确认摘要：首屏只展前 3 条，提供键盘可达的展开/收起与 aria-live 播报（UI-BEAUTY-V1 §B Ledger）。 */
+const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
+  { key: "missing_evidence", label: "缺证据" },
+  { key: "amount_inferred", label: "金额推断" },
+  { key: "source_conflict", label: "来源冲突" },
+  { key: "duplicate_candidate", label: "疑似重复" },
+];
+
+/** 默认折叠的待确认摘要：首屏只展前 3 条；展开态提供按原因筛选下拉与 aria-live 播报（UI-BEAUTY-V1 §B Ledger）。 */
 function PendingQueue({ rows, onSelectRow }: { rows: EntryRow[]; onSelectRow: (row: EntryRow) => void }) {
   const [expanded, setExpanded] = useState(false);
+  const [reasonFilter, setReasonFilter] = useState<string>("all");
   if (!rows.length) return null;
   const total = rows.reduce((sum, row) => sum + row.amount_minor, 0);
-  const visible = expanded ? rows : rows.slice(0, PENDING_PREVIEW_COUNT);
+  const countByKey = rows.reduce<Record<string, number>>((acc, row) => {
+    const key = row.pending_reason ?? "other";
+    acc[key] = (acc[key] ?? 0) + 1;
+    return acc;
+  }, {});
+  const extraReasons = Object.keys(countByKey).filter(
+    (k) => !FILTER_REASON_OPTIONS.some((opt) => opt.key === k),
+  );
+  const filterOptions = [
+    ...FILTER_REASON_OPTIONS,
+    ...extraReasons.map((key) => ({ key, label: pendingReason(key === "other" ? null : key) })),
+  ];
+  const filteredRows =
+    expanded && reasonFilter !== "all"
+      ? rows.filter((row) => (row.pending_reason ?? "other") === reasonFilter)
+      : rows;
+  const filteredTotal = filteredRows.reduce((sum, row) => sum + row.amount_minor, 0);
+  const visible = expanded ? filteredRows : rows.slice(0, PENDING_PREVIEW_COUNT);
   const canToggle = rows.length > PENDING_PREVIEW_COUNT;
+  const activeOptionLabel = filterOptions.find((o) => o.key === reasonFilter)?.label ?? "全部原因";
+
   const reasonCounts = rows.reduce<Record<string, number>>((acc, row) => {
     const label = pendingReason(row.pending_reason);
     acc[label] = (acc[label] ?? 0) + 1;
@@ -278,7 +309,12 @@ function PendingQueue({ rows, onSelectRow }: { rows: EntryRow[]; onSelectRow: (r
             aria-expanded={expanded}
             aria-controls="ledger-pending-list"
             data-testid="toggle-pending-queue"
-            onClick={() => setExpanded((v) => !v)}
+            onClick={() =>
+              setExpanded((v) => {
+                if (v) setReasonFilter("all");
+                return !v;
+              })
+            }
           >
             {expanded ? (
               <>
@@ -298,43 +334,82 @@ function PendingQueue({ rows, onSelectRow }: { rows: EntryRow[]; onSelectRow: (r
     >
       <div className="sr-only" aria-live="polite" aria-atomic="true">
         {expanded
-          ? `已展开全部 ${rows.length} 笔待确认账目，合计 ${money(total)}`
+          ? reasonFilter === "all"
+            ? `已展开全部 ${rows.length} 笔待确认账目，合计 ${money(total)}`
+            : `已按原因筛选「${activeOptionLabel}」，显示 ${filteredRows.length} 笔，合计 ${money(filteredTotal)}`
           : `已收起待确认队列，当前显示前 ${visible.length} 笔，共 ${rows.length} 笔`}
       </div>
-      {expanded && reasonSummary.length > 0 && (
-        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
-          <span className="font-medium text-foreground">按原因分布：</span>
-          {reasonSummary.map(([label, count]) => (
-            <span key={label} className="num">
-              {label} {count} 笔
-            </span>
-          ))}
+      {expanded && (
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-medium text-foreground">按原因分布：</span>
+            {reasonSummary.map(([label, count]) => (
+              <span key={label} className="num">
+                {label} {count} 笔
+              </span>
+            ))}
+          </div>
+          <div className="flex items-center gap-2">
+            <label htmlFor="ledger-pending-reason-filter" className="whitespace-nowrap text-xs text-muted-foreground">
+              按原因筛选
+            </label>
+            <Select value={reasonFilter} onValueChange={setReasonFilter}>
+              <SelectTrigger
+                id="ledger-pending-reason-filter"
+                size="sm"
+                aria-label="按原因筛选"
+                data-testid="pending-reason-filter"
+                className="h-8 min-w-36 bg-card text-xs text-foreground"
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent align="end">
+                <SelectItem value="all" className="num text-xs">
+                  全部原因（{rows.length}）
+                </SelectItem>
+                {filterOptions.map((opt) => (
+                  <SelectItem key={opt.key} value={opt.key} className="num text-xs">
+                    {opt.label}（{countByKey[opt.key] ?? 0}）
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          </div>
         </div>
       )}
       <div
         id="ledger-pending-list"
         className={expanded ? "max-h-[420px] divide-y divide-border/70 overflow-y-auto pr-1" : "divide-y divide-border/70"}
       >
-        {visible.map((row) => (
-          <button
-            type="button"
-            key={row.entry_id}
-            onClick={() => onSelectRow(row)}
-            className="today-entry-row flex min-h-11 w-full flex-wrap items-center gap-2.5 px-1.5 py-2 text-left"
-          >
-            <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
-            <div className="min-w-36 flex-1">
-              <div className="flex items-center gap-2">
-                <span className="truncate text-sm font-medium">{row.merchant_name ?? "未知商户"}</span>
-                <StatusBadge status="pending" reason={row.pending_reason} compact />
+        {visible.length === 0 ? (
+          <div className="flex items-center justify-between gap-3 py-4 text-xs text-muted-foreground">
+            <span>「{activeOptionLabel}」下暂无待确认账目。</span>
+            <Button size="xs" variant="outline" onClick={() => setReasonFilter("all")}>
+              查看全部原因
+            </Button>
+          </div>
+        ) : (
+          visible.map((row) => (
+            <button
+              type="button"
+              key={row.entry_id}
+              onClick={() => onSelectRow(row)}
+              className="today-entry-row flex min-h-11 w-full flex-wrap items-center gap-2.5 px-1.5 py-2 text-left"
+            >
+              <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
+              <div className="min-w-36 flex-1">
+                <div className="flex items-center gap-2">
+                  <span className="truncate text-sm font-medium">{row.merchant_name ?? "未知商户"}</span>
+                  <StatusBadge status="pending" reason={row.pending_reason} compact />
+                </div>
+                <p className="num mt-0.5 text-xs text-muted-foreground">
+                  {mmdd(row.business_date)} · {row.category_name} · {pendingReason(row.pending_reason)}
+                </p>
               </div>
-              <p className="num mt-0.5 text-xs text-muted-foreground">
-                {mmdd(row.business_date)} · {row.category_name} · {pendingReason(row.pending_reason)}
-              </p>
-            </div>
-            <span className="num text-sm font-medium text-muted-foreground">{money(row.amount_minor, row.currency)}</span>
-          </button>
-        ))}
+              <span className="num text-sm font-medium text-muted-foreground">{money(row.amount_minor, row.currency)}</span>
+            </button>
+          ))
+        )}
       </div>
       {canToggle && !expanded && (
         <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
