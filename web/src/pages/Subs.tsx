@@ -219,7 +219,7 @@ export default function SubsPage() {
       unknown: fcSubs.predicted_minor === 0,
       primary: true,
       badge: <Badge variant="outline" className="h-5 px-1.5 text-xs text-muted-foreground">不计入合计</Badge>,
-      summary: fcSubs.prev_actual_minor > 0 ? `对照实扣 ${money(fcSubs.prev_actual_minor)}` : "近 30 天无扣费",
+      summary: fcSubs.prev_actual_minor > 0 ? `实扣 ${money(fcSubs.prev_actual_minor)}` : "近 30 天无扣费",
     },
     {
       label: "试用将转正",
@@ -243,7 +243,7 @@ export default function SubsPage() {
       badge: afterCancel.length
         ? <span className="inline-flex h-5 items-center gap-1 rounded-full bg-negative-bg px-1.5 text-xs font-medium text-negative"><OctagonAlert className="size-3" strokeWidth={1.75} aria-hidden />紧急</span>
         : undefined,
-      summary: afterCancel[0] ? `${afterCancel[0].s.merchant_name} ${mmdd(afterCancel[0].c.date)} ${money(afterCancel[0].c.amount_minor)}` : "无退订后扣费",
+      summary: afterCancel[0] ? `${afterCancel[0].s.merchant_name} ${mmdd(afterCancel[0].c.date)} ${money(afterCancel[0].c.amount_minor, "CNY", { whole: true })}` : "无退订后扣费",
     },
     {
       label: "涨价",
@@ -252,20 +252,20 @@ export default function SubsPage() {
       unit: "项",
       unknown: false,
       primary: false,
-      badge: ups.length ? <span className="num text-xs font-medium text-negative">每年多 {money(yearlyMore)}</span> : undefined,
-      summary: ups[0] ? `${ups[0].s.merchant_name} ${mmdd(ups[0].p.date)} 起 ${money(ups[0].p.from_minor)} → ${money(ups[0].p.to_minor)}` : "未观察到涨价",
+      badge: ups.length ? <span className="num text-xs font-medium text-negative">每年多 {money(yearlyMore, "CNY", { whole: true })}</span> : undefined,
+      summary: ups[0] ? `${ups[0].s.merchant_name} ${mmdd(ups[0].p.date)} +${(((ups[0].p.to_minor - ups[0].p.from_minor) / ups[0].p.from_minor) * 100).toFixed(1)}%` : "未观察到涨价",
     },
   ];
 
   return (
-    <div className="grid gap-3" data-testid="subs-page">
+    <div className="grid gap-2" data-testid="subs-page">
       {/* 首屏紧凑顶部：左侧 2×2 两行紧凑 KPI 卡，右侧置顶「这几天要你决定的」 */}
-      <div className="grid items-stretch gap-3 lg:grid-cols-[minmax(0,1.15fr)_minmax(0,1fr)]" data-testid="subs-top-hero">
-        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2" data-testid="subs-kpi-grid">
+      <div className="grid items-stretch gap-2 lg:grid-cols-[minmax(0,1.22fr)_minmax(0,1fr)]" data-testid="subs-top-hero">
+        <div className="grid grid-cols-1 gap-1.5 sm:grid-cols-2" data-testid="subs-kpi-grid">
           {compactKpis.map((k) => {
             const Icon = k.icon;
             return (
-              <Card key={k.label} className="gap-1.5 px-3.5 py-2.5">
+              <Card key={k.label} className="gap-0.5 px-3 py-1.5">
                 <div className="flex items-center justify-between gap-2">
                   <span className="flex min-w-0 items-center gap-1.5 truncate text-xs text-muted-foreground">
                     <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
@@ -274,7 +274,7 @@ export default function SubsPage() {
                   {k.badge && <span className="shrink-0">{k.badge}</span>}
                 </div>
                 <div className="flex items-baseline justify-between gap-2">
-                  <div className={cn("num flex shrink-0 items-baseline gap-1 font-semibold tracking-tight leading-none", k.primary ? "text-2xl" : "text-xl", k.unknown && "text-muted-foreground")}>
+                  <div className={cn("num flex shrink-0 items-baseline gap-1 font-semibold tracking-tight leading-none", k.primary ? "text-xl sm:text-2xl" : "text-xl", k.unknown && "text-muted-foreground")}>
                     {k.value}
                     {k.unit && <span className="text-xs font-normal text-muted-foreground">{k.unit}</span>}
                   </div>
@@ -290,8 +290,8 @@ export default function SubsPage() {
         <Section
           title="这几天要你决定的"
           icon={BellRing}
-          className="gap-2 py-3 [--card-spacing:0.875rem]"
-          contentClassName="flex flex-col gap-1.5"
+          className="gap-1 py-2 [--card-spacing:0.875rem]"
+          contentClassName="flex flex-col gap-0.5"
           action={
             reminders.length > 3 ? (
               <Button
@@ -322,33 +322,33 @@ export default function SubsPage() {
             {remindersExpanded ? `已展开全部 ${reminders.length} 项待决定订阅` : `当前显示置顶 ${visibleReminders.length} 项待决定订阅`}
           </div>
           {reminders.length === 0 ? (
-            <p className="py-2 text-xs text-muted-foreground">最近没有试用转正、手动续费或涨价需要处理。</p>
+            <p className="py-1.5 text-xs text-muted-foreground">最近没有试用转正、手动续费或涨价需要处理。</p>
           ) : (
             <ul id="subs-reminders-list" className="flex flex-col divide-y divide-border/80">
               {visibleReminders.map(({ s, f }) => {
                 const d = daysBetween(asOf, f.date);
                 const what =
-                  f.kind === "trial_convert" ? `试用转正后 ${money(f.amount_minor)}/月（${mmdd(s.trial_until ?? "")} 前可退）`
-                  : f.kind === "manual" ? `手动续 ${money(f.amount_minor)}`
-                  : f.kind === "after_cancel" ? `已退仍扣 ${money(f.amount_minor)}`
+                  f.kind === "trial_convert" ? `${mmdd(s.trial_until ?? "")} 前可退 · 转正 ${money(f.amount_minor, "CNY", { whole: true })}/月`
+                  : f.kind === "manual" ? `手动续 ${money(f.amount_minor, "CNY", { whole: true })}`
+                  : f.kind === "after_cancel" ? `已退仍扣 ${money(f.amount_minor, "CNY", { whole: true })}`
                   : f.kind === "variable" ? "固定账单 · 金额不定"
-                  : f.price_up ? `涨价首期 ${money(f.amount_minor)}（原 ${money(s.price_minor)}）`
-                  : `自动续费 ${money(f.amount_minor)}`;
+                  : f.price_up ? `涨价首期 ${money(f.amount_minor, "CNY", { whole: true })}（原 ${money(s.price_minor, "CNY", { whole: true })}）`
+                  : `自动续费 ${money(f.amount_minor, "CNY", { whole: true })}`;
                 return (
                   <li key={`${s.subscription_id}-${f.date}`} className="first:pt-0 last:pb-0">
                     <button
                       type="button"
                       onClick={() => openSubDrill(s)}
-                      className="today-entry-row flex min-h-9 w-full items-center gap-2.5 px-1 py-1 text-left"
+                      className="today-entry-row flex min-h-8 w-full items-center gap-2 px-1 py-0.5 text-left"
                     >
                       <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
                       <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="flex items-center gap-1.5 text-xs font-medium">
+                        <span className="flex items-center gap-1.5 text-xs font-medium leading-4">
                           <span className="num truncate">{s.merchant_name} · {mmdd(f.date)}</span>
                           <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
                         </span>
-                        <span className="num truncate text-xs text-muted-foreground">
-                          {what}{s.declared ? " · 演示" : ""}
+                        <span className="num truncate text-xs leading-4 text-muted-foreground">
+                          {what}
                         </span>
                       </div>
                       <span className={cn("num shrink-0 rounded-full px-2 py-0.5 text-xs font-medium", d <= 3 ? "bg-[var(--state-warning-bg)] text-warning" : "bg-muted text-muted-foreground")}>
@@ -370,33 +370,47 @@ export default function SubsPage() {
       )}
 
       <Section
-        title="生命周期"
+        title={
+          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+            <span>生命周期</span>
+            <span className="num text-xs font-normal text-muted-foreground">
+              {from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细
+            </span>
+          </span>
+        }
         icon={ChartGantt}
-        className="gap-2.5 py-4"
-        description={`${from.slice(0, 7)} 至 ${rangeEnd.slice(0, 7)} · 今天左边是已发生，右边是预计（不计入） · 点一行看单个订阅`}
+        className="gap-1 py-2 [--card-spacing:0.875rem]"
         action={
-          <ToggleGroup type="single" size="sm" variant="outline" value={kind} onValueChange={(v) => v && (setKind(v as Kind), setSelected(null))} aria-label="订阅还是固定账单">
-            <ToggleGroupItem value="subscription"><Repeat className="size-4" strokeWidth={1.75} aria-hidden />订阅 <span className="num text-xs text-muted-foreground">{subsOnly.length}</span></ToggleGroupItem>
-            <ToggleGroupItem value="bill"><Receipt className="size-4" strokeWidth={1.75} aria-hidden />固定账单 <span className="num text-xs text-muted-foreground">{bills.length}</span></ToggleGroupItem>
-            <ToggleGroupItem value="all"><Rows3 className="size-4" strokeWidth={1.75} aria-hidden />全部</ToggleGroupItem>
+          <ToggleGroup type="single" size="sm" variant="outline" value={kind} onValueChange={(v) => v && (setKind(v as Kind), setSelected(null))} aria-label="订阅还是固定账单" className="[&_[data-slot=toggle-group-item]]:h-7 [&_[data-slot=toggle-group-item]]:text-xs">
+            <ToggleGroupItem value="subscription"><Repeat className="size-3.5" strokeWidth={1.75} aria-hidden />订阅 <span className="num text-xs text-muted-foreground">{subsOnly.length}</span></ToggleGroupItem>
+            <ToggleGroupItem value="bill"><Receipt className="size-3.5" strokeWidth={1.75} aria-hidden />固定账单 <span className="num text-xs text-muted-foreground">{bills.length}</span></ToggleGroupItem>
+            <ToggleGroupItem value="all"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden />全部</ToggleGroupItem>
           </ToggleGroup>
         }
-        contentClassName="flex flex-col gap-2.5"
+        contentClassName="flex flex-col gap-1"
       >
-        <ToggleGroup type="single" size="sm" variant="outline" value={flag} onValueChange={(v) => v && (setFlag(v as Flag), setSelected(null))} aria-label="按状态筛选" className="flex-wrap justify-start">
-          <ToggleGroupItem value="any"><Rows3 className="size-4" strokeWidth={1.75} aria-hidden />全部 <span className="num text-xs">{ofKind.length}</span></ToggleGroupItem>
-          <ToggleGroupItem value="trial" disabled={!count("trial")}><Hourglass className="size-4" strokeWidth={1.75} aria-hidden />试用中 <span className="num text-xs">{count("trial")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="after_cancel" disabled={!count("after_cancel")}><OctagonAlert className="size-4" strokeWidth={1.75} aria-hidden />已退仍扣 <span className="num text-xs">{count("after_cancel")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="price_up" disabled={!count("price_up")}><TrendingUp className="size-4" strokeWidth={1.75} aria-hidden />涨价 <span className="num text-xs">{count("price_up")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="manual" disabled={!count("manual")}><CalendarClock className="size-4" strokeWidth={1.75} aria-hidden />需手动续 <span className="num text-xs">{count("manual")}</span></ToggleGroupItem>
-          <ToggleGroupItem value="unknown" disabled={!count("unknown")}><CircleHelp className="size-4" strokeWidth={1.75} aria-hidden />周期未知 <span className="num text-xs">{count("unknown")}</span></ToggleGroupItem>
+        <ToggleGroup
+          type="single"
+          size="sm"
+          variant="outline"
+          value={flag}
+          onValueChange={(v) => v && (setFlag(v as Flag), setSelected(null))}
+          aria-label="按状态筛选"
+          className="flex-wrap justify-start [&_[data-slot=toggle-group-item]]:h-7 [&_[data-slot=toggle-group-item]]:text-xs"
+        >
+          <ToggleGroupItem value="any"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden />全部 <span className="num text-xs">{ofKind.length}</span></ToggleGroupItem>
+          <ToggleGroupItem value="trial" disabled={!count("trial")}><Hourglass className="size-3.5" strokeWidth={1.75} aria-hidden />试用中 <span className="num text-xs">{count("trial")}</span></ToggleGroupItem>
+          <ToggleGroupItem value="after_cancel" disabled={!count("after_cancel")}><OctagonAlert className="size-3.5" strokeWidth={1.75} aria-hidden />已退仍扣 <span className="num text-xs">{count("after_cancel")}</span></ToggleGroupItem>
+          <ToggleGroupItem value="price_up" disabled={!count("price_up")}><TrendingUp className="size-3.5" strokeWidth={1.75} aria-hidden />涨价 <span className="num text-xs">{count("price_up")}</span></ToggleGroupItem>
+          <ToggleGroupItem value="manual" disabled={!count("manual")}><CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden />需手动续 <span className="num text-xs">{count("manual")}</span></ToggleGroupItem>
+          <ToggleGroupItem value="unknown" disabled={!count("unknown")}><CircleHelp className="size-3.5" strokeWidth={1.75} aria-hidden />周期未知 <span className="num text-xs">{count("unknown")}</span></ToggleGroupItem>
         </ToggleGroup>
         {rows.length === 0 ? (
           <EmptyState variant="zero" layout="compact" title="没有符合条件的订阅" description="换个筛选；订阅要至少两期相邻扣费才认得出周期。" />
         ) : (
           <div
             data-testid="subs-gantt-compact"
-            className="[&_[role=option]]:h-11 [&_[role=option]]:min-h-11 [&_[role=option]]:py-1 [&_[role=option]_.text-sm]:leading-[18px] [&_[role=option]_.text-xs]:leading-[15px]"
+            className="[&>div]:gap-1 [&_[role=option]]:h-11 [&_[role=option]]:min-h-11 [&_[role=option]]:py-1 [&_[role=option]_.text-sm]:leading-[18px] [&_[role=option]_.text-xs]:leading-[15px]"
           >
             <LifecycleGantt
               subs={rows}
