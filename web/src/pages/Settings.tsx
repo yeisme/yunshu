@@ -9,6 +9,8 @@ import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { AppearanceSection, PolicySection } from "@/components/yunshu/settings/PolicySection";
+import { ExportSection } from "@/components/yunshu/settings/ExportSection";
+import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { Button } from "@/components/ui/button";
 
@@ -23,7 +25,7 @@ const SOURCE_GROUPS = {
  */
 export default function SettingsPage() {
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
-  const { version } = useWorkspace();
+  const { info, version } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
@@ -164,6 +166,16 @@ export default function SettingsPage() {
           <CoverageSection categories={d.categories} />
           <PolicySection d={d} asOf={asOf} />
           <AppearanceSection />
+          {entries.data ? (
+            <ExportSection
+              rows={rows}
+              asOf={asOf}
+              categories={d.categories}
+              sources={d.source_coverage.sources}
+              dataset={info?.dataset}
+            />
+          ) : !entries.error && <Skeleton className="h-64" />}
+          <BackupSection dataset={info?.dataset} asOf={asOf} />
         </div>
       </div>
 
