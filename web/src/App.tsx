@@ -168,7 +168,7 @@ function AppearanceMenu() {
             </div>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[10px] leading-none text-muted-foreground"
+              className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
             >
               ⌘⇧L
             </kbd>
@@ -342,7 +342,7 @@ function ThemeStatusLive() {
             <span>{toast.message}</span>
             <kbd
               aria-hidden="true"
-              className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[10px] leading-none text-muted-foreground"
+              className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
             >
               ⌘⇧L
             </kbd>

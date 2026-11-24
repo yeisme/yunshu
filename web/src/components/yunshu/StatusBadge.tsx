@@ -7,7 +7,6 @@ import {
   Clock,
   ClockAlert,
   Hourglass,
-  Loader,
   PieChart,
   TriangleAlert,
   type LucideIcon,
@@ -47,8 +46,8 @@ const SPEC: Record<BadgeStatus, StatusSpec> = {
   empty: { label: "暂无记录", icon: CircleDashed, cls: "text-muted-foreground bg-neutral-bg border" },
   partial: { label: "部分数据", icon: PieChart, cls: "text-warning bg-warning-bg" },
   error: { label: "读取失败", icon: TriangleAlert, cls: "text-negative bg-negative-bg", alert: true },
-  // —— 异步流程五态 ——
-  running: { label: "处理中", icon: Loader, cls: "text-info-text bg-info-bg", spin: true },
+  // —— 异步流程五态（静态图标，禁用加载转圈） ——
+  running: { label: "处理中", icon: Clock, cls: "text-info-text bg-info-bg" },
   awaiting: { label: "待人工确认", icon: Hourglass, cls: "text-warning bg-warning-bg border border-warning/35" },
   awaiting_human: { label: "待人工确认", icon: Hourglass, cls: "text-warning bg-warning-bg border border-warning/35" },
   done: { label: "已完成", icon: CheckCheck, cls: "text-positive bg-positive-bg" },
@@ -89,7 +88,7 @@ export function StatusBadge({ status, reason, label, compact, live = false, clas
       title={text}
       {...liveProps}
     >
-      <s.icon className={cn("size-3.5 shrink-0", s.spin && "motion-safe:animate-spin")} strokeWidth={1.75} aria-hidden="true" />
+      <s.icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
       {compact ? <span className="sr-only">{text}</span> : <span>{text}</span>}
     </span>
   );

@@ -16,7 +16,7 @@ import {
   Timer,
 } from "lucide-react";
 import type { TodayData } from "@/mygo";
-import { useTheme, type ThemeChoice } from "@/lib/theme";
+import { ACCENT_PRESETS, useTheme, type ThemeChoice } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -30,20 +30,22 @@ export interface AccentOption {
   aliases?: readonly string[];
 }
 
-const DEFAULT_ACCENT: AccentOption = {
-  key: "blue",
-  label: "系统蓝",
-  token: "var(--accent-preset-blue, var(--state-info))",
-  aliases: ["default", "system", "system-blue"],
+const ACCENT_ALIASES: Record<string, readonly string[]> = {
+  blue: ["default", "system", "system-blue"],
+  cyan: ["teal", "sky"],
+  green: ["emerald"],
+  amber: ["orange", "warm"],
+  purple: ["indigo", "violet"],
 };
 
-export const ACCENT_OPTIONS: readonly AccentOption[] = [
-  DEFAULT_ACCENT,
-  { key: "cyan", label: "青", token: "var(--accent-preset-cyan, var(--series-5))", aliases: ["teal", "sky"] },
-  { key: "green", label: "绿", token: "var(--accent-preset-green, var(--state-positive))", aliases: ["emerald"] },
-  { key: "amber", label: "橙", token: "var(--accent-preset-amber, var(--state-warning))", aliases: ["orange", "warm"] },
-  { key: "purple", label: "紫", token: "var(--accent-preset-purple, var(--brand-swatch-3))", aliases: ["indigo", "violet"] },
-] as const;
+export const ACCENT_OPTIONS: readonly AccentOption[] = ACCENT_PRESETS.map((preset) => ({
+  key: preset.id,
+  label: preset.label,
+  token: preset.token,
+  aliases: ACCENT_ALIASES[preset.id],
+}));
+
+const DEFAULT_ACCENT: AccentOption = ACCENT_OPTIONS[0]!;
 
 export const DENSITY_OPTIONS: readonly { key: DensityChoice; label: string; hint: string }[] = [
   { key: "comfortable", label: "舒适", hint: "24px · 标准" },

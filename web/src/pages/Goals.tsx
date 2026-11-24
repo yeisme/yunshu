@@ -31,13 +31,12 @@ import {
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { daysBetween, money, percent } from "@/lib/format";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
 import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgressRing";
-import { LoadError } from "@/components/yunshu/EmptyState";
+import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Section } from "@/components/yunshu/Section";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
@@ -117,7 +116,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
         (env) => {
           if (!alive) return;
           if (env.error || !env.data) {
-            setCoordErr(env.error?.message ?? "统筹试算失败");
+            setCoordErr(formatUserError(env.error?.message, "多目标统筹试算").inlineText);
             setResult(null);
           } else {
             setCoordErr(null);
@@ -126,7 +125,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
         },
         (e: unknown) => {
           if (!alive) return;
-          setCoordErr(e instanceof Error ? e.message : String(e));
+          setCoordErr(formatUserError(e, "多目标统筹试算").inlineText);
           setResult(null);
         },
       );
@@ -173,7 +172,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               {tier.label}
             </span>
           )}
-          <Button size="xs" variant="ghost" onClick={reset} aria-label="重置多目标统筹试算">
+          <Button size="sm" variant="ghost" onClick={reset} aria-label="重置多目标统筹试算">
             <RotateCcw className="size-3.5" aria-hidden />
             重置
           </Button>
@@ -412,26 +411,24 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
   return (
-    <Card className="gap-5">
-      <CardHeader className="gap-2">
-        <div className="flex items-start justify-between gap-3">
-          <CardTitle className="flex items-center gap-2.5 text-base font-semibold">
-            <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-              <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+    <article className="flex flex-col gap-4 border-r border-b border-border p-6">
+      <div className="flex items-start justify-between gap-3">
+        <div className="flex items-center gap-2.5 text-base font-semibold">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+            <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+          </span>
+          <span className="flex flex-col">
+            {g.name}
+            <span className="text-xs font-normal text-muted-foreground">
+              优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "死线不能动" : `最多可晚 ${g.max_delay_months} 个月`}
             </span>
-            <span className="flex flex-col">
-              {g.name}
-              <span className="text-xs font-normal text-muted-foreground">
-                优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "死线不能动" : `最多可晚 ${g.max_delay_months} 个月`}
-              </span>
-            </span>
-          </CardTitle>
-          <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", tier.cls)}>
-            {tier.label}
           </span>
         </div>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-4">
+        <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", tier.cls)}>
+          {tier.label}
+        </span>
+      </div>
+      <div className="flex flex-col gap-4">
         <div className="flex items-center gap-4">
           <GoalProgressRing pct={p.pct} paidPct={p.need_minor ? p.paid_minor / p.need_minor : 0} tone={tier.tone} sublabel="已完成" />
           <div className="grid flex-1 grid-cols-2 gap-x-3 gap-y-1 text-sm">
@@ -506,7 +503,7 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
         <Separator />
         <button
           type="button"
-          className="-mx-1 flex items-center justify-between gap-2 rounded-md px-1 py-1 text-left text-sm font-medium hover:bg-muted/60"
+          className="-mx-1 flex min-h-9 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-sm font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
         >
@@ -531,8 +528,8 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
             ))}
           </div>
         )}
-      </CardContent>
-    </Card>
+      </div>
+    </article>
   );
 }
 
@@ -557,7 +554,7 @@ export default function GoalsPage() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="goals-page">
-      <Card className="flex-row flex-wrap items-center justify-between gap-4 p-5">
+      <section className="flex flex-wrap items-center justify-between gap-4 border-y border-border py-4" data-testid="goals-surplus-strip">
         <div className="flex flex-col gap-1">
           <span className="text-sm text-muted-foreground">每月可支配结余（按优先级分给目标）</span>
           <span className="num text-3xl leading-tight font-semibold tracking-tight">{money(s.profile.surplus_minor)}</span>
@@ -574,7 +571,7 @@ export default function GoalsPage() {
             </span>
           ))}
         </div>
-      </Card>
+      </section>
 
       {/* 多目标统筹（Coordinate）：直接调用 PlannerEnvelope.coordinate */}
       <CoordinatePanel goals={sorted} profile={s.profile} />
@@ -586,7 +583,7 @@ export default function GoalsPage() {
           description="深条 = 按期达成每月要存（不假设收益），蓝条 = 现在的速度；下方合计对照每月可支配结余"
           action={
             <Button
-              size="xs"
+              size="sm"
               variant="ghost"
               onClick={() =>
                 setDrill({
@@ -624,7 +621,7 @@ export default function GoalsPage() {
           description="按现在速度推算的达成日，对照资金必须到位的那天；连线越长偏得越多"
           action={
             <Button
-              size="xs"
+              size="sm"
               variant="ghost"
               onClick={() =>
                 setDrill({
@@ -661,10 +658,12 @@ export default function GoalsPage() {
         </Section>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
-        {sorted.map((g) => (
-          <GoalCard key={g.goal_id} g={g} asOf={s.meta.as_of.slice(0, 10)} />
-        ))}
+      <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="goals-grid">
+        <div className="-mr-px -mb-px grid lg:grid-cols-2 2xl:grid-cols-3">
+          {sorted.map((g) => (
+            <GoalCard key={g.goal_id} g={g} asOf={s.meta.as_of.slice(0, 10)} />
+          ))}
+        </div>
       </div>
 
       <p className="text-xs text-muted-foreground">

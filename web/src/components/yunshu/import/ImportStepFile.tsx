@@ -112,7 +112,7 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
         </div>
         <Button
           type="button"
-          size="xs"
+          size="sm"
           variant="outline"
           disabled={busy}
           data-testid="import-use-sample-btn"

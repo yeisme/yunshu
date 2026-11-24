@@ -45,21 +45,45 @@ function DialogOverlay({
   )
 }
 
+export type DialogWidthTier = "sm" | "md" | "lg"
+
+const DIALOG_WIDTH: Record<DialogWidthTier, string> = {
+  sm: "sm:max-w-[24rem]",
+  md: "sm:max-w-[28rem]",
+  lg: "sm:max-w-[40rem]",
+}
+
 function DialogContent({
   className,
   children,
+  size = "md",
   showCloseButton = true,
+  preventOutsideClose = false,
+  onPointerDownOutside,
+  onInteractOutside,
   ...props
 }: React.ComponentProps<typeof DialogPrimitive.Content> & {
+  size?: DialogWidthTier
   showCloseButton?: boolean
+  preventOutsideClose?: boolean
 }) {
   return (
     <DialogPortal>
       <DialogOverlay />
       <DialogPrimitive.Content
         data-slot="dialog-content"
+        data-overlay-size={size}
+        onPointerDownOutside={(event) => {
+          if (preventOutsideClose) event.preventDefault()
+          onPointerDownOutside?.(event)
+        }}
+        onInteractOutside={(event) => {
+          if (preventOutsideClose) event.preventDefault()
+          onInteractOutside?.(event)
+        }}
         className={cn(
-          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-6 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 outline-none sm:max-w-md data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          "fixed top-1/2 left-1/2 z-50 grid w-full max-w-[calc(100%-2rem)] -translate-x-1/2 -translate-y-1/2 gap-4 rounded-xl bg-popover p-6 text-sm text-popover-foreground ring-1 ring-foreground/10 duration-100 focus-visible:ring-2 focus-visible:ring-ring data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95",
+          DIALOG_WIDTH[size],
           className
         )}
         {...props}
@@ -71,10 +95,10 @@ function DialogContent({
               variant="ghost"
               className="absolute top-4 right-4"
               size="icon-sm"
+              aria-label="关闭弹窗"
             >
-              <XIcon
-              />
-              <span className="sr-only">Close</span>
+              <XIcon aria-hidden="true" />
+              <span className="sr-only">关闭</span>
             </Button>
           </DialogPrimitive.Close>
         )}

@@ -14,14 +14,14 @@ export type EmptyVariant = "no_data" | "zero" | "stale" | "partial" | "sync_fail
 type Tone = "neutral" | "warning" | "negative" | "info";
 
 const SPEC: Record<EmptyVariant, { icon: LucideIcon; title: string; body: string; action?: string; actionIcon?: LucideIcon; tone: Tone }> = {
-  no_data: { icon: FileUp, title: "还没有数据", body: "导入第一份账单后，这里才会有数字；云枢不会用示例数字填空。", action: "导入账单", actionIcon: Upload, tone: "neutral" },
+  no_data: { icon: FileUp, title: "还没有账单 · 导入第一份开始统计", body: "导入 CSV 账单后，这里才会有数字；云枢不会用示例数字填空。", action: "导入账单", actionIcon: Upload, tone: "neutral" },
   zero: { icon: CircleDashed, title: "这段时间是 0", body: "来源已覆盖，只是没有已确认的支出——这是真的 0，不是读不到。", tone: "neutral" },
-  stale: { icon: History, title: "数据可能过期", body: "最近一次成功同步已经有一段时间了；数字照常显示，但它反映的是那时的情况。", action: "去刷新", actionIcon: RotateCw, tone: "warning" },
-  partial: { icon: PieChart, title: "只覆盖了一部分", body: "有来源没覆盖到今天，缺的那几天不画成 0，合计也只算已覆盖的部分。", action: "看来源", actionIcon: Settings2, tone: "warning" },
-  sync_failed: { icon: CloudOff, title: "这次没读到数据", body: "读取失败了。为避免误导，不显示上一次的结果。", action: "重试", actionIcon: RotateCw, tone: "negative" },
-  permission: { icon: Lock, title: "没有读取权限", body: "需要你在系统设置里允许云枢读取这个来源；授权之前不读、不猜。", action: "去授权", actionIcon: Settings2, tone: "warning" },
-  unavailable: { icon: Ban, title: "算不出", body: "缺少必要的口径，所以不给数字。", tone: "neutral" },
-  not_configured: { icon: Plug, title: "还没接入来源", body: "这一块需要先配置来源，云枢不会用示例数字填空。", action: "配置来源", actionIcon: Settings2, tone: "neutral" },
+  stale: { icon: History, title: "数据可能过期 · 刷新来源同步最新状态", body: "最近一次成功同步已经有一段时间了；数字照常显示，但它反映的是那时的情况。", action: "去刷新", actionIcon: RotateCw, tone: "warning" },
+  partial: { icon: PieChart, title: "只覆盖了一部分 · 查看缺失来源", body: "有来源没覆盖到今天，缺的那几天不画成 0，合计也只算已覆盖的部分。", action: "看来源", actionIcon: Settings2, tone: "warning" },
+  sync_failed: { icon: CloudOff, title: "暂时读不到本地数据", body: "请检查本地账本是否正在被其他进程占用，然后点击重试；为避免误导，不显示上一次的结果。", action: "重试", actionIcon: RotateCw, tone: "negative" },
+  permission: { icon: Lock, title: "没有读取权限", body: "请在系统设置或来源配置中重新授权后再试；授权之前不读、不猜。", action: "去授权", actionIcon: Settings2, tone: "warning" },
+  unavailable: { icon: Ban, title: "暂时算不出 · 补齐所需数据", body: "缺少必要的口径或来源覆盖，所以不给数字。", tone: "neutral" },
+  not_configured: { icon: Plug, title: "还没有接入来源 · 前往设置配置", body: "这一块需要先配置来源，云枢不会用示例数字填空。", action: "配置来源", actionIcon: Settings2, tone: "neutral" },
 };
 
 const TONE: Record<Tone, string> = {
@@ -46,7 +46,7 @@ export interface EmptyStateProps {
   className?: string;
 }
 
-/** 空态：图标 + 标题 + 说明 + 至多一个动作，不用插画（refs/05 §4）。 */
+/** 空态：图标 + 标题 + 说明 + 至多一个主动作，不用插画（LAYOUT-SYSTEM-V1 §七.3）。 */
 export function EmptyState({ variant, title, description, actionLabel, onAction, icon, layout, compact, className }: EmptyStateProps) {
   const s = SPEC[variant];
   const Icon = icon ?? s.icon;
@@ -88,14 +88,80 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
 }
 
 const PERMISSION = /permission|denied|not permitted|unauthori[sz]ed|EACCES|EPERM|未授权|无权限/i;
+const LOCKED = /busy|locked|SQLITE_BUSY|database is locked/i;
+const TIMEOUT = /timeout|timed out|abort|ETIMEDOUT/i;
+const NETWORK = /network|fetch|ECONNREFUSED|offline|disconnected/i;
+const CONFLICT = /conflict|revision|expected_revision|100%|exceed/i;
+const NOT_FOUND = /not found|ENOENT|no such/i;
 
 /**
- * 读取失败的统一出口：Go 调用报权限类错误（沙盒、文件或钥匙串授权）时提示去授权，
- * 其余显示「这次没读到」+ 重试。两种都不显示上一次的结果（ui-contract §1）。
+ * 统一用户可读错误翻译（LAYOUT-SYSTEM-V1 §七.5）：
+ * 永远输出「发生了什么 + 你能做什么」，绝不向界面裸露原始 Error.message 或堆栈。
+ */
+export function formatUserError(
+  error: unknown,
+  context = "读取数据",
+): { kind: "permission" | "sync_failed"; title: string; description: string; inlineText: string } {
+  const raw = error instanceof Error ? `${error.name} ${error.message}` : String(error ?? "");
+  if (PERMISSION.test(raw)) {
+    const title = "没有读取权限";
+    const description = `${context}缺少系统或本地文件权限；请前往设置重新授权后再试。`;
+    return { kind: "permission", title, description, inlineText: `${title}：${description}` };
+  }
+  if (LOCKED.test(raw)) {
+    const title = "本地账本正在被占用";
+    const description = `${context}时数据库正在写入；请等待当前操作完成后再重试。`;
+    return { kind: "sync_failed", title, description, inlineText: `${title}：${description}` };
+  }
+  if (TIMEOUT.test(raw)) {
+    const title = `${context}超时`;
+    const description = "本地服务响应时间过长；请稍后重试，若持续超时可重新打开应用。";
+    return { kind: "sync_failed", title, description, inlineText: `${title}：${description}` };
+  }
+  if (NETWORK.test(raw)) {
+    const title = "暂时连不上本地服务";
+    const description = `${context}失败，无法连接本地运行时；请确认服务已启动后重试。`;
+    return { kind: "sync_failed", title, description, inlineText: `${title}：${description}` };
+  }
+  if (CONFLICT.test(raw)) {
+    const title = "数据版本或比例冲突";
+    const description = `${context}未通过校验（可能已被其他操作修改或跨事业比例超限）；请刷新页面后核对再试。`;
+    return { kind: "sync_failed", title, description, inlineText: `${title}：${description}` };
+  }
+  if (NOT_FOUND.test(raw)) {
+    const title = "找不到对应记录或文件";
+    const description = `${context}时目标对象不存在或已被移走；请刷新列表后重新选择。`;
+    return { kind: "sync_failed", title, description, inlineText: `${title}：${description}` };
+  }
+  const title = `${context}失败`;
+  const description = "当前无法完成该操作，为避免误导已暂停更新；请稍后重试，或刷新页面核对状态。";
+  return { kind: "sync_failed", title, description, inlineText: `${title}：${description}` };
+}
+
+/**
+ * 读取失败的统一出口：按错误类别转为可读「发生了什么 + 你能做什么」，
+ * 绝不展示原始异常信息，也不保留上一次旧数字（ui-contract §1）。
  */
 export function LoadError({ error, onRetry, layout }: { error: Error | null; onRetry: () => void; layout?: EmptyStateProps["layout"] }) {
-  if (error && PERMISSION.test(`${error.name} ${error.message}`)) {
-    return <EmptyState variant="permission" layout={layout} description={`${error.message}。授权之前不读、不猜。`} onAction={() => (location.hash = "/settings")} />;
+  const friendly = formatUserError(error, "读取账本数据");
+  if (friendly.kind === "permission") {
+    return (
+      <EmptyState
+        variant="permission"
+        layout={layout}
+        title={friendly.title}
+        description={friendly.description}
+        onAction={() => (location.hash = "/settings")}
+      />
+    );
   }
-  return <EmptyState variant="sync_failed" layout={layout} onAction={onRetry} />;
+  return (
+    <EmptyState
+      variant="sync_failed"
+      layout={layout}
+      title={friendly.title}
+      description={friendly.description}
+      onAction={onRetry}
+    />
+  );
 }

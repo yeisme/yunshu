@@ -24,7 +24,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { KpiCard } from "@/components/yunshu/KpiCard";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { Section } from "@/components/yunshu/Section";
 import { buildShockTrajectory, ShockRunwayChart } from "@/components/yunshu/charts/ShockRunwayChart";
 
@@ -134,7 +134,7 @@ export default function ShockRunwayPage() {
 
   if (loading && !env) {
     return (
-      <div className="grid gap-4">
+      <div className="grid gap-4" aria-busy="true">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
           {[0, 1, 2, 3].map((i) => (
             <Skeleton key={i} className="h-36" />
@@ -224,7 +224,7 @@ export default function ShockRunwayPage() {
           <EmptyState
             variant="unavailable"
             icon={ShieldAlert}
-            title="数据不足，无法计算现金流跑道"
+            title="还没有足够数据 · 切换演示数据试算"
             description={
               res?.unavailable_cause ??
               "缺少可动用流动资产、刚性月支出或完整来源覆盖；云枢不会用假设或演示数字替你填空。"
@@ -233,7 +233,7 @@ export default function ShockRunwayPage() {
             onAction={() => void setDataset("demo")}
           />
           <div className="mt-2 flex justify-center gap-2">
-            <Button size="xs" variant="ghost" onClick={openEvidenceSheet}>
+            <Button size="sm" variant="ghost" onClick={openEvidenceSheet}>
               <Info className="size-3.5" aria-hidden />
               查看缺失原因与口径
             </Button>
@@ -280,7 +280,7 @@ export default function ShockRunwayPage() {
   const isZeroShock = incomeStopMonths === 0 && oneOffYuan === 0 && fixedCostPct === 0;
 
   return (
-    <div className="flex flex-col gap-3" data-testid="shock-runway-page">
+    <div className="flex flex-col gap-4" data-testid="shock-runway-page">
       {/* 顶部精简预设行（唯一 h1 与演示胶囊收敛在 App 顶栏，确保 1100px 窄屏首屏看见滑杆与 24 月走势图） */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
         <h2 className="text-sm font-semibold text-foreground">场景预设</h2>
@@ -321,10 +321,10 @@ export default function ShockRunwayPage() {
         </div>
       </div>
 
-      {/* 四张核心 KPI 卡：紧凑内边距（p-4），在 1100px 与 1440px 下把滑杆与走势图保留在首屏 */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-live="polite" aria-atomic="false">
-        <KpiCard
-          className="gap-2 p-4"
+      {/* 四项核心 KPI：统一发丝线容器（p-4），消除卡片墙并在首屏保留滑杆与走势图 */}
+      <KpiStrip columns={4} aria-live="polite" aria-atomic="false" data-testid="shock-kpi-strip">
+        <KpiCell
+          className="border-b sm:border-r xl:border-b-0"
           label="现金流跑道"
           icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}
@@ -355,8 +355,8 @@ export default function ShockRunwayPage() {
           }
         />
 
-        <KpiCard
-          className="gap-2 p-4"
+        <KpiCell
+          className="border-b xl:border-r xl:border-b-0"
           label="预计见底日期"
           icon={<CalendarClock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={res.depletion_date ?? "24 月内无"}
@@ -379,8 +379,8 @@ export default function ShockRunwayPage() {
           footnote={`锚定基准日 ${env?.as_of.slice(0, 10) ?? "—"} · Asia/Shanghai`}
         />
 
-        <KpiCard
-          className="gap-2 p-4"
+        <KpiCell
+          className="border-b sm:border-r sm:border-b-0"
           label="月缺口"
           icon={<TrendingDown className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(res.monthly_gap_minor)}
@@ -410,8 +410,7 @@ export default function ShockRunwayPage() {
           }
         />
 
-        <KpiCard
-          className="gap-2 p-4"
+        <KpiCell
           label="冲击后可动用资产"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(res.liquid_minor, "CNY", { whole: true })}
@@ -425,7 +424,7 @@ export default function ShockRunwayPage() {
           conclusion={`刚性月支出 ${money(res.rigid_monthly_minor)}/月${fixedCostPct > 0 ? `（含 +${fixedCostPct}%）` : ""}`}
           footnote="仅计入可随时动用的流动资产，不含锁定与自用资产"
         />
-      </div>
+      </KpiStrip>
 
       {/* 参数滑杆区 + 现金流跑道曲线 */}
       <div className="grid gap-4 xl:grid-cols-5">
@@ -434,7 +433,7 @@ export default function ShockRunwayPage() {
           title="三项压力参数"
           icon={SlidersHorizontal}
           description="实时调用后端只读试算（plan-shock-v1），不持久化"
-          contentClassName="flex flex-col gap-5"
+          contentClassName="flex flex-col gap-4"
         >
           {/* 滑杆 1：收入中断 0–12 月 */}
           <div className="flex flex-col gap-2">
@@ -529,7 +528,7 @@ export default function ShockRunwayPage() {
           icon={ShieldAlert}
           description="依据后端 runway 与刚性月支出绘制；收入恢复后若不再净消耗则保守持平，不假设额外结余或投资收益"
           action={
-            <Button size="xs" variant="outline" onClick={openEvidenceSheet}>
+            <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
               查看假设与证据
             </Button>
           }
@@ -605,7 +604,7 @@ export default function ShockRunwayPage() {
             <EmptyState
               variant="zero"
               layout="compact"
-              title="暂无可削减分类"
+              title="还没有可削减分类 · 按常规刚性支出估算"
               description="近 6 个完整月里没有可识别的非刚性分类支出。"
             />
           ) : (
@@ -618,7 +617,7 @@ export default function ShockRunwayPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
                 <span className="num">全部可削减潜力合计 {money(totalCuttableMonthly)}/月（不保证每笔均可随时停掉）</span>
                 {selectedCutItems.length > 0 && (
-                  <Button size="xs" variant="ghost" onClick={() => setCutCategories([])}>
+                  <Button size="sm" variant="ghost" onClick={() => setCutCategories([])}>
                     清空勾选
                   </Button>
                 )}
@@ -633,7 +632,7 @@ export default function ShockRunwayPage() {
             icon={Target}
             description="仅列出未设死线（date_flexibility ≠ fixed）且允许延后的目标，可在冲击期暂缓储蓄"
             action={
-              <Button size="xs" variant="ghost" onClick={() => (location.hash = "/goals")}>
+              <Button size="sm" variant="ghost" onClick={() => (location.hash = "/goals")}>
                 去目标页
                 <ChevronRight className="size-3.5" aria-hidden />
               </Button>
@@ -643,7 +642,7 @@ export default function ShockRunwayPage() {
               <EmptyState
                 variant="zero"
                 layout="compact"
-                title="没有可推迟的目标"
+                title="没有可推迟目标 · 全部为固定死线"
                 description="当前全部目标都是固定死线，或尚未设置可延后月数。"
               />
             ) : (
@@ -668,7 +667,7 @@ export default function ShockRunwayPage() {
             icon={Info}
             description={`覆盖 ${res.coverage.covered_days} 天 · ${res.coverage.missing_ranges.length > 0 ? `存在 ${res.coverage.missing_ranges.length} 段来源缺口` : "近 6 个完整月回溯无缺口"}`}
             action={
-              <Button size="xs" variant="outline" onClick={openEvidenceSheet}>
+              <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
                 完整假设与证据（{res.assumptions.length}）
               </Button>
             }

@@ -7,7 +7,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { KpiCard } from "@/components/yunshu/KpiCard";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { HealthGauge, type Tier } from "@/components/yunshu/HealthGauge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
@@ -28,7 +28,7 @@ export default function AssetsLiabilitiesPage() {
   const { version } = useWorkspace();
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
-  if (sheet.loading && !sheet.data) return <div className="grid gap-4"><Skeleton className="h-36" /><Skeleton className="h-80" /></div>;
+  if (sheet.loading && !sheet.data) return <div className="grid gap-4" aria-busy="true"><Skeleton className="h-36" /><Skeleton className="h-80" /></div>;
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
   const s = sheet.data;
   const now = s.health[0]!.metrics;
@@ -38,10 +38,60 @@ export default function AssetsLiabilitiesPage() {
   const gauge = (key: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio") =>
     s.health.map((h) => ({ label: h.label, date: h.key === "now" ? undefined : h.d, value: pick(h.metrics, key).value, tier: pick(h.metrics, key).tier as Tier }));
   const staleAssets = s.assets.filter((x) => x.valuation_status === "stale");
+
+  const openAssetDetail = (asset: (typeof s.assets)[number]) =>
+    setDrill({
+      title: `资产估值 · ${asset.name}`,
+      subtitle: `${CLASS_LABEL[asset.asset_class] ?? asset.asset_class} · ${asset.liquidity}`,
+      body: (
+        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+          <dt className="text-muted-foreground">当前估值</dt>
+          <dd className="num text-right font-medium">{money(asset.market_value_minor)}</dd>
+          <dt className="text-muted-foreground">估值来源</dt>
+          <dd className="text-right">{SOURCE_LABEL[asset.valuation_source] ?? asset.valuation_source}</dd>
+          <dt className="text-muted-foreground">估值时间</dt>
+          <dd className="num text-right">{asset.valuation_at ?? "无数据"}</dd>
+          <dt className="text-muted-foreground">新鲜度</dt>
+          <dd className="num text-right">
+            {asset.valuation_status === "stale" ? `已过期 ${asset.stale_days ?? "—"} 天` : asset.stale_days == null ? "有效" : `${asset.stale_days} 天内有效`}
+          </dd>
+        </dl>
+      ),
+      evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot.assets · asset_id={asset.asset_id}</p>,
+    });
+
+  const openLiabilityDetail = (liab: (typeof s.liabilities)[number]) =>
+    setDrill({
+      title: `负债明细 · ${liab.name}`,
+      subtitle: LIAB_LABEL[liab.type] ?? liab.type,
+      body: (
+        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+          <dt className="text-muted-foreground">接入状态</dt>
+          <dd className="text-right font-medium">{liab.link_status === "unlinked" ? "未接入（不知道 ≠ 0）" : "已接入"}</dd>
+          <dt className="text-muted-foreground">当前余额</dt>
+          <dd className="num text-right font-medium">
+            {liab.link_status === "unlinked" ? "未接入" : money(liab.balance_minor)}
+          </dd>
+          <dt className="text-muted-foreground">实际年化</dt>
+          <dd className="num text-right">{liab.apr == null ? (liab.type === "credit_card" ? "免息" : "—") : percent(liab.apr, 2)}</dd>
+          <dt className="text-muted-foreground">未出账状态</dt>
+          <dd className="text-right">{liab.unbilled_known ? "已含未出账" : "不含未出账"}</dd>
+          {liab.note && (
+            <>
+              <dt className="text-muted-foreground">说明</dt>
+              <dd className="text-right text-xs text-muted-foreground">{liab.note}</dd>
+            </>
+          )}
+        </dl>
+      ),
+      evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot.liabilities · liability_id={liab.liability_id}</p>,
+    });
+
   return (
     <div className="grid gap-4" data-testid="balance-page">
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <KpiCard
+      <KpiStrip columns={4} data-testid="balance-kpi-strip">
+        <KpiCell
+          className="border-b sm:border-r xl:border-b-0"
           label="净值"
           icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(now.net_worth_minor, "CNY", { whole: true })}
@@ -49,7 +99,8 @@ export default function AssetsLiabilitiesPage() {
           conclusion={`近 12 个月：结余 ${money(ch.savings_minor, "CNY", { whole: true, sign: true })} · 市值 ${money(ch.market_minor, "CNY", { whole: true, sign: true })}`}
           footnote={`折旧 ${money(-ch.depreciation_minor, "CNY", { whole: true })} · 资产 − 负债，自用资产计入净值`}
         />
-        <KpiCard
+        <KpiCell
+          className="border-b xl:border-r xl:border-b-0"
           label="资产"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(now.assets_minor, "CNY", { whole: true })}
@@ -67,7 +118,8 @@ export default function AssetsLiabilitiesPage() {
               : "每项都标估值来源与时间"
           }
         />
-        <KpiCard
+        <KpiCell
+          className="border-b sm:border-r sm:border-b-0"
           label="负债"
           icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(now.liabilities_minor, "CNY", { whole: true })}
@@ -75,14 +127,14 @@ export default function AssetsLiabilitiesPage() {
           conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
           footnote={`短期负债 ${money(now.short_term_minor, "CNY", { whole: true })} · 月供 ${money(now.debt_service_minor)}`}
         />
-        <KpiCard
+        <KpiCell
           label="四项健康指标"
           icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden />}
           value={now.worst === "green" ? "全绿" : now.worst === "yellow" ? "有黄" : "有红"}
           conclusion={`买车后 ${s.health[1]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"}`}
           footnote="按当前优先级推演，不含收益与市值变动"
         />
-      </div>
+      </KpiStrip>
       <div className="grid gap-4 xl:grid-cols-3">
         <Section
           className="xl:col-span-2"
@@ -91,7 +143,7 @@ export default function AssetsLiabilitiesPage() {
           description="资产按类别叠在 0 上方，负债画在下方；空心点 = 那个月末有估值缺项（悬停看是哪一项）"
           action={
             <Button
-              size="xs"
+              size="sm"
               variant="ghost"
               onClick={() => {
                 const point = s.net_worth_series.at(-1);
@@ -133,29 +185,11 @@ export default function AssetsLiabilitiesPage() {
           description="粗条现在、细条 12 个月前；右侧是变化额与占比变化（自用资产按摊销余额，不是二手价）"
           action={
             <Button
-              size="xs"
+              size="sm"
               variant="ghost"
               onClick={() => {
                 const asset = s.assets[0];
-                setDrill({
-                  title: `资产估值 · ${asset?.name ?? "未知资产"}`,
-                  subtitle: "估值来源与新鲜度",
-                  body: asset ? (
-                    <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-                      <dt>估值</dt>
-                      <dd className="num text-right">{money(asset.market_value_minor)}</dd>
-                      <dt>来源</dt>
-                      <dd className="text-right">{asset.valuation_source}</dd>
-                      <dt>时间</dt>
-                      <dd className="num text-right">{asset.valuation_at ?? "无数据"}</dd>
-                      <dt>过期</dt>
-                      <dd className="text-right">{asset.stale_days == null ? "无数据" : `${asset.stale_days} 天`}</dd>
-                    </dl>
-                  ) : (
-                    <p className="text-sm text-muted-foreground">无数据</p>
-                  ),
-                  evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot.assets</p>,
-                });
+                if (asset) openAssetDetail(asset);
               }}
             >
               看估值
@@ -178,7 +212,7 @@ export default function AssetsLiabilitiesPage() {
       </Section>
       <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>{drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}</ChartDetailSheet>
       <div className="grid gap-4 xl:grid-cols-2">
-        <Section title={`资产 · ${s.assets.length} 项`} icon={Wallet} description="每一项都带估值来源与时间；过期的标出来，不悄悄当最新">
+        <Section title={`资产 · ${s.assets.length} 项`} icon={Wallet} description="每一项都带估值来源与时间；过期的标出来，不悄悄当最新 · 点按或回车看估值明细">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -190,7 +224,18 @@ export default function AssetsLiabilitiesPage() {
               </TableHeader>
               <TableBody>
                 {s.assets.map((a) => (
-                  <TableRow key={a.asset_id} className="h-11">
+                  <TableRow
+                    key={a.asset_id}
+                    tabIndex={0}
+                    onClick={() => openAssetDetail(a)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openAssetDetail(a);
+                      }
+                    }}
+                    className="h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                  >
                     <TableCell className="max-w-44 font-medium whitespace-normal">{a.name}<div className="text-xs font-normal text-muted-foreground">{a.liquidity}</div></TableCell>
                     <TableCell className="text-muted-foreground">{CLASS_LABEL[a.asset_class] ?? a.asset_class}</TableCell>
                     <TableCell className="text-xs whitespace-normal text-muted-foreground">
@@ -208,7 +253,7 @@ export default function AssetsLiabilitiesPage() {
               </TableBody>
             </Table>
         </Section>
-        <Section title={`负债 · ${s.liabilities.length} 项`} icon={Building2} description="信用卡标是否含未出账；没接入的写「未接入」，不当 0">
+        <Section title={`负债 · ${s.liabilities.length} 项`} icon={Building2} description="信用卡标是否含未出账；没接入的写「未接入」，不当 0 · 点按或回车看详情">
             <Table>
               <TableHeader>
                 <TableRow>
@@ -220,7 +265,18 @@ export default function AssetsLiabilitiesPage() {
               </TableHeader>
               <TableBody>
                 {s.liabilities.map((l) => (
-                  <TableRow key={l.liability_id} className="h-11">
+                  <TableRow
+                    key={l.liability_id}
+                    tabIndex={0}
+                    onClick={() => openLiabilityDetail(l)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" || e.key === " ") {
+                        e.preventDefault();
+                        openLiabilityDetail(l);
+                      }
+                    }}
+                    className="h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+                  >
                     <TableCell className="max-w-48 font-medium whitespace-normal">{l.name}<div className="text-xs font-normal text-muted-foreground">{l.note}</div></TableCell>
                     <TableCell className="text-muted-foreground">{LIAB_LABEL[l.type] ?? l.type}</TableCell>
                     <TableCell className="num text-right text-muted-foreground">{l.apr == null ? (l.type === "credit_card" ? "免息" : "—") : percent(l.apr, 2)}</TableCell>

@@ -1,5 +1,13 @@
 import { useEffect, useRef, type ReactNode } from "react";
-import { Sheet, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
+import {
+  Sheet,
+  SheetContent,
+  SheetDescription,
+  SheetFooter,
+  SheetHeader,
+  SheetTitle,
+  type OverlayWidthTier,
+} from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
@@ -58,6 +66,10 @@ export interface ChartDetailSheetProps {
   onClosed?: () => void;
   title?: string;
   subtitle?: string;
+  /** 抽屉宽度三档：sm=384px（确认类） / md=448px（详情，默认） / lg=640px（复杂表单/月报） */
+  size?: OverlayWidthTier;
+  /** 点击遮罩是否允许关闭（详情类默认 true；高风险确认类传 false） */
+  dismissible?: boolean;
   /** 通用图表下钻载荷：未传自定义 children 时自动渲染结构化明细 */
   payload?: ChartDrilldownPayload | null;
   children?: ReactNode;
@@ -91,6 +103,8 @@ export function ChartDetailSheet({
   onClosed,
   title,
   subtitle,
+  size = "md",
+  dismissible = true,
   payload,
   children,
   evidence,
@@ -122,7 +136,7 @@ export function ChartDetailSheet({
           </span>
           <span
             className={cn(
-              "num text-2xl leading-tight font-semibold tracking-tight",
+              "num text-xl leading-tight font-semibold tracking-tight",
               isMissingData && "text-warning",
             )}
           >
@@ -171,7 +185,7 @@ export function ChartDetailSheet({
 
       {payload.breakdown && payload.breakdown.length > 0 && (
         <div className="flex flex-col gap-2">
-          <h4 className="text-xs font-medium text-muted-foreground">构成与明细</h4>
+          <h3 className="text-xs font-medium text-muted-foreground">构成与明细</h3>
           <ul className="divide-y rounded-lg border text-sm">
             {payload.breakdown.map((item, idx) => (
               <li key={`${item.label}-${idx}`} className="flex items-center justify-between gap-3 px-3.5 py-2">
@@ -224,7 +238,9 @@ export function ChartDetailSheet({
     >
       <SheetContent
         side="right"
-        className={cn("w-full gap-0 sm:max-w-md", className)}
+        size={size}
+        preventOutsideClose={!dismissible}
+        className={cn("gap-0", className)}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const target = openerRef.current;

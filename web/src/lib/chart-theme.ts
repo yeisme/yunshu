@@ -31,9 +31,10 @@ function read(name: string): string {
 }
 
 export function useChartTheme(): ChartTheme {
-  const { resolved } = useTheme();
+  const { resolved, accent } = useTheme();
   return useMemo(() => {
-    void resolved; // re-read the CSS variables whenever the theme flips
+    void resolved; // re-read the CSS variables whenever the theme or accent flips
+    void accent;
     return {
       dark: resolved === "dark",
       fg: read("--foreground"),
@@ -57,5 +58,5 @@ export function useChartTheme(): ChartTheme {
       neutral: read("--state-neutral"),
       chart: ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].map(read),
     };
-  }, [resolved]);
+  }, [resolved, accent]);
 }

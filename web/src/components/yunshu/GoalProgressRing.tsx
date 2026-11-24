@@ -36,7 +36,7 @@ export function GoalProgressRing({ pct, paidPct = 0, size = 96, stroke = 9, tone
         {paid > 0 && <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke={TONE[tone]} strokeWidth={stroke} style={arc(0, paid)} />}
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-tight">
-        <span className="num text-lg font-semibold">{label ?? `${Math.round(done * 100)}%`}</span>
+        <span className="num text-base font-semibold">{label ?? `${Math.round(done * 100)}%`}</span>
         {sublabel && <span className="text-xs text-muted-foreground">{sublabel}</span>}
       </div>
     </div>

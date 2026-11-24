@@ -81,7 +81,7 @@ export function ImportStepMapping({
           <span className="text-xs text-muted-foreground">带 * 为必需列；同一 CSV 列只能映射到一个字段</span>
         </div>
 
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="grid gap-3 sm:grid-cols-2">
           {MAPPING_FIELDS.map((field) => {
             const selectedCol = mapping[field.key];
             const selectId = `${baseId}-${field.key}`;
@@ -103,16 +103,16 @@ export function ImportStepMapping({
                     {field.required && <span className="text-negative"> *</span>}
                   </label>
                   {isDuplicate ? (
-                    <Badge variant="outline" className="h-4 border-negative/40 px-1.5 text-[10px] text-negative">
+                    <Badge variant="outline" className="h-5 border-negative/40 px-1.5 text-[11px] text-negative">
                       重复映射
                     </Badge>
                   ) : selectedCol ? (
-                    <Badge variant="outline" className="h-4 border-positive/30 bg-positive-bg px-1 text-[10px] text-positive">
-                      <CheckCircle2 className="mr-0.5 size-2.5" aria-hidden="true" />
+                    <Badge variant="outline" className="h-5 border-positive/30 bg-positive-bg px-1.5 text-[11px] text-positive">
+                      <CheckCircle2 className="mr-0.5 size-3" aria-hidden="true" />
                       已匹配
                     </Badge>
                   ) : (
-                    <span className="text-[10px] text-muted-foreground">{field.required ? "必选" : "可空"}</span>
+                    <span className="text-[11px] text-muted-foreground">{field.required ? "必选" : "可空"}</span>
                   )}
                 </div>
 
@@ -164,7 +164,7 @@ export function ImportStepMapping({
                     <th key={header} className="px-2.5 py-2 text-left font-medium text-foreground">
                       <div className="flex flex-col gap-0.5">
                         <span>{header}</span>
-                        <span className="text-[10px] font-normal text-muted-foreground">
+                        <span className="text-[11px] font-normal text-muted-foreground">
                           {targets.length > 0 ? `→ ${targets.join(" / ")}` : "未映射"}
                         </span>
                       </div>

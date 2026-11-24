@@ -26,12 +26,12 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
     <Section
       title="确认历史"
       icon={History}
-      className={cn(!expanded && "gap-3 py-4")}
+      size={!expanded ? "sm" : "default"}
       description="每次同步与确认都留痕，撤销也是一条新记录；时间按北京时间"
       action={
         events.length > 0 ? (
           <Button
-            size="xs"
+            size="sm"
             variant="outline"
             aria-expanded={expanded}
             aria-controls="settings-history-list"
@@ -115,7 +115,7 @@ export function CoverageSection({ categories }: { categories: CategoryShare[] })
       ) : (
         <div className="flex flex-col gap-3">
           <div className="flex items-baseline gap-3">
-            <span className="num text-2xl font-semibold tracking-tight">{percent((total - unc) / total, 1)}</span>
+            <span className="num text-xl font-semibold tracking-tight">{percent((total - unc) / total, 1)}</span>
             <span className="text-sm text-muted-foreground">已归类 · 未归类 <span className={cn("num", unc > 0 && "text-warning")}>{money(unc)}</span></span>
           </div>
           <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted" role="img" aria-label={`已归类 ${percent((total - unc) / total, 1)}，未归类 ${money(unc)}`}>

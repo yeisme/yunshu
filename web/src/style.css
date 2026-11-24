@@ -65,13 +65,13 @@
     --color-card: var(--card);
     --color-foreground: var(--foreground);
     --color-background: var(--background);
-    --radius-sm: calc(var(--radius) * 0.6);
-    --radius-md: calc(var(--radius) * 0.8);
-    --radius-lg: var(--radius);
-    --radius-xl: calc(var(--radius) * 1.4);
-    --radius-2xl: calc(var(--radius) * 1.8);
-    --radius-3xl: calc(var(--radius) * 2.2);
-    --radius-4xl: calc(var(--radius) * 2.6);
+    --radius-sm: 6px;
+    --radius-md: 8px;
+    --radius-lg: 12px;
+    --radius-xl: 16px;
+    --radius-2xl: 20px;
+    --radius-3xl: 24px;
+    --radius-4xl: 28px;
 }
 
 :root {
@@ -115,6 +115,16 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: var(--accent-user, #0a84ff);
+    /* 布局系统语义间距与浮层宽度令牌（spec/LAYOUT-SYSTEM-V1.md） */
+    --space-xs: 0.25rem;
+    --space-sm: 0.5rem;
+    --space-md: 0.75rem;
+    --space-lg: 1rem;
+    --space-xl: 1.5rem;
+    --space-2xl: 2rem;
+    --overlay-sm: 24rem;
+    --overlay-md: 28rem;
+    --overlay-lg: 40rem;
     /* 密度令牌（comfortable 默认 / compact 紧凑） */
     --density-pad: 1.5rem;
     --density-pad-sm: 1rem;
@@ -418,6 +428,9 @@ html[data-density="compact"] [data-slot="card"].sm\:p-5 {
 }
 html[data-density="compact"] [data-slot="card-content"] {
   gap: var(--density-gap-sm);
+}
+html[data-density="compact"] [data-slot="kpi-cell"] {
+  padding: var(--density-pad-sm);
 }
 html[data-density="compact"] #main .gap-4 {
   gap: var(--density-gap);

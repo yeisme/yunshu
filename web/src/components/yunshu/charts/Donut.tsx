@@ -109,7 +109,7 @@ export function Donut({
           </Pie>
         </PieChart>
       )}
-      <span className="num absolute inset-0 grid place-items-center text-[13px] font-semibold">{resolvedLabel}</span>
+      <span className="num absolute inset-0 grid place-items-center text-xs font-semibold">{resolvedLabel}</span>
       {interactive ? drill.sheetElement : null}
     </div>
   );

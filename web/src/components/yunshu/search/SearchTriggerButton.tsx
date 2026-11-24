@@ -23,7 +23,7 @@ export function SearchTriggerButton({ onClick, className }: SearchTriggerButtonP
       <span className="hidden sm:inline">搜索</span>
       <kbd
         aria-hidden="true"
-        className="num hidden rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[10px] leading-none text-muted-foreground lg:inline-block"
+        className="num hidden rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground lg:inline-block"
       >
         ⌘K
       </kbd>

@@ -19,7 +19,9 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
+import { formatUserError } from "@/components/yunshu/EmptyState";
 import { DEMO_PROFILES, deriveSubscriptions } from "@/lib/derive/subscriptions";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -295,9 +297,9 @@ export function VentureLinkDialog({
         onClose();
         await onSuccess();
       } catch (err) {
-        const msg = err instanceof Error ? err.message : String(err);
-        setError(`挂载失败：${msg}`);
-        onAnnounce(`挂载失败：${msg}`);
+        const msg = formatUserError(err, "挂载关联项").inlineText;
+        setError(msg);
+        onAnnounce(msg);
       } finally {
         setSubmitting(false);
       }
@@ -361,7 +363,7 @@ export function VentureLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
-      <DialogContent className="flex max-h-[88vh] flex-col gap-3 overflow-hidden sm:max-w-lg" data-testid="venture-link-dialog">
+      <DialogContent size="lg" preventOutsideClose={submitting} className="flex max-h-[88vh] flex-col gap-3 overflow-hidden" data-testid="venture-link-dialog">
         <DialogHeader className="shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>挂一笔账到「{ventureName}」</DialogTitle>
@@ -454,7 +456,10 @@ export function VentureLinkDialog({
               aria-label={`可选${SUBJECT_KIND_LABEL[subjectKind]}列表`}
             >
               {loadingCandidates ? (
-                <p className="px-2.5 py-3 text-xs text-muted-foreground">正在加载候选对象…</p>
+                <div className="flex flex-col gap-2 p-2" aria-busy="true">
+                  <Skeleton className="h-8 w-full" />
+                  <Skeleton className="h-8 w-full" />
+                </div>
               ) : filteredCandidates.length === 0 ? (
                 <p className="px-2.5 py-3 text-xs text-muted-foreground">
                   {isRealMode
@@ -497,7 +502,7 @@ export function VentureLinkDialog({
                         <span className="num truncate text-[11px] text-muted-foreground">{cand.subtitle}</span>
                       </span>
                       {usedBp > 0 && (
-                        <Badge variant="outline" className="num shrink-0 text-[10px] text-warning">
+                        <Badge variant="outline" className="num shrink-0 text-[11px] text-warning">
                           他事业已占 {formatShareBp(usedBp)}
                         </Badge>
                       )}
@@ -762,9 +767,9 @@ export function UnlinkConfirmDialog({
       onClose();
       await onConfirmed();
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setErr(`取消挂载失败：${msg}`);
-      onAnnounce(`取消挂载失败：${msg}`);
+      const msg = formatUserError(e, "取消挂载").inlineText;
+      setErr(msg);
+      onAnnounce(msg);
     } finally {
       setRemoving(false);
     }
@@ -772,7 +777,7 @@ export function UnlinkConfirmDialog({
 
   return (
     <Dialog open={link != null} onOpenChange={(next) => !next && !removing && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="unlink-confirm-dialog">
+      <DialogContent size="sm" preventOutsideClose data-testid="unlink-confirm-dialog">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-negative">
             <Trash2 className="size-4 shrink-0" aria-hidden />

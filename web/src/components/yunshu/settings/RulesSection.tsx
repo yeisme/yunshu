@@ -5,6 +5,7 @@ import { deriveRules, SYSTEM_CATEGORIES } from "@/lib/derive/settings";
 import { money, mmdd } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/yunshu/Section";
+import { EmptyState } from "@/components/yunshu/EmptyState";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { cn } from "@/lib/utils";
 
@@ -22,7 +23,7 @@ export function RulesSection({ rows, categories }: { rows: EntryRow[]; categorie
   const countOf = new Map(categories.map((c) => [c.category_id, c.entry_count]));
   const uncategorized = countOf.get("uncategorized") ?? 0;
   return (
-    <Section title="归类规则" icon={Tags} description="商户 → 分类；确认一次永久生效。已生效的从已确认账目归纳，建议按商户名识别品牌推断（未生效）" contentClassName="flex flex-col gap-5">
+    <Section title="归类规则" icon={Tags} description="商户 → 分类；确认一次永久生效。已生效的从已确认账目归纳，建议按商户名识别品牌推断（未生效）" contentClassName="flex flex-col gap-4">
       <div className="flex flex-col gap-2">
         <h3 className="flex items-center justify-between text-xs font-medium text-muted-foreground">
           <span>已生效 · {rules.length} 条</span>
@@ -34,9 +35,12 @@ export function RulesSection({ rows, categories }: { rows: EntryRow[]; categorie
           )}
         </h3>
         {rules.length === 0 ? (
-          <p className="rounded-lg border border-dashed px-3 py-2.5 text-sm text-muted-foreground">
-            还没有确认过的归类规则，所以 {uncategorized} 笔都是「未归类」，分类图只有一条。
-          </p>
+          <EmptyState
+            variant="no_data"
+            layout="compact"
+            title="还没有归类规则 · 确认首笔账目自动沉淀"
+            description={`当前共有 ${uncategorized} 笔未归类账目；人工确认一次商户分类后，规则会自动生效。`}
+          />
         ) : (
           <ul className="flex flex-col divide-y">
             {shown.map((r) => (

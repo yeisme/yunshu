@@ -174,7 +174,7 @@ export function SourcesSection({
           刷新
         </Button>
       }
-      contentClassName="flex flex-col gap-5"
+      contentClassName="flex flex-col gap-4"
     >
       <div className="flex flex-col gap-2" data-testid="sources-group-ledger">
         <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1.5">

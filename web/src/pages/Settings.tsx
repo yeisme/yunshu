@@ -304,7 +304,7 @@ export default function SettingsPage() {
   const themeSourceHint = extTheme.choice === "system" ? "跟随系统" : "固定";
 
   return (
-    <div className="flex flex-col gap-5" data-testid="settings-page">
+    <div className="flex flex-col gap-4" data-testid="settings-page">
       {/* 1. 顶部「设置概览」条：单行 5 项，每项点击跳到对应分区与控件 */}
       <nav
         aria-label="当前设置概览"
@@ -652,7 +652,7 @@ export default function SettingsPage() {
               <div
                 id="settings-sources-full"
                 data-testid="settings-sources-full"
-                className={cn("mt-5 border-t border-border pt-5", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}
+                className={cn("mt-4 border-t border-border pt-4", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}
               >
                 <SourcesSection
                   sources={d.source_coverage.sources}
@@ -721,7 +721,7 @@ export default function SettingsPage() {
           data-testid="settings-panel-data"
           className="flex flex-col divide-y divide-border"
         >
-          <div id="settings-export" className={cn("pb-7", FLAT_SECTION_CLS)} data-testid="settings-data-export">
+          <div id="settings-export" className={cn("pb-6", FLAT_SECTION_CLS)} data-testid="settings-data-export">
             {entries.error ? (
               <EmptyState
                 variant="sync_failed"
@@ -743,7 +743,7 @@ export default function SettingsPage() {
             )}
           </div>
 
-          <div id="settings-backup" className={cn("pt-7", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
+          <div id="settings-backup" className={cn("pt-6", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
             <BackupSection dataset={info?.dataset} asOf={asOf} />
           </div>
         </div>
@@ -815,7 +815,7 @@ export default function SettingsPage() {
                   <div className={cn(FLAT_SECTION_CLS, "[&_.border-card]:border-background")}>
                     <CoverageSection categories={d.categories} />
                   </div>
-                  <div className={cn("border-t border-border pt-5", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}>
+                  <div className={cn("border-t border-border pt-4", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}>
                     {entries.error ? (
                       <EmptyState
                         variant="sync_failed"

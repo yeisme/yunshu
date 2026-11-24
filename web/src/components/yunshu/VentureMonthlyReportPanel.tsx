@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
+import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -117,7 +118,7 @@ export function VentureMonthlyReportPanel({
       })
       .catch((e) => {
         if (!cancelled) {
-          setRealErr(e instanceof Error ? e.message : String(e));
+          setRealErr(formatUserError(e, `读取 ${selectedMonth} 月报`).inlineText);
           setRealGoPnl(null);
         }
       })
@@ -168,7 +169,7 @@ export function VentureMonthlyReportPanel({
       : `${report.paid_back ? "已回本" : "投入期"} · ${Math.round(report.payback_ratio * 100)}%`;
 
   return (
-    <div className="flex flex-col gap-5" data-testid="venture-monthly-report">
+    <div className="flex flex-col gap-4" data-testid="venture-monthly-report">
       {/* 头部：最近 6 个完整月切换 + 复制按钮 */}
       <div className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-3.5">
         <div className="flex items-center justify-between gap-2">
@@ -180,7 +181,7 @@ export function VentureMonthlyReportPanel({
             {!isRealMode && (
               <Badge
                 variant="outline"
-                className="h-5 shrink-0 gap-1 rounded-full border-warning/30 bg-[var(--state-warning-bg)] px-1.5 text-[10px] font-normal text-warning"
+                className="h-5 shrink-0 gap-1 rounded-full border-warning/30 bg-[var(--state-warning-bg)] px-1.5 text-[11px] font-normal text-warning"
               >
                 <FlaskConical className="size-2.5" aria-hidden />
                 演示
@@ -234,7 +235,7 @@ export function VentureMonthlyReportPanel({
 
       {realErr && (
         <div className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative" role="alert">
-          读取 {selectedMonth} 月报失败：{realErr}
+          {realErr}
         </div>
       )}
 
@@ -245,21 +246,16 @@ export function VentureMonthlyReportPanel({
           <Skeleton className="h-32" />
         </div>
       ) : report.is_empty ? (
-        /* 空态：本月无收入无成本 */
-        <div
-          className="flex flex-col items-center gap-2 rounded-lg border border-dashed px-4 py-8 text-center"
-          data-testid="venture-report-empty-month"
-        >
-          <span className="grid size-9 place-items-center rounded-full bg-muted text-muted-foreground">
-            <Inbox className="size-4" strokeWidth={1.75} aria-hidden />
-          </span>
-          <p className="text-sm font-medium text-foreground">
-            本月未记录任何归属该事业的收入或成本
-          </p>
-          <p className="max-w-sm text-xs text-muted-foreground">
-            {report.month} 没有任何关联到「{report.venture_name}」的收入、订阅、设备摊销或一次性支出。可切换其他月份查看，或先挂载账目。
-          </p>
-          <div className="mt-2 flex flex-wrap items-center justify-center gap-3 border-t pt-3 text-xs text-muted-foreground">
+        /* 空态：本月无收入无成本（统一复用 EmptyState） */
+        <div className="flex flex-col gap-2 rounded-lg border border-dashed px-4 py-4" data-testid="venture-report-empty-month">
+          <EmptyState
+            variant="zero"
+            layout="compact"
+            icon={Inbox}
+            title={`还没有 ${report.month} 归属记录 · 切换月份或挂载账目`}
+            description={`${report.month} 没有任何关联到「${report.venture_name}」的收入、订阅、设备摊销或一次性支出。`}
+          />
+          <div className="flex flex-wrap items-center justify-center gap-3 border-t pt-3 text-xs text-muted-foreground">
             <span className="num">累计回本进度：{paybackText}</span>
             <span>·</span>
             <span className="num">
@@ -278,7 +274,7 @@ export function VentureMonthlyReportPanel({
               <span className="text-xs text-muted-foreground">本月净收益（{report.month}）</span>
               <span
                 className={cn(
-                  "num inline-flex items-center gap-1.5 whitespace-nowrap text-2xl leading-none font-semibold tracking-tight",
+                  "num inline-flex items-center gap-1.5 whitespace-nowrap text-xl leading-none font-semibold tracking-tight",
                   report.net_minor >= 0 ? "text-positive" : "text-negative",
                 )}
               >
@@ -385,7 +381,7 @@ export function VentureMonthlyReportPanel({
                       <div className="flex flex-wrap items-center gap-1.5">
                         <span className="font-medium text-foreground">{item.label}</span>
                         {item.source !== item.label && (
-                          <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+                          <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
                             {item.source}
                           </Badge>
                         )}

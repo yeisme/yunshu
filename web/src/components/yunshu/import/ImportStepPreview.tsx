@@ -144,7 +144,7 @@ export function ImportStepPreview({ preview }: ImportStepPreviewProps) {
                         <Badge
                           variant="outline"
                           className={cn(
-                            "h-5 px-1.5 text-[10px]",
+                            "h-5 px-1.5 text-[11px]",
                             isDup
                               ? "border-warning/35 bg-warning-bg text-warning"
                               : "border-border text-muted-foreground",
@@ -185,7 +185,7 @@ export function PreviewCountCard({
       <span className="text-xs text-muted-foreground">{label}</span>
       <span
         className={cn(
-          "num text-2xl leading-none font-semibold tracking-tight",
+          "num text-xl leading-none font-semibold tracking-tight",
           tone === "positive" && "text-positive",
           tone === "negative" && "text-negative",
           tone === "warning" && "text-warning",

@@ -13,6 +13,8 @@ export interface SectionProps {
   action?: ReactNode;
   /** 标题语义层级（默认 h2，保证 h1 → h2 → h3 不跳级） */
   headingLevel?: 2 | 3;
+  /** 卡片内边距两档：default=24px（大区块，默认） / sm=16px（紧凑区块） */
+  size?: "default" | "sm";
   children: ReactNode;
   className?: string;
   contentClassName?: string;
@@ -20,13 +22,12 @@ export interface SectionProps {
 }
 
 /**
- * 区块卡片：全站统一的留白与字号梯级——卡片内边距 24、标题与内容间 16；
- * 标题 16 半粗 + 图标（默认 h2），说明 12 灰。页面上卡片之间一律 gap-4（16）。
+ * 区块卡片：全站统一的留白与字号梯级——卡片内边距严格两档（24px / 16px）、区块间距 gap-4（16px）。
  */
-export function Section({ title, icon: Icon, description, action, headingLevel = 2, children, className, contentClassName, id }: SectionProps) {
+export function Section({ title, icon: Icon, description, action, headingLevel = 2, size = "default", children, className, contentClassName, id }: SectionProps) {
   const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
-    <Card className={cn("gap-4", className)} id={id}>
+    <Card size={size} className={cn("gap-4", className)} id={id}>
       <CardHeader className="flex flex-row flex-nowrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-1 flex-col gap-1">
           <CardTitle>

@@ -9,7 +9,7 @@ import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Section } from "@/components/yunshu/Section";
-import { KpiCard } from "@/components/yunshu/KpiCard";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EntriesTable } from "@/components/yunshu/EntriesTable";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
@@ -85,7 +85,7 @@ export default function LedgerPage() {
         </div>
         <EmptyState
           variant="no_data"
-          title="还没有账单"
+          title="还没有账单 · 导入第一份 CSV 建立账本"
           description="导入 CSV 后先进入待确认队列，确认后才会计入合计。"
           onAction={() => setImportOpen(true)}
           actionLabel="导入账单"
@@ -165,9 +165,9 @@ export default function LedgerPage() {
         />
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="ledger-kpi-grid">
-        <KpiCard
-          className="p-4 sm:col-span-2 sm:p-5 xl:col-span-1"
+      <KpiStrip columns={3} data-testid="ledger-kpi-grid">
+        <KpiCell
+          className="border-b sm:col-span-2 xl:col-span-1 xl:border-r xl:border-b-0"
           label="近 30 天已确认"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(daily.total)}
@@ -184,8 +184,8 @@ export default function LedgerPage() {
           conclusion={daily.average != null ? `覆盖的 ${daily.coveredDays} 天里日均 ${money(daily.average)}` : "这 30 天没有来源覆盖"}
           footnote={`${mmdd(daily.days[0]?.date ?? asOf)} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
         />
-        <KpiCard
-          className="p-4 sm:p-5"
+        <KpiCell
+          className="border-b sm:border-r sm:border-b-0"
           label="待确认"
           icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${pending.length}`}
@@ -193,8 +193,7 @@ export default function LedgerPage() {
           conclusion={pending.length ? `${money(sum(pending))} 不计入合计` : "没有要处理的"}
           footnote="确认后才进合计；点表格或待确认行看原因"
         />
-        <KpiCard
-          className="p-4 sm:p-5"
+        <KpiCell
           label="不计入"
           icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${excluded.length}`}
@@ -202,7 +201,7 @@ export default function LedgerPage() {
           conclusion={excluded.length ? `${money(sum(excluded))} 永远不进合计` : "没有被排除的账"}
           footnote="重复、非个人、手动排除；划线显示，不删除"
         />
-      </div>
+      </KpiStrip>
 
       <div className="grid gap-4 xl:grid-cols-5">
         <Section
@@ -443,7 +442,7 @@ function PendingQueue({
         {visible.length === 0 ? (
           <div className="flex items-center justify-between gap-3 py-4 text-xs text-muted-foreground">
             <span>「{activeOptionLabel}」下暂无待确认账目。</span>
-            <Button size="xs" variant="outline" onClick={() => setReasonFilter("all")}>
+            <Button size="sm" variant="outline" onClick={() => setReasonFilter("all")}>
               查看全部原因
             </Button>
           </div>

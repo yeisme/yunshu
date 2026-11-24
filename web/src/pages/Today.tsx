@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { AlertCircle, Check, ChevronRight, Clock3, FileUp, ListChecks, RefreshCw, Wallet, type LucideIcon } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
@@ -66,6 +68,7 @@ function CoverageSummaryBanner({
   if (state === "complete" || state === "partial") return null;
 
   if (state === "error") {
+    const friendly = formatUserError(error, "读取今日账本");
     return (
       <div
         id="today-coverage-summary"
@@ -74,9 +77,9 @@ function CoverageSummaryBanner({
       >
         <span className="flex items-center gap-2 font-medium">
           <AlertCircle className="size-4 shrink-0" aria-hidden />
-          {error ?? "暂时读不到本地账本数据"}
+          {friendly.inlineText}
         </span>
-        <Button size="xs" variant="outline" onClick={onRetry}>
+        <Button size="sm" variant="outline" onClick={onRetry}>
           <RefreshCw className="size-3.5" aria-hidden />
           重试
         </Button>
@@ -91,9 +94,9 @@ function CoverageSummaryBanner({
       aria-live="polite"
       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/40 px-3.5 py-2.5 text-xs text-muted-foreground"
     >
-      <span>当前还没有账单记录；导入第一份 CSV 后开始统计，不用示例数字填空。</span>
+      <span>还没有账单记录 · 导入第一份 CSV 后开始统计，不用示例数字填空。</span>
       <Button
-        size="xs"
+        size="sm"
         variant="outline"
         onClick={() => {
           sessionStorage.setItem("yunshu.openImport", "1");
@@ -226,7 +229,7 @@ function Metric({
       <div
         className={cn(
           "num mt-1 truncate font-semibold tracking-tight transition-opacity duration-150",
-          primary ? "text-[30px] leading-9" : "text-lg leading-7",
+          primary ? "text-[30px] leading-9" : "text-xl leading-7",
           state === "error" && "text-muted-foreground",
         )}
       >
@@ -379,10 +382,17 @@ function DailySpendPanel({
   const pointByDate = useMemo(() => new Map(points.map((p) => [p.business_date, p])), [points]);
 
   if (state === "error") {
-    return <p className="py-3 text-xs text-muted-foreground">读取失败，暂不绘制日支出趋势。</p>;
+    return <p className="py-3 text-xs text-muted-foreground">读取失败，暂不绘制日支出趋势；可点击顶部「重试」重新加载。</p>;
   }
   if (state === "empty" || analysis.observedCount === 0) {
-    return <p className="py-4 text-xs text-muted-foreground">还没有日支出记录，导入账单后自动生成。</p>;
+    return (
+      <EmptyState
+        variant="no_data"
+        layout="compact"
+        title="还没有日支出 · 导入账单后自动生成"
+        description="导入第一份账单并确认后，这里会按日展示支出分布与缺口区间。"
+      />
+    );
   }
 
   // too_sparse / sparse / 存在缺口或部分来源滞后：使用 SparseChart（含峰值断口标注与逐日点击/键盘下钻）
@@ -661,9 +671,14 @@ function RecentEntries({
         </a>
       </div>
       {state === "error" ? (
-        <p className="py-2 text-xs text-negative">最近账目读取失败</p>
+        <p className="py-2 text-xs text-negative">最近账目读取失败；可点击顶部「重试」重新加载。</p>
       ) : rows.length === 0 || state === "empty" ? (
-        <p className="py-2 text-xs text-muted-foreground">还没有账目记录。</p>
+        <EmptyState
+          variant="no_data"
+          layout="compact"
+          title="还没有账目 · 导入账单后显示"
+          description="最近 8 笔账目会出现在这里，点按可查看来源与口径。"
+        />
       ) : (
         <div className="divide-y divide-border/80">
           {rows.slice(0, 8).map((row) => (
@@ -852,9 +867,9 @@ export default function TodayPage() {
   if (today.loading && !today.data) {
     return (
       <div className="grid gap-4" aria-busy="true">
-        <div className="h-8 w-40 animate-pulse bg-muted" />
-        <div className="h-20 animate-pulse border-y border-border/80 bg-muted/30" />
-        <div className="h-72 animate-pulse border-b border-border/80 bg-muted/20" />
+        <Skeleton className="h-8 w-40" />
+        <Skeleton className="h-24 w-full" />
+        <Skeleton className="h-72 w-full" />
       </div>
     );
   }

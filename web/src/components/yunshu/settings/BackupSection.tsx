@@ -11,6 +11,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Section } from "@/components/yunshu/Section";
+import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { cn } from "@/lib/utils";
 
 export interface BackupRecord {
@@ -141,7 +142,7 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
       setBackups((prev) => [created, ...prev]);
       setLiveNotice(`已完成快照备份 ${created.file}（schema v${created.schema_version}，SHA-256 ${created.sha256.slice(0, 8)}）`);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
+      setActionError(formatUserError(e, "创建本地快照备份").inlineText);
     } finally {
       setBusyAction(null);
     }
@@ -165,16 +166,16 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
         setVerifyResult(result);
         setLiveNotice(`完整性校验完成：${target.file} · integrity_check=${result.integrity_check}`);
       } catch (e) {
-        const msg = e instanceof Error ? e.message : String(e);
+        const friendly = formatUserError(e, "校验快照完整性");
         setVerifyResult({
           file: target.file,
           ok: false,
-          integrity_check: msg,
+          integrity_check: "校验未通过",
           foreign_key_check: "—",
           sha256_prefix: target.sha256.slice(0, 8),
           checked_at: new Date().toISOString(),
         });
-        setActionError(`校验失败：${msg}`);
+        setActionError(friendly.inlineText);
       } finally {
         setBusyAction(null);
       }
@@ -214,7 +215,7 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
       setRestoreTarget(null);
       setAckOverwrite(false);
     } catch (e) {
-      setActionError(e instanceof Error ? e.message : String(e));
+      setActionError(formatUserError(e, "创建本地快照备份").inlineText);
     } finally {
       setBusyAction(null);
     }
@@ -231,7 +232,7 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
         <div className="flex flex-wrap items-center gap-2">
           <Button
             type="button"
-            size="xs"
+            size="sm"
             variant="outline"
             disabled={!latestBackup || busyAction != null || (!storeBound && !isDemo)}
             onClick={() => latestBackup && void handleVerify(latestBackup)}
@@ -242,7 +243,7 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
           </Button>
           <Button
             type="button"
-            size="xs"
+            size="sm"
             disabled={!storeBound || busyAction != null}
             onClick={() => void handleBackupNow()}
             data-testid="backup-now-btn"
@@ -312,9 +313,12 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
       </div>
 
       {backups.length === 0 ? (
-        <p className="rounded-lg border border-dashed px-3 py-4 text-xs text-muted-foreground">
-          暂无可管理的本地快照。接入 `Store.Backup` 或通过 `yunshu-backup` 生成快照后，这里将列示时间、大小、schema 版本与 SHA-256 校验位。
-        </p>
+        <EmptyState
+          variant="no_data"
+          layout="compact"
+          title="还没有本地快照 · 执行一次备份建立保护点"
+          description="接入 Store.Backup 或通过 yunshu-backup 生成快照后，这里将列示时间、大小、schema 版本与 SHA-256 校验位。"
+        />
       ) : (
         <ul className="flex flex-col divide-y" data-testid="backup-list">
           {backups.map((b) => {
@@ -380,7 +384,7 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
           }
         }}
       >
-        <DialogContent className="sm:max-w-lg" data-testid="restore-confirm-dialog">
+        <DialogContent size="sm" preventOutsideClose data-testid="restore-confirm-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
               <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />

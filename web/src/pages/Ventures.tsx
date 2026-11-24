@@ -14,12 +14,13 @@ import { Ventures as VenturesApi, type VentureLinkRecord, type VenturePnL as GoV
 import { useWorkspace } from "@/lib/go";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
+import { formatUserError } from "@/components/yunshu/EmptyState";
 import { PaybackProgressBar, VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
 import type { CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
 import { money } from "@/lib/format";
@@ -253,7 +254,7 @@ export default function VenturesPage() {
         ),
       );
     } catch (e) {
-      setRealError(e instanceof Error ? e.message : String(e));
+      setRealError(formatUserError(e, "读取事业记录").inlineText);
       setRealItems([]);
       setRealAllLinks([]);
     } finally {
@@ -367,7 +368,7 @@ export default function VenturesPage() {
 
       {isReal && realError && (
         <div className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative" role="alert">
-          读取事业记录失败：{realError}
+          {realError}
         </div>
       )}
 
@@ -379,8 +380,8 @@ export default function VenturesPage() {
         />
       ) : (
         <>
-          {/* 顶部汇总条：全部事业合计净收益 + 单次计数徽章 */}
-          <Card className="flex-row flex-wrap items-center justify-between gap-4 p-5">
+          {/* 顶部汇总条：无外框发丝线结构，与今日/目标/设置页一致 */}
+          <section className="flex flex-wrap items-center justify-between gap-4 border-y border-border py-4" data-testid="ventures-summary-strip">
             <div className="flex flex-col gap-1">
               <span className="text-sm text-muted-foreground">全部事业合计净收益（累计）</span>
               <span
@@ -410,13 +411,15 @@ export default function VenturesPage() {
                 {overview.investing_count} 个还在投入期
               </span>
             </div>
-          </Card>
+          </section>
 
-          {/* 事业总览卡网格 */}
-          <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
-            {overview.items.map((pnl) => (
-              <VentureCard key={pnl.venture.venture_id} pnl={pnl} onOpen={() => setSelectedId(pnl.venture.venture_id)} />
-            ))}
+          {/* 事业总览网格：单容器 1px 发丝线分隔，消除同级卡片墙 */}
+          <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="ventures-grid">
+            <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
+              {overview.items.map((pnl) => (
+                <VentureCard key={pnl.venture.venture_id} pnl={pnl} onOpen={() => setSelectedId(pnl.venture.venture_id)} />
+              ))}
+            </div>
           </div>
         </>
       )}
@@ -464,7 +467,7 @@ function VenturesEmptyGuide({
   onCreatePreset: (preset: VentureStarterPreset) => void;
 }) {
   return (
-    <Card className="p-6 md:p-7" data-testid="ventures-empty-state">
+    <Card className="p-6" data-testid="ventures-empty-state">
       <div className="flex flex-col gap-6" role="status">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
           <div className="flex max-w-2xl items-start gap-3.5">
@@ -473,7 +476,7 @@ function VenturesEmptyGuide({
             </span>
             <div className="flex flex-col gap-1.5">
               <h2 className="text-base font-semibold text-foreground">
-                还没有建立任何事业
+                还没有事业 · 创建第一个开始核算
               </h2>
               <p className="text-sm leading-relaxed text-muted-foreground">
                 账本分类只回答「钱花在哪一类」，回答不了「这件事值不值得继续投」。
@@ -517,7 +520,7 @@ function VenturesEmptyGuide({
                   <span className="text-[11px] text-muted-foreground">单位：{preset.outputUnit}</span>
                   <Button
                     type="button"
-                    size="xs"
+                    size="sm"
                     variant="outline"
                     data-testid={`empty-preset-${preset.id}`}
                     onClick={() => onCreatePreset(preset)}
@@ -545,99 +548,95 @@ function VentureCard({ pnl, onOpen }: { pnl: VenturePnl; onOpen: () => void }) {
     : "尚未挂载成本";
 
   return (
-    <Card className="gap-4 transition-colors hover:border-foreground/25">
-      <button
-        type="button"
-        onClick={onOpen}
-        data-testid={`venture-card-${venture.venture_id}`}
-        className="flex flex-1 flex-col gap-4 rounded-xl text-left focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:outline-none"
-        aria-label={`查看事业「${venture.name}」损益详情`}
-      >
-        <CardHeader className="w-full gap-2 pb-0">
-          <div className="flex items-start justify-between gap-2">
-            <CardTitle className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-                <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              </span>
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate">{venture.name}</span>
-                <span className="text-xs font-normal text-muted-foreground">
-                  {VENTURE_KIND_LABEL[venture.kind]} · 始于 {venture.started_on}
-                </span>
-              </span>
-            </CardTitle>
-            <Badge
-              variant="outline"
-              className={cn(
-                "shrink-0 rounded-full",
-                statusMeta.tone === "positive" && "border-positive/30 bg-positive-bg text-positive",
-                statusMeta.tone === "warning" && "border-warning/30 bg-[var(--state-warning-bg)] text-warning",
-                statusMeta.tone === "neutral" && "bg-muted text-muted-foreground",
-              )}
-            >
-              {statusMeta.label}
-            </Badge>
-          </div>
-        </CardHeader>
+    <button
+      type="button"
+      onClick={onOpen}
+      data-testid={`venture-card-${venture.venture_id}`}
+      className="flex h-full w-full flex-col gap-4 border-r border-b border-border p-4 text-left transition-colors hover:bg-muted/40 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      aria-label={`查看事业「${venture.name}」损益详情`}
+    >
+      <div className="flex w-full items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+            <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate">{venture.name}</span>
+            <span className="text-xs font-normal text-muted-foreground">
+              {VENTURE_KIND_LABEL[venture.kind]} · 始于 {venture.started_on}
+            </span>
+          </span>
+        </div>
+        <Badge
+          variant="outline"
+          className={cn(
+            "shrink-0 rounded-full",
+            statusMeta.tone === "positive" && "border-positive/30 bg-positive-bg text-positive",
+            statusMeta.tone === "warning" && "border-warning/30 bg-[var(--state-warning-bg)] text-warning",
+            statusMeta.tone === "neutral" && "bg-muted text-muted-foreground",
+          )}
+        >
+          {statusMeta.label}
+        </Badge>
+      </div>
 
-        <CardContent className="flex w-full flex-1 flex-col gap-4">
-          {/* 累计净收益（正绿负红 + 方向图标） */}
-          <div className="flex flex-col gap-1">
-            <span className="text-xs text-muted-foreground">累计净收益</span>
-            <div
-              className={cn(
-                "num flex items-center gap-1.5 text-2xl leading-none font-semibold tracking-tight",
-                pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
-              )}
-            >
-              {pnl.total_net_minor >= 0 ? (
-                <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              ) : (
-                <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              )}
-              {money(pnl.total_net_minor, "CNY", { sign: true })}
-            </div>
-          </div>
+      {/* 累计净收益（正绿负红 + 方向图标） */}
+      <div className="flex w-full flex-col gap-1">
+        <span className="text-xs text-muted-foreground">累计净收益</span>
+        <div
+          className={cn(
+            "num flex items-center gap-1.5 text-xl leading-none font-semibold tracking-tight",
+            pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
+          )}
+        >
+          {pnl.total_net_minor >= 0 ? (
+            <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          ) : (
+            <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+          )}
+          {money(pnl.total_net_minor, "CNY", { sign: true })}
+        </div>
+      </div>
 
-          {/* 回本进度条：含 100% 基准线、超额不同色阶及「已回本 / 还差 ¥X」 */}
-          <PaybackProgressBar pnl={pnl} ventureName={venture.name} compact />
+      {/* 回本进度条：含 100% 基准线、超额不同色阶及「已回本 / 还差 ¥X」 */}
+      <div className="w-full">
+        <PaybackProgressBar pnl={pnl} ventureName={venture.name} compact />
+      </div>
 
-          {/* 本月收入 / 本月成本 */}
-          <div className="grid grid-cols-2 gap-2 rounded-lg border p-2.5 text-xs">
-            <div className="flex flex-col gap-0.5">
-              <span className="flex items-center gap-1 text-muted-foreground">
-                <ArrowUpRight className="size-3 text-positive" aria-hidden="true" />
-                本月收入（{pnl.as_of_month.slice(5)}月）
-              </span>
-              <span className="num text-sm font-semibold text-positive">+{money(pnl.month_revenue_minor)}</span>
-            </div>
-            <div className="flex flex-col gap-0.5 border-l pl-2.5">
-              <span className="flex items-center gap-1 text-muted-foreground">
-                <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
-                本月成本
-              </span>
-              <span className="num text-sm font-semibold text-negative">−{money(pnl.month_cost_minor)}</span>
-            </div>
-          </div>
+      {/* 本月收入 / 本月成本 */}
+      <div className="grid w-full grid-cols-2 gap-2 rounded-lg border p-2.5 text-xs">
+        <div className="flex flex-col gap-0.5">
+          <span className="flex items-center gap-1 text-muted-foreground">
+            <ArrowUpRight className="size-3 text-positive" aria-hidden="true" />
+            本月收入（{pnl.as_of_month.slice(5)}月）
+          </span>
+          <span className="num text-sm font-semibold text-positive">+{money(pnl.month_revenue_minor)}</span>
+        </div>
+        <div className="flex flex-col gap-0.5 border-l pl-2.5">
+          <span className="flex items-center gap-1 text-muted-foreground">
+            <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
+            本月成本
+          </span>
+          <span className="num text-sm font-semibold text-negative">−{money(pnl.month_cost_minor)}</span>
+        </div>
+      </div>
 
-          {/* 分摊透明度 + 单位经济诚实性 */}
-          <div className="mt-auto flex flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
-            <div className="flex items-center justify-between gap-2">
-              <span className="num">{shareSummary}</span>
-              <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
-                明细
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              </span>
-            </div>
-            <p className="num text-[11px]">
-              {pnl.current_output_count != null && pnl.unit_cost_minor != null
-                ? `本月 ${pnl.current_output_count} ${venture.output_unit ?? "期"} · 单期成本 ${money(pnl.unit_cost_minor)}`
-                : "未记录产出数，无法计算单期成本"}
-            </p>
-          </div>
-        </CardContent>
-      </button>
-    </Card>
+      {/* 分摊透明度 + 单位经济诚实性 */}
+      <div className="mt-auto flex w-full flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
+        <div className="flex items-center justify-between gap-2">
+          <span className="num">{shareSummary}</span>
+          <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
+            明细
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </span>
+        </div>
+        <p className="num text-[11px]">
+          {pnl.current_output_count != null && pnl.unit_cost_minor != null
+            ? `本月 ${pnl.current_output_count} ${venture.output_unit ?? "期"} · 单期成本 ${money(pnl.unit_cost_minor)}`
+            : "未记录产出数，无法计算单期成本"}
+        </p>
+      </div>
+    </button>
   );
 }
 
@@ -723,7 +722,7 @@ function CreateVentureDialog({
       onClose();
       await onCreated(createdId, trimmed);
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setError(formatUserError(e, "创建事业").inlineText);
     } finally {
       setSubmitting(false);
     }
@@ -731,7 +730,7 @@ function CreateVentureDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="create-venture-dialog">
+      <DialogContent size="md" preventOutsideClose={submitting} data-testid="create-venture-dialog">
         <DialogHeader>
           <DialogTitle>新建事业</DialogTitle>
           <DialogDescription>

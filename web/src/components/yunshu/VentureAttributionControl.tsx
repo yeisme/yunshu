@@ -13,6 +13,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { formatUserError } from "@/components/yunshu/EmptyState";
 import { useWorkspace } from "@/lib/go";
 import type { EntryRow } from "@/mygo";
 import type { Subscription } from "@/lib/derive/subscriptions";
@@ -214,7 +215,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
         setLiveMsg(`已归属到「${nameOf.get(targetVentureId) ?? "事业"}」（${formatShareBp(bp)}）`);
         setAdding(false);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(formatUserError(e, "保存账目归属").inlineText);
       } finally {
         setSaving(false);
       }
@@ -431,7 +432,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
         setLiveMsg(`已将「${subscription.merchant_name}」按 ${formatShareBp(bp)} 归属事业`);
         setAdding(false);
       } catch (e) {
-        setError(e instanceof Error ? e.message : String(e));
+        setError(formatUserError(e, "保存账目归属").inlineText);
       } finally {
         setSaving(false);
       }
@@ -658,7 +659,7 @@ function EditableLinkRow({
       onAnnounce(`已更新「${subjectLabel}」在「${ventureName}」的归因：${LINK_ROLE_LABEL[role]} · ${formatShareBp(nextBp)}`);
       setEditOpen(false);
     } catch (ex) {
-      setErr(ex instanceof Error ? ex.message : String(ex));
+      setErr(formatUserError(ex, "更新事业归因").inlineText);
     } finally {
       setSaving(false);
     }
@@ -708,7 +709,7 @@ function EditableLinkRow({
       </div>
 
       <Dialog open={editOpen} onOpenChange={(next) => !next && !saving && setEditOpen(false)}>
-        <DialogContent className="sm:max-w-sm">
+        <DialogContent size="sm" preventOutsideClose={saving}>
           <DialogHeader>
             <DialogTitle>编辑归因 · {ventureName}</DialogTitle>
             <DialogDescription>

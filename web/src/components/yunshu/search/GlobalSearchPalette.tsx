@@ -7,12 +7,12 @@ import {
   Fingerprint,
   History,
   Layers,
-  Loader2,
   Repeat,
   Tag,
   Target,
   Wallet,
 } from "lucide-react";
+import { Skeleton } from "@/components/ui/skeleton";
 import {
   Ledger,
   Planner,
@@ -405,7 +405,8 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
-          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0 sm:max-w-xl"
+          size="lg"
+          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0"
           showCloseButton={false}
           data-testid="global-search-dialog"
           onCloseAutoFocus={(event) => {
@@ -443,11 +444,15 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
 
             {isLoading && (
               <div
-                className="flex items-center gap-2 border-b border-border/70 px-3 py-2 text-xs text-muted-foreground"
+                className="flex flex-col gap-2 border-b border-border/70 px-3 py-2.5 text-xs text-muted-foreground"
                 data-testid="global-search-loading"
+                aria-busy="true"
               >
-                <Loader2 className="size-3.5 motion-safe:animate-spin" strokeWidth={1.75} aria-hidden="true" />
                 <span>{isDebouncing ? "正在检索…" : "正在加载账本与规划索引…"}</span>
+                <div className="flex flex-col gap-1.5">
+                  <Skeleton className="h-4 w-3/4" />
+                  <Skeleton className="h-4 w-1/2" />
+                </div>
               </div>
             )}
 

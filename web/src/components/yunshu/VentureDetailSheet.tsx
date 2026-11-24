@@ -42,6 +42,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { VenturePnlChart } from "@/components/yunshu/charts/VenturePnlChart";
 import {
@@ -341,8 +342,7 @@ export function VentureDetailSheet({
       setLiveMsg(`已导出 ${pnl.venture.name} ${reportMonth} 月报 Markdown（${filename}）`);
       setTimeout(() => setExportedMd(false), 2200);
     } catch (e) {
-      const msg = e instanceof Error ? e.message : String(e);
-      setLiveMsg(`导出 Markdown 失败：${msg}`);
+      setLiveMsg(formatUserError(e, "导出月报 Markdown").inlineText);
     } finally {
       setExportingMd(false);
     }
@@ -362,7 +362,7 @@ export function VentureDetailSheet({
           setUnattributedOpen(false);
           onClose();
         }}
-        className="sm:max-w-xl"
+        size="lg"
         title={pnl?.venture.name ?? ""}
         subtitle={
           pnl
@@ -486,7 +486,7 @@ export function VentureDetailSheet({
             <Tabs
               value={activeTab}
               onValueChange={(v) => setActiveTab(v as "overview" | "report")}
-              className="flex flex-col gap-5"
+              className="flex flex-col gap-4"
             >
               <TabsList className="grid w-full grid-cols-2">
                 <TabsTrigger value="overview" data-testid="venture-tab-overview">
@@ -739,9 +739,12 @@ export function VentureDetailSheet({
                     <span className="num text-xs text-muted-foreground">{pnl.links.length} 项</span>
                   </div>
                   {pnl.links.length === 0 ? (
-                    <p className="rounded-lg border border-dashed p-4 text-center text-xs text-muted-foreground">
-                      还没有挂载订阅或账目。点击下方「挂一笔账到事业」建立关联。
-                    </p>
+                    <EmptyState
+                      variant="no_data"
+                      layout="compact"
+                      title="还没有挂载关联项 · 挂一笔账开始核算"
+                      description="点击下方「挂一笔账到事业」，按显式比例把订阅、设备摊销或账目挂进来。"
+                    />
                   ) : (
                     <ul className="divide-y rounded-lg border">
                       {pnl.links.map((link) => {
@@ -1029,7 +1032,7 @@ function QuickUnattributedRow({
       }
       await onDone(`已将「${candidate.label}」按 ${formatShareBp(shareBp)}（${LINK_ROLE_LABEL[role]}）挂入「${ventureName}」`);
     } catch (e) {
-      setErr(e instanceof Error ? e.message : String(e));
+      setErr(formatUserError(e, "快速挂载关联项").inlineText);
     } finally {
       setBusy(false);
     }
@@ -1043,7 +1046,7 @@ function QuickUnattributedRow({
           <div className="flex min-w-0 flex-col gap-0.5">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="truncate font-medium text-foreground">{candidate.label}</span>
-              <Badge variant="outline" className="h-4 px-1.5 text-[10px]">
+              <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
                 {SUBJECT_KIND_LABEL[candidate.subject_kind]}
               </Badge>
             </div>
@@ -1054,7 +1057,7 @@ function QuickUnattributedRow({
           <span className="num font-medium text-foreground">
             {candidate.amount_label ?? money(candidate.amount_minor)}
           </span>
-          <span className="num text-[10px] text-muted-foreground">
+          <span className="num text-[11px] text-muted-foreground">
             上限 {formatShareBp(candidate.remaining_bp)}
           </span>
         </div>
@@ -1212,7 +1215,7 @@ function EditAttributionDialog({
         `已更新「${link.subject_label}」归因：${LINK_ROLE_LABEL[role]} · ${formatShareBp(nextBp)}`,
       );
     } catch (err) {
-      setSubmitErr(`保存失败：${err instanceof Error ? err.message : String(err)}`);
+      setSubmitErr(formatUserError(err, "保存归因修改").inlineText);
     } finally {
       setSaving(false);
     }
@@ -1220,7 +1223,7 @@ function EditAttributionDialog({
 
   return (
     <Dialog open={link != null} onOpenChange={(next) => !next && !saving && onClose()}>
-      <DialogContent className="sm:max-w-md" data-testid="edit-attribution-dialog">
+      <DialogContent size="md" preventOutsideClose={saving} data-testid="edit-attribution-dialog">
         <DialogHeader>
           <DialogTitle>编辑归因与分摊</DialogTitle>
           <DialogDescription>

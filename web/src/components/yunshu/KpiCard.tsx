@@ -19,25 +19,40 @@ export interface KpiCardProps {
   visual?: ReactNode;
   /** 数字是否是「未知」（灰显，提醒不是 0） */
   unknown?: boolean;
+  /** 是否以紧凑次级数字（20px）呈现 */
+  compactValue?: boolean;
   className?: string;
 }
 
-/**
- * KPI 卡：label → 大数字 → 右上徽章 → 结论 → 注脚 五层（refs/04 §2），右下可嵌 sparkline / donut。
- * 字号梯级：大数字 30 半粗 / 结论 14 / 注脚 12；内边距 24。
- */
-export function KpiCard({ label, icon, value, unit, badge, conclusion, footnote, visual, unknown, className }: KpiCardProps) {
+function KpiBody({
+  label,
+  icon,
+  value,
+  unit,
+  badge,
+  conclusion,
+  footnote,
+  visual,
+  unknown,
+  compactValue,
+}: Omit<KpiCardProps, "className">) {
   return (
-    <Card className={cn("relative gap-3 p-6", className)}>
-      <div className="flex flex-wrap items-start justify-between gap-x-3 gap-y-1">
+    <>
+      <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
         <span className="flex items-center gap-1.5 text-sm whitespace-nowrap text-muted-foreground [&_svg]:text-muted-foreground">
           {icon}
           {label}
         </span>
         {badge && <span className="shrink-0">{badge}</span>}
       </div>
-      <div className="flex items-end justify-between gap-3">
-        <div className={cn("num flex items-baseline gap-1 text-3xl leading-none font-semibold tracking-tight", unknown && "text-muted-foreground")}>
+      <div className="flex items-end justify-between gap-2">
+        <div
+          className={cn(
+            "num flex items-baseline gap-1 leading-none font-semibold tracking-tight",
+            compactValue ? "text-xl" : "text-3xl",
+            unknown && "text-muted-foreground",
+          )}
+        >
           {value}
           {unit && <span className="text-sm font-normal tracking-normal text-muted-foreground">{unit}</span>}
         </div>
@@ -49,6 +64,75 @@ export function KpiCard({ label, icon, value, unit, badge, conclusion, footnote,
           {footnote && <div className="text-xs leading-5 text-muted-foreground">{footnote}</div>}
         </div>
       )}
+    </>
+  );
+}
+
+/**
+ * KPI 独立卡：仅用于单卡独立展示；连续 ≥3 格 KPI 请统一使用 KpiStrip + KpiCell 消除卡片墙。
+ * 内边距遵循两档规范（默认 p-4）。
+ */
+export function KpiCard({ className, ...props }: KpiCardProps) {
+  return (
+    <Card size="sm" className={cn("relative gap-2 p-4", className)}>
+      <KpiBody {...props} />
     </Card>
+  );
+}
+
+/**
+ * 统一发丝线 KPI 条（LAYOUT-SYSTEM-V1 §五）：
+ * 用单外框 + 1px 发丝线承载 2–4 个同级指标格，替代 3–4 张独立卡片墙，与 Today / Settings 视觉一致。
+ */
+export function KpiStrip({
+  columns = 4,
+  children,
+  className,
+  "aria-live": ariaLive,
+  "aria-atomic": ariaAtomic,
+  "data-testid": testId,
+}: {
+  columns?: 2 | 3 | 4;
+  children: ReactNode;
+  className?: string;
+  "aria-live"?: "off" | "polite" | "assertive";
+  "aria-atomic"?: boolean | "true" | "false";
+  "data-testid"?: string;
+}) {
+  const colsCls =
+    columns === 2
+      ? "sm:grid-cols-2"
+      : columns === 3
+        ? "sm:grid-cols-2 xl:grid-cols-3"
+        : "sm:grid-cols-2 xl:grid-cols-4";
+  return (
+    <div
+      data-slot="kpi-strip"
+      data-testid={testId}
+      aria-live={ariaLive}
+      aria-atomic={ariaAtomic}
+      className={cn(
+        "grid overflow-hidden rounded-xl border border-border bg-card",
+        colsCls,
+        className,
+      )}
+    >
+      {children}
+    </div>
+  );
+}
+
+/** KpiStrip 内部单格：统一 16px（p-4）内边距与 1px 发丝线分隔 */
+export function KpiCell({ className, ...props }: KpiCardProps) {
+  return (
+    <div
+      data-slot="kpi-cell"
+      className={cn(
+        "relative flex min-w-0 flex-col gap-2 border-border p-4",
+        className,
+      )}
+    >
+      <KpiBody {...props} />
+    </div>
   );
 }

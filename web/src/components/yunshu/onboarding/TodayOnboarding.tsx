@@ -3,6 +3,7 @@ import { ArrowRight, Check, Database, FileUp, FlaskConical, ListChecks, Scale } 
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { ImportWizard } from "@/components/yunshu/ImportWizard";
+import { formatUserError } from "@/components/yunshu/EmptyState";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import type { OnboardingModel, OnboardingStepId } from "@/lib/onboarding";
 import { cn } from "@/lib/utils";
@@ -46,7 +47,7 @@ export function TodayOnboarding({ model, onSwitchToDemo, onImported }: TodayOnbo
     try {
       await onSwitchToDemo();
     } catch (err) {
-      setSwitchError(err instanceof Error ? err.message : "切换演示数据失败，请重试");
+      setSwitchError(formatUserError(err, "切换演示数据").inlineText);
     } finally {
       setSwitchingDemo(false);
     }
@@ -55,7 +56,8 @@ export function TodayOnboarding({ model, onSwitchToDemo, onImported }: TodayOnbo
   return (
     <Card
       id="today-coverage-summary"
-      className="gap-4 border-border bg-card p-5"
+      size="sm"
+      className="gap-4 border-border bg-card p-4"
       data-testid="today-onboarding-card"
       data-phase={model.phase}
     >
@@ -142,7 +144,7 @@ export function TodayOnboarding({ model, onSwitchToDemo, onImported }: TodayOnbo
               <div>
                 <Button
                   type="button"
-                  size="xs"
+                  size="sm"
                   variant={isCurrent ? "default" : "outline"}
                   onClick={() => handleStepAction(step.id)}
                   className="w-full justify-between"
