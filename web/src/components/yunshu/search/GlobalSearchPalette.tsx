@@ -2,15 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowRight,
   Briefcase,
-  CalendarDays,
   Compass,
-  Fingerprint,
   History,
-  Layers,
   Repeat,
-  Tag,
   Target,
-  Wallet,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -30,15 +25,10 @@ import {
   CommandSeparator,
   CommandShortcut,
 } from "@/components/ui/command";
-import { Button } from "@/components/ui/button";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
-import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { MoneyCell } from "@/components/yunshu/MoneyCell";
-import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
+import { EntryDetailDrawer } from "@/components/yunshu/entry";
 import { useWorkspace } from "@/lib/go";
-import { recognizeBrand } from "@/lib/brands";
 import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
-import { PENDING_REASON, timeHM } from "@/lib/format";
 import { deriveAllVenturesOverview, useVentures, type VenturePnl } from "@/lib/ventures";
 import {
   buildEntrySearchItems,
@@ -47,7 +37,6 @@ import {
   buildSubscriptionSearchItems,
   buildVentureSearchItems,
   clearRecentVisits,
-  ENTRY_STATUS_LABEL,
   readRecentVisits,
   recordRecentVisit,
   SEARCH_CATEGORY_LABEL,
@@ -58,23 +47,6 @@ import {
   type SearchItem,
 } from "@/lib/search";
 import { cn } from "@/lib/utils";
-
-const VIA: Record<string, string> = {
-  exact: "精确识别",
-  alias: "别名识别",
-  fuzzy: "模糊识别",
-  none: "未识别品牌（用分类图标）",
-};
-
-function countsWhy(r: EntryRow): string {
-  if (r.status === "confirmed") {
-    return r.direction === "refund" ? "已确认退款：从合计里减掉" : "已确认：计入合计";
-  }
-  if (r.status === "pending") {
-    return `待确认（${PENDING_REASON[r.pending_reason ?? ""] ?? r.pending_reason ?? "原因未知"}）：不计入合计，确认后才算`;
-  }
-  return "不计入：被标为排除，永远不进合计";
-}
 
 const TONE_CLS: Record<NonNullable<SearchItem["statusTone"]>, string> = {
   positive: "text-positive",
@@ -399,7 +371,6 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     [itemById, handleSelectItem, onOpenChange, navigateTo],
   );
 
-  const entryMatch = selectedEntry ? recognizeBrand(selectedEntry.merchant_name) : null;
 
   return (
     <>
@@ -616,110 +587,21 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       </Dialog>
 
       {/* 账目详情抽屉：复用 ChartDetailSheet，与 EntriesTable 口径保持一致 */}
-      <ChartDetailSheet
-        open={selectedEntry != null}
+      <EntryDetailDrawer
+        row={selectedEntry}
+        allRows={entries}
         onClose={() => setSelectedEntry(null)}
         onClosed={() => {
           openingDetailRef.current = false;
           restoreOpenerFocus();
         }}
-        title={selectedEntry?.merchant_name ?? "未知商户"}
-        subtitle={
-          selectedEntry
-            ? `${VIA[entryMatch?.via ?? "none"]}${entryMatch?.matched ? ` · 命中「${entryMatch.matched}」` : ""}`
-            : undefined
-        }
-        evidence={
-          selectedEntry ? (
-            <p className="text-xs text-muted-foreground">
-              {selectedEntry.source_ref_count > 0
-                ? `${selectedEntry.source_ref_count} 条来源引用 · 第 ${selectedEntry.revision} 版`
-                : "无来源可追"}
-            </p>
-          ) : undefined
-        }
-        actions={
-          <div className="flex w-full items-center justify-between gap-2">
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => {
-                openerRef.current = null;
-                setSelectedEntry(null);
-                navigateTo("/ledger");
-              }}
-            >
-              去账本页查看
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setSelectedEntry(null)}>
-              关闭
-            </Button>
-          </div>
-        }
-      >
-        {selectedEntry && (
-          <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-3">
-              <BrandIcon
-                merchant={selectedEntry.merchant_name}
-                categoryId={selectedEntry.category_id}
-                size="lg"
-                match={entryMatch ?? undefined}
-                decorative
-              />
-              <div className="flex min-w-0 flex-col">
-                <span className="num text-xs text-muted-foreground">{selectedEntry.business_date}</span>
-                <span className="truncate text-sm font-medium">{selectedEntry.merchant_name ?? "未知商户"}</span>
-              </div>
-            </div>
-            <div className="flex items-end justify-between gap-3">
-              <MoneyCell
-                className="text-3xl font-semibold tracking-tight"
-                minor={selectedEntry.amount_minor}
-                currency={selectedEntry.currency}
-                direction={selectedEntry.direction as "expense"}
-                muted={selectedEntry.status === "pending"}
-                struck={selectedEntry.status === "excluded"}
-              />
-              <StatusBadge status={selectedEntry.status as EntryStatus} reason={selectedEntry.pending_reason} />
-            </div>
-            <p className="text-xs text-muted-foreground">{countsWhy(selectedEntry)}</p>
-            <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 rounded-lg border p-4 text-sm">
-              <dt className="flex items-center gap-1.5 text-muted-foreground">
-                <CalendarDays className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                发生
-              </dt>
-              <dd className="num text-right">
-                {selectedEntry.business_date} {timeHM(selectedEntry.occurred_at)} · 北京时间
-              </dd>
-              <dt className="flex items-center gap-1.5 text-muted-foreground">
-                <Tag className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                分类
-              </dt>
-              <dd className={cn("text-right", selectedEntry.category_id == null && "text-warning")}>
-                {selectedEntry.category_name || "未归类"}
-              </dd>
-              <dt className="flex items-center gap-1.5 text-muted-foreground">
-                <Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                账户
-              </dt>
-              <dd className="text-right">{selectedEntry.account_name || "—"}</dd>
-              <dt className="flex items-center gap-1.5 text-muted-foreground">
-                <Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                状态
-              </dt>
-              <dd className="text-right">{ENTRY_STATUS_LABEL[selectedEntry.status] ?? selectedEntry.status}</dd>
-              <dt className="flex items-center gap-1.5 text-muted-foreground">
-                <Fingerprint className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                账目编号
-              </dt>
-              <dd className="truncate text-right font-mono text-xs leading-5" title={selectedEntry.entry_id}>
-                {selectedEntry.entry_id}
-              </dd>
-            </dl>
-          </div>
-        )}
-      </ChartDetailSheet>
+        onSelectEntry={(next) => setSelectedEntry(next)}
+        onGoToLedger={() => {
+          openerRef.current = null;
+          setSelectedEntry(null);
+          navigateTo("/ledger");
+        }}
+      />
     </>
   );
 }

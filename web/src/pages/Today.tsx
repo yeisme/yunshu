@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Check, ChevronRight, Clock3, FileUp, ListChecks, RefreshCw, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, Clock3, FileUp, ListChecks, Plus, RefreshCw, Wallet, type LucideIcon } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -8,7 +8,14 @@ import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { EntryFormSheet, useMergedEntryRows, usePreviewCreatedEntries } from "@/components/yunshu/entry";
+import { DayDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
+import {
+  EntryDetailDrawer,
+  EntryFormDialog,
+  EntryVoidDialog,
+  useMergedEntryRows,
+  usePreviewCreatedEntries,
+} from "@/components/yunshu/entry";
 import { TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
@@ -759,14 +766,34 @@ export default function TodayPage() {
   const today = useGo(() => LedgerEnvelope.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createPrefill, setCreatePrefill] = useState<{
+    merchant?: string;
+    date?: string;
+    categoryId?: string | null;
+  } | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<EntryRow | null>(null);
+  const [editTarget, setEditTarget] = useState<EntryRow | null>(null);
+  const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
   const [createFeedback, setCreateFeedback] = useState("");
   const [detail, setDetail] = useState<{
     title: string;
     subtitle?: string;
     body: ReactNode;
     evidence?: ReactNode;
+    evidenceSummary?: string;
     actions?: ReactNode;
   } | null>(null);
+
+  const openCreateModal = (prefill?: { merchant?: string; date?: string; categoryId?: string | null }) => {
+    setCreatePrefill(prefill ?? null);
+    setCreateOpen(true);
+  };
+
+  const handleEntryMutated = (_res: unknown, summary: string) => {
+    setCreateFeedback(summary);
+    today.reload();
+    entries.reload();
+  };
 
   const screen = today.data;
   const data = screen?.data ?? null;
@@ -788,20 +815,25 @@ export default function TodayPage() {
   }, [data?.recent_entries, allEntries, previewCreated]);
   const mergedData = useMemo<LedgerTodayPayload | null>(() => {
     if (!data) return null;
-    if (previewCreated.length === 0) return data;
-    const baseIds = new Set(data.pending.items.map((r) => r.entry_id));
+    const byId = new Map(allEntries.map((r) => [r.entry_id, r]));
+    const updatedPendingItems = data.pending.items
+      .map((r) => byId.get(r.entry_id) ?? r)
+      .filter((r) => r.status === "pending");
+    const removedCount = data.pending.items.length - updatedPendingItems.length;
+    const baseIds = new Set(updatedPendingItems.map((r) => r.entry_id));
     const extraPending = previewCreated.filter((r) => r.status === "pending" && !baseIds.has(r.entry_id));
-    if (extraPending.length === 0) return data;
+    if (removedCount === 0 && extraPending.length === 0) return data;
+    const nextCount = Math.max(0, data.pending.count - removedCount + extraPending.length);
     return {
       ...data,
       pending: {
         ...data.pending,
-        cleared: false,
-        count: data.pending.count + extraPending.length,
-        items: [...extraPending, ...data.pending.items],
+        cleared: nextCount === 0,
+        count: nextCount,
+        items: [...extraPending, ...updatedPendingItems],
       },
     };
-  }, [data, previewCreated]);
+  }, [data, allEntries, previewCreated]);
   const onboarding = deriveTodayOnboarding({
     dataset: info?.dataset,
     todayState: state,
@@ -821,82 +853,69 @@ export default function TodayPage() {
       ? "本月已确认按日分布 · 部分来源滞后日用弱琥珀标示（其余来源已覆盖）· 点击具体日期查流水"
       : "本月已确认按日分布 · 点击具体日期查流水";
 
-  const openEntryDetail = (row: EntryRow) =>
-    setDetail({
-      title: row.merchant_name ?? "未知商户",
-      subtitle: `${row.business_date} · ${row.status === "pending" ? "待确认" : row.status === "voided" ? "已作废" : row.status === "excluded" ? "不计入" : "已确认"}`,
-      body: (
-        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-          <dt className="text-muted-foreground">金额</dt>
-          <dd className="num text-right font-medium">{money(row.amount_minor, row.currency)}</dd>
-          <dt className="text-muted-foreground">分类</dt>
-          <dd className="text-right">{row.category_name}</dd>
-          <dt className="text-muted-foreground">状态</dt>
-          <dd className="text-right">
-            {row.status === "pending"
-              ? "待确认，不计入本月合计"
-              : row.status === "voided"
-                ? "已作废，保留在审计记录中"
-                : row.status}
-          </dd>
-        </dl>
-      ),
-      evidence: (
-        <p className="text-xs text-muted-foreground">
-          {row.source_ref_count > 0 ? `Ledger.Entries · 来源引用 ${row.source_ref_count} 条 · revision ${row.revision}` : "无来源可追"}
-        </p>
-      ),
-      actions: (
-        <div className="flex w-full items-center justify-between gap-2">
-          <Button size="sm" variant="outline" onClick={() => (location.hash = "/ledger")}>
-            去账本查看
-          </Button>
-          <Button size="sm" variant="ghost" onClick={() => setDetail(null)}>
-            关闭
-          </Button>
-        </div>
-      ),
-    });
+  const observedDailyPoints = useMemo(
+    () => (data?.daily ?? []).filter((p) => p.state === "observed" && p.amount_minor != null),
+    [data?.daily],
+  );
+  const dailyAvgMinor = useMemo(() => {
+    if (observedDailyPoints.length === 0) return null;
+    const sum = observedDailyPoints.reduce((acc, p) => acc + (p.amount_minor ?? 0), 0);
+    return Math.round(sum / observedDailyPoints.length);
+  }, [observedDailyPoints]);
+
+  const openEntryDetail = (row: EntryRow) => setInspectTarget(row);
 
   const openDayDetail = (date: string, point?: DailyPoint) => {
     const dayRows = allEntries.filter((row) => row.business_date === date);
     const covered = date.length > 0 && isBusinessDateCovered(date, coverage);
+    const isGapDay = point?.state === "gap" || !covered;
     setDetail({
-      title: `日支出 · ${date || "未知日期"}`,
+      title: `每日分析 · ${date || "未知日期"}`,
       subtitle: dayRows.length
-        ? `${dayRows.length} 笔流水`
-        : point?.state === "gap" || !covered
+        ? `${dayRows.length} 笔记录 · ${isGapDay ? "部分来源未覆盖" : "来源覆盖完整"}`
+        : isGapDay
           ? "来源未覆盖该业务日"
           : "已覆盖，当日无消费",
-      body: dayRows.length ? (
-        <div className="divide-y">
-          {dayRows.map((row) => (
-            <div key={row.entry_id} className="flex items-center justify-between gap-3 py-2 text-sm">
-              <div className="min-w-0">
-                <p className="truncate font-medium">{row.merchant_name ?? "未知商户"}</p>
-                <p className="text-xs text-muted-foreground">
-                  {row.category_name} · {row.status === "pending" ? "待确认（不计入）" : row.status === "excluded" ? "不计入" : "已确认"}
-                </p>
-              </div>
-              <MoneyCell minor={row.amount_minor} currency={row.currency} muted={row.status === "pending"} struck={row.status === "excluded"} />
-            </div>
-          ))}
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">
-          {point?.state === "gap" || !covered ? "无数据，非 0（该日存在来源覆盖缺口）" : "来源已覆盖，当日无已确认支出（真 0）"}
-        </p>
+      body: (
+        <DayDetailPanel
+          date={date}
+          allRows={allEntries}
+          dailyAvgMinor={dailyAvgMinor}
+          isGapDay={isGapDay}
+          onSelectEntry={(row) => {
+            setDetail(null);
+            setInspectTarget(row);
+          }}
+        />
       ),
+      evidenceSummary: isGapDay
+        ? `覆盖核验 · ${date} 存在来源缺口`
+        : `覆盖核验 · 本月已覆盖 ${coverage.covered_days} 天`,
       evidence: (
         <p className="text-xs text-muted-foreground">
-          {coverage.covered_days > 0 ? `Ledger.Entries · ${date} · 覆盖 ${coverage.covered_days} 天` : "无来源可追"}
+          {coverage.covered_days > 0
+            ? `统计基准：${date} 北京时间，本月累计覆盖 ${coverage.covered_days} 个业务日。`
+            : "当前尚未接入外部账单来源。"}
         </p>
       ),
       actions: (
         <div className="flex w-full items-center justify-between gap-2">
-          <Button size="sm" variant="outline" onClick={() => (location.hash = "/ledger")}>
-            去账本看流水
-          </Button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                setDetail(null);
+                openCreateModal({ date });
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              补记该日一笔
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => (location.hash = "/ledger")}>
+              去账本
+            </Button>
+          </div>
           <Button size="sm" variant="ghost" onClick={() => setDetail(null)}>
             关闭
           </Button>
@@ -977,16 +996,56 @@ export default function TodayPage() {
           <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} onSelect={openEntryDetail} />
         </aside>
       </div>
-      <EntryFormSheet
+      <EntryFormDialog
         mode="create"
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreateOpen(false);
+          setCreatePrefill(null);
+        }}
         existingRows={allEntries}
-        onSuccess={(_res, summary) => {
-          setCreateFeedback(summary);
+        onSuccess={handleEntryMutated}
+        initialMerchant={createPrefill?.merchant}
+        initialDate={createPrefill?.date}
+        initialCategoryId={createPrefill?.categoryId}
+      />
+      <EntryFormDialog
+        mode="edit"
+        open={editTarget != null}
+        entry={editTarget}
+        onClose={() => setEditTarget(null)}
+        existingRows={allEntries}
+        onSuccess={handleEntryMutated}
+        onRefreshRequested={() => {
           today.reload();
           entries.reload();
         }}
+      />
+      <EntryVoidDialog
+        open={voidTarget != null}
+        entry={voidTarget}
+        allRows={allEntries}
+        onClose={() => setVoidTarget(null)}
+        onVoided={handleEntryMutated}
+        onRefreshRequested={() => {
+          today.reload();
+          entries.reload();
+        }}
+      />
+      <EntryDetailDrawer
+        row={inspectTarget}
+        allRows={allEntries}
+        onClose={() => setInspectTarget(null)}
+        onSelectEntry={(next) => setInspectTarget(next)}
+        onEdit={(row) => setEditTarget(row)}
+        onVoid={(row) => setVoidTarget(row)}
+        onMutated={handleEntryMutated}
+        onCreateSimilar={(row) =>
+          openCreateModal({
+            merchant: row.merchant_name ?? undefined,
+            categoryId: row.category_id,
+          })
+        }
       />
       <ChartDetailSheet
         open={detail != null}
@@ -994,9 +1053,10 @@ export default function TodayPage() {
         title={detail?.title ?? ""}
         subtitle={detail?.subtitle}
         evidence={detail?.evidence}
+        evidenceSummary={detail?.evidenceSummary}
         actions={detail?.actions}
       >
-        {detail?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
+        {detail?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
       </ChartDetailSheet>
     </div>
   );

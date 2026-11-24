@@ -17,7 +17,6 @@ import {
   ArrowDownUp,
   ArrowUp,
   Ban,
-  CalendarDays,
   ChevronDown,
   ChevronRight,
   ChevronsDown,
@@ -25,14 +24,11 @@ import {
   ClockAlert,
   Columns3,
   Ellipsis,
-  Fingerprint,
   Hash,
   Layers,
   List,
   PenLine,
   Search,
-  Tag,
-  Wallet,
 } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
@@ -47,16 +43,15 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { EntryVentureSection, VentureEntryTags } from "@/components/yunshu/VentureAttributionControl";
+import { VentureEntryTags } from "@/components/yunshu/VentureAttributionControl";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState } from "@/components/yunshu/EmptyState";
-import type { EntryRow } from "@/mygo";
-import { recognizeBrand } from "@/lib/brands";
-import { money, mmdd, timeHM, PENDING_REASON } from "@/lib/format";
+import type { EntryRow, WriteResult } from "@/mygo";
+import { money, mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { EntryDetailDrawer } from "./EntryDetailDrawer";
 import { formatMinorForInput, formatMinorPlain } from "./entry-service";
 
 const COLUMN_LABEL: Record<string, string> = {
@@ -68,21 +63,6 @@ const COLUMN_LABEL: Record<string, string> = {
   amount_minor: "金额",
   actions: "操作",
 };
-const VIA: Record<string, string> = {
-  exact: "精确识别",
-  alias: "别名识别",
-  fuzzy: "模糊识别",
-  none: "未识别品牌（用分类图标）",
-};
-
-function countsWhy(r: EntryRow): string {
-  if (r.status === "confirmed") return r.direction === "refund" ? "已确认退款：从合计里减掉" : "已确认：计入合计";
-  if (r.status === "pending") {
-    return `待确认（${PENDING_REASON[r.pending_reason ?? ""] ?? r.pending_reason ?? "原因未知"}）：不计入合计，确认后才算`;
-  }
-  if (r.status === "voided") return "已作废：不计入合计，完整记录保留在审计链中（不物理删除）";
-  return "不计入：被标为排除，永远不进合计";
-}
 
 function renderStatusBadge(row: EntryRow) {
   if (row.status === "voided") {
@@ -91,134 +71,13 @@ function renderStatusBadge(row: EntryRow) {
   return <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} />;
 }
 
-function EntryDetailDrawer({
-  row,
-  onClose,
-  onEdit,
-  onVoid,
-}: {
-  row: EntryRow | null;
-  onClose: () => void;
-  onEdit: (row: EntryRow) => void;
-  onVoid: (row: EntryRow) => void;
-}) {
-  const m = row ? recognizeBrand(row.merchant_name) : null;
-  const isVoided = row?.status === "voided";
-  return (
-    <ChartDetailSheet
-      open={row != null}
-      onClose={onClose}
-      title={row?.merchant_name ?? "未知商户"}
-      subtitle={row ? `${VIA[m?.via ?? "none"]}${m?.matched ? ` · 命中「${m.matched}」` : ""}` : undefined}
-      evidence={
-        row ? (
-          <p className="text-xs text-muted-foreground">
-            {row.source_ref_count > 0
-              ? `${row.source_ref_count} 条来源引用 · 第 ${row.revision} 版`
-              : `第 ${row.revision} 版 · 无来源可追`}
-          </p>
-        ) : undefined
-      }
-      actions={
-        row ? (
-          <div className="flex w-full items-center justify-between gap-2">
-            <div className="flex items-center gap-2">
-              {!isVoided && (
-                <>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const target = row;
-                      onClose();
-                      onEdit(target);
-                    }}
-                  >
-                    <PenLine className="size-3.5" aria-hidden="true" />
-                    编辑
-                  </Button>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    onClick={() => {
-                      const target = row;
-                      onClose();
-                      onVoid(target);
-                    }}
-                  >
-                    <Ban className="size-3.5 text-negative" aria-hidden="true" />
-                    作废
-                  </Button>
-                </>
-              )}
-            </div>
-            <Button type="button" size="sm" variant="ghost" onClick={onClose}>
-              关闭
-            </Button>
-          </div>
-        ) : undefined
-      }
-    >
-      {row && (
-        <>
-          <div className="flex items-center gap-3">
-            <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="lg" match={m ?? undefined} />
-            <div className="flex min-w-0 flex-col">
-              <span className="text-xs text-muted-foreground">{row.business_date}</span>
-            </div>
-          </div>
-          <div className="flex items-end justify-between gap-3">
-            <MoneyCell
-              className="text-3xl font-semibold tracking-tight"
-              minor={row.amount_minor}
-              currency={row.currency}
-              direction={row.direction as "expense"}
-              muted={row.status === "pending" || row.status === "voided"}
-              struck={row.status === "excluded" || row.status === "voided"}
-            />
-            {renderStatusBadge(row)}
-          </div>
-          <p className="text-xs text-muted-foreground">{countsWhy(row)}</p>
-          <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-3 py-4 text-sm">
-            <dt className="flex items-center gap-1.5 text-muted-foreground">
-              <CalendarDays className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              发生
-            </dt>
-            <dd className="num text-right">
-              {row.business_date} {timeHM(row.occurred_at)} · 北京时间
-            </dd>
-            <dt className="flex items-center gap-1.5 text-muted-foreground">
-              <Tag className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              分类
-            </dt>
-            <dd className={cn("text-right", row.category_id == null && "text-warning")}>{row.category_name}</dd>
-            <dt className="flex items-center gap-1.5 text-muted-foreground">
-              <Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              账户
-            </dt>
-            <dd className="text-right">{row.account_name || "—"}</dd>
-            <dt className="flex items-center gap-1.5 text-muted-foreground">
-              <Fingerprint className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              账目编号
-            </dt>
-            <dd className="truncate text-right font-mono text-xs leading-5" title={row.entry_id}>
-              {row.entry_id}
-            </dd>
-          </dl>
-          <EntryVentureSection row={row} />
-        </>
-      )}
-    </ChartDetailSheet>
-  );
-}
-
 export interface EntryLedgerTableProps {
   rows: EntryRow[];
   pageSize?: number;
   onEdit: (row: EntryRow) => void;
   onVoid: (row: EntryRow) => void;
+  onMutated?: (result: WriteResult, summaryText: string) => void;
+  onCreateSimilar?: (row: EntryRow) => void;
   onCreateClick?: () => void;
 }
 
@@ -233,6 +92,8 @@ export function EntryLedgerTable({
   pageSize = 50,
   onEdit,
   onVoid,
+  onMutated,
+  onCreateSimilar,
   onCreateClick,
 }: EntryLedgerTableProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "business_date", desc: true }]);
@@ -612,7 +473,16 @@ export function EntryLedgerTable({
         </div>
       )}
 
-      <EntryDetailDrawer row={detail} onClose={() => setSelected(null)} onEdit={onEdit} onVoid={onVoid} />
+      <EntryDetailDrawer
+        row={detail}
+        allRows={rows}
+        onClose={() => setSelected(null)}
+        onSelectEntry={(next) => setSelected(next.entry_id)}
+        onEdit={onEdit}
+        onVoid={onVoid}
+        onMutated={onMutated}
+        onCreateSimilar={onCreateSimilar}
+      />
     </div>
   );
 }

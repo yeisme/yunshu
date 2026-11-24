@@ -8,7 +8,6 @@ import {
   ChevronUp,
   ClockAlert,
   FileUp,
-  PenLine,
   Plus,
   ReceiptText,
   RefreshCw,
@@ -34,10 +33,12 @@ import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { DayDetailPanel, MerchantDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import {
   confirmEntries,
   deriveAccountOptions,
-  EntryFormSheet,
+  EntryDetailDrawer,
+  EntryFormDialog,
   EntryLedgerTable,
   EntryVoidDialog,
   generateIdempotencyKey,
@@ -63,8 +64,19 @@ export default function LedgerPage() {
   const { info, version } = useWorkspace();
   const [importOpen, setImportOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
+  const [createPrefill, setCreatePrefill] = useState<{
+    merchant?: string;
+    date?: string;
+    categoryId?: string | null;
+  } | null>(null);
+  const [inspectTarget, setInspectTarget] = useState<EntryRow | null>(null);
   const [editTarget, setEditTarget] = useState<EntryRow | null>(null);
   const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
+
+  const openCreateModal = (prefill?: { merchant?: string; date?: string; categoryId?: string | null }) => {
+    setCreatePrefill(prefill ?? null);
+    setCreateOpen(true);
+  };
 
   const [pendingExpandSignal, setPendingExpandSignal] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -78,8 +90,10 @@ export default function LedgerPage() {
   const [drill, setDrill] = useState<{
     title: string;
     subtitle: string;
+    headerLeading?: ReactNode;
     body: ReactNode;
     evidence?: ReactNode;
+    evidenceSummary?: string;
     actions?: ReactNode;
   } | null>(null);
 
@@ -357,12 +371,18 @@ export default function LedgerPage() {
           onImported={() => reloadLedger()}
           onGoToPending={handleGoToPending}
         />
-        <EntryFormSheet
+        <EntryFormDialog
           mode="create"
           open={createOpen}
-          onClose={() => setCreateOpen(false)}
+          onClose={() => {
+            setCreateOpen(false);
+            setCreatePrefill(null);
+          }}
           existingRows={list}
           onSuccess={handleWriteSuccess}
+          initialMerchant={createPrefill?.merchant}
+          initialDate={createPrefill?.date}
+          initialCategoryId={createPrefill?.categoryId}
         />
       </div>
     );
@@ -477,67 +497,7 @@ export default function LedgerPage() {
           expandSignal={pendingExpandSignal}
           selectedIds={selectedPendingIds}
           onChangeSelectedIds={setSelectedPendingIds}
-          onSelectRow={(row) =>
-            setDrill({
-              title: row.merchant_name ?? "未知商户",
-              subtitle: `${row.business_date} · 待确认（不计入合计）`,
-              body: (
-                <div className="flex flex-col gap-3 text-sm">
-                  <dl className="grid grid-cols-[auto_1fr] gap-2">
-                    <dt className="text-muted-foreground">金额</dt>
-                    <dd className="num text-right font-medium">{money(row.amount_minor, row.currency)}</dd>
-                    <dt className="text-muted-foreground">分类</dt>
-                    <dd className="text-right">{row.category_name}</dd>
-                    <dt className="text-muted-foreground">账户</dt>
-                    <dd className="text-right">{row.account_name || "—"}</dd>
-                    <dt className="text-muted-foreground">待确认原因</dt>
-                    <dd className="text-right text-warning">{pendingReason(row.pending_reason)}</dd>
-                  </dl>
-                  <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-                    勾选待确认条目可在底部一键批量确认，或点击下方按钮编辑、作废该笔账目（当前第 {row.revision} 版）。
-                  </p>
-                </div>
-              ),
-              evidence: (
-                <p className="text-xs text-muted-foreground">
-                  Ledger.Entries · {row.entry_id} · 来源引用 {row.source_ref_count} 条 · 第 {row.revision} 版
-                </p>
-              ),
-              actions: (
-                <div className="flex w-full items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setDrill(null);
-                        setEditTarget(row);
-                      }}
-                    >
-                      <PenLine className="size-3.5" aria-hidden="true" />
-                      编辑
-                    </Button>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      onClick={() => {
-                        setDrill(null);
-                        setVoidTarget(row);
-                      }}
-                    >
-                      <Ban className="size-3.5 text-negative" aria-hidden="true" />
-                      作废
-                    </Button>
-                  </div>
-                  <Button type="button" size="sm" variant="ghost" onClick={() => setDrill(null)}>
-                    关闭
-                  </Button>
-                </div>
-              ),
-            })
-          }
+          onSelectRow={(row) => setInspectTarget(row)}
         />
       </div>
 
@@ -592,24 +552,50 @@ export default function LedgerPage() {
             onDayClick={(day) => {
               const dayRows = list.filter((r) => r.business_date === day.date);
               setDrill({
-                title: `每日流水 · ${day.date}`,
-                subtitle: dayRows.length ? `${dayRows.length} 笔流水` : "覆盖与缺口明细",
-                body: dayRows.length ? (
-                  <div className="divide-y">
-                    {dayRows.map((r) => (
-                      <div key={r.entry_id} className="flex items-center justify-between py-2 text-sm">
-                        <span>{r.merchant_name ?? "未知商户"}</span>
-                        <span className="num">{money(r.amount_minor, r.currency)}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">无数据，非 0</p>
+                title: `每日分析 · ${day.date}`,
+                subtitle: dayRows.length
+                  ? `${dayRows.length} 笔记录 · ${day.state === "gap" ? "部分来源滞后" : "来源覆盖完整"}`
+                  : day.state === "gap"
+                    ? "来源未覆盖该日（无数据，非 0）"
+                    : "已覆盖 · 当日无消费",
+                body: (
+                  <DayDetailPanel
+                    date={day.date}
+                    allRows={list}
+                    dailyAvgMinor={daily.average}
+                    isGapDay={day.state === "gap"}
+                    onSelectEntry={(r) => {
+                      setDrill(null);
+                      setInspectTarget(r);
+                    }}
+                  />
                 ),
+                evidenceSummary: day.state === "gap" ? "覆盖核验 · 该日存在来源缺口" : "覆盖核验 · 当日来源正常",
                 evidence: (
                   <p className="text-xs text-muted-foreground">
-                    {day.state === "gap" ? "来源未覆盖该日" : "Ledger.DailyExpense + Ledger.Entries"}
+                    {day.state === "gap"
+                      ? `业务日 ${day.date} 未被全部账单来源覆盖，缺口日不按 0 参与日均计算。`
+                      : `统计范围：${day.date} 北京时间，日均基准来自近 30 天已覆盖日。`}
                   </p>
+                ),
+                actions: (
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDrill(null);
+                        openCreateModal({ date: day.date });
+                      }}
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      补记该日一笔
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                      关闭
+                    </Button>
+                  </div>
                 ),
               });
             }}
@@ -629,23 +615,51 @@ export default function LedgerPage() {
             rows={merchants.rows}
             prevCovered={merchants.prevCovered}
             onMerchantClick={(merchant) => {
-              const merchantRows = list.filter((r) => r.merchant_name === merchant.merchant);
               setDrill({
-                title: `商户流水 · ${merchant.merchant}`,
-                subtitle: "近 30 天与前期对比",
-                body: merchantRows.length ? (
-                  <div className="divide-y">
-                    {merchantRows.map((r) => (
-                      <div key={r.entry_id} className="flex items-center justify-between py-2 text-sm">
-                        <span>{r.business_date}</span>
-                        <span className="num">{money(r.amount_minor, r.currency)}</span>
-                      </div>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">无数据，非 0</p>
+                title: merchant.merchant,
+                subtitle: merchants.prevCovered
+                  ? `近 30 天对比 ${mmdd(merchants.prevStart)} 至 ${mmdd(merchants.prevEnd)}`
+                  : "近 30 天消费趋势与历史明细",
+                headerLeading: <BrandIcon merchant={merchant.merchant} size="lg" decorative />,
+                body: (
+                  <MerchantDetailPanel
+                    merchantName={merchant.merchant}
+                    allRows={list}
+                    asOf={asOf}
+                    prevCovered={merchants.prevCovered}
+                    onSelectEntry={(r) => {
+                      setDrill(null);
+                      setInspectTarget(r);
+                    }}
+                  />
                 ),
-                evidence: <p className="text-xs text-muted-foreground">Ledger.Entries · merchant={merchant.merchant}</p>,
+                evidenceSummary: merchants.prevCovered
+                  ? "对比口径 · 前后 30 天均已覆盖"
+                  : "对比口径 · 前 30 天来源未完全覆盖",
+                evidence: (
+                  <p className="text-xs text-muted-foreground">
+                    按商户名称「{merchant.merchant}」汇总已确认支出；待确认与作废记录不计入区间对比。
+                  </p>
+                ),
+                actions: (
+                  <div className="flex w-full items-center justify-between gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDrill(null);
+                        openCreateModal({ merchant: merchant.merchant });
+                      }}
+                    >
+                      <Plus className="size-3.5" aria-hidden="true" />
+                      记一笔该商户
+                    </Button>
+                    <Button type="button" size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                      关闭
+                    </Button>
+                  </div>
+                ),
               });
             }}
           />
@@ -667,7 +681,14 @@ export default function LedgerPage() {
           pageSize={50}
           onEdit={(row) => setEditTarget(row)}
           onVoid={(row) => setVoidTarget(row)}
-          onCreateClick={() => setCreateOpen(true)}
+          onMutated={handleWriteSuccess}
+          onCreateSimilar={(row) =>
+            openCreateModal({
+              merchant: row.merchant_name ?? undefined,
+              categoryId: row.category_id,
+            })
+          }
+          onCreateClick={() => openCreateModal()}
         />
       </Section>
 
@@ -682,17 +703,23 @@ export default function LedgerPage() {
         onClearSelection={() => setSelectedPendingIds([])}
       />
 
-      {/* 记一笔抽屉 */}
-      <EntryFormSheet
+      {/* 记一笔居中弹窗 */}
+      <EntryFormDialog
         mode="create"
         open={createOpen}
-        onClose={() => setCreateOpen(false)}
+        onClose={() => {
+          setCreateOpen(false);
+          setCreatePrefill(null);
+        }}
         existingRows={list}
         onSuccess={handleWriteSuccess}
+        initialMerchant={createPrefill?.merchant}
+        initialDate={createPrefill?.date}
+        initialCategoryId={createPrefill?.categoryId}
       />
 
-      {/* 编辑账目抽屉 */}
-      <EntryFormSheet
+      {/* 编辑账目居中弹窗 */}
+      <EntryFormDialog
         mode="edit"
         open={editTarget != null}
         entry={editTarget}
@@ -700,6 +727,23 @@ export default function LedgerPage() {
         existingRows={list}
         onSuccess={handleWriteSuccess}
         onRefreshRequested={reloadLedger}
+      />
+
+      {/* 统一账目深度分析侧边栏（供待确认队列及图表跳转单笔复用） */}
+      <EntryDetailDrawer
+        row={inspectTarget}
+        allRows={list}
+        onClose={() => setInspectTarget(null)}
+        onSelectEntry={(next) => setInspectTarget(next)}
+        onEdit={(row) => setEditTarget(row)}
+        onVoid={(row) => setVoidTarget(row)}
+        onMutated={handleWriteSuccess}
+        onCreateSimilar={(row) =>
+          openCreateModal({
+            merchant: row.merchant_name ?? undefined,
+            categoryId: row.category_id,
+          })
+        }
       />
 
       {/* 作废二次确认弹窗 */}
@@ -724,10 +768,12 @@ export default function LedgerPage() {
         onClose={() => setDrill(null)}
         title={drill?.title ?? ""}
         subtitle={drill?.subtitle}
+        headerLeading={drill?.headerLeading}
         evidence={drill?.evidence}
+        evidenceSummary={drill?.evidenceSummary}
         actions={drill?.actions}
       >
-        {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
+        {drill?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
       </ChartDetailSheet>
     </div>
   );
