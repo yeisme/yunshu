@@ -1,93 +1,722 @@
-import { useState } from "react";
-import { ChevronDown, ChevronUp, CircleCheck, CircleHelp, Clock, Coins, Layers, Monitor, Moon, Palette, Scale, Sun, Timer } from "lucide-react";
+import { useState, type KeyboardEvent } from "react";
+import {
+  Check,
+  ChevronDown,
+  CircleCheck,
+  CircleHelp,
+  Clock,
+  Coins,
+  Layers,
+  Monitor,
+  Moon,
+  Palette,
+  RotateCcw,
+  Scale,
+  Sun,
+  Timer,
+} from "lucide-react";
 import type { TodayData } from "@/mygo";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
-import { Button } from "@/components/ui/button";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Section } from "@/components/yunshu/Section";
 import { cn } from "@/lib/utils";
 
-/** 口径六条：默认收起，按需展开；界面上每个数字都按这六条算，不可改。 */
+export type DensityChoice = "comfortable" | "compact";
+
+export interface AccentOption {
+  key: string;
+  label: string;
+  /** CSS 变量表达式（优先复用 T1 --accent-preset-*，缺省回退既有语义令牌，零硬编码色） */
+  token: string;
+  aliases?: readonly string[];
+}
+
+const DEFAULT_ACCENT: AccentOption = {
+  key: "blue",
+  label: "系统蓝",
+  token: "var(--accent-preset-blue, var(--state-info))",
+  aliases: ["default", "system", "system-blue"],
+};
+
+export const ACCENT_OPTIONS: readonly AccentOption[] = [
+  DEFAULT_ACCENT,
+  { key: "cyan", label: "青", token: "var(--accent-preset-cyan, var(--series-5))", aliases: ["teal", "sky"] },
+  { key: "green", label: "绿", token: "var(--accent-preset-green, var(--state-positive))", aliases: ["emerald"] },
+  { key: "amber", label: "橙", token: "var(--accent-preset-amber, var(--state-warning))", aliases: ["orange", "warm"] },
+  { key: "purple", label: "紫", token: "var(--accent-preset-purple, var(--brand-swatch-3))", aliases: ["indigo", "violet"] },
+] as const;
+
+export const DENSITY_OPTIONS: readonly { key: DensityChoice; label: string; hint: string }[] = [
+  { key: "comfortable", label: "舒适", hint: "24px · 标准" },
+  { key: "compact", label: "紧凑", hint: "16px · 高密" },
+] as const;
+
+export const THEME_OPTIONS: readonly { key: ThemeChoice; label: string; icon: typeof Sun }[] = [
+  { key: "system", label: "跟随系统", icon: Monitor },
+  { key: "light", label: "浅色", icon: Sun },
+  { key: "dark", label: "深色", icon: Moon },
+] as const;
+
+interface ExtendedThemeShape {
+  choice: ThemeChoice;
+  resolved: "light" | "dark";
+  setChoice: (c: ThemeChoice) => void;
+  // TODO(T1): 与 theme.tsx 扩展字段保持 duck-typing 兼容，未提供时安全降级为 disabled
+  accent?: string;
+  setAccent?: (accent: string) => void;
+  density?: string;
+  setDensity?: (density: string) => void;
+  resetAppearance?: () => void;
+}
+
+export interface ResolvedExtendedTheme {
+  choice: ThemeChoice;
+  resolved: "light" | "dark";
+  setChoice: (c: ThemeChoice) => void;
+  accent: string;
+  accentOption: AccentOption;
+  setAccent: ((accent: string) => void) | null;
+  density: DensityChoice;
+  densityLabel: string;
+  setDensity: ((density: DensityChoice) => void) | null;
+  resetAppearance: (() => void) | null;
+}
+
+export function resolveAccentOption(raw: string | undefined): AccentOption {
+  if (!raw) return DEFAULT_ACCENT;
+  const norm = raw.trim().toLowerCase();
+  return (
+    ACCENT_OPTIONS.find((opt) => opt.key === norm || opt.aliases?.includes(norm)) ??
+    DEFAULT_ACCENT
+  );
+}
+
+/**
+ * 兼容读取 useTheme()：T1 暴露强调色 / 密度 / 重置方法时直接联动生效；
+ * 若在未合入 T1 的分支独立运行，则安全降级为 disabled 占位。
+ */
+export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExtendedTheme {
+  const ext = raw as unknown as ExtendedThemeShape;
+  const accentOption = resolveAccentOption(typeof ext.accent === "string" ? ext.accent : undefined);
+  const setAccent = typeof ext.setAccent === "function" ? (a: string) => ext.setAccent?.(a) : null;
+  const density: DensityChoice = ext.density === "compact" ? "compact" : "comfortable";
+  const setDensity =
+    typeof ext.setDensity === "function" ? (d: DensityChoice) => ext.setDensity?.(d) : null;
+  const resetAppearance =
+    typeof ext.resetAppearance === "function" ? () => ext.resetAppearance?.() : null;
+  const densityLabel = DENSITY_OPTIONS.find((d) => d.key === density)?.label ?? "舒适";
+
+  return {
+    choice: raw.choice,
+    resolved: raw.resolved,
+    setChoice: raw.setChoice,
+    accent: accentOption.key,
+    accentOption,
+    setAccent,
+    density,
+    densityLabel,
+    setDensity,
+    resetAppearance,
+  };
+}
+
+/**
+ * 小型界面缩略预览：全部使用 style.css 语义变量派生（零硬编码色、零渐变、零发光）。
+ * - light：在浅色宿主下直接取 --background/--sidebar/--muted；在深色宿主下通过 --text-on-accent 与 color-mix 派生真实浅色缩略。
+ * - dark：通过 .dark 类作用域原生复用深色令牌。
+ * - system：左右 50/50 浅深分屏，居中 1px 发丝线分隔。
+ */
+function ThemeMiniPreview({ mode, hostDark }: { mode: ThemeChoice; hostDark: boolean }) {
+  const lightCanvas = hostDark ? "var(--text-on-accent)" : "var(--background)";
+  const lightSidebar = hostDark ? "var(--foreground)" : "var(--sidebar)";
+  const lightMuted = hostDark
+    ? "color-mix(in oklab, var(--text-on-accent) 91%, var(--background))"
+    : "var(--muted)";
+  const lightBorder = hostDark
+    ? "color-mix(in oklab, var(--text-on-accent) 82%, var(--background))"
+    : "var(--border)";
+  const lightInk = hostDark ? "var(--card)" : "var(--series-1)";
+  const lightInkMuted = hostDark ? "var(--text-subtle)" : "var(--series-3)";
+
+  const renderLightHalf = (halfOnly: boolean) => (
+    <div
+      className="flex h-full min-w-0 flex-1 overflow-hidden"
+      style={{ backgroundColor: lightCanvas }}
+    >
+      <div
+        className="flex w-[30%] shrink-0 flex-col gap-1 border-r p-1.5"
+        style={{ backgroundColor: lightSidebar, borderColor: lightBorder }}
+      >
+        <span className="h-1.5 w-2.5 rounded-[1px]" style={{ backgroundColor: lightInk }} />
+        <span className="mt-0.5 h-1 w-full rounded-[1px]" style={{ backgroundColor: "var(--ring)" }} />
+        <span className="h-1 w-4/5 rounded-[1px]" style={{ backgroundColor: lightInkMuted }} />
+        <span className="h-1 w-3/5 rounded-[1px]" style={{ backgroundColor: lightInkMuted }} />
+      </div>
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
+        <div className="flex items-center justify-between gap-1">
+          <span className="h-1.5 w-8 rounded-[1px]" style={{ backgroundColor: lightInk }} />
+          {!halfOnly && <span className="h-1.5 w-3 rounded-full" style={{ backgroundColor: lightMuted }} />}
+        </div>
+        <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
+          <span
+            className="h-3.5 rounded-[2px] border"
+            style={{ backgroundColor: lightMuted, borderColor: lightBorder }}
+          />
+          {!halfOnly && (
+            <span
+              className="h-3.5 rounded-[2px] border"
+              style={{ backgroundColor: lightMuted, borderColor: lightBorder }}
+            />
+          )}
+        </div>
+        <div className="mt-auto flex h-3.5 items-end gap-0.5">
+          <span className="h-[45%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />
+          <span className="h-[72%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />
+          <span className="h-[95%] flex-1 rounded-t-[1px]" style={{ backgroundColor: "var(--ring)" }} />
+          {!halfOnly && <span className="h-[60%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />}
+        </div>
+      </div>
+    </div>
+  );
+
+  const renderDarkHalf = (halfOnly: boolean) => (
+    <div className="dark flex h-full min-w-0 flex-1 overflow-hidden bg-background">
+      {!halfOnly && (
+        <div className="flex w-[30%] shrink-0 flex-col gap-1 border-r border-border bg-sidebar p-1.5">
+          <span className="h-1.5 w-2.5 rounded-[1px] bg-series-1" />
+          <span className="mt-0.5 h-1 w-full rounded-[1px] bg-ring" />
+          <span className="h-1 w-4/5 rounded-[1px] bg-series-3" />
+          <span className="h-1 w-3/5 rounded-[1px] bg-series-3" />
+        </div>
+      )}
+      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
+        <div className="flex items-center justify-between gap-1">
+          <span className="h-1.5 w-8 rounded-[1px] bg-series-1" />
+          <span className="h-1.5 w-3 rounded-full bg-muted" />
+        </div>
+        <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
+          <span className="h-3.5 rounded-[2px] border border-border bg-muted" />
+          {!halfOnly && <span className="h-3.5 rounded-[2px] border border-border bg-muted" />}
+        </div>
+        <div className="mt-auto flex h-3.5 items-end gap-0.5">
+          <span className="h-[55%] flex-1 rounded-t-[1px] bg-series-3" />
+          <span className="h-[88%] flex-1 rounded-t-[1px] bg-ring" />
+          <span className="h-[68%] flex-1 rounded-t-[1px] bg-series-3" />
+          {!halfOnly && <span className="h-[48%] flex-1 rounded-t-[1px] bg-series-3" />}
+        </div>
+      </div>
+    </div>
+  );
+
+  return (
+    <div
+      aria-hidden="true"
+      className="flex h-[70px] w-full overflow-hidden rounded-md border border-border"
+    >
+      {mode === "light" && renderLightHalf(false)}
+      {mode === "dark" && renderDarkHalf(false)}
+      {mode === "system" && (
+        <>
+          {renderLightHalf(true)}
+          <span className="w-px shrink-0 bg-border-hairline" />
+          {renderDarkHalf(true)}
+        </>
+      )}
+    </div>
+  );
+}
+
+/** 密度微型示意：对比舒适（3 宽行）与紧凑（4 紧行）的视觉节拍 */
+function DensityMiniPreview({ mode }: { mode: DensityChoice }) {
+  const rows = mode === "compact" ? [0, 1, 2, 3] : [0, 1, 2];
+  return (
+    <div
+      aria-hidden="true"
+      className={cn(
+        "flex h-10 w-12 shrink-0 flex-col justify-center rounded border border-border bg-background px-1.5",
+        mode === "compact" ? "gap-[3px]" : "gap-[5px]",
+      )}
+    >
+      {rows.map((idx) => (
+        <div key={idx} className="flex items-center gap-1">
+          <span
+            className={cn(
+              "shrink-0 rounded-[1px]",
+              mode === "compact" ? "h-1 w-1" : "h-1.5 w-1.5",
+              idx === 0 ? "bg-ring" : "bg-series-3",
+            )}
+          />
+          <span
+            className={cn(
+              "flex-1 rounded-[1px] bg-series-2",
+              mode === "compact" ? "h-[3px]" : "h-1",
+            )}
+          />
+          <span
+            className={cn(
+              "w-2 shrink-0 rounded-[1px] bg-series-3",
+              mode === "compact" ? "h-[3px]" : "h-1",
+            )}
+          />
+        </div>
+      ))}
+    </div>
+  );
+}
+
+/**
+ * 口径六条：高级区默认收起，显示「口径六条 · 点此展开」；展开后以 1px 发丝线紧凑列表呈现（非 6 张卡片）。
+ */
 export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }) {
   const [expanded, setExpanded] = useState(false);
+  const asOfTime = timeHM(asOf);
   const rules = [
-    { icon: CircleCheck, title: "只算已确认", body: `待确认${d && d.pending.count ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ""}、不计入、未来日期的账，一律不进合计` },
+    {
+      icon: CircleCheck,
+      title: "只算已确认",
+      body: `待确认${d && d.pending.count ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ""}、不计入、未来日期的账，一律不进合计`,
+    },
     { icon: Coins, title: "金额用整数「分」存", body: "只在显示时转元；浮点会毁账本" },
     { icon: Clock, title: "按北京时间切日、切月", body: "不按 UTC，也不按文件里的字符串前缀" },
-    { icon: Timer, title: "合计不含未来", body: `今天的边界是现在（${timeHM(asOf)}），不是 23:59` },
-    { icon: Layers, title: "一个指标只有一个算法", body: `今日、账本、订阅里的本月已确认${d?.mtd.total_minor != null ? ` ${money(d.mtd.total_minor)}` : ""} 是同一次计算（Go 侧 Ledger）` },
+    {
+      icon: Timer,
+      title: "合计不含未来",
+      body:
+        asOfTime === "23:59"
+          ? `今天的统计边界截止于账本当前时刻（${asOfTime}），不计入次日及未来日期流水`
+          : `今天的边界是现在（${asOfTime}），不是 23:59`,
+    },
+    {
+      icon: Layers,
+      title: "一个指标只有一个算法",
+      body: `今日、账本、订阅里的本月已确认${d?.mtd.total_minor != null ? ` ${money(d.mtd.total_minor)}` : ""} 是同一次计算（Go 侧 Ledger）`,
+    },
     {
       icon: CircleHelp,
       title: "不确定就显示不确定",
-      body: d?.comparison.state === "not_comparable" ? `上月同期 0 条 → 「${d.comparison.reason}」，不编环比` : "缺来源的日子画缺口、不画 0；周期没凑齐两期就写「周期未知」",
+      body:
+        d?.comparison.state === "not_comparable"
+          ? `上月同期 0 条 → 「${d.comparison.reason}」，不编环比`
+          : "缺来源的日子画缺口、不画 0；周期没凑齐两期就写「周期未知」",
     },
   ];
+
   return (
-    <Section
-      title="口径说明"
-      icon={Scale}
-      className={cn(!expanded && "gap-3 py-4")}
-      description="界面上每个数字都按这六条算，不可改"
-      action={
-        <Button
-          size="xs"
-          variant="outline"
+    <section id="settings-policy" className="py-2" data-testid="policy-section">
+      <h2 className="m-0">
+        <button
+          type="button"
           aria-expanded={expanded}
           aria-controls="settings-policy-list"
           data-testid="toggle-policy-section"
           onClick={() => setExpanded((v) => !v)}
+          className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center justify-between gap-4 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/50"
         >
-          {expanded ? (
-            <>
-              <ChevronUp className="size-3.5" aria-hidden />
-              收起
-            </>
-          ) : (
-            <>
-              <ChevronDown className="size-3.5" aria-hidden />
-              展开（{rules.length} 条）
-            </>
-          )}
-        </Button>
-      }
-    >
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {expanded ? `已展开全部 ${rules.length} 条口径说明` : `口径说明已收起，共 ${rules.length} 条规则`}
-      </div>
-      {!expanded ? (
-        <p className="num text-xs text-muted-foreground" data-testid="policy-collapsed-summary">
-          只算已确认（本月 {d?.mtd.total_minor != null ? money(d.mtd.total_minor) : "—"}） · 待确认 {d?.pending.count ?? 0} 笔不计入 · 整数分 · 北京时间截至 {timeHM(asOf)}
-        </p>
-      ) : (
-        <ol id="settings-policy-list" className="grid gap-3 sm:grid-cols-2">
-          {rules.map((r, i) => (
-            <li key={r.title} className="flex gap-3 rounded-lg border p-3">
-              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-foreground">
-                <r.icon className="size-4" strokeWidth={1.75} aria-hidden />
+          <span className="flex min-w-0 flex-1 items-start gap-2.5">
+            <Scale className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <span className="flex min-w-0 flex-col gap-0.5">
+              <span className="text-sm font-semibold text-foreground">
+                {expanded ? "口径六条" : "口径六条 · 点此展开"}
               </span>
-              <div className="flex min-w-0 flex-col gap-0.5">
-                <span className="text-sm font-semibold"><span className="num mr-1 text-muted-foreground">{i + 1}</span>{r.title}</span>
-                <span className="text-xs leading-5 text-muted-foreground">{r.body}</span>
+              <span
+                className="num truncate text-xs font-normal text-muted-foreground"
+                data-testid="policy-collapsed-summary"
+              >
+                {expanded
+                  ? "界面上每个数字都按这六条计算，只读不可改"
+                  : `只算已确认（本月 ${d?.mtd.total_minor != null ? money(d.mtd.total_minor) : "—"}） · 待确认 ${d?.pending.count ?? 0} 笔不计入 · 整数分 · 北京时间截至 ${asOfTime}`}
+              </span>
+            </span>
+          </span>
+          <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+            {expanded ? "收起" : `展开（${rules.length} 条）`}
+            <ChevronDown
+              className={cn("size-4 transition-transform duration-150", expanded && "rotate-180")}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+          </span>
+        </button>
+      </h2>
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {expanded ? `已展开全部 ${rules.length} 条口径说明` : `口径六条已收起，共 ${rules.length} 条规则`}
+      </div>
+
+      {expanded && (
+        <ol
+          id="settings-policy-list"
+          data-testid="policy-compact-list"
+          className="mt-1 divide-y divide-border border-t border-border"
+        >
+          {rules.map((r, i) => (
+            <li
+              key={r.title}
+              className="grid grid-cols-1 gap-1 py-2.5 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-4"
+            >
+              <div className="flex items-center gap-2">
+                <span className="num w-5 shrink-0 font-mono text-xs text-muted-foreground">
+                  {String(i + 1).padStart(2, "0")}
+                </span>
+                <r.icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <span className="text-sm font-medium text-foreground">{r.title}</span>
               </div>
+              <p className="num pl-7 text-xs leading-5 text-muted-foreground sm:pl-0">{r.body}</p>
             </li>
           ))}
         </ol>
       )}
-    </Section>
+    </section>
   );
 }
 
-/** 外观：跟随系统 / 浅色 / 深色；图表颜色从同一套令牌派生，切换后立即跟着变。 */
-export function AppearanceSection() {
-  const { choice, resolved, setChoice } = useTheme();
+/**
+ * 外观设置：水平键值对行布局（左 label 右控件），包含：
+ * 1) 主题可视化预览块（跟随系统 / 浅色 / 深色）
+ * 2) 强调色 5 色圆点（选中带勾，调用 T1 的 useTheme().setAccent；未接入时 disabled + TODO(T1)）
+ * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 T1 的 useTheme().setDensity；未接入时 disabled + TODO(T1)）
+ * 全部变更立即生效并经由 aria-live="polite" 播报。
+ */
+export function AppearanceSection({
+  onAnnounce,
+}: {
+  onAnnounce?: (message: string) => void;
+}) {
+  const rawTheme = useTheme();
+  const {
+    choice,
+    resolved,
+    setChoice,
+    accent,
+    accentOption,
+    setAccent,
+    density,
+    densityLabel,
+    setDensity,
+    resetAppearance,
+  } = readExtendedTheme(rawTheme);
+  const [localLiveMessage, setLocalLiveMessage] = useState("");
+
+  const announce = (msg: string) => {
+    if (onAnnounce) onAnnounce(msg);
+    else setLocalLiveMessage(msg);
+  };
+
+  const handleThemeSelect = (next: ThemeChoice) => {
+    if (next === choice) return;
+    setChoice(next);
+    const label =
+      next === "system"
+        ? `跟随系统（当前${resolved === "dark" ? "深色" : "浅色"}）`
+        : next === "dark"
+          ? "深色（手动固定）"
+          : "浅色（手动固定）";
+    announce(`已切换外观主题为${label}`);
+  };
+
+  const handleThemeKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (e.key !== "ArrowRight" && e.key !== "ArrowLeft") return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx = (index + delta + THEME_OPTIONS.length) % THEME_OPTIONS.length;
+    const nextOption = THEME_OPTIONS[nextIdx];
+    if (!nextOption) return;
+    handleThemeSelect(nextOption.key);
+    const nextEl = document.querySelector<HTMLButtonElement>(
+      `[data-testid="settings-theme-option-${nextOption.key}"]`,
+    );
+    nextEl?.focus();
+  };
+
+  const handleAccentSelect = (opt: AccentOption) => {
+    // TODO(T1): 依赖 theme.tsx 暴露 setAccent，未提供前按钮保持 disabled
+    if (!setAccent || opt.key === accent) return;
+    setAccent(opt.key);
+    announce(`已切换强调色为${opt.label}`);
+  };
+
+  const handleAccentKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!setAccent || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx = (index + delta + ACCENT_OPTIONS.length) % ACCENT_OPTIONS.length;
+    const nextOpt = ACCENT_OPTIONS[nextIdx];
+    if (!nextOpt) return;
+    handleAccentSelect(nextOpt);
+    const nextEl = document.querySelector<HTMLButtonElement>(
+      `[data-testid="settings-accent-option-${nextOpt.key}"]`,
+    );
+    nextEl?.focus();
+  };
+
+  const handleDensitySelect = (next: DensityChoice) => {
+    // TODO(T1): 依赖 theme.tsx 暴露 setDensity，未提供前按钮保持 disabled
+    if (!setDensity || next === density) return;
+    setDensity(next);
+    announce(`已切换到${next === "compact" ? "紧凑" : "舒适"}密度`);
+  };
+
+  const handleDensityKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    if (!setDensity || (e.key !== "ArrowRight" && e.key !== "ArrowLeft")) return;
+    e.preventDefault();
+    const delta = e.key === "ArrowRight" ? 1 : -1;
+    const nextIdx = (index + delta + DENSITY_OPTIONS.length) % DENSITY_OPTIONS.length;
+    const nextOpt = DENSITY_OPTIONS[nextIdx];
+    if (!nextOpt) return;
+    handleDensitySelect(nextOpt.key);
+    const nextEl = document.querySelector<HTMLButtonElement>(
+      `[data-testid="settings-density-option-${nextOpt.key}"]`,
+    );
+    nextEl?.focus();
+  };
+
+  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable";
+
+  const themeModeSummary =
+    choice === "system"
+      ? `跟随系统 · 当前${resolved === "dark" ? "深色" : "浅色"}`
+      : resolved === "dark"
+        ? "深色 · 手动固定"
+        : "浅色 · 手动固定";
+
   return (
-    <Section title="外观" icon={Palette} description={`现在是${resolved === "dark" ? "深色" : "浅色"}${choice === "system" ? "（跟随系统 prefers-color-scheme）" : "（手动固定）"}；图表颜色跟着变`}>
-      <ToggleGroup type="single" variant="outline" value={choice} onValueChange={(v) => v && setChoice(v as ThemeChoice)} aria-label="外观" className="w-full">
-        <ToggleGroupItem value="system" className="flex-1"><Monitor className="size-4" strokeWidth={1.75} aria-hidden />跟随系统</ToggleGroupItem>
-        <ToggleGroupItem value="light" className="flex-1"><Sun className="size-4" strokeWidth={1.75} aria-hidden />浅色</ToggleGroupItem>
-        <ToggleGroupItem value="dark" className="flex-1"><Moon className="size-4" strokeWidth={1.75} aria-hidden />深色</ToggleGroupItem>
-      </ToggleGroup>
-    </Section>
+    <section id="settings-appearance" className="pb-6" data-testid="appearance-section">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+        <div className="flex flex-col gap-0.5">
+          <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+            <Palette className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            外观
+          </h2>
+          <p className="text-xs text-muted-foreground">
+            选择后立即生效，无需保存；可用 <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">⌘⇧L</kbd> 快速循环切换深浅色
+          </p>
+        </div>
+        <div className="flex items-center gap-3">
+          <span className="num text-xs text-muted-foreground" data-testid="appearance-live-badge">
+            {themeModeSummary} · {accentOption.label} · {densityLabel}
+          </span>
+          {isCustomized && resetAppearance && (
+            <button
+              type="button"
+              data-testid="settings-appearance-reset"
+              aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度）"
+              onClick={() => {
+                resetAppearance();
+                announce("已恢复默认外观设置");
+              }}
+              className="inline-flex min-h-9 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+            >
+              <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              恢复默认
+            </button>
+          )}
+        </div>
+      </div>
+
+      <div className="divide-y divide-border border-t border-border">
+        {/* 行 1：主题可视化预览块 */}
+        <div
+          id="settings-theme-row"
+          tabIndex={-1}
+          className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6"
+        >
+          <div className="flex flex-col gap-0.5">
+            <span id="settings-theme-label" className="text-sm font-medium text-foreground">
+              主题模式
+            </span>
+            <span className="text-xs leading-5 text-muted-foreground">
+              {choice === "system"
+                ? `跟随系统偏好（目前为${resolved === "dark" ? "深色" : "浅色"}）`
+                : `已固定为${resolved === "dark" ? "深色" : "浅色"}界面`}
+            </span>
+          </div>
+
+          <div
+            role="radiogroup"
+            aria-labelledby="settings-theme-label"
+            className="grid max-w-[468px] grid-cols-3 gap-3"
+            data-testid="theme-preview-group"
+          >
+            {THEME_OPTIONS.map((opt, idx) => {
+              const selected = choice === opt.key;
+              const Icon = opt.icon;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  role="radio"
+                  aria-checked={selected}
+                  aria-label={`主题模式：${opt.label}${selected ? "（当前选中）" : ""}`}
+                  data-testid={`settings-theme-option-${opt.key}`}
+                  onClick={() => handleThemeSelect(opt.key)}
+                  onKeyDown={(e) => handleThemeKeyDown(e, idx)}
+                  className={cn(
+                    "group flex min-h-11 flex-col gap-2 rounded-lg border p-2 text-left transition-colors",
+                    selected
+                      ? "border-ring bg-muted/40 ring-1 ring-ring"
+                      : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
+                  )}
+                >
+                  <ThemeMiniPreview mode={opt.key} hostDark={resolved === "dark"} />
+                  <span className="flex items-center justify-between gap-1 px-0.5">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                      {opt.label}
+                    </span>
+                    {selected && (
+                      <span
+                        className="grid size-4 shrink-0 place-items-center rounded-full bg-ring text-primary-foreground"
+                        aria-hidden="true"
+                      >
+                        <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />
+                      </span>
+                    )}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* 行 2：强调色（5 个色圆点，选中带勾） */}
+        <div
+          id="settings-accent-row"
+          tabIndex={-1}
+          className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6"
+        >
+          <div className="flex flex-col gap-0.5">
+            <span id="settings-accent-label" className="text-sm font-medium text-foreground">
+              强调色
+            </span>
+            <span className="text-xs leading-5 text-muted-foreground">
+              {setAccent
+                ? "用于焦点环、当前选中态与主图表高亮"
+                : "默认系统蓝；待主题引擎（T1）接入后开放切换"}
+            </span>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3">
+            {/* TODO(T1): 当 theme.tsx 提供 accent / setAccent 时自动启用强调色切换 */}
+            <div
+              role="radiogroup"
+              aria-labelledby="settings-accent-label"
+              aria-disabled={!setAccent || undefined}
+              className="flex flex-wrap items-center gap-1.5"
+              data-testid="accent-swatch-group"
+            >
+              {ACCENT_OPTIONS.map((opt, idx) => {
+                const selected = accent === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={`强调色：${opt.label}${selected ? "（当前选中）" : ""}${!setAccent ? "（待主题引擎启用）" : ""}`}
+                    disabled={!setAccent}
+                    data-testid={`settings-accent-option-${opt.key}`}
+                    onClick={() => handleAccentSelect(opt)}
+                    onKeyDown={(e) => handleAccentKeyDown(e, idx)}
+                    className={cn(
+                      "grid size-9 place-items-center rounded-full border transition-colors",
+                      selected ? "border-ring bg-muted/40" : "border-transparent hover:bg-muted/50",
+                      !setAccent && "cursor-not-allowed opacity-70",
+                    )}
+                  >
+                    <span
+                      className="grid size-6 place-items-center rounded-full border border-border/60"
+                      style={{ backgroundColor: opt.token }}
+                      aria-hidden="true"
+                    >
+                      {selected && (
+                        <Check className="size-3.5 text-primary-foreground" strokeWidth={2.5} aria-hidden="true" />
+                      )}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            <span className="text-xs text-muted-foreground">
+              <span className="font-medium text-foreground">{accentOption.label}</span>
+              {!setAccent && " · 暂未接入"}
+            </span>
+          </div>
+        </div>
+
+        {/* 行 3：界面密度（舒适 / 紧凑，带示意） */}
+        <div
+          id="settings-density-row"
+          tabIndex={-1}
+          className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6"
+        >
+          <div className="flex flex-col gap-0.5">
+            <span id="settings-density-label" className="text-sm font-medium text-foreground">
+              界面密度
+            </span>
+            <span className="text-xs leading-5 text-muted-foreground">
+              {setDensity
+                ? "调节列表行高与留白，不改变数据口径"
+                : "默认舒适密度；待主题引擎（T1）接入后开放切换"}
+            </span>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            {/* TODO(T1): 当 theme.tsx 提供 density / setDensity 时自动启用密度切换 */}
+            <div
+              role="radiogroup"
+              aria-labelledby="settings-density-label"
+              aria-disabled={!setDensity || undefined}
+              className="grid max-w-[380px] grid-cols-2 gap-3"
+              data-testid="density-option-group"
+            >
+              {DENSITY_OPTIONS.map((opt, idx) => {
+                const selected = density === opt.key;
+                return (
+                  <button
+                    key={opt.key}
+                    type="button"
+                    role="radio"
+                    aria-checked={selected}
+                    aria-label={`界面密度：${opt.label}（${opt.hint}）${selected ? "（当前选中）" : ""}${!setDensity ? "（待主题引擎启用）" : ""}`}
+                    disabled={!setDensity}
+                    data-testid={`settings-density-option-${opt.key}`}
+                    onClick={() => handleDensitySelect(opt.key)}
+                    onKeyDown={(e) => handleDensityKeyDown(e, idx)}
+                    className={cn(
+                      "flex min-h-[58px] items-center gap-2.5 rounded-lg border px-2.5 py-2 text-left transition-colors",
+                      selected
+                        ? "border-ring bg-muted/40 ring-1 ring-ring"
+                        : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
+                      !setDensity && "cursor-not-allowed opacity-70",
+                    )}
+                  >
+                    <DensityMiniPreview mode={opt.key} />
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex items-center justify-between gap-1 text-xs font-medium text-foreground">
+                        {opt.label}
+                        {selected && (
+                          <Check className="size-3.5 shrink-0 text-ring" strokeWidth={2.25} aria-hidden="true" />
+                        )}
+                      </span>
+                      <span className="truncate text-xs text-muted-foreground">{opt.hint}</span>
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+            {!setDensity && (
+              <span className="text-xs text-muted-foreground">
+                当前保持「{densityLabel}」 · 等待主题引擎接入密度变量
+              </span>
+            )}
+          </div>
+        </div>
+      </div>
+
+      {!onAnnounce && (
+        <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {localLiveMessage}
+        </div>
+      )}
+    </section>
   );
 }

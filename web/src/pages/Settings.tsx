@@ -1,57 +1,232 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  ChevronDown,
+  ChevronRight,
+  Database,
+  HardDrive,
+  RefreshCw,
+  SlidersHorizontal,
+  Tags,
+} from "lucide-react";
 import { Ledger, BalanceSheet, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
-import { ledgerFreshness, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
-import { money, mmdd, timeHM } from "@/lib/format";
+import { useTheme } from "@/lib/theme";
+import {
+  deriveRules,
+  ledgerFreshness,
+  liabilityLinks,
+  valuationFreshness,
+  type FreshnessRow,
+} from "@/lib/derive/settings";
+import { money, mmdd, percent, timeHM } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
+import { Button } from "@/components/ui/button";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
-import { AppearanceSection, PolicySection } from "@/components/yunshu/settings/PolicySection";
+import {
+  AppearanceSection,
+  PolicySection,
+  readExtendedTheme,
+} from "@/components/yunshu/settings/PolicySection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
-import { BackupSection } from "@/components/yunshu/settings/BackupSection";
+import { BackupSection, type BackupRecord } from "@/components/yunshu/settings/BackupSection";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
+
+type SettingsTab = "general" | "data" | "advanced";
+
+const SETTINGS_TABS: readonly { id: SettingsTab; label: string; hint: string }[] = [
+  { id: "general", label: "常用", hint: "外观、数据来源与同步状态" },
+  { id: "data", label: "数据", hint: "账本导出、本地快照备份与恢复" },
+  { id: "advanced", label: "高级", hint: "归类规则、口径六条与确认历史" },
+] as const;
 
 const SOURCE_GROUPS = {
   ledger: "账单来源",
   valuation: "资产估值",
 } as const;
 
+/** 去除嵌套圆角卡片墙外框，使既有子区块融入 1px 发丝线偏好面板（不修改子组件源码） */
+const FLAT_SECTION_CLS =
+  "[&>[data-slot=card]]:gap-4 [&>[data-slot=card]]:rounded-none [&>[data-slot=card]]:bg-transparent [&>[data-slot=card]]:py-0 [&>[data-slot=card]]:shadow-none [&>[data-slot=card]]:ring-0 [&>[data-slot=card]>[data-slot=card-header]]:px-0 [&>[data-slot=card]>[data-slot=card-content]]:px-0";
+
+const HIDE_CARD_HEADER_CLS = "[&>[data-slot=card]>[data-slot=card-header]]:hidden";
+
+interface MyGoRuntimeShape {
+  preview?: boolean;
+  call?: (method: string, ...args: unknown[]) => Promise<unknown>;
+}
+
+const DEMO_LATEST_BACKUP_AT = "2026-11-30T08:00:00+08:00";
+
+function prefersReducedMotion(): boolean {
+  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+}
+
 /**
- * 设置：顶部健康摘要 + 账单来源/资产估值分组 + 归类规则 + 可折叠确认历史与口径说明 + 外观。
- * 每条来源行独立可点下钻，零嵌套交互控件（UI-BEAUTY-V1 §F.3）。
+ * 设置页：顶部「设置概览」条 + 三分区（常用 / 数据 / 高级）发丝线偏好布局。
+ * - 常用：外观可视化配置（置顶）、数据来源状态摘要（异常项直达下钻 + 按需展开完整清单）、同步状态（占位）
+ * - 数据：导出账本、本地备份与恢复
+ * - 高级：归类规则与覆盖、口径六条、确认历史（全部默认收起，按需展开）
  */
 export default function SettingsPage() {
-  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [lastBackupSummary, setLastBackupSummary] = useState<{ text: string; sub?: string }>({
+    text: "—",
+  });
+  const [drill, setDrill] = useState<{
+    title: string;
+    subtitle: string;
+    body: ReactNode;
+    evidence?: ReactNode;
+  } | null>(null);
+
+  const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
+    general: null,
+    data: null,
+    advanced: null,
+  });
+
+  const rawTheme = useTheme();
+  const extTheme = readExtendedTheme(rawTheme);
   const { info, version } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+
+  // 轻量只读探测上次备份时间，与 BackupSection 口径严格一致
+  useEffect(() => {
+    let alive = true;
+    const isDemo = info?.dataset !== "real";
+    const rt = (globalThis as { mygo?: MyGoRuntimeShape }).mygo;
+    if (!rt?.call || rt.preview) {
+      setLastBackupSummary(
+        isDemo
+          ? { text: `${mmdd(DEMO_LATEST_BACKUP_AT)} ${timeHM(DEMO_LATEST_BACKUP_AT)}`, sub: "演示" }
+          : { text: "未接入" },
+      );
+      return;
+    }
+    rt.call("Store.ListBackups")
+      .then((res) => {
+        if (!alive) return;
+        const list = Array.isArray(res) ? (res as BackupRecord[]) : [];
+        const latest = list[0];
+        if (latest?.created_at) {
+          setLastBackupSummary({ text: `${mmdd(latest.created_at)} ${timeHM(latest.created_at)}` });
+        } else {
+          setLastBackupSummary({ text: "暂无备份" });
+        }
+      })
+      .catch(() => {
+        if (!alive) return;
+        setLastBackupSummary(
+          isDemo
+            ? { text: `${mmdd(DEMO_LATEST_BACKUP_AT)} ${timeHM(DEMO_LATEST_BACKUP_AT)}`, sub: "演示" }
+            : { text: "未接入" },
+        );
+      });
+    return () => {
+      alive = false;
+    };
+  }, [info?.dataset, version]);
+
+  const rows = entries.data?.rows ?? [];
+  const derivedRules = useMemo(() => deriveRules(rows), [rows]);
+
   const refresh = () => {
     today.reload();
     entries.reload();
     sheet.reload();
+    setLiveAnnouncement("已刷新数据来源、账目与资产估值状态");
+  };
+
+  const switchTab = (next: SettingsTab, announceText?: string) => {
+    setActiveTab(next);
+    const meta = SETTINGS_TABS.find((t) => t.id === next);
+    setLiveAnnouncement(announceText ?? `已切换到${meta?.label ?? next}设置分区`);
+  };
+
+  const jumpToTarget = (
+    tab: SettingsTab,
+    elementId: string,
+    announceText: string,
+    focusSelector?: string,
+  ) => {
+    setActiveTab(tab);
+    setLiveAnnouncement(announceText);
+    requestAnimationFrame(() => {
+      requestAnimationFrame(() => {
+        const container = document.getElementById(elementId);
+        if (!container) return;
+        container.scrollIntoView({
+          behavior: prefersReducedMotion() ? "auto" : "smooth",
+          block: "start",
+        });
+        const focusTarget = focusSelector
+          ? container.querySelector<HTMLElement>(focusSelector)
+          : container;
+        focusTarget?.focus({ preventScroll: true });
+      });
+    });
+  };
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
+    let nextIdx = index;
+    if (e.key === "ArrowRight") nextIdx = (index + 1) % SETTINGS_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (index - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = SETTINGS_TABS.length - 1;
+    else return;
+    e.preventDefault();
+    const nextTab = SETTINGS_TABS[nextIdx]?.id;
+    if (!nextTab) return;
+    switchTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
   };
 
   if (today.loading && !today.data) {
     return (
-      <div className="grid gap-4 xl:grid-cols-2" aria-busy="true">
-        <Skeleton className="h-96" />
-        <Skeleton className="h-96" />
+      <div className="flex flex-col gap-4" aria-busy="true">
+        <Skeleton className="h-16 w-full" />
+        <Skeleton className="h-10 w-64" />
+        <Skeleton className="h-72 w-full" />
       </div>
     );
   }
   if (today.error || !today.data) return <LoadError error={today.error} onRetry={refresh} />;
+
   const { data: d, meta } = today.data;
-  const rows = entries.data?.rows ?? [];
   const asOf = meta.as_of;
   const ledgerRows = ledgerFreshness(d.source_coverage.sources, asOf);
-  const connectedCount = ledgerRows.filter((r) => r.tier !== "never").length;
-  const ledgerStaleCount = ledgerRows.filter((r) => r.tier === "stale").length;
+  const connectedLedgerRows = ledgerRows.filter((r) => r.tier !== "never");
+  const ledgerStaleRows = connectedLedgerRows.filter((r) => r.tier === "stale");
+  const ledgerHealthyCount = connectedLedgerRows.length - ledgerStaleRows.length;
+
   const valuationRows = sheet.data?.assets ? valuationFreshness(sheet.data.assets) : [];
-  const valuationStaleCount = valuationRows.filter((r) => r.tier === "stale").length;
+  const valuationStaleRows = valuationRows.filter((r) => r.tier === "stale");
+  const valuationHealthyCount = valuationRows.length - valuationStaleRows.length;
+
+  const liabilityRows = sheet.data?.liabilities ? liabilityLinks(sheet.data.liabilities) : [];
+  const liabilityUnlinkedCount = liabilityRows.filter((l) => l.link === "unlinked").length;
+
+  const totalAttentionCount = ledgerStaleRows.length + valuationStaleRows.length;
+  const totalSourceItems = ledgerRows.length + valuationRows.length;
+
+  const sourceById = new Map(d.source_coverage.sources.map((s) => [s.source_id, s]));
+  const assetById = new Map((sheet.data?.assets ?? []).map((a) => [a.asset_id, a]));
+
+  const catTotalMinor = d.categories.reduce((s, c) => s + c.amount_minor, 0);
+  const catUncMinor = d.categories.find((c) => c.category_id === "uncategorized")?.amount_minor ?? 0;
+  const categorizedPct = catTotalMinor > 0 ? percent((catTotalMinor - catUncMinor) / catTotalMinor, 1) : "—";
 
   const openSourceDetail = (source: Source | null, row: FreshnessRow) => {
     setDrill({
@@ -60,7 +235,9 @@ export default function SettingsPage() {
       body: source ? (
         <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
           <dt className="text-muted-foreground">状态</dt>
-          <dd className="text-right font-medium">{row.tier_label ?? (source.status === "active" ? "正常" : source.status)}</dd>
+          <dd className="text-right font-medium">
+            {row.tier_label ?? (source.status === "active" ? "正常" : source.status)}
+          </dd>
           <dt className="text-muted-foreground">最后成功</dt>
           <dd className="num text-right">{source.last_success_at ?? "—"}</dd>
           <dt className="text-muted-foreground">覆盖区间</dt>
@@ -69,13 +246,17 @@ export default function SettingsPage() {
           </dd>
           <dt className="text-muted-foreground">缺口天数</dt>
           <dd className="num text-right">
-            {row.coverage && row.coverage.gap_days > 0 ? `缺 ${row.coverage.gap_days} 天（截至 ${asOf.slice(0, 10)}）` : "缺 0 天"}
+            {row.coverage && row.coverage.gap_days > 0
+              ? `缺 ${row.coverage.gap_days} 天（截至 ${asOf.slice(0, 10)}）`
+              : "缺 0 天"}
           </dd>
           <dt className="text-muted-foreground">阈值策略</dt>
           <dd className="text-right text-xs text-muted-foreground">{row.threshold_why}</dd>
         </dl>
       ) : (
-        <p className="text-sm text-muted-foreground">该来源尚未连接，可在账本页导入 CSV 建立来源覆盖。</p>
+        <p className="text-sm text-muted-foreground">
+          该来源尚未连接，可在账本页导入 CSV 建立来源覆盖。
+        </p>
       ),
       evidence: (
         <p className="text-xs text-muted-foreground">
@@ -102,7 +283,9 @@ export default function SettingsPage() {
           <dt className="text-muted-foreground">估值日期</dt>
           <dd className="num text-right">{asset.valuation_at ?? "—"}</dd>
           <dt className="text-muted-foreground">超阈值天数</dt>
-          <dd className="num text-right">{overdue > 0 ? `超阈值 ${overdue} 天（已 ${asset.stale_days ?? "—"} 天）` : "缺 0 天（有效期内）"}</dd>
+          <dd className="num text-right">
+            {overdue > 0 ? `超阈值 ${overdue} 天（已 ${asset.stale_days ?? "—"} 天）` : "缺 0 天（有效期内）"}
+          </dd>
           <dt className="text-muted-foreground">阈值策略</dt>
           <dd className="text-right text-xs text-muted-foreground">{row.threshold_why}</dd>
         </dl>
@@ -117,66 +300,589 @@ export default function SettingsPage() {
     });
   };
 
+  const themeShortLabel = extTheme.resolved === "dark" ? "深色" : "浅色";
+  const themeSourceHint = extTheme.choice === "system" ? "跟随系统" : "固定";
+
   return (
-    <div className="grid gap-4" data-testid="settings-page">
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5 text-xs text-muted-foreground" data-testid="settings-health-bar">
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1">
-          <span className="num">
-            {SOURCE_GROUPS.ledger}：{connectedCount - ledgerStaleCount}/{connectedCount} 正常
-            {ledgerStaleCount > 0 ? <span className="text-warning">（{ledgerStaleCount} 滞后）</span> : ""}
+    <div className="flex flex-col gap-5" data-testid="settings-page">
+      {/* 1. 顶部「设置概览」条：单行 5 项，每项点击跳到对应分区与控件 */}
+      <nav
+        aria-label="当前设置概览"
+        data-testid="settings-overview-bar"
+        className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
+      >
+        <button
+          type="button"
+          data-testid="overview-item-theme"
+          aria-label={`主题：${themeShortLabel}（${themeSourceHint}），点击跳转到外观主题设置`}
+          onClick={() =>
+            jumpToTarget(
+              "general",
+              "settings-theme-row",
+              "已定位到外观主题设置",
+              `[data-testid="settings-theme-option-${extTheme.choice}"]`,
+            )
+          }
+          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors lg:first:pl-0 hover:bg-muted/50"
+        >
+          <span className="text-xs text-muted-foreground">主题</span>
+          <span className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
+            <span>{themeShortLabel}</span>
+            <span className="text-xs font-normal text-muted-foreground">· {themeSourceHint}</span>
           </span>
-          {valuationRows.length > 0 && (
-            <span className="num">
-              {SOURCE_GROUPS.valuation}：{valuationRows.length - valuationStaleCount}/{valuationRows.length} 有效
-              {valuationStaleCount > 0 ? <span className="text-warning">（{valuationStaleCount} 过期）</span> : ""}
+        </button>
+
+        <button
+          type="button"
+          data-testid="overview-item-accent"
+          aria-label={`强调色：${extTheme.accentOption.label}，点击跳转到强调色设置`}
+          onClick={() =>
+            jumpToTarget(
+              "general",
+              "settings-accent-row",
+              "已定位到强调色设置",
+              extTheme.setAccent ? `[data-testid="settings-accent-option-${extTheme.accent}"]` : undefined,
+            )
+          }
+          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
+        >
+          <span className="text-xs text-muted-foreground">强调色</span>
+          <span className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
+            <span
+              className="inline-block size-2.5 shrink-0 rounded-full border border-border/60"
+              style={{ backgroundColor: extTheme.accentOption.token }}
+              aria-hidden="true"
+            />
+            <span className="truncate">{extTheme.accentOption.label}</span>
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="overview-item-density"
+          aria-label={`界面密度：${extTheme.densityLabel}，点击跳转到界面密度设置`}
+          onClick={() =>
+            jumpToTarget(
+              "general",
+              "settings-density-row",
+              "已定位到界面密度设置",
+              extTheme.setDensity ? `[data-testid="settings-density-option-${extTheme.density}"]` : undefined,
+            )
+          }
+          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
+        >
+          <span className="text-xs text-muted-foreground">密度</span>
+          <span className="truncate text-sm font-medium text-foreground">{extTheme.densityLabel}</span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="overview-item-sources"
+          aria-label={`数据源：账单 ${ledgerHealthyCount}/${connectedLedgerRows.length} 正常，资产估值 ${valuationHealthyCount}/${valuationRows.length} 有效，点击跳转到数据来源`}
+          onClick={() =>
+            jumpToTarget(
+              "general",
+              "settings-sources",
+              "已定位到数据来源状态摘要",
+              '[data-testid="toggle-sources-full"]',
+            )
+          }
+          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
+        >
+          <span className="text-xs text-muted-foreground">数据源</span>
+          <span className="num flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
+            <span>
+              {ledgerHealthyCount}/{connectedLedgerRows.length} 正常
             </span>
-          )}
+            {ledgerStaleRows.length > 0 && (
+              <span className="text-xs font-medium text-warning">· {ledgerStaleRows.length} 滞后</span>
+            )}
+          </span>
+        </button>
+
+        <button
+          type="button"
+          data-testid="overview-item-backup"
+          aria-label={`上次备份：${lastBackupSummary.text}${lastBackupSummary.sub ? `（${lastBackupSummary.sub}）` : ""}，点击跳转到备份与恢复`}
+          onClick={() =>
+            jumpToTarget(
+              "data",
+              "settings-backup",
+              "已切换到数据分区并定位到备份与恢复",
+              '[data-testid="backup-integrity-btn"]',
+            )
+          }
+          className="group col-span-2 flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50 sm:col-span-1"
+        >
+          <span className="text-xs text-muted-foreground">上次备份</span>
+          <span className="num flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
+            <span className="truncate">{lastBackupSummary.text}</span>
+            {lastBackupSummary.sub && (
+              <span className="shrink-0 text-xs font-normal text-muted-foreground">
+                {lastBackupSummary.sub}
+              </span>
+            )}
+          </span>
+        </button>
+      </nav>
+
+      {/* 2. 三分区顶部 Tab 栏（常用 / 数据 / 高级）+ 数据截至时间戳 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+        <div
+          role="tablist"
+          aria-label="设置分区"
+          data-testid="settings-tablist"
+          className="-mb-px flex items-center gap-1"
+        >
+          {SETTINGS_TABS.map((tab, idx) => {
+            const active = activeTab === tab.id;
+            const showAttentionDot = tab.id === "general" && totalAttentionCount > 0;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[tab.id] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`settings-tab-${tab.id}`}
+                aria-selected={active}
+                aria-controls={`settings-panel-${tab.id}`}
+                tabIndex={active ? 0 : -1}
+                aria-label={`${tab.label}（${tab.hint}${showAttentionDot ? `，有 ${totalAttentionCount} 项来源需关注` : ""}）`}
+                data-testid={`settings-tab-${tab.id}`}
+                onClick={() => switchTab(tab.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={cn(
+                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 first:pl-0 text-sm transition-colors",
+                  active
+                    ? "border-ring font-semibold text-foreground"
+                    : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tab.label}
+                {showAttentionDot && (
+                  <span
+                    className="inline-block size-1.5 rounded-full bg-warning"
+                    aria-hidden="true"
+                  />
+                )}
+              </button>
+            );
+          })}
         </div>
-        <span className="num">截至 {mmdd(asOf)} {timeHM(asOf)}</span>
+        <span className="num pb-2 text-xs text-muted-foreground" data-testid="settings-asof">
+          数据截至 {mmdd(asOf)} {timeHM(asOf)}
+        </span>
       </div>
 
-      <div className="grid items-start gap-4 xl:grid-cols-2">
-        <div className="flex flex-col gap-4">
-          <SourcesSection
-            sources={d.source_coverage.sources}
-            asOf={asOf}
-            assets={sheet.data?.assets ?? null}
-            liabilities={sheet.data?.liabilities ?? null}
-            groupTitles={SOURCE_GROUPS}
-            onRefresh={refresh}
-            onSelectSource={openSourceDetail}
-            onSelectValuation={openValuationDetail}
-          />
-          {entries.error ? (
-            <EmptyState
-              variant="sync_failed"
-              layout="banner"
-              title="账目读取失败"
-              description="归类规则与确认历史需要账目行；为避免误导，不显示上一次的结果。"
-              onAction={entries.reload}
-            />
-          ) : entries.loading && !entries.data ? (
-            <Skeleton className="h-80" />
-          ) : (
-            <RulesSection rows={rows} categories={d.categories} />
-          )}
+      {/* 3. 分区内容面板 */}
+      {activeTab === "general" && (
+        <div
+          role="tabpanel"
+          id="settings-panel-general"
+          aria-labelledby="settings-tab-general"
+          data-testid="settings-panel-general"
+          className="flex flex-col divide-y divide-border"
+        >
+          {/* 常用 · 1：外观 */}
+          <AppearanceSection onAnnounce={setLiveAnnouncement} />
+
+          {/* 常用 · 2：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
+          <section id="settings-sources" className="py-6" data-testid="settings-sources-summary">
+            <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
+              <div className="flex flex-col gap-0.5">
+                <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+                  <Database className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  数据来源状态
+                </h2>
+                <p className="text-xs text-muted-foreground">
+                  按账单覆盖与资产估值新鲜度核查；滞后或过期项可直接点按查明细
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={refresh}
+                  data-testid="sources-refresh-btn"
+                >
+                  <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  刷新
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  aria-expanded={sourcesExpanded}
+                  aria-controls="settings-sources-full"
+                  data-testid="toggle-sources-full"
+                  onClick={() => {
+                    const next = !sourcesExpanded;
+                    setSourcesExpanded(next);
+                    setLiveAnnouncement(
+                      next
+                        ? `已展开全部 ${totalSourceItems} 项数据来源与资产估值明细`
+                        : "已收起数据来源完整明细，仅保留状态摘要",
+                    );
+                  }}
+                >
+                  {sourcesExpanded ? "收起全部明细" : `查看全部（${totalSourceItems} 项）`}
+                  <ChevronDown
+                    className={cn("size-3.5 transition-transform duration-150", sourcesExpanded && "rotate-180")}
+                    strokeWidth={1.75}
+                    aria-hidden="true"
+                  />
+                </Button>
+              </div>
+            </div>
+
+            {/* 三格紧凑健康计数条 */}
+            <div className="grid grid-cols-1 divide-y divide-border rounded-lg border border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+              <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
+                <span className="text-xs text-muted-foreground">{SOURCE_GROUPS.ledger}</span>
+                <span className="num text-sm font-medium text-foreground">
+                  {ledgerHealthyCount}/{connectedLedgerRows.length} 正常
+                  {ledgerStaleRows.length > 0 && (
+                    <span className="ml-1.5 text-xs text-warning">· {ledgerStaleRows.length} 滞后</span>
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
+                <span className="text-xs text-muted-foreground">{SOURCE_GROUPS.valuation}</span>
+                <span className="num text-sm font-medium text-foreground">
+                  {valuationRows.length > 0 ? `${valuationHealthyCount}/${valuationRows.length} 有效` : "—"}
+                  {valuationStaleRows.length > 0 && (
+                    <span className="ml-1.5 text-xs text-warning">· {valuationStaleRows.length} 过期</span>
+                  )}
+                </span>
+              </div>
+              <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
+                <span className="text-xs text-muted-foreground">负债接入</span>
+                <span className="num text-sm font-medium text-foreground">
+                  {liabilityRows.length > 0
+                    ? `${liabilityRows.length - liabilityUnlinkedCount}/${liabilityRows.length} 已接入`
+                    : "—"}
+                  {liabilityUnlinkedCount > 0 && (
+                    <span className="ml-1.5 text-xs text-warning">· {liabilityUnlinkedCount} 未接入</span>
+                  )}
+                </span>
+              </div>
+            </div>
+
+            {/* 未展开完整清单时，直接置顶可点下钻的异常项 */}
+            {!sourcesExpanded && (
+              <div className="mt-3">
+                {totalAttentionCount > 0 ? (
+                  <ul className="divide-y divide-border border-t border-border" data-testid="sources-attention-list">
+                    {ledgerStaleRows.map((row) => {
+                      const gap = row.coverage?.gap_days ?? 0;
+                      const endText = row.coverage?.end ? mmdd(row.coverage.end) : "—";
+                      return (
+                        <li key={row.key}>
+                          <button
+                            type="button"
+                            onClick={() => openSourceDetail(sourceById.get(row.key) ?? null, row)}
+                            data-testid={`attention-source-${row.key}`}
+                            className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/50"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <AlertTriangle className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate text-sm font-medium text-foreground">{row.name}</span>
+                                <span className="num text-xs text-muted-foreground">
+                                  {SOURCE_GROUPS.ledger} · 覆盖到 {endText}
+                                  <span className="ml-1 font-medium text-warning">（缺 {gap} 天）</span>
+                                </span>
+                              </span>
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                              查明细
+                              <ChevronRight className="size-3.5" aria-hidden="true" />
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                    {valuationStaleRows.map((row) => {
+                      const overdue =
+                        row.age_days != null && row.threshold_days != null && row.age_days > row.threshold_days
+                          ? Math.max(1, Math.round(row.age_days - row.threshold_days))
+                          : 0;
+                      return (
+                        <li key={row.key}>
+                          <button
+                            type="button"
+                            onClick={() => openValuationDetail(assetById.get(row.key) ?? null, row)}
+                            data-testid={`attention-valuation-${row.key}`}
+                            className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/50"
+                          >
+                            <span className="flex min-w-0 items-center gap-2.5">
+                              <AlertTriangle className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
+                              <span className="flex min-w-0 flex-col">
+                                <span className="truncate text-sm font-medium text-foreground">{row.name}</span>
+                                <span className="num text-xs text-muted-foreground">
+                                  {SOURCE_GROUPS.valuation} · 估值于 {row.last_at ? mmdd(row.last_at) : "—"}
+                                  <span className="ml-1 font-medium text-warning">
+                                    （超阈值 {overdue} 天）
+                                  </span>
+                                </span>
+                              </span>
+                            </span>
+                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                              查明细
+                              <ChevronRight className="size-3.5" aria-hidden="true" />
+                            </span>
+                          </button>
+                        </li>
+                      );
+                    })}
+                  </ul>
+                ) : (
+                  <p className="text-xs text-muted-foreground">
+                    已连接的账单来源与资产估值均在有效期内，无滞后或过期项。
+                  </p>
+                )}
+              </div>
+            )}
+
+            {/* 按需展开完整来源清单（复用 SourcesSection，去外框去重标题） */}
+            {sourcesExpanded && (
+              <div
+                id="settings-sources-full"
+                data-testid="settings-sources-full"
+                className={cn("mt-5 border-t border-border pt-5", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}
+              >
+                <SourcesSection
+                  sources={d.source_coverage.sources}
+                  asOf={asOf}
+                  assets={sheet.data?.assets ?? null}
+                  liabilities={sheet.data?.liabilities ?? null}
+                  groupTitles={SOURCE_GROUPS}
+                  onRefresh={refresh}
+                  onSelectSource={openSourceDetail}
+                  onSelectValuation={openValuationDetail}
+                />
+              </div>
+            )}
+          </section>
+
+          {/* 常用 · 3：同步状态（诚实占位） */}
+          <section id="settings-sync" className="pt-6" data-testid="settings-sync-section">
+            <div className="flex flex-col gap-0.5 pb-3">
+              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+                <HardDrive className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                同步状态
+              </h2>
+              <p className="text-xs text-muted-foreground">
+                本地 SQLite 账本默认完全离线运行，不向云端上传原始流水
+              </p>
+            </div>
+            <div className="divide-y divide-border border-t border-border">
+              <div className="grid grid-cols-1 gap-2 py-3.5 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+                <span className="text-sm font-medium text-foreground">当前同步模式</span>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-sm text-foreground">本地文件 · 手动导入 CSV</span>
+                  <span className="num text-xs text-muted-foreground">
+                    最近账本快照 {mmdd(asOf)} {timeHM(asOf)}
+                  </span>
+                </div>
+              </div>
+              <div className="grid grid-cols-1 gap-2 py-3.5 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+                <div className="flex flex-col gap-0.5">
+                  <label htmlFor="settings-auto-sync" className="text-sm font-medium text-foreground">
+                    后台定时同步
+                  </label>
+                  <span id="settings-auto-sync-hint" className="text-xs text-muted-foreground">
+                    自动拉取外部机构账单与基金净值
+                  </span>
+                </div>
+                <div className="flex items-center gap-3">
+                  <Switch
+                    id="settings-auto-sync"
+                    checked={false}
+                    disabled
+                    aria-describedby="settings-auto-sync-hint"
+                  />
+                  <span className="text-xs text-muted-foreground">未启用 · 规划中（仅本地手动导入）</span>
+                </div>
+              </div>
+            </div>
+          </section>
         </div>
-        <div className="flex flex-col gap-4">
-          {entries.data ? <HistorySection rows={rows} sources={d.source_coverage.sources} comparison={d.comparison} /> : !entries.error && <Skeleton className="h-28" />}
-          <CoverageSection categories={d.categories} />
-          <PolicySection d={d} asOf={asOf} />
-          <AppearanceSection />
-          {entries.data ? (
-            <ExportSection
-              rows={rows}
-              asOf={asOf}
-              categories={d.categories}
-              sources={d.source_coverage.sources}
-              dataset={info?.dataset}
-            />
-          ) : !entries.error && <Skeleton className="h-64" />}
-          <BackupSection dataset={info?.dataset} asOf={asOf} />
+      )}
+
+      {activeTab === "data" && (
+        <div
+          role="tabpanel"
+          id="settings-panel-data"
+          aria-labelledby="settings-tab-data"
+          data-testid="settings-panel-data"
+          className="flex flex-col divide-y divide-border"
+        >
+          <div id="settings-export" className={cn("pb-7", FLAT_SECTION_CLS)} data-testid="settings-data-export">
+            {entries.error ? (
+              <EmptyState
+                variant="sync_failed"
+                layout="banner"
+                title="账目读取失败"
+                description="导出账本需要读取本地账目行；为避免误导，不显示上一次的结果。"
+                onAction={entries.reload}
+              />
+            ) : entries.data ? (
+              <ExportSection
+                rows={rows}
+                asOf={asOf}
+                categories={d.categories}
+                sources={d.source_coverage.sources}
+                dataset={info?.dataset}
+              />
+            ) : (
+              <Skeleton className="h-64 w-full" />
+            )}
+          </div>
+
+          <div id="settings-backup" className={cn("pt-7", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
+            <BackupSection dataset={info?.dataset} asOf={asOf} />
+          </div>
         </div>
+      )}
+
+      {activeTab === "advanced" && (
+        <div
+          role="tabpanel"
+          id="settings-panel-advanced"
+          aria-labelledby="settings-tab-advanced"
+          data-testid="settings-panel-advanced"
+          className="flex flex-col gap-2"
+        >
+          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
+            <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            以下为低频规则、核算口径与审计轨迹，默认收起以减少界面噪音；点按任意一项按需展开。
+          </p>
+
+          <div className="divide-y divide-border border-t border-border">
+            {/* 高级 · 1：归类规则与覆盖（默认折叠） */}
+            <section id="settings-rules" className="py-2" data-testid="advanced-rules-section">
+              <h2 className="m-0">
+                <button
+                  type="button"
+                  aria-expanded={rulesExpanded}
+                  aria-controls="settings-rules-panel"
+                  data-testid="toggle-rules-section"
+                  onClick={() => {
+                    const next = !rulesExpanded;
+                    setRulesExpanded(next);
+                    setLiveAnnouncement(
+                      next
+                        ? `已展开归类规则与分类覆盖，共 ${derivedRules.rules.length} 条已生效规则`
+                        : "归类规则已收起",
+                    );
+                  }}
+                  className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center justify-between gap-4 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/50"
+                >
+                  <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                    <Tags className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="flex min-w-0 flex-col gap-0.5">
+                      <span className="text-sm font-semibold text-foreground">
+                        {rulesExpanded ? "归类规则与本月覆盖" : "归类规则 · 点此展开"}
+                      </span>
+                      <span className="num truncate text-xs font-normal text-muted-foreground">
+                        {entries.error
+                          ? "账目读取失败，展开后可重试加载规则"
+                          : `已生效 ${derivedRules.rules.length} 条 · 本月已归类 ${categorizedPct} · 未归类 ${money(catUncMinor)}${derivedRules.unresolved.length > 0 ? ` · ${derivedRules.unresolved.length} 项待手动` : ""}`}
+                      </span>
+                    </span>
+                  </span>
+                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+                    {rulesExpanded ? "收起" : `展开（${derivedRules.rules.length} 条）`}
+                    <ChevronDown
+                      className={cn("size-4 transition-transform duration-150", rulesExpanded && "rotate-180")}
+                      strokeWidth={1.75}
+                      aria-hidden="true"
+                    />
+                  </span>
+                </button>
+              </h2>
+
+              {rulesExpanded && (
+                <div
+                  id="settings-rules-panel"
+                  data-testid="rules-expanded-panel"
+                  className="mt-2 flex flex-col gap-6 border-t border-border pt-4"
+                >
+                  <div className={cn(FLAT_SECTION_CLS, "[&_.border-card]:border-background")}>
+                    <CoverageSection categories={d.categories} />
+                  </div>
+                  <div className={cn("border-t border-border pt-5", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}>
+                    {entries.error ? (
+                      <EmptyState
+                        variant="sync_failed"
+                        layout="banner"
+                        title="账目读取失败"
+                        description="归类规则与确认历史需要账目行；为避免误导，不显示上一次的结果。"
+                        onAction={entries.reload}
+                      />
+                    ) : entries.loading && !entries.data ? (
+                      <Skeleton className="h-64 w-full" />
+                    ) : (
+                      <RulesSection rows={rows} categories={d.categories} />
+                    )}
+                  </div>
+                </div>
+              )}
+            </section>
+
+            {/* 高级 · 2：口径六条（默认折叠，展开为紧凑列表） */}
+            <PolicySection d={d} asOf={asOf} />
+
+            {/* 高级 · 3：确认历史（沿用 HistorySection 默认折叠态并去外框融入） */}
+            <div
+              id="settings-history"
+              data-testid="advanced-history-section"
+              className={cn("py-4", FLAT_SECTION_CLS, "[&_.ring-card]:ring-background")}
+            >
+              {entries.error ? (
+                <EmptyState
+                  variant="sync_failed"
+                  layout="banner"
+                  title="确认历史暂时不可用"
+                  description="账目行读取失败；请重试后再查看同步与确认记录。"
+                  onAction={entries.reload}
+                />
+              ) : entries.data ? (
+                <HistorySection
+                  rows={rows}
+                  sources={d.source_coverage.sources}
+                  comparison={d.comparison}
+                />
+              ) : (
+                <Skeleton className="h-20 w-full" />
+              )}
+            </div>
+          </div>
+
+          {/* 快捷入口提示：数据区备份 */}
+          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
+            <span className="flex items-center gap-1.5">
+              <Archive className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              导出账本或核验本地 SQLite 快照，请前往「数据」分区。
+            </span>
+            <button
+              type="button"
+              onClick={() => switchTab("data", "已切换到数据分区")}
+              className="rounded-sm text-xs font-medium text-[var(--series-accent)] hover:underline"
+            >
+              前往数据分区
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* 全局设置交互播报区 */}
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+        {liveAnnouncement}
       </div>
 
       <ChartDetailSheet
