@@ -6,6 +6,7 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
   Ledger,
@@ -19,6 +20,7 @@ import {
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { money, moneyCompact, mmdd, percent, timeHM } from "@/lib/format";
+import { deriveTodayOnboarding } from "@/lib/onboarding";
 import { formatDailyAmount, formatKpiAmount, isBusinessDateCovered } from "@/lib/today-zero";
 import { cn } from "@/lib/utils";
 
@@ -730,7 +732,7 @@ function TodayToolbar({
 }
 
 export default function TodayPage() {
-  const { version } = useWorkspace();
+  const { info, version, setDataset } = useWorkspace();
   const today = useGo(() => LedgerEnvelope.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const [detail, setDetail] = useState<{
@@ -750,6 +752,16 @@ export default function TodayPage() {
   const coverage = screen?.coverage ?? { covered_days: 0, missing_ranges: [], sources: [] };
   const reducedMotion = usePrefersReducedMotion();
   const allEntries = entries.data?.rows ?? [];
+  const onboarding = deriveTodayOnboarding({
+    dataset: info?.dataset,
+    todayState: state,
+    confirmedCount: data?.confirmed_count ?? 0,
+    pendingCount: data?.pending.count ?? 0,
+    totalEntries: Math.max(allEntries.length, data?.recent_entries.length ?? 0),
+    sourceCount: coverage.sources.length,
+    demoEntryCount: info?.datasets.find((d) => d.key === "demo")?.entry_count,
+    realEntryCount: info?.datasets.find((d) => d.key === "real")?.entry_count,
+  });
   const todayYmd = asOf?.slice(0, 10) ?? "";
   const hasFullGap = (data?.daily ?? []).some((p) => p.state === "unavailable");
   const hasPartialLag = coverage.sources.some((s) => s.coverage_end != null && todayYmd.length > 0 && s.coverage_end < todayYmd);
@@ -850,7 +862,18 @@ export default function TodayPage() {
   return (
     <div className="today-page grid gap-4" data-testid="today-workbench" data-state={state}>
       <TodayToolbar asOf={asOf} timezone={screen?.timezone} />
-      <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
+      {onboarding.visible ? (
+        <TodayOnboarding
+          model={onboarding}
+          onSwitchToDemo={() => setDataset("demo")}
+          onImported={() => {
+            today.reload();
+            entries.reload();
+          }}
+        />
+      ) : (
+        <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
+      )}
       <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
         <div className="today-main min-w-0 min-[900px]:pr-6">
           <KpiStrip data={data} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
