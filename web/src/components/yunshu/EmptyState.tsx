@@ -26,8 +26,8 @@ const SPEC: Record<EmptyVariant, { icon: LucideIcon; title: string; body: string
 
 const TONE: Record<Tone, string> = {
   neutral: "bg-muted text-muted-foreground",
-  info: "bg-[color-mix(in_oklab,var(--state-info)_12%,transparent)] text-info",
-  warning: "bg-[var(--state-warning-bg)] text-warning",
+  info: "bg-info-bg text-info-text",
+  warning: "bg-warning-bg text-warning",
   negative: "bg-negative-bg text-negative",
 };
 
@@ -52,17 +52,20 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
   const Icon = icon ?? s.icon;
   const ActionIcon = s.actionIcon ?? RotateCw;
   const mode = layout ?? (compact ? "compact" : "block");
+  const isError = variant === "sync_failed" || variant === "permission";
+  const liveRole = isError ? "alert" : "status";
+  const liveMode = isError ? "assertive" : "polite";
   const action = onAction && (
-    <Button size="sm" variant="outline" onClick={onAction}>
-      <ActionIcon className="size-4" strokeWidth={1.75} aria-hidden />
+    <Button type="button" size="sm" variant="outline" onClick={onAction}>
+      <ActionIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
       {actionLabel ?? s.action ?? "重试"}
     </Button>
   );
   if (mode === "banner") {
     return (
-      <div className={cn("flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", className)} role="status" data-variant={variant}>
-        <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", TONE[s.tone])}>
-          <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+      <div className={cn("flex flex-wrap items-center gap-3 rounded-xl border px-4 py-3", className)} role={liveRole} aria-live={liveMode} data-variant={variant}>
+        <span className={cn("grid size-8 shrink-0 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
+          <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </span>
         <div className="flex min-w-0 flex-1 flex-col">
           <span className="text-sm font-medium">{title ?? s.title}</span>
@@ -73,9 +76,9 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
     );
   }
   return (
-    <div className={cn("flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role="status" data-variant={variant}>
-      <span className={cn("grid size-10 place-items-center rounded-full", TONE[s.tone])}>
-        <Icon className="size-5" strokeWidth={1.75} aria-hidden />
+    <div className={cn("flex flex-col items-center justify-center gap-2 text-center", mode === "compact" ? "py-6" : "py-12", className)} role={liveRole} aria-live={liveMode} data-variant={variant}>
+      <span className={cn("grid size-10 place-items-center rounded-full", TONE[s.tone])} aria-hidden="true">
+        <Icon className="size-5" strokeWidth={1.75} aria-hidden="true" />
       </span>
       <p className="text-base font-medium">{title ?? s.title}</p>
       <p className="max-w-sm text-sm text-muted-foreground">{description ?? s.body}</p>
@@ -83,7 +86,6 @@ export function EmptyState({ variant, title, description, actionLabel, onAction,
     </div>
   );
 }
-
 
 const PERMISSION = /permission|denied|not permitted|unauthori[sz]ed|EACCES|EPERM|未授权|无权限/i;
 

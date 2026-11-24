@@ -62,20 +62,22 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
     .flatMap((p, i) => (p.value == null ? [] : [{ key: p.label, label: p.label, i, value: p.value, tier: p.tier, x: pos(p.value) }]))
     .sort((a, b) => a.x - b.x);
   const labelX = spreadLabels(marks.map((m) => m.x), 9);
+  const midThreshold = higherIsBetter ? red : green;
+  const highThreshold = higherIsBetter ? green : red;
   return (
     <div className={cn("flex flex-col gap-3", className)}>
       <div className="flex items-baseline justify-between gap-2">
-        <span className="text-sm font-semibold">{title}</span>
+        <h3 className="text-sm font-semibold">{title}</h3>
         <span className="text-xs text-muted-foreground">{formula}</span>
       </div>
-      <div className="relative pt-8 pb-4">
+      <div className="relative pt-8 pb-4" aria-hidden="true">
         <div className="flex h-2 overflow-hidden rounded-full">
           {zones.map((z) => (
             <span key={z.tier} style={{ width: `${z.to - z.from}%`, background: TIER[z.tier].color, opacity: 0.28 }} />
           ))}
         </div>
         {/* 引线：标签（被推开后的位置）→ 游标（真实位置）。离得远时就是一根竖线。 */}
-        <svg aria-hidden className="pointer-events-none absolute inset-x-0 top-0 h-8 w-full overflow-visible" viewBox="0 0 100 32" preserveAspectRatio="none">
+        <svg aria-hidden="true" focusable="false" className="pointer-events-none absolute inset-x-0 top-0 h-8 w-full overflow-visible" viewBox="0 0 100 32" preserveAspectRatio="none">
           {marks.map((m, k) => (
             <line key={m.key} x1={labelX[k]} y1={15} x2={m.x} y2={28} stroke="currentColor" strokeWidth={1} vectorEffect="non-scaling-stroke" className="text-muted-foreground/60" />
           ))}
@@ -90,8 +92,8 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
         ))}
         <div className="num mt-1.5 flex justify-between text-xs text-muted-foreground">
           <span>0</span>
-          <span style={{ marginLeft: `${pos(higherIsBetter ? red : green) - 8}%` }}>{format(higherIsBetter ? red : green)}</span>
-          <span>{format(higherIsBetter ? green : red)}</span>
+          <span style={{ marginLeft: `${Math.max(0, pos(midThreshold) - 8)}%` }}>{format(midThreshold)}</span>
+          <span>{format(highThreshold)}</span>
           <span>≥{format(max)}</span>
         </div>
       </div>
@@ -106,7 +108,7 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
               </div>
               <div className="num text-base font-semibold">{p.value == null ? "—" : format(p.value)}</div>
               <div className={cn("flex items-center gap-1 text-xs font-medium", t.cls)}>
-                <t.icon className="size-3.5" strokeWidth={1.5} aria-hidden />
+                <t.icon className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
                 {t.text}
               </div>
             </div>

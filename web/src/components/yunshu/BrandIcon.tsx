@@ -7,9 +7,40 @@ import { cn } from "@/lib/utils";
 const SIZE = { sm: "size-6 rounded-md", md: "size-8 rounded-lg", lg: "size-10 rounded-xl" } as const;
 const GLYPH = { sm: "size-3.5", md: "size-4.5", lg: "size-5.5" } as const;
 
+const BRAND_SWATCH_TOKENS = [
+  "var(--brand-swatch-1)",
+  "var(--brand-swatch-2)",
+  "var(--brand-swatch-3)",
+  "var(--brand-swatch-4)",
+  "var(--brand-swatch-5)",
+  "var(--brand-swatch-6)",
+  "var(--brand-swatch-7)",
+  "var(--brand-swatch-8)",
+] as const;
+
 function luminance(hex: string): number {
   const v = (i: number) => parseInt(hex.slice(i, i + 2), 16) / 255;
   return 0.2126 * v(0) + 0.7152 * v(2) + 0.0722 * v(4);
+}
+
+/** 提取未知商户的确定性首字（仅取首个可读文字或数字，小写 ASCII 自动转大写；无可用字符则返回空）。 */
+export function extractMerchantInitial(merchant: string | null | undefined): string {
+  if (!merchant) return "";
+  const cleaned = merchant.normalize("NFKC").trim().replace(/^[^\p{L}\p{N}]+/u, "");
+  if (!cleaned) return "";
+  const first = Array.from(cleaned)[0] ?? "";
+  return /^[a-z]$/.test(first) ? first.toUpperCase() : first;
+}
+
+/** FNV-1a 32-bit 确定性 hash：同一商户名在所有渲染与主题下稳定映射到同一色板 token。 */
+export function hashMerchantSwatch(merchant: string): string {
+  const key = merchant.normalize("NFKC").trim().toLowerCase();
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    hash ^= key.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return BRAND_SWATCH_TOKENS[(hash >>> 0) % BRAND_SWATCH_TOKENS.length]!;
 }
 
 export interface BrandIconProps {
@@ -20,6 +51,8 @@ export interface BrandIconProps {
   size?: keyof typeof SIZE;
   /** 预先算好的识别结果（列表里批量识别时传入） */
   match?: BrandMatch;
+  /** 纯装饰（紧邻同一商户文字时避免读屏重复） */
+  decorative?: boolean;
   className?: string;
 }
 
@@ -31,42 +64,76 @@ function Glyph({ icon, color, className }: { icon: SimpleIcon; color: string; cl
   );
 }
 
-/** 品牌图标通过单一语义 registry 解析，保留原有 merchant/categoryId/match 调用兼容性。 */
-export function BrandIcon({ merchant, categoryId, size = "md", match, className }: BrandIconProps) {
+/**
+ * 品牌图标通过单一语义 registry 解析：
+ * 1) 已收录品牌 SVG → 2) 已收录无图品牌首字母 → 3) 未知非空商户确定性首字母 + 稳定色板 → 4) 分类 Lucide 图标。
+ */
+export function BrandIcon({ merchant, categoryId, size = "md", match, decorative = false, className }: BrandIconProps) {
   const { resolved } = useTheme();
   const m = match ?? recognizeBrand(merchant);
-  const semantic: IconSemantic = m.brand ? ("brand." + m.brand.key) as IconSemantic : "brand.unknown";
+  const semantic: IconSemantic = m.brand ? (("brand." + m.brand.key) as IconSemantic) : "brand.unknown";
   const resolution = resolveIcon(semantic, { merchant, categoryId, match: m });
+
+  const a11yProps = decorative
+    ? { "aria-hidden": true as const }
+    : { role: "img" as const, "aria-label": resolution.label };
+
   if (resolution.kind === "brand-glyph") {
     const dark = resolved === "dark";
     const color = dark && luminance(resolution.brand.hex) < 0.18 ? "var(--foreground)" : resolution.color;
     return (
       <span
         data-brand-tier="glyph"
+        data-brand-registered="true"
         className={cn("grid shrink-0 place-items-center", SIZE[size], className)}
         style={{ background: "color-mix(in oklab, " + resolution.color + " " + (dark ? 22 : 12) + "%, transparent)" }}
         title={resolution.title}
-        aria-label={resolution.label}
+        {...a11yProps}
       >
         <Glyph icon={resolution.icon} color={color} className={GLYPH[size]} />
       </span>
     );
   }
+
   if (resolution.kind === "brand-initial") {
     return (
       <span
         data-brand-tier="initial"
-        className={cn("grid shrink-0 place-items-center font-semibold text-white", SIZE[size], size === "sm" ? "text-xs" : "text-sm", className)}
+        data-brand-registered="true"
+        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], size === "sm" ? "text-xs" : "text-sm", className)}
         style={{ background: resolution.color }}
         title={resolution.title}
-        aria-label={resolution.label}
+        {...a11yProps}
       >
-        {resolution.initial}
+        <span aria-hidden="true">{resolution.initial}</span>
       </span>
     );
   }
+
+  const fallbackInitial = extractMerchantInitial(merchant);
+  if (fallbackInitial && merchant) {
+    const swatch = hashMerchantSwatch(merchant);
+    return (
+      <span
+        data-brand-tier="initial"
+        data-brand-fallback="true"
+        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], size === "sm" ? "text-xs" : "text-sm", className)}
+        style={{ background: swatch }}
+        title={resolution.title}
+        {...a11yProps}
+      >
+        <span aria-hidden="true">{fallbackInitial}</span>
+      </span>
+    );
+  }
+
   return (
-    <span data-brand-tier="category" className={cn("grid shrink-0 place-items-center bg-muted text-muted-foreground", SIZE[size], className)} title={resolution.title} aria-label={resolution.label}>
+    <span
+      data-brand-tier="category"
+      className={cn("grid shrink-0 place-items-center bg-muted text-muted-foreground", SIZE[size], className)}
+      title={resolution.title}
+      {...a11yProps}
+    >
       <resolution.icon className={GLYPH[size]} strokeWidth={1.5} aria-hidden="true" focusable="false" />
     </span>
   );

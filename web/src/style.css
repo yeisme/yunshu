@@ -12,9 +12,28 @@
     --color-negative: var(--state-negative);
     --color-warning: var(--state-warning);
     --color-info: var(--state-info);
+    --color-info-text: var(--state-info-text);
     --color-neutral: var(--state-neutral);
     --color-positive-bg: var(--state-success-bg);
     --color-negative-bg: var(--state-danger-bg);
+    --color-warning-bg: var(--state-warning-bg);
+    --color-info-bg: var(--state-info-bg);
+    --color-neutral-bg: var(--state-neutral-bg);
+    --color-surface-canvas: var(--surface-canvas);
+    --color-surface-raised: var(--surface-raised);
+    --color-surface-subtle: var(--surface-subtle);
+    --color-surface-muted: var(--surface-muted);
+    --color-border-hairline: var(--border-hairline);
+    --color-text-strong: var(--text-strong);
+    --color-text-default: var(--text-default);
+    --color-text-muted: var(--text-muted);
+    --color-text-subtle: var(--text-subtle);
+    --color-on-accent: var(--text-on-accent);
+    --color-series-1: var(--series-1);
+    --color-series-2: var(--series-2);
+    --color-series-3: var(--series-3);
+    --color-series-4: var(--series-4);
+    --color-series-5: var(--series-5);
     --color-sidebar-ring: var(--sidebar-ring);
     --color-sidebar-border: var(--sidebar-border);
     --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
@@ -88,26 +107,56 @@
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
     --sidebar-ring: #0a84ff;
-    /* design/tokens-v18.md 语义色：只做小面积（徽章、图标、数字、细线），必须同时有文字或图标 */
-    --state-positive: #16a34a;
-    --state-negative: #dc2626;
-    --state-warning: #d97706;
+    /* 语义表面、边框与文字层级（浅色） */
+    --surface-canvas: var(--background);
+    --surface-raised: var(--card);
+    --surface-subtle: var(--sidebar);
+    --surface-muted: var(--muted);
+    --border-default: var(--border);
+    --border-hairline: #e5e5e5;
+    --text-strong: var(--foreground);
+    --text-default: #3f3f46;
+    --text-muted: var(--muted-foreground);
+    --text-subtle: #a1a1aa;
+    --text-on-accent: #ffffff;
+    /* 统一焦点环 token */
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
+    --focus-ring-color: var(--ring);
+    /* design/tokens-v18.md 语义色（浅色态校准至 WCAG AA >= 4.5:1 对小徽章文字） */
+    --state-positive: #15803d;
+    --state-negative: #b91c1c;
+    --state-warning: #b45309;
     --state-info: #0a84ff;
-    --state-neutral: #71717a;
+    --state-info-text: #0066cc;
+    --state-neutral: #52525b;
     --state-success-bg: #f0fdf4;
     --state-danger-bg: #fef2f2;
     --state-warning-bg: #fffbeb;
-    /* design/tokens-v18.md 图表序列与统一系统蓝 #0A84FF */
+    --state-info-bg: #eff6ff;
+    --state-neutral-bg: #f4f4f5;
+    /* design/tokens-v18.md 图表序列 1..5 与统一系统蓝 #0A84FF */
     --series-1: #3f3f46;
     --series-2: #71717a;
     --series-3: #a1a1aa;
-    --series-accent: #0a84ff;
-    --series-reference: #0ea5e9;
+    --series-4: #0a84ff;
+    --series-5: #0ea5e9;
+    --series-accent: var(--series-4);
+    --series-reference: var(--series-5);
     --chart-gap: #a1a1aa;
     --chart-zero: #e4e4e7;
     --chart-low: #dbeafe;
     --chart-mid: #93c5fd;
     --chart-high: #3b82f6;
+    /* BrandIcon 未知商户确定性色板（均与 --text-on-accent 保持 >= 5.4:1 对比度） */
+    --brand-swatch-1: #335c81;
+    --brand-swatch-2: #0f766e;
+    --brand-swatch-3: #4338ca;
+    --brand-swatch-4: #831843;
+    --brand-swatch-5: #9a3412;
+    --brand-swatch-6: #166534;
+    --brand-swatch-7: #0369a1;
+    --brand-swatch-8: #52525b;
 }
 
 .dark {
@@ -142,55 +191,103 @@
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
     --sidebar-ring: #0a84ff;
+    /* 语义表面、边框与文字层级（深色） */
+    --surface-canvas: var(--background);
+    --surface-raised: var(--card);
+    --surface-subtle: #1c1d20;
+    --surface-muted: var(--muted);
+    --border-default: var(--border);
+    --border-hairline: oklch(1 0 0 / 14%);
+    --text-strong: var(--foreground);
+    --text-default: #e4e4e7;
+    --text-muted: var(--muted-foreground);
+    --text-subtle: #71717a;
+    --text-on-accent: #ffffff;
+    --focus-ring-width: 2px;
+    --focus-ring-offset: 2px;
+    --focus-ring-color: var(--ring);
+    /* 深色语义色 */
     --state-positive: #4ade80;
     --state-negative: #f87171;
     --state-warning: #fbbf24;
     --state-info: #0a84ff;
+    --state-info-text: #60a5fa;
     --state-neutral: #a1a1aa;
     --state-success-bg: #052e16;
     --state-danger-bg: #450a0a;
     --state-warning-bg: #451a03;
+    --state-info-bg: #0c1f38;
+    --state-neutral-bg: #27272a;
+    /* 深色图表序列 1..5 */
     --series-1: #e4e4e7;
     --series-2: #a1a1aa;
     --series-3: #71717a;
-    --series-accent: #0a84ff;
-    --series-reference: #38bdf8;
+    --series-4: #0a84ff;
+    --series-5: #38bdf8;
+    --series-accent: var(--series-4);
+    --series-reference: var(--series-5);
     --chart-gap: #a1a1aa;
     --chart-zero: #3f3f46;
     --chart-low: #1d4ed8;
     --chart-mid: #3b82f6;
     --chart-high: #93c5fd;
+    /* BrandIcon 未知商户确定性色板（深色校准） */
+    --brand-swatch-1: #2b4c6f;
+    --brand-swatch-2: #0d665f;
+    --brand-swatch-3: #3730a3;
+    --brand-swatch-4: #701a42;
+    --brand-swatch-5: #852d0f;
+    --brand-swatch-6: #14532d;
+    --brand-swatch-7: #075985;
+    --brand-swatch-8: #3f3f46;
 }
 
 @layer base {
   * {
     @apply border-border outline-ring/50;
-    }
+  }
   body {
     @apply bg-background text-foreground;
-    }
-  button:not(:disabled), [role="button"]:not(:disabled) {
+  }
+  button:not(:disabled),
+  [role="button"]:not(:disabled) {
     cursor: pointer;
-    }
+  }
   html {
     @apply font-sans;
-    }
-}
-
-@layer base {
-  html {
     -webkit-font-smoothing: antialiased;
   }
   .num {
     font-variant-numeric: tabular-nums;
   }
-  /* 焦点环：所有可点元素在键盘聚焦（focus-visible）时都有系统蓝描边；鼠标点击不出现。
-     :where() 把优先级压到 0，shadcn 组件自带的 focus-visible:ring 仍然优先。 */
-  :where(a, button, summary, [role="button"], [role="tab"], [role="row"], [tabindex]:not([tabindex="-1"])):focus-visible {
-    outline: 2px solid var(--ring);
-    outline-offset: 2px;
+  /* 统一焦点环系统：所有可交互元素在键盘聚焦（:focus-visible）时继承系统蓝描边 */
+  :where(
+    a[href],
+    button,
+    input,
+    select,
+    textarea,
+    summary,
+    [role="button"],
+    [role="tab"],
+    [role="menuitem"],
+    [role="option"],
+    [role="checkbox"],
+    [role="radio"],
+    [role="switch"],
+    [role="slider"],
+    [role="combobox"],
+    [role="row"][tabindex],
+    [tabindex]:not([tabindex="-1"])
+  ):focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
+    outline-offset: var(--focus-ring-offset);
   }
   :where(tr[tabindex]):focus-visible {
+    outline-offset: -2px;
+  }
+  #main:focus-visible {
+    outline: var(--focus-ring-width) solid var(--focus-ring-color);
     outline-offset: -2px;
   }
 }
@@ -198,26 +295,37 @@
 /* Recharts 3 的图表根 svg 可以聚焦（←→ 逐点看提示）；shadcn ChartContainer 把它的轮廓藏了，键盘聚焦时补回来 */
 .recharts-surface:focus-visible,
 .recharts-wrapper:focus-visible {
-  outline: 2px solid var(--ring) !important;
-  outline-offset: 2px;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color) !important;
+  outline-offset: var(--focus-ring-offset);
   border-radius: 4px;
 }
 
-/* 跳到正文：只在键盘聚焦时出现（Tab 第一下） */
+/* 跳到正文：只在键盘聚焦时可见（Tab 第一下） */
 .skip-link {
-  position: absolute;
+  position: fixed;
   left: 0.75rem;
-  top: -3rem;
-  z-index: 50;
+  top: 0.75rem;
+  z-index: 60;
+  transform: translateY(-220%);
+  opacity: 0;
+  pointer-events: none;
   border-radius: 0.5rem;
   background: var(--primary);
   color: var(--primary-foreground);
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
-  transition: top 0.15s;
+  font-weight: 500;
+  line-height: 1.25;
+  text-decoration: none;
+  transition: transform 0.14s ease, opacity 0.14s ease;
 }
+.skip-link:focus,
 .skip-link:focus-visible {
-  top: 0.75rem;
+  transform: translateY(0);
+  opacity: 1;
+  pointer-events: auto;
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
+  outline-offset: var(--focus-ring-offset);
 }
 
 /* 缺口斜线（SparseChart 与图表的 unavailable 状态）；深色下线条再亮一点，免得糊成一片 */
@@ -234,7 +342,7 @@
 
 /* Today · 方向 A：双栏账本工作台。用发丝线和明度建立层级，不使用卡片阴影。 */
 .today-page {
-  --today-line: color-mix(in oklab, var(--border) 82%, transparent);
+  --today-line: var(--border-hairline);
 }
 .today-split {
   display: grid;
@@ -304,7 +412,7 @@
 }
 .today-entry-row:focus-visible {
   background: color-mix(in oklab, var(--muted) 65%, transparent);
-  outline: 2px solid var(--ring);
+  outline: var(--focus-ring-width) solid var(--focus-ring-color);
   outline-offset: -2px;
 }
 @media (prefers-reduced-transparency: reduce) {
@@ -331,10 +439,14 @@
   }
 }
 @media (prefers-reduced-motion: reduce) {
-  .today-number,
-  .today-ring-progress,
-  .today-entry-row {
-    transition-duration: 100ms;
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0ms !important;
+    transition-duration: 0.01ms !important;
+    transition-delay: 0ms !important;
+    scroll-behavior: auto !important;
   }
 }
-
