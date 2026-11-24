@@ -1,8 +1,21 @@
 import { Area, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { ShockResult } from "@/mygo";
-import { useChartTheme } from "@/lib/chart-theme";
-import { money, moneyAxis } from "@/lib/format";
+import { money } from "@/lib/format";
+import {
+  ChartEmptyState,
+  ChartUnitBar,
+  computeNiceScale,
+  computeTickInterval,
+  formatChartMoneyAxis,
+  resolveRechartsClickIndex,
+  useAccessibleChartTheme,
+  useChartDrilldown,
+  useContainerWidth,
+  useInsideButton,
+  type ChartDrilldownPayload,
+  type ChartPointSelectHandler,
+} from "./shared";
 
 const config = {
   liquid: { label: "预计剩余可动用资产", color: "var(--series-accent)" },
@@ -70,38 +83,134 @@ export function ShockRunwayChart({
   result,
   incomeStopMonths,
   height = 230,
+  unit = "元",
   onSelectPoint,
+  onPointSelect,
 }: {
   result: ShockResult;
   incomeStopMonths: number;
   height?: number;
+  unit?: string;
   onSelectPoint?: (point: TrajectoryPoint) => void;
+  onPointSelect?: ChartPointSelectHandler<TrajectoryPoint>;
 }) {
-  const theme = useChartTheme();
+  const theme = useAccessibleChartTheme();
+  const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
   const points = buildShockTrajectory(result, incomeStopMonths);
   const data = points.map((p) => ({ ...p, liquid: p.liquid_minor / 100 }));
+
+  const buildPayload = (pt: TrajectoryPoint): ChartDrilldownPayload<TrajectoryPoint> => ({
+    chartId: "shock-runway",
+    title: `压力跑道 · ${pt.month === 0 ? "起始点（M0）" : `第 ${pt.month} 个月末`}`,
+    time: pt.month === 0 ? "现在（M0）" : `第 ${pt.month} 个月末`,
+    value: money(pt.liquid_minor, "CNY", { whole: true }),
+    rawValue: pt.liquid_minor,
+    unit,
+    source: "PlannerEnvelope.PreviewShockRunway",
+    status: pt.phase === "depleted" ? "partial" : "observed",
+    statusLabel: PHASE_TEXT[pt.phase],
+    note: `刚性月支出 ${money(result.rigid_monthly_minor)}/月 · 收入中断 ${incomeStopMonths} 个月`,
+    breakdown: [
+      {
+        label: "预计剩余可动用资产",
+        value: money(pt.liquid_minor, "CNY", { whole: true }),
+        tone: pt.liquid_minor === 0 ? "negative" : "default",
+      },
+      { label: "刚性月支出基线", value: `${money(result.rigid_monthly_minor)}/月`, tone: "muted" },
+      ...(result.runway_months != null
+        ? [{ label: "预计跑道", value: `${result.runway_months.toFixed(1)} 个月`, tone: "warning" as const }]
+        : [{ label: "预计跑道", value: "24 个月内不会见底", tone: "positive" as const }]),
+    ],
+    formula: "plan-shock-v1",
+    raw: pt,
+  });
+
+  const drill = useChartDrilldown<TrajectoryPoint>(data.length, {
+    onPointSelect,
+    legacySelect: onSelectPoint ? (raw) => onSelectPoint(raw) : undefined,
+    buildPayload: (idx) => {
+      const pt = points[idx];
+      return pt ? buildPayload(pt) : null;
+    },
+    insideButton,
+    ariaLabel: "未来 24 个月可动用资产走势",
+  });
+
+  if (result.liquid_minor <= 0 && result.rigid_monthly_minor <= 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant="unavailable"
+          reason="缺少可动用资产或刚性支出基线"
+          detail="请先配置流动资产估值与账本支出覆盖，再运行现金流压力测试。"
+        />
+      </div>
+    );
+  }
+
+  const maxYuan = Math.max(100, ...data.map((d) => d.liquid));
+  const minYuan = Math.min(0, ...data.map((d) => d.liquid));
+  const scale = computeNiceScale(minYuan, maxYuan, { tickCount: 5, includeZero: true });
   const depletedMonth =
     result.runway_months != null && result.runway_months <= 24 ? Math.ceil(result.runway_months) : null;
   const strokeColor =
-    result.runway_months != null && result.runway_months < 6 ? theme.negative : theme.accent;
-  const labelsClose = depletedMonth != null && incomeStopMonths > 0 && Math.abs(depletedMonth - incomeStopMonths) <= 6;
+    result.runway_months != null && result.runway_months < 6 ? theme.negativeSafe : theme.accentSafe;
+  const labelsClose = depletedMonth != null && incomeStopMonths > 0 && Math.abs(depletedMonth - incomeStopMonths) <= 7;
+  const xInterval = computeTickInterval(data.length, width, 46, 72);
+  const activePoint = points[drill.activeIndex];
+
+  const stopPosition = labelsClose
+    ? incomeStopMonths >= 17
+      ? "insideBottomLeft"
+      : incomeStopMonths <= 2
+        ? "insideBottomRight"
+        : "insideBottomLeft"
+    : incomeStopMonths >= 17
+      ? "insideTopLeft"
+      : "insideTopRight";
+
+  const depletedPosition =
+    depletedMonth != null && depletedMonth >= 17
+      ? "insideTopLeft"
+      : "insideTopRight";
 
   return (
-    <div className="flex flex-col gap-2">
+    <div
+      ref={wrapRef}
+      {...drill.containerProps}
+      data-chart-interactive="true"
+      className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <ChartUnitBar unit={unit} right={<span>横轴：未来 24 个月 · 点击或 ←→ + Enter 查单月</span>} />
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={data}
-          margin={{ top: 20, right: 16, left: 4, bottom: 0 }}
-          onClick={(state) => {
-            const pt = (state as { activePayload?: Array<{ payload?: TrajectoryPoint }> } | null)?.activePayload?.[0]?.payload;
-            if (pt) onSelectPoint?.(pt);
+          accessibilityLayer={false}
+          margin={{ top: 20, right: 20, left: 4, bottom: 0 }}
+          onClick={(state, event) => {
+            if (insideButton) event?.stopPropagation?.();
+            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 66, rightPadPx: 20 });
+            if (idx != null) drill.triggerAt(idx);
           }}
         >
           <CartesianGrid vertical={false} stroke={theme.grid} strokeDasharray="3 3" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} interval={2} tickMargin={8} />
-          <YAxis tickLine={false} axisLine={false} width={58} tickFormatter={(v: number) => moneyAxis(v * 100)} />
+          <XAxis dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={16} tickMargin={8} />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            width={62}
+            domain={scale.domain}
+            ticks={scale.ticks}
+            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
+          />
+          <ReferenceLine y={0} stroke={theme.fg} strokeOpacity={0.35} strokeWidth={1.25} />
+          {activePoint && (
+            <ReferenceLine x={activePoint.label} stroke={theme.accentSafe} strokeOpacity={0.28} strokeWidth={1} />
+          )}
           <ChartTooltip
-            cursor={{ stroke: theme.muted, strokeDasharray: "3 3" }}
+            cursor={{ stroke: theme.neutralSafe, strokeDasharray: "3 3" }}
             content={({ active, payload }) => {
               const pt = active && payload?.[0] ? (payload[0].payload as TrajectoryPoint) : null;
               if (!pt) return null;
@@ -120,15 +229,14 @@ export function ShockRunwayChart({
           {incomeStopMonths > 0 && (
             <ReferenceLine
               x={`${incomeStopMonths}月`}
-              stroke={theme.warning}
+              stroke={theme.warningSafe}
               strokeDasharray="4 4"
               label={{
                 value: `中断结束 (${incomeStopMonths}月)`,
-                position: labelsClose
-                  ? (incomeStopMonths >= 18 ? "insideBottomRight" : "insideBottomLeft")
-                  : (incomeStopMonths >= 18 ? "insideTopRight" : "insideTopLeft"),
-                dy: labelsClose ? -8 : 2,
-                fill: theme.warning,
+                position: stopPosition,
+                dy: labelsClose ? -10 : 4,
+                dx: incomeStopMonths >= 17 ? -4 : 4,
+                fill: theme.warningSafe,
                 fontSize: 11,
               }}
             />
@@ -136,13 +244,14 @@ export function ShockRunwayChart({
           {depletedMonth != null && depletedMonth <= 24 && (
             <ReferenceLine
               x={depletedMonth === 0 ? "现在" : `${depletedMonth}月`}
-              stroke={theme.negative}
+              stroke={theme.negativeSafe}
               strokeDasharray="3 3"
               label={{
                 value: `见底 ${result.depletion_date ?? ""}`,
-                position: depletedMonth >= 18 ? "insideTopRight" : "insideTopLeft",
-                dy: 2,
-                fill: theme.negative,
+                position: depletedPosition,
+                dy: 4,
+                dx: depletedMonth >= 17 ? -4 : 4,
+                fill: theme.negativeSafe,
                 fontSize: 11,
               }}
             />
@@ -151,18 +260,19 @@ export function ShockRunwayChart({
             type="linear"
             dataKey="liquid"
             stroke={strokeColor}
-            strokeWidth={2}
+            strokeWidth={2.25}
             fill={strokeColor}
-            fillOpacity={0.12}
+            fillOpacity={theme.dark ? 0.16 : 0.12}
             isAnimationActive={false}
           />
         </ComposedChart>
       </ChartContainer>
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         <span>横轴：未来 24 个月</span>
-        <span>纵轴：可动用流动资产余额</span>
+        <span>纵轴：可动用流动资产余额（{unit}）</span>
         <span className="ml-auto">点击曲线任意点查看逐月现金流明细与公式证据</span>
       </div>
+      {drill.sheetElement}
     </div>
   );
 }

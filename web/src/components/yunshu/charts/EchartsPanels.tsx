@@ -3,24 +3,110 @@ import type { EChartsCoreOption } from "echarts/core";
 import { EChart } from "./EChart";
 import type { Budget, CategoryShare, DailyPoint } from "@/mygo";
 import { money, moneyLabel, percent } from "@/lib/format";
-import { useChartTheme, type ChartTheme } from "@/lib/chart-theme";
-import { EmptyState } from "@/components/yunshu/EmptyState";
+import { type ChartTheme } from "@/lib/chart-theme";
+import {
+  ChartEmptyState,
+  ChartSparseSummary,
+  ChartUnitBar,
+  createGapPatternCanvas,
+  ensureMinContrast,
+  GapLegendSwatch,
+  resolveCssColorHex,
+  useAccessibleChartTheme,
+  useChartDrilldown,
+  useContainerWidth,
+  useInsideButton,
+  type ChartDrilldownPayload,
+  type ChartPointSelectHandler,
+} from "./shared";
 
-const tip = (t: ChartTheme) => ({ backgroundColor: t.surface, borderColor: t.grid, textStyle: { color: t.fg, fontSize: 12 }, extraCssText: "border-radius:8px;box-shadow:0 4px 16px color-mix(in srgb, var(--foreground) 12%, transparent)" });
+const tip = (t: ChartTheme) => ({
+  backgroundColor: t.surface,
+  borderColor: t.grid,
+  textStyle: { color: t.fg, fontSize: 12 },
+  extraCssText: "border-radius:8px;border-width:1px",
+});
 
 /** 逐日日历热力（ECharts calendar + heatmap）：无记录灰格、未到虚格、缺口斜线格；颜色只表示有记录的金额。 */
-export function CalendarHeatmap({ points, month }: { points: DailyPoint[]; month: string }) {
-  const t = useChartTheme();
+export function CalendarHeatmap({
+  points,
+  month,
+  unit = "元",
+  onPointSelect,
+}: {
+  points: DailyPoint[];
+  month: string;
+  unit?: string;
+  onPointSelect?: ChartPointSelectHandler<DailyPoint>;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
+  const observed = points.filter((p) => p.state === "observed");
+  const hasGap = points.some((p) => p.state === "unavailable");
+
+  const buildPayload = (p: DailyPoint): ChartDrilldownPayload<DailyPoint> => {
+    const isGap = p.state === "unavailable";
+    return {
+      chartId: "calendar-heatmap",
+      title: `每日热力 · ${p.business_date}`,
+      time: p.business_date,
+      value: p.state === "observed" ? money(p.amount_minor) : "—",
+      rawValue: p.amount_minor,
+      unit,
+      source: "Ledger.Entries · 已确认",
+      status: isGap ? "gap" : p.state === "no_record" ? "no_record" : p.state === "future" ? "future" : "observed",
+      statusLabel:
+        p.state === "observed"
+          ? `${p.entry_count} 笔已确认`
+          : p.state === "no_record"
+            ? "无记录（来源已覆盖）"
+            : p.state === "future"
+              ? "未到"
+              : "缺口（来源未覆盖）",
+      note: isGap ? "来源未覆盖该日，不补 0" : undefined,
+      formula: "agg-v1",
+      raw: p,
+    };
+  };
+
+  const drill = useChartDrilldown<DailyPoint>(points.length, {
+    onPointSelect,
+    buildPayload: (idx) => {
+      const p = points[idx];
+      return p ? buildPayload(p) : null;
+    },
+    insideButton,
+  });
+
+  const gapCanvas = useMemo(() => createGapPatternCanvas(t.warningSafe, t.dark), [t.warningSafe, t.dark]);
+
   const option = useMemo<EChartsCoreOption>(() => {
-    const observed = points.filter((p) => p.state === "observed");
     const max = Math.max(1, ...observed.map((p) => (p.amount_minor ?? 0) / 100));
-    const data = points.map((p) => [p.business_date, p.state === "observed" ? (p.amount_minor ?? 0) / 100 : p.state === "no_record" ? 0 : -1, p.state, p.entry_count]);
+    const lowColor = ensureMinContrast(t.chartLow, t.surface, t.fg, 3.0);
+    const midColor = ensureMinContrast(t.chartMid, t.surface, t.fg, 3.0);
+    const highColor = ensureMinContrast(t.chartHigh, t.surface, t.fg, 3.0);
+    const zeroColor = ensureMinContrast(t.chartZero, t.surface, t.fg, 2.0);
+    const data = points.map((p) => [
+      p.business_date,
+      p.state === "observed" ? (p.amount_minor ?? 0) / 100 : p.state === "no_record" ? 0 : -1,
+      p.state,
+      p.entry_count,
+    ]);
     return {
       tooltip: {
         ...tip(t),
         formatter: (x: { value: [string, number, string, number] }) => {
           const [d, v, s, n] = x.value;
-          const text = s === "observed" ? `${money(Math.round(v * 100))} · ${n} 笔` : s === "no_record" ? "无记录（来源已覆盖）" : s === "future" ? "未到" : "无数据（来源未覆盖）";
+          const text =
+            s === "observed"
+              ? `${money(Math.round(v * 100))} · ${n} 笔`
+              : s === "no_record"
+                ? "无记录（来源已覆盖）"
+                : s === "future"
+                  ? "未到"
+                  : "无数据（来源未覆盖，不补 0）";
           return `${d.slice(5)}<br/>${text}`;
         },
       },
@@ -29,12 +115,15 @@ export function CalendarHeatmap({ points, month }: { points: DailyPoint[]; month
         type: "piecewise",
         dimension: 1,
         pieces: [
-          { lt: 0, color: t.chartGap },
-          { value: 0, color: t.chartZero },
-          { gt: 0, lte: max * 0.15, color: t.chartLow },
-          { gt: max * 0.15, lte: max * 0.4, color: t.chartMid },
-          { gt: max * 0.4, lte: max * 0.75, color: t.chartHigh },
-          { gt: max * 0.75, color: t.series3 },
+          {
+            lt: 0,
+            color: gapCanvas ? { image: gapCanvas, repeat: "repeat" } : t.warningSafe,
+          },
+          { value: 0, color: zeroColor },
+          { gt: 0, lte: max * 0.15, color: lowColor },
+          { gt: max * 0.15, lte: max * 0.4, color: midColor },
+          { gt: max * 0.4, lte: max * 0.75, color: highColor },
+          { gt: max * 0.75, color: t.series3Safe },
         ],
       },
       calendar: {
@@ -57,50 +146,264 @@ export function CalendarHeatmap({ points, month }: { points: DailyPoint[]; month
           coordinateSystem: "calendar",
           data,
           itemStyle: { borderRadius: 4 },
-          label: { show: true, fontSize: 10, color: t.muted, formatter: (x: { value: [string, number] }) => String(Number(x.value[0].slice(8))) },
+          label: { show: true, fontSize: 11, color: t.muted, formatter: (x: { value: [string, number] }) => String(Number(x.value[0].slice(8))) },
         },
       ],
     };
-  }, [points, month, t]);
-  return <EChart option={option} height={210} ariaLabel={`${month} 每日支出日历热力图`} />;
+  }, [points, observed, month, t, gapCanvas]);
+
+  if (observed.length === 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant={hasGap ? "gap" : "zero"}
+          reason={hasGap ? "本月来源未覆盖" : "本月暂无已确认支出"}
+          detail={hasGap ? "存在来源覆盖缺口，缺口日不补 0。" : "来源已覆盖，本月暂无支出。"}
+        />
+      </div>
+    );
+  }
+
+  if (observed.length < 3) {
+    const summaryItems = observed.map((p) => ({
+      key: p.business_date,
+      label: p.business_date.slice(5),
+      valueText: money(p.amount_minor),
+      note: `${p.entry_count} 笔已确认`,
+      payload: buildPayload(p),
+    }));
+    return (
+      <div ref={wrapRef}>
+        <ChartSparseSummary
+          items={summaryItems}
+          ariaLabel={`${month} 日历支出稀疏摘要`}
+          insideButton={insideButton}
+          summaryText={`本月仅 ${observed.length} 天有已确认支出，少于 3 个点暂不绘制日历热力图。`}
+          onSelect={(_, pl) => {
+            const idx = points.findIndex((x) => x.business_date === pl.raw.business_date);
+            drill.triggerAt(idx >= 0 ? idx : 0, pl);
+          }}
+        />
+        {drill.sheetElement}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={wrapRef} className="flex flex-col gap-1.5">
+      <ChartUnitBar
+        unit={unit}
+        right={
+          hasGap ? (
+            <span className="inline-flex items-center gap-1.5">
+              <GapLegendSwatch />
+              斜线 = 缺口
+            </span>
+          ) : undefined
+        }
+      />
+      <EChart
+        option={option}
+        height={210}
+        focusable={!insideButton}
+        ariaLabel={`${month} 每日支出日历热力图，点击或按回车查看明细`}
+        onKeyDown={drill.handleKeyDown}
+        onChartClick={(params) => {
+          const p = params as { dataIndex?: number; value?: [string] };
+          const idx =
+            typeof p?.dataIndex === "number"
+              ? p.dataIndex
+              : p?.value?.[0]
+                ? points.findIndex((pt) => pt.business_date === p.value?.[0])
+                : -1;
+          if (idx >= 0) drill.triggerAt(idx);
+        }}
+      />
+      {drill.sheetElement}
+    </div>
+  );
 }
 
 /** 分类树图（ECharts treemap）：面积 = 金额，「未归类」琥珀色提醒处理。 */
-export function CategoryTreemap({ rows }: { rows: CategoryShare[] }) {
-  const t = useChartTheme();
+export function CategoryTreemap({
+  rows,
+  unit = "元",
+  onPointSelect,
+}: {
+  rows: CategoryShare[];
+  unit?: string;
+  onPointSelect?: ChartPointSelectHandler<CategoryShare>;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
+  const activeRows = rows.filter((r) => r.amount_minor > 0);
+
+  const buildPayload = (r: CategoryShare): ChartDrilldownPayload<CategoryShare> => ({
+    chartId: "category-treemap",
+    title: `分类树图 · ${r.name}`,
+    time: "本月已确认",
+    value: money(r.amount_minor),
+    rawValue: r.amount_minor,
+    unit,
+    source: "Ledger.Entries · category",
+    status: r.category_id === "uncategorized" ? "partial" : "observed",
+    statusLabel: r.category_id === "uncategorized" ? "未归类" : `${r.entry_count} 笔已确认`,
+    breakdown: [
+      { label: "分类金额", value: money(r.amount_minor) },
+      { label: "占比", value: percent(r.share) },
+    ],
+    formula: "agg-category-v1",
+    raw: r,
+  });
+
+  const drill = useChartDrilldown<CategoryShare>(activeRows.length, {
+    onPointSelect,
+    buildPayload: (idx) => {
+      const r = activeRows[idx];
+      return r ? buildPayload(r) : null;
+    },
+    insideButton,
+  });
+
   const option = useMemo<EChartsCoreOption>(() => {
-    const shades = [t.series1, t.series2, t.series3, t.chart[2] ?? t.series2, t.chart[1] ?? t.series3];
+    const surfaceHex = resolveCssColorHex(t.surface, t.surface);
+    const shades = [
+      t.series1Safe,
+      t.series2Safe,
+      t.series3Safe,
+      ensureMinContrast(t.chart[2] ?? t.series2Safe, t.surface, t.fg, 3.2),
+      ensureMinContrast(t.chart[1] ?? t.series3Safe, t.surface, t.fg, 3.2),
+    ];
     return {
-      tooltip: { ...tip(t), formatter: (x: { name: string; value: number; data: { share: number | null } }) => `${x.name}<br/>${money(Math.round(x.value * 100))} · ${percent(x.data.share)}` },
+      tooltip: {
+        ...tip(t),
+        formatter: (x: { name: string; value: number; data: { share: number | null } }) =>
+          `${x.name}<br/>${money(Math.round(x.value * 100))} · ${percent(x.data.share)}`,
+      },
       series: [
         {
           type: "treemap",
           roam: false,
           nodeClick: false,
           breadcrumb: { show: false },
-          left: 0, right: 0, top: 0, bottom: 0,
-          label: { show: true, formatter: (x: { name: string; value: number }) => `${x.name}\n${moneyLabel(Math.round(x.value * 100))}`, fontSize: 12, lineHeight: 16, color: t.fg },
-          itemStyle: { borderColor: t.surface, borderWidth: 2, gapWidth: 2, borderRadius: 4 },
-          data: rows.filter((r) => r.amount_minor > 0).map((r, i) => ({
+          left: 0,
+          right: 0,
+          top: 0,
+          bottom: 0,
+          label: {
+            show: true,
+            formatter: (x: { name: string; value: number }) => `${x.name}\n${moneyLabel(Math.round(x.value * 100))}`,
+            fontSize: 12,
+            lineHeight: 16,
+            color: surfaceHex,
+          },
+          itemStyle: { borderColor: surfaceHex, borderWidth: 2, gapWidth: 2, borderRadius: 4 },
+          data: activeRows.map((r, i) => ({
             name: r.name,
             value: r.amount_minor / 100,
             share: r.share,
-            itemStyle: { color: r.category_id === "uncategorized" ? t.warning : shades[i % shades.length] },
-            label: { color: t.fg },
+            itemStyle: { color: r.category_id === "uncategorized" ? t.warningSafe : shades[i % shades.length] },
+            label: { color: surfaceHex },
           })),
         },
       ],
     };
-  }, [rows, t]);
-  if (!rows.some((r) => r.amount_minor > 0)) return <EmptyState variant="zero" compact />;
-  return <EChart option={option} height={210} ariaLabel="本月分类构成树图" />;
+  }, [activeRows, t]);
+
+  if (activeRows.length === 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState variant="zero" reason="当前区间暂无分类支出" detail="来源已覆盖，这段时间没有已确认分类支出。" />
+      </div>
+    );
+  }
+
+  if (activeRows.length < 3) {
+    const summaryItems = activeRows.map((r) => ({
+      key: r.category_id,
+      label: `${r.name} · ${percent(r.share, 0)}`,
+      valueText: money(r.amount_minor),
+      note: `${r.entry_count} 笔`,
+      payload: buildPayload(r),
+    }));
+    return (
+      <div ref={wrapRef}>
+        <ChartSparseSummary
+          items={summaryItems}
+          ariaLabel="本月分类树图稀疏摘要"
+          insideButton={insideButton}
+          summaryText={`仅 ${activeRows.length} 个分类有支出，少于 3 类时收紧为摘要视图。`}
+          onSelect={(idx, pl) => drill.triggerAt(idx, pl)}
+        />
+        {drill.sheetElement}
+      </div>
+    );
+  }
+
+  return (
+    <div ref={wrapRef} className="flex flex-col gap-1.5">
+      <ChartUnitBar unit={unit} right={<span>点击色块或按回车查看分类明细</span>} />
+      <EChart
+        option={option}
+        height={210}
+        focusable={!insideButton}
+        ariaLabel="本月分类构成树图，点击或按回车查看明细"
+        onKeyDown={drill.handleKeyDown}
+        onChartClick={(params) => {
+          const p = params as { name?: string };
+          const idx = p?.name ? activeRows.findIndex((r) => r.name === p.name) : -1;
+          if (idx >= 0) drill.triggerAt(idx);
+        }}
+      />
+      {drill.sheetElement}
+    </div>
+  );
 }
 
 /** 仪表盘（ECharts gauge）：本月已确认支出占可支配额；没有收入口径时显示空态而不是 0%。 */
-export function BudgetGauge({ budget }: { budget: Budget }) {
-  const t = useChartTheme();
+export function BudgetGauge({
+  budget,
+  unit = "%",
+  onPointSelect,
+}: {
+  budget: Budget;
+  unit?: string;
+  onPointSelect?: ChartPointSelectHandler<Budget>;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
+  const buildPayload = (b: Budget): ChartDrilldownPayload<Budget> => ({
+    chartId: "budget-gauge",
+    title: "本月支出占可支配比例",
+    time: "本月至今",
+    value: b.state === "observed" ? percent(b.ratio) : "—",
+    rawValue: b.ratio,
+    unit,
+    source: `Ledger.Today.budget · ${b.basis || "收入口径"}`,
+    status: b.state === "observed" ? "observed" : "unavailable",
+    statusLabel: b.state === "observed" ? "可计算" : b.unavailable_cause || "缺少收入口径",
+    breakdown: [
+      { label: "已确认支出", value: money(b.spent_minor) },
+      { label: "可支配额度", value: money(b.disposable_minor), tone: "muted" },
+      { label: "占可支配比例", value: percent(b.ratio) },
+    ],
+    formula: "budget-ratio-v1",
+    raw: b,
+  });
+
+  const drill = useChartDrilldown<Budget>(1, {
+    onPointSelect,
+    buildPayload: () => buildPayload(budget),
+    insideButton,
+  });
+
   const option = useMemo<EChartsCoreOption>(() => {
     const v = Math.round((budget.ratio ?? 0) * 1000) / 10;
+    const mutedTrack = ensureMinContrast(t.muted, t.surface, t.fg, 2.2);
     return {
       series: [
         {
@@ -111,11 +414,30 @@ export function BudgetGauge({ budget }: { budget: Budget }) {
           max: 100,
           radius: "96%",
           center: ["50%", "58%"],
-          progress: { show: true, width: 12, roundCap: true, itemStyle: { color: v >= 90 ? t.negative : v >= 70 ? t.warning : t.accent } },
-          axisLine: { lineStyle: { width: 12, color: [[0.7, t.muted], [0.9, t.warning], [1, t.negative]] } },
+          progress: {
+            show: true,
+            width: 12,
+            roundCap: true,
+            itemStyle: { color: v >= 90 ? t.negativeSafe : v >= 70 ? t.warningSafe : t.accentSafe },
+          },
+          axisLine: {
+            lineStyle: {
+              width: 12,
+              color: [
+                [0.7, mutedTrack],
+                [0.9, t.warningSafe],
+                [1, t.negativeSafe],
+              ],
+            },
+          },
           axisTick: { show: false },
           splitLine: { show: false },
-          axisLabel: { distance: -32, color: t.muted, fontSize: 10, formatter: (x: number) => (x % 50 === 0 ? `${x}%` : "") },
+          axisLabel: {
+            distance: -32,
+            color: t.muted,
+            fontSize: 11,
+            formatter: (x: number) => (x % 50 === 0 ? `${x}%` : ""),
+          },
           pointer: { show: false },
           anchor: { show: false },
           title: { offsetCenter: [0, "38%"], color: t.muted, fontSize: 11 },
@@ -125,8 +447,31 @@ export function BudgetGauge({ budget }: { budget: Budget }) {
       ],
     };
   }, [budget, t]);
+
   if (budget.state !== "observed") {
-    return <EmptyState variant="unavailable" layout="compact" title="算不出占比" description={budget.unavailable_cause || "缺少收入口径"} />;
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant="unavailable"
+          reason="缺少收入口径，算不出占比"
+          detail={budget.unavailable_cause || "请先导入或配置收入来源，云枢不用 0% 代替未知。"}
+        />
+      </div>
+    );
   }
-  return <EChart option={option} height={190} ariaLabel={`本月支出占可支配 ${percent(budget.ratio)}`} />;
+
+  return (
+    <div ref={wrapRef} className="flex flex-col gap-1">
+      <ChartUnitBar unit={unit} right={<span>{budget.basis || "支出 ÷ 可支配"}</span>} />
+      <EChart
+        option={option}
+        height={190}
+        focusable={!insideButton}
+        ariaLabel={`本月支出占可支配 ${percent(budget.ratio)}，点击或按回车查看明细`}
+        onKeyDown={drill.handleKeyDown}
+        onChartClick={() => drill.triggerAt(0)}
+      />
+      {drill.sheetElement}
+    </div>
+  );
 }

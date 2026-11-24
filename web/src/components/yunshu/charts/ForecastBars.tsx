@@ -1,9 +1,24 @@
-import { Bar, CartesianGrid, ComposedChart, XAxis, YAxis } from "recharts";
+import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import { EmptyState } from "@/components/yunshu/EmptyState";
 import type { ForecastDay } from "@/lib/derive/subscriptions";
-import { money, moneyAxis, mmdd } from "@/lib/format";
-import { useChartTheme } from "@/lib/chart-theme";
+import { money, mmdd } from "@/lib/format";
+import {
+  ChartEmptyState,
+  ChartSparseSummary,
+  ChartUnitBar,
+  computeNiceScale,
+  computeTickInterval,
+  formatChartMoneyAxis,
+  GapLegendSwatch,
+  GapPatternDef,
+  resolveRechartsClickIndex,
+  useAccessibleChartTheme,
+  useChartDrilldown,
+  useContainerWidth,
+  useInsideButton,
+  type ChartDrilldownPayload,
+  type ChartPointSelectHandler,
+} from "./shared";
 
 const config = {
   renewal: { label: "预计扣费", color: "var(--series-accent)" },
@@ -13,21 +28,46 @@ const config = {
   prev: { label: "往前 30 天同位置实际", color: "var(--muted-foreground)" },
 } satisfies ChartConfig;
 
-const KIND_TEXT: Record<string, string> = { renewal: "预计", trial_convert: "试用转正", after_cancel: "若不处理还会扣", manual: "需手动续", variable: "金额不定" };
+const KIND_TEXT: Record<string, string> = {
+  renewal: "预计",
+  trial_convert: "试用转正",
+  after_cancel: "若不处理还会扣",
+  manual: "需手动续",
+  variable: "金额不定",
+};
 
 /**
  * 未来 30 天预计扣费（柱高 = 预计金额，每一根都不进合计），背后虚框是往前 30 天同一位置的实际扣费，做真对照。
  * 只接收按天聚合好的序列（lib/derive/subscriptions.forecastSummary）。
  */
-export function ForecastBars({ days, height = 232 }: { days: ForecastDay[]; height?: number }) {
-  const t = useChartTheme();
+export function ForecastBars({
+  days,
+  height = 232,
+  unit = "元",
+  onPointSelect,
+}: {
+  days: ForecastDay[];
+  height?: number;
+  unit?: string;
+  onPointSelect?: ChartPointSelectHandler<ForecastDay>;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
   const populatedDays = days.filter((d) => d.items.length);
-  if (!days.some((d) => d.items.length || d.prev_items.length)) {
-    return <EmptyState variant="zero" layout="compact" title="未来 30 天没有可预计的扣费" description="周期未知的订阅不预计：至少要两期相邻扣费才能给出周期（aggregation §11）。" />;
-  }
-  if (populatedDays.length < 3) {
-    return <div className="grid gap-2 border border-dashed border-border p-3" data-sparse-tier="too_sparse" role="status"><p className="text-sm font-medium">未来扣费数据不足，暂不画 30 天图</p><p className="text-xs text-muted-foreground">只有 {populatedDays.length} 天有预计扣费，其余日期没有足够数据形成趋势。</p></div>;
-  }
+  const maxYuan = Math.max(
+    100,
+    ...days.map((d) =>
+      Math.max(
+        (d.renewal + d.trial_convert + d.after_cancel + d.manual) / 100,
+        d.prev_actual / 100,
+      ),
+    ),
+  );
+  const scale = computeNiceScale(0, maxYuan, { tickCount: 5, includeZero: true });
+  const scaleMax = scale.domain[1];
+
   const data = days.map((d) => ({
     ...d,
     label: mmdd(d.date),
@@ -36,65 +76,247 @@ export function ForecastBars({ days, height = 232 }: { days: ForecastDay[]; heig
     cancel: d.after_cancel / 100,
     manual: d.manual / 100,
     prev: d.prev_actual / 100,
+    unknownGap: d.variable.length > 0 ? scaleMax * 0.5 : 0,
   }));
-  return (
-    <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
-      <ComposedChart data={data} margin={{ top: 12, right: 8, left: 4, bottom: 0 }} barCategoryGap="20%">
-        <CartesianGrid vertical={false} />
-        <XAxis xAxisId="now" dataKey="label" tickLine={false} axisLine={false} interval={4} tickMargin={8} />
-        <XAxis xAxisId="prev" dataKey="label" hide />
-        <YAxis tickLine={false} axisLine={false} width={52} tickFormatter={(v: number) => moneyAxis(v * 100)} />
-        <ChartTooltip
-          cursor={{ fill: "var(--muted)", opacity: 0.6 }}
-          content={({ active, payload }) => {
-            const d = active && payload?.[0] ? (payload[0].payload as ForecastDay) : null;
-            if (!d) return null;
-            return (
-              <div className="min-w-48 rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                <div className="mb-1 font-medium">{mmdd(d.date)} · 预计（不计入合计）</div>
-                {d.items.length === 0 && <div className="text-muted-foreground">没有预计扣费</div>}
-                {d.items.map((it) => (
-                  <div key={it.name} className="num flex justify-between gap-4">
-                    <span>{it.name}{it.price_up ? " · 涨价" : ""}</span>
-                    <span>{it.amount_minor == null ? KIND_TEXT.variable : `${KIND_TEXT[it.kind]} ${money(it.amount_minor)}`}</span>
-                  </div>
-                ))}
-                <div className="mt-1.5 border-t pt-1.5 text-muted-foreground">对照 {mmdd(d.prev_date)} 实际</div>
-                {d.prev_items.length === 0 && <div className="text-muted-foreground">没有扣费</div>}
-                {d.prev_items.map((it) => (
-                  <div key={it.name} className="num flex justify-between gap-4 text-muted-foreground">
-                    <span>{it.name}</span>
-                    <span>{money(it.amount_minor)}</span>
-                  </div>
-                ))}
-              </div>
-            );
+
+  const buildPayload = (d: ForecastDay): ChartDrilldownPayload<ForecastDay> => {
+    const dayTotal = d.renewal + d.trial_convert + d.after_cancel + d.manual;
+    const onlyVariable = d.items.length > 0 && d.items.every((it) => it.amount_minor == null);
+    return {
+      chartId: "forecast-bars",
+      title: `未来扣费 · ${d.date}`,
+      time: `${d.date}（对照 ${d.prev_date}）`,
+      value: onlyVariable ? "—" : d.items.length ? money(dayTotal) : "¥0.00",
+      rawValue: onlyVariable ? null : dayTotal,
+      unit,
+      source: "Ledger.Entries 周期推导（预计不计入合计）",
+      status: onlyVariable ? "unavailable" : d.items.length ? "open" : "no_record",
+      statusLabel: onlyVariable ? "金额不定 · 暂不估算" : d.items.length ? `${d.items.length} 笔预计扣费` : "当日无预计扣费",
+      note:
+        d.prev_items.length > 0
+          ? `往前 30 天同位置（${mmdd(d.prev_date)}）实际扣费 ${money(d.prev_actual)}`
+          : `往前 30 天同位置（${mmdd(d.prev_date)}）无扣费记录`,
+      breakdown: [
+        ...d.items.map((it) => ({
+          label: `${it.name}${it.price_up ? " · 涨价" : ""}`,
+          value: it.amount_minor == null ? "—（金额不定）" : `${KIND_TEXT[it.kind] ?? "预计"} ${money(it.amount_minor)}`,
+          tone: (it.kind === "after_cancel" ? "negative" : it.kind === "manual" ? "warning" : "default") as
+            | "negative"
+            | "warning"
+            | "default",
+        })),
+        ...d.prev_items.map((it) => ({
+          label: `对照 ${mmdd(d.prev_date)} · ${it.name}`,
+          value: money(it.amount_minor),
+          tone: "muted" as const,
+        })),
+      ],
+      formula: "subs-forecast-v1",
+      raw: d,
+    };
+  };
+
+  const drill = useChartDrilldown<ForecastDay>(data.length, {
+    onPointSelect,
+    buildPayload: (idx) => {
+      const d = days[idx];
+      return d ? buildPayload(d) : null;
+    },
+    insideButton,
+    ariaLabel: "未来 30 天预计扣费",
+  });
+
+  if (!days.some((d) => d.items.length || d.prev_items.length)) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant="zero"
+          reason="未来 30 天没有可预计的扣费"
+          detail="周期未知的订阅不预计：至少要两期相邻扣费才能给出周期（aggregation §11）。"
+        />
+      </div>
+    );
+  }
+
+  if (populatedDays.length < 3) {
+    const summaryItems = populatedDays.map((d) => {
+      const total = d.renewal + d.trial_convert + d.after_cancel + d.manual;
+      return {
+        key: d.date,
+        label: mmdd(d.date),
+        valueText: d.variable.length && total === 0 ? "金额不定" : money(total),
+        note: d.items.map((i) => i.name).join("、"),
+        payload: buildPayload(d),
+      };
+    });
+    return (
+      <div ref={wrapRef}>
+        <ChartSparseSummary
+          items={summaryItems}
+          ariaLabel="未来 30 天扣费稀疏摘要"
+          insideButton={insideButton}
+          summaryText={`只有 ${populatedDays.length} 天有预计扣费，少于 3 个点暂不绘制 30 天柱图。`}
+          onSelect={(_, pl) => {
+            const idx = days.findIndex((x) => x.date === pl.raw.date);
+            drill.triggerAt(idx >= 0 ? idx : 0, pl);
           }}
         />
-        <Bar xAxisId="prev" dataKey="prev" fill="transparent" stroke={t.muted} strokeOpacity={0.8} strokeDasharray="3 2" radius={[3, 3, 0, 0]} maxBarSize={20} isAnimationActive={false} />
-        <Bar xAxisId="now" dataKey="renewal" stackId="f" fill="var(--color-renewal)" maxBarSize={20} isAnimationActive={false} />
-        <Bar xAxisId="now" dataKey="trial" stackId="f" fill="var(--color-trial)" maxBarSize={20} isAnimationActive={false} />
-        <Bar xAxisId="now" dataKey="cancel" stackId="f" fill="var(--color-cancel)" maxBarSize={20} isAnimationActive={false} />
-        <Bar xAxisId="now" dataKey="manual" stackId="f" fill="var(--color-manual)" radius={[3, 3, 0, 0]} maxBarSize={20} isAnimationActive={false} />
-      </ComposedChart>
-    </ChartContainer>
+        {drill.sheetElement}
+      </div>
+    );
+  }
+
+  const xInterval = computeTickInterval(data.length, width, 46, 68);
+  const activeDayLabel = data[drill.activeIndex]?.label;
+
+  return (
+    <div
+      ref={wrapRef}
+      {...drill.containerProps}
+      data-chart-interactive={insideButton ? undefined : "true"}
+      className={insideButton ? "flex flex-col gap-1.5" : "flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}
+      onClick={(e) => {
+        // 若被外层 button（如 Subs.tsx）包裹，阻断点击冒泡避免外层始终硬编码打开第一个有数据的日子
+        if (insideButton) e.stopPropagation();
+      }}
+    >
+      <ChartUnitBar unit={unit} right={<span>点击任意日期柱查看当日预计与往期对照</span>} />
+      <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
+        <ComposedChart
+          data={data}
+          accessibilityLayer={false}
+          margin={{ top: 12, right: 16, left: 4, bottom: 0 }}
+          barCategoryGap="20%"
+          onClick={(state, event) => {
+            if (insideButton) event?.stopPropagation?.();
+            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 62, rightPadPx: 16 });
+            if (idx != null) {
+              drill.triggerAt(idx);
+            } else if (insideButton) {
+              const fallbackIdx = days.findIndex((d) => d.items.length || d.prev_items.length);
+              if (fallbackIdx >= 0) drill.triggerAt(fallbackIdx);
+            }
+          }}
+        >
+          <defs>
+            <GapPatternDef id="hatch-forecast" />
+          </defs>
+          <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
+          <XAxis xAxisId="now" dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={18} tickMargin={8} />
+          <XAxis xAxisId="prev" dataKey="label" hide />
+          <XAxis xAxisId="gap" dataKey="label" hide />
+          <YAxis
+            tickLine={false}
+            axisLine={false}
+            width={58}
+            domain={scale.domain}
+            ticks={scale.ticks}
+            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
+          />
+          <ChartTooltip
+            cursor={{ fill: "var(--muted)", opacity: 0.6 }}
+            content={({ active, payload }) => {
+              const d = active && payload?.[0] ? (payload[0].payload as ForecastDay) : null;
+              if (!d) return null;
+              return (
+                <div className="min-w-48 rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                  <div className="mb-1 font-medium">{mmdd(d.date)} · 预计（不计入合计）</div>
+                  {d.items.length === 0 && <div className="text-muted-foreground">没有预计扣费</div>}
+                  {d.items.map((it) => (
+                    <div key={it.name} className="num flex justify-between gap-4">
+                      <span>
+                        {it.name}
+                        {it.price_up ? " · 涨价" : ""}
+                      </span>
+                      <span>{it.amount_minor == null ? KIND_TEXT.variable : `${KIND_TEXT[it.kind]} ${money(it.amount_minor)}`}</span>
+                    </div>
+                  ))}
+                  <div className="mt-1.5 border-t pt-1.5 text-muted-foreground">对照 {mmdd(d.prev_date)} 实际</div>
+                  {d.prev_items.length === 0 && <div className="text-muted-foreground">没有扣费</div>}
+                  {d.prev_items.map((it) => (
+                    <div key={it.name} className="num flex justify-between gap-4 text-muted-foreground">
+                      <span>{it.name}</span>
+                      <span>{money(it.amount_minor)}</span>
+                    </div>
+                  ))}
+                </div>
+              );
+            }}
+          />
+          <Bar
+            xAxisId="gap"
+            dataKey="unknownGap"
+            maxBarSize={20}
+            isAnimationActive={false}
+            shape={(props: unknown) => {
+              const p = props as { x: number; y: number; width: number; height: number; payload: ForecastDay };
+              if (p.payload.variable.length === 0 || p.height <= 0) return <g />;
+              return (
+                <rect
+                  x={p.x}
+                  y={p.y}
+                  width={Math.max(2, p.width)}
+                  height={p.height}
+                  rx={2}
+                  fill="url(#hatch-forecast)"
+                  stroke={t.warningSafe}
+                  strokeOpacity={0.72}
+                  strokeDasharray="3 2"
+                />
+              );
+            }}
+          />
+          <Bar
+            xAxisId="prev"
+            dataKey="prev"
+            fill="transparent"
+            stroke={t.neutralSafe}
+            strokeOpacity={0.85}
+            strokeDasharray="3 2"
+            radius={[3, 3, 0, 0]}
+            maxBarSize={20}
+            isAnimationActive={false}
+          />
+          <Bar xAxisId="now" dataKey="renewal" stackId="f" fill={t.accentSafe} maxBarSize={20} isAnimationActive={false} />
+          <Bar xAxisId="now" dataKey="trial" stackId="f" fill={t.referenceSafe} maxBarSize={20} isAnimationActive={false} />
+          <Bar xAxisId="now" dataKey="cancel" stackId="f" fill={t.negativeSafe} maxBarSize={20} isAnimationActive={false} />
+          <Bar
+            xAxisId="now"
+            dataKey="manual"
+            stackId="f"
+            fill={t.warningSafe}
+            radius={[3, 3, 0, 0]}
+            maxBarSize={20}
+            isAnimationActive={false}
+          />
+          {activeDayLabel && (
+            <ReferenceLine xAxisId="now" x={activeDayLabel} stroke={t.accentSafe} strokeOpacity={0.25} strokeWidth={1} />
+          )}
+        </ComposedChart>
+      </ChartContainer>
+      {drill.sheetElement}
+    </div>
   );
 }
 
 export function ForecastLegend() {
   const item = (cls: string, text: string) => (
     <span className="inline-flex items-center gap-1.5">
-      <i className={`inline-block h-2.5 w-3 rounded-[2px] ${cls}`} aria-hidden />
+      <i className={`inline-block h-2.5 w-3 rounded-[2px] ${cls}`} aria-hidden="true" />
       {text}
     </span>
   );
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1 text-xs text-muted-foreground">
       {item("bg-[var(--series-accent)]", "预计扣费")}
-      {item("bg-info", "试用转正")}
+      {item("bg-[var(--series-reference)]", "试用转正")}
       {item("bg-negative", "若不处理还会扣")}
       {item("bg-warning", "需手动续")}
       {item("border border-dashed border-muted-foreground", "往前 30 天同位置实际（对照）")}
+      <span className="inline-flex items-center gap-1.5">
+        <GapLegendSwatch />
+        金额不定（不补 0）
+      </span>
     </div>
   );
 }

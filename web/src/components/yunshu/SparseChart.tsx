@@ -1,5 +1,21 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent } from "react";
 import { cn } from "@/lib/utils";
+import {
+  ChartEmptyState,
+  ChartSparseSummary,
+  ChartUnitBar,
+  computeNiceScale,
+  formatChartMoneyAxis,
+  GAP_PATTERN,
+  GapLegendSwatch,
+  pickResponsiveIndices,
+  useAccessibleChartTheme,
+  useChartDrilldown,
+  useContainerWidth,
+  useInsideButton,
+  type ChartDrilldownPayload,
+  type ChartPointSelectHandler,
+} from "@/components/yunshu/charts/shared";
 
 /**
  * 稀疏数据的五种状态（aggregation §4–§6 / UI-BEAUTY-V1 §E 诚实规则）：
@@ -115,6 +131,14 @@ export interface SparseChartProps {
   reference?: { value: number; label: string } | null;
   /** 逐点下钻回调（点击或键盘 Enter/Space 触发） */
   onSelectPoint?: (point: SparsePoint) => void;
+  /** 统一逐点下钻回调 */
+  onPointSelect?: ChartPointSelectHandler<SparsePoint>;
+  /** 单位文本（默认 "元"） */
+  unit?: string;
+  /** 数据来源描述 */
+  sourceLabel?: string;
+  /** 是否显示左侧 Y 轴刻度与单位（默认 true） */
+  showYAxis?: boolean;
   /** x 轴标签抽稀步长（如 30 天日图可传 5，避免挤在一起） */
   labelStep?: number;
   ariaLabel: string;
@@ -125,18 +149,10 @@ export interface SparseChartProps {
 const STATE_TEXT: Record<SparseState, string> = {
   observed: "有数据",
   open: "进行中",
-  no_record: "无记录",
+  no_record: "无记录（来源已覆盖）",
   future: "未到",
   gap: "无数据（来源未覆盖）",
 };
-
-const LEGEND: { state: SparseState; cls: string; text: string }[] = [
-  { state: "observed", cls: "bg-[var(--series-1)]", text: "有数据" },
-  { state: "open", cls: "border-2 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]", text: "进行中" },
-  { state: "no_record", cls: "h-[3px] bg-muted-foreground/60", text: "无记录（有来源，没花钱）" },
-  { state: "future", cls: "border border-dashed border-muted-foreground/70", text: "未到" },
-  { state: "gap", cls: "hatch border border-dashed border-muted-foreground/50", text: "缺口（来源未覆盖，不补 0）" },
-];
 
 /** 柱的绘图区占整块高度的比例（上方留给数值标签） */
 const PLOT = 76;
@@ -150,65 +166,100 @@ export function SparseChart({
   shareBase,
   reference,
   onSelectPoint,
+  onPointSelect,
+  unit = "元",
+  sourceLabel = "Ledger.Entries · 已确认",
+  showYAxis = true,
   labelStep = 1,
   ariaLabel,
   legend = true,
   className,
 }: SparseChartProps) {
+  const theme = useAccessibleChartTheme();
+  const [rootRef, containerWidth] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(rootRef);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState(0);
+
   const live = (p: SparsePoint) => p.state === "observed" || p.state === "open";
   const analysis = analyzeSparseSeries(points);
   const observedPoints = points.filter((p) => live(p) && p.value != null);
 
-  // too_sparse：观测点 < 3 时不画空坐标轴，直接降级为紧凑数据摘要（UI-BEAUTY-V1 §E）
-  if (analysis.tier === "too_sparse") {
+  const buildPayload = (point: SparsePoint): ChartDrilldownPayload<SparsePoint> => {
+    const isGap = point.state === "gap";
+    return {
+      chartId: "sparse-chart",
+      title: `${point.label} 明细`,
+      time: point.key || point.label,
+      value: point.value != null && live(point) ? format(point.value) : "—",
+      rawValue: point.value,
+      unit,
+      source: sourceLabel,
+      status: point.partialLag && !isGap ? "partial" : point.state,
+      statusLabel: point.partialLag && !isGap ? `${STATE_TEXT[point.state]} · 部分来源滞后` : STATE_TEXT[point.state],
+      note: point.note ?? (isGap ? "该日存在全来源覆盖缺口，不补 0" : point.partialLag ? "部分来源滞后，已覆盖来源如实计入" : undefined),
+      formula: "agg-v1",
+      raw: point,
+    };
+  };
+
+  const drill = useChartDrilldown<SparsePoint>(points.length, {
+    onPointSelect,
+    legacySelect: onSelectPoint ? (raw) => onSelectPoint(raw) : undefined,
+    buildPayload: (idx) => {
+      const pt = points[idx];
+      return pt ? buildPayload(pt) : null;
+    },
+    insideButton,
+  });
+
+  // 1. 全空态：无任何观测记录
+  if (observedPoints.length === 0) {
+    const hasGap = analysis.gapCount > 0;
+    const gapDesc =
+      analysis.gapRanges.length > 0
+        ? `缺口区间：${analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}，不补 0。`
+        : "当前区间暂无可展示的已确认观测记录（不补 0）。";
     return (
-      <figure className={cn("m-0", className)} aria-label={ariaLabel} data-sparse-tier="too_sparse">
-        {observedPoints.length === 0 ? (
-          <p className="rounded-md border border-dashed border-border px-3 py-4 text-xs text-muted-foreground">
-            当前区间暂无可展示的已确认观测记录（不补 0）。
-          </p>
-        ) : (
-          <div className="grid gap-2 sm:grid-cols-2">
-            {observedPoints.map((p) => {
-              const content = (
-                <>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="num text-sm font-medium text-foreground">{format(p.value ?? 0)}</span>
-                    <span className="num text-xs text-muted-foreground">{p.label}</span>
-                  </div>
-                  {p.note && <p className="mt-0.5 truncate text-xs text-muted-foreground">{p.note}</p>}
-                </>
-              );
-              return onSelectPoint ? (
-                <button
-                  key={p.key}
-                  type="button"
-                  onClick={() => onSelectPoint(p)}
-                  className="rounded-md border border-border/80 border-l-2 border-l-[var(--series-accent)] px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:outline-2 focus-visible:outline-ring"
-                >
-                  {content}
-                </button>
-              ) : (
-                <div key={p.key} className="rounded-md border border-border/80 border-l-2 border-l-[var(--series-1)] px-3 py-2">
-                  {content}
-                </div>
-              );
-            })}
-          </div>
-        )}
-        <figcaption className="mt-2 flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span>
-            仅 {analysis.observedCount} 个点有观测数据
-            {analysis.gapCount > 0 ? `，另有 ${analysis.gapCount} 个点来源未覆盖` : ""}
-            ，暂不绘制趋势图（不补 0）。
-          </span>
-          {analysis.gapRanges.length > 0 && (
-            <span className="num">
-              缺口：{analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}
-            </span>
-          )}
-        </figcaption>
-      </figure>
+      <div ref={rootRef}>
+        <figure className={cn("m-0", className)} aria-label={ariaLabel} data-sparse-tier="empty">
+          <ChartEmptyState
+            variant={hasGap ? "gap" : "zero"}
+            reason={hasGap ? "来源未覆盖当前区间" : "当前区间暂无已确认记录"}
+            detail={gapDesc}
+          />
+        </figure>
+      </div>
+    );
+  }
+
+  // 2. too_sparse：观测点 < 3 时不画空坐标轴，直接降级为紧凑数据摘要（UI-BEAUTY-V1 §E）
+  if (analysis.tier === "too_sparse") {
+    const summaryItems = observedPoints.map((p) => ({
+      key: p.key,
+      label: p.label,
+      valueText: format(p.value ?? 0),
+      note: p.note,
+      payload: buildPayload(p),
+    }));
+    const gapNote =
+      analysis.gapRanges.length > 0
+        ? `；缺口：${analysis.gapRanges.map((r) => (r.from === r.to ? r.from : `${r.from}–${r.to}`)).join("、")}`
+        : "";
+    return (
+      <div ref={rootRef} className={className}>
+        <ChartSparseSummary
+          items={summaryItems}
+          ariaLabel={ariaLabel}
+          insideButton={insideButton}
+          summaryText={`仅 ${analysis.observedCount} 个点有观测数据${analysis.gapCount > 0 ? `，另有 ${analysis.gapCount} 个点来源未覆盖` : ""}，少于 3 个点暂不绘制趋势图（不补 0）${gapNote}。`}
+          onSelect={(_, pl) => {
+            const origIdx = points.findIndex((p) => p.key === pl.raw.key);
+            drill.triggerAt(origIdx >= 0 ? origIdx : 0, pl);
+          }}
+        />
+        {drill.sheetElement}
+      </div>
     );
   }
 
@@ -220,42 +271,51 @@ export function SparseChart({
   const p90 = observedVals.length >= 4 ? observedVals[Math.floor((observedVals.length - 1) * 0.9)]! : 0;
   // 异常峰值截断（UI-BEAUTY-V1 / Audit V2 #2）：单日峰值 > 3×p90 时压低比例尺并画断口 + 柱顶标金额
   const hasOutlierPeak = p90 > 0 && peak > p90 * 3;
-  const scaleCap = hasOutlierPeak ? Math.max(p90 * 2.4, reference?.value ?? 0) : Math.max(1, reference?.value ?? 0, peak);
+  const rawScaleCap = hasOutlierPeak ? Math.max(p90 * 2.4, reference?.value ?? 0) : Math.max(1, reference?.value ?? 0, peak);
+  const isMoneyUnit = unit === "元" && format(10000).includes("¥");
+  const scale = computeNiceScale(0, isMoneyUnit ? rawScaleCap / 100 : rawScaleCap, { tickCount: 3, includeZero: true });
+  const scaleCap = isMoneyUnit ? scale.domain[1] * 100 : scale.domain[1];
+  const yTicks = isMoneyUnit ? scale.ticks.map((v) => v * 100) : scale.ticks;
+  const formatAxisTick = (val: number) => {
+    if (isMoneyUnit) return formatChartMoneyAxis(val);
+    if (compactFormat) return compactFormat(val);
+    return format(val);
+  };
+
   const maxKey = points.find((p) => live(p) && (p.value ?? 0) === peak)?.key ?? null;
   const shown = (p: SparsePoint) => live(p) && p.value != null && (valueLabels === "all" || (valueLabels === "max" && p.key === maxKey));
   const hasPartialLag = points.some((p) => p.partialLag);
-  // 量每根柱分到多宽：12px 数字约 6.8px/字，放不下就换紧凑标签，避免相邻标签压在一起
-  const gridRef = useRef<HTMLDivElement>(null);
-  const [width, setWidth] = useState(0);
-  useEffect(() => {
-    const el = gridRef.current;
-    if (!el || typeof ResizeObserver === "undefined") return;
-    const ro = new ResizeObserver((entries) => setWidth(entries[0]?.contentRect.width ?? 0));
-    ro.observe(el);
-    return () => ro.disconnect();
-  }, []);
-  const slot = width / Math.max(1, points.length) - 8;
+  const axisWidth = showYAxis ? 48 : 0;
+  const plotWidth = Math.max(160, (containerWidth > 0 ? containerWidth : 520) - axisWidth);
+  const slot = plotWidth / Math.max(1, points.length) - 8;
   const longest = Math.max(0, ...points.filter(shown).map((p) => format(p.value ?? 0).length));
-  const label = compactFormat && width > 0 && longest * 6.8 > slot ? compactFormat : format;
+  const label = compactFormat && plotWidth > 0 && longest * 6.8 > slot ? compactFormat : format;
   const present = new Set(points.map((p) => p.state));
-  // 整张图只占一个 Tab 位：←→ / Home / End 在柱之间移动，Enter / Space 下钻
-  const [cursor, setCursor] = useState(0);
   const active = Math.min(cursor, Math.max(0, points.length - 1));
+  const compactBars = points.length >= 16;
+
+  // 响应式 X 轴抽稀：1100px 与窄栏内保证相邻标签间距 >= 44px
+  const visibleXIndices =
+    labelStep > 1 || plotWidth / Math.max(1, points.length) < 42
+      ? pickResponsiveIndices(points.length, plotWidth, Math.max(44, labelStep * 14))
+      : null;
+
   const focusBar = (i: number) => {
     const next = Math.max(0, Math.min(points.length - 1, i));
     setCursor(next);
     gridRef.current?.querySelectorAll<HTMLElement>("[data-bar]")[next]?.focus();
   };
+
   const onKey = (e: KeyboardEvent<HTMLElement>, i: number, point: SparsePoint) => {
-    if ((e.key === "Enter" || e.key === " ") && onSelectPoint) {
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
-      onSelectPoint(point);
+      drill.triggerAt(i, buildPayload(point));
       return;
     }
     const to =
-      e.key === "ArrowRight"
+      e.key === "ArrowRight" || e.key === "ArrowDown"
         ? i + 1
-        : e.key === "ArrowLeft"
+        : e.key === "ArrowLeft" || e.key === "ArrowUp"
           ? i - 1
           : e.key === "Home"
             ? 0
@@ -266,174 +326,267 @@ export function SparseChart({
     e.preventDefault();
     focusBar(to);
   };
-  const compactBars = points.length >= 16;
+
+  const legendItems: { state: SparseState; cls: string; isGap?: boolean; text: string }[] = [
+    { state: "observed", cls: "bg-[var(--series-1)]", text: "有数据" },
+    {
+      state: "open",
+      cls: "border-2 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]",
+      text: "进行中",
+    },
+    { state: "no_record", cls: "h-[3px] bg-muted-foreground/65", text: "无记录（有来源，没花钱）" },
+    { state: "future", cls: "border border-dashed border-muted-foreground/70", text: "未到" },
+    { state: "gap", cls: "", isGap: true, text: GAP_PATTERN.label },
+  ];
 
   return (
-    <figure className={cn("m-0", className)} aria-label={ariaLabel} data-sparse-tier={analysis.tier}>
-      <div className="relative">
-        <div
-          ref={gridRef}
-          className={cn("grid items-end border-b border-border", compactBars ? "gap-1" : "gap-2")}
-          style={{ height, gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
-        >
-          {points.map((p, i) => {
-            const isOutlier = hasOutlierPeak && live(p) && (p.value ?? 0) > scaleCap;
-            const h = p.value != null && live(p) ? (isOutlier ? PLOT : Math.max(5, Math.min(PLOT, (p.value / scaleCap) * PLOT))) : 0;
-            const share = shareBase && p.value != null && p.value / shareBase >= 0.5 ? Math.round((p.value / shareBase) * 1000) / 10 : null;
-            const full = `${p.label} · ${STATE_TEXT[p.state]}${p.partialLag ? "（部分来源滞后）" : ""}${p.value != null ? ` · ${format(p.value)}` : ""}${p.note ? ` · ${p.note}` : ""}`;
-            const showPeakCallout = compactBars && shown(p) && p.key === maxKey && p.value != null;
-            return (
-              <div
-                key={p.key}
-                data-bar
-                role={onSelectPoint ? "button" : "img"}
-                tabIndex={i === active ? 0 : -1}
-                onFocus={() => setCursor(i)}
-                onClick={onSelectPoint ? () => onSelectPoint(p) : undefined}
-                onKeyDown={(e) => onKey(e, i, p)}
-                className={cn(
-                  "group relative flex h-full min-w-0 flex-col items-center justify-end rounded-sm",
-                  p.partialLag && p.state !== "gap" && "bg-[color-mix(in_oklab,var(--state-warning)_10%,transparent)]",
-                  onSelectPoint && "cursor-pointer hover:bg-muted/40",
-                )}
-                title={full}
-                aria-label={onSelectPoint ? `${full}，点击查看明细` : full}
-              >
-                {showPeakCallout && (
-                  <span
-                    className={cn(
-                      "num pointer-events-none absolute top-0 z-10 rounded bg-background/95 px-1 text-[11px] leading-4 font-semibold whitespace-nowrap text-foreground",
-                      i > points.length * 0.7 ? "right-0" : "left-0",
-                    )}
-                  >
-                    {compactFormat ? compactFormat(p.value ?? 0) : format(p.value ?? 0)}
-                    {isOutlier ? " ↗" : ""}
-                  </span>
-                )}
-                {!compactBars && (
-                  <span className="mb-1 flex flex-col items-center text-xs leading-tight whitespace-nowrap">
-                    {shown(p) && <span className={cn("num font-medium", p.highlight && "text-[var(--series-accent)]")}>{label(p.value ?? 0)}</span>}
-                    {share != null && <span className="num text-muted-foreground">{share}%</span>}
-                    {p.state === "no_record" && <span className="text-muted-foreground">无记录</span>}
-                    {p.state === "future" && <span className="text-muted-foreground">未到</span>}
-                  </span>
-                )}
-                {p.state === "observed" && (
-                  <span
-                    className={cn(
-                      "relative block w-full max-w-11 overflow-hidden rounded-t-[3px] transition-opacity group-hover:opacity-80",
-                      p.highlight ? "bg-[var(--series-accent)]" : "bg-[var(--series-1)]",
-                    )}
-                    style={{ height: `${h}%` }}
-                  >
-                    {isOutlier && (
-                      <span
-                        aria-hidden
-                        className="pointer-events-none absolute inset-x-0 top-2.5 h-1 -rotate-6 bg-background"
-                      />
-                    )}
-                  </span>
-                )}
-                {p.state === "open" && (
-                  <span
-                    className="block w-full max-w-11 rounded-t-[3px] border-2 border-b-0 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]"
-                    style={{ height: `${h}%` }}
-                  />
-                )}
-                {p.state === "no_record" && (
-                  <span className="flex h-[3px] w-full max-w-11 items-center justify-between" aria-hidden>
-                    <i className="block h-full w-[40%] rounded-full bg-muted-foreground/60" />
-                    <i className="block h-full w-[40%] rounded-full bg-muted-foreground/60" />
-                  </span>
-                )}
-                {p.state === "future" && (
-                  <span className="block h-[16%] w-full max-w-11 rounded-t-[3px] border border-b-0 border-dashed border-muted-foreground/70" aria-hidden />
-                )}
-                {p.state === "gap" && (
-                  <span
-                    className="hatch flex h-[76%] w-full max-w-11 items-center justify-center rounded-t-[3px] border border-b-0 border-dashed border-muted-foreground/50"
-                    aria-hidden
-                  >
-                    {!compactBars && (
-                      <span className="rounded bg-background/90 px-0.5 text-xs text-muted-foreground [writing-mode:vertical-rl]">无数据</span>
-                    )}
-                  </span>
-                )}
-              </div>
-            );
-          })}
-        </div>
-        {reference && reference.value > 0 && (
-          <div
-            className="pointer-events-none absolute inset-x-0 border-t border-dashed border-[var(--series-reference)]"
-            style={{ bottom: `${Math.min(PLOT, (reference.value / scaleCap) * PLOT)}%` }}
-            aria-hidden
-          >
-            <span className="num absolute -top-2.5 right-0 rounded bg-card px-1 text-xs leading-5 text-[var(--series-reference)]">
-              {reference.label}
-            </span>
+    <div ref={rootRef}>
+      <figure className={cn("m-0", className)} aria-label={ariaLabel} data-sparse-tier={analysis.tier}>
+      {showYAxis && (
+        <ChartUnitBar
+          unit={unit}
+          className="mb-1.5"
+          right={
+            hasOutlierPeak ? (
+              <span className="num text-[11px] text-muted-foreground">
+                断轴缩放（峰值 {formatAxisTick(peak)}）
+              </span>
+            ) : undefined
+          }
+        />
+      )}
+
+      <div className="flex items-stretch gap-2">
+        {showYAxis && (
+          <div className="relative w-12 shrink-0 select-none" style={{ height }} aria-hidden="true">
+            {yTicks.map((tickVal) => {
+              const pct = scaleCap > 0 ? Math.min(PLOT, Math.max(0, (tickVal / scaleCap) * PLOT)) : 0;
+              return (
+                <span
+                  key={tickVal}
+                  className="num absolute right-0 translate-y-1/2 text-[11px] leading-none whitespace-nowrap text-muted-foreground"
+                  style={{ bottom: `${pct}%` }}
+                >
+                  {formatAxisTick(tickVal)}
+                </span>
+              );
+            })}
           </div>
         )}
-      </div>
-      {labelStep > 1 ? (
-        <div className="relative mt-1.5 h-4 text-xs text-muted-foreground">
-          {points.map((p, i) => {
-            const isFirst = i === 0;
-            const isLast = i === points.length - 1;
-            const showLabel = isFirst || isLast || (i % labelStep === 0 && points.length - 1 - i >= Math.ceil(labelStep / 2));
-            if (!showLabel) return null;
-            const leftPct = ((i + 0.5) / points.length) * 100;
-            return (
-              <span
-                key={p.key}
-                className={cn(
-                  "num absolute top-0 whitespace-nowrap",
-                  isFirst ? "left-0" : isLast ? "right-0" : "-translate-x-1/2",
-                  p.highlight && "font-medium text-foreground",
-                )}
-                style={isFirst || isLast ? undefined : { left: `${leftPct}%` }}
-              >
-                {p.label}
+
+        <div className="relative min-w-0 flex-1">
+          {showYAxis && (
+            <div className="pointer-events-none absolute inset-0" aria-hidden="true">
+              {yTicks.slice(1).map((tickVal) => {
+                const pct = scaleCap > 0 ? Math.min(PLOT, Math.max(0, (tickVal / scaleCap) * PLOT)) : 0;
+                return (
+                  <div
+                    key={tickVal}
+                    className="absolute inset-x-0 border-t border-dashed border-border/60"
+                    style={{ bottom: `${pct}%` }}
+                  />
+                );
+              })}
+            </div>
+          )}
+
+          <div
+            ref={gridRef}
+            className={cn("relative z-10 grid items-end border-b border-border", compactBars ? "gap-1" : "gap-2")}
+            style={{ height, gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
+          >
+            {points.map((p, i) => {
+              const isOutlier = hasOutlierPeak && live(p) && (p.value ?? 0) > scaleCap;
+              const h =
+                p.value != null && live(p)
+                  ? isOutlier
+                    ? PLOT
+                    : Math.max(5, Math.min(PLOT, (p.value / scaleCap) * PLOT))
+                  : 0;
+              const share = shareBase && p.value != null && p.value / shareBase >= 0.5 ? Math.round((p.value / shareBase) * 1000) / 10 : null;
+              const full = `${p.label} · ${STATE_TEXT[p.state]}${p.partialLag ? "（部分来源滞后）" : ""}${p.value != null ? ` · ${format(p.value)}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+              const showPeakCallout = compactBars && shown(p) && p.key === maxKey && p.value != null;
+              const nearLeft = i <= 2;
+              const nearRight = i >= points.length - 3;
+
+              return (
+                <div
+                  key={p.key}
+                  data-bar
+                  role={insideButton ? undefined : "button"}
+                  tabIndex={insideButton ? undefined : i === active ? 0 : -1}
+                  onFocus={() => setCursor(i)}
+                  onClick={(e) => {
+                    if (insideButton) e.stopPropagation();
+                    drill.triggerAt(i, buildPayload(p));
+                  }}
+                  onKeyDown={(e) => onKey(e, i, p)}
+                  className={cn(
+                    "group relative flex h-full min-w-0 cursor-pointer flex-col items-center justify-end rounded-sm transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    p.partialLag && p.state !== "gap" && "border-t border-dashed border-warning/50",
+                  )}
+                  style={p.partialLag && p.state !== "gap" ? GAP_PATTERN.partialHtmlStyle : undefined}
+                  title={full}
+                  aria-label={`${full}，按回车查看明细`}
+                >
+                  {showPeakCallout && (
+                    <span
+                      className={cn(
+                        "num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-[11px] leading-4 font-semibold whitespace-nowrap text-foreground",
+                        nearRight ? "right-0" : nearLeft ? "left-0" : "left-1/2 -translate-x-1/2",
+                      )}
+                    >
+                      {compactFormat ? compactFormat(p.value ?? 0) : format(p.value ?? 0)}
+                      {isOutlier ? " ↗" : ""}
+                    </span>
+                  )}
+                  {!compactBars && (
+                    <span className="mb-1 flex flex-col items-center text-xs leading-tight whitespace-nowrap">
+                      {shown(p) && <span className={cn("num font-medium", p.highlight && "text-[var(--series-accent)]")}>{label(p.value ?? 0)}</span>}
+                      {share != null && <span className="num text-muted-foreground">{share}%</span>}
+                      {p.state === "no_record" && <span className="text-[11px] text-muted-foreground">无记录</span>}
+                      {p.state === "future" && <span className="text-[11px] text-muted-foreground">未到</span>}
+                    </span>
+                  )}
+                  {p.state === "observed" && (
+                    <span
+                      className={cn(
+                        "relative block w-full max-w-11 overflow-hidden rounded-t-[3px] transition-opacity group-hover:opacity-85",
+                      )}
+                      style={{
+                        height: `${h}%`,
+                        backgroundColor: p.highlight ? theme.accentSafe : theme.series1Safe,
+                      }}
+                    >
+                      {isOutlier && (
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute inset-x-0 top-2.5 h-1 -rotate-6 bg-background"
+                        />
+                      )}
+                    </span>
+                  )}
+                  {p.state === "open" && (
+                    <span
+                      className="block w-full max-w-11 rounded-t-[3px] border-2 border-b-0 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]"
+                      style={{ height: `${h}%` }}
+                    />
+                  )}
+                  {p.state === "no_record" && (
+                    <span className="flex h-[3px] w-full max-w-11 items-center justify-between" aria-hidden="true">
+                      <i className="block h-full w-[40%] rounded-full bg-muted-foreground/65" />
+                      <i className="block h-full w-[40%] rounded-full bg-muted-foreground/65" />
+                    </span>
+                  )}
+                  {p.state === "future" && (
+                    <span
+                      className="block h-[16%] w-full max-w-11 rounded-t-[3px] border border-b-0 border-dashed border-muted-foreground/70"
+                      aria-hidden="true"
+                    />
+                  )}
+                  {p.state === "gap" && (
+                    <span
+                      className="flex h-[76%] w-full max-w-11 items-center justify-center rounded-t-[3px] border border-b-0 border-dashed border-warning/70"
+                      style={GAP_PATTERN.htmlStyle}
+                      aria-hidden="true"
+                    >
+                      {!compactBars && (
+                        <span className="rounded bg-background/90 px-0.5 text-[11px] text-warning [writing-mode:vertical-rl]">
+                          无数据
+                        </span>
+                      )}
+                    </span>
+                  )}
+                </div>
+              );
+            })}
+          </div>
+
+          {reference && reference.value > 0 && (
+            <div
+              className="pointer-events-none absolute inset-x-0 z-20 border-t border-dashed border-[var(--series-reference)]"
+              style={{ bottom: `${Math.min(PLOT, (reference.value / scaleCap) * PLOT)}%` }}
+              aria-hidden="true"
+            >
+              <span className="num absolute -top-2.5 right-0 rounded bg-card px-1 text-[11px] leading-5 text-[var(--series-reference)]">
+                {reference.label}
               </span>
-            );
-          })}
+            </div>
+          )}
         </div>
-      ) : (
-        <div
-          className={cn("mt-1.5 grid text-center text-xs text-muted-foreground", compactBars ? "gap-1" : "gap-2")}
-          style={{ gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
-        >
-          {points.map((p) => (
-            <span key={p.key} className={cn("num truncate", p.highlight && "font-medium text-foreground")}>
-              {p.label}
-            </span>
-          ))}
+      </div>
+
+      {/* X 轴标签：与右侧绘图区对齐 */}
+      <div className="flex gap-2">
+        {showYAxis && <div className="w-12 shrink-0" aria-hidden="true" />}
+        <div className="min-w-0 flex-1">
+          {visibleXIndices ? (
+            <div className="relative mt-1.5 h-4 text-[11px] text-muted-foreground">
+              {points.map((p, i) => {
+                if (!visibleXIndices.has(i)) return null;
+                const isFirst = i === 0;
+                const isLast = i === points.length - 1;
+                const leftPct = ((i + 0.5) / points.length) * 100;
+                return (
+                  <span
+                    key={p.key}
+                    className={cn(
+                      "num absolute top-0 whitespace-nowrap",
+                      isFirst ? "left-0" : isLast ? "right-0" : "-translate-x-1/2",
+                      p.highlight && "font-medium text-foreground",
+                    )}
+                    style={isFirst || isLast ? undefined : { left: `${leftPct}%` }}
+                  >
+                    {p.label}
+                  </span>
+                );
+              })}
+            </div>
+          ) : (
+            <div
+              className={cn("mt-1.5 grid text-center text-[11px] text-muted-foreground", compactBars ? "gap-1" : "gap-2")}
+              style={{ gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
+            >
+              {points.map((p) => (
+                <span key={p.key} className={cn("num truncate", p.highlight && "font-medium text-foreground")}>
+                  {p.label}
+                </span>
+              ))}
+            </div>
+          )}
         </div>
-      )}
+      </div>
+
       {(legend || analysis.gapRanges.length > 0 || hasPartialLag) && (
         <figcaption className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {legend &&
-            LEGEND.filter((l) => present.has(l.state)).map((l) => (
-              <span key={l.state} className="inline-flex items-center gap-1.5">
-                <i className={cn("inline-block h-2.5 w-3 rounded-[2px]", l.cls)} aria-hidden />
-                {l.text}
-              </span>
-            ))}
+            legendItems
+              .filter((l) => present.has(l.state))
+              .map((l) => (
+                <span key={l.state} className="inline-flex items-center gap-1.5">
+                  {l.isGap ? <GapLegendSwatch /> : <i className={cn("inline-block h-2.5 w-3 rounded-[2px]", l.cls)} aria-hidden="true" />}
+                  {l.text}
+                </span>
+              ))}
           {legend && hasPartialLag && (
             <span className="inline-flex items-center gap-1.5">
-              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-warning/40 bg-[color-mix(in_oklab,var(--state-warning)_16%,transparent)]" aria-hidden />
-              部分来源滞后（非全缺口）
+              <i
+                className="inline-block h-2.5 w-3 rounded-[2px] border border-dashed border-warning/65"
+                style={GAP_PATTERN.partialHtmlStyle}
+                aria-hidden="true"
+              />
+              {GAP_PATTERN.partialLabel}
             </span>
           )}
           {legend && hasOutlierPeak && (
             <span className="inline-flex items-center gap-1.5">
-              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-border bg-[var(--series-1)]" aria-hidden />
+              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-border bg-[var(--series-1)]" aria-hidden="true" />
               单日峰值断口标注
             </span>
           )}
           {legend && reference && reference.value > 0 && (
             <span className="inline-flex items-center gap-1.5">
-              <i className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]" aria-hidden />
+              <i className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]" aria-hidden="true" />
               对照线
             </span>
           )}
@@ -444,7 +597,9 @@ export function SparseChart({
           )}
         </figcaption>
       )}
-    </figure>
+      {drill.sheetElement}
+      </figure>
+    </div>
   );
 }
 
@@ -454,7 +609,7 @@ export function SparseChart({
  */
 export function sparseBarShape(
   hatchId: string,
-  colors: { solid: string; accent: string; muted: string },
+  colors: { solid: string; accent: string; muted: string; warning?: string },
   /** 轴封顶时，超出的柱画断口并标实际金额（refs/02「断口」）；需要 payload.amount */
   overflow?: { surface: string; fg: string; format: (v: number) => string },
 ) {
@@ -471,6 +626,7 @@ export function sparseBarShape(
     const bandH = p.background?.height ?? p.height;
     const base = bandTop + bandH;
     const w = Math.max(2, p.width);
+    const gapStroke = colors.warning ?? colors.muted;
     switch (p.payload.state) {
       case "observed": {
         const fill = p.payload.highlight ? colors.accent : colors.solid;
@@ -508,8 +664,8 @@ export function sparseBarShape(
       case "no_record":
         return (
           <g>
-            <rect x={p.x} y={base - 2} width={w * 0.38} height={2} rx={1} fill={colors.muted} opacity={0.6} />
-            <rect x={p.x + w * 0.62} y={base - 2} width={w * 0.38} height={2} rx={1} fill={colors.muted} opacity={0.6} />
+            <rect x={p.x} y={base - 2} width={w * 0.38} height={2} rx={1} fill={colors.muted} opacity={0.65} />
+            <rect x={p.x + w * 0.62} y={base - 2} width={w * 0.38} height={2} rx={1} fill={colors.muted} opacity={0.65} />
           </g>
         );
       case "future":
@@ -530,13 +686,13 @@ export function sparseBarShape(
         return (
           <rect
             x={p.x}
-            y={bandTop + bandH * 0.15}
+            y={bandTop + bandH * 0.12}
             width={w}
-            height={bandH * 0.85}
+            height={bandH * 0.88}
             rx={2}
             fill={`url(#${hatchId})`}
-            stroke={colors.muted}
-            strokeOpacity={0.35}
+            stroke={gapStroke}
+            strokeOpacity={0.72}
             strokeDasharray="3 2"
           />
         );

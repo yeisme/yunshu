@@ -5,6 +5,18 @@ import { cadenceText } from "@/lib/derive/subscriptions";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { addMonths, daysBetween, money, mmdd } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import {
+  ChartEmptyState,
+  ChartSparseSummary,
+  ChartUnitBar,
+  pickResponsiveIndices,
+  useAccessibleChartTheme,
+  useChartDrilldown,
+  useContainerWidth,
+  useInsideButton,
+  type ChartDrilldownPayload,
+  type ChartPointSelectHandler,
+} from "./shared";
 
 export interface LifecycleGanttProps {
   subs: Subscription[];
@@ -14,6 +26,8 @@ export interface LifecycleGanttProps {
   asOf: string;
   selected: string | null;
   onSelect: (id: string) => void;
+  /** 统一下钻回调 */
+  onPointSelect?: ChartPointSelectHandler<Subscription>;
   /** 扣费点的说法：真实数据集「真实扣费」、演示数据集「演示扣费」 */
   chargeLabel: string;
 }
@@ -23,56 +37,162 @@ const dot = "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded
 /**
  * 订阅生命周期甘特：每行一个订阅，左边已发生、右边是预计（不计入）。
  * 五种标记：扣费点（实心）/ 预计（虚线空心）/ 试用（条纹）/ 已退仍扣（红点加环）/ 需手动续（琥珀菱形），另有涨价箭头与周期未知。
- * 键盘：整张图一个 Tab 位，↑↓ 在订阅间移动，Enter 选中看详情。
+ * 键盘：整张图一个 Tab 位，↑↓ 在订阅间移动，Enter/Space 选中看详情。
  */
-export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, chargeLabel }: LifecycleGanttProps) {
-  const usable = subs.filter((s) => s.charges.length >= 2 || s.forecasts.length > 0 || s.next_renewal_at);
-  if (usable.length < 2) {
-    const subject = subs[0];
-    return <div className="grid gap-2 border border-dashed border-border p-3" data-sparse-tier="too_sparse" role="status"><p className="text-sm font-medium">数据不足，暂不画生命周期甘特</p><p className="text-xs text-muted-foreground">{subject ? "只有 " + subs.length + " 个订阅" + ((subject.billing_period === "unknown" || subject.billing_period === "irregular") ? "且周期未知" : "，可用周期证据不足") + "，甘特不成立。" : "还没有足够的订阅周期数据。"}</p></div>;
+export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPointSelect, chargeLabel }: LifecycleGanttProps) {
+  const theme = useAccessibleChartTheme();
+  const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+  const listRef = useRef<HTMLDivElement>(null);
+  const [cursor, setCursor] = useState(0);
+
+  const buildPayload = (s: Subscription): ChartDrilldownPayload<Subscription> => {
+    const confirmed = s.charges.filter((c) => c.status === "confirmed");
+    const unknown = s.billing_period === "unknown" || s.billing_period === "irregular";
+    return {
+      chartId: "lifecycle-gantt",
+      title: s.merchant_name,
+      time: s.next_renewal_at ? `下次 ${s.next_renewal_at}` : `${from.slice(0, 7)} 至 ${to.slice(0, 7)}`,
+      value: s.price_minor != null ? money(s.price_minor) : s.variable ? `${money(s.variable.min, "CNY", { whole: true })}–${money(s.variable.max, "CNY", { whole: true })}` : "—",
+      rawValue: s.price_minor,
+      unit: "元/期",
+      source: "Ledger.Entries 推导周期",
+      status: unknown ? "unavailable" : s.charges.some((c) => c.after_cancel) ? "partial" : "observed",
+      statusLabel: cadenceText(s),
+      note: `${confirmed.length} 笔已扣${s.declared ? " · 含演示档案声明" : ""}`,
+      breakdown: s.charges.slice(-5).map((c) => ({
+        label: `${c.date} · ${c.status === "pending" ? "待确认" : c.after_cancel ? "退订后仍扣" : chargeLabel}`,
+        value: money(c.amount_minor),
+        tone: c.after_cancel ? "negative" : c.status === "pending" ? "warning" : "default",
+      })),
+      formula: "subs-lifecycle-v1",
+      raw: s,
+    };
+  };
+
+  const drill = useChartDrilldown<Subscription>(subs.length, {
+    onPointSelect,
+    legacySelect: (raw) => onSelect(raw.subscription_id),
+    buildPayload: (idx) => {
+      const s = subs[idx];
+      return s ? buildPayload(s) : null;
+    },
+    insideButton,
+  });
+
+  if (subs.length === 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant="zero"
+          reason="暂无周期性订阅或固定账单"
+          detail="导入至少两期连续账单后自动识别订阅周期。"
+        />
+      </div>
+    );
   }
+
+  const usable = subs.filter((s) => s.charges.length >= 2 || s.forecasts.length > 0 || s.next_renewal_at);
+  if (usable.length < 3) {
+    const summaryItems = subs.map((s) => ({
+      key: s.subscription_id,
+      label: cadenceText(s),
+      valueText: s.price_minor != null ? money(s.price_minor) : "金额不定",
+      note: `${s.merchant_name} · ${s.charges.length} 笔扣费`,
+      payload: buildPayload(s),
+    }));
+    return (
+      <div ref={wrapRef} data-sparse-tier="too_sparse">
+        <ChartSparseSummary
+          items={summaryItems}
+          ariaLabel="订阅周期稀疏摘要"
+          insideButton={insideButton}
+          summaryText={`只有 ${usable.length} 个可用周期订阅（少于 3 个），收紧为紧凑摘要视图，不拉伸为空甘特图。`}
+          onSelect={(idx, pl) => drill.triggerAt(idx, pl)}
+        />
+        {drill.sheetElement}
+      </div>
+    );
+  }
+
   const total = Math.max(1, daysBetween(from, to));
   const x = (d: string) => Math.max(0, Math.min(100, (daysBetween(from, d) / total) * 100));
   const months: string[] = [];
   for (let m = `${from.slice(0, 7)}-01`; m <= to; m = addMonths(m, 1, 1)) if (m >= from) months.push(m);
-  const listRef = useRef<HTMLDivElement>(null);
-  const [cursor, setCursor] = useState(0);
+
+  const labelColPx = width > 0 && width < 640 ? 152 : 208;
+  const timelinePx = Math.max(180, (width > 0 ? width : 720) - labelColPx - 12);
+  const visibleMonthIdx = pickResponsiveIndices(months.length, timelinePx, 52);
+  const asOfPct = x(asOf);
+  const minTodayGapPct = (58 / timelinePx) * 100;
+
   const active = Math.min(cursor, Math.max(0, subs.length - 1));
   const focusRow = (i: number) => {
     const next = Math.max(0, Math.min(subs.length - 1, i));
     setCursor(next);
     listRef.current?.querySelectorAll<HTMLDivElement>("[role=option]")[next]?.focus();
   };
-  const onKey = (e: KeyboardEvent<HTMLDivElement>, i: number, id: string) => {
-    if (e.key === "ArrowDown") (e.preventDefault(), focusRow(i + 1));
-    else if (e.key === "ArrowUp") (e.preventDefault(), focusRow(i - 1));
-    else if (e.key === "Home") (e.preventDefault(), focusRow(0));
-    else if (e.key === "End") (e.preventDefault(), focusRow(subs.length - 1));
-    else if (e.key === "Enter" || e.key === " ") (e.preventDefault(), onSelect(id));
+  const onKey = (e: KeyboardEvent<HTMLDivElement>, i: number, s: Subscription) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowRight") {
+      e.preventDefault();
+      focusRow(i + 1);
+    } else if (e.key === "ArrowUp" || e.key === "ArrowLeft") {
+      e.preventDefault();
+      focusRow(i - 1);
+    } else if (e.key === "Home") {
+      e.preventDefault();
+      focusRow(0);
+    } else if (e.key === "End") {
+      e.preventDefault();
+      focusRow(subs.length - 1);
+    } else if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      drill.triggerAt(i, buildPayload(s));
+    }
   };
 
   return (
-    <div className="flex flex-col gap-3 [--label-w:9.5rem] sm:[--label-w:13rem]">
+    <div ref={wrapRef} className="flex flex-col gap-3 [--label-w:9.5rem] sm:[--label-w:13rem]">
+      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>↑↓ + Enter 查看订阅明细</span>} />
       <div className="grid grid-cols-[var(--label-w)_1fr] items-end gap-3 text-xs text-muted-foreground">
         <span className="pl-1">订阅 · 周期</span>
-        <div className="relative h-5" aria-hidden>
-          {months
-            .filter((m) => Math.abs(x(m) - x(asOf)) >= 5)
-            .map((m) => (
-              <span key={m} className="num absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${x(m)}%` }}>
+        <div className="relative h-5" aria-hidden="true">
+          {months.map((m, idx) => {
+            if (!visibleMonthIdx.has(idx)) return null;
+            const mPct = x(m);
+            if (Math.abs(mPct - asOfPct) < minTodayGapPct) return null;
+            return (
+              <span
+                key={m}
+                className={cn(
+                  "num absolute whitespace-nowrap",
+                  mPct < 6 ? "translate-x-0" : mPct > 94 ? "-translate-x-full" : "-translate-x-1/2",
+                )}
+                style={{ left: `${mPct}%` }}
+              >
                 {m.slice(5, 7) === "01" ? `${m.slice(0, 4)} · 1 月` : `${+m.slice(5, 7)} 月`}
               </span>
-            ))}
+            );
+          })}
         </div>
       </div>
       <div className="relative">
         {/* 月份网格线与「今天」线，叠在时间轴那一列上 */}
-        <div className="pointer-events-none absolute inset-y-0 right-0 left-[calc(var(--label-w)+0.75rem)]" aria-hidden>
+        <div className="pointer-events-none absolute inset-y-0 right-0 left-[calc(var(--label-w)+0.75rem)]" aria-hidden="true">
           {months.map((m) => (
             <span key={m} className="absolute inset-y-0 border-l border-border/70" style={{ left: `${x(m)}%` }} />
           ))}
-          <span className="absolute inset-y-0 border-l border-dashed border-[var(--series-accent)]" style={{ left: `${x(asOf)}%` }} />
-          <span className="absolute -top-5 -translate-x-1/2 rounded bg-card px-1 text-xs font-medium text-[var(--series-accent)]" style={{ left: `${x(asOf)}%` }}>
+          <span
+            className="absolute inset-y-0 border-l border-dashed"
+            style={{ left: `${asOfPct}%`, borderColor: theme.accentSafe }}
+          />
+          <span
+            className={cn(
+              "num absolute -top-5 rounded bg-card px-1 text-xs font-medium whitespace-nowrap",
+              asOfPct < 8 ? "translate-x-0" : asOfPct > 92 ? "-translate-x-full" : "-translate-x-1/2",
+            )}
+            style={{ left: `${asOfPct}%`, color: theme.accentSafe }}
+          >
             今天 {mmdd(asOf)}
           </span>
         </div>
@@ -87,7 +207,12 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, charg
                 ? to
                 : (confirmed[confirmed.length - 1]?.date ?? start);
             const unknown = s.billing_period === "unknown" || s.billing_period === "irregular";
-            const price = s.price_minor != null ? money(s.price_minor) : s.variable ? `${money(s.variable.min, "CNY", { whole: true })}–${money(s.variable.max, "CNY", { whole: true })}` : "金额不定";
+            const price =
+              s.price_minor != null
+                ? money(s.price_minor)
+                : s.variable
+                  ? `${money(s.variable.min, "CNY", { whole: true })}–${money(s.variable.max, "CNY", { whole: true })}`
+                  : "金额不定";
             const sel = selected === s.subscription_id;
             const summary = `${s.merchant_name}：${cadenceText(s)}，${confirmed.length} 笔已扣${s.next_renewal_at ? `，下次 ${s.next_renewal_at}` : ""}`;
             return (
@@ -98,9 +223,12 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, charg
                 aria-label={summary}
                 tabIndex={i === active ? 0 : -1}
                 onFocus={() => setCursor(i)}
-                onClick={() => onSelect(s.subscription_id)}
-                onKeyDown={(e) => onKey(e, i, s.subscription_id)}
-                className={cn("grid cursor-pointer grid-cols-[var(--label-w)_1fr] items-center gap-3 rounded-md px-1 py-1.5 transition-colors hover:bg-muted/60", sel && "bg-muted")}
+                onClick={() => drill.triggerAt(i, buildPayload(s))}
+                onKeyDown={(e) => onKey(e, i, s)}
+                className={cn(
+                  "grid min-h-[42px] cursor-pointer grid-cols-[var(--label-w)_1fr] items-center gap-3 rounded-md px-1 py-1.5 transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  sel && "bg-muted",
+                )}
               >
                 <div className="flex min-w-0 items-center gap-2">
                   <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
@@ -116,53 +244,95 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, charg
                 </div>
                 <div className="relative h-7">
                   {/* 生效期 */}
-                  <span className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-foreground/12 dark:bg-foreground/20" style={{ left: `${x(start)}%`, width: `${Math.max(0.6, x(end) - x(start))}%` }} />
+                  <span
+                    className="absolute top-1/2 h-1.5 -translate-y-1/2 rounded-full bg-foreground/15 dark:bg-foreground/25"
+                    style={{ left: `${x(start)}%`, width: `${Math.max(0.6, x(end) - x(start))}%` }}
+                  />
                   {/* 试用 */}
                   {s.trial_until && s.started_on && (
-                    <span className="trial-stripes absolute top-1/2 h-3 -translate-y-1/2 rounded-sm border border-info/50" style={{ left: `${x(s.started_on)}%`, width: `${Math.max(0.8, x(s.trial_until) - x(s.started_on))}%` }} title={`试用 ${mmdd(s.started_on)} 至 ${mmdd(s.trial_until)}`} />
+                    <span
+                      className="trial-stripes absolute top-1/2 h-3 -translate-y-1/2 rounded-sm border border-info/50"
+                      style={{ left: `${x(s.started_on)}%`, width: `${Math.max(0.8, x(s.trial_until) - x(s.started_on))}%` }}
+                      title={`试用 ${mmdd(s.started_on)} 至 ${mmdd(s.trial_until)}`}
+                    />
                   )}
                   {/* 退订生效 */}
                   {s.cancel_effective_at && (
-                    <span className="absolute top-1/2 h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full bg-negative" style={{ left: `${x(s.cancel_effective_at)}%` }} title={`${mmdd(s.cancel_effective_at)} 标了已退订`} />
+                    <span
+                      className="absolute top-1/2 h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                      style={{ left: `${x(s.cancel_effective_at)}%`, backgroundColor: theme.negativeSafe }}
+                      title={`${mmdd(s.cancel_effective_at)} 标了已退订`}
+                    />
                   )}
                   {/* 已发生的扣费 */}
-                  {s.charges.filter((c) => c.date >= from && c.date <= to).map((c) => (
-                    <span
-                      key={c.entry_id}
-                      className={cn(
-                        dot,
-                        c.status === "pending" ? "border-2 border-warning bg-card" : c.after_cancel ? "bg-negative ring-3 ring-negative/30" : "bg-[var(--series-1)]",
-                      )}
-                      style={{ left: `${x(c.date)}%` }}
-                      title={`${mmdd(c.date)} ${c.status === "pending" ? "待确认（不计入）" : c.after_cancel ? "退订后仍扣" : chargeLabel} ${money(c.amount_minor)}${c.price_up ? " · 涨价" : ""}`}
-                    />
-                  ))}
-                  {/* 观察到 / 已通知的涨价 */}
-                  {s.price_changes.filter((p) => p.to_minor > p.from_minor && p.date >= from && p.date <= to).map((p) => (
-                    <TrendingUp
-                      key={`${p.date}-up`}
-                      className="absolute -top-1 size-3.5 -translate-x-1/2 text-negative"
-                      strokeWidth={2.25}
-                      style={{ left: `${x(p.date)}%` }}
-                      aria-label={`${mmdd(p.date)} 涨价 ${money(p.from_minor)} → ${money(p.to_minor)}${p.announced ? "（已通知）" : ""}`}
-                    />
-                  ))}
-                  {/* 预计（不计入） */}
-                  {s.forecasts.filter((f) => f.date <= to).map((f) =>
-                    f.kind === "manual" ? (
-                      <span key={f.date} className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px] bg-warning" style={{ left: `${x(f.date)}%` }} title={`${mmdd(f.date)} 需手动续 ${money(f.amount_minor)}`} />
-                    ) : (
+                  {s.charges
+                    .filter((c) => c.date >= from && c.date <= to)
+                    .map((c) => (
                       <span
-                        key={f.date}
-                        className={cn(dot, "border-2 border-dashed bg-card", f.kind === "after_cancel" ? "border-negative" : f.kind === "trial_convert" ? "border-info" : "border-muted-foreground")}
-                        style={{ left: `${x(f.date)}%` }}
-                        title={`${mmdd(f.date)} 预计${f.kind === "after_cancel" ? "（若不处理还会扣）" : f.kind === "trial_convert" ? "（试用转正）" : f.kind === "variable" ? "（金额不定）" : ""} ${f.amount_minor == null ? "" : money(f.amount_minor)} · 不计入`}
+                        key={c.entry_id}
+                        className={cn(
+                          dot,
+                          c.status === "pending"
+                            ? "border-2 border-warning bg-card"
+                            : c.after_cancel
+                              ? "ring-3 ring-negative/30"
+                              : "",
+                        )}
+                        style={{
+                          left: `${x(c.date)}%`,
+                          backgroundColor:
+                            c.status === "pending" ? undefined : c.after_cancel ? theme.negativeSafe : theme.series1Safe,
+                        }}
+                        title={`${mmdd(c.date)} ${c.status === "pending" ? "待确认（不计入）" : c.after_cancel ? "退订后仍扣" : chargeLabel} ${money(c.amount_minor)}${c.price_up ? " · 涨价" : ""}`}
                       />
-                    ),
-                  )}
+                    ))}
+                  {/* 观察到 / 已通知的涨价 */}
+                  {s.price_changes
+                    .filter((p) => p.to_minor > p.from_minor && p.date >= from && p.date <= to)
+                    .map((p) => (
+                      <TrendingUp
+                        key={`${p.date}-up`}
+                        className="absolute -top-1 size-3.5 -translate-x-1/2 text-negative"
+                        strokeWidth={2.25}
+                        style={{ left: `${x(p.date)}%` }}
+                        aria-label={`${mmdd(p.date)} 涨价 ${money(p.from_minor)} → ${money(p.to_minor)}${p.announced ? "（已通知）" : ""}`}
+                      />
+                    ))}
+                  {/* 预计（不计入） */}
+                  {s.forecasts
+                    .filter((f) => f.date <= to)
+                    .map((f) =>
+                      f.kind === "manual" ? (
+                        <span
+                          key={f.date}
+                          className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px]"
+                          style={{ left: `${x(f.date)}%`, backgroundColor: theme.warningSafe }}
+                          title={`${mmdd(f.date)} 需手动续 ${money(f.amount_minor)}`}
+                        />
+                      ) : (
+                        <span
+                          key={f.date}
+                          className={cn(
+                            dot,
+                            "border-2 border-dashed bg-card",
+                            f.kind === "after_cancel"
+                              ? "border-negative"
+                              : f.kind === "trial_convert"
+                                ? "border-info"
+                                : "border-muted-foreground",
+                          )}
+                          style={{ left: `${x(f.date)}%` }}
+                          title={`${mmdd(f.date)} 预计${f.kind === "after_cancel" ? "（若不处理还会扣）" : f.kind === "trial_convert" ? "（试用转正）" : f.kind === "variable" ? "（金额不定）" : ""} ${f.amount_minor == null ? "" : money(f.amount_minor)} · 不计入`}
+                        />
+                      ),
+                    )}
                   {unknown && (
-                    <span className="absolute top-1/2 right-0 -translate-y-1/2 rounded-full border border-dashed px-1.5 text-xs text-muted-foreground" title="至少两期相邻扣费才能给出周期，这里不预计">
-                      <CircleHelp className="mr-0.5 inline size-3" strokeWidth={1.75} aria-hidden />不预计
+                    <span
+                      className="absolute top-1/2 right-0 -translate-y-1/2 rounded-full border border-dashed border-warning/60 px-1.5 text-xs text-muted-foreground"
+                      title="至少两期相邻扣费才能给出周期，这里不预计"
+                    >
+                      <CircleHelp className="mr-0.5 inline size-3" strokeWidth={1.75} aria-hidden="true" />
+                      不预计
                     </span>
                   )}
                 </div>
@@ -171,23 +341,26 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, charg
           })}
         </div>
       </div>
-      <GanttLegend chargeLabel={chargeLabel} />
+      <GanttLegend chargeLabel={chargeLabel} solidColor={theme.series1Safe} />
+      {drill.sheetElement}
     </div>
   );
 }
 
-function GanttLegend({ chargeLabel }: { chargeLabel: string }) {
+function GanttLegend({ chargeLabel, solidColor }: { chargeLabel: string; solidColor: string }) {
   const item = (mark: React.ReactNode, text: string) => (
     <span className="inline-flex items-center gap-1.5">
-      <span className="relative inline-grid h-3 w-4 place-items-center" aria-hidden>{mark}</span>
+      <span className="relative inline-grid h-3 w-4 place-items-center" aria-hidden="true">
+        {mark}
+      </span>
       {text}
     </span>
   );
   return (
     <div className="flex flex-wrap gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-      {item(<i className="size-2.5 rounded-full bg-[var(--series-1)]" />, chargeLabel)}
+      {item(<i className="size-2.5 rounded-full" style={{ backgroundColor: solidColor }} />, chargeLabel)}
       {item(<i className="size-2.5 rounded-full border-2 border-warning bg-card" />, "待确认（不计入）")}
-      {item(<i className="h-1.5 w-4 rounded-full bg-foreground/15" />, "生效期")}
+      {item(<i className="h-1.5 w-4 rounded-full bg-foreground/20" />, "生效期")}
       {item(<i className="size-2.5 rounded-full border-2 border-dashed border-muted-foreground bg-card" />, "预计（不计入）")}
       {item(<i className="trial-stripes h-3 w-4 rounded-sm border border-info/50" />, "试用")}
       {item(<i className="size-2.5 rounded-full bg-negative ring-3 ring-negative/30" />, "已退仍扣")}
