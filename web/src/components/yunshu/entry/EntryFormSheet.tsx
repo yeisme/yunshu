@@ -71,6 +71,7 @@ interface DiffItem {
 }
 
 const DEFAULT_ACCOUNT_SELECT = "__default_manual__";
+const KEEP_CURRENT_ACCOUNT_SELECT = "__keep_current__";
 
 /**
  * 记一笔 / 编辑账目右侧抽屉（严格遵循 LAYOUT-SYSTEM-V1 宽度 md = 448px）。
@@ -135,7 +136,13 @@ export function EntryFormSheet({
         setMerchant(entry.merchant_name ?? "");
         setCategoryValue(entry.category_id ?? UNCATEGORIZED_VALUE);
         const mappedAcct = resolveAccountIdFromName(entry.account_name);
-        setAccountValue(mappedAcct || DEFAULT_ACCOUNT_SELECT);
+        if (mappedAcct) {
+          setAccountValue(mappedAcct);
+        } else if (entry.account_name?.trim()) {
+          setAccountValue(KEEP_CURRENT_ACCOUNT_SELECT);
+        } else {
+          setAccountValue(DEFAULT_ACCOUNT_SELECT);
+        }
         setNote(getPreviewEntryMeta(entry.entry_id, info?.dataset)?.note ?? "");
         setSourceNote("");
       } else {
@@ -154,7 +161,10 @@ export function EntryFormSheet({
   }, [open, mode, entry, info?.dataset]);
 
   const resolvedCategoryId = categoryValue === UNCATEGORIZED_VALUE ? null : categoryValue;
-  const resolvedAccountId = accountValue === DEFAULT_ACCOUNT_SELECT ? "" : accountValue;
+  const resolvedAccountId =
+    accountValue === DEFAULT_ACCOUNT_SELECT || accountValue === KEEP_CURRENT_ACCOUNT_SELECT ? "" : accountValue;
+  const hasCustomCurrentAccount =
+    mode === "edit" && Boolean(entry?.account_name?.trim()) && !resolveAccountIdFromName(entry?.account_name ?? "");
 
   const parsedAmount = useMemo(() => parseYuanToMinor(amountInput), [amountInput]);
 
@@ -685,6 +695,11 @@ export function EntryFormSheet({
                   <SelectValue placeholder="选择账户" />
                 </SelectTrigger>
                 <SelectContent>
+                  {hasCustomCurrentAccount && entry?.account_name && (
+                    <SelectItem value={KEEP_CURRENT_ACCOUNT_SELECT} className="text-sm">
+                      {entry.account_name}（保持原账户）
+                    </SelectItem>
+                  )}
                   {accountOptions.map((acct) => (
                     <SelectItem
                       key={acct.id || DEFAULT_ACCOUNT_SELECT}

@@ -57,6 +57,7 @@ import type { EntryRow } from "@/mygo";
 import { recognizeBrand } from "@/lib/brands";
 import { money, mmdd, timeHM, PENDING_REASON } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { formatMinorForInput, formatMinorPlain } from "./entry-service";
 
 const COLUMN_LABEL: Record<string, string> = {
   business_date: "日期",
@@ -384,7 +385,7 @@ export function EntryLedgerTable({
     onColumnVisibilityChange: setVisibility,
     globalFilterFn: (row, _col, q: string) => {
       const r = row.original;
-      const hay = `${r.merchant_name ?? "未知商户"} ${r.category_name} ${r.account_name} ${(r.amount_minor / 100).toFixed(2)}`.toLowerCase();
+      const hay = `${r.merchant_name ?? "未知商户"} ${r.category_name} ${r.account_name} ${formatMinorPlain(r.amount_minor)} ${formatMinorForInput(r.amount_minor)}`.toLowerCase();
       return hay.includes(String(q).trim().toLowerCase());
     },
     getCoreRowModel: getCoreRowModel(),

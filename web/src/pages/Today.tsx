@@ -8,7 +8,7 @@ import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { EntryFormSheet, useMergedEntryRows } from "@/components/yunshu/entry";
+import { EntryFormSheet, useMergedEntryRows, usePreviewCreatedEntries } from "@/components/yunshu/entry";
 import { TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
@@ -696,13 +696,17 @@ function RecentEntries({
                   {row.category_name} · {mmdd(row.business_date)} {timeHM(row.occurred_at)}
                 </p>
               </div>
-              <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} compact />
+              {row.status === "voided" ? (
+                <StatusBadge status="excluded" label="已作废" compact />
+              ) : (
+                <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} compact />
+              )}
               <MoneyCell
                 minor={row.amount_minor}
                 currency={row.currency}
                 direction={row.direction as "expense" | "income" | "refund" | "transfer"}
-                muted={row.status === "pending"}
-                struck={row.status === "excluded"}
+                muted={row.status === "pending" || row.status === "voided"}
+                struck={row.status === "excluded" || row.status === "voided"}
                 className="min-w-20 text-sm font-medium tabular-nums"
               />
             </button>
@@ -773,12 +777,31 @@ export default function TodayPage() {
   const coverage = screen?.coverage ?? { covered_days: 0, missing_ranges: [], sources: [] };
   const reducedMotion = usePrefersReducedMotion();
   const allEntries = useMergedEntryRows(entries.data?.rows ?? [], info?.dataset);
+  const previewCreated = usePreviewCreatedEntries(info?.dataset);
   const recentRows = useMemo(() => {
     const base = data?.recent_entries ?? [];
-    const seen = new Set(base.map((r) => r.entry_id));
-    const added = allEntries.filter((r) => !seen.has(r.entry_id));
-    return [...added, ...base];
-  }, [data?.recent_entries, allEntries]);
+    const byId = new Map(allEntries.map((r) => [r.entry_id, r]));
+    const updatedBase = base.map((r) => byId.get(r.entry_id) ?? r);
+    const seen = new Set(updatedBase.map((r) => r.entry_id));
+    const newlyCreated = previewCreated.filter((r) => !seen.has(r.entry_id));
+    return [...newlyCreated, ...updatedBase];
+  }, [data?.recent_entries, allEntries, previewCreated]);
+  const mergedData = useMemo<LedgerTodayPayload | null>(() => {
+    if (!data) return null;
+    if (previewCreated.length === 0) return data;
+    const baseIds = new Set(data.pending.items.map((r) => r.entry_id));
+    const extraPending = previewCreated.filter((r) => r.status === "pending" && !baseIds.has(r.entry_id));
+    if (extraPending.length === 0) return data;
+    return {
+      ...data,
+      pending: {
+        ...data.pending,
+        cleared: false,
+        count: data.pending.count + extraPending.length,
+        items: [...extraPending, ...data.pending.items],
+      },
+    };
+  }, [data, previewCreated]);
   const onboarding = deriveTodayOnboarding({
     dataset: info?.dataset,
     todayState: state,
@@ -801,7 +824,7 @@ export default function TodayPage() {
   const openEntryDetail = (row: EntryRow) =>
     setDetail({
       title: row.merchant_name ?? "未知商户",
-      subtitle: `${row.business_date} · ${row.status === "pending" ? "待确认" : row.status === "excluded" ? "不计入" : "已确认"}`,
+      subtitle: `${row.business_date} · ${row.status === "pending" ? "待确认" : row.status === "voided" ? "已作废" : row.status === "excluded" ? "不计入" : "已确认"}`,
       body: (
         <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
           <dt className="text-muted-foreground">金额</dt>
@@ -809,7 +832,13 @@ export default function TodayPage() {
           <dt className="text-muted-foreground">分类</dt>
           <dd className="text-right">{row.category_name}</dd>
           <dt className="text-muted-foreground">状态</dt>
-          <dd className="text-right">{row.status === "pending" ? "待确认，不计入本月合计" : row.status}</dd>
+          <dd className="text-right">
+            {row.status === "pending"
+              ? "待确认，不计入本月合计"
+              : row.status === "voided"
+                ? "已作废，保留在审计记录中"
+                : row.status}
+          </dd>
         </dl>
       ),
       evidence: (
@@ -919,7 +948,7 @@ export default function TodayPage() {
       )}
       <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
         <div className="today-main min-w-0 min-[900px]:pr-6">
-          <KpiStrip data={data} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
+          <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
           <section
             className="today-block border-b border-border/80"
             data-testid="today-sparkline"
@@ -945,7 +974,7 @@ export default function TodayPage() {
         <aside className="today-side !gap-0 min-w-0 divide-y divide-border/80 min-[900px]:border-l min-[900px]:border-border/80 min-[900px]:pl-6">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
           <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
-          <PendingQueuePanel pending={data?.pending ?? null} state={state} onSelect={openEntryDetail} />
+          <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} onSelect={openEntryDetail} />
         </aside>
       </div>
       <EntryFormSheet

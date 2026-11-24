@@ -107,7 +107,13 @@ export function EntryVoidDialog({
         </DialogHeader>
 
         {entry && (
-          <div className="flex flex-col gap-3">
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleConfirmVoid();
+            }}
+            className="flex flex-col gap-3"
+          >
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/25 p-3 text-xs">
               <dt className="text-muted-foreground">商户</dt>
               <dd className="truncate text-right font-medium text-foreground">
@@ -170,26 +176,25 @@ export function EntryVoidDialog({
                 )}
               </div>
             )}
-          </div>
-        )}
 
-        <DialogFooter>
-          <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
-            取消
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            size="sm"
-            disabled={busy}
-            aria-busy={busy}
-            data-testid="entry-void-confirm-btn"
-            onClick={() => void handleConfirmVoid()}
-          >
-            {busy && <Clock className="size-3.5" aria-hidden="true" />}
-            {busy ? "正在作废…" : "确认作废"}
-          </Button>
-        </DialogFooter>
+            <DialogFooter>
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
+                取消
+              </Button>
+              <Button
+                type="submit"
+                variant="destructive"
+                size="sm"
+                disabled={busy}
+                aria-busy={busy}
+                data-testid="entry-void-confirm-btn"
+              >
+                {busy && <Clock className="size-3.5" aria-hidden="true" />}
+                {busy ? "正在作废…" : "确认作废"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

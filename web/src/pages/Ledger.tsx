@@ -11,6 +11,7 @@ import {
   PenLine,
   Plus,
   ReceiptText,
+  RefreshCw,
   Store,
   Wallet,
   X,
@@ -54,6 +55,7 @@ interface FeedbackBanner {
   tone: "success" | "error";
   text: string;
   detail?: string;
+  refreshable?: boolean;
 }
 
 /** 账本：支持记一笔、行内编辑/作废与待确认队列批量操作，全部经由 internal/app 写接口。 */
@@ -72,6 +74,7 @@ export default function LedgerPage() {
   const [batchProgress, setBatchProgress] = useState("");
 
   const pendingSectionRef = useRef<HTMLDivElement | null>(null);
+  const batchConfirmKeyRef = useRef<{ sig: string; key: string } | null>(null);
   const [drill, setDrill] = useState<{
     title: string;
     subtitle: string;
@@ -163,16 +166,25 @@ export default function LedgerPage() {
     const expectedRevisions: Record<string, number> = {};
     for (const r of targets) expectedRevisions[r.entry_id] = r.revision;
 
+    const batchSig = targets
+      .map((r) => `${r.entry_id}:${r.revision}`)
+      .sort()
+      .join(",");
+    if (!batchConfirmKeyRef.current || batchConfirmKeyRef.current.sig !== batchSig) {
+      batchConfirmKeyRef.current = { sig: batchSig, key: generateIdempotencyKey("confirm") };
+    }
+
     try {
       const results = await confirmEntries(
         targets.map((r) => r.entry_id),
         {
-          idempotency_key: generateIdempotencyKey("confirm"),
+          idempotency_key: batchConfirmKeyRef.current.key,
           expected_revisions: expectedRevisions,
           reason: "账本待确认队列批量确认",
         },
         { dataset: info?.dataset, allRows: list },
       );
+      batchConfirmKeyRef.current = null;
       setSelectedPendingIds([]);
       const firstAudit = results[0]?.audit_id ?? "";
       const lastAudit = results[results.length - 1]?.audit_id ?? "";
@@ -187,9 +199,13 @@ export default function LedgerPage() {
       reloadLedger();
     } catch (err) {
       const parsed = parseEntryApiError(err);
+      if (!parsed.retryable) {
+        batchConfirmKeyRef.current = null;
+      }
       announceResult({
         tone: "error",
         text: `批量确认未提交（已整批回滚）：${parsed.message}`,
+        refreshable: parsed.isRevisionConflict,
       });
     } finally {
       setBatchBusy(null);
@@ -421,15 +437,31 @@ export default function LedgerPage() {
               {feedback.detail && <p className="mt-0.5 text-muted-foreground">{feedback.detail}</p>}
             </div>
           </div>
-          <Button
-            type="button"
-            size="xs"
-            variant="ghost"
-            aria-label="关闭操作提示"
-            onClick={() => setFeedback(null)}
-          >
-            <X className="size-3.5" aria-hidden="true" />
-          </Button>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {feedback.refreshable && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => {
+                  reloadLedger();
+                  setFeedback(null);
+                }}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                刷新最新数据
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="xs"
+              variant="ghost"
+              aria-label="关闭操作提示"
+              onClick={() => setFeedback(null)}
+            >
+              <X className="size-3.5" aria-hidden="true" />
+            </Button>
+          </div>
         </div>
       )}
 

@@ -181,11 +181,23 @@ export function parseYuanToMinor(raw: string): ParseYuanResult {
   }
 }
 
-/** 整数分 → 适合输入框显示的千分位元字符串（纯整数运算，无浮点）。 */
+/** 整数分 → 纯整数无千分位元字符串（零浮点运算，供搜索过滤等使用）。 */
+export function formatMinorPlain(minor: number): string {
+  const safe = Number.isFinite(minor) ? Math.trunc(minor) : 0;
+  const bi = BigInt(safe);
+  const abs = bi < 0n ? -bi : bi;
+  const yuanInt = abs / 100n;
+  const fen = abs % 100n;
+  return `${yuanInt.toString()}.${fen.toString().padStart(2, "0")}`;
+}
+
+/** 整数分 → 适合输入框显示的千分位元字符串（纯 BigInt 整数运算，无浮点）。 */
 export function formatMinorForInput(minor: number): string {
-  const abs = Math.abs(Math.trunc(minor));
-  const yuanInt = Math.floor(abs / 100);
-  const fen = abs % 100;
+  const safe = Number.isFinite(minor) ? Math.trunc(minor) : 0;
+  const bi = BigInt(safe);
+  const abs = bi < 0n ? -bi : bi;
+  const yuanInt = abs / 100n;
+  const fen = abs % 100n;
   const intFormatted = yuanInt.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
   return `${intFormatted}.${fen.toString().padStart(2, "0")}`;
 }
@@ -398,6 +410,15 @@ export function useMergedEntryRows(baseRows: EntryRow[], dataset: string | undef
     .filter((r) => !existingIds.has(r.entry_id))
     .map((r) => bucket.overrides[r.entry_id] ?? r);
   return [...extraCreated, ...mergedBase];
+}
+
+/** 读取浏览器预览会话中已新建的账目（真实 MyGo 环境始终返回空数组）。 */
+export function usePreviewCreatedEntries(dataset: string | undefined): EntryRow[] {
+  const version = useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
+  void version;
+  if (!isPreview()) return [];
+  const bucket = previewBuckets[toDatasetKey(dataset)];
+  return bucket.created.map((r) => bucket.overrides[r.entry_id] ?? r);
 }
 
 /** 读取浏览器预览会话中已记录的备注或作废元数据（用于编辑抽屉回显）。 */

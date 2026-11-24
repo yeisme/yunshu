@@ -38,30 +38,31 @@
 
 ## 3. 纯整数金额处理（零浮点）
 
-`parseYuanToMinor(raw)`（`entry-service.ts`）全程使用**字符串正则校验 + `BigInt` 整数算术**，不调用 `parseFloat` 或 `Math.round(x * 100)`：
+`parseYuanToMinor(raw)`、`formatMinorForInput(minor)` 与 `formatMinorPlain(minor)`（`entry-service.ts`）全程使用**字符串正则校验 + `BigInt` 整数算术**（包括 `BigInt(abs) / 100n` 与 `% 100n`），全链路（输入解析、千分位格式化、账本表格金额搜索过滤）均不出现浮点乘除：
 1. 去除千分位逗号、空格与 `¥/￥` 符号；
-2. 拒绝负数、科学计数法、超过两位小数及非法字符，返回具体中文行内错误（如「金额必须大于 0」「金额最多支持两位小数」）；
+2. 拒绝负数、科学计数法、超过两位小数及非法字符，返回具体中文行内错误（如「金额必须大于 0」「金额最多保留两位小数（精确到分）」）；
 3. 将整数部与右补齐至两位的分数部直接用 `BigInt(intPart) * 100n + BigInt(fracPart)` 合并为分；
 4. 校验 `minor > 0n` 且不超过 `Number.MAX_SAFE_INTEGER`，避免 `0.1 + 0.2` 或 `19.99 * 100 = 1998.9999999999998` 精度漂移。
 
-输入框在用户输入时实时格式化千分位（`formatYuanTyping`），失焦时规范为两位小数（`formatMinorForInput`），字段右上角实时展示整数分预览（如 `将以 128850 分提交`）。
+输入框在用户输入时实时格式化千分位（`formatYuanTyping`），失焦时规范为两位小数（`formatMinorForInput`），字段右上角实时展示整数分预览（如 `将以 128850 分提交`）。账本表金额过滤同时支持 `1288.50` 与 `1,288.50` 两种格式。
 
 ---
 
 ## 4. `idempotency_key` 生成与防重策略
 
-1. **格式**：`generateIdempotencyKey(action)` 生成 `ui_<action>_<timestamp_base36>_<random_uuid_or_hex>`（优先使用 `crypto.randomUUID()`，回退 `crypto.getRandomValues`），全局唯一且携带语义前缀（`create` / `edit` / `void` / `batch_confirm` / `batch_cat` / `batch_void`）。
+1. **格式**：`generateIdempotencyKey(action)` 生成 `ui_<action>_<timestamp_base36>_<random_hex>`（优先 `crypto.getRandomValues`），长度严格落在 16–200 可见 ASCII 范围内并携带语义前缀（`create` / `edit` / `void` / `confirm` / `batch_cat` / `batch_void`）。
 2. **同一意图固定、失败重试复用**：打开抽屉或弹窗时生成一次并存入 `useRef`；若提交期间遭遇网络抖动或重复点击，一方面按钮立即 `disabled` + `aria-busy="true"` 拦截双击，另一方面失败后直接重试会复用同一 `idempotency_key`，由后端 S1 幂等表保证不重复入账。
-3. **编辑轮换**：用户在表单中修改任意字段时调用 `resetIdempotency()` 刷新 key，避免已变更载荷误命中旧幂等结果。
-4. **批量操作**：批量确认使用单个 `batch_confirm` key 传给 `Ledger.confirmEntries` 单事务接口；批量改分类与批量排除基于单次批量基准 key 为每笔派生 `<baseKey>_<index>`，确保单笔重试可追溯且不互相覆盖。
+3. **编辑轮换**：用户在表单中修改任意字段时调用 `resetIdempotency()` 刷新 key，避免已变更载荷误命中旧幂等结果；编辑自定义 SQLite 账户时保留原账户选项（`保持原账户`），避免误覆盖账户字段。
+4. **批量操作**：批量确认按当前选中集合签名（`entry_id:revision` 排序串）固定 `batchConfirmKeyRef`，瞬态失败重试复用同一幂等键，成功或选区变化自动轮换；批量改分类与批量排除逐笔生成独立 `idempotency_key` 并携带单笔 `expected_revision`。
 
 ---
 
 ## 5. 版本冲突与后端错误码透传
 
-`parseEntryApiError(err)` 统一解析后端 `YUNSHU_*` 错误（兼容字符串、JSON 对象、`Error.message` 及嵌套 `cause`）：
-- **`YUNSHU_REVISION_CONFLICT`**：识别 `isRevisionConflict = true`，向用户明确展示「这笔账已被其他操作修改，请刷新后重试（YUNSHU_REVISION_CONFLICT）」，并在错误区内提供「刷新最新数据」按钮，一键触发列表重新拉取并关闭陈旧表单。
-- **其余 `YUNSHU_*` 错误码**（如 `YUNSHU_INVALID_AMOUNT`、`YUNSHU_IDEMPOTENCY_KEY_REQUIRED`、`YUNSHU_ENTRY_NOT_FOUND`、`YUNSHU_ALREADY_VOIDED`、`YUNSHU_AUDIT_WRITE_FAILED` 等）：全部翻译为可读中文提示并**原样附带 `[YUNSHU_*]` 错误码与后端详情**，绝不静默吞错或替换为模糊的「操作失败」。
+`parseEntryApiError(err)` 统一解析后端 `YUNSHU_*` 错误（兼容字符串、JSON 对象与 `Error.message`）：
+- **`YUNSHU_REVISION_CONFLICT`**：识别 `isRevisionConflict = true`，向用户明确展示「这笔账已被其他操作修改，请刷新后重试（YUNSHU_REVISION_CONFLICT）」，并在抽屉错误区、作废弹窗错误区以及账本批量操作横幅中均提供「刷新最新数据」按钮，一键触发列表重新拉取。
+- **其余 `YUNSHU_*` 错误码**（如 `YUNSHU_INVALID_ARGUMENT`、`YUNSHU_IDEMPOTENCY_CONFLICT`、`YUNSHU_PERMISSION_DENIED`、`YUNSHU_NOT_FOUND`、`YUNSHU_DUPLICATE`、`YUNSHU_STORAGE_BUSY`、`YUNSHU_AUDIT_WRITE_FAILED` 等）：全部翻译为可读中文提示并**原样附带 `（YUNSHU_*）` 错误码**，绝不静默吞错或替换为模糊的「操作失败」。
+- **键盘无障碍**：新增/编辑抽屉与作废二次确认弹窗均包裹 `<form onSubmit>` 支持 `Enter` 提交、`Esc` 取消与顺序 `Tab` 导航；关闭抽屉自动归还焦点。
 
 ---
 
