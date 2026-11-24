@@ -1,11 +1,12 @@
 import { useSyncExternalStore } from "react";
+import type { VenturePnL as GoVenturePnL } from "@/mygo";
 import { addMonths, money } from "@/lib/format";
 
 /**
- * 事业损益前端模型与本地状态层（严格对齐 spec/venture-pnl.md §2–§6）。
+ * 事业损益前端模型、月报派生与本地演示状态层（严格对齐 spec/venture-pnl.md §2–§6）。
  *
- * 后端 Venture Go 绑定尚未合入 web/src/mygo.ts；本模块先以本地类型 + 演示数据驱动，
- * 界面统一标明「演示数据」。待后端生成绑定后，将 useVentures / ventureActions 替换为 Go 调用即可。
+ * - real 数据集：由页面与对话框直接调用 web/src/mygo.ts 的 Ventures.* Go 绑定
+ * - demo 数据集：由本模块提供固定演示事业、分摊联动与月报派生，界面统一标明「演示数据」
  */
 
 export type VentureKind = "content" | "service" | "product" | "other";
@@ -155,8 +156,31 @@ export function formatShareBp(shareBp: number): string {
 /** 显式分摊文案：不许静默 100%（spec/venture-pnl.md §6.1） */
 export function shareDisclosureText(shareBp: number, role: VentureLinkRole): string {
   const pct = formatShareBp(shareBp);
+  if (shareBp === 0) return "按 0% 计入（不归事业）";
   if (role === "revenue") return `按 ${pct} 计入事业收入`;
+  if (role === "both") return `按 ${pct} 计入事业收支`;
   return `按 ${pct} 计入事业成本`;
+}
+
+/** 计算自然月起止日期（YYYY-MM -> { from, to }） */
+export function monthDateRange(ym: string): { from: string; to: string } {
+  const y = Number(ym.slice(0, 4));
+  const m = Number(ym.slice(5, 7));
+  const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return {
+    from: `${ym}-01`,
+    to: `${ym}-${String(lastDay).padStart(2, "0")}`,
+  };
+}
+
+/** 返回最近 count 个完整月（倒序，最新在前，如 ["2026-11", "2026-10", ...]） */
+export function recentCompleteMonths(asOfMonth: string, count = 6): string[] {
+  const base = `${asOfMonth}-01`;
+  const out: string[] = [];
+  for (let i = 0; i < count; i++) {
+    out.push(addMonths(base, -i, 1).slice(0, 7));
+  }
+  return out;
 }
 
 /** 计算按 share_bp 折算后的分摊金额（整数分） */
@@ -879,43 +903,357 @@ export function deriveAllVenturesOverview(ventures: Venture[], links: VentureLin
 
 /** 校验 Σ share_bp ≤ 10000（spec/venture-pnl.md §6.5）：不允许同一笔合计超过 100% */
 export function allocatedShareBpForSubject(
-  links: VentureLink[],
+  links: Array<{ link_id?: string; venture_id?: string; subject_kind: string; subject_id: string; share_bp: number }>,
   subjectKind: VentureSubjectKind,
   subjectId: string,
   excludeLinkId?: string,
+  excludeVentureId?: string,
 ): number {
-  const normId = subjectKind === "subscription" ? subscriptionSlug(subjectId) : subjectId;
+  const normId = subjectKind === "subscription" ? subscriptionSlug(subjectId) : subjectId.trim();
   return links
     .filter((l) => {
       if (excludeLinkId && l.link_id === excludeLinkId) return false;
+      if (excludeVentureId && l.venture_id === excludeVentureId) return false;
       if (l.subject_kind !== subjectKind) return false;
-      const otherNorm = l.subject_kind === "subscription" ? subscriptionSlug(l.subject_id) : l.subject_id;
+      const otherNorm = l.subject_kind === "subscription" ? subscriptionSlug(l.subject_id) : l.subject_id.trim();
       return otherNorm === normId;
     })
     .reduce((sum, l) => sum + l.share_bp, 0);
 }
 
-/** 生成 spec/venture-pnl.md §4.3 口径的事业月报文本 */
-export function formatMonthlyReport(pnl: VenturePnl): string {
-  const costLines = pnl.links
-    .filter((l) => l.role !== "revenue" && !isEntryMirrorOfSubscription(l, pnl.links))
-    .filter((l) => (l.recurring_months ? l.recurring_months.includes(pnl.as_of_month) : l.business_date.startsWith(pnl.as_of_month)))
-    .map((l) => `${l.subject_label} ${formatShareBp(l.share_bp)} ${money(allocatedMinor(l.amount_minor, l.share_bp), "CNY", { whole: true })}`);
-  const revLines = pnl.links
-    .filter((l) => l.role === "revenue" && l.business_date.startsWith(pnl.as_of_month))
-    .map((l) => `${l.revenue_source ?? l.subject_label} ${money(allocatedMinor(l.amount_minor, l.share_bp), "CNY", { whole: true })}`);
-  const paybackPct = pnl.payback_ratio == null ? "—" : `${Math.round(pnl.payback_ratio * 100)}%`;
+export interface CrossVentureShareCheck {
+  ok: boolean;
+  usedElsewhereBp: number;
+  remainingBp: number;
+  error?: string;
+}
+
+/**
+ * 跨事业分摊硬校验（spec/venture-pnl.md §6.5）：
+ * 同一 (subject_kind, subject_id) 在所有事业上的 share_bp 之和必须 ≤ 10000（100%）。
+ * 更新同一事业的同一对象时，按 upsert 语义排除该事业已有旧链接，仅累加其他事业占用。
+ */
+export function validateCrossVentureShare(
+  allLinks: Array<{ link_id?: string; venture_id: string; subject_kind: string; subject_id: string; share_bp: number }>,
+  params: {
+    venture_id: string;
+    subject_kind: VentureSubjectKind;
+    subject_id: string;
+    share_bp: number;
+    exclude_link_id?: string;
+    /** true 表示同事业同对象将覆盖更新（与 SQLite upsert 一致）；false 表示按新链接叠加 */
+    upsertSameVenture?: boolean;
+  },
+): CrossVentureShareCheck {
+  const bp = Math.round(params.share_bp);
+  const usedElsewhereBp = allocatedShareBpForSubject(
+    allLinks,
+    params.subject_kind,
+    params.subject_id,
+    params.exclude_link_id,
+    params.upsertSameVenture ? params.venture_id : undefined,
+  );
+  const remainingBp = Math.max(0, 10000 - usedElsewhereBp);
+  if (!Number.isFinite(bp) || bp < 0 || bp > 10000) {
+    return {
+      ok: false,
+      usedElsewhereBp,
+      remainingBp,
+      error: "分摊比例必须在 0% 到 100% 之间",
+    };
+  }
+  if (usedElsewhereBp + bp > 10000) {
+    return {
+      ok: false,
+      usedElsewhereBp,
+      remainingBp,
+      error: `跨事业分摊超限：该对象在其他事业已占 ${formatShareBp(usedElsewhereBp)}，当前最多还可分配 ${formatShareBp(remainingBp)}（所有事业合计不能超过 100%）`,
+    };
+  }
+  return { ok: true, usedElsewhereBp, remainingBp };
+}
+
+export interface VentureMonthlyRevenueItem {
+  link_id: string;
+  label: string;
+  source: string;
+  share_bp: number;
+  source_amount_minor: number;
+  allocated_minor: number;
+  note: string | null;
+}
+
+export interface VentureMonthlyCostItem {
+  link_id: string;
+  label: string;
+  subject_kind: VentureSubjectKind;
+  bucket: VentureCostBucket;
+  share_bp: number;
+  source_amount_minor: number;
+  allocated_minor: number;
+  note: string | null;
+}
+
+export interface VentureMonthlyCostBucket {
+  bucket: VentureCostBucket;
+  label: string;
+  amount_minor: number;
+  items: VentureMonthlyCostItem[];
+}
+
+export interface VentureMonthlyReport {
+  venture_id: string;
+  venture_name: string;
+  month: string;
+  is_demo: boolean;
+  revenue_minor: number;
+  revenue_items: VentureMonthlyRevenueItem[];
+  cost_minor: number;
+  cost_by_bucket: VentureMonthlyCostBucket[];
+  net_minor: number;
+  payback_ratio: number | null;
+  paid_back: boolean;
+  cumulative_net_minor: number;
+  output_count: number | null;
+  output_unit: string | null;
+  unit_cost_minor: number | null;
+  unit_revenue_minor: number | null;
+  is_empty: boolean;
+}
+
+function linkCostBucket(subjectKind: VentureSubjectKind, explicit: VentureCostBucket | null): VentureCostBucket {
+  if (explicit) return explicit;
+  if (subjectKind === "subscription") return "subscription";
+  if (subjectKind === "asset") return "amortization";
+  return "one_time";
+}
+
+/** 从本地 VenturePnl 按指定月份派生事业月报（严格对齐 spec/venture-pnl.md §4.3） */
+export function deriveMonthlyReport(
+  pnl: VenturePnl,
+  month: string,
+  opts?: { isDemo?: boolean },
+): VentureMonthlyReport {
+  const isDemo = opts?.isDemo ?? true;
+  const activeLinks = pnl.links.filter((l) => {
+    if (isEntryMirrorOfSubscription(l, pnl.links)) return false;
+    if (l.recurring_months && l.recurring_months.length > 0) {
+      return l.recurring_months.includes(month);
+    }
+    return l.business_date.startsWith(month);
+  });
+
+  const revenue_items: VentureMonthlyRevenueItem[] = [];
+  const bucketItems: Record<VentureCostBucket, VentureMonthlyCostItem[]> = {
+    subscription: [],
+    amortization: [],
+    one_time: [],
+  };
+
+  for (const link of activeLinks) {
+    const alloc = allocatedMinor(link.amount_minor, link.share_bp);
+    if (link.role === "revenue" || link.role === "both") {
+      revenue_items.push({
+        link_id: link.link_id,
+        label: link.subject_label,
+        source: link.revenue_source ?? link.subject_label,
+        share_bp: link.share_bp,
+        source_amount_minor: link.amount_minor,
+        allocated_minor: alloc,
+        note: link.note,
+      });
+    }
+    if (link.role !== "revenue") {
+      const bucket = linkCostBucket(link.subject_kind, link.cost_bucket);
+      bucketItems[bucket].push({
+        link_id: link.link_id,
+        label: link.subject_label,
+        subject_kind: link.subject_kind,
+        bucket,
+        share_bp: link.share_bp,
+        source_amount_minor: link.amount_minor,
+        allocated_minor: alloc,
+        note: link.note,
+      });
+    }
+  }
+
+  const revenue_minor = revenue_items.reduce((s, item) => s + item.allocated_minor, 0);
+  const cost_by_bucket: VentureMonthlyCostBucket[] = (["subscription", "amortization", "one_time"] as VentureCostBucket[]).map((bucket) => {
+    const items = bucketItems[bucket];
+    return {
+      bucket,
+      label: COST_BUCKET_LABEL[bucket],
+      amount_minor: items.reduce((s, item) => s + item.allocated_minor, 0),
+      items,
+    };
+  });
+  const cost_minor = cost_by_bucket.reduce((s, b) => s + b.amount_minor, 0);
+  const net_minor = revenue_minor - cost_minor;
+
+  // 截至目标月的累计净收益与回本进度
+  const cumPoints = pnl.monthly.filter((pt) => pt.month <= month);
+  const cumRev = cumPoints.length > 0 ? cumPoints.reduce((s, p) => s + p.revenue_minor, 0) : 0;
+  const cumCost = cumPoints.length > 0 ? cumPoints.reduce((s, p) => s + p.cost_minor, 0) : 0;
+  const useWholeCumulative = month === pnl.as_of_month;
+  const cumulative_net_minor = useWholeCumulative ? pnl.total_net_minor : cumRev - cumCost;
+  const payback_ratio = useWholeCumulative ? pnl.payback_ratio : cumCost > 0 ? cumRev / cumCost : null;
+  const paid_back = payback_ratio != null && payback_ratio >= 1;
+
+  const rawOutput = pnl.venture.monthly_outputs[month] ?? (month === pnl.as_of_month ? pnl.current_output_count : null);
+  const output_count = rawOutput != null && rawOutput > 0 ? rawOutput : null;
+  const unit_cost_minor = output_count != null ? Math.round(cost_minor / output_count) : null;
+  const unit_revenue_minor = output_count != null ? Math.round(revenue_minor / output_count) : null;
+
+  const totalCostItems = cost_by_bucket.reduce((s, b) => s + b.items.length, 0);
+  const is_empty = revenue_items.length === 0 && totalCostItems === 0 && revenue_minor === 0 && cost_minor === 0;
+
+  return {
+    venture_id: pnl.venture.venture_id,
+    venture_name: pnl.venture.name,
+    month,
+    is_demo: isDemo,
+    revenue_minor,
+    revenue_items,
+    cost_minor,
+    cost_by_bucket,
+    net_minor,
+    payback_ratio,
+    paid_back,
+    cumulative_net_minor,
+    output_count,
+    output_unit: pnl.venture.output_unit,
+    unit_cost_minor,
+    unit_revenue_minor,
+    is_empty,
+  };
+}
+
+/** 从真实 Go 绑定 VenturePnLOf / VenturePnLOfWithOutput 构造月报结构 */
+export function deriveMonthlyReportFromGoPnl(
+  goMonthPnl: GoVenturePnL,
+  cumulativePnl: VenturePnl,
+  month: string,
+): VentureMonthlyReport {
+  const revenue_items: VentureMonthlyRevenueItem[] = [];
+  const bucketItems: Record<VentureCostBucket, VentureMonthlyCostItem[]> = {
+    subscription: [],
+    amortization: [],
+    one_time: [],
+  };
+
+  for (const item of goMonthPnl.links ?? []) {
+    const kind = (["entry", "subscription", "asset"].includes(item.subject_kind) ? item.subject_kind : "entry") as VentureSubjectKind;
+    const contrib = item.contribution || item.role;
+    if (contrib === "revenue" || contrib === "both" || item.role === "revenue") {
+      revenue_items.push({
+        link_id: item.link_id,
+        label: item.label,
+        source: item.label,
+        share_bp: item.share_bp,
+        source_amount_minor: item.source_amount_minor,
+        allocated_minor: item.allocated_minor,
+        note: item.note,
+      });
+    }
+    if (contrib !== "revenue" && item.role !== "revenue") {
+      const bucket = linkCostBucket(kind, null);
+      bucketItems[bucket].push({
+        link_id: item.link_id,
+        label: item.label,
+        subject_kind: kind,
+        bucket,
+        share_bp: item.share_bp,
+        source_amount_minor: item.source_amount_minor,
+        allocated_minor: item.allocated_minor,
+        note: item.note,
+      });
+    }
+  }
+
+  const bucketAmounts: Record<VentureCostBucket, number> = {
+    subscription: goMonthPnl.subscription_cost_minor ?? bucketItems.subscription.reduce((s, i) => s + i.allocated_minor, 0),
+    amortization: goMonthPnl.asset_amort_minor ?? bucketItems.amortization.reduce((s, i) => s + i.allocated_minor, 0),
+    one_time: goMonthPnl.entry_cost_minor ?? bucketItems.one_time.reduce((s, i) => s + i.allocated_minor, 0),
+  };
+
+  const cost_by_bucket: VentureMonthlyCostBucket[] = (["subscription", "amortization", "one_time"] as VentureCostBucket[]).map((bucket) => ({
+    bucket,
+    label: COST_BUCKET_LABEL[bucket],
+    amount_minor: bucketAmounts[bucket],
+    items: bucketItems[bucket],
+  }));
+
+  const output_count = goMonthPnl.output_count > 0 ? goMonthPnl.output_count : null;
+  const totalCostItems = cost_by_bucket.reduce((s, b) => s + b.items.length, 0);
+  const is_empty =
+    goMonthPnl.revenue_minor === 0 &&
+    goMonthPnl.cost_minor === 0 &&
+    revenue_items.length === 0 &&
+    totalCostItems === 0;
+
+  return {
+    venture_id: cumulativePnl.venture.venture_id,
+    venture_name: cumulativePnl.venture.name,
+    month,
+    is_demo: false,
+    revenue_minor: goMonthPnl.revenue_minor,
+    revenue_items,
+    cost_minor: goMonthPnl.cost_minor,
+    cost_by_bucket,
+    net_minor: goMonthPnl.net_minor,
+    payback_ratio: cumulativePnl.payback_ratio,
+    paid_back: cumulativePnl.paid_back,
+    cumulative_net_minor: cumulativePnl.total_net_minor,
+    output_count,
+    output_unit: cumulativePnl.venture.output_unit,
+    unit_cost_minor: output_count != null ? (goMonthPnl.unit_cost_minor ?? Math.round(goMonthPnl.cost_minor / output_count)) : null,
+    unit_revenue_minor: output_count != null ? (goMonthPnl.unit_revenue_minor ?? Math.round(goMonthPnl.revenue_minor / output_count)) : null,
+    is_empty,
+  };
+}
+
+/** 生成 spec/venture-pnl.md §4.3 规范纯文本事业月报 */
+export function formatMonthlyReportText(report: VentureMonthlyReport): string {
+  const title = `${report.venture_name} · ${report.month} 月报${report.is_demo ? "（演示数据）" : ""}`;
+  if (report.is_empty) {
+    const paybackPct = report.payback_ratio == null ? "—" : `${Math.round(report.payback_ratio * 100)}%`;
+    return [
+      title,
+      "本月未记录任何归属该事业的收入或成本",
+      `回本进度 ${paybackPct} ｜ 累计净 ${money(report.cumulative_net_minor, "CNY", { sign: true, whole: true })}`,
+      report.output_count != null
+        ? `${report.output_count} ${report.output_unit ?? "期"} · 单期成本 ¥0 / 单期收入 ¥0`
+        : "未记录产出数，无法计算单期成本",
+    ].join("\n");
+  }
+
+  const revParts = report.revenue_items.map(
+    (item) => `${item.source} ${money(item.allocated_minor, "CNY", { whole: true })} · 按 ${formatShareBp(item.share_bp)} 计入`,
+  );
+  const costParts = report.cost_by_bucket.flatMap((bucket) =>
+    bucket.items.map(
+      (item) => `${item.label} ${formatShareBp(item.share_bp)} ${money(item.allocated_minor, "CNY", { whole: true })}`,
+    ),
+  );
+  const paybackPct = report.payback_ratio == null ? "—" : `${Math.round(report.payback_ratio * 100)}%`;
   const unitLine =
-    pnl.current_output_count != null && pnl.unit_cost_minor != null
-      ? `产出 ${pnl.current_output_count} ${pnl.venture.output_unit ?? "期"} ｜ 单期成本 ${money(pnl.unit_cost_minor, "CNY", { whole: true })}`
+    report.output_count != null && report.unit_cost_minor != null && report.unit_revenue_minor != null
+      ? `${report.output_count} ${report.output_unit ?? "期"} · 单期成本 ${money(report.unit_cost_minor, "CNY", { whole: true })} / 单期收入 ${money(report.unit_revenue_minor, "CNY", { whole: true })}`
       : "未记录产出数，无法计算单期成本";
+
   return [
-    `${pnl.venture.name} · ${pnl.as_of_month} 月报（演示数据）`,
-    `收入 ${money(pnl.month_revenue_minor, "CNY", { whole: true })}${revLines.length ? `（${revLines.join(" + ")}）` : ""}`,
-    `成本 ${money(pnl.month_cost_minor, "CNY", { whole: true })}${costLines.length ? `（${costLines.join(" + ")}）` : ""}`,
-    `净收益 ${money(pnl.month_net_minor, "CNY", { sign: true, whole: true })} ｜ 回本进度 ${paybackPct} ｜ 累计净 ${money(pnl.total_net_minor, "CNY", { sign: true, whole: true })}`,
+    title,
+    `收入 ${money(report.revenue_minor, "CNY", { whole: true })}${revParts.length ? `（${revParts.join(" + ")}）` : ""}`,
+    `成本 ${money(report.cost_minor, "CNY", { whole: true })}${costParts.length ? `（${costParts.join(" + ")}）` : ""}`,
+    `净收益 ${money(report.net_minor, "CNY", { sign: true, whole: true })} ｜ 回本进度 ${paybackPct} ｜ 累计净 ${money(report.cumulative_net_minor, "CNY", { sign: true, whole: true })}`,
     unitLine,
   ].join("\n");
+}
+
+/** 生成 spec/venture-pnl.md §4.3 口径的事业月报文本（默认当月） */
+export function formatMonthlyReport(pnl: VenturePnl, month = pnl.as_of_month, isDemo = true): string {
+  return formatMonthlyReportText(deriveMonthlyReport(pnl, month, { isDemo }));
 }
 
 // —— 轻量级响应式 Store（跨 事业 / 账本 / 订阅 三页实时联动） ——
@@ -1025,16 +1363,15 @@ export const ventureActions = {
 
   addLink(input: UpsertLinkInput): { ok: true; link: VentureLink } | { ok: false; error: string } {
     const bp = Math.round(input.share_bp);
-    if (bp <= 0 || bp > 10000) {
-      return { ok: false, error: "分摊比例必须在 1% 到 100% 之间" };
-    }
-    const used = allocatedShareBpForSubject(state.links, input.subject_kind, input.subject_id);
-    if (used + bp > 10000) {
-      const remain = Math.max(0, 10000 - used);
-      return {
-        ok: false,
-        error: `同一笔费用合计不能超过 100%（已分配 ${formatShareBp(used)}，最多还可分配 ${formatShareBp(remain)}）`,
-      };
+    const check = validateCrossVentureShare(state.links, {
+      venture_id: input.venture_id,
+      subject_kind: input.subject_kind,
+      subject_id: input.subject_id,
+      share_bp: bp,
+      upsertSameVenture: false,
+    });
+    if (!check.ok) {
+      return { ok: false, error: check.error ?? "跨事业分摊超过 100%" };
     }
     const link: VentureLink = {
       link_id: `vln_${++seq}`,
@@ -1062,14 +1399,16 @@ export const ventureActions = {
     const target = state.links.find((l) => l.link_id === linkId);
     if (!target) return { ok: false, error: "未找到该关联记录" };
     const bp = Math.round(shareBp);
-    if (bp <= 0 || bp > 10000) return { ok: false, error: "分摊比例必须在 1% 到 100% 之间" };
-    const usedElsewhere = allocatedShareBpForSubject(state.links, target.subject_kind, target.subject_id, linkId);
-    if (usedElsewhere + bp > 10000) {
-      const remain = Math.max(0, 10000 - usedElsewhere);
-      return {
-        ok: false,
-        error: `同一笔费用合计不能超过 100%（其他事业已占 ${formatShareBp(usedElsewhere)}，此项上限 ${formatShareBp(remain)}）`,
-      };
+    const check = validateCrossVentureShare(state.links, {
+      venture_id: target.venture_id,
+      subject_kind: target.subject_kind,
+      subject_id: target.subject_id,
+      share_bp: bp,
+      exclude_link_id: linkId,
+      upsertSameVenture: false,
+    });
+    if (!check.ok) {
+      return { ok: false, error: check.error ?? "跨事业分摊超过 100%" };
     }
     state = {
       ...state,

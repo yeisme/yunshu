@@ -10,7 +10,7 @@ import {
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { Ventures as VenturesApi, type VenturePnL as GoVenturePnL, type VentureRecord } from "@/mygo";
+import { Ventures as VenturesApi, type VentureLinkRecord, type VenturePnL as GoVenturePnL, type VentureRecord } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -22,11 +22,13 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import { VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
+import type { CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   deriveAllVenturesOverview,
   formatShareBp,
+  monthDateRange,
   paybackStatusText,
   useVentures,
   VENTURE_KIND_LABEL,
@@ -40,34 +42,68 @@ import {
   type VentureSubjectKind,
 } from "@/lib/ventures";
 
-function adaptGoVenturePnl(record: VentureRecord, goPnl: GoVenturePnL | undefined, asOfMonth: string): VenturePnl {
+function adaptGoVenturePnl(
+  record: VentureRecord,
+  goPnl: GoVenturePnL | undefined,
+  monthPnl: GoVenturePnL | undefined,
+  rawLinks: VentureLinkRecord[] | undefined,
+  asOfMonth: string,
+  monthlyOutputs: Record<string, number | null>,
+): VenturePnl {
   const rev = goPnl?.revenue_minor ?? 0;
   const cost = goPnl?.cost_minor ?? 0;
   const net = goPnl?.net_minor ?? (rev - cost);
+  const monthRev = monthPnl?.revenue_minor ?? 0;
+  const monthCost = monthPnl?.cost_minor ?? 0;
+  const monthNet = monthPnl?.net_minor ?? (monthRev - monthCost);
   const paybackRatio = goPnl?.payback_bp != null ? goPnl.payback_bp / 10000 : cost > 0 ? rev / cost : null;
   const paidBack = paybackRatio != null && paybackRatio >= 1;
-  const links: VentureLink[] = (goPnl?.links ?? []).map((item) => ({
-    link_id: item.link_id,
-    venture_id: record.venture_id,
-    subject_kind: (["entry", "subscription", "asset"].includes(item.subject_kind) ? item.subject_kind : "entry") as VentureSubjectKind,
-    subject_id: item.subject_id,
-    subject_label: item.label,
-    category_id: null,
-    role: (["cost", "revenue", "both", "shared"].includes(item.role) ? item.role : "cost") as VentureLinkRole,
-    share_bp: item.share_bp,
-    attribution: item.attribution === "direct" ? "direct" : "allocated",
-    cost_bucket: item.role === "revenue" ? null : item.subject_kind === "subscription" ? "subscription" : item.subject_kind === "asset" ? "amortization" : "one_time",
-    revenue_source: item.role === "revenue" ? item.label : null,
-    amount_minor: item.source_amount_minor,
-    business_date: record.started_on,
-    note: item.note,
-  }));
+  const pnlItemMap = new Map((goPnl?.links ?? []).map((item) => [item.link_id, item]));
+  const linkSource = rawLinks && rawLinks.length > 0 ? rawLinks : null;
+  const links: VentureLink[] = linkSource
+    ? linkSource.map((raw) => {
+        const enriched = pnlItemMap.get(raw.link_id);
+        return {
+          link_id: raw.link_id,
+          venture_id: record.venture_id,
+          subject_kind: (["entry", "subscription", "asset"].includes(raw.subject_kind) ? raw.subject_kind : "entry") as VentureSubjectKind,
+          subject_id: raw.subject_id,
+          subject_label: enriched?.label ?? raw.subject_id,
+          category_id: null,
+          role: (["cost", "revenue", "both", "shared"].includes(raw.role) ? raw.role : "cost") as VentureLinkRole,
+          share_bp: raw.share_bp,
+          attribution: raw.attribution === "direct" ? "direct" : "allocated",
+          cost_bucket: raw.role === "revenue" ? null : raw.subject_kind === "subscription" ? "subscription" : raw.subject_kind === "asset" ? "amortization" : "one_time",
+          revenue_source: raw.role === "revenue" ? (enriched?.label ?? raw.subject_id) : null,
+          amount_minor: enriched?.source_amount_minor ?? 0,
+          business_date: record.started_on,
+          note: raw.note,
+        };
+      })
+    : (goPnl?.links ?? []).map((item) => ({
+        link_id: item.link_id,
+        venture_id: record.venture_id,
+        subject_kind: (["entry", "subscription", "asset"].includes(item.subject_kind) ? item.subject_kind : "entry") as VentureSubjectKind,
+        subject_id: item.subject_id,
+        subject_label: item.label,
+        category_id: null,
+        role: (["cost", "revenue", "both", "shared"].includes(item.role) ? item.role : "cost") as VentureLinkRole,
+        share_bp: item.share_bp,
+        attribution: item.attribution === "direct" ? "direct" : "allocated",
+        cost_bucket: item.role === "revenue" ? null : item.subject_kind === "subscription" ? "subscription" : item.subject_kind === "asset" ? "amortization" : "one_time",
+        revenue_source: item.role === "revenue" ? item.label : null,
+        amount_minor: item.source_amount_minor,
+        business_date: record.started_on,
+        note: item.note,
+      }));
   const costLinks = links.filter((l) => l.role !== "revenue");
   const minBp = costLinks.length ? Math.min(...costLinks.map((l) => l.share_bp)) : null;
   const maxBp = costLinks.length ? Math.max(...costLinks.map((l) => l.share_bp)) : null;
   const subCost = goPnl?.subscription_cost_minor ?? 0;
   const amortCost = goPnl?.asset_amort_minor ?? 0;
   const oneTimeCost = goPnl?.entry_cost_minor ?? 0;
+  const curOutput = monthlyOutputs[asOfMonth] ?? (monthPnl && monthPnl.output_count > 0 ? monthPnl.output_count : null);
+  const validCurOutput = curOutput != null && curOutput > 0 ? curOutput : null;
 
   return {
     venture: {
@@ -81,30 +117,30 @@ function adaptGoVenturePnl(record: VentureRecord, goPnl: GoVenturePnL | undefine
       notes: record.notes,
       created_at: record.created_at,
       output_unit: null,
-      monthly_outputs: {},
+      monthly_outputs: monthlyOutputs,
     },
     links,
     as_of_month: asOfMonth,
     total_revenue_minor: rev,
     total_cost_minor: cost,
     total_net_minor: net,
-    month_revenue_minor: rev,
-    month_cost_minor: cost,
-    month_net_minor: net,
+    month_revenue_minor: monthRev,
+    month_cost_minor: monthCost,
+    month_net_minor: monthNet,
     payback_ratio: paybackRatio,
     paid_back: paidBack,
     projected_payback_month: paidBack ? asOfMonth : null,
     projected_payback_reason: paidBack ? "累计收入已覆盖累计成本" : cost <= 0 ? "暂无已归属成本" : "尚未达成回本，需更多月度记录推算",
-    monthly: [{ month: asOfMonth, revenue_minor: rev, cost_minor: cost, net_minor: net, output_count: goPnl && goPnl.output_count > 0 ? goPnl.output_count : null }],
+    monthly: [{ month: asOfMonth, revenue_minor: monthRev, cost_minor: monthCost, net_minor: monthNet, output_count: validCurOutput }],
     cost_breakdown: [
       { bucket: "subscription", label: "订阅", amount_minor: subCost, ratio: cost > 0 ? subCost / cost : 0 },
       { bucket: "amortization", label: "设备摊销", amount_minor: amortCost, ratio: cost > 0 ? amortCost / cost : 0 },
       { bucket: "one_time", label: "一次性", amount_minor: oneTimeCost, ratio: cost > 0 ? oneTimeCost / cost : 0 },
     ],
     revenue_sources: rev > 0 ? [{ source: "已归属收入", amount_minor: rev, ratio: 1 }] : [],
-    current_output_count: goPnl && goPnl.output_count > 0 ? goPnl.output_count : null,
-    unit_cost_minor: goPnl?.unit_cost_minor ?? null,
-    unit_revenue_minor: goPnl?.unit_revenue_minor ?? null,
+    current_output_count: validCurOutput,
+    unit_cost_minor: validCurOutput != null ? Math.round(monthCost / validCurOutput) : null,
+    unit_revenue_minor: validCurOutput != null ? Math.round(monthRev / validCurOutput) : null,
     cost_share_range: minBp != null && maxBp != null ? { min_bp: minBp, max_bp: maxBp } : null,
   };
 }
@@ -122,6 +158,8 @@ export default function VenturesPage() {
 
   const demoStore = useVentures();
   const [realItems, setRealItems] = useState<VenturePnl[] | null>(null);
+  const [realAllLinks, setRealAllLinks] = useState<CrossVentureLinkRef[]>([]);
+  const [realOutputsByVenture, setRealOutputsByVenture] = useState<Record<string, Record<string, number | null>>>({});
   const [realLoading, setRealLoading] = useState(false);
   const [realError, setRealError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -132,19 +170,55 @@ export default function VenturesPage() {
     setRealLoading(true);
     setRealError(null);
     try {
-      const [records, summary] = await Promise.all([
+      const { from: monthFrom, to: monthTo } = monthDateRange(asOfMonth);
+      const [records, summary, monthSummary] = await Promise.all([
         VenturesApi.listVentures(),
         VenturesApi.venturePnLAll("2000-01-01", asOfYmd),
+        VenturesApi.venturePnLAll(monthFrom, monthTo),
       ]);
+      const list = records ?? [];
+      const linkLists = await Promise.all(
+        list.map((r) => VenturesApi.listVentureLinks(r.venture_id).catch(() => [] as VentureLinkRecord[])),
+      );
+      const linksByVenture = new Map<string, VentureLinkRecord[]>();
+      const flattened: CrossVentureLinkRef[] = [];
+      list.forEach((r, idx) => {
+        const rows = linkLists[idx] ?? [];
+        linksByVenture.set(r.venture_id, rows);
+        for (const row of rows) {
+          flattened.push({
+            link_id: row.link_id,
+            venture_id: row.venture_id,
+            subject_kind: row.subject_kind,
+            subject_id: row.subject_id,
+            share_bp: row.share_bp,
+          });
+        }
+      });
+      setRealAllLinks(flattened);
+
       const pnlMap = new Map((summary?.items ?? []).map((item) => [item.venture_id, item]));
-      setRealItems((records ?? []).map((r) => adaptGoVenturePnl(r, pnlMap.get(r.venture_id), asOfMonth)));
+      const monthMap = new Map((monthSummary?.items ?? []).map((item) => [item.venture_id, item]));
+      setRealItems(
+        list.map((r) =>
+          adaptGoVenturePnl(
+            r,
+            pnlMap.get(r.venture_id),
+            monthMap.get(r.venture_id),
+            linksByVenture.get(r.venture_id),
+            asOfMonth,
+            realOutputsByVenture[r.venture_id] ?? {},
+          ),
+        ),
+      );
     } catch (e) {
       setRealError(e instanceof Error ? e.message : String(e));
       setRealItems([]);
+      setRealAllLinks([]);
     } finally {
       setRealLoading(false);
     }
-  }, [asOfYmd, asOfMonth]);
+  }, [asOfYmd, asOfMonth, realOutputsByVenture]);
 
   useEffect(() => {
     if (isReal) void loadRealVentures();
@@ -174,6 +248,27 @@ export default function VenturesPage() {
     () => overview.items.find((item) => item.venture.venture_id === selectedId) ?? null,
     [overview.items, selectedId],
   );
+
+  const allVentureLinksForValidation = useMemo<CrossVentureLinkRef[]>(() => {
+    if (isReal) return realAllLinks;
+    return demoStore.links.map((l) => ({
+      link_id: l.link_id,
+      venture_id: l.venture_id,
+      subject_kind: l.subject_kind,
+      subject_id: l.subject_id,
+      share_bp: l.share_bp,
+    }));
+  }, [isReal, realAllLinks, demoStore.links]);
+
+  const handleRealRecordOutput = (ventureId: string, month: string, count: number | null) => {
+    setRealOutputsByVenture((prev) => ({
+      ...prev,
+      [ventureId]: {
+        ...(prev[ventureId] ?? {}),
+        [month]: count,
+      },
+    }));
+  };
 
   const handleRealStatusChange = async (ventureId: string, nextStatus: VentureStatus) => {
     const target = overview.items.find((i) => i.venture.venture_id === ventureId)?.venture;
@@ -292,7 +387,12 @@ export default function VenturesPage() {
       <VentureDetailSheet
         pnl={selectedPnl}
         isRealMode={isReal}
+        asOfYmd={asOfYmd}
+        allVentureLinks={allVentureLinksForValidation}
+        realMonthlyOutputs={selectedPnl ? realOutputsByVenture[selectedPnl.venture.venture_id] : undefined}
         onChangeStatus={isReal ? handleRealStatusChange : undefined}
+        onRecordOutput={isReal ? handleRealRecordOutput : undefined}
+        onRefresh={isReal ? loadRealVentures : undefined}
         onClose={() => setSelectedId(null)}
       />
       <CreateVentureDialog
