@@ -8,6 +8,7 @@ import { useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import { mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const GoalsPage = lazy(() => import("@/pages/Goals"));
@@ -97,6 +98,7 @@ function focusMain() {
 export default function App() {
   const [route, go] = useRoute();
   const { info } = useWorkspace();
+  const [searchOpen, setSearchOpen] = useState(false);
   const preview = isPreview();
   const groups = [...new Set(NAV.map((n) => n.group))];
   return (
@@ -178,6 +180,7 @@ export default function App() {
                 </TooltipContent>
               </Tooltip>
             )}
+            <SearchTriggerButton onClick={() => setSearchOpen(true)} />
             <DatasetSwitch />
             <ThemeSwitch />
           </div>
@@ -195,6 +198,13 @@ export default function App() {
           </Suspense>
         </main>
       </div>
+      <GlobalSearchPalette
+        open={searchOpen}
+        onOpenChange={setSearchOpen}
+        onNavigate={(path) => {
+          location.hash = path;
+        }}
+      />
     </div>
   );
 }
