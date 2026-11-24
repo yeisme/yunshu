@@ -60,6 +60,25 @@ func (s *Service) SimulateEnvelope(goalID string, paceMinor int64, annualRate fl
 	return planEnvelope(planMeta("plan.simulate", p.AsOf), planFormula, data)
 }
 
+func (s *Service) CoordinateEnvelope(in CoordinateInput) model.Envelope[CoordinateResult] {
+	if s.err != nil {
+		return ledger.ReadError[CoordinateResult](time.Now(), "plan; dataset=demo", coordinateFormula, s.err)
+	}
+	data, err := s.Coordinate(in)
+	if err != nil {
+		at, _ := time.Parse(time.RFC3339, s.plan.AsOf)
+		return ledger.ReadError[CoordinateResult](at, "plan; dataset=demo", coordinateFormula, ledger.ErrInvalidArgument)
+	}
+	meta := planMeta(coordinateFormula, s.plan.AsOf)
+	state := data.State
+	warnings := append([]string{}, meta.Warnings...)
+	if state == model.StatePartial || state == model.StateEmpty {
+		warnings = append(warnings, "统筹结果缺少输入或覆盖范围，不生成假目标日期")
+	}
+	return model.Envelope[CoordinateResult]{RequestID: meta.RequestID, State: state, Data: &data, AsOf: meta.AsOf, Timezone: meta.Timezone,
+		DataScope: meta.DataScope + "; dataset=demo", Coverage: data.Coverage, Formula: coordinateFormula, Refs: meta.SourceRefs, Warnings: warnings}
+}
+
 func planEnvelope[T any](meta model.Meta, formula string, data T) model.Envelope[T] {
 	return model.Envelope[T]{RequestID: meta.RequestID, State: model.StateComplete, Data: &data, AsOf: meta.AsOf, Timezone: meta.Timezone,
 		DataScope: meta.DataScope + "; dataset=demo", Coverage: model.Coverage{MissingRanges: []model.DateRange{}, Sources: []model.CoverageSource{}}, Formula: formula, Refs: meta.SourceRefs, Warnings: meta.Warnings}

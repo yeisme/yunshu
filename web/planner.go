@@ -21,6 +21,9 @@ func (Planner) Goals() (planning.GoalsScreen, error) { return planningService.Go
 func (Planner) Simulate(goalID string, paceMinor int64, annualRate float64) (planning.SimulateResult, error) {
 	return planningService.Simulate(goalID, paceMinor, annualRate)
 }
+func (Planner) Coordinate(in planning.CoordinateInput) (planning.CoordinateResult, error) {
+	return planningService.Coordinate(in)
+}
 
 // PreviewShockRunway is read-only and follows the selected workspace dataset.
 func (Planner) PreviewShockRunway(in planning.ShockInput) (planning.ShockResult, error) {
@@ -50,6 +53,9 @@ func (envelopePlanner) Goals() model.Envelope[planning.GoalsPayload] {
 }
 func (envelopePlanner) Simulate(goalID string, paceMinor int64, annualRate float64) model.Envelope[planning.SimulateResult] {
 	return planningService.SimulateEnvelope(goalID, paceMinor, annualRate)
+}
+func (envelopePlanner) Coordinate(in planning.CoordinateInput) model.Envelope[planning.CoordinateResult] {
+	return planningService.CoordinateEnvelope(in)
 }
 func (envelopeBalanceSheet) Snapshot() model.Envelope[planning.BalancePayload] {
 	return planningService.SnapshotEnvelope()

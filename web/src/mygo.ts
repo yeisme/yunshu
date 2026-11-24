@@ -125,6 +125,97 @@ export interface ConfirmationTicket {
   status: string;
 }
 
+export interface CoordinateAllocation {
+  goal_id: string;
+  priority: number;
+  requested_minor: number;
+  allocated_minor: number;
+  shortfall_minor: number;
+  projected_date: string | null;
+  target_date: string | null;
+  delay_months: number | null;
+}
+
+export interface CoordinateConflict {
+  source_goal_id: string;
+  target_goal_id: string;
+  source_allocation_minor: number;
+  target_shortfall_minor: number;
+  delay_months: number | null;
+  reason: string;
+}
+
+export interface CoordinateFeasibility {
+  tier: string;
+  reasons: string[];
+}
+
+export interface CoordinateGoalInput {
+  goal_id: string;
+  enabled: boolean;
+  priority: number;
+  target_date: string;
+  pace_minor: number;
+}
+
+export interface CoordinateInput {
+  goals: CoordinateGoalInput[];
+  loan_overrides: CoordinateLoanOverride[];
+  investment: CoordinateInvestment;
+  income_minor: number;
+  outflow_minor: number;
+  debt_service_minor: number;
+  emergency_fund_minor: number;
+  as_of?: string;
+}
+
+export interface CoordinateInvestment {
+  allocation_ratio: number;
+  annual_rate: number;
+}
+
+export interface CoordinateLoanImpact {
+  loans: CoordinateLoanImpactItem[];
+  total_payment_minor: number;
+  total_interest_minor: number;
+  dti: number | null;
+  emergency_months: number | null;
+}
+
+export interface CoordinateLoanImpactItem {
+  goal_id: string;
+  name: string;
+  loan_name: string;
+  principal_minor: number;
+  annual_rate: number;
+  term_months: number;
+  payment_minor: number;
+  total_interest_minor: number;
+  rate_source: string;
+}
+
+export interface CoordinateLoanOverride {
+  goal_id: string;
+  down_payment_minor?: number;
+  provident_fund_principal_minor?: number;
+  commercial_principal_minor?: number;
+  provident_fund_annual_rate?: number;
+  commercial_annual_rate?: number;
+  provident_fund_term_months?: number;
+  commercial_term_months?: number;
+}
+
+export interface CoordinateResult {
+  state: string;
+  allocation: CoordinateAllocation[];
+  conflicts: CoordinateConflict[];
+  loan_impact: CoordinateLoanImpact;
+  feasibility: CoordinateFeasibility;
+  assumptions: string[];
+  coverage: Coverage;
+  as_of: string;
+}
+
 export interface Coverage {
   covered_days: number;
   missing_ranges: DateRange[];
@@ -234,6 +325,20 @@ export interface EnvelopeComparison {
   request_id: string;
   state: string;
   data: Comparison | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeCoordinateResult {
+  request_id: string;
+  state: string;
+  data: CoordinateResult | null;
   as_of: string;
   timezone: string;
   data_scope: string;
@@ -1009,6 +1114,7 @@ export const LedgerEnvelope = {
 } as const;
 
 export const PlannerEnvelope = {
+  coordinate: bind<[CoordinateInput], EnvelopeCoordinateResult>("PlannerEnvelope.Coordinate", (in_: CoordinateInput) => [in_]),
   goals: bind<[], EnvelopeGoalsPayload>("PlannerEnvelope.Goals", () => []),
   previewShockRunway: bind<[ShockInput], EnvelopeShockResult>("PlannerEnvelope.PreviewShockRunway", (in_: ShockInput) => [in_]),
   simulate: bind<[string, number, number], EnvelopeSimulateResult>("PlannerEnvelope.Simulate", (goalID: string, paceMinor: number, annualRate: number) => [goalID, paceMinor, annualRate]),
@@ -1023,6 +1129,7 @@ export const WorkspaceEnvelope = {
 } as const;
 
 export const Planner = {
+  coordinate: bind<[CoordinateInput], CoordinateResult>("Planner.Coordinate", (in_: CoordinateInput) => [in_]),
   goals: bind<[], GoalsScreen>("Planner.Goals", () => []),
   /** PreviewShockRunway is read-only and follows the selected workspace dataset. */
   previewShockRunway: bind<[ShockInput], ShockResult>("Planner.PreviewShockRunway", (in_: ShockInput) => [in_]),
