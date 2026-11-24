@@ -81,8 +81,16 @@
     --card-foreground: oklch(0.145 0 0);
     --popover: oklch(1 0 0);
     --popover-foreground: oklch(0.145 0 0);
-    --primary: oklch(0.205 0 0);
-    --primary-foreground: oklch(0.985 0 0);
+    /* 强调色预设（浅色态：全部相对 #ffffff >= 4.97:1、相对 #f5f5f5 >= 4.56:1，且与 --accent-user-fg 保持 >= 4.97:1 WCAG AA） */
+    --accent-preset-blue: #006ce0;
+    --accent-preset-cyan: #0369a1;
+    --accent-preset-green: #15803d;
+    --accent-preset-amber: #b45309;
+    --accent-preset-purple: #7c3aed;
+    --accent-user: var(--accent-preset-blue);
+    --accent-user-fg: #ffffff;
+    --primary: var(--accent-user, #0a84ff);
+    --primary-foreground: var(--accent-user-fg, #ffffff);
     --secondary: oklch(0.97 0 0);
     --secondary-foreground: oklch(0.205 0 0);
     --muted: oklch(0.97 0 0);
@@ -92,7 +100,7 @@
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: #0a84ff;
+    --ring: var(--accent-user, #0a84ff);
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -101,12 +109,21 @@
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: oklch(0.205 0 0);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-primary: var(--accent-user, #0a84ff);
+    --sidebar-primary-foreground: var(--accent-user-fg, #ffffff);
     --sidebar-accent: oklch(0.97 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: #0a84ff;
+    --sidebar-ring: var(--accent-user, #0a84ff);
+    /* 密度令牌（comfortable 默认 / compact 紧凑） */
+    --density-pad: 1.5rem;
+    --density-pad-sm: 1rem;
+    --density-gap: 1rem;
+    --density-gap-sm: 0.75rem;
+    --density-row-min-h: 2.75rem;
+    --density-row-py: 0.5rem;
+    --density-leading: 1.5;
+    --density-main-pad: 1.5rem;
     /* 语义表面、边框与文字层级（浅色） */
     --surface-canvas: var(--background);
     --surface-raised: var(--card);
@@ -135,11 +152,11 @@
     --state-warning-bg: #fffbeb;
     --state-info-bg: #eff6ff;
     --state-neutral-bg: #f4f4f5;
-    /* design/tokens-v18.md 图表序列 1..5 与统一系统蓝 #0A84FF */
+    /* design/tokens-v18.md 图表序列 1..5 与强调色联动 */
     --series-1: #3f3f46;
     --series-2: #71717a;
     --series-3: #a1a1aa;
-    --series-4: #0a84ff;
+    --series-4: var(--accent-user, #0a84ff);
     --series-5: #0ea5e9;
     --series-accent: var(--series-4);
     --series-reference: var(--series-5);
@@ -166,8 +183,15 @@
     --card-foreground: oklch(0.985 0 0);
     --popover: oklch(0.205 0 0);
     --popover-foreground: oklch(0.985 0 0);
-    --primary: oklch(0.922 0 0);
-    --primary-foreground: oklch(0.205 0 0);
+    /* 强调色预设（深色态：全部相对 canvas #0a0a0a >= 6.99:1、card #171717 >= 6.33:1、muted #262626 >= 5.35:1） */
+    --accent-preset-blue: #409cff;
+    --accent-preset-cyan: #38bdf8;
+    --accent-preset-green: #4ade80;
+    --accent-preset-amber: #fbbf24;
+    --accent-preset-purple: #a78bfa;
+    --accent-user-fg: #0a0a0a;
+    --primary: var(--accent-user, #409cff);
+    --primary-foreground: var(--accent-user-fg, #0a0a0a);
     --secondary: oklch(0.269 0 0);
     --secondary-foreground: oklch(0.985 0 0);
     --muted: oklch(0.269 0 0);
@@ -177,7 +201,7 @@
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: #0a84ff;
+    --ring: var(--accent-user, #409cff);
     --chart-1: oklch(0.9 0 0);
     --chart-2: oklch(0.76 0 0);
     --chart-3: oklch(0.64 0 0);
@@ -185,12 +209,12 @@
     --chart-5: oklch(0.42 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: oklch(0.488 0.243 264.376);
-    --sidebar-primary-foreground: oklch(0.985 0 0);
+    --sidebar-primary: var(--accent-user, #409cff);
+    --sidebar-primary-foreground: var(--accent-user-fg, #0a0a0a);
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: #0a84ff;
+    --sidebar-ring: var(--accent-user, #409cff);
     /* 语义表面、边框与文字层级（深色） */
     --surface-canvas: var(--background);
     --surface-raised: var(--card);
@@ -222,7 +246,7 @@
     --series-1: #e4e4e7;
     --series-2: #a1a1aa;
     --series-3: #71717a;
-    --series-4: #0a84ff;
+    --series-4: var(--accent-user, #409cff);
     --series-5: #38bdf8;
     --series-accent: var(--series-4);
     --series-reference: var(--series-5);
@@ -242,12 +266,43 @@
     --brand-swatch-8: #3f3f46;
 }
 
+/* 强调色 data-accent 绑定（浅/深色自动跟随对应 --accent-preset-* 校准值） */
+html[data-accent="blue"] {
+    --accent-user: var(--accent-preset-blue);
+}
+html[data-accent="cyan"] {
+    --accent-user: var(--accent-preset-cyan);
+}
+html[data-accent="green"] {
+    --accent-user: var(--accent-preset-green);
+}
+html[data-accent="amber"] {
+    --accent-user: var(--accent-preset-amber);
+}
+html[data-accent="purple"] {
+    --accent-user: var(--accent-preset-purple);
+}
+
+/* 紧凑密度令牌覆写 */
+html[data-density="compact"] {
+    --density-pad: 1rem;
+    --density-pad-sm: 0.75rem;
+    --density-gap: 0.75rem;
+    --density-gap-sm: 0.5rem;
+    --density-row-min-h: 2.25rem;
+    --density-row-py: 0.375rem;
+    --density-leading: 1.375;
+    --density-main-pad: 1rem;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
   }
   body {
     @apply bg-background text-foreground;
+    line-height: var(--density-leading);
+    transition: background-color 160ms ease, color 160ms ease;
   }
   button:not(:disabled),
   [role="button"]:not(:disabled) {
@@ -256,6 +311,9 @@
   html {
     @apply font-sans;
     -webkit-font-smoothing: antialiased;
+    background-color: var(--background);
+    color: var(--foreground);
+    transition: background-color 160ms ease, color 160ms ease;
   }
   .num {
     font-variant-numeric: tabular-nums;
@@ -340,6 +398,59 @@
   background-image: repeating-linear-gradient(135deg, color-mix(in oklab, var(--state-info) 45%, transparent) 0 3px, transparent 3px 7px);
 }
 
+/* 壳层结构面平滑主题过渡（限定于顶层壳层，不使用通配 * 过渡，不干扰图表动画） */
+.yunshu-shell,
+.yunshu-sidebar,
+.yunshu-topbar {
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+}
+
+/* 紧凑密度驱动：卡片内边距 p-6 -> p-4、区块间距 gap-4 -> gap-3、列表与表格行高略降（保留 >=36px 触控热区） */
+html[data-density="compact"] [data-slot="card"] {
+  --card-spacing: var(--density-pad);
+  gap: var(--density-gap);
+}
+html[data-density="compact"] [data-slot="card"].p-6,
+html[data-density="compact"] [data-slot="card"].p-5,
+html[data-density="compact"] [data-slot="card"].sm\:p-5 {
+  padding: var(--density-pad);
+  gap: var(--density-gap-sm);
+}
+html[data-density="compact"] [data-slot="card-content"] {
+  gap: var(--density-gap-sm);
+}
+html[data-density="compact"] #main .gap-4 {
+  gap: var(--density-gap);
+}
+html[data-density="compact"] .today-entry-row {
+  min-height: var(--density-row-min-h);
+  padding-top: var(--density-row-py);
+  padding-bottom: var(--density-row-py);
+}
+html[data-density="compact"] [data-testid="today-kpi-strip"] > div > div {
+  padding-top: 0.5rem;
+  padding-bottom: 0.5rem;
+}
+html[data-density="compact"] [data-testid="today-rings"] {
+  padding-top: 0.625rem;
+  padding-bottom: 0.625rem;
+}
+html[data-density="compact"] [data-testid="today-pending"] {
+  padding-top: 0.625rem;
+}
+html[data-density="compact"] [data-testid="today-recent"] {
+  padding-top: 0.75rem;
+}
+html[data-density="compact"] [data-slot="table-cell"],
+html[data-density="compact"] [data-slot="table-head"] {
+  padding-top: 0.375rem;
+  padding-bottom: 0.375rem;
+}
+html[data-density="compact"] [data-testid="settings-page"] .py-4 {
+  padding-top: 0.75rem;
+  padding-bottom: 0.75rem;
+}
+
 /* Today · 方向 A：双栏账本工作台。用发丝线和明度建立层级，不使用卡片阴影。 */
 .today-page {
   --today-line: var(--border-hairline);
@@ -353,21 +464,21 @@
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 1rem;
-  padding-right: 1.5rem;
+  gap: var(--density-gap);
+  padding-right: var(--density-pad);
 }
 .today-side {
   display: flex;
   min-width: 0;
   flex-direction: column;
-  gap: 1rem;
+  gap: var(--density-gap);
   border-left: 1px solid var(--today-line);
-  padding-left: 1.5rem;
+  padding-left: var(--density-pad);
 }
 .today-block {
   min-width: 0;
   border-bottom: 1px solid var(--today-line);
-  padding-bottom: 1rem;
+  padding-bottom: var(--density-gap);
 }
 .today-block:last-child {
   border-bottom: 0;
@@ -418,7 +529,9 @@
 @media (prefers-reduced-transparency: reduce) {
   header.backdrop-blur,
   [data-slot="sheet-overlay"],
-  [data-slot="dialog-overlay"] {
+  [data-slot="dialog-overlay"],
+  [data-slot="appearance-popover"],
+  [data-slot="theme-toast"] {
     backdrop-filter: none;
     background-color: var(--popover);
   }
