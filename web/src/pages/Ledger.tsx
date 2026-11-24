@@ -1,8 +1,9 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Ban, ChartColumnBig, ChevronDown, ChevronUp, ClockAlert, FileUp, ReceiptText, Store, Wallet } from "lucide-react";
 import { Ledger, type EntryRow } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
+import { useSessionImportedEntries } from "@/lib/import-preview";
 import { money, mmdd } from "@/lib/format";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -12,7 +13,7 @@ import { KpiCard } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EntriesTable } from "@/components/yunshu/EntriesTable";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { ImportWizard } from "@/components/yunshu/ImportWizard";
+import { ImportWizardDialog } from "@/components/yunshu/import";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { Button } from "@/components/ui/button";
@@ -23,8 +24,11 @@ const PENDING_PREVIEW_COUNT = 3;
 
 /** 账本（本轮只读）：紧凑折叠待确认摘要 + 近 30 天 KPI 与两张对照图 + 全部流水。 */
 export default function LedgerPage() {
-  const { version } = useWorkspace();
+  const { info, version } = useWorkspace();
   const [importOpen, setImportOpen] = useState(false);
+  const [pendingExpandSignal, setPendingExpandSignal] = useState(0);
+  const [pendingJumpLive, setPendingJumpLive] = useState("");
+  const pendingSectionRef = useRef<HTMLDivElement | null>(null);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   useEffect(() => {
     if (sessionStorage.getItem("yunshu.openImport") === "1") {
@@ -35,6 +39,25 @@ export default function LedgerPage() {
 
   const rows = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const today = useGo(() => Ledger.today(), [version]);
+  const sessionImported = useSessionImportedEntries(info?.dataset);
+
+  const rawRows = rows.data?.rows;
+  const list = useMemo(() => {
+    const base = rawRows ?? [];
+    if (!isPreview() || sessionImported.length === 0) return base;
+    const seen = new Set(base.map((r) => r.entry_id));
+    return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
+  }, [rawRows, sessionImported]);
+
+  const handleGoToPending = () => {
+    setImportOpen(false);
+    setPendingExpandSignal((n) => n + 1);
+    setPendingJumpLive("已跳转至待确认队列，新导入账目不计入合计");
+    setTimeout(() => {
+      pendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+      pendingSectionRef.current?.focus();
+    }, 60);
+  };
 
   if (rows.loading && !rows.data) {
     return (
@@ -50,14 +73,13 @@ export default function LedgerPage() {
   }
   if (rows.error || !rows.data) return <LoadError error={rows.error} onRetry={rows.reload} />;
 
-  const list = rows.data.rows;
   if (list.length === 0) {
     return (
-      <div className="grid gap-4">
+      <div className="grid gap-4" data-testid="ledger-page">
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
           <p className="text-xs text-muted-foreground">导入第一份账单，开始建立自己的账本。</p>
-          <Button size="sm" onClick={() => setImportOpen(true)}>
-            <FileUp className="size-4" aria-hidden />
+          <Button type="button" size="sm" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
+            <FileUp className="size-4" aria-hidden="true" />
             导入 CSV
           </Button>
         </div>
@@ -68,7 +90,13 @@ export default function LedgerPage() {
           onAction={() => setImportOpen(true)}
           actionLabel="导入账单"
         />
-        <ImportWizard open={importOpen} onClose={() => setImportOpen(false)} onImported={rows.reload} />
+        <ImportWizardDialog
+          open={importOpen}
+          onClose={() => setImportOpen(false)}
+          existingEntries={list}
+          onImported={() => rows.reload()}
+          onGoToPending={handleGoToPending}
+        />
       </div>
     );
   }
@@ -86,19 +114,29 @@ export default function LedgerPage() {
 
   return (
     <div className="grid gap-4" data-testid="ledger-page">
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {pendingJumpLive}
+      </div>
       {/* 紧凑页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <span className="text-xs text-muted-foreground">待确认账目不计入合计；点击任一行或图表柱查看明细。</span>
-        <Button size="sm" onClick={() => setImportOpen(true)}>
-          <FileUp className="size-4" aria-hidden />
+        <Button type="button" size="sm" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
+          <FileUp className="size-4" aria-hidden="true" />
           导入 CSV
         </Button>
       </div>
 
       {/* 默认折叠的待确认摘要：仅前 3 条，确保 KPI 与两张对照图稳居首屏 */}
-      <PendingQueue
-        rows={pending}
-        onSelectRow={(row) =>
+      <div
+        id="ledger-pending-section"
+        ref={pendingSectionRef}
+        tabIndex={-1}
+        className="rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+      >
+        <PendingQueue
+          rows={pending}
+          expandSignal={pendingExpandSignal}
+          onSelectRow={(row) =>
           setDrill({
             title: row.merchant_name ?? "未知商户",
             subtitle: `${row.business_date} · 待确认（不计入合计）`,
@@ -124,7 +162,8 @@ export default function LedgerPage() {
             ),
           })
         }
-      />
+        />
+      </div>
 
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3" data-testid="ledger-kpi-grid">
         <KpiCard
@@ -247,7 +286,13 @@ export default function LedgerPage() {
         <EntriesTable rows={list} pageSize={50} />
       </Section>
 
-      <ImportWizard open={importOpen} onClose={() => setImportOpen(false)} onImported={rows.reload} />
+      <ImportWizardDialog
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        existingEntries={list}
+        onImported={() => rows.reload()}
+        onGoToPending={handleGoToPending}
+      />
       <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>
@@ -263,9 +308,23 @@ const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
 ];
 
 /** 默认折叠的待确认摘要：首屏只展前 3 条；展开态提供按原因筛选下拉与 aria-live 播报（UI-BEAUTY-V1 §B Ledger）。 */
-function PendingQueue({ rows, onSelectRow }: { rows: EntryRow[]; onSelectRow: (row: EntryRow) => void }) {
+function PendingQueue({
+  rows,
+  expandSignal = 0,
+  onSelectRow,
+}: {
+  rows: EntryRow[];
+  expandSignal?: number;
+  onSelectRow: (row: EntryRow) => void;
+}) {
   const [expanded, setExpanded] = useState(false);
   const [reasonFilter, setReasonFilter] = useState<string>("all");
+  useEffect(() => {
+    if (expandSignal > 0) {
+      setExpanded(true);
+      setReasonFilter("all");
+    }
+  }, [expandSignal]);
   if (!rows.length) return null;
   const total = rows.reduce((sum, row) => sum + row.amount_minor, 0);
   const countByKey = rows.reduce<Record<string, number>>((acc, row) => {

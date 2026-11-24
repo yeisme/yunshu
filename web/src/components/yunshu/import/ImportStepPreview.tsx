@@ -1,0 +1,225 @@
+import { AlertTriangle, ClockAlert, CopyCheck, FileWarning } from "lucide-react";
+import type { ImportFailure, ImportPreview } from "@/mygo";
+import { Badge } from "@/components/ui/badge";
+import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { summarizePreviewCounts } from "@/lib/import-preview";
+
+export interface ImportStepPreviewProps {
+  preview: ImportPreview;
+}
+
+const DIRECTION_LABEL: Record<string, string> = {
+  expense: "支出",
+  income: "收入",
+  refund: "退款",
+  transfer: "转账",
+};
+
+const PENDING_REASON_LABEL: Record<string, string> = {
+  missing_evidence: "缺凭据",
+  amount_inferred: "金额推断",
+  source_conflict: "来源冲突",
+  duplicate_candidate: "疑似重复",
+  invalid_mapping: "账户待映射",
+};
+
+/** Step 3：预览结果（可导入 / 失败行 / 重复行三类计数 + 失败原因明细 + pending 口径声明） */
+export function ImportStepPreview({ preview }: ImportStepPreviewProps) {
+  const { importableCount, failureCount, duplicateCount } = summarizePreviewCounts(preview);
+  const sampleDrafts = preview.drafts.slice(0, 8);
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="import-step-3">
+      {/* 三类计数 KPI */}
+      <div className="grid gap-3 sm:grid-cols-3">
+        <PreviewCountCard
+          label="可导入（待确认）"
+          value={importableCount}
+          tone="positive"
+          hint="全部先入待确认队列"
+          testId="preview-count-importable"
+        />
+        <PreviewCountCard
+          label="失败行（不会静默丢弃）"
+          value={failureCount}
+          tone={failureCount > 0 ? "negative" : "neutral"}
+          hint={failureCount > 0 ? "已列出具体行号与原因" : "全部数据行格式合法"}
+          testId="preview-count-failures"
+        />
+        <PreviewCountCard
+          label="重复行（将跳过）"
+          value={duplicateCount}
+          tone={duplicateCount > 0 ? "warning" : "neutral"}
+          hint={duplicateCount > 0 ? `将跳过 ${duplicateCount} 条重复` : "未检测到重复"}
+          testId="preview-count-duplicates"
+        />
+      </div>
+
+      {/* 明确声明：导入的账不会直接计入合计 */}
+      <div
+        className="flex items-start gap-2.5 rounded-lg border border-warning/35 bg-warning-bg px-3.5 py-2.5 text-xs text-foreground"
+        role="status"
+        data-testid="import-pending-notice"
+      >
+        <ClockAlert className="mt-0.5 size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
+        <div className="flex flex-col gap-0.5">
+          <span className="font-medium">导入的账不会直接计入合计</span>
+          <span className="text-muted-foreground">
+            可导入的 {importableCount} 笔账目会全部进入「待确认队列」，人工核对确认后才会影响本月或近 30 天合计。
+            {duplicateCount > 0 ? ` 已识别 ${duplicateCount} 条重复，提交时将自动跳过。` : ""}
+          </span>
+        </div>
+      </div>
+
+      {duplicateCount > 0 && (
+        <div className="flex items-center gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs text-muted-foreground">
+          <CopyCheck className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
+          <span className="num">已跳过 {duplicateCount} 条重复候选（按流水号或日期+金额+商户去重，不重复写入）。</span>
+        </div>
+      )}
+
+      {/* 失败行详细原因列表（永不静默丢弃） */}
+      <section aria-label="失败行明细" className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <FileWarning className="size-4 text-negative" strokeWidth={1.75} aria-hidden="true" />
+            失败行与原因（不会静默丢弃）
+          </h3>
+          <span className="num text-xs text-muted-foreground">{failureCount} 条</span>
+        </div>
+        {failureCount === 0 ? (
+          <p className="rounded-lg border border-dashed px-3 py-3 text-xs text-muted-foreground">
+            未发现格式错误或无效行。
+          </p>
+        ) : (
+          <FailureReasonTable failures={preview.failures} />
+        )}
+      </section>
+
+      {/* 待导入行预览样本 */}
+      <section aria-label="待导入账目样本" className="flex flex-col gap-2">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-foreground">
+            解析样本预览（前 {sampleDrafts.length} 条 · 全部进入待确认）
+          </h3>
+          <span className="num text-xs text-muted-foreground">共 {preview.drafts.length} 条有效记录</span>
+        </div>
+        {preview.drafts.length === 0 ? (
+          <div className="flex items-start gap-2 rounded-lg border border-negative/40 bg-negative-bg px-3 py-2.5 text-xs text-negative" role="alert">
+            <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+            <span>没有可导入的有效数据行，请修正上方失败行后重新选择 CSV。</span>
+          </div>
+        ) : (
+          <div className="overflow-x-auto rounded-lg border">
+            <table className="w-full text-xs">
+              <thead>
+                <tr className="border-b bg-muted/40 text-left text-muted-foreground">
+                  <th className="px-2.5 py-2 font-medium">行</th>
+                  <th className="px-2.5 py-2 font-medium">业务日</th>
+                  <th className="px-2.5 py-2 font-medium">商户</th>
+                  <th className="px-2.5 py-2 font-medium">方向</th>
+                  <th className="px-2.5 py-2 text-right font-medium">金额</th>
+                  <th className="px-2.5 py-2 font-medium">入库状态</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y">
+                {sampleDrafts.map((draft) => {
+                  const e = draft.entry;
+                  const isDup = e.pending_reason === "duplicate_candidate";
+                  return (
+                    <tr key={`${draft.row}-${e.entry_id}`} className={cn(isDup && "opacity-60")}>
+                      <td className="num px-2.5 py-2 text-muted-foreground">{draft.row}</td>
+                      <td className="num px-2.5 py-2">{e.business_date}</td>
+                      <td className="max-w-40 truncate px-2.5 py-2 font-medium text-foreground">
+                        {e.merchant_name ?? "—"}
+                      </td>
+                      <td className="px-2.5 py-2 text-muted-foreground">
+                        {DIRECTION_LABEL[e.direction] ?? e.direction}
+                      </td>
+                      <td className="num px-2.5 py-2 text-right font-medium">
+                        {money(e.amount_minor, e.currency)}
+                      </td>
+                      <td className="px-2.5 py-2">
+                        <Badge
+                          variant="outline"
+                          className={cn(
+                            "h-5 px-1.5 text-[10px]",
+                            isDup
+                              ? "border-warning/35 bg-warning-bg text-warning"
+                              : "border-border text-muted-foreground",
+                          )}
+                        >
+                          {isDup
+                            ? "重复跳过"
+                            : `待确认 · ${PENDING_REASON_LABEL[e.pending_reason ?? "missing_evidence"] ?? "待核对"}`}
+                        </Badge>
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </div>
+  );
+}
+
+export function PreviewCountCard({
+  label,
+  value,
+  hint,
+  tone,
+  testId,
+}: {
+  label: string;
+  value: number;
+  hint: string;
+  tone: "positive" | "negative" | "warning" | "neutral";
+  testId?: string;
+}) {
+  return (
+    <div className="flex flex-col gap-1 rounded-lg border bg-card p-3" data-testid={testId}>
+      <span className="text-xs text-muted-foreground">{label}</span>
+      <span
+        className={cn(
+          "num text-2xl leading-none font-semibold tracking-tight",
+          tone === "positive" && "text-positive",
+          tone === "negative" && "text-negative",
+          tone === "warning" && "text-warning",
+          tone === "neutral" && "text-foreground",
+        )}
+      >
+        {value}
+      </span>
+      <span className="text-[11px] text-muted-foreground">{hint}</span>
+    </div>
+  );
+}
+
+export function FailureReasonTable({ failures }: { failures: ImportFailure[] }) {
+  return (
+    <div className="max-h-48 overflow-y-auto rounded-lg border" data-testid="import-failure-list">
+      <table className="w-full text-xs">
+        <thead>
+          <tr className="border-b bg-muted/40 text-left text-muted-foreground">
+            <th className="w-20 px-3 py-2 font-medium">CSV 行号</th>
+            <th className="px-3 py-2 font-medium">失败原因</th>
+          </tr>
+        </thead>
+        <tbody className="divide-y">
+          {failures.map((failure, index) => (
+            <tr key={`${failure.row}-${index}`}>
+              <td className="num px-3 py-2 font-medium text-foreground">
+                {failure.row > 0 ? `第 ${failure.row} 行` : "—"}
+              </td>
+              <td className="px-3 py-2 text-negative">{failure.reason}</td>
+            </tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

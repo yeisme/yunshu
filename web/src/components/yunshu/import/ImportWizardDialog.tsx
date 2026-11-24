@@ -1,0 +1,365 @@
+import { useCallback, useEffect, useState } from "react";
+import { AlertCircle, ChevronLeft, ChevronRight, Clock } from "lucide-react";
+import type { EntryRow, ImportMapping, ImportPreview, ImportResult } from "@/mygo";
+import { useWorkspace } from "@/lib/go";
+import { Button } from "@/components/ui/button";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { cn } from "@/lib/utils";
+import {
+  executeImportCommit,
+  executeImportPreview,
+  formatImporterError,
+  guessImportMapping,
+  SAMPLE_IMPORT_CSV,
+  summarizePreviewCounts,
+  validateCsvFile,
+  validateCsvText,
+  validateMappingSelection,
+  type ParsedCsvTable,
+} from "@/lib/import-preview";
+import { ImportStepFile } from "@/components/yunshu/import/ImportStepFile";
+import { ImportStepMapping } from "@/components/yunshu/import/ImportStepMapping";
+import { ImportStepPreview } from "@/components/yunshu/import/ImportStepPreview";
+import { ImportStepResult } from "@/components/yunshu/import/ImportStepResult";
+
+type Step = 1 | 2 | 3 | 4;
+
+const STEP_LABELS: { step: Step; label: string }[] = [
+  { step: 1, label: "选文件" },
+  { step: 2, label: "列映射" },
+  { step: 3, label: "预览" },
+  { step: 4, label: "提交结果" },
+];
+
+export interface ImportWizardDialogProps {
+  open: boolean;
+  onClose: () => void;
+  existingEntries: EntryRow[];
+  onImported?: (result: ImportResult) => void;
+  onGoToPending?: (result: ImportResult | null) => void;
+}
+
+/**
+ * 四步 CSV 导入向导（选文件 → 列映射 → 预览 → 提交结果）：
+ * - 全程使用 Radix Dialog（聚焦管理、Esc 关闭、焦点回收）
+ * - 全部导入账目强制进 pending，不会直接计入合计
+ * - 失败行与重复跳过明细全程可见，绝不静默丢弃
+ */
+export function ImportWizardDialog({
+  open,
+  onClose,
+  existingEntries,
+  onImported,
+  onGoToPending,
+}: ImportWizardDialogProps) {
+  const { info } = useWorkspace();
+  const [step, setStep] = useState<Step>(1);
+  const [fileName, setFileName] = useState("");
+  const [fileSizeBytes, setFileSizeBytes] = useState(0);
+  const [csvText, setCsvText] = useState("");
+  const [table, setTable] = useState<ParsedCsvTable | null>(null);
+  const [mapping, setMapping] = useState<ImportMapping>(() => guessImportMapping([]));
+  const [preview, setPreview] = useState<ImportPreview | null>(null);
+  const [result, setResult] = useState<ImportResult | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [liveMessage, setLiveMessage] = useState("");
+
+  const resetState = useCallback(() => {
+    setStep(1);
+    setFileName("");
+    setFileSizeBytes(0);
+    setCsvText("");
+    setTable(null);
+    setMapping(guessImportMapping([]));
+    setPreview(null);
+    setResult(null);
+    setError("");
+    setLiveMessage("");
+  }, []);
+
+  useEffect(() => {
+    if (!open) return;
+    setLiveMessage("已打开 CSV 导入向导，第 1 步：选择或拖放 CSV 文件");
+  }, [open]);
+
+  const handleClose = () => {
+    if (busy) return;
+    resetState();
+    onClose();
+  };
+
+  const applyValidationResult = (
+    name: string,
+    sizeBytes: number,
+    res: Awaited<ReturnType<typeof validateCsvFile>>,
+  ) => {
+    if (!res.ok) {
+      setError(res.error);
+      setLiveMessage(`文件校验未通过：${res.error}`);
+      return;
+    }
+    setError("");
+    setFileName(name);
+    setFileSizeBytes(sizeBytes);
+    setCsvText(res.text);
+    setTable(res.table);
+    setMapping(res.guessedMapping);
+    setPreview(null);
+    setResult(null);
+    setStep(2);
+    setLiveMessage(`已读取「${name}」，共 ${res.table.rows.length} 条数据行，进入第 2 步：列映射`);
+  };
+
+  const handleSelectFile = async (candidate: File | null) => {
+    if (!candidate) return;
+    setError("");
+    setBusy(true);
+    try {
+      const check = await validateCsvFile(candidate);
+      applyValidationResult(candidate.name, candidate.size, check);
+    } catch (e) {
+      const msg = formatImporterError(e);
+      setError(msg);
+      setLiveMessage(msg);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleUseSample = () => {
+    const check = validateCsvText(SAMPLE_IMPORT_CSV, "示例账单-2026-11.csv");
+    applyValidationResult("示例账单-2026-11.csv", SAMPLE_IMPORT_CSV.length, check);
+  };
+
+  const handleGeneratePreview = async () => {
+    const mappingErr = validateMappingSelection(mapping);
+    if (mappingErr) {
+      setError(mappingErr);
+      setLiveMessage(mappingErr);
+      return;
+    }
+    setBusy(true);
+    setError("");
+    setLiveMessage("正在校验数据行并生成导入预览…");
+    try {
+      const nextPreview = await executeImportPreview({
+        csvText,
+        mapping,
+        existingEntries,
+        dataset: info?.dataset,
+      });
+      setPreview(nextPreview);
+      setStep(3);
+      const counts = summarizePreviewCounts(nextPreview);
+      setLiveMessage(
+        `预览已生成：可导入 ${counts.importableCount} 笔待确认，失败 ${counts.failureCount} 行，将跳过 ${counts.duplicateCount} 条重复`,
+      );
+    } catch (e) {
+      const msg = formatImporterError(e);
+      setError(msg);
+      setLiveMessage(`生成预览失败：${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleCommit = async () => {
+    if (!preview || busy) return;
+    setBusy(true);
+    setError("");
+    setLiveMessage("正在将预览批次提交至待确认队列…");
+    try {
+      const nextResult = await executeImportCommit({
+        preview,
+        dataset: info?.dataset,
+      });
+      setResult(nextResult);
+      setStep(4);
+      setLiveMessage(
+        `导入已提交：新增 ${nextResult.imported} 笔待确认，已跳过 ${nextResult.duplicates} 条重复`,
+      );
+      onImported?.(nextResult);
+    } catch (e) {
+      const msg = formatImporterError(e);
+      setError(msg);
+      setLiveMessage(`提交导入失败：${msg}`);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const mappingInvalid = step === 2 && validateMappingSelection(mapping) != null;
+  const noDraftsToCommit = step === 3 && (!preview || preview.drafts.length === 0);
+
+  return (
+    <Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
+      <DialogContent
+        className="flex max-h-[min(780px,calc(100vh-2rem))] w-full flex-col gap-0 overflow-hidden p-0 sm:max-w-3xl"
+        data-testid="import-wizard-dialog"
+      >
+        <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="import-wizard-live">
+          {liveMessage}
+        </div>
+
+        <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
+          <DialogTitle className="text-base font-semibold">导入 CSV 账单</DialogTitle>
+          <DialogDescription className="text-xs">
+            四步核对流程：选文件 → 列映射 → 预览 → 提交结果。导入的账全部进入待确认队列，不会直接计入合计。
+          </DialogDescription>
+        </DialogHeader>
+
+        {/* 四步进度导航条 */}
+        <nav aria-label="导入步骤" className="shrink-0 border-b bg-muted/15 px-5 py-2.5">
+          <ol className="flex flex-wrap items-center gap-2 text-xs">
+            {STEP_LABELS.map((item, idx) => {
+              const active = step === item.step;
+              const completed = step > item.step;
+              return (
+                <li
+                  key={item.step}
+                  aria-current={active ? "step" : undefined}
+                  className={cn(
+                    "flex items-center gap-1.5",
+                    active ? "font-semibold text-foreground" : completed ? "text-positive" : "text-muted-foreground",
+                  )}
+                >
+                  <span
+                    className={cn(
+                      "num grid size-5 place-items-center rounded-full border text-[11px]",
+                      active && "border-info bg-info-bg text-info-text",
+                      completed && "border-positive/40 bg-positive-bg text-positive",
+                    )}
+                  >
+                    {item.step}
+                  </span>
+                  <span>{item.label}</span>
+                  {idx < STEP_LABELS.length - 1 && (
+                    <ChevronRight className="size-3 text-muted-foreground" aria-hidden="true" />
+                  )}
+                </li>
+              );
+            })}
+          </ol>
+        </nav>
+
+        {/* 主内容区 */}
+        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+          {error && (
+            <div
+              className="mb-4 flex items-start gap-2 rounded-lg border border-negative/40 bg-negative-bg px-3.5 py-2.5 text-xs text-negative"
+              role="alert"
+              data-testid="import-error-alert"
+            >
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+              <span>{error}</span>
+            </div>
+          )}
+
+          {step === 1 && (
+            <ImportStepFile
+              busy={busy}
+              onSelectFile={handleSelectFile}
+              onUseSampleCsv={handleUseSample}
+            />
+          )}
+
+          {step === 2 && table && (
+            <ImportStepMapping
+              fileName={fileName}
+              fileSizeBytes={fileSizeBytes}
+              table={table}
+              mapping={mapping}
+              onChangeMapping={(next) => {
+                setMapping(next);
+                setError("");
+              }}
+              onResetFile={() => {
+                resetState();
+                setLiveMessage("已返回第 1 步，请重新选择 CSV 文件");
+              }}
+            />
+          )}
+
+          {step === 3 && preview && <ImportStepPreview preview={preview} />}
+
+          {step === 4 && result && (
+            <ImportStepResult
+              result={result}
+              onImportAnother={() => {
+                resetState();
+                setLiveMessage("已重置向导，可继续选择下一个 CSV 文件");
+              }}
+              onGoToPending={() => {
+                const committed = result;
+                resetState();
+                onGoToPending?.(committed);
+              }}
+            />
+          )}
+        </div>
+
+        {/* 底部操作栏（第 4 步动作已收口在结果页内） */}
+        {step !== 4 && (
+          <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-background px-5 py-3 sm:justify-between">
+            <Button
+              type="button"
+              variant="ghost"
+              size="sm"
+              disabled={busy || step === 1}
+              data-testid="import-prev-btn"
+              onClick={() => {
+                setError("");
+                const prev = Math.max(1, step - 1) as Step;
+                setStep(prev);
+                setLiveMessage(`已返回第 ${prev} 步`);
+              }}
+            >
+              <ChevronLeft className="size-4" aria-hidden="true" />
+              上一步
+            </Button>
+
+            <div className="flex items-center gap-2">
+              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+                取消
+              </Button>
+              {step === 2 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || mappingInvalid}
+                  aria-busy={busy}
+                  data-testid="import-generate-preview-btn"
+                  onClick={() => void handleGeneratePreview()}
+                >
+                  {busy && <Clock className="size-3.5" aria-hidden="true" />}
+                  {busy ? "正在生成预览…" : "生成预览"}
+                </Button>
+              )}
+              {step === 3 && (
+                <Button
+                  type="button"
+                  size="sm"
+                  disabled={busy || noDraftsToCommit}
+                  aria-busy={busy}
+                  data-testid="import-commit-btn"
+                  onClick={() => void handleCommit()}
+                >
+                  {busy && <Clock className="size-3.5" aria-hidden="true" />}
+                  {busy ? "正在提交…" : "提交导入（全部入待确认）"}
+                </Button>
+              )}
+            </div>
+          </DialogFooter>
+        )}
+      </DialogContent>
+    </Dialog>
+  );
+}
