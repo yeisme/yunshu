@@ -1,6 +1,21 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Ban, ChartColumnBig, ChevronDown, ChevronUp, ClockAlert, FileUp, ReceiptText, Store, Wallet } from "lucide-react";
-import { Ledger, type EntryRow } from "@/mygo";
+import {
+  AlertCircle,
+  Ban,
+  ChartColumnBig,
+  CheckCircle2,
+  ChevronDown,
+  ChevronUp,
+  ClockAlert,
+  FileUp,
+  PenLine,
+  Plus,
+  ReceiptText,
+  Store,
+  Wallet,
+  X,
+} from "lucide-react";
+import { Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import { useSessionImportedEntries } from "@/lib/import-preview";
@@ -11,7 +26,6 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Section } from "@/components/yunshu/Section";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
-import { EntriesTable } from "@/components/yunshu/EntriesTable";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { ImportWizardDialog } from "@/components/yunshu/import";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -19,21 +33,61 @@ import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import {
+  confirmEntries,
+  deriveAccountOptions,
+  EntryFormSheet,
+  EntryLedgerTable,
+  EntryVoidDialog,
+  generateIdempotencyKey,
+  parseEntryApiError,
+  PendingBatchBar,
+  updateEntry,
+  useMergedEntryRows,
+  voidEntry,
+} from "@/components/yunshu/entry";
+import { cn } from "@/lib/utils";
 
 const PENDING_PREVIEW_COUNT = 3;
 
-/** 账本（本轮只读）：紧凑折叠待确认摘要 + 近 30 天 KPI 与两张对照图 + 全部流水。 */
+interface FeedbackBanner {
+  tone: "success" | "error";
+  text: string;
+  detail?: string;
+}
+
+/** 账本：支持记一笔、行内编辑/作废与待确认队列批量操作，全部经由 internal/app 写接口。 */
 export default function LedgerPage() {
   const { info, version } = useWorkspace();
   const [importOpen, setImportOpen] = useState(false);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [editTarget, setEditTarget] = useState<EntryRow | null>(null);
+  const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
+
   const [pendingExpandSignal, setPendingExpandSignal] = useState(0);
-  const [pendingJumpLive, setPendingJumpLive] = useState("");
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
+  const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
+  const [batchBusy, setBatchBusy] = useState<"confirm" | "reclassify" | "exclude" | null>(null);
+  const [batchProgress, setBatchProgress] = useState("");
+
   const pendingSectionRef = useRef<HTMLDivElement | null>(null);
-  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [drill, setDrill] = useState<{
+    title: string;
+    subtitle: string;
+    body: ReactNode;
+    evidence?: ReactNode;
+    actions?: ReactNode;
+  } | null>(null);
+
   useEffect(() => {
     if (sessionStorage.getItem("yunshu.openImport") === "1") {
       sessionStorage.removeItem("yunshu.openImport");
       setImportOpen(true);
+    }
+    if (sessionStorage.getItem("yunshu.openCreate") === "1") {
+      sessionStorage.removeItem("yunshu.openCreate");
+      setCreateOpen(true);
     }
   }, []);
 
@@ -42,21 +96,202 @@ export default function LedgerPage() {
   const sessionImported = useSessionImportedEntries(info?.dataset);
 
   const rawRows = rows.data?.rows;
-  const list = useMemo(() => {
+  const importedCombined = useMemo(() => {
     const base = rawRows ?? [];
     if (!isPreview() || sessionImported.length === 0) return base;
     const seen = new Set(base.map((r) => r.entry_id));
     return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
   }, [rawRows, sessionImported]);
 
+  const list = useMergedEntryRows(importedCombined, info?.dataset);
+  const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
+
+  const pending = useMemo(() => list.filter((r) => r.status === "pending"), [list]);
+  const pendingIdSet = useMemo(() => new Set(pending.map((r) => r.entry_id)), [pending]);
+
+  // 列表刷新后自动剔除已不再处于 pending 的勾选 ID
+  useEffect(() => {
+    setSelectedPendingIds((prev) => {
+      const next = prev.filter((id) => pendingIdSet.has(id));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [pendingIdSet]);
+
+  const selectedPendingRows = useMemo(
+    () => pending.filter((r) => selectedPendingIds.includes(r.entry_id)),
+    [pending, selectedPendingIds],
+  );
+
+  const reloadLedger = () => {
+    rows.reload();
+    today.reload();
+  };
+
+  const announceResult = (banner: FeedbackBanner) => {
+    setFeedback(banner);
+    setLiveAnnouncement(banner.detail ? `${banner.text} ${banner.detail}` : banner.text);
+  };
+
   const handleGoToPending = () => {
     setImportOpen(false);
     setPendingExpandSignal((n) => n + 1);
-    setPendingJumpLive("已跳转至待确认队列，新导入账目不计入合计");
+    setLiveAnnouncement("已跳转至待确认队列，新导入账目不计入合计");
     setTimeout(() => {
       pendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
       pendingSectionRef.current?.focus();
     }, 60);
+  };
+
+  const handleWriteSuccess = (res: WriteResult, summaryText: string) => {
+    announceResult({
+      tone: "success",
+      text: summaryText,
+      detail: `审计编号 ${res.audit_id}`,
+    });
+    reloadLedger();
+  };
+
+  /** 批量确认：单事务调用 Ledger.confirmEntries（全成功或全回滚），带 expected_revisions 与 idempotency_key。 */
+  const handleBatchConfirm = async () => {
+    if (selectedPendingRows.length === 0 || batchBusy) return;
+    const targets = selectedPendingRows;
+    const totalMinor = targets.reduce((s, r) => s + r.amount_minor, 0);
+    setBatchBusy("confirm");
+    setBatchProgress(`正在批量确认 ${targets.length} 笔…`);
+    setFeedback(null);
+
+    const expectedRevisions: Record<string, number> = {};
+    for (const r of targets) expectedRevisions[r.entry_id] = r.revision;
+
+    try {
+      const results = await confirmEntries(
+        targets.map((r) => r.entry_id),
+        {
+          idempotency_key: generateIdempotencyKey("confirm"),
+          expected_revisions: expectedRevisions,
+          reason: "账本待确认队列批量确认",
+        },
+        { dataset: info?.dataset, allRows: list },
+      );
+      setSelectedPendingIds([]);
+      const firstAudit = results[0]?.audit_id ?? "";
+      const lastAudit = results[results.length - 1]?.audit_id ?? "";
+      announceResult({
+        tone: "success",
+        text: `已批量确认 ${results.length} 笔（合计 ${money(totalMinor)}），已计入统计`,
+        detail:
+          results.length > 1
+            ? `已写入 ${results.length} 条连续审计链记录（${firstAudit} … ${lastAudit}）`
+            : `审计编号 ${firstAudit}`,
+      });
+      reloadLedger();
+    } catch (err) {
+      const parsed = parseEntryApiError(err);
+      announceResult({
+        tone: "error",
+        text: `批量确认未提交（已整批回滚）：${parsed.message}`,
+      });
+    } finally {
+      setBatchBusy(null);
+      setBatchProgress("");
+    }
+  };
+
+  /** 批量改分类：逐笔携带 expected_revision 调用 updateEntry，改分类不自动确认。 */
+  const handleBatchReclassify = async (categoryId: string | null) => {
+    if (selectedPendingRows.length === 0 || batchBusy) return;
+    const targets = selectedPendingRows;
+    setBatchBusy("reclassify");
+    setFeedback(null);
+
+    let okCount = 0;
+    const failures: string[] = [];
+    for (let i = 0; i < targets.length; i++) {
+      const row = targets[i]!;
+      setBatchProgress(`正在改分类 ${i + 1}/${targets.length}…`);
+      try {
+        await updateEntry(
+          row.entry_id,
+          {
+            idempotency_key: generateIdempotencyKey("batch_cat"),
+            expected_revision: row.revision,
+            category_id: categoryId ?? "",
+            reason: "待确认队列批量修改分类",
+          },
+          { dataset: info?.dataset, accountOptions, currentRow: row, allRows: list },
+        );
+        okCount += 1;
+      } catch (err) {
+        const parsed = parseEntryApiError(err);
+        failures.push(`${row.merchant_name ?? row.entry_id}：${parsed.message}`);
+      }
+    }
+
+    setBatchBusy(null);
+    setBatchProgress("");
+    setSelectedPendingIds([]);
+    reloadLedger();
+
+    if (failures.length === 0) {
+      announceResult({
+        tone: "success",
+        text: `已为 ${okCount} 笔待确认账目更新分类（仍保持待确认，未自动计入合计）`,
+      });
+    } else {
+      announceResult({
+        tone: "error",
+        text: `批量改分类完成：成功 ${okCount} 笔，失败 ${failures.length} 笔`,
+        detail: failures[0],
+      });
+    }
+  };
+
+  /** 批量排除（作废）：二次确认后逐笔携带 expected_revision 调用 voidEntry，绝不物理删除。 */
+  const handleBatchExclude = async () => {
+    if (selectedPendingRows.length === 0 || batchBusy) return;
+    const targets = selectedPendingRows;
+    setBatchBusy("exclude");
+    setFeedback(null);
+
+    let okCount = 0;
+    const failures: string[] = [];
+    for (let i = 0; i < targets.length; i++) {
+      const row = targets[i]!;
+      setBatchProgress(`正在作废排除 ${i + 1}/${targets.length}…`);
+      try {
+        await voidEntry(
+          row.entry_id,
+          {
+            idempotency_key: generateIdempotencyKey("batch_void"),
+            expected_revision: row.revision,
+            reason: "待确认队列批量排除作废",
+          },
+          { dataset: info?.dataset, currentRow: row, allRows: list },
+        );
+        okCount += 1;
+      } catch (err) {
+        const parsed = parseEntryApiError(err);
+        failures.push(`${row.merchant_name ?? row.entry_id}：${parsed.message}`);
+      }
+    }
+
+    setBatchBusy(null);
+    setBatchProgress("");
+    setSelectedPendingIds([]);
+    reloadLedger();
+
+    if (failures.length === 0) {
+      announceResult({
+        tone: "success",
+        text: `已批量排除（作废）${okCount} 笔账目，记录仍保留在审计日志中`,
+      });
+    } else {
+      announceResult({
+        tone: "error",
+        text: `批量排除完成：成功 ${okCount} 笔，失败 ${failures.length} 笔`,
+        detail: failures[0],
+      });
+    }
   };
 
   if (rows.loading && !rows.data) {
@@ -76,26 +311,42 @@ export default function LedgerPage() {
   if (list.length === 0) {
     return (
       <div className="grid gap-4" data-testid="ledger-page">
+        <div className="sr-only" aria-live="polite" aria-atomic="true">
+          {liveAnnouncement}
+        </div>
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
-          <p className="text-xs text-muted-foreground">导入第一份账单，开始建立自己的账本。</p>
-          <Button type="button" size="sm" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
-            <FileUp className="size-4" aria-hidden="true" />
-            导入 CSV
-          </Button>
+          <p className="text-xs text-muted-foreground">导入第一份账单或手动记一笔，开始建立自己的账本。</p>
+          <div className="flex items-center gap-2">
+            <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
+              <FileUp className="size-4" aria-hidden="true" />
+              导入 CSV
+            </Button>
+            <Button type="button" size="sm" onClick={() => setCreateOpen(true)} data-testid="ledger-create-entry-btn">
+              <Plus className="size-4" aria-hidden="true" />
+              记一笔
+            </Button>
+          </div>
         </div>
         <EmptyState
           variant="no_data"
-          title="还没有账单 · 导入第一份 CSV 建立账本"
-          description="导入 CSV 后先进入待确认队列，确认后才会计入合计。"
-          onAction={() => setImportOpen(true)}
-          actionLabel="导入账单"
+          title="还没有账单 · 导入 CSV 或手动记一笔"
+          description="新记或导入的账目先进入待确认队列，确认后才会计入合计。"
+          onAction={() => setCreateOpen(true)}
+          actionLabel="记一笔"
         />
         <ImportWizardDialog
           open={importOpen}
           onClose={() => setImportOpen(false)}
           existingEntries={list}
-          onImported={() => rows.reload()}
+          onImported={() => reloadLedger()}
           onGoToPending={handleGoToPending}
+        />
+        <EntryFormSheet
+          mode="create"
+          open={createOpen}
+          onClose={() => setCreateOpen(false)}
+          existingRows={list}
+          onSuccess={handleWriteSuccess}
         />
       </div>
     );
@@ -108,25 +359,81 @@ export default function LedgerPage() {
   const daily = dailyWindow(list, sources, asOf, 30, loadedFrom);
   const merchants = merchantCompare(list, sources, asOf, 30, 8, loadedFrom);
   const prevTotal = merchants.prevCovered ? merchants.rows.reduce((s, r) => s + (r.prev_minor ?? 0), 0) : null;
-  const pending = list.filter((r) => r.status === "pending");
-  const excluded = list.filter((r) => r.status === "excluded");
+  const excludedOrVoided = list.filter((r) => r.status === "excluded" || r.status === "voided");
   const sum = (xs: typeof list) => xs.reduce((s, r) => s + r.amount_minor, 0);
 
   return (
-    <div className="grid gap-4" data-testid="ledger-page">
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {pendingJumpLive}
-      </div>
-      {/* 紧凑页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <span className="text-xs text-muted-foreground">待确认账目不计入合计；点击任一行或图表柱查看明细。</span>
-        <Button type="button" size="sm" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
-          <FileUp className="size-4" aria-hidden="true" />
-          导入 CSV
-        </Button>
+    <div
+      className={cn("grid gap-4", selectedPendingRows.length > 0 && "pb-24")}
+      data-testid="ledger-page"
+    >
+      <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="ledger-live-region">
+        {liveAnnouncement}
       </div>
 
-      {/* 默认折叠的待确认摘要：仅前 3 条，确保 KPI 与两张对照图稳居首屏 */}
+      {/* 紧凑页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
+        <span className="text-xs text-muted-foreground">待确认账目不计入合计；支持手动记账、编辑/作废与待确认批量处理。</span>
+        <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setImportOpen(true)}
+            data-testid="ledger-open-import-btn"
+          >
+            <FileUp className="size-4" aria-hidden="true" />
+            导入 CSV
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            onClick={() => setCreateOpen(true)}
+            data-testid="ledger-create-entry-btn"
+          >
+            <Plus className="size-4" aria-hidden="true" />
+            记一笔
+          </Button>
+        </div>
+      </div>
+
+      {/* 写操作结果行内反馈条（遵循 LAYOUT-SYSTEM-V1 §7.6，不用浮动 toast） */}
+      {feedback && (
+        <div
+          role={feedback.tone === "error" ? "alert" : "status"}
+          aria-live={feedback.tone === "error" ? "assertive" : "polite"}
+          data-testid="ledger-feedback-banner"
+          className={cn(
+            "flex items-start justify-between gap-3 rounded-lg border p-3 text-xs",
+            feedback.tone === "success"
+              ? "border-positive/35 bg-positive-bg text-positive"
+              : "border-negative/40 bg-negative-bg text-negative",
+          )}
+        >
+          <div className="flex min-w-0 items-start gap-2">
+            {feedback.tone === "success" ? (
+              <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
+            )}
+            <div className="min-w-0">
+              <p className="font-medium text-foreground">{feedback.text}</p>
+              {feedback.detail && <p className="mt-0.5 text-muted-foreground">{feedback.detail}</p>}
+            </div>
+          </div>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label="关闭操作提示"
+            onClick={() => setFeedback(null)}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
+      {/* 默认折叠的待确认摘要：支持多选 checkbox 与全选，选中后弹出底部浮动批量操作条 */}
       <div
         id="ledger-pending-section"
         ref={pendingSectionRef}
@@ -136,32 +443,69 @@ export default function LedgerPage() {
         <PendingQueue
           rows={pending}
           expandSignal={pendingExpandSignal}
+          selectedIds={selectedPendingIds}
+          onChangeSelectedIds={setSelectedPendingIds}
           onSelectRow={(row) =>
-          setDrill({
-            title: row.merchant_name ?? "未知商户",
-            subtitle: `${row.business_date} · 待确认（不计入合计）`,
-            body: (
-              <div className="flex flex-col gap-3 text-sm">
-                <dl className="grid grid-cols-[auto_1fr] gap-2">
-                  <dt className="text-muted-foreground">金额</dt>
-                  <dd className="num text-right font-medium">{money(row.amount_minor, row.currency)}</dd>
-                  <dt className="text-muted-foreground">分类</dt>
-                  <dd className="text-right">{row.category_name}</dd>
-                  <dt className="text-muted-foreground">待确认原因</dt>
-                  <dd className="text-right text-warning">{pendingReason(row.pending_reason)}</dd>
-                </dl>
-                <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
-                  只读说明：确认、排除或改分类需要一次性 confirmation_token 与 expected_revision（当前第 {row.revision} 版），后端签发草稿票据后方可写入。
+            setDrill({
+              title: row.merchant_name ?? "未知商户",
+              subtitle: `${row.business_date} · 待确认（不计入合计）`,
+              body: (
+                <div className="flex flex-col gap-3 text-sm">
+                  <dl className="grid grid-cols-[auto_1fr] gap-2">
+                    <dt className="text-muted-foreground">金额</dt>
+                    <dd className="num text-right font-medium">{money(row.amount_minor, row.currency)}</dd>
+                    <dt className="text-muted-foreground">分类</dt>
+                    <dd className="text-right">{row.category_name}</dd>
+                    <dt className="text-muted-foreground">账户</dt>
+                    <dd className="text-right">{row.account_name || "—"}</dd>
+                    <dt className="text-muted-foreground">待确认原因</dt>
+                    <dd className="text-right text-warning">{pendingReason(row.pending_reason)}</dd>
+                  </dl>
+                  <p className="rounded-md border border-dashed px-3 py-2 text-xs text-muted-foreground">
+                    勾选待确认条目可在底部一键批量确认，或点击下方按钮编辑、作废该笔账目（当前第 {row.revision} 版）。
+                  </p>
+                </div>
+              ),
+              evidence: (
+                <p className="text-xs text-muted-foreground">
+                  Ledger.Entries · {row.entry_id} · 来源引用 {row.source_ref_count} 条 · 第 {row.revision} 版
                 </p>
-              </div>
-            ),
-            evidence: (
-              <p className="text-xs text-muted-foreground">
-                Ledger.Entries · {row.entry_id} · 来源引用 {row.source_ref_count} 条
-              </p>
-            ),
-          })
-        }
+              ),
+              actions: (
+                <div className="flex w-full items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDrill(null);
+                        setEditTarget(row);
+                      }}
+                    >
+                      <PenLine className="size-3.5" aria-hidden="true" />
+                      编辑
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      onClick={() => {
+                        setDrill(null);
+                        setVoidTarget(row);
+                      }}
+                    >
+                      <Ban className="size-3.5 text-negative" aria-hidden="true" />
+                      作废
+                    </Button>
+                  </div>
+                  <Button type="button" size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                    关闭
+                  </Button>
+                </div>
+              ),
+            })
+          }
         />
       </div>
 
@@ -169,7 +513,7 @@ export default function LedgerPage() {
         <KpiCell
           className="border-b sm:col-span-2 xl:col-span-1 xl:border-r xl:border-b-0"
           label="近 30 天已确认"
-          icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
+          icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={money(daily.total)}
           badge={
             prevTotal != null && prevTotal > 0 ? (
@@ -187,19 +531,19 @@ export default function LedgerPage() {
         <KpiCell
           className="border-b sm:border-r sm:border-b-0"
           label="待确认"
-          icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden />}
+          icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={`${pending.length}`}
           unit="笔"
           conclusion={pending.length ? `${money(sum(pending))} 不计入合计` : "没有要处理的"}
-          footnote="确认后才进合计；点表格或待确认行看原因"
+          footnote="勾选可批量确认；确认后才进合计"
         />
         <KpiCell
-          label="不计入"
-          icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden />}
-          value={`${excluded.length}`}
+          label="不计入 / 已作废"
+          icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+          value={`${excludedOrVoided.length}`}
           unit="笔"
-          conclusion={excluded.length ? `${money(sum(excluded))} 永远不进合计` : "没有被排除的账"}
-          footnote="重复、非个人、手动排除；划线显示，不删除"
+          conclusion={excludedOrVoided.length ? `${money(sum(excludedOrVoided))} 永远不进合计` : "没有被排除或作废的账"}
+          footnote="重复、排除或作废；保留审计记录，不物理删除"
         />
       </KpiStrip>
 
@@ -281,18 +625,76 @@ export default function LedgerPage() {
         </Section>
       </div>
 
-      <Section title="全部流水" icon={ReceiptText} description="只读：确认、标不计入、改分类需要后端的 expected_revision 与审计；↑↓ 在行间移动，Enter 看详情">
-        <EntriesTable rows={list} pageSize={50} />
+      <Section
+        title="全部流水"
+        icon={ReceiptText}
+        description="悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
+      >
+        <EntryLedgerTable
+          rows={list}
+          pageSize={50}
+          onEdit={(row) => setEditTarget(row)}
+          onVoid={(row) => setVoidTarget(row)}
+          onCreateClick={() => setCreateOpen(true)}
+        />
       </Section>
+
+      {/* 底部浮动待确认批量操作条 */}
+      <PendingBatchBar
+        selectedRows={selectedPendingRows}
+        busyAction={batchBusy}
+        progressText={batchProgress}
+        onBatchConfirm={() => void handleBatchConfirm()}
+        onBatchReclassify={(catId) => void handleBatchReclassify(catId)}
+        onBatchExclude={() => void handleBatchExclude()}
+        onClearSelection={() => setSelectedPendingIds([])}
+      />
+
+      {/* 记一笔抽屉 */}
+      <EntryFormSheet
+        mode="create"
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        existingRows={list}
+        onSuccess={handleWriteSuccess}
+      />
+
+      {/* 编辑账目抽屉 */}
+      <EntryFormSheet
+        mode="edit"
+        open={editTarget != null}
+        entry={editTarget}
+        onClose={() => setEditTarget(null)}
+        existingRows={list}
+        onSuccess={handleWriteSuccess}
+        onRefreshRequested={reloadLedger}
+      />
+
+      {/* 作废二次确认弹窗 */}
+      <EntryVoidDialog
+        open={voidTarget != null}
+        entry={voidTarget}
+        allRows={list}
+        onClose={() => setVoidTarget(null)}
+        onVoided={handleWriteSuccess}
+        onRefreshRequested={reloadLedger}
+      />
 
       <ImportWizardDialog
         open={importOpen}
         onClose={() => setImportOpen(false)}
         existingEntries={list}
-        onImported={() => rows.reload()}
+        onImported={() => reloadLedger()}
         onGoToPending={handleGoToPending}
       />
-      <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>
+      <ChartDetailSheet
+        open={drill != null}
+        onClose={() => setDrill(null)}
+        title={drill?.title ?? ""}
+        subtitle={drill?.subtitle}
+        evidence={drill?.evidence}
+        actions={drill?.actions}
+      >
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>
     </div>
@@ -306,25 +708,31 @@ const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
   { key: "duplicate_candidate", label: "疑似重复" },
 ];
 
-/** 默认折叠的待确认摘要：首屏只展前 3 条；展开态提供按原因筛选下拉与 aria-live 播报（UI-BEAUTY-V1 §B Ledger）。 */
+/** 默认折叠的待确认摘要：支持每行 checkbox 与全选，选中后弹出底部浮动批量操作条。 */
 function PendingQueue({
   rows,
   expandSignal = 0,
+  selectedIds,
+  onChangeSelectedIds,
   onSelectRow,
 }: {
   rows: EntryRow[];
   expandSignal?: number;
+  selectedIds: string[];
+  onChangeSelectedIds: (next: string[]) => void;
   onSelectRow: (row: EntryRow) => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [reasonFilter, setReasonFilter] = useState<string>("all");
+  const selectAllRef = useRef<HTMLInputElement | null>(null);
+
   useEffect(() => {
     if (expandSignal > 0) {
       setExpanded(true);
       setReasonFilter("all");
     }
   }, [expandSignal]);
-  if (!rows.length) return null;
+
   const total = rows.reduce((sum, row) => sum + row.amount_minor, 0);
   const countByKey = rows.reduce<Record<string, number>>((acc, row) => {
     const key = row.pending_reason ?? "other";
@@ -347,6 +755,38 @@ function PendingQueue({
   const canToggle = rows.length > PENDING_PREVIEW_COUNT;
   const activeOptionLabel = filterOptions.find((o) => o.key === reasonFilter)?.label ?? "全部原因";
 
+  const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
+  const visibleSelectedCount = visible.filter((r) => selectedSet.has(r.entry_id)).length;
+  const allVisibleSelected = visible.length > 0 && visibleSelectedCount === visible.length;
+  const someVisibleSelected = visibleSelectedCount > 0 && !allVisibleSelected;
+
+  useEffect(() => {
+    if (selectAllRef.current) {
+      selectAllRef.current.indeterminate = someVisibleSelected;
+    }
+  }, [someVisibleSelected]);
+
+  if (!rows.length) return null;
+
+  const toggleOne = (entryId: string) => {
+    if (selectedSet.has(entryId)) {
+      onChangeSelectedIds(selectedIds.filter((id) => id !== entryId));
+    } else {
+      onChangeSelectedIds([...selectedIds, entryId]);
+    }
+  };
+
+  const toggleAllVisible = () => {
+    const visibleIds = visible.map((r) => r.entry_id);
+    if (allVisibleSelected) {
+      const drop = new Set(visibleIds);
+      onChangeSelectedIds(selectedIds.filter((id) => !drop.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...visibleIds]);
+      onChangeSelectedIds([...merged]);
+    }
+  };
+
   const reasonCounts = rows.reduce<Record<string, number>>((acc, row) => {
     const label = pendingReason(row.pending_reason);
     acc[label] = (acc[label] ?? 0) + 1;
@@ -358,35 +798,50 @@ function PendingQueue({
     <Section
       title={`待确认队列（${rows.length} 笔）`}
       icon={ClockAlert}
-      description={`合计 ${money(total)}，不计入本月与近 30 天统计 · 点按单行查看待确认原因`}
+      description={`合计 ${money(total)}，不计入本月与近 30 天统计 · 勾选多笔可批量确认、改分类或排除`}
       action={
-        canToggle ? (
-          <Button
-            size="sm"
-            variant="outline"
-            aria-expanded={expanded}
-            aria-controls="ledger-pending-list"
-            data-testid="toggle-pending-queue"
-            onClick={() =>
-              setExpanded((v) => {
-                if (v) setReasonFilter("all");
-                return !v;
-              })
-            }
-          >
-            {expanded ? (
-              <>
-                <ChevronUp className="size-4" aria-hidden />
-                收起待确认队列
-              </>
-            ) : (
-              <>
-                <ChevronDown className="size-4" aria-hidden />
-                展开 {rows.length} 笔待确认
-              </>
-            )}
-          </Button>
-        ) : undefined
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40">
+            <input
+              ref={selectAllRef}
+              type="checkbox"
+              checked={allVisibleSelected}
+              onChange={toggleAllVisible}
+              aria-label={`全选当前显示的 ${visible.length} 笔待确认账目`}
+              data-testid="pending-select-all"
+              className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring"
+            />
+            <span>全选（{visible.length}）</span>
+          </label>
+          {canToggle && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              aria-expanded={expanded}
+              aria-controls="ledger-pending-list"
+              data-testid="toggle-pending-queue"
+              onClick={() =>
+                setExpanded((v) => {
+                  if (v) setReasonFilter("all");
+                  return !v;
+                })
+              }
+            >
+              {expanded ? (
+                <>
+                  <ChevronUp className="size-4" aria-hidden="true" />
+                  收起待确认队列
+                </>
+              ) : (
+                <>
+                  <ChevronDown className="size-4" aria-hidden="true" />
+                  展开 {rows.length} 笔待确认
+                </>
+              )}
+            </Button>
+          )}
+        </div>
       }
       contentClassName="flex flex-col gap-2"
     >
@@ -442,36 +897,63 @@ function PendingQueue({
         {visible.length === 0 ? (
           <div className="flex items-center justify-between gap-3 py-4 text-xs text-muted-foreground">
             <span>「{activeOptionLabel}」下暂无待确认账目。</span>
-            <Button size="sm" variant="outline" onClick={() => setReasonFilter("all")}>
+            <Button type="button" size="sm" variant="outline" onClick={() => setReasonFilter("all")}>
               查看全部原因
             </Button>
           </div>
         ) : (
-          visible.map((row) => (
-            <button
-              type="button"
-              key={row.entry_id}
-              onClick={() => onSelectRow(row)}
-              className="today-entry-row flex min-h-11 w-full flex-wrap items-center gap-2.5 px-1.5 py-2 text-left"
-            >
-              <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
-              <div className="min-w-36 flex-1">
-                <div className="flex items-center gap-2">
-                  <span className="truncate text-sm font-medium">{row.merchant_name ?? "未知商户"}</span>
-                  <StatusBadge status="pending" reason={row.pending_reason} compact />
-                </div>
-                <p className="num mt-0.5 text-xs text-muted-foreground">
-                  {mmdd(row.business_date)} · {row.category_name} · {pendingReason(row.pending_reason)}
-                </p>
+          visible.map((row) => {
+            const checked = selectedSet.has(row.entry_id);
+            const label = row.merchant_name ?? "未知商户";
+            return (
+              <div
+                key={row.entry_id}
+                data-testid={`pending-row-${row.entry_id}`}
+                data-selected={checked ? "true" : undefined}
+                className={cn(
+                  "today-entry-row flex min-h-11 w-full items-center gap-2 px-1.5 py-1.5",
+                  checked && "bg-muted/40",
+                )}
+              >
+                <label className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-muted/60">
+                  <input
+                    type="checkbox"
+                    checked={checked}
+                    onChange={() => toggleOne(row.entry_id)}
+                    aria-label={`选择待确认账目 ${label} ${money(row.amount_minor, row.currency)}`}
+                    data-testid={`pending-checkbox-${row.entry_id}`}
+                    className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring"
+                  />
+                </label>
+                <button
+                  type="button"
+                  onClick={() => onSelectRow(row)}
+                  className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-2.5 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
+                  <div className="min-w-36 flex-1">
+                    <div className="flex items-center gap-2">
+                      <span className="truncate text-sm font-medium">{label}</span>
+                      <StatusBadge status="pending" reason={row.pending_reason} compact />
+                    </div>
+                    <p className="num mt-0.5 text-xs text-muted-foreground">
+                      {mmdd(row.business_date)} · {row.category_name} · {pendingReason(row.pending_reason)}
+                    </p>
+                  </div>
+                  <span className="num text-sm font-medium text-muted-foreground">
+                    {money(row.amount_minor, row.currency)}
+                  </span>
+                </button>
               </div>
-              <span className="num text-sm font-medium text-muted-foreground">{money(row.amount_minor, row.currency)}</span>
-            </button>
-          ))
+            );
+          })
         )}
       </div>
       {canToggle && !expanded && (
         <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
-          <span className="num">当前仅显示前 {PENDING_PREVIEW_COUNT} 笔摘要，其余 {rows.length - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。</span>
+          <span className="num">
+            当前仅显示前 {PENDING_PREVIEW_COUNT} 笔摘要，其余 {rows.length - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。
+          </span>
         </div>
       )}
     </Section>

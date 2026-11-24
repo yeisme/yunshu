@@ -8,6 +8,7 @@ import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { EntryFormSheet, useMergedEntryRows } from "@/components/yunshu/entry";
 import { TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
@@ -716,9 +717,11 @@ function RecentEntries({
 function TodayToolbar({
   asOf,
   timezone,
+  onCreateEntry,
 }: {
   asOf?: string;
   timezone?: string;
+  onCreateEntry: () => void;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-3">
@@ -727,6 +730,7 @@ function TodayToolbar({
       </span>
       <div className="flex items-center gap-2">
         <Button
+          type="button"
           size="sm"
           variant="outline"
           onClick={() => {
@@ -734,11 +738,11 @@ function TodayToolbar({
             location.hash = "/ledger";
           }}
         >
-          <FileUp className="size-4" aria-hidden />
+          <FileUp className="size-4" aria-hidden="true" />
           导入 CSV
         </Button>
-        <Button size="sm" onClick={() => (location.hash = "/ledger")}>
-          <Wallet className="size-4" aria-hidden />
+        <Button type="button" size="sm" onClick={onCreateEntry} data-testid="today-create-entry-btn">
+          <Wallet className="size-4" aria-hidden="true" />
           记一笔
         </Button>
       </div>
@@ -750,6 +754,8 @@ export default function TodayPage() {
   const { info, version, setDataset } = useWorkspace();
   const today = useGo(() => LedgerEnvelope.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [createFeedback, setCreateFeedback] = useState("");
   const [detail, setDetail] = useState<{
     title: string;
     subtitle?: string;
@@ -766,7 +772,13 @@ export default function TodayPage() {
   const error = screen?.error?.message ?? today.error?.message ?? null;
   const coverage = screen?.coverage ?? { covered_days: 0, missing_ranges: [], sources: [] };
   const reducedMotion = usePrefersReducedMotion();
-  const allEntries = entries.data?.rows ?? [];
+  const allEntries = useMergedEntryRows(entries.data?.rows ?? [], info?.dataset);
+  const recentRows = useMemo(() => {
+    const base = data?.recent_entries ?? [];
+    const seen = new Set(base.map((r) => r.entry_id));
+    const added = allEntries.filter((r) => !seen.has(r.entry_id));
+    return [...added, ...base];
+  }, [data?.recent_entries, allEntries]);
   const onboarding = deriveTodayOnboarding({
     dataset: info?.dataset,
     todayState: state,
@@ -876,7 +888,23 @@ export default function TodayPage() {
 
   return (
     <div className="today-page grid gap-4" data-testid="today-workbench" data-state={state}>
-      <TodayToolbar asOf={asOf} timezone={screen?.timezone} />
+      <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="today-live-region">
+        {createFeedback}
+      </div>
+      <TodayToolbar asOf={asOf} timezone={screen?.timezone} onCreateEntry={() => setCreateOpen(true)} />
+      {createFeedback && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="today-create-feedback"
+          className="flex items-center justify-between gap-2 rounded-lg border border-positive/35 bg-positive-bg px-3 py-2 text-xs text-positive"
+        >
+          <span className="font-medium text-foreground">{createFeedback}</span>
+          <Button type="button" size="xs" variant="ghost" onClick={() => setCreateFeedback("")}>
+            知道了
+          </Button>
+        </div>
+      )}
       {onboarding.visible ? (
         <TodayOnboarding
           model={onboarding}
@@ -912,7 +940,7 @@ export default function TodayPage() {
               onSelectDate={openDayDetail}
             />
           </section>
-          <RecentEntries rows={data?.recent_entries ?? []} state={state} onSelect={openEntryDetail} />
+          <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
         </div>
         <aside className="today-side !gap-0 min-w-0 divide-y divide-border/80 min-[900px]:border-l min-[900px]:border-border/80 min-[900px]:pl-6">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
@@ -920,6 +948,17 @@ export default function TodayPage() {
           <PendingQueuePanel pending={data?.pending ?? null} state={state} onSelect={openEntryDetail} />
         </aside>
       </div>
+      <EntryFormSheet
+        mode="create"
+        open={createOpen}
+        onClose={() => setCreateOpen(false)}
+        existingRows={allEntries}
+        onSuccess={(_res, summary) => {
+          setCreateFeedback(summary);
+          today.reload();
+          entries.reload();
+        }}
+      />
       <ChartDetailSheet
         open={detail != null}
         onClose={() => setDetail(null)}
