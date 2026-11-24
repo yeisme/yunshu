@@ -16,3 +16,4 @@ dist/
 *.tmp
 .DS_Store
 .firecrawl/
+.metadata_never_index
