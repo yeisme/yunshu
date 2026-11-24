@@ -1,0 +1,41 @@
+-- App use-case layer schema extension (T-yunshu-v61-s1-app-layer).
+-- Installed idempotently alongside schema v6 (preserving schema_version=6
+-- compatibility with existing v6 tests such as TestVentureMigrationV6Idempotent).
+
+CREATE TABLE IF NOT EXISTS changelog (
+    seq INTEGER PRIMARY KEY AUTOINCREMENT,
+    change_id TEXT NOT NULL UNIQUE CHECK (change_id GLOB 'chg_?*'),
+    entity_type TEXT NOT NULL CHECK (length(trim(entity_type)) > 0),
+    entity_id TEXT NOT NULL CHECK (length(trim(entity_id)) > 0),
+    op TEXT NOT NULL CHECK (op IN ('create','update','void','confirm','status_change')),
+    revision INTEGER NOT NULL CHECK (revision > 0),
+    payload_json TEXT NOT NULL CHECK (json_valid(payload_json)),
+    audit_id TEXT NOT NULL REFERENCES audit_events(audit_id),
+    idempotency_key TEXT NOT NULL CHECK (length(trim(idempotency_key)) > 0),
+    actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+    entrypoint TEXT NOT NULL CHECK (entrypoint IN ('native','webview','cli','mcp','import','scheduler','ui')),
+    occurred_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_changelog_entity ON changelog(entity_type, entity_id, seq);
+CREATE INDEX IF NOT EXISTS idx_changelog_occurred ON changelog(occurred_at);
+CREATE INDEX IF NOT EXISTS idx_changelog_audit ON changelog(audit_id);
+
+CREATE TRIGGER IF NOT EXISTS changelog_no_update BEFORE UPDATE ON changelog
+BEGIN SELECT RAISE(ABORT, 'changelog is immutable'); END;
+
+CREATE TRIGGER IF NOT EXISTS changelog_no_delete BEFORE DELETE ON changelog
+BEGIN SELECT RAISE(ABORT, 'changelog is immutable'); END;
+
+CREATE TABLE IF NOT EXISTS app_idempotency (
+    action TEXT NOT NULL CHECK (length(trim(action)) > 0),
+    idempotency_key TEXT NOT NULL CHECK (length(trim(idempotency_key)) > 0),
+    actor_id TEXT NOT NULL CHECK (length(trim(actor_id)) > 0),
+    entrypoint TEXT NOT NULL CHECK (entrypoint IN ('native','webview','cli','mcp','import','scheduler','ui')),
+    input_hash TEXT NOT NULL CHECK (length(trim(input_hash)) > 0),
+    result_json TEXT NOT NULL CHECK (json_valid(result_json)),
+    created_at TEXT NOT NULL,
+    PRIMARY KEY (action, idempotency_key)
+);
+
+CREATE INDEX IF NOT EXISTS idx_app_idempotency_created ON app_idempotency(created_at);

@@ -1,0 +1,43 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"testing"
+)
+
+func TestAppSchemaVoidedStatusTriggersAndTables(t *testing.T) {
+	s := testStore(t)
+	importCSV(t, s, "date,amount,merchant,status\n2026-11-20,50.00,app商户,confirmed\n")
+	es, err := s.Entries()
+	if err != nil || len(es) != 1 {
+		t.Fatalf("entries=%v err=%v", es, err)
+	}
+	id := es[0].EntryID
+
+	// 1. Physical delete on ledger_entries is forbidden by DB trigger.
+	rejectsSQL(t, s.db, `DELETE FROM ledger_entries WHERE entry_id=?`, id)
+
+	// 2. Setting status='voided' without voided_at in ledger_entry_metadata is rejected.
+	rejectsSQL(t, s.db, `UPDATE ledger_entries SET status='voided', pending_reason=NULL WHERE entry_id=?`, id)
+
+	// 3. Setting voided_at in metadata + status='voided' inside WithTx succeeds atomically.
+	if err := s.WithTx(context.Background(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`UPDATE ledger_entry_metadata SET voided_at='2026-11-24T10:00:00+08:00', revision=revision+1 WHERE entry_id=?`, id); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`UPDATE ledger_entries SET status='voided', pending_reason=NULL WHERE entry_id=?`, id)
+		return err
+	}); err != nil {
+		t.Fatalf("WithTx void failed: %v", err)
+	}
+
+	// 4. Verify app tables exist and schema_version remains compatible at v6.
+	v, err := readSchemaVersion(s.db)
+	if err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency')`, 2)
+	checkCount(t, s, `SELECT count(*) FROM ledger_entries WHERE status='voided'`, 1)
+	assertFKClean(t, s.db)
+}

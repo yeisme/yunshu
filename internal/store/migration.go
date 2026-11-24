@@ -20,6 +20,18 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if v == schemaVersion {
+		installed, err := hasAppSchema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !installed {
+			if err = ensureAppSchema(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = checkSQLite(ctx, tx); err != nil {
+				return false, err
+			}
+		}
 		return true, tx.Commit()
 	}
 	if v < 0 || v > schemaVersion {
@@ -91,7 +103,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = migrateV3(ctx, tx); err != nil {
 			return err
 		}
-		_, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4+"\n"+schemaV5+"\n"+migrationV5+"\n"+schemaV6+"\n"+migrationV6)
+		if _, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4+"\n"+schemaV5+"\n"+migrationV5+"\n"+schemaV6+"\n"+migrationV6); err != nil {
+			return err
+		}
+		err = ensureAppSchema(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -101,7 +116,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 	case 4:
 		_, err = tx.ExecContext(ctx, schemaV5+"\n"+migrationV5)
 	case 5:
-		_, err = tx.ExecContext(ctx, schemaV6+"\n"+migrationV6)
+		if _, err = tx.ExecContext(ctx, schemaV6+"\n"+migrationV6); err != nil {
+			return err
+		}
+		err = ensureAppSchema(ctx, tx)
 	}
 	if err != nil {
 		return err

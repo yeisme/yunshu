@@ -293,6 +293,33 @@ export interface EntryRow {
   revision: number;
 }
 
+export interface EntrySnapshot {
+  entry_id: string;
+  occurred_at: string;
+  business_date: string;
+  amount_minor: number;
+  currency: string;
+  direction: string;
+  account_id: string;
+  category_id: string | null;
+  merchant_name: string | null;
+  note: string | null;
+  status: string;
+  pending_reason: string | null;
+  confirmed_at: string | null;
+  excluded_reason: string | null;
+  voided_at: string | null;
+  void_reason: string | null;
+  dedupe_key: string;
+  import_batch_id: string | null;
+  lineage_id: string;
+  external_ref: string | null;
+  source_id: string;
+  revision: number;
+  source_refs: string[];
+  updated_at: string | null;
+}
+
 export interface EnvelopeBalancePayload {
   request_id: string;
   state: string;
@@ -1036,6 +1063,46 @@ export interface WorkspaceInfo {
   platform: string;
 }
 
+export interface WriteRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  expected_revisions?: Record<string, number>;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  occurred_at?: string;
+  amount_minor?: number;
+  currency?: string;
+  direction?: string;
+  is_refund?: boolean;
+  account_id?: string;
+  category_id?: string;
+  merchant_name?: string;
+  note?: string;
+  status?: string;
+  pending_reason?: string;
+  external_ref?: string;
+}
+
+export interface WriteResult {
+  entry_id: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  entry: EntrySnapshot;
+}
+
 // ---- Services ----
 
 /** Ventures exposes Venture P&L CRUD, subject linking, and P&L calculations to the frontend. */
@@ -1079,6 +1146,16 @@ export const Ledger = {
    * means not comparable — no percentage is ever produced against nothing.
    */
   compare: bind<[], Comparison>("Ledger.Compare", () => []),
+  /**
+   * ConfirmEntries atomically confirms one or more pending entries in a single
+   * SQLite transaction (all-or-nothing), chaining one audit event per entry.
+   */
+  confirmEntries: bind<[string[], WriteRequest], WriteResult[]>("Ledger.ConfirmEntries", (entryIDs: string[], req: WriteRequest) => [entryIDs, req]),
+  /**
+   * CreateEntry creates a new pending ledger entry with idempotency, audit chain,
+   * and changelog written atomically in a single SQLite transaction.
+   */
+  createEntry: bind<[WriteRequest], WriteResult>("Ledger.CreateEntry", (req: WriteRequest) => [req]),
   /** DailyExpense is aggregation §4: every day of the month as observed|no_record|future|unavailable. */
   dailyExpense: bind<[], DailyPoint[]>("Ledger.DailyExpense", () => []),
   /**
@@ -1097,6 +1174,16 @@ export const Ledger = {
   pendingQueue: bind<[], PendingQueue>("Ledger.PendingQueue", () => []),
   /** Today is GET /ui/today (ui-contract §2): one call for everything the today page shows. */
   today: bind<[], TodayScreen>("Ledger.Today", () => []),
+  /**
+   * UpdateEntry edits an existing non-voided entry using optimistic revision locking
+   * and records before/after snapshot hashes in the audit chain.
+   */
+  updateEntry: bind<[string, WriteRequest], WriteResult>("Ledger.UpdateEntry", (entryID: string, req: WriteRequest) => [entryID, req]),
+  /**
+   * VoidEntry marks an entry as status="voided" with voided_at (never physical delete)
+   * and appends an immutable audit event and changelog entry in the same transaction.
+   */
+  voidEntry: bind<[string, WriteRequest], WriteResult>("Ledger.VoidEntry", (entryID: string, req: WriteRequest) => [entryID, req]),
   /** WeeklyExpense is aggregation §5 for every Monday-based week touching the current month. */
   weeklyExpense: bind<[], WeekPoint[]>("Ledger.WeeklyExpense", () => []),
 } as const;

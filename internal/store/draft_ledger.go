@@ -184,7 +184,7 @@ func ledgerDraftTarget(tx *sql.Tx, p LedgerDraftPayload, now time.Time) (ledgerT
 	var duplicate bool
 	// A matching fingerprint is normally just a candidate. For this automatic
 	// proposal path, refuse the exact account/time match and route it to a human.
-	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE match_fingerprint=? AND account_id=? AND occurred_at_epoch_ms=? AND status<>'excluded')`, matchFingerprint(e), p.AccountID, at.UnixMilli()).Scan(&duplicate); err != nil {
+	if err = tx.QueryRow(`SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE match_fingerprint=? AND account_id=? AND occurred_at_epoch_ms=? AND status NOT IN ('excluded','voided'))`, matchFingerprint(e), p.AccountID, at.UnixMilli()).Scan(&duplicate); err != nil {
 		return target, err
 	}
 	if duplicate {
