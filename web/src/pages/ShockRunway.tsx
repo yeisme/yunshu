@@ -4,7 +4,6 @@ import {
   Check,
   ChevronRight,
   Clock,
-  FlaskConical,
   Info,
   RotateCcw,
   Scissors,
@@ -52,7 +51,7 @@ type DrillState = {
  * 绝不修改账本、订阅或目标；真实数据缺失时诚实展示空态，不伪造数字。
  */
 export default function ShockRunwayPage() {
-  const { info, version, setDataset } = useWorkspace();
+  const { version, setDataset } = useWorkspace();
   const [incomeStopMonths, setIncomeStopMonths] = useState(0);
   const [oneOffYuan, setOneOffYuan] = useState(0);
   const [fixedCostPct, setFixedCostPct] = useState(0);
@@ -132,8 +131,6 @@ export default function ShockRunwayPage() {
       setFixedCostPct(15);
     }
   };
-
-  const isDemoScope = info?.dataset === "demo" || (env?.data_scope.includes("dataset=demo") ?? false);
 
   if (loading && !env) {
     return (
@@ -283,22 +280,10 @@ export default function ShockRunwayPage() {
   const isZeroShock = incomeStopMonths === 0 && oneOffYuan === 0 && fixedCostPct === 0;
 
   return (
-    <div className="flex flex-col gap-4" data-testid="shock-runway-page">
-      {/* 顶部精简工具行（唯一 h1 归属顶栏，此处用 h2 + 紧凑演示胶囊 + 场景预设，不挤占首屏） */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <h2 className="text-base font-semibold">现金流跑道试算</h2>
-          {isDemoScope && (
-            <span
-              className="inline-flex h-6 items-center gap-1.5 rounded-full border border-warning/40 bg-[var(--state-warning-bg)] px-2.5 text-xs font-medium text-warning"
-              role="status"
-              data-testid="shock-demo-banner"
-            >
-              <FlaskConical className="size-3.5 shrink-0" aria-hidden />
-              演示数据 · 估算非真实账户
-            </span>
-          )}
-        </div>
+    <div className="flex flex-col gap-3" data-testid="shock-runway-page">
+      {/* 顶部精简预设行（唯一 h1 与演示胶囊收敛在 App 顶栏，确保 1100px 窄屏首屏看见滑杆与 24 月走势图） */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
+        <h2 className="text-sm font-semibold text-foreground">场景预设</h2>
         <div className="flex flex-wrap items-center gap-2">
           <Button
             size="sm"
@@ -336,9 +321,10 @@ export default function ShockRunwayPage() {
         </div>
       </div>
 
-      {/* 四张核心 KPI 卡：跑道月数 / 见底日期 / 月缺口 / 可动用资产（aria-live 播报试算结果变化） */}
-      <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4" aria-live="polite" aria-atomic="false">
+      {/* 四张核心 KPI 卡：紧凑内边距（p-4），在 1100px 与 1440px 下把滑杆与走势图保留在首屏 */}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4" aria-live="polite" aria-atomic="false">
         <KpiCard
+          className="gap-2 p-4"
           label="现金流跑道"
           icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}
@@ -370,6 +356,7 @@ export default function ShockRunwayPage() {
         />
 
         <KpiCard
+          className="gap-2 p-4"
           label="预计见底日期"
           icon={<CalendarClock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={res.depletion_date ?? "24 月内无"}
@@ -393,6 +380,7 @@ export default function ShockRunwayPage() {
         />
 
         <KpiCard
+          className="gap-2 p-4"
           label="月缺口"
           icon={<TrendingDown className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(res.monthly_gap_minor)}
@@ -423,6 +411,7 @@ export default function ShockRunwayPage() {
         />
 
         <KpiCard
+          className="gap-2 p-4"
           label="冲击后可动用资产"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(res.liquid_minor, "CNY", { whole: true })}

@@ -56,11 +56,13 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, charg
       <div className="grid grid-cols-[var(--label-w)_1fr] items-end gap-3 text-xs text-muted-foreground">
         <span className="pl-1">订阅 · 周期</span>
         <div className="relative h-5" aria-hidden>
-          {months.map((m) => (
-            <span key={m} className="num absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${x(m)}%` }}>
-              {m.slice(5, 7) === "01" ? `${m.slice(0, 4)} · 1 月` : `${+m.slice(5, 7)} 月`}
-            </span>
-          ))}
+          {months
+            .filter((m) => Math.abs(x(m) - x(asOf)) >= 5)
+            .map((m) => (
+              <span key={m} className="num absolute -translate-x-1/2 whitespace-nowrap" style={{ left: `${x(m)}%` }}>
+                {m.slice(5, 7) === "01" ? `${m.slice(0, 4)} · 1 月` : `${+m.slice(5, 7)} 月`}
+              </span>
+            ))}
         </div>
       </div>
       <div className="relative">

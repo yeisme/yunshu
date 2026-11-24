@@ -38,6 +38,8 @@ export interface FreshnessRow {
   tier: FreshTier;
   /** 水位 0–1：越满越新 */
   level: number;
+  /** 覆盖滞后等显式覆盖文案（优先于 TIER_TEXT[tier]） */
+  tier_label?: string;
   /** 后端给的状态（active / stale / failed / never_succeeded / observed） */
   status: string;
   /** 覆盖到哪天、离今天还差几天（只有账单来源有） */
@@ -61,10 +63,23 @@ export function ledgerFreshness(sources: Source[], asOf: string): FreshnessRow[]
     const p = SOURCE_POLICY[s.source_type] ?? DEFAULT_POLICY;
     const threshold = p.cycle_days + p.grace_days;
     const age = s.last_success_at ? Math.max(0, days(s.last_success_at, asOf)) : null;
+    const gapDays = s.coverage_end ? Math.max(0, dayDiff(s.coverage_end, asOf.slice(0, 10))) : 0;
+    const isCoverageLag = s.status === "stale" || gapDays > 0;
+    const tier: FreshTier = s.status === "failed" || isCoverageLag ? "stale" : tierOf(age, threshold);
+    const computedLevel = isCoverageLag ? Math.min(0.45, level(age, threshold)) : level(age, threshold);
     return {
-      key: s.source_id, name: s.name, kind_label: s.source_type.toUpperCase(), last_at: s.last_success_at, age_days: age, threshold_days: threshold, threshold_why: p.why,
-      tier: s.status === "failed" ? "stale" : tierOf(age, threshold), level: level(age, threshold), status: s.status,
-      coverage: { start: s.coverage_start, end: s.coverage_end, gap_days: s.coverage_end ? Math.max(0, dayDiff(s.coverage_end, asOf.slice(0, 10))) : 0 },
+      key: s.source_id,
+      name: s.name,
+      kind_label: s.source_type.toUpperCase(),
+      last_at: s.last_success_at,
+      age_days: age,
+      threshold_days: threshold,
+      threshold_why: p.why,
+      tier,
+      level: computedLevel,
+      tier_label: s.status === "failed" ? "失败" : isCoverageLag ? "覆盖滞后" : undefined,
+      status: s.status,
+      coverage: { start: s.coverage_start, end: s.coverage_end, gap_days: gapDays },
     };
   });
   const connected = new Set(sources.map((s) => s.name));

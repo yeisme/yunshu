@@ -1,9 +1,10 @@
 import { useState, type ReactNode } from "react";
 import { Building2, ChartLine, ChartNoAxesCombined, HeartPulse, Landmark, Plug, TriangleAlert, Wallet } from "lucide-react";
 import { BalanceSheet, type HealthMetrics, type Indicator } from "@/mygo";
-import { useGo } from "@/lib/go";
+import { useGo, useWorkspace } from "@/lib/go";
 import { money, percent } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { KpiCard } from "@/components/yunshu/KpiCard";
@@ -11,11 +12,10 @@ import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { HealthGauge, type Tier } from "@/components/yunshu/HealthGauge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
-import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
+import { LoadError } from "@/components/yunshu/EmptyState";
 import { NetWorthChart } from "@/components/yunshu/charts/NetWorthChart";
 import { AllocationCompare } from "@/components/yunshu/charts/BalanceCharts";
 import { Section } from "@/components/yunshu/Section";
-import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 
 const CLASS_LABEL: Record<string, string> = { cash: "现金类", fixed_income: "固收", equity: "权益", mixed: "混合", locked: "锁定", self_use: "自用" };
@@ -25,7 +25,8 @@ const LIAB_LABEL: Record<string, string> = { credit_card: "信用卡", bnpl: "�
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
 export default function AssetsLiabilitiesPage() {
-  const sheet = useGo(() => BalanceSheet.snapshot(), []);
+  const { version } = useWorkspace();
+  const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   if (sheet.loading && !sheet.data) return <div className="grid gap-4"><Skeleton className="h-36" /><Skeleton className="h-80" /></div>;
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
@@ -38,31 +39,37 @@ export default function AssetsLiabilitiesPage() {
     s.health.map((h) => ({ label: h.label, date: h.key === "now" ? undefined : h.d, value: pick(h.metrics, key).value, tier: pick(h.metrics, key).tier as Tier }));
   const staleAssets = s.assets.filter((x) => x.valuation_status === "stale");
   return (
-    <div className="grid gap-4">
-      <DemoDataBanner marker="演示数据 · 非真实" />
-      {staleAssets.length > 0 && (
-        <EmptyState
-          variant="stale"
-          layout="banner"
-          title={`${staleAssets.map((x) => `${x.name}的估值是 ${x.valuation_at?.slice(5) ?? "?"} 的（过期 ${x.stale_days} 天）`).join("；")}`}
-          description="净值和健康指标里这些项按最后一次估值算；没有新对账单就不猜，导入后自动刷新。"
-          actionLabel="看来源"
-          onAction={() => (location.hash = "/settings")}
-        />
-      )}
+    <div className="grid gap-4" data-testid="balance-page">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
           label="净值"
-          icon={<Landmark className="size-4" strokeWidth={1.75} />}
+          icon={<Landmark className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(now.net_worth_minor, "CNY", { whole: true })}
           badge={<DeltaBadge state={ch.delta_minor >= 0 ? "up" : "down"} ratio={ch.delta_minor / first.nw_minor} upIsGood />}
           conclusion={`近 12 个月：结余 ${money(ch.savings_minor, "CNY", { whole: true, sign: true })} · 市值 ${money(ch.market_minor, "CNY", { whole: true, sign: true })}`}
           footnote={`折旧 ${money(-ch.depreciation_minor, "CNY", { whole: true })} · 资产 − 负债，自用资产计入净值`}
         />
-        <KpiCard label="资产" icon={<Wallet className="size-4" strokeWidth={1.75} />} value={money(now.assets_minor, "CNY", { whole: true })} conclusion={`其中可随时动用 ${money(now.liquid_minor, "CNY", { whole: true })}`} footnote="每项都标估值来源与时间" />
+        <KpiCard
+          label="资产"
+          icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
+          value={money(now.assets_minor, "CNY", { whole: true })}
+          badge={
+            staleAssets.length > 0 ? (
+              <Badge variant="outline" className="border-warning/50 text-warning">
+                {staleAssets.length} 项估值过期
+              </Badge>
+            ) : undefined
+          }
+          conclusion={`其中可随时动用 ${money(now.liquid_minor, "CNY", { whole: true })}`}
+          footnote={
+            staleAssets.length > 0
+              ? `${staleAssets.map((x) => `${x.name}过期 ${x.stale_days} 天`).join("、")}，按最后一次估值算`
+              : "每项都标估值来源与时间"
+          }
+        />
         <KpiCard
           label="负债"
-          icon={<Building2 className="size-4" strokeWidth={1.75} />}
+          icon={<Building2 className="size-4" strokeWidth={1.75} aria-hidden />}
           value={money(now.liabilities_minor, "CNY", { whole: true })}
           badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
           conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
@@ -70,18 +77,92 @@ export default function AssetsLiabilitiesPage() {
         />
         <KpiCard
           label="四项健康指标"
-          icon={<HeartPulse className="size-4" strokeWidth={1.75} />}
+          icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden />}
           value={now.worst === "green" ? "全绿" : now.worst === "yellow" ? "有黄" : "有红"}
           conclusion={`买车后 ${s.health[1]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"}`}
-          footnote={s.data_note}
+          footnote="按当前优先级推演，不含收益与市值变动"
         />
       </div>
       <div className="grid gap-4 xl:grid-cols-3">
-        <Section className="xl:col-span-2" title="净值曲线" icon={ChartLine} description="资产按类别叠在 0 上方，负债画在下方；空心点 = 那个月末有估值缺项（悬停看是哪一项）">
-          <button type="button" className="block w-full text-left" onClick={() => { const point = s.net_worth_series.at(-1); const prev = s.net_worth_series.at(-2); setDrill({ title: `净值快照 · ${point?.d ?? "未知月份"}`, subtitle: "资产负债快照与环比归因", body: point ? <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm"><dt>净值</dt><dd className="num text-right">{money(point.nw_minor)}</dd><dt>资产</dt><dd className="num text-right">{money(point.assets_minor)}</dd><dt>负债</dt><dd className="num text-right">{money(point.liabilities_minor)}</dd><dt>环比</dt><dd className="num text-right">{prev ? money(point.nw_minor - prev.nw_minor, "CNY", { sign: true }) : "无数据"}</dd></dl> : <p className="text-sm text-muted-foreground">无数据</p>, evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot · {point?.flags?.length ? point.flags.join("、") : "来源快照"}</p> }); }}><NetWorthChart points={s.net_worth_series} /></button>
+        <Section
+          className="xl:col-span-2"
+          title="净值曲线"
+          icon={ChartLine}
+          description="资产按类别叠在 0 上方，负债画在下方；空心点 = 那个月末有估值缺项（悬停看是哪一项）"
+          action={
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                const point = s.net_worth_series.at(-1);
+                const prev = s.net_worth_series.at(-2);
+                setDrill({
+                  title: `净值快照 · ${point?.d ?? "未知月份"}`,
+                  subtitle: "资产负债快照与环比归因",
+                  body: point ? (
+                    <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+                      <dt>净值</dt>
+                      <dd className="num text-right">{money(point.nw_minor)}</dd>
+                      <dt>资产</dt>
+                      <dd className="num text-right">{money(point.assets_minor)}</dd>
+                      <dt>负债</dt>
+                      <dd className="num text-right">{money(point.liabilities_minor)}</dd>
+                      <dt>环比</dt>
+                      <dd className="num text-right">{prev ? money(point.nw_minor - prev.nw_minor, "CNY", { sign: true }) : "无数据"}</dd>
+                    </dl>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">无数据</p>
+                  ),
+                  evidence: (
+                    <p className="text-xs text-muted-foreground">
+                      BalanceSheet.Snapshot · {point?.flags?.length ? point.flags.join("、") : "来源快照"}
+                    </p>
+                  ),
+                });
+              }}
+            >
+              看快照
+            </Button>
+          }
+        >
+          <NetWorthChart points={s.net_worth_series} />
         </Section>
-        <Section title="资产构成 · 现在 vs 12 个月前" icon={ChartNoAxesCombined} description="粗条现在、细条 12 个月前；右侧是变化额与占比变化（自用资产按摊销余额，不是二手价）">
-          <button type="button" className="block w-full text-left" onClick={() => { const asset = s.assets[0]; setDrill({ title: `资产估值 · ${asset?.name ?? "未知资产"}`, subtitle: "估值来源与新鲜度", body: asset ? <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm"><dt>估值</dt><dd className="num text-right">{money(asset.market_value_minor)}</dd><dt>来源</dt><dd className="text-right">{asset.valuation_source}</dd><dt>时间</dt><dd className="num text-right">{asset.valuation_at ?? "无数据"}</dd><dt>过期</dt><dd className="text-right">{asset.stale_days == null ? "无数据" : `${asset.stale_days} 天`}</dd></dl> : <p className="text-sm text-muted-foreground">无数据</p>, evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot.assets</p> }); }}><AllocationCompare series={s.net_worth_series} /></button>
+        <Section
+          title="资产构成 · 现在 vs 12 个月前"
+          icon={ChartNoAxesCombined}
+          description="粗条现在、细条 12 个月前；右侧是变化额与占比变化（自用资产按摊销余额，不是二手价）"
+          action={
+            <Button
+              size="xs"
+              variant="ghost"
+              onClick={() => {
+                const asset = s.assets[0];
+                setDrill({
+                  title: `资产估值 · ${asset?.name ?? "未知资产"}`,
+                  subtitle: "估值来源与新鲜度",
+                  body: asset ? (
+                    <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+                      <dt>估值</dt>
+                      <dd className="num text-right">{money(asset.market_value_minor)}</dd>
+                      <dt>来源</dt>
+                      <dd className="text-right">{asset.valuation_source}</dd>
+                      <dt>时间</dt>
+                      <dd className="num text-right">{asset.valuation_at ?? "无数据"}</dd>
+                      <dt>过期</dt>
+                      <dd className="text-right">{asset.stale_days == null ? "无数据" : `${asset.stale_days} 天`}</dd>
+                    </dl>
+                  ) : (
+                    <p className="text-sm text-muted-foreground">无数据</p>
+                  ),
+                  evidence: <p className="text-xs text-muted-foreground">BalanceSheet.Snapshot.assets</p>,
+                });
+              }}
+            >
+              看估值
+            </Button>
+          }
+        >
+          <AllocationCompare series={s.net_worth_series} />
         </Section>
       </div>
       <Section

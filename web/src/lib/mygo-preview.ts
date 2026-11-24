@@ -2,7 +2,8 @@
 // 应用里每个调用都走 window.mygo → Go；这里回放的是同一批 Go 服务真实跑出的响应（go run . snapshot），
 // 不是手写数据。界面会在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
-import type { BalanceSheetScreen, EntriesPage, GoalsScreen, ShockInput, TodayScreen } from "@/mygo";
+import type { BalanceSheetScreen, CoordinateInput, EntriesPage, GoalsScreen, ShockInput, TodayScreen } from "@/mygo";
+import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
@@ -111,6 +112,31 @@ export async function installPreviewRuntime(): Promise<void> {
       if (env.error || !env.data) throw new Error(env.error?.message ?? "shock preview failed");
       return env.data;
     },
+    "PlannerEnvelope.Coordinate": ([input]) =>
+      previewCoordinateEnvelope(input as CoordinateInput, {
+        goals: snap["Planner.Goals"] as unknown as GoalsScreen,
+        balance: snap["BalanceSheet.Snapshot"] as unknown as BalanceSheetScreen,
+      }),
+    "Planner.Coordinate": ([input]) => {
+      const env = previewCoordinateEnvelope(input as CoordinateInput, {
+        goals: snap["Planner.Goals"] as unknown as GoalsScreen,
+        balance: snap["BalanceSheet.Snapshot"] as unknown as BalanceSheetScreen,
+      });
+      if (env.error || !env.data) throw new Error(env.error?.message ?? "coordinate preview failed");
+      return env.data;
+    },
+    "Ventures.ListVentures": () => [],
+    "Ventures.VenturePnLAll": ([from, to]) => ({
+      from: String(from ?? ""),
+      to: String(to ?? ""),
+      currency: "CNY",
+      total_revenue_minor: 0,
+      total_cost_minor: 0,
+      total_net_minor: 0,
+      paid_back_count: 0,
+      venture_count: 0,
+      items: [],
+    }),
   };
   const callWith = (method: string, args: unknown[]) =>
     new Promise((resolve, reject) => {

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { Ban, ChartColumnBig, ChevronDown, ChevronUp, ClockAlert, FileUp, FlaskConical, ReceiptText, Store, Wallet } from "lucide-react";
+import { Ban, ChartColumnBig, ChevronDown, ChevronUp, ClockAlert, FileUp, ReceiptText, Store, Wallet } from "lucide-react";
 import { Ledger, type EntryRow } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
@@ -22,7 +22,7 @@ const PENDING_PREVIEW_COUNT = 3;
 
 /** 账本（本轮只读）：紧凑折叠待确认摘要 + 近 30 天 KPI 与两张对照图 + 全部流水。 */
 export default function LedgerPage() {
-  const { info, version } = useWorkspace();
+  const { version } = useWorkspace();
   const [importOpen, setImportOpen] = useState(false);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   useEffect(() => {
@@ -34,7 +34,6 @@ export default function LedgerPage() {
 
   const rows = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const today = useGo(() => Ledger.today(), [version]);
-  const isDemo = info?.dataset === "demo";
 
   if (rows.loading && !rows.data) {
     return (
@@ -86,21 +85,9 @@ export default function LedgerPage() {
 
   return (
     <div className="grid gap-4" data-testid="ledger-page">
-      {/* 紧凑页顶工具条（唯一 h1 在 App 顶栏，演示标记单次出现不堆叠全宽横幅） */}
+      {/* 紧凑页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="text-xs text-muted-foreground">待确认账目不计入合计；点击任一行或图表柱查看明细。</span>
-          {isDemo && (
-            <span
-              className="inline-flex h-6 items-center gap-1.5 rounded-full border border-warning/40 bg-[var(--state-warning-bg)] px-2.5 text-xs font-medium text-warning"
-              role="status"
-              data-testid="demo-data-banner"
-            >
-              <FlaskConical className="size-3.5 shrink-0" aria-hidden />
-              演示数据 · 非真实
-            </span>
-          )}
-        </div>
+        <span className="text-xs text-muted-foreground">待确认账目不计入合计；点击任一行或图表柱查看明细。</span>
         <Button size="sm" onClick={() => setImportOpen(true)}>
           <FileUp className="size-4" aria-hidden />
           导入 CSV
@@ -271,6 +258,12 @@ function PendingQueue({ rows, onSelectRow }: { rows: EntryRow[]; onSelectRow: (r
   const total = rows.reduce((sum, row) => sum + row.amount_minor, 0);
   const visible = expanded ? rows : rows.slice(0, PENDING_PREVIEW_COUNT);
   const canToggle = rows.length > PENDING_PREVIEW_COUNT;
+  const reasonCounts = rows.reduce<Record<string, number>>((acc, row) => {
+    const label = pendingReason(row.pending_reason);
+    acc[label] = (acc[label] ?? 0) + 1;
+    return acc;
+  }, {});
+  const reasonSummary = Object.entries(reasonCounts).sort((a, b) => b[1] - a[1]);
 
   return (
     <Section
@@ -308,7 +301,20 @@ function PendingQueue({ rows, onSelectRow }: { rows: EntryRow[]; onSelectRow: (r
           ? `已展开全部 ${rows.length} 笔待确认账目，合计 ${money(total)}`
           : `已收起待确认队列，当前显示前 ${visible.length} 笔，共 ${rows.length} 笔`}
       </div>
-      <div id="ledger-pending-list" className="divide-y divide-border/70">
+      {expanded && reasonSummary.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border bg-muted/30 px-3 py-1.5 text-xs text-muted-foreground">
+          <span className="font-medium text-foreground">按原因分布：</span>
+          {reasonSummary.map(([label, count]) => (
+            <span key={label} className="num">
+              {label} {count} 笔
+            </span>
+          ))}
+        </div>
+      )}
+      <div
+        id="ledger-pending-list"
+        className={expanded ? "max-h-[420px] divide-y divide-border/70 overflow-y-auto pr-1" : "divide-y divide-border/70"}
+      >
         {visible.map((row) => (
           <button
             type="button"

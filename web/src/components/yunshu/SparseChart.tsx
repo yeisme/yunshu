@@ -96,6 +96,8 @@ export interface SparsePoint {
   note?: string;
   /** 强调（当前月/本周） */
   highlight?: boolean;
+  /** 部分来源滞后（非全来源缺口）：以弱琥珀标示，区别于全缺口斜线 */
+  partialLag?: boolean;
 }
 
 export interface SparseChartProps {
@@ -210,10 +212,18 @@ export function SparseChart({
     );
   }
 
-  const max = Math.max(1, reference?.value ?? 0, ...points.map((p) => (live(p) ? (p.value ?? 0) : 0)));
-  const peak = Math.max(0, ...points.map((p) => (live(p) ? (p.value ?? 0) : 0)));
+  const observedVals = points
+    .filter((p) => live(p) && p.value != null && (p.value ?? 0) > 0)
+    .map((p) => p.value ?? 0)
+    .sort((a, b) => a - b);
+  const peak = observedVals.length > 0 ? observedVals[observedVals.length - 1]! : 0;
+  const p90 = observedVals.length >= 4 ? observedVals[Math.floor((observedVals.length - 1) * 0.9)]! : 0;
+  // 异常峰值截断（UI-BEAUTY-V1 / Audit V2 #2）：单日峰值 > 3×p90 时压低比例尺并画断口 + 柱顶标金额
+  const hasOutlierPeak = p90 > 0 && peak > p90 * 3;
+  const scaleCap = hasOutlierPeak ? Math.max(p90 * 2.4, reference?.value ?? 0) : Math.max(1, reference?.value ?? 0, peak);
   const maxKey = points.find((p) => live(p) && (p.value ?? 0) === peak)?.key ?? null;
   const shown = (p: SparsePoint) => live(p) && p.value != null && (valueLabels === "all" || (valueLabels === "max" && p.key === maxKey));
+  const hasPartialLag = points.some((p) => p.partialLag);
   // 量每根柱分到多宽：12px 数字约 6.8px/字，放不下就换紧凑标签，避免相邻标签压在一起
   const gridRef = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(0);
@@ -267,9 +277,11 @@ export function SparseChart({
           style={{ height, gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
         >
           {points.map((p, i) => {
-            const h = p.value != null && live(p) ? Math.max(4, (p.value / max) * PLOT) : 0;
+            const isOutlier = hasOutlierPeak && live(p) && (p.value ?? 0) > scaleCap;
+            const h = p.value != null && live(p) ? (isOutlier ? PLOT : Math.max(5, Math.min(PLOT, (p.value / scaleCap) * PLOT))) : 0;
             const share = shareBase && p.value != null && p.value / shareBase >= 0.5 ? Math.round((p.value / shareBase) * 1000) / 10 : null;
-            const full = `${p.label} · ${STATE_TEXT[p.state]}${p.value != null ? ` · ${format(p.value)}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+            const full = `${p.label} · ${STATE_TEXT[p.state]}${p.partialLag ? "（部分来源滞后）" : ""}${p.value != null ? ` · ${format(p.value)}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+            const showPeakCallout = compactBars && shown(p) && p.key === maxKey && p.value != null;
             return (
               <div
                 key={p.key}
@@ -281,11 +293,23 @@ export function SparseChart({
                 onKeyDown={(e) => onKey(e, i, p)}
                 className={cn(
                   "group relative flex h-full min-w-0 flex-col items-center justify-end rounded-sm",
+                  p.partialLag && p.state !== "gap" && "bg-[color-mix(in_oklab,var(--state-warning)_10%,transparent)]",
                   onSelectPoint && "cursor-pointer hover:bg-muted/40",
                 )}
                 title={full}
                 aria-label={onSelectPoint ? `${full}，点击查看明细` : full}
               >
+                {showPeakCallout && (
+                  <span
+                    className={cn(
+                      "num pointer-events-none absolute top-0 z-10 rounded bg-background/95 px-1 text-[11px] leading-4 font-semibold whitespace-nowrap text-foreground",
+                      i > points.length * 0.7 ? "right-0" : "left-0",
+                    )}
+                  >
+                    {compactFormat ? compactFormat(p.value ?? 0) : format(p.value ?? 0)}
+                    {isOutlier ? " ↗" : ""}
+                  </span>
+                )}
                 {!compactBars && (
                   <span className="mb-1 flex flex-col items-center text-xs leading-tight whitespace-nowrap">
                     {shown(p) && <span className={cn("num font-medium", p.highlight && "text-[var(--series-accent)]")}>{label(p.value ?? 0)}</span>}
@@ -297,11 +321,18 @@ export function SparseChart({
                 {p.state === "observed" && (
                   <span
                     className={cn(
-                      "block w-full max-w-11 rounded-t-[3px] transition-opacity group-hover:opacity-80",
+                      "relative block w-full max-w-11 overflow-hidden rounded-t-[3px] transition-opacity group-hover:opacity-80",
                       p.highlight ? "bg-[var(--series-accent)]" : "bg-[var(--series-1)]",
                     )}
                     style={{ height: `${h}%` }}
-                  />
+                  >
+                    {isOutlier && (
+                      <span
+                        aria-hidden
+                        className="pointer-events-none absolute inset-x-0 top-2.5 h-1 -rotate-6 bg-background"
+                      />
+                    )}
+                  </span>
                 )}
                 {p.state === "open" && (
                   <span
@@ -335,7 +366,7 @@ export function SparseChart({
         {reference && reference.value > 0 && (
           <div
             className="pointer-events-none absolute inset-x-0 border-t border-dashed border-[var(--series-reference)]"
-            style={{ bottom: `${(reference.value / max) * PLOT}%` }}
+            style={{ bottom: `${Math.min(PLOT, (reference.value / scaleCap) * PLOT)}%` }}
             aria-hidden
           >
             <span className="num absolute -top-2.5 right-0 rounded bg-card px-1 text-xs leading-5 text-[var(--series-reference)]">
@@ -379,7 +410,7 @@ export function SparseChart({
           ))}
         </div>
       )}
-      {(legend || analysis.gapRanges.length > 0) && (
+      {(legend || analysis.gapRanges.length > 0 || hasPartialLag) && (
         <figcaption className="mt-2.5 flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-muted-foreground">
           {legend &&
             LEGEND.filter((l) => present.has(l.state)).map((l) => (
@@ -388,6 +419,18 @@ export function SparseChart({
                 {l.text}
               </span>
             ))}
+          {legend && hasPartialLag && (
+            <span className="inline-flex items-center gap-1.5">
+              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-warning/40 bg-[color-mix(in_oklab,var(--state-warning)_16%,transparent)]" aria-hidden />
+              部分来源滞后（非全缺口）
+            </span>
+          )}
+          {legend && hasOutlierPeak && (
+            <span className="inline-flex items-center gap-1.5">
+              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-border bg-[var(--series-1)]" aria-hidden />
+              单日峰值断口标注
+            </span>
+          )}
           {legend && reference && reference.value > 0 && (
             <span className="inline-flex items-center gap-1.5">
               <i className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]" aria-hidden />

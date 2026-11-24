@@ -57,10 +57,14 @@ const QUICK_SHARES = [2000, 4000, 5000, 6000, 8000, 10000];
 export interface VentureDetailSheetProps {
   pnl: VenturePnl | null;
   onClose: () => void;
+  /** true 表示真实 SQLite 绑定模式（非演示会话） */
+  isRealMode?: boolean;
+  onChangeStatus?: (ventureId: string, status: VentureStatus) => void | Promise<void>;
+  onRecordOutput?: (ventureId: string, month: string, count: number | null) => void | Promise<void>;
 }
 
 /** 事业详情抽屉：复用 ChartDetailSheet，完整呈现四区（大数字 / 月度损益图 / 成本构成 / 关联清单）与挂载操作。 */
-export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
+export function VentureDetailSheet({ pnl, onClose, isRealMode = false, onChangeStatus, onRecordOutput }: VentureDetailSheetProps) {
   const [editingLinkId, setEditingLinkId] = useState<string | null>(null);
   const [editPct, setEditPct] = useState("60");
   const [editError, setEditError] = useState<string | null>(null);
@@ -69,6 +73,7 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
   const [copied, setCopied] = useState(false);
   const [outputEditing, setOutputEditing] = useState(false);
   const [outputDraft, setOutputDraft] = useState("");
+  const [liveMsg, setLiveMsg] = useState("");
 
   const reportText = useMemo(() => (pnl ? formatMonthlyReport(pnl) : ""), [pnl]);
 
@@ -89,6 +94,7 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
       setEditError(res.error);
       return;
     }
+    setLiveMsg(`已将分摊比例更新为 ${pct}%`);
     setEditingLinkId(null);
     setEditError(null);
   };
@@ -97,6 +103,7 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
     try {
       await navigator.clipboard.writeText(reportText);
       setCopied(true);
+      setLiveMsg("已复制事业月报文本");
       setTimeout(() => setCopied(false), 1800);
     } catch {
       setCopied(false);
@@ -121,17 +128,19 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
         title={pnl?.venture.name ?? ""}
         subtitle={
           pnl
-            ? `${VENTURE_KIND_LABEL[pnl.venture.kind]} · 始于 ${pnl.venture.started_on} · 演示数据（本地会话）`
+            ? `${VENTURE_KIND_LABEL[pnl.venture.kind]} · 始于 ${pnl.venture.started_on}${isRealMode ? " · 本地账本" : " · 演示数据"}`
             : undefined
         }
         evidence={
           pnl ? (
             <div className="flex flex-col gap-1.5 text-xs text-muted-foreground">
               <div className="flex flex-wrap items-center gap-2">
-                <span className="inline-flex items-center gap-1 rounded-md bg-[var(--state-warning-bg)] px-1.5 py-0.5 font-medium text-warning">
-                  <FlaskConical className="size-3" aria-hidden />
-                  演示数据
-                </span>
+                {!isRealMode && (
+                  <span className="inline-flex items-center gap-1 rounded-md bg-[var(--state-warning-bg)] px-1.5 py-0.5 font-medium text-warning">
+                    <FlaskConical className="size-3" aria-hidden />
+                    演示数据
+                  </span>
+                )}
                 <span className="font-mono">{pnl.venture.venture_id}</span>
                 <span>· {pnl.links.length} 条关联记录</span>
               </div>
@@ -143,36 +152,24 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
         }
         actions={
           pnl ? (
-            <div className="flex w-full flex-wrap items-center justify-between gap-2">
-              <div className="flex flex-wrap items-center gap-2">
-                <Button size="sm" onClick={() => setAttachOpen(true)}>
-                  <Plus className="size-4" strokeWidth={1.75} aria-hidden />
-                  挂一笔账到事业
-                </Button>
-                <Button size="sm" variant="outline" onClick={() => setReportOpen((v) => !v)}>
-                  <FileText className="size-4" strokeWidth={1.75} aria-hidden />
-                  {reportOpen ? "收起月报" : "月报预览"}
-                </Button>
-              </div>
-              <Select
-                value={pnl.venture.status}
-                onValueChange={(v) => ventureActions.updateVentureStatus(pnl.venture.venture_id, v as VentureStatus)}
-              >
-                <SelectTrigger size="sm" aria-label="切换事业状态">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="active">状态：进行中</SelectItem>
-                  <SelectItem value="paused">状态：已暂停</SelectItem>
-                  <SelectItem value="ended">状态：已结束</SelectItem>
-                </SelectContent>
-              </Select>
+            <div className="flex w-full items-center justify-between gap-2">
+              <Button size="sm" onClick={() => setAttachOpen(true)}>
+                <Plus className="size-4" strokeWidth={1.75} aria-hidden />
+                挂一笔账到事业
+              </Button>
+              <Button size="sm" variant="outline" onClick={() => setReportOpen((v) => !v)}>
+                <FileText className="size-4" strokeWidth={1.75} aria-hidden />
+                {reportOpen ? "收起月报" : "月报预览"}
+              </Button>
             </div>
           ) : undefined
         }
       >
         {pnl && (
           <div className="flex flex-col gap-6">
+            <div className="sr-only" aria-live="polite" aria-atomic="true">
+              {liveMsg}
+            </div>
             {/* 一、顶部大数字：累计净收益 + 回本进度 + 预计回本日期 + 单位经济 */}
             <section aria-label="核心损益指标" className="flex flex-col gap-4">
               <div className="flex flex-wrap items-start justify-between gap-3">
@@ -192,19 +189,39 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
                     {money(pnl.total_net_minor, "CNY", { sign: true })}
                   </div>
                 </div>
-                {statusMeta && (
-                  <Badge
-                    variant="outline"
-                    className={cn(
-                      "rounded-full",
-                      statusMeta.tone === "positive" && "border-positive/30 bg-positive-bg text-positive",
-                      statusMeta.tone === "warning" && "border-warning/30 bg-[var(--state-warning-bg)] text-warning",
-                      statusMeta.tone === "neutral" && "bg-muted text-muted-foreground",
-                    )}
+                <div className="flex items-center gap-2">
+                  {statusMeta && (
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "rounded-full",
+                        statusMeta.tone === "positive" && "border-positive/30 bg-positive-bg text-positive",
+                        statusMeta.tone === "warning" && "border-warning/30 bg-[var(--state-warning-bg)] text-warning",
+                        statusMeta.tone === "neutral" && "bg-muted text-muted-foreground",
+                      )}
+                    >
+                      {statusMeta.label}
+                    </Badge>
+                  )}
+                  <Select
+                    value={pnl.venture.status}
+                    onValueChange={(v) => {
+                      const next = v as VentureStatus;
+                      if (onChangeStatus) void onChangeStatus(pnl.venture.venture_id, next);
+                      else ventureActions.updateVentureStatus(pnl.venture.venture_id, next);
+                      setLiveMsg(`事业状态已切换为 ${VENTURE_STATUS_META[next].label}`);
+                    }}
                   >
-                    {statusMeta.label}
-                  </Badge>
-                )}
+                    <SelectTrigger size="sm" aria-label="切换事业状态" className="h-7 text-xs">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">进行中</SelectItem>
+                      <SelectItem value="paused">已暂停</SelectItem>
+                      <SelectItem value="ended">已结束</SelectItem>
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
 
               <div className="grid grid-cols-2 gap-3 rounded-lg border p-3">
@@ -237,22 +254,29 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
                     预计回本：{pnl.projected_payback_month ?? "暂无法推算"}
                   </span>
                 </div>
-                <div
-                  className="h-2 w-full overflow-hidden rounded-full bg-muted"
-                  role="progressbar"
-                  aria-label="回本进度"
-                  aria-valuemin={0}
-                  aria-valuemax={100}
-                  aria-valuenow={paybackBarPct}
-                >
+                {pnl.payback_ratio == null ? (
                   <div
-                    className={cn(
-                      "h-full rounded-full transition-all",
-                      pnl.paid_back ? "bg-[var(--state-positive)]" : "bg-[var(--series-accent)]",
-                    )}
-                    style={{ width: `${paybackBarPct}%` }}
+                    className="h-2 w-full rounded-full border border-dashed border-muted-foreground/45 bg-transparent"
+                    aria-label="本期成本为 0，回本进度不适用"
                   />
-                </div>
+                ) : (
+                  <div
+                    className="h-2 w-full overflow-hidden rounded-full bg-muted"
+                    role="progressbar"
+                    aria-label="回本进度"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={paybackBarPct}
+                  >
+                    <div
+                      className={cn(
+                        "h-full rounded-full transition-all",
+                        pnl.paid_back ? "bg-[var(--state-positive)]" : "bg-[var(--series-accent)]",
+                      )}
+                      style={{ width: `${paybackBarPct}%` }}
+                    />
+                  </div>
+                )}
                 <p className="text-[11px] text-muted-foreground">{pnl.projected_payback_reason}</p>
               </div>
 
@@ -291,11 +315,10 @@ export function VentureDetailSheet({ pnl, onClose }: VentureDetailSheetProps) {
                       size="xs"
                       onClick={() => {
                         const n = outputDraft.trim() === "" ? null : Number(outputDraft);
-                        ventureActions.setMonthlyOutput(
-                          pnl.venture.venture_id,
-                          pnl.as_of_month,
-                          n != null && Number.isFinite(n) && n > 0 ? Math.floor(n) : null,
-                        );
+                        const val = n != null && Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
+                        if (onRecordOutput) void onRecordOutput(pnl.venture.venture_id, pnl.as_of_month, val);
+                        else ventureActions.setMonthlyOutput(pnl.venture.venture_id, pnl.as_of_month, val);
+                        setLiveMsg(val != null ? `已记录本月产出 ${val} ${pnl.venture.output_unit ?? "期"}` : "已清空本月产出记录");
                         setOutputEditing(false);
                       }}
                     >

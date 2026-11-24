@@ -1,6 +1,6 @@
 import { useMemo, useState, type ReactNode } from "react";
 import {
-  BellRing, CalendarClock, CalendarRange, ChartGantt, CircleCheck, CircleHelp, Hourglass, Info, ListChecks, OctagonAlert, Receipt, Repeat, Rows3, TrendingUp,
+  BellRing, CalendarClock, CalendarRange, ChartGantt, CircleCheck, CircleHelp, Hourglass, ListChecks, OctagonAlert, Receipt, Repeat, Rows3, TrendingUp,
 } from "lucide-react";
 import { Ledger } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
@@ -18,7 +18,6 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
-import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { SubscriptionVentureSection, VentureSubscriptionTags } from "@/components/yunshu/VentureAttributionControl";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
@@ -176,12 +175,11 @@ export default function SubsPage() {
     .slice(0, 6);
 
   return (
-    <div className="grid gap-4">
-      <DemoDataBanner marker="演示数据 · 非真实" />
+    <div className="grid gap-4" data-testid="subs-page">
       <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <KpiCard
-          label="未来 30 天预计扣费"
-          icon={<CalendarClock className="size-4" strokeWidth={1.75} />}
+          label="30 天预计扣费"
+          icon={<CalendarClock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={fcSubs.predicted_minor > 0 ? money(fcSubs.predicted_minor) : "—"}
           unknown={fcSubs.predicted_minor === 0}
           badge={<Badge variant="outline" className="text-muted-foreground">不计入合计</Badge>}
@@ -190,49 +188,45 @@ export default function SubsPage() {
             fcSubs.next ? `最近一笔 ${mmdd(fcSubs.next.date)} ${fcSubs.next.name} ${fcSubs.next.amount_minor == null ? "" : money(fcSubs.next.amount_minor)}` : null,
             fcSubs.manual.length ? `手动续 ${fcSubs.manual.map((m) => `${m.name} ${money(m.amount_minor)}`).join("、")} 另列` : null,
             fcSubs.unknown.length ? `${fcSubs.unknown.join("、")}周期未知，不预计` : null,
-            bills.length ? `另有固定账单 ${money(fcBills.predicted_minor)}${fcBills.variable.length ? ` + ${fcBills.variable.map((v) => v.name).join("、")}金额不定` : ""}` : null,
+            bills.length ? `另有固定账单 ${money(fcBills.predicted_minor)}` : null,
           ].filter(Boolean).join(" · ")}
         />
         <KpiCard
           label="试用将转正"
-          icon={<Hourglass className="size-4" strokeWidth={1.75} />}
+          icon={<Hourglass className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${trials.length}`}
           unit="个"
           badge={trials[0]?.next_renewal_at ? <Badge variant="outline" className="border-info/40 text-info">{relDays(daysBetween(asOf, trials[0].next_renewal_at))}</Badge> : undefined}
           conclusion={trials[0] ? `${trials[0].merchant_name} · ${mmdd(trials[0].next_renewal_at ?? "")} 自动转正` : "没有试用中的订阅"}
-          footnote={trials[0] ? `转正后 ${money(trials[0].price_minor)}/月 · 不要就在 ${mmdd(trials[0].trial_until ?? "")} 前退订${trials[0].declared ? " · 演示" : ""}` : "试用到期日只能由你声明，账本推不出来"}
+          footnote={trials[0] ? `转正后 ${money(trials[0].price_minor)}/月 · 不要就在 ${mmdd(trials[0].trial_until ?? "")} 前退订` : "试用到期日只能由你声明，账本推不出来"}
         />
         <KpiCard
           label="已退订，仍在扣"
-          icon={<OctagonAlert className="size-4" strokeWidth={1.75} />}
+          icon={<OctagonAlert className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${afterCancel.length}`}
           unit="笔"
           badge={afterCancel.length ? <span className="inline-flex h-6 items-center gap-1 rounded-full bg-negative-bg px-2 text-xs font-medium text-negative"><OctagonAlert className="size-3.5" strokeWidth={1.75} aria-hidden />紧急</span> : undefined}
           conclusion={afterCancel[0] ? `${afterCancel[0].s.merchant_name} ${mmdd(afterCancel[0].c.date)} 扣了 ${money(afterCancel[0].c.amount_minor)}` : "没有退订后仍扣费的"}
-          footnote={afterCancel[0] ? `你 ${mmdd(afterCancel[0].s.cancel_effective_at ?? "")} 标了已退订 · 要去核对扣款授权${afterCancel[0].s.declared ? " · 演示" : ""}` : "退订日期由你声明；之后再扣会立刻标红"}
+          footnote={afterCancel[0] ? `你 ${mmdd(afterCancel[0].s.cancel_effective_at ?? "")} 标了已退订 · 要去核对扣款授权` : "退订日期由你声明；之后再扣会立刻标红"}
         />
         <KpiCard
           label="涨价"
-          icon={<TrendingUp className="size-4" strokeWidth={1.75} />}
+          icon={<TrendingUp className="size-4" strokeWidth={1.75} aria-hidden />}
           value={`${ups.length}`}
           unit="项"
           conclusion={ups.length ? `每年多 ${money(yearlyMore)}` : "账本里没有观察到涨价"}
           footnote={
             ups.length
-              ? ups.map(({ s, p }) => `${s.merchant_name} ${mmdd(p.date)} 起 ${money(p.from_minor)} → ${money(p.to_minor)}（+${(((p.to_minor - p.from_minor) / p.from_minor) * 100).toFixed(1)}%）${p.announced ? ` · ${p.source ?? "已通知"}` : ""}`).join(" · ") + (ups.some(({ s }) => s.declared) ? " · 演示" : "")
+              ? ups.map(({ s, p }) => `${s.merchant_name} ${mmdd(p.date)} 起 ${money(p.from_minor)} → ${money(p.to_minor)}（+${(((p.to_minor - p.from_minor) / p.from_minor) * 100).toFixed(1)}%）`).join(" · ")
               : "同一订阅连续两期金额变高才算涨价；变额账单不算"
           }
         />
       </div>
 
-      {(demo || truncated) && (
-        <div className="flex items-start gap-2 rounded-xl border border-dashed px-4 py-3 text-xs text-muted-foreground" role="note">
-          <Info className="mt-0.5 size-4 shrink-0" strokeWidth={1.75} aria-hidden />
-          <span>
-            {demo && "扣费点全部来自账本（Go 的 Ledger.Entries）；试用、退订、手动续费、涨价通知这四类只能由人声明，这里用的是一份演示档案，标「演示」。"}
-            {truncated && " 浏览器预览只回放最近 60 笔，大多数订阅凑不齐两期扣费，周期会显示「未知」；在应用里看完整账本。"}
-          </span>
-        </div>
+      {truncated && (
+        <p className="text-xs text-muted-foreground" role="note">
+          浏览器预览只回放最近 60 笔，部分订阅凑不齐两期扣费，周期会显示「未知」；在桌面端查看完整账本。
+        </p>
       )}
 
       <Section

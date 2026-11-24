@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Check, Clock3, FileUp, FlaskConical, ListChecks, RefreshCw, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, Check, Clock3, FileUp, ListChecks, RefreshCw, Wallet, type LucideIcon } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -282,15 +282,25 @@ function DailySpendPanel({
   points,
   today,
   state,
+  coverage,
   reducedMotion,
   onSelectDate,
 }: {
   points: DailyPoint[];
   today: string;
   state: TodayState;
+  coverage: Coverage;
   reducedMotion: boolean;
   onSelectDate: (date: string, point?: DailyPoint) => void;
 }) {
+  const earliestLagEnd = useMemo(() => {
+    const ends = coverage.sources
+      .map((s) => s.coverage_end)
+      .filter((d): d is string => Boolean(d) && today.length > 0 && d! < today)
+      .sort();
+    return ends[0] ?? null;
+  }, [coverage.sources, today]);
+
   const sparsePoints = useMemo<SparsePoint[]>(
     () =>
       points.map((p) => ({
@@ -300,8 +310,9 @@ function DailySpendPanel({
         value: p.state === "observed" && p.amount_minor != null ? p.amount_minor : null,
         note: p.entry_count > 0 ? `${p.entry_count} 笔已确认` : undefined,
         highlight: p.business_date === today,
+        partialLag: earliestLagEnd != null && p.business_date > earliestLagEnd && p.business_date <= today && p.state !== "unavailable",
       })),
-    [points, today],
+    [points, today, earliestLagEnd],
   );
   const analysis = useMemo(() => analyzeSparseSeries(sparsePoints), [sparsePoints]);
   const lineRows = useMemo<SparkPoint[]>(
@@ -324,12 +335,12 @@ function DailySpendPanel({
     return <p className="py-4 text-xs text-muted-foreground">还没有日支出记录，导入账单后自动生成。</p>;
   }
 
-  // too_sparse / sparse / 有缺口碎片分段：统一使用 SparseChart（柱 + 缺口纹理 + 逐日点击/键盘下钻）
-  if (analysis.tier !== "dense" || analysis.gapCount > 0) {
+  // too_sparse / sparse / 存在缺口或部分来源滞后：使用 SparseChart（含峰值断口标注与逐日点击/键盘下钻）
+  if (analysis.tier !== "dense" || analysis.gapCount > 0 || earliestLagEnd != null) {
     return (
       <SparseChart
         points={sparsePoints}
-        height={136}
+        height={144}
         format={(v) => money(v)}
         compactFormat={(v) => moneyCompact(v)}
         valueLabels="max"
@@ -623,33 +634,19 @@ function RecentEntries({
   );
 }
 
-/** 紧凑工具行（全站唯一 h1 在 App 顶栏，不重复第二个 h1，且演示标记仅出现一次）。 */
+/** 紧凑工具行（全站唯一 h1 与演示胶囊均收敛于 App 顶栏，本页不重复）。 */
 function TodayToolbar({
   asOf,
   timezone,
-  isDemo,
 }: {
   asOf?: string;
   timezone?: string;
-  isDemo: boolean;
 }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-3">
-      <div className="flex flex-wrap items-center gap-2.5">
-        <span className="num text-xs text-muted-foreground">
-          {asOf ? `截至 ${mmdd(asOf)} ${timeHM(asOf)} · ${timezone ?? "Asia/Shanghai"}` : "本地账本"}
-        </span>
-        {isDemo && (
-          <span
-            className="inline-flex h-6 items-center gap-1.5 rounded-full border border-warning/40 bg-[var(--state-warning-bg)] px-2.5 text-xs font-medium text-warning"
-            role="status"
-            data-testid="demo-data-banner"
-          >
-            <FlaskConical className="size-3.5 shrink-0" aria-hidden />
-            演示数据 · 非真实
-          </span>
-        )}
-      </div>
+      <span className="num text-xs text-muted-foreground">
+        {asOf ? `截至 ${mmdd(asOf)} ${timeHM(asOf)} · ${timezone ?? "Asia/Shanghai"}` : "本地账本"}
+      </span>
       <div className="flex items-center gap-2">
         <Button
           size="sm"
@@ -672,7 +669,7 @@ function TodayToolbar({
 }
 
 export default function TodayPage() {
-  const { info, version } = useWorkspace();
+  const { version } = useWorkspace();
   const today = useGo(() => LedgerEnvelope.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const [detail, setDetail] = useState<{
@@ -692,7 +689,14 @@ export default function TodayPage() {
   const coverage = screen?.coverage ?? { covered_days: 0, missing_ranges: [], sources: [] };
   const reducedMotion = usePrefersReducedMotion();
   const allEntries = entries.data?.rows ?? [];
-  const isDemo = info?.dataset === "demo";
+  const todayYmd = asOf?.slice(0, 10) ?? "";
+  const hasFullGap = (data?.daily ?? []).some((p) => p.state === "unavailable");
+  const hasPartialLag = coverage.sources.some((s) => s.coverage_end != null && todayYmd.length > 0 && s.coverage_end < todayYmd);
+  const dailySubtitle = hasFullGap
+    ? "本月已确认按日分布 · 全来源缺口用斜线标示，不补 0 · 点击具体日期查流水"
+    : hasPartialLag
+      ? "本月已确认按日分布 · 部分来源滞后日用弱琥珀标示（其余来源已覆盖）· 点击具体日期查流水"
+      : "本月已确认按日分布 · 点击具体日期查流水";
 
   const openEntryDetail = (row: EntryRow) =>
     setDetail({
@@ -784,7 +788,7 @@ export default function TodayPage() {
 
   return (
     <div className="today-page grid gap-4" data-testid="today-workbench" data-state={state}>
-      <TodayToolbar asOf={asOf} timezone={screen?.timezone} isDemo={isDemo} />
+      <TodayToolbar asOf={asOf} timezone={screen?.timezone} />
       <CoverageSummaryBanner state={state} coverage={coverage} asOf={asOf} error={error} onRetry={today.reload} />
       <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
         <div className="today-main min-w-0 min-[900px]:pr-6">
@@ -797,13 +801,14 @@ export default function TodayPage() {
             <div className="mb-3 flex items-baseline justify-between gap-3">
               <div>
                 <h2 className="text-base font-semibold">日支出</h2>
-                <p className="mt-0.5 text-xs text-muted-foreground">本月已确认按日分布 · 缺口用斜线标示，不补 0 · 点击具体日期查流水</p>
+                <p className="mt-0.5 text-xs text-muted-foreground">{dailySubtitle}</p>
               </div>
             </div>
             <DailySpendPanel
               points={data?.daily ?? []}
-              today={asOf?.slice(0, 10) ?? ""}
+              today={todayYmd}
               state={state}
+              coverage={coverage}
               reducedMotion={reducedMotion}
               onSelectDate={openDayDetail}
             />

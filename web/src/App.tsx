@@ -3,7 +3,6 @@ import { Briefcase, Cpu, Database, FlaskConical, Monitor, Moon, ReceiptText, Rep
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Badge } from "@/components/ui/badge";
 import { useTheme, type ThemeChoice } from "@/lib/theme";
 import { useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
@@ -63,9 +62,9 @@ function ThemeSwitch() {
   const { choice, setChoice } = useTheme();
   return (
     <ToggleGroup type="single" size="sm" variant="outline" value={choice} onValueChange={(v) => v && setChoice(v as ThemeChoice)} aria-label="深浅色">
-      <ToggleGroupItem value="light" aria-label="浅色"><Sun className="size-4" strokeWidth={1.5} /></ToggleGroupItem>
-      <ToggleGroupItem value="system" aria-label="跟随系统"><Monitor className="size-4" strokeWidth={1.5} /></ToggleGroupItem>
-      <ToggleGroupItem value="dark" aria-label="深色"><Moon className="size-4" strokeWidth={1.5} /></ToggleGroupItem>
+      <ToggleGroupItem value="light" aria-label="浅色"><Sun className="size-4" strokeWidth={1.5} aria-hidden /></ToggleGroupItem>
+      <ToggleGroupItem value="system" aria-label="跟随系统"><Monitor className="size-4" strokeWidth={1.5} aria-hidden /></ToggleGroupItem>
+      <ToggleGroupItem value="dark" aria-label="深色"><Moon className="size-4" strokeWidth={1.5} aria-hidden /></ToggleGroupItem>
     </ToggleGroup>
   );
 }
@@ -117,7 +116,7 @@ export default function App() {
                   aria-current={route === n.route ? "page" : undefined}
                   className={cn("flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", NAV_FOCUS, route === n.route && "bg-muted font-medium text-foreground")}
                 >
-                  <n.icon className="size-4" strokeWidth={1.5} />
+                  <n.icon className="size-4" strokeWidth={1.5} aria-hidden />
                   {n.label}
                 </button>
               ))}
@@ -126,27 +125,46 @@ export default function App() {
         </nav>
         <div className="mt-auto flex flex-col gap-2 px-2 text-xs text-muted-foreground">
           <span className="flex items-center gap-1.5">
-            <Cpu className="size-3.5" strokeWidth={1.5} />
+            <Cpu className="size-3.5" strokeWidth={1.5} aria-hidden />
             {preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}
           </span>
           {info && <span className="num">数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)} · {info.timezone}</span>}
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-10 flex min-h-14 flex-wrap items-center gap-x-3 gap-y-2 border-b bg-background/95 px-4 py-2 backdrop-blur md:flex-nowrap md:px-6 md:py-0">
+        <header className="sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur md:px-6">
           <nav className="flex gap-1 md:hidden" aria-label="主导航（窄屏）">
             {NAV.map((n) => (
               <button key={n.route} type="button" onClick={() => go(n.route)} aria-label={n.label} aria-current={route === n.route ? "page" : undefined} className={cn("grid size-8 place-items-center rounded-md text-muted-foreground", NAV_FOCUS, route === n.route && "bg-muted text-foreground")}>
-                <n.icon className="size-4" strokeWidth={1.5} />
+                <n.icon className="size-4" strokeWidth={1.5} aria-hidden />
               </button>
             ))}
           </nav>
-          <div className="hidden min-w-0 flex-col md:flex">
-            <h1 className="text-lg leading-tight font-semibold">{TITLE[route]}</h1>
+          <div className="hidden min-w-0 flex-1 flex-col md:flex">
+            <h1 className="truncate text-lg leading-tight font-semibold">{TITLE[route]}</h1>
             <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
           </div>
-          {preview && <Badge variant="outline" className="hidden text-muted-foreground lg:inline-flex">浏览器预览：回放 Go 服务录下的真实响应</Badge>}
-          <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-2">
+            {info?.dataset === "demo" && (
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <span
+                    tabIndex={0}
+                    role="status"
+                    data-testid="demo-data-banner"
+                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-warning/40 bg-[var(--state-warning-bg)] px-2.5 text-xs font-medium whitespace-nowrap text-warning"
+                  >
+                    <FlaskConical className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden />
+                    演示数据 · 非真实
+                  </span>
+                </TooltipTrigger>
+                <TooltipContent side="bottom" className="max-w-72">
+                  {preview
+                    ? "固定种子演示数据 + 浏览器快照回放（非真实个人账本与工资单）"
+                    : "固定种子生成的演示数据集，仅用于功能预览，与真实本地 SQLite 账本严格隔离"}
+                </TooltipContent>
+              </Tooltip>
+            )}
             <DatasetSwitch />
             <ThemeSwitch />
           </div>

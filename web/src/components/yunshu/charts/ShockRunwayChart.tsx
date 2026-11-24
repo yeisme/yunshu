@@ -124,8 +124,10 @@ export function ShockRunwayChart({
               strokeDasharray="4 4"
               label={{
                 value: `中断结束 (${incomeStopMonths}月)`,
-                position: incomeStopMonths >= 18 ? "insideTopRight" : "insideTopLeft",
-                dy: labelsClose ? 20 : 2,
+                position: labelsClose
+                  ? (incomeStopMonths >= 18 ? "insideBottomRight" : "insideBottomLeft")
+                  : (incomeStopMonths >= 18 ? "insideTopRight" : "insideTopLeft"),
+                dy: labelsClose ? -8 : 2,
                 fill: theme.warning,
                 fontSize: 11,
               }}

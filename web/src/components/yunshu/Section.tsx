@@ -24,15 +24,15 @@ export interface SectionProps {
 export function Section({ title, icon: Icon, description, action, children, className, contentClassName, id }: SectionProps) {
   return (
     <Card className={cn("gap-4", className)} id={id}>
-      <CardHeader className="flex flex-row flex-wrap items-start justify-between gap-x-3 gap-y-2">
-        <div className="flex min-w-0 flex-col gap-1">
+      <CardHeader className="flex flex-row flex-nowrap items-start justify-between gap-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-1">
           <CardTitle className="flex items-center gap-2 text-base font-semibold">
             <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
             {title}
           </CardTitle>
           {description && <CardDescription className="text-xs leading-5">{description}</CardDescription>}
         </div>
-        {action && <div className="flex shrink-0 flex-wrap items-center gap-2">{action}</div>}
+        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
       </CardHeader>
       <CardContent className={contentClassName}>{children}</CardContent>
     </Card>

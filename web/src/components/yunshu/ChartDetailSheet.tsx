@@ -19,18 +19,9 @@ export function ChartDetailSheet({ open, onClose, onClosed, title, subtitle, chi
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   useEffect(() => {
-    const rememberOpener = (event: PointerEvent) => {
-      if (!open && event.target instanceof HTMLElement) openerRef.current = event.target.closest('button, [role=\"button\"], a') ?? event.target;
-    };
-    document.addEventListener('pointerdown', rememberOpener, true);
-    document.addEventListener('click', rememberOpener, true);
-    return () => {
-      document.removeEventListener('pointerdown', rememberOpener, true);
-      document.removeEventListener('click', rememberOpener, true);
-    };
-  }, [open]);
-  useEffect(() => {
-    if (open && !wasOpenRef.current) openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    if (open && !wasOpenRef.current) {
+      openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+    }
     wasOpenRef.current = open;
   }, [open]);
   return (
@@ -40,8 +31,12 @@ export function ChartDetailSheet({ open, onClose, onClosed, title, subtitle, chi
         className={cn("w-full gap-0 sm:max-w-md", className)}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
-          onClose();
-          setTimeout(() => { openerRef.current?.focus(); onClosed?.(); }, 0);
+          const target = openerRef.current;
+          setTimeout(() => {
+            if (target?.isConnected) target.focus();
+            else document.getElementById("main")?.focus();
+            onClosed?.();
+          }, 0);
         }}
       >
         <SheetHeader className="border-b p-6">

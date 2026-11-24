@@ -106,7 +106,7 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
               </div>
               <div className="num text-base font-semibold">{p.value == null ? "—" : format(p.value)}</div>
               <div className={cn("flex items-center gap-1 text-xs font-medium", t.cls)}>
-                <t.icon className="size-3.5" strokeWidth={1.5} />
+                <t.icon className="size-3.5" strokeWidth={1.5} aria-hidden />
                 {t.text}
               </div>
             </div>

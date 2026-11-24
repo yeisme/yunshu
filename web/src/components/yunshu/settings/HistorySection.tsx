@@ -1,11 +1,15 @@
-import { Ban, CircleCheck, ClockAlert, History, PieChart, RefreshCw } from "lucide-react";
+import { useState } from "react";
+import { Ban, ChevronDown, ChevronUp, CircleCheck, ClockAlert, History, PieChart, RefreshCw } from "lucide-react";
 import type { CategoryShare, Comparison, EntryRow, Source } from "@/mygo";
 import { deriveHistory } from "@/lib/derive/settings";
 import { money, mmdd, percent, timeHM, PENDING_REASON } from "@/lib/format";
+import { Button } from "@/components/ui/button";
 import { Section } from "@/components/yunshu/Section";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import { cn } from "@/lib/utils";
+
+const HISTORY_PREVIEW_COUNT = 5;
 
 const KIND = {
   sync: { icon: RefreshCw, cls: "bg-[color-mix(in_oklab,var(--state-info)_14%,transparent)] text-info" },
@@ -14,17 +18,51 @@ const KIND = {
   excluded: { icon: Ban, cls: "bg-muted text-muted-foreground" },
 } as const;
 
-/** 确认历史：每次同步与确认都留痕，撤销也是一条新记录（这一版从账目状态推出，逐条审计日志等后端 audit_event）。 */
+/** 确认历史：默认只展示最近 5 条，支持展开全部与 aria-live 播报（UI-BEAUTY-V1 §B Settings）。 */
 export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]; sources: Source[]; comparison: Comparison | null }) {
-  const { events, older } = deriveHistory(rows, sources, PENDING_REASON, 10);
+  const [expanded, setExpanded] = useState(false);
+  const { events, older } = deriveHistory(rows, sources, PENDING_REASON, 12);
+  const visible = expanded ? events : events.slice(0, HISTORY_PREVIEW_COUNT);
+  const canToggle = events.length > HISTORY_PREVIEW_COUNT;
+
   return (
-    <Section title="确认历史" icon={History} description="每次同步与确认都留痕，撤销也是一条新记录；时间按北京时间">
+    <Section
+      title="确认历史"
+      icon={History}
+      description="每次同步与确认都留痕，撤销也是一条新记录；时间按北京时间"
+      action={
+        canToggle ? (
+          <Button
+            size="xs"
+            variant="outline"
+            aria-expanded={expanded}
+            aria-controls="settings-history-list"
+            onClick={() => setExpanded((v) => !v)}
+          >
+            {expanded ? (
+              <>
+                <ChevronUp className="size-3.5" aria-hidden />
+                收起至最近 5 条
+              </>
+            ) : (
+              <>
+                <ChevronDown className="size-3.5" aria-hidden />
+                展开全部（{events.length}）
+              </>
+            )}
+          </Button>
+        ) : undefined
+      }
+    >
+      <div className="sr-only" aria-live="polite" aria-atomic="true">
+        {expanded ? `已展开全部 ${events.length} 条确认历史` : `当前显示最近 ${visible.length} 条确认历史`}
+      </div>
       {events.length === 0 ? (
         <EmptyState variant="no_data" layout="compact" title="还没有任何同步" description="导入第一份账单后，这里按时间记下每一次同步和确认。" />
       ) : (
-        <ol className="relative flex flex-col">
+        <ol id="settings-history-list" className="relative flex flex-col">
           <span className="absolute top-2 bottom-2 left-[15px] w-px bg-border" aria-hidden />
-          {events.map((e) => {
+          {visible.map((e) => {
             const k = KIND[e.kind];
             return (
               <li key={e.key} className="relative flex gap-3 py-2">
@@ -47,7 +85,13 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
           <li className="relative flex gap-3 py-2 text-xs text-muted-foreground">
             <span className="relative z-10 grid size-8 shrink-0 place-items-center rounded-full border border-dashed bg-card ring-4 ring-card">…</span>
             <span className="self-center">
-              {older > 0 ? `更早的 ${older} 笔在账本里查` : comparison?.state === "not_comparable" ? `${comparison.previous_label.slice(0, 5)} 以前没有任何记录：${comparison.reason}` : "没有更早的记录"}
+              {!expanded && canToggle
+                ? `其余 ${events.length - visible.length} 条已折叠${older > 0 ? `，更早的 ${older} 笔在账本里查` : ""}`
+                : older > 0
+                  ? `更早的 ${older} 笔在账本里查`
+                  : comparison?.state === "not_comparable"
+                    ? `${comparison.previous_label.slice(0, 5)} 以前没有任何记录：${comparison.reason}`
+                    : "没有更早的记录"}
             </span>
           </li>
         </ol>

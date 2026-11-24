@@ -45,8 +45,9 @@ export function VenturePnlChart({ points, outputUnit, height = 220 }: VenturePnl
     ...data.map((d) => Math.max(Math.abs(d.revenue), Math.abs(d.cost))),
     100,
   );
-  // 留出 15% 呼吸空间并对称上下限，确保零轴视觉居中
-  const bound = Math.ceil((maxYuan * 1.15) / 50) * 50;
+  // 留出 15% 呼吸空间并取 100 的偶数倍，保证对称 5 档刻度必含 ¥0 且零轴严格居中
+  const bound = Math.ceil((maxYuan * 1.15) / 200) * 200;
+  const ticks = [-bound, -bound / 2, 0, bound / 2, bound];
 
   return (
     <div className="flex flex-col gap-2">
@@ -56,6 +57,7 @@ export function VenturePnlChart({ points, outputUnit, height = 220 }: VenturePnl
           <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} />
           <YAxis
             domain={[-bound, bound]}
+            ticks={ticks}
             tickLine={false}
             axisLine={false}
             width={56}
