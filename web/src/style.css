@@ -73,7 +73,7 @@
     --destructive: oklch(0.577 0.245 27.325);
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
-    --ring: oklch(0.62 0.19 259);
+    --ring: #0a84ff;
     --chart-1: oklch(0.87 0 0);
     --chart-2: oklch(0.556 0 0);
     --chart-3: oklch(0.439 0 0);
@@ -87,21 +87,21 @@
     --sidebar-accent: oklch(0.97 0 0);
     --sidebar-accent-foreground: oklch(0.205 0 0);
     --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: oklch(0.62 0.19 259);
-    /* design/refs/05 §1 语义色：只做小面积（徽章、图标、数字、细线），必须同时有文字或图标 */
+    --sidebar-ring: #0a84ff;
+    /* design/tokens-v18.md 语义色：只做小面积（徽章、图标、数字、细线），必须同时有文字或图标 */
     --state-positive: #16a34a;
     --state-negative: #dc2626;
     --state-warning: #d97706;
-    --state-info: #2563eb;
+    --state-info: #0a84ff;
     --state-neutral: #71717a;
     --state-success-bg: #f0fdf4;
     --state-danger-bg: #fef2f2;
     --state-warning-bg: #fffbeb;
-    /* refs/05 图表 8 色序列 */
+    /* design/tokens-v18.md 图表序列与统一系统蓝 #0A84FF */
     --series-1: #3f3f46;
     --series-2: #71717a;
     --series-3: #a1a1aa;
-    --series-accent: #2563eb;
+    --series-accent: #0a84ff;
     --series-reference: #0ea5e9;
     --chart-gap: #a1a1aa;
     --chart-zero: #e4e4e7;
@@ -128,12 +128,12 @@
     --destructive: oklch(0.704 0.191 22.216);
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
-    --ring: oklch(0.7 0.16 255);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --ring: #0a84ff;
+    --chart-1: oklch(0.9 0 0);
+    --chart-2: oklch(0.76 0 0);
+    --chart-3: oklch(0.64 0 0);
+    --chart-4: oklch(0.52 0 0);
+    --chart-5: oklch(0.42 0 0);
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: oklch(0.488 0.243 264.376);
@@ -141,11 +141,11 @@
     --sidebar-accent: oklch(0.269 0 0);
     --sidebar-accent-foreground: oklch(0.985 0 0);
     --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: oklch(0.7 0.16 255);
+    --sidebar-ring: #0a84ff;
     --state-positive: #4ade80;
     --state-negative: #f87171;
     --state-warning: #fbbf24;
-    --state-info: #60a5fa;
+    --state-info: #0a84ff;
     --state-neutral: #a1a1aa;
     --state-success-bg: #052e16;
     --state-danger-bg: #450a0a;
@@ -153,7 +153,7 @@
     --series-1: #e4e4e7;
     --series-2: #a1a1aa;
     --series-3: #71717a;
-    --series-accent: #60a5fa;
+    --series-accent: #0a84ff;
     --series-reference: #38bdf8;
     --chart-gap: #a1a1aa;
     --chart-zero: #3f3f46;
@@ -299,10 +299,21 @@
   border-radius: 0.375rem;
   transition: background-color 120ms ease, opacity 120ms ease;
 }
-.today-entry-row:hover,
+.today-entry-row:hover {
+  background: color-mix(in oklab, var(--muted) 65%, transparent);
+}
 .today-entry-row:focus-visible {
   background: color-mix(in oklab, var(--muted) 65%, transparent);
-  outline: none;
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  header.backdrop-blur,
+  [data-slot="sheet-overlay"],
+  [data-slot="dialog-overlay"] {
+    backdrop-filter: none;
+    background-color: var(--popover);
+  }
 }
 @media (max-width: 899px) {
   .today-split {
