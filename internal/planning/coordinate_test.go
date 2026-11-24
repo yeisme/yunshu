@@ -50,6 +50,10 @@ func TestCoordinateThreeGoalsUseOnePool(t *testing.T) {
 	if len(res.Conflicts) == 0 || res.Allocation[2].ShortfallMinor == 0 {
 		t.Fatalf("expected car conflict, result=%+v", res)
 	}
+	trip := coordinateAllocationFor(res, "goal_trip")
+	if trip.DelayMonths == nil || *trip.DelayMonths != 0 {
+		t.Fatalf("on-time trip should have zero delay, got %v", trip.DelayMonths)
+	}
 	if res.State != "complete" {
 		t.Fatalf("state=%s", res.State)
 	}
