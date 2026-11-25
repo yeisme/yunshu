@@ -16,6 +16,7 @@ import {
   YAxis,
   ZAxis,
 } from "recharts";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { CategoryShare, EntryRow } from "@/mygo";
 import { resolveCategoryIcon } from "@/lib/categories";
@@ -49,10 +50,11 @@ import {
 } from "@/components/yunshu/charts/shared";
 
 // ===========================================================================
-// 1. 分类结构视图：排行与环比条 / 面积树图 / 环形构成
+// 1. 分类结构视图：排行与环比条 / 增减归因发散条 / 面积树图 / 环形构成
 // ===========================================================================
 
-export type StructureViewMode = "bars" | "treemap" | "donut";
+export type StructureViewMode = "bars" | "delta" | "treemap" | "donut";
+type BarSortKey = "amount" | "delta" | "count" | "avg";
 
 export function CategoryStructureChart({
   suite,
@@ -65,27 +67,46 @@ export function CategoryStructureChart({
 }) {
   const t = useAccessibleChartTheme();
   const [hoveredId, setHoveredId] = useState<string | null>(null);
+  const [barSort, setBarSort] = useState<BarSortKey>("amount");
 
   const activeItems = useMemo(
     () => suite.breakdown.filter((item) => item.amountMinor > 0),
     [suite.breakdown],
   );
 
-  // 未归类置顶提醒，其余按金额降序
+  // 未归类置顶提醒，其余支持按金额 / 增量 / 笔数 / 均价排序
   const orderedForBars = useMemo(() => {
     const uncat = activeItems.filter((i) => i.categoryId === UNCATEGORIZED_ID);
-    const rest = activeItems.filter((i) => i.categoryId !== UNCATEGORIZED_ID);
+    const rest = [...activeItems.filter((i) => i.categoryId !== UNCATEGORIZED_ID)];
+    rest.sort((a, b) => {
+      if (barSort === "delta") {
+        const da = a.deltaMinor ?? Number.NEGATIVE_INFINITY;
+        const db = b.deltaMinor ?? Number.NEGATIVE_INFINITY;
+        if (db !== da) return db - da;
+      } else if (barSort === "count") {
+        if (b.entryCount !== a.entryCount) return b.entryCount - a.entryCount;
+      } else if (barSort === "avg") {
+        const aa = a.avgTicketMinor ?? 0;
+        const ab = b.avgTicketMinor ?? 0;
+        if (ab !== aa) return ab - aa;
+      }
+      return b.amountMinor - a.amountMinor;
+    });
     return [...uncat, ...rest];
-  }, [activeItems]);
+  }, [activeItems, barSort]);
 
-  // 增幅最大的正常分类（用于系统蓝单点强调）
-  const topGrowthId = useMemo(() => {
+  // 增幅最大的正常分类（用于系统蓝单点强调），无上期对照时标第一大分类
+  const { topAccentId, accentReason } = useMemo(() => {
     const candidates = activeItems.filter(
       (i) => i.categoryId !== UNCATEGORIZED_ID && i.deltaMinor != null && i.deltaMinor > 0,
     );
-    candidates.sort((a, b) => (b.deltaMinor ?? 0) - (a.deltaMinor ?? 0));
-    return candidates[0]?.categoryId ?? orderedForBars[0]?.categoryId ?? null;
-  }, [activeItems, orderedForBars]);
+    if (candidates.length > 0) {
+      candidates.sort((a, b) => (b.deltaMinor ?? 0) - (a.deltaMinor ?? 0));
+      return { topAccentId: candidates[0]?.categoryId ?? null, accentReason: "蓝条 = 本期增量最大" };
+    }
+    const first = activeItems.find((i) => i.categoryId !== UNCATEGORIZED_ID);
+    return { topAccentId: first?.categoryId ?? null, accentReason: "蓝条 = 占比最高" };
+  }, [activeItems]);
 
   if (suite.totalConfirmedMinor === 0 || activeItems.length === 0) {
     return (
@@ -101,7 +122,157 @@ export function CategoryStructureChart({
     );
   }
 
-  // ---- 模式 B：面积树图（复用 ECharts CategoryTreemap） ----
+  // ---- 模式 D：同期增减归因（居中零轴发散条形图） ----
+  if (mode === "delta") {
+    const { comparable, netDeltaMinor, totalIncreaseMinor, totalDecreaseMinor, items: deltaItems } =
+      suite.deltaBreakdown;
+    if (!comparable) {
+      return (
+        <ChartEmptyState
+          variant="unavailable"
+          reason="上期来源未完全覆盖，无法计算增减归因"
+          detail="切换到「本月」「近 3 月」或「近 6 月」等具备同期可比来源的区间，即可查看各分类增量与减量拆解。"
+        />
+      );
+    }
+    if (deltaItems.length === 0) {
+      return (
+        <ChartEmptyState
+          variant="zero"
+          reason="本期与上期各分类金额完全持平"
+          detail="区间内没有发生正负差额变动。"
+        />
+      );
+    }
+    const maxAbsDelta = Math.max(100, ...deltaItems.map((d) => Math.abs(d.deltaMinor)));
+    const isExpense = suite.direction === "expense";
+
+    return (
+      <div className="flex flex-col gap-3" data-testid="category-delta-view">
+        {/* 净变动三栏摘要条 */}
+        <div className="grid grid-cols-3 divide-x divide-border rounded-lg border border-border bg-muted/20">
+          <div className="flex flex-col gap-0.5 px-3 py-2">
+            <span className="text-[11px] text-muted-foreground">区间净变动</span>
+            <span
+              className={cn(
+                "num text-sm font-semibold",
+                netDeltaMinor == null
+                  ? "text-muted-foreground"
+                  : netDeltaMinor > 0
+                    ? isExpense
+                      ? "text-negative"
+                      : "text-positive"
+                    : netDeltaMinor < 0
+                      ? isExpense
+                        ? "text-positive"
+                        : "text-negative"
+                      : "text-foreground",
+              )}
+            >
+              {netDeltaMinor != null ? money(netDeltaMinor, suite.currency, { sign: true }) : "—"}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 px-3 py-2">
+            <span className="text-[11px] text-muted-foreground">增项合计</span>
+            <span className={cn("num text-sm font-semibold", isExpense ? "text-negative" : "text-positive")}>
+              +{moneyLabel(totalIncreaseMinor, suite.currency)}
+            </span>
+          </div>
+          <div className="flex flex-col gap-0.5 px-3 py-2">
+            <span className="text-[11px] text-muted-foreground">降项合计</span>
+            <span className={cn("num text-sm font-semibold", isExpense ? "text-positive" : "text-negative")}>
+              {totalDecreaseMinor < 0 ? `−${moneyLabel(Math.abs(totalDecreaseMinor), suite.currency)}` : "—"}
+            </span>
+          </div>
+        </div>
+
+        <ChartUnitBar
+          unit="元（较上期差额）"
+          right={
+            <span>
+              对比上期 {suite.prevFrom?.slice(0, 7)} 至 {suite.prevTo?.slice(0, 7)} · 按变动幅度降序
+            </span>
+          }
+        />
+
+        <ul className="flex flex-col divide-y divide-border/70" aria-label="分类较上期增减归因">
+          {deltaItems.slice(0, 10).map((item) => {
+            const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
+            const isUp = item.deltaMinor > 0;
+            const pct = Math.max(4, Math.min(100, (Math.abs(item.deltaMinor) / maxAbsDelta) * 100));
+            const barColor = isUp
+              ? isExpense
+                ? "var(--state-negative)"
+                : "var(--state-positive)"
+              : isExpense
+                ? "var(--state-positive)"
+                : "var(--state-negative)";
+            const textCls = isUp
+              ? isExpense
+                ? "text-negative"
+                : "text-positive"
+              : isExpense
+                ? "text-positive"
+                : "text-negative";
+
+            return (
+              <li key={item.categoryId}>
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory(item.categoryId)}
+                  className="grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50"
+                  aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                  </span>
+
+                  {/* 居中零轴左右发散条 */}
+                  <span className="flex flex-col gap-1">
+                    <span className="grid h-2.5 w-full grid-cols-2 items-center" aria-hidden="true">
+                      <span className="flex h-full justify-end border-r border-border pr-0.5">
+                        {!isUp && (
+                          <span
+                            className="block h-full rounded-l-sm"
+                            style={{ width: `${pct}%`, backgroundColor: barColor }}
+                          />
+                        )}
+                      </span>
+                      <span className="flex h-full justify-start pl-0.5">
+                        {isUp && (
+                          <span
+                            className="block h-full rounded-r-sm"
+                            style={{ width: `${pct}%`, backgroundColor: barColor }}
+                          />
+                        )}
+                      </span>
+                    </span>
+                    <span className="num flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>上期 {moneyCompact(item.prevMinor)}</span>
+                      <span>本期 {moneyCompact(item.currentMinor)}</span>
+                    </span>
+                  </span>
+
+                  <span className="flex min-w-24 flex-col items-end">
+                    <span className={cn("num text-sm font-medium", textCls)}>
+                      {isUp ? "+" : "−"}
+                      {moneyLabel(Math.abs(item.deltaMinor), suite.currency)}
+                    </span>
+                    <span className="num text-[11px] text-muted-foreground">
+                      {item.deltaRatio != null ? percent(item.deltaRatio, 1, true) : "新增发生"}
+                    </span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      </div>
+    );
+  }
+
+  // ---- 模式 B：面积树图（复用深浅双态校准后的 ECharts CategoryTreemap） ----
   if (mode === "treemap") {
     const asShares: CategoryShare[] = activeItems.map((i) => ({
       category_id: i.categoryId,
@@ -115,6 +286,7 @@ export function CategoryStructureChart({
     return (
       <CategoryTreemap
         rows={asShares}
+        height={280}
         onPointSelect={(_, payload) => onSelectCategory(payload.raw.category_id)}
       />
     );
@@ -297,24 +469,77 @@ export function CategoryStructureChart({
     );
   }
 
-  // ---- 模式 A（默认）：分类排行与环比水平条 ----
-  const maxMinor = Math.max(100, ...orderedForBars.map((r) => r.amountMinor));
+  // ---- 模式 A（默认）：分类排行与环比水平条（支持排序维度切换 + 预算状态指示） ----
+  const maxMetricVal = Math.max(
+    1,
+    ...orderedForBars.map((r) =>
+      barSort === "count"
+        ? r.entryCount
+        : barSort === "avg"
+          ? (r.avgTicketMinor ?? 0)
+          : r.amountMinor,
+    ),
+  );
+  const sortOptions: readonly { key: BarSortKey; label: string }[] = [
+    { key: "amount", label: "金额" },
+    ...(suite.prevComparable ? [{ key: "delta" as const, label: "增量" }] : []),
+    { key: "count", label: "笔数" },
+    { key: "avg", label: "均价" },
+  ];
+
   return (
     <div className="flex flex-col gap-2.5" data-testid="category-bars-view">
-      <ChartUnitBar
-        unit="元"
-        right={
-          <span>
-            {suite.prevComparable ? "点按任意分类查深度明细 · 附同期差额" : "上期来源未完全覆盖 · 仅展示本期"}
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ChartUnitBar
+          className="flex-1"
+          unit={barSort === "count" ? "笔" : "元"}
+          right={
+            <span className="inline-flex items-center gap-1.5">
+              <i
+                className="inline-block size-2 rounded-full"
+                style={{ backgroundColor: "var(--series-accent)" }}
+                aria-hidden="true"
+              />
+              {accentReason}
+            </span>
+          }
+        />
+        <div className="flex items-center gap-1" role="group" aria-label="排行排序维度">
+          <span className="text-[11px] text-muted-foreground">排序：</span>
+          {sortOptions.map((opt) => {
+            const active = barSort === opt.key;
+            return (
+              <button
+                key={opt.key}
+                type="button"
+                aria-pressed={active}
+                data-testid={`bars-sort-${opt.key}`}
+                onClick={() => setBarSort(opt.key)}
+                className={cn(
+                  "rounded px-1.5 py-0.5 text-[11px] transition-colors",
+                  active
+                    ? "bg-muted font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+      </div>
       <ul className="flex flex-col gap-1" aria-label="分类消费排行">
         {orderedForBars.map((item) => {
           const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
-          const barPct = Math.max(2, Math.min(100, (item.amountMinor / maxMinor) * 100));
+          const metricVal =
+            barSort === "count"
+              ? item.entryCount
+              : barSort === "avg"
+                ? (item.avgTicketMinor ?? 0)
+                : item.amountMinor;
+          const barPct = Math.max(2, Math.min(100, (metricVal / maxMetricVal) * 100));
           const isUncat = item.categoryId === UNCATEGORIZED_ID;
-          const isAccent = !isUncat && item.categoryId === topGrowthId;
+          const isAccent = !isUncat && item.categoryId === topAccentId;
           const barColor = isUncat
             ? "var(--state-warning)"
             : isAccent
@@ -327,6 +552,9 @@ export function CategoryStructureChart({
               : item.deltaMinor === 0
                 ? "持平"
                 : `${item.deltaMinor > 0 ? "+" : "−"}${moneyLabel(Math.abs(item.deltaMinor), suite.currency)}`;
+
+          const budgetOver = item.budgetUsageRatio != null && item.budgetUsageRatio > 1;
+          const budgetNear = item.budgetUsageRatio != null && item.budgetUsageRatio >= 0.85 && item.budgetUsageRatio <= 1;
 
           return (
             <li key={item.categoryId}>
@@ -371,8 +599,20 @@ export function CategoryStructureChart({
                       style={{ width: `${barPct}%`, backgroundColor: barColor }}
                     />
                   </span>
-                  <span className="num flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span>占 {percent(item.share, 1)}</span>
+                  <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                    <span>
+                      占 {percent(item.share, 1)}
+                      {item.monthlyBudgetMinor != null && (
+                        <span
+                          className={cn(
+                            "ml-1.5",
+                            budgetOver ? "font-medium text-negative" : budgetNear ? "text-warning" : "",
+                          )}
+                        >
+                          · 本月限 {percent(item.budgetUsageRatio, 0)}
+                        </span>
+                      )}
+                    </span>
                     {item.avgTicketMinor != null && (
                       <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
                     )}
@@ -743,10 +983,10 @@ export function CategoryParetoChart({
 }
 
 // ===========================================================================
-// 3. 多月分类趋势（堆叠金额 / 100% 占比漂移 / 焦点分类折线对比）
+// 3. 多月分类趋势（堆叠金额 / 100% 占比漂移 / 多类折线对比 / 月度热力矩阵）
 // ===========================================================================
 
-export type TrendViewMode = "stacked" | "share" | "compare";
+export type TrendViewMode = "stacked" | "share" | "compare" | "matrix";
 
 const OTHER_BUCKET_KEY = "__other_bucket__";
 
@@ -754,30 +994,47 @@ export function CategoryMonthlyTrendChart({
   suite,
   mode,
   onSelectMonth,
+  onSelectCategory,
 }: {
   suite: CategoryAnalyticsSuite;
   mode: TrendViewMode;
   onSelectMonth?: (month: CategoryMonthPoint) => void;
+  onSelectCategory?: (categoryId: string) => void;
 }) {
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
 
-  const { months, topCategoryIds, topCategoryNames, hasOtherBucket, hasUncategorized, hasGapMonth } =
-    suite.monthlyTrend;
+  const {
+    months,
+    topCategoryIds,
+    topCategoryNames,
+    allActiveCategoryIds,
+    allActiveCategoryNames,
+    coveredMonthAvgMinor,
+    hasOtherBucket,
+    hasUncategorized,
+    hasGapMonth,
+  } = suite.monthlyTrend;
 
-  // 折线对比模式下默认选中前 3 大分类，支持用户自由切换 1–3 个分类
-  const defaultCompareIds = useMemo(() => topCategoryIds.slice(0, 3), [topCategoryIds]);
+  const comparePoolIds = useMemo(
+    () => (allActiveCategoryIds.length > 0 ? allActiveCategoryIds : topCategoryIds),
+    [allActiveCategoryIds, topCategoryIds],
+  );
+  const compareNames = allActiveCategoryIds.length > 0 ? allActiveCategoryNames : topCategoryNames;
+
+  // 折线对比模式下默认选中前 3 大分类，支持自由切换任意 1–3 个活跃分类，并提供「排除最大类」快捷切换
+  const defaultCompareIds = useMemo(() => comparePoolIds.slice(0, 3), [comparePoolIds]);
   const [selectedCompareIds, setSelectedCompareIds] = useState<string[] | null>(null);
   const compareIds = useMemo(() => {
     const base = selectedCompareIds ?? defaultCompareIds;
-    const valid = base.filter((id) => topCategoryIds.includes(id));
+    const valid = base.filter((id) => comparePoolIds.includes(id));
     return valid.length > 0 ? valid : defaultCompareIds;
-  }, [selectedCompareIds, defaultCompareIds, topCategoryIds]);
+  }, [selectedCompareIds, defaultCompareIds, comparePoolIds]);
 
   const toggleCompareCategory = (catId: string) => {
     setSelectedCompareIds((prev) => {
-      const cur = (prev ?? defaultCompareIds).filter((id) => topCategoryIds.includes(id));
+      const cur = (prev ?? defaultCompareIds).filter((id) => comparePoolIds.includes(id));
       if (cur.includes(catId)) {
         return cur.length > 1 ? cur.filter((id) => id !== catId) : cur;
       }
@@ -786,6 +1043,17 @@ export function CategoryMonthlyTrendChart({
       }
       return [...cur, catId];
     });
+  };
+
+  const topOneId = comparePoolIds[0] ?? null;
+  const isExcludingTopOne = Boolean(topOneId && !compareIds.includes(topOneId));
+  const toggleExcludeTopOne = () => {
+    if (!topOneId || comparePoolIds.length < 2) return;
+    if (isExcludingTopOne) {
+      setSelectedCompareIds(comparePoolIds.slice(0, 3));
+    } else {
+      setSelectedCompareIds(comparePoolIds.slice(1, 4));
+    }
   };
 
   const seriesKeys = useMemo(() => {
@@ -853,11 +1121,17 @@ export function CategoryMonthlyTrendChart({
           rec[s.key] = rawMinor / 100;
         }
       }
+      // 折线对比支持全部活跃分类（不限于 Top 5）
+      for (const cid of comparePoolIds) {
+        if (rec[cid] === undefined) {
+          rec[cid] = (m.byCategory[cid] ?? 0) / 100;
+        }
+      }
       return rec;
     });
 
     return { rows, yScale };
-  }, [months, topCategoryIds, seriesKeys, mode]);
+  }, [months, topCategoryIds, comparePoolIds, seriesKeys, mode]);
 
   const chartConfig = useMemo<ChartConfig>(() => {
     const cfg: ChartConfig = {};
@@ -924,8 +1198,184 @@ export function CategoryMonthlyTrendChart({
     );
   }
 
+  // ---- 模式 D：分类 × 月份 演变矩阵（含行内热力、缺口斜线、迷你趋势线与近月偏离） ----
+  if (mode === "matrix") {
+    const matrixRows = suite.stability.items.slice(0, 8);
+    return (
+      <div ref={wrapRef} className="flex flex-col gap-2.5" data-testid="category-month-matrix">
+        <ChartUnitBar
+          unit="元 / 月（每行按该类峰值着色）"
+          right={
+            <div className="flex flex-wrap items-center gap-3">
+              {hasGapMonth && (
+                <span className="inline-flex items-center gap-1.5">
+                  <GapLegendSwatch />
+                  {GAP_PATTERN.label}
+                </span>
+              )}
+              <span>点击月份列头看当月构成，点击分类名看深度分析</span>
+            </div>
+          }
+        />
+
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-xs">
+            <thead>
+              <tr className="border-b border-border text-muted-foreground">
+                <th scope="col" className="py-2 pr-2 text-left font-medium">
+                  分类
+                </th>
+                {months.map((m) => (
+                  <th key={m.month} scope="col" className="px-1 py-2 text-center font-medium">
+                    <button
+                      type="button"
+                      onClick={() => onSelectMonth?.(m)}
+                      className="rounded px-1 py-0.5 transition-colors hover:bg-muted hover:text-foreground"
+                      aria-label={`查看 ${m.month} 分类构成`}
+                    >
+                      {m.label.replace("月", "")}
+                    </button>
+                  </th>
+                ))}
+                <th scope="col" className="px-2 py-2 text-right font-medium">
+                  月均
+                </th>
+                <th scope="col" className="hidden px-2 py-2 text-center font-medium sm:table-cell">
+                  趋势
+                </th>
+                <th scope="col" className="py-2 pl-2 text-right font-medium">
+                  近月较均
+                </th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-border/60">
+              {matrixRows.map((row) => {
+                const Icon = resolveCategoryIcon(row.categoryId, row.iconKey);
+                const rowMax = Math.max(100, row.maxMinor ?? 0);
+                const devRatio =
+                  row.latestCovered && row.latestMinor != null && row.avgMinor != null && row.avgMinor > 0
+                    ? (row.latestMinor - row.avgMinor) / row.avgMinor
+                    : null;
+
+                // 行内迷你 SVG 趋势折线点（未覆盖月份断线）
+                const sparkW = 56;
+                const sparkH = 20;
+                const stepX = row.series.length > 1 ? (sparkW - 4) / (row.series.length - 1) : 0;
+                const sparkSegments: string[] = [];
+                let curSeg: string[] = [];
+                row.series.forEach((pt, idx) => {
+                  if (!pt.covered || pt.amountMinor == null) {
+                    if (curSeg.length > 0) {
+                      sparkSegments.push(curSeg.join(" "));
+                      curSeg = [];
+                    }
+                    return;
+                  }
+                  const x = 2 + idx * stepX;
+                  const y = sparkH - 2 - Math.round((pt.amountMinor / rowMax) * (sparkH - 5));
+                  curSeg.push(`${x.toFixed(1)},${y.toFixed(1)}`);
+                });
+                if (curSeg.length > 0) sparkSegments.push(curSeg.join(" "));
+
+                return (
+                  <tr key={row.categoryId} className="transition-colors hover:bg-muted/25">
+                    <th scope="row" className="py-1.5 pr-2 text-left font-normal">
+                      <button
+                        type="button"
+                        onClick={() => onSelectCategory?.(row.categoryId)}
+                        className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50"
+                      >
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="truncate font-medium text-foreground">{row.name}</span>
+                      </button>
+                    </th>
+                    {row.series.map((pt, mIdx) => {
+                      const monthObj = months[mIdx];
+                      if (!pt.covered) {
+                        return (
+                          <td key={pt.month} className="p-0.5 text-center">
+                            <span
+                              className="flex min-h-8 w-full items-center justify-center rounded border border-dashed border-warning/50 text-[11px] text-warning"
+                              style={GAP_PATTERN.htmlStyle}
+                              title={`${pt.month} 来源未覆盖（不补 0）`}
+                            >
+                              —
+                            </span>
+                          </td>
+                        );
+                      }
+                      const amt = pt.amountMinor ?? 0;
+                      const ratio = rowMax > 0 ? amt / rowMax : 0;
+                      const level: 0 | 1 | 2 | 3 | 4 =
+                        amt <= 0 ? 0 : ratio <= 0.22 ? 1 : ratio <= 0.48 ? 2 : ratio <= 0.78 ? 3 : 4;
+                      return (
+                        <td key={pt.month} className="p-0.5 text-center">
+                          <button
+                            type="button"
+                            onClick={() => monthObj && onSelectMonth?.(monthObj)}
+                            style={heatCellStyle(level)}
+                            aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
+                            className={cn(
+                              "num flex min-h-8 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85",
+                              level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
+                            )}
+                          >
+                            {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
+                          </button>
+                        </td>
+                      );
+                    })}
+                    <td className="num px-2 py-1.5 text-right font-medium text-foreground">
+                      {row.avgMinor != null ? moneyCompact(row.avgMinor) : "—"}
+                    </td>
+                    <td className="hidden px-2 py-1.5 text-center sm:table-cell">
+                      <svg
+                        aria-hidden="true"
+                        width={sparkW}
+                        height={sparkH}
+                        viewBox={`0 0 ${sparkW} ${sparkH}`}
+                        className="mx-auto block"
+                      >
+                        {sparkSegments.map((pts, i) => (
+                          <polyline
+                            key={i}
+                            points={pts}
+                            fill="none"
+                            stroke="var(--series-accent)"
+                            strokeWidth={1.5}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                          />
+                        ))}
+                      </svg>
+                    </td>
+                    <td
+                      className={cn(
+                        "num py-1.5 pl-2 text-right font-medium",
+                        devRatio == null
+                          ? "text-muted-foreground"
+                          : devRatio > 0.1
+                            ? "text-negative"
+                            : devRatio < -0.1
+                              ? "text-positive"
+                              : "text-muted-foreground",
+                      )}
+                    >
+                      {devRatio != null ? percent(devRatio, 0, true) : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    );
+  }
+
   const xInterval = computeTickInterval(months.length, width, 44, 68);
   const compareColors = [t.accentSafe, t.series1Safe, t.series2Safe];
+  const stackedAvgYuan = coveredMonthAvgMinor != null && coveredMonthAvgMinor > 0 ? coveredMonthAvgMinor / 100 : null;
 
   return (
     <div
@@ -939,13 +1389,22 @@ export function CategoryMonthlyTrendChart({
         unit={mode === "share" ? "占比 %" : "元"}
         right={
           <div className="flex flex-wrap items-center gap-3">
+            {mode === "stacked" && stackedAvgYuan != null && (
+              <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
+                <i
+                  className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]"
+                  aria-hidden="true"
+                />
+                覆盖月均 {moneyCompact(coveredMonthAvgMinor!)}
+              </span>
+            )}
             {mode === "compare" && primaryCompareAvgYuan != null && primaryCompareId && (
               <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
                 <i
                   className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]"
                   aria-hidden="true"
                 />
-                {topCategoryNames[primaryCompareId]} 月均 {moneyCompact(Math.round(primaryCompareAvgYuan * 100))}
+                {compareNames[primaryCompareId]} 月均 {moneyCompact(Math.round(primaryCompareAvgYuan * 100))}
               </span>
             )}
             {hasGapMonth && (
@@ -959,39 +1418,57 @@ export function CategoryMonthlyTrendChart({
         }
       />
 
-      {mode === "compare" && topCategoryIds.length > 0 && (
-        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="选择折线对比分类（最多 3 项）">
-          <span className="text-[11px] text-muted-foreground">对比分类（1–3 项）：</span>
-          {topCategoryIds.map((cid) => {
-            const active = compareIds.includes(cid);
-            const activeIdx = compareIds.indexOf(cid);
-            return (
-              <button
-                key={cid}
-                type="button"
-                aria-pressed={active}
-                data-testid={`trend-compare-chip-${cid}`}
-                onClick={() => toggleCompareCategory(cid)}
-                className={cn(
-                  "inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
-                  active
-                    ? "border-primary/60 bg-primary/10 font-medium text-foreground"
-                    : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
-                )}
-              >
-                <span
-                  className="size-2 shrink-0 rounded-full"
-                  style={{
-                    backgroundColor: active
-                      ? (compareColors[activeIdx] ?? t.accentSafe)
-                      : "var(--border)",
-                  }}
-                  aria-hidden="true"
-                />
-                {topCategoryNames[cid]}
-              </button>
-            );
-          })}
+      {mode === "compare" && comparePoolIds.length > 0 && (
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="选择折线对比分类（最多 3 项）">
+            <span className="text-[11px] text-muted-foreground">对比分类（1–3 项）：</span>
+            {comparePoolIds.slice(0, 8).map((cid) => {
+              const active = compareIds.includes(cid);
+              const activeIdx = compareIds.indexOf(cid);
+              return (
+                <button
+                  key={cid}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`trend-compare-chip-${cid}`}
+                  onClick={() => toggleCompareCategory(cid)}
+                  className={cn(
+                    "inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
+                    active
+                      ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                      : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  <span
+                    className="size-2 shrink-0 rounded-full"
+                    style={{
+                      backgroundColor: active
+                        ? (compareColors[activeIdx] ?? t.accentSafe)
+                        : "var(--border)",
+                    }}
+                    aria-hidden="true"
+                  />
+                  {compareNames[cid]}
+                </button>
+              );
+            })}
+          </div>
+          {topOneId && comparePoolIds.length >= 2 && (
+            <button
+              type="button"
+              aria-pressed={isExcludingTopOne}
+              data-testid="trend-compare-exclude-top"
+              onClick={toggleExcludeTopOne}
+              className={cn(
+                "shrink-0 rounded-md border px-2 py-1 text-[11px] transition-colors",
+                isExcludingTopOne
+                  ? "border-primary/50 bg-primary/10 font-medium text-foreground"
+                  : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {isExcludingTopOne ? `恢复含「${compareNames[topOneId]}」` : `排除最大类「${compareNames[topOneId]}」`}
+            </button>
+          )}
         </div>
       )}
 
@@ -1049,7 +1526,7 @@ export function CategoryMonthlyTrendChart({
                                   style={{ backgroundColor: compareColors[i % compareColors.length] }}
                                   aria-hidden="true"
                                 />
-                                {topCategoryNames[cid]}
+                                {compareNames[cid]}
                               </span>
                               <span className="font-medium text-foreground">
                                 {money(Math.round(valYuan * 100), suite.currency)}
@@ -1073,7 +1550,7 @@ export function CategoryMonthlyTrendChart({
             {compareIds.map((cid, idx) => (
               <Line
                 key={cid}
-                type="monotone"
+                type="linear"
                 dataKey={cid}
                 stroke={compareColors[idx % compareColors.length]}
                 strokeWidth={idx === 0 ? 2.25 : 1.75}
@@ -1103,6 +1580,9 @@ export function CategoryMonthlyTrendChart({
               <GapPatternDef id="hatch-cat-trend" />
             </defs>
             <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
+            {mode === "stacked" && stackedAvgYuan != null && (
+              <ReferenceLine y={stackedAvgYuan} stroke={t.referenceSafe} strokeDasharray="4 4" />
+            )}
             <XAxis
               dataKey="label"
               tickLine={false}
@@ -1195,6 +1675,8 @@ export function CategoryMonthlyTrendChart({
                 dataKey={s.key}
                 stackId="cat"
                 fill={s.color}
+                stroke="var(--card)"
+                strokeWidth={1}
                 maxBarSize={28}
                 radius={idx === seriesKeys.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0]}
                 isAnimationActive={false}
@@ -1205,19 +1687,21 @@ export function CategoryMonthlyTrendChart({
         )}
       </ChartContainer>
 
-      {/* 图例行 */}
-      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-        {seriesKeys.map((s) => (
-          <span key={s.key} className="inline-flex items-center gap-1.5">
-            <span
-              className="size-2.5 shrink-0 rounded-[2px]"
-              style={{ backgroundColor: s.color }}
-              aria-hidden="true"
-            />
-            <span>{s.label}</span>
-          </span>
-        ))}
-      </div>
+      {/* 图例行（折线模式已由上方对比芯片承担图例，此处仅在堆叠/占比模式展示） */}
+      {mode !== "compare" && (
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+          {seriesKeys.map((s) => (
+            <span key={s.key} className="inline-flex items-center gap-1.5">
+              <span
+                className="size-2.5 shrink-0 rounded-[2px]"
+                style={{ backgroundColor: s.color }}
+                aria-hidden="true"
+              />
+              <span>{s.label}</span>
+            </span>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -1234,6 +1718,8 @@ function heatCellStyle(level: WeekdayHeatmapCell["heatLevel"]) {
   return { backgroundColor: "var(--series-accent)" };
 }
 
+type HeatmapNormMode = "row" | "global";
+
 export function CategoryWeekdayHeatmap({
   suite,
   onSelectCell,
@@ -1245,6 +1731,8 @@ export function CategoryWeekdayHeatmap({
 }) {
   const { rows, weekdayLabels, weekdayTotals } = suite.weekdayHeatmap;
   const [hovered, setHovered] = useState<{ catName: string; cell: WeekdayHeatmapCell } | null>(null);
+  // 默认按行内分布着色，避免房租等单项大类把餐饮/交通的周内规律全压成淡蓝
+  const [normMode, setNormMode] = useState<HeatmapNormMode>("row");
 
   if (rows.length === 0) {
     return (
@@ -1258,16 +1746,37 @@ export function CategoryWeekdayHeatmap({
 
   return (
     <div className="flex flex-col gap-2.5" data-testid="category-weekday-heatmap">
-      <ChartUnitBar
-        unit="元 / 格"
-        right={
-          <span className="num">
-            {hovered
-              ? `${hovered.catName} · ${hovered.cell.weekdayLabel}：${money(hovered.cell.amountMinor, suite.currency)}（${hovered.cell.count} 笔 · 占该类 ${percent(hovered.cell.rowRatio, 0)}）`
-              : "色块越深消费越高 · 点按有数格查明细"}
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ChartUnitBar
+          className="flex-1"
+          unit="元 / 格"
+          right={
+            <span className="num">
+              {hovered
+                ? `${hovered.catName} · ${hovered.cell.weekdayLabel}：${money(hovered.cell.amountMinor, suite.currency)}（${hovered.cell.count} 笔 · 占该类 ${percent(hovered.cell.rowRatio, 0)}）`
+                : normMode === "row"
+                  ? "每行按自身峰值着色 · 识别周内习惯"
+                  : "按全矩阵峰值着色 · 对比绝对金额"}
+            </span>
+          }
+        />
+
+        <ToggleGroup
+          type="single"
+          size="sm"
+          variant="outline"
+          value={normMode}
+          onValueChange={(v) => v && setNormMode(v as HeatmapNormMode)}
+          aria-label="切换热力色阶归一化方式"
+        >
+          <ToggleGroupItem value="row" className="px-2 text-xs" data-testid="heatmap-norm-row">
+            行内分布
+          </ToggleGroupItem>
+          <ToggleGroupItem value="global" className="px-2 text-xs" data-testid="heatmap-norm-global">
+            全局金额
+          </ToggleGroupItem>
+        </ToggleGroup>
+      </div>
 
       <div className="overflow-x-auto">
         <table className="w-full border-collapse text-xs">
@@ -1311,7 +1820,8 @@ export function CategoryWeekdayHeatmap({
                   </th>
                   {row.cells.map((cell) => {
                     const hasSpend = cell.amountMinor > 0;
-                    const highContrastText = cell.heatLevel >= 4;
+                    const activeLevel = normMode === "row" ? cell.rowHeatLevel : cell.heatLevel;
+                    const highContrastText = activeLevel >= 4;
                     return (
                       <td key={cell.weekdayIndex} className="p-0.5 text-center">
                         {hasSpend ? (
@@ -1322,7 +1832,7 @@ export function CategoryWeekdayHeatmap({
                             onFocus={() => setHovered({ catName: row.name, cell })}
                             onBlur={() => setHovered(null)}
                             onClick={() => onSelectCell(row, cell)}
-                            style={heatCellStyle(cell.heatLevel)}
+                            style={heatCellStyle(activeLevel)}
                             aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
                             className={cn(
                               "num flex min-h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90",
@@ -1371,6 +1881,23 @@ export function CategoryWeekdayHeatmap({
           </tfoot>
         </table>
       </div>
+
+      {/* 4 阶色阶图例 */}
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
+        <span>点按有数格展开该日流水明细</span>
+        <span className="inline-flex items-center gap-1.5">
+          <span>低</span>
+          {([1, 2, 3, 4] as const).map((lv) => (
+            <span
+              key={lv}
+              className="inline-block h-2.5 w-4 rounded-[3px]"
+              style={heatCellStyle(lv)}
+              aria-hidden="true"
+            />
+          ))}
+          <span>高</span>
+        </span>
+      </div>
     </div>
   );
 }
@@ -1383,6 +1910,10 @@ const scatterConfig = {
   avgYuan: { label: "单笔均价", color: "var(--series-accent)" },
 } satisfies ChartConfig;
 
+type ScatterScaleMode = "log" | "linear";
+
+const LOG_TICKS_YUAN = [10, 30, 100, 300, 1000, 3000, 10000, 30000] as const;
+
 export function CategoryQuadrantScatter({
   suite,
   onSelectCategory,
@@ -1394,16 +1925,55 @@ export function CategoryQuadrantScatter({
   const [wrapRef] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
 
-  const { points, medianCount, medianAvgTicketMinor } = suite.scatter;
+  const { points: allPoints } = suite.scatter;
+  // 检测极端大额离群项（如房租均价远高于中位数），默认启用对数 Y 轴防气泡挤在 X 轴底部
+  const hasStrongSkew = useMemo(() => {
+    const med = suite.scatter.medianAvgTicketMinor;
+    if (!med || med <= 0) return false;
+    const maxAvg = Math.max(0, ...allPoints.map((p) => p.avgTicketMinor));
+    return maxAvg / med >= 4;
+  }, [allPoints, suite.scatter.medianAvgTicketMinor]);
+
+  const [scaleChoice, setScaleChoice] = useState<ScatterScaleMode | null>(null);
+  const [excludeTop, setExcludeTop] = useState(false);
+
+  const topAvgPoint = useMemo(() => {
+    if (allPoints.length < 4) return null;
+    return [...allPoints].sort((a, b) => b.avgTicketMinor - a.avgTicketMinor)[0] ?? null;
+  }, [allPoints]);
+
+  const points = useMemo(() => {
+    if (!excludeTop || !topAvgPoint) return allPoints;
+    return allPoints.filter((p) => p.categoryId !== topAvgPoint.categoryId);
+  }, [allPoints, excludeTop, topAvgPoint]);
+
+  const scaleMode: ScatterScaleMode = scaleChoice ?? (hasStrongSkew && !excludeTop ? "log" : "linear");
+
+  const { medianCount, medianAvgTicketMinor } = useMemo(() => {
+    if (points.length < 3) return { medianCount: null, medianAvgTicketMinor: null };
+    const sc = points.map((p) => p.entryCount).sort((a, b) => a - b);
+    const sa = points.map((p) => p.avgTicketMinor).sort((a, b) => a - b);
+    const med = (arr: number[]) => {
+      const m = Math.floor(arr.length / 2);
+      return arr.length % 2 === 1 ? arr[m]! : Math.round((arr[m - 1]! + arr[m]!) / 2);
+    };
+    return { medianCount: med(sc), medianAvgTicketMinor: med(sa) };
+  }, [points]);
 
   const data = useMemo(
     () =>
-      points.map((p) => ({
-        ...p,
-        avgYuan: Math.round(p.avgTicketMinor) / 100,
-        totalYuan: Math.round(p.totalMinor) / 100,
-      })),
-    [points],
+      points.map((p) => {
+        const avgYuan = Math.max(1, Math.round(p.avgTicketMinor) / 100);
+        const totalYuan = Math.round(p.totalMinor) / 100;
+        const plotY = scaleMode === "log" ? Math.log10(Math.max(10, avgYuan)) : avgYuan;
+        return {
+          ...p,
+          avgYuan,
+          totalYuan,
+          plotY,
+        };
+      }),
+    [points, scaleMode],
   );
 
   const drill = useChartDrilldown<CategoryScatterPoint>(points.length, {
@@ -1428,7 +1998,7 @@ export function CategoryQuadrantScatter({
     ariaLabel: "分类消费频次与客单价四象限图",
   });
 
-  if (points.length === 0) {
+  if (allPoints.length === 0) {
     return (
       <div ref={wrapRef}>
         <ChartEmptyState
@@ -1440,11 +2010,11 @@ export function CategoryQuadrantScatter({
     );
   }
 
-  if (points.length < 3) {
+  if (allPoints.length < 3) {
     return (
       <div ref={wrapRef}>
         <ChartSparseSummary
-          items={points.map((p) => ({
+          items={allPoints.map((p) => ({
             key: p.categoryId,
             label: `${p.entryCount} 笔`,
             valueText: `均 ${money(p.avgTicketMinor, suite.currency)}`,
@@ -1462,9 +2032,9 @@ export function CategoryQuadrantScatter({
           }))}
           ariaLabel="分类消费特征稀疏摘要"
           insideButton={insideButton}
-          summaryText={`仅 ${points.length} 个分类有记录，至少 3 类时生成频次-均价四象限图。`}
+          summaryText={`仅 ${allPoints.length} 个分类有记录，至少 3 类时生成频次-均价四象限图。`}
           onSelect={(idx) => {
-            const target = points[idx];
+            const target = allPoints[idx];
             if (target) onSelectCategory(target.categoryId);
           }}
         />
@@ -1474,8 +2044,24 @@ export function CategoryQuadrantScatter({
 
   const maxCount = Math.max(5, ...data.map((d) => d.entryCount));
   const maxAvgYuan = Math.max(100, ...data.map((d) => d.avgYuan));
-  const yScale = computeNiceScale(0, maxAvgYuan, { tickCount: 4, includeZero: true });
-  const xMax = Math.ceil(maxCount * 1.15);
+  const minAvgYuan = Math.min(...data.map((d) => d.avgYuan));
+  const linearYScale = computeNiceScale(0, maxAvgYuan * 1.1, { tickCount: 4, includeZero: true });
+
+  const logMinTick = LOG_TICKS_YUAN.reduce((acc, v) => (v <= Math.max(10, minAvgYuan * 0.7) ? v : acc), 10);
+  const logMaxTick = LOG_TICKS_YUAN.find((v) => v >= maxAvgYuan * 1.25) ?? 30000;
+  const logDomain: [number, number] = [Math.log10(logMinTick), Math.log10(logMaxTick)];
+  const logTicks = LOG_TICKS_YUAN.filter((v) => v >= logMinTick && v <= logMaxTick).map((v) => Math.log10(v));
+
+  const yDomain: [number, number] = scaleMode === "log" ? logDomain : linearYScale.domain;
+  const yTicks = scaleMode === "log" ? logTicks : linearYScale.ticks;
+  const medianPlotY =
+    medianAvgTicketMinor != null
+      ? scaleMode === "log"
+        ? Math.log10(Math.max(10, medianAvgTicketMinor / 100))
+        : medianAvgTicketMinor / 100
+      : null;
+
+  const xMax = Math.ceil(maxCount * 1.18);
 
   const quadrantColor = (q: CategoryScatterPoint["quadrant"]) => {
     if (q === "high_freq_high_ticket") return t.accentSafe;
@@ -1492,85 +2078,180 @@ export function CategoryQuadrantScatter({
       data-testid="category-quadrant-scatter"
       className="flex flex-col gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <ChartUnitBar
-        unit="X：笔数 / Y：均价（元）"
-        right={
-          <span className="num">
-            虚线 = 中位数（{medianCount ?? "—"} 笔 / {medianAvgTicketMinor != null ? moneyCompact(medianAvgTicketMinor) : "—"}）
-          </span>
-        }
-      />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ChartUnitBar
+          className="flex-1"
+          unit={scaleMode === "log" ? "X：笔数 / Y：均价（对数元）" : "X：笔数 / Y：均价（元）"}
+          right={
+            <span className="num">
+              中位 {medianCount ?? "—"} 笔 / {medianAvgTicketMinor != null ? moneyCompact(medianAvgTicketMinor) : "—"}
+            </span>
+          }
+        />
 
-      <ChartContainer config={scatterConfig} className="aspect-auto h-[250px] w-full">
-        <ScatterChart accessibilityLayer={false} margin={{ top: 14, right: 20, left: 4, bottom: 8 }}>
-          <CartesianGrid stroke={t.grid} strokeDasharray="3 3" />
-          <XAxis
-            type="number"
-            dataKey="entryCount"
-            name="笔数"
-            domain={[0, xMax]}
-            tickLine={false}
-            axisLine={false}
-            tickFormatter={(v: number) => `${v}笔`}
-          />
-          <YAxis
-            type="number"
-            dataKey="avgYuan"
-            name="单笔均价"
-            width={56}
-            domain={yScale.domain}
-            ticks={yScale.ticks}
-            tickLine={false}
-            axisLine={false}
-            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
-          />
-          <ZAxis type="number" dataKey="totalYuan" range={[70, 380]} name="总金额" />
-          {medianCount != null && (
-            <ReferenceLine x={medianCount} stroke={t.referenceSafe} strokeDasharray="4 4" />
+        <div className="flex flex-wrap items-center gap-1.5">
+          {topAvgPoint && hasStrongSkew && (
+            <button
+              type="button"
+              aria-pressed={excludeTop}
+              data-testid="scatter-exclude-top"
+              onClick={() => setExcludeTop((v) => !v)}
+              className={cn(
+                "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                excludeTop
+                  ? "border-primary/50 bg-primary/10 font-medium text-foreground"
+                  : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+              )}
+            >
+              {excludeTop ? `恢复「${topAvgPoint.name}」` : `排除「${topAvgPoint.name}」`}
+            </button>
           )}
-          {medianAvgTicketMinor != null && (
-            <ReferenceLine y={medianAvgTicketMinor / 100} stroke={t.referenceSafe} strokeDasharray="4 4" />
-          )}
-          <ChartTooltip
-            cursor={{ strokeDasharray: "3 3", stroke: t.grid }}
-            content={({ active, payload }) => {
-              const p = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
-              if (!p) return null;
-              return (
-                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="font-medium text-foreground">{p.name}</div>
-                  <div className="mt-0.5 text-[11px] text-info-text">{p.quadrantLabel}</div>
-                  <div className="num mt-1 text-foreground">
-                    {p.entryCount} 笔 · 均价 {money(p.avgTicketMinor, suite.currency)}
-                  </div>
-                  <div className="num text-muted-foreground">
-                    合计 {money(p.totalMinor, suite.currency)}（占 {percent(p.share, 1)}）
-                  </div>
-                </div>
-              );
-            }}
-          />
-          <Scatter
-            data={data}
-            isAnimationActive={false}
-            cursor="pointer"
-            onClick={(_, idx) => {
-              const p = data[idx];
-              if (p) onSelectCategory(p.categoryId);
-            }}
+          <ToggleGroup
+            type="single"
+            size="sm"
+            variant="outline"
+            value={scaleMode}
+            onValueChange={(v) => v && setScaleChoice(v as ScatterScaleMode)}
+            aria-label="切换散点图 Y 轴刻度"
           >
-            {data.map((p) => (
-              <Cell
-                key={p.categoryId}
-                fill={p.categoryId === UNCATEGORIZED_ID ? t.warningSafe : quadrantColor(p.quadrant)}
-                fillOpacity={0.85}
-                stroke="var(--card)"
-                strokeWidth={1.5}
-              />
-            ))}
-          </Scatter>
-        </ScatterChart>
-      </ChartContainer>
+            <ToggleGroupItem value="log" className="px-2 text-xs" data-testid="scatter-scale-log">
+              对数
+            </ToggleGroupItem>
+            <ToggleGroupItem value="linear" className="px-2 text-xs" data-testid="scatter-scale-linear">
+              线性
+            </ToggleGroupItem>
+          </ToggleGroup>
+        </div>
+      </div>
+
+      {/* 象限语义微标（4 角结构一目了然） */}
+      <div className="relative">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-14 top-2 z-10 flex justify-between text-[11px] text-muted-foreground/75"
+        >
+          <span>低频大额 · 刚性</span>
+          <span>高频大额 · 重点关注</span>
+        </div>
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-14 bottom-9 z-10 flex justify-between text-[11px] text-muted-foreground/75"
+        >
+          <span>低频小额 · 偶发</span>
+          <span>高频小额 · 习惯</span>
+        </div>
+
+        <ChartContainer config={scatterConfig} className="aspect-auto h-[265px] w-full">
+          <ScatterChart accessibilityLayer={false} margin={{ top: 22, right: 24, left: 4, bottom: 10 }}>
+            <CartesianGrid stroke={t.grid} strokeDasharray="3 3" />
+            <XAxis
+              type="number"
+              dataKey="entryCount"
+              name="笔数"
+              domain={[0, xMax]}
+              tickLine={false}
+              axisLine={false}
+              tick={{ fontSize: 11, fill: t.muted }}
+              tickFormatter={(v: number) => `${v}笔`}
+            />
+            <YAxis
+              type="number"
+              dataKey="plotY"
+              name="单笔均价"
+              width={56}
+              domain={yDomain}
+              ticks={yTicks}
+              tickLine={false}
+              axisLine={false}
+              tick={{ fontSize: 11, fill: t.muted }}
+              tickFormatter={(v: number) => {
+                const yuan = scaleMode === "log" ? Math.round(10 ** v) : v;
+                return formatChartMoneyAxis(yuan * 100);
+              }}
+            />
+            <ZAxis type="number" dataKey="totalYuan" range={[90, 420]} name="总金额" />
+            {medianCount != null && (
+              <ReferenceLine x={medianCount} stroke={t.referenceSafe} strokeDasharray="4 4" />
+            )}
+            {medianPlotY != null && (
+              <ReferenceLine y={medianPlotY} stroke={t.referenceSafe} strokeDasharray="4 4" />
+            )}
+            <ChartTooltip
+              cursor={{ strokeDasharray: "3 3", stroke: t.grid }}
+              content={({ active, payload }) => {
+                const p = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
+                if (!p) return null;
+                return (
+                  <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                    <div className="font-medium text-foreground">{p.name}</div>
+                    <div className="mt-0.5 text-[11px] text-info-text">{p.quadrantLabel}</div>
+                    <div className="num mt-1 text-foreground">
+                      {p.entryCount} 笔 · 均价 {money(p.avgTicketMinor, suite.currency)}
+                    </div>
+                    <div className="num text-muted-foreground">
+                      合计 {money(p.totalMinor, suite.currency)}（占 {percent(p.share, 1)}）
+                    </div>
+                  </div>
+                );
+              }}
+            />
+            <Scatter
+              data={data}
+              isAnimationActive={false}
+              cursor="pointer"
+              onClick={(_, idx) => {
+                const p = data[idx];
+                if (p) onSelectCategory(p.categoryId);
+              }}
+              shape={(props: unknown) => {
+                const s = props as {
+                  cx?: number;
+                  cy?: number;
+                  size?: number;
+                  payload?: (typeof data)[number];
+                };
+                if (s.cx == null || s.cy == null || !s.payload) return <g />;
+                const r = Math.max(5.5, Math.min(13, Math.sqrt((s.size ?? 120) / Math.PI)));
+                const fill =
+                  s.payload.categoryId === UNCATEGORIZED_ID
+                    ? t.warningSafe
+                    : quadrantColor(s.payload.quadrant);
+                const placeLeft = s.payload.entryCount > xMax * 0.72;
+                return (
+                  <g>
+                    <circle
+                      cx={s.cx}
+                      cy={s.cy}
+                      r={r}
+                      fill={fill}
+                      fillOpacity={0.86}
+                      stroke="var(--card)"
+                      strokeWidth={1.5}
+                    />
+                    <text
+                      x={placeLeft ? s.cx - r - 4 : s.cx + r + 4}
+                      y={s.cy + 3.5}
+                      textAnchor={placeLeft ? "end" : "start"}
+                      fontSize={11}
+                      fontWeight={500}
+                      fill="var(--foreground)"
+                    >
+                      {s.payload.name}
+                    </text>
+                  </g>
+                );
+              }}
+            >
+              {data.map((p) => (
+                <Cell
+                  key={p.categoryId}
+                  fill={p.categoryId === UNCATEGORIZED_ID ? t.warningSafe : quadrantColor(p.quadrant)}
+                />
+              ))}
+            </Scatter>
+          </ScatterChart>
+        </ChartContainer>
+      </div>
 
       {/* 四象限标签速览（点击气泡名也可下钻，兼顾键盘直达） */}
       <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">

@@ -184,9 +184,18 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // 监听系统深浅色与跨标签页同步
+  const appearanceRef = useRef({ choice, accent, density });
+  appearanceRef.current = { choice, accent, density };
+
   useEffect(() => {
     const m = media();
-    const onMedia = () => setSystemDark(m.matches);
+    const onMedia = () => {
+      const { choice: curChoice, accent: curAccent, density: curDensity } = appearanceRef.current;
+      if (curChoice === "system") {
+        applyAppearanceDom(m.matches ? "dark" : "light", curAccent, curDensity);
+      }
+      setSystemDark(m.matches);
+    };
     m.addEventListener("change", onMedia);
 
     const onStorage = (e: StorageEvent) => {

@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import {
   Activity,
   BarChart3,
@@ -9,11 +9,17 @@ import {
   Plus,
   ReceiptText,
   Scale,
+  SlidersHorizontal,
   Store,
   Wallet,
 } from "lucide-react";
 import type { EntryRow, Source } from "@/mygo";
-import { CATEGORY_KIND_LABEL, resolveCategoryIcon, type ManagedCategory } from "@/lib/categories";
+import {
+  CATEGORY_GROUP_LABEL,
+  CATEGORY_KIND_LABEL,
+  resolveCategoryIcon,
+  type ManagedCategory,
+} from "@/lib/categories";
 import {
   deriveCategoryDrilldownAnalytics,
   UNCATEGORIZED_ID,
@@ -193,7 +199,7 @@ export function CategoryDetailDrawer({
       title={analytics ? `分类分析 · ${analytics.name}` : "分类分析"}
       subtitle={
         analytics
-          ? `${CATEGORY_KIND_LABEL[analytics.kind]} · ${analytics.isSystem ? "系统内置" : isUncat ? "待归类项" : "自定义分类"}${analytics.status === "archived" ? "（已归档）" : ""} · ${analytics.rangeLabel}`
+          ? `${CATEGORY_KIND_LABEL[analytics.kind]} · ${analytics.isSystem ? "系统内置" : isUncat ? "待归类项" : "自定义分类"}${analytics.groupTag ? ` · ${CATEGORY_GROUP_LABEL[analytics.groupTag]}` : ""}${analytics.status === "archived" ? "（已归档）" : ""} · ${analytics.rangeLabel}`
           : undefined
       }
       evidenceSummary={
@@ -237,12 +243,75 @@ export function CategoryDetailDrawer({
             />
           )}
 
-          {/* 3. 多月趋势微图（纯 SVG + CSS 变量，缺口月画斜线，不补 0） */}
+          {/* 3. 多月趋势微图（纯 SVG + CSS 变量 + 避让均值线胶囊标签 + 交互选月） */}
           <CategoryMonthlySparkChart
             series={analytics.monthlySeries}
             avgMinor={analytics.monthlyAvgMinor}
             currency={suite.currency}
           />
+
+          {/* 3.5 月度参考上限进度（仅当已设置上限或属于可配置分类时显示） */}
+          {!isUncat && (
+            <div className="rounded-lg border border-border bg-muted/20 p-3.5" data-testid="drawer-budget-box">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                  <SlidersHorizontal className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  本月参考上限
+                </h3>
+                {managed && onEditCategory && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onClose();
+                      onEditCategory(managed);
+                    }}
+                    className="text-[11px] font-medium text-info-text hover:underline"
+                  >
+                    {analytics.monthlyBudgetMinor != null ? "调整上限" : "去设置上限"}
+                  </button>
+                )}
+              </div>
+              {analytics.monthlyBudgetMinor != null ? (
+                <div className="mt-2 flex flex-col gap-1.5">
+                  <div className="num flex items-baseline justify-between gap-2 text-xs">
+                    <span className="font-medium text-foreground">
+                      本月已确认 {money(analytics.currentMonthMinor, suite.currency)}
+                    </span>
+                    <span
+                      className={cn(
+                        "font-medium",
+                        (analytics.budgetUsageRatio ?? 0) > 1
+                          ? "text-negative"
+                          : (analytics.budgetUsageRatio ?? 0) >= 0.85
+                            ? "text-warning"
+                            : "text-muted-foreground",
+                      )}
+                    >
+                      上限 {money(analytics.monthlyBudgetMinor, suite.currency)}（{percent(analytics.budgetUsageRatio, 0)}）
+                    </span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <div
+                      className="h-full rounded-full"
+                      style={{
+                        width: `${Math.min(100, Math.max(3, Math.round((analytics.budgetUsageRatio ?? 0) * 100)))}%`,
+                        backgroundColor:
+                          (analytics.budgetUsageRatio ?? 0) > 1
+                            ? "var(--state-negative)"
+                            : (analytics.budgetUsageRatio ?? 0) >= 0.85
+                              ? "var(--state-warning)"
+                              : "var(--series-accent)",
+                      }}
+                    />
+                  </div>
+                </div>
+              ) : (
+                <p className="mt-1.5 text-xs text-muted-foreground">
+                  尚未设置月度上限（显示 —）。配置后将在走势与稳定性视图中标出参考红线。
+                </p>
+              )}
+            </div>
+          )}
 
           {/* 4. 该分类 Top 5 商户分布 */}
           <div className="rounded-lg border border-border bg-muted/20 p-3.5">
@@ -394,16 +463,32 @@ function CategoryMonthlySparkChart({
   avgMinor: number | null;
   currency: string;
 }) {
+  const defaultFocusIdx = useMemo(() => {
+    for (let i = series.length - 1; i >= 0; i--) {
+      if (series[i]?.covered) return i;
+    }
+    return Math.max(0, series.length - 1);
+  }, [series]);
+
+  const [focusedIdx, setFocusedIdx] = useState<number>(defaultFocusIdx);
+
+  useEffect(() => {
+    setFocusedIdx(defaultFocusIdx);
+  }, [defaultFocusIdx]);
+
+  const activeIdx = Math.min(series.length - 1, Math.max(0, focusedIdx));
+  const activePoint = series[activeIdx] ?? null;
+
   const maxMinor = Math.max(
     100,
     ...series.map((s) => s.amountMinor ?? 0),
     avgMinor ?? 0,
   );
   const viewW = 360;
-  const viewH = 92;
-  const padX = 10;
-  const padTop = 18;
-  const padBottom = 6;
+  const viewH = 112;
+  const padX = 12;
+  const padTop = 28;
+  const padBottom = 8;
   const baselineY = viewH - padBottom;
   const plotW = viewW - padX * 2;
   const plotH = baselineY - padTop;
@@ -412,28 +497,111 @@ function CategoryMonthlySparkChart({
 
   const avgY =
     avgMinor != null && avgMinor > 0
-      ? Math.max(padTop + 1, baselineY - Math.round((avgMinor / maxMinor) * plotH))
+      ? Math.max(padTop + 2, baselineY - Math.round((avgMinor / maxMinor) * plotH))
+      : null;
+
+  // 计算焦点柱顶部数值胶囊坐标：严格避让均值虚线，绝不与虚线文字交叉重叠
+  const activeBadge = useMemo(() => {
+    if (!activePoint || !activePoint.covered || (activePoint.amountMinor ?? 0) <= 0) return null;
+    const amt = activePoint.amountMinor!;
+    const text = moneyCompact(amt);
+    const pillW = Math.max(38, text.length * 7 + 12);
+    const pillH = 17;
+    const cx = padX + slotW * activeIdx + slotW / 2;
+    const clampedCx = Math.max(padX + pillW / 2, Math.min(viewW - padX - pillW / 2, cx));
+    const barH = Math.max(4, Math.round((amt / maxMinor) * plotH));
+    const barTopY = baselineY - barH;
+
+    // 默认放在柱顶上方 5px；若与均值虚线 avgY 垂直碰撞，则自动抬升到均值线上方清晰留白处
+    let pillBottomY = barTopY - 5;
+    let pillTopY = pillBottomY - pillH;
+    let needsLeader = false;
+
+    if (avgY != null) {
+      const collidesAvg = pillTopY - 3 <= avgY && pillBottomY + 3 >= avgY;
+      if (collidesAvg) {
+        const aboveAvgBottom = avgY - 6;
+        if (aboveAvgBottom - pillH >= 2) {
+          pillBottomY = aboveAvgBottom;
+          pillTopY = pillBottomY - pillH;
+          needsLeader = barTopY - pillBottomY > 8;
+        } else {
+          // 均值线接近顶边时，向下移至均值线下方安全留白
+          pillTopY = avgY + 5;
+          pillBottomY = pillTopY + pillH;
+        }
+      }
+    }
+
+    if (pillTopY < 2) {
+      pillTopY = 2;
+      pillBottomY = pillTopY + pillH;
+    }
+
+    return {
+      text,
+      cx,
+      barTopY,
+      pillX: clampedCx - pillW / 2,
+      pillY: pillTopY,
+      pillW,
+      pillH,
+      textX: clampedCx,
+      textY: pillTopY + pillH - 4.5,
+      needsLeader,
+    };
+  }, [activePoint, activeIdx, slotW, maxMinor, plotH, baselineY, avgY]);
+
+  const activeDeltaVsAvg =
+    activePoint?.covered && activePoint.amountMinor != null && avgMinor != null && avgMinor > 0
+      ? (activePoint.amountMinor - avgMinor) / avgMinor
       : null;
 
   const ariaLabel = `分类近 ${series.length} 个月趋势，覆盖月均 ${avgMinor != null ? money(avgMinor, currency) : "未知"}`;
 
   return (
-    <div className="rounded-lg border border-border bg-muted/20 p-3.5">
-      <div className="mb-2 flex items-center justify-between gap-2">
+    <div className="rounded-lg border border-border bg-muted/20 p-3.5" data-testid="drawer-monthly-spark">
+      <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
           <Activity className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           近 {series.length} 个月走势
         </h3>
-        <span className="num text-[11px] text-muted-foreground">
-          {avgMinor != null ? `月均 ${moneyLabel(avgMinor, currency)}` : "—"}
-        </span>
+        <div className="num flex items-center gap-2 text-[11px] text-muted-foreground">
+          {avgMinor != null && (
+            <span className="inline-flex items-center gap-1 text-info-text">
+              <i
+                className="inline-block w-2.5 border-t border-dashed border-[var(--series-reference)]"
+                aria-hidden="true"
+              />
+              月均 {moneyLabel(avgMinor, currency)}
+            </span>
+          )}
+        </div>
       </div>
+
+      {/* 交互月度读数条：选中任意月即刻显示精确金额、笔数与较月均偏离 */}
+      {activePoint && (
+        <div
+          className="num mb-1.5 flex items-center justify-between gap-2 text-[11px]"
+          aria-live="polite"
+        >
+          <span className="font-medium text-foreground">
+            {activePoint.month}：
+            {activePoint.covered ? money(activePoint.amountMinor, currency) : "来源未覆盖（非 0）"}
+          </span>
+          <span className="text-muted-foreground">
+            {activePoint.covered
+              ? `${activePoint.entryCount} 笔${activeDeltaVsAvg != null ? ` · 较月均 ${percent(activeDeltaVsAvg, 0, true)}` : ""}`
+              : "缺口月"}
+          </span>
+        </div>
+      )}
 
       <div role="img" aria-label={ariaLabel} className="flex flex-col gap-1">
         <svg
           aria-hidden="true"
           viewBox={`0 0 ${viewW} ${viewH}`}
-          className="block h-[92px] w-full"
+          className="block h-[112px] w-full"
           preserveAspectRatio="xMidYMid meet"
         >
           <defs>
@@ -456,6 +624,7 @@ function CategoryMonthlySparkChart({
           {series.map((s, idx) => {
             const cx = padX + slotW * idx + slotW / 2;
             const x = cx - barW / 2;
+            const isSelected = idx === activeIdx;
             if (!s.covered) {
               return (
                 <rect
@@ -467,7 +636,7 @@ function CategoryMonthlySparkChart({
                   rx={2}
                   fill="url(#cat-drawer-gap)"
                   stroke="var(--state-warning)"
-                  strokeOpacity={0.5}
+                  strokeOpacity={isSelected ? 0.9 : 0.5}
                   strokeDasharray="2 2"
                 />
               );
@@ -475,51 +644,88 @@ function CategoryMonthlySparkChart({
             const amt = s.amountMinor ?? 0;
             const barH = amt > 0 ? Math.max(4, Math.round((amt / maxMinor) * plotH)) : 2;
             const y = baselineY - barH;
-            const isLatest = idx === series.length - 1;
             return (
-              <g key={s.month}>
-                <rect
-                  x={x}
-                  y={y}
-                  width={barW}
-                  height={barH}
-                  rx={3}
-                  fill={isLatest ? "var(--series-accent)" : "var(--series-2)"}
-                  fillOpacity={amt > 0 ? (isLatest ? 0.92 : 0.6) : 0.25}
-                />
-                {isLatest && amt > 0 && (
-                  <text
-                    x={Math.max(padX + 20, Math.min(viewW - padX - 20, cx))}
-                    y={Math.max(11, y - 5)}
-                    textAnchor="middle"
-                    fontSize={11}
-                    fontWeight={600}
-                    fill="var(--foreground)"
-                  >
-                    {moneyCompact(amt)}
-                  </text>
-                )}
-              </g>
+              <rect
+                key={s.month}
+                x={x}
+                y={y}
+                width={barW}
+                height={barH}
+                rx={3}
+                fill={isSelected ? "var(--series-accent)" : "var(--series-2)"}
+                fillOpacity={amt > 0 ? (isSelected ? 0.94 : 0.52) : 0.25}
+              />
             );
           })}
+
+          {/* 焦点金额胶囊（带不透明 card 底色与发丝边 + 避让均值线引导线，永不与虚线重叠） */}
+          {activeBadge && (
+            <g>
+              {activeBadge.needsLeader && (
+                <line
+                  x1={activeBadge.cx}
+                  y1={activeBadge.pillY + activeBadge.pillH}
+                  x2={activeBadge.cx}
+                  y2={activeBadge.barTopY - 2}
+                  stroke="var(--series-accent)"
+                  strokeOpacity={0.55}
+                  strokeDasharray="2 2"
+                  strokeWidth={1}
+                />
+              )}
+              <rect
+                x={activeBadge.pillX}
+                y={activeBadge.pillY}
+                width={activeBadge.pillW}
+                height={activeBadge.pillH}
+                rx={4}
+                fill="var(--card)"
+                stroke="var(--border)"
+                strokeWidth={0.9}
+              />
+              <text
+                x={activeBadge.textX}
+                y={activeBadge.textY}
+                textAnchor="middle"
+                fontSize={11}
+                fontWeight={600}
+                fill="var(--foreground)"
+              >
+                {activeBadge.text}
+              </text>
+            </g>
+          )}
         </svg>
 
+        {/* 可点击月份刻度按钮（兼顾鼠标悬停与键盘聚焦切月） */}
         <div
-          className="grid gap-1 px-0.5"
+          className="grid gap-0.5 px-0.5"
           style={{ gridTemplateColumns: `repeat(${series.length}, minmax(0, 1fr))` }}
-          aria-hidden="true"
+          role="group"
+          aria-label="选择月份查看走势读数"
         >
-          {series.map((s, idx) => (
-            <span
-              key={s.month}
-              className={cn(
-                "num truncate text-center text-[11px]",
-                idx === series.length - 1 ? "font-medium text-foreground" : "text-muted-foreground",
-              )}
-            >
-              {s.label.replace("月", "")}
-            </span>
-          ))}
+          {series.map((s, idx) => {
+            const selected = idx === activeIdx;
+            return (
+              <button
+                key={s.month}
+                type="button"
+                aria-pressed={selected}
+                onMouseEnter={() => setFocusedIdx(idx)}
+                onFocus={() => setFocusedIdx(idx)}
+                onClick={() => setFocusedIdx(idx)}
+                aria-label={`${s.month}，${s.covered ? money(s.amountMinor, currency) : "未覆盖"}`}
+                className={cn(
+                  "num truncate rounded py-0.5 text-center text-[11px] transition-colors",
+                  selected
+                    ? "bg-card font-semibold text-foreground ring-1 ring-border"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {s.label.replace("月", "")}
+              </button>
+            );
+          })}
         </div>
       </div>
 

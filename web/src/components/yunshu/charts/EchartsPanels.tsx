@@ -2,12 +2,13 @@ import { useMemo } from "react";
 import type { EChartsCoreOption } from "echarts/core";
 import { EChart } from "./EChart";
 import type { Budget, CategoryShare, DailyPoint } from "@/mygo";
-import { money, moneyLabel, percent } from "@/lib/format";
+import { money, moneyCompact, percent } from "@/lib/format";
 import { type ChartTheme } from "@/lib/chart-theme";
 import {
   ChartEmptyState,
   ChartSparseSummary,
   ChartUnitBar,
+  contrastRatio,
   createGapPatternCanvas,
   ensureMinContrast,
   GapLegendSwatch,
@@ -224,14 +225,16 @@ export function CalendarHeatmap({
   );
 }
 
-/** 分类树图（ECharts treemap）：面积 = 金额，「未归类」琥珀色提醒处理。 */
+/** 分类树图（ECharts treemap）：面积 = 金额，深浅双态克制灰阶 + 首项系统蓝强调，「未归类」琥珀色提醒处理。 */
 export function CategoryTreemap({
   rows,
   unit = "元",
+  height = 210,
   onPointSelect,
 }: {
   rows: CategoryShare[];
   unit?: string;
+  height?: number;
   onPointSelect?: ChartPointSelectHandler<CategoryShare>;
 }) {
   const t = useAccessibleChartTheme();
@@ -243,7 +246,7 @@ export function CategoryTreemap({
   const buildPayload = (r: CategoryShare): ChartDrilldownPayload<CategoryShare> => ({
     chartId: "category-treemap",
     title: `分类树图 · ${r.name}`,
-    time: "本月已确认",
+    time: "当前区间已确认",
     value: money(r.amount_minor),
     rawValue: r.amount_minor,
     unit,
@@ -269,18 +272,34 @@ export function CategoryTreemap({
 
   const option = useMemo<EChartsCoreOption>(() => {
     const surfaceHex = resolveCssColorHex(t.surface, t.surface);
-    const shades = [
-      t.series1Safe,
-      t.series2Safe,
-      t.series3Safe,
-      ensureMinContrast(t.chart[2] ?? t.series2Safe, t.surface, t.fg, 3.2),
-      ensureMinContrast(t.chart[1] ?? t.series3Safe, t.surface, t.fg, 3.2),
-    ];
+    const fgHex = resolveCssColorHex(t.fg, t.fg);
+
+    // 深色态严禁把最大色块填成刺眼亮白（--series-1），改用深蓝首项 + 深灰阶梯面配合高对比浅字；
+    // 浅色态首项用系统蓝强调，其余走克制中立灰阶，文字自动按 WCAG 对比度在浅/深间择优。
+    const shades = t.dark
+      ? [
+          resolveCssColorHex(t.chartLow, t.accentSafe),
+          resolveCssColorHex(t.chart[4] ?? t.chartZero, t.chartZero),
+          resolveCssColorHex(t.chartZero, t.series3),
+          resolveCssColorHex(t.chart[3] ?? t.series3, t.series3),
+          resolveCssColorHex(t.series3, t.series3),
+        ]
+      : [
+          resolveCssColorHex(t.accentSafe, t.accent),
+          resolveCssColorHex(t.series1Safe, t.series1),
+          resolveCssColorHex(t.series2Safe, t.series2),
+          resolveCssColorHex(t.chart[3] ?? t.series2Safe, t.series2),
+          resolveCssColorHex(t.chart[2] ?? t.series3Safe, t.series3),
+        ];
+
+    const pickLabelColor = (bg: string) =>
+      contrastRatio(bg, fgHex) >= contrastRatio(bg, surfaceHex) ? fgHex : surfaceHex;
+
     return {
       tooltip: {
         ...tip(t),
-        formatter: (x: { name: string; value: number; data: { share: number | null } }) =>
-          `${x.name}<br/>${money(Math.round(x.value * 100))} · ${percent(x.data.share)}`,
+        formatter: (x: { name: string; value: number; data: { share: number | null; entryCount?: number } }) =>
+          `${x.name}<br/>${money(Math.round(x.value * 100))} · ${percent(x.data.share)}${x.data.entryCount ? ` · ${x.data.entryCount} 笔` : ""}`,
       },
       series: [
         {
@@ -294,19 +313,33 @@ export function CategoryTreemap({
           bottom: 0,
           label: {
             show: true,
-            formatter: (x: { name: string; value: number }) => `${x.name}\n${moneyLabel(Math.round(x.value * 100))}`,
+            overflow: "truncate",
+            formatter: (x: { name: string; value: number; data: { share: number | null } }) => {
+              const share = x.data?.share ?? 0;
+              const amt = moneyCompact(Math.round(x.value * 100));
+              if (share >= 0.09) return `${x.name}\n${amt} · ${percent(share, 0)}`;
+              if (share >= 0.04) return `${x.name}\n${amt}`;
+              return x.name;
+            },
             fontSize: 12,
             lineHeight: 16,
-            color: surfaceHex,
+            fontWeight: 500,
           },
-          itemStyle: { borderColor: surfaceHex, borderWidth: 2, gapWidth: 2, borderRadius: 4 },
-          data: activeRows.map((r, i) => ({
-            name: r.name,
-            value: r.amount_minor / 100,
-            share: r.share,
-            itemStyle: { color: r.category_id === "uncategorized" ? t.warningSafe : shades[i % shades.length] },
-            label: { color: surfaceHex },
-          })),
+          itemStyle: { borderColor: surfaceHex, borderWidth: 2, gapWidth: 2, borderRadius: 6 },
+          data: activeRows.map((r, i) => {
+            const bg =
+              r.category_id === "uncategorized"
+                ? resolveCssColorHex(t.warningSafe, t.warning)
+                : (shades[i % shades.length] ?? shades[0]!);
+            return {
+              name: r.name,
+              value: r.amount_minor / 100,
+              share: r.share,
+              entryCount: r.entry_count,
+              itemStyle: { color: bg },
+              label: { color: pickLabelColor(bg) },
+            };
+          }),
         },
       ],
     };
@@ -332,7 +365,7 @@ export function CategoryTreemap({
       <div ref={wrapRef}>
         <ChartSparseSummary
           items={summaryItems}
-          ariaLabel="本月分类树图稀疏摘要"
+          ariaLabel="当前区间分类树图稀疏摘要"
           insideButton={insideButton}
           summaryText={`仅 ${activeRows.length} 个分类有支出，少于 3 类时收紧为摘要视图。`}
           onSelect={(idx, pl) => drill.triggerAt(idx, pl)}
@@ -344,12 +377,12 @@ export function CategoryTreemap({
 
   return (
     <div ref={wrapRef} className="flex flex-col gap-1.5">
-      <ChartUnitBar unit={unit} right={<span>点击色块或按回车查看分类明细</span>} />
+      <ChartUnitBar unit={unit} right={<span>面积 = 金额占比 · 点击色块或按回车查看明细</span>} />
       <EChart
         option={option}
-        height={210}
+        height={height}
         focusable={!insideButton}
-        ariaLabel="本月分类构成树图，点击或按回车查看明细"
+        ariaLabel="当前区间分类构成树图，点击或按回车查看明细"
         onKeyDown={drill.handleKeyDown}
         onChartClick={(params) => {
           const p = params as { name?: string };

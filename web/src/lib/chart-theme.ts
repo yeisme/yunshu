@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useLayoutEffect, useMemo, useState } from "react";
 import { useTheme } from "./theme";
 
 /** 图表主题全部从 shadcn 令牌（src/style.css）派生，深浅色切换时重新读取。 */
@@ -32,9 +32,18 @@ function read(name: string): string {
 
 export function useChartTheme(): ChartTheme {
   const { resolved, accent } = useTheme();
+  const [syncTick, setSyncTick] = useState(0);
+
+  // 确保在 ThemeProvider 的 useLayoutEffect 写入 html.dark 之后再次校准读取 CSS 令牌，
+  // 彻底消除浅/深切换瞬间读到上一主题颜色的滞后问题。
+  useLayoutEffect(() => {
+    setSyncTick((v) => v + 1);
+  }, [resolved, accent]);
+
   return useMemo(() => {
-    void resolved; // re-read the CSS variables whenever the theme or accent flips
+    void resolved;
     void accent;
+    void syncTick;
     return {
       dark: resolved === "dark",
       fg: read("--foreground"),
@@ -58,5 +67,5 @@ export function useChartTheme(): ChartTheme {
       neutral: read("--state-neutral"),
       chart: ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].map(read),
     };
-  }, [resolved, accent]);
+  }, [resolved, accent, syncTick]);
 }

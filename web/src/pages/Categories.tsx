@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
+  Activity,
   AlertCircle,
   BarChart3,
   CalendarDays,
@@ -9,6 +10,7 @@ import {
   PieChart,
   Plus,
   ShieldCheck,
+  Store,
   Tags,
   TrendingUp,
   Wallet,
@@ -23,6 +25,7 @@ import {
   useCategories,
   useCategoryProjectedRows,
   type CategoryKind,
+  type CategoryQuickPreset,
   type ManagedCategory,
 } from "@/lib/categories";
 import {
@@ -52,14 +55,17 @@ import {
   useMergedEntryRows,
 } from "@/components/yunshu/entry";
 import {
+  CategoryArchiveDialog,
   CategoryDetailDrawer,
   CategoryFormDialog,
   CategoryManagementPanel,
+  CategoryMerchantConcentrationChart,
   CategoryMergeDialog,
   CategoryMonthlyTrendChart,
   CategoryParetoChart,
   CategoryQuadrantScatter,
   CategoryRulesPanel,
+  CategoryStabilityChart,
   CategoryStructureChart,
   CategoryWeekdayHeatmap,
   WeekdayCellDrillList,
@@ -111,11 +117,20 @@ export default function CategoriesPage() {
 
   const [createCatOpen, setCreateCatOpen] = useState(false);
   const [createCatKind, setCreateCatKind] = useState<CategoryKind>("expense");
+  const [createCatPreset, setCreateCatPreset] = useState<CategoryQuickPreset | null>(null);
   const [editCatTarget, setEditCatTarget] = useState<ManagedCategory | null>(null);
   const [mergeCatTarget, setMergeCatTarget] = useState<ManagedCategory | null>(null);
+  const [archiveCatTarget, setArchiveCatTarget] = useState<ManagedCategory | null>(null);
 
   const openCreateCategory = (kind: CategoryKind = "expense") => {
+    setCreateCatPreset(null);
     setCreateCatKind(kind);
+    setCreateCatOpen(true);
+  };
+
+  const openCreateFromPreset = (preset: CategoryQuickPreset) => {
+    setCreateCatPreset(preset);
+    setCreateCatKind(preset.kind);
     setCreateCatOpen(true);
   };
 
@@ -509,9 +524,17 @@ export default function CategoriesPage() {
                   : "暂无活跃分类"
               }
               footnote={
-                topCategory
-                  ? `单笔均价 ${topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"}`
-                  : "确认账目后自动计算"
+                topCategory ? (
+                  <button
+                    type="button"
+                    onClick={() => setDrillCategoryId(topCategory.categoryId)}
+                    className="font-medium text-info-text hover:underline"
+                  >
+                    均价 {topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看深度分析 →
+                  </button>
+                ) : (
+                  "确认账目后自动计算"
+                )
               }
             />
 
@@ -566,13 +589,13 @@ export default function CategoriesPage() {
             />
           </KpiStrip>
 
-          {/* 第一排双图（3:2）：结构 3 视图 + 帕累托集中度 */}
+          {/* 第一排双图（3:2）：结构 4 视图（排行条/增减归因/树图/环形） + 帕累托集中度 */}
           <div className="grid gap-4 xl:grid-cols-5">
             <Section
               className="xl:col-span-3"
               title="分类构成与同期对比"
               icon={PieChart}
-              description="支持横向排行、面积树图与环形分布三种视角；未归类标琥珀，点按任意分类开深度抽屉"
+              description="支持排行、较上期增减归因、面积树图与环形四种视角；点按任意分类开深度抽屉"
               action={
                 <ToggleGroup
                   type="single"
@@ -584,6 +607,9 @@ export default function CategoriesPage() {
                 >
                   <ToggleGroupItem value="bars" className="px-2 text-xs" data-testid="struct-mode-bars">
                     排行条
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="delta" className="px-2 text-xs" data-testid="struct-mode-delta">
+                    增减归因
                   </ToggleGroupItem>
                   <ToggleGroupItem value="treemap" className="px-2 text-xs" data-testid="struct-mode-treemap">
                     树图
@@ -614,12 +640,12 @@ export default function CategoriesPage() {
             </Section>
           </div>
 
-          {/* 第二排通栏（独立 div 包裹防止卡片墙）：多月分类趋势 */}
+          {/* 第二排通栏（独立 div 包裹防止卡片墙）：多月分类演变趋势（4 模式） */}
           <div className="grid gap-4">
             <Section
               title="多月分类演变趋势"
               icon={BarChart3}
-              description="追踪 Top 5 分类与结构占比随月份的演变；来源未覆盖月份标斜线缺口，绝不补 0"
+              description="支持堆叠金额、100% 占比漂移、任意多类折线对比与分类×月份演变矩阵；未覆盖月画斜线不补 0"
               action={
                 <ToggleGroup
                   type="single"
@@ -638,6 +664,9 @@ export default function CategoriesPage() {
                   <ToggleGroupItem value="compare" className="px-2 text-xs" data-testid="trend-mode-compare">
                     多类折线
                   </ToggleGroupItem>
+                  <ToggleGroupItem value="matrix" className="px-2 text-xs" data-testid="trend-mode-matrix">
+                    月度矩阵
+                  </ToggleGroupItem>
                 </ToggleGroup>
               }
             >
@@ -645,6 +674,7 @@ export default function CategoriesPage() {
                 suite={suite}
                 mode={trendMode}
                 onSelectMonth={openMonthSheet}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
               />
             </Section>
           </div>
@@ -654,7 +684,7 @@ export default function CategoriesPage() {
             <Section
               title="分类 × 星期消费热力"
               icon={CalendarDays}
-              description="识别工作日固定支出与周末集中消费；点击任意有数格子下钻该日流水"
+              description="默认按每类行内峰值着色识别周内节奏，可切全局金额视角；点按有数格查明细"
             >
               <CategoryWeekdayHeatmap
                 suite={suite}
@@ -666,9 +696,38 @@ export default function CategoriesPage() {
             <Section
               title="消费频次 × 单笔均价象限"
               icon={Compass}
-              description="气泡面积 = 分类总金额，虚线为中位数；区分高频小额习惯消费与低频大额刚性支出"
+              description="支持对数/线性刻度与排除离群大类，气泡面积 = 总金额，直接定位高频习惯与低频刚性支出"
             >
               <CategoryQuadrantScatter
+                suite={suite}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+          </div>
+
+          {/* 第四排双图（1:1）：月度稳定性与预算参照 + 分类×商户集中度剖析 */}
+          <div className="grid gap-4 xl:grid-cols-2">
+            <Section
+              title="分类月度稳定性与预算参照"
+              icon={Activity}
+              description="区分刚性固定与高度弹性支出；横条标示最小–最大极差、竖线为月均、蓝点为最新月，支持配置月度参考上限"
+            >
+              <CategoryStabilityChart
+                suite={suite}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
+                onConfigureBudget={(cid) => {
+                  const target = categories.find((c) => c.category_id === cid);
+                  if (target) setEditCatTarget(target);
+                }}
+              />
+            </Section>
+
+            <Section
+              title="分类 × 商户集中度剖析"
+              icon={Store}
+              description="识别每一类支出究竟高度依赖单一商户（如房租/平台）还是分散在多家商户，助力排查刚性锁死项"
+            >
+              <CategoryMerchantConcentrationChart
                 suite={suite}
                 onSelectCategory={(cid) => setDrillCategoryId(cid)}
               />
@@ -692,9 +751,15 @@ export default function CategoriesPage() {
             asOfMonth={asOf.slice(0, 7)}
             dataset={info?.dataset}
             onCreateClick={() => openCreateCategory("expense")}
+            onCreateFromPreset={(preset) => openCreateFromPreset(preset)}
             onEditClick={(cat) => setEditCatTarget(cat)}
             onMergeClick={(cat) => setMergeCatTarget(cat)}
+            onArchiveClick={(cat) => setArchiveCatTarget(cat)}
             onAnalyzeClick={(cid) => setDrillCategoryId(cid)}
+            onCreateEntryForCategory={(catId) => {
+              setCreateEntryCategoryId(catId);
+              setCreateEntryOpen(true);
+            }}
             onActionSuccess={(_receipt, msg) => announce("success", msg)}
             onActionError={(msg) => announce("error", msg)}
           />
@@ -805,9 +870,13 @@ export default function CategoriesPage() {
         mode="create"
         open={createCatOpen}
         initialKind={createCatKind}
+        preset={createCatPreset}
         existingCategories={categories}
         dataset={info?.dataset}
-        onClose={() => setCreateCatOpen(false)}
+        onClose={() => {
+          setCreateCatOpen(false);
+          setCreateCatPreset(null);
+        }}
         onSaved={(_res, msg) => announce("success", msg)}
       />
 
@@ -820,6 +889,16 @@ export default function CategoriesPage() {
         dataset={info?.dataset}
         onClose={() => setEditCatTarget(null)}
         onSaved={(_res, msg) => announce("success", msg)}
+      />
+
+      {/* 分类停用并归档二次确认弹窗 */}
+      <CategoryArchiveDialog
+        open={archiveCatTarget != null}
+        category={archiveCatTarget}
+        allRows={allRows}
+        dataset={info?.dataset}
+        onClose={() => setArchiveCatTarget(null)}
+        onArchived={(_res, msg) => announce("success", msg)}
       />
 
       {/* 分类合并与账目迁移弹窗 */}

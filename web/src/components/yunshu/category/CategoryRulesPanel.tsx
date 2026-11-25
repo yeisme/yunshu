@@ -69,6 +69,7 @@ export function CategoryRulesPanel({
 }: CategoryRulesPanelProps) {
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [busyMerchant, setBusyMerchant] = useState<string | null>(null);
+  const [showAllUncat, setShowAllUncat] = useState(false);
 
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
   const activeCategories = useMemo(
@@ -76,6 +77,71 @@ export function CategoryRulesPanel({
     [categories],
   );
   const { rules, conflicts, suggestions } = useMemo(() => deriveRules(allRows), [allRows]);
+
+  // 聚合出现 ≥ 2 次的未归类商户（如「工资入账 11 笔」），支持一键按商户批量归类
+  const repeatedUncatMerchants = useMemo(() => {
+    const groups = new Map<
+      string,
+      { merchant: string; direction: string; entries: EntryRow[]; totalMinor: number; confirmedCount: number }
+    >();
+    for (const r of suite.uncategorizedEntries) {
+      const m = (r.merchant_name ?? "").trim();
+      if (!m) continue;
+      const key = `${r.direction}::${m}`;
+      const cur = groups.get(key) ?? {
+        merchant: m,
+        direction: r.direction,
+        entries: [],
+        totalMinor: 0,
+        confirmedCount: 0,
+      };
+      cur.entries.push(r);
+      cur.totalMinor += Math.trunc(r.amount_minor);
+      if (r.status === "confirmed") cur.confirmedCount += 1;
+      groups.set(key, cur);
+    }
+    return [...groups.values()]
+      .filter((g) => g.entries.length >= 2)
+      .sort((a, b) => b.entries.length - a.entries.length || b.totalMinor - a.totalMinor)
+      .slice(0, 3);
+  }, [suite.uncategorizedEntries]);
+
+  const handleBatchAssignMerchant = async (
+    merchant: string,
+    entries: EntryRow[],
+    nextCategoryId: string,
+  ) => {
+    if (!nextCategoryId || nextCategoryId === UNCATEGORIZED_VALUE || busyMerchant) return;
+    setBusyMerchant(merchant);
+    const target = categories.find((c) => c.category_id === nextCategoryId);
+    let lastRes: WriteResult | null = null;
+    let count = 0;
+    try {
+      for (const row of entries) {
+        lastRes = await updateEntry(
+          row.entry_id,
+          {
+            idempotency_key: generateIdempotencyKey("batch_cat"),
+            expected_revision: row.revision,
+            category_id: nextCategoryId,
+            reason: `按同商户「${merchant}」批量归类`,
+          },
+          { dataset, accountOptions, currentRow: row, allRows },
+        );
+        count += 1;
+      }
+      if (lastRes) {
+        onEntryMutated(
+          lastRes,
+          `已将「${merchant}」的 ${count} 笔账目批量归至「${target?.name ?? nextCategoryId}」（已逐笔留存审计记录）`,
+        );
+      }
+    } catch (err) {
+      onActionError(parseEntryApiError(err).message);
+    } finally {
+      setBusyMerchant(null);
+    }
+  };
 
   const handleAssignCategory = async (row: EntryRow, nextCategoryId: string) => {
     if (!nextCategoryId || nextCategoryId === UNCATEGORIZED_VALUE || busyEntryId) return;
@@ -165,6 +231,11 @@ export function CategoryRulesPanel({
           title="区间归类覆盖"
           icon={PieChart}
           description={`${suite.rangeLabel} · 点击任意分类段直接打开该分类分析`}
+          action={
+            <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+              当前口径：{suite.direction === "expense" ? "已确认支出" : "已确认收入"}
+            </span>
+          }
           contentClassName="flex flex-col gap-3"
         >
           {suite.totalConfirmedMinor === 0 ? (
@@ -278,6 +349,56 @@ export function CategoryRulesPanel({
                 )}
               </div>
             )}
+          {/* 同商户多笔未归类：提供一键批量归类快捷栏 */}
+          {repeatedUncatMerchants.some((g) =>
+            activeCategories.some((c) => categoryCompatibleWithDirection(c.kind, g.direction)),
+          ) && (
+            <div className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-3">
+              <span className="text-[11px] font-medium text-muted-foreground">
+                高频同商户批量归类（逐笔写入审计日志）
+              </span>
+              <ul className="flex flex-col gap-2">
+                {repeatedUncatMerchants.map((g) => {
+                  const eligible = activeCategories.filter((c) =>
+                    categoryCompatibleWithDirection(c.kind, g.direction),
+                  );
+                  if (eligible.length === 0) return null;
+                  const busy = busyMerchant === g.merchant;
+                  return (
+                    <li key={`${g.direction}-${g.merchant}`} className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span className="num min-w-0 text-foreground">
+                        <strong className="font-medium">{g.merchant}</strong> · {g.entries.length} 笔（{money(g.totalMinor)}）
+                      </span>
+                      <Select
+                        disabled={busy || busyMerchant != null}
+                        value={UNCATEGORIZED_VALUE}
+                        onValueChange={(val) => void handleBatchAssignMerchant(g.merchant, g.entries, val)}
+                      >
+                        <SelectTrigger
+                          aria-label={`将 ${g.merchant} 的 ${g.entries.length} 笔批量归类`}
+                          size="sm"
+                          className="h-8 w-36 text-xs"
+                        >
+                          <SelectValue placeholder={busy ? "正在批量归类…" : `批量归类 (${g.entries.length}笔)`} />
+                        </SelectTrigger>
+                        <SelectContent>
+                          <SelectItem value={UNCATEGORIZED_VALUE} disabled className="text-xs">
+                            批量归类 ({g.entries.length}笔)
+                          </SelectItem>
+                          {eligible.map((c) => (
+                            <SelectItem key={c.category_id} value={c.category_id} className="text-xs">
+                              {c.name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
           {suite.uncategorizedEntries.length === 0 ? (
             <div className="flex items-center gap-2.5 rounded-lg border border-positive/30 bg-positive-bg px-3.5 py-3 text-xs text-positive">
               <CheckCircle2 className="size-4 shrink-0" aria-hidden="true" />
@@ -286,8 +407,9 @@ export function CategoryRulesPanel({
               </span>
             </div>
           ) : (
-            <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-              {suite.uncategorizedEntries.slice(0, 8).map((row) => {
+            <>
+              <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+                {(showAllUncat ? suite.uncategorizedEntries : suite.uncategorizedEntries.slice(0, 6)).map((row) => {
                 const eligibleCats = activeCategories.filter((c) =>
                   categoryCompatibleWithDirection(c.kind, row.direction),
                 );
@@ -355,7 +477,25 @@ export function CategoryRulesPanel({
                   </li>
                 );
               })}
-            </ul>
+              </ul>
+              {suite.uncategorizedEntries.length > 6 && (
+                <div className="flex items-center justify-between text-xs text-muted-foreground">
+                  <span className="num">
+                    {showAllUncat
+                      ? `已展开全部 ${suite.uncategorizedEntries.length} 笔`
+                      : `当前显示前 6 笔，另有 ${suite.uncategorizedEntries.length - 6} 笔`}
+                  </span>
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    onClick={() => setShowAllUncat((v) => !v)}
+                  >
+                    {showAllUncat ? "收起列表" : `展开全部 (${suite.uncategorizedEntries.length})`}
+                  </Button>
+                </div>
+              )}
+            </>
           )}
         </Section>
       </div>

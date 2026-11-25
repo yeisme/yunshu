@@ -1,16 +1,20 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
 import { AlertCircle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Clock, PenLine, Plus, ShieldCheck } from "lucide-react";
 import {
+  CATEGORY_GROUP_LABEL,
   CATEGORY_ICON_CHOICES,
   CATEGORY_KIND_LABEL,
   createCategory,
   generateCategoryIdempotencyKey,
   updateCategory,
+  type CategoryGroupTag,
   type CategoryKind,
+  type CategoryQuickPreset,
   type CategoryWriteReceipt,
   type ManagedCategory,
 } from "@/lib/categories";
 import { parseEntryApiError } from "@/components/yunshu/entry/entry-service";
+import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +32,7 @@ export interface CategoryFormDialogProps {
   open: boolean;
   category?: ManagedCategory | null;
   initialKind?: CategoryKind;
+  preset?: CategoryQuickPreset | null;
   existingCategories: ManagedCategory[];
   dataset?: string;
   onClose: () => void;
@@ -40,17 +45,37 @@ const KIND_OPTIONS: readonly { value: CategoryKind; label: string; icon: typeof 
   { value: "transfer", label: "转账", icon: ArrowLeftRight },
 ] as const;
 
+const GROUP_OPTIONS: readonly { value: CategoryGroupTag; label: string }[] = [
+  { value: "fixed", label: CATEGORY_GROUP_LABEL.fixed },
+  { value: "daily", label: CATEGORY_GROUP_LABEL.daily },
+  { value: "flexible", label: CATEGORY_GROUP_LABEL.flexible },
+  { value: "tools", label: CATEGORY_GROUP_LABEL.tools },
+  { value: "income", label: CATEGORY_GROUP_LABEL.income },
+] as const;
+
+/** 将元字符串严格解析为正整数分（空串返回 null，非法返回 "invalid"） */
+function parseBudgetYuanToMinor(raw: string): number | null | "invalid" {
+  const s = raw.trim();
+  if (!s) return null;
+  if (!/^\d+(?:\.\d{1,2})?$/.test(s)) return "invalid";
+  const [wholePart, fracPart = ""] = s.split(".");
+  const minor = Number(wholePart) * 100 + Number(fracPart.padEnd(2, "0"));
+  if (!Number.isSafeInteger(minor) || minor <= 0) return "invalid";
+  return minor;
+}
+
 /**
  * 新建 / 编辑分类居中弹窗（严格遵循 LAYOUT-SYSTEM-V1 size="md" = 448px）。
+ * - 支持名称、交易方向、全部 43 枚 Lucide 图标、属性分组、月度参考上限（整数分）与审计备注
  * - 携带固定幂等键 idempotency_key 与 expected_revision（编辑模式）
- * - 图标严格使用 Lucide 线性图标，零 Emoji
- * - 静态忙碌态（禁止转圈动画），表单校验行内提示
+ * - 静态忙碌态（零转圈），表单校验行内提示
  */
 export function CategoryFormDialog({
   mode,
   open,
   category,
   initialKind = "expense",
+  preset = null,
   existingCategories,
   dataset,
   onClose,
@@ -64,9 +89,14 @@ export function CategoryFormDialog({
   const [name, setName] = useState("");
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [iconKey, setIconKey] = useState("tag");
+  const [showAllIcons, setShowAllIcons] = useState(false);
+  const [groupTag, setGroupTag] = useState<CategoryGroupTag | null>(null);
+  const [budgetYuanInput, setBudgetYuanInput] = useState("");
   const [sortOrderInput, setSortOrderInput] = useState("");
+  const [note, setNote] = useState("");
   const [reason, setReason] = useState("");
   const [nameError, setNameError] = useState<string | null>(null);
+  const [budgetError, setBudgetError] = useState<string | null>(null);
   const [apiError, setApiError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -76,38 +106,69 @@ export function CategoryFormDialog({
     if (open && !wasOpenRef.current) {
       idempotencyKeyRef.current = generateCategoryIdempotencyKey(mode === "edit" ? "update" : "create");
       setNameError(null);
+      setBudgetError(null);
       setApiError(null);
       setBusy(false);
       setReason("");
+      setShowAllIcons(false);
+
       if (mode === "edit" && category) {
         setName(category.name);
         setKind(category.kind);
         setIconKey(category.icon_key || "tag");
+        setGroupTag(category.group_tag ?? null);
+        setBudgetYuanInput(
+          category.monthly_budget_minor != null && category.monthly_budget_minor > 0
+            ? (category.monthly_budget_minor / 100).toFixed(category.monthly_budget_minor % 100 === 0 ? 0 : 2)
+            : "",
+        );
         setSortOrderInput(String(category.sort_order));
+        setNote(category.note ?? "");
+        if (CATEGORY_ICON_CHOICES.findIndex((c) => c.key === category.icon_key) >= 18) {
+          setShowAllIcons(true);
+        }
       } else {
+        const effectiveKind = preset?.kind ?? initialKind;
         const nextOrder =
           existingCategories
-            .filter((c) => c.kind === initialKind)
+            .filter((c) => c.kind === effectiveKind)
             .reduce((m, c) => Math.max(m, c.sort_order), 0) + 1;
-        setName("");
-        setKind(initialKind);
-        setIconKey(initialKind === "income" ? "salary" : initialKind === "transfer" ? "bank" : "coffee");
+        setName(preset?.name ?? "");
+        setKind(effectiveKind);
+        setIconKey(
+          preset?.icon_key ?? (effectiveKind === "income" ? "salary" : effectiveKind === "transfer" ? "bank" : "coffee"),
+        );
+        setGroupTag(preset?.group_tag ?? (effectiveKind === "income" ? "income" : "flexible"));
+        setBudgetYuanInput("");
         setSortOrderInput(String(nextOrder));
+        setNote(preset?.note ?? "");
+        if (preset && CATEGORY_ICON_CHOICES.findIndex((c) => c.key === preset.icon_key) >= 18) {
+          setShowAllIcons(true);
+        }
       }
       setTimeout(() => nameInputRef.current?.focus(), 40);
     }
     wasOpenRef.current = open;
-  }, [open, mode, category, initialKind, existingCategories]);
+  }, [open, mode, category, initialKind, preset, existingCategories]);
 
   const trimmedName = name.trim();
   const parsedSort = sortOrderInput.trim() === "" ? undefined : Number(sortOrderInput.trim());
+  const parsedBudget = parseBudgetYuanToMinor(budgetYuanInput);
+  const trimmedNote = note.trim();
+
   const isDirty = isEdit && category
     ? trimmedName !== category.name ||
       iconKey !== category.icon_key ||
-      (parsedSort != null && Number.isInteger(parsedSort) && parsedSort !== category.sort_order)
+      groupTag !== (category.group_tag ?? null) ||
+      (parsedBudget !== "invalid" && parsedBudget !== (category.monthly_budget_minor ?? null)) ||
+      (parsedSort != null && Number.isInteger(parsedSort) && parsedSort !== category.sort_order) ||
+      trimmedNote !== (category.note ?? "")
     : trimmedName.length > 0;
 
-  const iconChoices = useMemo(() => CATEGORY_ICON_CHOICES.slice(0, 24), []);
+  const iconChoices = useMemo(
+    () => (showAllIcons ? CATEGORY_ICON_CHOICES : CATEGORY_ICON_CHOICES.slice(0, 18)),
+    [showAllIcons],
+  );
 
   const resetKey = () => {
     idempotencyKeyRef.current = generateCategoryIdempotencyKey(mode === "edit" ? "update" : "create");
@@ -117,6 +178,7 @@ export function CategoryFormDialog({
     e.preventDefault();
     if (busy) return;
     setNameError(null);
+    setBudgetError(null);
     setApiError(null);
 
     if (!trimmedName) {
@@ -136,12 +198,16 @@ export function CategoryFormDialog({
       setNameError(`已存在同名分类「${dup.name}」`);
       return;
     }
+    if (parsedBudget === "invalid") {
+      setBudgetError("请输入大于 0 的金额（最多两位小数），留空表示不设上限");
+      return;
+    }
     if (parsedSort !== undefined && (!Number.isInteger(parsedSort) || parsedSort < 0)) {
       setApiError("排序序号必须为大于等于 0 的整数");
       return;
     }
     if (isEdit && category && !isDirty) {
-      setApiError("尚未修改任何属性，请调整名称、排序或图标后再保存");
+      setApiError("尚未修改任何属性，请调整后再保存");
       return;
     }
 
@@ -157,6 +223,9 @@ export function CategoryFormDialog({
             name: trimmedName,
             sort_order: parsedSort,
             icon_key: iconKey,
+            monthly_budget_minor: parsedBudget,
+            group_tag: groupTag,
+            note: trimmedNote,
             reason: reason.trim() || undefined,
           },
           { dataset },
@@ -171,6 +240,9 @@ export function CategoryFormDialog({
             kind,
             sort_order: parsedSort,
             icon_key: iconKey,
+            monthly_budget_minor: parsedBudget,
+            group_tag: groupTag,
+            note: trimmedNote,
             reason: reason.trim() || undefined,
           },
           { dataset },
@@ -190,8 +262,16 @@ export function CategoryFormDialog({
 
   const nameId = `${idPrefix}-name`;
   const nameErrId = `${idPrefix}-name-err`;
+  const budgetId = `${idPrefix}-budget`;
+  const budgetErrId = `${idPrefix}-budget-err`;
   const sortId = `${idPrefix}-sort`;
+  const noteId = `${idPrefix}-note`;
   const reasonId = `${idPrefix}-reason`;
+
+  const availableGroups =
+    kind === "income"
+      ? GROUP_OPTIONS.filter((g) => g.value === "income")
+      : GROUP_OPTIONS.filter((g) => g.value !== "income");
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
@@ -211,12 +291,12 @@ export function CategoryFormDialog({
           </DialogTitle>
           <DialogDescription className="text-xs">
             {isEdit
-              ? `修改将同步更新所有关联账目与图表显示，并写入哈希链审计日志（当前第 ${category?.revision ?? 1} 版）。`
+              ? `修改将同步更新所有关联账目与图表，并写入哈希链审计日志（当前第 ${category?.revision ?? 1} 版）。`
               : "新建分类立即生效于记账表单、批量归类与全部统计图表，并留存审计记录。"}
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4">
+        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex max-h-[72vh] flex-col gap-3.5 overflow-y-auto pr-0.5">
           {apiError && (
             <div
               role="alert"
@@ -237,7 +317,7 @@ export function CategoryFormDialog({
               id={nameId}
               value={name}
               maxLength={64}
-              placeholder="例如：咖啡茶饮、宠物护理、兼职稿费"
+              placeholder="例如：咖啡茶饮、宠物护理、工资薪金"
               aria-invalid={nameError != null}
               aria-describedby={nameError ? nameErrId : undefined}
               data-testid="category-name-input"
@@ -254,7 +334,7 @@ export function CategoryFormDialog({
             )}
           </div>
 
-          {/* 2. 适用方向 */}
+          {/* 2. 适用方向 + 属性分组 */}
           <div className="flex flex-col gap-1.5">
             <span className="text-xs font-medium text-foreground">适用交易方向</span>
             <div className="grid grid-cols-3 gap-2" role="radiogroup" aria-label="适用交易方向">
@@ -271,6 +351,7 @@ export function CategoryFormDialog({
                     data-testid={`category-kind-${opt.value}`}
                     onClick={() => {
                       setKind(opt.value);
+                      setGroupTag(opt.value === "income" ? "income" : "flexible");
                       resetKey();
                       const nextOrder =
                         existingCategories
@@ -299,9 +380,48 @@ export function CategoryFormDialog({
             )}
           </div>
 
-          {/* 3. 语义图标选择器（纯 Lucide 线性图标，零 Emoji） */}
+          {/* 2.5 属性分组 */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">分类图标</span>
+            <span className="text-xs font-medium text-foreground">属性分组（用于稳定性与消费结构分析）</span>
+            <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="选择分类属性分组">
+              {availableGroups.map((opt) => {
+                const active = groupTag === opt.value;
+                return (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={active}
+                    onClick={() => {
+                      setGroupTag(opt.value);
+                      resetKey();
+                    }}
+                    className={cn(
+                      "min-h-8 rounded-md border px-2.5 text-xs transition-colors",
+                      active
+                        ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted/50 hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* 3. 语义图标选择器（支持展开全部 43 枚 Lucide 线性图标，零 Emoji） */}
+          <div className="flex flex-col gap-1.5">
+            <div className="flex items-center justify-between">
+              <span className="text-xs font-medium text-foreground">分类图标</span>
+              <button
+                type="button"
+                onClick={() => setShowAllIcons((v) => !v)}
+                className="text-[11px] font-medium text-info-text hover:underline"
+              >
+                {showAllIcons ? "收起图标" : `展开全部 ${CATEGORY_ICON_CHOICES.length} 枚`}
+              </button>
+            </div>
             <div
               role="radiogroup"
               aria-label="选择分类图标"
@@ -336,8 +456,33 @@ export function CategoryFormDialog({
             </div>
           </div>
 
-          {/* 4. 排序与变更说明 */}
-          <div className="grid grid-cols-[7rem_minmax(0,1fr)] gap-3">
+          {/* 4. 月度参考上限（元，整数分存储）与排序 */}
+          <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-3">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={budgetId} className="text-xs font-medium text-foreground">
+                月度参考上限（元 · 选填）
+              </label>
+              <Input
+                id={budgetId}
+                inputMode="decimal"
+                value={budgetYuanInput}
+                placeholder="留空表示不设上限（显示 —）"
+                aria-invalid={budgetError != null}
+                aria-describedby={budgetError ? budgetErrId : undefined}
+                data-testid="category-budget-input"
+                onChange={(e) => {
+                  setBudgetYuanInput(e.target.value);
+                  setBudgetError(null);
+                  resetKey();
+                }}
+                className="num"
+              />
+              {budgetError && (
+                <p id={budgetErrId} role="alert" className="text-xs text-negative">
+                  {budgetError}
+                </p>
+              )}
+            </div>
             <div className="flex flex-col gap-1.5">
               <label htmlFor={sortId} className="text-xs font-medium text-foreground">
                 显示排序
@@ -352,6 +497,24 @@ export function CategoryFormDialog({
                   resetKey();
                 }}
                 className="num"
+              />
+            </div>
+          </div>
+
+          {/* 5. 口径说明与审计备注 */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={noteId} className="text-xs font-medium text-foreground">
+                归类范围说明（选填）
+              </label>
+              <Input
+                id={noteId}
+                value={note}
+                placeholder="例如：外卖、聚餐与咖啡"
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  resetKey();
+                }}
               />
             </div>
             <div className="flex flex-col gap-1.5">
@@ -376,6 +539,9 @@ export function CategoryFormDialog({
               <ShieldCheck className="size-3.5 shrink-0 text-info-text" aria-hidden="true" />
               <span className="truncate">
                 {trimmedName !== category.name ? `「${category.name}」→「${trimmedName}」` : `分类「${category.name}」`}
+                {parsedBudget !== "invalid" && parsedBudget !== (category.monthly_budget_minor ?? null)
+                  ? ` · 上限 ${parsedBudget != null ? money(parsedBudget) : "清除"}`
+                  : ""}
                 {parsedSort != null && parsedSort !== category.sort_order ? ` · 排序 #${category.sort_order}→#${parsedSort}` : ""}
                 {" · 提交后升至第 "}
                 {category.revision + 1} 版
@@ -383,7 +549,7 @@ export function CategoryFormDialog({
             </div>
           )}
 
-          <DialogFooter>
+          <DialogFooter className="pt-1">
             <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>
               取消
             </Button>
