@@ -1,0 +1,1048 @@
+package main
+
+// The command adapters in this file intentionally stay at the CLI boundary.
+// All persistence and validation is delegated to internal/app. The legacy
+// ledger commands continue to be served by internal/cli.
+
+import (
+	"context"
+	"encoding/csv"
+	"encoding/json"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"yunshu/internal/app"
+	"yunshu/internal/cli"
+	"yunshu/internal/model"
+	"yunshu/internal/store"
+)
+
+type completeRunner struct {
+	stdout  io.Writer
+	stderr  io.Writer
+	clock   func() time.Time
+	config  app.Config
+	dbPath  string
+	json    bool
+	factory func(string, func() time.Time) (*app.App, func() error, error)
+}
+
+var completeCache = struct {
+	sync.Mutex
+	previews map[string]app.AmortizationPreviewResult
+	reports  map[string]app.ReportSnapshot
+}{previews: map[string]app.AmortizationPreviewResult{}, reports: map[string]app.ReportSnapshot{}}
+
+func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
+	remaining, dbPath, jsonOut, err := completeGlobals(args)
+	if err != nil {
+		return cli.Run(ctx, args, opts)
+	}
+	if len(remaining) == 0 || remaining[0] == "--help" || remaining[0] == "help" {
+		out := opts.Stdout
+		if out == nil {
+			out = os.Stdout
+		}
+		fmt.Fprintln(out, rootUsage)
+		return cli.ExitOK
+	}
+	group := remaining[0]
+	switch group {
+	case "subscription", "anomaly", "amortization", "investment", "report":
+		r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
+		if r.stdout == nil {
+			r.stdout = os.Stdout
+		}
+		if r.stderr == nil {
+			r.stderr = os.Stderr
+		}
+		if r.clock == nil {
+			r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
+		}
+		return r.dispatch(ctx, remaining)
+	case "audit":
+		// audit list/show/verify are implemented here. Keep unknown/legacy audit
+		// forms available through the existing adapter.
+		if len(remaining) > 1 && (remaining[1] == "list" || remaining[1] == "show" || remaining[1] == "verify") {
+			r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
+			if r.stdout == nil {
+				r.stdout = os.Stdout
+			}
+			if r.stderr == nil {
+				r.stderr = os.Stderr
+			}
+			if r.clock == nil {
+				r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
+			}
+			return r.cmdAudit(ctx, remaining[1:])
+		}
+	}
+	return cli.Run(ctx, args, opts)
+}
+
+const rootUsage = `yunshu — 云枢本地财务 CLI
+
+命令树:
+  auth status|pair|revoke|scopes
+  import statement <file> --format auto|csv|ofx|pdf --dry-run
+  ledger list|add|edit|void|confirm
+  subscription list|inspect|change|confirm-change
+  anomaly list|show|triage|confirm
+  amortization preview|apply
+  investment positions|reconcile
+  report daily-check|monthly-review|subscriptions|anomalies|export
+  audit list|show|verify
+  today
+  version
+
+默认人类可读，--json 输出 Envelope。写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>。`
+
+func completeGlobals(args []string) ([]string, string, bool, error) {
+	var out []string
+	var db string
+	jsonOut := false
+	for i := 0; i < len(args); i++ {
+		switch {
+		case args[i] == "--json":
+			jsonOut = true
+		case strings.HasPrefix(args[i], "--json="):
+			v, err := strconvBool(strings.TrimPrefix(args[i], "--json="))
+			if err != nil {
+				return nil, "", false, err
+			}
+			jsonOut = v
+		case args[i] == "--db":
+			if i+1 >= len(args) {
+				return nil, "", false, errors.New("--db 缺少路径参数")
+			}
+			i++
+			db = args[i]
+		case strings.HasPrefix(args[i], "--db="):
+			db = strings.TrimPrefix(args[i], "--db=")
+		default:
+			out = append(out, args[i])
+		}
+	}
+	return out, db, jsonOut, nil
+}
+
+func strconvBool(s string) (bool, error) {
+	if s == "true" {
+		return true, nil
+	}
+	if s == "false" {
+		return false, nil
+	}
+	return false, fmt.Errorf("无效布尔值 %q", s)
+}
+
+func (r *completeRunner) now() time.Time { return r.clock().In(model.Shanghai) }
+
+func (r *completeRunner) open() (*app.App, func() error, error) {
+	p := r.dbPath
+	if p == "" {
+		var err error
+		p, err = cli.DefaultDBPath()
+		if err != nil {
+			return nil, nil, err
+		}
+	}
+	if r.factory != nil {
+		return r.factory(p, r.clock)
+	}
+	st, err := store.OpenStore(p)
+	if err != nil {
+		return nil, nil, err
+	}
+	cfg := r.config
+	if cfg.DefaultCurrency == "" {
+		cfg.DefaultCurrency = "CNY"
+	}
+	if cfg.DefaultEntrypoint == "" {
+		cfg.DefaultEntrypoint = "cli"
+	}
+	if cfg.DefaultActorType == "" {
+		cfg.DefaultActorType = "user"
+	}
+	if cfg.DefaultActorID == "" {
+		cfg.DefaultActorID = "cli-user"
+	}
+	return app.New(st, app.WithClock(r.clock), app.WithConfig(cfg)), st.Close, nil
+}
+
+func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
+	if len(args) < 2 || args[1] == "--help" || args[1] == "help" {
+		r.usage(args[0])
+		return cli.ExitOK
+	}
+	switch args[0] {
+	case "subscription":
+		return r.cmdSubscription(ctx, args[1:])
+	case "anomaly":
+		return r.cmdAnomaly(ctx, args[1:])
+	case "amortization":
+		return r.cmdAmortization(ctx, args[1:])
+	case "investment":
+		return r.cmdInvestment(ctx, args[1:])
+	case "report":
+		return r.cmdReport(ctx, args[1:])
+	default:
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知命令"))
+	}
+}
+
+func (r *completeRunner) usage(group string) {
+	if group == "subscription" {
+		fmt.Fprintln(r.stdout, "用法: yunshu subscription list|inspect <id>|change <id> --operation <op> --dry-run|confirm-change <draft-id> --confirm <token>")
+		return
+	}
+	if group == "anomaly" {
+		fmt.Fprintln(r.stdout, "用法: yunshu anomaly list|show <id>|triage <id> --disposition <op> --dry-run|confirm <draft-id> --confirm <token>")
+		return
+	}
+	if group == "amortization" {
+		fmt.Fprintln(r.stdout, "用法: yunshu amortization preview <entry-id> --from <date> --to <date>|apply <preview-hash> --dry-run")
+		return
+	}
+	if group == "investment" {
+		fmt.Fprintln(r.stdout, "用法: yunshu investment positions [--as-of]|reconcile <statement> --dry-run")
+		return
+	}
+	fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
+}
+
+func (r *completeRunner) fail(err error) int {
+	ae := app.MapError(err)
+	code := cli.ExitCodeForError(ae)
+	if r.json {
+		env := model.ErrorEnvelope[any](r.now(), "cli", "cli-v1", model.Error{Code: ae.Code, Message: ae.Message, Retryable: ae.Retryable})
+		_ = json.NewEncoder(r.stdout).Encode(env)
+	} else {
+		fmt.Fprintf(r.stderr, "error [%s]: %s\n", ae.Code, ae.Message)
+	}
+	return code
+}
+
+func (r *completeRunner) emit(data any, scope string, refs ...string) int {
+	if r.json {
+		if refs == nil {
+			refs = []string{}
+		}
+		raw, err := json.Marshal(data)
+		if err != nil {
+			return r.fail(err)
+		}
+		payload := json.RawMessage(raw)
+		env := model.Envelope[json.RawMessage]{RequestID: model.NewRequestID(), State: model.StateComplete, Data: &payload, AsOf: r.now().Format(time.RFC3339Nano), Timezone: model.Shanghai.String(), DataScope: scope, Coverage: model.EmptyCoverage(), Formula: "cli-v1", Refs: refs, Warnings: []string{}}
+		if err := json.NewEncoder(r.stdout).Encode(env); err != nil {
+			return r.fail(err)
+		}
+		return cli.ExitOK
+	}
+	return cli.ExitOK
+}
+
+func reorderComplete(args []string, bools map[string]bool) []string {
+	var flags, pos []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		if strings.HasPrefix(a, "-") && a != "-" {
+			flags = append(flags, a)
+			n := strings.TrimLeft(a, "-")
+			if !strings.Contains(n, "=") && !bools[n] && i+1 < len(args) {
+				i++
+				flags = append(flags, args[i])
+			}
+		} else {
+			pos = append(pos, a)
+		}
+	}
+	return append(flags, pos...)
+}
+
+func (r *completeRunner) cmdSubscription(ctx context.Context, args []string) int {
+	switch args[0] {
+	case "list":
+		return r.subscriptionList(ctx, args[1:])
+	case "inspect":
+		return r.subscriptionInspect(ctx, args[1:])
+	case "change":
+		return r.subscriptionChange(ctx, args[1:])
+	case "confirm-change":
+		return r.subscriptionConfirm(ctx, args[1:])
+	default:
+		r.usage("subscription")
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 subscription 子命令"))
+	}
+}
+
+func (r *completeRunner) subscriptionList(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("subscription list", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var status, before, merchant, cursor string
+	var size int
+	fs.StringVar(&status, "status", "", "status")
+	fs.StringVar(&before, "renews-before", "", "timestamp")
+	fs.StringVar(&merchant, "merchant", "", "merchant")
+	fs.StringVar(&cursor, "cursor", "", "cursor")
+	fs.IntVar(&size, "page-size", 50, "page size")
+	if err := fs.Parse(reorderComplete(args, nil)); err != nil {
+		return r.fail(err)
+	}
+	a, closeFn, err := r.open()
+	if err != nil {
+		return r.fail(err)
+	}
+	defer closeFn()
+	res, err := a.QuerySubscriptions(ctx, app.SubscriptionQuery{Status: status, RenewsBefore: before, Merchant: merchant, Cursor: cursor, PageSize: size})
+	if err != nil {
+		return r.fail(err)
+	}
+	if r.json {
+		return r.emit(res, "subscription.list")
+	}
+	for _, s := range res.Items {
+		fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s\t%s\tv%d\n", s.SubscriptionID, s.MerchantName, derefString(s.PlanName), cli.FormatOptionalMinor(s.PriceMinor, s.Currency), s.LifecycleStatus, s.Revision)
+	}
+	fmt.Fprintf(r.stdout, "共 %d 条\n", res.Total)
+	return cli.ExitOK
+}
+
+func (r *completeRunner) subscriptionInspect(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "inspect 需要 subscription id"))
+	}
+	a, closeFn, err := r.open()
+	if err != nil {
+		return r.fail(err)
+	}
+	defer closeFn()
+	s, err := a.GetSubscription(ctx, args[0])
+	if err != nil {
+		return r.fail(err)
+	}
+	if r.json {
+		return r.emit(s, "subscription.inspect", s.SubscriptionID)
+	}
+	fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s\t%s\tv%d\n", s.SubscriptionID, s.MerchantName, derefString(s.PlanName), cli.FormatOptionalMinor(s.PriceMinor, s.Currency), s.LifecycleStatus, s.Revision)
+	return cli.ExitOK
+}
+
+func (r *completeRunner) subscriptionChange(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("subscription change", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var op, effective, reason, plan, amount, period, idem string
+	var pending, dry, yes bool
+	fs.StringVar(&op, "operation", "", "operation")
+	fs.StringVar(&effective, "effective-at", "", "effective timestamp")
+	fs.StringVar(&reason, "reason", "", "reason")
+	fs.StringVar(&plan, "plan-name", "", "plan")
+	fs.StringVar(&amount, "amount", "", "yuan")
+	fs.StringVar(&period, "billing-period", "", "period")
+	fs.StringVar(&idem, "idempotency-key", "", "idempotency key")
+	fs.BoolVar(&pending, "pending-end", false, "pending end")
+	fs.BoolVar(&dry, "dry-run", false, "dry run")
+	fs.BoolVar(&yes, "yes", false, "write")
+	if err := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true, "pending-end": true})); err != nil {
+		return r.fail(err)
+	}
+	if fs.NArg() != 1 || strings.TrimSpace(op) == "" {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "change 需要 id 和 --operation"))
+	}
+	a, closeFn, err := r.open()
+	if err != nil {
+		return r.fail(err)
+	}
+	defer closeFn()
+	current, err := a.GetSubscription(ctx, fs.Arg(0))
+	if err != nil {
+		return r.fail(err)
+	}
+	price, err := parseOptionalAmount(amount)
+	if err != nil {
+		return r.fail(err)
+	}
+	key := idem
+	if key == "" {
+		key = cli.NewIdempotencyKey("subscription-change", r.now())
+	}
+	if strings.TrimSpace(effective) == "" {
+		effective = r.now().Format(time.RFC3339)
+	}
+	if strings.TrimSpace(reason) == "" {
+		reason = "CLI subscription change"
+	}
+	if dry || !yes {
+		p := map[string]any{"dry_run": true, "action": app.ActionSubscriptionDraftChange, "subscription_id": fs.Arg(0), "operation": op, "expected_revision": current.Revision, "before": current, "price_minor": price, "plan_name": plan, "billing_period": period, "pending_end": pending, "idempotency_key": key}
+		if r.json {
+			return r.emit(p, "subscription.change; dry_run=true", fs.Arg(0))
+		}
+		fmt.Fprintf(r.stdout, "[DRY-RUN] 将对订阅 %s 执行 %s，当前 v%d。未落库。\n", fs.Arg(0), op, current.Revision)
+		return cli.ExitOK
+	}
+	var planPtr *string
+	if strings.TrimSpace(plan) != "" {
+		planPtr = &plan
+	}
+	pendingPtr := &pending
+	res, err := a.DraftSubscriptionChange(ctx, app.SubscriptionChangeDraftRequest{SubscriptionID: fs.Arg(0), Operation: op, EffectiveAt: effective, Reason: reason, IdempotencyKey: key, PlanName: planPtr, PriceMinor: price, BillingPeriod: period, PendingEnd: pendingPtr, ActorType: "user", ActorID: "cli-user", Entrypoint: "cli"})
+	if err != nil {
+		return r.fail(err)
+	}
+	if r.json {
+		return r.emit(res, "subscription.change", res.ChangeDraftID, res.AuditID)
+	}
+	fmt.Fprintf(r.stdout, "草稿 %s 已创建，revision=%d。请使用 --confirm <token> 确认。\n", res.ChangeDraftID, res.ExpectedRevision)
+	return cli.ExitOK
+}
+
+func (r *completeRunner) subscriptionConfirm(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("subscription confirm-change", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var token string
+	var rev int
+	fs.StringVar(&token, "confirm", "", "token")
+	fs.IntVar(&rev, "revision", 0, "expected revision")
+	if err := fs.Parse(reorderComplete(args, map[string]bool{})); err != nil {
+		return r.fail(err)
+	}
+	if fs.NArg() != 1 || token == "" {
+		return r.fail(app.NewError(app.CodePermissionDenied, false, "confirm-change 需要 --confirm <token>"))
+	}
+	a, closeFn, err := r.open()
+	if err != nil {
+		return r.fail(err)
+	}
+	defer closeFn()
+	target, err := a.GetWorkflowDraftTarget(ctx, fs.Arg(0), "subscription_change")
+	if err != nil {
+		return r.fail(err)
+	}
+	if rev <= 0 {
+		snap, e := a.GetSubscription(ctx, target)
+		if e != nil {
+			return r.fail(e)
+		}
+		rev = snap.Revision
+	}
+	res, err := a.ConfirmSubscriptionChange(ctx, app.ConfirmSubscriptionChangeRequest{ChangeDraftID: fs.Arg(0), ConfirmationToken: token, ExpectedRevision: rev, ActorType: "user", ActorID: "cli-user", Entrypoint: "cli"})
+	if err != nil {
+		return r.fail(err)
+	}
+	if r.json {
+		return r.emit(res, "subscription.confirm-change", res.SubscriptionID, res.AuditID)
+	}
+	fmt.Fprintf(r.stdout, "已确认订阅变更 %s，状态 %s，审计 %s\n", res.SubscriptionID, res.LifecycleEvent.After.LifecycleStatus, res.AuditID)
+	return cli.ExitOK
+}
+
+func (r *completeRunner) cmdAnomaly(ctx context.Context, args []string) int {
+	switch args[0] {
+	case "list":
+		return r.anomalyList(ctx, args[1:])
+	case "show":
+		return r.anomalyShow(ctx, args[1:])
+	case "triage":
+		return r.anomalyTriage(ctx, args[1:])
+	case "confirm":
+		return r.anomalyConfirm(ctx, args[1:])
+	default:
+		r.usage("anomaly")
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 anomaly 子命令"))
+	}
+}
+
+func (r *completeRunner) anomalyList(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("anomaly list", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var status, severity, kind, since, cursor string
+	var size int
+	fs.StringVar(&status, "status", "", "status")
+	fs.StringVar(&severity, "severity", "", "severity")
+	fs.StringVar(&kind, "kind", "", "kind")
+	fs.StringVar(&since, "since", "", "since")
+	fs.StringVar(&cursor, "cursor", "", "cursor")
+	fs.IntVar(&size, "page-size", 50, "size")
+	if err := fs.Parse(reorderComplete(args, nil)); err != nil {
+		return r.fail(err)
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	res, e := a.QueryAnomalies(ctx, app.AnomalyQuery{Status: status, Severity: severity, Kind: kind, Since: since, Cursor: cursor, PageSize: size})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "anomaly.list")
+	}
+	for _, v := range res.Items {
+		fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s\tv%d\n", v.CaseID, v.Kind, v.Severity, v.Status, v.Revision)
+	}
+	fmt.Fprintf(r.stdout, "共 %d 条\n", res.Total)
+	return cli.ExitOK
+}
+
+func (r *completeRunner) findAnomaly(ctx context.Context, a *app.App, id string) (model.EventCase, error) {
+	res, e := a.QueryAnomalies(ctx, app.AnomalyQuery{Status: "all", PageSize: 500})
+	if e != nil {
+		return model.EventCase{}, e
+	}
+	for _, v := range res.Items {
+		if v.CaseID == id {
+			return v, nil
+		}
+	}
+	return model.EventCase{}, app.NewError(app.CodeNotFound, false, "找不到异常 "+id)
+}
+func (r *completeRunner) anomalyShow(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "show 需要 anomaly id"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	v, e := r.findAnomaly(ctx, a, args[0])
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(v, "anomaly.show", v.CaseID)
+	}
+	b, _ := json.MarshalIndent(v, "", "  ")
+	fmt.Fprintln(r.stdout, string(b))
+	return cli.ExitOK
+}
+func (r *completeRunner) anomalyTriage(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("anomaly triage", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var disp, note, idem string
+	var dry, yes bool
+	fs.StringVar(&disp, "disposition", "", "disposition")
+	fs.StringVar(&note, "note", "", "note")
+	fs.StringVar(&idem, "idempotency-key", "", "key")
+	fs.BoolVar(&dry, "dry-run", false, "dry")
+	fs.BoolVar(&yes, "yes", false, "write")
+	if e := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true})); e != nil {
+		return r.fail(e)
+	}
+	if fs.NArg() != 1 || disp == "" {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "triage 需要 id 和 --disposition"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	v, e := r.findAnomaly(ctx, a, fs.Arg(0))
+	if e != nil {
+		return r.fail(e)
+	}
+	key := idem
+	if key == "" {
+		key = cli.NewIdempotencyKey("anomaly-triage", r.now())
+	}
+	if dry || !yes {
+		p := map[string]any{"dry_run": true, "action": app.ActionAnomalyTriageDraft, "anomaly_id": v.CaseID, "disposition": disp, "expected_revision": v.Revision, "idempotency_key": key}
+		if r.json {
+			return r.emit(p, "anomaly.triage; dry_run=true", v.CaseID)
+		}
+		fmt.Fprintf(r.stdout, "[DRY-RUN] 将对异常 %s 执行 %s，当前 v%d。未落库。\n", v.CaseID, disp, v.Revision)
+		return cli.ExitOK
+	}
+	res, e := a.DraftAnomalyTriage(ctx, app.AnomalyTriageDraftRequest{AnomalyID: v.CaseID, Disposition: disp, Note: note, IdempotencyKey: key, ActorType: "user", ActorID: "cli-user", Entrypoint: "cli"})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "anomaly.triage", res.TriageDraftID, res.AuditID)
+	}
+	fmt.Fprintf(r.stdout, "草稿 %s 已创建，revision=%d。请使用 --confirm <token> 确认。\n", res.TriageDraftID, res.ExpectedRevision)
+	return cli.ExitOK
+}
+func (r *completeRunner) anomalyConfirm(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("anomaly confirm", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var token string
+	var rev int
+	fs.StringVar(&token, "confirm", "", "token")
+	fs.IntVar(&rev, "revision", 0, "revision")
+	if e := fs.Parse(reorderComplete(args, map[string]bool{})); e != nil {
+		return r.fail(e)
+	}
+	if fs.NArg() != 1 || token == "" {
+		return r.fail(app.NewError(app.CodePermissionDenied, false, "confirm 需要 --confirm <token>"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	target, e := a.GetWorkflowDraftTarget(ctx, fs.Arg(0), "anomaly_triage")
+	if e != nil {
+		return r.fail(e)
+	}
+	v, e := r.findAnomaly(ctx, a, target)
+	if e != nil {
+		return r.fail(e)
+	}
+	if rev <= 0 {
+		rev = v.Revision
+	}
+	res, e := a.ConfirmAnomalyTriage(ctx, app.ConfirmAnomalyTriageRequest{TriageDraftID: fs.Arg(0), ConfirmationToken: token, ExpectedRevision: rev, ActorType: "user", ActorID: "cli-user", Entrypoint: "cli"})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "anomaly.confirm", res.AnomalyID, res.AuditID)
+	}
+	fmt.Fprintf(r.stdout, "已确认异常处置 %s，状态 %s，审计 %s\n", res.AnomalyID, res.Status, res.AuditID)
+	return cli.ExitOK
+}
+
+func (r *completeRunner) cmdAmortization(ctx context.Context, args []string) int {
+	switch args[0] {
+	case "preview":
+		return r.amortizationPreview(ctx, args[1:])
+	case "apply":
+		return r.amortizationApply(ctx, args[1:])
+	default:
+		r.usage("amortization")
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 amortization 子命令"))
+	}
+}
+func (r *completeRunner) amortizationPreview(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("amortization preview", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var from, to, method, currency string
+	fs.StringVar(&from, "from", "", "from")
+	fs.StringVar(&to, "to", "", "to")
+	fs.StringVar(&method, "method", "straight_line", "method")
+	fs.StringVar(&currency, "currency", "CNY", "currency")
+	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
+		return r.fail(e)
+	}
+	if fs.NArg() != 1 || from == "" || to == "" {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "preview 需要 entry-id、--from、--to"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	res, e := a.PreviewAmortization(ctx, app.AmortizationPreviewRequest{SourceEntryID: fs.Arg(0), Method: method, StartDate: from, EndDate: to, Currency: currency})
+	if e != nil {
+		return r.fail(e)
+	}
+	completeCache.Lock()
+	completeCache.previews[res.PreviewHash] = res
+	completeCache.Unlock()
+	if r.json {
+		return r.emit(res, "amortization.preview", res.SourceEntryID, res.PreviewHash)
+	}
+	fmt.Fprintf(r.stdout, "预览 %s：%d 个切片，总额 %d 分，rounding_remainder=%d\n", res.PreviewHash, len(res.Schedule), res.TotalAmountMinor, res.RoundingRemainder)
+	for _, s := range res.Schedule {
+		fmt.Fprintf(r.stdout, "  %s..%s %d 分 remainder=%d\n", s.PeriodStart, s.PeriodEnd, s.AmountMinor, s.RemainderMinor)
+	}
+	return cli.ExitOK
+}
+func (r *completeRunner) amortizationApply(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("amortization apply", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var dry, yes bool
+	fs.BoolVar(&dry, "dry-run", false, "dry")
+	fs.BoolVar(&yes, "yes", false, "write")
+	var key string
+	fs.StringVar(&key, "idempotency-key", "", "key")
+	if e := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true})); e != nil {
+		return r.fail(e)
+	}
+	if fs.NArg() != 1 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "apply 需要 preview-hash"))
+	}
+	if dry || !yes {
+		completeCache.Lock()
+		preview, ok := completeCache.previews[fs.Arg(0)]
+		completeCache.Unlock()
+		p := map[string]any{"dry_run": true, "action": app.ActionAmortizationDraftApply, "preview_hash": fs.Arg(0)}
+		if ok {
+			p["source_entry_id"] = preview.SourceEntryID
+			p["schedule"] = preview.Schedule
+		}
+		if r.json {
+			return r.emit(p, "amortization.apply; dry_run=true", fs.Arg(0))
+		}
+		if ok {
+			fmt.Fprintf(r.stdout, "[DRY-RUN] 将应用摊销预览 %s，%d 个切片。未落库。\n", fs.Arg(0), len(preview.Schedule))
+		} else {
+			fmt.Fprintf(r.stdout, "[DRY-RUN] 将应用摊销预览 %s。未落库。\n", fs.Arg(0))
+		}
+		return cli.ExitOK
+	}
+	completeCache.Lock()
+	preview, ok := completeCache.previews[fs.Arg(0)]
+	completeCache.Unlock()
+	if !ok {
+		return r.fail(app.NewError(app.CodeNotFound, false, "找不到本进程中的预览，请先运行 amortization preview"))
+	}
+	if key == "" {
+		key = cli.NewIdempotencyKey("amortization-apply", r.now())
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	res, e := a.DraftApplyAmortization(ctx, app.AmortizationDraftApplyRequest{PreviewHash: preview.PreviewHash, SourceEntryID: preview.SourceEntryID, Schedule: preview.Schedule, Method: preview.Method, IdempotencyKey: key, ActorType: "user", ActorID: "cli-user", Entrypoint: "cli"})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "amortization.apply", res.DraftID, res.AuditID)
+	}
+	fmt.Fprintf(r.stdout, "摊销草稿 %s 已创建，%d 个切片。\n", res.DraftID, len(res.CreatedSlices))
+	return cli.ExitOK
+}
+
+func (r *completeRunner) cmdInvestment(ctx context.Context, args []string) int {
+	switch args[0] {
+	case "positions":
+		return r.investmentPositions(ctx, args[1:])
+	case "reconcile":
+		return r.investmentReconcile(ctx, args[1:])
+	default:
+		r.usage("investment")
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 investment 子命令"))
+	}
+}
+func (r *completeRunner) investmentPositions(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("investment positions", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var asof, symbol string
+	var lots bool
+	fs.StringVar(&asof, "as-of", "", "as of")
+	fs.StringVar(&symbol, "symbol", "", "symbol")
+	fs.BoolVar(&lots, "include-lots", false, "lots")
+	if e := fs.Parse(reorderComplete(args, map[string]bool{"include-lots": true})); e != nil {
+		return r.fail(e)
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	res, e := a.QueryInvestmentPositions(ctx, app.InvestmentPositionsQuery{AsOf: asof, Symbol: symbol, IncludeLots: lots})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "investment.positions")
+	}
+	for _, p := range res.Positions {
+		fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s\t%s\n", p.AssetID, p.AccountID, p.Symbol, cli.FormatOptionalMinor(p.MarketValueMinor, p.Currency), p.ValuationStatus)
+	}
+	fmt.Fprintf(r.stdout, "共 %d 个持仓，stale=%d\n", len(res.Positions), res.StaleCount)
+	return cli.ExitOK
+}
+func (r *completeRunner) investmentReconcile(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("investment reconcile", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var account, ref, file, key string
+	var dry, yes bool
+	fs.StringVar(&account, "account-id", "", "account")
+	fs.StringVar(&file, "observed-file", "", "json file")
+	fs.StringVar(&key, "idempotency-key", "", "key")
+	fs.BoolVar(&dry, "dry-run", false, "dry")
+	fs.BoolVar(&yes, "yes", false, "write")
+	if e := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true})); e != nil {
+		return r.fail(e)
+	}
+	if fs.NArg() != 1 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "reconcile 需要 statement"))
+	}
+	ref = fs.Arg(0)
+	var obs []app.ObservedPosition
+	if file != "" {
+		raw, e := os.ReadFile(filepath.Clean(file))
+		if e != nil {
+			return r.fail(app.NewError(app.CodeInvalidArgument, false, e.Error()))
+		}
+		if e = json.Unmarshal(raw, &obs); e != nil {
+			return r.fail(app.NewError(app.CodeInvalidArgument, false, "observed-file JSON 无效"))
+		}
+	}
+	if dry || !yes {
+		p := map[string]any{"dry_run": true, "action": app.ActionInvestmentReconcileDraft, "statement_ref": ref, "account_id": account, "observed_positions": obs}
+		if r.json {
+			return r.emit(p, "investment.reconcile; dry_run=true", ref)
+		}
+		fmt.Fprintf(r.stdout, "[DRY-RUN] 将对账单 %s 生成差异草稿。未落库。\n", ref)
+		return cli.ExitOK
+	}
+	if account == "" || len(obs) == 0 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "--yes 需要 --account-id 与 --observed-file"))
+	}
+	if key == "" {
+		key = cli.NewIdempotencyKey("investment-reconcile", r.now())
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	res, e := a.DraftInvestmentReconcile(ctx, app.InvestmentReconcileDraftRequest{AccountID: account, StatementRef: ref, ObservedPositions: obs, IdempotencyKey: key, ActorType: "user", ActorID: "cli-user", Entrypoint: "cli"})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "investment.reconcile", res.DraftID, res.AuditID)
+	}
+	fmt.Fprintf(r.stdout, "对账草稿 %s 已创建，差异 %d 条。\n", res.DraftID, len(res.Differences))
+	return cli.ExitOK
+}
+
+func (r *completeRunner) cmdReport(ctx context.Context, args []string) int {
+	switch args[0] {
+	case "daily-check":
+		return r.generateReport(ctx, "daily_check", args[1:])
+	case "monthly-review":
+		return r.generateReport(ctx, "monthly_review", args[1:])
+	case "subscriptions":
+		return r.generateReport(ctx, "subscription", args[1:])
+	case "anomalies":
+		return r.generateReport(ctx, "anomaly", args[1:])
+	case "export":
+		return r.exportReport(ctx, args[1:])
+	default:
+		r.usage("report")
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 report 子命令"))
+	}
+}
+func (r *completeRunner) generateReport(ctx context.Context, typ string, args []string) int {
+	fs := flag.NewFlagSet("report", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var period, format string
+	fs.StringVar(&period, "period", "", "period")
+	fs.StringVar(&format, "format", "json", "format")
+	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
+		return r.fail(e)
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	snap, e := a.GenerateReport(ctx, app.ReportQuery{Report: typ, Period: period, Format: format})
+	if e != nil {
+		return r.fail(e)
+	}
+	completeCache.Lock()
+	completeCache.reports[snap.ReportID] = snap
+	completeCache.Unlock()
+	if r.json {
+		return r.emit(snap, "report."+typ, snap.ReportID)
+	}
+	formatted, _ := formatReport(snap, "markdown")
+	fmt.Fprint(r.stdout, formatted)
+	return cli.ExitOK
+}
+func (r *completeRunner) exportReport(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("report export", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var format string
+	fs.StringVar(&format, "format", "json", "format")
+	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
+		return r.fail(e)
+	}
+	if fs.NArg() != 1 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "export 需要 report-id"))
+	}
+	id := fs.Arg(0)
+	completeCache.Lock()
+	snap, ok := completeCache.reports[id]
+	completeCache.Unlock()
+	if !ok {
+		// Report IDs carry the report kind and period. Rebuild the same read
+		// snapshot when export is invoked from a fresh CLI process.
+		var typ, period string
+		for _, candidate := range []string{"daily_check", "monthly_review", "subscription", "anomaly", "investment"} {
+			prefix := "rpt_" + candidate + "_"
+			if strings.HasPrefix(id, prefix) {
+				rest := strings.TrimPrefix(id, prefix)
+				if cut := strings.LastIndex(rest, "_req_"); cut > 0 {
+					typ, period = candidate, rest[:cut]
+					if candidate == "daily_check" && len(period) == 8 {
+						period = period[:4] + "-" + period[4:6] + "-" + period[6:]
+					} else if len(period) == 6 {
+						period = period[:4] + "-" + period[4:]
+					}
+				}
+				break
+			}
+		}
+		if typ == "" {
+			return r.fail(app.NewError(app.CodeNotFound, false, "找不到报告 "+id))
+		}
+		a, closeFn, err := r.open()
+		if err != nil {
+			return r.fail(err)
+		}
+		snap, err = a.GenerateReport(ctx, app.ReportQuery{Report: typ, Period: period, Format: format})
+		_ = closeFn()
+		if err != nil {
+			return r.fail(err)
+		}
+		snap.ReportID = id
+	}
+	raw, e := formatReport(snap, format)
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(map[string]any{"report_id": id, "format": format, "artifact": raw}, "report.export", id)
+	}
+	fmt.Fprint(r.stdout, raw)
+	if format != "json" {
+		fmt.Fprintln(r.stdout)
+	}
+	return cli.ExitOK
+}
+func formatReport(s app.ReportSnapshot, format string) (string, error) {
+	switch strings.ToLower(format) {
+	case "json":
+		b, e := json.MarshalIndent(s, "", "  ")
+		return string(b), e
+	case "markdown":
+		return fmt.Sprintf("# 云枢报告\n\n- report_id: %s\n- report: %s\n- period: %s\n- status: %s\n- currency: %s\n- confirmed_expense_minor: %s\n", s.ReportID, s.Report, s.Period, s.Status, s.Currency, formatMinorPointer(s.ConfirmedExpense)), nil
+	case "csv":
+		var b strings.Builder
+		w := csv.NewWriter(&b)
+		_ = w.Write([]string{"report_id", "report", "period", "status", "currency", "confirmed_expense_minor", "confirmed_income_minor"})
+		_ = w.Write([]string{s.ReportID, s.Report, s.Period, s.Status, s.Currency, formatMinorPointer(s.ConfirmedExpense), formatMinorPointer(s.ConfirmedIncome)})
+		w.Flush()
+		return b.String(), w.Error()
+	default:
+		return "", app.NewError(app.CodeInvalidArgument, false, "format 仅支持 markdown|csv|json")
+	}
+}
+
+func (r *completeRunner) cmdAudit(ctx context.Context, args []string) int {
+	switch args[0] {
+	case "list":
+		return r.auditList(ctx, args[1:])
+	case "show":
+		return r.auditShow(ctx, args[1:])
+	case "verify":
+		return r.auditVerify(ctx, args[1:])
+	default:
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 audit 子命令"))
+	}
+}
+func (r *completeRunner) auditList(ctx context.Context, args []string) int {
+	fs := flag.NewFlagSet("audit list", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	var actor, action, resource string
+	var size int
+	fs.StringVar(&actor, "actor", "", "actor")
+	fs.StringVar(&action, "action", "", "action")
+	fs.StringVar(&resource, "resource-id", "", "resource")
+	fs.IntVar(&size, "page-size", 50, "size")
+	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
+		return r.fail(e)
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	res, e := a.QueryAuditEvents(ctx, app.AuditQuery{Actor: actor, Action: action, ResourceID: resource, PageSize: size})
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(res, "audit.list")
+	}
+	for _, v := range res.Events {
+		fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s\n", v.AuditID, v.Action, v.ActorID, v.OccurredAt)
+	}
+	fmt.Fprintf(r.stdout, "共 %d 条\n", res.Total)
+	return cli.ExitOK
+}
+func (r *completeRunner) auditShow(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "show 需要 audit-id"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	all, e := a.ListAuditEvents(ctx, 0)
+	if e != nil {
+		return r.fail(e)
+	}
+	for _, v := range all {
+		if v.AuditID == args[0] {
+			if r.json {
+				return r.emit(v, "audit.show", v.AuditID)
+			}
+			b, _ := json.MarshalIndent(v, "", "  ")
+			fmt.Fprintln(r.stdout, string(b))
+			return cli.ExitOK
+		}
+	}
+	return r.fail(app.NewError(app.CodeNotFound, false, "找不到审计 "+args[0]))
+}
+func (r *completeRunner) auditVerify(ctx context.Context, args []string) int {
+	if len(args) > 0 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "verify 不接受位置参数"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	rep, e := a.VerifyAuditChain(ctx)
+	if e != nil {
+		return r.fail(e)
+	}
+	if r.json {
+		return r.emit(rep, "audit.verify")
+	}
+	fmt.Fprintf(r.stdout, "AUDIT CHAIN OK (%d events)\n", rep.Count)
+	return cli.ExitOK
+}
+
+func parseOptionalAmount(raw string) (*int64, error) {
+	if strings.TrimSpace(raw) == "" {
+		return nil, nil
+	}
+	v, e := cli.ParseYuanToMinor(raw)
+	if e != nil {
+		return nil, e
+	}
+	return &v, nil
+}
+func derefString(v *string) string {
+	if v == nil || *v == "" {
+		return "—"
+	}
+	return *v
+}
+func formatMinorPointer(v *int64) string {
+	if v == nil {
+		return "—"
+	}
+	return fmt.Sprintf("%d", *v)
+}

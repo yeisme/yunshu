@@ -9,7 +9,7 @@ import (
 )
 
 func main() {
-	code := cli.Run(context.Background(), os.Args[1:], cli.Options{
+	code := runYunshu(context.Background(), os.Args[1:], cli.Options{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
 		AppConfig: app.Config{
