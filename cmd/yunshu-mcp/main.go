@@ -63,7 +63,7 @@ func parseCSVList(raw string) []string {
 }
 
 func main() {
-	var dbPath, role, scopes, actorID, transportMode string
+	var dbPath, role, scopes, actorID, transportMode, tokenEnv string
 	var allowedAccounts, allowedSubscriptions, allowedAnomalies string
 	var allowSensitive bool
 
@@ -80,6 +80,7 @@ func main() {
 	fs.StringVar(&role, "role", "owner", "caller role: owner|agent|viewer (audit.query requires owner; viewer is R-only)")
 	fs.StringVar(&scopes, "scopes", "R,D,C", "comma-separated permission levels (subset of R,D,C; C always requires one-time human confirmation_token)")
 	fs.StringVar(&actorID, "actor-id", "mcp-agent", "agent actor_id recorded in audit_events")
+	fs.StringVar(&tokenEnv, "token-env", "", "environment variable containing a Yunshu agent token")
 	fs.StringVar(&transportMode, "transport-mode", "local_stdio", "transport boundary: local_stdio|loopback|remote (remote restricts to R only)")
 	fs.StringVar(&allowedAccounts, "allowed-accounts", "", "optional comma-separated account_ids restricting resource scope")
 	fs.StringVar(&allowedSubscriptions, "allowed-subscriptions", "", "optional comma-separated subscription_ids restricting resource scope")
@@ -103,6 +104,33 @@ func main() {
 			fmt.Fprintf(os.Stderr, "yunshu-mcp: resolve default db path: %v\n", err)
 			os.Exit(1)
 		}
+	}
+	// Agent sessions must authenticate through the registry. Owner sessions are
+	// retained for the local human/confirmation CLI path.
+	if strings.EqualFold(strings.TrimSpace(role), "agent") && strings.TrimSpace(tokenEnv) == "" {
+		tokenEnv = "YUNSHU_MCP_TOKEN"
+	}
+
+	if strings.TrimSpace(tokenEnv) != "" {
+		rec, authErr := authenticateAgentToken(os.Getenv(strings.TrimSpace(tokenEnv)))
+		if authErr != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: authentication failed: %v\n", authErr)
+			os.Exit(3)
+		}
+		if err := validateTokenRecord(rec); err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: authentication failed: %v\n", err)
+			os.Exit(3)
+		}
+		role = "agent"
+		actorID = rec.Name
+		levels := tokenScopes(rec.Scopes)
+		ordered := make([]string, 0, len(levels))
+		for _, level := range []string{"R", "D", "C"} {
+			if levels[level] {
+				ordered = append(ordered, level)
+			}
+		}
+		scopes = strings.Join(ordered, ",")
 	}
 
 	if issueConfirmToken {

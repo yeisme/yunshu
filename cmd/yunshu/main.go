@@ -9,6 +9,9 @@ import (
 )
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "auth" {
+		os.Exit(runAuthCommand(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 	code := cli.Run(context.Background(), os.Args[1:], cli.Options{
 		Stdout: os.Stdout,
 		Stderr: os.Stderr,
