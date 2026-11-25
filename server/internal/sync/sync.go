@@ -13,11 +13,11 @@ import (
 )
 
 const (
-	MaxPushBatchSize   = 500
-	DefaultPullLimit   = 500
-	MaxPullLimit       = 500
-	MinIdempotencyLen  = 8
-	MaxIdempotencyLen  = 200
+	MaxPushBatchSize  = 500
+	DefaultPullLimit  = 500
+	MaxPullLimit      = 500
+	MinIdempotencyLen = 8
+	MaxIdempotencyLen = 200
 )
 
 // ConflictDetail identifies a single entity whose base_revision did not match server head.
@@ -497,46 +497,49 @@ func (s *Service) Pull(ctx context.Context, userID string, after int64, limit in
 	}
 
 	var serverSeq int64
-	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT COALESCE(last_seq, 0) FROM user_sync_state WHERE user_id = ?
-	`, userID).Scan(&serverSeq)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return PullResult{}, fmt.Errorf("query server_seq: %w", err)
-	}
-
-	// Query limit+1 rows to determine has_more without a second query.
-	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT change_id, seq, device_id, entity_type, entity_id,
-		       op, revision, status, ciphertext, nonce, key_version,
-		       client_updated_at, created_at
-		FROM change_log
-		WHERE user_id = ? AND seq > ?
-		ORDER BY seq ASC
-		LIMIT ?
-	`, userID, after, limit+1)
-	if err != nil {
-		return PullResult{}, fmt.Errorf("query change_log: %w", err)
-	}
-	defer rows.Close()
-
 	changes := make([]ChangeRecord, 0)
-	for rows.Next() {
-		var rec ChangeRecord
-		var clientUpdated sql.NullString
-		if err := rows.Scan(
-			&rec.ChangeID, &rec.Seq, &rec.DeviceID, &rec.EntityType, &rec.EntityID,
-			&rec.Op, &rec.Revision, &rec.Status, &rec.Ciphertext, &rec.Nonce, &rec.KeyVersion,
-			&clientUpdated, &rec.CreatedAt,
-		); err != nil {
-			return PullResult{}, fmt.Errorf("scan change_log: %w", err)
+	err := s.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		err := tx.QueryRowContext(ctx, `
+			SELECT COALESCE(last_seq, 0) FROM user_sync_state WHERE user_id = ?
+		`, userID).Scan(&serverSeq)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("query server_seq: %w", err)
 		}
-		if clientUpdated.Valid {
-			v := clientUpdated.String
-			rec.ClientUpdatedAt = &v
+
+		// Query limit+1 rows to determine has_more without a second query.
+		rows, err := tx.QueryContext(ctx, `
+			SELECT change_id, seq, device_id, entity_type, entity_id,
+			       op, revision, status, ciphertext, nonce, key_version,
+			       client_updated_at, created_at
+			FROM change_log
+			WHERE user_id = ? AND seq > ?
+			ORDER BY seq ASC
+			LIMIT ?
+		`, userID, after, limit+1)
+		if err != nil {
+			return fmt.Errorf("query change_log: %w", err)
 		}
-		changes = append(changes, rec)
-	}
-	if err := rows.Err(); err != nil {
+		defer rows.Close()
+
+		for rows.Next() {
+			var rec ChangeRecord
+			var clientUpdated sql.NullString
+			if err := rows.Scan(
+				&rec.ChangeID, &rec.Seq, &rec.DeviceID, &rec.EntityType, &rec.EntityID,
+				&rec.Op, &rec.Revision, &rec.Status, &rec.Ciphertext, &rec.Nonce, &rec.KeyVersion,
+				&clientUpdated, &rec.CreatedAt,
+			); err != nil {
+				return fmt.Errorf("scan change_log: %w", err)
+			}
+			if clientUpdated.Valid {
+				v := clientUpdated.String
+				rec.ClientUpdatedAt = &v
+			}
+			changes = append(changes, rec)
+		}
+		return rows.Err()
+	})
+	if err != nil {
 		return PullResult{}, err
 	}
 
@@ -566,51 +569,57 @@ func (s *Service) State(ctx context.Context, userID string) (StateResult, error)
 		EntityCounts: make(map[string]int64),
 	}
 
-	var lastPushed sql.NullString
-	err := s.store.DB().QueryRowContext(ctx, `
-		SELECT last_seq, last_pushed_at FROM user_sync_state WHERE user_id = ?
-	`, userID).Scan(&out.ServerSeq, &lastPushed)
-	if err != nil && !errors.Is(err, sql.ErrNoRows) {
-		return StateResult{}, fmt.Errorf("query user_sync_state: %w", err)
-	}
-	if lastPushed.Valid && lastPushed.String != "" {
-		v := lastPushed.String
-		out.LastPushedAt = &v
-	}
+	err := s.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var lastPushed sql.NullString
+		err := tx.QueryRowContext(ctx, `
+			SELECT last_seq, last_pushed_at FROM user_sync_state WHERE user_id = ?
+		`, userID).Scan(&out.ServerSeq, &lastPushed)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return fmt.Errorf("query user_sync_state: %w", err)
+		}
+		if lastPushed.Valid && lastPushed.String != "" {
+			v := lastPushed.String
+			out.LastPushedAt = &v
+		}
 
-	rows, err := s.store.DB().QueryContext(ctx, `
-		SELECT entity_type, status, COUNT(*)
-		FROM sync_entity
-		WHERE user_id = ?
-		GROUP BY entity_type, status
-	`, userID)
+		rows, err := tx.QueryContext(ctx, `
+			SELECT entity_type, status, COUNT(*)
+			FROM sync_entity
+			WHERE user_id = ?
+			GROUP BY entity_type, status
+		`, userID)
+		if err != nil {
+			return fmt.Errorf("query entity_counts: %w", err)
+		}
+		defer rows.Close()
+
+		for rows.Next() {
+			var entityType, status string
+			var cnt int64
+			if err := rows.Scan(&entityType, &status, &cnt); err != nil {
+				return err
+			}
+			out.TotalEntities += cnt
+			if status == "active" {
+				out.ActiveEntities += cnt
+				out.EntityCounts[entityType] += cnt
+			} else {
+				out.VoidedEntities += cnt
+			}
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+
+		if err := tx.QueryRowContext(ctx, `
+			SELECT COUNT(*) FROM device WHERE user_id = ? AND status = 'active'
+		`, userID).Scan(&out.DeviceCount); err != nil {
+			return fmt.Errorf("query device_count: %w", err)
+		}
+		return nil
+	})
 	if err != nil {
-		return StateResult{}, fmt.Errorf("query entity_counts: %w", err)
-	}
-	defer rows.Close()
-
-	for rows.Next() {
-		var entityType, status string
-		var cnt int64
-		if err := rows.Scan(&entityType, &status, &cnt); err != nil {
-			return StateResult{}, err
-		}
-		out.TotalEntities += cnt
-		if status == "active" {
-			out.ActiveEntities += cnt
-			out.EntityCounts[entityType] += cnt
-		} else {
-			out.VoidedEntities += cnt
-		}
-	}
-	if err := rows.Err(); err != nil {
 		return StateResult{}, err
-	}
-
-	if err := s.store.DB().QueryRowContext(ctx, `
-		SELECT COUNT(*) FROM device WHERE user_id = ? AND status = 'active'
-	`, userID).Scan(&out.DeviceCount); err != nil {
-		return StateResult{}, fmt.Errorf("query device_count: %w", err)
 	}
 
 	return out, nil

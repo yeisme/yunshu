@@ -189,7 +189,7 @@ func applyEntitySnapshotTx(
 		}
 		snap.EntryID = entityID
 		snap.Revision = int(targetRevision)
-		if err := applyLedgerEntryTx(ctx, tx, snap, nowStr); err != nil {
+		if err := applyLedgerEntryTx(ctx, tx, &snap, nowStr); err != nil {
 			return app.AuditEntry{}, err
 		}
 		appliedSnapshot = snap
@@ -200,7 +200,7 @@ func applyEntitySnapshotTx(
 		}
 		snap.SubscriptionID = entityID
 		snap.Revision = int(targetRevision)
-		if err := applySubscriptionTx(ctx, tx, snap, nowStr); err != nil {
+		if err := applySubscriptionTx(ctx, tx, &snap, nowStr); err != nil {
 			return app.AuditEntry{}, err
 		}
 		appliedSnapshot = snap
@@ -233,7 +233,7 @@ func applyEntitySnapshotTx(
 		}
 		snap.VentureID = entityID
 		snap.Revision = int(targetRevision)
-		if err := applyVentureTx(ctx, tx, snap, extraJSON, nowStr); err != nil {
+		if err := applyVentureTx(ctx, tx, &snap, extraJSON, nowStr); err != nil {
 			return app.AuditEntry{}, err
 		}
 		appliedSnapshot = snap
@@ -397,7 +397,7 @@ func ensureCategoryForFKTx(ctx context.Context, tx *sql.Tx, categoryID, directio
 	return err
 }
 
-func applyLedgerEntryTx(ctx context.Context, tx *sql.Tx, snap app.EntrySnapshot, nowStr string) error {
+func applyLedgerEntryTx(ctx context.Context, tx *sql.Tx, snap *app.EntrySnapshot, nowStr string) error {
 	if snap.Currency == "" {
 		snap.Currency = "CNY"
 	}
@@ -599,7 +599,7 @@ func applyLedgerEntryTx(ctx context.Context, tx *sql.Tx, snap app.EntrySnapshot,
 	return err
 }
 
-func applySubscriptionTx(ctx context.Context, tx *sql.Tx, snap app.SubscriptionSnapshot, nowStr string) error {
+func applySubscriptionTx(ctx context.Context, tx *sql.Tx, snap *app.SubscriptionSnapshot, nowStr string) error {
 	if snap.SourceID == "" {
 		snap.SourceID = "src_manual_subscriptions"
 	}
@@ -720,10 +720,11 @@ func applyAccountTx(ctx context.Context, tx *sql.Tx, snap app.AccountSnapshot, n
 	return err
 }
 
-func applyVentureTx(ctx context.Context, tx *sql.Tx, snap app.VentureSnapshot, extraJSON []byte, nowStr string) error {
+func applyVentureTx(ctx context.Context, tx *sql.Tx, snap *app.VentureSnapshot, extraJSON []byte, nowStr string) error {
 	createdAt := snap.CreatedAt
 	if strings.TrimSpace(createdAt) == "" {
 		createdAt = nowStr
+		snap.CreatedAt = createdAt
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO venture(
