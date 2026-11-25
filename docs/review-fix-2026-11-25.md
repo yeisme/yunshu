@@ -40,7 +40,7 @@ audits: ALL_8_ROUTES_PASS; LAYOUT_AUDIT_PASS; AUDITS_OK
 git diff --check: passed
 ```
 
-回归测试文件检查：`REGRESSION_TESTS_2`（`cmd/yunshu/complete_test.go` 与 `cmd/yunshu/complete_regression_test.go`）。
+回归测试文件检查：`REGRESSION_TESTS_1`（本轮新增 `cmd/yunshu/complete_regression_test.go`）。
 
 ## 交付状态
 
