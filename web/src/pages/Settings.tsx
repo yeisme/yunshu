@@ -5,7 +5,6 @@ import {
   ChevronDown,
   ChevronRight,
   Database,
-  HardDrive,
   RefreshCw,
   SlidersHorizontal,
   Tags,
@@ -22,7 +21,6 @@ import {
 } from "@/lib/derive/settings";
 import { money, mmdd, percent, timeHM } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Switch } from "@/components/ui/switch";
 import { Button } from "@/components/ui/button";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
@@ -35,13 +33,14 @@ import {
 } from "@/components/yunshu/settings/PolicySection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { BackupSection, type BackupRecord } from "@/components/yunshu/settings/BackupSection";
+import { SyncSection } from "@/components/yunshu/settings/SyncSection";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { cn } from "@/lib/utils";
 
 type SettingsTab = "general" | "data" | "advanced";
 
 const SETTINGS_TABS: readonly { id: SettingsTab; label: string; hint: string }[] = [
-  { id: "general", label: "常用", hint: "外观、数据来源与同步状态" },
+  { id: "general", label: "常用", hint: "云端同步账号、外观与数据来源" },
   { id: "data", label: "数据", hint: "账本导出、本地快照备份与恢复" },
   { id: "advanced", label: "高级", hint: "归类规则、口径六条与确认历史" },
 ] as const;
@@ -485,11 +484,16 @@ export default function SettingsPage() {
           data-testid="settings-panel-general"
           className="flex flex-col divide-y divide-border"
         >
-          {/* 常用 · 1：外观 */}
-          <AppearanceSection onAnnounce={setLiveAnnouncement} />
+          {/* 常用 · 1：同步（登录 / 注册 / 忘记密码与多设备状态） */}
+          <SyncSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
 
-          {/* 常用 · 2：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
-          <section id="settings-sources" className="py-6" data-testid="settings-sources-summary">
+          {/* 常用 · 2：外观 */}
+          <div className="pt-6">
+            <AppearanceSection onAnnounce={setLiveAnnouncement} />
+          </div>
+
+          {/* 常用 · 3：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
+          <section id="settings-sources" className="pt-6" data-testid="settings-sources-summary">
             <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
               <div className="flex flex-col gap-0.5">
                 <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -666,49 +670,6 @@ export default function SettingsPage() {
                 />
               </div>
             )}
-          </section>
-
-          {/* 常用 · 3：同步状态（诚实占位） */}
-          <section id="settings-sync" className="pt-6" data-testid="settings-sync-section">
-            <div className="flex flex-col gap-0.5 pb-3">
-              <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-                <HardDrive className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                同步状态
-              </h2>
-              <p className="text-xs text-muted-foreground">
-                本地 SQLite 账本默认完全离线运行，不向云端上传原始流水
-              </p>
-            </div>
-            <div className="divide-y divide-border border-t border-border">
-              <div className="grid grid-cols-1 gap-2 py-3.5 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
-                <span className="text-sm font-medium text-foreground">当前同步模式</span>
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <span className="text-sm text-foreground">本地文件 · 手动导入 CSV</span>
-                  <span className="num text-xs text-muted-foreground">
-                    最近账本快照 {mmdd(asOf)} {timeHM(asOf)}
-                  </span>
-                </div>
-              </div>
-              <div className="grid grid-cols-1 gap-2 py-3.5 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
-                <div className="flex flex-col gap-0.5">
-                  <label htmlFor="settings-auto-sync" className="text-sm font-medium text-foreground">
-                    后台定时同步
-                  </label>
-                  <span id="settings-auto-sync-hint" className="text-xs text-muted-foreground">
-                    自动拉取外部机构账单与基金净值
-                  </span>
-                </div>
-                <div className="flex items-center gap-3">
-                  <Switch
-                    id="settings-auto-sync"
-                    checked={false}
-                    disabled
-                    aria-describedby="settings-auto-sync-hint"
-                  />
-                  <span className="text-xs text-muted-foreground">未启用 · 规划中（仅本地手动导入）</span>
-                </div>
-              </div>
-            </div>
           </section>
         </div>
       )}
