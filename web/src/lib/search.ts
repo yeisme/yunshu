@@ -63,6 +63,7 @@ export interface PageNavSpec {
 export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/today", label: "今日", subtitle: "本月已确认支出、日趋势与待处理队列", keywords: "today 今日 本月支出 覆盖率 待处理 最近账目" },
   { route: "/ledger", label: "账本", subtitle: "全部流水、待确认队列、商户 Top 8 与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入" },
+  { route: "/categories", label: "分类", subtitle: "分类占比、帕累托集中度、多月趋势、星期热力与分类管理", keywords: "categories 分类 分类分析 分类管理 树图 帕累托 热力 归档 合并 规则" },
   { route: "/goals", label: "目标", subtitle: "多目标统筹、每月需存与买房/买车联动试算", keywords: "goals 目标 统筹 coordinate 买房 买车 旅行 储蓄 月供" },
   { route: "/ventures", label: "事业", subtitle: "副业损益、分摊比例、回本进度与事业月报", keywords: "ventures 事业 副业 损益 月报 回本 分摊 share_bp" },
   { route: "/balance", label: "资产负债", subtitle: "净值曲线、资产构成与四项健康指标", keywords: "balance 资产 负债 净值 健康指标 流动性 公积金 房贷" },

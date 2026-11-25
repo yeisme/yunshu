@@ -260,7 +260,7 @@ func (a *App) ListAuditEvents(ctx context.Context, limit int) ([]AuditEntry, err
 // VerifyAuditChain checks the entire audit_events log in rowid order:
 //  1. Chain head has empty prev_event_hash.
 //  2. Every subsequent event's prev_event_hash matches the prior event's event_hash.
-//  3. Every app-layer event ("entry.*") reproduces its exact SHA-256 event_hash.
+//  3. Every app-layer event ("entry.*" / "category.*") reproduces its exact SHA-256 event_hash.
 func (a *App) VerifyAuditChain(ctx context.Context) (AuditChainReport, error) {
 	events, err := a.ListAuditEvents(ctx, 0)
 	if err != nil {
@@ -281,7 +281,7 @@ func (a *App) VerifyAuditChain(ctx context.Context) (AuditChainReport, error) {
 			report.BrokenReason = fmt.Sprintf("prev_event_hash mismatch at index %d: got %q, want %q", i, e.PrevEventHash, expectedPrev)
 			return report, NewError(CodeAuditChainBroken, false, report.BrokenReason).WithDetail("audit_id", e.AuditID)
 		}
-		if strings.HasPrefix(e.Action, "entry.") {
+		if strings.HasPrefix(e.Action, "entry.") || strings.HasPrefix(e.Action, "category.") {
 			wantHash := ComputeEventHash(e)
 			if e.EventHash != wantHash {
 				report.Valid = false

@@ -1,0 +1,842 @@
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import {
+  AlertCircle,
+  BarChart3,
+  CalendarDays,
+  CheckCircle2,
+  Compass,
+  Layers,
+  PieChart,
+  Plus,
+  ShieldCheck,
+  Tags,
+  TrendingUp,
+  Wallet,
+  X,
+} from "lucide-react";
+import { Ledger, type EntryRow, type WriteResult } from "@/mygo";
+import { useGo, useWorkspace } from "@/lib/go";
+import { isPreview } from "@/lib/mygo-preview";
+import { useSessionImportedEntries } from "@/lib/import-preview";
+import {
+  syncCategoriesFromBackend,
+  useCategories,
+  useCategoryProjectedRows,
+  type CategoryKind,
+  type ManagedCategory,
+} from "@/lib/categories";
+import {
+  CATEGORY_RANGE_OPTIONS,
+  deriveCategoryAnalyticsSuite,
+  UNCATEGORIZED_ID,
+  type CategoryDirectionFilter,
+  type CategoryMonthPoint,
+  type CategoryRangeKey,
+  type WeekdayHeatmapCell,
+  type WeekdayHeatmapRow,
+} from "@/lib/derive/category-analytics";
+import { money, moneyCompact, percent } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Button } from "@/components/ui/button";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { Section } from "@/components/yunshu/Section";
+import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
+import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
+import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import {
+  EntryDetailDrawer,
+  EntryFormDialog,
+  EntryVoidDialog,
+  useMergedEntryRows,
+} from "@/components/yunshu/entry";
+import {
+  CategoryDetailDrawer,
+  CategoryFormDialog,
+  CategoryManagementPanel,
+  CategoryMergeDialog,
+  CategoryMonthlyTrendChart,
+  CategoryParetoChart,
+  CategoryQuadrantScatter,
+  CategoryRulesPanel,
+  CategoryStructureChart,
+  CategoryWeekdayHeatmap,
+  WeekdayCellDrillList,
+  type StructureViewMode,
+  type TrendViewMode,
+} from "@/components/yunshu/category";
+
+type CategoriesTab = "analytics" | "manage" | "rules";
+
+const TABS: readonly { id: CategoriesTab; label: string; hint: string }[] = [
+  { id: "analytics", label: "图表分析", hint: "占比、帕累托、多月趋势、星期热力与频次象限" },
+  { id: "manage", label: "分类管理", hint: "新建、编辑、排序、合并迁移、归档与审计轨迹" },
+  { id: "rules", label: "归类与规则", hint: "归类覆盖、未归类清理与商户映射规则" },
+] as const;
+
+interface FeedbackState {
+  tone: "success" | "error";
+  text: string;
+}
+
+/**
+ * 分类分析与分类管理工作台：
+ * - 统一承载多维分类图表分析（结构 3 视图 / 帕累托 / 多月趋势 3 模式 / 星期热力 / 频次-均价象限）
+ * - 完整分类生命周期管理（新建 / 编辑 / 排序 / 归档与恢复 / 合并迁移 + 审计轨迹）
+ * - 未归类快速清理与商户规则闭环
+ */
+export default function CategoriesPage() {
+  const { info, version } = useWorkspace();
+  const [activeTab, setActiveTab] = useState<CategoriesTab>(() => {
+    const req = sessionStorage.getItem("yunshu.categoriesTab");
+    if (req === "manage" || req === "rules" || req === "analytics") {
+      sessionStorage.removeItem("yunshu.categoriesTab");
+      return req;
+    }
+    return "analytics";
+  });
+  const [rangeKey, setRangeKey] = useState<CategoryRangeKey>("6m");
+  const [direction, setDirection] = useState<CategoryDirectionFilter>("expense");
+  const [structureMode, setStructureMode] = useState<StructureViewMode>("bars");
+  const [trendMode, setTrendMode] = useState<TrendViewMode>("stacked");
+
+  // 弹窗与右侧抽屉状态
+  const [drillCategoryId, setDrillCategoryId] = useState<string | null>(null);
+  const [inspectEntry, setInspectEntry] = useState<EntryRow | null>(null);
+  const [editEntryTarget, setEditEntryTarget] = useState<EntryRow | null>(null);
+  const [voidEntryTarget, setVoidEntryTarget] = useState<EntryRow | null>(null);
+  const [createEntryOpen, setCreateEntryOpen] = useState(false);
+  const [createEntryCategoryId, setCreateEntryCategoryId] = useState<string | null | undefined>(undefined);
+
+  const [createCatOpen, setCreateCatOpen] = useState(false);
+  const [createCatKind, setCreateCatKind] = useState<CategoryKind>("expense");
+  const [editCatTarget, setEditCatTarget] = useState<ManagedCategory | null>(null);
+  const [mergeCatTarget, setMergeCatTarget] = useState<ManagedCategory | null>(null);
+
+  const openCreateCategory = (kind: CategoryKind = "expense") => {
+    setCreateCatKind(kind);
+    setCreateCatOpen(true);
+  };
+
+  const [customSheet, setCustomSheet] = useState<{
+    title: string;
+    subtitle: string;
+    body: ReactNode;
+    evidenceSummary?: string;
+    evidence?: ReactNode;
+  } | null>(null);
+
+  const [feedback, setFeedback] = useState<FeedbackState | null>(null);
+  const [liveAnnouncement, setLiveAnnouncement] = useState("");
+  const tabRefs = useRef<Record<CategoriesTab, HTMLButtonElement | null>>({
+    analytics: null,
+    manage: null,
+    rules: null,
+  });
+
+  const rowsRes = useGo(() => Ledger.entries("", "", "all", 0), [version]);
+  const todayRes = useGo(() => Ledger.today(), [version]);
+  const sessionImported = useSessionImportedEntries(info?.dataset);
+
+  useEffect(() => {
+    void syncCategoriesFromBackend(info?.dataset);
+  }, [info?.dataset, version]);
+
+  const { categories, auditLog } = useCategories(info?.dataset);
+
+  const rawRows = rowsRes.data?.rows;
+  const importedCombined = useMemo(() => {
+    const base = rawRows ?? [];
+    if (!isPreview() || sessionImported.length === 0) return base;
+    const seen = new Set(base.map((r) => r.entry_id));
+    return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
+  }, [rawRows, sessionImported]);
+
+  const mergedRows = useMergedEntryRows(importedCombined, info?.dataset);
+  const allRows = useCategoryProjectedRows(mergedRows, info?.dataset);
+
+  const asOf = rowsRes.data?.meta.as_of.slice(0, 10) ?? todayRes.data?.meta.as_of.slice(0, 10) ?? "2026-11-30";
+  const sources = todayRes.data?.data.source_coverage.sources ?? [];
+  const loadedFrom =
+    isPreview() && allRows.length <= 60
+      ? (allRows.map((r) => r.business_date).sort()[0] ?? null)
+      : null;
+
+  const suite = useMemo(
+    () =>
+      deriveCategoryAnalyticsSuite({
+        rows: allRows,
+        categories,
+        sources,
+        asOf,
+        rangeKey,
+        direction,
+        loadedFrom,
+      }),
+    [allRows, categories, sources, asOf, rangeKey, direction, loadedFrom],
+  );
+
+  const announce = (tone: "success" | "error", text: string) => {
+    setFeedback({ tone, text });
+    setLiveAnnouncement(text);
+  };
+
+  const reloadAll = () => {
+    rowsRes.reload();
+    todayRes.reload();
+  };
+
+  const handleEntryMutated = (_res: WriteResult, message: string) => {
+    announce("success", message);
+    reloadAll();
+  };
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx = idx;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + TABS.length) % TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = TABS.length - 1;
+    else return;
+    e.preventDefault();
+    const nextTab = TABS[nextIdx]!.id;
+    setActiveTab(nextTab);
+    setLiveAnnouncement(`已切换到${TABS[nextIdx]!.label}`);
+    tabRefs.current[nextTab]?.focus();
+  };
+
+  const openMonthSheet = (month: CategoryMonthPoint) => {
+    const entries = Object.entries(month.byCategory)
+      .filter(([, amt]) => amt > 0)
+      .sort((a, b) => b[1] - a[1]);
+    const catNameMap = new Map(categories.map((c) => [c.category_id, c.name]));
+
+    setCustomSheet({
+      title: `${month.month} 分类构成`,
+      subtitle: month.covered
+        ? `${month.entryCount} 笔已确认 · 合计 ${money(month.totalMinor, suite.currency)}`
+        : "该月无来源覆盖（无数据，非 0）",
+      evidenceSummary: month.covered ? "口径核验 · 来源覆盖完整" : "口径核验 · 该月存在覆盖缺口",
+      evidence: (
+        <p className="text-xs text-muted-foreground">
+          {month.covered
+            ? `按 ${month.month} 业务日汇总已确认${direction === "expense" ? "支出" : "收入"}；待确认与作废不计入。`
+            : `账单来源未覆盖 ${month.month}，图表以斜线纹理标示缺口，不按 0 参与趋势或月均计算。`}
+        </p>
+      ),
+      body: !month.covered ? (
+        <EmptyState
+          variant="no_data"
+          layout="compact"
+          title="该月无来源覆盖 · 非零支出"
+          description="请前往设置或账本导入该月份账单 CSV 以补齐覆盖区间。"
+        />
+      ) : entries.length === 0 ? (
+        <EmptyState
+          variant="zero"
+          layout="compact"
+          title="该月无已确认记录"
+          description="来源已覆盖该月，区间内无已确认记录（真 0）。"
+        />
+      ) : (
+        <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+          {entries.map(([cid, amt]) => {
+            const name = cid === UNCATEGORIZED_ID ? "未归类" : (catNameMap.get(cid) ?? cid);
+            const share = month.totalMinor && month.totalMinor > 0 ? amt / month.totalMinor : 0;
+            return (
+              <li key={cid}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setCustomSheet(null);
+                    setDrillCategoryId(cid);
+                  }}
+                  className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-muted/50"
+                >
+                  <span className="truncate text-sm font-medium text-foreground">{name}</span>
+                  <span className="num flex shrink-0 items-baseline gap-2">
+                    <span className="text-sm font-medium text-foreground">
+                      {money(amt, suite.currency)}
+                    </span>
+                    <span className="text-xs text-muted-foreground">{percent(share, 1)}</span>
+                  </span>
+                </button>
+              </li>
+            );
+          })}
+        </ul>
+      ),
+    });
+  };
+
+  const openHeatmapCellSheet = (row: WeekdayHeatmapRow, cell: WeekdayHeatmapCell) => {
+    setCustomSheet({
+      title: `${row.name} · ${cell.weekdayLabel}`,
+      subtitle: `${suite.rangeLabel} · ${cell.count} 笔已确认`,
+      evidenceSummary: `星期分布下钻 · 占「${row.name}」${percent(cell.rowRatio, 1)}`,
+      evidence: (
+        <p className="text-xs text-muted-foreground">
+          仅统计区间内业务日落在{cell.weekdayLabel}的已确认记录，按北京时间计算星期归属。
+        </p>
+      ),
+      body: (
+        <WeekdayCellDrillList
+          row={row}
+          cell={cell}
+          currency={suite.currency}
+          onSelectEntry={(entry) => {
+            setCustomSheet(null);
+            setInspectEntry(entry);
+          }}
+        />
+      ),
+    });
+  };
+
+  if (rowsRes.loading && !rowsRes.data) {
+    return (
+      <div className="grid gap-4" aria-busy="true">
+        <Skeleton className="h-12 w-full" />
+        <Skeleton className="h-28 w-full" />
+        <Skeleton className="h-80 w-full" />
+      </div>
+    );
+  }
+  if (rowsRes.error || !rowsRes.data) {
+    return <LoadError error={rowsRes.error} onRetry={reloadAll} />;
+  }
+
+  const topCategory = suite.breakdown.find((b) => b.amountMinor > 0) ?? null;
+
+  return (
+    <div className="flex flex-col gap-4" data-testid="categories-page">
+      <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="categories-live-region">
+        {liveAnnouncement}
+      </div>
+
+      {/* 1. 顶部三分区发丝线 Tab 栏 + 全局操作 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+        <div
+          role="tablist"
+          aria-label="分类工作台分区"
+          data-testid="categories-tablist"
+          className="-mb-px flex items-center gap-1"
+        >
+          {TABS.map((tab, idx) => {
+            const active = activeTab === tab.id;
+            const showUncatDot = tab.id === "rules" && suite.uncategorizedEntries.length > 0;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[tab.id] = el;
+                }}
+                type="button"
+                role="tab"
+                id={`categories-tab-${tab.id}`}
+                aria-selected={active}
+                aria-controls={`categories-panel-${tab.id}`}
+                tabIndex={active ? 0 : -1}
+                data-testid={`categories-tab-${tab.id}`}
+                onClick={() => {
+                  setActiveTab(tab.id);
+                  setLiveAnnouncement(`已切换到${tab.label}`);
+                }}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={cn(
+                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 text-sm transition-colors first:pl-0",
+                  active
+                    ? "border-ring font-semibold text-foreground"
+                    : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {tab.label}
+                {showUncatDot && (
+                  <span
+                    className="num rounded-full border border-warning/40 bg-warning-bg px-1.5 py-0 text-[11px] font-medium text-warning"
+                    aria-label={`${suite.uncategorizedEntries.length} 笔未归类`}
+                  >
+                    {suite.uncategorizedEntries.length}
+                  </span>
+                )}
+              </button>
+            );
+          })}
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2 pb-2">
+          {activeTab === "analytics" && (
+            <>
+              <ToggleGroup
+                type="single"
+                size="sm"
+                variant="outline"
+                value={direction}
+                onValueChange={(v) => v && setDirection(v as CategoryDirectionFilter)}
+                aria-label="切换分析方向"
+              >
+                <ToggleGroupItem value="expense" className="px-2.5 text-xs" data-testid="cat-dir-expense">
+                  支出
+                </ToggleGroupItem>
+                <ToggleGroupItem value="income" className="px-2.5 text-xs" data-testid="cat-dir-income">
+                  收入
+                </ToggleGroupItem>
+              </ToggleGroup>
+
+              <ToggleGroup
+                type="single"
+                size="sm"
+                variant="outline"
+                value={rangeKey}
+                onValueChange={(v) => v && setRangeKey(v as CategoryRangeKey)}
+                aria-label="选择分析时间区间"
+              >
+                {CATEGORY_RANGE_OPTIONS.map((opt) => (
+                  <ToggleGroupItem
+                    key={opt.key}
+                    value={opt.key}
+                    className="px-2.5 text-xs"
+                    data-testid={`cat-range-${opt.key}`}
+                  >
+                    {opt.shortLabel}
+                  </ToggleGroupItem>
+                ))}
+              </ToggleGroup>
+            </>
+          )}
+
+          {activeTab !== "manage" && (
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => openCreateCategory("expense")}
+              data-testid="categories-toolbar-new-cat-btn"
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              新建分类
+            </Button>
+          )}
+        </div>
+      </div>
+
+      {/* 行内异步写反馈条 */}
+      {feedback && (
+        <div
+          role={feedback.tone === "error" ? "alert" : "status"}
+          aria-live={feedback.tone === "error" ? "assertive" : "polite"}
+          data-testid="categories-feedback-banner"
+          className={cn(
+            "flex items-center justify-between gap-3 rounded-lg border px-3.5 py-2.5 text-xs",
+            feedback.tone === "success"
+              ? "border-positive/35 bg-positive-bg text-positive"
+              : "border-negative/40 bg-negative-bg text-negative",
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2 text-foreground">
+            {feedback.tone === "success" ? (
+              <CheckCircle2 className="size-4 shrink-0 text-positive" aria-hidden="true" />
+            ) : (
+              <AlertCircle className="size-4 shrink-0 text-negative" aria-hidden="true" />
+            )}
+            <span className="truncate">{feedback.text}</span>
+          </span>
+          <Button
+            type="button"
+            size="xs"
+            variant="ghost"
+            aria-label="关闭提示"
+            onClick={() => setFeedback(null)}
+          >
+            <X className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
+      )}
+
+      {/* 2. Tab 1：分类多维图表分析 */}
+      {activeTab === "analytics" && (
+        <div
+          role="tabpanel"
+          id="categories-panel-analytics"
+          aria-labelledby="categories-tab-analytics"
+          data-testid="categories-panel-analytics"
+          className="flex flex-col gap-4"
+        >
+          {/* 顶部 4 格发丝线 KPI 条 */}
+          <KpiStrip columns={4} data-testid="category-kpi-strip">
+            <KpiCell
+              className="border-b sm:border-r xl:border-b-0"
+              label={direction === "expense" ? "区间已确认支出" : "区间已确认收入"}
+              icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+              value={suite.totalConfirmedMinor > 0 ? money(suite.totalConfirmedMinor, suite.currency) : "—"}
+              unknown={suite.totalConfirmedMinor === 0}
+              badge={
+                suite.totalDeltaRatio != null && suite.totalDeltaMinor != null ? (
+                  <DeltaBadge
+                    state={
+                      suite.totalDeltaMinor > 0
+                        ? "up"
+                        : suite.totalDeltaMinor < 0
+                          ? "down"
+                          : "flat"
+                    }
+                    ratio={suite.totalDeltaRatio}
+                  />
+                ) : (
+                  <DeltaBadge state="not_comparable" reason="不可比" />
+                )
+              }
+              conclusion={
+                suite.confirmedCount > 0
+                  ? `${suite.confirmedCount} 笔已确认${suite.pendingCount > 0 ? ` · 另有 ${suite.pendingCount} 笔待确认` : ""}`
+                  : "本区间暂无已确认记录"
+              }
+              footnote={`${suite.rangeLabel} · 待确认不计入`}
+            />
+
+            <KpiCell
+              className="border-b xl:border-r xl:border-b-0"
+              label={direction === "expense" ? "第一大支出分类" : "第一大收入分类"}
+              icon={<BarChart3 className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+              compactValue
+              value={topCategory ? topCategory.name : "—"}
+              unknown={!topCategory}
+              unit={topCategory ? percent(topCategory.share, 1) : undefined}
+              conclusion={
+                topCategory
+                  ? `${money(topCategory.amountMinor, suite.currency)} · ${topCategory.entryCount} 笔`
+                  : "暂无活跃分类"
+              }
+              footnote={
+                topCategory
+                  ? `单笔均价 ${topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"}`
+                  : "确认账目后自动计算"
+              }
+            />
+
+            <KpiCell
+              className="border-b sm:border-r sm:border-b-0"
+              label="归类覆盖率"
+              icon={<ShieldCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+              compactValue
+              value={suite.categorizedRatio != null ? percent(suite.categorizedRatio, 1) : "—"}
+              unknown={suite.categorizedRatio == null}
+              conclusion={
+                suite.uncategorizedCount > 0
+                  ? `未归类 ${money(suite.uncategorizedMinor, suite.currency)}（${suite.uncategorizedCount} 笔）`
+                  : suite.totalConfirmedMinor > 0
+                    ? `全部已确认${direction === "expense" ? "支出" : "收入"}均已归类`
+                    : "暂无待覆盖记录"
+              }
+              footnote={
+                suite.uncategorizedEntries.length > 0 ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("rules")}
+                    className="font-medium text-warning hover:underline"
+                  >
+                    {suite.uncategorizedCount > 0
+                      ? `去清理 ${suite.uncategorizedEntries.length} 笔未归类 →`
+                      : `另有 ${suite.uncategorizedEntries.length} 笔${direction === "expense" ? "收入/待确认" : "支出/待确认"}待归类 →`}
+                  </button>
+                ) : (
+                  "归类覆盖完整 · 统计无盲区"
+                )
+              }
+            />
+
+            <KpiCell
+              label="集中度与活跃类"
+              icon={<Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />}
+              compactValue
+              value={suite.top3Share != null ? percent(suite.top3Share, 1) : "—"}
+              unknown={suite.top3Share == null}
+              unit={suite.top3Share != null ? "Top 3" : undefined}
+              conclusion={
+                suite.activeCategoryCount > 0
+                  ? `${suite.activeCategoryCount} / ${Math.max(suite.activeCategoryCount, suite.totalManagedCount)} 个分类有发生`
+                  : "暂无发生分类"
+              }
+              footnote={
+                suite.pareto80Count != null
+                  ? `前 ${suite.pareto80Count} 类构成 80% 总额`
+                  : "按已确认金额计算帕累托集中度"
+              }
+            />
+          </KpiStrip>
+
+          {/* 第一排双图（3:2）：结构 3 视图 + 帕累托集中度 */}
+          <div className="grid gap-4 xl:grid-cols-5">
+            <Section
+              className="xl:col-span-3"
+              title="分类构成与同期对比"
+              icon={PieChart}
+              description="支持横向排行、面积树图与环形分布三种视角；未归类标琥珀，点按任意分类开深度抽屉"
+              action={
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  variant="outline"
+                  value={structureMode}
+                  onValueChange={(v) => v && setStructureMode(v as StructureViewMode)}
+                  aria-label="切换分类构成视图"
+                >
+                  <ToggleGroupItem value="bars" className="px-2 text-xs" data-testid="struct-mode-bars">
+                    排行条
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="treemap" className="px-2 text-xs" data-testid="struct-mode-treemap">
+                    树图
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="donut" className="px-2 text-xs" data-testid="struct-mode-donut">
+                    环形
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              }
+            >
+              <CategoryStructureChart
+                suite={suite}
+                mode={structureMode}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+
+            <Section
+              className="xl:col-span-2"
+              title="帕累托集中度曲线"
+              icon={TrendingUp}
+              description="柱 = 单类金额，系统蓝线 = 累计占比，虚线 = 80% 线；一眼识别核心支出大头"
+            >
+              <CategoryParetoChart
+                suite={suite}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+          </div>
+
+          {/* 第二排通栏（独立 div 包裹防止卡片墙）：多月分类趋势 */}
+          <div className="grid gap-4">
+            <Section
+              title="多月分类演变趋势"
+              icon={BarChart3}
+              description="追踪 Top 5 分类与结构占比随月份的演变；来源未覆盖月份标斜线缺口，绝不补 0"
+              action={
+                <ToggleGroup
+                  type="single"
+                  size="sm"
+                  variant="outline"
+                  value={trendMode}
+                  onValueChange={(v) => v && setTrendMode(v as TrendViewMode)}
+                  aria-label="切换多月趋势视图"
+                >
+                  <ToggleGroupItem value="stacked" className="px-2 text-xs" data-testid="trend-mode-stacked">
+                    堆叠金额
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="share" className="px-2 text-xs" data-testid="trend-mode-share">
+                    占比漂移
+                  </ToggleGroupItem>
+                  <ToggleGroupItem value="compare" className="px-2 text-xs" data-testid="trend-mode-compare">
+                    多类折线
+                  </ToggleGroupItem>
+                </ToggleGroup>
+              }
+            >
+              <CategoryMonthlyTrendChart
+                suite={suite}
+                mode={trendMode}
+                onSelectMonth={openMonthSheet}
+              />
+            </Section>
+          </div>
+
+          {/* 第三排双图（1:1）：星期热力矩阵 + 频次×均价四象限散点 */}
+          <div className="grid gap-4 xl:grid-cols-2">
+            <Section
+              title="分类 × 星期消费热力"
+              icon={CalendarDays}
+              description="识别工作日固定支出与周末集中消费；点击任意有数格子下钻该日流水"
+            >
+              <CategoryWeekdayHeatmap
+                suite={suite}
+                onSelectCell={openHeatmapCellSheet}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+
+            <Section
+              title="消费频次 × 单笔均价象限"
+              icon={Compass}
+              description="气泡面积 = 分类总金额，虚线为中位数；区分高频小额习惯消费与低频大额刚性支出"
+            >
+              <CategoryQuadrantScatter
+                suite={suite}
+                onSelectCategory={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+          </div>
+        </div>
+      )}
+
+      {/* 3. Tab 2：分类管理 */}
+      {activeTab === "manage" && (
+        <div
+          role="tabpanel"
+          id="categories-panel-manage"
+          aria-labelledby="categories-tab-manage"
+          data-testid="categories-panel-manage"
+        >
+          <CategoryManagementPanel
+            categories={categories}
+            auditLog={auditLog}
+            allRows={allRows}
+            asOfMonth={asOf.slice(0, 7)}
+            dataset={info?.dataset}
+            onCreateClick={() => openCreateCategory("expense")}
+            onEditClick={(cat) => setEditCatTarget(cat)}
+            onMergeClick={(cat) => setMergeCatTarget(cat)}
+            onAnalyzeClick={(cid) => setDrillCategoryId(cid)}
+            onActionSuccess={(_receipt, msg) => announce("success", msg)}
+            onActionError={(msg) => announce("error", msg)}
+          />
+        </div>
+      )}
+
+      {/* 4. Tab 3：归类覆盖、未归类清理与规则 */}
+      {activeTab === "rules" && (
+        <div
+          role="tabpanel"
+          id="categories-panel-rules"
+          aria-labelledby="categories-tab-rules"
+          data-testid="categories-panel-rules"
+        >
+          <CategoryRulesPanel
+            suite={suite}
+            allRows={allRows}
+            categories={categories}
+            dataset={info?.dataset}
+            onEntryMutated={handleEntryMutated}
+            onActionError={(msg) => announce("error", msg)}
+            onSelectCategory={(cid) => setDrillCategoryId(cid)}
+            onCreateCategoryWithKind={(k) => openCreateCategory(k)}
+          />
+        </div>
+      )}
+
+      {/* 分类深度分析侧边栏 */}
+      <CategoryDetailDrawer
+        categoryId={drillCategoryId}
+        suite={suite}
+        rows={allRows}
+        categories={categories}
+        sources={sources}
+        asOf={asOf}
+        loadedFrom={loadedFrom}
+        onClose={() => setDrillCategoryId(null)}
+        onSelectEntry={(entry) => {
+          setDrillCategoryId(null);
+          setInspectEntry(entry);
+        }}
+        onCreateEntryForCategory={(catId) => {
+          setCreateEntryCategoryId(catId);
+          setCreateEntryOpen(true);
+        }}
+        onEditCategory={(cat) => setEditCatTarget(cat)}
+      />
+
+      {/* 月度 / 星期单元格下钻侧边栏 */}
+      <ChartDetailSheet
+        open={customSheet != null}
+        onClose={() => setCustomSheet(null)}
+        title={customSheet?.title ?? ""}
+        subtitle={customSheet?.subtitle}
+        evidenceSummary={customSheet?.evidenceSummary}
+        evidence={customSheet?.evidence}
+      >
+        {customSheet?.body}
+      </ChartDetailSheet>
+
+      {/* 单笔账目详情抽屉（支持从分类抽屉/热力格无缝切入） */}
+      <EntryDetailDrawer
+        row={inspectEntry}
+        allRows={allRows}
+        onClose={() => setInspectEntry(null)}
+        onSelectEntry={(next) => setInspectEntry(next)}
+        onEdit={(row) => setEditEntryTarget(row)}
+        onVoid={(row) => setVoidEntryTarget(row)}
+        onMutated={handleEntryMutated}
+      />
+
+      {/* 记一笔（从分类下钻预填该分类） */}
+      <EntryFormDialog
+        mode="create"
+        open={createEntryOpen}
+        onClose={() => {
+          setCreateEntryOpen(false);
+          setCreateEntryCategoryId(undefined);
+        }}
+        existingRows={allRows}
+        initialCategoryId={createEntryCategoryId}
+        onSuccess={handleEntryMutated}
+      />
+
+      {/* 编辑账目 */}
+      <EntryFormDialog
+        mode="edit"
+        open={editEntryTarget != null}
+        entry={editEntryTarget}
+        onClose={() => setEditEntryTarget(null)}
+        existingRows={allRows}
+        onSuccess={handleEntryMutated}
+        onRefreshRequested={reloadAll}
+      />
+
+      {/* 作废账目 */}
+      <EntryVoidDialog
+        open={voidEntryTarget != null}
+        entry={voidEntryTarget}
+        allRows={allRows}
+        onClose={() => setVoidEntryTarget(null)}
+        onVoided={handleEntryMutated}
+        onRefreshRequested={reloadAll}
+      />
+
+      {/* 新建分类弹窗 */}
+      <CategoryFormDialog
+        mode="create"
+        open={createCatOpen}
+        initialKind={createCatKind}
+        existingCategories={categories}
+        dataset={info?.dataset}
+        onClose={() => setCreateCatOpen(false)}
+        onSaved={(_res, msg) => announce("success", msg)}
+      />
+
+      {/* 编辑分类弹窗 */}
+      <CategoryFormDialog
+        mode="edit"
+        open={editCatTarget != null}
+        category={editCatTarget}
+        existingCategories={categories}
+        dataset={info?.dataset}
+        onClose={() => setEditCatTarget(null)}
+        onSaved={(_res, msg) => announce("success", msg)}
+      />
+
+      {/* 分类合并与账目迁移弹窗 */}
+      <CategoryMergeDialog
+        open={mergeCatTarget != null}
+        source={mergeCatTarget}
+        categories={categories}
+        allRows={allRows}
+        dataset={info?.dataset}
+        onClose={() => setMergeCatTarget(null)}
+        onMerged={(_res, msg) => {
+          announce("success", msg);
+          reloadAll();
+        }}
+      />
+    </div>
+  );
+}
+
+export { Tags };
