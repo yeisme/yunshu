@@ -34,6 +34,7 @@ import {
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { BackupSection, type BackupRecord } from "@/components/yunshu/settings/BackupSection";
 import { SyncSection } from "@/components/yunshu/settings/SyncSection";
+import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { cn } from "@/lib/utils";
 
@@ -492,7 +493,10 @@ export default function SettingsPage() {
             <AppearanceSection onAnnounce={setLiveAnnouncement} />
           </div>
 
-          {/* 常用 · 3：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
+          {/* 常用 · 3：账户管理（新增 / 编辑 / 停用） */}
+          <AccountsSection onAnnounce={setLiveAnnouncement} />
+
+          {/* 常用 · 4：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
           <section id="settings-sources" className="pt-6" data-testid="settings-sources-summary">
             <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
               <div className="flex flex-col gap-0.5">

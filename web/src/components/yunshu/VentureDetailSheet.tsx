@@ -1,6 +1,7 @@
-import { useEffect, useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   AlertTriangle,
+  Archive,
   ArrowDownRight,
   ArrowUpRight,
   CalendarClock,
@@ -9,6 +10,7 @@ import {
   ChevronDown,
   ChevronRight,
   CircleAlert,
+  Clock,
   Download,
   FlaskConical,
   Layers,
@@ -27,6 +29,13 @@ import {
   type AssetValuation,
   type EntryRow,
 } from "@/mygo";
+import {
+  generateDomainIdempotencyKey,
+  parseDomainApiError,
+  type ParsedDomainError,
+} from "@/components/yunshu/shared/form-utils";
+import { AuditEditNotice, DomainApiErrorAlert } from "@/components/yunshu/shared/FormFeedback";
+import { linkVentureSubject, resolveVentureRevision } from "@/components/yunshu/venture/venture-service";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -219,6 +228,10 @@ export interface VentureDetailSheetProps {
   realMonthlyOutputs?: Record<string, number | null>;
   onChangeStatus?: (ventureId: string, status: VentureStatus) => void | Promise<void>;
   onRecordOutput?: (ventureId: string, month: string, count: number | null) => void | Promise<void>;
+  /** 点击抽屉内「编辑事业」时回调 */
+  onEditVenture?: (venture: VenturePnl["venture"]) => void;
+  /** 点击抽屉内「归档事业」或状态切换为已结束时触发二次确认弹窗 */
+  onArchiveVenture?: (venture: VenturePnl["venture"]) => void;
   /** 真实挂账/改比例/取消挂载成功后刷新事业 P&L */
   onRefresh?: () => void | Promise<void>;
 }
@@ -233,6 +246,8 @@ export function VentureDetailSheet({
   realMonthlyOutputs,
   onChangeStatus,
   onRecordOutput,
+  onEditVenture,
+  onArchiveVenture,
   onRefresh,
 }: VentureDetailSheetProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "report">("overview");
@@ -517,7 +532,7 @@ export function VentureDetailSheet({
                         {money(pnl.total_net_minor, "CNY", { sign: true })}
                       </div>
                     </div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       {statusMeta && (
                         <Badge
                           variant="outline"
@@ -531,24 +546,55 @@ export function VentureDetailSheet({
                           {statusMeta.label}
                         </Badge>
                       )}
-                      <Select
-                        value={pnl.venture.status}
-                        onValueChange={(v) => {
-                          const next = v as VentureStatus;
-                          if (onChangeStatus) void onChangeStatus(pnl.venture.venture_id, next);
-                          else ventureActions.updateVentureStatus(pnl.venture.venture_id, next);
-                          setLiveMsg(`事业状态已切换为 ${VENTURE_STATUS_META[next].label}`);
-                        }}
-                      >
-                        <SelectTrigger size="sm" aria-label="切换事业状态" className="h-7 text-xs">
-                          <SelectValue />
-                        </SelectTrigger>
-                        <SelectContent>
-                          <SelectItem value="active">进行中</SelectItem>
-                          <SelectItem value="paused">已暂停</SelectItem>
-                          <SelectItem value="ended">已结束</SelectItem>
-                        </SelectContent>
-                      </Select>
+                      {onEditVenture && pnl.venture.status !== "ended" && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          data-testid="venture-sheet-edit-btn"
+                          onClick={() => onEditVenture(pnl.venture)}
+                        >
+                          <Pencil className="size-3" aria-hidden="true" />
+                          编辑
+                        </Button>
+                      )}
+                      {onArchiveVenture && pnl.venture.status !== "ended" && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          className="text-negative hover:text-negative"
+                          data-testid="venture-sheet-archive-btn"
+                          onClick={() => onArchiveVenture(pnl.venture)}
+                        >
+                          <Archive className="size-3" aria-hidden="true" />
+                          归档
+                        </Button>
+                      )}
+                      {pnl.venture.status !== "ended" && (
+                        <Select
+                          value={pnl.venture.status}
+                          onValueChange={(v) => {
+                            const next = v as VentureStatus;
+                            if (next === "ended" && onArchiveVenture) {
+                              onArchiveVenture(pnl.venture);
+                              return;
+                            }
+                            if (onChangeStatus) void onChangeStatus(pnl.venture.venture_id, next);
+                            else ventureActions.updateVentureStatus(pnl.venture.venture_id, next);
+                            setLiveMsg(`事业状态已切换为 ${VENTURE_STATUS_META[next].label}`);
+                          }}
+                        >
+                          <SelectTrigger size="sm" aria-label="切换事业状态" className="h-7 text-xs">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="active">进行中</SelectItem>
+                            <SelectItem value="paused">已暂停</SelectItem>
+                            <SelectItem value="ended">已结束（需确认）</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      )}
                     </div>
                   </div>
 
@@ -888,6 +934,7 @@ export function VentureDetailSheet({
         <EditAttributionDialog
           link={editingLink}
           ventureName={pnl.venture.name}
+          ventureRevision={pnl.venture.revision}
           isRealMode={isRealMode}
           allVentureLinks={allVentureLinks}
           onClose={() => setEditingLink(null)}
@@ -896,6 +943,7 @@ export function VentureDetailSheet({
             setEditingLink(null);
             await onRefresh?.();
           }}
+          onRefreshRequested={onRefresh ? () => void onRefresh() : undefined}
         />
       )}
 
@@ -905,6 +953,7 @@ export function VentureDetailSheet({
           onClose={() => setAttachOpen(false)}
           ventureId={pnl.venture.venture_id}
           ventureName={pnl.venture.name}
+          ventureRevision={pnl.venture.revision}
           asOfYmd={asOfYmd}
           isRealMode={isRealMode}
           allVentureLinks={allVentureLinks}
@@ -913,6 +962,7 @@ export function VentureDetailSheet({
             await onRefresh?.();
           }}
           onAnnounce={setLiveMsg}
+          onRefreshRequested={onRefresh ? () => void onRefresh() : undefined}
         />
       )}
 
@@ -920,6 +970,7 @@ export function VentureDetailSheet({
         <UnlinkConfirmDialog
           link={unlinkTarget}
           ventureName={pnl.venture.name}
+          ventureRevision={pnl.venture.revision}
           isRealMode={isRealMode}
           onClose={() => setUnlinkTarget(null)}
           onConfirmed={async () => {
@@ -927,6 +978,7 @@ export function VentureDetailSheet({
             await onRefresh?.();
           }}
           onAnnounce={setLiveMsg}
+          onRefreshRequested={onRefresh ? () => void onRefresh() : undefined}
         />
       )}
     </>
@@ -979,60 +1031,46 @@ function QuickUnattributedRow({
     setBusy(true);
     setErr(null);
     try {
-      if (isRealMode) {
-        await VenturesApi.linkSubjectDetail({
-          venture_id: ventureId,
+      const expectedRevision = await resolveVentureRevision(ventureId);
+      const res = await linkVentureSubject(
+        ventureId,
+        {
+          idempotency_key: generateDomainIdempotencyKey("venture", "quick_link"),
+          expected_revision: expectedRevision,
           subject_kind: candidate.subject_kind,
           subject_id: candidate.subject_id,
           role,
           share_bp: shareBp,
           attribution: shareBp === 10000 ? "direct" : "allocated",
           note: candidate.existing_link?.note ?? "从待归因入口快速挂载",
-        });
-        invalidateRealVenturesCache();
-      } else if (candidate.existing_link) {
-        const res = ventureActions.updateLink(candidate.existing_link.link_id, {
-          role,
-          share_bp: shareBp,
-        });
-        if (!res.ok) {
-          setErr(res.error);
-          return;
-        }
-      } else {
-        const res = ventureActions.addLink({
-          venture_id: ventureId,
-          subject_kind: candidate.subject_kind,
-          subject_id: candidate.subject_id,
-          subject_label: candidate.label,
-          category_id: candidate.category_id,
-          role,
-          share_bp: shareBp,
-          cost_bucket:
-            role === "revenue"
-              ? null
-              : candidate.subject_kind === "subscription"
-                ? "subscription"
-                : candidate.subject_kind === "asset"
-                  ? "amortization"
-                  : "one_time",
-          revenue_source: role === "revenue" ? candidate.label : null,
-          amount_minor: candidate.amount_minor,
-          business_date: candidate.business_date,
-          recurring_months:
-            candidate.subject_kind === "subscription" || candidate.subject_kind === "asset"
-              ? [asOfMonth]
-              : undefined,
-          note: "从待归因入口快速挂载",
-        });
-        if (!res.ok) {
-          setErr(res.error);
-          return;
-        }
-      }
-      await onDone(`已将「${candidate.label}」按 ${formatShareBp(shareBp)}（${LINK_ROLE_LABEL[role]}）挂入「${ventureName}」`);
+        },
+        {
+          isReal: isRealMode,
+          demoPayload: {
+            subject_label: candidate.label,
+            category_id: candidate.category_id,
+            cost_bucket:
+              role === "revenue"
+                ? null
+                : candidate.subject_kind === "subscription"
+                  ? "subscription"
+                  : candidate.subject_kind === "asset"
+                    ? "amortization"
+                    : "one_time",
+            revenue_source: role === "revenue" ? candidate.label : null,
+            amount_minor: candidate.amount_minor,
+            business_date: candidate.business_date,
+            recurring_months:
+              candidate.subject_kind === "subscription" || candidate.subject_kind === "asset"
+                ? [asOfMonth]
+                : undefined,
+            existingLinkId: candidate.existing_link?.link_id,
+          },
+        },
+      );
+      await onDone(`已将「${candidate.label}」按 ${formatShareBp(shareBp)}（${LINK_ROLE_LABEL[role]}）挂入「${ventureName}」（审计 ${res.audit_id}）`);
     } catch (e) {
-      setErr(formatUserError(e, "快速挂载关联项").inlineText);
+      setErr(parseDomainApiError(e).message);
     } finally {
       setBusy(false);
     }
@@ -1120,35 +1158,45 @@ function QuickUnattributedRow({
 function EditAttributionDialog({
   link,
   ventureName,
+  ventureRevision,
   isRealMode,
   allVentureLinks,
   onClose,
   onSaved,
+  onRefreshRequested,
 }: {
   link: VentureLink | null;
   ventureName: string;
+  ventureRevision?: number;
   isRealMode: boolean;
   allVentureLinks: CrossVentureLinkRef[];
   onClose: () => void;
   onSaved: (msg: string) => void | Promise<void>;
+  onRefreshRequested?: () => void;
 }) {
   const roleSelectId = useId();
   const pctInputId = useId();
   const noteInputId = useId();
   const errId = useId();
+  const idempotencyKeyRef = useRef("");
+  const busyRef = useRef(false);
 
   const [role, setRole] = useState<VentureLinkRole>("cost");
   const [pctText, setPctText] = useState("60");
   const [note, setNote] = useState("");
   const [submitErr, setSubmitErr] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
     if (!link) return;
+    idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
     setRole(link.role);
     setPctText(String(link.share_bp / 100));
     setNote(link.note ?? "");
     setSubmitErr(null);
+    setApiError(null);
+    busyRef.current = false;
   }, [link]);
 
   const parsedPct = pctText.trim() === "" ? Number.NaN : Number(pctText);
@@ -1180,50 +1228,68 @@ function EditAttributionDialog({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!link) return;
+    if (!link || busyRef.current || saving) return;
     if (!check.ok) {
       setSubmitErr(check.error ?? "跨事业分摊超限（Σshare_bp 不能超过 100%）");
       return;
     }
     setSaving(true);
+    busyRef.current = true;
     setSubmitErr(null);
+    setApiError(null);
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
+    }
     try {
-      const trimmedNote = note.trim() || null;
-      if (isRealMode) {
-        await VenturesApi.linkSubjectDetail({
-          venture_id: link.venture_id,
+      const trimmedNote = note.trim() || undefined;
+      const expectedRevision = await resolveVentureRevision(link.venture_id, ventureRevision);
+      const res = await linkVentureSubject(
+        link.venture_id,
+        {
+          idempotency_key: idempotencyKeyRef.current,
+          expected_revision: expectedRevision,
           subject_kind: link.subject_kind,
           subject_id: link.subject_id,
           role,
           share_bp: nextBp,
           attribution: nextBp === 10000 ? "direct" : "allocated",
-          note: trimmedNote,
-        });
-        invalidateRealVenturesCache();
-      } else {
-        const res = ventureActions.updateLink(link.link_id, {
-          role,
-          share_bp: nextBp,
-          note: trimmedNote,
-        });
-        if (!res.ok) {
-          setSubmitErr(res.error);
-          return;
-        }
-      }
+          ...(trimmedNote ? { note: trimmedNote } : {}),
+        },
+        {
+          isReal: isRealMode,
+          demoPayload: {
+            subject_label: link.subject_label,
+            category_id: link.category_id,
+            cost_bucket: link.cost_bucket,
+            revenue_source: link.revenue_source,
+            amount_minor: link.amount_minor,
+            business_date: link.business_date,
+            recurring_months: link.recurring_months,
+            existingLinkId: link.link_id,
+          },
+        },
+      );
       await onSaved(
-        `已更新「${link.subject_label}」归因：${LINK_ROLE_LABEL[role]} · ${formatShareBp(nextBp)}`,
+        `已更新「${link.subject_label}」归因：${LINK_ROLE_LABEL[role]} · ${formatShareBp(nextBp)}（审计 ${res.audit_id}）`,
       );
     } catch (err) {
-      setSubmitErr(formatUserError(err, "保存归因修改").inlineText);
+      setApiError(parseDomainApiError(err));
     } finally {
+      busyRef.current = false;
       setSaving(false);
     }
   };
 
   return (
     <Dialog open={link != null} onOpenChange={(next) => !next && !saving && onClose()}>
-      <DialogContent size="md" preventOutsideClose={saving} data-testid="edit-attribution-dialog">
+      <DialogContent
+        size="md"
+        preventOutsideClose={saving}
+        data-testid="edit-attribution-dialog"
+        onEscapeKeyDown={(e) => {
+          if (saving) e.preventDefault();
+        }}
+      >
         <DialogHeader>
           <DialogTitle>编辑归因与分摊</DialogTitle>
           <DialogDescription>
@@ -1234,7 +1300,22 @@ function EditAttributionDialog({
         </DialogHeader>
 
         {link && (
-          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-4">
+          <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex flex-col gap-3">
+            <AuditEditNotice entityLabel="事业分摊" revision={ventureRevision} testId="edit-attribution-audit-notice" />
+
+            <DomainApiErrorAlert
+              error={apiError}
+              testId="edit-attribution-api-error"
+              onRefresh={
+                onRefreshRequested
+                  ? () => {
+                      onRefreshRequested();
+                      onClose();
+                    }
+                  : undefined
+              }
+            />
+
             <div className="flex items-center justify-between gap-2 rounded-lg border bg-muted/20 px-3 py-2 text-xs">
               <div className="flex min-w-0 items-center gap-2">
                 <BrandIcon merchant={link.subject_label} categoryId={link.category_id} size="sm" />
@@ -1252,7 +1333,14 @@ function EditAttributionDialog({
               <label htmlFor={roleSelectId} className="text-xs font-medium text-foreground">
                 收支角色（role）
               </label>
-              <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
+              <Select
+                value={role}
+                disabled={saving}
+                onValueChange={(v) => {
+                  setRole(v as VentureLinkRole);
+                  idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
+                }}
+              >
                 <SelectTrigger id={roleSelectId} size="sm" className="w-full" aria-label="收支角色" data-testid="edit-role-select">
                   <SelectValue />
                 </SelectTrigger>
@@ -1278,9 +1366,11 @@ function EditAttributionDialog({
                     max={100}
                     step={1}
                     value={pctText}
+                    disabled={saving}
                     onChange={(e) => {
                       setPctText(e.target.value);
                       setSubmitErr(null);
+                      idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                     }}
                     aria-invalid={activeError != null}
                     aria-describedby={activeError ? errId : undefined}
@@ -1296,9 +1386,11 @@ function EditAttributionDialog({
                 min={0}
                 max={100}
                 step={5}
+                disabled={saving}
                 onValueChange={([v]) => {
                   setPctText(String(v ?? 0));
                   setSubmitErr(null);
+                  idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                 }}
                 aria-label="分摊比例滑杆"
               />
@@ -1311,11 +1403,13 @@ function EditAttributionDialog({
                       key={bp}
                       type="button"
                       size="xs"
+                      disabled={saving}
                       variant={nextBp === bp ? "secondary" : "outline"}
                       data-testid={`edit-share-quick-${pct}`}
                       onClick={() => {
                         setPctText(String(pct));
                         setSubmitErr(null);
+                        idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                       }}
                     >
                       {pct}%
@@ -1348,7 +1442,11 @@ function EditAttributionDialog({
               <Input
                 id={noteInputId}
                 value={note}
-                onChange={(e) => setNote(e.target.value)}
+                disabled={saving}
+                onChange={(e) => {
+                  setNote(e.target.value);
+                  idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
+                }}
                 placeholder="说明分摊依据，例如：60% 用于投稿与素材，40% 个人使用"
                 className="h-8 text-xs"
               />
@@ -1367,15 +1465,18 @@ function EditAttributionDialog({
             )}
 
             <DialogFooter>
-              <Button type="button" variant="outline" onClick={onClose} disabled={saving}>
+              <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={saving}>
                 取消
               </Button>
               <Button
                 type="submit"
+                size="sm"
                 disabled={saving || !check.ok}
+                aria-busy={saving}
                 data-testid="edit-attribution-save-btn"
               >
-                {saving ? "保存中…" : "保存并刷新 P&L"}
+                {saving && <Clock className="size-3.5" aria-hidden="true" />}
+                {saving ? "正在保存…" : "保存并刷新 P&L"}
               </Button>
             </DialogFooter>
           </form>

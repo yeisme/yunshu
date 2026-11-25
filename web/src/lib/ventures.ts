@@ -34,6 +34,8 @@ export interface Venture {
   revenue_target_minor: number | null;
   notes: string | null;
   created_at: string;
+  /** 乐观锁版本号（真实模式来自 changelog，演示会话默认为 1 并在每次写入递增） */
+  revision?: number;
   /** 产出计量单位（如「期视频」「篇专栏」），可空 */
   output_unit: string | null;
   /** 每月产出数（YYYY-MM -> 数量）；缺失或 null 时不估算单位成本 */
@@ -1889,9 +1891,21 @@ export interface CreateVentureInput {
   name: string;
   kind: VentureKind;
   started_on: string;
+  status?: VentureStatus;
   revenue_target_minor: number | null;
   output_unit: string | null;
   notes: string | null;
+}
+
+export interface UpdateDemoVentureInput {
+  name?: string;
+  kind?: VentureKind;
+  started_on?: string;
+  ended_on?: string | null;
+  status?: VentureStatus;
+  revenue_target_minor?: number | null;
+  output_unit?: string | null;
+  notes?: string | null;
 }
 
 export interface UpsertLinkInput {
@@ -1919,10 +1933,11 @@ export const ventureActions = {
       kind: input.kind,
       started_on: input.started_on,
       ended_on: null,
-      status: "active",
+      status: input.status === "paused" ? "paused" : "active",
       revenue_target_minor: input.revenue_target_minor,
       notes: input.notes?.trim() || null,
       created_at: new Date().toISOString(),
+      revision: 1,
       output_unit: input.output_unit?.trim() || null,
       monthly_outputs: {},
     };
@@ -1931,12 +1946,75 @@ export const ventureActions = {
     return next;
   },
 
+  updateVenture(ventureId: string, patch: UpdateDemoVentureInput): Venture | null {
+    let updated: Venture | null = null;
+    state = {
+      ...state,
+      ventures: state.ventures.map((v) => {
+        if (v.venture_id !== ventureId) return v;
+        updated = {
+          ...v,
+          ...(patch.name !== undefined ? { name: patch.name.trim() } : {}),
+          ...(patch.kind !== undefined ? { kind: patch.kind } : {}),
+          ...(patch.started_on !== undefined ? { started_on: patch.started_on } : {}),
+          ...(patch.ended_on !== undefined ? { ended_on: patch.ended_on } : {}),
+          ...(patch.status !== undefined ? { status: patch.status } : {}),
+          ...(patch.revenue_target_minor !== undefined ? { revenue_target_minor: patch.revenue_target_minor } : {}),
+          ...(patch.output_unit !== undefined ? { output_unit: patch.output_unit } : {}),
+          ...(patch.notes !== undefined ? { notes: patch.notes } : {}),
+          revision: (v.revision ?? 1) + 1,
+        };
+        return updated;
+      }),
+    };
+    if (updated) emit();
+    return updated;
+  },
+
+  archiveVenture(ventureId: string, endedOn?: string): Venture | null {
+    let archived: Venture | null = null;
+    state = {
+      ...state,
+      ventures: state.ventures.map((v) => {
+        if (v.venture_id !== ventureId) return v;
+        const resolvedEnd = endedOn?.trim() || v.ended_on || "2026-11-25";
+        archived = {
+          ...v,
+          status: "ended",
+          ended_on: resolvedEnd < v.started_on ? v.started_on : resolvedEnd,
+          revision: (v.revision ?? 1) + 1,
+        };
+        return archived;
+      }),
+    };
+    if (archived) emit();
+    return archived;
+  },
+
+  bumpVentureRevision(ventureId: string): number {
+    let nextRev = 1;
+    state = {
+      ...state,
+      ventures: state.ventures.map((v) => {
+        if (v.venture_id !== ventureId) return v;
+        nextRev = (v.revision ?? 1) + 1;
+        return { ...v, revision: nextRev };
+      }),
+    };
+    emit();
+    return nextRev;
+  },
+
+  getVentureById(ventureId: string): Venture | undefined {
+    return state.ventures.find((v) => v.venture_id === ventureId);
+  },
+
   updateVentureStatus(ventureId: string, status: VentureStatus) {
     state = {
       ...state,
       ventures: state.ventures.map((v) =>
         v.venture_id === ventureId
-          ? { ...v, status, ended_on: status === "ended" ? "2026-11-23" : null }
+          ? { ...v, status, ended_on: status === "ended" ? "2026-11-25" : null, revision: (v.revision ?? 1) + 1 }
           : v,
       ),
     };
