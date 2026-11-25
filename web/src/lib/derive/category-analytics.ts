@@ -3,7 +3,7 @@
 // - 只将 status === "confirmed" 计入已确认总额；pending 单列不计入；voided / excluded 永远不计入
 // - 来源未覆盖的月份或对照区间严格标记为 gap / null（显示「—」与斜线纹理），绝不补 0 伪造趋势
 import type { EntryRow, Source } from "@/mygo";
-import type { CategoryKind, ManagedCategory } from "@/lib/categories";
+import type { CategoryGroupTag, CategoryKind, ManagedCategory } from "@/lib/categories";
 import { addDays, addMonths, money, percent } from "@/lib/format";
 
 export type CategoryRangeKey = "mtd" | "3m" | "6m" | "12m" | "all";
@@ -33,6 +33,7 @@ export interface CategoryBreakdownItem {
   isSystem: boolean;
   status: "active" | "archived";
   iconKey: string;
+  groupTag: CategoryGroupTag | null;
   sortOrder: number;
   amountMinor: number;
   share: number | null;
@@ -47,6 +48,13 @@ export interface CategoryBreakdownItem {
   deltaMinor: number | null;
   deltaRatio: number | null;
   deltaDirection: "up" | "down" | "flat" | "unknown";
+  /** 当前最新月（asOf 所在月）的已确认金额与用户设置的月度参考上限 */
+  currentMonthMinor: number;
+  monthlyBudgetMinor: number | null;
+  budgetUsageRatio: number | null;
+  distinctMerchantCount: number;
+  top1MerchantShare: number | null;
+  top3MerchantShare: number | null;
   topMerchants: CategoryMerchantItem[];
 }
 
@@ -67,8 +75,10 @@ export interface WeekdayHeatmapCell {
   count: number;
   /** 占该分类在当前区间总额的比例 */
   rowRatio: number;
-  /** 占全矩阵单格最大金额的比例（用于视觉密度阶梯） */
+  /** 占全矩阵单格最大金额的比例（用于全局金额视角密度阶梯） */
   heatLevel: 0 | 1 | 2 | 3 | 4;
+  /** 占该分类自身最高星期单格的比例（用于行内分布视角密度阶梯，消除房租等大类压扁效应） */
+  rowHeatLevel: 0 | 1 | 2 | 3 | 4;
   entries: EntryRow[];
 }
 
@@ -94,6 +104,67 @@ export interface CategoryScatterPoint {
   share: number;
   quadrant: QuadrantKey;
   quadrantLabel: string;
+}
+
+/** 同期增减归因单行（用于发散变动条形图） */
+export interface CategoryDeltaAttributionItem {
+  categoryId: string;
+  name: string;
+  iconKey: string;
+  currentMinor: number;
+  prevMinor: number;
+  deltaMinor: number;
+  deltaRatio: number | null;
+  entryCount: number;
+}
+
+export type StabilityTier = "rigid" | "moderate" | "elastic" | "unknown";
+
+/** 分类月度稳定性与预算参照（跨已覆盖月份的极差、月均、最新月与变异系数） */
+export interface CategoryStabilityItem {
+  categoryId: string;
+  name: string;
+  iconKey: string;
+  groupTag: CategoryGroupTag | null;
+  coveredMonths: number;
+  activeMonths: number;
+  minMinor: number | null;
+  maxMinor: number | null;
+  avgMinor: number | null;
+  latestMinor: number | null;
+  latestCovered: boolean;
+  /** 变异系数 (stddev / mean)；少于 3 个覆盖月或均值为 0 时为 null */
+  cv: number | null;
+  tier: StabilityTier;
+  tierLabel: string;
+  monthlyBudgetMinor: number | null;
+  budgetRatio: number | null;
+  series: Array<{
+    month: string;
+    label: string;
+    covered: boolean;
+    amountMinor: number | null;
+  }>;
+}
+
+export type MerchantConcentrationTier = "single_dominant" | "oligopoly" | "dispersed";
+
+/** 分类 × 商户集中度分析行 */
+export interface CategoryMerchantConcentrationItem {
+  categoryId: string;
+  name: string;
+  iconKey: string;
+  totalMinor: number;
+  entryCount: number;
+  distinctMerchants: number;
+  top1Name: string;
+  top1Minor: number;
+  top1Share: number;
+  top2to3Share: number;
+  tailShare: number;
+  tier: MerchantConcentrationTier;
+  tierLabel: string;
+  topMerchants: CategoryMerchantItem[];
 }
 
 export interface CategoryAnalyticsSuite {
@@ -125,10 +196,20 @@ export interface CategoryAnalyticsSuite {
   /** 赫芬达尔指数 (0..10000)，越高说明支出越集中 */
   concentrationIndex: number | null;
   breakdown: CategoryBreakdownItem[];
+  deltaBreakdown: {
+    comparable: boolean;
+    netDeltaMinor: number | null;
+    totalIncreaseMinor: number;
+    totalDecreaseMinor: number;
+    items: CategoryDeltaAttributionItem[];
+  };
   monthlyTrend: {
     months: CategoryMonthPoint[];
     topCategoryIds: string[];
     topCategoryNames: Record<string, string>;
+    allActiveCategoryIds: string[];
+    allActiveCategoryNames: Record<string, string>;
+    coveredMonthAvgMinor: number | null;
     hasOtherBucket: boolean;
     hasUncategorized: boolean;
     hasGapMonth: boolean;
@@ -144,6 +225,14 @@ export interface CategoryAnalyticsSuite {
     medianCount: number | null;
     medianAvgTicketMinor: number | null;
   };
+  stability: {
+    coveredMonthCount: number;
+    latestMonth: string;
+    items: CategoryStabilityItem[];
+  };
+  merchantConcentration: {
+    items: CategoryMerchantConcentrationItem[];
+  };
   uncategorizedEntries: EntryRow[];
 }
 
@@ -152,6 +241,7 @@ export interface CategoryDrilldownAnalytics {
   name: string;
   iconKey: string;
   kind: CategoryKind;
+  groupTag: CategoryGroupTag | null;
   status: "active" | "archived";
   isSystem: boolean;
   revision: number;
@@ -168,6 +258,12 @@ export interface CategoryDrilldownAnalytics {
   deltaRatio: number | null;
   pendingCount: number;
   pendingMinor: number;
+  currentMonthMinor: number;
+  monthlyBudgetMinor: number | null;
+  budgetUsageRatio: number | null;
+  cv: number | null;
+  stabilityTier: StabilityTier;
+  distinctMerchantCount: number;
   monthlySeries: Array<{
     month: string;
     label: string;
@@ -196,6 +292,38 @@ const QUADRANT_LABELS: Record<QuadrantKey, string> = {
   high_freq_low_ticket: "高频小额 · 习惯积少成多",
   low_freq_low_ticket: "低频小额 · 偶发消费",
 };
+
+const STABILITY_LABELS: Record<StabilityTier, string> = {
+  rigid: "刚性稳定",
+  moderate: "中度波动",
+  elastic: "高度弹性",
+  unknown: "样本不足",
+};
+
+const CONCENTRATION_LABELS: Record<MerchantConcentrationTier, string> = {
+  single_dominant: "单一商户主导",
+  oligopoly: "头部集中",
+  dispersed: "商户分散",
+};
+
+function computeCv(values: readonly number[]): { cv: number | null; tier: StabilityTier } {
+  if (values.length < 3) return { cv: null, tier: "unknown" };
+  const mean = values.reduce((s, v) => s + v, 0) / values.length;
+  if (mean <= 0) return { cv: null, tier: "unknown" };
+  const variance = values.reduce((s, v) => s + (v - mean) ** 2, 0) / values.length;
+  const cv = Math.sqrt(variance) / mean;
+  const tier: StabilityTier = cv < 0.15 ? "rigid" : cv < 0.45 ? "moderate" : "elastic";
+  return { cv, tier };
+}
+
+function ratioToHeatLevel(amountMinor: number, maxMinor: number): 0 | 1 | 2 | 3 | 4 {
+  if (amountMinor <= 0 || maxMinor <= 0) return 0;
+  const ratio = amountMinor / maxMinor;
+  if (ratio <= 0.22) return 1;
+  if (ratio <= 0.48) return 2;
+  if (ratio <= 0.78) return 3;
+  return 4;
+}
 
 function monthStartOf(ymd: string): string {
   return `${ymd.slice(0, 7)}-01`;
@@ -433,11 +561,19 @@ export function deriveCategoryAnalyticsSuite(params: {
     }
   }
 
+  // 最新月（asOf 所在月）单分类已确认金额，供预算参照与稳定性指标共用
+  const latestMonthYm = asOf.slice(0, 7);
+  const currentMonthByCat = new Map<string, number>();
+  for (const r of scopedRows) {
+    if (r.status !== "confirmed" || r.business_date.slice(0, 7) !== latestMonthYm) continue;
+    const cid = r.category_id ?? UNCATEGORIZED_ID;
+    currentMonthByCat.set(cid, (currentMonthByCat.get(cid) ?? 0) + Math.trunc(r.amount_minor));
+  }
+
   // 生成已排序分类明细
   const rawItems: CategoryBreakdownItem[] = [];
   for (const acc of accMap.values()) {
-    if (acc.confirmedMinor === 0 && acc.pendingMinor === 0 && acc.categoryId !== UNCATEGORIZED_ID) continue;
-    if (acc.categoryId === UNCATEGORIZED_ID && acc.confirmedMinor === 0 && acc.pendingMinor === 0) continue;
+    if (acc.confirmedMinor === 0 && acc.pendingMinor === 0 && acc.prevMinor === 0) continue;
 
     const meta = catMap.get(acc.categoryId);
     const isUncat = acc.categoryId === UNCATEGORIZED_ID;
@@ -448,15 +584,27 @@ export function deriveCategoryAnalyticsSuite(params: {
     const deltaDirection: CategoryBreakdownItem["deltaDirection"] =
       deltaMinor == null ? "unknown" : deltaMinor > 0 ? "up" : deltaMinor < 0 ? "down" : "flat";
 
-    const topMerchants: CategoryMerchantItem[] = [...acc.merchants.entries()]
-      .sort((a, b) => (b[1].amountMinor !== a[1].amountMinor ? b[1].amountMinor - a[1].amountMinor : a[0].localeCompare(b[0], "zh-CN")))
-      .slice(0, 5)
-      .map(([merchant, stats]) => ({
-        merchant,
-        amountMinor: stats.amountMinor,
-        count: stats.count,
-        share: acc.confirmedMinor > 0 ? stats.amountMinor / acc.confirmedMinor : 0,
-      }));
+    const sortedMerchants = [...acc.merchants.entries()].sort((a, b) =>
+      b[1].amountMinor !== a[1].amountMinor
+        ? b[1].amountMinor - a[1].amountMinor
+        : a[0].localeCompare(b[0], "zh-CN"),
+    );
+
+    const topMerchants: CategoryMerchantItem[] = sortedMerchants.slice(0, 5).map(([merchant, stats]) => ({
+      merchant,
+      amountMinor: stats.amountMinor,
+      count: stats.count,
+      share: acc.confirmedMinor > 0 ? stats.amountMinor / acc.confirmedMinor : 0,
+    }));
+
+    const top1Minor = sortedMerchants[0]?.[1].amountMinor ?? 0;
+    const top3MinorM = sortedMerchants.slice(0, 3).reduce((s, x) => s + x[1].amountMinor, 0);
+    const currentMonthMinor = currentMonthByCat.get(acc.categoryId) ?? 0;
+    const monthlyBudgetMinor = isUncat ? null : (meta?.monthly_budget_minor ?? null);
+    const budgetUsageRatio =
+      monthlyBudgetMinor != null && monthlyBudgetMinor > 0
+        ? currentMonthMinor / monthlyBudgetMinor
+        : null;
 
     rawItems.push({
       categoryId: acc.categoryId,
@@ -465,6 +613,7 @@ export function deriveCategoryAnalyticsSuite(params: {
       isSystem: isUncat ? false : (meta?.is_system ?? false),
       status: isUncat ? "active" : (meta?.status ?? "active"),
       iconKey: isUncat ? "uncategorized" : (meta?.icon_key ?? "other"),
+      groupTag: isUncat ? null : (meta?.group_tag ?? null),
       sortOrder: isUncat ? 9999 : (meta?.sort_order ?? 999),
       amountMinor: acc.confirmedMinor,
       share,
@@ -478,6 +627,12 @@ export function deriveCategoryAnalyticsSuite(params: {
       deltaMinor,
       deltaRatio,
       deltaDirection,
+      currentMonthMinor,
+      monthlyBudgetMinor,
+      budgetUsageRatio,
+      distinctMerchantCount: sortedMerchants.length,
+      top1MerchantShare: acc.confirmedMinor > 0 && sortedMerchants.length > 0 ? top1Minor / acc.confirmedMinor : null,
+      top3MerchantShare: acc.confirmedMinor > 0 && sortedMerchants.length > 0 ? top3MinorM / acc.confirmedMinor : null,
       topMerchants,
     });
   }
@@ -487,6 +642,25 @@ export function deriveCategoryAnalyticsSuite(params: {
     if (a.sortOrder !== b.sortOrder) return a.sortOrder - b.sortOrder;
     return a.name.localeCompare(b.name, "zh-CN");
   });
+
+  // ---- 同期增减归因（发散条形图用，只保留有差额的分类，按绝对差额降序） ----
+  const deltaItems: CategoryDeltaAttributionItem[] = prevComparable
+    ? rawItems
+        .filter((i) => i.deltaMinor != null && i.deltaMinor !== 0)
+        .map((i) => ({
+          categoryId: i.categoryId,
+          name: i.name,
+          iconKey: i.iconKey,
+          currentMinor: i.amountMinor,
+          prevMinor: i.prevMinor ?? 0,
+          deltaMinor: i.deltaMinor!,
+          deltaRatio: i.deltaRatio,
+          entryCount: i.entryCount,
+        }))
+        .sort((a, b) => Math.abs(b.deltaMinor) - Math.abs(a.deltaMinor))
+    : [];
+  const totalIncreaseMinor = deltaItems.filter((d) => d.deltaMinor > 0).reduce((s, d) => s + d.deltaMinor, 0);
+  const totalDecreaseMinor = deltaItems.filter((d) => d.deltaMinor < 0).reduce((s, d) => s + d.deltaMinor, 0);
 
   // 帕累托累计占比 + 集中度指标
   let runningMinor = 0;
@@ -523,14 +697,18 @@ export function deriveCategoryAnalyticsSuite(params: {
 
   // ---- 多月趋势矩阵（严格识别来源缺口月，缺口月为 null，不补 0） ----
   const trendMonthKeys = listMonthsBack(asOf, bounds.trendMonths);
-  const topCategoryIds = activeWithSpend
+  const allActiveCategoryIds = activeWithSpend
     .filter((x) => x.categoryId !== UNCATEGORIZED_ID)
-    .slice(0, 5)
     .map((x) => x.categoryId);
+  const allActiveCategoryNames: Record<string, string> = {};
+  for (const cid of allActiveCategoryIds) {
+    allActiveCategoryNames[cid] = catMap.get(cid)?.name ?? cid;
+  }
+  const topCategoryIds = allActiveCategoryIds.slice(0, 5);
   const topSet = new Set(topCategoryIds);
   const topCategoryNames: Record<string, string> = {};
   for (const cid of topCategoryIds) {
-    topCategoryNames[cid] = catMap.get(cid)?.name ?? cid;
+    topCategoryNames[cid] = allActiveCategoryNames[cid] ?? cid;
   }
 
   let hasOtherBucket = false;
@@ -583,6 +761,92 @@ export function deriveCategoryAnalyticsSuite(params: {
     };
   });
 
+  const coveredTrendMonths = monthlyPoints.filter((m) => m.covered && m.totalMinor != null);
+  const coveredMonthAvgMinor =
+    coveredTrendMonths.length > 0
+      ? Math.round(coveredTrendMonths.reduce((s, m) => s + (m.totalMinor ?? 0), 0) / coveredTrendMonths.length)
+      : null;
+
+  // ---- 分类月度稳定性与预算参照（跨覆盖月的极差、月均、最新月与变异系数） ----
+  const stabilityItems: CategoryStabilityItem[] = activeWithSpend.slice(0, 10).map((cat) => {
+    const series = monthlyPoints.map((m) => ({
+      month: m.month,
+      label: m.label,
+      covered: m.covered,
+      amountMinor: m.covered ? (m.byCategory[cat.categoryId] ?? 0) : null,
+    }));
+    const coveredVals = series.filter((s) => s.covered && s.amountMinor != null).map((s) => s.amountMinor!);
+    const activeMonths = coveredVals.filter((v) => v > 0).length;
+    const minMinor = coveredVals.length > 0 ? Math.min(...coveredVals) : null;
+    const maxMinor = coveredVals.length > 0 ? Math.max(...coveredVals) : null;
+    const avgMinor =
+      coveredVals.length > 0
+        ? Math.round(coveredVals.reduce((s, v) => s + v, 0) / coveredVals.length)
+        : null;
+    const latestPt = series[series.length - 1];
+    const latestCovered = Boolean(latestPt?.covered);
+    const latestMinor = latestPt?.covered ? (latestPt.amountMinor ?? 0) : null;
+    const { cv, tier } = computeCv(coveredVals);
+    const budgetMinor = cat.monthlyBudgetMinor;
+    const budgetRatio =
+      budgetMinor != null && budgetMinor > 0 && latestCovered && latestMinor != null
+        ? latestMinor / budgetMinor
+        : null;
+
+    return {
+      categoryId: cat.categoryId,
+      name: cat.name,
+      iconKey: cat.iconKey,
+      groupTag: cat.groupTag,
+      coveredMonths: coveredVals.length,
+      activeMonths,
+      minMinor,
+      maxMinor,
+      avgMinor,
+      latestMinor,
+      latestCovered,
+      cv,
+      tier,
+      tierLabel: STABILITY_LABELS[tier],
+      monthlyBudgetMinor: budgetMinor,
+      budgetRatio,
+      series,
+    };
+  });
+
+  // ---- 分类 × 商户集中度剖析 ----
+  const merchantConcentrationItems: CategoryMerchantConcentrationItem[] = activeWithSpend
+    .filter((c) => c.distinctMerchantCount > 0 && c.amountMinor > 0)
+    .slice(0, 8)
+    .map((cat) => {
+      const top1 = cat.topMerchants[0]!;
+      const top1Share = top1.share;
+      const top2to3Share = cat.topMerchants.slice(1, 3).reduce((s, m) => s + m.share, 0);
+      const tailShare = Math.max(0, 1 - top1Share - top2to3Share);
+      const tier: MerchantConcentrationTier =
+        top1Share >= 0.6
+          ? "single_dominant"
+          : top1Share + top2to3Share >= 0.75
+            ? "oligopoly"
+            : "dispersed";
+      return {
+        categoryId: cat.categoryId,
+        name: cat.name,
+        iconKey: cat.iconKey,
+        totalMinor: cat.amountMinor,
+        entryCount: cat.entryCount,
+        distinctMerchants: cat.distinctMerchantCount,
+        top1Name: top1.merchant,
+        top1Minor: top1.amountMinor,
+        top1Share,
+        top2to3Share,
+        tailShare,
+        tier,
+        tierLabel: CONCENTRATION_LABELS[tier],
+        topMerchants: cat.topMerchants,
+      };
+    });
+
   // ---- 分类 × 星期消费热力矩阵（Top 8 活跃分类） ----
   const heatmapCats = activeWithSpend.slice(0, 8);
   const weekdayTotals = [0, 0, 0, 0, 0, 0, 0];
@@ -611,12 +875,12 @@ export function deriveCategoryAnalyticsSuite(params: {
   });
 
   const heatmapRows: WeekdayHeatmapRow[] = rawHeatRows.map(({ cat, cellAmounts, cellCounts, cellEntries, weekendMinor }) => {
+    const rowMaxMinor = Math.max(0, ...cellAmounts);
     const cells: WeekdayHeatmapCell[] = WEEKDAY_LABELS.map((label, idx) => {
       const amountMinor = cellAmounts[idx] ?? 0;
       const count = cellCounts[idx] ?? 0;
-      const ratioOfMax = maxCellMinor > 0 ? amountMinor / maxCellMinor : 0;
-      const heatLevel: 0 | 1 | 2 | 3 | 4 =
-        amountMinor <= 0 ? 0 : ratioOfMax <= 0.2 ? 1 : ratioOfMax <= 0.45 ? 2 : ratioOfMax <= 0.75 ? 3 : 4;
+      const heatLevel = ratioToHeatLevel(amountMinor, maxCellMinor);
+      const rowHeatLevel = ratioToHeatLevel(amountMinor, rowMaxMinor);
       return {
         weekdayIndex: idx,
         weekdayLabel: label,
@@ -624,6 +888,7 @@ export function deriveCategoryAnalyticsSuite(params: {
         count,
         rowRatio: cat.amountMinor > 0 ? amountMinor / cat.amountMinor : 0,
         heatLevel,
+        rowHeatLevel,
         entries: cellEntries[idx]!,
       };
     });
@@ -701,10 +966,20 @@ export function deriveCategoryAnalyticsSuite(params: {
     pareto80Count,
     concentrationIndex,
     breakdown: rawItems,
+    deltaBreakdown: {
+      comparable: prevComparable,
+      netDeltaMinor: totalDeltaMinor,
+      totalIncreaseMinor,
+      totalDecreaseMinor,
+      items: deltaItems,
+    },
     monthlyTrend: {
       months: monthlyPoints,
       topCategoryIds,
       topCategoryNames,
+      allActiveCategoryIds,
+      allActiveCategoryNames,
+      coveredMonthAvgMinor,
       hasOtherBucket,
       hasUncategorized,
       hasGapMonth,
@@ -719,6 +994,14 @@ export function deriveCategoryAnalyticsSuite(params: {
       points: scatterPoints,
       medianCount,
       medianAvgTicketMinor,
+    },
+    stability: {
+      coveredMonthCount: coveredTrendMonths.length,
+      latestMonth: latestMonthYm,
+      items: stabilityItems,
+    },
+    merchantConcentration: {
+      items: merchantConcentrationItems,
     },
     uncategorizedEntries,
   };
@@ -784,6 +1067,13 @@ export function deriveCategoryDrilldownAnalytics(params: {
     coveredMonths.length > 0
       ? Math.round(coveredMonths.reduce((s, m) => s + (m.amountMinor ?? 0), 0) / coveredMonths.length)
       : null;
+  const { cv: drillCv, tier: stabilityTier } = computeCv(coveredMonths.map((m) => m.amountMinor ?? 0));
+  const latestMonthYm = asOf.slice(0, 7);
+  const currentMonthMinor =
+    monthlySeries.find((m) => m.month === latestMonthYm)?.amountMinor ?? item?.currentMonthMinor ?? 0;
+  const monthlyBudgetMinor = isUncat ? null : (meta?.monthly_budget_minor ?? item?.monthlyBudgetMinor ?? null);
+  const budgetUsageRatio =
+    monthlyBudgetMinor != null && monthlyBudgetMinor > 0 ? currentMonthMinor / monthlyBudgetMinor : null;
 
   // 星期分布
   const dowTotals = [0, 0, 0, 0, 0, 0, 0];
@@ -854,6 +1144,7 @@ export function deriveCategoryDrilldownAnalytics(params: {
     name: isUncat ? "未归类" : (meta?.name ?? item?.name ?? categoryId),
     iconKey: isUncat ? "uncategorized" : (meta?.icon_key ?? item?.iconKey ?? "other"),
     kind: isUncat ? suite.direction : (meta?.kind ?? suite.direction),
+    groupTag: isUncat ? null : (meta?.group_tag ?? item?.groupTag ?? null),
     status: isUncat ? "active" : (meta?.status ?? "active"),
     isSystem: isUncat ? false : (meta?.is_system ?? false),
     revision: meta?.revision ?? 1,
@@ -870,6 +1161,12 @@ export function deriveCategoryDrilldownAnalytics(params: {
     deltaRatio: item?.deltaRatio ?? null,
     pendingCount: item?.pendingCount ?? 0,
     pendingMinor: item?.pendingMinor ?? 0,
+    currentMonthMinor,
+    monthlyBudgetMinor,
+    budgetUsageRatio,
+    cv: drillCv,
+    stabilityTier,
+    distinctMerchantCount: item?.distinctMerchantCount ?? 0,
     monthlySeries,
     monthlyAvgMinor,
     topMerchants: item?.topMerchants ?? [],

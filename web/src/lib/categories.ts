@@ -50,11 +50,40 @@ import {
   Zap,
 } from "lucide-react";
 import type { EntryRow } from "@/mygo";
+import { money } from "@/lib/format";
 import { ICONS } from "@/lib/icons";
 import { isPreview } from "@/lib/mygo-preview";
 
 export type CategoryKind = "expense" | "income" | "transfer";
 export type CategoryStatus = "active" | "archived";
+export type CategoryGroupTag = "fixed" | "daily" | "flexible" | "tools" | "income";
+
+export const CATEGORY_GROUP_LABEL: Record<CategoryGroupTag, string> = {
+  fixed: "刚性固定",
+  daily: "日常可变",
+  flexible: "弹性消费",
+  tools: "工具服务",
+  income: "收入来源",
+};
+
+export interface CategoryQuickPreset {
+  id: string;
+  name: string;
+  kind: CategoryKind;
+  icon_key: string;
+  group_tag: CategoryGroupTag;
+  note: string;
+}
+
+/** 常用扩展分类模板（点按预填新建弹窗，仍需用户确认并写入审计链） */
+export const CATEGORY_QUICK_PRESETS: readonly CategoryQuickPreset[] = [
+  { id: "preset_salary", name: "工资薪金", kind: "income", icon_key: "salary", group_tag: "income", note: "固定月薪与税后到手工资" },
+  { id: "preset_bonus", name: "奖金分红", kind: "income", icon_key: "bonus", group_tag: "income", note: "季度绩效、年终奖与现金分红" },
+  { id: "preset_side", name: "副业收入", kind: "income", icon_key: "business", group_tag: "income", note: "咨询、稿费、外包与自媒体收入" },
+  { id: "preset_coffee", name: "咖啡茶饮", kind: "expense", icon_key: "coffee", group_tag: "daily", note: "日常咖啡、茶饮与轻食" },
+  { id: "preset_travel", name: "旅行出差", kind: "expense", icon_key: "travel", group_tag: "flexible", note: "机票、酒店与跨城出行" },
+  { id: "preset_pet", name: "宠物护理", kind: "expense", icon_key: "pet", group_tag: "flexible", note: "猫狗粮、医疗与洗护用品" },
+] as const;
 
 export interface ManagedCategory {
   category_id: string;
@@ -65,6 +94,12 @@ export interface ManagedCategory {
   status: CategoryStatus;
   revision: number;
   icon_key: string;
+  /** 月度参考上限（整数分）；null 表示未设置（界面显示「—」，绝不显示 0） */
+  monthly_budget_minor?: number | null;
+  /** 支出/收入属性分组标签，用于分析与管理归类 */
+  group_tag?: CategoryGroupTag | null;
+  /** 简短口径备注 */
+  note?: string;
   updated_at?: string;
 }
 
@@ -96,6 +131,9 @@ export interface CategoryWriteInput {
   kind?: CategoryKind;
   sort_order?: number;
   icon_key?: string;
+  monthly_budget_minor?: number | null;
+  group_tag?: CategoryGroupTag | null;
+  note?: string;
   target_category_id?: string;
   reason?: string;
 }
@@ -187,16 +225,16 @@ const DEFAULT_ICON_KEY_BY_ID: Record<string, string> = {
 
 /** 对齐 internal/store/migration_v3.sql 的 10 个系统内置分类 */
 export const SEED_SYSTEM_CATEGORIES: readonly ManagedCategory[] = [
-  { category_id: "cat_housing", name: "居住", kind: "expense", is_system: true, sort_order: 1, status: "active", revision: 1, icon_key: "housing" },
-  { category_id: "cat_food", name: "餐饮", kind: "expense", is_system: true, sort_order: 2, status: "active", revision: 1, icon_key: "food" },
-  { category_id: "cat_transport", name: "交通", kind: "expense", is_system: true, sort_order: 3, status: "active", revision: 1, icon_key: "transport" },
-  { category_id: "cat_subscription", name: "订阅", kind: "expense", is_system: true, sort_order: 4, status: "active", revision: 1, icon_key: "subscription" },
-  { category_id: "cat_cloud", name: "云服务", kind: "expense", is_system: true, sort_order: 5, status: "active", revision: 1, icon_key: "cloud" },
-  { category_id: "cat_software", name: "软件", kind: "expense", is_system: true, sort_order: 6, status: "active", revision: 1, icon_key: "software" },
-  { category_id: "cat_shopping", name: "购物", kind: "expense", is_system: true, sort_order: 7, status: "active", revision: 1, icon_key: "shopping" },
-  { category_id: "cat_health", name: "健康", kind: "expense", is_system: true, sort_order: 8, status: "active", revision: 1, icon_key: "health" },
-  { category_id: "cat_family", name: "家庭", kind: "expense", is_system: true, sort_order: 9, status: "active", revision: 1, icon_key: "family" },
-  { category_id: "cat_other", name: "其他", kind: "expense", is_system: true, sort_order: 10, status: "active", revision: 1, icon_key: "other" },
+  { category_id: "cat_housing", name: "居住", kind: "expense", is_system: true, sort_order: 1, status: "active", revision: 1, icon_key: "housing", monthly_budget_minor: null, group_tag: "fixed", note: "房租、房贷、物业与水电燃气" },
+  { category_id: "cat_food", name: "餐饮", kind: "expense", is_system: true, sort_order: 2, status: "active", revision: 1, icon_key: "food", monthly_budget_minor: null, group_tag: "daily", note: "一日三餐、外卖、买菜与聚餐" },
+  { category_id: "cat_transport", name: "交通", kind: "expense", is_system: true, sort_order: 3, status: "active", revision: 1, icon_key: "transport", monthly_budget_minor: null, group_tag: "daily", note: "地铁公交、打车、加油与高速停车" },
+  { category_id: "cat_subscription", name: "订阅", kind: "expense", is_system: true, sort_order: 4, status: "active", revision: 1, icon_key: "subscription", monthly_budget_minor: null, group_tag: "fixed", note: "按月或按年自动续费的会员服务" },
+  { category_id: "cat_cloud", name: "云服务", kind: "expense", is_system: true, sort_order: 5, status: "active", revision: 1, icon_key: "cloud", monthly_budget_minor: null, group_tag: "tools", note: "服务器、域名、对象存储与 API 算力" },
+  { category_id: "cat_software", name: "软件", kind: "expense", is_system: true, sort_order: 6, status: "active", revision: 1, icon_key: "software", monthly_budget_minor: null, group_tag: "tools", note: "桌面应用、效率工具与正版授权" },
+  { category_id: "cat_shopping", name: "购物", kind: "expense", is_system: true, sort_order: 7, status: "active", revision: 1, icon_key: "shopping", monthly_budget_minor: null, group_tag: "flexible", note: "服饰日用、数码家电与网购消费" },
+  { category_id: "cat_health", name: "健康", kind: "expense", is_system: true, sort_order: 8, status: "active", revision: 1, icon_key: "health", monthly_budget_minor: null, group_tag: "flexible", note: "医疗问诊、体检药房与运动健身" },
+  { category_id: "cat_family", name: "家庭", kind: "expense", is_system: true, sort_order: 9, status: "active", revision: 1, icon_key: "family", monthly_budget_minor: null, group_tag: "flexible", note: "亲友往来、家庭共享开支与礼金" },
+  { category_id: "cat_other", name: "其他", kind: "expense", is_system: true, sort_order: 10, status: "active", revision: 1, icon_key: "other", monthly_budget_minor: null, group_tag: "flexible", note: "暂未细分的零星支出" },
 ] as const;
 
 export const CATEGORY_KIND_LABEL: Record<CategoryKind, string> = {
@@ -543,7 +581,18 @@ export async function createCategory(
     return res;
   }
 
-  const fp = hashStr(JSON.stringify({ op: "create", name: name.toLowerCase(), kind, sort_order: input.sort_order ?? null, icon_key: input.icon_key ?? "tag" }));
+  const fp = hashStr(
+    JSON.stringify({
+      op: "create",
+      name: name.toLowerCase(),
+      kind,
+      sort_order: input.sort_order ?? null,
+      icon_key: input.icon_key ?? "tag",
+      monthly_budget_minor: input.monthly_budget_minor ?? null,
+      group_tag: input.group_tag ?? null,
+      note: (input.note ?? "").trim(),
+    }),
+  );
   const hit = bucket.idempotency[`create:${key}`];
   if (hit) {
     if (hit.fingerprint !== fp) {
@@ -556,10 +605,19 @@ export async function createCategory(
     throw new Error(`YUNSHU_DUPLICATE: 已存在同名分类「${name}」`);
   }
 
+  let budgetMinor: number | null = null;
+  if (input.monthly_budget_minor != null) {
+    if (!Number.isInteger(input.monthly_budget_minor) || input.monthly_budget_minor <= 0) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: 月度参考上限必须为大于 0 的整数分");
+    }
+    budgetMinor = input.monthly_budget_minor;
+  }
+
   const maxSort = bucket.categories
     .filter((c) => c.kind === kind)
     .reduce((m, c) => Math.max(m, c.sort_order), 0);
   const sortOrder = input.sort_order != null && input.sort_order >= 0 ? Math.trunc(input.sort_order) : maxSort + 1;
+  const noteTrimmed = (input.note ?? "").trim();
 
   const nowIso = new Date().toISOString();
   const catId = `cat_usr_${Date.now().toString(36)}_${(bucket.seq + 1).toString(36)}`;
@@ -572,6 +630,9 @@ export async function createCategory(
     status: "active",
     revision: 1,
     icon_key: input.icon_key && ICON_BY_KEY.has(input.icon_key) ? input.icon_key : kind === "income" ? "salary" : "tag",
+    monthly_budget_minor: budgetMinor,
+    group_tag: input.group_tag ?? (kind === "income" ? "income" : null),
+    note: noteTrimmed || undefined,
     updated_at: nowIso,
   };
 
@@ -583,7 +644,7 @@ export async function createCategory(
       category_id: catId,
       category_name: name,
       revision: 1,
-      summary: `新建${CATEGORY_KIND_LABEL[kind]}分类「${name}」（排序 #${sortOrder}）`,
+      summary: `新建${CATEGORY_KIND_LABEL[kind]}分类「${name}」（排序 #${sortOrder}${budgetMinor != null ? ` · 月度上限 ${money(budgetMinor)}` : ""}）`,
     },
     nowIso,
   );
@@ -630,7 +691,19 @@ export async function updateCategory(
     return res;
   }
 
-  const fp = hashStr(JSON.stringify({ op: "update", categoryId, expected_revision: input.expected_revision, name: input.name ?? null, sort_order: input.sort_order ?? null, icon_key: input.icon_key ?? null }));
+  const fp = hashStr(
+    JSON.stringify({
+      op: "update",
+      categoryId,
+      expected_revision: input.expected_revision,
+      name: input.name ?? null,
+      sort_order: input.sort_order ?? null,
+      icon_key: input.icon_key ?? null,
+      monthly_budget_minor: input.monthly_budget_minor === undefined ? "__omit__" : input.monthly_budget_minor,
+      group_tag: input.group_tag === undefined ? "__omit__" : input.group_tag,
+      note: input.note === undefined ? "__omit__" : input.note.trim(),
+    }),
+  );
   const hit = bucket.idempotency[`update:${key}`];
   if (hit) {
     if (hit.fingerprint !== fp) {
@@ -655,7 +728,29 @@ export async function updateCategory(
   }
   const nextIcon = input.icon_key && ICON_BY_KEY.has(input.icon_key) ? input.icon_key : before.icon_key;
 
-  if (nextName === before.name && nextSort === before.sort_order && nextIcon === before.icon_key) {
+  let nextBudget: number | null = before.monthly_budget_minor ?? null;
+  if (input.monthly_budget_minor !== undefined) {
+    if (input.monthly_budget_minor === null) {
+      nextBudget = null;
+    } else if (!Number.isInteger(input.monthly_budget_minor) || input.monthly_budget_minor <= 0) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: 月度参考上限必须为大于 0 的整数分");
+    } else {
+      nextBudget = input.monthly_budget_minor;
+    }
+  }
+  const nextGroup: CategoryGroupTag | null =
+    input.group_tag !== undefined ? input.group_tag : (before.group_tag ?? null);
+  const nextNote: string | undefined =
+    input.note !== undefined ? (input.note.trim() || undefined) : before.note;
+
+  if (
+    nextName === before.name &&
+    nextSort === before.sort_order &&
+    nextIcon === before.icon_key &&
+    nextBudget === (before.monthly_budget_minor ?? null) &&
+    nextGroup === (before.group_tag ?? null) &&
+    nextNote === before.note
+  ) {
     throw new Error("YUNSHU_INVALID_ARGUMENT: 尚未修改任何分类属性");
   }
   if (
@@ -671,6 +766,9 @@ export async function updateCategory(
     name: nextName,
     sort_order: nextSort,
     icon_key: nextIcon,
+    monthly_budget_minor: nextBudget,
+    group_tag: nextGroup,
+    note: nextNote,
     revision: before.revision + 1,
     updated_at: nowIso,
   };
@@ -680,6 +778,13 @@ export async function updateCategory(
   if (nextName !== before.name) changes.push(`改名「${before.name}」→「${nextName}」`);
   if (nextSort !== before.sort_order) changes.push(`排序 #${before.sort_order} → #${nextSort}`);
   if (nextIcon !== before.icon_key) changes.push("更新图标");
+  if (nextBudget !== (before.monthly_budget_minor ?? null)) {
+    changes.push(nextBudget != null ? `月度上限 ${money(nextBudget)}` : "清除月度上限");
+  }
+  if (nextGroup !== (before.group_tag ?? null)) {
+    changes.push(`分组→${nextGroup ? CATEGORY_GROUP_LABEL[nextGroup] : "未分组"}`);
+  }
+  if (nextNote !== before.note) changes.push("更新备注");
 
   const { auditId, eventHash } = appendLocalAudit(
     bucket,
