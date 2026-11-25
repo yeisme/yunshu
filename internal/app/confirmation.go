@@ -22,6 +22,7 @@ const (
 	ActionReverseLedger             = "yunshu.ledger.reverse"
 	ActionConfirmSubscriptionChange = "yunshu.subscriptions.confirm_change"
 	ActionConfirmAnomalyTriage      = "yunshu.anomalies.confirm_triage"
+	ActionConfirmationTokenIssued   = "confirmation.token_issued"
 
 	// Default TTL for one-time human confirmation tokens.
 	DefaultConfirmationTokenTTL = 10 * time.Minute
@@ -426,6 +427,38 @@ func (a *App) IssueConfirmationToken(ctx context.Context, req ConfirmationTokenR
 			tokenID, tokenHash, action, targetID, req.ExpectedRevision, summaryHash,
 			actorID, entrypoint, issuedAtStr, expiresAtStr, expires.UnixMilli(),
 		); err != nil {
+			return err
+		}
+
+		// Record token issuance in the same transaction without persisting the
+		// bearer secret. The token hash remains in app_confirmation_tokens and
+		// the audit event only links the durable token ID and target summary.
+		afterHash := HashSnapshot(struct {
+			TokenID          string `json:"token_id"`
+			Action           string `json:"action"`
+			TargetID         string `json:"target_id"`
+			ExpectedRevision int    `json:"expected_revision"`
+			SummaryHash      string `json:"summary_hash"`
+		}{
+			TokenID:          tokenID,
+			Action:           action,
+			TargetID:         targetID,
+			ExpectedRevision: req.ExpectedRevision,
+			SummaryHash:      summaryHash,
+		})
+		if _, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+			ActorID:          actorID,
+			ActorType:        actorType,
+			Entrypoint:       entrypoint,
+			Action:           ActionConfirmationTokenIssued,
+			PermissionUsed:   "C",
+			ResourceRefs:     []string{tokenID, targetID},
+			IdempotencyKey:   tokenID,
+			ExpectedRevision: req.ExpectedRevision,
+			BeforeHash:       "",
+			AfterHash:        afterHash,
+			OccurredAt:       issuedAtStr,
+		}); err != nil {
 			return err
 		}
 

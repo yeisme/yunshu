@@ -1088,8 +1088,31 @@ func TestSubprocessStdioConfirmFlowEndToEnd(t *testing.T) {
 	if envConf1.Data.Status != "confirmed" || envConf1.Data.Revision != 2 {
 		t.Fatalf("phase3 confirm1 failed: %+v", envConf1.Data)
 	}
-	if envConf1.Data.Receipt.PrevEventHash != envDraft.Data.Receipt.EventHash {
-		t.Fatalf("confirm audit chain must link to draft event_hash: prev=%q draft=%q", envConf1.Data.Receipt.PrevEventHash, envDraft.Data.Receipt.EventHash)
+	st, err := store.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("open confirmation audit database: %v", err)
+	}
+	defer st.Close()
+	auditEvents, err := app.New(st).ListAuditEvents(context.Background(), 0)
+	if err != nil {
+		t.Fatalf("list confirmation audit events: %v", err)
+	}
+	var issued *app.AuditEntry
+	for i := range auditEvents {
+		e := &auditEvents[i]
+		if e.Action == app.ActionConfirmationTokenIssued && len(e.ResourceRefs) > 0 && e.ResourceRefs[0] == tok.TokenID {
+			issued = e
+			break
+		}
+	}
+	if issued == nil {
+		t.Fatalf("confirmation token issuance must be present in the audit chain")
+	}
+	if issued.PrevEventHash != envDraft.Data.Receipt.EventHash {
+		t.Fatalf("token issuance audit must link to draft event_hash: prev=%q draft=%q", issued.PrevEventHash, envDraft.Data.Receipt.EventHash)
+	}
+	if envConf1.Data.Receipt.PrevEventHash != issued.EventHash {
+		t.Fatalf("confirm audit chain must link to token issuance event_hash: prev=%q issued=%q", envConf1.Data.Receipt.PrevEventHash, issued.EventHash)
 	}
 	envConf2 := decodeErrorEnvelope(t, confRPC2)
 	if envConf2.Error.Code != app.CodeAuthInvalidToken {

@@ -190,6 +190,33 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx *sql.Tx) error) (err erro
 	return nil
 }
 
+// WithReadTx executes fn inside one consistent read-only SQLite snapshot.
+// Keeping related reads on the same transaction prevents a concurrent push
+// from producing a response whose cursor and server sequence describe
+// different database states.
+func (s *Store) WithReadTx(ctx context.Context, fn func(tx *sql.Tx) error) (err error) {
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		return fmt.Errorf("begin read tx: %w", err)
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			_ = tx.Rollback()
+			panic(p)
+		}
+		if err != nil {
+			_ = tx.Rollback()
+		}
+	}()
+	if err = fn(tx); err != nil {
+		return err
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit read tx: %w", err)
+	}
+	return nil
+}
+
 // NewID generates a cryptographically random prefixed identifier (128 bits of entropy).
 func NewID(prefix string) (string, error) {
 	var buf [16]byte
