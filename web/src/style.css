@@ -579,3 +579,42 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
     scroll-behavior: auto !important;
   }
 }
+
+/* ============================================================================================
+   窄屏移动端（< 768px）· 设计说明见 docs/mobile-2026-11-25.md
+   这里的规则都不进 @layer：同名属性压过 Tailwind 工具类，只在窄屏媒体查询内生效，桌面 1440/1100 不受影响。
+   ============================================================================================ */
+:root {
+  /* 底部固定标签栏占用的高度：桌面为 0；窄屏 = 56px + Home 指示条安全区。
+     任何 fixed/sticky 贴底的条（批量操作栏、浮动按钮）都用 bottom: var(--mobile-tabbar-h) 让出标签栏。 */
+  --mobile-tabbar-h: 0px;
+}
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+@media (max-width: 767px) {
+  :root {
+    --mobile-tabbar-h: calc(3.5rem + env(safe-area-inset-bottom, 0px));
+  }
+  /* iOS Safari 聚焦字号 < 16px 的输入框会整页放大，窄屏表单统一 16px */
+  input:not([type="checkbox"]):not([type="radio"]):not([type="range"]):not([type="file"]),
+  select,
+  textarea,
+  [cmdk-input] {
+    font-size: 16px;
+  }
+  /* 底部固定标签栏：全面屏 Home 指示条安全区；按下给即时反馈（触屏没有 hover） */
+  .mobile-tabbar {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+  .mobile-tab:active {
+    background: color-mix(in oklab, var(--muted) 70%, transparent);
+  }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .mobile-tabbar {
+    backdrop-filter: none;
+    background-color: var(--background);
+  }
+}

@@ -37,6 +37,7 @@ import { isPreview } from "@/lib/mygo-preview";
 import { mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
+import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const GoalsPage = lazy(() => import("@/pages/Goals"));
@@ -73,6 +74,8 @@ const SUBTITLE: Record<Route, string> = {
   settings: "同步 · 外观 · 账户 · 来源 · 归类规则 · 确认历史 · 口径",
 };
 const ROUTES = new Set<string>(Object.keys(TITLE));
+/** 窄屏底部标签栏常驻的 4 个入口；其余页面收进「更多」抽屉 */
+const MOBILE_PRIMARY: readonly Route[] = ["today", "ledger", "goals", "subs"];
 
 function useRoute(): [Route, (r: Route) => void] {
   const read = (): Route => {
@@ -142,7 +145,7 @@ function AppearanceMenu() {
           type="button"
           data-testid="appearance-trigger"
           aria-label={`外观设置：${choiceLabel} · ${accentLabel} · ${densityLabel}（快捷键 ⌘⇧L 切换深浅色）`}
-          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground transition-colors hover:bg-muted"
+          className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground transition-colors hover:bg-muted max-md:h-9"
         >
           <ModeIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           <span
@@ -161,6 +164,7 @@ function AppearanceMenu() {
         <Popover.Content
           align="end"
           sideOffset={8}
+          collisionPadding={12}
           data-slot="appearance-popover"
           data-testid="appearance-popover"
           className="z-50 w-72 rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md"
@@ -362,15 +366,15 @@ function ThemeStatusLive() {
   );
 }
 
-function DatasetSwitch() {
+function DatasetSwitch({ className, itemClassName }: { className?: string; itemClassName?: string }) {
   const { info, setDataset } = useWorkspace();
   if (!info) return null;
   return (
-    <ToggleGroup type="single" size="sm" variant="segmented" value={info.dataset} onValueChange={(v) => v && void setDataset(v)} aria-label="数据集">
+    <ToggleGroup type="single" size="sm" variant="segmented" value={info.dataset} onValueChange={(v) => v && void setDataset(v)} aria-label="数据集" className={className}>
       {info.datasets.map((d) => (
         <Tooltip key={d.key}>
           <TooltipTrigger asChild>
-            <ToggleGroupItem value={d.key} className="px-2.5 text-xs">
+            <ToggleGroupItem value={d.key} className={cn("px-2.5 text-xs", itemClassName)}>
               {d.key === "demo" ? <FlaskConical className="size-3.5" strokeWidth={1.75} aria-hidden="true" /> : <Database className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
               {d.label}
             </ToggleGroupItem>
@@ -379,6 +383,26 @@ function DatasetSwitch() {
         </Tooltip>
       ))}
     </ToggleGroup>
+  );
+}
+
+/** 运行时与数据时点：桌面在侧栏底部，窄屏在「更多」抽屉底部 */
+function RuntimeStatus({ "data-testid": testId }: { "data-testid"?: string }) {
+  const { info } = useWorkspace();
+  const preview = isPreview();
+  return (
+    <div className="flex flex-col gap-0.5" data-testid={testId}>
+      <span className="flex items-center gap-1.5 text-foreground/80">
+        <Cpu className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+        <span className="truncate">{preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}</span>
+      </span>
+      {info && (
+        <span className="num pl-5">
+          数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)}
+          <span className="block truncate">{info.timezone}</span>
+        </span>
+      )}
+    </div>
   );
 }
 
@@ -394,8 +418,26 @@ export default function App() {
   const { info } = useWorkspace();
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [moreOpen, setMoreOpen] = useState(false);
   const preview = isPreview();
   const groups = [...new Set(NAV.map((n) => n.group))];
+
+  // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏行为不变。
+  const goMobile = (r: Route) => {
+    setMoreOpen(false);
+    window.scrollTo({ top: 0, behavior: "auto" });
+    if (r !== route) go(r);
+  };
+
+  // 视口从窄屏拉宽到桌面（旋转平板 / 拖窗口）时收起「更多」抽屉，避免残留遮罩
+  useEffect(() => {
+    const mq = window.matchMedia("(min-width: 768px)");
+    const onChange = () => {
+      if (mq.matches) setMoreOpen(false);
+    };
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
   return (
     <div className="yunshu-shell flex min-h-svh bg-background">
       <ThemeStatusLive />
@@ -454,34 +496,17 @@ export default function App() {
               <span className="truncate">同步离线 · 本地只读</span>
             </button>
           )}
-          <div className="flex flex-col gap-0.5" data-testid="sidebar-runtime-status">
-            <span className="flex items-center gap-1.5 text-foreground/80">
-              <Cpu className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-              <span className="truncate">{preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}</span>
-            </span>
-            {info && (
-              <span className="num pl-5">
-                数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)}
-                <span className="block truncate">{info.timezone}</span>
-              </span>
-            )}
-          </div>
+          <RuntimeStatus data-testid="sidebar-runtime-status" />
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="yunshu-topbar sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur md:px-6">
-          <nav className="flex gap-1 md:hidden" aria-label="主导航（窄屏）">
-            {NAV.map((n) => (
-              <button key={n.route} type="button" onClick={() => go(n.route)} aria-label={n.label} aria-current={route === n.route ? "page" : undefined} className={cn("grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground", route === n.route && "bg-foreground/[0.07] text-primary")}>
-                <n.icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
-              </button>
-            ))}
-          </nav>
-          <div className="sr-only md:not-sr-only md:flex md:min-w-0 md:flex-1 md:flex-col">
-            <h1 className="truncate text-xl leading-tight font-semibold">{TITLE[route]}</h1>
+        <header className="yunshu-topbar sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur md:z-10 md:gap-3 md:px-6">
+          {/* 窄屏与桌面共用同一个可见 h1：窄屏 18px 标题 + 单行口径，桌面 20px（与之前一致） */}
+          <div className="flex min-w-0 flex-1 flex-col">
+            <h1 className="truncate text-lg leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
             <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-2">
+          <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
             {info?.dataset === "demo" && (
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -489,10 +514,12 @@ export default function App() {
                     tabIndex={0}
                     role="status"
                     data-testid="demo-data-banner"
-                    className="inline-flex h-7 items-center gap-1.5 rounded-full border border-warning/40 bg-warning-bg px-2.5 text-xs font-medium whitespace-nowrap text-warning"
+                    aria-label="演示数据 · 非真实"
+                    className="inline-flex h-7 items-center gap-1 rounded-full border border-warning/40 bg-warning-bg px-2 text-xs font-medium whitespace-nowrap text-warning md:gap-1.5 md:px-2.5"
                   >
                     <FlaskConical className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    演示数据 · 非真实
+                    <span className="md:hidden">演示</span>
+                    <span className="hidden md:inline">演示数据 · 非真实</span>
                   </span>
                 </TooltipTrigger>
                 <TooltipContent side="bottom" className="max-w-72">
@@ -503,11 +530,16 @@ export default function App() {
               </Tooltip>
             )}
             <SearchTriggerButton onClick={() => setSearchOpen(true)} />
-            <DatasetSwitch />
+            {/* 数据集切换：桌面在顶栏；窄屏收进「更多」抽屉，免得把顶栏挤爆 */}
+            <DatasetSwitch className="hidden md:flex" />
             <AppearanceMenu />
           </div>
         </header>
-        <main id="main" tabIndex={-1} className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 md:p-[var(--density-main-pad)]">
+        <main
+          id="main"
+          tabIndex={-1}
+          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-[var(--density-main-pad)]"
+        >
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
             {route === "today" && <TodayPage />}
             {route === "ledger" && <LedgerPage />}
@@ -521,6 +553,38 @@ export default function App() {
           </Suspense>
         </main>
       </div>
+      <MobileTabBar
+        items={NAV}
+        primary={MOBILE_PRIMARY}
+        route={route}
+        moreOpen={moreOpen}
+        onNavigate={goMobile}
+        onOpenMore={() => setMoreOpen(true)}
+      />
+      <MobileMoreDrawer open={moreOpen} onOpenChange={setMoreOpen} items={NAV} route={route} onNavigate={goMobile}>
+        <section aria-label="数据集" className="mt-5 flex flex-col gap-2 border-t border-border pt-4" data-testid="mobile-more-dataset">
+          <h3 className="px-0.5 text-xs font-medium text-muted-foreground">数据集</h3>
+          <DatasetSwitch className="w-full" itemClassName="h-10 flex-1" />
+          {info && (
+            <p className="px-0.5 text-xs leading-5 text-muted-foreground">
+              {info.datasets.find((d) => d.key === info.dataset)?.description}
+            </p>
+          )}
+        </section>
+        {authSession.status === "offline_degraded" && (
+          <button
+            type="button"
+            onClick={() => goMobile("settings")}
+            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
+          >
+            <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">同步离线 · 本地只读 · 去设置处理</span>
+          </button>
+        )}
+        <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
+          <RuntimeStatus data-testid="mobile-runtime-status" />
+        </div>
+      </MobileMoreDrawer>
       <GlobalSearchPalette
         open={searchOpen}
         onOpenChange={setSearchOpen}
