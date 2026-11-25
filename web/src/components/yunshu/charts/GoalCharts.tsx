@@ -186,7 +186,7 @@ export function RequiredVsPace({
         <span className={narrow ? "min-w-20" : "min-w-26"} />
       </div>
 
-      <div data-chart-interactive="true" className="flex flex-col gap-2 rounded-lg border p-3">
+      <div data-chart-interactive="true" className="flex flex-col gap-2 border-t border-border pt-3">
         <div className="flex flex-wrap items-baseline justify-between gap-2 text-sm">
           <span className="font-medium">各目标需存合计 vs 每月可支配结余</span>
           <span className={cn("num text-xs font-medium", totalNeed > surplus ? "text-negative" : "text-positive")}>

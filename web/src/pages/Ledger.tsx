@@ -25,6 +25,7 @@ import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Section } from "@/components/yunshu/Section";
+import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
@@ -409,42 +410,44 @@ export default function LedgerPage() {
       </div>
 
       {/* 紧凑页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <span className="text-xs text-muted-foreground">待确认账目不计入合计；支持手动记账、编辑/作废与待确认批量处理。</span>
-        <div className="flex items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => {
-              location.hash = "/categories";
-            }}
-            data-testid="ledger-open-categories-btn"
-          >
-            <Tags className="size-4" aria-hidden="true" />
-            分类分析
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            onClick={() => setImportOpen(true)}
-            data-testid="ledger-open-import-btn"
-          >
-            <FileUp className="size-4" aria-hidden="true" />
-            导入 CSV
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            onClick={() => setCreateOpen(true)}
-            data-testid="ledger-create-entry-btn"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            记一笔
-          </Button>
-        </div>
-      </div>
+      <PageToolbar
+        lead="待确认账目不计入合计；支持手动记账、编辑/作废与待确认批量处理。"
+        actions={
+          <>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => {
+                location.hash = "/categories";
+              }}
+              data-testid="ledger-open-categories-btn"
+            >
+              <Tags className="size-4" aria-hidden="true" />
+              分类分析
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setImportOpen(true)}
+              data-testid="ledger-open-import-btn"
+            >
+              <FileUp className="size-4" aria-hidden="true" />
+              导入 CSV
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setCreateOpen(true)}
+              data-testid="ledger-create-entry-btn"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              记一笔
+            </Button>
+          </>
+        }
+      />
 
       {/* 写操作结果行内反馈条（遵循 LAYOUT-SYSTEM-V1 §7.6，不用浮动 toast） */}
       {feedback && (

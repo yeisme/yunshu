@@ -34,6 +34,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { formatUserError } from "@/components/yunshu/EmptyState";
+import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { PaybackProgressBar, VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
 import { VentureLinkDialog, type CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
 import {
@@ -385,17 +386,19 @@ export default function VenturesPage() {
   return (
     <div className="flex flex-col gap-4" data-testid="ventures-page">
       {/* 精简页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <p className="text-xs text-muted-foreground">
-          {isReal
+      <PageToolbar
+        lead={
+          isReal
             ? "读取本地 SQLite 事业与分摊记录（share_bp），独立核算投入与回报，不改动原有分类。"
-            : "把订阅、设备摊销与账目按显式比例（share_bp）挂到具体事业，独立核算投入与回报。"}
-        </p>
-        <Button type="button" size="sm" onClick={() => openCreateDialog(null)} data-testid="ventures-create-btn">
-          <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          新建事业
-        </Button>
-      </div>
+            : "把订阅、设备摊销与账目按显式比例（share_bp）挂到具体事业，独立核算投入与回报。"
+        }
+        actions={
+          <Button type="button" size="sm" onClick={() => openCreateDialog(null)} data-testid="ventures-create-btn">
+            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            新建事业
+          </Button>
+        }
+      />
 
       {/* 常驻 aria-live 行内播报区 */}
       <div aria-live="polite" aria-atomic="true" className={liveStatus ? undefined : "sr-only"}>
@@ -425,8 +428,8 @@ export default function VenturesPage() {
         />
       ) : (
         <>
-          {/* 顶部汇总条：无外框发丝线结构，与今日/目标/设置页一致 */}
-          <section className="flex flex-wrap items-center justify-between gap-4 border-y border-border py-4" data-testid="ventures-summary-strip">
+          {/* 顶部汇总条：无外框发丝线结构，与今日/目标/设置页一致；上边界复用工具行发丝线，只画底线 */}
+          <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4" data-testid="ventures-summary-strip">
             <div className="flex flex-col gap-1">
               <span className="text-sm text-muted-foreground">全部事业合计净收益（累计）</span>
               <span
@@ -774,7 +777,7 @@ function VentureCard({
         </div>
 
         {/* 本月收入 / 本月成本 */}
-        <div className="grid w-full grid-cols-2 gap-2 rounded-lg border p-2.5 text-xs">
+        <div className="grid w-full grid-cols-2 gap-2 rounded-lg bg-muted p-3 text-xs">
           <div className="flex flex-col gap-0.5">
             <span className="flex items-center gap-1 text-muted-foreground">
               <ArrowUpRight className="size-3 text-positive" aria-hidden="true" />
@@ -782,7 +785,7 @@ function VentureCard({
             </span>
             <span className="num text-sm font-semibold text-positive">+{money(pnl.month_revenue_minor)}</span>
           </div>
-          <div className="flex flex-col gap-0.5 border-l pl-2.5">
+          <div className="flex flex-col gap-0.5 border-l border-border pl-3">
             <span className="flex items-center gap-1 text-muted-foreground">
               <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
               本月成本

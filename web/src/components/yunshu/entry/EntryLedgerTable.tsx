@@ -297,31 +297,31 @@ export function EntryLedgerTable({
         <ToggleGroup
           type="single"
           size="sm"
-          variant="outline"
+          variant="segmented"
           value={status}
           onValueChange={(v) => v && setStatus(v)}
           aria-label="按状态筛选"
         >
           <ToggleGroupItem value="all" aria-label={`全部 ${rows.length} 笔`}>
-            <List className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             全部
           </ToggleGroupItem>
           <ToggleGroupItem value="confirmed" aria-label={`已确认 ${counts.confirmed ?? 0} 笔`}>
-            <CircleCheck className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <CircleCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             已确认
           </ToggleGroupItem>
           <ToggleGroupItem value="pending" aria-label={`待确认 ${counts.pending ?? 0} 笔`}>
-            <ClockAlert className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <ClockAlert className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             待确认
             {counts.pending ? <span className="num text-xs text-warning">{counts.pending}</span> : null}
           </ToggleGroupItem>
           <ToggleGroupItem value="excluded" aria-label={`不计入 ${counts.excluded ?? 0} 笔`}>
-            <Ban className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             不计入
           </ToggleGroupItem>
           {(counts.voided ?? 0) > 0 && (
             <ToggleGroupItem value="voided" aria-label={`已作废 ${counts.voided ?? 0} 笔`}>
-              <Ban className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               已作废
               <span className="num text-xs text-muted-foreground">{counts.voided}</span>
             </ToggleGroupItem>

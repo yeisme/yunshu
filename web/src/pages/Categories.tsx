@@ -386,7 +386,7 @@ export default function CategoriesPage() {
               <ToggleGroup
                 type="single"
                 size="sm"
-                variant="outline"
+                variant="segmented"
                 value={direction}
                 onValueChange={(v) => v && setDirection(v as CategoryDirectionFilter)}
                 aria-label="切换分析方向"
@@ -402,7 +402,7 @@ export default function CategoriesPage() {
               <ToggleGroup
                 type="single"
                 size="sm"
-                variant="outline"
+                variant="segmented"
                 value={rangeKey}
                 onValueChange={(v) => v && setRangeKey(v as CategoryRangeKey)}
                 aria-label="选择分析时间区间"
@@ -600,7 +600,7 @@ export default function CategoriesPage() {
                 <ToggleGroup
                   type="single"
                   size="sm"
-                  variant="outline"
+                  variant="segmented"
                   value={structureMode}
                   onValueChange={(v) => v && setStructureMode(v as StructureViewMode)}
                   aria-label="切换分类构成视图"
@@ -650,7 +650,7 @@ export default function CategoriesPage() {
                 <ToggleGroup
                   type="single"
                   size="sm"
-                  variant="outline"
+                  variant="segmented"
                   value={trendMode}
                   onValueChange={(v) => v && setTrendMode(v as TrendViewMode)}
                   aria-label="切换多月趋势视图"

@@ -504,28 +504,33 @@ export function CategoryStructureChart({
             </span>
           }
         />
-        <div className="flex items-center gap-1" role="group" aria-label="排行排序维度">
-          <span className="text-[11px] text-muted-foreground">排序：</span>
-          {sortOptions.map((opt) => {
-            const active = barSort === opt.key;
-            return (
-              <button
-                key={opt.key}
-                type="button"
-                aria-pressed={active}
-                data-testid={`bars-sort-${opt.key}`}
-                onClick={() => setBarSort(opt.key)}
-                className={cn(
-                  "rounded px-1.5 py-0.5 text-[11px] transition-colors",
-                  active
-                    ? "bg-muted font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-muted/50 hover:text-foreground",
-                )}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
+        <div className="flex items-center gap-1.5">
+          <span className="text-[11px] text-muted-foreground" aria-hidden="true">
+            排序
+          </span>
+          {/* 迷你分段控件：与顶栏 / 视图切换同一 macOS 轨道语言（灰轨 + 凸起白片），字重不随选中变化 */}
+          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="排行排序维度">
+            {sortOptions.map((opt) => {
+              const active = barSort === opt.key;
+              return (
+                <button
+                  key={opt.key}
+                  type="button"
+                  aria-pressed={active}
+                  data-testid={`bars-sort-${opt.key}`}
+                  onClick={() => setBarSort(opt.key)}
+                  className={cn(
+                    "rounded-sm px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                    active
+                      ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
+                      : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
+                  )}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
       </div>
       <ul className="flex flex-col gap-1" aria-label="分类消费排行">

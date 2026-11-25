@@ -366,7 +366,7 @@ function DatasetSwitch() {
   const { info, setDataset } = useWorkspace();
   if (!info) return null;
   return (
-    <ToggleGroup type="single" size="sm" variant="outline" value={info.dataset} onValueChange={(v) => v && void setDataset(v)} aria-label="数据集">
+    <ToggleGroup type="single" size="sm" variant="segmented" value={info.dataset} onValueChange={(v) => v && void setDataset(v)} aria-label="数据集">
       {info.datasets.map((d) => (
         <Tooltip key={d.key}>
           <TooltipTrigger asChild>
@@ -425,16 +425,24 @@ export default function App() {
                   type="button"
                   onClick={() => go(n.route)}
                   aria-current={route === n.route ? "page" : undefined}
-                  className={cn("flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-muted hover:text-foreground", route === n.route && "bg-muted font-medium text-foreground")}
+                  className={cn(
+                    "group/nav flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground",
+                    // Finder 式选中：一档更实的灰阶底 + 强调色图标；不用整块强调色填充，保持侧栏安静
+                    route === n.route && "bg-foreground/[0.07] font-medium text-foreground hover:bg-foreground/[0.07]",
+                  )}
                 >
-                  <n.icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
+                  <n.icon
+                    className={cn("size-4 shrink-0", route === n.route ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground")}
+                    strokeWidth={route === n.route ? 1.75 : 1.5}
+                    aria-hidden="true"
+                  />
                   {n.label}
                 </button>
               ))}
             </div>
           ))}
         </nav>
-        <div className="mt-auto flex flex-col gap-2 px-2 text-xs text-muted-foreground">
+        <div className="mt-auto flex flex-col gap-2 border-t border-sidebar-border px-2 pt-3 text-xs text-muted-foreground">
           {authSession.status === "offline_degraded" && (
             <button
               type="button"
@@ -446,18 +454,25 @@ export default function App() {
               <span className="truncate">同步离线 · 本地只读</span>
             </button>
           )}
-          <span className="flex items-center gap-1.5">
-            <Cpu className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-            {preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}
-          </span>
-          {info && <span className="num">数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)} · {info.timezone}</span>}
+          <div className="flex flex-col gap-0.5" data-testid="sidebar-runtime-status">
+            <span className="flex items-center gap-1.5 text-foreground/80">
+              <Cpu className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+              <span className="truncate">{preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}</span>
+            </span>
+            {info && (
+              <span className="num pl-5">
+                数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)}
+                <span className="block truncate">{info.timezone}</span>
+              </span>
+            )}
+          </div>
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="yunshu-topbar sticky top-0 z-10 flex h-14 items-center gap-3 border-b bg-background/95 px-4 backdrop-blur md:px-6">
           <nav className="flex gap-1 md:hidden" aria-label="主导航（窄屏）">
             {NAV.map((n) => (
-              <button key={n.route} type="button" onClick={() => go(n.route)} aria-label={n.label} aria-current={route === n.route ? "page" : undefined} className={cn("grid size-8 place-items-center rounded-md text-muted-foreground", route === n.route && "bg-muted text-foreground")}>
+              <button key={n.route} type="button" onClick={() => go(n.route)} aria-label={n.label} aria-current={route === n.route ? "page" : undefined} className={cn("grid size-8 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground", route === n.route && "bg-foreground/[0.07] text-primary")}>
                 <n.icon className="size-4" strokeWidth={1.5} aria-hidden="true" />
               </button>
             ))}

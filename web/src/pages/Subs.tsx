@@ -47,6 +47,7 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Section } from "@/components/yunshu/Section";
+import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -546,15 +547,15 @@ export default function SubsPage() {
   return (
     <div className="grid gap-4" data-testid="subs-page">
       {/* 页顶操作条：新增订阅入口 + 审计口径说明 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
-        <p className="text-xs text-muted-foreground">
-          跟踪周期订阅、下次扣费日与绑定账户；暂停与退订均为状态变更，历史扣费与审计记录完整保留。
-        </p>
-        <Button type="button" size="sm" onClick={openCreate} data-testid="subs-create-btn">
-          <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          新建订阅
-        </Button>
-      </div>
+      <PageToolbar
+        lead="跟踪周期订阅、下次扣费日与绑定账户；暂停与退订均为状态变更，历史扣费与审计记录完整保留。"
+        actions={
+          <Button type="button" size="sm" onClick={openCreate} data-testid="subs-create-btn">
+            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            新建订阅
+          </Button>
+        }
+      />
 
       {/* 常驻 aria-live 行内播报区 */}
       <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
@@ -699,7 +700,7 @@ export default function SubsPage() {
         }
         icon={ChartGantt}
         action={
-          <ToggleGroup type="single" size="sm" variant="outline" value={kind} onValueChange={(v) => v && (setKind(v as Kind), setSelected(null))} aria-label="订阅还是固定账单" className="[&_[data-slot=toggle-group-item]]:text-xs">
+          <ToggleGroup type="single" size="sm" variant="segmented" value={kind} onValueChange={(v) => v && (setKind(v as Kind), setSelected(null))} aria-label="订阅还是固定账单" className="[&_[data-slot=toggle-group-item]]:text-xs">
             <ToggleGroupItem value="subscription"><Repeat className="size-3.5" strokeWidth={1.75} aria-hidden="true" />订阅 <span className="num text-xs text-muted-foreground">{subsOnly.length}</span></ToggleGroupItem>
             <ToggleGroupItem value="bill"><Receipt className="size-3.5" strokeWidth={1.75} aria-hidden="true" />固定账单 <span className="num text-xs text-muted-foreground">{bills.length}</span></ToggleGroupItem>
             <ToggleGroupItem value="all"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />全部</ToggleGroupItem>

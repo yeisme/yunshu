@@ -89,7 +89,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
 
       {/* 紧凑状态过滤条 */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
-        <div className="flex items-center gap-1" role="group" aria-label="按账户状态筛选">
+        <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="按账户状态筛选">
           {(
             [
               { key: "all", label: `全部 ${items.length}` },
@@ -103,10 +103,10 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
               aria-pressed={filter === opt.key}
               onClick={() => setFilter(opt.key)}
               className={cn(
-                "num rounded-md px-2 py-1 text-xs transition-colors",
+                "num rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
                 filter === opt.key
-                  ? "bg-muted font-medium text-foreground"
-                  : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                  ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
+                  : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
               )}
             >
               {opt.label}
