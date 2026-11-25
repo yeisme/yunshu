@@ -110,15 +110,6 @@ type ListCategoriesPayload struct {
 	Total int                `json:"total"`
 }
 
-func (a *App) resolveActorFields(actorType, actorID, entrypoint, traceID string) (resolvedActor, error) {
-	return a.resolveActor(WriteRequest{
-		ActorType:  actorType,
-		ActorID:    actorID,
-		Entrypoint: entrypoint,
-		TraceID:    traceID,
-	})
-}
-
 func validCategoryKind(kind string) bool {
 	switch kind {
 	case "expense", "income", "transfer":

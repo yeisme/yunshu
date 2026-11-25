@@ -30,6 +30,7 @@ const (
 	CodeAuditWriteFailed        = "YUNSHU_AUDIT_WRITE_FAILED"
 	CodeAuditChainBroken        = "YUNSHU_AUDIT_CHAIN_BROKEN"
 	CodePhysicalDeleteForbidden = "YUNSHU_PHYSICAL_DELETE_FORBIDDEN"
+	CodeVentureShareExceeded    = "YUNSHU_VENTURE_SHARE_EXCEEDED"
 )
 
 // Domain sentinel errors for errors.Is checks across entrypoints.
@@ -45,6 +46,7 @@ var (
 	ErrStorageUnavailable   = errors.New(CodeStorageUnavailable)
 	ErrAuditWriteFailed     = errors.New(CodeAuditWriteFailed)
 	ErrAuditChainBroken     = errors.New(CodeAuditChainBroken)
+	ErrVentureShareExceeded = errors.New(CodeVentureShareExceeded)
 )
 
 var codeToSentinel = map[string]error{
@@ -59,6 +61,7 @@ var codeToSentinel = map[string]error{
 	CodeStorageUnavailable:   ErrStorageUnavailable,
 	CodeAuditWriteFailed:     ErrAuditWriteFailed,
 	CodeAuditChainBroken:     ErrAuditChainBroken,
+	CodeVentureShareExceeded: ErrVentureShareExceeded,
 }
 
 var codeCategory = map[string]string{
@@ -80,6 +83,7 @@ var codeCategory = map[string]string{
 	CodeAuditWriteFailed:        "audit",
 	CodeAuditChainBroken:        "audit",
 	CodePhysicalDeleteForbidden: "permission",
+	CodeVentureShareExceeded:    "validation",
 }
 
 var defaultMessages = map[string]string{
@@ -95,6 +99,7 @@ var defaultMessages = map[string]string{
 	CodeAuditWriteFailed:        "审计事件写入失败，业务变更已回滚",
 	CodeAuditChainBroken:        "审计哈希链校验失败",
 	CodePhysicalDeleteForbidden: "禁止物理删除账目，请使用作废状态变更",
+	CodeVentureShareExceeded:    "跨事业分摊比例之和超过 100%（10000 bp）",
 }
 
 // AppError is the structured domain error returned by internal/app.
@@ -187,15 +192,17 @@ func MapError(err error) *AppError {
 		return WrapError(CodeRevisionConflict, false, "", err)
 	case errors.Is(err, store.ErrIdempotencyConflict), errors.Is(err, ErrIdempotencyConflict):
 		return WrapError(CodeIdempotencyConflict, false, "", err)
-	case errors.Is(err, store.ErrReviewNotFound), errors.Is(err, sql.ErrNoRows), errors.Is(err, ErrNotFound):
+	case errors.Is(err, store.ErrReviewNotFound), errors.Is(err, store.ErrVentureNotFound), errors.Is(err, sql.ErrNoRows), errors.Is(err, ErrNotFound):
 		return WrapError(CodeNotFound, false, "", err)
+	case errors.Is(err, store.ErrVentureShareExceeded), errors.Is(err, ErrVentureShareExceeded):
+		return WrapError(CodeVentureShareExceeded, false, "", err)
 	case errors.Is(err, store.ErrReviewTicket), errors.Is(err, ErrConfirmationRequired):
 		return WrapError(CodeConfirmationRequired, false, "", err)
 	case errors.Is(err, store.ErrDraftPermission), errors.Is(err, ErrPermissionDenied):
 		return WrapError(CodePermissionDenied, false, "", err)
 	case errors.Is(err, store.ErrDraftDuplicate), errors.Is(err, ErrDuplicate):
 		return WrapError(CodeDuplicate, false, "", err)
-	case errors.Is(err, store.ErrDraftInvalid), errors.Is(err, ErrInvalidArgument):
+	case errors.Is(err, store.ErrDraftInvalid), errors.Is(err, store.ErrVentureInvalid), errors.Is(err, ErrInvalidArgument):
 		return WrapError(CodeInvalidArgument, false, err.Error(), err)
 	case errors.Is(err, ErrAuditWriteFailed):
 		return WrapError(CodeAuditWriteFailed, false, "", err)

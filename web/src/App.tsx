@@ -17,6 +17,7 @@ import {
   Sun,
   Tags,
   Target,
+  WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -31,6 +32,7 @@ import {
   type ThemeChoice,
 } from "@/lib/theme";
 import { useWorkspace } from "@/lib/go";
+import { useAuth } from "@/lib/auth-context";
 import { isPreview } from "@/lib/mygo-preview";
 import { mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -68,7 +70,7 @@ const SUBTITLE: Record<Route, string> = {
   balance: "净值、负债与四项健康指标",
   shock: "收入中断、一次性支出与固定成本上涨下的现金流跑道（只读）",
   subs: "一切按周期扣的钱：开始 → 当前周期 → 下次扣费 → 结束",
-  settings: "来源 · 归类规则 · 确认历史 · 口径 · 外观",
+  settings: "同步 · 外观 · 来源 · 归类规则 · 确认历史 · 口径",
 };
 const ROUTES = new Set<string>(Object.keys(TITLE));
 
@@ -390,6 +392,7 @@ function focusMain() {
 export default function App() {
   const [route, go] = useRoute();
   const { info } = useWorkspace();
+  const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const preview = isPreview();
   const groups = [...new Set(NAV.map((n) => n.group))];
@@ -432,6 +435,17 @@ export default function App() {
           ))}
         </nav>
         <div className="mt-auto flex flex-col gap-2 px-2 text-xs text-muted-foreground">
+          {authSession.status === "offline_degraded" && (
+            <button
+              type="button"
+              data-testid="sidebar-offline-sync-cue"
+              onClick={() => go("settings")}
+              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+            >
+              <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">同步离线 · 本地只读</span>
+            </button>
+          )}
           <span className="flex items-center gap-1.5">
             <Cpu className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
             {preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}

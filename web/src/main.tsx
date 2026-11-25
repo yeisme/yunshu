@@ -3,6 +3,7 @@ import { createRoot } from "react-dom/client";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme";
 import { WorkspaceProvider } from "@/lib/go";
+import { AuthProvider } from "@/lib/auth-context";
 import { installPreviewRuntime } from "@/lib/mygo-preview";
 import App from "./App";
 import "./style.css";
@@ -15,7 +16,9 @@ createRoot(document.getElementById("root")!).render(
     <ThemeProvider>
       <TooltipProvider delayDuration={200}>
         <WorkspaceProvider>
-          <App />
+          <AuthProvider>
+            <App />
+          </AuthProvider>
         </WorkspaceProvider>
       </TooltipProvider>
     </ThemeProvider>
