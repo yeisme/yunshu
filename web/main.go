@@ -64,6 +64,7 @@ func main() {
 	mygo.Bind(Workspace{})
 	mygo.Bind(newImporter(appStore))
 	mygo.Bind(AgentWriteService{})
+	mygo.Bind(Sync{})
 
 	mygo.App.WhenReady(func() {
 		mygo.NewWindow(mygo.WindowOptions{

@@ -180,6 +180,26 @@ export interface ConfirmationTicket {
   status: string;
 }
 
+export interface ConflictRecord {
+  conflict_id: string;
+  entity_type: string;
+  entity_id: string;
+  base_revision: number;
+  server_revision: number;
+  resolved_revision: number;
+  local_device_id: string;
+  remote_device_id: string;
+  winner_device_id: string;
+  conflicting_fields: FieldConflict[];
+  local_snapshot: unknown;
+  remote_snapshot: unknown;
+  merged_snapshot: unknown;
+  audit_id: string;
+  resolution: string;
+  status: string;
+  created_at: string;
+}
+
 export interface CoordinateAllocation {
   goal_id: string;
   priority: number;
@@ -609,6 +629,16 @@ export interface Feasibility {
   bucket: string;
 }
 
+export interface FieldConflict {
+  field: string;
+  base_value: unknown;
+  local_value: unknown;
+  remote_value: unknown;
+  winner: string;
+  winning_value: unknown;
+  losing_value: unknown;
+}
+
 export interface Goal {
   goal_id: string;
   name: string;
@@ -1011,6 +1041,16 @@ export interface Profile {
   expense_basis: string;
 }
 
+export interface PushPullResult {
+  pushed_count: number;
+  pulled_count: number;
+  conflict_count: number;
+  server_seq: number;
+  cursor_seq: number;
+  synced_at: string;
+  conflicts: ConflictRecord[];
+}
+
 export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
@@ -1075,6 +1115,24 @@ export interface SourceCoverage {
   covered: number;
   required: number;
   sources: Source[];
+}
+
+export interface Status {
+  configured: boolean;
+  authenticated: boolean;
+  e2e_unlocked: boolean;
+  server_url: string;
+  user_id: string;
+  email: string;
+  device_id: string;
+  device_name: string;
+  cursor_seq: number;
+  server_seq: number;
+  pending_changes: number;
+  conflict_count: number;
+  last_synced_at: string | null;
+  token_custody: string;
+  last_error?: string;
 }
 
 export interface SubscriptionSnapshot {
@@ -1661,4 +1719,23 @@ export const AgentWriteService = {
   ledgerConfirm: bind<[ConfirmationRequest], ConfirmationReceipt>("AgentWriteService.LedgerConfirm", (req: ConfirmationRequest) => [req]),
   subscriptionsConfirmChange: bind<[ConfirmationRequest], ConfirmationReceipt>("AgentWriteService.SubscriptionsConfirmChange", (req: ConfirmationRequest) => [req]),
   validateConfirmation: bind<[ConfirmationRequest], ConfirmationReceipt>("AgentWriteService.ValidateConfirmation", (req: ConfirmationRequest) => [req]),
+} as const;
+
+/**
+ * Sync exposes E2E-encrypted synchronization bindings to the webview frontend:
+ * Sync.Status, Sync.PushPull, and Sync.Conflicts.
+ */
+export const Sync = {
+  /** Conflicts returns all recorded field-level LWW sync conflict records ordered newest-first. */
+  conflicts: bind<[], ConflictRecord[]>("Sync.Conflicts", () => []),
+  /**
+   * PushPull runs a complete bidirectional E2E-encrypted sync round-trip and returns
+   * pushed count, pulled count, and conflict count.
+   */
+  pushPull: bind<[], PushPullResult>("Sync.PushPull", () => []),
+  /**
+   * Status returns the local and (when authenticated) remote synchronization status,
+   * cursor sequence, pending changelog count, and conflict count.
+   */
+  status: bind<[], Status>("Sync.Status", () => []),
 } as const;
