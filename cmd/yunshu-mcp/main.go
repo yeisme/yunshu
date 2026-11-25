@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"flag"
 	"fmt"
 	"os"
@@ -33,31 +34,111 @@ func parseScopes(raw string) (map[string]bool, error) {
 		if lvl == "" {
 			continue
 		}
-		if lvl != "R" && lvl != "D" {
-			return nil, fmt.Errorf("scope %q is not allowed in MCP v1 (allowed: R, D)", lvl)
+		if lvl != "R" && lvl != "D" && lvl != "C" {
+			return nil, fmt.Errorf("scope %q is not allowed (allowed: R, D, C)", lvl)
 		}
 		levels[lvl] = true
 	}
 	if len(levels) == 0 {
-		return nil, fmt.Errorf("--scopes must include at least one of R, D")
+		return nil, fmt.Errorf("--scopes must include at least one of R, D, C")
 	}
 	return levels, nil
 }
 
+func parseCSVList(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	for _, tok := range strings.Split(raw, ",") {
+		v := strings.TrimSpace(tok)
+		if v == "" || seen[v] {
+			continue
+		}
+		seen[v] = true
+		out = append(out, v)
+	}
+	return out
+}
+
 func main() {
-	var dbPath, role, scopes, actorID string
+	var dbPath, role, scopes, actorID, transportMode string
+	var allowedAccounts, allowedSubscriptions, allowedAnomalies string
 	var allowSensitive bool
+
+	// Local human CLI flags for issuing a single-use C-level confirmation token.
+	// This path runs locally as ActorType="user", Entrypoint="cli" and is NEVER
+	// exposed as an MCP tool over stdio.
+	var issueConfirmToken bool
+	var confirmAction, confirmTarget, humanActor string
+	var confirmExpectedRev int
 
 	fs := flag.NewFlagSet("yunshu-mcp", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&dbPath, "db", "", "path to Yunshu SQLite database (defaults to ~/Library/Application Support/Yunshu/yunshu.db)")
-	fs.StringVar(&role, "role", "owner", "caller role: owner|agent (audit.query requires owner)")
-	fs.StringVar(&scopes, "scopes", "R,D", "comma-separated permission levels (subset of R,D; C is disabled in v1)")
+	fs.StringVar(&role, "role", "owner", "caller role: owner|agent|viewer (audit.query requires owner; viewer is R-only)")
+	fs.StringVar(&scopes, "scopes", "R,D,C", "comma-separated permission levels (subset of R,D,C; C always requires one-time human confirmation_token)")
 	fs.StringVar(&actorID, "actor-id", "mcp-agent", "agent actor_id recorded in audit_events")
+	fs.StringVar(&transportMode, "transport-mode", "local_stdio", "transport boundary: local_stdio|loopback|remote (remote restricts to R only)")
+	fs.StringVar(&allowedAccounts, "allowed-accounts", "", "optional comma-separated account_ids restricting resource scope")
+	fs.StringVar(&allowedSubscriptions, "allowed-subscriptions", "", "optional comma-separated subscription_ids restricting resource scope")
+	fs.StringVar(&allowedAnomalies, "allowed-anomalies", "", "optional comma-separated anomaly case_ids restricting resource scope")
 	fs.BoolVar(&allowSensitive, "allow-sensitive", false, "allow returning sensitive fields such as entry notes")
+
+	fs.BoolVar(&issueConfirmToken, "issue-confirm-token", false, "local human CLI mode: issue a one-time C-level confirmation_token and exit (never exposed over MCP)")
+	fs.StringVar(&confirmAction, "action", "", "C-level tool action for --issue-confirm-token (e.g. yunshu.ledger.confirm)")
+	fs.StringVar(&confirmTarget, "target", "", "target draft_id or entry_id for --issue-confirm-token")
+	fs.IntVar(&confirmExpectedRev, "expected-revision", 0, "expected revision verified by human before issuing confirmation token")
+	fs.StringVar(&humanActor, "human-actor", "local-owner", "human owner actor_id recorded when issuing a confirmation token")
 
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
+	}
+
+	if strings.TrimSpace(dbPath) == "" {
+		var err error
+		dbPath, err = defaultDBPath()
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: resolve default db path: %v\n", err)
+			os.Exit(1)
+		}
+	}
+
+	if issueConfirmToken {
+		st, err := store.OpenStore(dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: open store: %v\n", err)
+			os.Exit(1)
+		}
+		defer st.Close()
+
+		a := app.New(st, app.WithConfig(app.Config{
+			DefaultCurrency:   "CNY",
+			DefaultEntrypoint: "cli",
+			DefaultActorType:  "user",
+			DefaultActorID:    strings.TrimSpace(humanActor),
+		}))
+		tok, err := a.IssueConfirmationToken(context.Background(), app.ConfirmationTokenRequest{
+			Action:           confirmAction,
+			TargetID:         confirmTarget,
+			ExpectedRevision: confirmExpectedRev,
+			ActorType:        "user",
+			ActorID:          strings.TrimSpace(humanActor),
+			Entrypoint:       "cli",
+		})
+		if err != nil {
+			ae := app.MapError(err)
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: %s: %s\n", ae.Code, ae.Message)
+			os.Exit(3)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetEscapeHTML(false)
+		if err := enc.Encode(tok); err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: encode token: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	allowedLevels, err := parseScopes(scopes)
@@ -67,22 +148,20 @@ func main() {
 	}
 
 	policy := Policy{
-		Role:           strings.ToLower(strings.TrimSpace(role)),
-		AllowedLevels:  allowedLevels,
+		Role:          strings.ToLower(strings.TrimSpace(role)),
+		AllowedLevels: allowedLevels,
+		ResourceScope: ResourceScope{
+			AccountIDs:      parseCSVList(allowedAccounts),
+			SubscriptionIDs: parseCSVList(allowedSubscriptions),
+			AnomalyIDs:      parseCSVList(allowedAnomalies),
+		},
+		TransportMode:  strings.ToLower(strings.TrimSpace(transportMode)),
 		AllowSensitive: allowSensitive,
 		ActorID:        strings.TrimSpace(actorID),
 	}
 	if err := policy.Validate(); err != nil {
 		fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", err)
 		os.Exit(2)
-	}
-
-	if strings.TrimSpace(dbPath) == "" {
-		dbPath, err = defaultDBPath()
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "yunshu-mcp: resolve default db path: %v\n", err)
-			os.Exit(1)
-		}
 	}
 
 	st, err := store.OpenStore(dbPath)
