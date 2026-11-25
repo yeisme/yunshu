@@ -4,6 +4,61 @@ import { bind } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AccountSnapshot {
+  account_id: string;
+  name: string;
+  account_type: string;
+  institution: string | null;
+  currency: string;
+  last4: string | null;
+  status: string;
+  source_id: string | null;
+  opened_on: string | null;
+  closed_on: string | null;
+  revision: number;
+  updated_at: string | null;
+}
+
+export interface AccountWriteRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  name?: string;
+  account_type?: string;
+  institution?: string;
+  currency?: string;
+  last4?: string;
+  source_id?: string;
+  opened_on?: string;
+  closed_on?: string;
+  clear_institution?: boolean;
+  clear_last4?: boolean;
+  clear_source_id?: boolean;
+  clear_opened_on?: boolean;
+  clear_closed_on?: boolean;
+}
+
+export interface AccountWriteResult {
+  account_id: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  account: AccountSnapshot;
+}
+
 export interface AchievedGoal {
   goal_id: string;
   name: string;
@@ -593,6 +648,60 @@ export interface GoalProgress {
   auto_inflow_minor: number;
 }
 
+export interface GoalSnapshot {
+  goal_id: string;
+  name: string;
+  currency: string;
+  target_date: string;
+  funds_needed_by: string;
+  funds_needed_reason: string | null;
+  target_amount_minor: number | null;
+  priority_rank: number;
+  status: string;
+  source_id: string | null;
+  revision: number;
+  updated_at: string | null;
+}
+
+export interface GoalWriteRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  name?: string;
+  currency?: string;
+  target_date?: string;
+  funds_needed_by?: string;
+  funds_needed_reason?: string;
+  target_amount_minor?: number;
+  priority_rank?: number;
+  status?: string;
+  source_id?: string;
+  clear_target_amount?: boolean;
+  clear_funds_needed_reason?: boolean;
+  clear_source_id?: boolean;
+}
+
+export interface GoalWriteResult {
+  goal_id: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  goal: GoalSnapshot;
+}
+
 export interface GoalsPayload {
   assumption_set_id: string;
   data_note: string;
@@ -760,6 +869,49 @@ export interface LinkSubjectInput {
   note: string | null;
 }
 
+export interface ListAccountsPayload {
+  items: AccountSnapshot[];
+  total: number;
+}
+
+export interface ListAccountsQuery {
+  status?: string;
+  account_type?: string;
+  limit?: number;
+}
+
+export interface ListGoalsPayload {
+  items: GoalSnapshot[];
+  total: number;
+}
+
+export interface ListGoalsQuery {
+  status?: string;
+  limit?: number;
+}
+
+export interface ListSubscriptionsPayload {
+  items: SubscriptionSnapshot[];
+  total: number;
+}
+
+export interface ListSubscriptionsQuery {
+  lifecycle_status?: string;
+  account_id?: string;
+  limit?: number;
+}
+
+export interface ListVenturesPayload {
+  items: VentureSnapshot[];
+  total: number;
+}
+
+export interface ListVenturesQuery {
+  status?: string;
+  kind?: string;
+  limit?: number;
+}
+
 export interface LoanPlan {
   name: string;
   principal_minor: number;
@@ -925,6 +1077,62 @@ export interface SourceCoverage {
   sources: Source[];
 }
 
+export interface SubscriptionSnapshot {
+  subscription_id: string;
+  account_id: string | null;
+  source_id: string;
+  merchant_name: string;
+  plan_name: string | null;
+  price_minor: number | null;
+  currency: string;
+  billing_period: string;
+  next_renewal_at: string | null;
+  lifecycle_status: string;
+  revision: number;
+  updated_at: string | null;
+}
+
+export interface SubscriptionWriteRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  account_id?: string;
+  source_id?: string;
+  merchant_name?: string;
+  plan_name?: string;
+  price_minor?: number;
+  currency?: string;
+  billing_period?: string;
+  next_renewal_at?: string;
+  lifecycle_status?: string;
+  pending_end?: boolean;
+  clear_account_id?: boolean;
+  clear_plan_name?: boolean;
+  clear_price_minor?: boolean;
+  clear_next_renewal_at?: boolean;
+}
+
+export interface SubscriptionWriteResult {
+  subscription_id: string;
+  lifecycle_status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  subscription: SubscriptionSnapshot;
+}
+
 export interface Threshold {
   green_below: number | null;
   red_from: number | null;
@@ -996,6 +1204,51 @@ export interface VentureLinkRecord {
   note: string | null;
 }
 
+export interface VentureLinkRequest {
+  idempotency_key: string;
+  expected_revision: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  subject_kind: string;
+  subject_id: string;
+  role: string;
+  share_bp: number | null;
+  attribution: string;
+  note?: string;
+}
+
+export interface VentureLinkSnapshot {
+  link_id: string;
+  venture_id: string;
+  subject_kind: string;
+  subject_id: string;
+  role: string;
+  share_bp: number;
+  attribution: string;
+  note: string | null;
+}
+
+export interface VentureLinkWriteResult {
+  venture_id: string;
+  link_id: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  link: VentureLinkSnapshot | null;
+  venture: VentureSnapshot;
+}
+
 export interface VenturePnL {
   venture_id: string;
   venture_name: string;
@@ -1042,6 +1295,68 @@ export interface VentureRecord {
   revenue_target_minor: number | null;
   notes: string | null;
   created_at: string;
+}
+
+export interface VentureSnapshot {
+  venture_id: string;
+  name: string;
+  kind: string;
+  started_on: string;
+  ended_on: string | null;
+  status: string;
+  revenue_target_minor: number | null;
+  notes: string | null;
+  created_at: string;
+  revision: number;
+  updated_at: string | null;
+}
+
+export interface VentureUnlinkRequest {
+  idempotency_key: string;
+  expected_revision: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+}
+
+export interface VentureWriteRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  name?: string;
+  kind?: string;
+  started_on?: string;
+  ended_on?: string;
+  status?: string;
+  revenue_target_minor?: number;
+  notes?: string;
+  clear_ended_on?: boolean;
+  clear_revenue_target?: boolean;
+  clear_notes?: boolean;
+}
+
+export interface VentureWriteResult {
+  venture_id: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  venture: VentureSnapshot;
 }
 
 export interface WeekPoint {
@@ -1109,20 +1424,40 @@ export interface WriteResult {
 export const Ventures = {
   /** ArchiveVenture marks a venture as ended and sets ended_on if unset. */
   archiveVenture: bind<[string], VentureRecord>("Ventures.ArchiveVenture", (ventureID: string) => [ventureID]),
+  /** ArchiveVentureRecord transitions a venture to status="ended" atomically (never deleting the row). */
+  archiveVentureRecord: bind<[string, VentureWriteRequest], VentureWriteResult>("Ventures.ArchiveVentureRecord", (ventureID: string, req: VentureWriteRequest) => [ventureID, req]),
   /** CreateVenture creates a new venture with a vn_ ID. */
   createVenture: bind<[CreateVentureInput], VentureRecord>("Ventures.CreateVenture", (input: CreateVentureInput) => [input]),
+  /** CreateVentureRecord creates a new venture atomically with idempotency, audit, and changelog. */
+  createVentureRecord: bind<[VentureWriteRequest], VentureWriteResult>("Ventures.CreateVentureRecord", (req: VentureWriteRequest) => [req]),
+  /** GetVenture returns one venture snapshot with its current optimistic-locking revision. */
+  getVenture: bind<[string], VentureSnapshot>("Ventures.GetVenture", (ventureID: string) => [ventureID]),
   /** LinkSubject links an entry, subscription, or asset to a venture with explicit share_bp (0..10000). */
   linkSubject: bind<[string, string, string, string, number], VentureLinkRecord>("Ventures.LinkSubject", (ventureID: string, subjectKind: string, subjectID: string, role: string, shareBp: number) => [ventureID, subjectKind, subjectID, role, shareBp]),
   /** LinkSubjectDetail links a subject to a venture with explicit attribution and note. */
   linkSubjectDetail: bind<[LinkSubjectInput], VentureLinkRecord>("Ventures.LinkSubjectDetail", (input: LinkSubjectInput) => [input]),
+  /**
+   * LinkVentureSubject attaches/updates a subject link on a venture with explicit share_bp
+   * (cross-venture sum <= 10000 bp), optimistic locking, audit, and changelog.
+   */
+  linkVentureSubject: bind<[string, VentureLinkRequest], VentureLinkWriteResult>("Ventures.LinkVentureSubject", (ventureID: string, req: VentureLinkRequest) => [ventureID, req]),
   /** ListVentureLinks lists all subject links for a venture. */
   listVentureLinks: bind<[string], VentureLinkRecord[]>("Ventures.ListVentureLinks", (ventureID: string) => [ventureID]),
+  /** ListVentureSnapshots returns persisted ventures with their current optimistic-locking revisions. */
+  listVentureSnapshots: bind<[ListVenturesQuery], ListVenturesPayload>("Ventures.ListVentureSnapshots", (q: ListVenturesQuery) => [q]),
   /** ListVentures returns all ventures. */
   listVentures: bind<[], VentureRecord[]>("Ventures.ListVentures", () => []),
   /** UnlinkSubject removes a subject link from a venture. */
   unlinkSubject: bind<[string, string, string], void>("Ventures.UnlinkSubject", (ventureID: string, subjectKind: string, subjectID: string) => [ventureID, subjectKind, subjectID]),
+  /**
+   * UnlinkVentureSubject detaches a subject link from a venture atomically with optimistic
+   * locking, audit, and changelog.
+   */
+  unlinkVentureSubject: bind<[string, string, string, VentureUnlinkRequest], VentureLinkWriteResult>("Ventures.UnlinkVentureSubject", (ventureID: string, subjectKind: string, subjectID: string, req: VentureUnlinkRequest) => [ventureID, subjectKind, subjectID, req]),
   /** UpdateVenture updates an existing venture. */
   updateVenture: bind<[UpdateVentureInput], VentureRecord>("Ventures.UpdateVenture", (input: UpdateVentureInput) => [input]),
+  /** UpdateVentureRecord edits a non-ended venture with optimistic revision locking, audit, and changelog. */
+  updateVentureRecord: bind<[string, VentureWriteRequest], VentureWriteResult>("Ventures.UpdateVentureRecord", (ventureID: string, req: VentureWriteRequest) => [ventureID, req]),
   /** VenturePnLAll computes P&L across all ventures for inclusive dates [from, to]. */
   venturePnLAll: bind<[string, string], VenturePnLSummary>("Ventures.VenturePnLAll", (from: string, to: string) => [from, to]),
   /** VenturePnLOf computes P&L for one venture across inclusive dates [from, to]. */
@@ -1186,6 +1521,68 @@ export const Ledger = {
   voidEntry: bind<[string, WriteRequest], WriteResult>("Ledger.VoidEntry", (entryID: string, req: WriteRequest) => [entryID, req]),
   /** WeeklyExpense is aggregation §5 for every Monday-based week touching the current month. */
   weeklyExpense: bind<[], WeekPoint[]>("Ledger.WeeklyExpense", () => []),
+} as const;
+
+/**
+ * Subscriptions exposes audited subscription CRUD and lifecycle transitions
+ * (create, edit, pause, cancel) backed by internal/app.
+ */
+export const Subscriptions = {
+  /**
+   * CancelSubscription unsubscribes a subscription via status transition to
+   * ended (or cancelled_pending_end when pending_end=true), preserving the row.
+   */
+  cancelSubscription: bind<[string, SubscriptionWriteRequest], SubscriptionWriteResult>("Subscriptions.CancelSubscription", (subscriptionID: string, req: SubscriptionWriteRequest) => [subscriptionID, req]),
+  /**
+   * CreateSubscription creates a new subscription with idempotency, audit chain,
+   * and changelog in one SQLite transaction.
+   */
+  createSubscription: bind<[SubscriptionWriteRequest], SubscriptionWriteResult>("Subscriptions.CreateSubscription", (req: SubscriptionWriteRequest) => [req]),
+  /** GetSubscription returns the current persisted snapshot of one subscription. */
+  getSubscription: bind<[string], SubscriptionSnapshot>("Subscriptions.GetSubscription", (subscriptionID: string) => [subscriptionID]),
+  /** ListSubscriptions queries persisted subscriptions (including ended/cancelled rows). */
+  listSubscriptions: bind<[ListSubscriptionsQuery], ListSubscriptionsPayload>("Subscriptions.ListSubscriptions", (q: ListSubscriptionsQuery) => [q]),
+  /**
+   * PauseSubscription pauses an active/trial subscription via status transition
+   * to suspected_stopped (never physical delete).
+   */
+  pauseSubscription: bind<[string, SubscriptionWriteRequest], SubscriptionWriteResult>("Subscriptions.PauseSubscription", (subscriptionID: string, req: SubscriptionWriteRequest) => [subscriptionID, req]),
+  /**
+   * UpdateSubscription edits mutable fields of a non-ended subscription using
+   * optimistic revision locking.
+   */
+  updateSubscription: bind<[string, SubscriptionWriteRequest], SubscriptionWriteResult>("Subscriptions.UpdateSubscription", (subscriptionID: string, req: SubscriptionWriteRequest) => [subscriptionID, req]),
+} as const;
+
+/** Goals exposes audited goal CRUD and archive transitions backed by internal/app. */
+export const Goals = {
+  /**
+   * ArchiveGoal archives a goal via status transition (default cancelled; also supports
+   * achieved/converted) without deleting the record.
+   */
+  archiveGoal: bind<[string, GoalWriteRequest], GoalWriteResult>("Goals.ArchiveGoal", (goalID: string, req: GoalWriteRequest) => [goalID, req]),
+  /** CreateGoal creates a new goal with idempotency, audit chain, and changelog in one transaction. */
+  createGoal: bind<[GoalWriteRequest], GoalWriteResult>("Goals.CreateGoal", (req: GoalWriteRequest) => [req]),
+  /** GetGoal returns the current persisted snapshot of one goal. */
+  getGoal: bind<[string], GoalSnapshot>("Goals.GetGoal", (goalID: string) => [goalID]),
+  /** ListGoals queries persisted goals (including archived/cancelled rows). */
+  listGoals: bind<[ListGoalsQuery], ListGoalsPayload>("Goals.ListGoals", (q: ListGoalsQuery) => [q]),
+  /** UpdateGoal edits a non-cancelled goal using optimistic revision locking. */
+  updateGoal: bind<[string, GoalWriteRequest], GoalWriteResult>("Goals.UpdateGoal", (goalID: string, req: GoalWriteRequest) => [goalID, req]),
+} as const;
+
+/** Accounts exposes audited account CRUD and disable transitions backed by internal/app. */
+export const Accounts = {
+  /** CreateAccount creates a new active account with idempotency, audit chain, and changelog. */
+  createAccount: bind<[AccountWriteRequest], AccountWriteResult>("Accounts.CreateAccount", (req: AccountWriteRequest) => [req]),
+  /** DisableAccount transitions an account to status="archived" (never physical delete). */
+  disableAccount: bind<[string, AccountWriteRequest], AccountWriteResult>("Accounts.DisableAccount", (accountID: string, req: AccountWriteRequest) => [accountID, req]),
+  /** GetAccount returns the current persisted snapshot of one account. */
+  getAccount: bind<[string], AccountSnapshot>("Accounts.GetAccount", (accountID: string) => [accountID]),
+  /** ListAccounts queries persisted accounts (including disabled/archived rows). */
+  listAccounts: bind<[ListAccountsQuery], ListAccountsPayload>("Accounts.ListAccounts", (q: ListAccountsQuery) => [q]),
+  /** UpdateAccount edits an active account using optimistic revision locking. */
+  updateAccount: bind<[string, AccountWriteRequest], AccountWriteResult>("Accounts.UpdateAccount", (accountID: string, req: AccountWriteRequest) => [accountID, req]),
 } as const;
 
 export const LedgerEnvelope = {
