@@ -247,9 +247,12 @@
     --state-info: #0a84ff;
     --state-info-text: #60a5fa;
     --state-neutral: #a1a1aa;
-    --state-success-bg: #052e16;
-    --state-danger-bg: #450a0a;
-    --state-warning-bg: #451a03;
+    /* 深色语义淡底（polish-r4）：由 *-950 高饱和深底改为「状态色 15% 叠在 card #171717 上」的同色相低饱和淡底，
+       缺口/冲突/演示提示不再是一块烧橙色。文字对比度：positive 7.5:1、negative 5.2:1、warning 7.7:1（均 ≥ 4.5:1）。
+       info 保持原值：#0a84ff 文字在新淡底上只有 4.2:1，会跌破 AA。 */
+    --state-success-bg: #1f3527;
+    --state-danger-bg: #392525;
+    --state-warning-bg: #393019;
     --state-info-bg: #0c1f38;
     --state-neutral-bg: #27272a;
     /* 深色图表序列 1..5 */

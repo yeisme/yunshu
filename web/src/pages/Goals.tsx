@@ -53,6 +53,7 @@ import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgres
 import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Section } from "@/components/yunshu/Section";
+import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import {
@@ -221,7 +222,8 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
     >
       <div className="grid gap-4 lg:grid-cols-5" data-testid="coordinate-panel">
         <div className="flex flex-col gap-3 lg:col-span-3">
-          <div className="flex flex-col gap-2 rounded-lg border p-3">
+          {/* 左栏是「可调的输入」：不再套框，滑杆 + 发丝线列表直接落在卡片面上 */}
+          <div className="flex flex-col gap-2">
             <div className="flex items-baseline justify-between gap-2 text-xs">
               <label htmlFor="coord-surplus-slider" className="font-medium text-foreground">
                 月可支配结余试算调整
@@ -248,7 +250,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
             </div>
           </div>
 
-          <ul className="divide-y rounded-lg border" data-testid="coord-priority-list">
+          <ul className="divide-y divide-border border-y border-border" data-testid="coord-priority-list">
             {order.map((id, idx) => {
               const g = goalById.get(id);
               if (!g) return null;
@@ -258,7 +260,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               return (
                 <li
                   key={id}
-                  className={cn("flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-sm", !isOn && "opacity-60")}
+                  className={cn("flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm", !isOn && "opacity-60")}
                 >
                   <div className="flex min-w-0 items-center gap-2.5">
                     <button
@@ -338,7 +340,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
         </div>
 
         <div
-          className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4 lg:col-span-2"
+          className="flex flex-col gap-3 rounded-lg bg-muted p-4 lg:col-span-2"
           aria-live="polite"
           aria-atomic="false"
           data-testid="coordinate-summary"
@@ -348,7 +350,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               {coordErr}
             </p>
           ) : !result ? (
-            <Skeleton className="h-36" />
+            <Skeleton className="h-36 bg-background/70" />
           ) : (
             <>
               <div className="flex items-center justify-between gap-2">
@@ -361,7 +363,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                 </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-2 rounded-md border bg-card p-2.5 text-xs">
+              <div className="grid grid-cols-2 gap-3 border-t border-border pt-3 text-xs">
                 <div>
                   <span className="text-muted-foreground">合并月供收入比 (DTI)</span>
                   <div
@@ -373,7 +375,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                     {result.loan_impact.dti != null ? percent(result.loan_impact.dti, 1) : "—"}
                   </div>
                 </div>
-                <div className="border-l pl-2.5">
+                <div className="border-l border-border pl-3">
                   <span className="text-muted-foreground">联动后应急金</span>
                   <div
                     className={cn(
@@ -389,9 +391,9 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               </div>
 
               {result.loan_impact.loans.length > 0 && (
-                <ul className="divide-y rounded-md border bg-card text-xs">
+                <ul className="divide-y divide-border border-y border-border text-xs">
                   {result.loan_impact.loans.map((loan) => (
-                    <li key={`${loan.goal_id}-${loan.loan_name}`} className="flex items-center justify-between gap-2 px-2.5 py-2">
+                    <li key={`${loan.goal_id}-${loan.loan_name}`} className="flex items-center justify-between gap-2 py-2">
                       <span className="min-w-0 truncate">
                         <span className="font-medium">{loan.loan_name}</span>
                         <span className="ml-1 text-muted-foreground">({percent(loan.annual_rate, 2)} · {loan.term_months}期)</span>
@@ -403,7 +405,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               )}
 
               {result.conflicts.length > 0 ? (
-                <div className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-[var(--state-warning-bg)] p-2.5 text-xs text-warning">
+                <div className="flex flex-col gap-1.5 rounded-md bg-[var(--state-warning-bg)] px-3 py-2.5 text-xs text-warning">
                   <span className="flex items-center gap-1.5 font-medium">
                     <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                     检测到 {result.conflicts.length} 处资金池冲突
@@ -526,7 +528,7 @@ function GoalCard({
             )}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 rounded-lg border p-3 text-center">
+        <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted p-3 text-center">
           <div>
             <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
               <Timer className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -601,7 +603,7 @@ function GoalCard({
               ))}
             </ul>
             {g.feasibility.levers.map((l) => (
-              <div key={l.key} className="rounded-md border px-3 py-2">
+              <div key={l.key} className="rounded-md bg-muted px-3 py-2">
                 <div className="font-medium">{l.title}</div>
                 <div className="text-xs text-muted-foreground">{l.detail}</div>
               </div>
@@ -678,7 +680,7 @@ function PersistedGoalCard({
         </div>
       </div>
 
-      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border p-3 text-sm">
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg bg-muted p-3 text-sm">
         <dt className="text-muted-foreground">目标金额</dt>
         <dd className="num text-right font-semibold text-foreground">
           {goal.target_amount_minor != null ? money(goal.target_amount_minor, goal.currency) : "—"}
@@ -803,7 +805,19 @@ export default function GoalsPage() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="goals-page">
-      <section className="flex flex-wrap items-center justify-between gap-4 border-y border-border py-4" data-testid="goals-surplus-strip">
+      {/* 页顶工具行：与账本 / 事业 / 订阅同一节奏，新建入口统一在右上 */}
+      <PageToolbar
+        lead="按优先级把每月可支配结余分给各目标；滑杆试算只读不落库，归档只变更状态、记录完整保留。"
+        actions={
+          <Button type="button" size="sm" onClick={openCreate} data-testid="goals-create-btn">
+            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            新建目标
+          </Button>
+        }
+      />
+
+      {/* 结余摘要条：上边界复用工具行发丝线，只画底线 */}
+      <section className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4" data-testid="goals-surplus-strip">
         <div className="flex flex-col gap-1">
           <span className="text-sm text-muted-foreground">每月可支配结余（按优先级分给目标）</span>
           <span className="num text-3xl leading-tight font-semibold tracking-tight">{money(s.profile.surplus_minor)}</span>
@@ -812,11 +826,7 @@ export default function GoalsPage() {
             {money(s.profile.debt_service_minor)} · {s.profile.income_basis}
           </span>
         </div>
-        <div className="flex flex-col items-start gap-2 sm:items-end">
-          <Button type="button" size="sm" onClick={openCreate} data-testid="goals-create-btn">
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            新建目标
-          </Button>
+        <div className="flex flex-col items-start gap-1.5 sm:items-end">
           {s.achieved.map((a) => (
             <span key={a.goal_id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
               <Trophy className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden="true" />

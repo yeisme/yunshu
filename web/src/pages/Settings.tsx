@@ -305,11 +305,11 @@ export default function SettingsPage() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="settings-page">
-      {/* 1. 顶部「设置概览」条：单行 5 项，每项点击跳到对应分区与控件 */}
+      {/* 1. 顶部「设置概览」条：单行 5 项，每项点击跳到对应分区与控件；上方已有顶栏发丝线，只画底线避免双线 */}
       <nav
         aria-label="当前设置概览"
         data-testid="settings-overview-bar"
-        className="grid grid-cols-2 divide-y divide-border border-y border-border sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
+        className="grid grid-cols-2 divide-y divide-border border-b border-border sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
       >
         <button
           type="button"

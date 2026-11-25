@@ -22,9 +22,11 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
+import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
+import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { Section } from "@/components/yunshu/Section";
 import { buildShockTrajectory, ShockRunwayChart } from "@/components/yunshu/charts/ShockRunwayChart";
 
@@ -44,6 +46,9 @@ type DrillState = {
   evidence?: ReactNode;
   actions?: ReactNode;
 };
+
+/** 三个互斥的场景预设（顶部分段控件） */
+type ShockPreset = "zero" | "stop6" | "severe";
 
 /**
  * 现金流压力测试（Shock Runway）：
@@ -115,7 +120,7 @@ export default function ShockRunwayPage() {
     setCutCategories((prev) => (prev.includes(category) ? prev.filter((c) => c !== category) : [...prev, category]));
   };
 
-  const applyPreset = (preset: "zero" | "stop6" | "severe") => {
+  const applyPreset = (preset: ShockPreset) => {
     if (preset === "zero") {
       setIncomeStopMonths(ZERO_INPUT.income_stop_months);
       setOneOffYuan(0);
@@ -278,48 +283,48 @@ export default function ShockRunwayPage() {
             : "缓冲尚可";
 
   const isZeroShock = incomeStopMonths === 0 && oneOffYuan === 0 && fixedCostPct === 0;
+  const activePreset: ShockPreset | "" =
+    isZeroShock && cutCategories.length === 0
+      ? "zero"
+      : incomeStopMonths === 6 && oneOffYuan === 0 && fixedCostPct === 0
+        ? "stop6"
+        : incomeStopMonths === 6 && oneOffYuan === 50000 && fixedCostPct === 15
+          ? "severe"
+          : "";
 
   return (
     <div className="flex flex-col gap-4" data-testid="shock-runway-page">
-      {/* 顶部精简预设行（唯一 h1 与演示胶囊收敛在 App 顶栏，确保 1100px 窄屏首屏看见滑杆与 24 月走势图） */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-2.5">
-        <h2 className="text-sm font-semibold text-foreground">场景预设</h2>
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant={isZeroShock && cutCategories.length === 0 ? "secondary" : "outline"}
-            onClick={() => applyPreset("zero")}
-            data-testid="preset-zero"
-          >
-            零冲击
-          </Button>
-          <Button
-            size="sm"
-            variant={incomeStopMonths === 6 && oneOffYuan === 0 && fixedCostPct === 0 ? "secondary" : "outline"}
-            onClick={() => applyPreset("stop6")}
-            data-testid="preset-stop6"
-          >
-            收入中断 6 月
-          </Button>
-          <Button
-            size="sm"
-            variant={incomeStopMonths === 6 && oneOffYuan === 50000 && fixedCostPct === 15 ? "secondary" : "outline"}
-            onClick={() => applyPreset("severe")}
-            data-testid="preset-severe"
-          >
-            断收 6 月 + 5 万冲击
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            onClick={() => applyPreset("zero")}
-            aria-label="重置全部参数"
-          >
-            <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden />
-            重置
-          </Button>
-        </div>
-      </div>
+      {/* 顶部精简预设行（唯一 h1 与演示胶囊收敛在 App 顶栏，确保 1100px 窄屏首屏看见滑杆与 24 月走势图）：
+          三个预设互斥 → macOS 分段控件；参数被手动拖离任一预设时不高亮任何一段，「重置」独立为幽灵按钮 */}
+      <PageToolbar
+        lead={<h2 className="text-sm font-semibold text-foreground">场景预设</h2>}
+        actions={
+          <>
+            <ToggleGroup
+              type="single"
+              size="sm"
+              variant="segmented"
+              value={activePreset}
+              onValueChange={(v) => v && applyPreset(v as ShockPreset)}
+              aria-label="场景预设"
+            >
+              <ToggleGroupItem value="zero" data-testid="preset-zero">
+                零冲击
+              </ToggleGroupItem>
+              <ToggleGroupItem value="stop6" data-testid="preset-stop6">
+                收入中断 6 月
+              </ToggleGroupItem>
+              <ToggleGroupItem value="severe" data-testid="preset-severe">
+                断收 6 月 + 5 万冲击
+              </ToggleGroupItem>
+            </ToggleGroup>
+            <Button size="sm" variant="ghost" onClick={() => applyPreset("zero")} aria-label="重置全部参数">
+              <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden />
+              重置
+            </Button>
+          </>
+        }
+      />
 
       {/* 四项核心 KPI：统一发丝线容器（p-4），消除卡片墙并在首屏保留滑杆与走势图 */}
       <KpiStrip columns={4} aria-live="polite" aria-atomic="false" data-testid="shock-kpi-strip">

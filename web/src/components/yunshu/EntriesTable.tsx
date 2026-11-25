@@ -171,11 +171,11 @@ export function EntriesTable({ rows, pageSize = 12 }: { rows: EntryRow[]; pageSi
           <Search className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground" strokeWidth={1.75} aria-hidden />
           <Input value={globalFilter} onChange={(e) => setGlobalFilter(e.target.value)} placeholder="搜商户、分类或金额（如 21.5）" className="h-8 pl-8" aria-label="搜索流水" />
         </div>
-        <ToggleGroup type="single" size="sm" variant="outline" value={status} onValueChange={(v) => v && setStatus(v)} aria-label="按状态筛选">
-          <ToggleGroupItem value="all" aria-label={`全部 ${rows.length} 笔`}><List className="size-4" strokeWidth={1.75} aria-hidden />全部</ToggleGroupItem>
-          <ToggleGroupItem value="confirmed" aria-label={`已确认 ${counts.confirmed ?? 0} 笔`}><CircleCheck className="size-4" strokeWidth={1.75} aria-hidden />已确认</ToggleGroupItem>
-          <ToggleGroupItem value="pending" aria-label={`待确认 ${counts.pending ?? 0} 笔`}><ClockAlert className="size-4" strokeWidth={1.75} aria-hidden />待确认{counts.pending ? <span className="num text-xs text-warning">{counts.pending}</span> : null}</ToggleGroupItem>
-          <ToggleGroupItem value="excluded" aria-label={`不计入 ${counts.excluded ?? 0} 笔`}><Ban className="size-4" strokeWidth={1.75} aria-hidden />不计入</ToggleGroupItem>
+        <ToggleGroup type="single" size="sm" variant="segmented" value={status} onValueChange={(v) => v && setStatus(v)} aria-label="按状态筛选">
+          <ToggleGroupItem value="all" aria-label={`全部 ${rows.length} 笔`}><List className="size-3.5" strokeWidth={1.75} aria-hidden />全部</ToggleGroupItem>
+          <ToggleGroupItem value="confirmed" aria-label={`已确认 ${counts.confirmed ?? 0} 笔`}><CircleCheck className="size-3.5" strokeWidth={1.75} aria-hidden />已确认</ToggleGroupItem>
+          <ToggleGroupItem value="pending" aria-label={`待确认 ${counts.pending ?? 0} 笔`}><ClockAlert className="size-3.5" strokeWidth={1.75} aria-hidden />待确认{counts.pending ? <span className="num text-xs text-warning">{counts.pending}</span> : null}</ToggleGroupItem>
+          <ToggleGroupItem value="excluded" aria-label={`不计入 ${counts.excluded ?? 0} 笔`}><Ban className="size-3.5" strokeWidth={1.75} aria-hidden />不计入</ToggleGroupItem>
         </ToggleGroup>
         <Button size="sm" variant={grouping.length ? "secondary" : "outline"} onClick={() => setGrouping((g) => (g.length ? [] : ["category_name"]))} aria-pressed={grouping.length > 0}>
           <Layers className="size-4" strokeWidth={1.75} aria-hidden />

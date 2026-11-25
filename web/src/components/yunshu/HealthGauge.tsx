@@ -101,7 +101,7 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
         {points.map((p) => {
           const t = TIER[p.tier];
           return (
-            <div key={p.label} className="rounded-lg border px-2.5 py-2">
+            <div key={p.label} className="rounded-lg bg-muted px-3 py-2">
               <div className="text-xs text-muted-foreground">
                 {p.label}
                 {p.date && <span className="num ml-1">{p.date.slice(0, 7)}</span>}

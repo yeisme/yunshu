@@ -5,6 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
@@ -283,7 +284,7 @@ function KpiStrip({
 
   return (
     <div
-      className="border-y border-border/80"
+      className="border-b border-border/80"
       data-testid="today-kpi-strip"
       aria-describedby={state !== "complete" ? "today-coverage-summary" : undefined}
     >
@@ -735,29 +736,33 @@ function TodayToolbar({
   onCreateEntry: () => void;
 }) {
   return (
-    <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/80 pb-3">
-      <span className="num text-xs text-muted-foreground">
-        {asOf ? `截至 ${mmdd(asOf)} ${timeHM(asOf)} · ${timezone ?? "Asia/Shanghai"}` : "本地账本"}
-      </span>
-      <div className="flex items-center gap-2">
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          onClick={() => {
-            sessionStorage.setItem("yunshu.openImport", "1");
-            location.hash = "/ledger";
-          }}
-        >
-          <FileUp className="size-4" aria-hidden="true" />
-          导入 CSV
-        </Button>
-        <Button type="button" size="sm" onClick={onCreateEntry} data-testid="today-create-entry-btn">
-          <Wallet className="size-4" aria-hidden="true" />
-          记一笔
-        </Button>
-      </div>
-    </div>
+    <PageToolbar
+      lead={
+        <span className="num">
+          {asOf ? `截至 ${mmdd(asOf)} ${timeHM(asOf)} · ${timezone ?? "Asia/Shanghai"}` : "本地账本"}
+        </span>
+      }
+      actions={
+        <>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              sessionStorage.setItem("yunshu.openImport", "1");
+              location.hash = "/ledger";
+            }}
+          >
+            <FileUp className="size-4" aria-hidden="true" />
+            导入 CSV
+          </Button>
+          <Button type="button" size="sm" onClick={onCreateEntry} data-testid="today-create-entry-btn">
+            <Wallet className="size-4" aria-hidden="true" />
+            记一笔
+          </Button>
+        </>
+      }
+    />
   );
 }
 

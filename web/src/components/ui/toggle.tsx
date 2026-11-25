@@ -12,6 +12,8 @@ const toggleVariants = cva(
       variant: {
         default: "bg-transparent",
         outline: "border border-input bg-transparent shadow-xs hover:bg-muted",
+        // macOS 分段控件：只在 ToggleGroup 内使用，轨道与选中凸起片的样式由 toggle-group 统一下发
+        segmented: "bg-transparent",
       },
       size: {
         default:
