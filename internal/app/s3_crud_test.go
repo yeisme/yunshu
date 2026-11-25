@@ -11,7 +11,6 @@ import (
 )
 
 func int64p(v int64) *int64 { return &v }
-func intp(v int) *int       { return &v }
 
 // 1. 订阅：新增（含未知价格为 null 不变 0）、编辑、暂停（C03 suspected_stopped）、退订（记录仍在，不物理删除）。
 func TestSubscriptionLifecycleAndPreserveAfterCancel(t *testing.T) {

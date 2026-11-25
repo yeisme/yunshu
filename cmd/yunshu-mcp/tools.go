@@ -290,26 +290,55 @@ var v1Registry = []registeredTool{
 	},
 }
 
-func v1ToolCatalogForPolicy(policy Policy) []ToolDefinition {
-	out := make([]ToolDefinition, 0, len(v1Registry))
+func allRegisteredTools() []registeredTool {
+	// Order strictly mirrors spec/agent-api.md §3 (16 tools total).
+	byName := map[string]registeredTool{}
 	for _, rt := range v1Registry {
-		lvl := rt.def.Annotations.PermissionLevel
-		if lvl != "R" && lvl != "D" {
-			continue
+		byName[rt.def.Name] = rt
+	}
+	for _, rt := range workflowTools() {
+		byName[rt.def.Name] = rt
+	}
+	order := []string{
+		toolLedgerQuery,
+		toolLedgerDraft,
+		toolLedgerConfirm,
+		toolLedgerReverse,
+		toolSubscriptionsList,
+		toolSubscriptionsDraftChange,
+		toolSubscriptionsConfirmChange,
+		toolAnomaliesList,
+		toolAnomaliesTriageDraft,
+		toolAnomaliesConfirmTriage,
+		toolAmortizationPreview,
+		toolAmortizationDraftApply,
+		toolInvestmentsPositions,
+		toolInvestmentsReconcileDraft,
+		toolReportsGenerate,
+		toolAuditQuery,
+	}
+	out := make([]registeredTool, 0, len(order))
+	for _, name := range order {
+		if rt, ok := byName[name]; ok {
+			out = append(out, rt)
 		}
-		if !policy.AllowedLevels[lvl] {
-			continue
+	}
+	return out
+}
+
+func toolCatalogForPolicy(policy Policy) []ToolDefinition {
+	all := allRegisteredTools()
+	out := make([]ToolDefinition, 0, len(all))
+	for _, rt := range all {
+		if ok, _ := policy.AuthorizeTool(rt); ok {
+			out = append(out, rt.def)
 		}
-		if rt.ownerOnly && policy.Role != "owner" {
-			continue
-		}
-		out = append(out, rt.def)
 	}
 	return out
 }
 
 func lookupTool(name string) (registeredTool, bool) {
-	for _, rt := range v1Registry {
+	for _, rt := range allRegisteredTools() {
 		if rt.def.Name == name {
 			return rt, true
 		}
@@ -317,13 +346,47 @@ func lookupTool(name string) (registeredTool, bool) {
 	return registeredTool{}, false
 }
 
+type mcpError struct {
+	Code      string            `json:"code"`
+	Message   string            `json:"message"`
+	Retryable bool              `json:"retryable"`
+	Details   map[string]string `json:"details,omitempty"`
+}
+
+type mcpErrorEnvelope struct {
+	RequestID string         `json:"request_id"`
+	State     string         `json:"state"`
+	Data      any            `json:"data"`
+	AsOf      string         `json:"as_of"`
+	Timezone  string         `json:"timezone"`
+	DataScope string         `json:"data_scope"`
+	Coverage  model.Coverage `json:"coverage"`
+	Formula   string         `json:"formula"`
+	Refs      []string       `json:"refs"`
+	Warnings  []string       `json:"warnings"`
+	Error     *mcpError      `json:"error"`
+}
+
 func (s *Server) errorToolResult(asOf time.Time, scope, formula string, err error) callToolResult {
 	ae := app.MapError(err)
-	env := model.ErrorEnvelope[any](asOf, scope, formula, model.Error{
-		Code:      ae.Code,
-		Message:   ae.Message,
-		Retryable: ae.Retryable,
-	})
+	env := mcpErrorEnvelope{
+		RequestID: model.NewRequestID(),
+		State:     model.StateError,
+		Data:      nil,
+		AsOf:      asOf.In(model.Shanghai).Format(time.RFC3339Nano),
+		Timezone:  model.Shanghai.String(),
+		DataScope: scope,
+		Coverage:  model.EmptyCoverage(),
+		Formula:   formula,
+		Refs:      []string{},
+		Warnings:  []string{},
+		Error: &mcpError{
+			Code:      ae.Code,
+			Message:   ae.Message,
+			Retryable: ae.Retryable,
+			Details:   ae.Details,
+		},
+	}
 	return s.packEnvelopeResult(env, true)
 }
 
@@ -360,26 +423,18 @@ func (s *Server) dispatchTool(ctx context.Context, name string, rawArgs json.Raw
 	rt, ok := lookupTool(name)
 	if !ok {
 		if strings.HasPrefix(name, "yunshu.") {
-			return s.errorToolResult(asOf, "mcp.dispatch; tool="+name, "mcp-v1",
-				app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("工具 %s 未在 MCP v1 开放或属于需人工确认的高风险操作", name)))
+			return s.errorToolResult(asOf, "mcp.dispatch; tool="+name, "mcp-v2",
+				app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("工具 %s 未在 MCP 能力目录中开放或不允许直接调用", name)))
 		}
-		return s.errorToolResult(asOf, "mcp.dispatch; tool="+name, "mcp-v1",
+		return s.errorToolResult(asOf, "mcp.dispatch; tool="+name, "mcp-v2",
 			app.NewError(app.CodeNotFound, false, fmt.Sprintf("未知工具: %s", name)))
 	}
 
-	// Enforce server-side policy unconditionally (never trust client hints or prompt text).
-	level := rt.def.Annotations.PermissionLevel
-	if level != "R" && level != "D" {
-		return s.errorToolResult(asOf, "mcp.authz; tool="+name, "mcp-v1",
-			app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("权限级别 %s 不允许通过 MCP v1 执行", level)))
-	}
-	if !s.policy.AllowedLevels[level] {
-		return s.errorToolResult(asOf, "mcp.authz; tool="+name, "mcp-v1",
-			app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("当前会话 scope 不包含 %s 级权限，拒绝调用 %s", level, name)))
-	}
-	if rt.ownerOnly && s.policy.Role != "owner" {
-		return s.errorToolResult(asOf, "mcp.authz; tool="+name, "mcp-v1",
-			app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("工具 %s 仅限 owner 角色调用（当前角色: %s）", name, s.policy.Role)))
+	// Enforce server-side 4-way permission intersection unconditionally
+	// (Role ∩ TokenScope ∩ ResourceScope ∩ ActionRisk; never trust client declarations).
+	if allowed, reason := s.policy.AuthorizeTool(rt); !allowed {
+		return s.errorToolResult(asOf, "mcp.authz; tool="+name, "mcp-v2",
+			app.NewError(app.CodePermissionDenied, false, reason))
 	}
 
 	return rt.handler(ctx, s, rawArgs)
@@ -492,10 +547,15 @@ func handleLedgerQuery(ctx context.Context, s *Server, rawArgs json.RawMessage) 
 		return s.errorToolResult(asOf, "ledger.query", ledger.Formula, err)
 	}
 
+	effectiveAccounts, err := s.intersectAccountScope(args.AccountIDs)
+	if err != nil {
+		return s.errorToolResult(asOf, "ledger.query", ledger.Formula, err)
+	}
+
 	res, err := s.app.QueryEntries(ctx, app.EntryQuery{
 		From:           args.From,
 		To:             args.To,
-		AccountIDs:     args.AccountIDs,
+		AccountIDs:     effectiveAccounts,
 		CategoryIDs:    args.CategoryIDs,
 		Status:         args.Status,
 		Keyword:        args.Keyword,
@@ -572,6 +632,7 @@ type draftConfirmationRequirement struct {
 	PermissionLevel  string `json:"permission_level"`
 	ExpectedRevision int    `json:"expected_revision"`
 	EntryPoint       string `json:"entry_point"`
+	CLICommand       string `json:"cli_command,omitempty"`
 	Reason           string `json:"reason"`
 }
 
@@ -647,6 +708,15 @@ func handleLedgerDraft(ctx context.Context, s *Server, rawArgs json.RawMessage) 
 		evidenceRefs = append(evidenceRefs, sr)
 	}
 
+	targetAccount := strings.TrimSpace(args.AccountID)
+	if targetAccount == "" {
+		targetAccount = "acct_manual_" + strings.ToLower(currency)
+	}
+	if !s.policy.ResourceScope.AllowsAccount(targetAccount) {
+		return s.errorToolResult(asOf, scope, formula,
+			app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("当前会话资源范围不包含账户 %s，拒绝写入草稿", targetAccount)))
+	}
+
 	// Server forces ActorType="agent", ActorID=policy.ActorID, Entrypoint="mcp", Status="pending".
 	// Untrusted text fields (merchant, note) can never elevate status or permission.
 	res, err := s.app.RecordEntry(ctx, app.WriteRequest{
@@ -680,6 +750,7 @@ func handleLedgerDraft(ctx context.Context, s *Server, rawArgs json.RawMessage) 
 		warnings = append(warnings, "idempotent_replay=true：复用既有草稿，未重复落库")
 	}
 
+	confirmInfo := app.BuildConfirmationEntryInfo(app.ActionConfirmLedger, res.EntryID, res.Revision)
 	data := ledgerDraftData{
 		DraftID: res.EntryID,
 		Entry:   projectLedgerEntry(res.Entry, nil, true),
@@ -700,8 +771,9 @@ func handleLedgerDraft(ctx context.Context, s *Server, rawArgs json.RawMessage) 
 			Required:         true,
 			PermissionLevel:  "C",
 			ExpectedRevision: res.Revision,
-			EntryPoint:       "ui://ledger/pending/" + res.EntryID,
-			Reason:           "MCP v1 仅允许创建 pending 草稿；需由主人在云枢本地 UI 或本地 CLI 完成人工确认后才计入已确认账目",
+			EntryPoint:       confirmInfo.UIURI,
+			CLICommand:       confirmInfo.CLICommand,
+			Reason:           confirmInfo.Instructions,
 		},
 		Receipt: draftReceipt{
 			AuditID:          res.AuditID,
@@ -794,6 +866,12 @@ func handleSubscriptionsList(ctx context.Context, s *Server, rawArgs json.RawMes
 	refs := make([]string, 0, len(res.Items))
 	unknownPriceCount := 0
 	for _, sub := range res.Items {
+		if !s.policy.ResourceScope.AllowsSubscription(sub.SubscriptionID) {
+			continue
+		}
+		if sub.AccountID != nil && !s.policy.ResourceScope.AllowsAccount(*sub.AccountID) {
+			continue
+		}
 		items = append(items, projectSubscription(sub))
 		refs = append(refs, sub.SubscriptionID)
 		if sub.PriceMinor == nil {
@@ -801,6 +879,10 @@ func handleSubscriptionsList(ctx context.Context, s *Server, rawArgs json.RawMes
 		}
 	}
 
+	total := res.Total
+	if len(s.policy.ResourceScope.SubscriptionIDs) > 0 || len(s.policy.ResourceScope.AccountIDs) > 0 {
+		total = len(items)
+	}
 	statusLabel := args.Status
 	if strings.TrimSpace(statusLabel) == "" {
 		statusLabel = "all"
@@ -808,7 +890,7 @@ func handleSubscriptionsList(ctx context.Context, s *Server, rawArgs json.RawMes
 	scope := fmt.Sprintf("subscriptions.list; status=%s; renews_before=%s", statusLabel, emptyDash(args.RenewsBefore))
 	state := model.StateComplete
 	warnings := []string{}
-	if res.Total == 0 {
+	if total == 0 {
 		state = model.StateEmpty
 	} else if unknownPriceCount > 0 {
 		warnings = append(warnings, fmt.Sprintf("有 %d 条订阅价格未知（price_minor=null，不代表 0）", unknownPriceCount))
@@ -816,7 +898,7 @@ func handleSubscriptionsList(ctx context.Context, s *Server, rawArgs json.RawMes
 
 	data := subscriptionsListData{
 		Items:      items,
-		Total:      res.Total,
+		Total:      total,
 		NextCursor: res.NextCursor,
 	}
 	env := makeSuccessEnvelope(res.AsOf, state, scope, formula, res.Coverage, &data, refs, warnings)

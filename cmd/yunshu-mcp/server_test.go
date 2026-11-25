@@ -130,7 +130,7 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		t.Fatalf("ping error: %+v", pingResp.Error)
 	}
 
-	// 4. tools/list: strictly 5 v1 tools, Draft 2020-12 schema, zero C-level tools.
+	// 4. tools/list: full 16-tool spec §3 catalog, Draft 2020-12 schema, all annotations published.
 	listResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	if listResp.Error != nil {
 		t.Fatalf("tools/list error: %+v", listResp.Error)
@@ -142,11 +142,22 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 	}
 
 	wantTools := map[string]string{
-		toolLedgerQuery:       "R",
-		toolLedgerDraft:       "D",
-		toolSubscriptionsList: "R",
-		toolReportsGenerate:   "R",
-		toolAuditQuery:        "R",
+		toolLedgerQuery:                "R",
+		toolLedgerDraft:                "D",
+		toolLedgerConfirm:              "C",
+		toolLedgerReverse:              "C",
+		toolSubscriptionsList:          "R",
+		toolSubscriptionsDraftChange:   "D",
+		toolSubscriptionsConfirmChange: "C",
+		toolAnomaliesList:              "R",
+		toolAnomaliesTriageDraft:       "D",
+		toolAnomaliesConfirmTriage:     "C",
+		toolAmortizationPreview:        "R",
+		toolAmortizationDraftApply:     "D",
+		toolInvestmentsPositions:       "R",
+		toolInvestmentsReconcileDraft:  "D",
+		toolReportsGenerate:            "R",
+		toolAuditQuery:                 "R",
 	}
 	if len(tlr.Tools) != len(wantTools) {
 		t.Fatalf("tools/list count = %d, want %d", len(tlr.Tools), len(wantTools))
@@ -154,13 +165,10 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 	for _, tool := range tlr.Tools {
 		wantLevel, ok := wantTools[tool.Name]
 		if !ok {
-			t.Fatalf("unexpected tool in v1 catalog: %s", tool.Name)
+			t.Fatalf("unexpected tool in catalog: %s", tool.Name)
 		}
 		if tool.Annotations.PermissionLevel != wantLevel {
 			t.Fatalf("tool %s permission_level = %q, want %q", tool.Name, tool.Annotations.PermissionLevel, wantLevel)
-		}
-		if tool.Annotations.PermissionLevel == "C" {
-			t.Fatalf("C-level tool must never appear in v1 catalog: %s", tool.Name)
 		}
 		if tool.InputSchema["$schema"] != jsonSchemaDraft202012 {
 			t.Fatalf("tool %s schema must be Draft 2020-12, got %v", tool.Name, tool.InputSchema["$schema"])
@@ -168,8 +176,11 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		if tool.InputSchema["additionalProperties"] != false {
 			t.Fatalf("tool %s schema must disallow additionalProperties", tool.Name)
 		}
-		if tool.Name == toolLedgerDraft && !tool.Annotations.HumanConfirmation {
-			t.Fatalf("ledger.draft must advertise human_confirmation=true")
+		if (wantLevel == "D" || wantLevel == "C") && !tool.Annotations.HumanConfirmation {
+			t.Fatalf("tool %s (%s) must advertise human_confirmation=true", tool.Name, wantLevel)
+		}
+		if wantLevel == "R" && (!tool.Annotations.ReadOnlyHint || tool.Annotations.DestructiveHint || tool.Annotations.HumanConfirmation) {
+			t.Fatalf("R-level tool %s has invalid hints: %+v", tool.Name, tool.Annotations)
 		}
 	}
 
@@ -528,8 +539,8 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 		t.Fatalf("audit event metadata mismatch: %+v", envAud.Data.Events[0])
 	}
 
-	// Non-owner role ("agent") with R-only scope sees only the 3 allowed R tools in tools/list
-	// and is denied audit.query and ledger.draft server-side.
+	// Non-owner role ("agent") with R-only scope sees only the 6 non-owner R tools in tools/list
+	// and is denied audit.query, D-level, and C-level tools server-side.
 	agentSrv, _, _ := openTestServer(t, Policy{
 		Role:          "agent",
 		AllowedLevels: map[string]bool{"R": true},
@@ -538,8 +549,8 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 	agentList := sendRPC(t, agentSrv, map[string]any{"jsonrpc": "2.0", "id": 411, "method": "tools/list"})
 	rawAgentList, _ := json.Marshal(agentList.Result)
 	var agentTLR toolsListResult
-	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 3 {
-		t.Fatalf("R-only agent tools/list should expose 3 tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
+	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 6 {
+		t.Fatalf("R-only agent tools/list should expose 6 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
 	}
 	deniedAud := sendRPC(t, agentSrv, map[string]any{
 		"jsonrpc": "2.0",
@@ -573,20 +584,31 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 		t.Fatalf("expected YUNSHU_PERMISSION_DENIED for R-only ledger.draft, got %+v", envDeniedDraft.Error)
 	}
 
-	// Policy strictly rejects enabling C-level permissions.
-	if _, err := parseScopes("R,D,C"); err == nil {
-		t.Fatalf("parseScopes must reject C level in MCP v1")
+	// parseScopes accepts R,D,C and rejects unknown levels.
+	if lvls, err := parseScopes("R,D,C"); err != nil || !lvls["R"] || !lvls["D"] || !lvls["C"] {
+		t.Fatalf("parseScopes(R,D,C) failed: lvls=%+v err=%v", lvls, err)
+	}
+	if _, err := parseScopes("R,ADMIN"); err == nil {
+		t.Fatalf("parseScopes must reject unknown level ADMIN")
 	}
 }
 
 func TestCLevelRejectionPromptInjectionAndStorageErrors(t *testing.T) {
-	srv, _, st := openTestServer(t, DefaultLocalPolicy())
+	// R+D policy denies all C-level tools and unknown yunshu.* tools with YUNSHU_PERMISSION_DENIED.
+	rdPolicy := Policy{
+		Role:          "owner",
+		AllowedLevels: map[string]bool{"R": true, "D": true},
+		TransportMode: "local_stdio",
+		ActorID:       "mcp-agent",
+	}
+	srv, _, st := openTestServer(t, rdPolicy)
 
-	// 1. Disallowed C-level / unenabled yunshu.* tools -> YUNSHU_PERMISSION_DENIED.
+	// 1. C-level tools without C scope & unenabled yunshu.* tools -> YUNSHU_PERMISSION_DENIED.
 	for _, blocked := range []string{
-		"yunshu.subscriptions.confirm_change",
-		"yunshu.anomalies.confirm_triage",
-		"yunshu.anomalies.triage_draft",
+		toolLedgerConfirm,
+		toolLedgerReverse,
+		toolSubscriptionsConfirmChange,
+		toolAnomaliesConfirmTriage,
 		"yunshu.ledger.void",
 	} {
 		resp := sendRPC(t, srv, map[string]any{
