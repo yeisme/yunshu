@@ -40,6 +40,24 @@ var completeCache = struct {
 	reports  map[string]app.ReportSnapshot
 }{previews: map[string]app.AmortizationPreviewResult{}, reports: map[string]app.ReportSnapshot{}}
 
+func completePreviewCacheKey(dbPath, previewHash string) string {
+	path := filepath.Clean(dbPath)
+	if abs, err := filepath.Abs(path); err == nil {
+		path = abs
+	}
+	return path + "\x00" + previewHash
+}
+
+func (r *completeRunner) previewCacheKey(previewHash string) string {
+	p := r.dbPath
+	if p == "" {
+		if defaultPath, err := cli.DefaultDBPath(); err == nil {
+			p = defaultPath
+		}
+	}
+	return completePreviewCacheKey(p, previewHash)
+}
+
 func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	remaining, dbPath, jsonOut, err := completeGlobals(args)
 	if err != nil {
@@ -493,14 +511,21 @@ func (r *completeRunner) anomalyList(ctx context.Context, args []string) int {
 }
 
 func (r *completeRunner) findAnomaly(ctx context.Context, a *app.App, id string) (model.EventCase, error) {
-	res, e := a.QueryAnomalies(ctx, app.AnomalyQuery{Status: "all", PageSize: 500})
-	if e != nil {
-		return model.EventCase{}, e
-	}
-	for _, v := range res.Items {
-		if v.CaseID == id {
-			return v, nil
+	var cursor string
+	for {
+		res, e := a.QueryAnomalies(ctx, app.AnomalyQuery{Status: "all", Cursor: cursor, PageSize: 500})
+		if e != nil {
+			return model.EventCase{}, e
 		}
+		for _, v := range res.Items {
+			if v.CaseID == id {
+				return v, nil
+			}
+		}
+		if res.NextCursor == nil || *res.NextCursor == "" {
+			break
+		}
+		cursor = *res.NextCursor
 	}
 	return model.EventCase{}, app.NewError(app.CodeNotFound, false, "找不到异常 "+id)
 }
@@ -646,7 +671,7 @@ func (r *completeRunner) amortizationPreview(ctx context.Context, args []string)
 		return r.fail(e)
 	}
 	completeCache.Lock()
-	completeCache.previews[res.PreviewHash] = res
+	completeCache.previews[r.previewCacheKey(res.PreviewHash)] = res
 	completeCache.Unlock()
 	if r.json {
 		return r.emit(res, "amortization.preview", res.SourceEntryID, res.PreviewHash)
@@ -673,7 +698,7 @@ func (r *completeRunner) amortizationApply(ctx context.Context, args []string) i
 	}
 	if dry || !yes {
 		completeCache.Lock()
-		preview, ok := completeCache.previews[fs.Arg(0)]
+		preview, ok := completeCache.previews[r.previewCacheKey(fs.Arg(0))]
 		completeCache.Unlock()
 		p := map[string]any{"dry_run": true, "action": app.ActionAmortizationDraftApply, "preview_hash": fs.Arg(0)}
 		if ok {
@@ -691,7 +716,7 @@ func (r *completeRunner) amortizationApply(ctx context.Context, args []string) i
 		return cli.ExitOK
 	}
 	completeCache.Lock()
-	preview, ok := completeCache.previews[fs.Arg(0)]
+	preview, ok := completeCache.previews[r.previewCacheKey(fs.Arg(0))]
 	completeCache.Unlock()
 	if !ok {
 		return r.fail(app.NewError(app.CodeNotFound, false, "找不到本进程中的预览，请先运行 amortization preview"))
