@@ -2,18 +2,41 @@
 // 用法：node tools/shoot-pages.mjs [--dark] [--route today] [--out /tmp/pages]
 import { spawn } from 'node:child_process';
 import { mkdirSync } from 'node:fs';
+import { join, resolve } from 'node:path';
 const CHROME = '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome';
-const BASE = process.env.YUNSHU_BASE || 'http://localhost:5173';
+// 默认数据源用 web/dist 的静态构建，而不是 Vite dev server。
+// 2026-11-25：Vite 在依赖图大改后可能尚未预构建完，固定等待 2.2s 会截到空壳（同一脚本同一路由，
+// Vite 出 76KB 空图，dist 出 489KB 完整图）。要拍 dev server 就显式传 YUNSHU_BASE。
+const BASE = process.env.YUNSHU_BASE || null;
 const sleep = ms => new Promise(r => setTimeout(r, ms));
 const args = process.argv.slice(2);
 const dark = args.includes('--dark');
 const only = args.includes('--route') ? args[args.indexOf('--route') + 1] : null;
 const outDir = args.includes('--out') ? args[args.indexOf('--out') + 1] : '/tmp/pages';
-const ROUTES = [['today','今日'],['ledger','账本'],['goals','目标'],['balance','资产负债'],['subs','订阅'],['settings','设置']];
+const DIST_DIR = join(resolve(import.meta.dirname, '..'), 'dist');
+const ROUTES = [['today','今日'],['ledger','账本'],['goals','目标'],['ventures','事业'],['balance','资产负债'],['shock','压力测试'],['subs','订阅'],['categories','分类'],['settings','设置']];
 const port = 9400 + Math.floor(Math.random() * 400);
 const prof = '/tmp/yunshu-shot-' + port;
 mkdirSync(outDir, { recursive: true });
 
+// 静态 dist 服务：仅当未指定 YUNSHU_BASE 时启用
+let distSrv = null;
+let base = BASE;
+if (!base) {
+  const { createServer } = await import('node:http');
+  const { existsSync, readFileSync } = await import('node:fs');
+  const MIME = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.json': 'application/json', '.svg': 'image/svg+xml', '.png': 'image/png', '.woff2': 'font/woff2' };
+  distSrv = createServer((req, res) => {
+    let p = decodeURIComponent(req.url.split('?')[0]); if (p === '/') p = '/index.html';
+    const f = join(DIST_DIR, p);
+    if (!existsSync(f)) { res.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); return res.end(readFileSync(join(DIST_DIR, 'index.html'))); }
+    res.writeHead(200, { 'content-type': MIME[f.slice(f.lastIndexOf('.'))] || 'application/octet-stream' });
+    res.end(readFileSync(f));
+  });
+  await new Promise(r => distSrv.listen(0, '127.0.0.1', r));
+  base = 'http://127.0.0.1:' + distSrv.address().port;
+  console.log('数据源: web/dist 静态构建 ->', base, '（要拍 dev server 请传 YUNSHU_BASE）');
+}
 const chrome = spawn(CHROME, ['--headless=new','--remote-debugging-port='+port,'--user-data-dir='+prof,'--no-first-run','--no-default-browser-check','--hide-scrollbars','--force-color-profile=srgb','about:blank'], { stdio: 'ignore' });
 let wsUrl;
 for (let i = 0; i < 80 && !wsUrl; i++) { try { wsUrl = (await (await fetch('http://127.0.0.1:'+port+'/json/version')).json()).webSocketDebuggerUrl; } catch { await sleep(150); } }
@@ -36,7 +59,7 @@ for (const [route, label] of list) {
   await cmd('Runtime.enable'); await cmd('Page.enable');
   await cmd('Emulation.setDeviceMetricsOverride', { width: 1440, height: 900, deviceScaleFactor: 2, mobile: false });
   await cmd('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value: dark ? 'dark' : 'light' }] });
-  await cmd('Page.navigate', { url: BASE + '/#/' + route });
+  await cmd('Page.navigate', { url: base + '/#/' + route });
   await sleep(2200);
   const ev = async expr => (await cmd('Runtime.evaluate', { expression: expr, awaitPromise: true, returnByValue: true })).result.value;
   const text = await ev('document.body.innerText.slice(0,200)').catch(() => '');
@@ -50,4 +73,5 @@ for (const [route, label] of list) {
   listeners.splice(listeners.indexOf(onMsg), 1);
 }
 console.log(failed ? `FAILED_ROUTES=${failed}` : 'ALL_ROUTES_OK');
+if (distSrv) distSrv.close();
 ws.close(); chrome.kill();
