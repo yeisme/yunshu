@@ -320,7 +320,7 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
                 {expanded ? "口径六条" : "口径六条 · 点此展开"}
               </span>
               <span
-                className="num truncate text-xs font-normal text-muted-foreground"
+                className="num truncate text-xs font-normal text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal"
                 data-testid="policy-collapsed-summary"
               >
                 {expanded
@@ -535,7 +535,7 @@ export function AppearanceSection({
           <div
             role="radiogroup"
             aria-labelledby="settings-theme-label"
-            className="grid max-w-[468px] grid-cols-3 gap-3"
+            className="grid max-w-[468px] grid-cols-3 gap-3 max-md:gap-2"
             data-testid="theme-preview-group"
           >
             {THEME_OPTIONS.map((opt, idx) => {
@@ -552,7 +552,7 @@ export function AppearanceSection({
                   onClick={() => handleThemeSelect(opt.key)}
                   onKeyDown={(e) => handleThemeKeyDown(e, idx)}
                   className={cn(
-                    "group flex min-h-11 flex-col gap-2 rounded-lg border p-2 text-left transition-colors",
+                    "group flex min-h-11 flex-col gap-2 rounded-lg border p-2 text-left transition-colors max-md:p-1.5",
                     selected
                       ? "border-ring bg-muted/40 ring-1 ring-ring"
                       : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
@@ -560,7 +560,7 @@ export function AppearanceSection({
                 >
                   <ThemeMiniPreview mode={opt.key} hostDark={resolved === "dark"} />
                   <span className="flex items-center justify-between gap-1 px-0.5">
-                    <span className="flex items-center gap-1.5 text-xs font-medium text-foreground">
+                    <span className="flex items-center gap-1.5 text-xs font-medium text-foreground max-md:gap-1 max-md:whitespace-nowrap">
                       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                       {opt.label}
                     </span>

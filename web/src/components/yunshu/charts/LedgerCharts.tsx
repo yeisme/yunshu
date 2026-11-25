@@ -3,6 +3,7 @@ import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import type { LedgerDay, MerchantCompare } from "@/lib/derive/ledger";
 import { money, moneyCompact, mmdd } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
@@ -276,6 +277,8 @@ export function MerchantCompareBars({
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  // 手机（< 768px）按视口宽度换行结构：商户名 + 金额一行、条形整行宽一行（不再把条形挤进两个文字列之间的 ~90px）
+  const isMobile = useIsMobile();
 
   const buildPayload = (r: MerchantCompare): ChartDrilldownPayload<MerchantCompare> => {
     const delta = r.prev_minor == null ? null : r.now_minor - r.prev_minor;
@@ -363,6 +366,51 @@ export function MerchantCompareBars({
       <ul className="flex flex-col gap-2">
         {rows.map((r, idx) => {
           const delta = r.prev_minor == null ? null : r.now_minor - r.prev_minor;
+          if (isMobile) {
+            // 右列定宽 6rem：每行条形区一样宽，条长才能跨行比较
+            return (
+              <li key={r.merchant}>
+                <button
+                  type="button"
+                  className="grid min-h-14 w-full grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 gap-y-1.5 rounded-md px-1.5 py-2 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  onClick={() => drill.triggerAt(idx, buildPayload(r))}
+                  aria-label={`${r.merchant}，本期 ${money(r.now_minor)}${r.prev_minor != null ? `，上期 ${money(r.prev_minor)}` : ""}，查看明细`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
+                    <span className="truncate text-sm">{r.merchant}</span>
+                  </span>
+                  <span className="num text-right text-sm font-medium whitespace-nowrap">{money(r.now_minor)}</span>
+                  <span className="flex flex-col gap-1" title={`本期 ${money(r.now_minor)}${r.prev_minor == null ? "" : ` · 上期 ${money(r.prev_minor)}`}`}>
+                    <span
+                      className="h-2.5 rounded-full"
+                      style={{
+                        width: `${Math.max(1.5, (r.now_minor / maxScaledMinor) * 100)}%`,
+                        backgroundColor: t.series1Safe,
+                      }}
+                    />
+                    {r.prev_minor != null && (
+                      <span
+                        className="h-1 rounded-full"
+                        style={{
+                          width: `${Math.max(r.prev_minor ? 1.5 : 0, (r.prev_minor / maxScaledMinor) * 100)}%`,
+                          backgroundColor: t.series2Safe,
+                        }}
+                      />
+                    )}
+                  </span>
+                  <span
+                    className={cn(
+                      "num text-right text-xs whitespace-nowrap",
+                      delta == null ? "text-muted-foreground" : delta > 0 ? "text-negative" : delta < 0 ? "text-positive" : "text-muted-foreground",
+                    )}
+                  >
+                    {delta == null ? (prevCovered ? "—" : "上期无覆盖") : delta === 0 ? "持平" : `${delta > 0 ? "多" : "少"} ${money(Math.abs(delta))}`}
+                  </span>
+                </button>
+              </li>
+            );
+          }
           return (
             <li key={r.merchant}>
               <button
@@ -413,21 +461,32 @@ export function MerchantCompareBars({
         })}
       </ul>
       {/* 底部金额刻度尺 */}
-      <div
-        className={cn(
-          "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
-          compact ? "grid-cols-[minmax(0,6.5rem)_1fr_auto]" : "grid-cols-[minmax(0,8rem)_1fr_auto]",
-        )}
-        aria-hidden="true"
-      >
-        <span />
-        <div className="num flex justify-between border-t border-border/60 pt-1">
-          <span>{formatChartMoneyAxis(0)}</span>
-          <span>{formatChartMoneyAxis(maxScaledMinor / 2)}</span>
-          <span>{formatChartMoneyAxis(maxScaledMinor)}</span>
+      {isMobile ? (
+        <div className="grid grid-cols-[minmax(0,1fr)_6rem] items-center gap-x-3 px-1.5 text-[11px] text-muted-foreground" aria-hidden="true">
+          <div className="num flex justify-between border-t border-border/60 pt-1">
+            <span>{formatChartMoneyAxis(0)}</span>
+            <span>{formatChartMoneyAxis(maxScaledMinor / 2)}</span>
+            <span>{formatChartMoneyAxis(maxScaledMinor)}</span>
+          </div>
+          <span />
         </div>
-        <span className="min-w-22" />
-      </div>
+      ) : (
+        <div
+          className={cn(
+            "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
+            compact ? "grid-cols-[minmax(0,6.5rem)_1fr_auto]" : "grid-cols-[minmax(0,8rem)_1fr_auto]",
+          )}
+          aria-hidden="true"
+        >
+          <span />
+          <div className="num flex justify-between border-t border-border/60 pt-1">
+            <span>{formatChartMoneyAxis(0)}</span>
+            <span>{formatChartMoneyAxis(maxScaledMinor / 2)}</span>
+            <span>{formatChartMoneyAxis(maxScaledMinor)}</span>
+          </div>
+          <span className="min-w-22" />
+        </div>
+      )}
       {drill.sheetElement}
     </div>
   );

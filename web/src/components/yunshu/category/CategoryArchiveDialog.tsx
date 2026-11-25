@@ -103,7 +103,8 @@ export function CategoryArchiveDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
-      <DialogContent size="sm" preventOutsideClose data-testid="category-archive-dialog">
+      {/* 窄屏：面板底部内边距让给吸底操作条（操作条自带 24px + 安全区），否则按钮下方会多出一条空白 */}
+      <DialogContent size="sm" preventOutsideClose data-testid="category-archive-dialog" className="max-sm:pb-0">
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             <EyeOff className="size-4 text-warning" aria-hidden="true" />
@@ -187,8 +188,16 @@ export function CategoryArchiveDialog({
           </div>
         )}
 
-        <DialogFooter>
-          <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>
+        {/* 窄屏：面板内容超高时整体滚动，操作条吸底、左右铺满面板边缘（抵消 p-6），取消在左、确认在右 */}
+        <DialogFooter className="max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:-mx-6 max-sm:flex-row max-sm:border-t max-sm:border-border max-sm:bg-popover max-sm:px-6 max-sm:pt-3 max-sm:pb-[max(1.5rem,env(safe-area-inset-bottom))]">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy}
+            onClick={onClose}
+            className="max-sm:h-10 max-sm:flex-1"
+          >
             取消
           </Button>
           <Button
@@ -197,6 +206,7 @@ export function CategoryArchiveDialog({
             disabled={!category || busy}
             aria-busy={busy}
             data-testid="category-archive-confirm-btn"
+            className="max-sm:h-10 max-sm:flex-1"
             onClick={() => void handleConfirm()}
           >
             {busy ? (

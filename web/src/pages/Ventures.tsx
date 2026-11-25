@@ -393,7 +393,7 @@ export default function VenturesPage() {
             : "把订阅、设备摊销与账目按显式比例（share_bp）挂到具体事业，独立核算投入与回报。"
         }
         actions={
-          <Button type="button" size="sm" onClick={() => openCreateDialog(null)} data-testid="ventures-create-btn">
+          <Button type="button" size="sm" className="max-md:h-10" onClick={() => openCreateDialog(null)} data-testid="ventures-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             新建事业
           </Button>
@@ -566,7 +566,7 @@ function VenturesEmptyGuide({
   onCreatePreset: (preset: VentureStarterPreset) => void;
 }) {
   return (
-    <Card className="p-6" data-testid="ventures-empty-state">
+    <Card className="p-6 max-md:p-4" data-testid="ventures-empty-state">
       <div className="flex flex-col gap-6" role="status">
         <div className="flex flex-wrap items-start justify-between gap-4 border-b pb-5">
           <div className="flex max-w-2xl items-start gap-3.5">
@@ -588,7 +588,7 @@ function VenturesEmptyGuide({
               )}
             </div>
           </div>
-          <Button type="button" size="sm" onClick={onCreateBlank} data-testid="empty-create-venture-btn">
+          <Button type="button" size="sm" className="max-md:h-10 max-md:w-full" onClick={onCreateBlank} data-testid="empty-create-venture-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             新建第一个事业
           </Button>
@@ -621,6 +621,7 @@ function VenturesEmptyGuide({
                     type="button"
                     size="sm"
                     variant="outline"
+                    className="max-md:h-10"
                     data-testid={`empty-preset-${preset.id}`}
                     onClick={() => onCreatePreset(preset)}
                   >
@@ -677,7 +678,7 @@ function VentureCard({
             <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <span className="flex min-w-0 flex-col">
-            <span className="truncate">{venture.name}</span>
+            <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{venture.name}</span>
             <span className="text-xs font-normal text-muted-foreground">
               {VENTURE_KIND_LABEL[venture.kind]} · 始于 {venture.started_on}
             </span>
@@ -702,6 +703,7 @@ function VentureCard({
                 type="button"
                 size="xs"
                 variant="ghost"
+                className="max-md:size-10 max-md:px-0"
                 aria-label={`操作事业 ${venture.name}`}
                 data-testid={`venture-card-actions-${venture.venture_id}`}
               >

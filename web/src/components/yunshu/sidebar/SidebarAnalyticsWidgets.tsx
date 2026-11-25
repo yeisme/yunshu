@@ -17,6 +17,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { pickResponsiveIndices } from "@/components/yunshu/charts/shared";
 import { mmdd, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { resolveCategoryIcon } from "@/lib/categories";
 import type {
@@ -81,7 +82,8 @@ export function SidebarMetricStrip({ items, className, ariaLabel = "核心指标
           <div key={item.id ?? `${item.label}-${idx}`} className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
             <span className="flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
               {Icon && <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
-              <span className="truncate">{item.label}</span>
+              {/* 窄屏三格各只有 ~100px：标签与注脚允许折行（平衡换行），不再截成「平均每 19 天 1 …」 */}
+              <span className="truncate max-md:whitespace-normal max-md:text-balance">{item.label}</span>
             </span>
             <span
               className={cn(
@@ -95,7 +97,7 @@ export function SidebarMetricStrip({ items, className, ariaLabel = "核心指标
             {item.sublabel ? (
               <span
                 className={cn(
-                  "num truncate text-[11px] leading-4",
+                  "num truncate text-[11px] leading-4 max-md:whitespace-normal max-md:text-balance",
                   METRIC_TONE_CLASS[item.sublabelTone ?? "muted"],
                 )}
                 title={item.sublabel}
@@ -291,6 +293,9 @@ export function MerchantTrendChart({
       : null;
 
   const polylinePoints = coords.map((c) => `${c.cx.toFixed(1)},${c.barY.toFixed(1)}`).join(" ");
+  // 窄屏（< md）抽屉里 8 根柱每格只有 ~31px，放不下「MM-DD」：只保留首尾、等距抽样与焦点那天的日期，
+  // 其余隐藏（保留网格占位），保留下来的日期允许溢出到相邻空格里，不再截成「04-…」。桌面全部显示，不变。
+  const phoneLabelIdx = pickResponsiveIndices(points.length, 260, 56);
   const focusCoord = coords.find((c) => c.isHighlighted) ?? coords[coords.length - 1];
   const latestPoint = points[points.length - 1];
 
@@ -415,8 +420,9 @@ export function MerchantTrendChart({
             <span
               key={`lbl-${c.point.entryId}`}
               className={cn(
-                "num truncate text-center text-[11px] leading-4",
+                "num truncate text-center text-[11px] leading-4 max-md:overflow-visible max-md:text-clip",
                 c.isHighlighted ? "font-medium text-foreground" : "text-muted-foreground",
+                !c.isHighlighted && !phoneLabelIdx.has(c.idx) && "max-md:invisible",
               )}
             >
               {mmdd(c.point.date)}

@@ -32,6 +32,8 @@ export interface PendingBatchBarProps {
  * - 固定视口底部（fixed bottom-4），调用页配合底部留白不遮挡列表
  * - 按钮统一 size="sm"（LAYOUT-SYSTEM-V1 §4）
  * - 批量排除走 size="sm" + preventOutsideClose 二次确认弹窗
+ * - 手机（< 768px）：贴在底部标签栏上沿（bottom = --mobile-tabbar-h + 8px），摘要独占一行，
+ *   四个按钮压成一行 40px 高（次要按钮去图标 / 去「批量」前缀，取消收成 ✕），360 屏也放得下
  */
 export function PendingBatchBar({
   selectedRows,
@@ -61,9 +63,9 @@ export function PendingBatchBar({
         role="region"
         aria-label="待确认批量操作"
         data-testid="pending-batch-bar"
-        className="fixed right-4 bottom-4 left-4 z-40 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-popover p-4 shadow-lg"
+        className="fixed right-4 bottom-4 left-4 z-40 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-popover p-4 shadow-lg max-md:right-3 max-md:bottom-[calc(var(--mobile-tabbar-h)+0.5rem)] max-md:left-3 max-md:gap-2 max-md:p-3"
       >
-        <div className="flex min-w-0 items-center gap-3">
+        <div className="flex min-w-0 items-center gap-3 max-md:w-full max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-0.5">
           <span className="num text-sm font-semibold text-foreground" data-testid="pending-batch-summary">
             已选 {selectedRows.length} 笔 · 合计 {money(totalMinor)}
           </span>
@@ -75,10 +77,11 @@ export function PendingBatchBar({
           )}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 max-md:w-full max-md:flex-nowrap">
           <Button
             type="button"
             size="sm"
+            className="max-md:h-10 max-md:grow"
             disabled={busy}
             aria-busy={busyAction === "confirm"}
             data-testid="batch-confirm-btn"
@@ -96,39 +99,48 @@ export function PendingBatchBar({
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10 max-md:grow"
             disabled={busy}
             aria-busy={busyAction === "reclassify"}
             data-testid="batch-reclassify-btn"
             onClick={() => setCatOpen(true)}
           >
-            <Tag className="size-3.5" aria-hidden="true" />
-            批量改分类
+            <Tag className="size-3.5 max-md:hidden" aria-hidden="true" />
+            <span>
+              <span className="max-md:hidden">批量</span>
+              改分类
+            </span>
           </Button>
 
           <Button
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10 max-md:grow"
             disabled={busy}
             aria-busy={busyAction === "exclude"}
             data-testid="batch-exclude-btn"
             onClick={() => setExcludeOpen(true)}
           >
-            <Ban className="size-3.5" aria-hidden="true" />
-            批量排除
+            <Ban className="size-3.5 max-md:hidden" aria-hidden="true" />
+            <span>
+              <span className="max-md:hidden">批量</span>
+              排除
+            </span>
           </Button>
 
           <Button
             type="button"
             size="sm"
             variant="ghost"
+            className="max-md:size-10 max-md:shrink-0 max-md:px-0"
             disabled={busy}
             aria-label="取消全部选择"
             data-testid="batch-clear-btn"
             onClick={onClearSelection}
           >
-            <X className="size-3.5" aria-hidden="true" />
-            取消
+            <X className="size-3.5 max-md:size-4" aria-hidden="true" />
+            <span className="max-md:hidden">取消</span>
           </Button>
         </div>
       </div>
@@ -147,7 +159,7 @@ export function PendingBatchBar({
               目标分类
             </label>
             <Select value={catValue} onValueChange={setCatValue}>
-              <SelectTrigger id={catSelectId} aria-label="目标分类" className="h-9 w-full bg-card text-sm">
+              <SelectTrigger id={catSelectId} aria-label="目标分类" className="h-9 w-full bg-card text-sm max-md:h-11">
                 <SelectValue />
               </SelectTrigger>
               <SelectContent>
@@ -172,12 +184,13 @@ export function PendingBatchBar({
             </Select>
           </div>
           <DialogFooter>
-            <Button type="button" size="sm" variant="outline" onClick={() => setCatOpen(false)}>
+            <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => setCatOpen(false)}>
               取消
             </Button>
             <Button
               type="button"
               size="sm"
+              className="max-md:h-10"
               data-testid="batch-reclassify-apply-btn"
               onClick={() => {
                 setCatOpen(false);
@@ -203,13 +216,14 @@ export function PendingBatchBar({
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button type="button" size="sm" variant="outline" onClick={() => setExcludeOpen(false)}>
+            <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => setExcludeOpen(false)}>
               取消
             </Button>
             <Button
               type="button"
               size="sm"
               variant="destructive"
+              className="max-md:h-10"
               data-testid="batch-exclude-confirm-btn"
               onClick={() => {
                 setExcludeOpen(false);

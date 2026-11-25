@@ -31,6 +31,7 @@ import {
 } from "@/lib/derive/category-analytics";
 import { money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/lib/use-mobile";
 import { CategoryTreemap } from "@/components/yunshu/charts/EchartsPanels";
 import {
   ChartEmptyState,
@@ -155,7 +156,7 @@ export function CategoryStructureChart({
             <span className="text-[11px] text-muted-foreground">区间净变动</span>
             <span
               className={cn(
-                "num text-sm font-semibold",
+                "num text-sm font-semibold max-md:whitespace-nowrap",
                 netDeltaMinor == null
                   ? "text-muted-foreground"
                   : netDeltaMinor > 0
@@ -174,13 +175,13 @@ export function CategoryStructureChart({
           </div>
           <div className="flex flex-col gap-0.5 px-3 py-2">
             <span className="text-[11px] text-muted-foreground">增项合计</span>
-            <span className={cn("num text-sm font-semibold", isExpense ? "text-negative" : "text-positive")}>
+            <span className={cn("num text-sm font-semibold max-md:whitespace-nowrap", isExpense ? "text-negative" : "text-positive")}>
               +{moneyLabel(totalIncreaseMinor, suite.currency)}
             </span>
           </div>
           <div className="flex flex-col gap-0.5 px-3 py-2">
             <span className="text-[11px] text-muted-foreground">降项合计</span>
-            <span className={cn("num text-sm font-semibold", isExpense ? "text-positive" : "text-negative")}>
+            <span className={cn("num text-sm font-semibold max-md:whitespace-nowrap", isExpense ? "text-positive" : "text-negative")}>
               {totalDecreaseMinor < 0 ? `−${moneyLabel(Math.abs(totalDecreaseMinor), suite.currency)}` : "—"}
             </span>
           </div>
@@ -220,7 +221,7 @@ export function CategoryStructureChart({
                 <button
                   type="button"
                   onClick={() => onSelectCategory(item.categoryId)}
-                  className="grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50"
+                  className="grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
                   aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
                 >
                   <span className="flex min-w-0 items-center gap-2">
@@ -228,8 +229,8 @@ export function CategoryStructureChart({
                     <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
                   </span>
 
-                  {/* 居中零轴左右发散条 */}
-                  <span className="flex flex-col gap-1">
+                  {/* 居中零轴左右发散条（窄屏：order-3 + 跨两列 = 第二行整宽，上期/本期标签不再被挤成两行） */}
+                  <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
                     <span className="grid h-2.5 w-full grid-cols-2 items-center" aria-hidden="true">
                       <span className="flex h-full justify-end border-r border-border pr-0.5">
                         {!isUp && (
@@ -254,7 +255,7 @@ export function CategoryStructureChart({
                     </span>
                   </span>
 
-                  <span className="flex min-w-24 flex-col items-end">
+                  <span className="flex min-w-24 flex-col items-end max-md:order-2">
                     <span className={cn("num text-sm font-medium", textCls)}>
                       {isUp ? "+" : "−"}
                       {moneyLabel(Math.abs(item.deltaMinor), suite.currency)}
@@ -419,12 +420,12 @@ export function CategoryStructureChart({
                     style={{ backgroundColor: sliceColor(s, idx) }}
                     aria-hidden="true"
                   />
-                  <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  <Icon className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" strokeWidth={1.75} aria-hidden="true" />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
                     {s.name}
                   </span>
                   <span className="num shrink-0 text-xs text-muted-foreground">{s.entryCount} 笔</span>
-                  <span className="num min-w-20 shrink-0 text-right text-sm font-medium text-foreground">
+                  <span className="num min-w-20 shrink-0 text-right text-sm font-medium text-foreground max-md:min-w-0">
                     {moneyLabel(s.amountMinor, suite.currency)}
                   </span>
                   <span className="num min-w-11 shrink-0 text-right text-xs text-muted-foreground">
@@ -491,7 +492,7 @@ export function CategoryStructureChart({
     <div className="flex flex-col gap-2.5" data-testid="category-bars-view">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
-          className="flex-1"
+          className="flex-1 max-md:basis-full"
           unit={barSort === "count" ? "笔" : "元"}
           right={
             <span className="inline-flex items-center gap-1.5">
@@ -504,7 +505,7 @@ export function CategoryStructureChart({
             </span>
           }
         />
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 max-md:ml-auto">
           <span className="text-[11px] text-muted-foreground" aria-hidden="true">
             排序
           </span>
@@ -520,7 +521,7 @@ export function CategoryStructureChart({
                   data-testid={`bars-sort-${opt.key}`}
                   onClick={() => setBarSort(opt.key)}
                   className={cn(
-                    "rounded-sm px-1.5 py-0.5 text-[11px] font-medium transition-colors",
+                    "rounded-sm px-1.5 py-0.5 text-[11px] font-medium transition-colors max-md:min-h-8 max-md:px-2.5",
                     active
                       ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                       : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -568,7 +569,7 @@ export function CategoryStructureChart({
                 data-testid={`category-bar-row-${item.categoryId}`}
                 onClick={() => onSelectCategory(item.categoryId)}
                 aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
-                className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50"
+                className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
               >
                 <span className="flex min-w-0 items-center gap-2">
                   <span
@@ -597,7 +598,8 @@ export function CategoryStructureChart({
                   </span>
                 </span>
 
-                <span className="flex flex-col gap-1">
+                {/* 窄屏：数值（金额 / 较上期）留在第一行右侧，进度条挪到第二行整宽（order-3 + 跨两列），条形才读得出差距 */}
+                <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
                   <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                     <span
                       className="block h-full rounded-full"
@@ -624,7 +626,7 @@ export function CategoryStructureChart({
                   </span>
                 </span>
 
-                <span className="flex min-w-24 flex-col items-end">
+                <span className="flex min-w-24 flex-col items-end max-md:order-2">
                   <span className="num text-sm font-medium text-foreground">
                     {money(item.amountMinor, suite.currency)}
                   </span>
@@ -669,6 +671,7 @@ export function CategoryParetoChart({
   const t = useAccessibleChartTheme();
   const [wrapRef] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const isMobile = useIsMobile();
 
   const items = useMemo(
     () => suite.breakdown.filter((i) => i.amountMinor > 0).slice(0, 10),
@@ -776,7 +779,7 @@ export function CategoryParetoChart({
         }
       />
 
-      <ChartContainer config={paretoConfig} className="aspect-auto h-[250px] w-full">
+      <ChartContainer config={paretoConfig} className="aspect-auto h-[250px] w-full max-md:h-[280px]">
         <ComposedChart
           data={data}
           accessibilityLayer={false}
@@ -792,6 +795,7 @@ export function CategoryParetoChart({
           }}
         >
           <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
+          {/* 窄屏：绘图区只剩 ~200px / 10 根柱，横排类名必然互相覆盖 → 斜放 40° 并留出 50px 轴高；桌面保持原样 */}
           <XAxis
             dataKey="shortName"
             tickLine={false}
@@ -799,6 +803,7 @@ export function CategoryParetoChart({
             interval={0}
             tickMargin={6}
             tick={{ fontSize: 11, fill: t.muted }}
+            {...(isMobile ? { angle: -40, textAnchor: "end" as const, height: 50, tickMargin: 4 } : {})}
           />
           <YAxis
             yAxisId="left"
@@ -957,7 +962,7 @@ export function CategoryParetoChart({
                   <button
                     type="button"
                     onClick={() => onSelectCategory(h.cat.categoryId)}
-                    className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50"
+                    className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 max-md:min-h-11"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -1009,6 +1014,7 @@ export function CategoryMonthlyTrendChart({
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const isMobile = useIsMobile();
 
   const {
     months,
@@ -1218,16 +1224,26 @@ export function CategoryMonthlyTrendChart({
                   {GAP_PATTERN.label}
                 </span>
               )}
-              <span>点击月份列头看当月构成，点击分类名看深度分析</span>
+              <span>
+                {isMobile ? "点按月份看当月构成、点按分类看深度分析 · 可左右滑动" : "点击月份列头看当月构成，点击分类名看深度分析"}
+              </span>
             </div>
           }
         />
 
-        <div className="overflow-x-auto">
-          <table className="w-full border-collapse text-xs">
+        {/* 窄屏：分类 × 月份是真二维热力（12 个月放不进 360px，转成列表就丢了矩阵语义）→ 设计过的横滑条：
+            首列「分类」吸附在左，月份格 / 月均 / 近月较均随手指滑动；表格取内容宽度（w-max）不压缩列 */}
+        <div
+          className="overflow-x-auto max-md:overscroll-x-contain max-md:[scrollbar-width:none]"
+          {...(isMobile ? { "data-mobile-scroll": "trend-matrix" } : {})}
+        >
+          <table className="w-full border-collapse text-xs max-md:w-max max-md:whitespace-nowrap">
             <thead>
               <tr className="border-b border-border text-muted-foreground">
-                <th scope="col" className="py-2 pr-2 text-left font-medium">
+                <th
+                  scope="col"
+                  className="py-2 pr-2 text-left font-medium max-md:sticky max-md:left-0 max-md:z-10 max-md:bg-card max-md:pr-3 max-md:shadow-[1px_0_0_var(--border)]"
+                >
                   分类
                 </th>
                 {months.map((m) => (
@@ -1235,7 +1251,7 @@ export function CategoryMonthlyTrendChart({
                     <button
                       type="button"
                       onClick={() => onSelectMonth?.(m)}
-                      className="rounded px-1 py-0.5 transition-colors hover:bg-muted hover:text-foreground"
+                      className="rounded px-1 py-0.5 transition-colors hover:bg-muted hover:text-foreground max-md:min-h-8 max-md:min-w-8"
                       aria-label={`查看 ${m.month} 分类构成`}
                     >
                       {m.label.replace("月", "")}
@@ -1284,13 +1300,16 @@ export function CategoryMonthlyTrendChart({
 
                 return (
                   <tr key={row.categoryId} className="transition-colors hover:bg-muted/25">
-                    <th scope="row" className="py-1.5 pr-2 text-left font-normal">
+                    <th
+                      scope="row"
+                      className="py-1.5 pr-2 text-left font-normal max-md:sticky max-md:left-0 max-md:z-10 max-md:bg-card max-md:pr-3 max-md:shadow-[1px_0_0_var(--border)]"
+                    >
                       <button
                         type="button"
                         onClick={() => onSelectCategory?.(row.categoryId)}
-                        className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50"
+                        className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-9 max-md:max-w-20"
                       >
-                        <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" strokeWidth={1.75} aria-hidden="true" />
                         <span className="truncate font-medium text-foreground">{row.name}</span>
                       </button>
                     </th>
@@ -1321,7 +1340,7 @@ export function CategoryMonthlyTrendChart({
                             style={heatCellStyle(level)}
                             aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
                             className={cn(
-                              "num flex min-h-8 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85",
+                              "num flex min-h-8 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85 max-md:min-h-9 max-md:min-w-10",
                               level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
                             )}
                           >
@@ -1438,7 +1457,7 @@ export function CategoryMonthlyTrendChart({
                   data-testid={`trend-compare-chip-${cid}`}
                   onClick={() => toggleCompareCategory(cid)}
                   className={cn(
-                    "inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
+                    "inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors max-md:min-h-9 max-md:px-2.5",
                     active
                       ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                       : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1465,7 +1484,7 @@ export function CategoryMonthlyTrendChart({
               data-testid="trend-compare-exclude-top"
               onClick={toggleExcludeTopOne}
               className={cn(
-                "shrink-0 rounded-md border px-2 py-1 text-[11px] transition-colors",
+                "shrink-0 rounded-md border px-2 py-1 text-[11px] transition-colors max-md:min-h-9 max-md:px-2.5",
                 isExcludingTopOne
                   ? "border-primary/50 bg-primary/10 font-medium text-foreground"
                   : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1715,6 +1734,12 @@ export function CategoryMonthlyTrendChart({
 // 4. 分类 × 星期消费热力矩阵
 // ===========================================================================
 
+/** 手机热力格里的金额：< 1 万取整元且不带千分位（4 位数字 ≈ 27px），≥ 1 万缩成「2.4万」，保证 11px 字号也放得进 ~32px 宽的格子 */
+function phoneCellAmount(minor: number): string {
+  const yuan = Math.abs(minor) / 100;
+  return yuan >= 10000 ? `${(yuan / 10000).toFixed(1)}万` : String(Math.round(yuan));
+}
+
 function heatCellStyle(level: WeekdayHeatmapCell["heatLevel"]) {
   if (level === 0) return { backgroundColor: "var(--muted)", opacity: 0.45 };
   if (level === 1) return { backgroundColor: "color-mix(in oklab, var(--series-accent) 18%, transparent)" };
@@ -1738,6 +1763,7 @@ export function CategoryWeekdayHeatmap({
   const [hovered, setHovered] = useState<{ catName: string; cell: WeekdayHeatmapCell } | null>(null);
   // 默认按行内分布着色，避免房租等单项大类把餐饮/交通的周内规律全压成淡蓝
   const [normMode, setNormMode] = useState<HeatmapNormMode>("row");
+  const isMobile = useIsMobile();
 
   if (rows.length === 0) {
     return (
@@ -1749,11 +1775,16 @@ export function CategoryWeekdayHeatmap({
     );
   }
 
+  // 合计行的周末占比：桌面放在末列，手机并进首列副行
+  const totalAll = weekdayTotals.reduce((sum, v) => sum + v, 0);
+  const weekendAll = (weekdayTotals[5] ?? 0) + (weekdayTotals[6] ?? 0);
+  const weekendAllText = totalAll > 0 ? percent(weekendAll / totalAll, 0) : "—";
+
   return (
     <div className="flex flex-col gap-2.5" data-testid="category-weekday-heatmap">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
-          className="flex-1"
+          className="flex-1 max-md:basis-full"
           unit="元 / 格"
           right={
             <span className="num">
@@ -1774,20 +1805,21 @@ export function CategoryWeekdayHeatmap({
           onValueChange={(v) => v && setNormMode(v as HeatmapNormMode)}
           aria-label="切换热力色阶归一化方式"
         >
-          <ToggleGroupItem value="row" className="px-2 text-xs" data-testid="heatmap-norm-row">
+          <ToggleGroupItem value="row" className="px-2 text-xs max-md:h-9" data-testid="heatmap-norm-row">
             行内分布
           </ToggleGroupItem>
-          <ToggleGroupItem value="global" className="px-2 text-xs" data-testid="heatmap-norm-global">
+          <ToggleGroupItem value="global" className="px-2 text-xs max-md:h-9" data-testid="heatmap-norm-global">
             全局金额
           </ToggleGroupItem>
         </ToggleGroup>
       </div>
 
+      {/* 窄屏：table-fixed + 首列 3.5rem + 7 个等宽日列（≈32px），「周末占比」并进首列副行 → 360px 内完整放下，无需横滑 */}
       <div className="overflow-x-auto">
-        <table className="w-full border-collapse text-xs">
+        <table className="w-full border-collapse text-xs max-md:table-fixed">
           <thead>
             <tr className="border-b border-border text-muted-foreground">
-              <th scope="col" className="py-2 pr-2 text-left font-medium">
+              <th scope="col" className="py-2 pr-2 text-left font-medium max-md:w-14 max-md:pr-1">
                 分类
               </th>
               {weekdayLabels.map((day, idx) => (
@@ -1795,16 +1827,18 @@ export function CategoryWeekdayHeatmap({
                   key={day}
                   scope="col"
                   className={cn(
-                    "px-1 py-2 text-center font-medium",
+                    "px-1 py-2 text-center font-medium max-md:px-0",
                     idx >= 5 && "text-foreground",
                   )}
                 >
                   {day.replace("周", "")}
                 </th>
               ))}
-              <th scope="col" className="py-2 pl-2 text-right font-medium">
-                周末占比
-              </th>
+              {!isMobile && (
+                <th scope="col" className="py-2 pl-2 text-right font-medium">
+                  周末占比
+                </th>
+              )}
             </tr>
           </thead>
           <tbody className="divide-y divide-border/60">
@@ -1812,15 +1846,22 @@ export function CategoryWeekdayHeatmap({
               const Icon = resolveCategoryIcon(row.categoryId, row.iconKey);
               return (
                 <tr key={row.categoryId}>
-                  <th scope="row" className="py-1.5 pr-2 text-left font-normal">
+                  <th scope="row" className="py-1.5 pr-2 text-left font-normal max-md:pr-1">
                     <button
                       type="button"
                       onClick={() => onSelectCategory(row.categoryId)}
-                      className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50"
+                      className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-9 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
                       aria-label={`查看「${row.name}」分类详情`}
                     >
-                      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                      <span className="truncate font-medium text-foreground">{row.name}</span>
+                      {!isMobile && (
+                        <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                      )}
+                      <span className="truncate font-medium text-foreground max-md:max-w-full">{row.name}</span>
+                      {isMobile && (
+                        <span className="num text-[11px] leading-4 whitespace-nowrap text-muted-foreground">
+                          周末 {row.weekendRatio != null ? percent(row.weekendRatio, 0) : "—"}
+                        </span>
+                      )}
                     </button>
                   </th>
                   {row.cells.map((cell) => {
@@ -1828,7 +1869,7 @@ export function CategoryWeekdayHeatmap({
                     const activeLevel = normMode === "row" ? cell.rowHeatLevel : cell.heatLevel;
                     const highContrastText = activeLevel >= 4;
                     return (
-                      <td key={cell.weekdayIndex} className="p-0.5 text-center">
+                      <td key={cell.weekdayIndex} className="p-0.5 text-center max-md:p-px">
                         {hasSpend ? (
                           <button
                             type="button"
@@ -1840,15 +1881,17 @@ export function CategoryWeekdayHeatmap({
                             style={heatCellStyle(activeLevel)}
                             aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
                             className={cn(
-                              "num flex min-h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90",
+                              "num flex min-h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 max-md:rounded max-md:px-0",
                               highContrastText ? "text-primary-foreground" : "text-foreground",
                             )}
                           >
-                            {moneyCompact(cell.amountMinor).replace(/^¥/, "")}
+                            {isMobile
+                              ? phoneCellAmount(cell.amountMinor)
+                              : moneyCompact(cell.amountMinor).replace(/^¥/, "")}
                           </button>
                         ) : (
                           <span
-                            className="flex min-h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60"
+                            className="flex min-h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60 max-md:rounded"
                             style={heatCellStyle(0)}
                             aria-label={`${row.name} ${cell.weekdayLabel}，无消费`}
                           >
@@ -1858,30 +1901,31 @@ export function CategoryWeekdayHeatmap({
                       </td>
                     );
                   })}
-                  <td className="num py-1.5 pl-2 text-right font-medium text-foreground">
-                    {row.weekendRatio != null ? percent(row.weekendRatio, 0) : "—"}
-                  </td>
+                  {!isMobile && (
+                    <td className="num py-1.5 pl-2 text-right font-medium text-foreground">
+                      {row.weekendRatio != null ? percent(row.weekendRatio, 0) : "—"}
+                    </td>
+                  )}
                 </tr>
               );
             })}
           </tbody>
           <tfoot>
             <tr className="border-t border-border text-[11px] text-muted-foreground">
-              <th scope="row" className="py-2 pr-2 text-left font-medium">
+              <th scope="row" className="py-2 pr-2 text-left font-medium max-md:pr-1">
                 合计
+                {isMobile && (
+                  <span className="num block text-[11px] leading-4 font-normal whitespace-nowrap">周末 {weekendAllText}</span>
+                )}
               </th>
               {weekdayTotals.map((amt, idx) => (
-                <td key={idx} className="num px-1 py-2 text-center font-medium text-foreground">
-                  {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
+                <td key={idx} className="num px-1 py-2 text-center font-medium text-foreground max-md:px-0">
+                  {amt > 0 ? (isMobile ? phoneCellAmount(amt) : moneyCompact(amt).replace(/^¥/, "")) : "—"}
                 </td>
               ))}
-              <td className="num py-2 pl-2 text-right font-medium text-muted-foreground">
-                {(() => {
-                  const total = weekdayTotals.reduce((s, v) => s + v, 0);
-                  const wk = (weekdayTotals[5] ?? 0) + (weekdayTotals[6] ?? 0);
-                  return total > 0 ? percent(wk / total, 0) : "—";
-                })()}
-              </td>
+              {!isMobile && (
+                <td className="num py-2 pl-2 text-right font-medium text-muted-foreground">{weekendAllText}</td>
+              )}
             </tr>
           </tfoot>
         </table>
@@ -1919,6 +1963,62 @@ type ScatterScaleMode = "log" | "linear";
 
 const LOG_TICKS_YUAN = [10, 30, 100, 300, 1000, 3000, 10000, 30000] as const;
 
+/** 标签相对气泡圆心的偏移（dy 是文字基线）；渲染时叠加 recharts 给的真实 cx / cy，估算几何的误差不会带进画面 */
+interface ScatterLabelSlot {
+  dx: number;
+  dy: number;
+  anchor: "start" | "end" | "middle";
+}
+
+/**
+ * 窄屏散点标签避让（纯函数）：气泡按总额从大到小，依次在「右 / 左 / 上 / 下」里找第一个
+ * 不压已放标签、不压任何气泡、不出绘图区的位置；四个都撞就返回 null（该气泡不写名字，
+ * 点按气泡仍会下钻，下方芯片也能直达）。360px 宽里 10 个气泡挤在 ~200px 内，不避让就是一团字。
+ */
+function layoutScatterLabels(
+  pts: ReadonlyArray<{ id: string; name: string; cx: number; cy: number; r: number }>,
+  plot: { x0: number; x1: number; y0: number; y1: number },
+): Map<string, ScatterLabelSlot | null> {
+  type Box = { l: number; r: number; t: number; b: number };
+  const PAD = 2;
+  const hit = (a: Box, b: Box) => a.l < b.r + PAD && a.r + PAD > b.l && a.t < b.b + PAD && a.b + PAD > b.t;
+  const textW = (name: string) => [...name].reduce((w, ch) => w + (ch.charCodeAt(0) > 0xff ? 11 : 6.5), 0);
+  const circles: Box[] = pts.map((p) => ({ l: p.cx - p.r, r: p.cx + p.r, t: p.cy - p.r, b: p.cy + p.r }));
+  const placed: Box[] = [];
+  const out = new Map<string, ScatterLabelSlot | null>();
+  for (const p of pts) {
+    const w = textW(p.name);
+    const mk = (anchor: ScatterLabelSlot["anchor"], x: number, baseline: number): [ScatterLabelSlot, Box] => {
+      const l = anchor === "start" ? x : anchor === "end" ? x - w : x - w / 2;
+      return [{ dx: x - p.cx, dy: baseline - p.cy, anchor }, { l, r: l + w, t: baseline - 10, b: baseline + 3 }];
+    };
+    const cands = [
+      mk("start", p.cx + p.r + 4, p.cy + 3.5),
+      mk("end", p.cx - p.r - 4, p.cy + 3.5),
+      mk("middle", p.cx, p.cy - p.r - 4),
+      mk("middle", p.cx, p.cy + p.r + 13),
+      // 四个斜角：正右 / 正左 / 正上 / 正下都被占时再试
+      mk("start", p.cx + p.r * 0.7 + 3, p.cy - p.r * 0.7 - 3),
+      mk("start", p.cx + p.r * 0.7 + 3, p.cy + p.r * 0.7 + 12),
+      mk("end", p.cx - p.r * 0.7 - 3, p.cy - p.r * 0.7 - 3),
+      mk("end", p.cx - p.r * 0.7 - 3, p.cy + p.r * 0.7 + 12),
+    ];
+    // 标签框到某气泡圆心的最短距离：标签必须离「自己的」气泡最近，否则读者会把名字读到邻居头上
+    const gap = (box: Box, q: { cx: number; cy: number }) =>
+      Math.hypot(Math.max(box.l - q.cx, 0, q.cx - box.r), Math.max(box.t - q.cy, 0, q.cy - box.b));
+    const pick = cands.find(([, box]) => {
+      if (box.l < plot.x0 || box.r > plot.x1 + 8 || box.t < plot.y0 - 12 || box.b > plot.y1 + 4) return false;
+      if (placed.some((o) => hit(box, o))) return false;
+      if (circles.some((c, i) => pts[i]!.id !== p.id && hit(box, c))) return false;
+      const own = gap(box, p);
+      return !pts.some((q) => q.id !== p.id && gap(box, q) < own);
+    });
+    if (pick) placed.push(pick[1]);
+    out.set(p.id, pick ? pick[0] : null);
+  }
+  return out;
+}
+
 export function CategoryQuadrantScatter({
   suite,
   onSelectCategory,
@@ -1927,8 +2027,9 @@ export function CategoryQuadrantScatter({
   onSelectCategory: (categoryId: string) => void;
 }) {
   const t = useAccessibleChartTheme();
-  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const [wrapRef, wrapWidth] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const isMobile = useIsMobile();
 
   const { points: allPoints } = suite.scatter;
   // 检测极端大额离群项（如房租均价远高于中位数），默认启用对数 Y 轴防气泡挤在 X 轴底部
@@ -2068,6 +2169,27 @@ export function CategoryQuadrantScatter({
 
   const xMax = Math.ceil(maxCount * 1.18);
 
+  // 窄屏标签避让：用与下方 <ScatterChart margin / 轴宽> 一致的几何估出每个气泡的像素位置（估算误差由 PAD 吸收）
+  let labelLayout: Map<string, ScatterLabelSlot | null> | null = null;
+  if (isMobile && wrapWidth > 0) {
+    const plot = { x0: 4 + 56, x1: wrapWidth - 24, y0: 22, y1: 265 - 10 - 30 };
+    const maxTotal = Math.max(1, ...data.map((d) => d.totalYuan));
+    const yLo = yDomain[0];
+    const ySpan = Math.max(1e-6, yDomain[1] - yDomain[0]);
+    labelLayout = layoutScatterLabels(
+      [...data]
+        .sort((a, b) => b.totalYuan - a.totalYuan)
+        .map((d) => ({
+          id: d.categoryId,
+          name: d.name,
+          cx: plot.x0 + (d.entryCount / xMax) * (plot.x1 - plot.x0),
+          cy: plot.y1 - ((d.plotY - yLo) / ySpan) * (plot.y1 - plot.y0),
+          r: Math.max(5.5, Math.min(13, Math.sqrt((90 + (420 - 90) * (d.totalYuan / maxTotal)) / Math.PI))),
+        })),
+      plot,
+    );
+  }
+
   const quadrantColor = (q: CategoryScatterPoint["quadrant"]) => {
     if (q === "high_freq_high_ticket") return t.accentSafe;
     if (q === "low_freq_high_ticket") return t.series1Safe;
@@ -2085,7 +2207,7 @@ export function CategoryQuadrantScatter({
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
-          className="flex-1"
+          className="flex-1 max-md:basis-full"
           unit={scaleMode === "log" ? "X：笔数 / Y：均价（对数元）" : "X：笔数 / Y：均价（元）"}
           right={
             <span className="num">
@@ -2102,7 +2224,7 @@ export function CategoryQuadrantScatter({
               data-testid="scatter-exclude-top"
               onClick={() => setExcludeTop((v) => !v)}
               className={cn(
-                "rounded-md border px-2 py-1 text-[11px] transition-colors",
+                "rounded-md border px-2 py-1 text-[11px] transition-colors max-md:min-h-9 max-md:px-2.5",
                 excludeTop
                   ? "border-primary/50 bg-primary/10 font-medium text-foreground"
                   : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -2119,10 +2241,10 @@ export function CategoryQuadrantScatter({
             onValueChange={(v) => v && setScaleChoice(v as ScatterScaleMode)}
             aria-label="切换散点图 Y 轴刻度"
           >
-            <ToggleGroupItem value="log" className="px-2 text-xs" data-testid="scatter-scale-log">
+            <ToggleGroupItem value="log" className="px-2 text-xs max-md:h-9" data-testid="scatter-scale-log">
               对数
             </ToggleGroupItem>
-            <ToggleGroupItem value="linear" className="px-2 text-xs" data-testid="scatter-scale-linear">
+            <ToggleGroupItem value="linear" className="px-2 text-xs max-md:h-9" data-testid="scatter-scale-linear">
               线性
             </ToggleGroupItem>
           </ToggleGroup>
@@ -2135,15 +2257,15 @@ export function CategoryQuadrantScatter({
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-14 top-2 z-10 flex justify-between text-[11px] text-muted-foreground/75"
         >
-          <span>低频大额 · 刚性</span>
-          <span>高频大额 · 重点关注</span>
+          <span>{isMobile ? "刚性" : "低频大额 · 刚性"}</span>
+          <span>{isMobile ? "重点关注" : "高频大额 · 重点关注"}</span>
         </div>
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-14 bottom-9 z-10 flex justify-between text-[11px] text-muted-foreground/75"
         >
-          <span>低频小额 · 偶发</span>
-          <span>高频小额 · 习惯</span>
+          <span>{isMobile ? "偶发" : "低频小额 · 偶发"}</span>
+          <span>{isMobile ? "习惯" : "高频小额 · 习惯"}</span>
         </div>
 
         <ChartContainer config={scatterConfig} className="aspect-auto h-[265px] w-full">
@@ -2222,6 +2344,10 @@ export function CategoryQuadrantScatter({
                     ? t.warningSafe
                     : quadrantColor(s.payload.quadrant);
                 const placeLeft = s.payload.entryCount > xMax * 0.72;
+                // 窄屏：用避让布局给的偏移，找不到位置的气泡不写名字；桌面沿用原来的左 / 右二选一
+                const label: ScatterLabelSlot | null = labelLayout
+                  ? (labelLayout.get(s.payload.categoryId) ?? null)
+                  : { dx: placeLeft ? -r - 4 : r + 4, dy: 3.5, anchor: placeLeft ? "end" : "start" };
                 return (
                   <g>
                     <circle
@@ -2233,16 +2359,18 @@ export function CategoryQuadrantScatter({
                       stroke="var(--card)"
                       strokeWidth={1.5}
                     />
-                    <text
-                      x={placeLeft ? s.cx - r - 4 : s.cx + r + 4}
-                      y={s.cy + 3.5}
-                      textAnchor={placeLeft ? "end" : "start"}
-                      fontSize={11}
-                      fontWeight={500}
-                      fill="var(--foreground)"
-                    >
-                      {s.payload.name}
-                    </text>
+                    {label && (
+                      <text
+                        x={s.cx + label.dx}
+                        y={s.cy + label.dy}
+                        textAnchor={label.anchor}
+                        fontSize={11}
+                        fontWeight={500}
+                        fill="var(--foreground)"
+                      >
+                        {s.payload.name}
+                      </text>
+                    )}
                   </g>
                 );
               }}
@@ -2265,7 +2393,7 @@ export function CategoryQuadrantScatter({
             key={p.categoryId}
             type="button"
             onClick={() => onSelectCategory(p.categoryId)}
-            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60"
+            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60 max-md:min-h-9 max-md:px-2.5"
             aria-label={`${p.name}，${p.quadrantLabel}，点击查看明细`}
           >
             <span

@@ -163,18 +163,20 @@ async function shoot(cdp, url, route, click, vp) {
   // 统一失焦，去掉点击分区按钮后残留的焦点环
   await ev(`document.activeElement && document.activeElement.blur && document.activeElement.blur(); window.scrollTo(0, 0);`);
   await sleep(150);
+  // 整页截图不用 captureBeyondViewport：它截图时临时撑大视口，会触发 ECharts 的 ResizeObserver 重绘，
+  // 截到半截动画（基线对基线都会差）。改为先把仿真视口拉到整页高度、等图表定格，再截视口。
+  for (let pass = 0; pass < 2; pass++) {
+    const { cssContentSize } = await cmd("Page.getLayoutMetrics");
+    const fullH = Math.min(Math.ceil(cssContentSize.height), 12000);
+    await cmd("Emulation.setDeviceMetricsOverride", { width: vp.width, height: fullH, deviceScaleFactor: 1, mobile: false });
+    await sleep(900);
+  }
   // 视觉稳定：Recharts / ECharts 的入场动画由 JS 驱动、不理会 prefers-reduced-motion，
-  // 所以反复整页截图，直到连续两帧字节完全相同（最多 12 次）才算定格。
+  // 所以反复截图，直到连续两帧字节完全相同（最多 12 次）才算定格。
   let last = null;
   let data = null;
   for (let i = 0; i < 12; i++) {
-    const { cssContentSize } = await cmd("Page.getLayoutMetrics");
-    const height = Math.min(Math.ceil(cssContentSize.height), 12000);
-    const shot = await cmd("Page.captureScreenshot", {
-      format: "png",
-      captureBeyondViewport: true,
-      clip: { x: 0, y: 0, width: vp.width, height, scale: 1 },
-    });
+    const shot = await cmd("Page.captureScreenshot", { format: "png" });
     data = shot.data;
     if (last !== null && last === data) break;
     last = data;

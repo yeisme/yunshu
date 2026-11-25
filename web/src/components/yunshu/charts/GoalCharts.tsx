@@ -178,7 +178,7 @@ export function RequiredVsPace({
         aria-hidden="true"
       >
         <span />
-        <div className="num flex justify-between border-t border-border/60 pt-1">
+        <div className="num flex justify-between border-t border-border/60 pt-1 whitespace-nowrap">
           <span>{formatChartMoneyAxis(0)}</span>
           <span>{formatChartMoneyAxis(maxScaledMinor / 2)}</span>
           <span>{formatChartMoneyAxis(maxScaledMinor)}</span>
@@ -347,7 +347,25 @@ export function DeadlineTimeline({
   const narrow = width > 0 && width < 430;
   const labelColPx = narrow ? 76 : 96;
   const plotWidth = Math.max(180, (width > 0 ? width : 480) - labelColPx);
-  const visibleYearIdx = pickResponsiveIndices(years.length, plotWidth, 44);
+  // 窄屏（手机）：末位年份标签右对齐、向左吃进约一个标签宽，会和倒数第二个挤成「2030 2031」。
+  // 这里按真实像素区间（首个左对齐 / 末个右对齐 / 其余居中）从左往右贪心保留，相邻至少留 10px；桌面沿用原抽稀结果。
+  const visibleYearIdx = (() => {
+    const base = pickResponsiveIndices(years.length, plotWidth, 44);
+    if (!narrow) return base;
+    const LABEL_W = 28;
+    const keep = new Set<number>();
+    let prevRight = -Infinity;
+    for (const i of [...base].sort((a, b) => a - b)) {
+      const pct = x(years[i]!);
+      const px = (pct / 100) * plotWidth;
+      const left = pct < 6 ? px : pct > 94 ? px - LABEL_W : px - LABEL_W / 2;
+      if (left >= prevRight + 10) {
+        keep.add(i);
+        prevRight = left + LABEL_W;
+      }
+    }
+    return keep;
+  })();
 
   return (
     <div ref={wrapRef} className="flex flex-col gap-2">

@@ -469,7 +469,7 @@ export function AccountFormDialog({
               aria-invalid={Boolean(fieldErrors.name)}
               aria-describedby={fieldErrors.name ? nameErrId : undefined}
               data-testid="account-name-input"
-              className={cn("h-9 text-sm", fieldErrors.name && "border-negative")}
+              className={cn("h-9 text-sm max-sm:h-11", fieldErrors.name && "border-negative")}
               onChange={(e) => {
                 setName(e.target.value);
                 resetIdempotency();
@@ -502,7 +502,7 @@ export function AccountFormDialog({
                   }
                 }}
               >
-                <SelectTrigger id={typeId} size="sm" className="h-9 w-full text-sm" data-testid="account-type-select">
+                <SelectTrigger id={typeId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="account-type-select">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -530,7 +530,7 @@ export function AccountFormDialog({
                   }
                 }}
               >
-                <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm" data-testid="account-currency-select">
+                <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="account-currency-select">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -556,7 +556,7 @@ export function AccountFormDialog({
                 disabled={busy}
                 placeholder="例如：招商银行、支付宝"
                 data-testid="account-institution-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setInstitution(e.target.value);
                   resetIdempotency();
@@ -579,7 +579,7 @@ export function AccountFormDialog({
                 aria-invalid={Boolean(fieldErrors.last4)}
                 aria-describedby={fieldErrors.last4 ? last4ErrId : undefined}
                 data-testid="account-last4-input"
-                className={cn("num h-9 text-sm", fieldErrors.last4 && "border-negative")}
+                className={cn("num h-9 text-sm max-sm:h-11", fieldErrors.last4 && "border-negative")}
                 onChange={(e) => {
                   setLast4(e.target.value);
                   resetIdempotency();
@@ -610,7 +610,7 @@ export function AccountFormDialog({
                 aria-invalid={Boolean(fieldErrors.openedOn)}
                 aria-describedby={fieldErrors.openedOn ? openedErrId : undefined}
                 data-testid="account-opened-input"
-                className={cn("num h-9 text-sm", fieldErrors.openedOn && "border-negative")}
+                className={cn("num h-9 text-sm max-sm:h-11", fieldErrors.openedOn && "border-negative")}
                 onChange={(e) => {
                   setOpenedOn(e.target.value);
                   resetIdempotency();
@@ -636,7 +636,7 @@ export function AccountFormDialog({
                 disabled={busy}
                 placeholder="例如：补充工资卡尾号"
                 data-testid="account-reason-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   resetIdempotency();
@@ -648,12 +648,13 @@ export function AccountFormDialog({
           {isEdit && account && <EditDiffPreview diffs={diffs} testId="account-edit-diff" />}
 
           <DialogFooter className="pt-1">
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+            <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>
             <Button
               type="submit"
               size="sm"
+              className="max-sm:h-11"
               disabled={busy}
               aria-busy={busy}
               data-testid="account-form-submit"

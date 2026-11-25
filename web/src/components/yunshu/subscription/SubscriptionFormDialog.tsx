@@ -482,7 +482,7 @@ export function SubscriptionFormDialog({
           }, 0);
         }}
       >
-        <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12">
+        <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12 max-sm:pl-4">
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             {isEdit ? (
               <PenLine className="size-4 text-muted-foreground" aria-hidden="true" />
@@ -499,7 +499,7 @@ export function SubscriptionFormDialog({
         </DialogHeader>
 
         <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4 max-sm:px-4">
             {isEdit && subscription && (
               <AuditEditNotice
                 entityLabel="订阅"
@@ -548,7 +548,7 @@ export function SubscriptionFormDialog({
                   aria-invalid={Boolean(fieldErrors.merchantName)}
                   aria-describedby={fieldErrors.merchantName ? merchantErrId : undefined}
                   data-testid="sub-merchant-input"
-                  className={cn("h-9 text-sm", fieldErrors.merchantName && "border-negative")}
+                  className={cn("h-9 text-sm max-sm:h-11", fieldErrors.merchantName && "border-negative")}
                   onChange={(e) => {
                     setMerchantName(e.target.value);
                     resetIdempotency();
@@ -574,7 +574,7 @@ export function SubscriptionFormDialog({
                   disabled={busy}
                   placeholder="例如：200GB 家庭、标准版"
                   data-testid="sub-plan-input"
-                  className="h-9 text-sm"
+                  className="h-9 text-sm max-sm:h-11"
                   onChange={(e) => {
                     setPlanName(e.target.value);
                     resetIdempotency();
@@ -585,13 +585,13 @@ export function SubscriptionFormDialog({
             </div>
 
             {/* 金额（int64 分）+ 币种 */}
-            <div className="grid grid-cols-[1.35fr_1fr] gap-3">
+            <div className="grid grid-cols-[1.35fr_1fr] gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
                 <div className="flex items-baseline justify-between gap-2">
                   <label htmlFor={priceId} className="text-xs font-medium text-foreground">
                     每期金额（元，留空为未知）
                   </label>
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num shrink-0 text-[11px] whitespace-nowrap text-muted-foreground">
                     {priceInput.trim() === ""
                       ? "显示 —"
                       : parsedPrice.ok && parsedPrice.minor != null
@@ -610,7 +610,7 @@ export function SubscriptionFormDialog({
                   aria-invalid={Boolean(fieldErrors.price)}
                   aria-describedby={fieldErrors.price ? priceErrId : undefined}
                   data-testid="sub-price-input"
-                  className={cn("num h-9 text-right text-sm", fieldErrors.price && "border-negative")}
+                  className={cn("num h-9 text-right text-sm max-sm:h-11", fieldErrors.price && "border-negative")}
                   onChange={(e) => {
                     setPriceInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -646,7 +646,7 @@ export function SubscriptionFormDialog({
                     }
                   }}
                 >
-                  <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm" data-testid="sub-currency-select">
+                  <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-currency-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -677,7 +677,7 @@ export function SubscriptionFormDialog({
                     }
                   }}
                 >
-                  <SelectTrigger id={periodId} size="sm" className="h-9 w-full text-sm" data-testid="sub-period-select">
+                  <SelectTrigger id={periodId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-period-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -702,7 +702,7 @@ export function SubscriptionFormDialog({
                   aria-invalid={Boolean(fieldErrors.nextRenewalAt)}
                   aria-describedby={fieldErrors.nextRenewalAt ? renewalErrId : undefined}
                   data-testid="sub-renewal-input"
-                  className={cn("num h-9 text-sm", fieldErrors.nextRenewalAt && "border-negative")}
+                  className={cn("num h-9 text-sm max-sm:h-11", fieldErrors.nextRenewalAt && "border-negative")}
                   onChange={(e) => {
                     setNextRenewalAt(e.target.value);
                     resetIdempotency();
@@ -742,7 +742,7 @@ export function SubscriptionFormDialog({
                     aria-invalid={Boolean(fieldErrors.accountId)}
                     aria-describedby={fieldErrors.accountId ? acctErrId : undefined}
                     data-testid="sub-account-select"
-                    className={cn("h-9 w-full text-sm", fieldErrors.accountId && "border-negative")}
+                    className={cn("h-9 w-full text-sm max-sm:data-[size=sm]:h-11", fieldErrors.accountId && "border-negative")}
                   >
                     <SelectValue placeholder="不指定账户" />
                   </SelectTrigger>
@@ -775,7 +775,7 @@ export function SubscriptionFormDialog({
                     if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
                   }}
                 >
-                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm" data-testid="sub-status-select">
+                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-status-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -799,7 +799,7 @@ export function SubscriptionFormDialog({
                 disabled={busy}
                 placeholder={isEdit ? "例如：续费涨价同步调整金额" : "例如：年付自动续费，60% 归视频创作"}
                 data-testid="sub-reason-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   resetIdempotency();
@@ -810,13 +810,14 @@ export function SubscriptionFormDialog({
             {isEdit && subscription && <EditDiffPreview diffs={diffs} testId="sub-edit-diff" />}
           </div>
 
-          <DialogFooter className="shrink-0 border-t bg-background px-6 py-3">
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+          <DialogFooter className="shrink-0 border-t bg-background px-6 py-3 max-sm:px-4">
+            <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>
             <Button
               type="submit"
               size="sm"
+              className="max-sm:h-11"
               disabled={busy}
               aria-busy={busy}
               data-testid="sub-form-submit"

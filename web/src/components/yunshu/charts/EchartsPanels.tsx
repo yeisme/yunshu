@@ -4,6 +4,7 @@ import { EChart } from "./EChart";
 import type { Budget, CategoryShare, DailyPoint } from "@/mygo";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { type ChartTheme } from "@/lib/chart-theme";
+import { useIsMobile } from "@/lib/use-mobile";
 import {
   ChartEmptyState,
   ChartSparseSummary,
@@ -240,6 +241,7 @@ export function CategoryTreemap({
   const t = useAccessibleChartTheme();
   const [wrapRef] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const isMobile = useIsMobile();
 
   const activeRows = rows.filter((r) => r.amount_minor > 0);
 
@@ -317,6 +319,9 @@ export function CategoryTreemap({
             formatter: (x: { name: string; value: number; data: { share: number | null } }) => {
               const share = x.data?.share ?? 0;
               const amt = moneyCompact(Math.round(x.value * 100));
+              // 窄屏：色块形状由 squarify 随宽度决定，12% 的块也可能被挤成 64px 宽的竖条，金额只会被截成「¥5,…」。
+              // 所以只给占比 ≥ 20% 的大块写「金额 · 占比」，其余只写名称（金额在排行 / 环形视图里完整可读，点按色块也能进明细）。
+              if (isMobile) return share >= 0.2 ? `${x.name}\n${amt} · ${percent(share, 0)}` : x.name;
               if (share >= 0.09) return `${x.name}\n${amt} · ${percent(share, 0)}`;
               if (share >= 0.04) return `${x.name}\n${amt}`;
               return x.name;
@@ -343,7 +348,7 @@ export function CategoryTreemap({
         },
       ],
     };
-  }, [activeRows, t]);
+  }, [activeRows, t, isMobile]);
 
   if (activeRows.length === 0) {
     return (
@@ -377,7 +382,10 @@ export function CategoryTreemap({
 
   return (
     <div ref={wrapRef} className="flex flex-col gap-1.5">
-      <ChartUnitBar unit={unit} right={<span>面积 = 金额占比 · 点击色块或按回车查看明细</span>} />
+      <ChartUnitBar
+        unit={unit}
+        right={<span>{isMobile ? "面积 = 金额占比 · 点按色块看明细" : "面积 = 金额占比 · 点击色块或按回车查看明细"}</span>}
+      />
       <EChart
         option={option}
         height={height}

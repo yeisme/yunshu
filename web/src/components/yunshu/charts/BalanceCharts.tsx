@@ -151,6 +151,8 @@ export function AllocationCompare({
               className={cn(
                 "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                 compact ? "grid-cols-[4.5rem_1fr_auto]" : "grid-cols-[5.5rem_1fr_auto]",
+                // 窄屏（< md）：类别 | 金额与变化 两列，条形用 order 挪到第二行并通栏
+                "max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-2",
               )}
             >
               <span className="flex min-w-0 flex-col">
@@ -159,7 +161,7 @@ export function AllocationCompare({
                   {v.note}
                 </span>
               </span>
-              <span className="flex flex-col gap-1" title={`现在 ${money(v.now)} · 12 个月前 ${money(v.then)}`}>
+              <span className="flex flex-col gap-1 max-md:order-last max-md:col-span-2" title={`现在 ${money(v.now)} · 12 个月前 ${money(v.then)}`}>
                 <span
                   className="h-2.5 rounded-full"
                   style={{
@@ -195,6 +197,7 @@ export function AllocationCompare({
         className={cn(
           "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
           compact ? "grid-cols-[4.5rem_1fr_auto]" : "grid-cols-[5.5rem_1fr_auto]",
+          "max-md:grid-cols-1 max-md:[&>span]:hidden",
         )}
         aria-hidden="true"
       >

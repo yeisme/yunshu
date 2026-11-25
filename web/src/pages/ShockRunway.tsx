@@ -16,6 +16,7 @@ import {
 import { PlannerEnvelope, type Cuttable, type EnvelopeShockResult, type ShockInput } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -39,6 +40,16 @@ const ZERO_INPUT: ShockInput = {
 
 const MAX_ONE_OFF_YUAN = 200000;
 
+/** 手机（< md）滑杆：根容器 40px 高（整条都能按住拖），拇指 24px；桌面沿用 16px 拇指 */
+const SLIDER_TOUCH = "max-md:h-10 max-md:[&_[data-slot=slider-thumb]]:size-6";
+
+/**
+ * 手机上预设分段控件：三段等分整宽，文字允许折成两行（「断收 6 月 + 5 万冲击」≈ 112px，三等分后一段只有 ~115px），
+ * 每段 ≥ 40px 高。分段项自带 data-[variant=segmented]:h-7，需要同权重的 max-md 变体才压得过去。
+ */
+const PRESET_ITEM =
+  "max-md:min-h-10 max-md:flex-1 max-md:px-1.5 max-md:py-1 max-md:leading-tight max-md:whitespace-normal max-md:data-[variant=segmented]:h-auto";
+
 type DrillState = {
   title: string;
   subtitle?: string;
@@ -57,6 +68,7 @@ type ShockPreset = "zero" | "stop6" | "severe";
  */
 export default function ShockRunwayPage() {
   const { version, setDataset } = useWorkspace();
+  const isMobile = useIsMobile();
   const [incomeStopMonths, setIncomeStopMonths] = useState(0);
   const [oneOffYuan, setOneOffYuan] = useState(0);
   const [fixedCostPct, setFixedCostPct] = useState(0);
@@ -214,7 +226,7 @@ export default function ShockRunwayPage() {
       actions: (
         <div className="flex w-full items-center justify-between gap-2">
           <span className="text-xs text-muted-foreground">只读试算，不修改账本与目标</span>
-          <Button size="sm" variant="outline" onClick={() => setDrill(null)}>
+          <Button size="sm" variant="outline" className="max-md:h-10" onClick={() => setDrill(null)}>
             关闭
           </Button>
         </div>
@@ -238,7 +250,7 @@ export default function ShockRunwayPage() {
             onAction={() => void setDataset("demo")}
           />
           <div className="mt-2 flex justify-center gap-2">
-            <Button size="sm" variant="ghost" onClick={openEvidenceSheet}>
+            <Button size="sm" variant="ghost" className="max-md:h-10" onClick={openEvidenceSheet}>
               <Info className="size-3.5" aria-hidden />
               查看缺失原因与口径
             </Button>
@@ -292,47 +304,76 @@ export default function ShockRunwayPage() {
           ? "severe"
           : "";
 
+  const presetToggle = (
+    <ToggleGroup
+      type="single"
+      size="sm"
+      variant="segmented"
+      value={activePreset}
+      onValueChange={(v) => v && applyPreset(v as ShockPreset)}
+      aria-label="场景预设"
+      className="max-md:w-full max-md:items-stretch"
+    >
+      <ToggleGroupItem value="zero" data-testid="preset-zero" className={PRESET_ITEM}>
+        零冲击
+      </ToggleGroupItem>
+      <ToggleGroupItem value="stop6" data-testid="preset-stop6" className={PRESET_ITEM}>
+        收入中断 6 月
+      </ToggleGroupItem>
+      <ToggleGroupItem value="severe" data-testid="preset-severe" className={PRESET_ITEM}>
+        {/* 手机上在「+」前主动断行（「断收 6 月」/「+ 5 万冲击」），否则三等分后会被截成「…5 万冲 / 击」；
+            外层单个 span 让桌面仍是同一行内联文本（空格保留），版面不变 */}
+        <span>
+          <span className="max-md:block">断收 6 月</span> <span className="max-md:block">+ 5 万冲击</span>
+        </span>
+      </ToggleGroupItem>
+    </ToggleGroup>
+  );
+  const resetButton = (
+    <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => applyPreset("zero")} aria-label="重置全部参数">
+      <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden />
+      重置
+    </Button>
+  );
+
   return (
     <div className="flex flex-col gap-4" data-testid="shock-runway-page">
       {/* 顶部精简预设行（唯一 h1 与演示胶囊收敛在 App 顶栏，确保 1100px 窄屏首屏看见滑杆与 24 月走势图）：
-          三个预设互斥 → macOS 分段控件；参数被手动拖离任一预设时不高亮任何一段，「重置」独立为幽灵按钮 */}
+          三个预设互斥 → macOS 分段控件；参数被手动拖离任一预设时不高亮任何一段，「重置」独立为幽灵按钮。
+          手机（< md）：分段控件 w-fit 且 shrink-0，和「重置」并排在 360px 宽下会横向撑破，
+          所以手机走整宽布局——标题 + 重置一行，三段预设等分整宽另起一行（只渲染其中一套）。 */}
       <PageToolbar
-        lead={<h2 className="text-sm font-semibold text-foreground">场景预设</h2>}
+        lead={
+          isMobile ? (
+            <div className="flex flex-col gap-2" data-testid="shock-preset-bar">
+              <div className="flex items-center justify-between gap-2">
+                <h2 className="text-sm font-semibold text-foreground">场景预设</h2>
+                {resetButton}
+              </div>
+              {presetToggle}
+            </div>
+          ) : (
+            <h2 className="text-sm font-semibold text-foreground">场景预设</h2>
+          )
+        }
         actions={
-          <>
-            <ToggleGroup
-              type="single"
-              size="sm"
-              variant="segmented"
-              value={activePreset}
-              onValueChange={(v) => v && applyPreset(v as ShockPreset)}
-              aria-label="场景预设"
-            >
-              <ToggleGroupItem value="zero" data-testid="preset-zero">
-                零冲击
-              </ToggleGroupItem>
-              <ToggleGroupItem value="stop6" data-testid="preset-stop6">
-                收入中断 6 月
-              </ToggleGroupItem>
-              <ToggleGroupItem value="severe" data-testid="preset-severe">
-                断收 6 月 + 5 万冲击
-              </ToggleGroupItem>
-            </ToggleGroup>
-            <Button size="sm" variant="ghost" onClick={() => applyPreset("zero")} aria-label="重置全部参数">
-              <RotateCcw className="size-4" strokeWidth={1.75} aria-hidden />
-              重置
-            </Button>
-          </>
+          isMobile ? undefined : (
+            <>
+              {presetToggle}
+              {resetButton}
+            </>
+          )
         }
       />
 
       {/* 四项核心 KPI：统一发丝线容器（p-4），消除卡片墙并在首屏保留滑杆与走势图 */}
-      <KpiStrip columns={4} aria-live="polite" aria-atomic="false" data-testid="shock-kpi-strip">
+      {/* 手机（< 640）：四格排成 2×2（原先纵向堆叠 ≈ 610px，占满一屏才见到滑杆）；大数字降到 20px 以免 147px 宽的格子放不下「24 月内无」 */}
+      <KpiStrip columns={4} className="max-sm:grid-cols-2" aria-live="polite" aria-atomic="false" data-testid="shock-kpi-strip">
         <KpiCell
-          className="border-b sm:border-r xl:border-b-0"
+          className="border-b sm:border-r xl:border-b-0 max-sm:border-r"
           label="现金流跑道"
           icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
-          value={res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}
+          value={<span className="max-sm:text-xl">{res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}</span>}
           unit={res.runway_months != null ? "个月" : undefined}
           badge={
             <span
@@ -364,7 +405,7 @@ export default function ShockRunwayPage() {
           className="border-b xl:border-r xl:border-b-0"
           label="预计见底日期"
           icon={<CalendarClock className="size-4" strokeWidth={1.75} aria-hidden />}
-          value={res.depletion_date ?? "24 月内无"}
+          value={<span className="max-sm:text-xl">{res.depletion_date ?? "24 月内无"}</span>}
           badge={
             res.depletion_date ? (
               <Badge variant="outline" className="border-negative/40 text-negative">
@@ -385,10 +426,10 @@ export default function ShockRunwayPage() {
         />
 
         <KpiCell
-          className="border-b sm:border-r sm:border-b-0"
+          className="border-b sm:border-r sm:border-b-0 max-sm:border-r max-sm:border-b-0"
           label="月缺口"
           icon={<TrendingDown className="size-4" strokeWidth={1.75} aria-hidden />}
-          value={money(res.monthly_gap_minor)}
+          value={<span className="max-sm:text-xl">{money(res.monthly_gap_minor)}</span>}
           unit="/ 月"
           badge={
             res.monthly_gap_minor > 0 ? (
@@ -418,7 +459,7 @@ export default function ShockRunwayPage() {
         <KpiCell
           label="冲击后可动用资产"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden />}
-          value={money(res.liquid_minor, "CNY", { whole: true })}
+          value={<span className="max-sm:text-xl">{money(res.liquid_minor, "CNY", { whole: true })}</span>}
           badge={
             oneOffYuan > 0 ? (
               <Badge variant="outline" className="num text-negative">
@@ -458,6 +499,7 @@ export default function ShockRunwayPage() {
               step={1}
               onValueChange={(v) => setIncomeStopMonths(v[0] ?? 0)}
               aria-label="收入中断月数（0 到 12 个月）"
+              className={SLIDER_TOUCH}
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>0 月（无中断）</span>
@@ -484,6 +526,7 @@ export default function ShockRunwayPage() {
               step={5000}
               onValueChange={(v) => setOneOffYuan(v[0] ?? 0)}
               aria-label="一次性支出（0 到 200,000 元）"
+              className={SLIDER_TOUCH}
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>¥0</span>
@@ -510,6 +553,7 @@ export default function ShockRunwayPage() {
               step={1}
               onValueChange={(v) => setFixedCostPct(v[0] ?? 0)}
               aria-label="固定成本上涨百分比（0 到 50%）"
+              className={SLIDER_TOUCH}
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>0%</span>
@@ -533,10 +577,13 @@ export default function ShockRunwayPage() {
           icon={ShieldAlert}
           description="依据后端 runway 与刚性月支出绘制；收入恢复后若不再净消耗则保守持平，不假设额外结余或投资收益"
           action={
-            <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
-              查看假设与证据
-            </Button>
+            isMobile ? undefined : (
+              <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
+                查看假设与证据
+              </Button>
+            )
           }
+          contentClassName="max-md:flex max-md:flex-col max-md:gap-3"
         >
           <ShockRunwayChart
             result={res}
@@ -577,10 +624,10 @@ export default function ShockRunwayPage() {
                 ),
                 actions: (
                   <div className="flex w-full items-center justify-between gap-2">
-                    <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
+                    <Button size="sm" variant="outline" className="max-md:h-10" onClick={openEvidenceSheet}>
                       打开完整假设与来源
                     </Button>
-                    <Button size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                    <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
                       关闭
                     </Button>
                   </div>
@@ -588,6 +635,11 @@ export default function ShockRunwayPage() {
               });
             }}
           />
+          {isMobile && (
+            <Button size="sm" variant="outline" className="self-start max-md:h-10" onClick={openEvidenceSheet}>
+              查看假设与证据
+            </Button>
+          )}
         </Section>
       </div>
 
@@ -622,7 +674,7 @@ export default function ShockRunwayPage() {
               <div className="flex flex-wrap items-center justify-between gap-2 pt-1 text-xs text-muted-foreground">
                 <span className="num">全部可削减潜力合计 {money(totalCuttableMonthly)}/月（不保证每笔均可随时停掉）</span>
                 {selectedCutItems.length > 0 && (
-                  <Button size="sm" variant="ghost" onClick={() => setCutCategories([])}>
+                  <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => setCutCategories([])}>
                     清空勾选
                   </Button>
                 )}
@@ -637,7 +689,7 @@ export default function ShockRunwayPage() {
             icon={Target}
             description="仅列出未设死线（date_flexibility ≠ fixed）且允许延后的目标，可在冲击期暂缓储蓄"
             action={
-              <Button size="sm" variant="ghost" onClick={() => (location.hash = "/goals")}>
+              <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => (location.hash = "/goals")}>
                 去目标页
                 <ChevronRight className="size-3.5" aria-hidden />
               </Button>
@@ -653,12 +705,12 @@ export default function ShockRunwayPage() {
             ) : (
               <ul className="divide-y rounded-lg border" data-testid="deferrable-goals">
                 {res.deferrable_goals.map((name) => (
-                  <li key={name} className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm">
-                    <span className="flex items-center gap-2 font-medium">
-                      <Target className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+                  <li key={name} className="flex items-center justify-between gap-x-3 gap-y-1.5 px-3.5 py-2.5 text-sm max-md:min-h-12 max-md:flex-wrap">
+                    <span className="flex min-w-0 items-center gap-2 font-medium">
+                      <Target className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden />
                       {name}
                     </span>
-                    <Badge variant="outline" className="text-xs font-normal text-muted-foreground">
+                    <Badge variant="outline" className="shrink-0 text-xs font-normal whitespace-nowrap text-muted-foreground">
                       冲击期可暂缓
                     </Badge>
                   </li>
@@ -672,7 +724,7 @@ export default function ShockRunwayPage() {
             icon={Info}
             description={`覆盖 ${res.coverage.covered_days} 天 · ${res.coverage.missing_ranges.length > 0 ? `存在 ${res.coverage.missing_ranges.length} 段来源缺口` : "近 6 个完整月回溯无缺口"}`}
             action={
-              <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
+              <Button size="sm" variant="outline" className="max-md:h-10" onClick={openEvidenceSheet}>
                 完整假设与证据（{res.assumptions.length}）
               </Button>
             }
@@ -744,13 +796,13 @@ function CuttableRow({ item, onToggle }: { item: Cuttable; onToggle: () => void 
             <span className="text-xs text-muted-foreground">{effectText}</span>
           </span>
         </span>
-        <span className="flex shrink-0 items-center gap-2">
+        <span className="flex shrink-0 items-center gap-2 max-md:flex-col-reverse max-md:items-end max-md:gap-1">
           {item.selected && (
             <Badge variant="outline" className="border-positive/40 bg-positive-bg text-[11px] text-positive">
               已计入削减
             </Badge>
           )}
-          <span className="num text-sm font-semibold">−{money(item.monthly_minor)}/月</span>
+          <span className="num text-sm font-semibold whitespace-nowrap">−{money(item.monthly_minor)}/月</span>
         </span>
       </button>
     </li>

@@ -21,6 +21,7 @@ import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import { useSessionImportedEntries } from "@/lib/import-preview";
 import { money, mmdd } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -54,6 +55,12 @@ import { cn } from "@/lib/utils";
 
 const PENDING_PREVIEW_COUNT = 3;
 
+/**
+ * 手机（< 768px）卡片内边距收紧到 16px：列表行 / 图表要尽量多留宽度（390 屏内容区 310 → 326px），
+ * 与 KPI 条的 p-4 同一节奏。只作用于账本页的区块；想全站统一可改 Section 的默认内边距后删掉这个常量。
+ */
+const PHONE_CARD = "max-md:[--card-spacing:--spacing(4)]";
+
 interface FeedbackBanner {
   tone: "success" | "error";
   text: string;
@@ -64,6 +71,7 @@ interface FeedbackBanner {
 /** 账本：支持记一笔、行内编辑/作废与待确认队列批量操作，全部经由 internal/app 写接口。 */
 export default function LedgerPage() {
   const { info, version } = useWorkspace();
+  const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
   const [createOpen, setCreateOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<{
@@ -349,11 +357,11 @@ export default function LedgerPage() {
         <div className="flex flex-wrap items-center justify-between gap-2 border-b pb-3">
           <p className="text-xs text-muted-foreground">导入第一份账单或手动记一笔，开始建立自己的账本。</p>
           <div className="flex items-center gap-2">
-            <Button type="button" size="sm" variant="outline" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
+            <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => setImportOpen(true)} data-testid="ledger-open-import-btn">
               <FileUp className="size-4" aria-hidden="true" />
               导入 CSV
             </Button>
-            <Button type="button" size="sm" onClick={() => setCreateOpen(true)} data-testid="ledger-create-entry-btn">
+            <Button type="button" size="sm" className="max-md:h-10" onClick={() => setCreateOpen(true)} data-testid="ledger-create-entry-btn">
               <Plus className="size-4" aria-hidden="true" />
               记一笔
             </Button>
@@ -402,7 +410,7 @@ export default function LedgerPage() {
 
   return (
     <div
-      className={cn("grid gap-4", selectedPendingRows.length > 0 && "pb-24")}
+      className={cn("grid gap-4", selectedPendingRows.length > 0 && "pb-24 max-md:pb-32")}
       data-testid="ledger-page"
     >
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="ledger-live-region">
@@ -418,6 +426,7 @@ export default function LedgerPage() {
               type="button"
               size="sm"
               variant="outline"
+              className="max-md:h-10"
               onClick={() => {
                 location.hash = "/categories";
               }}
@@ -430,6 +439,7 @@ export default function LedgerPage() {
               type="button"
               size="sm"
               variant="outline"
+              className="max-md:h-10"
               onClick={() => setImportOpen(true)}
               data-testid="ledger-open-import-btn"
             >
@@ -439,6 +449,7 @@ export default function LedgerPage() {
             <Button
               type="button"
               size="sm"
+              className="max-md:h-10"
               onClick={() => setCreateOpen(true)}
               data-testid="ledger-create-entry-btn"
             >
@@ -456,13 +467,13 @@ export default function LedgerPage() {
           aria-live={feedback.tone === "error" ? "assertive" : "polite"}
           data-testid="ledger-feedback-banner"
           className={cn(
-            "flex items-start justify-between gap-3 rounded-lg border p-3 text-xs",
+            "flex items-start justify-between gap-3 rounded-lg border p-3 text-xs max-md:flex-wrap",
             feedback.tone === "success"
               ? "border-positive/35 bg-positive-bg text-positive"
               : "border-negative/40 bg-negative-bg text-negative",
           )}
         >
-          <div className="flex min-w-0 items-start gap-2">
+          <div className="flex min-w-0 items-start gap-2 max-md:flex-1">
             {feedback.tone === "success" ? (
               <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
             ) : (
@@ -473,12 +484,14 @@ export default function LedgerPage() {
               {feedback.detail && <p className="mt-0.5 text-muted-foreground">{feedback.detail}</p>}
             </div>
           </div>
-          <div className="flex shrink-0 items-center gap-1.5">
+          {/* 手机：group 用 contents 展开成 banner 的直接子项，靠 order 让 × 留在首行右上角、刷新按钮折到下一行整行 */}
+          <div className="flex shrink-0 items-center gap-1.5 max-md:contents">
             {feedback.refreshable && (
               <Button
                 type="button"
                 size="xs"
                 variant="outline"
+                className="max-md:order-3 max-md:h-9 max-md:basis-full"
                 onClick={() => {
                   reloadLedger();
                   setFeedback(null);
@@ -492,6 +505,7 @@ export default function LedgerPage() {
               type="button"
               size="xs"
               variant="ghost"
+              className="max-md:order-2 max-md:size-9 max-md:px-0"
               aria-label="关闭操作提示"
               onClick={() => setFeedback(null)}
             >
@@ -557,7 +571,7 @@ export default function LedgerPage() {
 
       <div className="grid gap-4 xl:grid-cols-5">
         <Section
-          className="xl:col-span-3"
+          className={cn("xl:col-span-3", PHONE_CARD)}
           title="近 30 天每日"
           icon={ChartColumnBig}
           description="实心 = 已确认；琥珀虚框 = 待确认（不计入）；斜线 = 来源没覆盖；虚线 = 覆盖日的日均（对照）"
@@ -600,6 +614,7 @@ export default function LedgerPage() {
                       type="button"
                       size="sm"
                       variant="outline"
+                      className="max-md:h-10"
                       onClick={() => {
                         setDrill(null);
                         openCreateModal({ date: day.date });
@@ -608,7 +623,7 @@ export default function LedgerPage() {
                       <Plus className="size-3.5" aria-hidden="true" />
                       补记该日一笔
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                    <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
                       关闭
                     </Button>
                   </div>
@@ -618,7 +633,7 @@ export default function LedgerPage() {
           />
         </Section>
         <Section
-          className="xl:col-span-2"
+          className={cn("xl:col-span-2", PHONE_CARD)}
           title="商户 Top 8 · 对比前 30 天"
           icon={Store}
           description={
@@ -663,6 +678,7 @@ export default function LedgerPage() {
                       type="button"
                       size="sm"
                       variant="outline"
+                      className="max-md:h-10"
                       onClick={() => {
                         setDrill(null);
                         openCreateModal({ merchant: merchant.merchant });
@@ -671,7 +687,7 @@ export default function LedgerPage() {
                       <Plus className="size-3.5" aria-hidden="true" />
                       记一笔该商户
                     </Button>
-                    <Button type="button" size="sm" variant="ghost" onClick={() => setDrill(null)}>
+                    <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
                       关闭
                     </Button>
                   </div>
@@ -688,9 +704,14 @@ export default function LedgerPage() {
       </div>
 
       <Section
+        className={PHONE_CARD}
         title="全部流水"
         icon={ReceiptText}
-        description="悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
+        description={
+          isMobile
+            ? "点按一笔看详情与审计版本；编辑、作废、确认入账都在详情底部"
+            : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
+        }
       >
         <EntryLedgerTable
           rows={list}
@@ -819,6 +840,7 @@ function PendingQueue({
   const [expanded, setExpanded] = useState(false);
   const [reasonFilter, setReasonFilter] = useState<string>("all");
   const selectAllRef = useRef<HTMLInputElement | null>(null);
+  const isMobile = useIsMobile();
 
   useEffect(() => {
     if (expandSignal > 0) {
@@ -890,12 +912,13 @@ function PendingQueue({
 
   return (
     <Section
+      className={PHONE_CARD}
       title={`待确认队列（${rows.length} 笔）`}
       icon={ClockAlert}
       description={`合计 ${money(total)}，不计入本月与近 30 天统计 · 勾选多笔可批量确认、改分类或排除`}
       action={
         <div className="flex flex-wrap items-center gap-2">
-          <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40">
+          <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40 max-md:min-h-10">
             <input
               ref={selectAllRef}
               type="checkbox"
@@ -903,7 +926,7 @@ function PendingQueue({
               onChange={toggleAllVisible}
               aria-label={`全选当前显示的 ${visible.length} 笔待确认账目`}
               data-testid="pending-select-all"
-              className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring"
+              className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring max-md:size-6"
             />
             <span>全选（{visible.length}）</span>
           </label>
@@ -912,6 +935,7 @@ function PendingQueue({
               type="button"
               size="sm"
               variant="outline"
+              className="max-md:h-10"
               aria-expanded={expanded}
               aria-controls="ledger-pending-list"
               data-testid="toggle-pending-queue"
@@ -947,7 +971,7 @@ function PendingQueue({
           : `已收起待确认队列，当前显示前 ${visible.length} 笔，共 ${rows.length} 笔`}
       </div>
       {expanded && (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground max-md:flex-col max-md:items-stretch">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-medium text-foreground">按原因分布：</span>
             {reasonSummary.map(([label, count]) => (
@@ -966,7 +990,7 @@ function PendingQueue({
                 size="sm"
                 aria-label="按原因筛选"
                 data-testid="pending-reason-filter"
-                className="h-8 min-w-36 bg-card text-xs text-foreground"
+                className="h-8 min-w-36 bg-card text-xs text-foreground max-md:h-10 max-md:flex-1"
               >
                 <SelectValue />
               </SelectTrigger>
@@ -986,12 +1010,16 @@ function PendingQueue({
       )}
       <div
         id="ledger-pending-list"
-        className={expanded ? "max-h-[420px] divide-y divide-border/70 overflow-y-auto pr-1" : "divide-y divide-border/70"}
+        className={
+          expanded
+            ? "max-h-[420px] divide-y divide-border/70 overflow-y-auto pr-1 max-md:max-h-none max-md:overflow-visible max-md:pr-0"
+            : "divide-y divide-border/70"
+        }
       >
         {visible.length === 0 ? (
-          <div className="flex items-center justify-between gap-3 py-4 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-xs text-muted-foreground">
             <span>「{activeOptionLabel}」下暂无待确认账目。</span>
-            <Button type="button" size="sm" variant="outline" onClick={() => setReasonFilter("all")}>
+            <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => setReasonFilter("all")}>
               查看全部原因
             </Button>
           </div>
@@ -1005,36 +1033,41 @@ function PendingQueue({
                 data-testid={`pending-row-${row.entry_id}`}
                 data-selected={checked ? "true" : undefined}
                 className={cn(
-                  "today-entry-row flex min-h-11 w-full items-center gap-2 px-1.5 py-1.5",
+                  "today-entry-row flex min-h-11 w-full items-center gap-2 px-1.5 py-1.5 max-md:min-h-14 max-md:gap-1 max-md:px-0",
                   checked && "bg-muted/40",
                 )}
               >
-                <label className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-muted/60">
+                {/* 手机：整个 44×44 的 label 都是勾选热区，checkbox 本体 24px（WCAG 2.5.8），与右侧行按钮之间留 4px 间隔 */}
+                <label className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-muted/60 max-md:size-11">
                   <input
                     type="checkbox"
                     checked={checked}
                     onChange={() => toggleOne(row.entry_id)}
                     aria-label={`选择待确认账目 ${label} ${money(row.amount_minor, row.currency)}`}
                     data-testid={`pending-checkbox-${row.entry_id}`}
-                    className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring"
+                    className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring max-md:size-6"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={() => onSelectRow(row)}
-                  className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-2.5 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring"
+                  className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-2.5 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-12 max-md:flex-nowrap max-md:gap-3 max-md:py-1.5"
                 >
-                  <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size="sm" />
-                  <div className="min-w-36 flex-1">
+                  <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size={isMobile ? "md" : "sm"} />
+                  <div className="min-w-36 flex-1 max-md:min-w-0">
                     <div className="flex items-center gap-2">
                       <span className="truncate text-sm font-medium">{label}</span>
                       <StatusBadge status="pending" reason={row.pending_reason} compact />
                     </div>
+                    {/* 手机：按「日期 · 分类 ·」/「原因」两段换行，不在原因文字中间断成单字 */}
                     <p className="num mt-0.5 text-xs text-muted-foreground">
-                      {mmdd(row.business_date)} · {row.category_name} · {pendingReason(row.pending_reason)}
+                      <span className="max-md:whitespace-nowrap">
+                        {mmdd(row.business_date)} · {row.category_name} ·
+                      </span>{" "}
+                      <span className="max-md:whitespace-nowrap">{pendingReason(row.pending_reason)}</span>
                     </p>
                   </div>
-                  <span className="num text-sm font-medium text-muted-foreground">
+                  <span className="num text-sm font-medium whitespace-nowrap text-muted-foreground max-md:shrink-0">
                     {money(row.amount_minor, row.currency)}
                   </span>
                 </button>
@@ -1046,7 +1079,9 @@ function PendingQueue({
       {canToggle && !expanded && (
         <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
           <span className="num">
-            当前仅显示前 {PENDING_PREVIEW_COUNT} 笔摘要，其余 {rows.length - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。
+            {isMobile
+              ? `仅显示前 ${PENDING_PREVIEW_COUNT} 笔，其余 ${rows.length - PENDING_PREVIEW_COUNT} 笔已折叠。`
+              : `当前仅显示前 ${PENDING_PREVIEW_COUNT} 笔摘要，其余 ${rows.length - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。`}
           </span>
         </div>
       )}

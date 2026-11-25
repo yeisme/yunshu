@@ -49,6 +49,9 @@ import {
   unlinkVentureSubject,
 } from "@/components/yunshu/venture/venture-service";
 
+/** 手机（< md）滑杆：根容器 40px 高（整条都能按住拖），拇指 24px；桌面沿用 16px 拇指 */
+const SLIDER_TOUCH = "max-md:h-10 max-md:[&_[data-slot=slider-thumb]]:size-6";
+
 const QUICK_SHARES = [0, 2000, 4000, 5000, 6000, 8000, 10000];
 
 export interface CrossVentureLinkRef {
@@ -420,7 +423,7 @@ export function VentureLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
-      <DialogContent size="lg" preventOutsideClose={submitting} className="flex max-h-[88vh] flex-col gap-3 overflow-hidden" data-testid="venture-link-dialog">
+      <DialogContent size="lg" preventOutsideClose={submitting} className="flex max-h-[88vh] flex-col gap-3 overflow-hidden max-sm:p-4" data-testid="venture-link-dialog">
         <DialogHeader className="shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>挂一笔账到「{ventureName}」</DialogTitle>
@@ -444,7 +447,7 @@ export function VentureLinkDialog({
         <form onSubmit={(e) => void handleSubmit(e)} className="flex min-h-0 flex-1 flex-col gap-3">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto pr-1">
           {/* 1. subject_kind & role */}
-          <div className="grid grid-cols-2 gap-3">
+          <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
             <div className="flex flex-col gap-1">
               <label htmlFor={kindId} className="text-xs text-muted-foreground">
                 关联对象类型（subject_kind）
@@ -458,7 +461,7 @@ export function VentureLinkDialog({
                   setError(null);
                 }}
               >
-                <SelectTrigger id={kindId} className="w-full" size="sm" aria-label="关联对象类型">
+                <SelectTrigger id={kindId} className="w-full max-sm:data-[size=sm]:h-10" size="sm" aria-label="关联对象类型">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -474,7 +477,7 @@ export function VentureLinkDialog({
                 收支角色（role）
               </label>
               <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
-                <SelectTrigger id={roleId} className="w-full" size="sm" aria-label="收支角色">
+                <SelectTrigger id={roleId} className="w-full max-sm:data-[size=sm]:h-10" size="sm" aria-label="收支角色">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -502,13 +505,13 @@ export function VentureLinkDialog({
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
                 placeholder={`按名称或编号筛选${SUBJECT_KIND_LABEL[subjectKind]}…`}
-                className="h-8 pl-8 text-sm"
+                className="h-8 pl-8 text-sm max-sm:h-10"
                 aria-label="搜索账目、订阅或资产"
               />
             </div>
 
             <div
-              className="max-h-28 overflow-y-auto rounded-lg border bg-muted/15 p-1"
+              className="max-h-28 overflow-y-auto rounded-lg border bg-muted/15 p-1 max-sm:max-h-52"
               role="listbox"
               aria-label={`可选${SUBJECT_KIND_LABEL[subjectKind]}列表`}
             >
@@ -548,7 +551,7 @@ export function VentureLinkDialog({
                         }
                       }}
                       className={cn(
-                        "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        "flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-1.5 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-11 max-sm:py-2",
                         selected
                           ? "bg-primary/10 font-medium text-foreground ring-1 ring-primary/40"
                           : "hover:bg-muted/70 text-foreground",
@@ -581,6 +584,7 @@ export function VentureLinkDialog({
                   type="button"
                   size="xs"
                   variant="ghost"
+                  className="max-sm:h-9"
                   onClick={() => setSelectedSubjectId("")}
                 >
                   清除
@@ -599,13 +603,13 @@ export function VentureLinkDialog({
                   value={manualSubjectId}
                   onChange={(e) => setManualSubjectId(e.target.value)}
                   placeholder="例如：ent_xxx / sub_xxx / ast_xxx"
-                  className="h-8 font-mono text-xs"
+                  className="h-8 font-mono text-xs max-sm:h-10"
                 />
               </div>
             )}
 
             {!selectedCandidate && !isRealMode && (
-              <div className="grid grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
                 <div className="flex flex-col gap-1">
                   <label htmlFor={customLabelId} className="text-xs text-muted-foreground">
                     自定义名称（未从列表选时）
@@ -615,7 +619,7 @@ export function VentureLinkDialog({
                     value={customLabel}
                     onChange={(e) => setCustomLabel(e.target.value)}
                     placeholder={role === "revenue" ? "例如：B站充电打赏" : "例如：剪映专业版会员"}
-                    className="h-8 text-sm"
+                    className="h-8 text-sm max-sm:h-10"
                   />
                 </div>
                 <div className="flex flex-col gap-1">
@@ -629,7 +633,7 @@ export function VentureLinkDialog({
                     value={customAmountYuan}
                     onChange={(e) => setCustomAmountYuan(formatYuanTyping(e.target.value))}
                     placeholder="例如：48.00"
-                    className="num h-8 text-sm"
+                    className="num h-8 text-sm max-sm:h-10"
                   />
                 </div>
               </div>
@@ -654,7 +658,7 @@ export function VentureLinkDialog({
                     const v = Number(e.target.value);
                     setSharePct(Number.isFinite(v) ? Math.min(100, Math.max(0, v)) : 0);
                   }}
-                  className="num h-7 w-16 px-2 text-right text-xs"
+                  className="num h-7 w-16 px-2 text-right text-xs max-sm:h-10 max-sm:w-20"
                   aria-label="分摊比例数值"
                   data-testid="share-bp-number-input"
                 />
@@ -670,9 +674,10 @@ export function VentureLinkDialog({
               onValueChange={([v]) => setSharePct(v ?? 0)}
               aria-label="分摊比例滑杆"
               data-testid="share-bp-slider"
+              className={SLIDER_TOUCH}
             />
 
-            <div className="flex flex-wrap items-center gap-1">
+            <div className="flex flex-wrap items-center gap-1 max-sm:gap-1.5">
               {QUICK_SHARES.map((bp) => {
                 const pct = bp / 100;
                 return (
@@ -680,6 +685,7 @@ export function VentureLinkDialog({
                     key={bp}
                     type="button"
                     size="xs"
+                    className="max-sm:h-9 max-sm:min-w-14"
                     variant={sharePct === pct ? "secondary" : "outline"}
                     onClick={() => setSharePct(pct)}
                     data-testid={`share-quick-${pct}`}
@@ -716,7 +722,7 @@ export function VentureLinkDialog({
                 成本归类
               </label>
               <Select value={costBucket} onValueChange={(v) => setCostBucket(v as VentureCostBucket)}>
-                <SelectTrigger id={bucketId} className="w-full" size="sm" aria-label="成本归类">
+                <SelectTrigger id={bucketId} className="w-full max-sm:data-[size=sm]:h-10" size="sm" aria-label="成本归类">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -738,7 +744,7 @@ export function VentureLinkDialog({
                 value={revenueSource}
                 onChange={(e) => setRevenueSource(e.target.value)}
                 placeholder="创作激励 / 充电 / 商单"
-                className="h-8 text-sm"
+                className="h-8 text-sm max-sm:h-10"
               />
             </div>
           )}
@@ -753,7 +759,7 @@ export function VentureLinkDialog({
               value={note}
               onChange={(e) => setNote(e.target.value)}
               placeholder="例如：60% 用于高清投稿与剪辑，40% 个人使用"
-              className="h-8 text-sm"
+              className="h-8 text-sm max-sm:h-10"
             />
           </div>
 
@@ -784,12 +790,13 @@ export function VentureLinkDialog({
           </div>
 
           <DialogFooter className="shrink-0 border-t pt-2.5">
-            <Button type="button" size="sm" variant="outline" onClick={handleClose} disabled={submitting}>
+            <Button type="button" size="sm" variant="outline" className="max-sm:h-11" onClick={handleClose} disabled={submitting}>
               取消
             </Button>
             <Button
               type="submit"
               size="sm"
+              className="max-sm:h-11"
               disabled={submitting || !shareCheck.ok}
               aria-busy={submitting}
               data-testid="venture-link-submit-btn"
@@ -928,7 +935,7 @@ export function UnlinkConfirmDialog({
                 disabled={removing}
                 placeholder="例如：改归个人消费、误挂账目"
                 data-testid="unlink-reason-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "unlink");
@@ -950,13 +957,14 @@ export function UnlinkConfirmDialog({
             />
 
             <DialogFooter>
-              <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={removing}>
+              <Button type="button" size="sm" variant="outline" className="max-sm:h-11" onClick={onClose} disabled={removing}>
                 保留挂载
               </Button>
               <Button
                 type="submit"
                 size="sm"
                 variant="destructive"
+                className="max-sm:h-11"
                 disabled={removing}
                 aria-busy={removing}
                 data-testid="confirm-unlink-btn"

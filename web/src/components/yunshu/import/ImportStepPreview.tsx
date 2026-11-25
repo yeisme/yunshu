@@ -2,6 +2,7 @@ import { AlertTriangle, ClockAlert, CopyCheck, FileWarning } from "lucide-react"
 import type { ImportFailure, ImportPreview } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { money } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { summarizePreviewCounts } from "@/lib/import-preview";
 
@@ -28,6 +29,8 @@ const PENDING_REASON_LABEL: Record<string, string> = {
 export function ImportStepPreview({ preview }: ImportStepPreviewProps) {
   const { importableCount, failureCount, duplicateCount } = summarizePreviewCounts(preview);
   const sampleDrafts = preview.drafts.slice(0, 8);
+  // 手机：六列样本表换成堆叠行（商户 + 金额一行，业务日 · 方向 · 行号一行，入库状态徽章一行）
+  const isMobile = useIsMobile();
 
   return (
     <div className="flex flex-col gap-4" data-testid="import-step-3">
@@ -99,17 +102,46 @@ export function ImportStepPreview({ preview }: ImportStepPreviewProps) {
 
       {/* 待导入行预览样本 */}
       <section aria-label="待导入账目样本" className="flex flex-col gap-2">
-        <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center justify-between gap-x-2 gap-y-0.5 max-md:flex-wrap">
           <h3 className="text-sm font-semibold text-foreground">
             解析样本预览（前 {sampleDrafts.length} 条 · 全部进入待确认）
           </h3>
-          <span className="num text-xs text-muted-foreground">共 {preview.drafts.length} 条有效记录</span>
+          <span className="num text-xs whitespace-nowrap text-muted-foreground">共 {preview.drafts.length} 条有效记录</span>
         </div>
         {preview.drafts.length === 0 ? (
           <div className="flex items-start gap-2 rounded-lg border border-negative/40 bg-negative-bg px-3 py-2.5 text-xs text-negative" role="alert">
             <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
             <span>没有可导入的有效数据行，请修正上方失败行后重新选择 CSV。</span>
           </div>
+        ) : isMobile ? (
+          <ul className="divide-y overflow-hidden rounded-lg border" data-testid="import-preview-mobile-list">
+            {sampleDrafts.map((draft) => {
+              const e = draft.entry;
+              const isDup = e.pending_reason === "duplicate_candidate";
+              return (
+                <li key={`${draft.row}-${e.entry_id}`} className={cn("flex min-h-14 items-start gap-3 px-3 py-2.5", isDup && "opacity-60")}>
+                  <div className="flex min-w-0 flex-1 flex-col gap-1">
+                    <span className="truncate text-sm font-medium text-foreground">{e.merchant_name ?? "—"}</span>
+                    <span className="num text-xs text-muted-foreground">
+                      {e.business_date} · {DIRECTION_LABEL[e.direction] ?? e.direction} · 第 {draft.row} 行
+                    </span>
+                    <Badge
+                      variant="outline"
+                      className={cn(
+                        "h-5 px-1.5 text-[11px]",
+                        isDup ? "border-warning/35 bg-warning-bg text-warning" : "border-border text-muted-foreground",
+                      )}
+                    >
+                      {isDup
+                        ? "重复跳过"
+                        : `待确认 · ${PENDING_REASON_LABEL[e.pending_reason ?? "missing_evidence"] ?? "待核对"}`}
+                    </Badge>
+                  </div>
+                  <span className="num shrink-0 text-sm font-medium whitespace-nowrap">{money(e.amount_minor, e.currency)}</span>
+                </li>
+              );
+            })}
+          </ul>
         ) : (
           <div className="overflow-x-auto rounded-lg border">
             <table className="w-full text-xs">
@@ -181,11 +213,14 @@ export function PreviewCountCard({
   testId?: string;
 }) {
   return (
-    <div className="flex flex-col gap-1 rounded-lg border bg-card p-3" data-testid={testId}>
+    <div
+      className="flex flex-col gap-1 rounded-lg border bg-card p-3 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-0.5"
+      data-testid={testId}
+    >
       <span className="text-xs text-muted-foreground">{label}</span>
       <span
         className={cn(
-          "num text-xl leading-none font-semibold tracking-tight",
+          "num text-xl leading-none font-semibold tracking-tight max-md:row-span-2 max-md:self-center",
           tone === "positive" && "text-positive",
           tone === "negative" && "text-negative",
           tone === "warning" && "text-warning",

@@ -475,7 +475,7 @@ export function VentureFormDialog({
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? nameErrId : undefined}
                 data-testid="venture-name-input"
-                className={cn("h-9 text-sm", fieldErrors.name && "border-negative")}
+                className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.name && "border-negative")}
                 onChange={(e) => {
                   setName(e.target.value);
                   resetIdempotency();
@@ -506,7 +506,7 @@ export function VentureFormDialog({
                     if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
                   }}
                 >
-                  <SelectTrigger id={kindId} size="sm" className="h-9 w-full text-sm" data-testid="venture-kind-select">
+                  <SelectTrigger id={kindId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="venture-kind-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -532,7 +532,7 @@ export function VentureFormDialog({
                   aria-invalid={Boolean(fieldErrors.startedOn)}
                   aria-describedby={fieldErrors.startedOn ? startErrId : undefined}
                   data-testid="venture-started-input"
-                  className={cn("num h-9 text-sm", fieldErrors.startedOn && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.startedOn && "border-negative")}
                   onChange={(e) => {
                     setStartedOn(e.target.value);
                     resetIdempotency();
@@ -550,13 +550,13 @@ export function VentureFormDialog({
             </div>
 
             {/* 目标收入（int64 分）+ 状态 */}
-            <div className="grid grid-cols-[1.35fr_1fr] gap-3">
+            <div className="grid grid-cols-[1.35fr_1fr] gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
-                <div className="flex items-baseline justify-between gap-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <label htmlFor={targetId} className="text-xs font-medium text-foreground">
                     目标收入（元，可选）
                   </label>
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num text-[11px] whitespace-nowrap text-muted-foreground">
                     {targetInput.trim() === ""
                       ? "显示 —"
                       : parsedTarget.ok && parsedTarget.minor != null
@@ -575,7 +575,7 @@ export function VentureFormDialog({
                   aria-invalid={Boolean(fieldErrors.revenueTarget)}
                   aria-describedby={fieldErrors.revenueTarget ? targetErrId : undefined}
                   data-testid="venture-target-input"
-                  className={cn("num h-9 text-right text-sm", fieldErrors.revenueTarget && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.revenueTarget && "border-negative")}
                   onChange={(e) => {
                     setTargetInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -609,7 +609,7 @@ export function VentureFormDialog({
                     if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
                   }}
                 >
-                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm" data-testid="venture-status-select">
+                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="venture-status-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -632,7 +632,7 @@ export function VentureFormDialog({
                   disabled={busy}
                   placeholder="期视频 / 个版本 / 篇专栏"
                   data-testid="venture-unit-input"
-                  className="h-9 text-sm"
+                  className="h-9 max-sm:h-11 text-sm"
                   onChange={(e) => {
                     setOutputUnit(e.target.value);
                     resetIdempotency();
@@ -651,7 +651,7 @@ export function VentureFormDialog({
                   disabled={busy}
                   placeholder="例如：上调年度目标收入"
                   data-testid="venture-reason-input"
-                  className="h-9 text-sm"
+                  className="h-9 max-sm:h-11 text-sm"
                   onChange={(e) => {
                     setReason(e.target.value);
                     resetIdempotency();
@@ -685,12 +685,13 @@ export function VentureFormDialog({
           </div>
 
           <DialogFooter className="shrink-0 border-t bg-background px-6 py-3">
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+            <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>
             <Button
               type="submit"
               size="sm"
+              className="max-sm:h-11"
               disabled={busy}
               aria-busy={busy}
               data-testid="venture-form-submit"

@@ -59,12 +59,13 @@ export function ImportStepResult({ result, onGoToPending, onImportAnother }: Imp
         </section>
       )}
 
-      <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4">
-        <Button type="button" variant="outline" size="sm" onClick={onImportAnother} data-testid="import-another-btn">
+      {/* 手机：两个按钮整行堆叠，主操作「去处理待确认」在上（flex-col-reverse） */}
+      <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-4 max-md:flex-col-reverse max-md:items-stretch">
+        <Button type="button" variant="outline" size="sm" className="max-md:h-10" onClick={onImportAnother} data-testid="import-another-btn">
           <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           继续导入其他 CSV
         </Button>
-        <Button type="button" size="sm" onClick={onGoToPending} data-testid="import-go-to-pending-btn">
+        <Button type="button" size="sm" className="max-md:h-10" onClick={onGoToPending} data-testid="import-go-to-pending-btn">
           去处理待确认
           <ArrowRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
         </Button>

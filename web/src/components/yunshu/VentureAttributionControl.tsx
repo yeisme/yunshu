@@ -288,7 +288,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
           <div className="flex flex-col gap-2 rounded-lg border bg-muted/30 p-3">
             <div className="grid grid-cols-2 gap-2">
               <Select value={ventureId || ventures[0]?.venture_id} onValueChange={setVentureId}>
-                <SelectTrigger className="w-full" size="sm" aria-label="选择归属事业">
+                <SelectTrigger className="w-full max-md:data-[size=sm]:h-10" size="sm" aria-label="选择归属事业">
                   <SelectValue placeholder="选择事业" />
                 </SelectTrigger>
                 <SelectContent>
@@ -300,7 +300,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
                 </SelectContent>
               </Select>
               <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
-                <SelectTrigger className="w-full" size="sm" aria-label="选择收支角色">
+                <SelectTrigger className="w-full max-md:data-[size=sm]:h-10" size="sm" aria-label="选择收支角色">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -317,6 +317,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
                   key={bp}
                   type="button"
                   size="xs"
+                  className="max-md:h-9 max-md:px-3"
                   variant={Number(pct) * 100 === bp ? "secondary" : "outline"}
                   onClick={() => setPct(String(bp / 100))}
                 >
@@ -330,7 +331,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
                   max={remainBp / 100}
                   value={pct}
                   onChange={(e) => setPct(e.target.value)}
-                  className="num h-6 w-16 px-2 text-xs"
+                  className="num h-6 w-16 px-2 text-xs max-md:h-10 max-md:w-20"
                   aria-label="分摊比例百分比"
                 />
                 <span className="text-xs text-muted-foreground">%</span>
@@ -347,10 +348,10 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
               </p>
             )}
             <div className="flex items-center justify-end gap-1.5">
-              <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
+              <Button type="button" size="xs" className="max-md:h-9 max-md:px-3" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 取消
               </Button>
-              <Button type="button" size="xs" onClick={() => void handleAdd()} disabled={saving}>
+              <Button type="button" size="xs" className="max-md:h-9 max-md:px-3" onClick={() => void handleAdd()} disabled={saving}>
                 {saving ? "保存中…" : "保存归属"}
               </Button>
             </div>
@@ -360,7 +361,7 @@ export function EntryVentureSection({ row }: { row: EntryRow }) {
             type="button"
             size="xs"
             variant="outline"
-            className="self-start"
+            className="self-start max-md:h-9 max-md:px-3"
             onClick={() => {
               setVentureId(ventures[0]?.venture_id ?? "");
               setPct(String(Math.min(60, remainBp / 100)));
@@ -501,7 +502,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
         adding ? (
           <div className="flex flex-col gap-2 rounded-md border bg-muted/30 p-2.5">
             <Select value={ventureId || ventures[0]?.venture_id} onValueChange={setVentureId}>
-              <SelectTrigger className="w-full" size="sm" aria-label="选择归属事业">
+              <SelectTrigger className="w-full max-md:data-[size=sm]:h-10" size="sm" aria-label="选择归属事业">
                 <SelectValue placeholder="选择事业" />
               </SelectTrigger>
               <SelectContent>
@@ -514,7 +515,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
             </Select>
             <div className="flex flex-wrap items-center gap-1.5">
               {remainBp === 10000 && (
-                <Button type="button" size="xs" variant="outline" onClick={() => void handleAdd(10000)} disabled={saving}>
+                <Button type="button" size="xs" className="max-md:h-9 max-md:px-3" variant="outline" onClick={() => void handleAdd(10000)} disabled={saving}>
                   全额归事业（100%）
                 </Button>
               )}
@@ -525,6 +526,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
                     key={bp}
                     type="button"
                     size="xs"
+                    className="max-md:h-9 max-md:px-3"
                     variant={Number(pct) * 100 === bp ? "secondary" : "outline"}
                     onClick={() => setPct(String(bp / 100))}
                   >
@@ -538,7 +540,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
                   max={remainBp / 100}
                   value={pct}
                   onChange={(e) => setPct(e.target.value)}
-                  className="num h-6 w-14 px-1.5 text-xs"
+                  className="num h-6 w-14 px-1.5 text-xs max-md:h-10 max-md:w-16"
                   aria-label="自定义分摊百分比"
                 />
                 <span className="text-xs text-muted-foreground">%</span>
@@ -550,10 +552,10 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
               </p>
             )}
             <div className="flex items-center justify-end gap-1.5">
-              <Button type="button" size="xs" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
+              <Button type="button" size="xs" className="max-md:h-9 max-md:px-3" variant="ghost" onClick={() => setAdding(false)} disabled={saving}>
                 取消
               </Button>
-              <Button type="button" size="xs" onClick={() => void handleAdd()} disabled={saving}>
+              <Button type="button" size="xs" className="max-md:h-9 max-md:px-3" onClick={() => void handleAdd()} disabled={saving}>
                 {saving ? "保存中…" : `按 ${pct || 0}% 计入事业成本`}
               </Button>
             </div>
@@ -563,7 +565,7 @@ export function SubscriptionVentureSection({ subscription }: { subscription: Sub
             type="button"
             size="xs"
             variant="outline"
-            className="self-start"
+            className="self-start max-md:h-9 max-md:px-3"
             onClick={() => {
               setVentureId(ventures[0]?.venture_id ?? "");
               setPct(String(Math.min(60, remainBp / 100)));
@@ -688,6 +690,7 @@ function EditableLinkRow({
           <Button
             type="button"
             size="xs"
+            className="max-md:h-9 max-md:px-3"
             variant="ghost"
             aria-label={`编辑「${ventureName}」归因角色与分摊比例`}
             onClick={() => setEditOpen(true)}
@@ -699,7 +702,7 @@ function EditableLinkRow({
             type="button"
             size="xs"
             variant="ghost"
-            className="text-negative hover:text-negative"
+            className="text-negative hover:text-negative max-md:size-10 max-md:px-0"
             onClick={() => void remove()}
             aria-label={`取消归属到 ${ventureName}`}
           >
@@ -722,7 +725,7 @@ function EditableLinkRow({
                 收支角色（role）
               </label>
               <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
-                <SelectTrigger id={roleId} size="sm" className="w-full" aria-label="收支角色">
+                <SelectTrigger id={roleId} size="sm" className="w-full max-sm:data-[size=sm]:h-11" aria-label="收支角色">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -751,7 +754,7 @@ function EditableLinkRow({
                   }}
                   aria-invalid={activeError != null}
                   aria-describedby={activeError ? errId : undefined}
-                  className="num h-8 w-24 px-2 text-xs"
+                  className="num h-8 w-24 px-2 text-xs max-sm:h-11"
                 />
                 <span className="text-xs text-muted-foreground">
                   %（剩余上限 {formatShareBp(check.remainingBp)}）
@@ -769,10 +772,10 @@ function EditableLinkRow({
               </p>
             )}
             <DialogFooter>
-              <Button type="button" variant="outline" size="sm" onClick={() => setEditOpen(false)} disabled={saving}>
+              <Button type="button" variant="outline" size="sm" className="max-sm:h-11" onClick={() => setEditOpen(false)} disabled={saving}>
                 取消
               </Button>
-              <Button type="submit" size="sm" disabled={saving || !check.ok} className={cn(saving && "opacity-75")}>
+              <Button type="submit" size="sm" disabled={saving || !check.ok} className={cn("max-sm:h-11", saving && "opacity-75")}>
                 {saving ? "保存中…" : "保存"}
               </Button>
             </DialogFooter>

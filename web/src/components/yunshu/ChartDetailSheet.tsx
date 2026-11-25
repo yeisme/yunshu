@@ -314,7 +314,7 @@ export function ChartDetailSheet({
           }, 0);
         }}
       >
-        <SheetHeader className="shrink-0 border-b border-border p-6 pr-12">
+        <SheetHeader className="shrink-0 border-b border-border p-6 pr-12 max-md:p-4 max-md:pr-12">
           <div className="flex items-start gap-3">
             {headerLeading && <div className="shrink-0">{headerLeading}</div>}
             <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -326,11 +326,12 @@ export function ChartDetailSheet({
           </div>
         </SheetHeader>
         <div className="flex-1 overflow-y-auto">
-          <section className="p-6" aria-label="明细与分析">
+          {/* 窄屏抽屉满宽：内边距与页面主区一致收到 16px，把宽度留给图表与指标 */}
+          <section className="p-6 max-md:p-4" aria-label="明细与分析">
             {children ?? genericBody}
           </section>
           {!hideEvidenceSection && resolvedEvidence && (
-            <section className="border-t border-border bg-muted/15 px-6 py-4" aria-label="来源与核验">
+            <section className="border-t border-border bg-muted/15 px-6 py-4 max-md:px-4" aria-label="来源与核验">
               <button
                 type="button"
                 aria-expanded={evidenceOpen}

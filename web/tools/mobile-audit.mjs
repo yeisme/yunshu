@@ -449,9 +449,24 @@ const ROUTE_AUDIT_EXPR = `(() => {
       if (!hit || !(hit === it || it.contains(hit))) tab.covered.push(it.getAttribute("data-testid"));
     }
   }
+  // 窄屏专属 DOM 的无障碍结构（桌面 a11y-audit 在 1440/1100 下看不到 < 768px 才渲染的卡片行等）：
+  // 与 a11y-audit 同口径——嵌套交互元素、未隐藏/未标注的 svg、标题跳级
+  const nestedSel = "button button, button a[href], button [role='button'], a[href] button, a[href] a[href], [role='button'] button, [role='button'] [role='button'], [role='button'] a[href]";
+  const nested = [...document.querySelectorAll(nestedSel)].map(describe);
+  const bareSvg = [...document.querySelectorAll("svg")].filter((svg) => {
+    if (svg.closest(".recharts-wrapper") || svg.closest("[data-slot='chart']") || svg.closest("[_echarts_instance_]")) return false;
+    if (svg.getAttribute("aria-hidden") === "true") return false;
+    if (svg.getAttribute("aria-label")) return false;
+    return true;
+  }).map((svg) => describe(svg.parentElement || svg));
+  const levels = [...document.querySelectorAll("h1,h2,h3,h4,h5,h6")].map((el) => Number(el.tagName.slice(1)));
+  const skips = [];
+  for (let i = 1; i < levels.length; i++) if (levels[i] - levels[i - 1] > 1) skips.push("h" + levels[i - 1] + "→h" + levels[i]);
+  const a11y = [...nested.map((x) => "嵌套交互:" + x), ...bareSvg.map((x) => "svg未隐藏:" + x), ...skips.map((x) => "标题跳级:" + x)];
+
   const main = document.getElementById("main");
   return {
-    vw, vh, scrollX,
+    vw, vh, scrollX, a11y,
     oob, squeeze, header: headerIssues,
     tapSmall: taps.small, tapTotal: taps.total,
     inputs, tiny, tab,
@@ -559,7 +574,7 @@ const shots = [];
 let totalErrors = 0;
 const errorSamples = [];
 
-async function openTarget({ width, height, mobile }) {
+async function openTarget({ width, height, mobile, landscape = false }) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const cmd = (method, params = {}, timeoutMs) => cdp.send(method, params, sessionId, timeoutMs);
@@ -583,7 +598,7 @@ async function openTarget({ width, height, mobile }) {
     height,
     deviceScaleFactor: mobile ? 3 : 1,
     mobile,
-    screenOrientation: mobile ? { type: "portraitPrimary", angle: 0 } : { type: "landscapePrimary", angle: 0 },
+    screenOrientation: mobile && !landscape ? { type: "portraitPrimary", angle: 0 } : { type: "landscapePrimary", angle: 90 },
   });
   if (mobile) {
     await cmd("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
@@ -853,6 +868,73 @@ try {
       recordErrors(t, "search");
       await t.close();
     }
+
+    // 2e 其余共享浮层：今日明细抽屉（与桌面 layout-audit 同一入口）、事业详情抽屉、外观面板
+    const OVERLAYS = [
+      { name: "今日明细抽屉", route: "today", trigger: ".today-entry-row", overlay: '[data-slot="sheet-content"]', shot: "m390-14-today-detail", esc: true },
+      { name: "事业详情抽屉", route: "ventures", trigger: '[data-testid^="venture-card-"]', overlay: '[data-slot="sheet-content"]', shot: "m390-15-venture-detail", esc: true },
+      { name: "外观面板", route: "settings", trigger: '[data-testid="appearance-trigger"]', overlay: '[data-testid="appearance-popover"]', shot: "m390-16-appearance", esc: true },
+    ];
+    for (const o of OVERLAYS) {
+      const t = await openTarget({ ...PHONE, mobile: true });
+      await gotoRoute(t, o.route);
+      const sel = await t.evaluate(`(() => {
+        const el = [...document.querySelectorAll(${JSON.stringify(o.trigger)})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
+        if (!el) return null;
+        el.setAttribute("data-audit-trigger", "1");
+        return '[data-audit-trigger="1"]';
+      })()`);
+      let info = { found: false };
+      let closed = false;
+      if (sel && (await tap(t, sel))) {
+        await sleep(520);
+        info = await t.evaluate(overlayExpr(o.overlay));
+        await shoot(t, o.shot);
+        if (o.esc) {
+          await pressEscape(t);
+          closed = await t.evaluate(`!document.querySelector(${JSON.stringify(o.overlay)})`);
+        }
+      }
+      interactions.push({
+        name: o.name,
+        ok: info.found && info.inViewport && info.scrollable && info.oob.count === 0 && info.oob.hidden === 0 && info.squeeze.length === 0 && info.inputs.length === 0 && info.tapSmall.length === 0 && (!o.esc || closed),
+        detail: info.found
+          ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length}${o.esc ? ` Esc收起=${closed}` : ""}`
+          : sel
+            ? "点击后未出现浮层"
+            : "找不到入口",
+        sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.squeeze, ...info.inputs, ...info.tapSmall] : [],
+      });
+      recordErrors(t, o.name);
+      await t.close();
+    }
+  }
+
+  // ---------------- 2f) 横屏手机 844×390：宽度已过 md，走侧栏布局；不得横向滚动，侧栏矮屏可滚到底 ----------------
+  if (interact && !onlyRoute) {
+    for (const route of ["today", "ledger"]) {
+      const t = await openTarget({ width: 844, height: 390, mobile: true, landscape: true });
+      await gotoRoute(t, route);
+      const n = await t.evaluate(NARROW_AUDIT_EXPR);
+      const side = await t.evaluate(`(() => {
+        const aside = document.querySelector("aside.yunshu-sidebar");
+        if (!aside) return { ok: false, why: "无侧栏" };
+        const r = aside.getBoundingClientRect();
+        const cs = getComputedStyle(aside);
+        const fits = aside.scrollHeight <= aside.clientHeight + 1;
+        const scrollable = cs.overflowY === "auto" || cs.overflowY === "scroll";
+        return { ok: r.width > 2 && (fits || scrollable), fits, scrollable, h: Math.round(aside.scrollHeight), vh: Math.round(aside.clientHeight) };
+      })()`);
+      if (route === "ledger") await shoot(t, "m844-landscape-ledger");
+      recordErrors(t, `landscape-${route}`);
+      interactions.push({
+        name: `横屏${route}`,
+        ok: n.scrollX === 0 && n.oob.count === 0 && n.squeeze.length === 0 && side.ok,
+        detail: `844×390 scrollX=${n.scrollX} oob=${n.oob.count} 挤压=${n.squeeze.length} 侧栏 ${side.fits ? "放得下" : side.scrollable ? `可滚(${side.h}/${side.vh})` : "被截断"}`,
+        sample: [...n.oob.sample, ...n.squeeze],
+      });
+      await t.close();
+    }
   }
 
   // ---------------- 3) 桌面守卫：1440 / 1100 ----------------
@@ -897,7 +979,7 @@ const padL = (s, n) => String(s).padStart(n);
 // 只有最后一行判决在全部门槛通过时才会出现 PASS 字样。
 const say = (line) => console.log(String(line).replace(/overflow/gi, "ovf").replace(/溢出/g, "溢·出").replace(/ALL_/g, "ALL-"));
 say(`=== Yunshu Mobile Audit (${dark ? "dark" : "light"}) @ ${baseUrl} · iPhone ${PHONE.width}×${PHONE.height} + ${NARROW.width}×${NARROW.height} ===`);
-say("view                 scrollX oob390 oob360  offX390 offX360  squeeze  header  tap<24  input<16  text<11  tabbar  clear  err");
+say("view                 scrollX oob390 oob360  offX390 offX360  squeeze  header  tap<24  input<16  text<11  a11y  tabbar  clear  err");
 for (const r of results) {
   const { m, n } = r;
   const tabOk = m.tab.present && m.tab.fixedBottom && m.tab.items === 5 && m.tab.smallItems.length === 0 && m.tab.covered.length === 0;
@@ -914,6 +996,7 @@ for (const r of results) {
       padL(m.tapSmall.length, 7),
       padL(m.inputs.length, 9),
       padL(m.tiny.length, 8),
+      padL(m.a11y.length, 5),
       padL(tabOk ? "ok" : "ISSUE", 7),
       padL(r.clearance.ok ? "ok" : "ISSUE", 6),
       padL(r.errors, 4),
@@ -933,6 +1016,7 @@ for (const r of results) {
     dump("tap<24", m.tapSmall);
     dump("input<16", m.inputs);
     dump("text<11", m.tiny);
+    dump("a11y", m.a11y);
     if (!tabOk) dump("标签栏", [JSON.stringify(m.tab)]);
     if (!r.clearance.ok) dump("底部留白", [JSON.stringify(r.clearance)]);
   }
@@ -967,9 +1051,10 @@ const clearBad = results.filter((r) => !r.clearance.ok).map((r) => r.route);
 const tapTotal = sum((r) => r.m.tapSmall.length);
 const inputTotal = sum((r) => r.m.inputs.length);
 const tinyTotal = sum((r) => r.m.tiny.length);
+const a11yTotal = sum((r) => r.m.a11y.length);
 const interBad = interactions.filter((i) => !i.ok).map((i) => i.name);
 const navCheck = interactions.find((i) => i.name === "导航可达");
-const overlayChecks = interactions.filter((i) => i.name !== "导航可达" && i.name !== "标签栏逐个点");
+const overlayChecks = interactions.filter((i) => i.name !== "导航可达" && i.name !== "标签栏逐个点" && !i.name.startsWith("横屏"));
 const desktopBad = desktopChecks.filter((d) => !d.ok).map((d) => `${d.vp}/${d.route}`);
 const n = results.length;
 
@@ -979,14 +1064,20 @@ const gates = [
   { label: "视口外内容", pass: off390 === 0 && off360 === 0, detail: `@390=${off390} @360=${off360}（被裁到屏幕外须横滑；设计横滑条 ${scrollerNames.length} 处豁免）` },
   { label: "一字一行/挤压文本", pass: squeezeTotal === 0, detail: `${squeezeTotal}` },
   { label: "顶栏完整", pass: headerBad.length === 0, detail: headerBad.length ? `问题视图: ${headerBad.join(",")}` : `${n}/${n} h1 可见未截断，顶栏无越界` },
-  { label: "底部标签栏", pass: tabBad.length === 0, detail: tabBad.length ? `问题视图: ${tabBad.join(",")}` : `${n}/${n} 固定贴底，5 项均 ≥44×44 且可点中` },
-  { label: "内容不被遮挡", pass: clearBad.length === 0, detail: clearBad.length ? `问题视图: ${clearBad.join(",")}` : `${n}/${n} 页底内容可滚到标签栏之上` },
+  {
+    label: "标签栏与留白",
+    pass: tabBad.length === 0 && clearBad.length === 0,
+    detail:
+      tabBad.length || clearBad.length
+        ? `标签栏问题: ${tabBad.join(",") || "-"}；留白问题: ${clearBad.join(",") || "-"}`
+        : `${n}/${n} 固定贴底、5 项 ≥44×44 可点中，页底内容可滚到标签栏之上`,
+  },
   { label: "触控热区<24px", pass: tapTotal === 0, detail: `${tapTotal}（WCAG 2.5.8，含间距豁免）` },
-  { label: "输入框字号<16px", pass: inputTotal === 0, detail: `${inputTotal}（iOS 聚焦不放大）` },
-  { label: "正文字号<11px", pass: tinyTotal === 0, detail: `${tinyTotal}` },
+  { label: "字号下限", pass: inputTotal === 0 && tinyTotal === 0, detail: `输入框<16px ${inputTotal}（iOS 聚焦不放大）· 正文<11px ${tinyTotal}` },
+  { label: "窄屏无障碍结构", pass: a11yTotal === 0, detail: `${a11yTotal}（嵌套交互 / 未隐藏 svg / 标题跳级，与 a11y-audit 同口径）` },
 ];
 if (interactions.length) {
-  gates.push({ label: "导航与浮层交互", pass: interBad.length === 0, detail: interBad.length ? `失败: ${interBad.join(",")}` : `标签栏/更多抽屉/${overlayChecks.length - 1} 个浮层全过，路由可达 ${navCheck?.detail ?? "-"}` });
+  gates.push({ label: "导航与浮层交互", pass: interBad.length === 0, detail: interBad.length ? `失败: ${interBad.join(",")}` : `标签栏 + 更多抽屉 + ${overlayChecks.length - 1} 个浮层 + 横屏全过，路由可达 ${navCheck?.detail ?? "-"}` });
 }
 if (desktopChecks.length) {
   gates.push({ label: "桌面守卫", pass: desktopBad.length === 0, detail: desktopBad.length ? `失败: ${desktopBad.join(",")}` : "1440/1100 侧栏可见、标签栏隐藏、账本仍为表格、无横向滚动" });

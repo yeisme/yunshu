@@ -121,7 +121,11 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
 
   const maxYuan = Math.max(...data.map((d) => Math.max(Math.abs(d.revenue), Math.abs(d.cost))), 100);
   const scale = computeNiceScale(-maxYuan, maxYuan, { symmetric: true });
-  const xInterval = computeTickInterval(data.length, width, 42, 68);
+  // 窄容器（手机）：Y 轴刻度收窄、右侧少留白，给柱子更多宽度
+  const narrow = width > 0 && width < 430;
+  const yAxisW = narrow ? 48 : 58;
+  const rightPad = narrow ? 8 : 16;
+  const xInterval = computeTickInterval(data.length, width, 42, yAxisW + 10);
   const activeLabel = data[drill.activeIndex]?.label;
 
   return (
@@ -131,17 +135,20 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
       data-chart-interactive="true"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <ChartUnitBar unit={unit} right={<span>零轴居中 · 点击或 ←→ + Enter 查单月</span>} />
+      <ChartUnitBar
+        unit={unit}
+        right={<span>{narrow ? "点按柱子查看单月" : "零轴居中 · 点击或 ←→ + Enter 查单月"}</span>}
+      />
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={data}
           accessibilityLayer={false}
           stackOffset="sign"
-          margin={{ top: 10, right: 16, left: 4, bottom: 0 }}
+          margin={{ top: 10, right: rightPad, left: 4, bottom: 0 }}
           barCategoryGap="28%"
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 62, rightPadPx: 16 });
+            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: yAxisW + 4, rightPadPx: rightPad });
             if (idx != null) drill.triggerAt(idx);
           }}
         >
@@ -152,7 +159,7 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
             ticks={scale.ticks}
             tickLine={false}
             axisLine={false}
-            width={58}
+            width={yAxisW}
             tickFormatter={(v: number) => (v === 0 ? "¥0" : formatChartMoneyAxis(v * 100))}
           />
           <ReferenceLine y={0} stroke={theme.fg} strokeOpacity={0.45} strokeWidth={1.25} />
@@ -229,7 +236,7 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
           <span className="size-2.5 rounded-xs" style={{ backgroundColor: theme.negativeSafe }} aria-hidden="true" />
           成本（负轴向下，已按 share_bp 折算）
         </span>
-        <span className="ml-auto">零轴居中 · 单位：{unit}</span>
+        <span className="ml-auto max-md:ml-0">零轴居中 · 单位：{unit}</span>
       </div>
       {drill.sheetElement}
     </div>

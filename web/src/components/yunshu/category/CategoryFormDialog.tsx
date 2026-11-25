@@ -296,7 +296,12 @@ export function CategoryFormDialog({
           </DialogDescription>
         </DialogHeader>
 
-        <form onSubmit={(e) => void handleSubmit(e)} noValidate className="flex max-h-[72vh] flex-col gap-3.5 overflow-y-auto pr-0.5">
+        {/* 窄屏（底部面板）：表单区撑满面板剩余高度（面板顶部留 1rem、头部与内边距约 10rem），字段在内部滚动，底部操作条吸底 */}
+        <form
+          onSubmit={(e) => void handleSubmit(e)}
+          noValidate
+          className="flex max-h-[72vh] flex-col gap-3.5 overflow-y-auto pr-0.5 max-sm:max-h-[calc(100svh-10rem)]"
+        >
           {apiError && (
             <div
               role="alert"
@@ -549,8 +554,16 @@ export function CategoryFormDialog({
             </div>
           )}
 
-          <DialogFooter className="pt-1">
-            <Button type="button" size="sm" variant="outline" disabled={busy} onClick={onClose}>
+          {/* 窄屏：操作条吸在表单滚动区底部（取消在左、确认在右，拇指区一眼可见），不用滚到最底才找得到提交按钮 */}
+          <DialogFooter className="pt-1 max-sm:sticky max-sm:bottom-0 max-sm:z-10 max-sm:flex-row max-sm:border-t max-sm:border-border max-sm:bg-popover max-sm:pt-3 max-sm:pb-[max(0.25rem,env(safe-area-inset-bottom))]">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={onClose}
+              className="max-sm:h-10 max-sm:flex-1"
+            >
               取消
             </Button>
             <Button
@@ -559,6 +572,7 @@ export function CategoryFormDialog({
               disabled={busy}
               aria-busy={busy}
               data-testid="category-form-submit"
+              className="max-sm:h-10 max-sm:flex-1"
             >
               {busy ? (
                 <>

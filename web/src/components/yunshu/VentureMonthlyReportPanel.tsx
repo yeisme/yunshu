@@ -191,7 +191,7 @@ export function VentureMonthlyReportPanel({
           <Button
             size="xs"
             variant="outline"
-            className="shrink-0"
+            className="shrink-0 max-md:h-9 max-md:px-3"
             onClick={() => void handleCopy()}
             data-testid="copy-monthly-report-btn"
           >
@@ -224,7 +224,7 @@ export function VentureMonthlyReportPanel({
                   setEditingOutput(false);
                   onAnnounce(`已切换至 ${m} 事业月报`);
                 }}
-                className={cn("num", active && "border-foreground/25 font-semibold")}
+                className={cn("num max-md:h-9 max-md:px-3", active && "border-foreground/25 font-semibold")}
               >
                 {m}
               </Button>
@@ -315,6 +315,7 @@ export function VentureMonthlyReportPanel({
                 <Button
                   size="xs"
                   variant="ghost"
+                  className="max-md:h-9 max-md:px-3"
                   onClick={() => {
                     setOutputDraft(report.output_count != null ? String(report.output_count) : "");
                     setEditingOutput(true);
@@ -334,14 +335,14 @@ export function VentureMonthlyReportPanel({
                   value={outputDraft}
                   onChange={(e) => setOutputDraft(e.target.value)}
                   placeholder="留空或 0 表示未记录"
-                  className="num h-7 w-36 text-xs"
+                  className="num h-7 w-36 text-xs max-md:h-10"
                   aria-label={`${report.month} 产出数`}
                 />
                 <span className="text-muted-foreground">{unitLabel}</span>
-                <Button size="xs" onClick={() => void commitOutput()}>
+                <Button size="xs" className="max-md:h-10 max-md:px-4" onClick={() => void commitOutput()}>
                   保存
                 </Button>
-                <Button size="xs" variant="ghost" onClick={() => setEditingOutput(false)}>
+                <Button size="xs" variant="ghost" className="max-md:h-10 max-md:px-4" onClick={() => setEditingOutput(false)}>
                   取消
                 </Button>
               </div>

@@ -140,7 +140,7 @@ export function EntryVoidDialog({
                 value={reason}
                 disabled={busy}
                 data-testid="entry-void-reason-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-md:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateIdempotencyKey("void");
@@ -164,6 +164,7 @@ export function EntryVoidDialog({
                       type="button"
                       size="sm"
                       variant="outline"
+                      className="max-md:h-10"
                       onClick={() => {
                         onRefreshRequested();
                         onClose();
@@ -178,13 +179,14 @@ export function EntryVoidDialog({
             )}
 
             <DialogFooter>
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
+              <Button type="button" variant="outline" size="sm" className="max-md:h-11" disabled={busy} onClick={onClose}>
                 取消
               </Button>
               <Button
                 type="submit"
                 variant="destructive"
                 size="sm"
+                className="max-md:h-11"
                 disabled={busy}
                 aria-busy={busy}
                 data-testid="entry-void-confirm-btn"

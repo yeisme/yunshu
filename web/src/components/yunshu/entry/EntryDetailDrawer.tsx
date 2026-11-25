@@ -294,6 +294,7 @@ export function EntryDetailDrawer({
           <Button
             type="button"
             size="sm"
+            className="max-md:h-10"
             disabled={inlineBusy != null}
             aria-busy={inlineBusy === "confirm"}
             data-testid="drawer-confirm-entry-btn"
@@ -312,6 +313,7 @@ export function EntryDetailDrawer({
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10"
             disabled={inlineBusy != null}
             data-testid="drawer-edit-entry-btn"
             onClick={() => {
@@ -329,6 +331,7 @@ export function EntryDetailDrawer({
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10"
             disabled={inlineBusy != null}
             data-testid="drawer-void-entry-btn"
             onClick={() => {
@@ -346,6 +349,7 @@ export function EntryDetailDrawer({
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10"
             onClick={() => {
               onClose();
               onGoToLedger();
@@ -358,7 +362,7 @@ export function EntryDetailDrawer({
           <span className="text-xs text-muted-foreground">已作废 · 保留历史记录</span>
         )}
       </div>
-      <Button type="button" size="sm" variant="ghost" onClick={onClose}>
+      <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={onClose}>
         关闭
       </Button>
     </div>
@@ -405,7 +409,7 @@ export function EntryDetailDrawer({
               />
               {renderStatusBadge(liveRow)}
             </div>
-            <p className="text-xs leading-5 text-muted-foreground">{statusExplanation(liveRow)}</p>
+            <p className="text-xs leading-5 text-muted-foreground max-md:text-balance">{statusExplanation(liveRow)}</p>
           </div>
 
           {/* 2. 侧边栏内即时写反馈条 */}
@@ -447,7 +451,7 @@ export function EntryDetailDrawer({
                     aria-label="快速修改分类"
                     data-testid="drawer-quick-category-select"
                     size="sm"
-                    className="h-7 w-full border-transparent bg-transparent px-1 text-xs font-medium shadow-none hover:bg-muted/50"
+                    className="h-7 w-full border-transparent bg-transparent px-1 text-xs font-medium shadow-none hover:bg-muted/50 max-md:h-9"
                   >
                     <SelectValue />
                   </SelectTrigger>
@@ -557,7 +561,7 @@ export function EntryDetailDrawer({
                       onClose();
                       onCreateSimilar(target);
                     }}
-                    className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    className="inline-flex min-h-7 items-center gap-1 rounded px-1.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-10 max-md:px-2.5"
                   >
                     <Plus className="size-3" aria-hidden="true" />
                     再记一笔
