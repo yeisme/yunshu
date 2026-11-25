@@ -935,8 +935,10 @@ func (a *App) GenerateReport(ctx context.Context, q ReportQuery) (ReportSnapshot
 		}
 	}
 
+	// Keep the report kind and period in the opaque id so a later CLI process can
+	// rehydrate an export request without persisting sensitive report contents.
 	snap := ReportSnapshot{
-		ReportID: "rpt_" + model.NewRequestID(),
+		ReportID: "rpt_" + reportType + "_" + strings.ReplaceAll(period, "-", "") + "_" + model.NewRequestID(),
 		Report:   reportType,
 		Period:   period,
 		Format:   format,
