@@ -59,7 +59,7 @@ export function ImportStepMapping({
             {fileSizeBytes > 0 ? `${Math.max(1, Math.ceil(fileSizeBytes / 1024))} KiB` : "示例文件"} · 共 {table.rows.length} 条数据行
           </span>
         </div>
-        <Button type="button" size="xs" variant="ghost" onClick={onResetFile} data-testid="import-reselect-btn">
+        <Button type="button" size="xs" variant="ghost" className="max-md:ml-auto max-md:h-8" onClick={onResetFile} data-testid="import-reselect-btn">
           重新选文件
         </Button>
       </div>
@@ -120,7 +120,7 @@ export function ImportStepMapping({
                   <SelectTrigger
                     id={selectId}
                     size="sm"
-                    className="h-8 w-full bg-background text-xs"
+                    className="h-8 w-full bg-background text-xs max-md:h-10"
                     aria-label={`${field.label}映射列`}
                     aria-invalid={isDuplicate || isMissingRequired}
                     data-testid={`mapping-select-${field.key}`}
@@ -153,15 +153,20 @@ export function ImportStepMapping({
           <h3 className="text-sm font-semibold text-foreground">原始文件样本（前 {sampleRows.length} 行）</h3>
           <span className="num text-xs text-muted-foreground">共 {table.headers.length} 列</span>
         </div>
-        <div className="overflow-x-auto rounded-lg border">
-          <table className="w-full text-xs">
+        {/* 手机：原始 CSV 样本是列数不定的二维网格（表头下标注映射去向，要跨行对照），拆成卡片会丢掉对照关系，
+            所以保留为设计过的横滑条（data-mobile-scroll）；滑条本体不超出视口，边缘露出半列暗示可滑 */}
+        <div
+          data-mobile-scroll="import-csv-sample"
+          className="overflow-x-auto rounded-lg border max-md:overscroll-x-contain max-md:[scrollbar-width:none]"
+        >
+          <table className="w-full text-xs max-md:w-max max-md:min-w-full">
             <thead>
               <tr className="border-b bg-muted/40">
-                <th className="w-12 px-2.5 py-2 text-left font-medium text-muted-foreground">行</th>
+                <th className="w-12 px-2.5 py-2 text-left font-medium whitespace-nowrap text-muted-foreground">行</th>
                 {table.headers.map((header) => {
                   const targets = mappedTargetsOfCol.get(header) ?? [];
                   return (
-                    <th key={header} className="px-2.5 py-2 text-left font-medium text-foreground">
+                    <th key={header} className="px-2.5 py-2 text-left font-medium whitespace-nowrap text-foreground">
                       <div className="flex flex-col gap-0.5">
                         <span>{header}</span>
                         <span className="text-[11px] font-normal text-muted-foreground">

@@ -62,7 +62,8 @@ export function TodayOnboarding({ model, onSwitchToDemo, onImported }: TodayOnbo
       data-phase={model.phase}
     >
       <div className="flex flex-wrap items-start justify-between gap-3 border-b border-border/80 pb-3.5">
-        <div className="min-w-0 flex-1">
+        {/* 手机上标题块独占一行（basis-full），演示按钮折到下一行，不再把标题挤成 ~140px 的窄柱 */}
+        <div className="min-w-0 flex-1 max-md:basis-full">
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge
               status={model.phase === "imported_pending" ? "pending" : "empty"}
@@ -80,6 +81,7 @@ export function TodayOnboarding({ model, onSwitchToDemo, onImported }: TodayOnbo
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10"
             onClick={() => void handleSwitchDemo()}
             disabled={switchingDemo}
             aria-busy={switchingDemo || undefined}
@@ -147,7 +149,7 @@ export function TodayOnboarding({ model, onSwitchToDemo, onImported }: TodayOnbo
                   size="sm"
                   variant={isCurrent ? "default" : "outline"}
                   onClick={() => handleStepAction(step.id)}
-                  className="w-full justify-between"
+                  className="w-full justify-between max-md:h-10"
                   aria-label={`第 ${step.order} 步：${step.actionLabel}`}
                 >
                   <span className="flex items-center gap-1.5">

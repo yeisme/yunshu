@@ -330,13 +330,14 @@ export default function CategoriesPage() {
         {liveAnnouncement}
       </div>
 
-      {/* 1. 顶部三分区发丝线 Tab 栏 + 全局操作 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
+      {/* 1. 顶部三分区发丝线 Tab 栏 + 全局操作
+          窄屏：操作区折到 Tab 下一行，发丝线改由 Tablist 自己画（紧贴 Tab 下沿），不再落在操作区底部 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border max-md:border-b-0 max-md:gap-0">
         <div
           role="tablist"
           aria-label="分类工作台分区"
           data-testid="categories-tablist"
-          className="-mb-px flex items-center gap-1"
+          className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
         >
           {TABS.map((tab, idx) => {
             const active = activeTab === tab.id;
@@ -360,7 +361,7 @@ export default function CategoriesPage() {
                 }}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 className={cn(
-                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 text-sm transition-colors first:pl-0",
+                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 text-sm transition-colors first:pl-0 max-md:-mb-px max-md:min-h-11",
                   active
                     ? "border-ring font-semibold text-foreground"
                     : "border-transparent font-medium text-muted-foreground hover:text-foreground",
@@ -380,7 +381,8 @@ export default function CategoriesPage() {
           })}
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 pb-2">
+        {/* 窄屏：操作区独占一整行；第一行 = 方向切换 + 新建分类（靠右），第二行 = 时间区间分段控件铺满（order 只改视觉，DOM/键盘序仍是 方向 → 区间 → 新建） */}
+        <div className="flex flex-wrap items-center gap-2 pb-2 max-md:w-full max-md:pt-2.5 max-md:empty:hidden">
           {activeTab === "analytics" && (
             <>
               <ToggleGroup
@@ -390,11 +392,20 @@ export default function CategoriesPage() {
                 value={direction}
                 onValueChange={(v) => v && setDirection(v as CategoryDirectionFilter)}
                 aria-label="切换分析方向"
+                className="max-md:order-1"
               >
-                <ToggleGroupItem value="expense" className="px-2.5 text-xs" data-testid="cat-dir-expense">
+                <ToggleGroupItem
+                  value="expense"
+                  className="px-2.5 text-xs max-md:data-[variant=segmented]:h-9 max-md:data-[variant=segmented]:min-w-14"
+                  data-testid="cat-dir-expense"
+                >
                   支出
                 </ToggleGroupItem>
-                <ToggleGroupItem value="income" className="px-2.5 text-xs" data-testid="cat-dir-income">
+                <ToggleGroupItem
+                  value="income"
+                  className="px-2.5 text-xs max-md:data-[variant=segmented]:h-9 max-md:data-[variant=segmented]:min-w-14"
+                  data-testid="cat-dir-income"
+                >
                   收入
                 </ToggleGroupItem>
               </ToggleGroup>
@@ -406,12 +417,13 @@ export default function CategoriesPage() {
                 value={rangeKey}
                 onValueChange={(v) => v && setRangeKey(v as CategoryRangeKey)}
                 aria-label="选择分析时间区间"
+                className="max-md:order-3 max-md:w-full"
               >
                 {CATEGORY_RANGE_OPTIONS.map((opt) => (
                   <ToggleGroupItem
                     key={opt.key}
                     value={opt.key}
-                    className="px-2.5 text-xs"
+                    className="px-2.5 text-xs max-md:data-[variant=segmented]:h-9 max-md:flex-1 max-md:px-1"
                     data-testid={`cat-range-${opt.key}`}
                   >
                     {opt.shortLabel}
@@ -428,6 +440,7 @@ export default function CategoriesPage() {
               variant="outline"
               onClick={() => openCreateCategory("expense")}
               data-testid="categories-toolbar-new-cat-btn"
+              className="max-md:order-2 max-md:ml-auto max-md:h-9"
             >
               <Plus className="size-3.5" aria-hidden="true" />
               新建分类

@@ -9,6 +9,7 @@ import {
   useReactTable,
   type ColumnDef,
   type GroupingState,
+  type Row,
   type SortingState,
   type VisibilityState,
 } from "@tanstack/react-table";
@@ -33,6 +34,7 @@ import {
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   DropdownMenu,
   DropdownMenuCheckboxItem,
@@ -50,6 +52,7 @@ import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import type { EntryRow, WriteResult } from "@/mygo";
 import { money, mmdd, timeHM } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { EntryDetailDrawer } from "./EntryDetailDrawer";
 import { formatMinorForInput, formatMinorPlain } from "./entry-service";
@@ -69,6 +72,117 @@ function renderStatusBadge(row: EntryRow) {
     return <StatusBadge status="excluded" label="已作废" />;
   }
   return <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} />;
+}
+
+/** 手机排序下拉：与桌面表头排序共用同一份 sorting 状态（值 = 列 id:方向）。 */
+const MOBILE_SORT_OPTIONS = [
+  { value: "business_date:desc", label: "日期 · 新到旧" },
+  { value: "business_date:asc", label: "日期 · 旧到新" },
+  { value: "amount_minor:desc", label: "金额 · 高到低" },
+  { value: "amount_minor:asc", label: "金额 · 低到高" },
+  { value: "merchant_name:asc", label: "商户名 · 升序" },
+  { value: "category_name:asc", label: "分类 · 升序" },
+] as const;
+
+/** 手机状态筛选胶囊：按内容宽度等分整行（grow，不用 flex-1 的 0 基准，免得文字溢出邻格）、36px 高、更紧的横向内边距。 */
+const PHONE_CHIP = "grow px-2 data-[variant=segmented]:h-9";
+
+/** 手机行内状态徽章：已确认是默认态不重复刷屏，只有待确认（带原因）/ 不计入 / 已作废才提示，文案与桌面状态列一致。 */
+function PhoneStatusBadge({ row }: { row: EntryRow }) {
+  if (row.status === "confirmed") return null;
+  return renderStatusBadge(row);
+}
+
+interface PhoneRowProps {
+  row: Row<EntryRow>;
+  tabIndex: number;
+  onFocus: () => void;
+  onKeyDown: (e: KeyboardEvent<HTMLElement>) => void;
+}
+
+/**
+ * 手机账目行（< 768px 取代表格行）：整行就是一个按钮，点按打开与桌面同一个详情抽屉。
+ * 编辑 / 作废收在抽屉底部（不在行内再放按钮，避免嵌套交互元素与误触）。
+ * 布局：品牌图标 | 商户（截断）+ 日期·分类 + 一行徽章（非常态状态 / 事业归属，放不下就换行）| 金额，行高 ≥ 56px。
+ */
+function PhoneEntryRow({
+  row,
+  tabIndex,
+  onFocus,
+  onKeyDown,
+  onOpen,
+}: PhoneRowProps & { onOpen: () => void }) {
+  const r = row.original;
+  const voided = r.status === "voided";
+  return (
+    <li>
+      <button
+        type="button"
+        data-row
+        data-entry-id={r.entry_id}
+        data-testid={`entry-card-${r.entry_id}`}
+        tabIndex={tabIndex}
+        onFocus={onFocus}
+        onClick={onOpen}
+        onKeyDown={onKeyDown}
+        className="flex min-h-14 w-full min-w-0 items-center gap-3 px-[var(--card-spacing,1rem)] py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      >
+        <BrandIcon merchant={r.merchant_name} categoryId={r.category_id} size="md" decorative />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className={cn("truncate text-sm font-medium", voided && "text-muted-foreground line-through")}>
+            {r.merchant_name ?? "未知商户"}
+          </span>
+          <span className="num text-xs leading-4 text-muted-foreground">
+            {mmdd(r.business_date)} {timeHM(r.occurred_at)} ·{" "}
+            <span className={r.category_name === "未归类" ? "text-warning" : undefined}>{r.category_name}</span>
+          </span>
+          {/* 状态徽章 / 事业归属标签：两者都可能不渲染（已确认且无归属），空壳 span 靠 empty:hidden 收起 */}
+          <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
+            <PhoneStatusBadge row={r} />
+            <VentureEntryTags entryId={r.entry_id} />
+          </span>
+        </span>
+        <MoneyCell
+          minor={r.amount_minor}
+          currency={r.currency}
+          direction={r.direction as "expense"}
+          muted={r.status === "pending" || r.status === "voided"}
+          struck={r.status === "excluded" || r.status === "voided"}
+          className="shrink-0 text-sm font-medium"
+        />
+      </button>
+    </li>
+  );
+}
+
+/** 手机「按分类分组」的组头：整行可点展开 / 收起，右侧是组内已确认小计（与桌面聚合口径一致）。 */
+function PhoneGroupRow({ row, tabIndex, onFocus, onKeyDown }: PhoneRowProps) {
+  const expanded = row.getIsExpanded();
+  return (
+    <li>
+      <button
+        type="button"
+        data-row
+        tabIndex={tabIndex}
+        aria-expanded={expanded}
+        onFocus={onFocus}
+        onClick={() => row.toggleExpanded()}
+        onKeyDown={onKeyDown}
+        className="flex min-h-12 w-full min-w-0 items-center gap-2 bg-muted/40 px-[var(--card-spacing,1rem)] py-2.5 text-left transition-colors active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      >
+        {expanded ? (
+          <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
+        ) : (
+          <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
+        )}
+        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
+          <span className="truncate text-sm font-medium">{String(row.groupingValue)}</span>
+          <span className="num shrink-0 text-xs text-muted-foreground">（{row.subRows.length} 笔）</span>
+        </span>
+        <span className="num shrink-0 text-sm font-medium">小计 {money(row.getValue<number>("amount_minor"))}</span>
+      </button>
+    </li>
+  );
 }
 
 export interface EntryLedgerTableProps {
@@ -105,6 +219,10 @@ export function EntryLedgerTable({
   const [selected, setSelected] = useState<string | null>(null);
   const [cursor, setCursor] = useState(0);
   const bodyRef = useRef<HTMLTableSectionElement>(null);
+  // 窄屏（< 768px）：表格换成堆叠行列表，分页改成「再显示 N 笔」，一屏不再把 477 笔一次铺开
+  const isMobile = useIsMobile();
+  const [limit, setLimit] = useState(pageSize);
+  const listRef = useRef<HTMLUListElement>(null);
 
   const data = useMemo(() => (status === "all" ? rows : rows.filter((r) => r.status === status)), [rows, status]);
   const counts = useMemo(
@@ -258,108 +376,179 @@ export function EntryLedgerTable({
   });
 
   const all = table.getRowModel().rows;
-  const visible = grouping.length || showAll ? all : all.slice(0, pageSize);
+  const visible = grouping.length || showAll ? all : all.slice(0, isMobile ? limit : pageSize);
   const detail = selected ? (rows.find((r) => r.entry_id === selected) ?? null) : null;
   const active = Math.min(cursor, Math.max(0, visible.length - 1));
 
   const focusRow = (i: number) => {
     const next = Math.max(0, Math.min(visible.length - 1, i));
     setCursor(next);
-    bodyRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]")[next]?.focus();
+    if (isMobile) listRef.current?.querySelectorAll<HTMLElement>("button[data-row]")[next]?.focus();
+    else bodyRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]")[next]?.focus();
   };
 
-  const onRowKey = (e: KeyboardEvent<HTMLTableRowElement>, i: number, open: () => void) => {
+  // open 缺省 = 只做方向键漫游（手机行本身是 <button>，Enter / 空格交给原生点击，避免 keydown 与 keyup 各触发一次）
+  const onRowKey = (e: KeyboardEvent<HTMLElement>, i: number, open?: () => void) => {
     if (e.target !== e.currentTarget) return;
     if (e.key === "ArrowDown") (e.preventDefault(), focusRow(i + 1));
     else if (e.key === "ArrowUp") (e.preventDefault(), focusRow(i - 1));
     else if (e.key === "Home") (e.preventDefault(), focusRow(0));
     else if (e.key === "End") (e.preventDefault(), focusRow(visible.length - 1));
-    else if (e.key === "Enter" || e.key === " ") (e.preventDefault(), open());
+    else if (open && (e.key === "Enter" || e.key === " ")) (e.preventDefault(), open());
   };
+
+  const changeSearch = (value: string) => {
+    setGlobalFilter(value);
+    setLimit(pageSize);
+  };
+  const changeStatus = (value: string) => {
+    setStatus(value);
+    setLimit(pageSize);
+  };
+
+  // 状态筛选（桌面 / 手机共用一份选项；手机换成整行等分的分段控件，去掉图标省宽，放不下时整体换行而不是撑出屏幕）
+  const statusToggle = (
+    <ToggleGroup
+      type="single"
+      size="sm"
+      variant="segmented"
+      value={status}
+      onValueChange={(v) => v && changeStatus(v)}
+      aria-label="按状态筛选"
+      className={isMobile ? "w-full flex-wrap" : undefined}
+    >
+      <ToggleGroupItem value="all" aria-label={`全部 ${rows.length} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
+        {!isMobile && <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
+        全部
+      </ToggleGroupItem>
+      <ToggleGroupItem value="confirmed" aria-label={`已确认 ${counts.confirmed ?? 0} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
+        {!isMobile && <CircleCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
+        已确认
+      </ToggleGroupItem>
+      <ToggleGroupItem value="pending" aria-label={`待确认 ${counts.pending ?? 0} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
+        {!isMobile && <ClockAlert className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
+        待确认
+        {counts.pending ? <span className="num text-xs text-warning">{counts.pending}</span> : null}
+      </ToggleGroupItem>
+      <ToggleGroupItem value="excluded" aria-label={`不计入 ${counts.excluded ?? 0} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
+        {!isMobile && <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
+        不计入
+      </ToggleGroupItem>
+      {(counts.voided ?? 0) > 0 && (
+        <ToggleGroupItem value="voided" aria-label={`已作废 ${counts.voided ?? 0} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
+          {!isMobile && <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
+          已作废
+          <span className="num text-xs text-muted-foreground">{counts.voided}</span>
+        </ToggleGroupItem>
+      )}
+    </ToggleGroup>
+  );
+
+  const groupButton = (
+    <Button
+      type="button"
+      size={isMobile ? "lg" : "sm"}
+      variant={grouping.length ? "secondary" : "outline"}
+      onClick={() => setGrouping((g) => (g.length ? [] : ["category_name"]))}
+      aria-pressed={grouping.length > 0}
+      className={isMobile ? "shrink-0" : undefined}
+    >
+      <Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />
+      按分类分组
+    </Button>
+  );
+
+  const sortValue = sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}` : "";
 
   return (
     <div className="flex flex-col gap-3">
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-40 flex-1">
-          <Search
-            className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
-            strokeWidth={1.75}
-            aria-hidden="true"
-          />
-          <Input
-            value={globalFilter}
-            onChange={(e) => setGlobalFilter(e.target.value)}
-            placeholder="搜商户、分类或金额（如 88.00）"
-            className="h-8 pl-8"
-            aria-label="搜索流水"
-          />
-        </div>
-        <ToggleGroup
-          type="single"
-          size="sm"
-          variant="segmented"
-          value={status}
-          onValueChange={(v) => v && setStatus(v)}
-          aria-label="按状态筛选"
-        >
-          <ToggleGroupItem value="all" aria-label={`全部 ${rows.length} 笔`}>
-            <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            全部
-          </ToggleGroupItem>
-          <ToggleGroupItem value="confirmed" aria-label={`已确认 ${counts.confirmed ?? 0} 笔`}>
-            <CircleCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            已确认
-          </ToggleGroupItem>
-          <ToggleGroupItem value="pending" aria-label={`待确认 ${counts.pending ?? 0} 笔`}>
-            <ClockAlert className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            待确认
-            {counts.pending ? <span className="num text-xs text-warning">{counts.pending}</span> : null}
-          </ToggleGroupItem>
-          <ToggleGroupItem value="excluded" aria-label={`不计入 ${counts.excluded ?? 0} 笔`}>
-            <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            不计入
-          </ToggleGroupItem>
-          {(counts.voided ?? 0) > 0 && (
-            <ToggleGroupItem value="voided" aria-label={`已作废 ${counts.voided ?? 0} 笔`}>
-              <Ban className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              已作废
-              <span className="num text-xs text-muted-foreground">{counts.voided}</span>
-            </ToggleGroupItem>
-          )}
-        </ToggleGroup>
-        <Button
-          type="button"
-          size="sm"
-          variant={grouping.length ? "secondary" : "outline"}
-          onClick={() => setGrouping((g) => (g.length ? [] : ["category_name"]))}
-          aria-pressed={grouping.length > 0}
-        >
-          <Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          按分类分组
-        </Button>
-        <DropdownMenu>
-          <DropdownMenuTrigger asChild>
-            <Button type="button" size="sm" variant="outline" aria-label="选择显示的列">
-              <Columns3 className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              列
-            </Button>
-          </DropdownMenuTrigger>
-          <DropdownMenuContent align="end">
-            <DropdownMenuLabel>显示的列</DropdownMenuLabel>
-            <DropdownMenuSeparator />
-            {table.getAllLeafColumns().map((col) => (
-              <DropdownMenuCheckboxItem
-                key={col.id}
-                checked={col.getIsVisible()}
-                disabled={col.id === "merchant_name" || col.id === "amount_minor" || col.id === "actions"}
-                onCheckedChange={(v) => col.toggleVisibility(!!v)}
+      {isMobile ? (
+        <div className="flex flex-col gap-2.5" data-testid="entry-mobile-toolbar">
+          <div className="relative">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <Input
+              value={globalFilter}
+              onChange={(e) => changeSearch(e.target.value)}
+              placeholder="搜商户、分类或金额（如 88.00）"
+              className="h-10 pl-8"
+              aria-label="搜索流水"
+            />
+          </div>
+          {statusToggle}
+          <div className="flex items-center gap-2">
+            <Select
+              value={sortValue}
+              onValueChange={(v) => {
+                const [id, dir] = v.split(":");
+                setSorting([{ id: id!, desc: dir === "desc" }]);
+                setLimit(pageSize);
+              }}
+            >
+              <SelectTrigger
+                size="default"
+                aria-label="排序方式"
+                data-testid="entry-mobile-sort"
+                className="h-10 min-w-0 flex-1 bg-card"
               >
-                {COLUMN_LABEL[col.id] ?? col.id}
-              </DropdownMenuCheckboxItem>
-            ))}
-          </DropdownMenuContent>
-        </DropdownMenu>
-      </div>
+                <SelectValue placeholder="排序" />
+              </SelectTrigger>
+              <SelectContent>
+                {MOBILE_SORT_OPTIONS.map((opt) => (
+                  <SelectItem key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {groupButton}
+          </div>
+        </div>
+      ) : (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="relative min-w-40 flex-1">
+            <Search
+              className="pointer-events-none absolute top-1/2 left-2.5 size-4 -translate-y-1/2 text-muted-foreground"
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <Input
+              value={globalFilter}
+              onChange={(e) => changeSearch(e.target.value)}
+              placeholder="搜商户、分类或金额（如 88.00）"
+              className="h-8 pl-8"
+              aria-label="搜索流水"
+            />
+          </div>
+          {statusToggle}
+          {groupButton}
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button type="button" size="sm" variant="outline" aria-label="选择显示的列">
+                <Columns3 className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                列
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuLabel>显示的列</DropdownMenuLabel>
+              <DropdownMenuSeparator />
+              {table.getAllLeafColumns().map((col) => (
+                <DropdownMenuCheckboxItem
+                  key={col.id}
+                  checked={col.getIsVisible()}
+                  disabled={col.id === "merchant_name" || col.id === "amount_minor" || col.id === "actions"}
+                  onCheckedChange={(v) => col.toggleVisibility(!!v)}
+                >
+                  {COLUMN_LABEL[col.id] ?? col.id}
+                </DropdownMenuCheckboxItem>
+              ))}
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      )}
 
       {visible.length === 0 ? (
         <EmptyState
@@ -371,6 +560,35 @@ export function EntryLedgerTable({
           actionLabel={onCreateClick ? "记一笔" : undefined}
           onAction={onCreateClick}
         />
+      ) : isMobile ? (
+        // 手机：堆叠行列表（hairline 分隔、边到边按压反馈），负外边距抵消卡片内边距
+        <ul
+          ref={listRef}
+          aria-label="账目流水"
+          data-testid="entry-mobile-list"
+          className="-mx-[var(--card-spacing,1rem)] divide-y divide-border border-y border-border"
+        >
+          {visible.map((row, i) =>
+            row.getIsGrouped() ? (
+              <PhoneGroupRow
+                key={row.id}
+                row={row}
+                tabIndex={i === active ? 0 : -1}
+                onFocus={() => setCursor(i)}
+                onKeyDown={(e) => onRowKey(e, i)}
+              />
+            ) : (
+              <PhoneEntryRow
+                key={row.id}
+                row={row}
+                tabIndex={i === active ? 0 : -1}
+                onFocus={() => setCursor(i)}
+                onKeyDown={(e) => onRowKey(e, i)}
+                onOpen={() => setSelected(row.original.entry_id)}
+              />
+            ),
+          )}
+        </ul>
       ) : (
         <Table>
           <TableHeader>
@@ -460,18 +678,43 @@ export function EntryLedgerTable({
         </Table>
       )}
 
-      {all.length > visible.length && (
-        <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-          <span className="num inline-flex items-center gap-1.5">
-            <Hash className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            显示 {visible.length} / 共 {all.length} 笔（按当前排序与筛选）
-          </span>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(true)}>
-            <ChevronsDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            显示全部
-          </Button>
-        </div>
-      )}
+      {all.length > visible.length &&
+        (isMobile ? (
+          <div className="flex flex-col gap-2 text-xs text-muted-foreground">
+            <span className="num inline-flex items-center gap-1.5" aria-live="polite">
+              <Hash className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              显示 {visible.length} / 共 {all.length} 笔（按当前排序与筛选）
+            </span>
+            <div className="flex items-center gap-2">
+              <Button
+                type="button"
+                size="lg"
+                variant="outline"
+                className="min-w-0 flex-1"
+                data-testid="entry-mobile-load-more"
+                onClick={() => setLimit((n) => n + pageSize)}
+              >
+                <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                再显示 {Math.min(pageSize, all.length - visible.length)} 笔
+              </Button>
+              <Button type="button" size="lg" variant="ghost" className="shrink-0" onClick={() => setShowAll(true)}>
+                <ChevronsDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                显示全部
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+            <span className="num inline-flex items-center gap-1.5">
+              <Hash className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              显示 {visible.length} / 共 {all.length} 笔（按当前排序与筛选）
+            </span>
+            <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(true)}>
+              <ChevronsDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              显示全部
+            </Button>
+          </div>
+        ))}
 
       <EntryDetailDrawer
         row={detail}

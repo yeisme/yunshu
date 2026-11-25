@@ -509,14 +509,14 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
                 <button
                   type="button"
                   onClick={() => setEndpointDraft(DEFAULT_LOOPBACK_SERVER_URL)}
-                  className="rounded-sm text-info-text hover:underline"
+                  className="rounded-sm text-info-text hover:underline max-md:min-h-9 max-md:px-1.5"
                 >
                   填入 {DEFAULT_LOOPBACK_SERVER_URL}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEndpointDraft("")}
-                  className="rounded-sm text-info-text hover:underline"
+                  className="rounded-sm text-info-text hover:underline max-md:min-h-9 max-md:px-1.5"
                 >
                   恢复同源代理
                 </button>

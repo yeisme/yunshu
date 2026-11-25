@@ -63,6 +63,7 @@ import {
   useSubscriptionSnapshots,
 } from "@/components/yunshu/subscription";
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 
 type Kind = "subscription" | "bill" | "all";
@@ -191,6 +192,9 @@ function applySnapshotOverride(base: Subscription, snap: SubscriptionSnapshot, a
   };
 }
 
+/** 扣费状态的人话说法（窄屏详情抽屉用；桌面抽屉保持原文） */
+const CHARGE_STATUS_ZH: Record<string, string> = { confirmed: "已确认", pending: "待确认" };
+
 const hasFlag = (s: Subscription, f: Flag) =>
   f === "any" ||
   (f === "trial" && s.lifecycle_status === "trial") ||
@@ -221,6 +225,127 @@ function StatusChip({ s, asOf }: { s: Subscription; asOf: string }) {
   );
 }
 
+/**
+ * 窄屏（< md）生命周期清单的一行：整行是一个按钮（点开扣费明细），「⋯」操作菜单是并列的兄弟按钮，
+ * 不把按钮嵌进按钮里（键盘与读屏都按两个独立控件处理）。
+ * 「生效中」是常态，不再每行都挂一枚绿胶囊；只有试用 / 已退仍扣 / 需手动续 / 疑似停扣这类要留意的状态才亮胶囊，
+ * 一眼就能从列表里挑出例外。第三行允许换行：放不下时胶囊独占一行，不把文字挤成窄柱。
+ */
+function SubListRow({
+  s,
+  asOf,
+  onOpen,
+  onEdit,
+  onPause,
+  onCancel,
+}: {
+  s: Subscription;
+  asOf: string;
+  onOpen: () => void;
+  onEdit: () => void;
+  onPause: () => void;
+  onCancel: () => void;
+}) {
+  const isEnded = s.lifecycle_status === "ended";
+  const canPause = s.lifecycle_status === "active" || s.lifecycle_status === "trial";
+  const notable = statusOf(s, asOf).text !== "生效中";
+  return (
+    <li className="-mx-2 flex items-stretch px-2">
+      <button
+        type="button"
+        onClick={onOpen}
+        data-testid={`sub-card-${s.subscription_id}`}
+        className="flex min-h-14 min-w-0 flex-1 flex-col gap-1.5 rounded-lg py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+      >
+        <span className="flex w-full items-start gap-3">
+          <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="md" decorative />
+          <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
+              <span className={cn("min-w-0 truncate text-sm font-medium", isEnded && "text-muted-foreground line-through")}>{s.merchant_name}</span>
+              <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
+            </span>
+            <span className="truncate text-xs text-muted-foreground">{[s.plan_name, cadenceText(s)].filter(Boolean).join(" · ")}</span>
+          </span>
+          <span className="flex shrink-0 flex-col items-end gap-0.5">
+            <MoneyCell minor={s.monthly_minor} muted={isEnded} className="text-sm font-medium" />
+            <span className="text-xs text-muted-foreground">月化</span>
+          </span>
+        </span>
+        <span className="flex flex-wrap items-center gap-x-2 gap-y-1 pl-11">
+          {notable && <StatusChip s={s} asOf={asOf} />}
+          <span className="num text-xs text-muted-foreground">
+            {s.next_renewal_at
+              ? `下次 ${mmdd(s.next_renewal_at)} · ${s.next_amount_minor == null ? "—" : money(s.next_amount_minor)} · ${relDays(daysBetween(asOf, s.next_renewal_at))}`
+              : "不预计"}
+          </span>
+        </span>
+      </button>
+      {isEnded ? (
+        <span className="-mr-2 w-10 shrink-0" aria-hidden="true" />
+      ) : (
+        <DropdownMenu>
+          <DropdownMenuTrigger asChild>
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-lg"
+              className="-mr-2 self-center text-muted-foreground"
+              aria-label={`操作订阅 ${s.merchant_name}`}
+              data-testid={`sub-card-actions-${s.subscription_id}`}
+            >
+              <Ellipsis className="size-4" aria-hidden="true" />
+            </Button>
+          </DropdownMenuTrigger>
+          <DropdownMenuContent align="end">
+            <DropdownMenuItem className="min-h-11" data-testid={`sub-card-edit-${s.subscription_id}`} onSelect={onEdit}>
+              <PenLine className="size-3.5" aria-hidden="true" />
+              编辑订阅
+            </DropdownMenuItem>
+            {canPause && (
+              <DropdownMenuItem className="min-h-11" data-testid={`sub-card-pause-${s.subscription_id}`} onSelect={onPause}>
+                <PauseCircle className="size-3.5" aria-hidden="true" />
+                暂停订阅
+              </DropdownMenuItem>
+            )}
+            <DropdownMenuSeparator />
+            <DropdownMenuItem className="min-h-11" variant="destructive" data-testid={`sub-card-cancel-${s.subscription_id}`} onSelect={onCancel}>
+              <Ban className="size-3.5" aria-hidden="true" />
+              退订订阅
+            </DropdownMenuItem>
+          </DropdownMenuContent>
+        </DropdownMenu>
+      )}
+    </li>
+  );
+}
+
+/** 一个订阅的关键事实：开始、下次扣费、月化、退订生效、涨价。SubDetail 与窄屏详情抽屉共用。 */
+function SubFacts({ s }: { s: Subscription }) {
+  const up = s.price_changes.find((p) => p.to_minor > p.from_minor);
+  return (
+    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
+      <dt className="text-muted-foreground">开始</dt>
+      <dd className="num text-right">{s.started_on ? `${s.started_on}${s.started_at_earliest_record ? "（最早记录，可能更早）" : ""}` : "早于最早记录"}</dd>
+      <dt className="text-muted-foreground">下次扣费</dt>
+      <dd className="num text-right">{s.next_renewal_at ? `${s.next_renewal_at} · ${s.next_amount_minor == null ? "—" : money(s.next_amount_minor)}` : "不预计"}</dd>
+      <dt className="text-muted-foreground">月化</dt>
+      <dd className="num text-right">{s.monthly_minor == null ? "—" : money(s.monthly_minor)}</dd>
+      {s.cancel_effective_at && (
+        <>
+          <dt className="text-muted-foreground">退订生效</dt>
+          <dd className="num text-right text-negative">{s.cancel_effective_at}</dd>
+        </>
+      )}
+      {up && (
+        <>
+          <dt className="text-muted-foreground">涨价</dt>
+          <dd className="num text-right text-negative">{mmdd(up.date)} 起 {money(up.from_minor)} → {money(up.to_minor)}{up.announced ? `（${up.source ?? "已通知"}）` : ""}</dd>
+        </>
+      )}
+    </dl>
+  );
+}
+
 /** 选中一行之后看单个订阅：扣费序列、下次、月化、说明与操作入口 */
 function SubDetail({
   s,
@@ -238,14 +363,14 @@ function SubDetail({
   onCancel: () => void;
 }) {
   const confirmed = s.charges.filter((c) => c.status === "confirmed");
-  const up = s.price_changes.find((p) => p.to_minor > p.from_minor);
   const isEnded = s.lifecycle_status === "ended";
   const canPause = s.lifecycle_status === "active" || s.lifecycle_status === "trial";
   return (
     <div className="grid gap-4 rounded-xl border p-4 md:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
       <div className="flex flex-col gap-3">
-        <div className="flex items-start justify-between gap-2">
-          <div className="flex min-w-0 items-center gap-3">
+        {/* 窄屏：名称整行在上，编辑 / 暂停 / 退订换到下一行并等分、放大到 36px 高，拇指好点 */}
+        <div className="flex items-start justify-between gap-2 max-md:flex-wrap">
+          <div className="flex min-w-0 items-center gap-3 max-md:basis-full">
             <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="lg" />
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-base font-semibold">{s.merchant_name}</span>
@@ -253,18 +378,18 @@ function SubDetail({
             </div>
           </div>
           {!isEnded && (
-            <div className="flex shrink-0 items-center gap-1">
-              <Button type="button" size="xs" variant="outline" onClick={onEdit}>
+            <div className="flex shrink-0 items-center gap-1 max-md:w-full max-md:gap-2">
+              <Button type="button" size="xs" variant="outline" className="max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onEdit}>
                 <PenLine className="size-3" aria-hidden="true" />
                 编辑
               </Button>
               {canPause && (
-                <Button type="button" size="xs" variant="outline" onClick={onPause}>
+                <Button type="button" size="xs" variant="outline" className="max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onPause}>
                   <PauseCircle className="size-3" aria-hidden="true" />
                   暂停
                 </Button>
               )}
-              <Button type="button" size="xs" variant="outline" className="text-negative hover:text-negative" onClick={onCancel}>
+              <Button type="button" size="xs" variant="outline" className="text-negative hover:text-negative max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onCancel}>
                 <Ban className="size-3" aria-hidden="true" />
                 退订
               </Button>
@@ -275,26 +400,7 @@ function SubDetail({
           <StatusChip s={s} asOf={asOf} />
           <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
         </div>
-        <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-          <dt className="text-muted-foreground">开始</dt>
-          <dd className="num text-right">{s.started_on ? `${s.started_on}${s.started_at_earliest_record ? "（最早记录，可能更早）" : ""}` : "早于最早记录"}</dd>
-          <dt className="text-muted-foreground">下次扣费</dt>
-          <dd className="num text-right">{s.next_renewal_at ? `${s.next_renewal_at} · ${s.next_amount_minor == null ? "—" : money(s.next_amount_minor)}` : "不预计"}</dd>
-          <dt className="text-muted-foreground">月化</dt>
-          <dd className="num text-right">{s.monthly_minor == null ? "—" : money(s.monthly_minor)}</dd>
-          {s.cancel_effective_at && (
-            <>
-              <dt className="text-muted-foreground">退订生效</dt>
-              <dd className="num text-right text-negative">{s.cancel_effective_at}</dd>
-            </>
-          )}
-          {up && (
-            <>
-              <dt className="text-muted-foreground">涨价</dt>
-              <dd className="num text-right text-negative">{mmdd(up.date)} 起 {money(up.from_minor)} → {money(up.to_minor)}{up.announced ? `（${up.source ?? "已通知"}）` : ""}</dd>
-            </>
-          )}
-        </dl>
+        <SubFacts s={s} />
         {s.note && <p className="text-xs text-muted-foreground">{s.note}{s.declared ? " · 演示档案" : ""}</p>}
         <SubscriptionVentureSection subscription={s} />
       </div>
@@ -327,6 +433,8 @@ export default function SubsPage() {
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const today = useGo(() => Ledger.today(), [version]);
   const persisted = useSubscriptionSnapshots(info?.dataset, version);
+  // 窄屏（< md）把生命周期清单从表格换成触屏列表；只渲染其中一套 DOM
+  const isMobile = useIsMobile();
 
   const [kind, setKind] = useState<Kind>("subscription");
   const [flag, setFlag] = useState<Flag>("any");
@@ -456,24 +564,54 @@ export default function SubsPage() {
   const sel = rows.find((s) => s.subscription_id === selected) ?? null;
   const truncated = isPreview() && entries.data.rows.length <= 60;
 
-  const openSubDrill = (sub: Subscription) => {
-    setSelected((cur) => (cur === sub.subscription_id ? null : sub.subscription_id));
+  // 订阅 / 固定账单 / 全部：桌面放在区块标题右侧；窄屏挪进内容区首行、拉成等分满宽的分段控件（36px 高）
+  const kindToggle = (
+    <ToggleGroup
+      type="single"
+      size="sm"
+      variant="segmented"
+      value={kind}
+      onValueChange={(v) => v && (setKind(v as Kind), setSelected(null))}
+      aria-label="订阅还是固定账单"
+      className="max-md:w-full [&_[data-slot=toggle-group-item]]:text-xs max-md:[&_[data-slot=toggle-group-item]]:h-9 max-md:[&_[data-slot=toggle-group-item]]:flex-1"
+    >
+      <ToggleGroupItem value="subscription"><Repeat className="size-3.5" strokeWidth={1.75} aria-hidden="true" />订阅 <span className="num text-xs text-muted-foreground">{subsOnly.length}</span></ToggleGroupItem>
+      <ToggleGroupItem value="bill"><Receipt className="size-3.5" strokeWidth={1.75} aria-hidden="true" />固定账单 <span className="num text-xs text-muted-foreground">{bills.length}</span></ToggleGroupItem>
+      <ToggleGroupItem value="all"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />全部</ToggleGroupItem>
+    </ToggleGroup>
+  );
+
+  // select=false：窄屏清单点行只开抽屉。选中会把行内 SubDetail 插到清单上方，iOS Safari 没有滚动锚定，整页会被顶下去。
+  const openSubDrill = (sub: Subscription, { select = true }: { select?: boolean } = {}) => {
+    if (select) setSelected((cur) => (cur === sub.subscription_id ? null : sub.subscription_id));
+    const charges = (
+      <div className="divide-y">
+        {sub.charges.length === 0 ? (
+          <p className="py-2 text-sm text-muted-foreground">账本里还没有实际扣费（仅声明或手工录入档案）</p>
+        ) : (
+          sub.charges.map((c) => (
+            <div key={c.entry_id} className="flex justify-between py-2 text-sm">
+              <span>{c.date} · {isMobile ? (CHARGE_STATUS_ZH[c.status] ?? c.status) : c.status}</span>
+              <span className="num">{money(c.amount_minor)}</span>
+            </div>
+          ))
+        )}
+      </div>
+    );
     setDrill({
       title: sub.merchant_name,
-      subtitle: `${sub.billing_period} · ${sub.charges.length} 笔扣费`,
-      body: (
-        <div className="divide-y">
-          {sub.charges.length === 0 ? (
-            <p className="py-2 text-sm text-muted-foreground">账本里还没有实际扣费（仅声明或手工录入档案）</p>
-          ) : (
-            sub.charges.map((c) => (
-              <div key={c.entry_id} className="flex justify-between py-2 text-sm">
-                <span>{c.date} · {c.status}</span>
-                <span className="num">{money(c.amount_minor)}</span>
-              </div>
-            ))
-          )}
+      // 窄屏：副标题写人话周期、抽屉顶部补上开始 / 下次扣费 / 月化等关键事实（桌面抽屉保持原样）
+      subtitle: `${isMobile ? cadenceText(sub) : sub.billing_period} · ${sub.charges.length} 笔扣费`,
+      body: isMobile ? (
+        <div className="flex flex-col gap-4">
+          <SubFacts s={sub} />
+          <div className="flex flex-col gap-1 border-t border-border pt-4">
+            <span className="text-xs text-muted-foreground">扣费序列（{chargeLabel}，待确认不计入）</span>
+            {charges}
+          </div>
         </div>
+      ) : (
+        charges
       ),
       evidence: (
         <p className="text-xs text-muted-foreground">
@@ -550,7 +688,7 @@ export default function SubsPage() {
       <PageToolbar
         lead="跟踪周期订阅、下次扣费日与绑定账户；暂停与退订均为状态变更，历史扣费与审计记录完整保留。"
         actions={
-          <Button type="button" size="sm" onClick={openCreate} data-testid="subs-create-btn">
+          <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="subs-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             新建订阅
           </Button>
@@ -691,23 +829,25 @@ export default function SubsPage() {
       <Section
         size="sm"
         title={
-          <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
-            <span>生命周期</span>
-            <span className="num text-xs font-normal text-muted-foreground">
-              {from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细
+          isMobile ? (
+            "生命周期"
+          ) : (
+            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span>生命周期</span>
+              <span className="num text-xs font-normal text-muted-foreground">
+                {from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细
+              </span>
             </span>
-          </span>
+          )
         }
+        // 窄屏：时间窗与操作提示挪到说明行，标题单行、图标与标题对齐（桌面仍是标题右侧的行内小字）
+        description={isMobile ? <span className="num">{from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细</span> : undefined}
         icon={ChartGantt}
-        action={
-          <ToggleGroup type="single" size="sm" variant="segmented" value={kind} onValueChange={(v) => v && (setKind(v as Kind), setSelected(null))} aria-label="订阅还是固定账单" className="[&_[data-slot=toggle-group-item]]:text-xs">
-            <ToggleGroupItem value="subscription"><Repeat className="size-3.5" strokeWidth={1.75} aria-hidden="true" />订阅 <span className="num text-xs text-muted-foreground">{subsOnly.length}</span></ToggleGroupItem>
-            <ToggleGroupItem value="bill"><Receipt className="size-3.5" strokeWidth={1.75} aria-hidden="true" />固定账单 <span className="num text-xs text-muted-foreground">{bills.length}</span></ToggleGroupItem>
-            <ToggleGroupItem value="all"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />全部</ToggleGroupItem>
-          </ToggleGroup>
-        }
+        action={isMobile ? undefined : kindToggle}
         contentClassName="flex flex-col gap-3"
       >
+        {isMobile && kindToggle}
+        {/* 状态筛选：6 个胶囊在窄屏自然折成两行（全部可见，不藏屏外），每个 36px 高便于单手点按 */}
         <ToggleGroup
           type="single"
           size="sm"
@@ -715,7 +855,7 @@ export default function SubsPage() {
           value={flag}
           onValueChange={(v) => v && (setFlag(v as Flag), setSelected(null))}
           aria-label="按状态筛选"
-          className="flex-wrap justify-start [&_[data-slot=toggle-group-item]]:text-xs"
+          className="flex-wrap justify-start [&_[data-slot=toggle-group-item]]:text-xs max-md:[&_[data-slot=toggle-group-item]]:h-9"
         >
           <ToggleGroupItem value="any"><Rows3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />全部 <span className="num text-xs">{ofKind.length}</span></ToggleGroupItem>
           <ToggleGroupItem value="trial" disabled={!count("trial")}><Hourglass className="size-3.5" strokeWidth={1.75} aria-hidden="true" />试用中 <span className="num text-xs">{count("trial")}</span></ToggleGroupItem>
@@ -764,7 +904,7 @@ export default function SubsPage() {
 
       {/* 未来 30 天 + 生命周期清单：1px 发丝线合并为单一表面容器，消除连续 3 张卡片墙 */}
       <div className="divide-y divide-border overflow-hidden rounded-xl border border-border bg-card">
-        <section className="flex flex-col gap-4 p-6">
+        <section className="flex flex-col gap-4 p-6 max-md:p-4">
           <div className="flex flex-wrap items-start justify-between gap-2">
             <div className="flex min-w-0 flex-col gap-1">
               <h2 className="flex items-center gap-2 text-base font-semibold">
@@ -789,137 +929,153 @@ export default function SubsPage() {
           )}
         </section>
 
-        <section className="flex flex-col gap-4 p-6">
+        <section className="flex flex-col gap-4 p-6 max-md:p-4">
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               生命周期清单
             </h2>
             <p className="text-xs text-muted-foreground">
-              开始日取第一笔扣费，没有更早账单就写「最早记录」，不猜 · 月化只用已确认扣费序列算，只用于比较，不是合计 · 点按或回车看扣费详情，右侧菜单可编辑、暂停或退订
+              开始日取第一笔扣费，没有更早账单就写「最早记录」，不猜 · 月化只用已确认扣费序列算，只用于比较，不是合计 · {isMobile ? "点一行看扣费详情，右侧「⋯」可编辑、暂停或退订" : "点按或回车看扣费详情，右侧菜单可编辑、暂停或退订"}
             </p>
           </div>
-          <Table data-testid="subs-lifecycle-table">
-            <TableHeader>
-              <TableRow className="hover:bg-transparent">
-                <TableHead className="text-xs text-muted-foreground">订阅</TableHead>
-                <TableHead className="text-xs text-muted-foreground">状态</TableHead>
-                <TableHead className="text-xs text-muted-foreground">开始</TableHead>
-                <TableHead className="text-xs text-muted-foreground">当前周期</TableHead>
-                <TableHead className="text-xs text-muted-foreground">下次扣费</TableHead>
-                <TableHead className="text-right text-xs text-muted-foreground">月化</TableHead>
-                <TableHead className="text-right text-xs text-muted-foreground">近 6 期</TableHead>
-                <TableHead className="text-right text-xs text-muted-foreground">操作</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {ofKind.map((s) => {
-                const confirmed = s.charges.filter((c) => c.status === "confirmed");
-                const last = confirmed[confirmed.length - 1];
-                const six = confirmed.slice(-6).map((c) => c.amount_minor / 100);
-                const isEnded = s.lifecycle_status === "ended";
-                const canPause = s.lifecycle_status === "active" || s.lifecycle_status === "trial";
-                return (
-                  <TableRow
-                    key={s.subscription_id}
-                    tabIndex={0}
-                    onClick={() => openSubDrill(s)}
-                    onKeyDown={(e) => {
-                      if (e.target !== e.currentTarget) return;
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        openSubDrill(s);
-                      }
-                    }}
-                    data-state={selected === s.subscription_id ? "selected" : undefined}
-                    data-testid={`sub-row-${s.subscription_id}`}
-                    className="group h-12 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-                  >
-                    <TableCell>
-                      <span className="flex min-w-0 items-center gap-2.5">
-                        <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
-                        <span className="flex min-w-0 flex-col gap-0.5">
-                          <span className="flex flex-wrap items-center gap-1.5">
-                            <span className={cn("truncate font-medium", isEnded && "text-muted-foreground line-through")}>
-                              {s.merchant_name}
-                            </span>
-                            <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
-                          </span>
-                          <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? cadenceText(s)}</span>
-                        </span>
-                      </span>
-                    </TableCell>
-                    <TableCell><StatusChip s={s} asOf={asOf} /></TableCell>
-                    <TableCell className="num text-muted-foreground">{s.started_on ? (s.started_at_earliest_record ? `最早记录 ${mmdd(s.started_on)}` : s.started_on) : "早于最早记录"}</TableCell>
-                    <TableCell className="num text-muted-foreground">{last && s.next_renewal_at ? `${mmdd(last.date)} → ${mmdd(s.next_renewal_at)}` : last ? `${mmdd(last.date)} → ?` : "—"}</TableCell>
-                    <TableCell className="num">
-                      {s.next_renewal_at ? (
-                        <span className="flex flex-col">
-                          <span>{mmdd(s.next_renewal_at)} · {s.next_amount_minor == null ? "—" : money(s.next_amount_minor)}</span>
-                          <span className="text-xs text-muted-foreground">{relDays(daysBetween(asOf, s.next_renewal_at))} · 不计入</span>
-                        </span>
-                      ) : (
-                        <span className="text-muted-foreground">不预计</span>
-                      )}
-                    </TableCell>
-                    <TableCell className="text-right"><MoneyCell minor={s.monthly_minor} muted={isEnded} /></TableCell>
-                    <TableCell className="text-right">
-                      {six.length >= 2 ? <span className="inline-block align-middle"><Sparkline values={six} width={84} height={24} color="var(--series-2)" /></span> : <span className="text-xs text-muted-foreground">不足两期</span>}
-                    </TableCell>
-                    <TableCell
-                      className="text-right"
-                      onClick={(e) => e.stopPropagation()}
+          {isMobile ? (
+            <ul role="list" aria-label="生命周期清单" data-testid="subs-lifecycle-list" className="flex flex-col divide-y divide-border">
+              {ofKind.map((s) => (
+                <SubListRow
+                  key={s.subscription_id}
+                  s={s}
+                  asOf={asOf}
+                  onOpen={() => openSubDrill(s, { select: false })}
+                  onEdit={() => openEdit(s)}
+                  onPause={() => openAction(s, "pause")}
+                  onCancel={() => openAction(s, "cancel")}
+                />
+              ))}
+            </ul>
+          ) : (
+            <Table data-testid="subs-lifecycle-table">
+              <TableHeader>
+                <TableRow className="hover:bg-transparent">
+                  <TableHead className="text-xs text-muted-foreground">订阅</TableHead>
+                  <TableHead className="text-xs text-muted-foreground">状态</TableHead>
+                  <TableHead className="text-xs text-muted-foreground">开始</TableHead>
+                  <TableHead className="text-xs text-muted-foreground">当前周期</TableHead>
+                  <TableHead className="text-xs text-muted-foreground">下次扣费</TableHead>
+                  <TableHead className="text-right text-xs text-muted-foreground">月化</TableHead>
+                  <TableHead className="text-right text-xs text-muted-foreground">近 6 期</TableHead>
+                  <TableHead className="text-right text-xs text-muted-foreground">操作</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {ofKind.map((s) => {
+                  const confirmed = s.charges.filter((c) => c.status === "confirmed");
+                  const last = confirmed[confirmed.length - 1];
+                  const six = confirmed.slice(-6).map((c) => c.amount_minor / 100);
+                  const isEnded = s.lifecycle_status === "ended";
+                  const canPause = s.lifecycle_status === "active" || s.lifecycle_status === "trial";
+                  return (
+                    <TableRow
+                      key={s.subscription_id}
+                      tabIndex={0}
+                      onClick={() => openSubDrill(s)}
+                      onKeyDown={(e) => {
+                        if (e.target !== e.currentTarget) return;
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          openSubDrill(s);
+                        }
+                      }}
+                      data-state={selected === s.subscription_id ? "selected" : undefined}
+                      data-testid={`sub-row-${s.subscription_id}`}
+                      className="group h-12 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                     >
-                      {isEnded ? (
-                        <span className="text-xs text-muted-foreground">—</span>
-                      ) : (
-                        <DropdownMenu>
-                          <DropdownMenuTrigger asChild>
-                            <Button
-                              type="button"
-                              size="xs"
-                              variant="ghost"
-                              aria-label={`操作订阅 ${s.merchant_name}`}
-                              data-testid={`sub-row-actions-${s.subscription_id}`}
-                            >
-                              <Ellipsis className="size-4" aria-hidden="true" />
-                            </Button>
-                          </DropdownMenuTrigger>
-                          <DropdownMenuContent align="end">
-                            <DropdownMenuItem
-                              data-testid={`sub-row-edit-${s.subscription_id}`}
-                              onSelect={() => openEdit(s)}
-                            >
-                              <PenLine className="size-3.5" aria-hidden="true" />
-                              编辑订阅
-                            </DropdownMenuItem>
-                            {canPause && (
-                              <DropdownMenuItem
-                                data-testid={`sub-row-pause-${s.subscription_id}`}
-                                onSelect={() => openAction(s, "pause")}
+                      <TableCell>
+                        <span className="flex min-w-0 items-center gap-2.5">
+                          <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
+                          <span className="flex min-w-0 flex-col gap-0.5">
+                            <span className="flex flex-wrap items-center gap-1.5">
+                              <span className={cn("truncate font-medium", isEnded && "text-muted-foreground line-through")}>
+                                {s.merchant_name}
+                              </span>
+                              <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
+                            </span>
+                            <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? cadenceText(s)}</span>
+                          </span>
+                        </span>
+                      </TableCell>
+                      <TableCell><StatusChip s={s} asOf={asOf} /></TableCell>
+                      <TableCell className="num text-muted-foreground">{s.started_on ? (s.started_at_earliest_record ? `最早记录 ${mmdd(s.started_on)}` : s.started_on) : "早于最早记录"}</TableCell>
+                      <TableCell className="num text-muted-foreground">{last && s.next_renewal_at ? `${mmdd(last.date)} → ${mmdd(s.next_renewal_at)}` : last ? `${mmdd(last.date)} → ?` : "—"}</TableCell>
+                      <TableCell className="num">
+                        {s.next_renewal_at ? (
+                          <span className="flex flex-col">
+                            <span>{mmdd(s.next_renewal_at)} · {s.next_amount_minor == null ? "—" : money(s.next_amount_minor)}</span>
+                            <span className="text-xs text-muted-foreground">{relDays(daysBetween(asOf, s.next_renewal_at))} · 不计入</span>
+                          </span>
+                        ) : (
+                          <span className="text-muted-foreground">不预计</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right"><MoneyCell minor={s.monthly_minor} muted={isEnded} /></TableCell>
+                      <TableCell className="text-right">
+                        {six.length >= 2 ? <span className="inline-block align-middle"><Sparkline values={six} width={84} height={24} color="var(--series-2)" /></span> : <span className="text-xs text-muted-foreground">不足两期</span>}
+                      </TableCell>
+                      <TableCell
+                        className="text-right"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        {isEnded ? (
+                          <span className="text-xs text-muted-foreground">—</span>
+                        ) : (
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                aria-label={`操作订阅 ${s.merchant_name}`}
+                                data-testid={`sub-row-actions-${s.subscription_id}`}
                               >
-                                <PauseCircle className="size-3.5" aria-hidden="true" />
-                                暂停订阅
+                                <Ellipsis className="size-4" aria-hidden="true" />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                data-testid={`sub-row-edit-${s.subscription_id}`}
+                                onSelect={() => openEdit(s)}
+                              >
+                                <PenLine className="size-3.5" aria-hidden="true" />
+                                编辑订阅
                               </DropdownMenuItem>
-                            )}
-                            <DropdownMenuSeparator />
-                            <DropdownMenuItem
-                              variant="destructive"
-                              data-testid={`sub-row-cancel-${s.subscription_id}`}
-                              onSelect={() => openAction(s, "cancel")}
-                            >
-                              <Ban className="size-3.5" aria-hidden="true" />
-                              退订订阅
-                            </DropdownMenuItem>
-                          </DropdownMenuContent>
-                        </DropdownMenu>
-                      )}
-                    </TableCell>
-                  </TableRow>
-                );
-              })}
-            </TableBody>
-          </Table>
+                              {canPause && (
+                                <DropdownMenuItem
+                                  data-testid={`sub-row-pause-${s.subscription_id}`}
+                                  onSelect={() => openAction(s, "pause")}
+                                >
+                                  <PauseCircle className="size-3.5" aria-hidden="true" />
+                                  暂停订阅
+                                </DropdownMenuItem>
+                              )}
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                variant="destructive"
+                                data-testid={`sub-row-cancel-${s.subscription_id}`}
+                                onSelect={() => openAction(s, "cancel")}
+                              >
+                                <Ban className="size-3.5" aria-hidden="true" />
+                                退订订阅
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
+              </TableBody>
+            </Table>
+          )}
         </section>
       </div>
 

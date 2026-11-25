@@ -4,6 +4,7 @@ import type { Subscription } from "@/lib/derive/subscriptions";
 import { cadenceText } from "@/lib/derive/subscriptions";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { addMonths, daysBetween, money, mmdd } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
@@ -45,6 +46,8 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
   const insideButton = useInsideButton(wrapRef);
   const listRef = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState(0);
+  // 窄屏：键盘提示换成触屏说法；月份标签最小间距放到 40px（「6 月」「10 月」这类短标签不会撞，轴上能多标一两个月）
+  const isMobile = useIsMobile();
 
   const buildPayload = (s: Subscription): ChartDrilldownPayload<Subscription> => {
     const confirmed = s.charges.filter((c) => c.status === "confirmed");
@@ -122,7 +125,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
 
   const labelColPx = width > 0 && width < 640 ? 152 : 208;
   const timelinePx = Math.max(180, (width > 0 ? width : 720) - labelColPx - 12);
-  const visibleMonthIdx = pickResponsiveIndices(months.length, timelinePx, 52);
+  const visibleMonthIdx = pickResponsiveIndices(months.length, timelinePx, isMobile ? 40 : 52);
   const asOfPct = x(asOf);
   const minTodayGapPct = (58 / timelinePx) * 100;
 
@@ -153,7 +156,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
 
   return (
     <div ref={wrapRef} className="flex flex-col gap-3 [--label-w:9.5rem] sm:[--label-w:13rem]">
-      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>↑↓ + Enter 查看订阅明细</span>} />
+      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>{isMobile ? "点一行查看订阅明细" : "↑↓ + Enter 查看订阅明细"}</span>} />
       <div className="grid grid-cols-[var(--label-w)_1fr] items-end gap-3 text-xs text-muted-foreground">
         <span className="pl-1">订阅 · 周期</span>
         <div className="relative h-5" aria-hidden="true">
@@ -326,9 +329,10 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                         />
                       ),
                     )}
+                  {/* 窄屏时间轴只有 ~125px，这枚 60px 的胶囊会盖住「已退仍扣」等标记；左列第二行已用琥珀色写了「不规律」，窄屏不再重复 */}
                   {unknown && (
                     <span
-                      className="absolute top-1/2 right-0 -translate-y-1/2 rounded-full border border-dashed border-warning/60 px-1.5 text-xs text-muted-foreground"
+                      className="absolute top-1/2 right-0 -translate-y-1/2 rounded-full border border-dashed border-warning/60 px-1.5 text-xs text-muted-foreground max-md:hidden"
                       title="至少两期相邻扣费才能给出周期，这里不预计"
                     >
                       <CircleHelp className="mr-0.5 inline size-3" strokeWidth={1.75} aria-hidden="true" />

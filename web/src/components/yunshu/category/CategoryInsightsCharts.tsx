@@ -11,6 +11,7 @@ import {
 } from "@/lib/derive/category-analytics";
 import { money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/lib/use-mobile";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChartEmptyState, ChartUnitBar } from "@/components/yunshu/charts/shared";
@@ -64,7 +65,7 @@ export function CategoryStabilityChart({
     <div className="flex flex-col gap-3" data-testid="category-stability-chart">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
-          className="flex-1"
+          className="flex-1 max-md:basis-full"
           unit="元 / 月（每行独立刻度）"
           right={
             <span className="flex flex-wrap items-center gap-3">
@@ -96,13 +97,13 @@ export function CategoryStabilityChart({
           onValueChange={(v) => v && setFilter(v as StabilityFilter)}
           aria-label="按稳定性筛选分类"
         >
-          <ToggleGroupItem value="all" className="px-2 text-xs" data-testid="stability-filter-all">
+          <ToggleGroupItem value="all" className="px-2 text-xs max-md:h-9" data-testid="stability-filter-all">
             全部 ({items.length})
           </ToggleGroupItem>
-          <ToggleGroupItem value="rigid" className="px-2 text-xs" data-testid="stability-filter-rigid">
+          <ToggleGroupItem value="rigid" className="px-2 text-xs max-md:h-9" data-testid="stability-filter-rigid">
             刚性 ({rigidCount})
           </ToggleGroupItem>
-          <ToggleGroupItem value="elastic" className="px-2 text-xs" data-testid="stability-filter-elastic">
+          <ToggleGroupItem value="elastic" className="px-2 text-xs max-md:h-9" data-testid="stability-filter-elastic">
             波动 ({elasticCount})
           </ToggleGroupItem>
         </ToggleGroup>
@@ -173,122 +174,172 @@ function StabilityRow({
   const overBudget = item.budgetRatio != null && item.budgetRatio > 1;
   const nearBudget = item.budgetRatio != null && item.budgetRatio >= 0.85 && item.budgetRatio <= 1;
   const canSetBudget = Boolean(onConfigureBudget && item.categoryId !== UNCATEGORIZED_ID);
+  const isMobile = useIsMobile();
+
+  // 极差轨道 + 月均刻度 + 最新月蓝点 + 预算上限虚线：桌面三栏与手机三行共用同一份
+  const track = (
+    <span className="relative flex h-4 w-full items-center" aria-hidden="true">
+      {/* 底部轨道线 */}
+      <span className="h-1 w-full rounded-full bg-muted" />
+      {/* 最小-最大极差段 */}
+      <span
+        className="absolute h-2 rounded-full"
+        style={{
+          left: `${minLeft}%`,
+          width: `${rangeW}%`,
+          backgroundColor: "color-mix(in oklab, var(--series-2) 38%, transparent)",
+        }}
+      />
+      {/* 预算上限竖虚线 */}
+      {budgetLeft != null && (
+        <span
+          className="absolute top-0 bottom-0 w-0 border-l border-dashed"
+          style={{
+            left: `${budgetLeft}%`,
+            borderColor: overBudget ? "var(--state-negative)" : "var(--state-warning)",
+          }}
+        />
+      )}
+      {/* 月均竖线 */}
+      {item.avgMinor != null && (
+        <span
+          className="absolute top-0.5 bottom-0.5 w-0.5 rounded-full"
+          style={{
+            left: `${avgLeft}%`,
+            backgroundColor: "var(--foreground)",
+          }}
+        />
+      )}
+      {/* 最新月蓝点 */}
+      {latestLeft != null && (
+        <span
+          className="absolute size-2.5 -translate-x-1/2 rounded-full border border-card"
+          style={{
+            left: `${latestLeft}%`,
+            backgroundColor: overBudget
+              ? "var(--state-negative)"
+              : nearBudget
+                ? "var(--state-warning)"
+                : "var(--series-accent)",
+          }}
+        />
+      )}
+    </span>
+  );
+  const budgetOrLatestText =
+    budgetVal != null
+      ? `限 ${moneyCompact(budgetVal)} (${percent(item.budgetRatio, 0)})`
+      : latestVal != null
+        ? `近月 ${moneyCompact(latestVal)}`
+        : "近月 —";
+  const budgetOrLatestCls = overBudget
+    ? "font-medium text-negative"
+    : nearBudget
+      ? "font-medium text-warning"
+      : "text-muted-foreground";
 
   return (
     <li className="flex items-center gap-2 py-2 first:pt-0.5 last:pb-0.5">
       <button
         type="button"
         onClick={() => onSelectCategory(item.categoryId)}
-        className="grid min-h-11 min-w-0 flex-1 grid-cols-[minmax(0,7.25rem)_1fr_auto] items-center gap-3 rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted/50"
+        className={cn(
+          "min-h-11 min-w-0 flex-1 items-center rounded-md px-1.5 py-1 text-left transition-colors hover:bg-muted/50",
+          isMobile ? "flex" : "grid grid-cols-[minmax(0,7.25rem)_1fr_auto] gap-3",
+        )}
         aria-label={`${item.name}，${item.tierLabel}，月均 ${item.avgMinor != null ? money(item.avgMinor, currency) : "未知"}，最近月 ${latestVal != null ? money(latestVal, currency) : "未覆盖"}，点击查看分类分析`}
       >
-        {/* 分类名 + 稳定分层 */}
-        <span className="flex min-w-0 items-center gap-2">
-          <span className="grid size-6 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-muted-foreground">
-            <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          </span>
-          <span className="flex min-w-0 flex-col">
-            <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
-            <span className="flex items-center gap-1">
+        {isMobile ? (
+          /* 窄屏：第一行 图标 + 名称 + 分层徽章（nowrap）+ 月均靠右；第二行 整宽极差轨道；第三行 区间 · CV · 近月/上限 */
+          <span className="flex min-w-0 flex-1 flex-col gap-1.5 py-1">
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="grid size-6 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-muted-foreground">
+                <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
               <span
                 className={cn(
-                  "inline-flex items-center rounded border px-1 py-0 text-[11px] leading-4",
+                  "inline-flex shrink-0 items-center rounded border px-1 py-0 text-[11px] leading-4 whitespace-nowrap",
                   TIER_BADGE_CLS[item.tier],
                 )}
               >
                 {item.tierLabel}
               </span>
-              {item.groupTag && (
-                <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
-                  {CATEGORY_GROUP_LABEL[item.groupTag]}
+              <span className="num ml-auto shrink-0 text-xs font-medium whitespace-nowrap text-foreground">
+                均 {item.avgMinor != null ? moneyCompact(item.avgMinor) : "—"}
+              </span>
+            </span>
+            {track}
+            <span className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-0.5 text-[11px] text-muted-foreground">
+              <span className="whitespace-nowrap">
+                区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
+                {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
+              </span>
+              <span className="whitespace-nowrap">{item.cv != null ? `CV ${Math.round(item.cv * 100)}%` : "CV —"}</span>
+              <span className={cn("whitespace-nowrap", budgetOrLatestCls)}>{budgetOrLatestText}</span>
+            </span>
+          </span>
+        ) : (
+          <>
+            {/* 分类名 + 稳定分层 */}
+            <span className="flex min-w-0 items-center gap-2">
+              <span className="grid size-6 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-muted-foreground">
+                <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              </span>
+              <span className="flex min-w-0 flex-col">
+                <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                <span className="flex items-center gap-1">
+                  <span
+                    className={cn(
+                      "inline-flex items-center rounded border px-1 py-0 text-[11px] leading-4",
+                      TIER_BADGE_CLS[item.tier],
+                    )}
+                  >
+                    {item.tierLabel}
+                  </span>
+                  {item.groupTag && (
+                    <span className="hidden truncate text-[11px] text-muted-foreground sm:inline">
+                      {CATEGORY_GROUP_LABEL[item.groupTag]}
+                    </span>
+                  )}
                 </span>
-              )}
+              </span>
             </span>
-          </span>
-        </span>
 
-        {/* 极差轨道 + 月均刻度 + 最新月点 + 预算上限虚线 */}
-        <span className="flex flex-col gap-1">
-          <span className="relative flex h-4 w-full items-center" aria-hidden="true">
-            {/* 底部轨道线 */}
-            <span className="h-1 w-full rounded-full bg-muted" />
-            {/* 最小-最大极差段 */}
-            <span
-              className="absolute h-2 rounded-full"
-              style={{
-                left: `${minLeft}%`,
-                width: `${rangeW}%`,
-                backgroundColor: "color-mix(in oklab, var(--series-2) 38%, transparent)",
-              }}
-            />
-            {/* 预算上限竖虚线 */}
-            {budgetLeft != null && (
+            {/* 极差轨道 + 月均刻度 + 最新月点 + 预算上限虚线 */}
+            <span className="flex flex-col gap-1">
+              {track}
+              <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span>
+                  区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
+                  {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
+                </span>
+                <span>
+                  {item.cv != null ? `CV ${Math.round(item.cv * 100)}%` : "CV —"}
+                </span>
+              </span>
+            </span>
+
+            {/* 右侧精确读数 */}
+            <span className="flex min-w-24 flex-col items-end">
+              <span className="num text-xs font-medium text-foreground">
+                均 {item.avgMinor != null ? moneyCompact(item.avgMinor) : "—"}
+              </span>
               <span
-                className="absolute top-0 bottom-0 w-0 border-l border-dashed"
-                style={{
-                  left: `${budgetLeft}%`,
-                  borderColor: overBudget ? "var(--state-negative)" : "var(--state-warning)",
-                }}
-              />
-            )}
-            {/* 月均竖线 */}
-            {item.avgMinor != null && (
-              <span
-                className="absolute top-0.5 bottom-0.5 w-0.5 rounded-full"
-                style={{
-                  left: `${avgLeft}%`,
-                  backgroundColor: "var(--foreground)",
-                }}
-              />
-            )}
-            {/* 最新月蓝点 */}
-            {latestLeft != null && (
-              <span
-                className="absolute size-2.5 -translate-x-1/2 rounded-full border border-card"
-                style={{
-                  left: `${latestLeft}%`,
-                  backgroundColor: overBudget
-                    ? "var(--state-negative)"
+                className={cn(
+                  "num text-[11px]",
+                  overBudget
+                    ? "font-medium text-negative"
                     : nearBudget
-                      ? "var(--state-warning)"
-                      : "var(--series-accent)",
-                }}
-              />
-            )}
-          </span>
-          <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-            <span>
-              区间 {item.minMinor != null ? moneyCompact(item.minMinor) : "—"}–
-              {item.maxMinor != null ? moneyCompact(item.maxMinor) : "—"}
+                      ? "font-medium text-warning"
+                      : "text-muted-foreground",
+                )}
+              >
+                {budgetOrLatestText}
+              </span>
             </span>
-            <span>
-              {item.cv != null ? `CV ${Math.round(item.cv * 100)}%` : "CV —"}
-            </span>
-          </span>
-        </span>
-
-        {/* 右侧精确读数 */}
-        <span className="flex min-w-24 flex-col items-end">
-          <span className="num text-xs font-medium text-foreground">
-            均 {item.avgMinor != null ? moneyCompact(item.avgMinor) : "—"}
-          </span>
-          <span
-            className={cn(
-              "num text-[11px]",
-              overBudget
-                ? "font-medium text-negative"
-                : nearBudget
-                  ? "font-medium text-warning"
-                  : "text-muted-foreground",
-            )}
-          >
-            {budgetVal != null
-              ? `限 ${moneyCompact(budgetVal)} (${percent(item.budgetRatio, 0)})`
-              : latestVal != null
-                ? `近月 ${moneyCompact(latestVal)}`
-                : "近月 —"}
-          </span>
-        </span>
+          </>
+        )}
       </button>
 
       {canSetBudget && (
@@ -299,7 +350,7 @@ function StabilityRow({
           aria-label={`为 ${item.name} 设置月度参考上限`}
           title={budgetVal != null ? "调整月度参考上限" : "设置月度参考上限"}
           onClick={() => onConfigureBudget?.(item.categoryId)}
-          className="shrink-0 text-muted-foreground hover:text-foreground"
+          className="shrink-0 text-muted-foreground hover:text-foreground max-md:size-9 max-md:px-0"
         >
           <SlidersHorizontal className="size-3" aria-hidden="true" />
           <span className="hidden sm:inline">{budgetVal != null ? "调上限" : "设上限"}</span>
@@ -353,7 +404,7 @@ export function CategoryMerchantConcentrationChart({
     <div className="flex flex-col gap-3" data-testid="category-merchant-concentration">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
-          className="flex-1"
+          className="flex-1 max-md:basis-full"
           unit="分类内占比 %"
           right={
             <span className="flex flex-wrap items-center gap-2.5">
@@ -393,13 +444,13 @@ export function CategoryMerchantConcentrationChart({
           onValueChange={(v) => v && setFilter(v as ConcentrationFilter)}
           aria-label="按商户集中度筛选"
         >
-          <ToggleGroupItem value="all" className="px-2 text-xs">
+          <ToggleGroupItem value="all" className="px-2 text-xs max-md:h-9">
             全部 ({items.length})
           </ToggleGroupItem>
-          <ToggleGroupItem value="single_dominant" className="px-2 text-xs">
+          <ToggleGroupItem value="single_dominant" className="px-2 text-xs max-md:h-9">
             单商主导 ({singleCount})
           </ToggleGroupItem>
-          <ToggleGroupItem value="dispersed" className="px-2 text-xs">
+          <ToggleGroupItem value="dispersed" className="px-2 text-xs max-md:h-9">
             分散 ({dispersedCount})
           </ToggleGroupItem>
         </ToggleGroup>
@@ -458,12 +509,13 @@ function MerchantConcentrationRow({
           <span className="flex min-w-0 items-center gap-2">
             <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
-            <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[11px] leading-4", CONC_BADGE_CLS[item.tier])}>
+            <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[11px] leading-4 max-md:whitespace-nowrap", CONC_BADGE_CLS[item.tier])}>
               {item.tierLabel}
             </span>
           </span>
+          {/* 窄屏不再重复「Top1 商户名」——第三行已按占比列出前三商户，这里只留 占比 + 家数，名称才不会被挤成「健..」 */}
           <span className="num flex shrink-0 items-baseline gap-2 text-xs">
-            <span className="max-w-32 truncate text-muted-foreground">
+            <span className="max-w-32 truncate text-muted-foreground max-md:hidden">
               Top1 {item.top1Name}
             </span>
             <span className="font-medium text-foreground">{percent(item.top1Share, 0)}</span>

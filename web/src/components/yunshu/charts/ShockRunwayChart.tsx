@@ -158,7 +158,11 @@ export function ShockRunwayChart({
   const strokeColor =
     result.runway_months != null && result.runway_months < 6 ? theme.negativeSafe : theme.accentSafe;
   const labelsClose = depletedMonth != null && incomeStopMonths > 0 && Math.abs(depletedMonth - incomeStopMonths) <= 7;
-  const xInterval = computeTickInterval(data.length, width, 46, 72);
+  // 窄容器（手机）：Y 轴刻度只需 ~44px，右侧留白 8px，把宽度还给绘图区（62px 轴宽在 310px 容器里要吃掉 1/5）
+  const narrow = width > 0 && width < 430;
+  const yAxisW = narrow ? 46 : 62;
+  const rightPad = narrow ? 8 : 20;
+  const xInterval = computeTickInterval(data.length, width, 46, yAxisW + 10);
   const activePoint = points[drill.activeIndex];
 
   const stopPosition = labelsClose
@@ -183,15 +187,18 @@ export function ShockRunwayChart({
       data-chart-interactive="true"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <ChartUnitBar unit={unit} right={<span>横轴：未来 24 个月 · 点击或 ←→ + Enter 查单月</span>} />
+      <ChartUnitBar
+        unit={unit}
+        right={<span>{narrow ? "点按曲线查看单月" : "横轴：未来 24 个月 · 点击或 ←→ + Enter 查单月"}</span>}
+      />
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={data}
           accessibilityLayer={false}
-          margin={{ top: 20, right: 20, left: 4, bottom: 0 }}
+          margin={{ top: 20, right: rightPad, left: 4, bottom: 0 }}
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 66, rightPadPx: 20 });
+            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: yAxisW + 4, rightPadPx: rightPad });
             if (idx != null) drill.triggerAt(idx);
           }}
         >
@@ -200,7 +207,7 @@ export function ShockRunwayChart({
           <YAxis
             tickLine={false}
             axisLine={false}
-            width={62}
+            width={yAxisW}
             domain={scale.domain}
             ticks={scale.ticks}
             tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
@@ -270,7 +277,7 @@ export function ShockRunwayChart({
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         <span>横轴：未来 24 个月</span>
         <span>纵轴：可动用流动资产余额（{unit}）</span>
-        <span className="ml-auto">点击曲线任意点查看逐月现金流明细与公式证据</span>
+        <span className="ml-auto max-md:ml-0">点击曲线任意点查看逐月现金流明细与公式证据</span>
       </div>
       {drill.sheetElement}
     </div>

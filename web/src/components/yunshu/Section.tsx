@@ -28,8 +28,9 @@ export function Section({ title, icon: Icon, description, action, headingLevel =
   const Heading = headingLevel === 3 ? "h3" : "h2";
   return (
     <Card size={size} className={cn("gap-4", className)} id={id}>
-      <CardHeader className="flex flex-row flex-nowrap items-start justify-between gap-3">
-        <div className="flex min-w-0 flex-1 flex-col gap-1">
+      {/* 窄屏（< md）允许换行：标题至少保留 11rem，操作放不下就整组换到标题下方，不再把标题挤成一字一行 */}
+      <CardHeader className="flex flex-row flex-nowrap items-start justify-between gap-3 max-md:flex-wrap max-md:gap-y-2">
+        <div className="flex min-w-0 flex-1 flex-col gap-1 max-md:min-w-[min(100%,11rem)]">
           <CardTitle>
             <Heading className="flex items-center gap-2 text-base font-semibold">
               <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -38,7 +39,7 @@ export function Section({ title, icon: Icon, description, action, headingLevel =
           </CardTitle>
           {description && <CardDescription className="text-xs leading-5">{description}</CardDescription>}
         </div>
-        {action && <div className="flex shrink-0 items-center gap-2">{action}</div>}
+        {action && <div className="flex shrink-0 items-center gap-2 max-md:max-w-full max-md:flex-wrap">{action}</div>}
       </CardHeader>
       <CardContent className={contentClassName}>{children}</CardContent>
     </Card>

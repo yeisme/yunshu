@@ -1,5 +1,6 @@
-import { useRef, useState, type KeyboardEvent } from "react";
+import { useRef, useState, type KeyboardEvent, type MouseEvent, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/lib/use-mobile";
 import {
   ChartEmptyState,
   ChartSparseSummary,
@@ -180,6 +181,15 @@ export function SparseChart({
   const insideButton = useInsideButton(rootRef);
   const gridRef = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState(0);
+  // 手机（< md）且图表不在按钮内：30 根 6px 宽的柱不再各自成为触控目标（挤在一起的微型点击区），
+  // 改为整块绘图区一个目标——轻点按横坐标映射到最近的一天并下钻；键盘是单一 Tab 停靠点，方向键逐日切换。
+  // 桌面 / 平板（≥ 768px）仍是逐柱 role="button" + 漫游 tabindex，标记与交互完全不变。
+  const isMobile = useIsMobile();
+  const singleTarget = isMobile && !insideButton;
+  /** 手指正按着的那一天（给触屏即时反馈：柱太细，不亮出来用户不知道会点开哪天） */
+  const [pressed, setPressed] = useState<number | null>(null);
+  /** 单一目标模式下方向键切换日期的读屏播报（容器 aria-label 变化不一定会被读出） */
+  const [announce, setAnnounce] = useState("");
 
   const live = (p: SparsePoint) => p.state === "observed" || p.state === "open";
   const analysis = analyzeSparseSeries(points);
@@ -327,6 +337,54 @@ export function SparseChart({
     focusBar(to);
   };
 
+  /** 单点的完整读法（title / aria-label / 播报共用） */
+  const describePoint = (p: SparsePoint) =>
+    `${p.label} · ${STATE_TEXT[p.state]}${p.partialLag ? "（部分来源滞后）" : ""}${p.value != null ? ` · ${format(p.value)}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+
+  /** 横坐标 → 柱序号（取最近的一天；等分网格，柱间 gap 的误差 ≤ 半个 gap，可忽略） */
+  const indexAtX = (clientX: number): number => {
+    const rect = gridRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || points.length === 0) return active;
+    return Math.max(0, Math.min(points.length - 1, Math.floor(((clientX - rect.left) / rect.width) * points.length)));
+  };
+
+  const onGridClick = (e: MouseEvent<HTMLElement>) => {
+    // detail === 0：读屏 / 键盘合成的点击没有真实坐标，按当前游标那一天算
+    const i = e.detail === 0 ? active : indexAtX(e.clientX);
+    const pt = points[i];
+    if (!pt) return;
+    setCursor(i);
+    drill.triggerAt(i, buildPayload(pt));
+  };
+  const onGridPointer = (e: PointerEvent<HTMLElement>) => setPressed(indexAtX(e.clientX));
+  const clearPressed = () => setPressed(null);
+
+  const onGridKey = (e: KeyboardEvent<HTMLElement>) => {
+    const cur = active;
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      const pt = points[cur];
+      if (pt) drill.triggerAt(cur, buildPayload(pt));
+      return;
+    }
+    const to =
+      e.key === "ArrowRight" || e.key === "ArrowDown"
+        ? cur + 1
+        : e.key === "ArrowLeft" || e.key === "ArrowUp"
+          ? cur - 1
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? points.length - 1
+              : null;
+    if (to == null) return;
+    e.preventDefault();
+    const next = Math.max(0, Math.min(points.length - 1, to));
+    setCursor(next);
+    const pt = points[next];
+    if (pt) setAnnounce(describePoint(pt));
+  };
+
   const legendItems: { state: SparseState; cls: string; isGap?: boolean; text: string }[] = [
     { state: "observed", cls: "bg-[var(--series-1)]", text: "有数据" },
     {
@@ -392,8 +450,26 @@ export function SparseChart({
 
           <div
             ref={gridRef}
-            className={cn("relative z-10 grid items-end border-b border-border", compactBars ? "gap-1" : "gap-2")}
+            className={cn(
+              "relative z-10 grid items-end border-b border-border",
+              compactBars ? "gap-1" : "gap-2",
+              singleTarget && "group/chart cursor-pointer touch-manipulation focus-visible:outline-none",
+            )}
             style={{ height, gridTemplateColumns: `repeat(${points.length}, minmax(0, 1fr))` }}
+            {...(singleTarget
+              ? {
+                  role: "group",
+                  tabIndex: 0,
+                  "aria-label": `逐日柱状图，共 ${points.length} 天，当前 ${points[active] ? describePoint(points[active]) : "—"}；左右方向键切换，回车或空格查看当日明细`,
+                  onClick: onGridClick,
+                  onKeyDown: onGridKey,
+                  onPointerDown: onGridPointer,
+                  onPointerMove: pressed != null ? onGridPointer : undefined,
+                  onPointerUp: clearPressed,
+                  onPointerCancel: clearPressed,
+                  onPointerLeave: clearPressed,
+                }
+              : null)}
           >
             {points.map((p, i) => {
               const isOutlier = hasOutlierPeak && live(p) && (p.value ?? 0) > scaleCap;
@@ -404,7 +480,7 @@ export function SparseChart({
                     : Math.max(5, Math.min(PLOT, (p.value / scaleCap) * PLOT))
                   : 0;
               const share = shareBase && p.value != null && p.value / shareBase >= 0.5 ? Math.round((p.value / shareBase) * 1000) / 10 : null;
-              const full = `${p.label} · ${STATE_TEXT[p.state]}${p.partialLag ? "（部分来源滞后）" : ""}${p.value != null ? ` · ${format(p.value)}` : ""}${p.note ? ` · ${p.note}` : ""}`;
+              const full = describePoint(p);
               const showPeakCallout = compactBars && shown(p) && p.key === maxKey && p.value != null;
               const nearLeft = i <= 2;
               const nearRight = i >= points.length - 3;
@@ -413,21 +489,31 @@ export function SparseChart({
                 <div
                   key={p.key}
                   data-bar
-                  role={insideButton ? undefined : "button"}
-                  tabIndex={insideButton ? undefined : i === active ? 0 : -1}
-                  onFocus={() => setCursor(i)}
-                  onClick={(e) => {
-                    if (insideButton) e.stopPropagation();
-                    drill.triggerAt(i, buildPayload(p));
-                  }}
-                  onKeyDown={(e) => onKey(e, i, p)}
+                  // 单一目标模式（手机）：柱只是图形，不再是 button / tab 停靠点；焦点与点击由外层绘图区统一承接
+                  data-active={singleTarget ? i === active : undefined}
+                  data-pressed={singleTarget && pressed === i ? true : undefined}
+                  role={singleTarget || insideButton ? undefined : "button"}
+                  tabIndex={singleTarget || insideButton ? undefined : i === active ? 0 : -1}
+                  onFocus={singleTarget ? undefined : () => setCursor(i)}
+                  onClick={
+                    singleTarget
+                      ? undefined
+                      : (e) => {
+                          if (insideButton) e.stopPropagation();
+                          drill.triggerAt(i, buildPayload(p));
+                        }
+                  }
+                  onKeyDown={singleTarget ? undefined : (e) => onKey(e, i, p)}
                   className={cn(
-                    "group relative flex h-full min-w-0 cursor-pointer flex-col items-center justify-end rounded-sm transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    "group relative flex h-full min-w-0 flex-col items-center justify-end rounded-sm transition-colors",
+                    singleTarget
+                      ? "data-[pressed=true]:bg-muted/60 group-focus-visible/chart:data-[active=true]:bg-muted/60 group-focus-visible/chart:data-[active=true]:ring-2 group-focus-visible/chart:data-[active=true]:ring-ring"
+                      : "cursor-pointer hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     p.partialLag && p.state !== "gap" && "border-t border-dashed border-warning/50",
                   )}
                   style={p.partialLag && p.state !== "gap" ? GAP_PATTERN.partialHtmlStyle : undefined}
                   title={full}
-                  aria-label={`${full}，按回车查看明细`}
+                  aria-label={singleTarget ? undefined : `${full}，按回车查看明细`}
                 >
                   {showPeakCallout && (
                     <span
@@ -596,6 +682,11 @@ export function SparseChart({
             </span>
           )}
         </figcaption>
+      )}
+      {singleTarget && (
+        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
+          {announce}
+        </span>
       )}
       {drill.sheetElement}
       </figure>

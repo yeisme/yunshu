@@ -32,7 +32,7 @@ export function RulesSection({ rows, categories }: { rows: EntryRow[]; categorie
         <h3 className="flex items-center justify-between text-xs font-medium text-muted-foreground">
           <span>已生效 · {rules.length} 条</span>
           {rules.length > 6 && (
-            <button type="button" className="inline-flex items-center gap-1 rounded-sm text-xs text-[var(--series-accent)] hover:underline" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
+            <button type="button" className="inline-flex items-center gap-1 rounded-sm text-xs text-[var(--series-accent)] hover:underline max-md:-mr-1.5 max-md:min-h-9 max-md:px-1.5" onClick={() => setShowAll((v) => !v)} aria-expanded={showAll}>
               <ChevronDown className={cn("size-3.5 transition-transform", showAll && "rotate-180")} strokeWidth={1.75} aria-hidden />
               {showAll ? "收起" : `展开全部 ${rules.length} 条`}
             </button>

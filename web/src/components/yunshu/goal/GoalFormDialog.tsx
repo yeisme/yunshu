@@ -548,7 +548,7 @@ export function GoalFormDialog({
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? nameErrId : undefined}
                 data-testid="goal-name-input"
-                className={cn("h-9 text-sm", fieldErrors.name && "border-negative")}
+                className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.name && "border-negative")}
                 onChange={(e) => {
                   setName(e.target.value);
                   resetIdempotency();
@@ -565,13 +565,13 @@ export function GoalFormDialog({
             </div>
 
             {/* 目标金额（int64 分）+ 币种 */}
-            <div className="grid grid-cols-[1.35fr_1fr] gap-3">
+            <div className="grid grid-cols-[1.35fr_1fr] gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
-                <div className="flex items-baseline justify-between gap-2">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-2 gap-y-0.5">
                   <label htmlFor={amtId} className="text-xs font-medium text-foreground">
                     目标金额（元，留空为未知）
                   </label>
-                  <span className="num text-[11px] text-muted-foreground">
+                  <span className="num text-[11px] whitespace-nowrap text-muted-foreground">
                     {amountInput.trim() === ""
                       ? "显示 —"
                       : parsedAmount.ok && parsedAmount.minor != null
@@ -590,7 +590,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.targetAmount)}
                   aria-describedby={fieldErrors.targetAmount ? amtErrId : undefined}
                   data-testid="goal-amount-input"
-                  className={cn("num h-9 text-right text-sm", fieldErrors.targetAmount && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.targetAmount && "border-negative")}
                   onChange={(e) => {
                     setAmountInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -626,7 +626,7 @@ export function GoalFormDialog({
                     }
                   }}
                 >
-                  <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm" data-testid="goal-currency-select">
+                  <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="goal-currency-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -655,7 +655,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.targetDate)}
                   aria-describedby={fieldErrors.targetDate ? targetErrId : undefined}
                   data-testid="goal-target-date-input"
-                  className={cn("num h-9 text-sm", fieldErrors.targetDate && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.targetDate && "border-negative")}
                   onChange={(e) => {
                     const next = e.target.value;
                     setTargetDate(next);
@@ -692,7 +692,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.fundsNeededBy)}
                   aria-describedby={fieldErrors.fundsNeededBy ? fundsErrId : undefined}
                   data-testid="goal-funds-date-input"
-                  className={cn("num h-9 text-sm", fieldErrors.fundsNeededBy && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.fundsNeededBy && "border-negative")}
                   onChange={(e) => {
                     setFundsNeededBy(e.target.value);
                     resetIdempotency();
@@ -728,7 +728,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.fundsNeededReason)}
                   aria-describedby={fieldErrors.fundsNeededReason ? fundsReasonErrId : undefined}
                   data-testid="goal-funds-reason-input"
-                  className={cn("h-9 text-sm", fieldErrors.fundsNeededReason && "border-negative")}
+                  className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.fundsNeededReason && "border-negative")}
                   onChange={(e) => {
                     setFundsNeededReason(e.target.value);
                     resetIdempotency();
@@ -762,7 +762,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.priorityRank)}
                   aria-describedby={fieldErrors.priorityRank ? rankErrId : undefined}
                   data-testid="goal-priority-input"
-                  className={cn("num h-9 text-sm", fieldErrors.priorityRank && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.priorityRank && "border-negative")}
                   onChange={(e) => {
                     setPriorityInput(e.target.value);
                     resetIdempotency();
@@ -795,7 +795,7 @@ export function GoalFormDialog({
                     }
                   }}
                 >
-                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm" data-testid="goal-status-select">
+                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="goal-status-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -818,7 +818,7 @@ export function GoalFormDialog({
                 disabled={busy}
                 placeholder={isEdit ? "例如：结合收入变化顺延半年" : "例如：2027 年暑期家庭出行预算"}
                 data-testid="goal-reason-input"
-                className="h-9 text-sm"
+                className="h-9 max-sm:h-11 text-sm"
                 onChange={(e) => {
                   setReason(e.target.value);
                   resetIdempotency();
@@ -830,12 +830,13 @@ export function GoalFormDialog({
           </div>
 
           <DialogFooter className="shrink-0 border-t bg-background px-6 py-3">
-            <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+            <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>
             <Button
               type="submit"
               size="sm"
+              className="max-sm:h-11"
               disabled={busy}
               aria-busy={busy}
               data-testid="goal-form-submit"

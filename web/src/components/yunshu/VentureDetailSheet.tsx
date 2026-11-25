@@ -90,6 +90,9 @@ import {
   type VentureStatus,
 } from "@/lib/ventures";
 
+/** 手机（< md）滑杆：根容器 40px 高（整条都能按住拖），拇指 24px；桌面沿用 16px 拇指 */
+const SLIDER_TOUCH = "max-md:h-10 max-md:[&_[data-slot=slider-thumb]]:size-6";
+
 const BUCKET_BAR_COLOR: Record<VentureCostBucket, string> = {
   subscription: "bg-[var(--series-1)]",
   amortization: "bg-[var(--series-2)]",
@@ -406,13 +409,14 @@ export function VentureDetailSheet({
         actions={
           pnl ? (
             <div className="flex w-full items-center justify-between gap-2">
-              <Button size="sm" onClick={() => setAttachOpen(true)} data-testid="open-venture-link-dialog-btn">
+              <Button size="sm" className="max-md:h-10" onClick={() => setAttachOpen(true)} data-testid="open-venture-link-dialog-btn">
                 <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
                 挂一笔账到事业
               </Button>
               <Button
                 size="sm"
                 variant="outline"
+                className="max-md:h-10"
                 data-testid="toggle-venture-report-btn"
                 onClick={() => {
                   const next = activeTab === "report" ? "overview" : "report";
@@ -440,7 +444,7 @@ export function VentureDetailSheet({
                   aria-expanded={unattributedOpen}
                   data-testid="unattributed-entry-btn"
                   onClick={() => setUnattributedOpen((v) => !v)}
-                  className="flex w-full items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="flex w-full items-center justify-between gap-2 rounded-lg border bg-muted/25 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/45 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <Badge
@@ -551,6 +555,7 @@ export function VentureDetailSheet({
                           type="button"
                           size="xs"
                           variant="outline"
+                          className="max-md:h-9 max-md:px-3"
                           data-testid="venture-sheet-edit-btn"
                           onClick={() => onEditVenture(pnl.venture)}
                         >
@@ -563,7 +568,7 @@ export function VentureDetailSheet({
                           type="button"
                           size="xs"
                           variant="outline"
-                          className="text-negative hover:text-negative"
+                          className="text-negative hover:text-negative max-md:h-9 max-md:px-3"
                           data-testid="venture-sheet-archive-btn"
                           onClick={() => onArchiveVenture(pnl.venture)}
                         >
@@ -585,7 +590,7 @@ export function VentureDetailSheet({
                             setLiveMsg(`事业状态已切换为 ${VENTURE_STATUS_META[next].label}`);
                           }}
                         >
-                          <SelectTrigger size="sm" aria-label="切换事业状态" className="h-7 text-xs">
+                          <SelectTrigger size="sm" aria-label="切换事业状态" className="h-7 text-xs max-md:data-[size=sm]:h-9">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>
@@ -637,6 +642,7 @@ export function VentureDetailSheet({
                         <Button
                           size="xs"
                           variant="ghost"
+                          className="max-md:h-9 max-md:px-3"
                           onClick={() => {
                             setOutputDraft(pnl.current_output_count != null ? String(pnl.current_output_count) : "");
                             setOutputEditing(true);
@@ -656,12 +662,13 @@ export function VentureDetailSheet({
                           value={outputDraft}
                           onChange={(e) => setOutputDraft(e.target.value)}
                           placeholder="留空或 0 表示未记录"
-                          className="h-7 w-36 text-xs"
+                          className="h-7 w-36 text-xs max-md:h-10"
                           aria-label="本月产出数"
                         />
                         <span className="text-muted-foreground">{pnl.venture.output_unit ?? "期"}</span>
                         <Button
                           size="xs"
+                          className="max-md:h-10 max-md:px-4"
                           onClick={() => {
                             const n = outputDraft.trim() === "" ? null : Number(outputDraft);
                             const val = n != null && Number.isFinite(n) && n > 0 ? Math.floor(n) : null;
@@ -673,7 +680,7 @@ export function VentureDetailSheet({
                         >
                           保存
                         </Button>
-                        <Button size="xs" variant="ghost" onClick={() => setOutputEditing(false)}>
+                        <Button size="xs" variant="ghost" className="max-md:h-10 max-md:px-4" onClick={() => setOutputEditing(false)}>
                           取消
                         </Button>
                       </div>
@@ -843,17 +850,18 @@ export function VentureDetailSheet({
                               </div>
                             </div>
 
-                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                            <div className="flex items-center justify-between gap-2 text-[11px] text-muted-foreground max-md:flex-wrap">
                               <span className="num">
                                 {link.business_date}
                                 {link.recurring_months?.length ? ` · 覆盖 ${link.recurring_months.length} 个月` : ""}
                                 {link.cost_bucket ? ` · ${COST_BUCKET_LABEL[link.cost_bucket]}` : ""}
                               </span>
-                              <div className="flex items-center gap-1">
+                              <div className="flex items-center gap-1 max-md:ml-auto max-md:gap-2">
                                 <Button
                                   type="button"
                                   size="xs"
                                   variant="ghost"
+                                  className="max-md:h-9 max-md:px-3"
                                   data-testid={`edit-link-btn-${link.link_id}`}
                                   aria-label={`编辑「${link.subject_label}」归因与比例`}
                                   onClick={() => setEditingLink(link)}
@@ -865,7 +873,7 @@ export function VentureDetailSheet({
                                   type="button"
                                   size="xs"
                                   variant="ghost"
-                                  className="text-negative hover:text-negative"
+                                  className="text-negative hover:text-negative max-md:h-9 max-md:px-3"
                                   data-testid={`unlink-btn-${link.link_id}`}
                                   onClick={() => setUnlinkTarget(link)}
                                 >
@@ -897,7 +905,7 @@ export function VentureDetailSheet({
                     type="button"
                     size="xs"
                     variant="outline"
-                    className="shrink-0"
+                    className="shrink-0 max-md:h-9 max-md:px-3"
                     disabled={exportingMd}
                     data-testid="export-monthly-report-md-btn"
                     onClick={() => void handleExportMarkdown()}
@@ -1104,7 +1112,7 @@ function QuickUnattributedRow({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Select value={role} onValueChange={(v) => setRole(v as VentureLinkRole)}>
-            <SelectTrigger size="sm" className="h-6 w-24 text-[11px]" aria-label={`选择「${candidate.label}」角色`}>
+            <SelectTrigger size="sm" className="h-6 w-24 text-[11px] max-md:w-28 max-md:data-[size=sm]:h-10" aria-label={`选择「${candidate.label}」角色`}>
               <SelectValue />
             </SelectTrigger>
             <SelectContent>
@@ -1127,7 +1135,7 @@ function QuickUnattributedRow({
                 setErr(null);
               }}
               aria-invalid={err != null || !check.ok}
-              className="num h-6 w-14 px-1.5 text-right text-xs"
+              className="num h-6 w-14 px-1.5 text-right text-xs max-md:h-10 max-md:w-16"
               aria-label={`「${candidate.label}」分摊比例百分比`}
             />
             <span className="text-muted-foreground">%</span>
@@ -1137,6 +1145,7 @@ function QuickUnattributedRow({
         <Button
           type="button"
           size="xs"
+          className="max-md:h-10 max-md:px-4"
           disabled={busy || !check.ok}
           data-testid={`quick-mount-btn-${candidate.candidate_id}`}
           onClick={() => void mountNow()}
@@ -1341,7 +1350,7 @@ function EditAttributionDialog({
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                 }}
               >
-                <SelectTrigger id={roleSelectId} size="sm" className="w-full" aria-label="收支角色" data-testid="edit-role-select">
+                <SelectTrigger id={roleSelectId} size="sm" className="w-full max-sm:data-[size=sm]:h-11" aria-label="收支角色" data-testid="edit-role-select">
                   <SelectValue />
                 </SelectTrigger>
                 <SelectContent>
@@ -1375,7 +1384,7 @@ function EditAttributionDialog({
                     aria-invalid={activeError != null}
                     aria-describedby={activeError ? errId : undefined}
                     data-testid="edit-share-input"
-                    className="num h-7 w-18 px-2 text-right text-xs"
+                    className="num h-7 w-18 px-2 text-right text-xs max-sm:h-11 max-sm:w-20"
                   />
                   <span className="text-xs text-muted-foreground">%</span>
                 </div>
@@ -1393,9 +1402,10 @@ function EditAttributionDialog({
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                 }}
                 aria-label="分摊比例滑杆"
+                className={SLIDER_TOUCH}
               />
 
-              <div className="flex flex-wrap items-center gap-1">
+              <div className="flex flex-wrap items-center gap-1 max-sm:gap-1.5">
                 {QUICK_SHARES.map((bp) => {
                   const pct = bp / 100;
                   return (
@@ -1403,6 +1413,7 @@ function EditAttributionDialog({
                       key={bp}
                       type="button"
                       size="xs"
+                      className="max-sm:h-9 max-sm:min-w-14"
                       disabled={saving}
                       variant={nextBp === bp ? "secondary" : "outline"}
                       data-testid={`edit-share-quick-${pct}`}
@@ -1448,7 +1459,7 @@ function EditAttributionDialog({
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                 }}
                 placeholder="说明分摊依据，例如：60% 用于投稿与素材，40% 个人使用"
-                className="h-8 text-xs"
+                className="h-8 text-xs max-sm:h-11"
               />
             </div>
 
@@ -1465,12 +1476,13 @@ function EditAttributionDialog({
             )}
 
             <DialogFooter>
-              <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={saving}>
+              <Button type="button" size="sm" variant="outline" className="max-sm:h-11" onClick={onClose} disabled={saving}>
                 取消
               </Button>
               <Button
                 type="submit"
                 size="sm"
+                className="max-sm:h-11"
                 disabled={saving || !check.ok}
                 aria-busy={saving}
                 data-testid="edit-attribution-save-btn"

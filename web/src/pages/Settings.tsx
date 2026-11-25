@@ -515,6 +515,7 @@ export default function SettingsPage() {
                   variant="outline"
                   onClick={refresh}
                   data-testid="sources-refresh-btn"
+                  className="max-md:h-9"
                 >
                   <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                   刷新
@@ -525,6 +526,7 @@ export default function SettingsPage() {
                   variant="outline"
                   aria-expanded={sourcesExpanded}
                   aria-controls="settings-sources-full"
+                  className="max-md:h-9"
                   data-testid="toggle-sources-full"
                   onClick={() => {
                     const next = !sourcesExpanded;
@@ -753,7 +755,7 @@ export default function SettingsPage() {
                       <span className="text-sm font-semibold text-foreground">
                         {rulesExpanded ? "归类规则与本月覆盖" : "归类规则 · 点此展开"}
                       </span>
-                      <span className="num truncate text-xs font-normal text-muted-foreground">
+                      <span className="num truncate text-xs font-normal text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal">
                         {entries.error
                           ? "账目读取失败，展开后可重试加载规则"
                           : `已生效 ${derivedRules.rules.length} 条 · 本月已归类 ${categorizedPct} · 未归类 ${money(catUncMinor)}${derivedRules.unresolved.length > 0 ? ` · ${derivedRules.unresolved.length} 项待手动` : ""}`}
@@ -837,7 +839,7 @@ export default function SettingsPage() {
             <button
               type="button"
               onClick={() => switchTab("data", "已切换到数据分区")}
-              className="rounded-sm text-xs font-medium text-[var(--series-accent)] hover:underline"
+              className="rounded-sm text-xs font-medium text-[var(--series-accent)] hover:underline max-md:-ml-1.5 max-md:inline-flex max-md:min-h-9 max-md:items-center max-md:px-1.5"
             >
               前往数据分区
             </button>

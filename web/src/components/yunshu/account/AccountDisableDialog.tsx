@@ -174,7 +174,7 @@ export function AccountDisableDialog({
                 aria-invalid={Boolean(dateError)}
                 aria-describedby={dateError ? closedErrId : undefined}
                 data-testid="account-disable-date-input"
-                className="num h-9 text-sm"
+                className="num h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setClosedOn(e.target.value);
                   setDateError(null);
@@ -198,7 +198,7 @@ export function AccountDisableDialog({
                 disabled={busy}
                 placeholder="例如：银行卡已注销、不再使用"
                 data-testid="account-disable-reason-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("account", "disable");
@@ -220,13 +220,14 @@ export function AccountDisableDialog({
             />
 
             <DialogFooter>
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
+              <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={onClose}>
                 取消
               </Button>
               <Button
                 type="submit"
                 variant="destructive"
                 size="sm"
+                className="max-sm:h-11"
                 disabled={busy}
                 aria-busy={busy}
                 data-testid="account-disable-confirm-btn"

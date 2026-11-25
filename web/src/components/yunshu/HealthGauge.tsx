@@ -102,9 +102,10 @@ export function HealthGauge({ title, formula, format, green, red, higherIsBetter
           const t = TIER[p.tier];
           return (
             <div key={p.label} className="rounded-lg bg-muted px-3 py-2">
-              <div className="text-xs text-muted-foreground">
+              {/* 窄屏（< md）：标签与时点各占一行并固定两行高，三格数值对齐；时点整体不折（原先会在「2028-」处断行） */}
+              <div className="text-xs text-muted-foreground max-md:flex max-md:min-h-8 max-md:flex-col">
                 {p.label}
-                {p.date && <span className="num ml-1">{p.date.slice(0, 7)}</span>}
+                {p.date && <span className="num ml-1 max-md:ml-0 max-md:whitespace-nowrap">{p.date.slice(0, 7)}</span>}
               </div>
               <div className="num text-base font-semibold">{p.value == null ? "—" : format(p.value)}</div>
               <div className={cn("flex items-center gap-1 text-xs font-medium", t.cls)}>

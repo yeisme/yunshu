@@ -239,7 +239,7 @@ export function SubscriptionActionDialog({
                 disabled={busy}
                 placeholder={isCancel ? "例如：已改用替代服务、涨价退订" : "例如：近期暂不使用，先暂停扣费"}
                 data-testid="sub-action-reason-input"
-                className="h-9 text-sm"
+                className="h-9 text-sm max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("sub", action);
@@ -261,13 +261,14 @@ export function SubscriptionActionDialog({
             />
 
             <DialogFooter>
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={onClose}>
+              <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={onClose}>
                 取消
               </Button>
               <Button
                 type="submit"
                 variant={isCancel ? "destructive" : "default"}
                 size="sm"
+                className="max-sm:h-11"
                 disabled={busy}
                 aria-busy={busy}
                 data-testid={isCancel ? "sub-cancel-confirm-btn" : "sub-pause-confirm-btn"}

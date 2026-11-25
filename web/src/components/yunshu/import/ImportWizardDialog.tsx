@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Clock } from "lucide-react";
 import type { EntryRow, ImportMapping, ImportPreview, ImportResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
@@ -71,6 +71,12 @@ export function ImportWizardDialog({
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const [liveMessage, setLiveMessage] = useState("");
+  const bodyRef = useRef<HTMLDivElement | null>(null);
+
+  // 换步后主内容区回到顶部：页脚按钮常驻，用户可能滚到中途就点「生成预览」，新步骤不该从页底开始
+  useEffect(() => {
+    bodyRef.current?.scrollTo({ top: 0 });
+  }, [step]);
 
   const resetState = useCallback(() => {
     setStep(1);
@@ -211,15 +217,16 @@ export function ImportWizardDialog({
           {liveMessage}
         </div>
 
-        <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12">
+        <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 max-md:px-4 max-md:py-3 max-md:pr-12">
           <DialogTitle className="text-base font-semibold">导入 CSV 账单</DialogTitle>
           <DialogDescription className="text-xs">
-            四步核对流程：选文件 → 列映射 → 预览 → 提交结果。导入的账全部进入待确认队列，不会直接计入合计。
+            <span className="max-md:hidden">四步核对流程：选文件 → 列映射 → 预览 → 提交结果。</span>
+            导入的账全部进入待确认队列，不会直接计入合计。
           </DialogDescription>
         </DialogHeader>
 
         {/* 四步进度导航条 */}
-        <nav aria-label="导入步骤" className="shrink-0 border-b bg-muted/15 px-5 py-2.5">
+        <nav aria-label="导入步骤" className="shrink-0 border-b bg-muted/15 px-5 py-2.5 max-md:px-4">
           <ol className="flex flex-wrap items-center gap-2 text-xs">
             {STEP_LABELS.map((item, idx) => {
               const active = step === item.step;
@@ -242,7 +249,7 @@ export function ImportWizardDialog({
                   >
                     {item.step}
                   </span>
-                  <span>{item.label}</span>
+                  <span className={cn(!active && "max-md:sr-only")}>{item.label}</span>
                   {idx < STEP_LABELS.length - 1 && (
                     <ChevronRight className="size-3 text-muted-foreground" aria-hidden="true" />
                   )}
@@ -253,7 +260,7 @@ export function ImportWizardDialog({
         </nav>
 
         {/* 主内容区 */}
-        <div className="min-h-0 flex-1 overflow-y-auto p-5">
+        <div ref={bodyRef} className="min-h-0 flex-1 overflow-y-auto p-5 max-md:overscroll-contain max-md:p-4">
           {error && (
             <div
               className="mb-4 flex items-start gap-2 rounded-lg border border-negative/40 bg-negative-bg px-3.5 py-2.5 text-xs text-negative"
@@ -310,11 +317,12 @@ export function ImportWizardDialog({
 
         {/* 底部操作栏（第 4 步动作已收口在结果页内） */}
         {step !== 4 && (
-          <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-background px-5 py-3 sm:justify-between">
+          <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-background px-5 py-3 max-md:flex-wrap max-md:gap-2 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
             <Button
               type="button"
               variant="ghost"
               size="sm"
+              className="max-md:order-2 max-md:h-10 max-md:flex-1"
               disabled={busy || step === 1}
               data-testid="import-prev-btn"
               onClick={() => {
@@ -328,14 +336,15 @@ export function ImportWizardDialog({
               上一步
             </Button>
 
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+            <div className="flex items-center gap-2 max-md:contents">
+              <Button type="button" variant="outline" size="sm" className="max-md:order-3 max-md:h-10 max-md:flex-1" disabled={busy} onClick={handleClose}>
                 取消
               </Button>
               {step === 2 && (
                 <Button
                   type="button"
                   size="sm"
+                  className="max-md:order-1 max-md:h-10 max-md:basis-full"
                   disabled={busy || mappingInvalid}
                   aria-busy={busy}
                   data-testid="import-generate-preview-btn"
@@ -349,6 +358,7 @@ export function ImportWizardDialog({
                 <Button
                   type="button"
                   size="sm"
+                  className="max-md:order-1 max-md:h-10 max-md:basis-full"
                   disabled={busy || noDraftsToCommit}
                   aria-busy={busy}
                   data-testid="import-commit-btn"

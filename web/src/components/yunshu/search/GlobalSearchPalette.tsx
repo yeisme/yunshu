@@ -28,6 +28,7 @@ import {
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EntryDetailDrawer } from "@/components/yunshu/entry";
 import { useWorkspace } from "@/lib/go";
+import { useIsMobile } from "@/lib/use-mobile";
 import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
 import { deriveAllVenturesOverview, useVentures, type VenturePnl } from "@/lib/ventures";
 import {
@@ -120,6 +121,8 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const demoVentures = useVentures();
 
   const [inputValue, setInputValue] = useState("");
+  // 窄屏：顶部搜索面板加「取消」、收短占位符、隐藏只对键盘有意义的 ↑↓ / Enter / Esc 提示
+  const isMobile = useIsMobile();
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loadingData, setLoadingData] = useState(false);
   const [entries, setEntries] = useState<EntryRow[]>([]);
@@ -377,7 +380,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           size="lg"
-          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0"
+          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0 max-sm:top-0 max-sm:bottom-auto max-sm:rounded-t-none max-sm:rounded-b-2xl max-sm:data-open:slide-in-from-top-10 max-sm:data-closed:slide-out-to-top-10"
           showCloseButton={false}
           data-testid="global-search-dialog"
           onCloseAutoFocus={(event) => {
@@ -392,13 +395,35 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
             <DialogDescription>检索账目、事业、订阅、目标或跳转到指定页面</DialogDescription>
           </DialogHeader>
           <Command shouldFilter={false} loop className="rounded-xl">
-            <CommandInput
-              value={inputValue}
-              onValueChange={setInputValue}
-              placeholder="搜商户、金额（如 3800）、事业、订阅、目标或页面…"
-              aria-label="全局搜索输入框"
-              data-testid="global-search-input"
-            />
+            {isMobile ? (
+              <div className="flex items-center gap-1 pr-2">
+                <div className="min-w-0 flex-1">
+                  <CommandInput
+                    value={inputValue}
+                    onValueChange={setInputValue}
+                    placeholder="搜商户、金额、事业、订阅、目标…"
+                    aria-label="全局搜索输入框"
+                    data-testid="global-search-input"
+                  />
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleOpenChange(false)}
+                  data-testid="global-search-cancel"
+                  className="mt-1 h-10 shrink-0 rounded-md px-2 text-sm font-medium text-primary transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  取消
+                </button>
+              </div>
+            ) : (
+              <CommandInput
+                value={inputValue}
+                onValueChange={setInputValue}
+                placeholder="搜商户、金额（如 3800）、事业、订阅、目标或页面…"
+                aria-label="全局搜索输入框"
+                data-testid="global-search-input"
+              />
+            )}
 
             {/* 异步防抖与搜索结果数量播报 */}
             <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
@@ -563,16 +588,20 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
 
             {/* 底部操作指引与最近记录清理 */}
             <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
-              <div className="flex items-center gap-3">
-                <span>↑↓ 选择</span>
-                <span>Enter 打开</span>
-                <span>Esc 关闭</span>
-              </div>
+              {isMobile ? (
+                <span>轻点结果打开</span>
+              ) : (
+                <div className="flex items-center gap-3">
+                  <span>↑↓ 选择</span>
+                  <span>Enter 打开</span>
+                  <span>Esc 关闭</span>
+                </div>
+              )}
               {!hasQuery && recentVisits.length > 0 ? (
                 <button
                   type="button"
                   onClick={() => setRecentVisits(clearRecentVisits(dataset))}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-8 max-md:px-2"
                 >
                   清空最近记录
                 </button>

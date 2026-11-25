@@ -60,6 +60,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
           <Button
             type="button"
             size="sm"
+            className="max-md:h-10"
             onClick={() => {
               setFormMode("create");
               setEditingAccount(null);
@@ -103,7 +104,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
               aria-pressed={filter === opt.key}
               onClick={() => setFilter(opt.key)}
               className={cn(
-                "num rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
+                "num rounded-sm px-2.5 py-1 text-xs font-medium transition-colors max-md:min-h-9",
                 filter === opt.key
                   ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                   : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -172,13 +173,14 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
                           "h-5 px-1.5 text-[11px] font-normal",
                           isArchived
                             ? "bg-muted text-muted-foreground"
-                            : "border-positive/30 bg-positive-bg text-positive",
+                            // 窄屏：「启用中」是常态，视觉上收起（读屏仍会读到），只让「已停用」这类例外亮出来；名称与类型标签才不会被挤到换行
+                            : "border-positive/30 bg-positive-bg text-positive max-md:sr-only",
                         )}
                       >
                         {ACCOUNT_STATUS_LABEL[acct.status] ?? acct.status}
                       </Badge>
                     </div>
-                    <span className="num truncate text-xs text-muted-foreground">
+                    <span className="num truncate text-xs text-muted-foreground max-md:overflow-visible max-md:whitespace-normal">
                       {acct.institution ?? "未填机构"}
                       {acct.last4 ? ` · •••• ${acct.last4}` : ""}
                       {` · ${acct.currency}`}
@@ -199,6 +201,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
                           type="button"
                           size="xs"
                           variant="ghost"
+                          className="max-md:size-10 max-md:px-0"
                           aria-label={`操作账户 ${acct.name}`}
                           data-testid={`account-row-actions-${acct.account_id}`}
                         >
@@ -207,6 +210,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
                       </DropdownMenuTrigger>
                       <DropdownMenuContent align="end">
                         <DropdownMenuItem
+                          className="max-md:min-h-11"
                           data-testid={`account-row-edit-${acct.account_id}`}
                           onSelect={() => {
                             setFormMode("edit");
@@ -218,6 +222,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
                           编辑账户
                         </DropdownMenuItem>
                         <DropdownMenuItem
+                          className="max-md:min-h-11"
                           variant="destructive"
                           data-testid={`account-row-disable-${acct.account_id}`}
                           onSelect={() => setDisablingAccount(acct)}

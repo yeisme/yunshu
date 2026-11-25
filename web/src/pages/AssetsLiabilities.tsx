@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react";
-import { Building2, ChartLine, ChartNoAxesCombined, HeartPulse, Landmark, Plug, TriangleAlert, Wallet } from "lucide-react";
-import { BalanceSheet, type HealthMetrics, type Indicator } from "@/mygo";
+import { Building2, ChartLine, ChartNoAxesCombined, HeartPulse, Landmark, Plug, TriangleAlert, Wallet, type LucideIcon } from "lucide-react";
+import { BalanceSheet, type AssetValuation, type HealthMetrics, type Indicator, type Liability } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -24,9 +26,102 @@ const LIAB_LABEL: Record<string, string> = { credit_card: "信用卡", bnpl: "�
 
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
+/** 资产类别 → 行首图标（与全站 ICONS.asset 同一套）；未知类别退回现金图标 */
+const ASSET_ICON: Record<string, LucideIcon> = {
+  cash: ICONS.asset.cash,
+  fixed_income: ICONS.asset.fixed,
+  equity: ICONS.asset.equity,
+  mixed: ICONS.asset.equity,
+  locked: ICONS.asset.locked,
+  self_use: ICONS.asset.selfUse,
+};
+
+/** 窄屏列表行共用的整行按钮样式：≥56px 高、按下有底色反馈（触屏没有 hover）、键盘焦点环 */
+const ROW_BTN =
+  "flex min-h-14 w-full items-start gap-3 py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
+
+/**
+ * 窄屏（< md）资产行：整行是一个按钮（点开估值明细），不嵌套别的可交互元素。
+ * 名称与估值同一行（名称可省略号、估值不折行），类别 / 流动性与估值来源各占一行，过期徽章跟在来源后面——
+ * 原表格里这些字段被挤进 31–61px 的窄列，一字一行。
+ */
+function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
+  const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`asset-row-${a.asset_id}`}>
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+          <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-sm font-medium">{a.name}</span>
+            <MoneyCell minor={a.market_value_minor} whole className="shrink-0 text-sm font-medium" />
+          </span>
+          <span className="text-xs text-muted-foreground">
+            {[...new Set([CLASS_LABEL[a.asset_class] ?? a.asset_class, a.liquidity].filter(Boolean))].join(" · ")}
+          </span>
+          <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
+            <span>
+              {SOURCE_LABEL[a.valuation_source] ?? a.valuation_source}
+              {a.valuation_at && <span className="num"> · {a.valuation_at.slice(5)}</span>}
+            </span>
+            {a.valuation_status === "stale" && (
+              <Badge variant="outline" className="shrink-0 border-warning/50 whitespace-nowrap text-warning">
+                <TriangleAlert className="size-3" strokeWidth={1.75} aria-hidden />过期 {a.stale_days} 天
+              </Badge>
+            )}
+          </span>
+        </span>
+      </button>
+    </li>
+  );
+}
+
+/**
+ * 窄屏负债行：名称 / 余额一行；类型与实际年化一行（「不含未出账」「未接入」这类要留意的状态靠右、琥珀色）；
+ * 备注独占最后一行、自然换行——不再被挤进名称下的窄列。
+ */
+function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
+  const LiabilityIcon = ICONS.asset.liability;
+  const unlinked = l.link_status === "unlinked";
+  const apr = l.apr == null ? (l.type === "credit_card" ? "免息" : "实际年化 —") : `实际年化 ${percent(l.apr, 2)}`;
+  return (
+    <li>
+      <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`liability-row-${l.liability_id}`}>
+        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+          <LiabilityIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+        </span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex items-baseline justify-between gap-3">
+            <span className="min-w-0 truncate text-sm font-medium">{l.name}</span>
+            {unlinked ? (
+              <span className="inline-flex shrink-0 items-center gap-1 text-xs whitespace-nowrap text-warning">
+                <Plug className="size-3.5" strokeWidth={1.75} aria-hidden />未接入
+              </span>
+            ) : (
+              <MoneyCell minor={l.balance_minor} className="shrink-0 text-sm font-medium" />
+            )}
+          </span>
+          <span className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+            <span className="num">
+              {LIAB_LABEL[l.type] ?? l.type} · {apr}
+            </span>
+            {!unlinked && !l.unbilled_known && <span className="shrink-0 whitespace-nowrap text-warning">不含未出账</span>}
+          </span>
+          {l.note && <span className="text-xs text-muted-foreground">{l.note}</span>}
+        </span>
+      </button>
+    </li>
+  );
+}
+
 export default function AssetsLiabilitiesPage() {
   const { version } = useWorkspace();
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+  // 窄屏（< md）资产 / 负债清单从表格换成触屏列表，只渲染其中一套 DOM；卡片内边距也收到 16px 给图表与列表让宽
+  const isMobile = useIsMobile();
+  const cardSize = isMobile ? "sm" : "default";
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
   if (sheet.loading && !sheet.data) return <div className="grid gap-4" aria-busy="true"><Skeleton className="h-36" /><Skeleton className="h-80" /></div>;
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
@@ -137,6 +232,7 @@ export default function AssetsLiabilitiesPage() {
       </KpiStrip>
       <div className="grid gap-4 xl:grid-cols-3">
         <Section
+          size={cardSize}
           className="xl:col-span-2"
           title="净值曲线"
           icon={ChartLine}
@@ -180,7 +276,8 @@ export default function AssetsLiabilitiesPage() {
           <NetWorthChart points={s.net_worth_series} />
         </Section>
         <Section
-          title="资产构成 · 现在 vs 12 个月前"
+          size={cardSize}
+          title={<span className="max-md:text-balance">资产构成 · 现在 vs 12 个月前</span>}
           icon={ChartNoAxesCombined}
           description="粗条现在、细条 12 个月前；右侧是变化额与占比变化（自用资产按摊销余额，不是二手价）"
           action={
@@ -200,6 +297,7 @@ export default function AssetsLiabilitiesPage() {
         </Section>
       </div>
       <Section
+        size={cardSize}
         title="健康指标 · 现在 / 买车后 / 买房后"
         icon={HeartPulse}
         description="阈值是教材参考值与监管上限的组合，不是为你定制的最优解；推演按当前优先级，不含收益与市值变动"
@@ -212,7 +310,19 @@ export default function AssetsLiabilitiesPage() {
       </Section>
       <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>{drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}</ChartDetailSheet>
       <div className="grid gap-4 xl:grid-cols-2">
-        <Section title={`资产 · ${s.assets.length} 项`} icon={Wallet} description="每一项都带估值来源与时间；过期的标出来，不悄悄当最新 · 点按或回车看估值明细">
+        <Section
+          size={cardSize}
+          title={`资产 · ${s.assets.length} 项`}
+          icon={Wallet}
+          description={`每一项都带估值来源与时间；过期的标出来，不悄悄当最新 · ${isMobile ? "点一行看估值明细" : "点按或回车看估值明细"}`}
+        >
+          {isMobile ? (
+            <ul role="list" aria-label="资产清单" data-testid="balance-assets-list" className="flex flex-col divide-y divide-border">
+              {s.assets.map((a) => (
+                <AssetRow key={a.asset_id} a={a} onOpen={() => openAssetDetail(a)} />
+              ))}
+            </ul>
+          ) : (
             <Table>
               <TableHeader>
                 <TableRow>
@@ -252,8 +362,21 @@ export default function AssetsLiabilitiesPage() {
                 ))}
               </TableBody>
             </Table>
+          )}
         </Section>
-        <Section title={`负债 · ${s.liabilities.length} 项`} icon={Building2} description="信用卡标是否含未出账；没接入的写「未接入」，不当 0 · 点按或回车看详情">
+        <Section
+          size={cardSize}
+          title={`负债 · ${s.liabilities.length} 项`}
+          icon={Building2}
+          description={`信用卡标是否含未出账；没接入的写「未接入」，不当 0 · ${isMobile ? "点一行看详情" : "点按或回车看详情"}`}
+        >
+          {isMobile ? (
+            <ul role="list" aria-label="负债清单" data-testid="balance-liabilities-list" className="flex flex-col divide-y divide-border">
+              {s.liabilities.map((l) => (
+                <LiabilityRow key={l.liability_id} l={l} onOpen={() => openLiabilityDetail(l)} />
+              ))}
+            </ul>
+          ) : (
             <Table>
               <TableHeader>
                 <TableRow>
@@ -294,6 +417,7 @@ export default function AssetsLiabilitiesPage() {
                 ))}
               </TableBody>
             </Table>
+          )}
         </Section>
       </div>
     </div>

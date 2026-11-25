@@ -26,6 +26,7 @@ import {
 } from "@/components/yunshu/entry/entry-service";
 import { mmdd, money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { useIsMobile } from "@/lib/use-mobile";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -70,6 +71,8 @@ export function CategoryRulesPanel({
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [busyMerchant, setBusyMerchant] = useState<string | null>(null);
   const [showAllUncat, setShowAllUncat] = useState(false);
+  // 窄屏：覆盖条细段点不准，改成纯展示条，点按交给下方图例列表（每项 ≥ 40px 高）
+  const isMobile = useIsMobile();
 
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
   const activeCategories = useMemo(
@@ -230,7 +233,11 @@ export function CategoryRulesPanel({
         <Section
           title="区间归类覆盖"
           icon={PieChart}
-          description={`${suite.rangeLabel} · 点击任意分类段直接打开该分类分析`}
+          description={
+            isMobile
+              ? `${suite.rangeLabel} · 点按下方任一分类查看分析`
+              : `${suite.rangeLabel} · 点击任意分类段直接打开该分类分析`
+          }
           action={
             <span className="rounded-full border border-border bg-muted/50 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground">
               当前口径：{suite.direction === "expense" ? "已确认支出" : "已确认收入"}
@@ -263,37 +270,60 @@ export function CategoryRulesPanel({
                 </span>
               </div>
 
-              <div
-                className="flex h-3 w-full overflow-hidden rounded-full bg-muted"
-                role="group"
-                aria-label={`区间已归类 ${percent(suite.categorizedRatio, 1)}，未归类 ${money(suite.uncategorizedMinor, suite.currency)}`}
-              >
-                {barItems.map((item, idx) => (
-                  <button
-                    key={item.categoryId}
-                    type="button"
-                    onClick={() => onSelectCategory(item.categoryId)}
-                    title={`${item.name} ${money(item.amountMinor, suite.currency)}（${percent(item.share, 1)}）`}
-                    aria-label={`${item.name} ${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}`}
-                    className="h-full border-r border-card transition-opacity last:border-r-0 hover:opacity-80"
-                    style={{
-                      width: `${Math.max(1.2, (item.amountMinor / suite.totalConfirmedMinor) * 100)}%`,
-                      background:
-                        item.categoryId === UNCATEGORIZED_ID
-                          ? "var(--state-warning)"
-                          : shade(idx),
-                    }}
-                  />
-                ))}
-              </div>
+              {isMobile ? (
+                <div
+                  className="flex h-3.5 w-full overflow-hidden rounded-full bg-muted"
+                  role="img"
+                  aria-label={`区间已归类 ${percent(suite.categorizedRatio, 1)}，未归类 ${money(suite.uncategorizedMinor, suite.currency)}`}
+                  data-testid="category-coverage-bar"
+                >
+                  {barItems.map((item, idx) => (
+                    <span
+                      key={item.categoryId}
+                      className="h-full border-r border-card last:border-r-0"
+                      style={{
+                        width: `${Math.max(1.2, (item.amountMinor / suite.totalConfirmedMinor) * 100)}%`,
+                        background:
+                          item.categoryId === UNCATEGORIZED_ID
+                            ? "var(--state-warning)"
+                            : shade(idx),
+                      }}
+                    />
+                  ))}
+                </div>
+              ) : (
+                <div
+                  className="flex h-3 w-full overflow-hidden rounded-full bg-muted"
+                  role="group"
+                  aria-label={`区间已归类 ${percent(suite.categorizedRatio, 1)}，未归类 ${money(suite.uncategorizedMinor, suite.currency)}`}
+                >
+                  {barItems.map((item, idx) => (
+                    <button
+                      key={item.categoryId}
+                      type="button"
+                      onClick={() => onSelectCategory(item.categoryId)}
+                      title={`${item.name} ${money(item.amountMinor, suite.currency)}（${percent(item.share, 1)}）`}
+                      aria-label={`${item.name} ${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}`}
+                      className="h-full border-r border-card transition-opacity last:border-r-0 hover:opacity-80"
+                      style={{
+                        width: `${Math.max(1.2, (item.amountMinor / suite.totalConfirmedMinor) * 100)}%`,
+                        background:
+                          item.categoryId === UNCATEGORIZED_ID
+                            ? "var(--state-warning)"
+                            : shade(idx),
+                      }}
+                    />
+                  ))}
+                </div>
+              )}
 
-              <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs sm:grid-cols-3">
+              <ul className="grid grid-cols-2 gap-x-4 gap-y-1.5 text-xs max-md:gap-x-2 max-md:gap-y-0.5 sm:grid-cols-3">
                 {barItems.map((item, idx) => (
                   <li key={item.categoryId}>
                     <button
                       type="button"
                       onClick={() => onSelectCategory(item.categoryId)}
-                      className="flex min-h-7 w-full items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50"
+                      className="flex min-h-7 w-full items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-10 max-md:px-2 max-md:active:bg-muted/60"
                     >
                       <span
                         className="size-2.5 shrink-0 rounded-[2px]"
@@ -340,6 +370,7 @@ export function CategoryRulesPanel({
                     type="button"
                     size="xs"
                     variant="outline"
+                    className="max-md:h-9"
                     data-testid="rules-create-income-cat-btn"
                     onClick={() => onCreateCategoryWithKind("income")}
                   >
@@ -377,7 +408,7 @@ export function CategoryRulesPanel({
                         <SelectTrigger
                           aria-label={`将 ${g.merchant} 的 ${g.entries.length} 笔批量归类`}
                           size="sm"
-                          className="h-8 w-36 text-xs"
+                          className="h-8 w-36 text-xs max-md:h-10 max-md:w-full"
                         >
                           <SelectValue placeholder={busy ? "正在批量归类…" : `批量归类 (${g.entries.length}笔)`} />
                         </SelectTrigger>
@@ -417,7 +448,7 @@ export function CategoryRulesPanel({
                 return (
                   <li
                     key={row.entry_id}
-                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                    className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-x-3 max-md:gap-y-2 max-md:py-3"
                   >
                     <div className="flex min-w-0 flex-1 items-center gap-2.5">
                       <BrandIcon merchant={row.merchant_name} size="sm" decorative />
@@ -426,7 +457,7 @@ export function CategoryRulesPanel({
                           {row.merchant_name ?? "未知商户"}
                         </p>
                         <div className="num flex items-center gap-1.5 text-xs text-muted-foreground">
-                          <span>{mmdd(row.business_date)}</span>
+                          <span className="max-md:whitespace-nowrap">{mmdd(row.business_date)}</span>
                           <StatusBadge
                             status={row.status as EntryStatus}
                             reason={row.pending_reason}
@@ -436,13 +467,14 @@ export function CategoryRulesPanel({
                       </div>
                     </div>
 
-                    <div className="flex shrink-0 items-center gap-2">
+                    {/* 窄屏 contents：金额落在第一行右侧，选择器独占第二行整宽（避免把商户名挤成一个字） */}
+                    <div className="flex shrink-0 items-center gap-2 max-md:contents">
                       <MoneyCell
                         minor={row.amount_minor}
                         currency={row.currency}
                         direction={row.direction as "expense"}
                         muted={row.status === "pending"}
-                        className="text-xs font-medium"
+                        className="text-xs font-medium max-md:text-sm"
                       />
                       <Select
                         disabled={busy || eligibleCats.length === 0}
@@ -452,7 +484,7 @@ export function CategoryRulesPanel({
                         <SelectTrigger
                           aria-label={`为 ${row.merchant_name ?? "未知商户"} 选择分类`}
                           size="sm"
-                          className="h-8 w-28 text-xs"
+                          className="h-8 w-28 text-xs max-md:col-span-2 max-md:h-10 max-md:w-full"
                         >
                           <SelectValue placeholder={busy ? "保存中…" : "选分类"} />
                         </SelectTrigger>
@@ -489,6 +521,7 @@ export function CategoryRulesPanel({
                     type="button"
                     size="xs"
                     variant="ghost"
+                    className="max-md:h-9"
                     onClick={() => setShowAllUncat((v) => !v)}
                   >
                     {showAllUncat ? "收起列表" : `展开全部 (${suite.uncategorizedEntries.length})`}
@@ -532,7 +565,7 @@ export function CategoryRulesPanel({
             <ul className="divide-y divide-border rounded-lg border border-border bg-card">
               {suggestions.map((s) => (
                 <li key={s.merchant} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5 max-md:basis-full">
                     <BrandIcon merchant={s.merchant} categoryId={s.category_id} size="sm" decorative />
                     <div className="min-w-0">
                       <p className="truncate text-sm text-foreground">
@@ -548,6 +581,7 @@ export function CategoryRulesPanel({
                     type="button"
                     size="sm"
                     variant="outline"
+                    className="max-md:h-10 max-md:w-full"
                     disabled={busyMerchant != null}
                     onClick={() => void handleApplySuggestion(s.merchant, s.category_id, s.category_name)}
                   >
@@ -585,12 +619,12 @@ export function CategoryRulesPanel({
                     <button
                       type="button"
                       onClick={() => onSelectCategory(r.category_id)}
-                      className="shrink-0 font-medium text-primary hover:underline"
+                      className="shrink-0 font-medium text-primary hover:underline max-md:-mx-1 max-md:inline-flex max-md:min-h-9 max-md:items-center max-md:px-1"
                     >
                       {r.category_name}
                     </button>
                   </span>
-                  <span className="num shrink-0 text-[11px] text-muted-foreground">
+                  <span className="num shrink-0 text-[11px] text-muted-foreground max-md:whitespace-nowrap">
                     {r.confirmed_count} 笔 · {mmdd(r.last_date)}
                   </span>
                 </li>

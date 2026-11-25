@@ -88,7 +88,7 @@ function CoverageSummaryBanner({
           <AlertCircle className="size-4 shrink-0" aria-hidden />
           {friendly.inlineText}
         </span>
-        <Button size="sm" variant="outline" onClick={onRetry}>
+        <Button size="sm" variant="outline" className="max-md:h-10" onClick={onRetry}>
           <RefreshCw className="size-3.5" aria-hidden />
           重试
         </Button>
@@ -107,6 +107,7 @@ function CoverageSummaryBanner({
       <Button
         size="sm"
         variant="outline"
+        className="max-md:h-10"
         onClick={() => {
           sessionStorage.setItem("yunshu.openImport", "1");
           location.hash = "/ledger";
@@ -230,8 +231,16 @@ function Metric({
   className?: string;
 }) {
   return (
-    <div className={cn("min-w-0 flex-1 px-4 py-3 first:pl-0 last:pr-0", className)}>
-      <div className="flex items-center gap-1.5 text-sm text-muted-foreground">
+    <div
+      className={cn(
+        "min-w-0 flex-1 px-4 py-3 first:pl-0 last:pr-0",
+        // 手机（< sm）：次要指标改成「左 标签+注脚 / 右 数值」的一行（iOS 设置列表式），三行合计比纵向堆叠矮近 40%，
+        // 首屏就能看到日支出图；主指标仍是整宽大数字。≥ sm 沿用原来的 2×2 格，桌面不变。
+        !primary && "max-sm:grid max-sm:grid-cols-[minmax(0,1fr)_auto] max-sm:items-center max-sm:gap-x-3 max-sm:py-2.5",
+        className,
+      )}
+    >
+      <div className={cn("flex items-center gap-1.5 text-sm text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-1")}>
         <Icon className="size-3.5 shrink-0" strokeWidth={1.6} aria-hidden />
         <span className="truncate">{label}</span>
       </div>
@@ -239,12 +248,15 @@ function Metric({
         className={cn(
           "num mt-1 truncate font-semibold tracking-tight transition-opacity duration-150",
           primary ? "text-[30px] leading-9" : "text-xl leading-7",
+          !primary && "max-sm:col-start-2 max-sm:row-span-2 max-sm:row-start-1 max-sm:mt-0 max-sm:text-right max-sm:whitespace-nowrap",
           state === "error" && "text-muted-foreground",
         )}
       >
         {value}
       </div>
-      <div className="mt-0.5 truncate text-xs text-muted-foreground">{note}</div>
+      <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-2 max-sm:whitespace-normal")}>
+        {note}
+      </div>
     </div>
   );
 }
@@ -522,7 +534,7 @@ function CoverageRing({
         <h2 className="text-base font-semibold">来源覆盖</h2>
         <a
           href="#/settings"
-          className="inline-flex min-h-7 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-7 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
         >
           明细
           <ChevronRight className="size-3.5" aria-hidden />
@@ -608,7 +620,7 @@ function PendingQueuePanel({
         {!empty && pending && (
           <a
             href="#/ledger"
-            className="inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
           >
             全部 {pending.count} 笔
             <ChevronRight className="size-3.5" aria-hidden />
@@ -673,7 +685,7 @@ function RecentEntries({
         <a
           href="#/ledger"
           data-testid="today-recent-all"
-          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="inline-flex min-h-8 shrink-0 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
         >
           查看全部
           <ChevronRight className="size-3.5" aria-hidden />
@@ -744,10 +756,12 @@ function TodayToolbar({
       }
       actions={
         <>
+          {/* 手机上两个主操作 40px 高（拇指区好点），桌面仍是 sm 的 32px */}
           <Button
             type="button"
             size="sm"
             variant="outline"
+            className="max-md:h-10 max-md:px-3.5"
             onClick={() => {
               sessionStorage.setItem("yunshu.openImport", "1");
               location.hash = "/ledger";
@@ -756,7 +770,7 @@ function TodayToolbar({
             <FileUp className="size-4" aria-hidden="true" />
             导入 CSV
           </Button>
-          <Button type="button" size="sm" onClick={onCreateEntry} data-testid="today-create-entry-btn">
+          <Button type="button" size="sm" className="max-md:h-10 max-md:px-3.5" onClick={onCreateEntry} data-testid="today-create-entry-btn">
             <Wallet className="size-4" aria-hidden="true" />
             记一笔
           </Button>
@@ -909,6 +923,7 @@ export default function TodayPage() {
             <Button
               size="sm"
               variant="outline"
+              className="max-md:h-10"
               onClick={() => {
                 setDetail(null);
                 openCreateModal({ date });
@@ -917,11 +932,11 @@ export default function TodayPage() {
               <Plus className="size-3.5" aria-hidden="true" />
               补记该日一笔
             </Button>
-            <Button size="sm" variant="ghost" onClick={() => (location.hash = "/ledger")}>
+            <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => (location.hash = "/ledger")}>
               去账本
             </Button>
           </div>
-          <Button size="sm" variant="ghost" onClick={() => setDetail(null)}>
+          <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDetail(null)}>
             关闭
           </Button>
         </div>

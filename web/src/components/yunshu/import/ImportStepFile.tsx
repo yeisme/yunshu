@@ -3,6 +3,7 @@ import { FileSpreadsheet, FileUp, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { MAX_CSV_BYTES } from "@/lib/import-preview";
+import { useIsMobile } from "@/lib/use-mobile";
 
 export interface ImportStepFileProps {
   busy: boolean;
@@ -14,6 +15,8 @@ export interface ImportStepFileProps {
 export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportStepFileProps) {
   const inputRef = useRef<HTMLInputElement | null>(null);
   const [dragging, setDragging] = useState(false);
+  // 手机没有「拖放 / 回车」：文案只说点按；拖放区缩矮、按钮 40px
+  const isMobile = useIsMobile();
 
   const openPicker = () => {
     if (busy) return;
@@ -73,7 +76,7 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
         onDragLeave={handleDragLeave}
         onDrop={handleDrop}
         className={cn(
-          "flex min-h-60 w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-8 text-center transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
+          "flex min-h-60 w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed px-6 py-8 text-center transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 max-md:min-h-48 max-md:px-4 max-md:py-6",
           dragging
             ? "border-info bg-info-bg text-foreground"
             : "border-border bg-muted/20 hover:border-foreground/30 hover:bg-muted/35",
@@ -90,14 +93,14 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
 
         <div className="flex flex-col gap-1">
           <span className="text-sm font-semibold text-foreground">
-            {dragging ? "松开以读取 CSV 文件" : "拖入 CSV 账单文件，或按 Enter / 点击选择"}
+            {dragging ? "松开以读取 CSV 文件" : isMobile ? "点按选择 CSV 账单文件" : "拖入 CSV 账单文件，或按 Enter / 点击选择"}
           </span>
           <span className="num text-xs text-muted-foreground">
             支持 UTF-8 / BOM 纯文本 .csv，单文件上限 {Math.round(MAX_CSV_BYTES / (1024 * 1024))} MiB
           </span>
         </div>
 
-        <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground">
+        <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground max-md:h-10 max-md:px-4">
           <Upload className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
           选择 CSV 文件
         </span>
@@ -114,6 +117,7 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
           type="button"
           size="sm"
           variant="outline"
+          className="max-md:h-10 max-md:w-full"
           disabled={busy}
           data-testid="import-use-sample-btn"
           onClick={onUseSampleCsv}

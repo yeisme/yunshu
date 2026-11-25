@@ -742,7 +742,7 @@ export function EntryFormDialog({
           }, 0);
         }}
       >
-        <DialogHeader className="shrink-0 flex-row items-center gap-3 border-b px-6 py-4 pr-12">
+        <DialogHeader className="shrink-0 flex-row items-center gap-3 border-b px-6 py-4 pr-12 max-md:pl-4">
           <div className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-muted/40 text-foreground">
             {isEdit ? (
               <PenLine className="size-4" aria-hidden="true" />
@@ -754,7 +754,7 @@ export function EntryFormDialog({
             <DialogTitle className="text-base font-semibold text-foreground">
               {isEdit ? "编辑账目" : "记一笔"}
             </DialogTitle>
-            <DialogDescription className="truncate text-xs text-muted-foreground">
+            <DialogDescription className="truncate text-xs text-muted-foreground max-md:line-clamp-2 max-md:text-balance max-md:whitespace-normal">
               {isEdit && entry
                 ? `修改「${entry.merchant_name?.trim() || "未知商户"}」的记录；系统会自动保留修改历史`
                 : "手动记账会先进入待确认清单，核对后再计入本月合计"}
@@ -769,7 +769,7 @@ export function EntryFormDialog({
           noValidate
           className="flex min-h-0 flex-1 flex-col"
         >
-          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-4 max-md:overscroll-contain max-md:px-4">
             {/* 连续记账成功内联播报区（常驻 aria-live 容器，无内容时不占 flex gap） */}
             <div aria-live="polite" aria-atomic="true" className={savedBanner ? undefined : "sr-only"}>
               {savedBanner && (
@@ -873,7 +873,7 @@ export function EntryFormDialog({
                       onClick={() => selectDirection(opt.value)}
                       onKeyDown={(e) => handleDirectionKeyDown(idx, e)}
                       className={cn(
-                        "flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm transition-colors disabled:pointer-events-none disabled:opacity-50",
+                        "flex h-8 items-center justify-center gap-1.5 rounded-md px-2 text-sm transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:h-10",
                         active
                           ? "bg-background font-medium text-foreground shadow-xs ring-1 ring-border"
                           : "text-muted-foreground hover:bg-background/50 hover:text-foreground",
@@ -970,7 +970,7 @@ export function EntryFormDialog({
                   aria-invalid={Boolean(fieldErrors.merchant)}
                   aria-describedby={fieldErrors.merchant ? merchantErrId : undefined}
                   data-testid="entry-merchant-input"
-                  className={cn("h-9 text-sm", fieldErrors.merchant && "border-negative")}
+                  className={cn("h-9 text-sm max-md:h-11", fieldErrors.merchant && "border-negative")}
                   onChange={(e) => {
                     setMerchant(e.target.value);
                     resetIdempotency();
@@ -995,7 +995,7 @@ export function EntryFormDialog({
                           disabled={busy}
                           onClick={() => handlePickMerchantChip(name)}
                           className={cn(
-                            "rounded-md border px-2 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50",
+                            "rounded-md border px-2 py-1 text-xs transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:min-h-8 max-md:px-3",
                             active
                               ? "border-ring bg-muted/60 font-medium text-foreground"
                               : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
@@ -1032,7 +1032,7 @@ export function EntryFormDialog({
                           }
                         }}
                         className={cn(
-                          "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+                          "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:min-h-8 max-md:px-3",
                           businessDate === todayYmd
                             ? "bg-muted text-foreground"
                             : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -1051,7 +1051,7 @@ export function EntryFormDialog({
                           }
                         }}
                         className={cn(
-                          "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50",
+                          "rounded-md px-1.5 py-0.5 text-[11px] font-medium transition-colors disabled:pointer-events-none disabled:opacity-50 max-md:min-h-8 max-md:px-3",
                           businessDate === yesterdayYmd
                             ? "bg-muted text-foreground"
                             : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
@@ -1072,7 +1072,7 @@ export function EntryFormDialog({
                   aria-invalid={Boolean(fieldErrors.businessDate)}
                   aria-describedby={fieldErrors.businessDate ? dateErrId : undefined}
                   data-testid="entry-date-input"
-                  className={cn("num h-9 text-sm", fieldErrors.businessDate && "border-negative")}
+                  className={cn("num h-9 text-sm max-md:h-11", fieldErrors.businessDate && "border-negative")}
                   onChange={(e) => {
                     setBusinessDate(e.target.value);
                     resetIdempotency();
@@ -1131,7 +1131,7 @@ export function EntryFormDialog({
                       onClick={() => selectCategory(cat.id)}
                       onKeyDown={(e) => handleCategoryKeyDown(idx, e)}
                       className={cn(
-                        "flex h-8 items-center justify-center gap-1 rounded-lg border px-2 text-xs transition-colors disabled:cursor-not-allowed",
+                        "flex h-8 items-center justify-center gap-1 rounded-lg border px-2 text-xs transition-colors disabled:cursor-not-allowed max-md:h-10",
                         selected
                           ? "border-ring bg-muted/50 font-medium text-foreground"
                           : "border-border bg-background text-muted-foreground hover:bg-muted/30 hover:text-foreground",
@@ -1169,7 +1169,7 @@ export function EntryFormDialog({
                     id={acctId}
                     aria-label="账户"
                     data-testid="entry-account-select"
-                    className="h-9 w-full bg-card text-sm"
+                    className="h-9 w-full bg-card text-sm max-md:h-11"
                   >
                     <span className="flex min-w-0 items-center gap-2">
                       <Wallet className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
@@ -1209,7 +1209,7 @@ export function EntryFormDialog({
                   value={note}
                   disabled={busy}
                   data-testid="entry-note-input"
-                  className="h-9 text-sm"
+                  className="h-9 text-sm max-md:h-11"
                   onChange={(e) => {
                     setNote(e.target.value);
                     resetIdempotency();
@@ -1229,7 +1229,7 @@ export function EntryFormDialog({
                 aria-controls={sourcePanelId}
                 data-testid="entry-source-toggle"
                 onClick={() => setShowSourceDisclosure((v) => !v)}
-                className="inline-flex w-fit items-center gap-1 rounded-md py-1 text-xs text-muted-foreground transition-colors hover:text-foreground"
+                className="inline-flex w-fit items-center gap-1 rounded-md py-1 text-xs text-muted-foreground transition-colors hover:text-foreground max-md:min-h-10"
               >
                 <ChevronDown
                   className={cn("size-3.5 transition-transform", showSourceDisclosure && "rotate-180")}
@@ -1253,7 +1253,7 @@ export function EntryFormDialog({
                     value={sourceNote}
                     disabled={busy}
                     data-testid="entry-source-input"
-                    className="h-9 text-sm"
+                    className="h-9 text-sm max-md:h-11"
                     onChange={(e) => {
                       setSourceNote(e.target.value);
                       resetIdempotency();
@@ -1296,7 +1296,7 @@ export function EntryFormDialog({
             )}
           </div>
 
-          <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-background px-6 py-3 sm:justify-between">
+          <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-background px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
             <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
               <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
                 ⌘↵
@@ -1304,8 +1304,10 @@ export function EntryFormDialog({
               <span>快速保存</span>
             </span>
 
-            <div className="flex items-center gap-2">
-              <Button type="button" variant="outline" size="sm" disabled={busy} onClick={handleClose}>
+            {/* 手机：按钮等分铺满一行（取消 / 保存并继续 / 记一笔，主操作在最后），44px 高；
+                横向内边距收到 6px：360 宽三等分约 104px，忙碌态「图标 + 正在保存…」也放得下 */}
+            <div className="flex items-center gap-2 max-md:w-full">
+              <Button type="button" variant="outline" size="sm" className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5" disabled={busy} onClick={handleClose}>
                 取消
               </Button>
               {!isEdit && (
@@ -1313,6 +1315,7 @@ export function EntryFormDialog({
                   type="button"
                   variant="outline"
                   size="sm"
+                  className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
                   disabled={busy}
                   aria-busy={busyIntent === "continue"}
                   data-testid="entry-form-submit-continue"
@@ -1325,6 +1328,7 @@ export function EntryFormDialog({
               <Button
                 type="submit"
                 size="sm"
+                className="max-md:h-11 max-md:min-w-0 max-md:flex-1 max-md:px-1.5"
                 disabled={busy}
                 aria-busy={busyIntent === "primary"}
                 data-testid="entry-form-submit"

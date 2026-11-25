@@ -599,7 +599,7 @@ export function AuthDialog({
                       disabled={submitting}
                       data-testid="auth-goto-forgot"
                       onClick={() => switchTab("forgot")}
-                      className="rounded-sm text-xs font-medium text-info-text hover:underline disabled:opacity-50"
+                      className="rounded-sm text-xs font-medium text-info-text hover:underline disabled:opacity-50 max-md:-mr-1.5 max-md:min-h-9 max-md:px-1.5"
                     >
                       忘记密码？
                     </button>
@@ -877,7 +877,7 @@ export function AuthDialog({
                       type="button"
                       disabled={submitting}
                       onClick={() => switchTab("login")}
-                      className="rounded-sm font-medium text-info-text hover:underline disabled:opacity-50"
+                      className="rounded-sm font-medium text-info-text hover:underline disabled:opacity-50 max-md:min-h-9 max-md:px-1.5"
                     >
                       返回登录
                     </button>
@@ -885,7 +885,7 @@ export function AuthDialog({
                       type="button"
                       disabled={submitting}
                       onClick={() => switchTab("register")}
-                      className="rounded-sm font-medium text-info-text hover:underline disabled:opacity-50"
+                      className="rounded-sm font-medium text-info-text hover:underline disabled:opacity-50 max-md:min-h-9 max-md:px-1.5"
                     >
                       注册新账号
                     </button>

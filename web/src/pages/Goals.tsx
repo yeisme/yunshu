@@ -72,6 +72,19 @@ const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
   insufficient_data: { label: "数据不足", tone: "neutral", cls: "bg-muted text-muted-foreground" },
 };
 const CAT_ICON = { housing: House, vehicle: Car, travel: Globe } as const;
+
+/** 手机（< md）滑杆：根容器 40px 高（整条都能按住拖），拇指 24px；桌面沿用 16px 拇指 */
+const SLIDER_TOUCH = "max-md:h-10 max-md:[&_[data-slot=slider-thumb]]:size-6";
+
+/**
+ * 手机上「三栏统计」改成「左 标签+注脚 / 右 数值」的行（iOS 设置列表式）：
+ * 窄栏三等分后日期被拆成 2027-01-/10、注脚被拆成「不假设收/益」；一行一项后全部完整可读。桌面仍是 3 列居中。
+ */
+const STAT_ROW = "max-md:grid max-md:grid-cols-[minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-3 max-md:gap-y-0.5 max-md:py-2.5";
+const STAT_LABEL = "max-md:col-start-1 max-md:row-start-1 max-md:justify-start";
+const STAT_VALUE = "max-md:col-start-2 max-md:row-span-2 max-md:row-start-1 max-md:text-right max-md:whitespace-nowrap";
+const STAT_NOTE = "max-md:col-start-1 max-md:row-start-2";
+
 const lateText = (m: number | null | undefined) =>
   m == null ? "达不成" : m <= 0 ? `早 ${Math.max(1, Math.round(-m * 30.4375))} 天` : `晚 ${m.toFixed(1)} 个月`;
 
@@ -212,7 +225,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               {tier.label}
             </span>
           )}
-          <Button size="sm" variant="ghost" onClick={reset} aria-label="重置多目标统筹试算">
+          <Button size="sm" variant="ghost" className="max-md:h-10" onClick={reset} aria-label="重置多目标统筹试算">
             <RotateCcw className="size-3.5" aria-hidden="true" />
             重置
           </Button>
@@ -242,6 +255,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               step={500}
               onValueChange={(v) => setSurplusDeltaYuan(v[0] ?? 0)}
               aria-label="月可支配结余增减试算"
+              className={SLIDER_TOUCH}
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>−¥5,000/月</span>
@@ -260,9 +274,14 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               return (
                 <li
                   key={id}
-                  className={cn("flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm", !isOn && "opacity-60")}
+                  className={cn(
+                    "flex flex-wrap items-center justify-between gap-3 py-2.5 text-sm",
+                    // 手机：A/B 两个分组用 display:contents 摊平成同一张网格，勾选、序号、名称、↑↓ 在首行，需求与预计日期缩进在下面
+                    "max-md:grid max-md:grid-cols-[auto_auto_minmax(0,1fr)_auto] max-md:items-center max-md:gap-x-2.5 max-md:gap-y-0.5 max-md:py-3",
+                    !isOn && "opacity-60",
+                  )}
                 >
-                  <div className="flex min-w-0 items-center gap-2.5">
+                  <div className="flex min-w-0 items-center gap-2.5 max-md:contents">
                     <button
                       type="button"
                       role="checkbox"
@@ -271,6 +290,8 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                       onClick={() => setEnabled((prev) => ({ ...prev, [id]: !isOn }))}
                       className={cn(
                         "grid size-4 shrink-0 place-items-center rounded border transition-colors",
+                        // 手机：16px 视觉框不变，触控热区用伪元素外扩到 40×40（WCAG 2.5.8 ≥24px，拇指好按）
+                        "max-md:relative max-md:after:absolute max-md:after:-inset-3 max-md:after:content-['']",
                         isOn ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40 bg-background",
                       )}
                     >
@@ -279,9 +300,9 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                     <span className="num grid size-5 shrink-0 place-items-center rounded bg-muted text-xs font-semibold">
                       {idx + 1}
                     </span>
-                    <div className="min-w-0">
-                      <div className="truncate font-medium">{g.name}</div>
-                      <div className="num text-xs text-muted-foreground">
+                    <div className="min-w-0 max-md:contents">
+                      <div className="truncate font-medium max-md:col-start-3 max-md:row-start-1">{g.name}</div>
+                      <div className="num text-xs text-muted-foreground max-md:col-span-2 max-md:col-start-3 max-md:row-start-2">
                         {isOn && alloc ? (
                           <>
                             需求 {money(alloc.requested_minor, "CNY", { whole: true })}/月 · 分得{" "}
@@ -290,7 +311,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                             </strong>
                             /月
                             {alloc.shortfall_minor > 0 && (
-                              <span className="ml-1.5 text-negative">
+                              <span className="ml-1.5 text-negative max-md:ml-0 max-md:block">
                                 缺口 {money(alloc.shortfall_minor, "CNY", { whole: true })}
                               </span>
                             )}
@@ -301,35 +322,37 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                       </div>
                     </div>
                   </div>
-                  <div className="flex shrink-0 items-center gap-2">
+                  <div className="flex shrink-0 items-center gap-2 max-md:contents">
                     {isOn && alloc && (
-                      <div className="num text-right text-xs">
+                      <div className="num text-right text-xs max-md:col-span-2 max-md:col-start-3 max-md:row-start-3 max-md:flex max-md:flex-wrap max-md:gap-x-2 max-md:text-left">
                         <div className="font-medium">{alloc.projected_date ?? "暂达不成"}</div>
                         <div className={cn(delay != null && delay > 0 ? "text-negative" : "text-positive")}>
                           {delay == null ? "缺口过大" : delay === 0 ? "按期" : `延后 ${delay.toFixed(1)} 月`}
                         </div>
                       </div>
                     )}
-                    <div className="flex items-center gap-1">
+                    <div className="flex items-center gap-1 max-md:col-start-4 max-md:row-start-1 max-md:gap-1.5">
                       <Button
                         size="icon-xs"
                         variant="outline"
+                        className="max-md:size-9"
                         disabled={idx === 0}
                         aria-label={`将 ${g.short_name} 优先级上移`}
                         data-testid={`coord-up-${id}`}
                         onClick={() => move(idx, -1)}
                       >
-                        <ArrowUp className="size-3.5" aria-hidden="true" />
+                        <ArrowUp className="size-3.5 max-md:size-4" aria-hidden="true" />
                       </Button>
                       <Button
                         size="icon-xs"
                         variant="outline"
+                        className="max-md:size-9"
                         disabled={idx === order.length - 1}
                         aria-label={`将 ${g.short_name} 优先级下移`}
                         data-testid={`coord-down-${id}`}
                         onClick={() => move(idx, 1)}
                       >
-                        <ArrowDown className="size-3.5" aria-hidden="true" />
+                        <ArrowDown className="size-3.5 max-md:size-4" aria-hidden="true" />
                       </Button>
                     </div>
                   </div>
@@ -353,8 +376,8 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
             <Skeleton className="h-36 bg-background/70" />
           ) : (
             <>
-              <div className="flex items-center justify-between gap-2">
-                <span className="flex items-center gap-1.5 text-sm font-semibold">
+              <div className="flex items-center justify-between gap-2 max-md:flex-wrap max-md:gap-y-1">
+                <span className="flex items-center gap-1.5 text-sm font-semibold max-md:whitespace-nowrap">
                   <Landmark className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   贷款月供与健康联动
                 </span>
@@ -460,14 +483,15 @@ function GoalCard({
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
   return (
-    <article className="flex flex-col gap-4 border-r border-b border-border p-6" data-testid={`goal-card-${g.goal_id}`}>
+    <article className="flex flex-col gap-4 border-r border-b border-border p-6 max-md:p-4" data-testid={`goal-card-${g.goal_id}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
             <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <span className="flex min-w-0 flex-col">
-            <span className="truncate">{g.name}</span>
+            {/* 手机：目标名宁可折成两行也不截断成「春节前出游 · 2 人 7…」 */}
+            <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{g.name}</span>
             <span className="text-xs font-normal text-muted-foreground">
               优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "死线不能动" : `最多可晚 ${g.max_delay_months} 个月`}
             </span>
@@ -483,6 +507,7 @@ function GoalCard({
                 type="button"
                 size="xs"
                 variant="ghost"
+                className="max-md:size-10 max-md:px-0"
                 aria-label={`操作目标 ${g.name}`}
                 data-testid={`goal-card-actions-${g.goal_id}`}
               >
@@ -528,30 +553,30 @@ function GoalCard({
             )}
           </div>
         </div>
-        <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted p-3 text-center">
-          <div>
-            <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
+        <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted p-3 text-center max-md:grid-cols-1 max-md:gap-0 max-md:divide-y max-md:divide-border max-md:px-3.5 max-md:py-1 max-md:text-left">
+          <div className={STAT_ROW}>
+            <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <Timer className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               还剩
             </div>
-            <div className="num text-base font-semibold">{daysLeft} 天</div>
-            <div className="num text-xs text-muted-foreground">到位 {g.funds_needed_by}</div>
+            <div className={cn("num text-base font-semibold", STAT_VALUE)}>{daysLeft} 天</div>
+            <div className={cn("num text-xs text-muted-foreground", STAT_NOTE)}>到位 {g.funds_needed_by}</div>
           </div>
-          <div>
-            <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
+          <div className={STAT_ROW}>
+            <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <Target className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               每月需存
             </div>
-            <div className="num text-base font-semibold">{money(g.required_monthly.pmt_minor, "CNY", { whole: true })}</div>
-            <div className="text-xs text-muted-foreground">{g.required_monthly.n} 期 · 不假设收益</div>
+            <div className={cn("num text-base font-semibold", STAT_VALUE)}>{money(g.required_monthly.pmt_minor, "CNY", { whole: true })}</div>
+            <div className={cn("text-xs text-muted-foreground", STAT_NOTE)}>{g.required_monthly.n} 期 · 不假设收益</div>
           </div>
-          <div>
-            <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
+          <div className={STAT_ROW}>
+            <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               按现在速度
             </div>
-            <div className="num text-base font-semibold">{g.projected_date ?? "—"}</div>
-            <div className={cn("text-xs", (g.late_months ?? 1) > 0 ? "text-negative" : "text-positive")}>
+            <div className={cn("num text-base font-semibold", STAT_VALUE)}>{g.projected_date ?? "—"}</div>
+            <div className={cn("text-xs", STAT_NOTE, (g.late_months ?? 1) > 0 ? "text-negative" : "text-positive")}>
               {lateText(g.late_months)}
             </div>
           </div>
@@ -564,7 +589,7 @@ function GoalCard({
             </span>
             <span className="num font-medium">{money(pace, "CNY", { whole: true })}</span>
           </div>
-          <Slider value={[pace]} min={0} max={top} step={5000} onValueChange={(v) => setPace(v[0] ?? 0)} aria-label={`${g.short_name}每月存入试算`} />
+          <Slider value={[pace]} min={0} max={top} step={5000} onValueChange={(v) => setPace(v[0] ?? 0)} aria-label={`${g.short_name}每月存入试算`} className={SLIDER_TOUCH} />
           <div className="flex flex-col gap-1 text-xs sm:flex-row sm:items-center sm:justify-between" aria-live="polite">
             <span className="text-muted-foreground">
               {g.pace.source === "observed" ? "近 3 个月实际" : "你的计划"} {money(g.pace.v_minor, "CNY", { whole: true })}/月
@@ -585,7 +610,7 @@ function GoalCard({
         <Separator />
         <button
           type="button"
-          className="-mx-1 flex min-h-9 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-sm font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+          className="-mx-1 flex min-h-9 items-center justify-between gap-2 rounded-md px-1.5 py-1 text-left text-sm font-medium transition-colors hover:bg-muted/60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11"
           onClick={() => setOpen((o) => !o)}
           aria-expanded={open}
         >
@@ -629,14 +654,14 @@ function PersistedGoalCard({
 }) {
   const daysLeft = asOf ? daysBetween(asOf, goal.funds_needed_by || goal.target_date) : null;
   return (
-    <article className="flex flex-col gap-4 border-r border-b border-border p-6" data-testid={`goal-card-${goal.goal_id}`}>
+    <article className="flex flex-col gap-4 border-r border-b border-border p-6 max-md:p-4" data-testid={`goal-card-${goal.goal_id}`}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
             <Target className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </span>
           <span className="flex min-w-0 flex-col">
-            <span className="truncate">{goal.name}</span>
+            <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{goal.name}</span>
             <span className="num text-xs font-normal text-muted-foreground">
               优先级 #{goal.priority_rank} · 第 {goal.revision} 版
             </span>
@@ -652,6 +677,7 @@ function PersistedGoalCard({
                 type="button"
                 size="xs"
                 variant="ghost"
+                className="max-md:size-10 max-md:px-0"
                 aria-label={`操作目标 ${goal.name}`}
                 data-testid={`goal-card-actions-${goal.goal_id}`}
               >
@@ -690,7 +716,8 @@ function PersistedGoalCard({
         <dt className="text-muted-foreground">资金到位日</dt>
         <dd className="num text-right text-muted-foreground">
           {goal.funds_needed_by}
-          {daysLeft != null ? `（${daysLeft >= 0 ? `还剩 ${daysLeft} 天` : `已过 ${-daysLeft} 天`}）` : ""}
+          {/* 手机上括号说明独占一行，避免折成「（还剩 / 546 天）」 */}
+          {daysLeft != null ? <span className="max-md:block">{`（${daysLeft >= 0 ? `还剩 ${daysLeft} 天` : `已过 ${-daysLeft} 天`}）`}</span> : ""}
         </dd>
       </dl>
 
@@ -809,7 +836,7 @@ export default function GoalsPage() {
       <PageToolbar
         lead="按优先级把每月可支配结余分给各目标；滑杆试算只读不落库，归档只变更状态、记录完整保留。"
         actions={
-          <Button type="button" size="sm" onClick={openCreate} data-testid="goals-create-btn">
+          <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="goals-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             新建目标
           </Button>
@@ -862,6 +889,7 @@ export default function GoalsPage() {
             <Button
               size="sm"
               variant="ghost"
+              className="max-md:h-10"
               onClick={() =>
                 setDrill({
                   title: "每月需存 vs 现在速度",
@@ -900,6 +928,7 @@ export default function GoalsPage() {
             <Button
               size="sm"
               variant="ghost"
+              className="max-md:h-10"
               onClick={() =>
                 setDrill({
                   title: "到位日 vs 预计达成",
