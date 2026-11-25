@@ -1,9 +1,8 @@
-import { useEffect, useId, useMemo, useState } from "react";
-import { AlertTriangle, FlaskConical, Search, Trash2 } from "lucide-react";
+import { useEffect, useId, useMemo, useRef, useState } from "react";
+import { AlertTriangle, Clock, FlaskConical, Search, Trash2 } from "lucide-react";
 import {
   BalanceSheet,
   Ledger,
-  Ventures as VenturesApi,
   type AssetValuation,
   type EntryRow,
 } from "@/mygo";
@@ -21,7 +20,6 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Slider } from "@/components/ui/slider";
-import { formatUserError } from "@/components/yunshu/EmptyState";
 import { DEMO_PROFILES, deriveSubscriptions } from "@/lib/derive/subscriptions";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -32,12 +30,24 @@ import {
   SUBJECT_KIND_LABEL,
   subscriptionSlug,
   validateCrossVentureShare,
-  ventureActions,
   type VentureCostBucket,
   type VentureLink,
   type VentureLinkRole,
   type VentureSubjectKind,
 } from "@/lib/ventures";
+import {
+  formatYuanTyping,
+  generateDomainIdempotencyKey,
+  parseDomainApiError,
+  parseYuanToMinor,
+  type ParsedDomainError,
+} from "@/components/yunshu/shared/form-utils";
+import { DomainApiErrorAlert } from "@/components/yunshu/shared/FormFeedback";
+import {
+  linkVentureSubject,
+  resolveVentureRevision,
+  unlinkVentureSubject,
+} from "@/components/yunshu/venture/venture-service";
 
 const QUICK_SHARES = [0, 2000, 4000, 5000, 6000, 8000, 10000];
 
@@ -64,18 +74,20 @@ export interface VentureLinkDialogProps {
   onClose: () => void;
   ventureId: string;
   ventureName: string;
+  ventureRevision?: number;
   asOfYmd: string;
   isRealMode: boolean;
   /** 全部事业的关联清单（用于前端跨事业 Σ share_bp <= 100% 硬校验） */
   allVentureLinks: CrossVentureLinkRef[];
   onSuccess: () => void | Promise<void>;
   onAnnounce: (msg: string) => void;
+  onRefreshRequested?: () => void;
 }
 
 /**
  * 挂账到事业对话框：
  * - real 模式：从 Ledger / Subscriptions / BalanceSheet 检索真实对象，前端先做跨事业 share_bp 校验，
- *   提交调用 Ventures.linkSubject（无备注）或 Ventures.linkSubjectDetail（含备注）。
+ *   提交调用 Ventures.linkVentureSubject（带 idempotency_key 与 expected_revision，写审计链）。
  * - demo 模式：保持本地会话态，支持检索或自定义录入，并明确标注「演示数据」。
  */
 export function VentureLinkDialog({
@@ -83,11 +95,13 @@ export function VentureLinkDialog({
   onClose,
   ventureId,
   ventureName,
+  ventureRevision,
   asOfYmd,
   isRealMode,
   allVentureLinks,
   onSuccess,
   onAnnounce,
+  onRefreshRequested,
 }: VentureLinkDialogProps) {
   const asOfMonth = asOfYmd.slice(0, 7);
   const kindId = useId();
@@ -100,6 +114,8 @@ export function VentureLinkDialog({
   const noteId = useId();
   const revSrcId = useId();
   const bucketId = useId();
+  const idempotencyKeyRef = useRef("");
+  const busyRef = useRef(false);
 
   const [subjectKind, setSubjectKind] = useState<VentureSubjectKind>("entry");
   const [role, setRole] = useState<VentureLinkRole>("cost");
@@ -113,11 +129,21 @@ export function VentureLinkDialog({
   const [sharePct, setSharePct] = useState<number>(60);
   const [note, setNote] = useState("");
   const [error, setError] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
   const [submitting, setSubmitting] = useState(false);
 
   const [loadingCandidates, setLoadingCandidates] = useState(false);
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [assets, setAssets] = useState<AssetValuation[]>([]);
+
+  useEffect(() => {
+    if (open) {
+      idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link");
+      setError(null);
+      setApiError(null);
+      busyRef.current = false;
+    }
+  }, [open, ventureId]);
 
   useEffect(() => {
     if (!open) return;
@@ -234,8 +260,8 @@ export function VentureLinkDialog({
 
   const previewAmountMinor = useMemo(() => {
     if (selectedCandidate?.amount_minor != null) return selectedCandidate.amount_minor;
-    const yuan = Number(customAmountYuan);
-    return Number.isFinite(yuan) && yuan > 0 ? Math.round(yuan * 100) : 0;
+    const parsed = parseYuanToMinor(customAmountYuan);
+    return parsed.ok ? parsed.minor : 0;
   }, [selectedCandidate, customAmountYuan]);
 
   const previewAlloc = allocatedMinor(previewAmountMinor, Math.min(10000, Math.max(0, shareBp)));
@@ -249,23 +275,31 @@ export function VentureLinkDialog({
     setSharePct(60);
     setNote("");
     setError(null);
+    setApiError(null);
   };
 
   const handleClose = () => {
     if (submitting) return;
     setError(null);
+    setApiError(null);
     onClose();
   };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (busyRef.current || submitting) return;
     setError(null);
+    setApiError(null);
 
     if (!shareCheck.ok) {
       const msg = shareCheck.error ?? "跨事业分摊总和不能超过 100%";
       setError(msg);
       onAnnounce(msg);
       return;
+    }
+
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link");
     }
 
     if (isRealMode) {
@@ -275,88 +309,111 @@ export function VentureLinkDialog({
         return;
       }
       setSubmitting(true);
+      busyRef.current = true;
       try {
+        const expectedRevision = await resolveVentureRevision(ventureId, ventureRevision);
         const trimmedNote = note.trim();
-        if (trimmedNote) {
-          await VenturesApi.linkSubjectDetail({
-            venture_id: ventureId,
+        const res = await linkVentureSubject(
+          ventureId,
+          {
+            idempotency_key: idempotencyKeyRef.current,
+            expected_revision: expectedRevision,
             subject_kind: subjectKind,
             subject_id: subjectId,
             role,
             share_bp: shareBp,
             attribution: shareBp === 10000 ? "direct" : "allocated",
-            note: trimmedNote,
-          });
-        } else {
-          await VenturesApi.linkSubject(ventureId, subjectKind, subjectId, role, shareBp);
-        }
+            ...(trimmedNote ? { note: trimmedNote } : {}),
+          },
+          { isReal: true },
+        );
         onAnnounce(
-          `已将「${selectedCandidate?.label ?? subjectId}」挂入「${ventureName}」（按 ${formatShareBp(shareBp)} 计入）`,
+          `已将「${selectedCandidate?.label ?? subjectId}」挂入「${ventureName}」（按 ${formatShareBp(shareBp)} 计入 · 审计 ${res.audit_id}）`,
         );
         resetForm();
         onClose();
         await onSuccess();
       } catch (err) {
-        const msg = formatUserError(err, "挂载关联项").inlineText;
-        setError(msg);
-        onAnnounce(msg);
+        const parsed = parseDomainApiError(err);
+        setApiError(parsed);
+        onAnnounce(parsed.message);
       } finally {
+        busyRef.current = false;
         setSubmitting(false);
       }
       return;
     }
 
-    // demo 模式：保持本地会话态，同时支持选候选对象或手工录入
+    // demo 模式：保持本地会话态，同时支持选候选对象或手工录入（纯 BigInt 金额解析）
     const label = selectedCandidate?.label ?? customLabel.trim();
-    const amountMinor = selectedCandidate?.amount_minor ?? Math.round((Number(customAmountYuan) || 0) * 100);
     if (!label) {
       setError("请选择一个对象，或填写商户 / 事项名称");
       return;
     }
-    if (!Number.isFinite(amountMinor) || amountMinor <= 0) {
-      setError("请输入大于 0 的原始金额");
-      return;
+    let amountMinor: number;
+    if (selectedCandidate?.amount_minor != null && selectedCandidate.amount_minor > 0) {
+      amountMinor = selectedCandidate.amount_minor;
+    } else {
+      const parsedAmt = parseYuanToMinor(customAmountYuan);
+      if (!parsedAmt.ok) {
+        setError(parsedAmt.error);
+        return;
+      }
+      amountMinor = parsedAmt.minor;
     }
     const subjectId =
       selectedCandidate?.subject_id ??
       (subjectKind === "subscription" ? label : `manual_${Date.now()}`);
 
     setSubmitting(true);
+    busyRef.current = true;
     try {
-      const res = ventureActions.addLink({
-        venture_id: ventureId,
-        subject_kind: subjectKind,
-        subject_id: subjectId,
-        subject_label: label,
-        category_id:
-          selectedCandidate?.category_id ??
-          (subjectKind === "subscription" ? "cat_subscription" : "cat_other"),
-        role,
-        share_bp: shareBp,
-        cost_bucket:
-          role === "revenue"
-            ? null
-            : subjectKind === "subscription"
-              ? "subscription"
-              : subjectKind === "asset"
-                ? "amortization"
-                : costBucket,
-        revenue_source: role === "revenue" ? revenueSource : null,
-        amount_minor: amountMinor,
-        business_date: selectedCandidate?.business_date ?? `${asOfMonth}-24`,
-        recurring_months: subjectKind === "subscription" ? [asOfMonth] : undefined,
-        note: note.trim() || null,
-      });
-      if (!res.ok) {
-        setError(res.error);
-        onAnnounce(res.error);
-        return;
-      }
-      onAnnounce(`已将「${label}」按 ${formatShareBp(shareBp)} 挂入「${ventureName}」（演示数据）`);
+      const expectedRevision = await resolveVentureRevision(ventureId, ventureRevision);
+      const trimmedNote = note.trim();
+      const res = await linkVentureSubject(
+        ventureId,
+        {
+          idempotency_key: idempotencyKeyRef.current,
+          expected_revision: expectedRevision,
+          subject_kind: subjectKind,
+          subject_id: subjectId,
+          role,
+          share_bp: shareBp,
+          attribution: shareBp === 10000 ? "direct" : "allocated",
+          ...(trimmedNote ? { note: trimmedNote } : {}),
+        },
+        {
+          isReal: false,
+          demoPayload: {
+            subject_label: label,
+            category_id:
+              selectedCandidate?.category_id ??
+              (subjectKind === "subscription" ? "cat_subscription" : "cat_other"),
+            cost_bucket:
+              role === "revenue"
+                ? null
+                : subjectKind === "subscription"
+                  ? "subscription"
+                  : subjectKind === "asset"
+                    ? "amortization"
+                    : costBucket,
+            revenue_source: role === "revenue" ? revenueSource : null,
+            amount_minor: amountMinor,
+            business_date: selectedCandidate?.business_date ?? `${asOfMonth}-24`,
+            recurring_months: subjectKind === "subscription" ? [asOfMonth] : undefined,
+          },
+        },
+      );
+      onAnnounce(`已将「${label}」按 ${formatShareBp(shareBp)} 挂入「${ventureName}」（审计 ${res.audit_id}）`);
       resetForm();
       onClose();
       await onSuccess();
+    } catch (err) {
+      const parsed = parseDomainApiError(err);
+      setApiError(parsed);
+      onAnnounce(parsed.message);
     } finally {
+      busyRef.current = false;
       setSubmitting(false);
     }
   };
@@ -567,12 +624,11 @@ export function VentureLinkDialog({
                   </label>
                   <Input
                     id={customAmountId}
-                    type="number"
-                    min={0}
-                    step="0.01"
+                    type="text"
+                    inputMode="decimal"
                     value={customAmountYuan}
-                    onChange={(e) => setCustomAmountYuan(e.target.value)}
-                    placeholder="例如：48"
+                    onChange={(e) => setCustomAmountYuan(formatYuanTyping(e.target.value))}
+                    placeholder="例如：48.00"
                     className="num h-8 text-sm"
                   />
                 </div>
@@ -708,22 +764,38 @@ export function VentureLinkDialog({
               role="alert"
               data-testid="venture-link-error"
             >
-              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden />
+              <AlertTriangle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
               <span>{!shareCheck.ok ? shareCheck.error : error}</span>
             </div>
           )}
+
+          <DomainApiErrorAlert
+            error={apiError}
+            testId="venture-link-api-error"
+            onRefresh={
+              onRefreshRequested
+                ? () => {
+                    onRefreshRequested();
+                    onClose();
+                  }
+                : undefined
+            }
+          />
           </div>
 
           <DialogFooter className="shrink-0 border-t pt-2.5">
-            <Button type="button" variant="outline" onClick={handleClose} disabled={submitting}>
+            <Button type="button" size="sm" variant="outline" onClick={handleClose} disabled={submitting}>
               取消
             </Button>
             <Button
               type="submit"
+              size="sm"
               disabled={submitting || !shareCheck.ok}
+              aria-busy={submitting}
               data-testid="venture-link-submit-btn"
             >
-              {submitting ? "提交中…" : isRealMode ? "确认挂载到账本" : "确认挂载（演示）"}
+              {submitting && <Clock className="size-3.5" aria-hidden="true" />}
+              {submitting ? "正在提交…" : isRealMode ? "确认挂载到账本" : "确认挂载（演示）"}
             </Button>
           </DialogFooter>
         </form>
@@ -735,93 +807,166 @@ export function VentureLinkDialog({
 export interface UnlinkConfirmDialogProps {
   link: VentureLink | null;
   ventureName: string;
+  ventureRevision?: number;
   isRealMode: boolean;
   onClose: () => void;
   onConfirmed: () => void | Promise<void>;
   onAnnounce: (msg: string) => void;
+  onRefreshRequested?: () => void;
 }
 
-/** 取消挂载二次确认对话框（破坏性操作必须显式确认，Esc 可取消并回收焦点） */
+/** 取消挂载二次确认对话框（破坏性操作必须显式确认，Esc 可取消并回收焦点，明示「状态变更，记录保留」） */
 export function UnlinkConfirmDialog({
   link,
   ventureName,
+  ventureRevision,
   isRealMode,
   onClose,
   onConfirmed,
   onAnnounce,
+  onRefreshRequested,
 }: UnlinkConfirmDialogProps) {
+  const reasonId = useId();
+  const idempotencyKeyRef = useRef("");
+  const busyRef = useRef(false);
+  const [reason, setReason] = useState("");
   const [removing, setRemoving] = useState(false);
-  const [err, setErr] = useState<string | null>(null);
+  const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
+
+  useEffect(() => {
+    if (link) {
+      idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "unlink");
+      setReason("");
+      setApiError(null);
+      setRemoving(false);
+      busyRef.current = false;
+    }
+  }, [link]);
 
   const handleConfirm = async () => {
-    if (!link) return;
+    if (!link || busyRef.current || removing) return;
     setRemoving(true);
-    setErr(null);
+    busyRef.current = true;
+    setApiError(null);
+    if (!idempotencyKeyRef.current) {
+      idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "unlink");
+    }
     try {
-      if (isRealMode) {
-        await VenturesApi.unlinkSubject(link.venture_id, link.subject_kind, link.subject_id);
-      } else {
-        ventureActions.removeLink(link.link_id);
-      }
-      onAnnounce(`已从「${ventureName}」取消挂载「${link.subject_label}」`);
+      const expectedRevision = await resolveVentureRevision(link.venture_id, ventureRevision);
+      const res = await unlinkVentureSubject(
+        link.venture_id,
+        link.subject_kind,
+        link.subject_id,
+        {
+          idempotency_key: idempotencyKeyRef.current,
+          expected_revision: expectedRevision,
+          reason: reason.trim() || "手动确认取消挂载",
+        },
+        { isReal: isRealMode, demoLinkId: link.link_id },
+      );
+      onAnnounce(`已从「${ventureName}」取消挂载「${link.subject_label}」（状态变更，记录保留 · 审计 ${res.audit_id}）`);
       onClose();
       await onConfirmed();
     } catch (e) {
-      const msg = formatUserError(e, "取消挂载").inlineText;
-      setErr(msg);
-      onAnnounce(msg);
+      const parsed = parseDomainApiError(e);
+      setApiError(parsed);
+      onAnnounce(parsed.message);
     } finally {
+      busyRef.current = false;
       setRemoving(false);
     }
   };
 
   return (
     <Dialog open={link != null} onOpenChange={(next) => !next && !removing && onClose()}>
-      <DialogContent size="sm" preventOutsideClose data-testid="unlink-confirm-dialog">
+      <DialogContent
+        size="sm"
+        preventOutsideClose
+        data-testid="unlink-confirm-dialog"
+        onEscapeKeyDown={(e) => {
+          if (removing) e.preventDefault();
+        }}
+      >
         <DialogHeader>
-          <DialogTitle className="flex items-center gap-2 text-negative">
-            <Trash2 className="size-4 shrink-0" aria-hidden />
+          <DialogTitle className="flex items-center gap-2 text-base font-semibold text-negative">
+            <Trash2 className="size-4 shrink-0" aria-hidden="true" />
             确认取消挂载？
           </DialogTitle>
-          <DialogDescription>
-            此操作仅解除该对象与事业「{ventureName}」的损益归属，不会删除原始账目或订阅记录。
+          <DialogDescription className="text-xs leading-relaxed">
+            状态变更，记录保留。此操作仅解除该对象与事业「{ventureName}」的损益归属并留存审计记录，原始账目、订阅与事业记录均完整保留。
           </DialogDescription>
         </DialogHeader>
 
         {link && (
-          <div className="flex flex-col gap-1 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs">
-            <div className="flex items-center justify-between gap-2">
-              <span className="font-medium text-foreground">{link.subject_label}</span>
-              <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
-                {SUBJECT_KIND_LABEL[link.subject_kind]}
-              </Badge>
-            </div>
-            <span className="num text-muted-foreground">
-              当前分摊：{shareDisclosureText(link.share_bp, link.role)} · 编号 {link.subject_id}
-            </span>
-          </div>
-        )}
-
-        {err && (
-          <p className="text-xs text-negative" role="alert">
-            {err}
-          </p>
-        )}
-
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={removing}>
-            保留挂载
-          </Button>
-          <Button
-            type="button"
-            variant="destructive"
-            onClick={() => void handleConfirm()}
-            disabled={removing}
-            data-testid="confirm-unlink-btn"
+          <form
+            onSubmit={(e) => {
+              e.preventDefault();
+              void handleConfirm();
+            }}
+            noValidate
+            className="flex flex-col gap-3"
           >
-            {removing ? "移除中…" : "确认取消挂载"}
-          </Button>
-        </DialogFooter>
+            <div className="flex flex-col gap-1 rounded-lg border bg-muted/25 px-3 py-2.5 text-xs">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-medium text-foreground">{link.subject_label}</span>
+                <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                  {SUBJECT_KIND_LABEL[link.subject_kind]}
+                </Badge>
+              </div>
+              <span className="num text-muted-foreground">
+                当前分摊：{shareDisclosureText(link.share_bp, link.role)} · 编号 {link.subject_id}
+              </span>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={reasonId} className="text-xs font-medium text-foreground">
+                取消原因（可选，写入审计记录）
+              </label>
+              <Input
+                id={reasonId}
+                value={reason}
+                disabled={removing}
+                placeholder="例如：改归个人消费、误挂账目"
+                data-testid="unlink-reason-input"
+                className="h-9 text-sm"
+                onChange={(e) => {
+                  setReason(e.target.value);
+                  idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "unlink");
+                }}
+              />
+            </div>
+
+            <DomainApiErrorAlert
+              error={apiError}
+              testId="unlink-api-error"
+              onRefresh={
+                onRefreshRequested
+                  ? () => {
+                      onRefreshRequested();
+                      onClose();
+                    }
+                  : undefined
+              }
+            />
+
+            <DialogFooter>
+              <Button type="button" size="sm" variant="outline" onClick={onClose} disabled={removing}>
+                保留挂载
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                variant="destructive"
+                disabled={removing}
+                aria-busy={removing}
+                data-testid="confirm-unlink-btn"
+              >
+                {removing && <Clock className="size-3.5" aria-hidden="true" />}
+                {removing ? "正在移除…" : "确认取消挂载"}
+              </Button>
+            </DialogFooter>
+          </form>
+        )}
       </DialogContent>
     </Dialog>
   );

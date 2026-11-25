@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   AlertTriangle,
+  Archive,
   ArrowDown,
   ArrowUp,
   CalendarClock,
@@ -8,12 +9,16 @@ import {
   Car,
   Check,
   ChevronDown,
+  CircleCheck,
   CircleHelp,
   Coins,
+  Ellipsis,
   Globe,
   House,
   Landmark,
   Layers,
+  PenLine,
+  Plus,
   RotateCcw,
   Target,
   Timer,
@@ -26,21 +31,37 @@ import {
   type CoordinateGoalInput,
   type CoordinateResult,
   type Goal,
+  type GoalSnapshot,
   type Profile,
   type SimulateResult,
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { daysBetween, money, percent } from "@/lib/format";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
 import { Separator } from "@/components/ui/separator";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgressRing";
 import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Section } from "@/components/yunshu/Section";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import {
+  GoalArchiveDialog,
+  GoalFormDialog,
+  goalStatusLabel,
+  isGoalArchivedStatus,
+  useGoalSnapshots,
+} from "@/components/yunshu/goal";
 import { cn } from "@/lib/utils";
 
 const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
@@ -52,6 +73,24 @@ const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
 const CAT_ICON = { housing: House, vehicle: Car, travel: Globe } as const;
 const lateText = (m: number | null | undefined) =>
   m == null ? "达不成" : m <= 0 ? `早 ${Math.max(1, Math.round(-m * 30.4375))} 天` : `晚 ${m.toFixed(1)} 个月`;
+
+function plannerGoalToSnapshot(g: Goal, persisted?: GoalSnapshot): GoalSnapshot {
+  if (persisted) return persisted;
+  return {
+    goal_id: g.goal_id,
+    name: g.name,
+    currency: g.currency || "CNY",
+    target_date: g.target_date,
+    funds_needed_by: g.funds_needed_by,
+    funds_needed_reason: g.lead_reason || null,
+    target_amount_minor: g.target_amount_minor ?? g.progress.need_minor ?? null,
+    priority_rank: g.priority_rank,
+    status: "active",
+    source_id: null,
+    revision: 1,
+    updated_at: null,
+  };
+}
 
 function useSimulate(goalId: string, pace: number) {
   const [res, setRes] = useState<SimulateResult | null>(null);
@@ -98,7 +137,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
           enabled: enabled[g.goal_id] !== false,
           priority: idx + 1,
           target_date: g.funds_needed_by,
-          pace_minor: 0, // 0 = 由后端按目标日期自动推导月需求
+          pace_minor: 0,
         };
       })
       .filter((x): x is CoordinateGoalInput => x != null);
@@ -173,7 +212,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
             </span>
           )}
           <Button size="sm" variant="ghost" onClick={reset} aria-label="重置多目标统筹试算">
-            <RotateCcw className="size-3.5" aria-hidden />
+            <RotateCcw className="size-3.5" aria-hidden="true" />
             重置
           </Button>
         </div>
@@ -181,7 +220,6 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       contentClassName="flex flex-col gap-4"
     >
       <div className="grid gap-4 lg:grid-cols-5" data-testid="coordinate-panel">
-        {/* 左：优先级排序 + 结余试算滑杆 */}
         <div className="flex flex-col gap-3 lg:col-span-3">
           <div className="flex flex-col gap-2 rounded-lg border p-3">
             <div className="flex items-baseline justify-between gap-2 text-xs">
@@ -234,7 +272,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                         isOn ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40 bg-background",
                       )}
                     >
-                      {isOn && <Check className="size-3" strokeWidth={2.5} aria-hidden />}
+                      {isOn && <Check className="size-3" strokeWidth={2.5} aria-hidden="true" />}
                     </button>
                     <span className="num grid size-5 shrink-0 place-items-center rounded bg-muted text-xs font-semibold">
                       {idx + 1}
@@ -279,7 +317,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                         data-testid={`coord-up-${id}`}
                         onClick={() => move(idx, -1)}
                       >
-                        <ArrowUp className="size-3.5" aria-hidden />
+                        <ArrowUp className="size-3.5" aria-hidden="true" />
                       </Button>
                       <Button
                         size="icon-xs"
@@ -289,7 +327,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                         data-testid={`coord-down-${id}`}
                         onClick={() => move(idx, 1)}
                       >
-                        <ArrowDown className="size-3.5" aria-hidden />
+                        <ArrowDown className="size-3.5" aria-hidden="true" />
                       </Button>
                     </div>
                   </div>
@@ -299,7 +337,6 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
           </ul>
         </div>
 
-        {/* 右：买房/买车贷款联动 + 冲突摘要（aria-live 实时播报） */}
         <div
           className="flex flex-col gap-3 rounded-lg border bg-muted/20 p-4 lg:col-span-2"
           aria-live="polite"
@@ -316,7 +353,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
             <>
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-sm font-semibold">
-                  <Landmark className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+                  <Landmark className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   贷款月供与健康联动
                 </span>
                 <span className="num text-xs text-muted-foreground">
@@ -368,7 +405,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
               {result.conflicts.length > 0 ? (
                 <div className="flex flex-col gap-1.5 rounded-md border border-warning/40 bg-[var(--state-warning-bg)] p-2.5 text-xs text-warning">
                   <span className="flex items-center gap-1.5 font-medium">
-                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden />
+                    <AlertTriangle className="size-3.5 shrink-0" aria-hidden="true" />
                     检测到 {result.conflicts.length} 处资金池冲突
                   </span>
                   {result.conflicts.map((c) => {
@@ -400,7 +437,17 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
   );
 }
 
-function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
+function GoalCard({
+  g,
+  asOf,
+  onEdit,
+  onArchive,
+}: {
+  g: Goal;
+  asOf: string;
+  onEdit: () => void;
+  onArchive: () => void;
+}) {
   const tier = TIER[g.feasibility.tier] ?? TIER.insufficient_data!;
   const Icon = CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
   const p = g.progress;
@@ -411,22 +458,55 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
   return (
-    <article className="flex flex-col gap-4 border-r border-b border-border p-6">
-      <div className="flex items-start justify-between gap-3">
-        <div className="flex items-center gap-2.5 text-base font-semibold">
+    <article className="flex flex-col gap-4 border-r border-b border-border p-6" data-testid={`goal-card-${g.goal_id}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-            <Icon className="size-4" strokeWidth={1.75} aria-hidden />
+            <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
           </span>
-          <span className="flex flex-col">
-            {g.name}
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate">{g.name}</span>
             <span className="text-xs font-normal text-muted-foreground">
               优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "死线不能动" : `最多可晚 ${g.max_delay_months} 个月`}
             </span>
           </span>
         </div>
-        <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", tier.cls)}>
-          {tier.label}
-        </span>
+        <div className="flex shrink-0 items-center gap-1">
+          <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", tier.cls)}>
+            {tier.label}
+          </span>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label={`操作目标 ${g.name}`}
+                data-testid={`goal-card-actions-${g.goal_id}`}
+              >
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                data-testid={`goal-card-edit-${g.goal_id}`}
+                onSelect={onEdit}
+              >
+                <PenLine className="size-3.5" aria-hidden="true" />
+                编辑目标
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                data-testid={`goal-card-archive-${g.goal_id}`}
+                onSelect={onArchive}
+              >
+                <Archive className="size-3.5" aria-hidden="true" />
+                归档目标
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
       </div>
       <div className="flex flex-col gap-4">
         <div className="flex items-center gap-4">
@@ -449,7 +529,7 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
         <div className="grid grid-cols-3 gap-2 rounded-lg border p-3 text-center">
           <div>
             <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
-              <Timer className="size-3.5" strokeWidth={1.75} aria-hidden />
+              <Timer className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               还剩
             </div>
             <div className="num text-base font-semibold">{daysLeft} 天</div>
@@ -457,7 +537,7 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
           </div>
           <div>
             <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
-              <Target className="size-3.5" strokeWidth={1.75} aria-hidden />
+              <Target className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               每月需存
             </div>
             <div className="num text-base font-semibold">{money(g.required_monthly.pmt_minor, "CNY", { whole: true })}</div>
@@ -465,7 +545,7 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
           </div>
           <div>
             <div className="flex items-center justify-center gap-1 text-xs text-muted-foreground">
-              <CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden />
+              <CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               按现在速度
             </div>
             <div className="num text-base font-semibold">{g.projected_date ?? "—"}</div>
@@ -477,7 +557,7 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between text-sm">
             <span className="flex items-center gap-1.5 text-muted-foreground">
-              <TrendingUp className="size-4" strokeWidth={1.75} aria-hidden />
+              <TrendingUp className="size-4" strokeWidth={1.75} aria-hidden="true" />
               试算：每月存
             </span>
             <span className="num font-medium">{money(pace, "CNY", { whole: true })}</span>
@@ -508,10 +588,10 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
           aria-expanded={open}
         >
           <span className="flex items-center gap-2">
-            <CircleHelp className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden />
+            <CircleHelp className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
             为什么是「{tier.label}」{g.feasibility.levers.length > 0 && `· ${g.feasibility.levers.length} 个可调杠杆`}
           </span>
-          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden />
+          <ChevronDown className={cn("size-4 transition-transform", open && "rotate-180")} aria-hidden="true" />
         </button>
         {open && (
           <div className="flex flex-col gap-2 text-sm">
@@ -533,10 +613,126 @@ function GoalCard({ g, asOf }: { g: Goal; asOf: string }) {
   );
 }
 
+/** 用户新建的持久化目标卡（规划快照未推算前诚实展示已知字段，未知值显示 `—`） */
+function PersistedGoalCard({
+  goal,
+  asOf,
+  onEdit,
+  onArchive,
+}: {
+  goal: GoalSnapshot;
+  asOf: string;
+  onEdit: () => void;
+  onArchive: () => void;
+}) {
+  const daysLeft = asOf ? daysBetween(asOf, goal.funds_needed_by || goal.target_date) : null;
+  return (
+    <article className="flex flex-col gap-4 border-r border-b border-border p-6" data-testid={`goal-card-${goal.goal_id}`}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
+            <Target className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+          <span className="flex min-w-0 flex-col">
+            <span className="truncate">{goal.name}</span>
+            <span className="num text-xs font-normal text-muted-foreground">
+              优先级 #{goal.priority_rank} · 第 {goal.revision} 版
+            </span>
+          </span>
+        </div>
+        <div className="flex shrink-0 items-center gap-1">
+          <Badge variant="outline" className="h-6 rounded-full px-2.5 text-xs font-medium">
+            {goalStatusLabel(goal.status)}
+          </Badge>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label={`操作目标 ${goal.name}`}
+                data-testid={`goal-card-actions-${goal.goal_id}`}
+              >
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                data-testid={`goal-card-edit-${goal.goal_id}`}
+                onSelect={onEdit}
+              >
+                <PenLine className="size-3.5" aria-hidden="true" />
+                编辑目标
+              </DropdownMenuItem>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem
+                variant="destructive"
+                data-testid={`goal-card-archive-${goal.goal_id}`}
+                onSelect={onArchive}
+              >
+                <Archive className="size-3.5" aria-hidden="true" />
+                归档目标
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        </div>
+      </div>
+
+      <dl className="grid grid-cols-2 gap-x-3 gap-y-2 rounded-lg border p-3 text-sm">
+        <dt className="text-muted-foreground">目标金额</dt>
+        <dd className="num text-right font-semibold text-foreground">
+          {goal.target_amount_minor != null ? money(goal.target_amount_minor, goal.currency) : "—"}
+        </dd>
+        <dt className="text-muted-foreground">目标死线</dt>
+        <dd className="num text-right text-foreground">{goal.target_date}</dd>
+        <dt className="text-muted-foreground">资金到位日</dt>
+        <dd className="num text-right text-muted-foreground">
+          {goal.funds_needed_by}
+          {daysLeft != null ? `（${daysLeft >= 0 ? `还剩 ${daysLeft} 天` : `已过 ${-daysLeft} 天`}）` : ""}
+        </dd>
+      </dl>
+
+      <p className="mt-auto text-xs text-muted-foreground">
+        {goal.funds_needed_reason
+          ? `到位说明：${goal.funds_needed_reason}`
+          : "已写入目标清单并留存审计记录；待关联储蓄账户后计算实际储蓄速度。"}
+      </p>
+    </article>
+  );
+}
+
 export default function GoalsPage() {
-  const { version } = useWorkspace();
+  const { info, version } = useWorkspace();
   const goals = useGo(() => Planner.goals(), [version]);
+  const persisted = useGoalSnapshots(info?.dataset, version);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState<"create" | "edit">("create");
+  const [editingGoal, setEditingGoal] = useState<GoalSnapshot | null>(null);
+  const [archivingGoal, setArchivingGoal] = useState<GoalSnapshot | null>(null);
+  const [liveMsg, setLiveMsg] = useState("");
+
+  const persistedById = useMemo(
+    () => new Map(persisted.items.map((g) => [g.goal_id, g])),
+    [persisted.items],
+  );
+
+  const plannerGoals = goals.data?.goals ?? [];
+
+  const allSnapshots = useMemo<GoalSnapshot[]>(() => {
+    const out: GoalSnapshot[] = [];
+    const seen = new Set<string>();
+    for (const pg of plannerGoals) {
+      const snap = plannerGoalToSnapshot(pg, persistedById.get(pg.goal_id));
+      out.push(snap);
+      seen.add(pg.goal_id);
+    }
+    for (const extra of persisted.items) {
+      if (!seen.has(extra.goal_id)) out.push(extra);
+    }
+    return out;
+  }, [plannerGoals, persistedById, persisted.items]);
 
   if (goals.loading && !goals.data) {
     return (
@@ -550,7 +746,60 @@ export default function GoalsPage() {
   if (goals.error || !goals.data) return <LoadError error={goals.error} onRetry={goals.reload} />;
 
   const s = goals.data;
-  const sorted = [...s.goals].sort((a, b) => a.priority_rank - b.priority_rank);
+  const asOf = s.meta.as_of.slice(0, 10);
+
+  // 将已编辑的持久化字段叠加回规划目标，已归档目标移入底部归档清单（状态变更，记录保留）
+  const activePlannerGoals = s.goals
+    .filter((g) => {
+      const ov = persistedById.get(g.goal_id);
+      return !ov || !isGoalArchivedStatus(ov.status);
+    })
+    .map((g) => {
+      const ov = persistedById.get(g.goal_id);
+      if (!ov) return g;
+      return {
+        ...g,
+        name: ov.name,
+        short_name: ov.name,
+        target_date: ov.target_date,
+        funds_needed_by: ov.funds_needed_by,
+        priority_rank: ov.priority_rank,
+        target_amount_minor: ov.target_amount_minor,
+        progress:
+          ov.target_amount_minor != null && ov.target_amount_minor !== g.progress.need_minor
+            ? {
+                ...g.progress,
+                need_minor: ov.target_amount_minor,
+                remain_minor: Math.max(0, ov.target_amount_minor - g.progress.total_minor),
+                pct: ov.target_amount_minor > 0 ? Math.min(1, g.progress.total_minor / ov.target_amount_minor) : 0,
+              }
+            : g.progress,
+      };
+    })
+    .sort((a, b) => a.priority_rank - b.priority_rank);
+
+  const plannerIds = new Set(s.goals.map((g) => g.goal_id));
+  const extraActiveGoals = persisted.items
+    .filter((g) => !plannerIds.has(g.goal_id) && !isGoalArchivedStatus(g.status))
+    .sort((a, b) => a.priority_rank - b.priority_rank);
+  const archivedPersistedGoals = allSnapshots.filter((g) => isGoalArchivedStatus(g.status));
+
+  const handleRefreshAll = () => {
+    goals.reload();
+    persisted.reload();
+  };
+
+  const openCreate = () => {
+    setFormMode("create");
+    setEditingGoal(null);
+    setFormOpen(true);
+  };
+
+  const openEditSnapshot = (snap: GoalSnapshot) => {
+    setFormMode("edit");
+    setEditingGoal(snap);
+    setFormOpen(true);
+  };
 
   return (
     <div className="flex flex-col gap-4" data-testid="goals-page">
@@ -563,18 +812,36 @@ export default function GoalsPage() {
             {money(s.profile.debt_service_minor)} · {s.profile.income_basis}
           </span>
         </div>
-        <div className="flex flex-col items-start gap-1.5 sm:items-end">
+        <div className="flex flex-col items-start gap-2 sm:items-end">
+          <Button type="button" size="sm" onClick={openCreate} data-testid="goals-create-btn">
+            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            新建目标
+          </Button>
           {s.achieved.map((a) => (
             <span key={a.goal_id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-              <Trophy className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden />
+              <Trophy className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden="true" />
               已达成：{a.name} {money(a.amount_minor, "CNY", { whole: true })} · {a.achieved_at} · 转成设备资产
             </span>
           ))}
         </div>
       </section>
 
+      {/* 常驻 aria-live 行内播报区 */}
+      <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
+        {liveMsg && (
+          <div
+            role="status"
+            data-testid="goals-live-feedback"
+            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+          >
+            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+            <span>{liveMsg}</span>
+          </div>
+        )}
+      </div>
+
       {/* 多目标统筹（Coordinate）：直接调用 PlannerEnvelope.coordinate */}
-      <CoordinatePanel goals={sorted} profile={s.profile} />
+      <CoordinatePanel goals={activePlannerGoals} profile={s.profile} />
 
       <div className="grid gap-4 lg:grid-cols-2">
         <Section
@@ -591,7 +858,7 @@ export default function GoalsPage() {
                   subtitle: "收入、支出与月供构成",
                   body: (
                     <div className="grid gap-2 text-sm">
-                      {sorted.map((g) => (
+                      {activePlannerGoals.map((g) => (
                         <div key={g.goal_id} className="flex justify-between gap-4">
                           <span>{g.short_name}</span>
                           <span className="num">
@@ -613,7 +880,7 @@ export default function GoalsPage() {
             </Button>
           }
         >
-          <RequiredVsPace goals={sorted} surplus={s.profile.surplus_minor} />
+          <RequiredVsPace goals={activePlannerGoals} surplus={s.profile.surplus_minor} />
         </Section>
         <Section
           title="到位日 vs 预计达成"
@@ -629,7 +896,7 @@ export default function GoalsPage() {
                   subtitle: "目标资金到位计划与里程碑",
                   body: (
                     <div className="divide-y">
-                      {sorted.map((g) => (
+                      {activePlannerGoals.map((g) => (
                         <div key={g.goal_id} className="grid gap-1 py-2 text-sm">
                           <div className="flex justify-between">
                             <span>{g.short_name}</span>
@@ -644,7 +911,7 @@ export default function GoalsPage() {
                   ),
                   evidence: (
                     <p className="text-xs text-muted-foreground">
-                      Planner.Simulate · 当前速度来自 {sorted[0]?.pace.source ?? "未知"}
+                      Planner.Simulate · 当前速度来自 {activePlannerGoals[0]?.pace.source ?? "未知"}
                     </p>
                   ),
                 })
@@ -654,17 +921,67 @@ export default function GoalsPage() {
             </Button>
           }
         >
-          <DeadlineTimeline goals={sorted} asOf={s.meta.as_of.slice(0, 10)} />
+          <DeadlineTimeline goals={activePlannerGoals} asOf={asOf} />
         </Section>
       </div>
 
       <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="goals-grid">
         <div className="-mr-px -mb-px grid lg:grid-cols-2 2xl:grid-cols-3">
-          {sorted.map((g) => (
-            <GoalCard key={g.goal_id} g={g} asOf={s.meta.as_of.slice(0, 10)} />
+          {activePlannerGoals.map((g) => {
+            const snap = plannerGoalToSnapshot(g, persistedById.get(g.goal_id));
+            return (
+              <GoalCard
+                key={g.goal_id}
+                g={g}
+                asOf={asOf}
+                onEdit={() => openEditSnapshot(snap)}
+                onArchive={() => setArchivingGoal(snap)}
+              />
+            );
+          })}
+          {extraActiveGoals.map((snap) => (
+            <PersistedGoalCard
+              key={snap.goal_id}
+              goal={snap}
+              asOf={asOf}
+              onEdit={() => openEditSnapshot(snap)}
+              onArchive={() => setArchivingGoal(snap)}
+            />
           ))}
         </div>
       </div>
+
+      {/* 已归档目标保留区（状态变更，记录保留） */}
+      {archivedPersistedGoals.length > 0 && (
+        <section className="flex flex-col gap-2 border-t border-border pt-4" data-testid="goals-archived-section">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+              <Archive className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              已归档目标（状态变更，记录保留）
+            </h2>
+            <span className="num text-xs text-muted-foreground">{archivedPersistedGoals.length} 项</span>
+          </div>
+          <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+            {archivedPersistedGoals.map((g) => (
+              <li
+                key={g.goal_id}
+                data-testid={`goal-archived-row-${g.goal_id}`}
+                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+              >
+                <div className="flex min-w-0 items-center gap-2">
+                  <span className="truncate font-medium text-muted-foreground line-through">{g.name}</span>
+                  <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
+                    {goalStatusLabel(g.status)}
+                  </Badge>
+                </div>
+                <span className="num text-muted-foreground">
+                  {g.target_amount_minor != null ? money(g.target_amount_minor, g.currency) : "—"} · 死线 {g.target_date} · 第 {g.revision} 版
+                </span>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
 
       <p className="text-xs text-muted-foreground">
         单目标试算与多目标统筹均为 Go 实时只读计算，不落库；规划收益只是假设，所需年化 &gt; 8% 一律不靠收益救。
@@ -679,6 +996,31 @@ export default function GoalsPage() {
       >
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>
+
+      <GoalFormDialog
+        mode={formMode}
+        open={formOpen}
+        goal={editingGoal}
+        existingGoals={allSnapshots}
+        onClose={() => setFormOpen(false)}
+        onSuccess={(_res, summary) => {
+          setLiveMsg(summary);
+          handleRefreshAll();
+        }}
+        onRefreshRequested={handleRefreshAll}
+      />
+
+      <GoalArchiveDialog
+        open={archivingGoal != null}
+        goal={archivingGoal}
+        allGoals={allSnapshots}
+        onClose={() => setArchivingGoal(null)}
+        onArchived={(_res, summary) => {
+          setLiveMsg(summary);
+          handleRefreshAll();
+        }}
+        onRefreshRequested={handleRefreshAll}
+      />
     </div>
   );
 }

@@ -1,28 +1,49 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
+  Archive,
   ArrowDownRight,
   ArrowUpRight,
   Briefcase,
   ChevronRight,
   CircleCheck,
+  Ellipsis,
   Hourglass,
+  Link2,
+  PenLine,
   Plus,
   TrendingDown,
   TrendingUp,
 } from "lucide-react";
-import { Ventures as VenturesApi, type VentureLinkRecord, type VenturePnL as GoVenturePnL, type VentureRecord } from "@/mygo";
+import {
+  Ventures as VenturesApi,
+  type VentureLinkRecord,
+  type VenturePnL as GoVenturePnL,
+  type VentureRecord,
+  type VentureSnapshot,
+} from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuSeparator,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { Textarea } from "@/components/ui/textarea";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import { PaybackProgressBar, VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
-import type { CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
+import { VentureLinkDialog, type CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
+import {
+  listVentureSnapshots,
+  updateVentureRecord,
+  VentureArchiveDialog,
+  VentureFormDialog,
+  type VenturePreset,
+} from "@/components/yunshu/venture";
+import { generateDomainIdempotencyKey } from "@/components/yunshu/shared/form-utils";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
@@ -33,7 +54,7 @@ import {
   useVentures,
   VENTURE_KIND_LABEL,
   VENTURE_STATUS_META,
-  ventureActions,
+  type Venture,
   type VentureKind,
   type VentureLink,
   type VentureLinkRole,
@@ -42,13 +63,9 @@ import {
   type VentureSubjectKind,
 } from "@/lib/ventures";
 
-interface VentureStarterPreset {
+interface VentureStarterPreset extends VenturePreset {
   id: string;
-  name: string;
-  kind: VentureKind;
-  outputUnit: string;
   exampleCostNote: string;
-  notes: string;
 }
 
 const VENTURE_STARTER_PRESETS: VentureStarterPreset[] = [
@@ -79,7 +96,7 @@ const VENTURE_STARTER_PRESETS: VentureStarterPreset[] = [
 ];
 
 function adaptGoVenturePnl(
-  record: VentureRecord,
+  record: VentureRecord & { revision?: number },
   goPnl: GoVenturePnL | undefined,
   monthPnl: GoVenturePnL | undefined,
   rawLinks: VentureLinkRecord[] | undefined,
@@ -152,6 +169,7 @@ function adaptGoVenturePnl(
       revenue_target_minor: record.revenue_target_minor,
       notes: record.notes,
       created_at: record.created_at,
+      revision: record.revision ?? 1,
       output_unit: null,
       monthly_outputs: monthlyOutputs,
     },
@@ -183,7 +201,7 @@ function adaptGoVenturePnl(
 
 /**
  * 事业损益总览页：
- * - real 数据集直连 Go SQLite 绑定（Ventures.listVentures / Ventures.venturePnLAll）
+ * - real 数据集直连 Go SQLite 事务绑定（Ventures.*Record / LinkVentureSubject / UnlinkVentureSubject）
  * - demo 数据集展示固定演示事业与跨页分摊示例（由 App 顶栏统一标识「演示数据 · 非真实」）
  */
 export default function VenturesPage() {
@@ -199,13 +217,27 @@ export default function VenturesPage() {
   const [realLoading, setRealLoading] = useState(false);
   const [realError, setRealError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [createOpen, setCreateOpen] = useState(false);
+
+  const [formOpen, setFormOpen] = useState(false);
+  const [formMode, setFormMode] = useState<"create" | "edit">("create");
+  const [editingVenture, setEditingVenture] = useState<Venture | null>(null);
   const [createPreset, setCreatePreset] = useState<VentureStarterPreset | null>(null);
+  const [archivingVenture, setArchivingVenture] = useState<Venture | null>(null);
+  const [linkingVenture, setLinkingVenture] = useState<Venture | null>(null);
   const [liveStatus, setLiveStatus] = useState("");
 
   const openCreateDialog = (preset: VentureStarterPreset | null = null) => {
+    setFormMode("create");
+    setEditingVenture(null);
     setCreatePreset(preset);
-    setCreateOpen(true);
+    setFormOpen(true);
+  };
+
+  const openEditDialog = (venture: Venture) => {
+    setFormMode("edit");
+    setEditingVenture(venture);
+    setCreatePreset(null);
+    setFormOpen(true);
   };
 
   const loadRealVentures = useCallback(async () => {
@@ -213,12 +245,15 @@ export default function VenturesPage() {
     setRealError(null);
     try {
       const { from: monthFrom, to: monthTo } = monthDateRange(asOfMonth);
-      const [records, summary, monthSummary] = await Promise.all([
-        VenturesApi.listVentures(),
+      const [snapshots, summary, monthSummary] = await Promise.all([
+        listVentureSnapshots().catch(async (): Promise<VentureSnapshot[]> => {
+          const legacy = await VenturesApi.listVentures();
+          return (legacy ?? []).map((r) => ({ ...r, revision: 1, updated_at: null }));
+        }),
         VenturesApi.venturePnLAll("2000-01-01", asOfYmd),
         VenturesApi.venturePnLAll(monthFrom, monthTo),
       ]);
-      const list = records ?? [];
+      const list = snapshots ?? [];
       const linkLists = await Promise.all(
         list.map((r) => VenturesApi.listVentureLinks(r.venture_id).catch(() => [] as VentureLinkRecord[])),
       );
@@ -316,19 +351,19 @@ export default function VenturesPage() {
     const target = overview.items.find((i) => i.venture.venture_id === ventureId)?.venture;
     if (!target) return;
     if (nextStatus === "ended") {
-      await VenturesApi.archiveVenture(ventureId);
-    } else {
-      await VenturesApi.updateVenture({
-        venture_id: target.venture_id,
-        name: target.name,
-        kind: target.kind,
-        started_on: target.started_on,
-        ended_on: null,
-        status: nextStatus,
-        revenue_target_minor: target.revenue_target_minor,
-        notes: target.notes,
-      });
+      setArchivingVenture(target);
+      return;
     }
+    await updateVentureRecord(
+      ventureId,
+      {
+        idempotency_key: generateDomainIdempotencyKey("venture", "status"),
+        expected_revision: target.revision ?? 1,
+        status: nextStatus,
+        reason: `切换状态为 ${VENTURE_STATUS_META[nextStatus].label}`,
+      },
+      { isReal: true },
+    );
     invalidateRealVenturesCache();
     setLiveStatus(`已更新「${target.name}」状态为${VENTURE_STATUS_META[nextStatus].label}`);
     await loadRealVentures();
@@ -349,10 +384,6 @@ export default function VenturesPage() {
 
   return (
     <div className="flex flex-col gap-4" data-testid="ventures-page">
-      <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {liveStatus}
-      </div>
-
       {/* 精简页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <p className="text-xs text-muted-foreground">
@@ -360,10 +391,24 @@ export default function VenturesPage() {
             ? "读取本地 SQLite 事业与分摊记录（share_bp），独立核算投入与回报，不改动原有分类。"
             : "把订阅、设备摊销与账目按显式比例（share_bp）挂到具体事业，独立核算投入与回报。"}
         </p>
-        <Button type="button" size="sm" onClick={() => openCreateDialog(null)}>
+        <Button type="button" size="sm" onClick={() => openCreateDialog(null)} data-testid="ventures-create-btn">
           <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
           新建事业
         </Button>
+      </div>
+
+      {/* 常驻 aria-live 行内播报区 */}
+      <div aria-live="polite" aria-atomic="true" className={liveStatus ? undefined : "sr-only"}>
+        {liveStatus && (
+          <div
+            role="status"
+            data-testid="ventures-live-feedback"
+            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+          >
+            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+            <span>{liveStatus}</span>
+          </div>
+        )}
       </div>
 
       {isReal && realError && (
@@ -417,7 +462,14 @@ export default function VenturesPage() {
           <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="ventures-grid">
             <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
               {overview.items.map((pnl) => (
-                <VentureCard key={pnl.venture.venture_id} pnl={pnl} onOpen={() => setSelectedId(pnl.venture.venture_id)} />
+                <VentureCard
+                  key={pnl.venture.venture_id}
+                  pnl={pnl}
+                  onOpen={() => setSelectedId(pnl.venture.venture_id)}
+                  onEdit={() => openEditDialog(pnl.venture)}
+                  onLink={() => setLinkingVenture(pnl.venture)}
+                  onArchive={() => setArchivingVenture(pnl.venture)}
+                />
               ))}
             </div>
           </div>
@@ -432,26 +484,70 @@ export default function VenturesPage() {
         realMonthlyOutputs={selectedPnl ? realOutputsByVenture[selectedPnl.venture.venture_id] : undefined}
         onChangeStatus={isReal ? handleRealStatusChange : undefined}
         onRecordOutput={isReal ? handleRealRecordOutput : undefined}
+        onEditVenture={(v) => openEditDialog(v)}
+        onArchiveVenture={(v) => setArchivingVenture(v)}
         onRefresh={isReal ? loadRealVentures : undefined}
         onClose={() => setSelectedId(null)}
       />
-      <CreateVentureDialog
-        open={createOpen}
+
+      <VentureFormDialog
+        mode={formMode}
+        open={formOpen}
         isReal={isReal}
+        venture={editingVenture}
         preset={createPreset}
         onClose={() => {
-          setCreateOpen(false);
+          setFormOpen(false);
           setCreatePreset(null);
         }}
-        onCreated={async (id, name) => {
-          setLiveStatus(`已创建事业「${name}」`);
+        onSuccess={async (res, summary) => {
+          setLiveStatus(summary);
           if (isReal) {
             invalidateRealVenturesCache();
             await loadRealVentures();
           }
-          setSelectedId(id);
+          if (formMode === "create") {
+            setSelectedId(res.venture_id);
+          }
         }}
+        onRefreshRequested={isReal ? () => void loadRealVentures() : undefined}
       />
+
+      <VentureArchiveDialog
+        open={archivingVenture != null}
+        venture={archivingVenture}
+        isReal={isReal}
+        onClose={() => setArchivingVenture(null)}
+        onArchived={async (_res, summary) => {
+          setLiveStatus(summary);
+          if (isReal) {
+            invalidateRealVenturesCache();
+            await loadRealVentures();
+          }
+        }}
+        onRefreshRequested={isReal ? () => void loadRealVentures() : undefined}
+      />
+
+      {linkingVenture && (
+        <VentureLinkDialog
+          open={linkingVenture != null}
+          onClose={() => setLinkingVenture(null)}
+          ventureId={linkingVenture.venture_id}
+          ventureName={linkingVenture.name}
+          ventureRevision={linkingVenture.revision}
+          asOfYmd={asOfYmd}
+          isRealMode={isReal}
+          allVentureLinks={allVentureLinksForValidation}
+          onSuccess={async () => {
+            if (isReal) {
+              invalidateRealVenturesCache();
+              await loadRealVentures();
+            }
+          }}
+          onAnnounce={setLiveStatus}
+          onRefreshRequested={isReal ? () => void loadRealVentures() : undefined}
+        />
+      )}
     </div>
   );
 }
@@ -537,9 +633,26 @@ function VenturesEmptyGuide({
   );
 }
 
-function VentureCard({ pnl, onOpen }: { pnl: VenturePnl; onOpen: () => void }) {
+/**
+ * 事业卡：外层使用语义 <article>，左侧独立 <button data-testid="venture-card-*"> 触发详情抽屉，
+ * 右侧同级键盘可达操作菜单（编辑 / 挂账 / 归档），保证零嵌套按钮且焦点可精确回收。
+ */
+function VentureCard({
+  pnl,
+  onOpen,
+  onEdit,
+  onLink,
+  onArchive,
+}: {
+  pnl: VenturePnl;
+  onOpen: () => void;
+  onEdit: () => void;
+  onLink: () => void;
+  onArchive: () => void;
+}) {
   const { venture } = pnl;
   const statusMeta = VENTURE_STATUS_META[venture.status];
+  const isEnded = venture.status === "ended";
   const costLinkCount = pnl.links.filter((l) => l.role !== "revenue").length;
   const shareSummary = pnl.cost_share_range
     ? pnl.cost_share_range.min_bp === pnl.cost_share_range.max_bp
@@ -548,15 +661,15 @@ function VentureCard({ pnl, onOpen }: { pnl: VenturePnl; onOpen: () => void }) {
     : "尚未挂载成本";
 
   return (
-    <button
-      type="button"
-      onClick={onOpen}
-      data-testid={`venture-card-${venture.venture_id}`}
-      className="flex h-full w-full flex-col gap-4 border-r border-b border-border p-4 text-left transition-colors hover:bg-muted/40 focus-visible:z-10 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-      aria-label={`查看事业「${venture.name}」损益详情`}
-    >
-      <div className="flex w-full items-start justify-between gap-2">
-        <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
+    <article className="group flex h-full flex-col border-r border-b border-border transition-colors hover:bg-muted/40">
+      <div className="flex items-start justify-between gap-2 px-4 pt-4">
+        <button
+          type="button"
+          onClick={onOpen}
+          data-testid={`venture-card-${venture.venture_id}`}
+          aria-label={`查看事业「${venture.name}」损益详情`}
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+        >
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
             <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           </span>
@@ -566,258 +679,134 @@ function VentureCard({ pnl, onOpen }: { pnl: VenturePnl; onOpen: () => void }) {
               {VENTURE_KIND_LABEL[venture.kind]} · 始于 {venture.started_on}
             </span>
           </span>
+        </button>
+
+        <div className="flex shrink-0 items-center gap-1">
+          <Badge
+            variant="outline"
+            className={cn(
+              "shrink-0 rounded-full",
+              statusMeta.tone === "positive" && "border-positive/30 bg-positive-bg text-positive",
+              statusMeta.tone === "warning" && "border-warning/30 bg-[var(--state-warning-bg)] text-warning",
+              statusMeta.tone === "neutral" && "bg-muted text-muted-foreground",
+            )}
+          >
+            {statusMeta.label}
+          </Badge>
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                aria-label={`操作事业 ${venture.name}`}
+                data-testid={`venture-card-actions-${venture.venture_id}`}
+              >
+                <Ellipsis className="size-4" aria-hidden="true" />
+              </Button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuItem
+                data-testid={`venture-card-detail-${venture.venture_id}`}
+                onSelect={onOpen}
+              >
+                <ChevronRight className="size-3.5" aria-hidden="true" />
+                查看损益详情
+              </DropdownMenuItem>
+              {!isEnded && (
+                <>
+                  <DropdownMenuItem
+                    data-testid={`venture-card-edit-${venture.venture_id}`}
+                    onSelect={onEdit}
+                  >
+                    <PenLine className="size-3.5" aria-hidden="true" />
+                    编辑事业
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid={`venture-card-link-${venture.venture_id}`}
+                    onSelect={onLink}
+                  >
+                    <Link2 className="size-3.5" aria-hidden="true" />
+                    挂载账目 / 订阅
+                  </DropdownMenuItem>
+                  <DropdownMenuSeparator />
+                  <DropdownMenuItem
+                    variant="destructive"
+                    data-testid={`venture-card-archive-${venture.venture_id}`}
+                    onSelect={onArchive}
+                  >
+                    <Archive className="size-3.5" aria-hidden="true" />
+                    归档事业
+                  </DropdownMenuItem>
+                </>
+              )}
+            </DropdownMenuContent>
+          </DropdownMenu>
         </div>
-        <Badge
-          variant="outline"
-          className={cn(
-            "shrink-0 rounded-full",
-            statusMeta.tone === "positive" && "border-positive/30 bg-positive-bg text-positive",
-            statusMeta.tone === "warning" && "border-warning/30 bg-[var(--state-warning-bg)] text-warning",
-            statusMeta.tone === "neutral" && "bg-muted text-muted-foreground",
-          )}
-        >
-          {statusMeta.label}
-        </Badge>
       </div>
 
-      {/* 累计净收益（正绿负红 + 方向图标） */}
-      <div className="flex w-full flex-col gap-1">
-        <span className="text-xs text-muted-foreground">累计净收益</span>
-        <div
-          className={cn(
-            "num flex items-center gap-1.5 text-xl leading-none font-semibold tracking-tight",
-            pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
-          )}
-        >
-          {pnl.total_net_minor >= 0 ? (
-            <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          ) : (
-            <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-          )}
-          {money(pnl.total_net_minor, "CNY", { sign: true })}
-        </div>
-      </div>
-
-      {/* 回本进度条：含 100% 基准线、超额不同色阶及「已回本 / 还差 ¥X」 */}
-      <div className="w-full">
-        <PaybackProgressBar pnl={pnl} ventureName={venture.name} compact />
-      </div>
-
-      {/* 本月收入 / 本月成本 */}
-      <div className="grid w-full grid-cols-2 gap-2 rounded-lg border p-2.5 text-xs">
-        <div className="flex flex-col gap-0.5">
-          <span className="flex items-center gap-1 text-muted-foreground">
-            <ArrowUpRight className="size-3 text-positive" aria-hidden="true" />
-            本月收入（{pnl.as_of_month.slice(5)}月）
-          </span>
-          <span className="num text-sm font-semibold text-positive">+{money(pnl.month_revenue_minor)}</span>
-        </div>
-        <div className="flex flex-col gap-0.5 border-l pl-2.5">
-          <span className="flex items-center gap-1 text-muted-foreground">
-            <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
-            本月成本
-          </span>
-          <span className="num text-sm font-semibold text-negative">−{money(pnl.month_cost_minor)}</span>
-        </div>
-      </div>
-
-      {/* 分摊透明度 + 单位经济诚实性 */}
-      <div className="mt-auto flex w-full flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
-        <div className="flex items-center justify-between gap-2">
-          <span className="num">{shareSummary}</span>
-          <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
-            明细
-            <ChevronRight className="size-3.5" aria-hidden="true" />
-          </span>
-        </div>
-        <p className="num text-[11px]">
-          {pnl.current_output_count != null && pnl.unit_cost_minor != null
-            ? `本月 ${pnl.current_output_count} ${venture.output_unit ?? "期"} · 单期成本 ${money(pnl.unit_cost_minor)}`
-            : "未记录产出数，无法计算单期成本"}
-        </p>
-      </div>
-    </button>
-  );
-}
-
-function CreateVentureDialog({
-  open,
-  isReal,
-  preset,
-  onClose,
-  onCreated,
-}: {
-  open: boolean;
-  isReal: boolean;
-  preset: VentureStarterPreset | null;
-  onClose: () => void;
-  onCreated: (ventureId: string, name: string) => void | Promise<void>;
-}) {
-  const [name, setName] = useState("");
-  const [kind, setKind] = useState<VentureKind>("content");
-  const [startedOn, setStartedOn] = useState("2026-11-01");
-  const [targetYuan, setTargetYuan] = useState("");
-  const [outputUnit, setOutputUnit] = useState("期视频");
-  const [notes, setNotes] = useState("");
-  const [error, setError] = useState<string | null>(null);
-  const [submitting, setSubmitting] = useState(false);
-
-  useEffect(() => {
-    if (!open) return;
-    if (preset) {
-      setName(preset.name);
-      setKind(preset.kind);
-      setOutputUnit(preset.outputUnit);
-      setNotes(preset.notes);
-    } else {
-      setName("");
-      setKind("content");
-      setOutputUnit("期视频");
-      setNotes("");
-    }
-    setTargetYuan("");
-    setError(null);
-  }, [open, preset]);
-
-  const submit = async () => {
-    if (!name.trim()) {
-      setError("请填写事业名称，例如「视频创作」或「接私活」");
-      return;
-    }
-    const targetMinor = targetYuan.trim() ? Math.round(Number(targetYuan) * 100) : null;
-    if (targetMinor != null && (!Number.isFinite(targetMinor) || targetMinor <= 0)) {
-      setError("目标收入需要是大于 0 的数字，或留空");
-      return;
-    }
-    setSubmitting(true);
-    setError(null);
-    try {
-      let createdId: string;
-      const trimmed = name.trim();
-      if (isReal) {
-        const rec = await VenturesApi.createVenture({
-          name: trimmed,
-          kind,
-          started_on: startedOn || "2026-11-01",
-          ended_on: null,
-          status: "active",
-          revenue_target_minor: targetMinor,
-          notes: notes.trim() || null,
-        });
-        createdId = rec.venture_id;
-      } else {
-        const created = ventureActions.createVenture({
-          name: trimmed,
-          kind,
-          started_on: startedOn || "2026-11-01",
-          revenue_target_minor: targetMinor,
-          output_unit: outputUnit.trim() || null,
-          notes: notes.trim() || null,
-        });
-        createdId = created.venture_id;
-      }
-      setName("");
-      setTargetYuan("");
-      setNotes("");
-      onClose();
-      await onCreated(createdId, trimmed);
-    } catch (e) {
-      setError(formatUserError(e, "创建事业").inlineText);
-    } finally {
-      setSubmitting(false);
-    }
-  };
-
-  return (
-    <Dialog open={open} onOpenChange={(next) => !next && onClose()}>
-      <DialogContent size="md" preventOutsideClose={submitting} data-testid="create-venture-dialog">
-        <DialogHeader>
-          <DialogTitle>新建事业</DialogTitle>
-          <DialogDescription>
-            事业是独立的横切维度，创建后可以把 B站大会员、设备摊销与账目按显式比例挂进来核算损益。
-          </DialogDescription>
-        </DialogHeader>
-        <div className="flex flex-col gap-3">
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            事业名称
-            <Input
-              value={name}
-              onChange={(e) => setName(e.target.value)}
-              placeholder="例如：视频创作、小说连载、独立开发"
-              className="h-8 text-sm"
-            />
-          </label>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-              类型
-              <Select value={kind} onValueChange={(v) => setKind(v as VentureKind)}>
-                <SelectTrigger className="w-full" size="sm">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="content">内容创作</SelectItem>
-                  <SelectItem value="service">服务咨询</SelectItem>
-                  <SelectItem value="product">产品开发</SelectItem>
-                  <SelectItem value="other">其他事业</SelectItem>
-                </SelectContent>
-              </Select>
-            </label>
-            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-              开始日期
-              <Input
-                type="date"
-                value={startedOn}
-                onChange={(e) => setStartedOn(e.target.value)}
-                className="num h-8 text-sm"
-              />
-            </label>
+      {/* 卡片主体区：点击同样打开详情抽屉 */}
+      <div
+        onClick={onOpen}
+        className="flex flex-1 cursor-pointer flex-col gap-4 p-4 pt-3"
+      >
+        {/* 累计净收益（正绿负红 + 方向图标） */}
+        <div className="flex w-full flex-col gap-1">
+          <span className="text-xs text-muted-foreground">累计净收益</span>
+          <div
+            className={cn(
+              "num flex items-center gap-1.5 text-xl leading-none font-semibold tracking-tight",
+              pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
+            )}
+          >
+            {pnl.total_net_minor >= 0 ? (
+              <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            ) : (
+              <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            )}
+            {money(pnl.total_net_minor, "CNY", { sign: true })}
           </div>
-          <div className="grid grid-cols-2 gap-3">
-            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-              目标收入（元，可选）
-              <Input
-                type="number"
-                min={0}
-                value={targetYuan}
-                onChange={(e) => setTargetYuan(e.target.value)}
-                placeholder="不设可留空"
-                className="num h-8 text-sm"
-              />
-            </label>
-            <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-              产出单位（可选）
-              <Input
-                value={outputUnit}
-                onChange={(e) => setOutputUnit(e.target.value)}
-                placeholder="期视频 / 章 / 单"
-                className="h-8 text-sm"
-              />
-            </label>
-          </div>
-          <label className="flex flex-col gap-1 text-xs text-muted-foreground">
-            备注（可选）
-            <Textarea
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="说明这个事业的主要投入与收入来源"
-              className="min-h-16 text-sm"
-            />
-          </label>
-          {error && (
-            <p className="text-xs text-negative" role="alert">
-              {error}
-            </p>
-          )}
         </div>
-        <DialogFooter>
-          <Button type="button" variant="outline" onClick={onClose} disabled={submitting}>
-            取消
-          </Button>
-          <Button type="button" onClick={() => void submit()} disabled={submitting}>
-            {submitting ? "创建中…" : "创建并打开"}
-          </Button>
-        </DialogFooter>
-      </DialogContent>
-    </Dialog>
+
+        {/* 回本进度条 */}
+        <div className="w-full">
+          <PaybackProgressBar pnl={pnl} ventureName={venture.name} compact />
+        </div>
+
+        {/* 本月收入 / 本月成本 */}
+        <div className="grid w-full grid-cols-2 gap-2 rounded-lg border p-2.5 text-xs">
+          <div className="flex flex-col gap-0.5">
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <ArrowUpRight className="size-3 text-positive" aria-hidden="true" />
+              本月收入（{pnl.as_of_month.slice(5)}月）
+            </span>
+            <span className="num text-sm font-semibold text-positive">+{money(pnl.month_revenue_minor)}</span>
+          </div>
+          <div className="flex flex-col gap-0.5 border-l pl-2.5">
+            <span className="flex items-center gap-1 text-muted-foreground">
+              <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
+              本月成本
+            </span>
+            <span className="num text-sm font-semibold text-negative">−{money(pnl.month_cost_minor)}</span>
+          </div>
+        </div>
+
+        {/* 分摊透明度 + 单位经济诚实性 */}
+        <div className="mt-auto flex w-full flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
+          <div className="flex items-center justify-between gap-2">
+            <span className="num">{shareSummary}</span>
+            <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
+              明细
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            </span>
+          </div>
+          <p className="num text-[11px]">
+            {pnl.current_output_count != null && pnl.unit_cost_minor != null
+              ? `本月 ${pnl.current_output_count} ${venture.output_unit ?? "期"} · 单期成本 ${money(pnl.unit_cost_minor)}`
+              : "未记录产出数，无法计算单期成本"}
+          </p>
+        </div>
+      </div>
+    </article>
   );
 }

@@ -70,7 +70,7 @@ const SUBTITLE: Record<Route, string> = {
   balance: "净值、负债与四项健康指标",
   shock: "收入中断、一次性支出与固定成本上涨下的现金流跑道（只读）",
   subs: "一切按周期扣的钱：开始 → 当前周期 → 下次扣费 → 结束",
-  settings: "同步 · 外观 · 来源 · 归类规则 · 确认历史 · 口径",
+  settings: "同步 · 外观 · 账户 · 来源 · 归类规则 · 确认历史 · 口径",
 };
 const ROUTES = new Set<string>(Object.keys(TITLE));
 
