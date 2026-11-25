@@ -779,7 +779,7 @@ func handleSubscriptionsList(ctx context.Context, s *Server, rawArgs json.RawMes
 		return s.errorToolResult(asOf, "subscriptions.list", formula, err)
 	}
 
-	res, err := s.app.ListSubscriptions(ctx, app.SubscriptionQuery{
+	res, err := s.app.QuerySubscriptions(ctx, app.SubscriptionQuery{
 		Status:       args.Status,
 		RenewsBefore: args.RenewsBefore,
 		Merchant:     args.Merchant,

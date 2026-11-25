@@ -13,7 +13,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { SYSTEM_CATEGORIES, UNCATEGORIZED_VALUE } from "./entry-service";
+import { useWorkspace } from "@/lib/go";
+import { resolveCategoryIcon, useCategories } from "@/lib/categories";
+import { UNCATEGORIZED_VALUE } from "./entry-service";
 
 export interface PendingBatchBarProps {
   selectedRows: EntryRow[];
@@ -40,8 +42,11 @@ export function PendingBatchBar({
   onBatchExclude,
   onClearSelection,
 }: PendingBatchBarProps) {
+  const { info } = useWorkspace();
+  const { activeCategories } = useCategories(info?.dataset);
+  const expenseCategories = activeCategories.filter((c) => c.kind === "expense");
   const [catOpen, setCatOpen] = useState(false);
-  const [catValue, setCatValue] = useState(SYSTEM_CATEGORIES[1]?.id ?? "cat_food");
+  const [catValue, setCatValue] = useState(expenseCategories[1]?.category_id ?? "cat_food");
   const [excludeOpen, setExcludeOpen] = useState(false);
   const catSelectId = useId();
 
@@ -152,10 +157,10 @@ export function PendingBatchBar({
                     <span>未归类</span>
                   </span>
                 </SelectItem>
-                {SYSTEM_CATEGORIES.map((c) => {
-                  const Icon = c.icon;
+                {expenseCategories.map((c) => {
+                  const Icon = resolveCategoryIcon(c.category_id, c.icon_key);
                   return (
-                    <SelectItem key={c.id} value={c.id} className="text-sm">
+                    <SelectItem key={c.category_id} value={c.category_id} className="text-sm">
                       <span className="inline-flex items-center gap-2">
                         <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
                         <span>{c.name}</span>

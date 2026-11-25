@@ -28,6 +28,11 @@ import type { EntryRow, WriteRequest, WriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
 import { ICONS } from "@/lib/icons";
+import {
+  categoryCompatibleWithDirection,
+  resolveCategoryIcon,
+  useCategories,
+} from "@/lib/categories";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -63,7 +68,6 @@ import {
   parseYuanToMinor,
   resolveAccountIdFromName,
   resolveAccountNameFromId,
-  SYSTEM_CATEGORIES,
   todayInShanghai,
   UNCATEGORIZED_VALUE,
   updateEntry,
@@ -131,29 +135,12 @@ const DIRECTION_ITEMS: {
   { value: "transfer", label: "转账", icon: ArrowLeftRight, activeIconClass: "text-foreground" },
 ];
 
-const CATEGORY_GRID_ITEMS: { id: string; name: string; icon: LucideIcon }[] = [
-  { id: UNCATEGORIZED_VALUE, name: "未归类", icon: ICONS.category.uncategorized },
-  ...SYSTEM_CATEGORIES.map((cat) => ({ id: cat.id, name: cat.name, icon: cat.icon })),
-];
-
-const VALID_CATEGORY_IDS = new Set(SYSTEM_CATEGORIES.map((c) => c.id));
-
-function offsetYmd(baseYmd: string, deltaDays: number): string {
-  const [y, m, d] = baseYmd.split("-").map(Number);
-  if (!y || !m || !d) return baseYmd;
-  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
-  const yy = dt.getUTCFullYear();
-  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
-  const dd = String(dt.getUTCDate()).padStart(2, "0");
-  return `${yy}-${mm}-${dd}`;
-}
-
-function buildMerchantCategoryMap(rows: EntryRow[]): Map<string, string> {
+function buildMerchantCategoryMap(rows: EntryRow[], validCategoryIds: Set<string>): Map<string, string> {
   const counts = new Map<string, Map<string, number>>();
   for (const row of rows) {
     const name = (row.merchant_name ?? "").trim();
     const catId = row.category_id;
-    if (!name || !catId || !VALID_CATEGORY_IDS.has(catId)) continue;
+    if (!name || !catId || !validCategoryIds.has(catId)) continue;
     let bucket = counts.get(name);
     if (!bucket) {
       bucket = new Map<string, number>();
@@ -174,6 +161,16 @@ function buildMerchantCategoryMap(rows: EntryRow[]): Map<string, string> {
     if (bestCat) topMap.set(name, bestCat);
   }
   return topMap;
+}
+
+function offsetYmd(baseYmd: string, deltaDays: number): string {
+  const [y, m, d] = baseYmd.split("-").map(Number);
+  if (!y || !m || !d) return baseYmd;
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  const yy = dt.getUTCFullYear();
+  const mm = String(dt.getUTCMonth() + 1).padStart(2, "0");
+  const dd = String(dt.getUTCDate()).padStart(2, "0");
+  return `${yy}-${mm}-${dd}`;
 }
 
 /**
@@ -197,6 +194,7 @@ export function EntryFormDialog({
   initialCategoryId,
 }: EntryFormDialogProps) {
   const { info } = useWorkspace();
+  const { activeCategories, categories: allManagedCategories } = useCategories(info?.dataset);
   const idPrefix = useId();
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -205,10 +203,17 @@ export function EntryFormDialog({
   const directionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const categoryRefs = useRef<(HTMLButtonElement | null)[]>([]);
 
+  const validCategoryIds = useMemo(
+    () => new Set(activeCategories.map((c) => c.category_id)),
+    [activeCategories],
+  );
   const accountOptions = useMemo(() => deriveAccountOptions(existingRows), [existingRows]);
   const topMerchants = useMemo(() => deriveTopMerchants(existingRows, 20), [existingRows]);
   const quickMerchants = useMemo(() => topMerchants.slice(0, 5), [topMerchants]);
-  const merchantCategoryMap = useMemo(() => buildMerchantCategoryMap(existingRows), [existingRows]);
+  const merchantCategoryMap = useMemo(
+    () => buildMerchantCategoryMap(existingRows, validCategoryIds),
+    [existingRows, validCategoryIds],
+  );
 
   const todayYmd = todayInShanghai();
   const yesterdayYmd = offsetYmd(todayYmd, -1);
@@ -309,7 +314,7 @@ export function EntryFormDialog({
 
         if (initialCategoryId !== undefined) {
           prefillCat =
-            initialCategoryId && VALID_CATEGORY_IDS.has(initialCategoryId)
+            initialCategoryId && validCategoryIds.has(initialCategoryId)
               ? initialCategoryId
               : UNCATEGORIZED_VALUE;
           picked = true;
@@ -354,6 +359,7 @@ export function EntryFormDialog({
     initialDate,
     initialCategoryId,
     merchantCategoryMap,
+    validCategoryIds,
   ]);
 
   const resolvedCategoryId = categoryValue === UNCATEGORIZED_VALUE ? null : categoryValue;
@@ -361,7 +367,23 @@ export function EntryFormDialog({
     accountValue === DEFAULT_ACCOUNT_SELECT || accountValue === KEEP_CURRENT_ACCOUNT_SELECT ? "" : accountValue;
   const hasCustomCurrentAccount =
     mode === "edit" && Boolean(entry?.account_name?.trim()) && !resolveAccountIdFromName(entry?.account_name ?? "");
-  const isCategoryDisabled = direction === "income" || direction === "transfer";
+
+  const eligibleCategories = useMemo(
+    () => activeCategories.filter((c) => categoryCompatibleWithDirection(c.kind, direction)),
+    [activeCategories, direction],
+  );
+  const categoryGridItems = useMemo(
+    () => [
+      { id: UNCATEGORIZED_VALUE, name: "未归类", icon: ICONS.category.uncategorized },
+      ...eligibleCategories.map((cat) => ({
+        id: cat.category_id,
+        name: cat.name,
+        icon: resolveCategoryIcon(cat.category_id, cat.icon_key),
+      })),
+    ],
+    [eligibleCategories],
+  );
+  const isCategoryDisabled = eligibleCategories.length === 0;
 
   const parsedAmount = useMemo(() => parseYuanToMinor(amountInput), [amountInput]);
 
@@ -463,10 +485,10 @@ export function EntryFormDialog({
     } else if (merchant.trim().length > 120) {
       errors.merchant = "商户名称不能超过 120 个字符";
     }
-    if (resolvedCategoryId && direction !== "expense" && direction !== "refund") {
-      const cat = SYSTEM_CATEGORIES.find((c) => c.id === resolvedCategoryId);
-      if (cat && cat.kind !== direction) {
-        errors.direction = `当前所选分类「${cat.name}」属于支出类，请清空分类或调整交易方向`;
+    if (resolvedCategoryId) {
+      const cat = allManagedCategories.find((c) => c.category_id === resolvedCategoryId);
+      if (cat && !categoryCompatibleWithDirection(cat.kind, direction)) {
+        errors.direction = `当前所选分类「${cat.name}」与「${directionLabel(direction)}」方向不匹配，请清空分类或调整交易方向`;
       }
     }
     if (mode === "edit" && entry && diffs.length === 0 && Object.keys(errors).length === 0) {
@@ -486,9 +508,12 @@ export function EntryFormDialog({
   const selectDirection = (nextDir: EntryDirection) => {
     setDirection(nextDir);
     resetIdempotency();
-    if (nextDir !== "expense" && nextDir !== "refund" && categoryValue !== UNCATEGORIZED_VALUE) {
-      setCategoryValue(UNCATEGORIZED_VALUE);
-      setCategoryAutoSuggested(false);
+    if (categoryValue !== UNCATEGORIZED_VALUE) {
+      const curCat = allManagedCategories.find((c) => c.category_id === categoryValue);
+      if (!curCat || !categoryCompatibleWithDirection(curCat.kind, nextDir)) {
+        setCategoryValue(UNCATEGORIZED_VALUE);
+        setCategoryAutoSuggested(false);
+      }
     }
     if (fieldErrors.direction || fieldErrors.general) {
       setFieldErrors((prev) => ({ ...prev, direction: undefined, general: undefined }));
@@ -529,7 +554,7 @@ export function EntryFormDialog({
 
   const handleCategoryKeyDown = (idx: number, e: KeyboardEvent<HTMLButtonElement>) => {
     if (busy || isCategoryDisabled) return;
-    const total = CATEGORY_GRID_ITEMS.length;
+    const total = categoryGridItems.length;
     let nextIdx = -1;
     if (e.key === "ArrowRight" || e.key === "ArrowDown") {
       nextIdx = (idx + 1) % total;
@@ -541,7 +566,7 @@ export function EntryFormDialog({
       nextIdx = total - 1;
     }
     if (nextIdx !== -1) {
-      const target = CATEGORY_GRID_ITEMS[nextIdx];
+      const target = categoryGridItems[nextIdx];
       if (!target) return;
       e.preventDefault();
       selectCategory(target.id);
@@ -1072,7 +1097,7 @@ export function EntryFormDialog({
                 </span>
                 <span className="text-[11px] text-muted-foreground">
                   {isCategoryDisabled
-                    ? `${directionLabel(direction)}类账目默认记为未归类`
+                    ? `暂无${directionLabel(direction)}类分类，可在「分类 → 分类管理」新建`
                     : categoryAutoSuggested
                       ? "已按常用商户自动推荐"
                       : "点选或方向键切换"}
@@ -1088,7 +1113,7 @@ export function EntryFormDialog({
                   isCategoryDisabled && "opacity-55",
                 )}
               >
-                {CATEGORY_GRID_ITEMS.map((cat, idx) => {
+                {categoryGridItems.map((cat, idx) => {
                   const Icon = cat.icon;
                   const selected = categoryValue === cat.id;
                   return (

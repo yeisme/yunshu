@@ -260,10 +260,10 @@ func (a *App) ListAuditEvents(ctx context.Context, limit int) ([]AuditEntry, err
 // VerifyAuditChain checks the entire audit_events log in rowid order:
 //  1. Chain head has empty prev_event_hash.
 //  2. Every subsequent event's prev_event_hash matches the prior event's event_hash.
-//  3. Every app-layer event ("entry.*", "subscription.*", "goal.*", "venture.*", "account.*")
+//  3. Every app-layer event ("entry.*", "category.*", "subscription.*", "goal.*", "venture.*", "account.*")
 //     reproduces its exact SHA-256 event_hash.
 func isAppAuditAction(action string) bool {
-	for _, prefix := range []string{"entry.", "subscription.", "goal.", "venture.", "account."} {
+	for _, prefix := range []string{"entry.", "category.", "subscription.", "goal.", "venture.", "account."} {
 		if strings.HasPrefix(action, prefix) {
 			return true
 		}

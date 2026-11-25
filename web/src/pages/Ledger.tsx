@@ -12,6 +12,7 @@ import {
   ReceiptText,
   RefreshCw,
   Store,
+  Tags,
   Wallet,
   X,
 } from "lucide-react";
@@ -411,6 +412,18 @@ export default function LedgerPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b pb-3">
         <span className="text-xs text-muted-foreground">待确认账目不计入合计；支持手动记账、编辑/作废与待确认批量处理。</span>
         <div className="flex items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              location.hash = "/categories";
+            }}
+            data-testid="ledger-open-categories-btn"
+          >
+            <Tags className="size-4" aria-hidden="true" />
+            分类分析
+          </Button>
           <Button
             type="button"
             size="sm"

@@ -15,6 +15,7 @@ import {
   Settings2,
   ShieldAlert,
   Sun,
+  Tags,
   Target,
   WifiOff,
   type LucideIcon,
@@ -43,13 +44,15 @@ const VenturesPage = lazy(() => import("@/pages/Ventures"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
 const ShockRunwayPage = lazy(() => import("@/pages/ShockRunway"));
 const LedgerPage = lazy(() => import("@/pages/Ledger"));
+const CategoriesPage = lazy(() => import("@/pages/Categories"));
 const SubsPage = lazy(() => import("@/pages/Subs"));
 const SettingsPage = lazy(() => import("@/pages/Settings"));
 
-type Route = "today" | "ledger" | "goals" | "ventures" | "balance" | "shock" | "subs" | "settings";
+type Route = "today" | "ledger" | "categories" | "goals" | "ventures" | "balance" | "shock" | "subs" | "settings";
 const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
   { route: "today", label: "今日", icon: Sun, group: "钱" },
   { route: "ledger", label: "账本", icon: ReceiptText, group: "钱" },
+  { route: "categories", label: "分类", icon: Tags, group: "钱" },
   { route: "goals", label: "目标", icon: Target, group: "规划" },
   { route: "ventures", label: "事业", icon: Briefcase, group: "规划" },
   { route: "balance", label: "资产负债", icon: Scale, group: "规划" },
@@ -57,10 +60,11 @@ const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = 
   { route: "subs", label: "订阅", icon: Repeat, group: "生活" },
   { route: "settings", label: "设置", icon: Settings2, group: "生活" },
 ];
-const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", goals: "目标", ventures: "事业", balance: "资产负债", shock: "压力测试", subs: "订阅", settings: "设置" };
+const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", categories: "分类", goals: "目标", ventures: "事业", balance: "资产负债", shock: "压力测试", subs: "订阅", settings: "设置" };
 const SUBTITLE: Record<Route, string> = {
   today: "本月到现在为止 · 只算已确认",
   ledger: "每一笔都能回答「算不算」",
+  categories: "多维分类图表分析、分类体系管理与归类规则",
   goals: "目标倒推每月要存多少",
   ventures: "投入与回报的因果账 · 分摊比例显式可见",
   balance: "净值、负债与四项健康指标",
@@ -492,6 +496,7 @@ export default function App() {
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
             {route === "today" && <TodayPage />}
             {route === "ledger" && <LedgerPage />}
+            {route === "categories" && <CategoriesPage />}
             {route === "goals" && <GoalsPage />}
             {route === "ventures" && <VenturesPage />}
             {route === "balance" && <AssetsPage />}

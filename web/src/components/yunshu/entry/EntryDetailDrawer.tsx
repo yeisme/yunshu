@@ -24,6 +24,11 @@ import {
 import type { EntryRow, WriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { recognizeBrand } from "@/lib/brands";
+import {
+  categoryCompatibleWithDirection,
+  resolveCategoryIcon,
+  useCategories,
+} from "@/lib/categories";
 import { mmdd, money, moneyCompact, PENDING_REASON, percent, timeHM } from "@/lib/format";
 import { deriveEntryAnalytics } from "@/lib/derive/entry-analytics";
 import { cn } from "@/lib/utils";
@@ -51,7 +56,6 @@ import {
   generateIdempotencyKey,
   getPreviewEntryMeta,
   parseEntryApiError,
-  SYSTEM_CATEGORIES,
   UNCATEGORIZED_VALUE,
   updateEntry,
 } from "./entry-service";
@@ -130,6 +134,7 @@ export function EntryDetailDrawer({
   onGoToLedger,
 }: EntryDetailDrawerProps) {
   const { info } = useWorkspace();
+  const { activeCategories } = useCategories(info?.dataset);
   const [inlineBusy, setInlineBusy] = useState<"confirm" | "category" | null>(null);
   const [inlineFeedback, setInlineFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
 
@@ -161,8 +166,14 @@ export function EntryDetailDrawer({
   const isVoided = liveRow?.status === "voided";
   const isPending = liveRow?.status === "pending";
   const canMutateInline = Boolean(liveRow && !isVoided && onMutated);
-  const canReclassify =
-    canMutateInline && (liveRow?.direction === "expense" || liveRow?.direction === "refund");
+  const eligibleCategories = useMemo(
+    () =>
+      liveRow
+        ? activeCategories.filter((c) => categoryCompatibleWithDirection(c.kind, liveRow.direction))
+        : [],
+    [activeCategories, liveRow],
+  );
+  const canReclassify = canMutateInline && eligibleCategories.length > 0;
 
   const handleConfirmSingle = async () => {
     if (!liveRow || !isPending || inlineBusy) return;
@@ -444,10 +455,10 @@ export function EntryDetailDrawer({
                     <SelectItem value={UNCATEGORIZED_VALUE} className="text-xs">
                       未归类
                     </SelectItem>
-                    {SYSTEM_CATEGORIES.map((cat) => {
-                      const OptionIcon = cat.icon;
+                    {eligibleCategories.map((cat) => {
+                      const OptionIcon = resolveCategoryIcon(cat.category_id, cat.icon_key);
                       return (
-                        <SelectItem key={cat.id} value={cat.id} className="text-xs">
+                        <SelectItem key={cat.category_id} value={cat.category_id} className="text-xs">
                           <span className="inline-flex items-center gap-1.5">
                             <OptionIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
                             <span>{cat.name}</span>

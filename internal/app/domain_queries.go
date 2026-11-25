@@ -523,7 +523,7 @@ func validSubscriptionStatus(s string) bool {
 
 // ListSubscriptions queries persisted subscriptions with exact instant renewal
 // filtering, nullable unknown prices (nil != 0), and keyset cursor pagination.
-func (a *App) ListSubscriptions(ctx context.Context, q SubscriptionQuery) (SubscriptionQueryResult, error) {
+func (a *App) QuerySubscriptions(ctx context.Context, q SubscriptionQuery) (SubscriptionQueryResult, error) {
 	if err := a.requireStore(); err != nil {
 		return SubscriptionQueryResult{}, err
 	}
@@ -1339,7 +1339,7 @@ func (a *App) buildSubscriptionReport(ctx context.Context, snap *ReportSnapshot)
 	snap.Formula = "subs-v1"
 	snap.DataScope = fmt.Sprintf("report=subscription; period=%s", snap.Period)
 
-	res, err := a.ListSubscriptions(ctx, SubscriptionQuery{PageSize: MaxPageSize})
+	res, err := a.QuerySubscriptions(ctx, SubscriptionQuery{PageSize: MaxPageSize})
 	if err != nil {
 		return err
 	}

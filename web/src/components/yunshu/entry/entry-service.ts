@@ -8,6 +8,10 @@ import {
 } from "@/mygo";
 import { isPreview } from "@/lib/mygo-preview";
 import { ICONS } from "@/lib/icons";
+import {
+  resolveManagedCategoryName,
+  useCategoryProjectedRows,
+} from "@/lib/categories";
 import type { LucideIcon } from "lucide-react";
 
 export type EntryDirection = "expense" | "income" | "refund" | "transfer";
@@ -90,6 +94,8 @@ export function resolveAccountNameFromId(accountId: string, options: AccountOpti
 
 export function categoryNameById(categoryId: string | null | undefined): string {
   if (!categoryId) return "未归类";
+  const liveName = resolveManagedCategoryName(categoryId);
+  if (liveName !== "未归类") return liveName;
   return SYSTEM_CATEGORIES.find((c) => c.id === categoryId)?.name ?? "未归类";
 }
 
@@ -402,14 +408,18 @@ function toDatasetKey(dataset: string | undefined): DatasetKey {
 export function useMergedEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
   const version = useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
   void version;
-  if (!isPreview()) return baseRows;
-  const bucket = previewBuckets[toDatasetKey(dataset)];
-  const mergedBase = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
-  const existingIds = new Set(mergedBase.map((r) => r.entry_id));
-  const extraCreated = bucket.created
-    .filter((r) => !existingIds.has(r.entry_id))
-    .map((r) => bucket.overrides[r.entry_id] ?? r);
-  return [...extraCreated, ...mergedBase];
+  const merged = !isPreview()
+    ? baseRows
+    : (() => {
+        const bucket = previewBuckets[toDatasetKey(dataset)];
+        const mergedBase = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
+        const existingIds = new Set(mergedBase.map((r) => r.entry_id));
+        const extraCreated = bucket.created
+          .filter((r) => !existingIds.has(r.entry_id))
+          .map((r) => bucket.overrides[r.entry_id] ?? r);
+        return [...extraCreated, ...mergedBase];
+      })();
+  return useCategoryProjectedRows(merged, dataset);
 }
 
 /** 读取浏览器预览会话中已新建的账目（真实 MyGo 环境始终返回空数组）。 */

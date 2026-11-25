@@ -1,0 +1,1662 @@
+import { useMemo, useState } from "react";
+import {
+  Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  ComposedChart,
+  Line,
+  LineChart,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  Scatter,
+  ScatterChart,
+  XAxis,
+  YAxis,
+  ZAxis,
+} from "recharts";
+import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import type { CategoryShare, EntryRow } from "@/mygo";
+import { resolveCategoryIcon } from "@/lib/categories";
+import {
+  UNCATEGORIZED_ID,
+  type CategoryAnalyticsSuite,
+  type CategoryBreakdownItem,
+  type CategoryMonthPoint,
+  type CategoryScatterPoint,
+  type WeekdayHeatmapCell,
+  type WeekdayHeatmapRow,
+} from "@/lib/derive/category-analytics";
+import { money, moneyCompact, moneyLabel, percent } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { CategoryTreemap } from "@/components/yunshu/charts/EchartsPanels";
+import {
+  ChartEmptyState,
+  ChartSparseSummary,
+  ChartUnitBar,
+  computeNiceScale,
+  computeTickInterval,
+  formatChartMoneyAxis,
+  GAP_PATTERN,
+  GapLegendSwatch,
+  GapPatternDef,
+  resolveRechartsClickIndex,
+  useAccessibleChartTheme,
+  useChartDrilldown,
+  useContainerWidth,
+  useInsideButton,
+} from "@/components/yunshu/charts/shared";
+
+// ===========================================================================
+// 1. 分类结构视图：排行与环比条 / 面积树图 / 环形构成
+// ===========================================================================
+
+export type StructureViewMode = "bars" | "treemap" | "donut";
+
+export function CategoryStructureChart({
+  suite,
+  mode,
+  onSelectCategory,
+}: {
+  suite: CategoryAnalyticsSuite;
+  mode: StructureViewMode;
+  onSelectCategory: (categoryId: string) => void;
+}) {
+  const t = useAccessibleChartTheme();
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
+
+  const activeItems = useMemo(
+    () => suite.breakdown.filter((item) => item.amountMinor > 0),
+    [suite.breakdown],
+  );
+
+  // 未归类置顶提醒，其余按金额降序
+  const orderedForBars = useMemo(() => {
+    const uncat = activeItems.filter((i) => i.categoryId === UNCATEGORIZED_ID);
+    const rest = activeItems.filter((i) => i.categoryId !== UNCATEGORIZED_ID);
+    return [...uncat, ...rest];
+  }, [activeItems]);
+
+  // 增幅最大的正常分类（用于系统蓝单点强调）
+  const topGrowthId = useMemo(() => {
+    const candidates = activeItems.filter(
+      (i) => i.categoryId !== UNCATEGORIZED_ID && i.deltaMinor != null && i.deltaMinor > 0,
+    );
+    candidates.sort((a, b) => (b.deltaMinor ?? 0) - (a.deltaMinor ?? 0));
+    return candidates[0]?.categoryId ?? orderedForBars[0]?.categoryId ?? null;
+  }, [activeItems, orderedForBars]);
+
+  if (suite.totalConfirmedMinor === 0 || activeItems.length === 0) {
+    return (
+      <ChartEmptyState
+        variant="zero"
+        reason="当前区间暂无已确认记录"
+        detail={
+          suite.pendingCount > 0
+            ? `另有 ${suite.pendingCount} 笔待确认（${money(suite.pendingMinor)}），确认入账后会出现在分类构成中。`
+            : "来源已覆盖，本区间没有已确认分类消费。"
+        }
+      />
+    );
+  }
+
+  // ---- 模式 B：面积树图（复用 ECharts CategoryTreemap） ----
+  if (mode === "treemap") {
+    const asShares: CategoryShare[] = activeItems.map((i) => ({
+      category_id: i.categoryId,
+      name: i.name,
+      amount_minor: i.amountMinor,
+      share: i.share,
+      delta_minor: i.deltaMinor,
+      direction: i.deltaDirection,
+      entry_count: i.entryCount,
+    }));
+    return (
+      <CategoryTreemap
+        rows={asShares}
+        onPointSelect={(_, payload) => onSelectCategory(payload.raw.category_id)}
+      />
+    );
+  }
+
+  // ---- 模式 C：交互式多分类环形构成 ----
+  if (mode === "donut") {
+    const topSlices = activeItems.slice(0, 7);
+    const tailItems = activeItems.slice(7);
+    const tailMinor = tailItems.reduce((s, i) => s + i.amountMinor, 0);
+    const tailCount = tailItems.reduce((s, i) => s + i.entryCount, 0);
+
+    const slices: Array<{
+      id: string;
+      name: string;
+      amountMinor: number;
+      share: number;
+      entryCount: number;
+      iconKey: string;
+      isOtherGroup: boolean;
+    }> = [
+      ...topSlices.map((i) => ({
+        id: i.categoryId,
+        name: i.name,
+        amountMinor: i.amountMinor,
+        share: i.share ?? 0,
+        entryCount: i.entryCount,
+        iconKey: i.iconKey,
+        isOtherGroup: false,
+      })),
+      ...(tailMinor > 0
+        ? [
+            {
+              id: "__tail_other__",
+              name: `其余 ${tailItems.length} 类`,
+              amountMinor: tailMinor,
+              share: suite.totalConfirmedMinor > 0 ? tailMinor / suite.totalConfirmedMinor : 0,
+              entryCount: tailCount,
+              iconKey: "other",
+              isOtherGroup: true,
+            },
+          ]
+        : []),
+    ];
+
+    const tonalPalette = [
+      t.accentSafe,
+      t.series1Safe,
+      t.series2Safe,
+      t.series3Safe,
+      t.chart[2] ?? t.series2Safe,
+      t.chart[1] ?? t.series3Safe,
+      t.chart[0] ?? t.series3Safe,
+      t.neutralSafe,
+    ];
+
+    const sliceColor = (s: (typeof slices)[number], idx: number) => {
+      if (s.id === UNCATEGORIZED_ID) return t.warningSafe;
+      if (hoveredId === s.id) return t.accentSafe;
+      return tonalPalette[idx % tonalPalette.length] ?? t.series2Safe;
+    };
+
+    const focusedSlice = slices.find((s) => s.id === hoveredId) ?? null;
+
+    return (
+      <div className="flex flex-col gap-3" data-testid="category-donut-view">
+        <ChartUnitBar
+          unit="元 / %"
+          right={<span>悬停或点按分类查看深度明细</span>}
+        />
+        <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
+          <div data-slot="chart" className="relative mx-auto flex size-[200px] items-center justify-center">
+            <PieChart width={200} height={200}>
+              <Pie
+                data={slices}
+                dataKey="amountMinor"
+                nameKey="name"
+                cx="50%"
+                cy="50%"
+                innerRadius={62}
+                outerRadius={92}
+                paddingAngle={2}
+                startAngle={90}
+                endAngle={-270}
+                stroke="var(--card)"
+                strokeWidth={2}
+                isAnimationActive={false}
+                onClick={(_, idx) => {
+                  const s = slices[idx];
+                  if (s && !s.isOtherGroup) onSelectCategory(s.id);
+                }}
+              >
+                {slices.map((s, idx) => (
+                  <Cell
+                    key={s.id}
+                    fill={sliceColor(s, idx)}
+                    fillOpacity={hoveredId && hoveredId !== s.id ? 0.45 : 1}
+                    cursor={s.isOtherGroup ? "default" : "pointer"}
+                    onMouseEnter={() => setHoveredId(s.id)}
+                    onMouseLeave={() => setHoveredId(null)}
+                  />
+                ))}
+              </Pie>
+            </PieChart>
+            <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+              <span className="max-w-full truncate text-[11px] text-muted-foreground">
+                {focusedSlice ? focusedSlice.name : "已确认合计"}
+              </span>
+              <span className="num mt-0.5 text-base font-semibold text-foreground">
+                {focusedSlice
+                  ? moneyCompact(focusedSlice.amountMinor)
+                  : moneyCompact(suite.totalConfirmedMinor)}
+              </span>
+              <span className="num text-[11px] text-muted-foreground">
+                {focusedSlice
+                  ? percent(focusedSlice.share, 1)
+                  : `${suite.activeCategoryCount} 类活跃`}
+              </span>
+            </div>
+          </div>
+
+          <ul className="flex flex-col divide-y divide-border/70">
+            {slices.map((s, idx) => {
+              const Icon = resolveCategoryIcon(s.isOtherGroup ? null : s.id, s.iconKey);
+              const active = hoveredId === s.id;
+              const inner = (
+                <>
+                  <span
+                    className="size-2.5 shrink-0 rounded-[2px]"
+                    style={{ backgroundColor: sliceColor(s, idx) }}
+                    aria-hidden="true"
+                  />
+                  <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">
+                    {s.name}
+                  </span>
+                  <span className="num shrink-0 text-xs text-muted-foreground">{s.entryCount} 笔</span>
+                  <span className="num min-w-20 shrink-0 text-right text-sm font-medium text-foreground">
+                    {moneyLabel(s.amountMinor, suite.currency)}
+                  </span>
+                  <span className="num min-w-11 shrink-0 text-right text-xs text-muted-foreground">
+                    {percent(s.share, 1)}
+                  </span>
+                </>
+              );
+
+              return (
+                <li key={s.id}>
+                  {s.isOtherGroup ? (
+                    <div
+                      onMouseEnter={() => setHoveredId(s.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      className="flex min-h-9 items-center gap-2 px-1.5 py-1.5"
+                    >
+                      {inner}
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onMouseEnter={() => setHoveredId(s.id)}
+                      onMouseLeave={() => setHoveredId(null)}
+                      onFocus={() => setHoveredId(s.id)}
+                      onBlur={() => setHoveredId(null)}
+                      onClick={() => onSelectCategory(s.id)}
+                      className={cn(
+                        "flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50",
+                        active && "bg-muted/50",
+                      )}
+                      aria-label={`${s.name}，${money(s.amountMinor, suite.currency)}，占比 ${percent(s.share, 1)}，点击查看分类分析`}
+                    >
+                      {inner}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        </div>
+      </div>
+    );
+  }
+
+  // ---- 模式 A（默认）：分类排行与环比水平条 ----
+  const maxMinor = Math.max(100, ...orderedForBars.map((r) => r.amountMinor));
+  return (
+    <div className="flex flex-col gap-2.5" data-testid="category-bars-view">
+      <ChartUnitBar
+        unit="元"
+        right={
+          <span>
+            {suite.prevComparable ? "点按任意分类查深度明细 · 附同期差额" : "上期来源未完全覆盖 · 仅展示本期"}
+          </span>
+        }
+      />
+      <ul className="flex flex-col gap-1" aria-label="分类消费排行">
+        {orderedForBars.map((item) => {
+          const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
+          const barPct = Math.max(2, Math.min(100, (item.amountMinor / maxMinor) * 100));
+          const isUncat = item.categoryId === UNCATEGORIZED_ID;
+          const isAccent = !isUncat && item.categoryId === topGrowthId;
+          const barColor = isUncat
+            ? "var(--state-warning)"
+            : isAccent
+              ? "var(--series-accent)"
+              : "var(--series-1)";
+
+          const deltaText =
+            item.deltaMinor == null
+              ? "—"
+              : item.deltaMinor === 0
+                ? "持平"
+                : `${item.deltaMinor > 0 ? "+" : "−"}${moneyLabel(Math.abs(item.deltaMinor), suite.currency)}`;
+
+          return (
+            <li key={item.categoryId}>
+              <button
+                type="button"
+                data-testid={`category-bar-row-${item.categoryId}`}
+                onClick={() => onSelectCategory(item.categoryId)}
+                aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
+                className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50"
+              >
+                <span className="flex min-w-0 items-center gap-2">
+                  <span
+                    className={cn(
+                      "grid size-6 shrink-0 place-items-center rounded-md border",
+                      isUncat
+                        ? "border-warning/40 bg-warning-bg text-warning"
+                        : "border-border bg-muted/40 text-muted-foreground",
+                    )}
+                  >
+                    <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  </span>
+                  <span className="flex min-w-0 flex-col">
+                    <span
+                      className={cn(
+                        "truncate text-sm font-medium",
+                        isUncat ? "text-warning" : "text-foreground",
+                      )}
+                    >
+                      {item.name}
+                    </span>
+                    <span className="num text-[11px] text-muted-foreground">
+                      {item.entryCount} 笔
+                      {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
+                    </span>
+                  </span>
+                </span>
+
+                <span className="flex flex-col gap-1">
+                  <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <span
+                      className="block h-full rounded-full"
+                      style={{ width: `${barPct}%`, backgroundColor: barColor }}
+                    />
+                  </span>
+                  <span className="num flex items-center justify-between text-[11px] text-muted-foreground">
+                    <span>占 {percent(item.share, 1)}</span>
+                    {item.avgTicketMinor != null && (
+                      <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
+                    )}
+                  </span>
+                </span>
+
+                <span className="flex min-w-24 flex-col items-end">
+                  <span className="num text-sm font-medium text-foreground">
+                    {money(item.amountMinor, suite.currency)}
+                  </span>
+                  <span
+                    className={cn(
+                      "num text-[11px]",
+                      item.deltaDirection === "up"
+                        ? "text-negative"
+                        : item.deltaDirection === "down"
+                          ? "text-positive"
+                          : "text-muted-foreground",
+                    )}
+                  >
+                    {deltaText}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </div>
+  );
+}
+
+// ===========================================================================
+// 2. 帕累托集中度曲线（单类金额柱 + 累计占比折线 + 80% 参考线）
+// ===========================================================================
+
+const paretoConfig = {
+  amount: { label: "分类金额", color: "var(--series-1)" },
+  cumPct: { label: "累计占比", color: "var(--series-accent)" },
+} satisfies ChartConfig;
+
+export function CategoryParetoChart({
+  suite,
+  onSelectCategory,
+}: {
+  suite: CategoryAnalyticsSuite;
+  onSelectCategory: (categoryId: string) => void;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
+  const items = useMemo(
+    () => suite.breakdown.filter((i) => i.amountMinor > 0).slice(0, 10),
+    [suite.breakdown],
+  );
+
+  const data = useMemo(
+    () =>
+      items.map((item) => ({
+        ...item,
+        shortName: item.name.length > 4 ? `${item.name.slice(0, 4)}…` : item.name,
+        yuan: item.amountMinor / 100,
+        cumPct: Math.round((item.cumulativeShare ?? 0) * 1000) / 10,
+      })),
+    [items],
+  );
+
+  const drill = useChartDrilldown<CategoryBreakdownItem>(data.length, {
+    legacySelect: (raw) => onSelectCategory(raw.categoryId),
+    buildPayload: (idx) => {
+      const r = items[idx];
+      if (!r) return null;
+      return {
+        chartId: "category-pareto",
+        title: `分类 · ${r.name}`,
+        time: suite.rangeLabel,
+        value: money(r.amountMinor, suite.currency),
+        rawValue: r.amountMinor,
+        unit: "元",
+        source: "Ledger.Entries · category",
+        status: r.categoryId === UNCATEGORIZED_ID ? "partial" : "observed",
+        statusLabel: `累计占比 ${percent(r.cumulativeShare, 1)}`,
+        raw: r,
+      };
+    },
+    insideButton,
+    ariaLabel: "分类帕累托集中度图",
+  });
+
+  if (items.length === 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant="zero"
+          reason="当前区间暂无可排序分类"
+          detail="有已确认分类记录后，这里自动计算帕累托累计占比曲线。"
+        />
+      </div>
+    );
+  }
+
+  if (items.length < 3) {
+    return (
+      <div ref={wrapRef}>
+        <ChartSparseSummary
+          items={items.map((r) => ({
+            key: r.categoryId,
+            label: `累计 ${percent(r.cumulativeShare, 1)}`,
+            valueText: money(r.amountMinor, suite.currency),
+            note: r.name,
+            payload: {
+              chartId: "category-pareto",
+              title: r.name,
+              time: suite.rangeLabel,
+              value: money(r.amountMinor, suite.currency),
+              source: "Ledger.Entries",
+              status: "observed",
+              statusLabel: `${r.entryCount} 笔`,
+              raw: r,
+            },
+          }))}
+          ariaLabel="分类帕累托稀疏摘要"
+          insideButton={insideButton}
+          summaryText={`本区间仅 ${items.length} 个分类有记录，少于 3 类时收紧为摘要视图。`}
+          onSelect={(idx) => {
+            const target = items[idx];
+            if (target) onSelectCategory(target.categoryId);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const maxYuan = Math.max(100, ...data.map((d) => d.yuan));
+  const yScale = computeNiceScale(0, maxYuan, { tickCount: 4, includeZero: true });
+
+  return (
+    <div
+      ref={wrapRef}
+      {...drill.containerProps}
+      data-chart-interactive="true"
+      data-testid="category-pareto-chart"
+      className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <ChartUnitBar
+        unit="左轴：元 / 右轴：累计%"
+        right={
+          <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
+            <i
+              className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]"
+              aria-hidden="true"
+            />
+            80% 线
+          </span>
+        }
+      />
+
+      <ChartContainer config={paretoConfig} className="aspect-auto h-[250px] w-full">
+        <ComposedChart
+          data={data}
+          accessibilityLayer={false}
+          margin={{ top: 10, right: 8, left: 0, bottom: 4 }}
+          barCategoryGap="26%"
+          onClick={(state, event) => {
+            if (insideButton) event?.stopPropagation?.();
+            const idx = resolveRechartsClickIndex(state, data, "shortName", event, {
+              leftAxisPx: 54,
+              rightPadPx: 42,
+            });
+            if (idx != null) drill.triggerAt(idx);
+          }}
+        >
+          <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
+          <XAxis
+            dataKey="shortName"
+            tickLine={false}
+            axisLine={false}
+            interval={0}
+            tickMargin={6}
+            tick={{ fontSize: 11, fill: t.muted }}
+          />
+          <YAxis
+            yAxisId="left"
+            tickLine={false}
+            axisLine={false}
+            width={52}
+            domain={yScale.domain}
+            ticks={yScale.ticks}
+            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
+          />
+          <YAxis
+            yAxisId="right"
+            orientation="right"
+            tickLine={false}
+            axisLine={false}
+            width={38}
+            domain={[0, 100]}
+            ticks={[0, 50, 80, 100]}
+            tickFormatter={(v: number) => `${v}%`}
+          />
+          <ReferenceLine yAxisId="right" y={80} stroke={t.referenceSafe} strokeDasharray="4 4" />
+          <ChartTooltip
+            cursor={{ fill: "var(--muted)", opacity: 0.55 }}
+            content={({ active, payload }) => {
+              const r = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
+              if (!r) return null;
+              return (
+                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                  <div className="font-medium text-foreground">
+                    {r.name} · {r.entryCount} 笔
+                  </div>
+                  <div className="num mt-0.5 text-foreground">
+                    金额 {money(r.amountMinor, suite.currency)}（占 {percent(r.share, 1)}）
+                  </div>
+                  <div className="num text-info-text">累计占比 {r.cumPct.toFixed(1)}%</div>
+                </div>
+              );
+            }}
+          />
+          <Bar
+            yAxisId="left"
+            dataKey="yuan"
+            radius={[3, 3, 0, 0]}
+            maxBarSize={26}
+            isAnimationActive={false}
+            cursor="pointer"
+            onClick={(item, idx, e) => {
+              e?.stopPropagation?.();
+              const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
+              drill.triggerAt(targetIdx);
+            }}
+          >
+            {data.map((r, idx) => (
+              <Cell
+                key={r.categoryId}
+                fill={
+                  r.categoryId === UNCATEGORIZED_ID
+                    ? t.warningSafe
+                    : suite.pareto80Count != null && idx < suite.pareto80Count
+                      ? t.series1Safe
+                      : t.series3Safe
+                }
+              />
+            ))}
+          </Bar>
+          <Line
+            yAxisId="right"
+            type="monotone"
+            dataKey="cumPct"
+            stroke={t.accentSafe}
+            strokeWidth={2}
+            isAnimationActive={false}
+            dot={{ r: 3, fill: t.accentSafe, stroke: "var(--card)", strokeWidth: 1.5 }}
+            activeDot={{ r: 4.5, fill: t.accentSafe }}
+          />
+        </ComposedChart>
+      </ChartContainer>
+
+      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-muted-foreground">
+        <span className="num">
+          {suite.pareto80Count != null
+            ? `前 ${suite.pareto80Count} 类达到 80% 累计支出${suite.top3Names.length > 0 ? ` · Top 3：${suite.top3Names.join("、")}（${percent(suite.top3Share, 1)}）` : ""}`
+            : "—"}
+        </span>
+        {suite.concentrationIndex != null && (
+          <span className="num text-[11px]">
+            集中度 HHI {suite.concentrationIndex}
+          </span>
+        )}
+      </div>
+
+      {/* 关键结构特征速览：与左侧分类排行平衡纵向密度，每行可点按直达分类下钻 */}
+      {(() => {
+        const biggestUp = [...items]
+          .filter((i) => i.deltaMinor != null && i.deltaMinor > 0)
+          .sort((a, b) => (b.deltaMinor ?? 0) - (a.deltaMinor ?? 0))[0];
+        const biggestDown = [...items]
+          .filter((i) => i.deltaMinor != null && i.deltaMinor < 0)
+          .sort((a, b) => (a.deltaMinor ?? 0) - (b.deltaMinor ?? 0))[0];
+        const highestAvg = [...items]
+          .filter((i) => i.avgTicketMinor != null && i.avgTicketMinor > 0)
+          .sort((a, b) => (b.avgTicketMinor ?? 0) - (a.avgTicketMinor ?? 0))[0];
+        const highestFreq = [...items].sort((a, b) => b.entryCount - a.entryCount)[0];
+
+        const highlights: Array<{
+          key: string;
+          label: string;
+          cat: CategoryBreakdownItem;
+          metric: string;
+          tone: "negative" | "positive" | "default";
+        }> = [];
+        if (biggestUp) {
+          highlights.push({
+            key: "up",
+            label: "本期增量最大",
+            cat: biggestUp,
+            metric: `+${moneyLabel(biggestUp.deltaMinor ?? 0, suite.currency)}`,
+            tone: "negative",
+          });
+        }
+        if (biggestDown) {
+          highlights.push({
+            key: "down",
+            label: "本期降幅最大",
+            cat: biggestDown,
+            metric: `−${moneyLabel(Math.abs(biggestDown.deltaMinor ?? 0), suite.currency)}`,
+            tone: "positive",
+          });
+        }
+        if (highestAvg) {
+          highlights.push({
+            key: "avg",
+            label: "单笔均价最高",
+            cat: highestAvg,
+            metric: `${moneyLabel(highestAvg.avgTicketMinor ?? 0, suite.currency)}/笔`,
+            tone: "default",
+          });
+        }
+        if (highestFreq && highlights.length < 4) {
+          highlights.push({
+            key: "freq",
+            label: "消费频次最高",
+            cat: highestFreq,
+            metric: `${highestFreq.entryCount} 笔`,
+            tone: "default",
+          });
+        }
+        if (highlights.length === 0) return null;
+
+        return (
+          <ul className="mt-1 divide-y divide-border/70 rounded-lg border border-border bg-muted/20">
+            {highlights.slice(0, 4).map((h) => {
+              const Icon = resolveCategoryIcon(h.cat.categoryId, h.cat.iconKey);
+              return (
+                <li key={h.key}>
+                  <button
+                    type="button"
+                    onClick={() => onSelectCategory(h.cat.categoryId)}
+                    className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="shrink-0 text-muted-foreground">{h.label}</span>
+                      <span className="truncate font-medium text-foreground">{h.cat.name}</span>
+                    </span>
+                    <span
+                      className={cn(
+                        "num shrink-0 font-medium",
+                        h.tone === "negative"
+                          ? "text-negative"
+                          : h.tone === "positive"
+                            ? "text-positive"
+                            : "text-foreground",
+                      )}
+                    >
+                      {h.metric}
+                    </span>
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        );
+      })()}
+    </div>
+  );
+}
+
+// ===========================================================================
+// 3. 多月分类趋势（堆叠金额 / 100% 占比漂移 / 焦点分类折线对比）
+// ===========================================================================
+
+export type TrendViewMode = "stacked" | "share" | "compare";
+
+const OTHER_BUCKET_KEY = "__other_bucket__";
+
+export function CategoryMonthlyTrendChart({
+  suite,
+  mode,
+  onSelectMonth,
+}: {
+  suite: CategoryAnalyticsSuite;
+  mode: TrendViewMode;
+  onSelectMonth?: (month: CategoryMonthPoint) => void;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
+  const { months, topCategoryIds, topCategoryNames, hasOtherBucket, hasUncategorized, hasGapMonth } =
+    suite.monthlyTrend;
+
+  // 折线对比模式下默认选中前 3 大分类，支持用户自由切换 1–3 个分类
+  const defaultCompareIds = useMemo(() => topCategoryIds.slice(0, 3), [topCategoryIds]);
+  const [selectedCompareIds, setSelectedCompareIds] = useState<string[] | null>(null);
+  const compareIds = useMemo(() => {
+    const base = selectedCompareIds ?? defaultCompareIds;
+    const valid = base.filter((id) => topCategoryIds.includes(id));
+    return valid.length > 0 ? valid : defaultCompareIds;
+  }, [selectedCompareIds, defaultCompareIds, topCategoryIds]);
+
+  const toggleCompareCategory = (catId: string) => {
+    setSelectedCompareIds((prev) => {
+      const cur = (prev ?? defaultCompareIds).filter((id) => topCategoryIds.includes(id));
+      if (cur.includes(catId)) {
+        return cur.length > 1 ? cur.filter((id) => id !== catId) : cur;
+      }
+      if (cur.length >= 3) {
+        return [...cur.slice(1), catId];
+      }
+      return [...cur, catId];
+    });
+  };
+
+  const seriesKeys = useMemo(() => {
+    const list: Array<{ key: string; label: string; color: string }> = [];
+    const palette = [
+      t.series1Safe,
+      t.accentSafe,
+      t.series2Safe,
+      t.series3Safe,
+      t.chart[1] ?? t.neutralSafe,
+    ];
+    topCategoryIds.forEach((cid, idx) => {
+      list.push({
+        key: cid,
+        label: topCategoryNames[cid] ?? cid,
+        color: palette[idx % palette.length] ?? t.series2Safe,
+      });
+    });
+    if (hasOtherBucket) {
+      list.push({ key: OTHER_BUCKET_KEY, label: "其余分类", color: t.chart[0] ?? t.muted });
+    }
+    if (hasUncategorized) {
+      list.push({ key: UNCATEGORIZED_ID, label: "未归类", color: t.warningSafe });
+    }
+    return list;
+  }, [topCategoryIds, topCategoryNames, hasOtherBucket, hasUncategorized, t]);
+
+  const coveredMonths = useMemo(() => months.filter((m) => m.covered && (m.totalMinor ?? 0) > 0), [months]);
+
+  const chartData = useMemo(() => {
+    const topSet = new Set(topCategoryIds);
+    const maxTotalYuan = Math.max(
+      100,
+      ...months.map((m) => (m.totalMinor != null ? m.totalMinor / 100 : 0)),
+    );
+    const yScale = computeNiceScale(0, maxTotalYuan, { tickCount: 5, includeZero: true });
+    const gapHeight = mode === "share" ? 95 : yScale.domain[1] * 0.92;
+
+    const rows = months.map((m) => {
+      const rec: Record<string, string | number | boolean | null> = {
+        month: m.month,
+        label: m.label,
+        covered: m.covered,
+        totalMinor: m.totalMinor,
+        entryCount: m.entryCount,
+        gap: m.covered ? 0 : gapHeight,
+      };
+      if (!m.covered) {
+        for (const s of seriesKeys) rec[s.key] = null;
+        return rec;
+      }
+
+      let otherMinor = 0;
+      for (const [cid, amt] of Object.entries(m.byCategory)) {
+        if (cid === UNCATEGORIZED_ID || topSet.has(cid)) continue;
+        otherMinor += amt;
+      }
+
+      const denom = m.totalMinor && m.totalMinor > 0 ? m.totalMinor : 0;
+      for (const s of seriesKeys) {
+        const rawMinor = s.key === OTHER_BUCKET_KEY ? otherMinor : (m.byCategory[s.key] ?? 0);
+        if (mode === "share") {
+          rec[s.key] = denom > 0 ? Math.round((rawMinor / denom) * 1000) / 10 : 0;
+        } else {
+          rec[s.key] = rawMinor / 100;
+        }
+      }
+      return rec;
+    });
+
+    return { rows, yScale };
+  }, [months, topCategoryIds, seriesKeys, mode]);
+
+  const chartConfig = useMemo<ChartConfig>(() => {
+    const cfg: ChartConfig = {};
+    for (const s of seriesKeys) {
+      cfg[s.key] = { label: s.label, color: s.color };
+    }
+    return cfg;
+  }, [seriesKeys]);
+
+  const primaryCompareId = compareIds[0] ?? null;
+  const primaryCompareAvgYuan = useMemo(() => {
+    if (mode !== "compare" || !primaryCompareId) return null;
+    const vals = months
+      .filter((m) => m.covered)
+      .map((m) => (m.byCategory[primaryCompareId] ?? 0) / 100);
+    if (vals.length === 0) return null;
+    return vals.reduce((s, v) => s + v, 0) / vals.length;
+  }, [mode, primaryCompareId, months]);
+
+  const compareYScale = useMemo(() => {
+    if (mode !== "compare") return chartData.yScale;
+    let peak = 100;
+    for (const m of months) {
+      if (!m.covered) continue;
+      for (const cid of compareIds) {
+        const v = (m.byCategory[cid] ?? 0) / 100;
+        if (v > peak) peak = v;
+      }
+    }
+    return computeNiceScale(0, peak, { tickCount: 5, includeZero: true });
+  }, [mode, months, compareIds, chartData.yScale]);
+
+  const drill = useChartDrilldown<CategoryMonthPoint>(months.length, {
+    legacySelect: onSelectMonth ? (raw) => onSelectMonth(raw) : undefined,
+    buildPayload: (idx) => {
+      const m = months[idx];
+      if (!m) return null;
+      return {
+        chartId: "category-monthly-trend",
+        title: `${m.month} 分类构成`,
+        time: m.month,
+        value: m.covered ? money(m.totalMinor, suite.currency) : "—",
+        rawValue: m.totalMinor,
+        unit: "元",
+        source: "Ledger.Entries · 按月已确认",
+        status: m.covered ? "observed" : "gap",
+        statusLabel: m.covered ? `${m.entryCount} 笔已确认` : "缺口（来源未覆盖）",
+        raw: m,
+      };
+    },
+    insideButton,
+    ariaLabel: "多月分类趋势图",
+  });
+
+  if (coveredMonths.length === 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant={hasGapMonth ? "gap" : "zero"}
+          reason={hasGapMonth ? "趋势区间来源未覆盖" : "趋势区间暂无已确认记录"}
+          detail={hasGapMonth ? "缺失来源的月份画斜线缺口，不补 0。" : "确认账目后自动生成多月分类趋势。"}
+        />
+      </div>
+    );
+  }
+
+  const xInterval = computeTickInterval(months.length, width, 44, 68);
+  const compareColors = [t.accentSafe, t.series1Safe, t.series2Safe];
+
+  return (
+    <div
+      ref={wrapRef}
+      {...drill.containerProps}
+      data-chart-interactive="true"
+      data-testid="category-monthly-trend"
+      className="flex flex-col gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <ChartUnitBar
+        unit={mode === "share" ? "占比 %" : "元"}
+        right={
+          <div className="flex flex-wrap items-center gap-3">
+            {mode === "compare" && primaryCompareAvgYuan != null && primaryCompareId && (
+              <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
+                <i
+                  className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]"
+                  aria-hidden="true"
+                />
+                {topCategoryNames[primaryCompareId]} 月均 {moneyCompact(Math.round(primaryCompareAvgYuan * 100))}
+              </span>
+            )}
+            {hasGapMonth && (
+              <span className="inline-flex items-center gap-1.5">
+                <GapLegendSwatch />
+                {GAP_PATTERN.label}
+              </span>
+            )}
+            <span>点击任意月份查当月分类构成</span>
+          </div>
+        }
+      />
+
+      {mode === "compare" && topCategoryIds.length > 0 && (
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="选择折线对比分类（最多 3 项）">
+          <span className="text-[11px] text-muted-foreground">对比分类（1–3 项）：</span>
+          {topCategoryIds.map((cid) => {
+            const active = compareIds.includes(cid);
+            const activeIdx = compareIds.indexOf(cid);
+            return (
+              <button
+                key={cid}
+                type="button"
+                aria-pressed={active}
+                data-testid={`trend-compare-chip-${cid}`}
+                onClick={() => toggleCompareCategory(cid)}
+                className={cn(
+                  "inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors",
+                  active
+                    ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                    : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                )}
+              >
+                <span
+                  className="size-2 shrink-0 rounded-full"
+                  style={{
+                    backgroundColor: active
+                      ? (compareColors[activeIdx] ?? t.accentSafe)
+                      : "var(--border)",
+                  }}
+                  aria-hidden="true"
+                />
+                {topCategoryNames[cid]}
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      <ChartContainer config={chartConfig} className="aspect-auto h-[250px] w-full">
+        {mode === "compare" ? (
+          <LineChart
+            data={chartData.rows}
+            accessibilityLayer={false}
+            margin={{ top: 10, right: 16, left: 4, bottom: 2 }}
+            onClick={(state, event) => {
+              if (insideButton) event?.stopPropagation?.();
+              const idx = resolveRechartsClickIndex(state, chartData.rows, "label", event, {
+                leftAxisPx: 60,
+                rightPadPx: 16,
+              });
+              if (idx != null) drill.triggerAt(idx);
+            }}
+          >
+            <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
+            <XAxis
+              dataKey="label"
+              tickLine={false}
+              axisLine={false}
+              interval={xInterval}
+              tickMargin={8}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={56}
+              domain={compareYScale.domain}
+              ticks={compareYScale.ticks}
+              tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
+            />
+            <ChartTooltip
+              cursor={{ stroke: "var(--border)", strokeWidth: 1 }}
+              content={({ active, payload }) => {
+                const row = active && payload?.[0] ? (payload[0].payload as Record<string, unknown>) : null;
+                if (!row) return null;
+                const covered = Boolean(row.covered);
+                return (
+                  <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                    <div className="mb-1 font-medium text-foreground">
+                      {String(row.month)} · {covered ? "已确认" : "缺口（来源未覆盖，不补 0）"}
+                    </div>
+                    {covered && (
+                      <ul className="flex flex-col gap-0.5">
+                        {compareIds.map((cid, i) => {
+                          const valYuan = Number(row[cid] ?? 0);
+                          return (
+                            <li key={cid} className="num flex items-center justify-between gap-4">
+                              <span className="flex items-center gap-1.5 text-muted-foreground">
+                                <span
+                                  className="size-2 rounded-full"
+                                  style={{ backgroundColor: compareColors[i % compareColors.length] }}
+                                  aria-hidden="true"
+                                />
+                                {topCategoryNames[cid]}
+                              </span>
+                              <span className="font-medium text-foreground">
+                                {money(Math.round(valYuan * 100), suite.currency)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                );
+              }}
+            />
+            {primaryCompareAvgYuan != null && primaryCompareAvgYuan > 0 && (
+              <ReferenceLine
+                y={primaryCompareAvgYuan}
+                stroke={t.referenceSafe}
+                strokeDasharray="4 4"
+              />
+            )}
+            {compareIds.map((cid, idx) => (
+              <Line
+                key={cid}
+                type="monotone"
+                dataKey={cid}
+                stroke={compareColors[idx % compareColors.length]}
+                strokeWidth={idx === 0 ? 2.25 : 1.75}
+                connectNulls={false}
+                isAnimationActive={false}
+                dot={{ r: idx === 0 ? 3.5 : 2.5, fill: compareColors[idx % compareColors.length], stroke: "var(--card)", strokeWidth: 1.5 }}
+                activeDot={{ r: 5 }}
+              />
+            ))}
+          </LineChart>
+        ) : (
+          <BarChart
+            data={chartData.rows}
+            accessibilityLayer={false}
+            margin={{ top: 10, right: 16, left: 4, bottom: 2 }}
+            barCategoryGap="24%"
+            onClick={(state, event) => {
+              if (insideButton) event?.stopPropagation?.();
+              const idx = resolveRechartsClickIndex(state, chartData.rows, "label", event, {
+                leftAxisPx: 60,
+                rightPadPx: 16,
+              });
+              if (idx != null) drill.triggerAt(idx);
+            }}
+          >
+            <defs>
+              <GapPatternDef id="hatch-cat-trend" />
+            </defs>
+            <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
+            <XAxis
+              dataKey="label"
+              tickLine={false}
+              axisLine={false}
+              interval={xInterval}
+              tickMargin={8}
+              tick={{ fontSize: 11, fill: t.muted }}
+            />
+            <YAxis
+              tickLine={false}
+              axisLine={false}
+              width={56}
+              domain={mode === "share" ? [0, 100] : chartData.yScale.domain}
+              ticks={mode === "share" ? [0, 25, 50, 75, 100] : chartData.yScale.ticks}
+              tickFormatter={(v: number) => (mode === "share" ? `${v}%` : formatChartMoneyAxis(v * 100))}
+            />
+            <ChartTooltip
+              cursor={{ fill: "var(--muted)", opacity: 0.55 }}
+              content={({ active, payload }) => {
+                const row = active && payload?.[0] ? (payload[0].payload as Record<string, unknown>) : null;
+                if (!row) return null;
+                const covered = Boolean(row.covered);
+                const totalMinor = row.totalMinor as number | null;
+                return (
+                  <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                    <div className="mb-1 flex items-center justify-between gap-4 font-medium text-foreground">
+                      <span>{String(row.month)}</span>
+                      <span className="num">
+                        {covered ? money(totalMinor, suite.currency) : "缺口（非 0）"}
+                      </span>
+                    </div>
+                    {covered ? (
+                      <ul className="flex flex-col gap-0.5">
+                        {seriesKeys.map((s) => {
+                          const val = Number(row[s.key] ?? 0);
+                          if (val <= 0) return null;
+                          return (
+                            <li key={s.key} className="num flex items-center justify-between gap-4">
+                              <span className="flex items-center gap-1.5 text-muted-foreground">
+                                <span
+                                  className="size-2 rounded-[2px]"
+                                  style={{ backgroundColor: s.color }}
+                                  aria-hidden="true"
+                                />
+                                {s.label}
+                              </span>
+                              <span className="font-medium text-foreground">
+                                {mode === "share"
+                                  ? `${val.toFixed(1)}%`
+                                  : money(Math.round(val * 100), suite.currency)}
+                              </span>
+                            </li>
+                          );
+                        })}
+                      </ul>
+                    ) : (
+                      <p className="text-warning">该月无账单来源覆盖，不补 0</p>
+                    )}
+                  </div>
+                );
+              }}
+            />
+            <Bar
+              dataKey="gap"
+              stackId="cat"
+              fill="url(#hatch-cat-trend)"
+              maxBarSize={28}
+              isAnimationActive={false}
+              shape={(props: unknown) => {
+                const p = props as { x: number; y: number; width: number; height: number; payload: { covered?: boolean } };
+                if (p.payload.covered || p.height <= 0) return <g />;
+                return (
+                  <rect
+                    x={p.x}
+                    y={p.y}
+                    width={Math.max(4, p.width)}
+                    height={p.height}
+                    rx={3}
+                    fill="url(#hatch-cat-trend)"
+                    stroke={t.warningSafe}
+                    strokeOpacity={0.7}
+                    strokeDasharray="3 2"
+                  />
+                );
+              }}
+            />
+            {seriesKeys.map((s, idx) => (
+              <Bar
+                key={s.key}
+                dataKey={s.key}
+                stackId="cat"
+                fill={s.color}
+                maxBarSize={28}
+                radius={idx === seriesKeys.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0]}
+                isAnimationActive={false}
+                cursor="pointer"
+              />
+            ))}
+          </BarChart>
+        )}
+      </ChartContainer>
+
+      {/* 图例行 */}
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
+        {seriesKeys.map((s) => (
+          <span key={s.key} className="inline-flex items-center gap-1.5">
+            <span
+              className="size-2.5 shrink-0 rounded-[2px]"
+              style={{ backgroundColor: s.color }}
+              aria-hidden="true"
+            />
+            <span>{s.label}</span>
+          </span>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// ===========================================================================
+// 4. 分类 × 星期消费热力矩阵
+// ===========================================================================
+
+function heatCellStyle(level: WeekdayHeatmapCell["heatLevel"]) {
+  if (level === 0) return { backgroundColor: "var(--muted)", opacity: 0.45 };
+  if (level === 1) return { backgroundColor: "color-mix(in oklab, var(--series-accent) 18%, transparent)" };
+  if (level === 2) return { backgroundColor: "color-mix(in oklab, var(--series-accent) 36%, transparent)" };
+  if (level === 3) return { backgroundColor: "color-mix(in oklab, var(--series-accent) 62%, transparent)" };
+  return { backgroundColor: "var(--series-accent)" };
+}
+
+export function CategoryWeekdayHeatmap({
+  suite,
+  onSelectCell,
+  onSelectCategory,
+}: {
+  suite: CategoryAnalyticsSuite;
+  onSelectCell: (row: WeekdayHeatmapRow, cell: WeekdayHeatmapCell) => void;
+  onSelectCategory: (categoryId: string) => void;
+}) {
+  const { rows, weekdayLabels, weekdayTotals } = suite.weekdayHeatmap;
+  const [hovered, setHovered] = useState<{ catName: string; cell: WeekdayHeatmapCell } | null>(null);
+
+  if (rows.length === 0) {
+    return (
+      <ChartEmptyState
+        variant="zero"
+        reason="当前区间暂无星期分布数据"
+        detail="确认流水后自动统计各分类在周一至周日的消费密度。"
+      />
+    );
+  }
+
+  return (
+    <div className="flex flex-col gap-2.5" data-testid="category-weekday-heatmap">
+      <ChartUnitBar
+        unit="元 / 格"
+        right={
+          <span className="num">
+            {hovered
+              ? `${hovered.catName} · ${hovered.cell.weekdayLabel}：${money(hovered.cell.amountMinor, suite.currency)}（${hovered.cell.count} 笔 · 占该类 ${percent(hovered.cell.rowRatio, 0)}）`
+              : "色块越深消费越高 · 点按有数格查明细"}
+          </span>
+        }
+      />
+
+      <div className="overflow-x-auto">
+        <table className="w-full border-collapse text-xs">
+          <thead>
+            <tr className="border-b border-border text-muted-foreground">
+              <th scope="col" className="py-2 pr-2 text-left font-medium">
+                分类
+              </th>
+              {weekdayLabels.map((day, idx) => (
+                <th
+                  key={day}
+                  scope="col"
+                  className={cn(
+                    "px-1 py-2 text-center font-medium",
+                    idx >= 5 && "text-foreground",
+                  )}
+                >
+                  {day.replace("周", "")}
+                </th>
+              ))}
+              <th scope="col" className="py-2 pl-2 text-right font-medium">
+                周末占比
+              </th>
+            </tr>
+          </thead>
+          <tbody className="divide-y divide-border/60">
+            {rows.map((row) => {
+              const Icon = resolveCategoryIcon(row.categoryId, row.iconKey);
+              return (
+                <tr key={row.categoryId}>
+                  <th scope="row" className="py-1.5 pr-2 text-left font-normal">
+                    <button
+                      type="button"
+                      onClick={() => onSelectCategory(row.categoryId)}
+                      className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50"
+                      aria-label={`查看「${row.name}」分类详情`}
+                    >
+                      <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="truncate font-medium text-foreground">{row.name}</span>
+                    </button>
+                  </th>
+                  {row.cells.map((cell) => {
+                    const hasSpend = cell.amountMinor > 0;
+                    const highContrastText = cell.heatLevel >= 4;
+                    return (
+                      <td key={cell.weekdayIndex} className="p-0.5 text-center">
+                        {hasSpend ? (
+                          <button
+                            type="button"
+                            onMouseEnter={() => setHovered({ catName: row.name, cell })}
+                            onMouseLeave={() => setHovered(null)}
+                            onFocus={() => setHovered({ catName: row.name, cell })}
+                            onBlur={() => setHovered(null)}
+                            onClick={() => onSelectCell(row, cell)}
+                            style={heatCellStyle(cell.heatLevel)}
+                            aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
+                            className={cn(
+                              "num flex min-h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90",
+                              highContrastText ? "text-primary-foreground" : "text-foreground",
+                            )}
+                          >
+                            {moneyCompact(cell.amountMinor).replace(/^¥/, "")}
+                          </button>
+                        ) : (
+                          <span
+                            className="flex min-h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60"
+                            style={heatCellStyle(0)}
+                            aria-label={`${row.name} ${cell.weekdayLabel}，无消费`}
+                          >
+                            —
+                          </span>
+                        )}
+                      </td>
+                    );
+                  })}
+                  <td className="num py-1.5 pl-2 text-right font-medium text-foreground">
+                    {row.weekendRatio != null ? percent(row.weekendRatio, 0) : "—"}
+                  </td>
+                </tr>
+              );
+            })}
+          </tbody>
+          <tfoot>
+            <tr className="border-t border-border text-[11px] text-muted-foreground">
+              <th scope="row" className="py-2 pr-2 text-left font-medium">
+                合计
+              </th>
+              {weekdayTotals.map((amt, idx) => (
+                <td key={idx} className="num px-1 py-2 text-center font-medium text-foreground">
+                  {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
+                </td>
+              ))}
+              <td className="num py-2 pl-2 text-right font-medium text-muted-foreground">
+                {(() => {
+                  const total = weekdayTotals.reduce((s, v) => s + v, 0);
+                  const wk = (weekdayTotals[5] ?? 0) + (weekdayTotals[6] ?? 0);
+                  return total > 0 ? percent(wk / total, 0) : "—";
+                })()}
+              </td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>
+    </div>
+  );
+}
+
+// ===========================================================================
+// 5. 消费特征四象限散点（消费频次 × 单笔均价 × 总金额气泡）
+// ===========================================================================
+
+const scatterConfig = {
+  avgYuan: { label: "单笔均价", color: "var(--series-accent)" },
+} satisfies ChartConfig;
+
+export function CategoryQuadrantScatter({
+  suite,
+  onSelectCategory,
+}: {
+  suite: CategoryAnalyticsSuite;
+  onSelectCategory: (categoryId: string) => void;
+}) {
+  const t = useAccessibleChartTheme();
+  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const insideButton = useInsideButton(wrapRef);
+
+  const { points, medianCount, medianAvgTicketMinor } = suite.scatter;
+
+  const data = useMemo(
+    () =>
+      points.map((p) => ({
+        ...p,
+        avgYuan: Math.round(p.avgTicketMinor) / 100,
+        totalYuan: Math.round(p.totalMinor) / 100,
+      })),
+    [points],
+  );
+
+  const drill = useChartDrilldown<CategoryScatterPoint>(points.length, {
+    legacySelect: (raw) => onSelectCategory(raw.categoryId),
+    buildPayload: (idx) => {
+      const p = points[idx];
+      if (!p) return null;
+      return {
+        chartId: "category-quadrant",
+        title: `分类 · ${p.name}`,
+        time: suite.rangeLabel,
+        value: money(p.totalMinor, suite.currency),
+        rawValue: p.totalMinor,
+        unit: "元",
+        source: "Ledger.Entries · 频次与客单价",
+        status: "observed",
+        statusLabel: p.quadrantLabel,
+        raw: p,
+      };
+    },
+    insideButton,
+    ariaLabel: "分类消费频次与客单价四象限图",
+  });
+
+  if (points.length === 0) {
+    return (
+      <div ref={wrapRef}>
+        <ChartEmptyState
+          variant="zero"
+          reason="暂无消费特征样本"
+          detail="本区间没有已确认分类消费记录。"
+        />
+      </div>
+    );
+  }
+
+  if (points.length < 3) {
+    return (
+      <div ref={wrapRef}>
+        <ChartSparseSummary
+          items={points.map((p) => ({
+            key: p.categoryId,
+            label: `${p.entryCount} 笔`,
+            valueText: `均 ${money(p.avgTicketMinor, suite.currency)}`,
+            note: `${p.name} · 共 ${money(p.totalMinor, suite.currency)}`,
+            payload: {
+              chartId: "category-quadrant",
+              title: p.name,
+              time: suite.rangeLabel,
+              value: money(p.totalMinor, suite.currency),
+              source: "Ledger.Entries",
+              status: "observed",
+              statusLabel: `${p.entryCount} 笔`,
+              raw: p,
+            },
+          }))}
+          ariaLabel="分类消费特征稀疏摘要"
+          insideButton={insideButton}
+          summaryText={`仅 ${points.length} 个分类有记录，至少 3 类时生成频次-均价四象限图。`}
+          onSelect={(idx) => {
+            const target = points[idx];
+            if (target) onSelectCategory(target.categoryId);
+          }}
+        />
+      </div>
+    );
+  }
+
+  const maxCount = Math.max(5, ...data.map((d) => d.entryCount));
+  const maxAvgYuan = Math.max(100, ...data.map((d) => d.avgYuan));
+  const yScale = computeNiceScale(0, maxAvgYuan, { tickCount: 4, includeZero: true });
+  const xMax = Math.ceil(maxCount * 1.15);
+
+  const quadrantColor = (q: CategoryScatterPoint["quadrant"]) => {
+    if (q === "high_freq_high_ticket") return t.accentSafe;
+    if (q === "low_freq_high_ticket") return t.series1Safe;
+    if (q === "high_freq_low_ticket") return t.series2Safe;
+    return t.series3Safe;
+  };
+
+  return (
+    <div
+      ref={wrapRef}
+      {...drill.containerProps}
+      data-chart-interactive="true"
+      data-testid="category-quadrant-scatter"
+      className="flex flex-col gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    >
+      <ChartUnitBar
+        unit="X：笔数 / Y：均价（元）"
+        right={
+          <span className="num">
+            虚线 = 中位数（{medianCount ?? "—"} 笔 / {medianAvgTicketMinor != null ? moneyCompact(medianAvgTicketMinor) : "—"}）
+          </span>
+        }
+      />
+
+      <ChartContainer config={scatterConfig} className="aspect-auto h-[250px] w-full">
+        <ScatterChart accessibilityLayer={false} margin={{ top: 14, right: 20, left: 4, bottom: 8 }}>
+          <CartesianGrid stroke={t.grid} strokeDasharray="3 3" />
+          <XAxis
+            type="number"
+            dataKey="entryCount"
+            name="笔数"
+            domain={[0, xMax]}
+            tickLine={false}
+            axisLine={false}
+            tickFormatter={(v: number) => `${v}笔`}
+          />
+          <YAxis
+            type="number"
+            dataKey="avgYuan"
+            name="单笔均价"
+            width={56}
+            domain={yScale.domain}
+            ticks={yScale.ticks}
+            tickLine={false}
+            axisLine={false}
+            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
+          />
+          <ZAxis type="number" dataKey="totalYuan" range={[70, 380]} name="总金额" />
+          {medianCount != null && (
+            <ReferenceLine x={medianCount} stroke={t.referenceSafe} strokeDasharray="4 4" />
+          )}
+          {medianAvgTicketMinor != null && (
+            <ReferenceLine y={medianAvgTicketMinor / 100} stroke={t.referenceSafe} strokeDasharray="4 4" />
+          )}
+          <ChartTooltip
+            cursor={{ strokeDasharray: "3 3", stroke: t.grid }}
+            content={({ active, payload }) => {
+              const p = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
+              if (!p) return null;
+              return (
+                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
+                  <div className="font-medium text-foreground">{p.name}</div>
+                  <div className="mt-0.5 text-[11px] text-info-text">{p.quadrantLabel}</div>
+                  <div className="num mt-1 text-foreground">
+                    {p.entryCount} 笔 · 均价 {money(p.avgTicketMinor, suite.currency)}
+                  </div>
+                  <div className="num text-muted-foreground">
+                    合计 {money(p.totalMinor, suite.currency)}（占 {percent(p.share, 1)}）
+                  </div>
+                </div>
+              );
+            }}
+          />
+          <Scatter
+            data={data}
+            isAnimationActive={false}
+            cursor="pointer"
+            onClick={(_, idx) => {
+              const p = data[idx];
+              if (p) onSelectCategory(p.categoryId);
+            }}
+          >
+            {data.map((p) => (
+              <Cell
+                key={p.categoryId}
+                fill={p.categoryId === UNCATEGORIZED_ID ? t.warningSafe : quadrantColor(p.quadrant)}
+                fillOpacity={0.85}
+                stroke="var(--card)"
+                strokeWidth={1.5}
+              />
+            ))}
+          </Scatter>
+        </ScatterChart>
+      </ChartContainer>
+
+      {/* 四象限标签速览（点击气泡名也可下钻，兼顾键盘直达） */}
+      <div className="flex flex-wrap items-center gap-1.5 border-t border-border/70 pt-2">
+        {points.slice(0, 6).map((p) => (
+          <button
+            key={p.categoryId}
+            type="button"
+            onClick={() => onSelectCategory(p.categoryId)}
+            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60"
+            aria-label={`${p.name}，${p.quadrantLabel}，点击查看明细`}
+          >
+            <span
+              className="size-2 shrink-0 rounded-full"
+              style={{
+                backgroundColor:
+                  p.categoryId === UNCATEGORIZED_ID ? t.warningSafe : quadrantColor(p.quadrant),
+              }}
+              aria-hidden="true"
+            />
+            <span className="font-medium">{p.name}</span>
+            <span className="num text-muted-foreground">
+              {p.entryCount}笔·均{moneyCompact(p.avgTicketMinor)}
+            </span>
+          </button>
+        ))}
+      </div>
+    </div>
+  );
+}
+
+/** 单元格下钻流水列表（供热力矩阵点按格使用） */
+export function WeekdayCellDrillList({
+  row,
+  cell,
+  currency,
+  onSelectEntry,
+}: {
+  row: WeekdayHeatmapRow;
+  cell: WeekdayHeatmapCell;
+  currency: string;
+  onSelectEntry: (entry: EntryRow) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-3">
+      <div className="grid grid-cols-3 divide-x divide-border rounded-lg border border-border bg-card">
+        <div className="flex flex-col gap-0.5 px-3 py-2.5">
+          <span className="text-[11px] text-muted-foreground">金额</span>
+          <span className="num text-base font-semibold text-foreground">
+            {moneyCompact(cell.amountMinor)}
+          </span>
+        </div>
+        <div className="flex flex-col gap-0.5 px-3 py-2.5">
+          <span className="text-[11px] text-muted-foreground">笔数</span>
+          <span className="num text-base font-semibold text-foreground">{cell.count} 笔</span>
+        </div>
+        <div className="flex flex-col gap-0.5 px-3 py-2.5">
+          <span className="text-[11px] text-muted-foreground">占「{row.name}」</span>
+          <span className="num text-base font-semibold text-foreground">
+            {percent(cell.rowRatio, 1)}
+          </span>
+        </div>
+      </div>
+
+      <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+        {cell.entries.map((entry) => (
+          <li key={entry.entry_id}>
+            <button
+              type="button"
+              onClick={() => onSelectEntry(entry)}
+              className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/50"
+            >
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {entry.merchant_name ?? "未知商户"}
+                </p>
+                <p className="num text-xs text-muted-foreground">
+                  {entry.business_date} · {entry.account_name}
+                </p>
+              </div>
+              <span className="num text-sm font-medium text-foreground">
+                {money(entry.amount_minor, currency)}
+              </span>
+            </button>
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}

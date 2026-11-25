@@ -1,7 +1,9 @@
 import { useState } from "react";
-import { Check, ChevronDown, CircleHelp, GitBranch, Tags, TriangleAlert, Undo2, X } from "lucide-react";
+import { Check, ChevronDown, ChevronRight, CircleHelp, GitBranch, Tags, TriangleAlert, Undo2, X } from "lucide-react";
 import type { CategoryShare, EntryRow } from "@/mygo";
-import { deriveRules, SYSTEM_CATEGORIES } from "@/lib/derive/settings";
+import { useWorkspace } from "@/lib/go";
+import { CATEGORY_KIND_LABEL, useCategories } from "@/lib/categories";
+import { deriveRules } from "@/lib/derive/settings";
 import { money, mmdd } from "@/lib/format";
 import { Button } from "@/components/ui/button";
 import { Section } from "@/components/yunshu/Section";
@@ -16,6 +18,8 @@ const VIA: Record<string, string> = { exact: "品牌名精确命中", alias: "�
  * 未归类的商户按品牌识别给出建议，采用 / 忽略只在本次会话里生效（写规则要后端 classification_rule 与审计）。
  */
 export function RulesSection({ rows, categories }: { rows: EntryRow[]; categories: CategoryShare[] }) {
+  const { info } = useWorkspace();
+  const { categories: managedCategories } = useCategories(info?.dataset);
   const { rules, conflicts, suggestions, unresolved } = deriveRules(rows);
   const [decided, setDecided] = useState<Record<string, "adopted" | "ignored">>({});
   const [showAll, setShowAll] = useState(false);
@@ -111,11 +115,39 @@ export function RulesSection({ rows, categories }: { rows: EntryRow[]; categorie
       )}
 
       <div className="flex flex-col gap-2">
-        <h3 className="text-xs font-medium text-muted-foreground">固定 10 类（第一版不做自定义）· 本月笔数</h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="text-xs font-medium text-muted-foreground">
+            已配置分类（共 {managedCategories.length} 类，支持自定义与合并）· 本月笔数
+          </h3>
+          <Button
+            type="button"
+            size="xs"
+            variant="outline"
+            data-testid="settings-open-category-manager"
+            onClick={() => {
+              sessionStorage.setItem("yunshu.categoriesTab", "manage");
+              location.hash = "/categories";
+            }}
+          >
+            管理分类与图表
+            <ChevronRight className="size-3.5" aria-hidden="true" />
+          </Button>
+        </div>
         <ul className="flex flex-wrap gap-1.5">
-          {SYSTEM_CATEGORIES.map((c) => (
-            <li key={c.category_id} className="inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs">
+          {managedCategories.map((c) => (
+            <li
+              key={c.category_id}
+              className={cn(
+                "inline-flex items-center gap-1 rounded-full border px-2.5 py-1 text-xs",
+                c.status === "archived" && "opacity-60",
+              )}
+            >
               {c.name}
+              {!c.is_system && (
+                <span className="text-[11px] text-muted-foreground">
+                  · {CATEGORY_KIND_LABEL[c.kind]}
+                </span>
+              )}
               {countOf.get(c.category_id) ? <span className="num text-muted-foreground">{countOf.get(c.category_id)}</span> : null}
             </li>
           ))}

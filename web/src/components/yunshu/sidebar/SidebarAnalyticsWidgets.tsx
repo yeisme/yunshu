@@ -18,7 +18,7 @@ import {
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { mmdd, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
-import { ICONS } from "@/lib/icons";
+import { resolveCategoryIcon } from "@/lib/categories";
 import type {
   CategoryAnalytics,
   DayCategoryBreakdownItem,
@@ -609,25 +609,8 @@ export function CategorySharePanel({
 // 5. DayCategoryDistribution
 // ---------------------------------------------------------------------------
 
-const CATEGORY_ICON_MAP: Record<string, LucideIcon> = {
-  cat_housing: ICONS.category.housing,
-  cat_food: ICONS.category.food,
-  cat_transport: ICONS.category.transport,
-  cat_subscription: ICONS.category.subscription,
-  cat_cloud: ICONS.category.cloud,
-  cat_software: ICONS.category.software,
-  cat_shopping: ICONS.category.shopping,
-  cat_health: ICONS.category.health,
-  cat_family: ICONS.category.family,
-  cat_other: ICONS.category.other,
-  cat_vehicle: ICONS.category.vehicle,
-  cat_travel: ICONS.category.travel,
-  cat_education: ICONS.category.education,
-};
-
 export function getCategoryIcon(categoryId: string | null | undefined): LucideIcon {
-  if (!categoryId) return ICONS.category.uncategorized;
-  return CATEGORY_ICON_MAP[categoryId] ?? ICONS.category.other;
+  return resolveCategoryIcon(categoryId);
 }
 
 export interface DayCategoryDistributionProps {

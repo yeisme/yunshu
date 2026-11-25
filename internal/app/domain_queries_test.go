@@ -120,14 +120,14 @@ func TestListSubscriptionsAndQueryAuditEvents(t *testing.T) {
 	}
 
 	// All active with pagination.
-	p1, err := a.ListSubscriptions(ctx, app.SubscriptionQuery{Status: "active", PageSize: 1})
+	p1, err := a.QuerySubscriptions(ctx, app.SubscriptionQuery{Status: "active", PageSize: 1})
 	if err != nil || p1.Total != 2 || len(p1.Items) != 1 || p1.NextCursor == nil {
 		t.Fatalf("subs page 1 mismatch: %+v err=%v", p1, err)
 	}
 	if p1.Items[0].SubscriptionID != "sub_netflix" || p1.Items[0].PriceMinor == nil || *p1.Items[0].PriceMinor != 6800 {
 		t.Fatalf("unexpected first sub: %+v", p1.Items[0])
 	}
-	p2, err := a.ListSubscriptions(ctx, app.SubscriptionQuery{Status: "active", PageSize: 1, Cursor: *p1.NextCursor})
+	p2, err := a.QuerySubscriptions(ctx, app.SubscriptionQuery{Status: "active", PageSize: 1, Cursor: *p1.NextCursor})
 	if err != nil || p2.Total != 2 || len(p2.Items) != 1 || p2.NextCursor != nil {
 		t.Fatalf("subs page 2 mismatch: %+v err=%v", p2, err)
 	}
@@ -136,7 +136,7 @@ func TestListSubscriptionsAndQueryAuditEvents(t *testing.T) {
 	}
 
 	// RenewsBefore instant filter.
-	due, err := a.ListSubscriptions(ctx, app.SubscriptionQuery{Status: "active", RenewsBefore: "2026-12-06"})
+	due, err := a.QuerySubscriptions(ctx, app.SubscriptionQuery{Status: "active", RenewsBefore: "2026-12-06"})
 	if err != nil || due.Total != 1 || due.Items[0].SubscriptionID != "sub_netflix" {
 		t.Fatalf("renews_before filter mismatch: %+v err=%v", due, err)
 	}
