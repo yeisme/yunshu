@@ -634,9 +634,10 @@ async function openTarget({ width, height, mobile, landscape = false, insets = n
   return { cmd, evaluate, errors, close, insetsOk };
 }
 
-async function gotoRoute(t, route) {
-  trace("goto", route);
-  await t.cmd("Page.navigate", { url: `${baseUrl}/#/${route}` });
+// query：查询串（如 ?dataset=real 切到真实数据集，同步冲突只在真实数据集出现）；默认空串，URL 与之前完全一致
+async function gotoRoute(t, route, query = "") {
+  trace("goto", route, query);
+  await t.cmd("Page.navigate", { url: `${baseUrl}/${query}#/${route}` });
   for (let w = 0; w < 40; w++) {
     await sleep(120);
     const ready = await t.evaluate(
@@ -886,10 +887,12 @@ try {
       { name: "今日明细抽屉", route: "today", trigger: ".today-entry-row", overlay: '[data-slot="sheet-content"]', shot: "m390-14-today-detail", esc: true },
       { name: "事业详情抽屉", route: "ventures", trigger: '[data-testid^="venture-card-"]', overlay: '[data-slot="sheet-content"]', shot: "m390-15-venture-detail", esc: true },
       { name: "外观面板", route: "settings", trigger: '[data-testid="appearance-trigger"]', overlay: '[data-testid="appearance-popover"]', shot: "m390-16-appearance", esc: true },
+      // 同步冲突审阅：真实数据集回放真实 Go 冲突记录，逐字段三方对比在窄屏不得越界 / 挤压
+      { name: "同步冲突审阅", route: "settings", query: "?dataset=real", trigger: '[data-testid="sync-conflicts-open"]', overlay: '[data-slot="sheet-content"]', shot: "m390-22-conflict-review", esc: true },
     ];
     for (const o of OVERLAYS) {
       const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, o.route);
+      await gotoRoute(t, o.route, o.query);
       const sel = await t.evaluate(`(() => {
         const el = [...document.querySelectorAll(${JSON.stringify(o.trigger)})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
         if (!el) return null;

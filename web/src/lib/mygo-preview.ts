@@ -21,6 +21,7 @@ import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
+import syncConflictsPreview from "./sync-conflicts-preview.json";
 
 type Json = unknown;
 type LegacyToday = {
@@ -238,6 +239,13 @@ export async function installPreviewRuntime(): Promise<void> {
       dataset = key;
       return snap[dataset]["Workspace.Info"];
     },
+    // 同步：与 web/sync_bindings.go 同口径——演示数据集不参与同步（Status 未配置、Conflicts 为空）；
+    // 真实数据集回放真实 Go 两设备往返跑出的 Status / Conflicts（见 sync-conflicts-preview.json 的 _comment）。
+    "Sync.Status": () =>
+      dataset === "demo"
+        ? { configured: false, authenticated: false, e2e_unlocked: false, server_url: "", user_id: "", email: "", device_id: "", device_name: "", cursor_seq: 0, server_seq: 0, pending_changes: 0, conflict_count: 0, last_synced_at: null, token_custody: "keychain" }
+        : syncConflictsPreview["Sync.Status"],
+    "Sync.Conflicts": () => (dataset === "demo" ? [] : syncConflictsPreview["Sync.Conflicts"]),
     "Ledger.Today": () => snap[dataset]["Ledger.Today"],
     "LedgerEnvelope.Today": todayEnvelope,
     "Ledger.Entries": () => snap[dataset]["Ledger.Entries"],
