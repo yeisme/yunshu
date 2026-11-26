@@ -102,6 +102,8 @@ describe("formatConflictValue", () => {
     expect(formatConflictValue("goal", "priority_rank", 2).text).toBe("第 2 顺位");
     expect(formatConflictValue("ledger_entry", "source_refs", ["a", "b"]).text).toBe('["a","b"]');
     expect(formatConflictValue("subscription", "price_minor", 9800, { currency: "USD" }).text).toBe("USD 98.00");
+    expect(formatConflictValue("ledger_entry", "amount_minor", 12.5).text).toBe("金额数据异常");
+    expect(formatConflictValue("ledger_entry", "amount_minor", Number.MAX_SAFE_INTEGER + 2).text).toBe("金额数据异常");
   });
 });
 

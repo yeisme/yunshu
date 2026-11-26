@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
@@ -41,6 +42,7 @@ type Manifest struct {
 	Chunks          []Chunk     `json:"chunks"`
 	KDF             KDFParams   `json:"kdf"`
 	Audit           AuditRecord `json:"audit"`
+	ManifestMAC     string      `json:"manifest_mac"`
 }
 
 type Chunk struct {
@@ -162,6 +164,10 @@ func (m *Manager) Create(ctx context.Context, input io.Reader, opts CreateOption
 	}
 	manifest.Audit = AuditRecord{Action: "backup.create", BackupID: backupID, CreatedAt: created, PrevHash: prev}
 	manifest.Audit.EventHash = auditEventHash(manifest.Audit)
+	manifest.ManifestMAC, err = manifestMAC(key, manifest)
+	if err != nil {
+		return Manifest{}, err
+	}
 	if err := m.putManifest(ctx, manifest); err != nil {
 		return Manifest{}, err
 	}
@@ -210,7 +216,7 @@ func decryptChunk(key, ciphertext, aad []byte) ([]byte, error) {
 	if err != nil {
 		return nil, err
 	}
-	if len(ciphertext) <= gcm.NonceSize()+gcm.Overhead() {
+	if len(ciphertext) < gcm.NonceSize()+gcm.Overhead() {
 		return nil, errors.New("encrypted backup chunk is truncated")
 	}
 	return gcm.Open(nil, ciphertext[:gcm.NonceSize()], ciphertext[gcm.NonceSize():], aad)
@@ -242,11 +248,14 @@ func (m *Manager) readManifest(ctx context.Context, id string) (Manifest, error)
 	if err := validateManifest(manifest); err != nil {
 		return Manifest{}, err
 	}
+	if manifest.BackupID != id {
+		return Manifest{}, errors.New("backup manifest id does not match requested id")
+	}
 	return manifest, nil
 }
 
 func validateManifest(m Manifest) error {
-	if m.Version != ManifestVersion || m.BackupID == "" || m.CreatedAt.IsZero() || m.PlaintextBytes < 0 || len(m.PlaintextSHA256) != 64 || len(m.Chunks) == 0 || m.ChunkSize < 1024 {
+	if m.Version != ManifestVersion || m.BackupID == "" || m.CreatedAt.IsZero() || m.PlaintextBytes < 0 || len(m.PlaintextSHA256) != 64 || (m.ManifestMAC != "" && len(m.ManifestMAC) != 64) || len(m.Chunks) == 0 || m.ChunkSize < 1024 {
 		return errors.New("invalid backup manifest")
 	}
 	if m.Kind != KindFull && m.Kind != KindIncremental {
@@ -255,13 +264,46 @@ func validateManifest(m Manifest) error {
 	if m.Kind == KindIncremental && m.BaseID == "" {
 		return errors.New("incremental backup has no base_id")
 	}
+	if m.Audit.Action != "backup.create" || m.Audit.BackupID != m.BackupID || !m.Audit.CreatedAt.Equal(m.CreatedAt) || len(m.Audit.EventHash) != 64 {
+		return errors.New("invalid backup audit record")
+	}
 	if err := m.KDF.Validate(); err != nil {
 		return err
 	}
 	for i, c := range m.Chunks {
-		if c.Index != i || c.Key == "" || c.CipherBytes <= 0 || len(c.CipherSHA256) != 64 {
+		expectedKey := fmt.Sprintf("backups/%s/chunks/%06d.bin", m.BackupID, i)
+		if c.Index != i || c.Key != expectedKey || c.CipherBytes <= 0 || len(c.CipherSHA256) != 64 {
 			return errors.New("invalid backup chunk manifest")
 		}
+	}
+	return nil
+}
+
+// manifestMAC authenticates the unencrypted manifest metadata with the key
+// derived from the recovery phrase. Without this binding an object writer
+// could shorten, reorder, or repoint a manifest while keeping valid chunks.
+func manifestMAC(key []byte, manifest Manifest) (string, error) {
+	unsigned := manifest
+	unsigned.ManifestMAC = ""
+	raw, err := json.Marshal(unsigned)
+	if err != nil {
+		return "", err
+	}
+	h := hmac.New(sha256.New, key)
+	_, _ = h.Write(raw)
+	return fmt.Sprintf("%x", h.Sum(nil)), nil
+}
+
+func verifyManifestMAC(key []byte, manifest Manifest) error {
+	if manifest.ManifestMAC == "" {
+		return errors.New("legacy backup manifest is not authenticated; create a new backup")
+	}
+	expected, err := manifestMAC(key, manifest)
+	if err != nil {
+		return err
+	}
+	if !hmac.Equal([]byte(expected), []byte(manifest.ManifestMAC)) {
+		return errors.New("backup manifest authentication failed")
 	}
 	return nil
 }
@@ -278,6 +320,9 @@ func (m *Manager) Verify(ctx context.Context, id, mnemonic string) error {
 			return err
 		}
 		defer zeroBytes(key)
+		if err := verifyManifestMAC(key, manifest); err != nil {
+			return err
+		}
 	}
 	var plainBytes int64
 	hash := newSHA256()
@@ -336,6 +381,12 @@ func (m *Manager) Restore(ctx context.Context, id, mnemonic string, dst io.Write
 		return Manifest{}, err
 	}
 	defer zeroBytes(key)
+	if err := verifyManifestMAC(key, manifest); err != nil {
+		return Manifest{}, err
+	}
+	if err := m.VerifyAuditChain(ctx); err != nil {
+		return Manifest{}, fmt.Errorf("backup audit chain verification failed: %w", err)
+	}
 	hash := newSHA256()
 	var written int64
 	for _, chunk := range manifest.Chunks {
@@ -375,8 +426,9 @@ func (m *Manager) RestoreToFile(ctx context.Context, id, mnemonic, filename stri
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
+	var manifest Manifest
 	if err = tmp.Chmod(0600); err == nil {
-		_, err = m.Restore(ctx, id, mnemonic, tmp)
+		manifest, err = m.Restore(ctx, id, mnemonic, tmp)
 	}
 	if syncErr := tmp.Sync(); err == nil {
 		err = syncErr
@@ -390,7 +442,7 @@ func (m *Manager) RestoreToFile(ctx context.Context, id, mnemonic, filename stri
 	if err := os.Rename(tmpName, filename); err != nil {
 		return Manifest{}, err
 	}
-	return m.readManifest(ctx, id)
+	return manifest, nil
 }
 
 func (m *Manager) List(ctx context.Context) ([]Manifest, error) {
