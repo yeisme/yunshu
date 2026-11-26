@@ -23,15 +23,28 @@ func TestCoverageFractionMergesMissingRanges(t *testing.T) {
 	}
 }
 
-func TestShellDefaultsToTodayAndNavigatesAllRoutes(t *testing.T) {
-	shell := NewShell(func() model.Envelope[model.TodayData] { return model.EmptyToday() })
-	if shell.Route() != model.RouteToday {
-		t.Fatalf("default route = %s, want %s", shell.Route(), model.RouteToday)
-	}
+func TestShellRoutesAllUseSingleWebviewHost(t *testing.T) {
+	created := []model.Route{}
+	host := pages.NewHostWithLoader(func(route model.Route) error {
+		created = append(created, route)
+		return nil
+	})
+	shell := NewShell()
+	shell.host = host
 	for i, route := range model.Routes {
-		shell.Navigate(route)
-		if shell.Route() != route || shell.Selected() != i {
-			t.Fatalf("navigation index %d = route %s, selected %d", i, shell.Route(), shell.Selected())
+		if err := shell.NavigateIndex(i); err != nil {
+			t.Fatal(err)
+		}
+		if host.Active() != route || host.LoadedURL(route) != pages.RouteURL(route) {
+			t.Fatalf("route index %d = active %s url %q", i, host.Active(), host.LoadedURL(route))
+		}
+	}
+	if len(created) != 1 || created[0] != model.RouteToday {
+		t.Fatalf("webview creations = %v, want one initial today view", created)
+	}
+	for _, route := range model.Routes {
+		if !host.Cached(route) {
+			t.Fatalf("route %s did not resolve through the shared webview", route)
 		}
 	}
 }

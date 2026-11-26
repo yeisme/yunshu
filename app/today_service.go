@@ -71,8 +71,27 @@ func (s *localToday) withStore(fn func(*store.Store) error) error {
 			return err
 		}
 		s.db = db
+		setAppStore(db)
 	}
 	return fn(s.db)
+}
+
+func (s *localToday) switchDataset(key string) error {
+	if key != "demo" && key != "real" {
+		return fmt.Errorf("unknown dataset %q", key)
+	}
+	if key == "real" {
+		if err := s.withStore(func(*store.Store) error { return nil }); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	s.dataset = key
+	s.mu.Unlock()
+	mu.Lock()
+	current = key
+	mu.Unlock()
+	return nil
 }
 
 func (s *localToday) query(asOf time.Time) model.Envelope[model.LedgerTodayPayload] {
