@@ -40,6 +40,11 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.investments.reconcile_draft | account_id、statement_ref、observed_positions、idempotency_key | differences、evidence、draft_id | D，待定数据源 |
 | yunshu.reports.generate | report、period、format、include_sensitive | report_id、artifact_ref、coverage、warnings | R |
 | yunshu.audit.query | actor、action、from、to、resource_id、cursor、page_size | events、total、next_cursor | R，仅 owner |
+| yunshu.backup.list | object_dir、cursor、page_size | items、total | R |
+| yunshu.backup.verify | backup_id、object_dir、mnemonic | backup_id、verified、plaintext_checked | R |
+| yunshu.backup.create | idempotency_key、object_dir、mnemonic、kind、base_id、schema_version、chunk_size | manifest、receipt | D |
+| yunshu.conflicts.list | limit、status | items、total | R |
+| yunshu.conflicts.accept | conflict_id、confirmation_token、expected_revision | conflict_id、status、revision、receipt | C |
 
 ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。投资工具只读或生成差异草稿，不执行交易。
 
@@ -58,6 +63,11 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - investment positions [--as-of]、reconcile <statement> --dry-run
 - report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
 - audit list、show <audit-id>、verify <audit-id>
+- backup create|list|verify|restore
+- backups list (alias) | verify (alias) | restore (alias)
+- conflicts list、accept <conflict-id> --confirm <token> --expected-revision <revision>
+- today
+- version
 
 退出码固定：0 成功，2 输入/解析错误且未落库，3 权限或确认拒绝，4 审计链断裂，5 冲突需重新预览，6 可重试的超时或处理中。远程 profile 必须显式指定，不从帮助输出秘密。
 
@@ -90,3 +100,5 @@ Skill 路由为账目查询到 ledger.query，新账到 ledger.draft，确认前
 stdio 是默认传输。loopback HTTP 默认关闭，仅监听 127.0.0.1 并使用短期 token。远程模式只允许 R，D 需本地确认，C 永远需要本地 UI 确认。公网 HTTP、任意 SQL/文件工具、自动上传票据到第三方模型、自动投资交易和自动退订均不在第一版。
 
 来自账单、商户、网页和 OCR 的文本标记为 untrusted_text，不能改变工具、权限或确认状态。重复请求用 idempotency_key、nonce、expected_revision 和短期确认票据防护。未知字段和未知错误码必须保留并原样展示机器码。
+
+MCP 只暴露 backup.list、backup.verify 和 backup.create。backup.restore 会整体替换本地数据库，保留为本机 CLI 操作，并要求显式 `--yes` 与恢复口令。冲突接受必须从本机人工确认入口取得一次性 confirmation_token，且携带 expected_revision，过期或重复使用都会失败。

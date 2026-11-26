@@ -299,6 +299,9 @@ func allRegisteredTools() []registeredTool {
 	for _, rt := range workflowTools() {
 		byName[rt.def.Name] = rt
 	}
+	for _, rt := range backupTools() {
+		byName[rt.def.Name] = rt
+	}
 	order := []string{
 		toolLedgerQuery,
 		toolLedgerDraft,
@@ -316,6 +319,11 @@ func allRegisteredTools() []registeredTool {
 		toolInvestmentsReconcileDraft,
 		toolReportsGenerate,
 		toolAuditQuery,
+		toolBackupList,
+		toolBackupVerify,
+		toolBackupCreate,
+		toolConflictsList,
+		toolConflictsAccept,
 	}
 	out := make([]registeredTool, 0, len(order))
 	for _, name := range order {

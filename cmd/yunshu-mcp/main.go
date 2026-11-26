@@ -65,6 +65,7 @@ func parseCSVList(raw string) []string {
 func main() {
 	var dbPath, role, scopes, actorID, transportMode, tokenEnv string
 	var allowedAccounts, allowedSubscriptions, allowedAnomalies string
+	var backupDir string
 	var allowSensitive bool
 
 	// Local human CLI flags for issuing a single-use C-level confirmation token.
@@ -85,6 +86,7 @@ func main() {
 	fs.StringVar(&allowedAccounts, "allowed-accounts", "", "optional comma-separated account_ids restricting resource scope")
 	fs.StringVar(&allowedSubscriptions, "allowed-subscriptions", "", "optional comma-separated subscription_ids restricting resource scope")
 	fs.StringVar(&allowedAnomalies, "allowed-anomalies", "", "optional comma-separated anomaly case_ids restricting resource scope")
+	fs.StringVar(&backupDir, "backup-dir", os.Getenv("YUNSHU_BACKUP_DIR"), "local backup object directory for backup MCP tools")
 	fs.BoolVar(&allowSensitive, "allow-sensitive", false, "allow returning sensitive fields such as entry notes")
 
 	fs.BoolVar(&issueConfirmToken, "issue-confirm-token", false, "local human CLI mode: issue a one-time C-level confirmation_token and exit (never exposed over MCP)")
@@ -147,16 +149,22 @@ func main() {
 			DefaultActorType:  "user",
 			DefaultActorID:    strings.TrimSpace(humanActor),
 		}))
-		tok, err := a.IssueConfirmationToken(context.Background(), app.ConfirmationTokenRequest{
-			Action:           confirmAction,
-			TargetID:         confirmTarget,
-			ExpectedRevision: confirmExpectedRev,
-			ActorType:        "user",
-			ActorID:          strings.TrimSpace(humanActor),
-			Entrypoint:       "cli",
-		})
-		if err != nil {
-			ae := app.MapError(err)
+		var tok app.ConfirmationToken
+		var tokErr error
+		if strings.TrimSpace(confirmAction) == toolConflictsAccept {
+			tok, tokErr = issueConflictConfirmationToken(context.Background(), st, confirmTarget, confirmExpectedRev, strings.TrimSpace(humanActor))
+		} else {
+			tok, tokErr = a.IssueConfirmationToken(context.Background(), app.ConfirmationTokenRequest{
+				Action:           confirmAction,
+				TargetID:         confirmTarget,
+				ExpectedRevision: confirmExpectedRev,
+				ActorType:        "user",
+				ActorID:          strings.TrimSpace(humanActor),
+				Entrypoint:       "cli",
+			})
+		}
+		if tokErr != nil {
+			ae := app.MapError(tokErr)
 			fmt.Fprintf(os.Stderr, "yunshu-mcp: %s: %s\n", ae.Code, ae.Message)
 			os.Exit(3)
 		}
@@ -206,7 +214,7 @@ func main() {
 		DefaultActorID:    policy.ActorID,
 	}))
 
-	srv, err := NewServer(a, policy, nil)
+	srv, err := NewServerWithOptions(a, policy, nil, ServerOptions{Store: st, DBPath: dbPath, BackupDir: backupDir})
 	if err != nil {
 		fmt.Fprintf(os.Stderr, "yunshu-mcp: init server: %v\n", err)
 		os.Exit(2)
