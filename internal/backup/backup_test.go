@@ -289,3 +289,52 @@ func TestLegacyManifestIsListableButCannotSecurelyRestore(t *testing.T) {
 		t.Fatalf("legacy plaintext verify error=%v", err)
 	}
 }
+
+func TestBackupRejectsManifestFromAnotherBackupID(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	m := testManager(t, root)
+	mnemonic := "amber bridge cedar delta echo forest harbor island jade maple"
+	first, err := m.Create(ctx, strings.NewReader(strings.Repeat("A", 2500)), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.Create(ctx, strings.NewReader(strings.Repeat("B", 2500)), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifestPath := filepath.Join(root, "backups", first.BackupID, "manifest.json")
+	manifest, err := os.ReadFile(manifestPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	secondManifestPath := filepath.Join(root, "backups", second.BackupID, "manifest.json")
+	if err := os.WriteFile(secondManifestPath, manifest, 0600); err != nil {
+		t.Fatal(err)
+	}
+	var restored bytes.Buffer
+	if _, err := m.Restore(ctx, second.BackupID, mnemonic, &restored); err == nil || !strings.Contains(err.Error(), "manifest id mismatch") {
+		t.Fatalf("manifest mismatch restore error=%v bytes=%d", err, restored.Len())
+	}
+}
+
+func TestBackupMissingChunkErrorIdentifiesChunk(t *testing.T) {
+	ctx := context.Background()
+	root := t.TempDir()
+	m := testManager(t, root)
+	mnemonic := "amber bridge cedar delta echo forest harbor island jade maple"
+	manifest, err := m.Create(ctx, strings.NewReader(strings.Repeat("A", 2500)), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects, err := NewLocalObjectStore(root)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := objects.Delete(ctx, manifest.Chunks[1].Key); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Verify(ctx, manifest.BackupID, mnemonic); err == nil || !strings.Contains(err.Error(), "backup chunk 1") {
+		t.Fatalf("missing chunk verify error=%v", err)
+	}
+}
