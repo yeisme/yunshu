@@ -69,6 +69,10 @@ func main() {
 		if err := shell.host.Ensure(model.RouteToday); err != nil {
 			log.Printf("webview %s: %v", model.RouteToday, err)
 		}
+		// NewWebView is attached after the first native frame can be built.
+		// Invalidate so the shared webview is placed even when real-store setup
+		// makes the first frame win the race.
+		shell.window.Invalidate()
 		if traceWindow {
 			shell.window.OnShow(func() {
 				width, height := shell.window.Size()
