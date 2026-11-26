@@ -56,11 +56,11 @@ func New(st *store.Store, cfg Config) (*Client, error) {
 	}
 	devName := strings.TrimSpace(cfg.DeviceName)
 	if devName == "" {
-		devName = "MacBook · 云枢"
+		devName = defaultDeviceName()
 	}
 	devPlat := strings.ToLower(strings.TrimSpace(cfg.DevicePlatform))
 	if devPlat == "" {
-		devPlat = "macos"
+		devPlat = defaultDevicePlatform()
 	}
 	kdfMem := cfg.KDFMemoryKiB
 	if kdfMem == 0 {

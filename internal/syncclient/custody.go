@@ -1,18 +1,17 @@
 package syncclient
 
 import (
-	"bytes"
-	"encoding/hex"
 	"errors"
-	"fmt"
-	"os/exec"
 	"strings"
 	"sync"
 	"time"
 )
 
 const (
-	// DefaultKeychainService identifies Yunshu refresh token entries in macOS Keychain.
+	// DefaultKeychainService identifies Yunshu refresh-token entries in the
+	// platform credential store. Darwin uses the login Keychain, Windows uses
+	// a DPAPI-protected per-user registry value, and other platforms report an
+	// explicit unsupported backend until a native store is implemented.
 	DefaultKeychainService = "com.yunshu.sync.refresh"
 	accessExpirySkewMargin = 10 * time.Second
 )
@@ -27,149 +26,6 @@ type KeychainStore interface {
 	Get(service, account string) (string, error)
 	Delete(service, account string) error
 	Mode() string
-}
-
-// MacOSKeychain stores refresh tokens exclusively in the macOS login Keychain via /usr/bin/security.
-// Secrets are passed via `security -i` stdin using hex encoding (-X) so they never appear in
-// process arguments, files, or SQLite databases.
-type MacOSKeychain struct {
-	Binary  string
-	Service string
-}
-
-// NewMacOSKeychain constructs a macOS Keychain backend using /usr/bin/security.
-func NewMacOSKeychain(service string) *MacOSKeychain {
-	if strings.TrimSpace(service) == "" {
-		service = DefaultKeychainService
-	}
-	return &MacOSKeychain{
-		Binary:  "/usr/bin/security",
-		Service: strings.TrimSpace(service),
-	}
-}
-
-func (k *MacOSKeychain) binPath() string {
-	if strings.TrimSpace(k.Binary) != "" {
-		return k.Binary
-	}
-	return "/usr/bin/security"
-}
-
-func (k *MacOSKeychain) resolveService(service string) string {
-	if strings.TrimSpace(service) != "" {
-		return strings.TrimSpace(service)
-	}
-	if strings.TrimSpace(k.Service) != "" {
-		return strings.TrimSpace(k.Service)
-	}
-	return DefaultKeychainService
-}
-
-func sanitizeKeychainArg(label, val string) (string, error) {
-	v := strings.TrimSpace(val)
-	if v == "" {
-		return "", fmt.Errorf("syncclient: keychain %s is required", label)
-	}
-	if strings.ContainsAny(v, "\r\n\x00\"\\") {
-		return "", fmt.Errorf("syncclient: keychain %s contains forbidden control/quote characters", label)
-	}
-	return v, nil
-}
-
-// Mode identifies this backend in status disclosures.
-func (k *MacOSKeychain) Mode() string { return "keychain" }
-
-// Set writes or updates a generic password in macOS Keychain via `security -i` stdin.
-func (k *MacOSKeychain) Set(service, account, secret string) error {
-	svc, err := sanitizeKeychainArg("service", k.resolveService(service))
-	if err != nil {
-		return err
-	}
-	acct, err := sanitizeKeychainArg("account", account)
-	if err != nil {
-		return err
-	}
-	if secret == "" {
-		return errors.New("syncclient: keychain secret must not be empty")
-	}
-
-	hexSecret := hex.EncodeToString([]byte(secret))
-	script := fmt.Sprintf("add-generic-password -U -s \"%s\" -a \"%s\" -X %s\n", svc, acct, hexSecret)
-
-	cmd := exec.Command(k.binPath(), "-i")
-	cmd.Stdin = strings.NewReader(script)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		return fmt.Errorf("keychain set failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
-	}
-	// `security -i` can exit 0 while reporting a subcommand error on stderr.
-	if errText := strings.TrimSpace(stderr.String()); errText != "" && strings.Contains(strings.ToLower(errText), "error") {
-		return fmt.Errorf("keychain set error: %s", errText)
-	}
-	return nil
-}
-
-// Get reads a generic password from macOS Keychain via `security find-generic-password -w`.
-func (k *MacOSKeychain) Get(service, account string) (string, error) {
-	svc, err := sanitizeKeychainArg("service", k.resolveService(service))
-	if err != nil {
-		return "", err
-	}
-	acct, err := sanitizeKeychainArg("account", account)
-	if err != nil {
-		return "", err
-	}
-
-	cmd := exec.Command(k.binPath(), "find-generic-password", "-w", "-s", svc, "-a", acct)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 44 {
-			return "", ErrKeychainItemNotFound
-		}
-		errMsg := strings.ToLower(stderr.String())
-		if strings.Contains(errMsg, "could not be found") || strings.Contains(errMsg, "item not found") {
-			return "", ErrKeychainItemNotFound
-		}
-		return "", fmt.Errorf("keychain get failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
-	}
-	val := strings.TrimRight(stdout.String(), "\r\n")
-	if val == "" {
-		return "", ErrKeychainItemNotFound
-	}
-	return val, nil
-}
-
-// Delete removes a generic password from macOS Keychain via `security delete-generic-password`.
-func (k *MacOSKeychain) Delete(service, account string) error {
-	svc, err := sanitizeKeychainArg("service", k.resolveService(service))
-	if err != nil {
-		return err
-	}
-	acct, err := sanitizeKeychainArg("account", account)
-	if err != nil {
-		return err
-	}
-
-	cmd := exec.Command(k.binPath(), "delete-generic-password", "-s", svc, "-a", acct)
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) && exitErr.ExitCode() == 44 {
-			return nil
-		}
-		errMsg := strings.ToLower(stderr.String())
-		if strings.Contains(errMsg, "could not be found") || strings.Contains(errMsg, "item not found") {
-			return nil
-		}
-		return fmt.Errorf("keychain delete failed: %w (%s)", err, strings.TrimSpace(stderr.String()))
-	}
-	return nil
 }
 
 // MemoryKeychain is a pure-RAM KeychainStore used in automated tests so tests never mutate
@@ -215,7 +71,7 @@ func (m *MemoryKeychain) Delete(service, account string) error {
 
 // TokenCustody enforces the token custody boundary:
 //   - access_token lives strictly in volatile process memory (never disk or SQLite)
-//   - refresh_token lives strictly in KeychainStore (macOS Keychain via `security`), never disk or SQLite
+//   - refresh_token lives strictly in the selected platform KeychainStore, never disk or SQLite
 type TokenCustody struct {
 	mu              sync.RWMutex
 	service         string
@@ -225,13 +81,14 @@ type TokenCustody struct {
 	accountKey      string
 }
 
-// NewTokenCustody constructs a TokenCustody backed by kc (defaulting to MacOSKeychain).
+// NewTokenCustody constructs a TokenCustody backed by kc. When kc is nil, the
+// build-tagged platform backend is selected explicitly.
 func NewTokenCustody(kc KeychainStore, service string) *TokenCustody {
 	if strings.TrimSpace(service) == "" {
 		service = DefaultKeychainService
 	}
 	if kc == nil {
-		kc = NewMacOSKeychain(service)
+		kc = newPlatformKeychain(service)
 	}
 	return &TokenCustody{
 		service:  strings.TrimSpace(service),
