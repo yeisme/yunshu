@@ -210,7 +210,7 @@ export function ImportWizardDialog({
       <DialogContent
         size="lg"
         preventOutsideClose={step === 2 || step === 3 || busy}
-        className="flex max-h-[min(780px,calc(100vh-2rem))] w-full flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[min(780px,calc(100vh-2rem))] w-full flex-col gap-0 overflow-hidden p-0 max-sm:pb-0"
         data-testid="import-wizard-dialog"
       >
         <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="import-wizard-live">

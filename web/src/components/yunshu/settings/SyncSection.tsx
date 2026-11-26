@@ -21,6 +21,7 @@ import {
 import { useAuth } from "@/lib/auth-context";
 import { formatRefreshRefLabel } from "@/lib/auth-vault";
 import { AuthDialog, type AuthDialogTab } from "./AuthDialog";
+import { SyncConflictsRow } from "./SyncConflictsRow";
 
 export interface SyncSectionProps {
   asOf: string;
@@ -430,6 +431,9 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
             )}
           </>
         )}
+
+        {/* 同步冲突：本机 SQLite 里的字段级 LWW 合并记录（与 web 端是否登录无关，两种登录态都显示） */}
+        <SyncConflictsRow />
 
         {/* 同步服务地址配置行（支持回环地址 127.0.0.1:8787 与同源代理切换） */}
         <div className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-start sm:gap-6">

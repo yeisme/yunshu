@@ -6,6 +6,7 @@ import {
   Cpu,
   Database,
   FlaskConical,
+  GitMerge,
   Monitor,
   Moon,
   ReceiptText,
@@ -38,6 +39,10 @@ import { mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
+import { useSyncConflicts } from "@/components/yunshu/sync/conflict-context";
+
+// 审阅抽屉按需加载：首次打开才拉这块（字段标签表、三方对比视图），常驻主包的只有未读计数
+const ConflictReviewSheet = lazy(() => import("@/components/yunshu/sync/ConflictReviewSheet"));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const GoalsPage = lazy(() => import("@/pages/Goals"));
@@ -419,6 +424,17 @@ export default function App() {
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const conflicts = useSyncConflicts();
+  const unreadConflicts = conflicts.unreadCount;
+  const [reviewMounted, setReviewMounted] = useState(false);
+  useEffect(() => {
+    if (conflicts.reviewOpen) setReviewMounted(true);
+  }, [conflicts.reviewOpen]);
+  // 从「更多」抽屉直达：先收起 vaul 抽屉，等它退场后再开审阅抽屉，避免两层遮罩同时抢焦点与 pointer-events
+  const openConflictsFromMore = () => {
+    setMoreOpen(false);
+    window.setTimeout(conflicts.openReview, 360);
+  };
   const preview = isPreview();
   const groups = [...new Set(NAV.map((n) => n.group))];
 
@@ -454,7 +470,7 @@ export default function App() {
       </a>
       {/* 矮视口（横屏手机 844×390、很矮的窗口，高 ≤ 640px）里侧栏内容（约 577px）比视口高：只在这时变成可滚动容器，
           能滚到底部导航与状态。常规桌面高度不加 overflow，免得滚动容器改变合成层、扰动 1440/1100 的像素。 */}
-      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-56 shrink-0 flex-col border-r bg-sidebar px-3 py-4 md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
+      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
         <div className="mb-5 flex items-center gap-2 px-2">
           <span className="grid size-7 place-items-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground" aria-hidden="true">枢</span>
           <span className="font-semibold">云枢</span>
@@ -481,12 +497,32 @@ export default function App() {
                     aria-hidden="true"
                   />
                   {n.label}
+                  {n.route === "settings" && unreadConflicts > 0 && (
+                    <span
+                      data-testid="sidebar-settings-conflict-badge"
+                      className="num ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background"
+                    >
+                      {unreadConflicts}
+                      <span className="sr-only"> 条同步冲突未读</span>
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
           ))}
         </nav>
         <div className="mt-auto flex flex-col gap-2 border-t border-sidebar-border px-2 pt-3 text-xs text-muted-foreground">
+          {unreadConflicts > 0 && (
+            <button
+              type="button"
+              data-testid="sidebar-conflict-cue"
+              onClick={conflicts.openReview}
+              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+            >
+              <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
+            </button>
+          )}
           {authSession.status === "offline_degraded" && (
             <button
               type="button"
@@ -502,7 +538,9 @@ export default function App() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="yunshu-topbar sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur md:z-10 md:gap-3 md:px-6">
+        {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
+            桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
+        <header className="yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-10 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6">
           {/* 窄屏与桌面共用同一个可见 h1：窄屏 18px 标题 + 单行口径，桌面 20px（与之前一致） */}
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="truncate text-lg leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
@@ -540,7 +578,7 @@ export default function App() {
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-[var(--density-main-pad)]"
+          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
         >
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
             {route === "today" && <TodayPage />}
@@ -560,10 +598,29 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
+        moreBadge={unreadConflicts}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
       />
-      <MobileMoreDrawer open={moreOpen} onOpenChange={setMoreOpen} items={NAV} route={route} onNavigate={goMobile}>
+      <MobileMoreDrawer
+        open={moreOpen}
+        onOpenChange={setMoreOpen}
+        items={NAV}
+        route={route}
+        onNavigate={goMobile}
+        badges={{ settings: unreadConflicts }}
+      >
+        {unreadConflicts > 0 && (
+          <button
+            type="button"
+            data-testid="mobile-more-conflict-cue"
+            onClick={openConflictsFromMore}
+            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
+          >
+            <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">{unreadConflicts} 条同步冲突待审阅 · 查看谁覆盖了哪个字段</span>
+          </button>
+        )}
         <section aria-label="数据集" className="mt-5 flex flex-col gap-2 border-t border-border pt-4" data-testid="mobile-more-dataset">
           <h3 className="px-0.5 text-xs font-medium text-muted-foreground">数据集</h3>
           <DatasetSwitch className="w-full" itemClassName="h-10 flex-1" />
@@ -594,6 +651,11 @@ export default function App() {
           location.hash = path;
         }}
       />
+      {reviewMounted && (
+        <Suspense fallback={null}>
+          <ConflictReviewSheet />
+        </Suspense>
+      )}
     </div>
   );
 }

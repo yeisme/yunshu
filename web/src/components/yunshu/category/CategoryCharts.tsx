@@ -766,24 +766,15 @@ export function CategoryParetoChart({
       data-testid="category-pareto-chart"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
-      <ChartUnitBar
-        unit="左轴：元 / 右轴：累计%"
-        right={
-          <span className="num inline-flex items-center gap-1.5 text-[var(--series-reference)]">
-            <i
-              className="inline-block w-3 border-t border-dashed border-[var(--series-reference)]"
-              aria-hidden="true"
-            />
-            80% 线
-          </span>
-        }
-      />
+      {/* 「80% 线」图例不放右上角：那里是累计曲线的 100% 终点和右轴「100%」刻度，三者挤在一起。
+          图例挪到图下结论行（虚线样例 + 「前 N 类达到 80%」），右上角只留曲线与刻度。 */}
+      <ChartUnitBar unit="左轴：元 / 右轴：累计%" />
 
       <ChartContainer config={paretoConfig} className="aspect-auto h-[250px] w-full max-md:h-[280px]">
         <ComposedChart
           data={data}
           accessibilityLayer={false}
-          margin={{ top: 10, right: 8, left: 0, bottom: 4 }}
+          margin={{ top: 18, right: 8, left: 0, bottom: 4 }}
           barCategoryGap="26%"
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
@@ -884,6 +875,12 @@ export function CategoryParetoChart({
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-muted-foreground">
         <span className="num">
+          <i
+            className="mr-1.5 inline-block w-3 border-t border-dashed border-[var(--series-reference)] align-middle"
+            aria-hidden="true"
+          />
+          <span className="text-[var(--series-reference)]">80% 线</span>
+          {" · "}
           {suite.pareto80Count != null
             ? `前 ${suite.pareto80Count} 类达到 80% 累计支出${suite.top3Names.length > 0 ? ` · Top 3：${suite.top3Names.join("、")}（${percent(suite.top3Share, 1)}）` : ""}`
             : "—"}

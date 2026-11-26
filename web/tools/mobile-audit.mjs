@@ -570,11 +570,12 @@ const routeList = onlyRoute ? allViews.filter((v) => v.route === onlyRoute) : al
 const results = [];
 const interactions = [];
 const desktopChecks = [];
+const safeChecks = [];
 const shots = [];
 let totalErrors = 0;
 const errorSamples = [];
 
-async function openTarget({ width, height, mobile, landscape = false }) {
+async function openTarget({ width, height, mobile, landscape = false, insets = null }) {
   const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
   const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
   const cmd = (method, params = {}, timeoutMs) => cdp.send(method, params, sessionId, timeoutMs);
@@ -600,6 +601,17 @@ async function openTarget({ width, height, mobile, landscape = false }) {
     mobile,
     screenOrientation: mobile && !landscape ? { type: "portraitPrimary", angle: 0 } : { type: "landscapePrimary", angle: 90 },
   });
+  // 安全区模拟（Chrome ≥ 13x 的 Emulation.setSafeAreaInsetsOverride）：刘海 / Home 指示条占掉的边距，页面里 env(safe-area-inset-*) 取到这些值
+  let insetsOk = null;
+  if (insets) {
+    try {
+      await cmd("Emulation.setSafeAreaInsetsOverride", { insets });
+      insetsOk = true;
+    } catch (e) {
+      insetsOk = false;
+      errors.push(`安全区模拟不可用: ${String(e.message || e).slice(0, 120)}`);
+    }
+  }
   if (mobile) {
     await cmd("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 5 });
     await cmd("Emulation.setUserAgentOverride", { userAgent: IPHONE_UA, platform: "iPhone" });
@@ -619,12 +631,13 @@ async function openTarget({ width, height, mobile, landscape = false }) {
     cdp.listeners.splice(cdp.listeners.indexOf(onMsg), 1);
     await cdp.send("Target.closeTarget", { targetId });
   };
-  return { cmd, evaluate, errors, close };
+  return { cmd, evaluate, errors, close, insetsOk };
 }
 
-async function gotoRoute(t, route) {
-  trace("goto", route);
-  await t.cmd("Page.navigate", { url: `${baseUrl}/#/${route}` });
+// query：查询串（如 ?dataset=real 切到真实数据集，同步冲突只在真实数据集出现）；默认空串，URL 与之前完全一致
+async function gotoRoute(t, route, query = "") {
+  trace("goto", route, query);
+  await t.cmd("Page.navigate", { url: `${baseUrl}/${query}#/${route}` });
   for (let w = 0; w < 40; w++) {
     await sleep(120);
     const ready = await t.evaluate(
@@ -874,10 +887,12 @@ try {
       { name: "今日明细抽屉", route: "today", trigger: ".today-entry-row", overlay: '[data-slot="sheet-content"]', shot: "m390-14-today-detail", esc: true },
       { name: "事业详情抽屉", route: "ventures", trigger: '[data-testid^="venture-card-"]', overlay: '[data-slot="sheet-content"]', shot: "m390-15-venture-detail", esc: true },
       { name: "外观面板", route: "settings", trigger: '[data-testid="appearance-trigger"]', overlay: '[data-testid="appearance-popover"]', shot: "m390-16-appearance", esc: true },
+      // 同步冲突审阅：真实数据集回放真实 Go 冲突记录，逐字段三方对比在窄屏不得越界 / 挤压
+      { name: "同步冲突审阅", route: "settings", query: "?dataset=real", trigger: '[data-testid="sync-conflicts-open"]', overlay: '[data-slot="sheet-content"]', shot: "m390-22-conflict-review", esc: true },
     ];
     for (const o of OVERLAYS) {
       const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, o.route);
+      await gotoRoute(t, o.route, o.query);
       const sel = await t.evaluate(`(() => {
         const el = [...document.querySelectorAll(${JSON.stringify(o.trigger)})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
         if (!el) return null;
@@ -933,6 +948,157 @@ try {
         detail: `844×390 scrollX=${n.scrollX} oob=${n.oob.count} 挤压=${n.squeeze.length} 侧栏 ${side.fits ? "放得下" : side.scrollable ? `可滚(${side.h}/${side.vh})` : "被截断"}`,
         sample: [...n.oob.sample, ...n.squeeze],
       });
+      await t.close();
+    }
+  }
+
+  // ---------------- 2g) 安全区：模拟 iPhone 刘海 / 状态栏 / Home 指示条 ----------------
+  // viewport-fit=cover 让页面铺满整屏，iOS 才给 env(safe-area-inset-*) 真实取值；代价是贴边元素必须自己让开。
+  // 这里用 CDP 把安全区设成 iPhone 15 的实测值，逐个检查「看得见的交互元素」是否落在安全区内（被 overflow 祖先裁掉的部分不算），
+  // 以及顶栏 / 标签栏 / 侧栏的底色是否铺到屏幕边（不露出一条白边）。
+  if (interact && !onlyRoute) {
+    const SAFE_PORTRAIT = { top: 47, bottom: 34, left: 0, right: 0 };
+    const SAFE_LANDSCAPE = { top: 0, bottom: 21, left: 47, right: 47 };
+    // phases: top = 滚到顶看上沿；end = 滚到底看下沿；左右两侧每个阶段都看
+    const safeExpr = (rootSel, ins, { scroll = false, phases = ["top", "end"] } = {}) => `(() => {
+      const ins = ${JSON.stringify(ins)}; const vw = innerWidth, vh = innerHeight;
+      const phases = ${JSON.stringify(phases)}; const doScroll = ${scroll ? "true" : "false"};
+      const roots = [...document.querySelectorAll(${JSON.stringify(rootSel)})].filter((r) => { const b = r.getBoundingClientRect(); return b.width > 1 && b.height > 1; });
+      if (!roots.length) return { found: false, bad: ["找不到 " + ${JSON.stringify(rootSel)}], n: 0 };
+      const name = (el) => (el.getAttribute("aria-label") || el.getAttribute("data-testid") || el.textContent || el.tagName).trim().replace(/\s+/g, " ").slice(0, 22);
+      const clip = (el) => {
+        const r = el.getBoundingClientRect(); let t = r.top, b = r.bottom, l = r.left, rr = r.right;
+        for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+          const cs = getComputedStyle(p);
+          if (cs.overflowX !== "visible" || cs.overflowY !== "visible") { const pr = p.getBoundingClientRect(); t = Math.max(t, pr.top); b = Math.min(b, pr.bottom); l = Math.max(l, pr.left); rr = Math.min(rr, pr.right); }
+        }
+        t = Math.max(t, 0); b = Math.min(b, vh); l = Math.max(l, 0); rr = Math.min(rr, vw);
+        return b - t > 1 && rr - l > 1 ? { t, b, l, r: rr } : null;
+      };
+      const SEL = 'button, a[href], input, textarea, select, [role="radio"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], [tabindex="0"], h1, h2';
+      const bad = []; let n = 0;
+      const scrollers = roots.flatMap((r) => [r, ...r.querySelectorAll("*")]).filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1);
+      const check = (phase) => {
+        for (const root of roots) for (const el of root.querySelectorAll(SEL)) {
+          const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || el.closest('[aria-hidden="true"]')) continue;
+          const v = clip(el); if (!v) continue; n++;
+          if (phase === "top" && v.t < ins.top - 0.5) bad.push("压状态栏 " + name(el) + " top=" + Math.round(v.t));
+          if (phase === "end" && v.b > vh - ins.bottom + 0.5) bad.push("压Home条 " + name(el) + " bottom=" + Math.round(v.b));
+          if (v.l < ins.left - 0.5) bad.push("压左刘海 " + name(el) + " left=" + Math.round(v.l));
+          if (v.r > vw - ins.right + 0.5) bad.push("压右刘海 " + name(el) + " right=" + Math.round(v.r));
+        }
+      };
+      if (doScroll) for (const s of scrollers) s.scrollTop = 0;
+      if (phases.includes("top")) check("top");
+      if (doScroll) for (const s of scrollers) s.scrollTop = s.scrollHeight;
+      if (phases.includes("end")) check("end");
+      if (!phases.includes("top") && !phases.includes("end")) check("lr");
+      if (doScroll) for (const s of scrollers) s.scrollTop = 0;
+      return { found: true, bad: [...new Set(bad)], n };
+    })()`;
+    // 模拟确实进了 env()：放一个探针元素读 computed padding
+    const envProbe = `(() => { const d = document.createElement("div"); d.style.cssText = "position:fixed;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)"; document.body.appendChild(d); const cs = getComputedStyle(d); const v = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(parseFloat); d.remove(); return v; })()`;
+    // 截图时把安全区画成半透明红带，读图就知道哪块是刘海 / Home 指示条
+    const bands = (ins) => `(() => { const d = document.createElement("div"); d.id = "audit-safe-bands"; d.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647";
+      const mk = (css, txt) => { const b = document.createElement("div"); b.style.cssText = "position:absolute;background:rgba(220,38,38,.18);outline:1px dashed rgba(220,38,38,.85);color:#b91c1c;font:600 10px/1 system-ui;display:flex;align-items:center;justify-content:center;" + css; b.textContent = txt; d.appendChild(b); };
+      const i = ${JSON.stringify(ins)};
+      if (i.top) mk("left:0;right:0;top:0;height:" + i.top + "px", "状态栏 / 刘海 " + i.top + "px");
+      if (i.bottom) mk("left:0;right:0;bottom:0;height:" + i.bottom + "px", "Home 指示条 " + i.bottom + "px");
+      if (i.left) mk("left:0;top:0;bottom:0;width:" + i.left + "px;writing-mode:vertical-rl", "刘海 " + i.left + "px");
+      if (i.right) mk("right:0;top:0;bottom:0;width:" + i.right + "px;writing-mode:vertical-rl", "安全区 " + i.right + "px");
+      document.body.appendChild(d); })()`;
+    const unbands = `document.getElementById("audit-safe-bands")?.remove()`;
+    const shootBands = async (t, ins, name) => {
+      if (!shotsDir) return;
+      await t.evaluate(bands(ins));
+      await shoot(t, name);
+      await t.evaluate(unbands);
+    };
+    const pushSafe = (name, ok, detail, sample = []) => safeChecks.push({ name, ok, detail, sample });
+
+    // 0) viewport-fit=cover：没有它 iOS 上 env() 恒为 0，下面的模拟只是自欺
+    {
+      const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
+      await gotoRoute(t, "today");
+      const meta = await t.evaluate(`document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""`);
+      const env = t.insetsOk ? await t.evaluate(envProbe) : null;
+      pushSafe("viewport", /viewport-fit\s*=\s*cover/.test(meta), `meta="${meta}"`);
+      pushSafe("模拟生效", t.insetsOk === true && env && env.join(",") === "47,0,34,0", t.insetsOk ? `env(T,R,B,L)=${env.join(",")}` : "Chrome 不支持 Emulation.setSafeAreaInsetsOverride");
+      await t.close();
+    }
+    // 1) 竖屏 390×844（上 47 / 下 34）：顶栏、标签栏，页底内容能滚到标签栏之上
+    for (const route of ["today", "ledger"]) {
+      const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
+      await gotoRoute(t, route);
+      const chrome = await t.evaluate(safeExpr('header.yunshu-topbar, [data-testid="mobile-tabbar"]', SAFE_PORTRAIT));
+      const geo = await t.evaluate(`(() => {
+        const h = document.querySelector("header.yunshu-topbar").getBoundingClientRect();
+        const nav = document.querySelector('[data-testid="mobile-tabbar"]').getBoundingClientRect();
+        const h1 = document.querySelector("h1").getBoundingClientRect();
+        scrollTo(0, document.documentElement.scrollHeight);
+        const main = document.querySelector("#main"); const cs = getComputedStyle(main);
+        const last = [...main.querySelectorAll("*")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; }).reduce((m, e) => Math.max(m, e.getBoundingClientRect().bottom), 0);
+        const navTop = document.querySelector('[data-testid="mobile-tabbar"]').getBoundingClientRect().top;
+        scrollTo(0, 0);
+        return { headerTop: Math.round(h.top), headerH: Math.round(h.height), h1Top: Math.round(h1.top), navBottom: Math.round(nav.bottom), navH: Math.round(nav.height), lastBottom: Math.round(last), navTop: Math.round(navTop) };
+      })()`);
+      const ok = chrome.found && chrome.bad.length === 0 && geo.headerTop === 0 && geo.h1Top >= SAFE_PORTRAIT.top && geo.navBottom === PHONE.height && geo.lastBottom <= geo.navTop + 0.5;
+      pushSafe(`竖屏 ${route}`, ok, `顶栏 top=${geo.headerTop} 高=${geo.headerH} h1.top=${geo.h1Top}≥${SAFE_PORTRAIT.top} · 标签栏 高=${geo.navH} 底=${geo.navBottom} · 页底内容 ${geo.lastBottom}≤${geo.navTop} · 检查 ${chrome.n} 个控件`, chrome.bad);
+      if (route === "today") await shootBands(t, SAFE_PORTRAIT, "m390-17-safe-area-today");
+      recordErrors(t, `safe-${route}`);
+      await t.close();
+    }
+    // 2) 竖屏浮层：右侧抽屉 / 底部弹出表单 / 默认弹窗 / 「更多」抽屉 / 顶部搜索面板，滚到顶看上沿、滚到底看下沿
+    const SAFE_OVERLAYS = [
+      { name: "账目详情抽屉", route: "ledger", open: ['[data-testid^="entry-card-"]'], root: '[data-slot="sheet-content"]', shot: "m390-18-safe-area-entry-sheet" },
+      { name: "记一笔表单", route: "ledger", open: ['[data-testid="ledger-create-entry-btn"]'], root: '[data-slot="dialog-content"]', shot: "m390-19-safe-area-entry-form" },
+      { name: "退订确认", route: "subs", open: ['[data-testid^="sub-card-actions-"]', '[data-testid^="sub-card-cancel-"]'], keyboardFirst: true, root: '[data-slot="dialog-content"]', shot: "m390-20-safe-area-cancel-dialog" },
+      { name: "更多抽屉", route: "today", open: ['[data-testid="mobile-tab-more"]'], root: '[data-testid="mobile-more-sheet"]' },
+      { name: "全局搜索", route: "today", open: ['[data-testid="global-search-trigger"]'], root: '[data-slot="dialog-content"]' },
+    ];
+    for (const o of SAFE_OVERLAYS) {
+      const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
+      await gotoRoute(t, o.route);
+      let opened = true;
+      for (let i = 0; i < o.open.length; i++) {
+        const sel = await t.evaluate(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(o.open[i])})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; }); if (!el) return null; el.setAttribute("data-audit-safe", "${i}"); return '[data-audit-safe="${i}"]'; })()`);
+        if (!sel) { opened = false; break; }
+        if (i === 0 && o.keyboardFirst) {
+          // Radix 下拉菜单：聚焦触发钮后按 Enter 打开（与键盘用户同路径）
+          await t.evaluate(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" }); document.querySelector(${JSON.stringify(sel)}).focus()`);
+          await t.cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+          await t.cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+        } else if (!(await tap(t, sel))) { opened = false; break; }
+        await sleep(650);
+      }
+      const r = opened ? await t.evaluate(safeExpr(o.root, SAFE_PORTRAIT, { scroll: true })) : { found: false, bad: ["打不开"], n: 0 };
+      pushSafe(`竖屏 ${o.name}`, r.found && r.bad.length === 0, r.found ? `滚到顶 / 滚到底 · 检查 ${r.n} 个控件` : "未打开", r.bad);
+      if (r.found && o.shot) await shootBands(t, SAFE_PORTRAIT, o.shot);
+      recordErrors(t, `safe-${o.name}`);
+      await t.close();
+    }
+    // 3) 横屏 844×390（左右 47 / 下 21）：侧栏让开刘海、底色铺到屏幕左沿；顶栏与正文让开右侧；侧栏滚到底不压 Home 条
+    for (const route of ["today", "ledger"]) {
+      const t = await openTarget({ width: 844, height: 390, mobile: true, landscape: true, insets: SAFE_LANDSCAPE });
+      await gotoRoute(t, route);
+      const page = await t.evaluate(safeExpr("aside.yunshu-sidebar, header.yunshu-topbar, #main", SAFE_LANDSCAPE, { phases: [] }));
+      const side = await t.evaluate(safeExpr("aside.yunshu-sidebar", SAFE_LANDSCAPE, { scroll: true, phases: ["end"] }));
+      const geo = await t.evaluate(`(() => { const a = document.querySelector("aside.yunshu-sidebar").getBoundingClientRect(); const h = document.querySelector("header.yunshu-topbar").getBoundingClientRect(); return { asideLeft: Math.round(a.left), asideW: Math.round(a.width), headerRight: Math.round(h.right), scrollX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth) }; })()`);
+      const ok = page.found && side.found && page.bad.length === 0 && side.bad.length === 0 && geo.asideLeft === 0 && geo.headerRight === 844 && geo.scrollX === 0;
+      pushSafe(`横屏 ${route}`, ok, `侧栏 left=${geo.asideLeft} 宽=${geo.asideW} · 顶栏右沿=${geo.headerRight} · scrollX=${geo.scrollX} · 检查 ${page.n + side.n} 个控件`, [...page.bad, ...side.bad]);
+      if (route === "ledger") await shootBands(t, SAFE_LANDSCAPE, "m844-safe-area-landscape-ledger");
+      recordErrors(t, `safe-landscape-${route}`);
+      await t.close();
+    }
+    // 4) 桌面 inset=0：max(原值, 0) 必须等于原值——顶栏 56px、侧栏 224px、正文四边同一档留白
+    {
+      const t = await openTarget({ width: 1440, height: 900, mobile: false });
+      await gotoRoute(t, "ledger");
+      const d = await t.evaluate(`(() => { const h = document.querySelector("header.yunshu-topbar"); const a = document.querySelector("aside.yunshu-sidebar"); const m = getComputedStyle(document.querySelector("#main")); const hs = getComputedStyle(h); const as = getComputedStyle(a); return { headerH: h.getBoundingClientRect().height, headerPad: [hs.paddingTop, hs.paddingRight, hs.paddingLeft].join("/"), asideW: a.getBoundingClientRect().width, asidePad: [as.paddingTop, as.paddingBottom, as.paddingLeft].join("/"), mainPad: [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft] }; })()`);
+      const mainEven = new Set(d.mainPad).size === 1;
+      const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 224 && d.asidePad === "16px/16px/12px" && mainEven;
+      pushSafe("桌面 inset=0", ok, `顶栏 ${d.headerH}px pad(T/R/L)=${d.headerPad} · 侧栏 ${d.asideW}px pad(T/B/L)=${d.asidePad} · 正文 pad=${d.mainPad.join("/")}`);
+      recordErrors(t, "safe-desktop");
       await t.close();
     }
   }
@@ -1028,6 +1194,13 @@ if (interactions.length) {
     if ((verbose || !i.ok) && i.sample && i.sample.length) say(`        ${i.sample.slice(0, 6).join("\n        ")}`);
   }
 }
+if (safeChecks.length) {
+  say("--- 安全区（模拟 iPhone 15：竖屏 上47/下34 · 横屏 左右47/下21）---");
+  for (const c of safeChecks) {
+    say(`${c.ok ? "ok   " : "ISSUE"} ${pad(c.name, 10)} ${c.detail}`);
+    if ((verbose || !c.ok) && c.sample && c.sample.length) say(`        ${c.sample.slice(0, 6).join("\n        ")}`);
+  }
+}
 if (desktopChecks.length) {
   say("--- 桌面守卫 ---");
   for (const d of desktopChecks) {
@@ -1078,6 +1251,10 @@ const gates = [
 ];
 if (interactions.length) {
   gates.push({ label: "导航与浮层交互", pass: interBad.length === 0, detail: interBad.length ? `失败: ${interBad.join(",")}` : `标签栏 + 更多抽屉 + ${overlayChecks.length - 1} 个浮层 + 横屏全过，路由可达 ${navCheck?.detail ?? "-"}` });
+}
+if (safeChecks.length) {
+  const safeBad = safeChecks.filter((c) => !c.ok).map((c) => c.name);
+  gates.push({ label: "安全区", pass: safeBad.length === 0, detail: safeBad.length ? `失败: ${safeBad.join(",")}` : `viewport-fit=cover · 竖屏 2 页 + ${safeChecks.filter((c) => c.name.startsWith("竖屏") && !/today|ledger/.test(c.name)).length} 个浮层 · 横屏 2 页 · 桌面 inset=0 留白不变` });
 }
 if (desktopChecks.length) {
   gates.push({ label: "桌面守卫", pass: desktopBad.length === 0, detail: desktopBad.length ? `失败: ${desktopBad.join(",")}` : "1440/1100 侧栏可见、标签栏隐藏、账本仍为表格、无横向滚动" });

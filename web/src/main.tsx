@@ -4,6 +4,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { ThemeProvider } from "@/lib/theme";
 import { WorkspaceProvider } from "@/lib/go";
 import { AuthProvider } from "@/lib/auth-context";
+import { SyncConflictsProvider } from "@/components/yunshu/sync/conflict-context";
 import { installPreviewRuntime } from "@/lib/mygo-preview";
 import App from "./App";
 import "./style.css";
@@ -17,7 +18,9 @@ createRoot(document.getElementById("root")!).render(
       <TooltipProvider delayDuration={200}>
         <WorkspaceProvider>
           <AuthProvider>
-            <App />
+            <SyncConflictsProvider>
+              <App />
+            </SyncConflictsProvider>
           </AuthProvider>
         </WorkspaceProvider>
       </TooltipProvider>

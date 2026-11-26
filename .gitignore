@@ -21,3 +21,6 @@ dist/
 # CLI 本地构建产物
 cmd/yunshu/yunshu
 cmd/yunshu-mcp/yunshu-mcp
+
+# Runtime backup test artifact inspected by backup-plaintext-check.sh
+internal/backup/testdata/
