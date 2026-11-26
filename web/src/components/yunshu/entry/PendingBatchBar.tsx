@@ -63,7 +63,7 @@ export function PendingBatchBar({
         role="region"
         aria-label="待确认批量操作"
         data-testid="pending-batch-bar"
-        className="fixed right-4 bottom-4 left-4 z-40 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-popover p-4 shadow-lg max-md:right-3 max-md:bottom-[calc(var(--mobile-tabbar-h)+0.5rem)] max-md:left-3 max-md:gap-2 max-md:p-3"
+        className="fixed right-[max(1rem,env(safe-area-inset-right))] bottom-[max(1rem,env(safe-area-inset-bottom))] left-[max(1rem,env(safe-area-inset-left))] z-40 mx-auto flex max-w-3xl flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-popover p-4 shadow-lg max-md:right-3 max-md:bottom-[calc(var(--mobile-tabbar-h)+0.5rem)] max-md:left-3 max-md:gap-2 max-md:p-3"
       >
         <div className="flex min-w-0 items-center gap-3 max-md:w-full max-md:flex-wrap max-md:gap-x-3 max-md:gap-y-0.5">
           <span className="num text-sm font-semibold text-foreground" data-testid="pending-batch-summary">

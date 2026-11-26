@@ -2,7 +2,9 @@
 <html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- viewport-fit=cover：让页面铺到刘海 / Home 指示条下面，iOS 才会给 env(safe-area-inset-*) 真实取值；
+         各处贴边元素自己用 max(原留白, 安全区) 让开，见 docs/fe-followup-2026-11-26.md -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="color-scheme" content="light dark" />
     <script>
       !(function () {

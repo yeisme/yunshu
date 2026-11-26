@@ -454,7 +454,7 @@ export default function App() {
       </a>
       {/* 矮视口（横屏手机 844×390、很矮的窗口，高 ≤ 640px）里侧栏内容（约 577px）比视口高：只在这时变成可滚动容器，
           能滚到底部导航与状态。常规桌面高度不加 overflow，免得滚动容器改变合成层、扰动 1440/1100 的像素。 */}
-      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-56 shrink-0 flex-col border-r bg-sidebar px-3 py-4 md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
+      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
         <div className="mb-5 flex items-center gap-2 px-2">
           <span className="grid size-7 place-items-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground" aria-hidden="true">枢</span>
           <span className="font-semibold">云枢</span>
@@ -502,7 +502,9 @@ export default function App() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="yunshu-topbar sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/95 px-4 backdrop-blur md:z-10 md:gap-3 md:px-6">
+        {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
+            桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
+        <header className="yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-10 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6">
           {/* 窄屏与桌面共用同一个可见 h1：窄屏 18px 标题 + 单行口径，桌面 20px（与之前一致） */}
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="truncate text-lg leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
@@ -540,7 +542,7 @@ export default function App() {
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pb-[calc(5.5rem+env(safe-area-inset-bottom))] md:p-[var(--density-main-pad)]"
+          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
         >
           <Suspense fallback={<Skeleton className="h-96 w-full" />}>
             {route === "today" && <TodayPage />}

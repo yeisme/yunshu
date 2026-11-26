@@ -156,7 +156,7 @@ export function SubscriptionActionDialog({
               void handleConfirm();
             }}
             noValidate
-            className="flex flex-col gap-3"
+            className="flex flex-col gap-4"
           >
             <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 rounded-lg border border-border bg-muted/25 p-3 text-xs">
               <dt className="text-muted-foreground">商户</dt>

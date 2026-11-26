@@ -192,7 +192,7 @@ function applySnapshotOverride(base: Subscription, snap: SubscriptionSnapshot, a
   };
 }
 
-/** 扣费状态的人话说法（窄屏详情抽屉用；桌面抽屉保持原文） */
+/** 扣费状态的人话说法（详情抽屉用，窄屏与桌面同一口径；未知取值原样显示，不猜） */
 const CHARGE_STATUS_ZH: Record<string, string> = { confirmed: "已确认", pending: "待确认" };
 
 const hasFlag = (s: Subscription, f: Flag) =>
@@ -591,7 +591,7 @@ export default function SubsPage() {
         ) : (
           sub.charges.map((c) => (
             <div key={c.entry_id} className="flex justify-between py-2 text-sm">
-              <span>{c.date} · {isMobile ? (CHARGE_STATUS_ZH[c.status] ?? c.status) : c.status}</span>
+              <span>{c.date} · {CHARGE_STATUS_ZH[c.status] ?? c.status}</span>
               <span className="num">{money(c.amount_minor)}</span>
             </div>
           ))
@@ -600,8 +600,8 @@ export default function SubsPage() {
     );
     setDrill({
       title: sub.merchant_name,
-      // 窄屏：副标题写人话周期、抽屉顶部补上开始 / 下次扣费 / 月化等关键事实（桌面抽屉保持原样）
-      subtitle: `${isMobile ? cadenceText(sub) : sub.billing_period} · ${sub.charges.length} 笔扣费`,
+      // 副标题写人话周期（每月 12 日 / 不规律…），不露 monthly / irregular 原值；窄屏抽屉顶部再补开始 / 下次扣费 / 月化等关键事实
+      subtitle: `${cadenceText(sub)} · ${sub.charges.length} 笔扣费`,
       body: isMobile ? (
         <div className="flex flex-col gap-4">
           <SubFacts s={sub} />

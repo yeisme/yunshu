@@ -607,6 +607,8 @@ html {
   /* 底部固定标签栏：全面屏 Home 指示条安全区；按下给即时反馈（触屏没有 hover） */
   .mobile-tabbar {
     padding-bottom: env(safe-area-inset-bottom, 0px);
+    padding-left: env(safe-area-inset-left, 0px);
+    padding-right: env(safe-area-inset-right, 0px);
   }
   .mobile-tab:active {
     background: color-mix(in oklab, var(--muted) 70%, transparent);

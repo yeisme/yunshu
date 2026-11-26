@@ -380,7 +380,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           size="lg"
-          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0 max-sm:top-0 max-sm:bottom-auto max-sm:rounded-t-none max-sm:rounded-b-2xl max-sm:data-open:slide-in-from-top-10 max-sm:data-closed:slide-out-to-top-10"
+          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0 max-sm:top-0 max-sm:bottom-auto max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-0 max-sm:rounded-t-none max-sm:rounded-b-2xl max-sm:data-open:slide-in-from-top-10 max-sm:data-closed:slide-out-to-top-10"
           showCloseButton={false}
           data-testid="global-search-dialog"
           onCloseAutoFocus={(event) => {

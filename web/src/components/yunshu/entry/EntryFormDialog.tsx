@@ -729,7 +729,7 @@ export function EntryFormDialog({
         size="lg"
         preventOutsideClose={busy || isDirty}
         data-testid={isEdit ? "entry-edit-dialog" : "entry-create-dialog"}
-        className="flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden p-0 max-sm:pb-0"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault();
         }}
