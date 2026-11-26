@@ -2,7 +2,6 @@ import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { ForecastDay } from "@/lib/derive/subscriptions";
 import { money, mmdd } from "@/lib/format";
-import { useIsMobile } from "@/lib/use-mobile";
 import {
   ChartEmptyState,
   ChartSparseSummary,
@@ -55,8 +54,6 @@ export function ForecastBars({
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
-  const isMobile = useIsMobile();
-  const hiddenAxisProps = isMobile ? { height: 0 } : {};
 
   const populatedDays = days.filter((d) => d.items.length);
   const maxYuan = Math.max(
@@ -207,10 +204,10 @@ export function ForecastBars({
           <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
           <XAxis xAxisId="now" dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={18} tickMargin={8} />
           {/* 两条隐藏轴只用来把三组柱叠在同一列上。Recharts 按轴 id 排序给每条轴（含隐藏的）叠 30px 高度，
-              「gap」排在「now」前面，会把日期标签推到 SVG 下沿之外被裁掉。窄屏把隐藏轴高度置 0，日期标签落回图内；
-              桌面保持原状（像素不变）。 */}
-          <XAxis xAxisId="prev" dataKey="label" hide {...hiddenAxisProps} />
-          <XAxis xAxisId="gap" dataKey="label" hide {...hiddenAxisProps} />
+              「gap」排在「now」前面，会把日期标签推到 SVG 下沿之外被裁掉（1440 实测：标签 577–592px，SVG 下沿 566px）。
+              隐藏轴高度一律置 0，日期标签落回图内——窄屏、桌面同一口径。 */}
+          <XAxis xAxisId="prev" dataKey="label" hide height={0} />
+          <XAxis xAxisId="gap" dataKey="label" hide height={0} />
           <YAxis
             tickLine={false}
             axisLine={false}
