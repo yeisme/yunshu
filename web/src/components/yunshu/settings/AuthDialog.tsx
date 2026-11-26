@@ -410,7 +410,7 @@ export function AuthDialog({
         size="md"
         preventOutsideClose={submitting || hasUserInput}
         data-testid="auth-dialog"
-        className="flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden p-0"
+        className="flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden p-0 max-sm:pb-[env(safe-area-inset-bottom)]"
         onEscapeKeyDown={(event) => {
           if (submittingRef.current) event.preventDefault();
         }}

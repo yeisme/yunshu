@@ -423,7 +423,7 @@ export function VentureLinkDialog({
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
-      <DialogContent size="lg" preventOutsideClose={submitting} className="flex max-h-[88vh] flex-col gap-3 overflow-hidden max-sm:p-4" data-testid="venture-link-dialog">
+      <DialogContent size="lg" preventOutsideClose={submitting} className="flex max-h-[88vh] flex-col gap-3 overflow-hidden max-sm:p-4 max-sm:pb-[max(1rem,env(safe-area-inset-bottom))]" data-testid="venture-link-dialog">
         <DialogHeader className="shrink-0">
           <div className="flex flex-wrap items-center gap-2">
             <DialogTitle>挂一笔账到「{ventureName}」</DialogTitle>
