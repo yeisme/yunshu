@@ -158,6 +158,11 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		toolInvestmentsReconcileDraft:  "D",
 		toolReportsGenerate:            "R",
 		toolAuditQuery:                 "R",
+		toolBackupList:                 "R",
+		toolBackupVerify:               "R",
+		toolBackupCreate:               "D",
+		toolConflictsList:              "R",
+		toolConflictsAccept:            "C",
 	}
 	if len(tlr.Tools) != len(wantTools) {
 		t.Fatalf("tools/list count = %d, want %d", len(tlr.Tools), len(wantTools))
@@ -539,7 +544,7 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 		t.Fatalf("audit event metadata mismatch: %+v", envAud.Data.Events[0])
 	}
 
-	// Non-owner role ("agent") with R-only scope sees only the 6 non-owner R tools in tools/list
+	// Non-owner role ("agent") with R-only scope sees only the 9 non-owner R tools in tools/list
 	// and is denied audit.query, D-level, and C-level tools server-side.
 	agentSrv, _, _ := openTestServer(t, Policy{
 		Role:          "agent",
@@ -549,8 +554,8 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 	agentList := sendRPC(t, agentSrv, map[string]any{"jsonrpc": "2.0", "id": 411, "method": "tools/list"})
 	rawAgentList, _ := json.Marshal(agentList.Result)
 	var agentTLR toolsListResult
-	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 6 {
-		t.Fatalf("R-only agent tools/list should expose 6 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
+	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 9 {
+		t.Fatalf("R-only agent tools/list should expose 9 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
 	}
 	deniedAud := sendRPC(t, agentSrv, map[string]any{
 		"jsonrpc": "2.0",

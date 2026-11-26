@@ -43,6 +43,7 @@ func runBackupSubcommand(ctx context.Context, sub string, args []string, dbPath 
 	fs.SetOutput(stderr)
 	var dir, id, mnemonic, kind, baseID string
 	var schemaVersion, chunkSize, keep int
+	var yes bool
 	fs.StringVar(&dir, "dir", "", "local object root")
 	fs.StringVar(&id, "id", "", "backup id")
 	fs.StringVar(&mnemonic, "mnemonic", "", "recovery mnemonic")
@@ -51,6 +52,7 @@ func runBackupSubcommand(ctx context.Context, sub string, args []string, dbPath 
 	fs.IntVar(&schemaVersion, "schema-version", 0, "source schema version")
 	fs.IntVar(&chunkSize, "chunk-size", 0, "encrypted chunk size in bytes")
 	fs.IntVar(&keep, "keep", 10, "retention count")
+	fs.BoolVar(&yes, "yes", false, "confirm destructive restore")
 	if err := fs.Parse(args); err != nil {
 		return cli.ExitInvalidInput
 	}
@@ -99,6 +101,10 @@ func runBackupSubcommand(ctx context.Context, sub string, args []string, dbPath 
 		fmt.Fprintf(stdout, "BACKUP_OK %s plaintext_checked=%t\n", id, strings.TrimSpace(mnemonic) != "")
 		return cli.ExitOK
 	case "restore":
+		if !yes {
+			fmt.Fprintln(stderr, "restore requires --yes because it replaces the database")
+			return cli.ExitPermissionDenied
+		}
 		if id == "" || strings.TrimSpace(mnemonic) == "" || strings.TrimSpace(dbPath) == "" {
 			fmt.Fprintln(stderr, "restore requires --db, --id, and --mnemonic")
 			return cli.ExitInvalidInput

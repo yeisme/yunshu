@@ -81,7 +81,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 			backupArgs = append([]string{group}, backupArgs...)
 		}
 		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, opts.Stdout, opts.Stderr)
-	case "subscription", "anomaly", "amortization", "investment", "report":
+	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts":
 		r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 		if r.stdout == nil {
 			r.stdout = os.Stdout
@@ -126,6 +126,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   report daily-check|monthly-review|subscriptions|anomalies|export
   audit list|show|verify
   backup create|list|verify|restore
+  conflicts list|accept <conflict-id> --confirm <token> --expected-revision <revision>
   backups list (alias) | verify (alias) | restore (alias)
   today
   version
@@ -221,6 +222,8 @@ func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
 		return r.cmdInvestment(ctx, args[1:])
 	case "report":
 		return r.cmdReport(ctx, args[1:])
+	case "conflicts":
+		return r.cmdConflicts(ctx, args[1:])
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知命令"))
 	}

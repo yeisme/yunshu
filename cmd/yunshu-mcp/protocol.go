@@ -14,6 +14,7 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 )
 
 const (
@@ -196,17 +197,35 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 
 // Server serves MCP JSON-RPC 2.0 requests over stdio backed by internal/app.
 type Server struct {
-	app    *app.App
-	policy Policy
-	clock  func() time.Time
+	app               *app.App
+	policy            Policy
+	clock             func() time.Time
+	store             *store.Store
+	dbPath            string
+	backupDir         string
+	backupMu          sync.Mutex
+	backupIdempotency map[string]backupCreateResult
 
 	mu                sync.Mutex
 	negotiatedVersion string
 	initialized       bool
 }
 
+// ServerOptions provides local resources used by backup and sync-conflict tools.
+// Existing callers may continue using NewServer and receive a clear storage error
+// when a local resource was not supplied.
+type ServerOptions struct {
+	Store     *store.Store
+	DBPath    string
+	BackupDir string
+}
+
 // NewServer constructs an MCP Server reusing an *app.App instance.
 func NewServer(a *app.App, policy Policy, clock func() time.Time) (*Server, error) {
+	return NewServerWithOptions(a, policy, clock, ServerOptions{})
+}
+
+func NewServerWithOptions(a *app.App, policy Policy, clock func() time.Time, opts ServerOptions) (*Server, error) {
 	if policy.Role == "" && policy.AllowedLevels == nil && policy.ActorID == "" {
 		policy = DefaultLocalPolicy()
 	}
@@ -226,9 +245,13 @@ func NewServer(a *app.App, policy Policy, clock func() time.Time) (*Server, erro
 		clock = func() time.Time { return time.Now().In(model.Shanghai) }
 	}
 	return &Server{
-		app:    a,
-		policy: policy,
-		clock:  clock,
+		app:               a,
+		policy:            policy,
+		clock:             clock,
+		store:             opts.Store,
+		dbPath:            opts.DBPath,
+		backupDir:         opts.BackupDir,
+		backupIdempotency: map[string]backupCreateResult{},
 	}, nil
 }
 
