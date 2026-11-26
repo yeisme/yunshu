@@ -73,6 +73,14 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	}
 	group := remaining[0]
 	switch group {
+	case "backup", "backups", "verify", "restore":
+		backupArgs := remaining[1:]
+		if group == "backups" {
+			backupArgs = append([]string{"list"}, backupArgs...)
+		} else if group == "verify" || group == "restore" {
+			backupArgs = append([]string{group}, backupArgs...)
+		}
+		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, opts.Stdout, opts.Stderr)
 	case "subscription", "anomaly", "amortization", "investment", "report":
 		r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 		if r.stdout == nil {
@@ -117,6 +125,8 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   investment positions|reconcile
   report daily-check|monthly-review|subscriptions|anomalies|export
   audit list|show|verify
+  backup create|list|verify|restore
+  backups list (alias) | verify (alias) | restore (alias)
   today
   version
 
