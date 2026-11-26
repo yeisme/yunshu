@@ -137,3 +137,155 @@ func TestBackupRequiresMnemonicAndRejectsInvalidRestore(t *testing.T) {
 		t.Logf("expected storage error, got %v", restoreErr)
 	}
 }
+
+func TestBackupEmptySnapshotRoundTrip(t *testing.T) {
+	m := testManager(t, t.TempDir())
+	ctx := context.Background()
+	mnemonic := "amber bridge cedar delta echo forest harbor island jade maple"
+	manifest, err := m.Create(ctx, bytes.NewReader(nil), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Verify(ctx, manifest.BackupID, mnemonic); err != nil {
+		t.Fatalf("empty verify: %v", err)
+	}
+	var restored bytes.Buffer
+	if _, err := m.Restore(ctx, manifest.BackupID, mnemonic, &restored); err != nil {
+		t.Fatalf("empty restore: %v", err)
+	}
+	if restored.Len() != 0 {
+		t.Fatalf("empty restore bytes=%d", restored.Len())
+	}
+}
+
+func TestBackupRejectsCrossBackupManifestAndManifestTamper(t *testing.T) {
+	ctx := context.Background()
+	m := testManager(t, t.TempDir())
+	mnemonic := "amber bridge cedar delta echo forest harbor island jade maple"
+	one, err := m.Create(ctx, strings.NewReader("first"), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Clock = func() time.Time { return time.Date(2026, 11, 26, 8, 0, 1, 0, time.UTC) }
+	two, err := m.Create(ctx, strings.NewReader("second"), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := m.Objects
+	r, _, err := objects.Get(ctx, "backups/"+one.BackupID+"/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	firstManifest, err := io.ReadAll(r)
+	r.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := objects.Put(ctx, "backups/"+two.BackupID+"/manifest.json", bytes.NewReader(firstManifest), ObjectMeta{Size: int64(len(firstManifest))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Verify(ctx, two.BackupID, mnemonic); err == nil || !strings.Contains(err.Error(), "manifest id") {
+		t.Fatalf("cross-backup manifest error=%v", err)
+	}
+
+	// Restore the second manifest, then alter authenticated metadata without the
+	// recovery phrase so a valid chunk cannot be reinterpreted as another backup.
+	if err := objects.Put(ctx, "backups/"+two.BackupID+"/manifest.json", bytes.NewReader(mustManifestJSON(t, two)), ObjectMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	var decoded Manifest
+	r, _, err = objects.Get(ctx, "backups/"+two.BackupID+"/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(r).Decode(&decoded); err != nil {
+		r.Close()
+		t.Fatal(err)
+	}
+	r.Close()
+	decoded.PlaintextBytes++
+	tampered, err := json.Marshal(decoded)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := objects.Put(ctx, "backups/"+two.BackupID+"/manifest.json", bytes.NewReader(tampered), ObjectMeta{Size: int64(len(tampered))}); err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Verify(ctx, two.BackupID, mnemonic); err == nil || !strings.Contains(err.Error(), "manifest authentication") {
+		t.Fatalf("manifest tamper error=%v", err)
+	}
+}
+
+func mustManifestJSON(t *testing.T, manifest Manifest) []byte {
+	t.Helper()
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestRestoreRejectsBrokenAuditChain(t *testing.T) {
+	ctx := context.Background()
+	m := testManager(t, t.TempDir())
+	mnemonic := "amber bridge cedar delta echo forest harbor island jade maple"
+	one, err := m.Create(ctx, strings.NewReader("first"), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m.Clock = func() time.Time { return time.Date(2026, 11, 26, 8, 0, 1, 0, time.UTC) }
+	two, err := m.Create(ctx, strings.NewReader("second"), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := m.Objects
+	r, _, err := objects.Get(ctx, "backups/"+one.BackupID+"/manifest.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tampered Manifest
+	if err := json.NewDecoder(r).Decode(&tampered); err != nil {
+		r.Close()
+		t.Fatal(err)
+	}
+	r.Close()
+	tampered.Audit.EventHash = strings.Repeat("0", 64)
+	raw, err := json.Marshal(tampered)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := objects.Put(ctx, "backups/"+one.BackupID+"/manifest.json", bytes.NewReader(raw), ObjectMeta{Size: int64(len(raw))}); err != nil {
+		t.Fatal(err)
+	}
+	var restored bytes.Buffer
+	if _, err := m.Restore(ctx, two.BackupID, mnemonic, &restored); err == nil || !strings.Contains(err.Error(), "audit chain") {
+		t.Fatalf("broken audit chain restore error=%v", err)
+	}
+}
+
+func TestLegacyManifestIsListableButCannotSecurelyRestore(t *testing.T) {
+	ctx := context.Background()
+	m := testManager(t, t.TempDir())
+	mnemonic := "amber bridge cedar delta echo forest harbor island jade maple"
+	manifest, err := m.Create(ctx, strings.NewReader("legacy"), CreateOptions{Mnemonic: mnemonic, ChunkSize: 1024})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manifest.ManifestMAC = ""
+	raw, err := json.Marshal(manifest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := m.Objects.Put(ctx, "backups/"+manifest.BackupID+"/manifest.json", bytes.NewReader(raw), ObjectMeta{Size: int64(len(raw))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := m.List(ctx); err != nil {
+		t.Fatalf("legacy manifest should remain listable: %v", err)
+	}
+	if err := m.Verify(ctx, manifest.BackupID, ""); err != nil {
+		t.Fatalf("legacy object-only verify: %v", err)
+	}
+	if err := m.Verify(ctx, manifest.BackupID, mnemonic); err == nil || !strings.Contains(err.Error(), "legacy backup manifest") {
+		t.Fatalf("legacy plaintext verify error=%v", err)
+	}
+}

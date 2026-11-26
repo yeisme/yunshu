@@ -147,7 +147,12 @@ export function formatConflictValue(entityType: string, field: string, value: un
   if (typeof value === "boolean") return { text: value ? "是" : "否", empty: false, mono: false };
 
   if (typeof value === "number") {
-    if (field.endsWith("_minor")) return { text: money(value, ctx.currency || "CNY"), empty: false, mono: false, title: `${value}（分）` };
+    if (field.endsWith("_minor")) {
+      if (!Number.isSafeInteger(value)) {
+        return { text: "金额数据异常", empty: false, mono: true, title: `${value}（应为安全整数分）` };
+      }
+      return { text: money(value, ctx.currency || "CNY"), empty: false, mono: false, title: `${value}（分）` };
+    }
     if (field === "priority_rank") return { text: `第 ${value} 顺位`, empty: false, mono: false };
     return { text: String(value), empty: false, mono: false };
   }
@@ -192,7 +197,7 @@ export function currentSnapshot(rec: ConflictRecord): Record<string, unknown> {
 }
 
 const str = (v: unknown): string | null => (typeof v === "string" && v.trim() !== "" ? v : null);
-const num = (v: unknown): number | null => (typeof v === "number" && Number.isFinite(v) ? v : null);
+const num = (v: unknown): number | null => (typeof v === "number" && Number.isSafeInteger(v) ? v : null);
 
 /** 冲突记录对应的实体叫什么（账目用商户名、订阅用商户 + 套餐、其余用名称）。 */
 export function entityTitle(rec: ConflictRecord): string {

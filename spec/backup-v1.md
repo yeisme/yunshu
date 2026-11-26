@@ -8,7 +8,7 @@
 
 ## 2. 加密边界
 
-源 SQLite 先由 `internal/store` 生成一致性快照，再按 1 MiB 分块。每个分块使用 AES-256-GCM 独立随机 nonce，密钥由助记词与 16 字节随机 salt 经 Argon2id 派生。AAD 绑定 backup ID、分块序号、备份类型和 base ID。manifest 只保存 KDF 参数、密文哈希、大小和审计字段。恢复必须逐块认证并校验明文 SHA-256，认证失败不会写入目标。
+源 SQLite 先由 `internal/store` 生成一致性快照，再按 1 MiB 分块。每个分块使用 AES-256-GCM 独立随机 nonce，密钥由助记词与 16 字节随机 salt 经 Argon2id 派生。AAD 绑定 backup ID、分块序号、备份类型和 base ID。manifest 只保存 KDF 参数、密文哈希、大小、审计字段和由助记词派生密钥计算的 `manifest_mac`。恢复先认证 manifest，再逐块认证并校验明文 SHA-256，认证失败不会写入目标。
 
 ## 3. 助记词恢复
 
@@ -32,7 +32,7 @@ manifest 的 `chunks` 按 index 排序，记录 key、密文字节数和密文 S
 
 ## 6. 完整性
 
-验证分为三层。对象读取后检查 manifest 声明的密文大小和 SHA-256，AES-GCM 检查 nonce、AAD 和认证标签，恢复结束检查明文字节数和 SHA-256。manifest 的 `audit.event_hash` 是审计记录的 SHA-256，`prev_hash` 指向前一份备份事件。`VerifyAuditChain` 按创建时间重建链，缺失、篡改和重排均失败。
+验证分为四层。带助记词时先检查 manifest 的 `manifest_mac`，对象读取后检查 manifest 声明的密文大小和 SHA-256，AES-GCM 检查 nonce、AAD 和认证标签，恢复结束检查明文字节数和 SHA-256。manifest 的 `audit.event_hash` 是审计记录的 SHA-256，`prev_hash` 指向前一份备份事件。`VerifyAuditChain` 按创建时间重建链，缺失、篡改和重排均失败，恢复流程也会执行这一步。
 
 ## 7. 保留回收
 
