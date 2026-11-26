@@ -249,7 +249,7 @@ func (m *Manager) readManifest(ctx context.Context, id string) (Manifest, error)
 		return Manifest{}, err
 	}
 	if manifest.BackupID != id {
-		return Manifest{}, errors.New("backup manifest id does not match requested id")
+		return Manifest{}, fmt.Errorf("backup manifest id mismatch: requested %s, manifest %s", id, manifest.BackupID)
 	}
 	return manifest, nil
 }
@@ -352,7 +352,7 @@ func (m *Manager) Verify(ctx context.Context, id, mnemonic string) error {
 func (m *Manager) readChunk(ctx context.Context, chunk Chunk) ([]byte, error) {
 	r, meta, err := m.Objects.Get(ctx, chunk.Key)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("backup chunk %d (%s): %w", chunk.Index, chunk.Key, err)
 	}
 	defer r.Close()
 	if meta.Size > 0 && meta.Size != chunk.CipherBytes {
@@ -360,7 +360,7 @@ func (m *Manager) readChunk(ctx context.Context, chunk Chunk) ([]byte, error) {
 	}
 	b, err := io.ReadAll(io.LimitReader(r, chunk.CipherBytes+1))
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("backup chunk %d (%s): %w", chunk.Index, chunk.Key, err)
 	}
 	if int64(len(b)) != chunk.CipherBytes {
 		return nil, fmt.Errorf("backup chunk %d byte count mismatch", chunk.Index)
