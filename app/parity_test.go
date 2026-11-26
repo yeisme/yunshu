@@ -5,15 +5,79 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo"
+	appmodel "yunshu/app/model"
 	"yunshu/app/pages"
 	"yunshu/internal/model"
 	"yunshu/internal/store"
 )
+
+func TestNativeWebBindingNamespaceParity(t *testing.T) {
+	webRaw, err := os.ReadFile(filepath.Join("..", "web", "src", "mygo.ts"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webPattern := regexp.MustCompile(`export const ([A-Za-z0-9_]+) = \{`)
+	webNamespaces := map[string]bool{}
+	for _, match := range webPattern.FindAllStringSubmatch(string(webRaw), -1) {
+		webNamespaces[match[1]] = true
+	}
+	nativeRaw, err := os.ReadFile("main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	nativePattern := regexp.MustCompile(`mygo\.BindAs\("([A-Za-z0-9_]+)"`)
+	nativeNamespaces := map[string]bool{}
+	for _, match := range nativePattern.FindAllStringSubmatch(string(nativeRaw), -1) {
+		nativeNamespaces[match[1]] = true
+	}
+	for name := range webNamespaces {
+		if !nativeNamespaces[name] {
+			t.Fatalf("native binding namespace missing: %s", name)
+		}
+	}
+	if len(nativeNamespaces) != len(webNamespaces)+1 { // TodayService is native-only.
+		t.Fatalf("binding namespace count native=%d web=%d native=%v web=%v", len(nativeNamespaces), len(webNamespaces), sortedKeys(nativeNamespaces), sortedKeys(webNamespaces))
+	}
+	t.Logf("BINDING_NAMESPACE_PARITY web=%s native=%s", strings.Join(sortedKeys(webNamespaces), ","), strings.Join(sortedKeys(nativeNamespaces), ","))
+}
+
+func TestWebRoutesAllUseSingleShellHost(t *testing.T) {
+	raw, err := os.ReadFile(filepath.Join("..", "web", "src", "App.tsx"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	webRoutes := map[string]bool{}
+	for _, match := range regexp.MustCompile(`\{ route: "([a-z]+)", label:`).FindAllStringSubmatch(string(raw), -1) {
+		webRoutes[match[1]] = true
+	}
+	created := []appmodel.Route{}
+	host := pages.NewHostWithLoader(func(route appmodel.Route) error {
+		created = append(created, route)
+		return nil
+	})
+	for _, route := range appmodel.Routes {
+		key := strings.TrimPrefix(string(route), "/")
+		if !webRoutes[key] {
+			t.Fatalf("shell exposes route absent from web NAV: %s", key)
+		}
+		if err := host.Switch(route); err != nil {
+			t.Fatal(err)
+		}
+		if host.LoadedURL(route) != pages.RouteURL(route) {
+			t.Fatalf("shell route %s did not resolve to hash URL", route)
+		}
+	}
+	if len(webRoutes) != len(appmodel.Routes) || len(created) != 1 {
+		t.Fatalf("route host parity web=%d shell=%d webview_creations=%d", len(webRoutes), len(appmodel.Routes), len(created))
+	}
+	t.Logf("ROUTE_HOST_PARITY routes=%s webview_creations=%d", strings.Join(sortedKeys(webRoutes), ","), len(created))
+}
 
 // Parity uses the production web executable's headless binding entrance,
 // not a reimplementation of active() or the aggregation in this test.

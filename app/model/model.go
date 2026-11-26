@@ -17,16 +17,18 @@ type Route string
 const (
 	RouteToday         Route = "/today"
 	RouteLedger        Route = "/ledger"
+	RouteCategories    Route = "/categories"
 	RouteGoals         Route = "/goals"
 	RouteVentures      Route = "/ventures"
 	RouteBalance       Route = "/balance"
+	RouteShock         Route = "/shock"
 	RouteSubscriptions Route = "/subs"
 	RouteSettings      Route = "/settings"
 )
 
-// Routes is deliberately the same seven-entry set as web/src/App.tsx NAV.
-// Today is rendered by the native shell; the other six routes are WebViews.
-var Routes = []Route{RouteToday, RouteLedger, RouteGoals, RouteVentures, RouteBalance, RouteSubscriptions, RouteSettings}
+// Routes is the same nine-entry set as web/src/App.tsx NAV. Every route is
+// rendered by the shared webview.
+var Routes = []Route{RouteToday, RouteLedger, RouteCategories, RouteGoals, RouteVentures, RouteBalance, RouteShock, RouteSubscriptions, RouteSettings}
 
 func (r Route) Label() string {
 	switch r {
@@ -34,12 +36,16 @@ func (r Route) Label() string {
 		return "今日"
 	case RouteLedger:
 		return "账本"
+	case RouteCategories:
+		return "分类"
 	case RouteGoals:
 		return "目标"
 	case RouteVentures:
 		return "事业"
 	case RouteBalance:
 		return "资产负债"
+	case RouteShock:
+		return "压力测试"
 	case RouteSubscriptions:
 		return "订阅"
 	case RouteSettings:
@@ -48,8 +54,6 @@ func (r Route) Label() string {
 		return string(r)
 	}
 }
-
-func (r Route) IsNative() bool { return r == RouteToday }
 
 type Envelope[T any] = shared.Envelope[T]
 type Coverage = shared.Coverage
