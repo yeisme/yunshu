@@ -10,6 +10,22 @@ export interface MobileNavItem<R extends string = string> {
   group: string;
 }
 
+/** 角标数字（同步冲突未读等）：超过 99 显示 99+ */
+function CountBubble({ count, className, testId }: { count: number; className?: string; testId?: string }) {
+  return (
+    <span
+      aria-hidden="true"
+      data-testid={testId}
+      className={cn(
+        "num absolute inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background",
+        className,
+      )}
+    >
+      {count > 99 ? "99+" : count}
+    </span>
+  );
+}
+
 /**
  * 窄屏（< 768px）底部标签栏：拇指区 4 个常驻入口 + 「更多」。
  *
@@ -24,6 +40,7 @@ export function MobileTabBar<R extends string>({
   primary,
   route,
   moreOpen,
+  moreBadge = 0,
   onNavigate,
   onOpenMore,
 }: {
@@ -31,11 +48,14 @@ export function MobileTabBar<R extends string>({
   primary: readonly R[];
   route: R;
   moreOpen: boolean;
+  /** 「更多」格上的待处理数（如同步冲突未读）；0 不显示 */
+  moreBadge?: number;
   onNavigate: (route: R) => void;
   onOpenMore: () => void;
 }) {
   const inMore = !primary.includes(route);
   const currentLabel = items.find((i) => i.route === route)?.label ?? "";
+  const moreBase = inMore ? `更多页面（当前：${currentLabel}）` : "更多页面";
   return (
     <nav
       data-testid="mobile-tabbar"
@@ -73,14 +93,17 @@ export function MobileTabBar<R extends string>({
             data-active={inMore ? "true" : "false"}
             aria-haspopup="dialog"
             aria-expanded={moreOpen}
-            aria-label={inMore ? `更多页面（当前：${currentLabel}）` : "更多页面"}
+            aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
             onClick={onOpenMore}
             className={cn(
               "mobile-tab flex h-14 w-full min-w-0 flex-col items-center justify-center gap-1 text-[11px] leading-none font-medium transition-colors",
               inMore || moreOpen ? "text-primary" : "text-muted-foreground",
             )}
           >
-            <LayoutGrid className="size-[1.375rem] shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
+            <span className="relative inline-flex">
+              <LayoutGrid className="size-[1.375rem] shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
+              {moreBadge > 0 && <CountBubble count={moreBadge} testId="mobile-tab-more-badge" className="-top-1.5 -right-2.5" />}
+            </span>
             <span className="max-w-full truncate">更多</span>
           </button>
         </li>
@@ -100,6 +123,7 @@ export function MobileMoreDrawer<R extends string>({
   items,
   route,
   onNavigate,
+  badges,
   children,
 }: {
   open: boolean;
@@ -107,6 +131,8 @@ export function MobileMoreDrawer<R extends string>({
   items: readonly MobileNavItem<R>[];
   route: R;
   onNavigate: (route: R) => void;
+  /** 各页格子右上角的待处理数（如设置页的同步冲突未读）；0 / 缺省不显示 */
+  badges?: Partial<Record<R, number>>;
   children?: ReactNode;
 }) {
   const groups = [...new Set(items.map((i) => i.group))];
@@ -127,6 +153,7 @@ export function MobileMoreDrawer<R extends string>({
                   .map((item) => {
                     const active = item.route === route;
                     const Icon = item.icon;
+                    const badge = badges?.[item.route] ?? 0;
                     return (
                       <li key={item.route} className="min-w-0">
                         <button
@@ -135,7 +162,7 @@ export function MobileMoreDrawer<R extends string>({
                           aria-current={active ? "page" : undefined}
                           onClick={() => onNavigate(item.route)}
                           className={cn(
-                            "flex h-[4.5rem] w-full min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl border px-1 text-xs transition-colors",
+                            "relative flex h-[4.5rem] w-full min-w-0 flex-col items-center justify-center gap-1.5 rounded-xl border px-1 text-xs transition-colors",
                             active
                               ? "border-primary/50 bg-primary/10 font-medium text-foreground"
                               : "border-border bg-background text-foreground active:bg-muted",
@@ -147,6 +174,12 @@ export function MobileMoreDrawer<R extends string>({
                             aria-hidden="true"
                           />
                           <span className="max-w-full leading-tight">{item.label}</span>
+                          {badge > 0 && (
+                            <>
+                              <CountBubble count={badge} testId={`mobile-more-badge-${item.route}`} className="top-1.5 right-1.5" />
+                              <span className="sr-only">，{badge} 条同步冲突未读</span>
+                            </>
+                          )}
                         </button>
                       </li>
                     );

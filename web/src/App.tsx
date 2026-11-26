@@ -6,6 +6,7 @@ import {
   Cpu,
   Database,
   FlaskConical,
+  GitMerge,
   Monitor,
   Moon,
   ReceiptText,
@@ -38,6 +39,10 @@ import { mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
+import { useSyncConflicts } from "@/components/yunshu/sync/conflict-context";
+
+// 审阅抽屉按需加载：首次打开才拉这块（字段标签表、三方对比视图），常驻主包的只有未读计数
+const ConflictReviewSheet = lazy(() => import("@/components/yunshu/sync/ConflictReviewSheet"));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const GoalsPage = lazy(() => import("@/pages/Goals"));
@@ -419,6 +424,17 @@ export default function App() {
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
+  const conflicts = useSyncConflicts();
+  const unreadConflicts = conflicts.unreadCount;
+  const [reviewMounted, setReviewMounted] = useState(false);
+  useEffect(() => {
+    if (conflicts.reviewOpen) setReviewMounted(true);
+  }, [conflicts.reviewOpen]);
+  // 从「更多」抽屉直达：先收起 vaul 抽屉，等它退场后再开审阅抽屉，避免两层遮罩同时抢焦点与 pointer-events
+  const openConflictsFromMore = () => {
+    setMoreOpen(false);
+    window.setTimeout(conflicts.openReview, 360);
+  };
   const preview = isPreview();
   const groups = [...new Set(NAV.map((n) => n.group))];
 
@@ -481,12 +497,32 @@ export default function App() {
                     aria-hidden="true"
                   />
                   {n.label}
+                  {n.route === "settings" && unreadConflicts > 0 && (
+                    <span
+                      data-testid="sidebar-settings-conflict-badge"
+                      className="num ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background"
+                    >
+                      {unreadConflicts}
+                      <span className="sr-only"> 条同步冲突未读</span>
+                    </span>
+                  )}
                 </button>
               ))}
             </div>
           ))}
         </nav>
         <div className="mt-auto flex flex-col gap-2 border-t border-sidebar-border px-2 pt-3 text-xs text-muted-foreground">
+          {unreadConflicts > 0 && (
+            <button
+              type="button"
+              data-testid="sidebar-conflict-cue"
+              onClick={conflicts.openReview}
+              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+            >
+              <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
+            </button>
+          )}
           {authSession.status === "offline_degraded" && (
             <button
               type="button"
@@ -562,10 +598,29 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
+        moreBadge={unreadConflicts}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
       />
-      <MobileMoreDrawer open={moreOpen} onOpenChange={setMoreOpen} items={NAV} route={route} onNavigate={goMobile}>
+      <MobileMoreDrawer
+        open={moreOpen}
+        onOpenChange={setMoreOpen}
+        items={NAV}
+        route={route}
+        onNavigate={goMobile}
+        badges={{ settings: unreadConflicts }}
+      >
+        {unreadConflicts > 0 && (
+          <button
+            type="button"
+            data-testid="mobile-more-conflict-cue"
+            onClick={openConflictsFromMore}
+            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
+          >
+            <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+            <span className="truncate">{unreadConflicts} 条同步冲突待审阅 · 查看谁覆盖了哪个字段</span>
+          </button>
+        )}
         <section aria-label="数据集" className="mt-5 flex flex-col gap-2 border-t border-border pt-4" data-testid="mobile-more-dataset">
           <h3 className="px-0.5 text-xs font-medium text-muted-foreground">数据集</h3>
           <DatasetSwitch className="w-full" itemClassName="h-10 flex-1" />
@@ -596,6 +651,11 @@ export default function App() {
           location.hash = path;
         }}
       />
+      {reviewMounted && (
+        <Suspense fallback={null}>
+          <ConflictReviewSheet />
+        </Suspense>
+      )}
     </div>
   );
 }
