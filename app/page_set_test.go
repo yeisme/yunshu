@@ -21,9 +21,11 @@ func TestPageSetMatchesWebview(t *testing.T) {
 		t.Fatal(err)
 	}
 	webRoutes := map[string]bool{}
-	pattern := regexp.MustCompile(`route:\s*"([a-z]+)"`)
+	webLabels := map[string]string{}
+	pattern := regexp.MustCompile(`\{ route: "([a-z]+)", label: "([^"]+)"`)
 	for _, match := range pattern.FindAllStringSubmatch(string(raw), -1) {
 		webRoutes[match[1]] = true
+		webLabels[match[1]] = match[2]
 	}
 	if len(webRoutes) != len(model.Routes) {
 		t.Fatalf("页面集合数量不一致: native=%d web=%d (%v)", len(model.Routes), len(webRoutes), webRoutes)
@@ -36,39 +38,39 @@ func TestPageSetMatchesWebview(t *testing.T) {
 	if !sameSet(nativeRoutes, webRoutes) {
 		t.Fatalf("页面集合不一致: native=%v web=%v", sortedKeys(nativeRoutes), sortedKeys(webRoutes))
 	}
+	for _, route := range model.Routes {
+		key := strings.TrimPrefix(string(route), "/")
+		if got, want := route.Label(), webLabels[key]; got != want {
+			t.Fatalf("页面标签不一致: route=%s native=%q web=%q", key, got, want)
+		}
+	}
 	t.Logf("PAGE_SET_EQUAL routes=%s", strings.Join(sortedKeys(nativeRoutes), ","))
 }
 
-func TestNativeWebviewNavigationUsesHashRoutesAndCachesViews(t *testing.T) {
+func TestNativeShellExposesOneWebviewHashRouter(t *testing.T) {
 	created := []model.Route{}
 	host := pages.NewHostWithLoader(func(route model.Route) error {
 		created = append(created, route)
 		return nil
 	})
 	for _, route := range model.Routes {
-		if route.IsNative() {
-			continue
-		}
 		if err := host.Switch(route); err != nil {
 			t.Fatal(err)
 		}
-		want := "/#" + string(route)
+		want := pages.RouteURL(route)
 		if host.LoadedURL(route) != want {
 			t.Fatalf("route %s URL=%q, want %q", route, host.LoadedURL(route), want)
 		}
-		if err := host.Switch(route); err != nil {
-			t.Fatal(err)
-		}
 	}
-	if len(created) != len(model.Routes)-1 {
-		t.Fatalf("created webviews=%d, want %d", len(created), len(model.Routes)-1)
+	if len(created) != 1 || created[0] != model.RouteToday {
+		t.Fatalf("created webviews=%v, want one initial today view", created)
 	}
 	for _, route := range model.Routes {
-		if !route.IsNative() && !host.Cached(route) {
+		if !host.Cached(route) {
 			t.Fatalf("route %s was not cached", route)
 		}
 	}
-	t.Logf("NATIVE_NAVIGATION_OK created=%d cached=%d", len(created), len(created))
+	t.Logf("SINGLE_WEBVIEW_ROUTER_OK created=%d routes=%d", len(created), len(model.Routes))
 }
 
 func sameSet(a, b map[string]bool) bool {
