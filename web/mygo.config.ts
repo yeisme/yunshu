@@ -2,6 +2,9 @@ import { defineConfig } from "mygo-cli";
 
 export default defineConfig({
   name: "云枢",
+  // 安装包文件名（dmg / exe / deb / 更新包）必须是 ASCII。不写的话 mygo 会把“云枢”转成拼音 yun-shu，
+  // 得到 yun-shu-0.2.0-arm64.dmg；写死 yunshu，与 bundle id、Go 模块名一致。
+  slug: "yunshu",
   identifier: "app.yunshu.desktop",
   version: "0.2.0",
   copyright: "2026 叶树根",
@@ -12,7 +15,13 @@ export default defineConfig({
   frontendDist: "dist",
   bindings: "src/mygo.ts",
   out: "build",
-  macOS: {
+  // resources/ 会整个拷进应用。图标体系的产物（design/app-icon/make-icons.mjs 生成）里，
+  // 只有 tray/ 的菜单栏模板图要随应用发布；开发版图标与 icns / ico 只是构建输入，不进包。
+  resourcesExclude: ["icon-dev.png", "icons"],
+  macos: {
+    // 逐尺寸绘制的 10 层 icns（含 16/32 像素 1x 层，Big Sur 模板：留白 + 连续曲率外形 + 投影）。
+    // 不写这一行的话 mygo 会把 icon.png 缩成 8 层，且 icon.png 是满铺图，Dock 里会比别的图标大一圈。
+    icon: "resources/icons/AppIcon.icns",
     minimumSystemVersion: "13.0",
     infoPlist: {
       CFBundleDisplayName: "云枢",

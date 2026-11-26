@@ -1,11 +1,13 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <title>云枢 App Icon</title>
+  <!-- 由 design/app-icon/make-icons.mjs 从 tokens.json 生成；要改图标请改 tokens.json，不要手改本文件 -->
   <!-- 底板：Apple 深灰，无渐变 -->
   <rect x="0" y="0" width="1024" height="1024" rx="228" fill="#1C1C1E"/>
-  <!-- 发丝线描边，模拟 macOS 图标顶面 -->
+  <!-- 发丝线描边，模拟 macOS 图标顶面：宽 2，落在底板内侧 -->
   <rect x="1" y="1" width="1022" height="1022" rx="227" fill="none" stroke="#FFFFFF" stroke-opacity="0.09" stroke-width="2"/>
   <!-- 轴心：系统蓝竖轴 -->
   <rect x="286" y="252" width="64" height="520" rx="32" fill="#0A84FF"/>
-  <!-- 三条横杠，右端对齐于 738，纵向等距 -->
+  <!-- 三条横杠：左端对齐，长度递减，纵向等距 -->
   <rect x="386" y="252" width="352" height="80" rx="40" fill="#F2F2F7"/>
   <rect x="386" y="472" width="252" height="80" rx="40" fill="#A1A1A6"/>
   <rect x="386" y="692" width="162" height="80" rx="40" fill="#636366"/>
