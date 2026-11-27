@@ -13,6 +13,7 @@ import {
   RefreshCw,
   Store,
   Tags,
+  Undo2,
   Wallet,
   X,
 } from "lucide-react";
@@ -23,6 +24,13 @@ import { useSessionImportedEntries } from "@/lib/import-preview";
 import { money, mmdd } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
+import {
+  consumeDroppedCsv,
+  EVENT_OPEN_IMPORT,
+  EVENT_OPEN_QUICK_ENTRY,
+  isEditableTarget,
+  type DroppedCsvPayload,
+} from "@/lib/shortcuts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Section } from "@/components/yunshu/Section";
@@ -73,6 +81,7 @@ export default function LedgerPage() {
   const { info, version } = useWorkspace();
   const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
+  const [droppedCsv, setDroppedCsv] = useState<DroppedCsvPayload | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<{
     merchant?: string;
@@ -94,6 +103,8 @@ export default function LedgerPage() {
   const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
   const [batchBusy, setBatchBusy] = useState<"confirm" | "reclassify" | "exclude" | null>(null);
   const [batchProgress, setBatchProgress] = useState("");
+  const [dailyWindowDays, setDailyWindowDays] = useState<14 | 30 | 90>(30);
+  const [selectedChartDate, setSelectedChartDate] = useState<string | null>(null);
 
   const pendingSectionRef = useRef<HTMLDivElement | null>(null);
   const batchConfirmKeyRef = useRef<{ sig: string; key: string } | null>(null);
@@ -101,6 +112,7 @@ export default function LedgerPage() {
     title: string;
     subtitle: string;
     headerLeading?: ReactNode;
+    dayIndex?: number;
     body: ReactNode;
     evidence?: ReactNode;
     evidenceSummary?: string;
@@ -108,7 +120,12 @@ export default function LedgerPage() {
   } | null>(null);
 
   useEffect(() => {
-    if (sessionStorage.getItem("yunshu.openImport") === "1") {
+    const initialDrop = consumeDroppedCsv();
+    if (initialDrop) {
+      sessionStorage.removeItem("yunshu.openImport");
+      setDroppedCsv(initialDrop);
+      setImportOpen(true);
+    } else if (sessionStorage.getItem("yunshu.openImport") === "1") {
       sessionStorage.removeItem("yunshu.openImport");
       setImportOpen(true);
     }
@@ -116,6 +133,23 @@ export default function LedgerPage() {
       sessionStorage.removeItem("yunshu.openCreate");
       setCreateOpen(true);
     }
+    const onOpenImport = (e: Event) => {
+      sessionStorage.removeItem("yunshu.openImport");
+      const detail = (e as CustomEvent<DroppedCsvPayload | undefined>).detail;
+      const stashed = detail ?? consumeDroppedCsv();
+      if (stashed) setDroppedCsv(stashed);
+      setImportOpen(true);
+    };
+    const onOpenQuickEntry = () => {
+      sessionStorage.removeItem("yunshu.openCreate");
+      setCreateOpen(true);
+    };
+    window.addEventListener(EVENT_OPEN_IMPORT, onOpenImport);
+    window.addEventListener(EVENT_OPEN_QUICK_ENTRY, onOpenQuickEntry);
+    return () => {
+      window.removeEventListener(EVENT_OPEN_IMPORT, onOpenImport);
+      window.removeEventListener(EVENT_OPEN_QUICK_ENTRY, onOpenQuickEntry);
+    };
   }, []);
 
   const rows = useGo(() => Ledger.entries("", "", "all", 0), [version]);
@@ -130,11 +164,42 @@ export default function LedgerPage() {
     return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
   }, [rawRows, sessionImported]);
 
+  const [deferredTriage, setDeferredTriage] = useState<{
+    action: "confirm" | "exclude";
+    row: EntryRow;
+    timerId: number;
+  } | null>(null);
+  const deferredRef = useRef<{
+    action: "confirm" | "exclude";
+    row: EntryRow;
+    timerId: number;
+  } | null>(null);
+  const [merchantRuleOffer, setMerchantRuleOffer] = useState<{
+    merchant: string;
+    categoryId: string;
+    categoryName: string;
+    matchingRows: EntryRow[];
+  } | null>(null);
+  const [ruleBusy, setRuleBusy] = useState(false);
+
   const list = useMergedEntryRows(importedCombined, info?.dataset);
   const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
 
   const pending = useMemo(() => list.filter((r) => r.status === "pending"), [list]);
+  const visiblePending = useMemo(
+    () => (deferredTriage ? pending.filter((r) => r.entry_id !== deferredTriage.row.entry_id) : pending),
+    [pending, deferredTriage],
+  );
   const pendingIdSet = useMemo(() => new Set(pending.map((r) => r.entry_id)), [pending]);
+
+  useEffect(() => {
+    return () => {
+      if (deferredRef.current) {
+        window.clearTimeout(deferredRef.current.timerId);
+        deferredRef.current = null;
+      }
+    };
+  }, []);
 
   // 列表刷新后自动剔除已不再处于 pending 的勾选 ID
   useEffect(() => {
@@ -176,6 +241,133 @@ export default function LedgerPage() {
       detail: `审计编号 ${res.audit_id}`,
     });
     reloadLedger();
+  };
+
+  const commitSingleTriage = async (action: "confirm" | "exclude", row: EntryRow) => {
+    try {
+      if (action === "confirm") {
+        const res = await confirmEntries(
+          [row.entry_id],
+          {
+            idempotency_key: generateIdempotencyKey("confirm"),
+            expected_revisions: { [row.entry_id]: row.revision },
+            reason: "待确认键盘分拣确认",
+          },
+          { dataset: info?.dataset, allRows: list },
+        );
+        const auditId = res[0]?.audit_id ?? "";
+        announceResult({
+          tone: "success",
+          text: `已确认「${row.merchant_name ?? "未知商户"}」（${money(row.amount_minor, row.currency)}）`,
+          detail: auditId ? `审计编号 ${auditId}` : undefined,
+        });
+        if (row.merchant_name && row.category_id && row.category_id !== "uncategorized") {
+          const sameMerchantPending = pending.filter(
+            (p) =>
+              p.entry_id !== row.entry_id &&
+              p.merchant_name === row.merchant_name &&
+              p.category_id !== row.category_id,
+          );
+          if (sameMerchantPending.length > 0) {
+            setMerchantRuleOffer({
+              merchant: row.merchant_name,
+              categoryId: row.category_id,
+              categoryName: row.category_name,
+              matchingRows: sameMerchantPending,
+            });
+          }
+        }
+      } else {
+        const res = await voidEntry(
+          row.entry_id,
+          {
+            idempotency_key: generateIdempotencyKey("void"),
+            expected_revision: row.revision,
+            reason: "待确认键盘分拣排除",
+          },
+          { dataset: info?.dataset, allRows: list },
+        );
+        announceResult({
+          tone: "success",
+          text: `已排除「${row.merchant_name ?? "未知商户"}」（不计入统计）`,
+          detail: `审计编号 ${res.audit_id}`,
+        });
+      }
+      reloadLedger();
+    } catch (err) {
+      const parsed = parseEntryApiError(err);
+      announceResult({
+        tone: "error",
+        text: `分拣提交失败：${parsed.message}`,
+        refreshable: parsed.isRevisionConflict,
+      });
+    }
+  };
+
+  const scheduleDeferredTriage = (action: "confirm" | "exclude", row: EntryRow) => {
+    if (deferredRef.current) {
+      const prev = deferredRef.current;
+      window.clearTimeout(prev.timerId);
+      deferredRef.current = null;
+      void commitSingleTriage(prev.action, prev.row);
+    }
+    setMerchantRuleOffer(null);
+    const timerId = window.setTimeout(() => {
+      deferredRef.current = null;
+      setDeferredTriage(null);
+      void commitSingleTriage(action, row);
+    }, 4000);
+    const next = { action, row, timerId };
+    deferredRef.current = next;
+    setDeferredTriage(next);
+    setLiveAnnouncement(
+      `${action === "confirm" ? "将在 4 秒内确认" : "将在 4 秒内排除"}「${row.merchant_name ?? "未知商户"}」，可按撤销取消`,
+    );
+  };
+
+  const cancelDeferredTriage = () => {
+    if (!deferredRef.current) return;
+    window.clearTimeout(deferredRef.current.timerId);
+    deferredRef.current = null;
+    setDeferredTriage(null);
+    setLiveAnnouncement("已撤销该笔待确认操作");
+  };
+
+  const applyMerchantRuleOffer = async () => {
+    if (!merchantRuleOffer || ruleBusy) return;
+    const offer = merchantRuleOffer;
+    setRuleBusy(true);
+    let ok = 0;
+    try {
+      for (const r of offer.matchingRows) {
+        await updateEntry(
+          r.entry_id,
+          {
+            idempotency_key: generateIdempotencyKey("batch_cat"),
+            expected_revision: r.revision,
+            category_id: offer.categoryId,
+            reason: `同商户一键归类规则（${offer.merchant} → ${offer.categoryName}）`,
+          },
+          { dataset: info?.dataset, accountOptions, currentRow: r, allRows: list },
+        );
+        ok += 1;
+      }
+      setMerchantRuleOffer(null);
+      reloadLedger();
+      announceResult({
+        tone: "success",
+        text: `已将其余 ${ok} 笔「${offer.merchant}」归类为「${offer.categoryName}」`,
+      });
+    } catch (err) {
+      const parsed = parseEntryApiError(err);
+      announceResult({
+        tone: "error",
+        text: `保存同商户归类规则失败：${parsed.message}`,
+        refreshable: parsed.isRevisionConflict,
+      });
+    } finally {
+      setRuleBusy(false);
+    }
   };
 
   /** 批量确认：单事务调用 Ledger.confirmEntries（全成功或全回滚），带 expected_revisions 与 idempotency_key。 */
@@ -402,11 +594,82 @@ export default function LedgerPage() {
   const sources = today.data?.data.source_coverage.sources ?? [];
   // 浏览器预览只回放最近 60 笔：更早的日子是「没载入」，按缺口画，不当 0
   const loadedFrom = isPreview() && list.length <= 60 ? (list.map((r) => r.business_date).sort()[0] ?? null) : null;
-  const daily = dailyWindow(list, sources, asOf, 30, loadedFrom);
+  const daily = dailyWindow(list, sources, asOf, dailyWindowDays, loadedFrom);
   const merchants = merchantCompare(list, sources, asOf, 30, 8, loadedFrom);
   const prevTotal = merchants.prevCovered ? merchants.rows.reduce((s, r) => s + (r.prev_minor ?? 0), 0) : null;
   const excludedOrVoided = list.filter((r) => r.status === "excluded" || r.status === "voided");
   const sum = (xs: typeof list) => xs.reduce((s, r) => s + r.amount_minor, 0);
+  const tableRows = selectedChartDate ? list.filter((r) => r.business_date === selectedChartDate) : list;
+
+  const openLedgerDayDrill = (idx: number) => {
+    const day = daily.days[idx];
+    if (!day) return;
+    setSelectedChartDate((prev) => (prev === day.date ? prev : day.date));
+    const dayRows = list.filter((r) => r.business_date === day.date);
+    setDrill({
+      title: `每日分析 · ${day.date}`,
+      dayIndex: idx,
+      subtitle: dayRows.length
+        ? `${dayRows.length} 笔记录 · ${day.state === "gap" ? "部分来源滞后" : "来源覆盖完整"}`
+        : day.state === "gap"
+          ? "来源未覆盖该日（无数据，非 0）"
+          : "已覆盖 · 当日无消费",
+      body: (
+        <DayDetailPanel
+          date={day.date}
+          allRows={list}
+          dailyAvgMinor={daily.average}
+          isGapDay={day.state === "gap"}
+          onSelectEntry={(r) => {
+            setDrill(null);
+            setInspectTarget(r);
+          }}
+        />
+      ),
+      evidenceSummary: day.state === "gap" ? "覆盖核验 · 该日存在来源缺口" : "覆盖核验 · 当日来源正常",
+      evidence: (
+        <p className="text-xs text-muted-foreground">
+          {day.state === "gap"
+            ? `业务日 ${day.date} 未被全部账单来源覆盖，缺口日不按 0 参与日均计算。`
+            : `统计范围：${day.date} 北京时间，日均基准来自近 ${dailyWindowDays} 天已覆盖日。`}
+        </p>
+      ),
+      actions: (
+        <div className="flex w-full items-center justify-between gap-2">
+          <div className="flex items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="max-md:h-10"
+              onClick={() => {
+                setDrill(null);
+                openCreateModal({ date: day.date });
+              }}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              补记该日一笔
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="max-md:h-10"
+              onClick={() => {
+                setSelectedChartDate(day.date);
+                setDrill(null);
+              }}
+            >
+              只看表格该日
+            </Button>
+          </div>
+          <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
+            关闭
+          </Button>
+        </div>
+      ),
+    });
+  };
 
   return (
     <div
@@ -486,6 +749,21 @@ export default function LedgerPage() {
           </div>
           {/* 手机：group 用 contents 展开成 banner 的直接子项，靠 order 让 × 留在首行右上角、刷新按钮折到下一行整行 */}
           <div className="flex shrink-0 items-center gap-1.5 max-md:contents">
+            {merchantRuleOffer && feedback.tone === "success" && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={ruleBusy}
+                onClick={() => void applyMerchantRuleOffer()}
+                data-testid="ledger-merchant-rule-offer-btn"
+              >
+                <Tags className="size-3.5" aria-hidden="true" />
+                {ruleBusy
+                  ? "正在归类…"
+                  : `同商户 ${merchantRuleOffer.matchingRows.length} 笔均设为「${merchantRuleOffer.categoryName}」`}
+              </Button>
+            )}
             {feedback.refreshable && (
               <Button
                 type="button"
@@ -520,14 +798,50 @@ export default function LedgerPage() {
         id="ledger-pending-section"
         ref={pendingSectionRef}
         tabIndex={-1}
-        className="rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="flex flex-col gap-2 rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
       >
+        {deferredTriage && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="ledger-deferred-triage-banner"
+            className="flex items-center justify-between gap-3 rounded-lg border border-warning/40 bg-warning-bg px-3.5 py-2 text-xs text-foreground"
+          >
+            <span className="min-w-0 truncate">
+              {deferredTriage.action === "confirm" ? "将在 4 秒内确认入账：" : "将在 4 秒内排除作废："}
+              <strong className="font-medium">{deferredTriage.row.merchant_name ?? "未知商户"}</strong>（
+              <span className="num">{money(deferredTriage.row.amount_minor, deferredTriage.row.currency)}</span>）
+            </span>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={cancelDeferredTriage}
+              data-testid="ledger-deferred-undo-btn"
+            >
+              <Undo2 className="size-3.5" aria-hidden="true" />
+              撤销
+            </Button>
+          </div>
+        )}
         <PendingQueue
-          rows={pending}
+          rows={visiblePending}
           expandSignal={pendingExpandSignal}
           selectedIds={selectedPendingIds}
+          modalOpen={
+            createOpen ||
+            importOpen ||
+            inspectTarget != null ||
+            editTarget != null ||
+            voidTarget != null ||
+            drill != null
+          }
           onChangeSelectedIds={setSelectedPendingIds}
           onSelectRow={(row) => setInspectTarget(row)}
+          onQuickEdit={(row) => setEditTarget(row)}
+          onQuickConfirm={(row) => scheduleDeferredTriage("confirm", row)}
+          onQuickExclude={(row) => scheduleDeferredTriage("exclude", row)}
+          onCancelDeferred={deferredTriage ? cancelDeferredTriage : undefined}
         />
       </div>
 
@@ -572,63 +886,38 @@ export default function LedgerPage() {
       <div className="grid gap-4 xl:grid-cols-5">
         <Section
           className={cn("xl:col-span-3", PHONE_CARD)}
-          title="近 30 天每日"
+          title={`近 ${dailyWindowDays} 天每日`}
           icon={ChartColumnBig}
           description="实心 = 已确认；琥珀虚框 = 待确认（不计入）；斜线 = 来源没覆盖；虚线 = 覆盖日的日均（对照）"
+          action={
+            <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="每日柱图时间窗口">
+              {([14, 30, 90] as const).map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  aria-pressed={dailyWindowDays === d}
+                  onClick={() => {
+                    setDailyWindowDays(d);
+                    setSelectedChartDate(null);
+                  }}
+                  className={cn(
+                    "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                    dailyWindowDays === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {d}天
+                </button>
+              ))}
+            </div>
+          }
         >
           <LedgerDailyChart
             days={daily.days}
             average={daily.average}
+            selectedDate={selectedChartDate}
             onDayClick={(day) => {
-              const dayRows = list.filter((r) => r.business_date === day.date);
-              setDrill({
-                title: `每日分析 · ${day.date}`,
-                subtitle: dayRows.length
-                  ? `${dayRows.length} 笔记录 · ${day.state === "gap" ? "部分来源滞后" : "来源覆盖完整"}`
-                  : day.state === "gap"
-                    ? "来源未覆盖该日（无数据，非 0）"
-                    : "已覆盖 · 当日无消费",
-                body: (
-                  <DayDetailPanel
-                    date={day.date}
-                    allRows={list}
-                    dailyAvgMinor={daily.average}
-                    isGapDay={day.state === "gap"}
-                    onSelectEntry={(r) => {
-                      setDrill(null);
-                      setInspectTarget(r);
-                    }}
-                  />
-                ),
-                evidenceSummary: day.state === "gap" ? "覆盖核验 · 该日存在来源缺口" : "覆盖核验 · 当日来源正常",
-                evidence: (
-                  <p className="text-xs text-muted-foreground">
-                    {day.state === "gap"
-                      ? `业务日 ${day.date} 未被全部账单来源覆盖，缺口日不按 0 参与日均计算。`
-                      : `统计范围：${day.date} 北京时间，日均基准来自近 30 天已覆盖日。`}
-                  </p>
-                ),
-                actions: (
-                  <div className="flex w-full items-center justify-between gap-2">
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="outline"
-                      className="max-md:h-10"
-                      onClick={() => {
-                        setDrill(null);
-                        openCreateModal({ date: day.date });
-                      }}
-                    >
-                      <Plus className="size-3.5" aria-hidden="true" />
-                      补记该日一笔
-                    </Button>
-                    <Button type="button" size="sm" variant="ghost" className="max-md:h-10" onClick={() => setDrill(null)}>
-                      关闭
-                    </Button>
-                  </div>
-                ),
-              });
+              const idx = daily.days.findIndex((d) => d.date === day.date);
+              if (idx >= 0) openLedgerDayDrill(idx);
             }}
           />
         </Section>
@@ -712,9 +1001,23 @@ export default function LedgerPage() {
             ? "点按一笔看详情与审计版本；编辑、作废、确认入账都在详情底部"
             : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
         }
+        action={
+          selectedChartDate ? (
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              onClick={() => setSelectedChartDate(null)}
+              data-testid="ledger-clear-chart-date-filter"
+            >
+              已筛选 {selectedChartDate}（{tableRows.length} 笔）
+              <X className="size-3" aria-hidden="true" />
+            </Button>
+          ) : undefined
+        }
       >
         <EntryLedgerTable
-          rows={list}
+          rows={tableRows}
           pageSize={50}
           onEdit={(row) => setEditTarget(row)}
           onVoid={(row) => setVoidTarget(row)}
@@ -795,8 +1098,13 @@ export default function LedgerPage() {
 
       <ImportWizardDialog
         open={importOpen}
-        onClose={() => setImportOpen(false)}
+        onClose={() => {
+          setImportOpen(false);
+          setDroppedCsv(null);
+        }}
         existingEntries={list}
+        initialDroppedFile={droppedCsv}
+        onConsumedDroppedFile={() => setDroppedCsv(null)}
         onImported={() => reloadLedger()}
         onGoToPending={handleGoToPending}
       />
@@ -809,6 +1117,18 @@ export default function LedgerPage() {
         evidence={drill?.evidence}
         evidenceSummary={drill?.evidenceSummary}
         actions={drill?.actions}
+        navigation={
+          drill?.dayIndex != null && daily.days.length > 1
+            ? {
+                index: drill.dayIndex,
+                total: daily.days.length,
+                prevLabel: "前一天",
+                nextLabel: "后一天",
+                onPrev: () => openLedgerDayDrill(Math.max(0, drill.dayIndex! - 1)),
+                onNext: () => openLedgerDayDrill(Math.min(daily.days.length - 1, drill.dayIndex! + 1)),
+              }
+            : undefined
+        }
       >
         {drill?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
       </ChartDetailSheet>
@@ -823,22 +1143,34 @@ const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
   { key: "duplicate_candidate", label: "疑似重复" },
 ];
 
-/** 默认折叠的待确认摘要：支持每行 checkbox 与全选，选中后弹出底部浮动批量操作条。 */
+/** 默认折叠的待确认摘要：支持每行 checkbox 与全选、键盘分拣（j/k/Enter/e/c/x）。 */
 function PendingQueue({
   rows,
   expandSignal = 0,
   selectedIds,
+  modalOpen = false,
   onChangeSelectedIds,
   onSelectRow,
+  onQuickEdit,
+  onQuickConfirm,
+  onQuickExclude,
+  onCancelDeferred,
 }: {
   rows: EntryRow[];
   expandSignal?: number;
   selectedIds: string[];
+  modalOpen?: boolean;
   onChangeSelectedIds: (next: string[]) => void;
   onSelectRow: (row: EntryRow) => void;
+  onQuickEdit?: (row: EntryRow) => void;
+  onQuickConfirm?: (row: EntryRow) => void;
+  onQuickExclude?: (row: EntryRow) => void;
+  onCancelDeferred?: () => void;
 }) {
   const [expanded, setExpanded] = useState(false);
   const [reasonFilter, setReasonFilter] = useState<string>("all");
+  const [focusedIdx, setFocusedIdx] = useState(0);
+  const [keyboardActive, setKeyboardActive] = useState(false);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
   const isMobile = useIsMobile();
 
@@ -882,6 +1214,62 @@ function PendingQueue({
     }
   }, [someVisibleSelected]);
 
+  useEffect(() => {
+    if (visible.length === 0) {
+      setKeyboardActive(false);
+      setFocusedIdx(0);
+      return;
+    }
+    setFocusedIdx((prev) => Math.min(prev, visible.length - 1));
+  }, [visible.length]);
+
+  useEffect(() => {
+    if (modalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      const lower = e.key.toLowerCase();
+      if (lower === "z" || (e.key === "Escape" && onCancelDeferred)) {
+        if (onCancelDeferred) {
+          e.preventDefault();
+          onCancelDeferred();
+        }
+        return;
+      }
+      if (visible.length === 0) return;
+      if (lower === "j") {
+        e.preventDefault();
+        setKeyboardActive(true);
+        setFocusedIdx((prev) => (prev + 1) % visible.length);
+        return;
+      }
+      if (lower === "k") {
+        e.preventDefault();
+        setKeyboardActive(true);
+        setFocusedIdx((prev) => (prev - 1 + visible.length) % visible.length);
+        return;
+      }
+      if (!keyboardActive) return;
+      const current = visible[Math.min(focusedIdx, visible.length - 1)];
+      if (!current) return;
+      if (e.key === "Enter") {
+        e.preventDefault();
+        onSelectRow(current);
+      } else if (lower === "e") {
+        e.preventDefault();
+        onQuickEdit?.(current);
+      } else if (lower === "c") {
+        e.preventDefault();
+        onQuickConfirm?.(current);
+      } else if (lower === "x") {
+        e.preventDefault();
+        onQuickExclude?.(current);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [modalOpen, visible, focusedIdx, keyboardActive, onSelectRow, onQuickEdit, onQuickConfirm, onQuickExclude, onCancelDeferred]);
+
   if (!rows.length) return null;
 
   const toggleOne = (entryId: string) => {
@@ -915,7 +1303,7 @@ function PendingQueue({
       className={PHONE_CARD}
       title={`待确认队列（${rows.length} 笔）`}
       icon={ClockAlert}
-      description={`合计 ${money(total)}，不计入本月与近 30 天统计 · 勾选多笔可批量确认、改分类或排除`}
+      description={`合计 ${money(total)}，不计入本月与近 30 天统计 · 勾选可批量操作，桌面支持 j/k/Enter/e/c/x 键盘分拣`}
       action={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40 max-md:min-h-10">
@@ -1024,17 +1412,20 @@ function PendingQueue({
             </Button>
           </div>
         ) : (
-          visible.map((row) => {
+          visible.map((row, idx) => {
             const checked = selectedSet.has(row.entry_id);
+            const focused = keyboardActive && idx === focusedIdx;
             const label = row.merchant_name ?? "未知商户";
             return (
               <div
                 key={row.entry_id}
                 data-testid={`pending-row-${row.entry_id}`}
                 data-selected={checked ? "true" : undefined}
+                data-kbd-focused={focused ? "true" : undefined}
                 className={cn(
                   "today-entry-row flex min-h-11 w-full items-center gap-2 px-1.5 py-1.5 max-md:min-h-14 max-md:gap-1 max-md:px-0",
                   checked && "bg-muted/40",
+                  focused && "rounded-md bg-muted/40 ring-1 ring-inset ring-ring/60",
                 )}
               >
                 {/* 手机：整个 44×44 的 label 都是勾选热区，checkbox 本体 24px（WCAG 2.5.8），与右侧行按钮之间留 4px 间隔 */}

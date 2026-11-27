@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -16,6 +17,7 @@ import (
 	"time"
 
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -1486,6 +1488,13 @@ func (c *Client) PushPull(ctx context.Context) (PushPullResult, error) {
 			WHERE profile_id = 'default'`, nowStr, out.ServerSeq, nowStr)
 		return err
 	})
+	obs.Default().Logger("sync").Info("sync_push_pull_completed",
+		slog.String("event", "sync_push_pull_completed"),
+		slog.Int("pushed_count", out.PushedCount),
+		slog.Int("pulled_count", out.PulledCount),
+		slog.Int("conflict_count", out.ConflictCount),
+		slog.Int64("server_seq", out.ServerSeq),
+	)
 	return out, nil
 }
 

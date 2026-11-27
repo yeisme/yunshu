@@ -37,7 +37,7 @@ func TestAppSchemaVoidedStatusTriggersAndTables(t *testing.T) {
 	if err != nil || v != schemaVersion {
 		t.Fatalf("schema_version=%d err=%v", v, err)
 	}
-	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency')`, 2)
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency','venture_monthly_output')`, 3)
 	checkCount(t, s, `SELECT count(*) FROM ledger_entries WHERE status='voided'`, 1)
 	assertFKClean(t, s.db)
 }

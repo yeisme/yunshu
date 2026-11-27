@@ -1,5 +1,6 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Workspace, type WorkspaceInfo } from "@/mygo";
+import { logger } from "@/lib/logger";
 
 /** 一次 Go 调用的状态。失败时不保留旧数据（ui-contract §1：不显示上次结果）。 */
 export interface GoState<T> {
@@ -14,10 +15,27 @@ export function useGo<T>(call: () => Promise<T>, deps: unknown[]): GoState<T> {
   const [tick, setTick] = useState(0);
   useEffect(() => {
     let alive = true;
+    const started = performance.now();
     setState((s) => ({ ...s, loading: true, error: null }));
     call().then(
-      (data) => alive && setState({ data, error: null, loading: false }),
-      (error: unknown) => alive && setState({ data: null, error: error instanceof Error ? error : new Error(String(error)), loading: false }),
+      (data) => {
+        if (!alive) return;
+        const duration = Math.round(performance.now() - started);
+        if (duration > 500) {
+          logger.warn("rpc", "slow_rpc", `Go 数据读取耗时 ${duration} ms`, { duration_ms: duration });
+        }
+        setState({ data, error: null, loading: false });
+      },
+      (error: unknown) => {
+        if (!alive) return;
+        const err = error instanceof Error ? error : new Error(String(error));
+        const duration = Math.round(performance.now() - started);
+        logger.error("rpc", "rpc_failed", err.message || "Go 接口调用失败", {
+          duration_ms: duration,
+          error_code: err.name || "RPC_ERROR",
+        });
+        setState({ data: null, error: err, loading: false });
+      },
     );
     return () => {
       alive = false;

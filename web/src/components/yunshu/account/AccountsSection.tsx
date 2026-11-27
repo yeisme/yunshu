@@ -11,7 +11,9 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { recognizeBrand } from "@/lib/brands";
 import { cn } from "@/lib/utils";
 import { ACCOUNT_STATUS_LABEL, accountTypeLabel, useAccounts } from "./account-service";
 import { AccountFormDialog } from "./AccountFormDialog";
@@ -146,6 +148,8 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
         >
           {visible.map((acct) => {
             const isArchived = acct.status === "archived";
+            const brandQuery = acct.institution ? `${acct.institution} ${acct.name}` : acct.name;
+            const brandMatch = recognizeBrand(brandQuery);
             return (
               <li
                 key={acct.account_id}
@@ -156,9 +160,13 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
                 )}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                    <Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                  </span>
+                  {brandMatch.brand ? (
+                    <BrandIcon merchant={brandQuery} match={brandMatch} size="md" decorative />
+                  ) : (
+                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+                      <Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    </span>
+                  )}
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={cn("truncate text-sm font-medium text-foreground", isArchived && "line-through text-muted-foreground")}>

@@ -368,13 +368,21 @@ func RequestLogger(logger *slog.Logger) func(http.Handler) http.Handler {
 			next.ServeHTTP(rec, r)
 
 			attrs := []any{
+				"trace_id", reqID,
 				"request_id", reqID,
+				"component", "server",
+				"event", "http_request",
 				"method", r.Method,
 				"path", r.URL.Path,
 				"status", rec.status,
 				"bytes", rec.bytes,
 				"duration_ms", time.Since(start).Milliseconds(),
 				"remote_ip", ClientIP(r),
+			}
+			if rec.status >= http.StatusInternalServerError {
+				attrs = append(attrs, "error_code", "HTTP_5XX")
+			} else if rec.status >= http.StatusBadRequest {
+				attrs = append(attrs, "error_code", fmt.Sprintf("HTTP_%d", rec.status))
 			}
 			if meta.userID != "" {
 				attrs = append(attrs, "user_id", meta.userID, "device_id", meta.deviceID)

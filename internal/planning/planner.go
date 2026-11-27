@@ -4,6 +4,8 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"strings"
+	"sync"
 	"time"
 
 	"yunshu/internal/model"
@@ -15,6 +17,7 @@ import (
 
 // Service evaluates the existing demo snapshot, not a live planning repository.
 type Service struct {
+	mu                   sync.RWMutex
 	plan                 planFixture
 	err                  error
 	shockLiveUnavailable bool
@@ -140,8 +143,92 @@ func (s *Service) Snapshot() (BalanceSheetScreen, error) {
 	if s.err != nil {
 		return BalanceSheetScreen{}, s.err
 	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
 	p := &s.plan
+	assets := append([]AssetValuation(nil), p.Assets...)
+	series := append([]NetWorthPoint(nil), p.NetWorthSeries...)
+	health := append([]HealthPoint(nil), p.Health...)
 	return BalanceSheetScreen{Meta: planMeta("plan.balance_sheet", p.AsOf), AssumptionSetID: p.AssumptionSetID, DataNote: p.DataNote,
-		Thresholds: p.Thresholds, Assets: p.Assets, Liabilities: p.Liabilities, NetWorthSeries: p.NetWorthSeries,
-		NetWorthChange: p.NetWorthChange, Health: p.Health}, nil
+		Thresholds: p.Thresholds, Assets: assets, Liabilities: p.Liabilities, NetWorthSeries: series,
+		NetWorthChange: p.NetWorthChange, Health: health}, nil
+}
+
+// RecordValuation updates one asset's market_value_minor and valuation freshness in memory,
+// recomputing latest NetWorthSeries & Health metrics totals in integer minor units.
+func (s *Service) RecordValuation(assetID string, marketValueMinor int64, valuationAt string, source string) (AssetValuation, error) {
+	if s.err != nil {
+		return AssetValuation{}, s.err
+	}
+	if strings.TrimSpace(assetID) == "" || marketValueMinor < 0 {
+		return AssetValuation{}, fmt.Errorf("invalid asset valuation arguments")
+	}
+	valDate := strings.TrimSpace(valuationAt)
+	if len(valDate) < 10 {
+		valDate = s.plan.AsOf[:10]
+	}
+	if _, err := time.Parse(time.DateOnly, valDate[:10]); err != nil {
+		return AssetValuation{}, fmt.Errorf("invalid valuation_at date: %w", err)
+	}
+	valDate = valDate[:10]
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	foundIdx := -1
+	for i := range s.plan.Assets {
+		if s.plan.Assets[i].AssetID == assetID {
+			foundIdx = i
+			break
+		}
+	}
+	if foundIdx < 0 {
+		return AssetValuation{}, fmt.Errorf("unknown asset %q", assetID)
+	}
+
+	deltaMinor := marketValueMinor - s.plan.Assets[foundIdx].MarketValueMinor
+	s.plan.Assets[foundIdx].MarketValueMinor = marketValueMinor
+	s.plan.Assets[foundIdx].ValuationAt = &valDate
+	s.plan.Assets[foundIdx].ValuationStatus = "observed"
+	zero := 0
+	s.plan.Assets[foundIdx].StaleDays = &zero
+	if trimmedSource := strings.TrimSpace(source); trimmedSource != "" {
+		s.plan.Assets[foundIdx].ValuationSource = trimmedSource
+	}
+
+	var totalAssets, cashMinor, fixedMinor, equityMinor, lockedMinor, selfUseMinor int64
+	for _, a := range s.plan.Assets {
+		totalAssets += a.MarketValueMinor
+		switch a.AssetClass {
+		case "cash":
+			cashMinor += a.MarketValueMinor
+		case "fixed_income":
+			fixedMinor += a.MarketValueMinor
+		case "equity", "mixed":
+			equityMinor += a.MarketValueMinor
+		case "locked":
+			lockedMinor += a.MarketValueMinor
+		case "self_use":
+			selfUseMinor += a.MarketValueMinor
+		}
+	}
+	if n := len(s.plan.NetWorthSeries); n > 0 {
+		last := &s.plan.NetWorthSeries[n-1]
+		last.AssetsMinor = totalAssets
+		last.CashMinor = cashMinor
+		last.FixedMinor = fixedMinor
+		last.EquityMinor = equityMinor
+		last.LockedMinor = lockedMinor
+		last.SelfUseMinor = selfUseMinor
+		last.NwMinor = totalAssets - last.LiabilitiesMinor
+	}
+	if len(s.plan.Health) > 0 {
+		m := &s.plan.Health[0].Metrics
+		m.AssetsMinor = totalAssets
+		m.NetWorthMinor = totalAssets - m.LiabilitiesMinor
+	}
+	s.plan.NetWorthChange.DeltaMinor += deltaMinor
+	s.plan.NetWorthChange.MarketMinor += deltaMinor
+
+	return s.plan.Assets[foundIdx], nil
 }

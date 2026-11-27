@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Card } from "@/components/ui/card";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { cn } from "@/lib/utils";
 
 export interface KpiCardProps {
@@ -19,6 +20,8 @@ export interface KpiCardProps {
   visual?: ReactNode;
   /** 数字是否是「未知」（灰显，提醒不是 0） */
   unknown?: boolean;
+  /** 是否在隐私遮罩开启时隐藏金额 */
+  sensitive?: boolean;
   /** 是否以紧凑次级数字（20px）呈现 */
   compactValue?: boolean;
   className?: string;
@@ -34,8 +37,13 @@ function KpiBody({
   footnote,
   visual,
   unknown,
+  sensitive,
   compactValue,
 }: Omit<KpiCardProps, "className">) {
+  const { masked } = usePrivacy();
+  const shouldMask = masked && !unknown && (sensitive || (typeof value === "string" && /[¥￥]/.test(value)));
+  const shownValue = shouldMask ? PRIVACY_MASK_TEXT : value;
+
   return (
     <>
       <div className="flex flex-wrap items-start justify-between gap-x-2 gap-y-1">
@@ -53,8 +61,8 @@ function KpiBody({
             unknown && "text-muted-foreground",
           )}
         >
-          {value}
-          {unit && <span className="text-sm font-normal tracking-normal text-muted-foreground">{unit}</span>}
+          {shownValue}
+          {!shouldMask && unit && <span className="text-sm font-normal tracking-normal text-muted-foreground">{unit}</span>}
         </div>
         {visual && <div className="shrink-0">{visual}</div>}
       </div>

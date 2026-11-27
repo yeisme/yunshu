@@ -3,10 +3,12 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"os"
 	"time"
 
 	"github.com/egoist/mygo"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -22,6 +24,8 @@ func main() {
 	mygo.App.SetName(store.AppName)
 	// Binding generation must not open or mutate a user's database.
 	if os.Getenv("MYGO_GENERATE") == "" {
+		initDesktopLogging()
+		defer obsClose()
 		store, err := OpenStore("")
 		if err != nil {
 			log.Fatal(err)
@@ -65,9 +69,11 @@ func main() {
 	mygo.Bind(newImporter(appStore))
 	mygo.Bind(AgentWriteService{})
 	mygo.Bind(Sync{})
+	mygo.Bind(Audit{})
+	mygo.Bind(Diagnostics{})
 
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "云枢",
 			Width:           1280,
 			Height:          840,
@@ -79,6 +85,9 @@ func main() {
 			// The frontend: devUrl during `mygo dev`, frontendDist embedded by `mygo build` otherwise.
 			URL: "/",
 		})
+		if _, err := setupTray(win); err != nil {
+			obs.Default().Logger("tray").Warn("tray_init_failed", slog.String("error", err.Error()))
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

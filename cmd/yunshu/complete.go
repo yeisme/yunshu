@@ -14,6 +14,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -21,6 +22,7 @@ import (
 	"yunshu/internal/app"
 	"yunshu/internal/cli"
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -94,9 +96,9 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		}
 		return r.dispatch(ctx, remaining)
 	case "audit":
-		// audit list/show/verify are implemented here. Keep unknown/legacy audit
+		// audit list/show/verify/diagnostics are implemented here. Keep unknown/legacy audit
 		// forms available through the existing adapter.
-		if len(remaining) > 1 && (remaining[1] == "list" || remaining[1] == "show" || remaining[1] == "verify") {
+		if len(remaining) > 1 && (remaining[1] == "list" || remaining[1] == "show" || remaining[1] == "verify" || remaining[1] == "diagnostics") {
 			r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 			if r.stdout == nil {
 				r.stdout = os.Stdout
@@ -124,7 +126,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   amortization preview|apply
   investment positions|reconcile
   report daily-check|monthly-review|subscriptions|anomalies|export
-  audit list|show|verify
+  audit list|show|verify|diagnostics
   backup create|list|verify|restore
   conflicts list|accept <conflict-id> --confirm <token> --expected-revision <revision>
   backups list (alias) | verify (alias) | restore (alias)
@@ -155,6 +157,26 @@ func completeGlobals(args []string) ([]string, string, bool, error) {
 			db = args[i]
 		case strings.HasPrefix(args[i], "--db="):
 			db = strings.TrimPrefix(args[i], "--db=")
+		case args[i] == "--log-level":
+			if i+1 >= len(args) {
+				return nil, "", false, errors.New("--log-level 缺少级别参数")
+			}
+			i++
+			lvl, err := obs.ParseLevel(args[i])
+			if err != nil {
+				return nil, "", false, err
+			}
+			if mgr, mErr := obs.NewManager(obs.Config{Level: lvl, Stderr: os.Stderr, Format: "text"}); mErr == nil {
+				obs.SetDefault(mgr)
+			}
+		case strings.HasPrefix(args[i], "--log-level="):
+			lvl, err := obs.ParseLevel(strings.TrimPrefix(args[i], "--log-level="))
+			if err != nil {
+				return nil, "", false, err
+			}
+			if mgr, mErr := obs.NewManager(obs.Config{Level: lvl, Stderr: os.Stderr, Format: "text"}); mErr == nil {
+				obs.SetDefault(mgr)
+			}
 		default:
 			out = append(out, args[i])
 		}
@@ -203,7 +225,7 @@ func (r *completeRunner) open() (*app.App, func() error, error) {
 	if cfg.DefaultActorID == "" {
 		cfg.DefaultActorID = "cli-user"
 	}
-	return app.New(st, app.WithClock(r.clock), app.WithConfig(cfg)), st.Close, nil
+	return app.New(st, app.WithClock(r.clock), app.WithConfig(cfg), app.WithLogger(obs.Default().Logger("cli"))), st.Close, nil
 }
 
 func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
@@ -983,6 +1005,8 @@ func (r *completeRunner) cmdAudit(ctx context.Context, args []string) int {
 		return r.auditShow(ctx, args[1:])
 	case "verify":
 		return r.auditVerify(ctx, args[1:])
+	case "diagnostics":
+		return r.auditDiagnostics(ctx, args[1:])
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 audit 子命令"))
 	}
@@ -1059,6 +1083,50 @@ func (r *completeRunner) auditVerify(ctx context.Context, args []string) int {
 		return r.emit(rep, "audit.verify")
 	}
 	fmt.Fprintf(r.stdout, "AUDIT CHAIN OK (%d events)\n", rep.Count)
+	return cli.ExitOK
+}
+
+type cliDiagnosticsSummary struct {
+	Version    string               `json:"version"`
+	GoVersion  string               `json:"go_version"`
+	Platform   string               `json:"platform"`
+	LogLevel   string               `json:"log_level"`
+	LogDir     string               `json:"log_dir"`
+	RingCount  int                  `json:"ring_count"`
+	AuditChain app.AuditChainReport `json:"audit_chain"`
+	RecentLogs []obs.LogEntry       `json:"recent_logs"`
+}
+
+func (r *completeRunner) auditDiagnostics(ctx context.Context, args []string) int {
+	if len(args) > 0 {
+		return r.fail(app.NewError(app.CodeInvalidArgument, false, "diagnostics 不接受位置参数"))
+	}
+	a, c, e := r.open()
+	if e != nil {
+		return r.fail(e)
+	}
+	defer c()
+	rep, e := a.VerifyAuditChain(ctx)
+	if e != nil {
+		return r.fail(e)
+	}
+	logs, _ := obs.Default().QueryLogs(obs.LogFilter{Limit: 20})
+	summary := cliDiagnosticsSummary{
+		Version:    cli.Version,
+		GoVersion:  runtime.Version(),
+		Platform:   runtime.GOOS + "/" + runtime.GOARCH,
+		LogLevel:   obs.Default().Level(),
+		LogDir:     obs.DefaultLogDir("Yunshu"),
+		RingCount:  obs.Default().RingCount(),
+		AuditChain: rep,
+		RecentLogs: logs,
+	}
+	if r.json {
+		return r.emit(summary, "audit.diagnostics")
+	}
+	fmt.Fprintf(r.stdout, "云枢诊断摘要 (%s · %s)\n", summary.Version, summary.Platform)
+	fmt.Fprintf(r.stdout, "  日志级别: %s | 日志目录: %s | 内存缓冲: %d 条\n", summary.LogLevel, summary.LogDir, summary.RingCount)
+	fmt.Fprintf(r.stdout, "  审计链: valid=%v (%d 条, head=%s)\n", summary.AuditChain.Valid, summary.AuditChain.Count, summary.AuditChain.HeadHash)
 	return cli.ExitOK
 }
 

@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"strings"
 
 	"yunshu/internal/model"
@@ -58,6 +59,20 @@ type AuditChainReport struct {
 	HeadHash        string `json:"head_hash,omitempty"`
 	BrokenAtAuditID string `json:"broken_at_audit_id,omitempty"`
 	BrokenReason    string `json:"broken_reason,omitempty"`
+}
+
+// AuditListQuery filters persisted audit_events returned newest-first.
+type AuditListQuery struct {
+	Entrypoint   string `json:"entrypoint,omitempty"`
+	ActionPrefix string `json:"action_prefix,omitempty"`
+	Keyword      string `json:"keyword,omitempty"`
+	Limit        int    `json:"limit,omitempty"`
+}
+
+// AuditListPayload wraps filtered audit events and total matching count.
+type AuditListPayload struct {
+	Items []AuditEntry `json:"items"`
+	Total int          `json:"total"`
 }
 
 // HashSnapshot computes a deterministic SHA-256 digest ("sha256:<hex>") over
@@ -121,6 +136,38 @@ func ComputeEventHash(entry AuditEntry) string {
 // SQLAuditWriter appends hash-chained records directly to audit_events inside
 // the active SQLite write transaction.
 type SQLAuditWriter struct{}
+
+// loggingAuditWriter wraps any AuditWriter to emit redacted structured logs
+// whenever an audited domain mutation executes (without logging plaintext values).
+type loggingAuditWriter struct {
+	inner  AuditWriter
+	logger *slog.Logger
+}
+
+func (w loggingAuditWriter) Append(ctx context.Context, tx *sql.Tx, rec AuditRecord) (AuditEntry, error) {
+	entry, err := w.inner.Append(ctx, tx, rec)
+	if w.logger != nil {
+		if err != nil {
+			w.logger.Error("audit_append_failed",
+				slog.String("event", "audit_append_failed"),
+				slog.String("action", rec.Action),
+				slog.String("entrypoint", rec.Entrypoint),
+				slog.String("trace_id", rec.TraceID),
+				slog.String("error_code", CodeAuditWriteFailed),
+			)
+		} else {
+			w.logger.Info("audit_appended",
+				slog.String("event", "audit_appended"),
+				slog.String("audit_id", entry.AuditID),
+				slog.String("trace_id", entry.TraceID),
+				slog.String("action", entry.Action),
+				slog.String("entrypoint", entry.Entrypoint),
+				slog.Int("resource_count", len(entry.ResourceRefs)),
+			)
+		}
+	}
+	return entry, err
+}
 
 // Append reads the current head event_hash within tx, links prev_event_hash ->
 // event_hash, and inserts the immutable audit_events row.
@@ -257,6 +304,57 @@ func (a *App) ListAuditEvents(ctx context.Context, limit int) ([]AuditEntry, err
 	return out, nil
 }
 
+// ListAuditEventsFiltered returns newest-first audit events matching optional
+// entrypoint, action_prefix, and keyword filters.
+func (a *App) ListAuditEventsFiltered(ctx context.Context, q AuditListQuery) (AuditListPayload, error) {
+	all, err := a.ListAuditEvents(ctx, 0)
+	if err != nil {
+		return AuditListPayload{}, err
+	}
+	ep := strings.ToLower(strings.TrimSpace(q.Entrypoint))
+	ap := strings.ToLower(strings.TrimSpace(q.ActionPrefix))
+	kw := strings.ToLower(strings.TrimSpace(q.Keyword))
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+
+	items := make([]AuditEntry, 0, min(limit, len(all)))
+	total := 0
+	for i := len(all) - 1; i >= 0; i-- {
+		ev := all[i]
+		if ep != "" && ep != "all" && strings.ToLower(ev.Entrypoint) != ep {
+			continue
+		}
+		if ap != "" && ap != "all" && !strings.HasPrefix(strings.ToLower(ev.Action), ap) {
+			continue
+		}
+		if kw != "" {
+			matched := strings.Contains(strings.ToLower(ev.AuditID), kw) ||
+				strings.Contains(strings.ToLower(ev.TraceID), kw) ||
+				strings.Contains(strings.ToLower(ev.Action), kw) ||
+				strings.Contains(strings.ToLower(ev.ActorID), kw) ||
+				strings.Contains(strings.ToLower(ev.Entrypoint), kw)
+			if !matched {
+				for _, ref := range ev.ResourceRefs {
+					if strings.Contains(strings.ToLower(ref), kw) {
+						matched = true
+						break
+					}
+				}
+			}
+			if !matched {
+				continue
+			}
+		}
+		total++
+		if len(items) < limit {
+			items = append(items, ev)
+		}
+	}
+	return AuditListPayload{Items: items, Total: total}, nil
+}
+
 // VerifyAuditChain checks the entire audit_events log in rowid order:
 //  1. Chain head has empty prev_event_hash.
 //  2. Every subsequent event's prev_event_hash matches the prior event's event_hash.
@@ -286,12 +384,14 @@ func (a *App) VerifyAuditChain(ctx context.Context) (AuditChainReport, error) {
 			report.Valid = false
 			report.BrokenAtAuditID = e.AuditID
 			report.BrokenReason = "chain head has non-empty prev_event_hash"
+			a.log().Error("audit_chain_broken", slog.String("event", "audit_chain_broken"), slog.String("audit_id", e.AuditID), slog.String("error_code", CodeAuditChainBroken))
 			return report, NewError(CodeAuditChainBroken, false, report.BrokenReason).WithDetail("audit_id", e.AuditID)
 		}
 		if i > 0 && e.PrevEventHash != expectedPrev {
 			report.Valid = false
 			report.BrokenAtAuditID = e.AuditID
 			report.BrokenReason = fmt.Sprintf("prev_event_hash mismatch at index %d: got %q, want %q", i, e.PrevEventHash, expectedPrev)
+			a.log().Error("audit_chain_broken", slog.String("event", "audit_chain_broken"), slog.String("audit_id", e.AuditID), slog.String("error_code", CodeAuditChainBroken))
 			return report, NewError(CodeAuditChainBroken, false, report.BrokenReason).WithDetail("audit_id", e.AuditID)
 		}
 		if isAppAuditAction(e.Action) {
@@ -300,11 +400,13 @@ func (a *App) VerifyAuditChain(ctx context.Context) (AuditChainReport, error) {
 				report.Valid = false
 				report.BrokenAtAuditID = e.AuditID
 				report.BrokenReason = fmt.Sprintf("event_hash mismatch for %s", e.AuditID)
+				a.log().Error("audit_chain_broken", slog.String("event", "audit_chain_broken"), slog.String("audit_id", e.AuditID), slog.String("error_code", CodeAuditChainBroken))
 				return report, NewError(CodeAuditChainBroken, false, report.BrokenReason).WithDetail("audit_id", e.AuditID)
 			}
 		}
 		expectedPrev = e.EventHash
 	}
 	report.HeadHash = expectedPrev
+	a.log().Info("audit_chain_verified", slog.String("event", "audit_chain_verified"), slog.Int("count", report.Count))
 	return report, nil
 }

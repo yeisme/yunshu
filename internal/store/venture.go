@@ -719,3 +719,74 @@ func (s *Store) VenturePnLSnapshot(ventureID string) (VenturePnLFacts, error) {
 
 	return facts, tx.Commit()
 }
+
+// VentureMonthlyOutput persists recorded creative/product output count per venture month.
+type VentureMonthlyOutput struct {
+	VentureID   string  `json:"venture_id"`
+	Month       string  `json:"month"` // YYYY-MM
+	OutputCount int     `json:"output_count"`
+	UnitLabel   string  `json:"unit_label"`
+	Note        *string `json:"note"`
+	UpdatedAt   string  `json:"updated_at"`
+}
+
+// UpsertVentureMonthlyOutput creates or updates persisted monthly output count for one venture.
+func (s *Store) UpsertVentureMonthlyOutput(ventureID, month string, outputCount int, unitLabel, note string) (VentureMonthlyOutput, error) {
+	if !strings.HasPrefix(ventureID, "vn_") || len(month) != 7 || outputCount < 0 {
+		return VentureMonthlyOutput{}, ErrVentureInvalid
+	}
+	nowStr := s.now().UTC().Format(time.RFC3339)
+	trimmedUnit := strings.TrimSpace(unitLabel)
+	var notePtr *string
+	if trimmedNote := strings.TrimSpace(note); trimmedNote != "" {
+		notePtr = &trimmedNote
+	}
+	_, err := s.db.Exec(
+		`INSERT INTO venture_monthly_output(venture_id, month, output_count, unit_label, note, updated_at)
+		 VALUES(?,?,?,?,?,?)
+		 ON CONFLICT(venture_id, month) DO UPDATE SET
+		   output_count=excluded.output_count,
+		   unit_label=excluded.unit_label,
+		   note=excluded.note,
+		   updated_at=excluded.updated_at`,
+		ventureID, month, outputCount, trimmedUnit, notePtr, nowStr,
+	)
+	if err != nil {
+		return VentureMonthlyOutput{}, err
+	}
+	return VentureMonthlyOutput{
+		VentureID:   ventureID,
+		Month:       month,
+		OutputCount: outputCount,
+		UnitLabel:   trimmedUnit,
+		Note:        notePtr,
+		UpdatedAt:   nowStr,
+	}, nil
+}
+
+// ListVentureMonthlyOutputs returns all persisted monthly output rows for a venture ordered by month ASC.
+func (s *Store) ListVentureMonthlyOutputs(ventureID string) ([]VentureMonthlyOutput, error) {
+	rows, err := s.db.Query(
+		`SELECT venture_id, month, output_count, unit_label, note, updated_at
+		 FROM venture_monthly_output WHERE venture_id=? ORDER BY month ASC`,
+		ventureID,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := make([]VentureMonthlyOutput, 0)
+	for rows.Next() {
+		var r VentureMonthlyOutput
+		var note sql.NullString
+		if err := rows.Scan(&r.VentureID, &r.Month, &r.OutputCount, &r.UnitLabel, &note, &r.UpdatedAt); err != nil {
+			return nil, err
+		}
+		if note.Valid {
+			val := note.String
+			r.Note = &val
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}

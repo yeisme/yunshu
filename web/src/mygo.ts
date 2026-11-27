@@ -84,6 +84,33 @@ export interface AssetValuation {
   auto_inflow_minor: number | null;
 }
 
+export interface AuditChainReport {
+  valid: boolean;
+  count: number;
+  head_hash?: string;
+  broken_at_audit_id?: string;
+  broken_reason?: string;
+}
+
+export interface AuditEntry {
+  audit_id: string;
+  trace_id: string;
+  actor_id: string;
+  actor_type: string;
+  entrypoint: string;
+  action: string;
+  permission_used: string;
+  resource_refs: string[];
+  evidence_refs: string[];
+  idempotency_key?: string;
+  expected_revision?: number;
+  before_hash?: string;
+  after_hash?: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  occurred_at: string;
+}
+
 export interface AuditEvent {
   audit_id: string;
   trace_id: string;
@@ -100,6 +127,18 @@ export interface AuditEvent {
   after_hash?: string;
   event_hash: string;
   occurred_at: string;
+}
+
+export interface AuditListPayload {
+  items: AuditEntry[];
+  total: number;
+}
+
+export interface AuditListQuery {
+  entrypoint?: string;
+  action_prefix?: string;
+  keyword?: string;
+  limit?: number;
 }
 
 export interface BalancePayload {
@@ -134,6 +173,18 @@ export interface Budget {
   unavailable_cause: string;
 }
 
+/** CSVDetectionResult describes a detected domestic bill/bank CSV format and cleaned payload. */
+export interface CSVDetectionResult {
+  /** wechat|alipay|cmb|generic */
+  template: string;
+  label: string;
+  confidence: number;
+  header_row_index: number;
+  skipped_lines: number;
+  suggested_mapping: ImportMapping;
+  cleaned_csv: string;
+}
+
 export interface CategoryShare {
   category_id: string;
   name: string;
@@ -142,6 +193,15 @@ export interface CategoryShare {
   delta_minor: number | null;
   direction: string;
   entry_count: number;
+}
+
+export interface ClientLogEvent {
+  level: string;
+  component: string;
+  event: string;
+  msg: string;
+  error_code?: string;
+  attrs?: Record<string, unknown>;
 }
 
 export interface Comparison {
@@ -344,6 +404,29 @@ export interface DateRange {
   from: string;
   to: string;
   reason: string;
+}
+
+export interface DiagnosticBundle {
+  exported_at: string;
+  dataset: string;
+  status: DiagnosticsStatus;
+  audit_chain: AuditChainReport;
+  entry_count: number;
+  logs: LogEntry[];
+}
+
+export interface DiagnosticsLogPayload {
+  items: LogEntry[];
+  total: number;
+}
+
+export interface DiagnosticsStatus {
+  level: string;
+  log_file_path: string;
+  log_file_size: number;
+  ring_count: number;
+  platform: string;
+  go_version: string;
 }
 
 export interface EntriesPage {
@@ -795,6 +878,17 @@ export interface ImportMapping {
   external_ref: string;
 }
 
+/** ImportPairSuggestion highlights likely internal transfers or refund pairs inside a preview batch. */
+export interface ImportPairSuggestion {
+  /** internal_transfer|refund_pair */
+  kind: string;
+  first_row: number;
+  second_row: number;
+  amount_minor: number;
+  merchant: string;
+  reason: string;
+}
+
 export interface ImportPreview {
   preview_id: string;
   batch_id: string;
@@ -953,6 +1047,26 @@ export interface LoanPlan {
   rate_source: string;
 }
 
+export interface LogEntry {
+  ts: string;
+  level: string;
+  component: string;
+  event: string;
+  msg: string;
+  trace_id?: string;
+  audit_id?: string;
+  duration_ms?: number;
+  error_code?: string;
+  attrs?: Record<string, unknown>;
+}
+
+export interface LogFilter {
+  level?: string;
+  component?: string;
+  keyword?: string;
+  limit?: number;
+}
+
 export interface Meta {
   request_id: string;
   as_of: string;
@@ -1030,6 +1144,22 @@ export interface PendingQueue {
   amount_minor: number;
   cleared: boolean;
   items: PendingItem[];
+}
+
+/**
+ * PersonalBrief is the read-only cross-domain summary used by the personal
+ * workspace home. Domain services remain the source of every calculated value.
+ */
+export interface PersonalBrief {
+  workspace: WorkspaceInfo;
+  today: TodayScreen;
+  confirmed_spend: MtdExpense;
+  pending_count: number;
+  top_attention: string[];
+  warnings: string[];
+  refs: string[];
+  formula: string;
+  data_scope: string;
 }
 
 export interface Profile {
@@ -1307,6 +1437,26 @@ export interface VentureLinkWriteResult {
   venture: VentureSnapshot;
 }
 
+export interface VentureMonthlyOutput {
+  venture_id: string;
+  month: string;
+  output_count: number;
+  unit_label: string;
+  note: string | null;
+  updated_at: string;
+}
+
+export interface VentureMonthlyPoint {
+  month: string;
+  revenue_minor: number;
+  cost_minor: number;
+  net_minor: number;
+  cumulative_net_minor: number;
+  output_count: number;
+  unit_label: string;
+  cost_per_output_minor: number | null;
+}
+
 export interface VenturePnL {
   venture_id: string;
   venture_name: string;
@@ -1499,12 +1649,16 @@ export const Ventures = {
    * (cross-venture sum <= 10000 bp), optimistic locking, audit, and changelog.
    */
   linkVentureSubject: bind<[string, VentureLinkRequest], VentureLinkWriteResult>("Ventures.LinkVentureSubject", (ventureID: string, req: VentureLinkRequest) => [ventureID, req]),
+  /** ListMonthlyOutputs returns persisted monthly output records for one venture. */
+  listMonthlyOutputs: bind<[string], VentureMonthlyOutput[]>("Ventures.ListMonthlyOutputs", (ventureID: string) => [ventureID]),
   /** ListVentureLinks lists all subject links for a venture. */
   listVentureLinks: bind<[string], VentureLinkRecord[]>("Ventures.ListVentureLinks", (ventureID: string) => [ventureID]),
   /** ListVentureSnapshots returns persisted ventures with their current optimistic-locking revisions. */
   listVentureSnapshots: bind<[ListVenturesQuery], ListVenturesPayload>("Ventures.ListVentureSnapshots", (q: ListVenturesQuery) => [q]),
   /** ListVentures returns all ventures. */
   listVentures: bind<[], VentureRecord[]>("Ventures.ListVentures", () => []),
+  /** SetMonthlyOutput persists monthly output counts for one venture and calendar month. */
+  setMonthlyOutput: bind<[string, string, number, string, string], VentureMonthlyOutput>("Ventures.SetMonthlyOutput", (ventureID: string, month: string, outputCount: number, unitLabel: string, note: string) => [ventureID, month, outputCount, unitLabel, note]),
   /** UnlinkSubject removes a subject link from a venture. */
   unlinkSubject: bind<[string, string, string], void>("Ventures.UnlinkSubject", (ventureID: string, subjectKind: string, subjectID: string) => [ventureID, subjectKind, subjectID]),
   /**
@@ -1516,6 +1670,8 @@ export const Ventures = {
   updateVenture: bind<[UpdateVentureInput], VentureRecord>("Ventures.UpdateVenture", (input: UpdateVentureInput) => [input]),
   /** UpdateVentureRecord edits a non-ended venture with optimistic revision locking, audit, and changelog. */
   updateVentureRecord: bind<[string, VentureWriteRequest], VentureWriteResult>("Ventures.UpdateVentureRecord", (ventureID: string, req: VentureWriteRequest) => [ventureID, req]),
+  /** VentureMonthlyPnL returns a trailing monthly P&L + cumulative net + persisted output series. */
+  ventureMonthlyPnL: bind<[string, number, string], VentureMonthlyPoint[]>("Ventures.VentureMonthlyPnL", (ventureID: string, months: number, anchorMonth: string) => [ventureID, months, anchorMonth]),
   /** VenturePnLAll computes P&L across all ventures for inclusive dates [from, to]. */
   venturePnLAll: bind<[string, string], VenturePnLSummary>("Ventures.VenturePnLAll", (from: string, to: string) => [from, to]),
   /** VenturePnLOf computes P&L for one venture across inclusive dates [from, to]. */
@@ -1679,12 +1835,19 @@ export const Planner = {
 } as const;
 
 export const BalanceSheet = {
+  /** RecordValuation updates one asset's latest valuation in memory and (when SQLite has that asset) persists it. */
+  recordValuation: bind<[string, number, string, string], AssetValuation>("BalanceSheet.RecordValuation", (assetID: string, marketValueMinor: number, valuationAt: string, source: string) => [assetID, marketValueMinor, valuationAt, source]),
   snapshot: bind<[], BalanceSheetScreen>("BalanceSheet.Snapshot", () => []),
 } as const;
 
 /** Workspace switches between persisted real data and the isolated, generated demo. */
 export const Workspace = {
   info: bind<[], WorkspaceInfo>("Workspace.Info", () => []),
+  /**
+   * PersonalBrief composes existing read-only domain services for the personal
+   * workspace home. It deliberately does not recalculate any ledger formula.
+   */
+  personalBrief: bind<[], PersonalBrief>("Workspace.PersonalBrief", () => []),
   setDataset: bind<[string], WorkspaceInfo>("Workspace.SetDataset", (key: string) => [key]),
 } as const;
 
@@ -1702,12 +1865,16 @@ export const Importer = {
   configureMapping: bind<[ImportMapping], void>("Importer.ConfigureMapping", (mapping: ImportMapping) => [mapping]),
   /** ConfigureSource identifies an upstream source across exports in this importer session. */
   configureSource: bind<[string], void>("Importer.ConfigureSource", (sourceID: string) => [sourceID]),
+  /** DetectCSV inspects CSV content for known domestic templates (WeChat/Alipay/CMB). */
+  detectCSV: bind<[string], CSVDetectionResult>("Importer.DetectCSV", (content: string) => [content]),
   previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
   /**
    * PreviewCSVAs records whether a human or scheduler initiated the capture.
    * Both paths still produce a frozen preview before any commit can occur.
    */
   previewCSVAs: bind<[string, string], ImportPreview>("Importer.PreviewCSVAs", (pathOrContent: string, actorType: string) => [pathOrContent, actorType]),
+  /** SuggestPairs detects potential internal transfer and refund pairs in a preview draft list. */
+  suggestPairs: bind<[ImportDraft[]], ImportPairSuggestion[]>("Importer.SuggestPairs", (drafts: ImportDraft[]) => [drafts]),
 } as const;
 
 /**
@@ -1738,4 +1905,30 @@ export const Sync = {
    * cursor sequence, pending changelog count, and conflict count.
    */
   status: bind<[], Status>("Sync.Status", () => []),
+} as const;
+
+/**
+ * Audit exposes read-only persisted audit_events queries and hash-chain verification
+ * to the desktop frontend (Settings -> Advanced -> 审计轨迹).
+ */
+export const Audit = {
+  /**
+   * ListEvents returns newest-first persisted audit_events filtered by entrypoint,
+   * action_prefix, and keyword.
+   */
+  listEvents: bind<[AuditListQuery], AuditListPayload>("Audit.ListEvents", (q: AuditListQuery) => [q]),
+  /** VerifyChain validates the full SHA-256 hash chain over persisted audit_events. */
+  verifyChain: bind<[], AuditChainReport>("Audit.VerifyChain", () => []),
+} as const;
+
+/**
+ * Diagnostics exposes redacted structured runtime logs, log-level control, and
+ * sanitized diagnostic bundle export to the desktop UI.
+ */
+export const Diagnostics = {
+  exportBundle: bind<[], DiagnosticBundle>("Diagnostics.ExportBundle", () => []),
+  getStatus: bind<[], DiagnosticsStatus>("Diagnostics.GetStatus", () => []),
+  listLogs: bind<[LogFilter], DiagnosticsLogPayload>("Diagnostics.ListLogs", (q: LogFilter) => [q]),
+  logClientEvent: bind<[ClientLogEvent], void>("Diagnostics.LogClientEvent", (evt: ClientLogEvent) => [evt]),
+  setLogLevel: bind<[string], DiagnosticsStatus>("Diagnostics.SetLogLevel", (level: string) => [level]),
 } as const;

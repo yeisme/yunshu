@@ -54,6 +54,7 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
+import { SubscriptionCalendarView } from "@/components/yunshu/charts/SubscriptionCalendarView";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { SubscriptionVentureSection, VentureSubscriptionTags } from "@/components/yunshu/VentureAttributionControl";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
@@ -458,6 +459,7 @@ export default function SubsPage() {
 
   const [kind, setKind] = useState<Kind>("subscription");
   const [flag, setFlag] = useState<Flag>("any");
+  const [viewMode, setViewMode] = useState<"gantt" | "calendar">("gantt");
   const [selected, setSelected] = useState<string | null>(null);
   const [remindersExpanded, setRemindersExpanded] = useState(false);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
@@ -844,10 +846,44 @@ export default function SubsPage() {
         // 窄屏：时间窗与操作提示挪到说明行，标题单行、图标与标题对齐（桌面仍是标题右侧的行内小字）
         description={isMobile ? <span className="num">{from.slice(0, 7)} 至 {rangeEnd.slice(0, 7)} · 点一行看明细</span> : undefined}
         icon={ChartGantt}
-        action={isMobile ? undefined : kindToggle}
+        action={
+          isMobile ? undefined : (
+            <div className="flex items-center gap-2">
+              <ToggleGroup
+                type="single"
+                size="sm"
+                variant="segmented"
+                value={viewMode}
+                onValueChange={(v) => v && setViewMode(v as "gantt" | "calendar")}
+                aria-label="切换时间轴或扣费日历视图"
+                className="[&_[data-slot=toggle-group-item]]:text-xs"
+              >
+                <ToggleGroupItem value="gantt" data-testid="subs-view-gantt">时间轴</ToggleGroupItem>
+                <ToggleGroupItem value="calendar" data-testid="subs-view-calendar">扣费日历</ToggleGroupItem>
+              </ToggleGroup>
+              {kindToggle}
+            </div>
+          )
+        }
         contentClassName="flex flex-col gap-3"
       >
-        {isMobile && kindToggle}
+        {isMobile && (
+          <div className="flex flex-col gap-2">
+            <ToggleGroup
+              type="single"
+              size="sm"
+              variant="segmented"
+              value={viewMode}
+              onValueChange={(v) => v && setViewMode(v as "gantt" | "calendar")}
+              aria-label="切换时间轴或扣费日历视图"
+              className="w-full [&_[data-slot=toggle-group-item]]:h-9 [&_[data-slot=toggle-group-item]]:flex-1 [&_[data-slot=toggle-group-item]]:text-xs"
+            >
+              <ToggleGroupItem value="gantt">时间轴</ToggleGroupItem>
+              <ToggleGroupItem value="calendar">扣费日历</ToggleGroupItem>
+            </ToggleGroup>
+            {kindToggle}
+          </div>
+        )}
         {/* 状态筛选：6 个胶囊在窄屏自然折成两行（全部可见，不藏屏外），每个 36px 高便于单手点按 */}
         <ToggleGroup
           type="single"
@@ -867,6 +903,15 @@ export default function SubsPage() {
         </ToggleGroup>
         {rows.length === 0 ? (
           <EmptyState variant="zero" layout="compact" title="没有符合条件的订阅 · 切换筛选条件查看" description="换个筛选；订阅要至少两期相邻扣费才认得出周期。" />
+        ) : viewMode === "calendar" ? (
+          <SubscriptionCalendarView
+            subs={rows}
+            asOf={asOf}
+            onSelectSubscription={(id) => {
+              const sub = rows.find((x) => x.subscription_id === id);
+              if (sub) openSubDrill(sub);
+            }}
+          />
         ) : (
           <div
             data-testid="subs-gantt-compact"

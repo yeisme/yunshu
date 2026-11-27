@@ -1,6 +1,6 @@
 import { useId } from "react";
 import { AlertCircle, CheckCircle2, FileText } from "lucide-react";
-import type { ImportMapping } from "@/mygo";
+import type { CSVDetectionResult, ImportMapping } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -17,6 +17,7 @@ export interface ImportStepMappingProps {
   fileSizeBytes: number;
   table: ParsedCsvTable;
   mapping: ImportMapping;
+  detection?: CSVDetectionResult | null;
   onChangeMapping: (next: ImportMapping) => void;
   onResetFile: () => void;
 }
@@ -27,6 +28,7 @@ export function ImportStepMapping({
   fileSizeBytes,
   table,
   mapping,
+  detection,
   onChangeMapping,
   onResetFile,
 }: ImportStepMappingProps) {
@@ -58,6 +60,12 @@ export function ImportStepMapping({
           <span className="num shrink-0 text-muted-foreground">
             {fileSizeBytes > 0 ? `${Math.max(1, Math.ceil(fileSizeBytes / 1024))} KiB` : "示例文件"} · 共 {table.rows.length} 条数据行
           </span>
+          {detection && detection.template !== "generic" && (
+            <Badge variant="outline" className="h-5 border-info/35 bg-info-bg px-1.5 text-[11px] text-info-text">
+              已识别：{detection.label}
+              {detection.skipped_lines > 0 ? ` · 跳过 ${detection.skipped_lines} 行账单说明` : ""}
+            </Badge>
+          )}
         </div>
         <Button type="button" size="xs" variant="ghost" className="max-md:ml-auto max-md:h-8" onClick={onResetFile} data-testid="import-reselect-btn">
           重新选文件

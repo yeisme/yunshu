@@ -39,3 +39,13 @@ CREATE TABLE IF NOT EXISTS app_idempotency (
 );
 
 CREATE INDEX IF NOT EXISTS idx_app_idempotency_created ON app_idempotency(created_at);
+
+CREATE TABLE IF NOT EXISTS venture_monthly_output (
+    venture_id TEXT NOT NULL REFERENCES venture(venture_id) ON DELETE CASCADE,
+    month TEXT NOT NULL CHECK (month GLOB '[0-9][0-9][0-9][0-9]-[0-9][0-9]'),
+    output_count INTEGER NOT NULL CHECK (typeof(output_count) = 'integer' AND output_count >= 0),
+    unit_label TEXT NOT NULL DEFAULT '',
+    note TEXT,
+    updated_at TEXT NOT NULL,
+    PRIMARY KEY (venture_id, month)
+);

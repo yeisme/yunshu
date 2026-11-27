@@ -3,9 +3,14 @@ import {
   ArrowRight,
   Briefcase,
   Compass,
+  Eye,
+  FileUp,
   History,
+  Keyboard,
+  Plus,
   Repeat,
   Target,
+  Terminal,
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
@@ -31,6 +36,12 @@ import { useWorkspace } from "@/lib/go";
 import { useIsMobile } from "@/lib/use-mobile";
 import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
 import { deriveAllVenturesOverview, useVentures, type VenturePnl } from "@/lib/ventures";
+import {
+  EVENT_OPEN_IMPORT,
+  EVENT_OPEN_QUICK_ENTRY,
+  EVENT_OPEN_SHORTCUTS,
+  EVENT_TOGGLE_PRIVACY,
+} from "@/lib/shortcuts";
 import {
   buildEntrySearchItems,
   buildGoalSearchItems,
@@ -104,6 +115,75 @@ export interface GlobalSearchPaletteProps {
   open: boolean;
   onOpenChange: (open: boolean) => void;
   onNavigate?: (routePath: string) => void;
+}
+
+interface QuickActionSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  shortcut?: string;
+  keywords: string;
+  icon: "entry" | "import" | "privacy" | "shortcuts" | "diagnostics";
+}
+
+const QUICK_ACTIONS: QuickActionSpec[] = [
+  {
+    id: "action:quick-entry",
+    title: "新建记账",
+    subtitle: "打开记一笔表单（不跳过待确认与审计）",
+    shortcut: "⌘N",
+    keywords: "新建 记一笔 记账 create entry new",
+    icon: "entry",
+  },
+  {
+    id: "action:import-csv",
+    title: "导入 CSV 账单",
+    subtitle: "支持微信、支付宝、招商银行账单自动识别",
+    shortcut: "⌘I",
+    keywords: "导入 csv 账单 微信 支付宝 招行 import",
+    icon: "import",
+  },
+  {
+    id: "action:privacy-mask",
+    title: "切换隐私遮罩",
+    subtitle: "隐藏或恢复所有页面金额显示",
+    shortcut: "⌘⇧P",
+    keywords: "隐私 遮罩 隐藏 金额 mask privacy eye",
+    icon: "privacy",
+  },
+  {
+    id: "action:shortcuts",
+    title: "快捷键参考",
+    subtitle: "查看导航、分拣与图表抽屉键盘快捷键",
+    shortcut: "?",
+    keywords: "快捷键 键盘 帮助 shortcut help",
+    icon: "shortcuts",
+  },
+  {
+    id: "action:diagnostics",
+    title: "诊断与运行日志",
+    subtitle: "前往设置 → 高级查看脱敏结构化日志与审计链",
+    keywords: "诊断 日志 审计 导出 diagnostics logs audit",
+    icon: "diagnostics",
+  },
+];
+
+function QuickActionGlyph({ kind }: { kind: QuickActionSpec["icon"] }) {
+  const Icon =
+    kind === "entry"
+      ? Plus
+      : kind === "import"
+        ? FileUp
+        : kind === "privacy"
+          ? Eye
+          : kind === "shortcuts"
+            ? Keyboard
+            : Terminal;
+  return (
+    <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
+      <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+    </span>
+  );
 }
 
 const DEBOUNCE_MS = 150;
@@ -326,6 +406,16 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     [groupedResults],
   );
 
+  const matchingActions = useMemo(() => {
+    const q = debouncedQuery.trim().toLowerCase();
+    if (!q) return QUICK_ACTIONS;
+    const terms = q.split(/\s+/).filter(Boolean);
+    return QUICK_ACTIONS.filter((a) => {
+      const hay = `${a.title} ${a.subtitle} ${a.keywords}`.toLowerCase();
+      return terms.every((t) => hay.includes(t));
+    });
+  }, [debouncedQuery]);
+
   const navigateTo = useCallback(
     (routePath: string) => {
       if (onNavigate) onNavigate(routePath);
@@ -374,6 +464,40 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     [itemById, handleSelectItem, onOpenChange, navigateTo],
   );
 
+  const handleRunAction = useCallback(
+    (actionId: string) => {
+      openingDetailRef.current = false;
+      openerRef.current = null;
+      onOpenChange(false);
+      if (actionId === "action:quick-entry") {
+        sessionStorage.setItem("yunshu.openCreate", "1");
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+        const cur = location.hash.replace(/^#/, "");
+        if (cur !== "/today" && cur !== "/ledger") navigateTo("/ledger");
+        return;
+      }
+      if (actionId === "action:import-csv") {
+        sessionStorage.setItem("yunshu.openImport", "1");
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
+        if (location.hash.replace(/^#/, "") !== "/ledger") navigateTo("/ledger");
+        return;
+      }
+      if (actionId === "action:privacy-mask") {
+        window.dispatchEvent(new CustomEvent(EVENT_TOGGLE_PRIVACY));
+        return;
+      }
+      if (actionId === "action:shortcuts") {
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_SHORTCUTS));
+        return;
+      }
+      if (actionId === "action:diagnostics") {
+        sessionStorage.setItem("yunshu.settingsTab", "advanced");
+        navigateTo("/settings");
+      }
+    },
+    [onOpenChange, navigateTo],
+  );
+
 
   return (
     <>
@@ -419,7 +543,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               <CommandInput
                 value={inputValue}
                 onValueChange={setInputValue}
-                placeholder="搜商户、金额（如 3800）、事业、订阅、目标或页面…"
+                placeholder="搜商户、>500、待确认、2026-11 或快捷操作…"
                 aria-label="全局搜索输入框"
                 data-testid="global-search-input"
               />
@@ -504,12 +628,60 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                       </CommandItem>
                     ))}
                   </CommandGroup>
+
+                  <CommandSeparator />
+
+                  <CommandGroup heading="快捷操作" data-testid="search-group-actions">
+                    {QUICK_ACTIONS.map((action) => (
+                      <CommandItem
+                        key={action.id}
+                        value={action.id}
+                        onSelect={() => handleRunAction(action.id)}
+                        className="min-h-10 gap-2.5"
+                        data-testid={`search-item-${action.id}`}
+                      >
+                        <QuickActionGlyph kind={action.icon} />
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-sm font-medium">{action.title}</span>
+                          <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
+                        </div>
+                        {action.shortcut && (
+                          <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>
+                        )}
+                      </CommandItem>
+                    ))}
+                  </CommandGroup>
                 </>
               )}
 
-              {/* 2. 有搜索词且有分组结果 */}
-              {hasQuery && !isLoading && groupedResults.length > 0 && (
+              {/* 2. 有搜索词且有分组结果（含匹配的快捷操作） */}
+              {hasQuery && !isLoading && (groupedResults.length > 0 || matchingActions.length > 0) && (
                 <>
+                  {matchingActions.length > 0 && (
+                    <>
+                      <CommandGroup heading={`快捷操作（${matchingActions.length}）`} data-testid="search-group-actions">
+                        {matchingActions.map((action) => (
+                          <CommandItem
+                            key={action.id}
+                            value={action.id}
+                            onSelect={() => handleRunAction(action.id)}
+                            className="min-h-10 gap-2.5"
+                            data-testid={`search-item-${action.id}`}
+                          >
+                            <QuickActionGlyph kind={action.icon} />
+                            <div className="flex min-w-0 flex-1 flex-col">
+                              <span className="truncate text-sm font-medium">{action.title}</span>
+                              <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
+                            </div>
+                            {action.shortcut && (
+                              <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>
+                            )}
+                          </CommandItem>
+                        ))}
+                      </CommandGroup>
+                      {groupedResults.length > 0 && <CommandSeparator />}
+                    </>
+                  )}
                   {groupedResults.map((group, groupIdx) => (
                     <div key={group.kind}>
                       {groupIdx > 0 && <CommandSeparator />}
@@ -558,12 +730,12 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               )}
 
               {/* 3. 空结果 + 建议 */}
-              {hasQuery && !isLoading && groupedResults.length === 0 && (
+              {hasQuery && !isLoading && groupedResults.length === 0 && matchingActions.length === 0 && (
                 <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
                   <div className="flex flex-col gap-1">
                     <p className="text-sm font-medium text-foreground">没有匹配「{debouncedQuery.trim()}」</p>
                     <p className="text-xs text-muted-foreground">
-                      可以搜商户名（如星巴克、淘宝）、金额数字（如 3800、88）、事业、订阅、目标或页面名。
+                      可以搜商户名（如星巴克）、金额条件（如 &gt;500）、待确认、2026-11、事业、订阅或快捷操作。
                     </p>
                   </div>
                   <div className="flex flex-wrap justify-center gap-1.5" role="group" aria-label="推荐搜索词">

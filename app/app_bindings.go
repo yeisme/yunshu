@@ -5,6 +5,7 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 )
 
 // activeApp builds an app.App backed by the bound SQLite store and clock.
@@ -19,7 +20,7 @@ func activeApp() (*app.App, error) {
 	if s == nil {
 		return nil, app.NewError(model.CodeStorageUnavailable, true, "SQLite 账本尚未就绪")
 	}
-	return app.New(s, app.WithClock(clock), app.WithConfig(app.Config{
+	return app.New(s, app.WithClock(clock), app.WithLogger(obs.Default().Logger("app")), app.WithConfig(app.Config{
 		DefaultCurrency:   "CNY",
 		DefaultEntrypoint: "webview",
 		DefaultActorType:  "user",
@@ -36,7 +37,7 @@ func activeReadApp() (*app.App, error) {
 	mu.RLock()
 	clock := realClock
 	mu.RUnlock()
-	return app.New(s, app.WithClock(clock), app.WithConfig(app.Config{
+	return app.New(s, app.WithClock(clock), app.WithLogger(obs.Default().Logger("app")), app.WithConfig(app.Config{
 		DefaultCurrency:   "CNY",
 		DefaultEntrypoint: "webview",
 		DefaultActorType:  "user",

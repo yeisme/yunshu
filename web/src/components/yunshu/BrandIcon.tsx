@@ -1,11 +1,29 @@
 import type { SimpleIcon } from "simple-icons";
-import { recognizeBrand, type BrandMatch } from "@/lib/brands";
+import { brandContrastColor, brandSurfaceBg, recognizeBrand, type BrandMatch } from "@/lib/brands";
 import { resolveIcon, type IconSemantic } from "@/lib/icon-semantics";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
-const SIZE = { sm: "size-6 rounded-md", md: "size-8 rounded-lg", lg: "size-10 rounded-xl" } as const;
-const GLYPH = { sm: "size-3.5", md: "size-4.5", lg: "size-5.5" } as const;
+const SIZE = {
+  xs: "size-5 rounded",
+  sm: "size-6 rounded-md",
+  md: "size-8 rounded-lg",
+  lg: "size-10 rounded-xl",
+} as const;
+
+const GLYPH = {
+  xs: "size-3",
+  sm: "size-3.5",
+  md: "size-4.5",
+  lg: "size-5.5",
+} as const;
+
+const INITIAL_TEXT = {
+  xs: "text-[11px]",
+  sm: "text-xs",
+  md: "text-sm",
+  lg: "text-base",
+} as const;
 
 const BRAND_SWATCH_TOKENS = [
   "var(--brand-swatch-1)",
@@ -17,11 +35,6 @@ const BRAND_SWATCH_TOKENS = [
   "var(--brand-swatch-7)",
   "var(--brand-swatch-8)",
 ] as const;
-
-function luminance(hex: string): number {
-  const v = (i: number) => parseInt(hex.slice(i, i + 2), 16) / 255;
-  return 0.2126 * v(0) + 0.7152 * v(2) + 0.0722 * v(4);
-}
 
 /** 提取未知商户的确定性首字（仅取首个可读文字或数字，小写 ASCII 自动转大写；无可用字符则返回空）。 */
 export function extractMerchantInitial(merchant: string | null | undefined): string {
@@ -70,6 +83,7 @@ function Glyph({ icon, color, className }: { icon: SimpleIcon; color: string; cl
  */
 export function BrandIcon({ merchant, categoryId, size = "md", match, decorative = false, className }: BrandIconProps) {
   const { resolved } = useTheme();
+  const dark = resolved === "dark";
   const m = match ?? recognizeBrand(merchant);
   const semantic: IconSemantic = m.brand ? (("brand." + m.brand.key) as IconSemantic) : "brand.unknown";
   const resolution = resolveIcon(semantic, { merchant, categoryId, match: m });
@@ -79,14 +93,13 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
     : { role: "img" as const, "aria-label": resolution.label };
 
   if (resolution.kind === "brand-glyph") {
-    const dark = resolved === "dark";
-    const color = dark && luminance(resolution.brand.hex) < 0.18 ? "var(--foreground)" : resolution.color;
+    const color = brandContrastColor(resolution.brand.hex, dark);
     return (
       <span
         data-brand-tier="glyph"
         data-brand-registered="true"
         className={cn("grid shrink-0 place-items-center", SIZE[size], className)}
-        style={{ background: "color-mix(in oklab, " + resolution.color + " " + (dark ? 22 : 12) + "%, transparent)" }}
+        style={{ background: brandSurfaceBg(resolution.brand.hex, dark, "glyph") }}
         title={resolution.title}
         {...a11yProps}
       >
@@ -100,8 +113,8 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
       <span
         data-brand-tier="initial"
         data-brand-registered="true"
-        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], size === "sm" ? "text-xs" : "text-sm", className)}
-        style={{ background: resolution.color }}
+        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], INITIAL_TEXT[size], className)}
+        style={{ background: brandSurfaceBg(resolution.brand.hex, dark, "initial") }}
         title={resolution.title}
         {...a11yProps}
       >
@@ -117,7 +130,7 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
       <span
         data-brand-tier="initial"
         data-brand-fallback="true"
-        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], size === "sm" ? "text-xs" : "text-sm", className)}
+        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], INITIAL_TEXT[size], className)}
         style={{ background: swatch }}
         title={resolution.title}
         {...a11yProps}
