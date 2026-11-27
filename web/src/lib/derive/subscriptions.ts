@@ -95,6 +95,37 @@ export interface Subscription {
   note: string | null;
 }
 
+/** 扣费趋势取截至业务日的 12 个日历月，累计取账本里全部已确认扣费。 */
+export function subscriptionChargeHistory(sub: Pick<Subscription, "charges" | "price_changes">, asOf: string) {
+  const from = addMonths(asOf, -11, 1);
+  const charges = sub.charges.filter((charge) => charge.date <= asOf).sort((a, b) => a.date.localeCompare(b.date));
+  const changes = new Map(
+    sub.price_changes
+      .filter((change) => !change.announced && change.from_minor !== change.to_minor)
+      .map((change) => [`${change.date}:${change.to_minor}`, change]),
+  );
+  const trend = charges.filter((charge) => charge.date >= from).map((charge) => {
+    const key = `${charge.date}:${charge.amount_minor}`;
+    const change = charge.status === "confirmed" ? changes.get(key) : undefined;
+    if (change) changes.delete(key);
+    return { ...charge, change };
+  });
+
+  let confirmedTotal = 0;
+  let confirmedCount = 0;
+  const cumulative: { date: string; total_minor: number }[] = [];
+  for (const charge of charges) {
+    if (charge.status !== "confirmed") continue;
+    confirmedTotal += charge.amount_minor;
+    confirmedCount++;
+    const last = cumulative.at(-1);
+    if (last?.date === charge.date) last.total_minor = confirmedTotal;
+    else cumulative.push({ date: charge.date, total_minor: confirmedTotal });
+  }
+
+  return { from, trend, cumulative, confirmedTotal, confirmedCount };
+}
+
 export interface DeriveResult {
   subs: Subscription[];
   /** 软件 / 云服务类、扣费不规律、没当订阅的商户（提一句，不进列表） */
