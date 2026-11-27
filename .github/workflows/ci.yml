@@ -41,9 +41,9 @@ jobs:
             cmd/yunshu-mcp/go.sum
             server/go.mod
             server/go.sum
-      - name: Build, vet, and test
+      - name: Build, vet, and test with race detector
         working-directory: ${{ matrix.module }}
-        run: go build ./... && go vet ./... && go test ./...
+        run: go build ./... && go vet ./... && go test -race ./...
 
   fe:
     runs-on: ubuntu-latest
@@ -59,17 +59,16 @@ jobs:
         uses: actions/setup-node@v7
         with:
           node-version: '26.13.1'
-      - &setup-bun
-        uses: oven-sh/setup-bun@v2.2.0
+      - uses: oven-sh/setup-bun@v2.2.0
         with:
           bun-version: '1.4.5'
-      - &bun-cache
-        uses: actions/cache@v6
+      - uses: actions/cache@v6
         with:
           path: ~/.bun/install/cache
           key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
       - run: bun install --frozen-lockfile
       - run: bun run typecheck
+      - run: bun test
       - run: bun run build:web
       - uses: actions/upload-artifact@v7
         with:
@@ -91,8 +90,7 @@ jobs:
         with:
           name: web-dist
           path: web/dist
-      - &install-chrome
-        name: Install and verify Chrome
+      - name: Install and verify Chrome
         shell: bash
         run: |
           chrome_deb="$RUNNER_TEMP/google-chrome-stable.deb"
@@ -113,18 +111,10 @@ jobs:
             ./tools/gate/run.sh --only audits
           fi
 
-  gate:
-    name: gate
-    needs: [go, fe, audits]
-    if: ${{ !cancelled() }}
+  contracts:
     runs-on: ubuntu-latest
-    timeout-minutes: 20
+    timeout-minutes: 10
     steps:
-      - name: Require successful prerequisite jobs
-        if: ${{ needs.go.result != 'success' || needs.fe.result != 'success' || needs.audits.result != 'success' }}
-        run: |
-          echo "::error::All Go matrix jobs, fe, and audits must pass."
-          exit 1
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
@@ -134,15 +124,75 @@ jobs:
           cache: true
           cache-dependency-path: *go-dependencies
       - *setup-node
-      - *setup-bun
-      - *bun-cache
-      - run: bun install --frozen-lockfile
-        working-directory: web
-      - *install-chrome
-      - name: Run the full gate
+      - name: Run contract checks
         shell: bash
+        run: ./tools/gate/run.sh --only contracts
+
+  windows-go:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [internal, app, cmd/yunshu, cmd/yunshu-mcp, server]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: true
+          cache-dependency-path: *go-dependencies
+      - name: Build, vet, and test on Windows
+        working-directory: ${{ matrix.module }}
+        shell: pwsh
+        run: go build ./... && go vet ./... && go test ./...
+
+  gate:
+    name: gate
+    needs: [go, fe, audits, contracts, windows-go]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Verify all prerequisite jobs succeeded
+        shell: bash
+        env:
+          GO_RESULT: ${{ needs.go.result }}
+          FE_RESULT: ${{ needs.fe.result }}
+          AUDITS_RESULT: ${{ needs.audits.result }}
+          CONTRACTS_RESULT: ${{ needs.contracts.result }}
+          WINDOWS_GO_RESULT: ${{ needs.windows-go.result }}
         run: |
-          if ! ./tools/gate/run.sh; then
-            echo "Retrying the full gate once"
-            ./tools/gate/run.sh
+          failed=0
+          summary_rows=""
+          for pair in \
+            "go:${GO_RESULT}" \
+            "fe:${FE_RESULT}" \
+            "audits:${AUDITS_RESULT}" \
+            "contracts:${CONTRACTS_RESULT}" \
+            "windows-go:${WINDOWS_GO_RESULT}"; do
+            job="${pair%%:*}"
+            res="${pair#*:}"
+            echo "gate check: ${job}=${res}"
+            summary_rows="${summary_rows}| \`${job}\` | \`${res}\` |"$'\n'
+            if [[ "$res" != "success" ]]; then
+              echo "::error::Required job '${job}' did not succeed (result=${res})."
+              failed=1
+            fi
+          done
+          if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
+            {
+              echo "### CI Gate Summary"
+              echo ""
+              echo "| Job | Result |"
+              echo "| --- | --- |"
+              printf '%s' "$summary_rows"
+            } >> "$GITHUB_STEP_SUMMARY"
           fi
+          if [[ "$failed" -ne 0 ]]; then
+            echo "::error::All prerequisite jobs (go, fe, audits, contracts, windows-go) must succeed."
+            exit 1
+          fi
+          echo "All prerequisite jobs succeeded: go, fe, audits, contracts, windows-go."
