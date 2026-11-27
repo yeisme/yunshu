@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Ban,
+  BookmarkPlus,
   ChartColumnBig,
   CheckCircle2,
   ChevronDown,
@@ -17,11 +18,12 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { Ledger, type EntryRow, type WriteResult } from "@/mygo";
+import { Ledger, Rules, type EntryRow, type WriteResult } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import { useSessionImportedEntries } from "@/lib/import-preview";
 import { money, mmdd } from "@/lib/format";
+import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import {
@@ -45,6 +47,8 @@ import { Button } from "@/components/ui/button";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { DayDetailPanel, MerchantDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
+import { notifyPersistedRulesChanged } from "@/components/yunshu/category/PersistedRulesWorkbench";
+import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import {
   confirmEntries,
   deriveAccountOptions,
@@ -180,7 +184,7 @@ export default function LedgerPage() {
     categoryName: string;
     matchingRows: EntryRow[];
   } | null>(null);
-  const [ruleBusy, setRuleBusy] = useState(false);
+  const [ruleBusy, setRuleBusy] = useState<"batch" | "persist" | null>(null);
 
   const list = useMergedEntryRows(importedCombined, info?.dataset);
   const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
@@ -334,9 +338,9 @@ export default function LedgerPage() {
   };
 
   const applyMerchantRuleOffer = async () => {
-    if (!merchantRuleOffer || ruleBusy) return;
+    if (!merchantRuleOffer || ruleBusy != null) return;
     const offer = merchantRuleOffer;
-    setRuleBusy(true);
+    setRuleBusy("batch");
     let ok = 0;
     try {
       for (const r of offer.matchingRows) {
@@ -362,11 +366,51 @@ export default function LedgerPage() {
       const parsed = parseEntryApiError(err);
       announceResult({
         tone: "error",
-        text: `保存同商户归类规则失败：${parsed.message}`,
+        text: `批量归类同商户账目失败：${parsed.message}`,
         refreshable: parsed.isRevisionConflict,
       });
     } finally {
-      setRuleBusy(false);
+      setRuleBusy(null);
+    }
+  };
+
+  const saveMerchantPermanentRule = async () => {
+    if (!merchantRuleOffer || ruleBusy != null) return;
+    if (isReadOnlyDemoRulesMode(info?.dataset, isPreview())) {
+      announceResult({ tone: "error", text: DEMO_READONLY_RULE_HINT });
+      return;
+    }
+    const offer = merchantRuleOffer;
+    setRuleBusy("persist");
+    try {
+      const req = {
+        matcher_type: "merchant_exact" as const,
+        matcher_value: offer.merchant,
+        category_id: offer.categoryId,
+        priority: 100,
+        enabled: true,
+        reason: `待确认分拣沉淀同商户永久规则（${offer.merchant} → ${offer.categoryName}）`,
+      };
+      const res = await Rules.createRule({
+        ...req,
+        idempotency_key: buildRuleIdempotencyKey("create", req),
+      });
+      notifyPersistedRulesChanged();
+      setMerchantRuleOffer(null);
+      announceResult({
+        tone: "success",
+        text: `已保存永久归类规则「${res.rule.matcher_value} → ${offer.categoryName}」`,
+        detail: `审计编号 ${res.audit_id}`,
+      });
+    } catch (err) {
+      const parsed = parseDomainApiError(err);
+      announceResult({
+        tone: "error",
+        text: `保存永久归类规则失败：${parsed.message}`,
+        refreshable: parsed.isRevisionConflict,
+      });
+    } finally {
+      setRuleBusy(null);
     }
   };
 
@@ -750,19 +794,34 @@ export default function LedgerPage() {
           {/* 手机：group 用 contents 展开成 banner 的直接子项，靠 order 让 × 留在首行右上角、刷新按钮折到下一行整行 */}
           <div className="flex shrink-0 items-center gap-1.5 max-md:contents">
             {merchantRuleOffer && feedback.tone === "success" && (
-              <Button
-                type="button"
-                size="xs"
-                variant="outline"
-                disabled={ruleBusy}
-                onClick={() => void applyMerchantRuleOffer()}
-                data-testid="ledger-merchant-rule-offer-btn"
-              >
-                <Tags className="size-3.5" aria-hidden="true" />
-                {ruleBusy
-                  ? "正在归类…"
-                  : `同商户 ${merchantRuleOffer.matchingRows.length} 笔均设为「${merchantRuleOffer.categoryName}」`}
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="outline"
+                  className="max-md:order-3 max-md:h-9"
+                  disabled={ruleBusy != null}
+                  onClick={() => void applyMerchantRuleOffer()}
+                  data-testid="ledger-merchant-rule-offer-btn"
+                >
+                  <Tags className="size-3.5" aria-hidden="true" />
+                  {ruleBusy === "batch"
+                    ? "正在归类…"
+                    : `同商户 ${merchantRuleOffer.matchingRows.length} 笔均设为「${merchantRuleOffer.categoryName}」`}
+                </Button>
+                <Button
+                  type="button"
+                  size="xs"
+                  variant="default"
+                  className="max-md:order-4 max-md:h-9"
+                  disabled={ruleBusy != null}
+                  onClick={() => void saveMerchantPermanentRule()}
+                  data-testid="ledger-merchant-rule-persist-btn"
+                >
+                  <BookmarkPlus className="size-3.5" aria-hidden="true" />
+                  {ruleBusy === "persist" ? "正在保存…" : "保存为永久规则"}
+                </Button>
+              </>
             )}
             {feedback.refreshable && (
               <Button
