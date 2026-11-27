@@ -17,6 +17,7 @@ dist/
 .DS_Store
 .firecrawl/
 .metadata_never_index
+.gate/
 
 # CLI 本地构建产物
 cmd/yunshu/yunshu
