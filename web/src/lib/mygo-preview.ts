@@ -2,6 +2,7 @@
 // 应用里每个调用都走 window.mygo → Go；这里回放的是同一批 Go 服务真实跑出的响应（go run . snapshot），
 // 不是手写数据。界面会在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
+import { Workspace } from "@/mygo";
 import type {
   BalanceSheetScreen,
   CoordinateInput,
@@ -39,10 +40,17 @@ interface Snapshot {
 export const isPreview = () => (globalThis as { mygo?: { preview?: boolean } }).mygo?.preview === true;
 
 export async function installPreviewRuntime(): Promise<void> {
-  if (isMyGo()) return;
+  const params = new URLSearchParams(location.search);
+  if (isMyGo()) {
+    if (!params.has("dataset")) {
+      // 先选真实账本再挂载页面。若真实库不可读，沿用 Go 返回的数据集及其警示。
+      await Workspace.setDataset("real").catch(() => undefined);
+    }
+    return;
+  }
   const snap = (await import("./go-snapshot.json")).default as unknown as Snapshot;
   type Dataset = "real" | "demo";
-  const visualKey = new URLSearchParams(location.search).get("visual");
+  const visualKey = params.get("visual");
   const visual = visualKey === "partial_no_data"
     ? partialNoDataSnapshot
     : visualKey && visualKey in visualSnapshots
@@ -89,8 +97,10 @@ export async function installPreviewRuntime(): Promise<void> {
       error: null,
     };
   };
-  const previewVentures: VentureRecord[] = [];
-  const previewLinks: VentureLinkRecord[] = [];
+  const ventureState: Record<Dataset, { records: VentureRecord[]; links: VentureLinkRecord[] }> = {
+    real: { records: [], links: [] },
+    demo: { records: [], links: [] },
+  };
   let previewSeq = 100;
 
   const computePreviewVenturePnL = (
@@ -99,12 +109,12 @@ export async function installPreviewRuntime(): Promise<void> {
     to: string,
     outputCount = 0,
   ): VenturePnL => {
-    const entriesPage = (snap[dataset]["Ledger.Entries"] ?? snap.demo["Ledger.Entries"]) as unknown as EntriesPage;
-    const balance = snap["BalanceSheet.Snapshot"] as unknown as BalanceSheetScreen;
+    const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage;
+    const balance = dataset === "demo" ? snap["BalanceSheet.Snapshot"] as BalanceSheetScreen : null;
     const rows = entriesPage?.rows ?? [];
     const entryMap = new Map(rows.map((e) => [e.entry_id, e]));
     const assetMap = new Map((balance?.assets ?? []).map((a) => [a.asset_id, a]));
-    const vLinks = previewLinks.filter((l) => l.venture_id === v.venture_id);
+    const vLinks = ventureState[dataset].links.filter((l) => l.venture_id === v.venture_id);
 
     let revenueMinor = 0;
     let entryCostMinor = 0;
@@ -197,6 +207,7 @@ export async function installPreviewRuntime(): Promise<void> {
   };
 
   const upsertPreviewLink = (input: LinkSubjectInput): VentureLinkRecord => {
+    const previewLinks = ventureState[dataset].links;
     const bp = Math.round(input.share_bp);
     if (bp < 0 || bp > 10000) throw new Error(`share_bp ${bp} out of range [0, 10000]`);
     const usedElsewhere = previewLinks
@@ -290,7 +301,7 @@ export async function installPreviewRuntime(): Promise<void> {
       if (env.error || !env.data) throw new Error(env.error?.message ?? "coordinate preview failed");
       return env.data;
     },
-    "Ventures.ListVentures": () => previewVentures,
+    "Ventures.ListVentures": () => ventureState[dataset].records,
     "Ventures.CreateVenture": ([input]) => {
       const inp = input as CreateVentureInput;
       const now = new Date().toISOString();
@@ -305,10 +316,11 @@ export async function installPreviewRuntime(): Promise<void> {
         notes: inp.notes ?? null,
         created_at: now,
       };
-      previewVentures.unshift(rec);
+      ventureState[dataset].records.unshift(rec);
       return rec;
     },
     "Ventures.UpdateVenture": ([input]) => {
+      const previewVentures = ventureState[dataset].records;
       const inp = input as UpdateVentureInput;
       const idx = previewVentures.findIndex((v) => v.venture_id === inp.venture_id);
       const cur = idx >= 0 ? previewVentures[idx] : undefined;
@@ -327,6 +339,7 @@ export async function installPreviewRuntime(): Promise<void> {
       return next;
     },
     "Ventures.ArchiveVenture": ([ventureId]) => {
+      const previewVentures = ventureState[dataset].records;
       const id = String(ventureId);
       const idx = previewVentures.findIndex((v) => v.venture_id === id);
       const cur = idx >= 0 ? previewVentures[idx] : undefined;
@@ -340,7 +353,7 @@ export async function installPreviewRuntime(): Promise<void> {
       return next;
     },
     "Ventures.ListVentureLinks": ([ventureId]) =>
-      previewLinks.filter((l) => l.venture_id === String(ventureId)),
+      ventureState[dataset].links.filter((l) => l.venture_id === String(ventureId)),
     "Ventures.LinkSubject": ([ventureId, subjectKind, subjectId, role, shareBp]) =>
       upsertPreviewLink({
         venture_id: String(ventureId),
@@ -353,6 +366,7 @@ export async function installPreviewRuntime(): Promise<void> {
       }),
     "Ventures.LinkSubjectDetail": ([input]) => upsertPreviewLink(input as LinkSubjectInput),
     "Ventures.UnlinkSubject": ([ventureId, subjectKind, subjectId]) => {
+      const previewLinks = ventureState[dataset].links;
       const idx = previewLinks.findIndex(
         (l) =>
           l.venture_id === String(ventureId) &&
@@ -363,19 +377,19 @@ export async function installPreviewRuntime(): Promise<void> {
       return null;
     },
     "Ventures.VenturePnLOf": ([ventureId, from, to]) => {
-      const v = previewVentures.find((x) => x.venture_id === String(ventureId));
+      const v = ventureState[dataset].records.find((x) => x.venture_id === String(ventureId));
       if (!v) throw new Error(`venture not found: ${String(ventureId)}`);
       return computePreviewVenturePnL(v, String(from), String(to), 0);
     },
     "Ventures.VenturePnLOfWithOutput": ([ventureId, from, to, outputCount]) => {
-      const v = previewVentures.find((x) => x.venture_id === String(ventureId));
+      const v = ventureState[dataset].records.find((x) => x.venture_id === String(ventureId));
       if (!v) throw new Error(`venture not found: ${String(ventureId)}`);
       return computePreviewVenturePnL(v, String(from), String(to), Number(outputCount) || 0);
     },
     "Ventures.VenturePnLAll": ([from, to]) => {
       const f = String(from ?? "2000-01-01");
       const t = String(to ?? "2026-11-30");
-      const items = previewVentures.map((v) => computePreviewVenturePnL(v, f, t, 0));
+      const items = ventureState[dataset].records.map((v) => computePreviewVenturePnL(v, f, t, 0));
       const totalRev = items.reduce((s, i) => s + i.revenue_minor, 0);
       const totalCost = items.reduce((s, i) => s + i.cost_minor, 0);
       return {

@@ -4,8 +4,6 @@ import {
   Check,
   ChevronDown,
   Cpu,
-  Database,
-  FlaskConical,
   GitMerge,
   Monitor,
   Moon,
@@ -22,9 +20,8 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "radix-ui";
-import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { Skeleton } from "@/components/ui/skeleton";
+import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import {
   ACCENT_PRESETS,
   DENSITY_OPTIONS,
@@ -371,26 +368,6 @@ function ThemeStatusLive() {
   );
 }
 
-function DatasetSwitch({ className, itemClassName }: { className?: string; itemClassName?: string }) {
-  const { info, setDataset } = useWorkspace();
-  if (!info) return null;
-  return (
-    <ToggleGroup type="single" size="sm" variant="segmented" value={info.dataset} onValueChange={(v) => v && void setDataset(v)} aria-label="数据集" className={className}>
-      {info.datasets.map((d) => (
-        <Tooltip key={d.key}>
-          <TooltipTrigger asChild>
-            <ToggleGroupItem value={d.key} className={cn("px-2.5 text-xs", itemClassName)}>
-              {d.key === "demo" ? <FlaskConical className="size-3.5" strokeWidth={1.75} aria-hidden="true" /> : <Database className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
-              {d.label}
-            </ToggleGroupItem>
-          </TooltipTrigger>
-          <TooltipContent side="bottom" className="max-w-64">{d.description}（{d.entry_count} 条）</TooltipContent>
-        </Tooltip>
-      ))}
-    </ToggleGroup>
-  );
-}
-
 /** 运行时与数据时点：桌面在侧栏底部，窄屏在「更多」抽屉底部 */
 function RuntimeStatus({ "data-testid": testId }: { "data-testid"?: string }) {
   const { info } = useWorkspace();
@@ -435,7 +412,6 @@ export default function App() {
     setMoreOpen(false);
     window.setTimeout(conflicts.openReview, 360);
   };
-  const preview = isPreview();
   const groups = [...new Set(NAV.map((n) => n.group))];
 
   // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏行为不变。
@@ -547,31 +523,8 @@ export default function App() {
             <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
-            {info?.dataset === "demo" && (
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <span
-                    tabIndex={0}
-                    role="status"
-                    data-testid="demo-data-banner"
-                    aria-label="演示数据 · 非真实"
-                    className="inline-flex h-7 items-center gap-1 rounded-full border border-warning/40 bg-warning-bg px-2 text-xs font-medium whitespace-nowrap text-warning md:gap-1.5 md:px-2.5"
-                  >
-                    <FlaskConical className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="md:hidden">演示</span>
-                    <span className="hidden md:inline">演示数据 · 非真实</span>
-                  </span>
-                </TooltipTrigger>
-                <TooltipContent side="bottom" className="max-w-72">
-                  {preview
-                    ? "固定种子演示数据 + 浏览器快照回放（非真实个人账本与工资单）"
-                    : "固定种子生成的演示数据集，仅用于功能预览，与真实本地 SQLite 账本严格隔离"}
-                </TooltipContent>
-              </Tooltip>
-            )}
+            <DemoDataBanner />
             <SearchTriggerButton onClick={() => setSearchOpen(true)} />
-            {/* 数据集切换：桌面在顶栏；窄屏收进「更多」抽屉，免得把顶栏挤爆 */}
-            <DatasetSwitch className="hidden md:flex" />
             <AppearanceMenu />
           </div>
         </header>
@@ -580,17 +533,25 @@ export default function App() {
           tabIndex={-1}
           className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
         >
-          <Suspense fallback={<Skeleton className="h-96 w-full" />}>
-            {route === "today" && <TodayPage />}
-            {route === "ledger" && <LedgerPage />}
-            {route === "categories" && <CategoriesPage />}
-            {route === "goals" && <GoalsPage />}
-            {route === "ventures" && <VenturesPage />}
-            {route === "balance" && <AssetsPage />}
-            {route === "shock" && <ShockRunwayPage />}
-            {route === "subs" && <SubsPage />}
-            {route === "settings" && <SettingsPage />}
-          </Suspense>
+          {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
+          {!info && route !== "settings" && <Skeleton className="h-96 w-full" />}
+          {info && route !== "settings" && (
+            <Suspense key={info.dataset} fallback={<Skeleton className="h-96 w-full" />}>
+              {route === "today" && <TodayPage />}
+              {route === "ledger" && <LedgerPage />}
+              {route === "categories" && <CategoriesPage />}
+              {route === "goals" && <GoalsPage />}
+              {route === "ventures" && <VenturesPage />}
+              {route === "balance" && <AssetsPage />}
+              {route === "shock" && <ShockRunwayPage />}
+              {route === "subs" && <SubsPage />}
+            </Suspense>
+          )}
+          {route === "settings" && (
+            <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+              <SettingsPage />
+            </Suspense>
+          )}
         </main>
       </div>
       <MobileTabBar
@@ -621,15 +582,6 @@ export default function App() {
             <span className="truncate">{unreadConflicts} 条同步冲突待审阅 · 查看谁覆盖了哪个字段</span>
           </button>
         )}
-        <section aria-label="数据集" className="mt-5 flex flex-col gap-2 border-t border-border pt-4" data-testid="mobile-more-dataset">
-          <h3 className="px-0.5 text-xs font-medium text-muted-foreground">数据集</h3>
-          <DatasetSwitch className="w-full" itemClassName="h-10 flex-1" />
-          {info && (
-            <p className="px-0.5 text-xs leading-5 text-muted-foreground">
-              {info.datasets.find((d) => d.key === info.dataset)?.description}
-            </p>
-          )}
-        </section>
         {authSession.status === "offline_degraded" && (
           <button
             type="button"
@@ -645,6 +597,7 @@ export default function App() {
         </div>
       </MobileMoreDrawer>
       <GlobalSearchPalette
+        key={info?.dataset}
         open={searchOpen}
         onOpenChange={setSearchOpen}
         onNavigate={(path) => {
