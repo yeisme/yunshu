@@ -57,6 +57,7 @@ import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/Forecas
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { SubscriptionVentureSection, VentureSubscriptionTags } from "@/components/yunshu/VentureAttributionControl";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
+import { SubscriptionChargeCharts } from "@/components/yunshu/charts/SubscriptionChargeCharts";
 import {
   SubscriptionActionDialog,
   SubscriptionFormDialog,
@@ -319,30 +320,60 @@ function SubListRow({
   );
 }
 
-/** 一个订阅的关键事实：开始、下次扣费、月化、退订生效、涨价。SubDetail 与窄屏详情抽屉共用。 */
+/** 详情抽屉和行内详情共用的关键事实。 */
 function SubFacts({ s }: { s: Subscription }) {
-  const up = s.price_changes.find((p) => p.to_minor > p.from_minor);
+  const up = s.price_changes.filter((p) => p.to_minor > p.from_minor).at(-1);
   return (
-    <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-sm">
-      <dt className="text-muted-foreground">开始</dt>
-      <dd className="num text-right">{s.started_on ? `${s.started_on}${s.started_at_earliest_record ? "（最早记录，可能更早）" : ""}` : "早于最早记录"}</dd>
-      <dt className="text-muted-foreground">下次扣费</dt>
-      <dd className="num text-right">{s.next_renewal_at ? `${s.next_renewal_at} · ${s.next_amount_minor == null ? "—" : money(s.next_amount_minor)}` : "不预计"}</dd>
-      <dt className="text-muted-foreground">月化</dt>
-      <dd className="num text-right">{s.monthly_minor == null ? "—" : money(s.monthly_minor)}</dd>
+    <dl className="flex flex-wrap gap-x-4 gap-y-2 text-xs [&_dt]:text-muted-foreground [&_dd]:mt-0.5 [&_dd]:font-medium">
+      <div>
+        <dt>{s.started_at_earliest_record ? "开始（最早记录）" : "开始"}</dt>
+        <dd className="num">{s.started_on ?? "暂无记录"}</dd>
+      </div>
+      <div>
+        <dt>下次扣费</dt>
+        <dd className="num">{s.next_renewal_at ? `${s.next_renewal_at} · ${money(s.next_amount_minor, s.currency)}` : "不预计"}</dd>
+      </div>
+      <div>
+        <dt>月化</dt>
+        <dd className="num">{money(s.monthly_minor, s.currency)}</dd>
+      </div>
+      <div className={up ? "basis-full" : undefined}>
+        <dt>涨价</dt>
+        <dd className={cn("num", up && "text-negative")}>
+          {up ? `${up.date} 起 ${money(up.from_minor, s.currency)} → ${money(up.to_minor, s.currency)}${up.announced ? `（${up.source ?? "已通知"}）` : ""}` : "无记录"}
+        </dd>
+      </div>
       {s.cancel_effective_at && (
-        <>
-          <dt className="text-muted-foreground">退订生效</dt>
-          <dd className="num text-right text-negative">{s.cancel_effective_at}</dd>
-        </>
-      )}
-      {up && (
-        <>
-          <dt className="text-muted-foreground">涨价</dt>
-          <dd className="num text-right text-negative">{mmdd(up.date)} 起 {money(up.from_minor)} → {money(up.to_minor)}{up.announced ? `（${up.source ?? "已通知"}）` : ""}</dd>
-        </>
+        <div>
+          <dt>退订生效</dt>
+          <dd className="num text-negative">{s.cancel_effective_at}</dd>
+        </div>
       )}
     </dl>
+  );
+}
+
+function SubChargeDetails({ sub }: { sub: Subscription }) {
+  return (
+    <details className="group rounded-lg border border-border">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-3 text-sm font-medium hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset [&::-webkit-details-marker]:hidden">
+        全部 {sub.charges.length} 笔明细
+        <ChevronDown className="size-4 shrink-0 text-muted-foreground group-open:rotate-180" aria-hidden="true" />
+      </summary>
+      <ul className="divide-y divide-border border-t border-border px-3 text-sm">
+        {sub.charges.slice().reverse().map((charge) => (
+          <li key={charge.entry_id} className="flex items-baseline justify-between gap-2 py-2">
+            <span className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+              <span className="num">{charge.date}</span>
+              <span className="text-xs text-muted-foreground">{CHARGE_STATUS_ZH[charge.status] ?? charge.status}</span>
+              {charge.after_cancel && <span className="text-xs text-negative">退订后</span>}
+              {charge.price_up && charge.status === "confirmed" && <span className="text-xs text-negative">涨价</span>}
+            </span>
+            <span className={cn("num shrink-0", charge.status === "pending" && "text-muted-foreground")}>{money(charge.amount_minor, sub.currency)}</span>
+          </li>
+        ))}
+      </ul>
+    </details>
   );
 }
 
@@ -405,24 +436,13 @@ function SubDetail({
         <SubscriptionVentureSection subscription={s} />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
-        <span className="text-xs text-muted-foreground">扣费序列（新的在上；{chargeLabel}，待确认不计入）</span>
+        <span className="text-xs text-muted-foreground">{chargeLabel} · 待确认不计入</span>
         {s.charges.length === 0 ? (
           <EmptyState variant="no_data" layout="compact" title="还没有扣费记录 · 首笔扣费后生成序列" description="这是手工创建或声明的订阅，扣到第一笔之后才有序列。" />
         ) : (
-          <ul className="flex max-h-56 flex-col overflow-y-auto text-sm">
-            {[...s.charges].reverse().slice(0, 12).map((c) => (
-              <li key={c.entry_id} className="flex items-center justify-between gap-3 border-b py-1.5 last:border-0">
-                <span className="num text-muted-foreground">{c.date}</span>
-                <span className="flex items-center gap-2">
-                  {c.after_cancel && <Badge variant="outline" className="border-negative/40 text-negative">退订后</Badge>}
-                  {c.price_up && <TrendingUp className="size-3.5 text-negative" strokeWidth={2} aria-label="涨价" />}
-                  <MoneyCell minor={c.amount_minor} muted={c.status === "pending"} />
-                </span>
-              </li>
-            ))}
-          </ul>
+          <SubChargeDetails key={s.subscription_id} sub={s} />
         )}
-        {confirmed.length >= 2 && <span className="num text-xs text-muted-foreground">已确认 {confirmed.length} 笔，合计 {money(confirmed.reduce((t, c) => t + c.amount_minor, 0))}</span>}
+        {confirmed.length >= 2 && <span className="num text-xs text-muted-foreground">已确认 {confirmed.length} 笔，合计 {money(confirmed.reduce((t, c) => t + c.amount_minor, 0), s.currency)}</span>}
       </div>
     </div>
   );
@@ -584,38 +604,19 @@ export default function SubsPage() {
   // select=false：窄屏清单点行只开抽屉。选中会把行内 SubDetail 插到清单上方，iOS Safari 没有滚动锚定，整页会被顶下去。
   const openSubDrill = (sub: Subscription, { select = true }: { select?: boolean } = {}) => {
     if (select) setSelected((cur) => (cur === sub.subscription_id ? null : sub.subscription_id));
-    const charges = (
-      <div className="divide-y">
-        {sub.charges.length === 0 ? (
-          <p className="py-2 text-sm text-muted-foreground">账本里还没有实际扣费（仅声明或手工录入档案）</p>
-        ) : (
-          sub.charges.map((c) => (
-            <div key={c.entry_id} className="flex justify-between py-2 text-sm">
-              <span>{c.date} · {CHARGE_STATUS_ZH[c.status] ?? c.status}</span>
-              <span className="num">{money(c.amount_minor)}</span>
-            </div>
-          ))
-        )}
-      </div>
-    );
     setDrill({
       title: sub.merchant_name,
-      // 副标题写人话周期（每月 12 日 / 不规律…），不露 monthly / irregular 原值；窄屏抽屉顶部再补开始 / 下次扣费 / 月化等关键事实
       subtitle: `${cadenceText(sub)} · ${sub.charges.length} 笔扣费`,
-      body: isMobile ? (
-        <div className="flex flex-col gap-4">
+      body: (
+        <div key={sub.subscription_id} className="grid min-w-0 gap-4">
           <SubFacts s={sub} />
-          <div className="flex flex-col gap-1 border-t border-border pt-4">
-            <span className="text-xs text-muted-foreground">扣费序列（{chargeLabel}，待确认不计入）</span>
-            {charges}
-          </div>
+          <SubscriptionChargeCharts sub={sub} asOf={asOf} chargeLabel={chargeLabel} />
+          {sub.charges.length > 0 && <SubChargeDetails sub={sub} />}
         </div>
-      ) : (
-        charges
       ),
       evidence: (
         <p className="text-xs text-muted-foreground">
-          扣费序列与周期推断来自 Ledger.Entries / Subscriptions{sub.price_changes.length ? ` · ${sub.price_changes.length} 条涨价记录` : ""}
+          {chargeLabel}取自 Ledger.Entries。周期和已扣到的价格变化按已确认扣费序列推导，通知来自订阅档案。
         </p>
       ),
     });
