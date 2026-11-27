@@ -192,7 +192,7 @@ func MapError(err error) *AppError {
 		return WrapError(CodeRevisionConflict, false, "", err)
 	case errors.Is(err, store.ErrIdempotencyConflict), errors.Is(err, ErrIdempotencyConflict):
 		return WrapError(CodeIdempotencyConflict, false, "", err)
-	case errors.Is(err, store.ErrReviewNotFound), errors.Is(err, store.ErrVentureNotFound), errors.Is(err, sql.ErrNoRows), errors.Is(err, ErrNotFound):
+	case errors.Is(err, store.ErrReviewNotFound), errors.Is(err, store.ErrVentureNotFound), errors.Is(err, store.ErrClassificationRuleNotFound), errors.Is(err, sql.ErrNoRows), errors.Is(err, ErrNotFound):
 		return WrapError(CodeNotFound, false, "", err)
 	case errors.Is(err, store.ErrVentureShareExceeded), errors.Is(err, ErrVentureShareExceeded):
 		return WrapError(CodeVentureShareExceeded, false, "", err)
@@ -202,7 +202,7 @@ func MapError(err error) *AppError {
 		return WrapError(CodePermissionDenied, false, "", err)
 	case errors.Is(err, store.ErrDraftDuplicate), errors.Is(err, ErrDuplicate):
 		return WrapError(CodeDuplicate, false, "", err)
-	case errors.Is(err, store.ErrDraftInvalid), errors.Is(err, store.ErrVentureInvalid), errors.Is(err, ErrInvalidArgument):
+	case errors.Is(err, store.ErrDraftInvalid), errors.Is(err, store.ErrVentureInvalid), errors.Is(err, store.ErrClassificationRuleInvalid), errors.Is(err, ErrInvalidArgument):
 		return WrapError(CodeInvalidArgument, false, err.Error(), err)
 	case errors.Is(err, ErrAuditWriteFailed):
 		return WrapError(CodeAuditWriteFailed, false, "", err)

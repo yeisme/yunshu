@@ -1,6 +1,7 @@
 package importsvc
 
 import (
+	"strings"
 	"testing"
 
 	"yunshu/internal/model"
@@ -31,6 +32,102 @@ func TestDetectCSVFormatWeChatAlipayCMB(t *testing.T) {
 	cmbRes := DetectCSVFormat(cmbRaw)
 	if cmbRes.Template != "cmb" || cmbRes.SkippedLines != 1 {
 		t.Fatalf("cmb detect mismatch: %+v", cmbRes)
+	}
+}
+
+func TestDetectCSVFormatICBC_CCB_BOCAndGenericEdgeCases(t *testing.T) {
+	// 1. ICBC debit card export with BOM, CRLF, multi-line preamble, split income/expense columns.
+	icbcRaw := "\ufeff中国工商银行借记卡账户历史明细\r\n" +
+		"账号：6222020000001234\r\n" +
+		"查询起止日期：2026-11-01 至 2026-11-28\r\n" +
+		"交易日期,摘要,交易场所,交易国家或地区,钞/汇,交易金额(收入),交易金额(支出),交易币种,记账金额(收入),记账金额(支出),记账币种,余额,对方户名\r\n" +
+		"2026-11-18,消费,星巴克上海店,CHN,钞,,38.00,CNY,,38.00,CNY,10240.00,星巴克\r\n"
+
+	icbcRes := DetectCSVFormat(icbcRaw)
+	if icbcRes.Template != "icbc" || icbcRes.SkippedLines != 3 || icbcRes.HeaderRowIndex != 3 {
+		t.Fatalf("icbc detect mismatch: %+v", icbcRes)
+	}
+	if !strings.HasPrefix(icbcRes.CleanedCSV, "交易日期,摘要,交易场所") {
+		t.Fatalf("icbc cleaned csv should start at header: %q", icbcRes.CleanedCSV)
+	}
+	if icbcRes.SuggestedMapping.Date != "交易日期" ||
+		icbcRes.SuggestedMapping.Amount != "交易金额(支出)" ||
+		icbcRes.SuggestedMapping.Merchant != "对方户名" ||
+		icbcRes.SuggestedMapping.Currency != "交易币种" ||
+		icbcRes.SuggestedMapping.Note != "交易场所" {
+		t.Fatalf("icbc mapping mismatch: %+v", icbcRes.SuggestedMapping)
+	}
+	if icbcRes.SuggestedMapping.Account == "余额" || icbcRes.SuggestedMapping.Amount == "余额" {
+		t.Fatalf("balance column must not be mapped as account or amount: %+v", icbcRes.SuggestedMapping)
+	}
+
+	// ICBC header-only without preamble (unified 记账金额 column).
+	icbcHeaderOnly := "交易日期,摘要,交易场所,记账金额,记账币种,余额,对方户名\n2026-11-19,消费,盒马,-89.00,CNY,9000.00,盒马鲜生\n"
+	icbcHeaderRes := DetectCSVFormat(icbcHeaderOnly)
+	if icbcHeaderRes.Template != "icbc" || icbcHeaderRes.SkippedLines != 0 || icbcHeaderRes.SuggestedMapping.Amount != "记账金额" {
+		t.Fatalf("icbc header-only mismatch: %+v", icbcHeaderRes)
+	}
+
+	// 2. CCB debit export with preamble and signature columns.
+	ccbRaw := "中国建设银行个人活期账户交易明细\n" +
+		"卡号：6217000011112222\n" +
+		"序号,摘要,币别,钞汇,交易日期,交易金额,账户余额,交易地点/附言,对方账号与户名\n" +
+		"1,POS消费,人民币,钞,2026-11-20,-128.00,8872.00,美团外卖,美团支付\n"
+	ccbRes := DetectCSVFormat(ccbRaw)
+	if ccbRes.Template != "ccb" || ccbRes.SkippedLines != 2 {
+		t.Fatalf("ccb detect mismatch: %+v", ccbRes)
+	}
+	if ccbRes.SuggestedMapping.Date != "交易日期" ||
+		ccbRes.SuggestedMapping.Amount != "交易金额" ||
+		ccbRes.SuggestedMapping.Merchant != "对方账号与户名" ||
+		ccbRes.SuggestedMapping.Currency != "币别" ||
+		ccbRes.SuggestedMapping.Note != "交易地点/附言" ||
+		ccbRes.SuggestedMapping.Account != "" {
+		t.Fatalf("ccb mapping mismatch: %+v", ccbRes.SuggestedMapping)
+	}
+
+	// CCB credit card export recognized via preamble hint.
+	ccbCredit := "中国建设银行龙卡信用卡对账单\n交易日,记账日,交易描述,交易币种,交易金额,卡号后四位\n2026-11-21,2026-11-22,滴滴快车,CNY,36.50,4321\n"
+	ccbCreditRes := DetectCSVFormat(ccbCredit)
+	if ccbCreditRes.Template != "ccb" || ccbCreditRes.SkippedLines != 1 || ccbCreditRes.SuggestedMapping.Account != "卡号后四位" {
+		t.Fatalf("ccb credit card mismatch: %+v", ccbCreditRes)
+	}
+
+	// 3. BOC export with preamble and signature columns.
+	bocRaw := "中国银行交易流水明细\n" +
+		"账户：6216610000009999\n" +
+		"交易日期,交易时间,业务摘要,币种,钞/汇,收入金额,支出金额,余额,交易渠道/场所,附言,对方账户名称,对方账号\n" +
+		"2026-11-22,14:20:00,网上快捷支付,人民币,钞,,66.00,5400.00,手机银行,图书购买,京东商城,jd_acct\n"
+	bocRes := DetectCSVFormat(bocRaw)
+	if bocRes.Template != "boc" || bocRes.SkippedLines != 2 {
+		t.Fatalf("boc detect mismatch: %+v", bocRes)
+	}
+	if bocRes.SuggestedMapping.Date != "交易日期" ||
+		bocRes.SuggestedMapping.Amount != "支出金额" ||
+		bocRes.SuggestedMapping.Merchant != "对方账户名称" ||
+		bocRes.SuggestedMapping.Currency != "币种" ||
+		bocRes.SuggestedMapping.Note != "附言" {
+		t.Fatalf("boc mapping mismatch: %+v", bocRes.SuggestedMapping)
+	}
+
+	// 4. Generic & boundary counter-examples.
+	genericRaw := "date,amount,merchant,note\n2026-11-20,18.00,Coffee,Latte\n"
+	genRes := DetectCSVFormat(genericRaw)
+	if genRes.Template != "generic" || genRes.SkippedLines != 0 || genRes.SuggestedMapping.Date != "date" || genRes.SuggestedMapping.Amount != "amount" {
+		t.Fatalf("generic mismatch: %+v", genRes)
+	}
+
+	// Preamble mentioning a bank but followed by non-bank 2-column CSV must fall back to generic.
+	nonBankWithHint := "来源备注：中国工商银行导出说明\nfoo,bar\n1,2\n"
+	nonBankRes := DetectCSVFormat(nonBankWithHint)
+	if nonBankRes.Template != "generic" {
+		t.Fatalf("non-bank 2-col CSV should stay generic, got %+v", nonBankRes)
+	}
+
+	// Blank/empty CSV must not panic and returns generic.
+	emptyRes := DetectCSVFormat("   \r\n\n")
+	if emptyRes.Template != "generic" || emptyRes.HeaderRowIndex != 0 {
+		t.Fatalf("empty CSV mismatch: %+v", emptyRes)
 	}
 }
 

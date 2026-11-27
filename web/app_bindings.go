@@ -346,3 +346,61 @@ func (Accounts) DisableAccount(accountID string, req app.AccountWriteRequest) (a
 	}
 	return a.DisableAccount(context.Background(), accountID, req)
 }
+
+// ---- Classification rules CRUD, preview & apply bindings ----
+
+// Rules exposes audited classification_rule CRUD, deterministic dry-run preview,
+// and transactional rule application backed by internal/app.
+type Rules struct{}
+
+// ListRules queries persisted classification rules ordered by enabled, priority, and specificity.
+func (Rules) ListRules(q app.ListClassificationRulesQuery) (app.ListClassificationRulesPayload, error) {
+	logCall("Rules.ListRules")
+	a, err := activeReadApp()
+	if err != nil {
+		return app.ListClassificationRulesPayload{}, err
+	}
+	return a.ListClassificationRules(context.Background(), q)
+}
+
+// CreateRule validates and persists a new classification rule with idempotency,
+// audit hash chain, and changelog in one SQLite transaction.
+func (Rules) CreateRule(req app.ClassificationRuleWriteRequest) (app.ClassificationRuleWriteResult, error) {
+	logCall("Rules.CreateRule")
+	a, err := activeApp()
+	if err != nil {
+		return app.ClassificationRuleWriteResult{}, err
+	}
+	return a.CreateClassificationRule(context.Background(), req)
+}
+
+// UpdateRule edits an existing classification rule using optimistic revision locking.
+func (Rules) UpdateRule(ruleID string, req app.ClassificationRuleWriteRequest) (app.ClassificationRuleWriteResult, error) {
+	logCall("Rules.UpdateRule")
+	a, err := activeApp()
+	if err != nil {
+		return app.ClassificationRuleWriteResult{}, err
+	}
+	return a.UpdateClassificationRule(context.Background(), ruleID, req)
+}
+
+// PreviewRule performs a read-only dry-run of an existing or draft classification rule.
+func (Rules) PreviewRule(req app.ClassificationRulePreviewRequest) (app.ClassificationRulePreviewResult, error) {
+	logCall("Rules.PreviewRule")
+	a, err := activeReadApp()
+	if err != nil {
+		return app.ClassificationRulePreviewResult{}, err
+	}
+	return a.PreviewClassificationRule(context.Background(), req)
+}
+
+// ApplyRule applies an enabled classification rule to matching pending/uncategorized
+// entries in one transaction, skipping conflicted matches without guessing.
+func (Rules) ApplyRule(ruleID string, req app.ClassificationRuleApplyRequest) (app.ClassificationRuleApplyResult, error) {
+	logCall("Rules.ApplyRule")
+	a, err := activeApp()
+	if err != nil {
+		return app.ClassificationRuleApplyResult{}, err
+	}
+	return a.ApplyClassificationRule(context.Background(), ruleID, req)
+}

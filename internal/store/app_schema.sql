@@ -49,3 +49,19 @@ CREATE TABLE IF NOT EXISTS venture_monthly_output (
     updated_at TEXT NOT NULL,
     PRIMARY KEY (venture_id, month)
 );
+
+CREATE TABLE IF NOT EXISTS classification_rule (
+    rule_id TEXT PRIMARY KEY CHECK (rule_id GLOB 'rule_?*'),
+    matcher_type TEXT NOT NULL CHECK (matcher_type IN ('merchant_exact','merchant_contains','source_exact')),
+    matcher_value TEXT NOT NULL CHECK (length(trim(matcher_value)) > 0),
+    category_id TEXT NOT NULL CHECK (length(trim(category_id)) > 0),
+    priority INTEGER NOT NULL DEFAULT 100 CHECK (priority >= 0),
+    enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
+    confirmed_count INTEGER NOT NULL DEFAULT 0 CHECK (confirmed_count >= 0),
+    created_by TEXT NOT NULL DEFAULT 'user' CHECK (created_by IN ('user','system')),
+    revision INTEGER NOT NULL DEFAULT 1 CHECK (revision > 0),
+    created_at TEXT NOT NULL,
+    updated_at TEXT NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_classification_rule_lookup ON classification_rule(enabled, priority, matcher_type);
