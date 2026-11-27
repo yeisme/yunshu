@@ -57,6 +57,7 @@ func main() {
 	mygo.Bind(Subscriptions{})
 	mygo.Bind(Goals{})
 	mygo.Bind(Accounts{})
+	mygo.Bind(Rules{})
 	if envelopeBindingEnabled() {
 		mygo.BindAs("LedgerEnvelope", envelopeLedger{})
 		mygo.BindAs("PlannerEnvelope", envelopePlanner{})

@@ -37,7 +37,30 @@ func TestAppSchemaVoidedStatusTriggersAndTables(t *testing.T) {
 	if err != nil || v != schemaVersion {
 		t.Fatalf("schema_version=%d err=%v", v, err)
 	}
-	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency','venture_monthly_output')`, 3)
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency','venture_monthly_output','classification_rule')`, 4)
 	checkCount(t, s, `SELECT count(*) FROM ledger_entries WHERE status='voided'`, 1)
+	assertFKClean(t, s.db)
+}
+
+func TestAppSchemaClassificationRuleIdempotentUpgradeOnExistingV6(t *testing.T) {
+	s := testStore(t)
+	importCSV(t, s, "date,amount,merchant,status\n2026-11-20,50.00,存量商户,confirmed\n")
+
+	// Simulate an already-rewritten v6 database created before classification_rule existed.
+	if _, err := s.db.Exec(`DROP TABLE classification_rule`); err != nil {
+		t.Fatalf("drop classification_rule: %v", err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='classification_rule'`, 0)
+
+	if err := s.Migrate(context.Background()); err != nil {
+		t.Fatalf("Migrate idempotent upgrade failed: %v", err)
+	}
+
+	v, err := readSchemaVersion(s.db)
+	if err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='classification_rule'`, 1)
+	checkCount(t, s, `SELECT count(*) FROM ledger_entries`, 1)
 	assertFKClean(t, s.db)
 }

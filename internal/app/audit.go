@@ -362,7 +362,7 @@ func (a *App) ListAuditEventsFiltered(ctx context.Context, q AuditListQuery) (Au
 //     confirmation workflow events) reproduces its exact SHA-256 event_hash.
 func isAppAuditAction(action string) bool {
 	for _, prefix := range []string{
-		"entry.", "category.", "subscription.", "goal.", "venture.", "account.",
+		"entry.", "category.", "rule.", "subscription.", "goal.", "venture.", "account.",
 		"anomaly.", "amortization.", "investment.", "confirmation.",
 	} {
 		if strings.HasPrefix(action, prefix) {

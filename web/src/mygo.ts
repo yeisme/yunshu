@@ -175,7 +175,7 @@ export interface Budget {
 
 /** CSVDetectionResult describes a detected domestic bill/bank CSV format and cleaned payload. */
 export interface CSVDetectionResult {
-  /** wechat|alipay|cmb|generic */
+  /** wechat|alipay|cmb|icbc|ccb|boc|generic */
   template: string;
   label: string;
   confidence: number;
@@ -193,6 +193,128 @@ export interface CategoryShare {
   delta_minor: number | null;
   direction: string;
   entry_count: number;
+}
+
+export interface ClassificationRuleApplyRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+}
+
+export interface ClassificationRuleApplyResult {
+  rule_id: string;
+  category_id: string;
+  updated_count: number;
+  skipped_conflict: number;
+  updated_entry_ids: string[];
+  conflict_entry_ids: string[];
+  audit_ids: string[];
+  change_ids: string[];
+  confirmed_count: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  rule: ClassificationRuleSnapshot;
+}
+
+export interface ClassificationRuleConflictPeer {
+  rule_id: string;
+  matcher_type: string;
+  matcher_value: string;
+  category_id: string;
+  category_name: string;
+  priority: number;
+}
+
+export interface ClassificationRulePreviewRequest {
+  rule_id?: string;
+  matcher_type?: string;
+  matcher_value?: string;
+  category_id?: string;
+  priority?: number;
+}
+
+export interface ClassificationRulePreviewResult {
+  rule_id?: string;
+  matcher_type: string;
+  matcher_value: string;
+  category_id: string;
+  category_name: string;
+  priority: number;
+  matched_total: number;
+  pending_rewrite: number;
+  conflict_entry_count: number;
+  conflict_rules: ClassificationRuleConflictPeer[];
+  samples: ClassificationRulePreviewSample[];
+}
+
+export interface ClassificationRulePreviewSample {
+  entry_id: string;
+  business_date: string;
+  merchant_name: string;
+  source_id: string;
+  amount_minor: number;
+  currency: string;
+  direction: string;
+  status: string;
+  current_category_id: string | null;
+  current_category_name: string;
+  target_category_id: string;
+  will_rewrite: boolean;
+  conflict: boolean;
+  conflict_rule_ids?: string[];
+}
+
+export interface ClassificationRuleSnapshot {
+  rule_id: string;
+  matcher_type: string;
+  matcher_value: string;
+  category_id: string;
+  category_name: string;
+  category_kind: string;
+  priority: number;
+  enabled: boolean;
+  confirmed_count: number;
+  created_by: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ClassificationRuleWriteRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  matcher_type?: string;
+  matcher_value?: string;
+  category_id?: string;
+  priority?: number;
+  enabled?: boolean;
+  created_by?: string;
+}
+
+export interface ClassificationRuleWriteResult {
+  rule_id: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  rule: ClassificationRuleSnapshot;
 }
 
 export interface ClientLogEvent {
@@ -1004,6 +1126,18 @@ export interface ListAccountsQuery {
   limit?: number;
 }
 
+export interface ListClassificationRulesPayload {
+  items: ClassificationRuleSnapshot[];
+  total: number;
+}
+
+export interface ListClassificationRulesQuery {
+  include_disabled?: boolean;
+  matcher_type?: string;
+  category_id?: string;
+  limit?: number;
+}
+
 export interface ListGoalsPayload {
   items: GoalSnapshot[];
   total: number;
@@ -1799,6 +1933,29 @@ export const Accounts = {
   updateAccount: bind<[string, AccountWriteRequest], AccountWriteResult>("Accounts.UpdateAccount", (accountID: string, req: AccountWriteRequest) => [accountID, req]),
 } as const;
 
+/**
+ * Rules exposes audited classification_rule CRUD, deterministic dry-run preview,
+ * and transactional rule application backed by internal/app.
+ */
+export const Rules = {
+  /**
+   * ApplyRule applies an enabled classification rule to matching pending/uncategorized
+   * entries in one transaction, skipping conflicted matches without guessing.
+   */
+  applyRule: bind<[string, ClassificationRuleApplyRequest], ClassificationRuleApplyResult>("Rules.ApplyRule", (ruleID: string, req: ClassificationRuleApplyRequest) => [ruleID, req]),
+  /**
+   * CreateRule validates and persists a new classification rule with idempotency,
+   * audit hash chain, and changelog in one SQLite transaction.
+   */
+  createRule: bind<[ClassificationRuleWriteRequest], ClassificationRuleWriteResult>("Rules.CreateRule", (req: ClassificationRuleWriteRequest) => [req]),
+  /** ListRules queries persisted classification rules ordered by enabled, priority, and specificity. */
+  listRules: bind<[ListClassificationRulesQuery], ListClassificationRulesPayload>("Rules.ListRules", (q: ListClassificationRulesQuery) => [q]),
+  /** PreviewRule performs a read-only dry-run of an existing or draft classification rule. */
+  previewRule: bind<[ClassificationRulePreviewRequest], ClassificationRulePreviewResult>("Rules.PreviewRule", (req: ClassificationRulePreviewRequest) => [req]),
+  /** UpdateRule edits an existing classification rule using optimistic revision locking. */
+  updateRule: bind<[string, ClassificationRuleWriteRequest], ClassificationRuleWriteResult>("Rules.UpdateRule", (ruleID: string, req: ClassificationRuleWriteRequest) => [ruleID, req]),
+} as const;
+
 export const LedgerEnvelope = {
   categoryBreakdown: bind<[], EnvelopeCategoryShare>("LedgerEnvelope.CategoryBreakdown", () => []),
   compare: bind<[], EnvelopeComparison>("LedgerEnvelope.Compare", () => []),
@@ -1865,7 +2022,7 @@ export const Importer = {
   configureMapping: bind<[ImportMapping], void>("Importer.ConfigureMapping", (mapping: ImportMapping) => [mapping]),
   /** ConfigureSource identifies an upstream source across exports in this importer session. */
   configureSource: bind<[string], void>("Importer.ConfigureSource", (sourceID: string) => [sourceID]),
-  /** DetectCSV inspects CSV content for known domestic templates (WeChat/Alipay/CMB). */
+  /** DetectCSV inspects CSV content for known domestic templates (WeChat/Alipay/CMB/ICBC/CCB/BOC). */
   detectCSV: bind<[string], CSVDetectionResult>("Importer.DetectCSV", (content: string) => [content]),
   previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
   /**

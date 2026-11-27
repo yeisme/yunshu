@@ -8,6 +8,15 @@ import type {
   AuditEntry,
   AuditListQuery,
   BalanceSheetScreen,
+  ClassificationRuleApplyRequest,
+  ClassificationRuleApplyResult,
+  ClassificationRuleConflictPeer,
+  ClassificationRulePreviewRequest,
+  ClassificationRulePreviewResult,
+  ClassificationRulePreviewSample,
+  ClassificationRuleSnapshot,
+  ClassificationRuleWriteRequest,
+  ClassificationRuleWriteResult,
   ClientLogEvent,
   CoordinateInput,
   CreateVentureInput,
@@ -18,6 +27,7 @@ import type {
   ImportDraft,
   ImportPairSuggestion,
   LinkSubjectInput,
+  ListClassificationRulesQuery,
   LogEntry,
   LogFilter,
   MtdExpense,
@@ -120,6 +130,91 @@ export async function installPreviewRuntime(): Promise<void> {
     real: { records: [], links: [], outputs: {} },
     demo: { records: [], links: [], outputs: {} },
   };
+  const ruleState: Record<Dataset, ClassificationRuleSnapshot[]> = {
+    real: [],
+    demo: [],
+  };
+  const ruleIdempotency: Record<Dataset, Map<string, unknown>> = {
+    real: new Map(),
+    demo: new Map(),
+  };
+  const PREVIEW_CATEGORY_NAMES: Record<string, string> = {
+    cat_housing: "居住",
+    cat_food: "餐饮",
+    cat_transport: "交通",
+    cat_subscription: "订阅",
+    cat_cloud: "云服务",
+    cat_software: "软件",
+    cat_shopping: "购物",
+    cat_health: "健康",
+    cat_family: "家庭",
+    cat_other: "其他",
+  };
+  const VALID_MATCHERS = new Set(["merchant_exact", "merchant_contains", "source_exact"]);
+  const normalizeMatcherValue = (matcherType: string, raw: string): string => {
+    const nfkc = String(raw ?? "").normalize("NFKC").trim();
+    if (matcherType === "merchant_exact" || matcherType === "merchant_contains") {
+      return nfkc.split(/\s+/).filter(Boolean).join(" ");
+    }
+    return nfkc;
+  };
+  const normalizeMerchantFold = (raw: string | null | undefined): string =>
+    String(raw ?? "").normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean).join(" ");
+  const matcherSpecificity = (matcherType: string): number =>
+    matcherType === "merchant_exact" ? 0 : matcherType === "source_exact" ? 1 : matcherType === "merchant_contains" ? 2 : 99;
+  const ruleMatchesRow = (rule: ClassificationRuleSnapshot, merchant: string | null | undefined, sourceId: string): boolean => {
+    if (rule.matcher_type === "merchant_exact") {
+      const m = normalizeMerchantFold(merchant);
+      const v = normalizeMerchantFold(rule.matcher_value);
+      return Boolean(m && v && m === v);
+    }
+    if (rule.matcher_type === "merchant_contains") {
+      const m = normalizeMerchantFold(merchant);
+      const v = normalizeMerchantFold(rule.matcher_value);
+      return Boolean(m && v && m.includes(v));
+    }
+    if (rule.matcher_type === "source_exact") {
+      const s = sourceId.normalize("NFKC").trim();
+      const v = rule.matcher_value.normalize("NFKC").trim();
+      return Boolean(s && v && s === v);
+    }
+    return false;
+  };
+  const matchPreviewRules = (
+    rules: ClassificationRuleSnapshot[],
+    merchant: string | null | undefined,
+    sourceId: string,
+  ): { matched: boolean; conflict: boolean; rule?: ClassificationRuleSnapshot; conflict_rule_ids: string[] } => {
+    const matched = rules
+      .filter((r) => r.enabled && ruleMatchesRow(r, merchant, sourceId))
+      .sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        const sa = matcherSpecificity(a.matcher_type);
+        const sb = matcherSpecificity(b.matcher_type);
+        if (sa !== sb) return sa - sb;
+        if (a.created_at !== b.created_at) return a.created_at.localeCompare(b.created_at);
+        return a.rule_id.localeCompare(b.rule_id);
+      });
+    if (matched.length === 0) return { matched: false, conflict: false, conflict_rule_ids: [] };
+    const topPriority = matched[0]!.priority;
+    const topSpec = matcherSpecificity(matched[0]!.matcher_type);
+    const topTier = matched.filter((r) => r.priority === topPriority && matcherSpecificity(r.matcher_type) === topSpec);
+    const cats = new Set(topTier.map((r) => r.category_id));
+    if (cats.size > 1) {
+      return { matched: false, conflict: true, conflict_rule_ids: topTier.map((r) => r.rule_id) };
+    }
+    return { matched: true, conflict: false, rule: matched[0], conflict_rule_ids: [] };
+  };
+  const sortRules = (list: ClassificationRuleSnapshot[]): ClassificationRuleSnapshot[] =>
+    [...list].sort((a, b) => {
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      const sa = matcherSpecificity(a.matcher_type);
+      const sb = matcherSpecificity(b.matcher_type);
+      if (sa !== sb) return sa - sb;
+      if (a.created_at !== b.created_at) return a.created_at.localeCompare(b.created_at);
+      return a.rule_id.localeCompare(b.rule_id);
+    });
   let previewSeq = 100;
   let previewLogLevel = "INFO";
   const previewLogs: LogEntry[] = [
@@ -581,28 +676,74 @@ export async function installPreviewRuntime(): Promise<void> {
       let template = "generic";
       let label = "通用 CSV 账单";
       let confidence = 0.4;
-      for (let i = 0; i < Math.min(lines.length, 30); i++) {
+      let preambleHint = "";
+      for (let i = 0; i < Math.min(lines.length, 40); i++) {
         const line = (lines[i] ?? "").trim();
         if (!line) continue;
-        if (line.includes("交易时间") && line.includes("交易对方") && line.includes("金额")) {
+        const lower = line.normalize("NFKC").toLowerCase();
+        if (!preambleHint) {
+          if (lower.includes("中国工商银行") || lower.includes("工商银行") || lower.includes("icbc")) preambleHint = "icbc";
+          else if (lower.includes("中国建设银行") || lower.includes("建设银行") || lower.includes("龙卡") || lower.includes("ccb")) preambleHint = "ccb";
+          else if (lower.includes("招商银行") || lower.includes("一卡通") || lower.includes("cmb")) preambleHint = "cmb";
+          else if (lower.includes("中国银行") || lower.includes("长城信用卡") || /\bboc\b/.test(lower)) preambleHint = "boc";
+        }
+        const cols = line.split(",").map((c) => c.normalize("NFKC").trim().replace(/^"|"$/g, ""));
+        if (cols.length < 3) continue;
+        const hasDate = cols.some((c) => ["交易日期", "交易时间", "记账日期", "记账日", "交易日"].some((k) => c.includes(k)));
+        const hasAmt = cols.some((c) => !c.includes("余额") && (c.includes("金额") || c.includes("支出") || c.includes("收入")));
+        const hasDesc = cols.some((c) => ["摘要", "交易对方", "对方户名", "对方账户", "对方账号", "交易场所", "交易描述", "商户"].some((k) => c.includes(k)));
+        if (line.includes("交易时间") && line.includes("交易对方") && (line.includes("金额(元)") || line.includes("支付方式"))) {
           headerIdx = i;
           template = "wechat";
           label = "微信支付账单";
+          confidence = 0.98;
+          break;
+        }
+        if (line.includes("交易时间") && line.includes("交易分类") && line.includes("交易对方")) {
+          headerIdx = i;
+          template = "alipay";
+          label = "支付宝交易流水";
+          confidence = 0.98;
+          break;
+        }
+        if (hasDate && (
+          (cols.some((c) => c.includes("交易场所")) && cols.some((c) => c.includes("摘要"))) ||
+          (cols.some((c) => c.includes("交易金额(收入)") || c.includes("记账金额(收入)")) && cols.some((c) => c.includes("交易金额(支出)") || c.includes("记账金额(支出)"))) ||
+          (preambleHint === "icbc" && hasAmt && hasDesc)
+        )) {
+          headerIdx = i;
+          template = "icbc";
+          label = "中国工商银行账单";
           confidence = 0.96;
           break;
         }
-        if (line.includes("交易时间") && (line.includes("商品说明") || line.includes("商家订单号"))) {
+        if (hasDate && (
+          cols.some((c) => c.includes("交易地点/附言") || c.includes("对方账号与户名")) ||
+          (cols.includes("币别") && cols.includes("钞汇") && hasAmt) ||
+          (preambleHint === "ccb" && hasAmt && hasDesc)
+        )) {
           headerIdx = i;
-          template = "alipay";
-          label = "支付宝账单";
-          confidence = 0.95;
+          template = "ccb";
+          label = "中国建设银行账单";
+          confidence = 0.96;
           break;
         }
-        if (line.includes("记账日期") && line.includes("交易摘要")) {
+        if (hasDate && (
+          cols.some((c) => c.includes("业务摘要") || c.includes("对方账户名称") || c.includes("交易渠道/场所")) ||
+          (cols.includes("收入金额") && cols.includes("支出金额") && cols.includes("余额")) ||
+          (preambleHint === "boc" && hasAmt && hasDesc)
+        )) {
+          headerIdx = i;
+          template = "boc";
+          label = "中国银行账单";
+          confidence = 0.96;
+          break;
+        }
+        if (((line.includes("记账日期") || line.includes("交易日") || line.includes("记账日")) && (line.includes("交易摘要") || line.includes("交易描述"))) || (preambleHint === "cmb" && hasDate && hasAmt && hasDesc)) {
           headerIdx = i;
           template = "cmb";
           label = "招商银行账单";
-          confidence = 0.93;
+          confidence = 0.95;
           break;
         }
       }
@@ -611,19 +752,34 @@ export async function installPreviewRuntime(): Promise<void> {
         if (headerIdx < 0) headerIdx = 0;
       }
       const headerLine = lines[headerIdx] ?? "";
-      const cols = headerLine.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
-      const pick = (...aliases: string[]) => cols.find((c) => aliases.some((a) => c.includes(a))) ?? "";
+      const cols = headerLine.split(",").map((c) => c.normalize("NFKC").trim().replace(/^"|"$/g, ""));
+      const usedCols = new Set<string>();
+      const pick = (exclude: string[], ...aliases: string[]) => {
+        for (const a of aliases) {
+          const exact = cols.find((c) => c && !usedCols.has(c) && !exclude.some((ex) => c.includes(ex)) && c.toLowerCase() === a.toLowerCase());
+          if (exact) {
+            usedCols.add(exact);
+            return exact;
+          }
+          const partial = cols.find((c) => c && !usedCols.has(c) && !exclude.some((ex) => c.includes(ex)) && c.toLowerCase().includes(a.toLowerCase()));
+          if (partial) {
+            usedCols.add(partial);
+            return partial;
+          }
+        }
+        return "";
+      };
       const suggested_mapping = {
         ...emptyMap,
-        date: pick("交易时间", "记账日期", "交易日期", "日期", "date"),
-        amount: pick("金额(元)", "金额（元）", "交易金额", "支出", "金额", "amount"),
-        merchant: pick("交易对方", "商品说明", "交易摘要", "商户名称", "商户", "merchant"),
-        direction: pick("收/支", "收支", "交易类型", "direction"),
-        note: pick("商品", "交易摘要", "备注", "note"),
-        account: pick("支付方式", "收/付款方式", "账户", "account"),
-        status: pick("当前状态", "交易状态", "状态", "status"),
-        external_ref: pick("交易单号", "交易号", "商户单号", "商家订单号", "流水号", "external_ref"),
-        currency: pick("币种", "currency"),
+        date: pick([], "交易日期", "交易时间", "交易日", "记账日期", "记账日", "日期", "date", "时间"),
+        amount: pick(["余额", "收入"], "金额(元)", "人民币金额", "交易金额(支出)", "记账金额(支出)", "交易金额", "记账金额", "支出金额", "金额", "amount", "支出"),
+        merchant: pick(["卡号", "余额"], "交易对方", "对方账户名称", "对方账号与户名", "对方户名", "商户名称", "商户", "merchant", "交易描述", "交易场所", "交易摘要", "业务摘要", "摘要"),
+        direction: pick([], "收/支", "借/贷", "方向", "direction", "交易类型"),
+        currency: pick([], "交易币种", "记账币种", "币种", "币别", "currency"),
+        account: pick(["余额", "对方"], "支付方式", "收/付款方式", "卡号末四位", "卡号后四位", "交易卡号", "账户", "卡号", "account"),
+        external_ref: pick([], "交易单号", "交易订单号", "交易流水号", "流水号", "external_ref"),
+        status: pick([], "当前状态", "交易状态", "状态", "status"),
+        note: pick([], "商品说明", "商品", "交易地点/附言", "附言", "备注", "说明", "交易渠道/场所", "交易场所", "交易摘要", "业务摘要", "摘要", "note"),
       };
       const cleaned_csv = lines.slice(headerIdx).join("\n");
       const res: CSVDetectionResult = {
@@ -756,6 +912,311 @@ export async function installPreviewRuntime(): Promise<void> {
         });
       }
       return series;
+    },
+    "Rules.ListRules": ([rawQuery]) => {
+      const q = (rawQuery ?? {}) as ListClassificationRulesQuery;
+      const mt = (q.matcher_type ?? "").trim();
+      if (mt && mt !== "all" && !VALID_MATCHERS.has(mt)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${mt}`);
+      }
+      const cid = (q.category_id ?? "").trim();
+      const filtered = sortRules(ruleState[dataset]).filter((r) => {
+        if (!q.include_disabled && !r.enabled) return false;
+        if (mt && mt !== "all" && r.matcher_type !== mt) return false;
+        if (cid && r.category_id !== cid) return false;
+        return true;
+      });
+      const limit = q.limit && q.limit > 0 ? q.limit : 200;
+      return { items: filtered.slice(0, limit), total: filtered.length };
+    },
+    "Rules.CreateRule": ([rawReq]) => {
+      const req = (rawReq ?? {}) as ClassificationRuleWriteRequest;
+      const key = (req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: idempotency_key 必填");
+      const cacheKey = `create:${key}`;
+      const cached = ruleIdempotency[dataset].get(cacheKey) as ClassificationRuleWriteResult | undefined;
+      if (cached) return { ...cached, idempotent_replay: true };
+
+      const matcherType = (req.matcher_type ?? "").trim();
+      if (!VALID_MATCHERS.has(matcherType)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${matcherType}`);
+      }
+      const matcherValue = normalizeMatcherValue(matcherType, req.matcher_value ?? "");
+      if (!matcherValue) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: matcher_value 不能为空");
+      }
+      const categoryId = (req.category_id ?? "").trim();
+      if (!categoryId) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: category_id 必填");
+      }
+      const priority = req.priority ?? 100;
+      if (priority < 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: priority 不能为负数");
+      }
+      const now = new Date().toISOString();
+      const seq = ++previewSeq;
+      const ruleId = `rule_prev_${seq}`;
+      const snap: ClassificationRuleSnapshot = {
+        rule_id: ruleId,
+        matcher_type: matcherType,
+        matcher_value: matcherValue,
+        category_id: categoryId,
+        category_name: PREVIEW_CATEGORY_NAMES[categoryId] ?? categoryId,
+        category_kind: "expense",
+        priority,
+        enabled: req.enabled ?? true,
+        confirmed_count: 0,
+        created_by: req.created_by === "system" ? "system" : "user",
+        revision: 1,
+        created_at: now,
+        updated_at: now,
+      };
+      ruleState[dataset].push(snap);
+      const res: ClassificationRuleWriteResult = {
+        rule_id: ruleId,
+        revision: 1,
+        audit_id: `aud_prev_rule_${seq}`,
+        after_hash: `sha256:prev_rule_${seq}`,
+        event_hash: `sha256:prev_ev_${seq}`,
+        change_id: `chg_prev_rule_${seq}`,
+        change_seq: seq,
+        occurred_at: now,
+        idempotent_replay: false,
+        rule: snap,
+      };
+      ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
+    },
+    "Rules.UpdateRule": ([rawRuleId, rawReq]) => {
+      const ruleId = String(rawRuleId ?? "").trim();
+      const req = (rawReq ?? {}) as ClassificationRuleWriteRequest;
+      const key = (req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: idempotency_key 必填");
+      const cacheKey = `update:${ruleId}:${key}`;
+      const cached = ruleIdempotency[dataset].get(cacheKey) as ClassificationRuleWriteResult | undefined;
+      if (cached) return { ...cached, idempotent_replay: true };
+
+      if (!req.expected_revision || req.expected_revision <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: expected_revision 必须为正整数");
+      }
+      const idx = ruleState[dataset].findIndex((r) => r.rule_id === ruleId);
+      const cur = idx >= 0 ? ruleState[dataset][idx] : undefined;
+      if (!cur) throw new Error(`YUNSHU_NOT_FOUND: 找不到归类规则 ${ruleId}`);
+      if (cur.revision !== req.expected_revision) {
+        throw new Error(`YUNSHU_REVISION_CONFLICT: 期望 revision=${req.expected_revision}，当前 revision=${cur.revision}`);
+      }
+      const nextType = (req.matcher_type ?? "").trim() || cur.matcher_type;
+      if (!VALID_MATCHERS.has(nextType)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${nextType}`);
+      }
+      const nextValue = normalizeMatcherValue(nextType, req.matcher_value ?? cur.matcher_value);
+      if (!nextValue) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: matcher_value 不能为空");
+      }
+      const nextCat = (req.category_id ?? "").trim() || cur.category_id;
+      const nextPriority = req.priority ?? cur.priority;
+      if (nextPriority < 0) throw new Error("YUNSHU_INVALID_ARGUMENT: priority 不能为负数");
+      const now = new Date().toISOString();
+      const next: ClassificationRuleSnapshot = {
+        ...cur,
+        matcher_type: nextType,
+        matcher_value: nextValue,
+        category_id: nextCat,
+        category_name: PREVIEW_CATEGORY_NAMES[nextCat] ?? nextCat,
+        priority: nextPriority,
+        enabled: req.enabled ?? cur.enabled,
+        revision: cur.revision + 1,
+        updated_at: now,
+      };
+      ruleState[dataset][idx] = next;
+      const seq = ++previewSeq;
+      const res: ClassificationRuleWriteResult = {
+        rule_id: ruleId,
+        revision: next.revision,
+        audit_id: `aud_prev_rule_${seq}`,
+        before_hash: `sha256:prev_rule_before_${seq}`,
+        after_hash: `sha256:prev_rule_${seq}`,
+        event_hash: `sha256:prev_ev_${seq}`,
+        change_id: `chg_prev_rule_${seq}`,
+        change_seq: seq,
+        occurred_at: now,
+        idempotent_replay: false,
+        rule: next,
+      };
+      ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
+    },
+    "Rules.PreviewRule": ([rawReq]) => {
+      const req = (rawReq ?? {}) as ClassificationRulePreviewRequest;
+      const ruleId = (req.rule_id ?? "").trim();
+      const existing = ruleId ? ruleState[dataset].find((r) => r.rule_id === ruleId) : undefined;
+      if (ruleId && !existing) {
+        throw new Error(`YUNSHU_NOT_FOUND: 找不到归类规则 ${ruleId}`);
+      }
+      const matcherType = (req.matcher_type ?? "").trim() || existing?.matcher_type || "";
+      if (!VALID_MATCHERS.has(matcherType)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${matcherType}`);
+      }
+      const matcherValue = normalizeMatcherValue(matcherType, req.matcher_value ?? existing?.matcher_value ?? "");
+      if (!matcherValue) throw new Error("YUNSHU_INVALID_ARGUMENT: matcher_value 不能为空");
+      const categoryId = (req.category_id ?? "").trim() || existing?.category_id || "";
+      if (!categoryId) throw new Error("YUNSHU_INVALID_ARGUMENT: category_id 必填");
+      const priority = req.priority ?? existing?.priority ?? 100;
+      if (priority < 0) throw new Error("YUNSHU_INVALID_ARGUMENT: priority 不能为负数");
+
+      const candidate: ClassificationRuleSnapshot = {
+        rule_id: ruleId || "rule_preview_draft",
+        matcher_type: matcherType,
+        matcher_value: matcherValue,
+        category_id: categoryId,
+        category_name: PREVIEW_CATEGORY_NAMES[categoryId] ?? categoryId,
+        category_kind: "expense",
+        priority,
+        enabled: true,
+        confirmed_count: existing?.confirmed_count ?? 0,
+        created_by: existing?.created_by ?? "user",
+        revision: existing?.revision ?? 1,
+        created_at: existing?.created_at ?? new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      const evalRules = ruleState[dataset]
+        .filter((r) => r.enabled && r.rule_id !== candidate.rule_id)
+        .concat([candidate]);
+      const conflictPeerIds = new Set<string>();
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const rows = entriesPage?.rows ?? [];
+      let matchedTotal = 0;
+      let pendingRewrite = 0;
+      let conflictEntryCount = 0;
+      const samples: ClassificationRulePreviewSample[] = [];
+      for (const row of rows) {
+        const sourceId = `src_${dataset}`;
+        if (!ruleMatchesRow(candidate, row.merchant_name, sourceId)) continue;
+        matchedTotal += 1;
+        const m = matchPreviewRules(evalRules, row.merchant_name, sourceId);
+        if (m.conflict) {
+          conflictEntryCount += 1;
+          for (const cid of m.conflict_rule_ids) {
+            if (cid !== candidate.rule_id) conflictPeerIds.add(cid);
+          }
+        }
+        const uncategorized = !row.category_id || row.category_id === "uncategorized";
+        const eligible = row.status !== "excluded" && (row.status === "pending" || uncategorized) && row.category_id !== candidate.category_id;
+        const willRewrite = eligible && !m.conflict && m.matched && m.rule?.rule_id === candidate.rule_id;
+        if (willRewrite) pendingRewrite += 1;
+        if (samples.length < 8) {
+          samples.push({
+            entry_id: row.entry_id,
+            business_date: row.business_date,
+            merchant_name: row.merchant_name ?? "",
+            source_id: sourceId,
+            amount_minor: row.amount_minor,
+            currency: row.currency,
+            direction: row.direction,
+            status: row.status,
+            current_category_id: row.category_id,
+            current_category_name: row.category_name || "未归类",
+            target_category_id: candidate.category_id,
+            will_rewrite: willRewrite,
+            conflict: m.conflict,
+            conflict_rule_ids: m.conflict_rule_ids.length > 0 ? m.conflict_rule_ids : undefined,
+          });
+        }
+      }
+      const conflictRules: ClassificationRuleConflictPeer[] = [...conflictPeerIds]
+        .map((id) => ruleState[dataset].find((r) => r.rule_id === id))
+        .filter((r): r is ClassificationRuleSnapshot => Boolean(r))
+        .map((r) => ({
+          rule_id: r.rule_id,
+          matcher_type: r.matcher_type,
+          matcher_value: r.matcher_value,
+          category_id: r.category_id,
+          category_name: r.category_name,
+          priority: r.priority,
+        }));
+      const res: ClassificationRulePreviewResult = {
+        rule_id: ruleId || undefined,
+        matcher_type: candidate.matcher_type,
+        matcher_value: candidate.matcher_value,
+        category_id: candidate.category_id,
+        category_name: candidate.category_name,
+        priority: candidate.priority,
+        matched_total: matchedTotal,
+        pending_rewrite: pendingRewrite,
+        conflict_entry_count: conflictEntryCount,
+        conflict_rules: conflictRules,
+        samples,
+      };
+      return res;
+    },
+    "Rules.ApplyRule": ([rawRuleId, rawReq]) => {
+      const ruleId = String(rawRuleId ?? "").trim();
+      const req = (rawReq ?? {}) as ClassificationRuleApplyRequest;
+      const key = (req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: idempotency_key 必填");
+      const cacheKey = `apply:${ruleId}:${key}`;
+      const cached = ruleIdempotency[dataset].get(cacheKey) as ClassificationRuleApplyResult | undefined;
+      if (cached) return { ...cached, idempotent_replay: true };
+
+      const idx = ruleState[dataset].findIndex((r) => r.rule_id === ruleId);
+      const cur = idx >= 0 ? ruleState[dataset][idx] : undefined;
+      if (!cur) throw new Error(`YUNSHU_NOT_FOUND: 找不到归类规则 ${ruleId}`);
+      if (!cur.enabled) throw new Error(`YUNSHU_INVALID_ARGUMENT: 规则 ${ruleId} 已禁用`);
+      if (req.expected_revision && cur.revision !== req.expected_revision) {
+        throw new Error(`YUNSHU_REVISION_CONFLICT: 期望 revision=${req.expected_revision}，当前 revision=${cur.revision}`);
+      }
+
+      const enabledRules = ruleState[dataset].filter((r) => r.enabled);
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const rows = entriesPage?.rows ?? [];
+      const updatedEntryIds: string[] = [];
+      const conflictEntryIds: string[] = [];
+      const auditIds: string[] = [];
+      const changeIds: string[] = [];
+      for (const row of rows) {
+        const sourceId = `src_${dataset}`;
+        if (!ruleMatchesRow(cur, row.merchant_name, sourceId)) continue;
+        const uncategorized = !row.category_id || row.category_id === "uncategorized";
+        if (row.status === "excluded" || (row.status !== "pending" && !uncategorized) || row.category_id === cur.category_id) {
+          continue;
+        }
+        const m = matchPreviewRules(enabledRules, row.merchant_name, sourceId);
+        if (m.conflict) {
+          conflictEntryIds.push(row.entry_id);
+          continue;
+        }
+        if (!m.matched || m.rule?.rule_id !== ruleId) continue;
+        row.category_id = cur.category_id;
+        row.category_name = cur.category_name;
+        row.revision += 1;
+        const seq = ++previewSeq;
+        updatedEntryIds.push(row.entry_id);
+        auditIds.push(`aud_prev_apply_${seq}`);
+        changeIds.push(`chg_prev_apply_${seq}`);
+      }
+      const now = new Date().toISOString();
+      const updatedRule: ClassificationRuleSnapshot = {
+        ...cur,
+        confirmed_count: cur.confirmed_count + updatedEntryIds.length,
+        updated_at: updatedEntryIds.length > 0 ? now : cur.updated_at,
+      };
+      ruleState[dataset][idx] = updatedRule;
+      const res: ClassificationRuleApplyResult = {
+        rule_id: ruleId,
+        category_id: cur.category_id,
+        updated_count: updatedEntryIds.length,
+        skipped_conflict: conflictEntryIds.length,
+        updated_entry_ids: updatedEntryIds,
+        conflict_entry_ids: conflictEntryIds,
+        audit_ids: auditIds,
+        change_ids: changeIds,
+        confirmed_count: updatedRule.confirmed_count,
+        occurred_at: now,
+        idempotent_replay: false,
+        rule: updatedRule,
+      };
+      ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
     },
   };
   const callWith = (method: string, args: unknown[]) =>
