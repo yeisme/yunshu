@@ -3,6 +3,7 @@ import { money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
+  ChartHoverTooltip,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
@@ -38,10 +39,14 @@ const CLASSES: { key: keyof NetWorthPoint; label: string; note: string }[] = [
 export function AllocationCompare({
   series,
   unit = "元",
+  highlightedClass = null,
+  onHoverClass,
   onPointSelect,
 }: {
   series: NetWorthPoint[];
   unit?: string;
+  highlightedClass?: keyof NetWorthPoint | null;
+  onHoverClass?: (key: keyof NetWorthPoint | null) => void;
   onPointSelect?: ChartPointSelectHandler<AllocationCompareItem>;
 }) {
   const theme = useAccessibleChartTheme();
@@ -144,51 +149,58 @@ export function AllocationCompare({
       <ul className="flex flex-col gap-2">
         {vals.map((v, idx) => (
           <li key={v.key}>
-            <button
-              type="button"
-              onClick={() => drill.triggerAt(idx, buildPayload(v))}
-              aria-label={`${v.label}（${v.note}），现在 ${money(v.now, "CNY", { whole: true })}，12 个月前 ${money(v.then, "CNY", { whole: true })}，查看明细`}
-              className={cn(
-                "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                compact ? "grid-cols-[4.5rem_1fr_auto]" : "grid-cols-[5.5rem_1fr_auto]",
-                // 窄屏（< md）：类别 | 金额与变化 两列，条形用 order 挪到第二行并通栏
-                "max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-2",
-              )}
-            >
-              <span className="flex min-w-0 flex-col">
-                <span className="truncate text-sm font-medium">{v.label}</span>
-                <span className="truncate text-[11px] text-muted-foreground" title={v.note}>
-                  {v.note}
+            <ChartHoverTooltip content={`现在 ${money(v.now)} · 12 个月前 ${money(v.then)}`}>
+              <button
+                type="button"
+                onMouseEnter={() => onHoverClass?.(v.key)}
+                onMouseLeave={() => onHoverClass?.(null)}
+                onFocus={() => onHoverClass?.(v.key)}
+                onBlur={() => onHoverClass?.(null)}
+                onClick={() => drill.triggerAt(idx, buildPayload(v))}
+                aria-label={`${v.label}（${v.note}），现在 ${money(v.now, "CNY", { whole: true })}，12 个月前 ${money(v.then, "CNY", { whole: true })}，查看明细`}
+                className={cn(
+                  "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  highlightedClass === v.key && "bg-muted/60 ring-1 ring-primary/40",
+                  compact ? "grid-cols-[4.5rem_1fr_auto]" : "grid-cols-[5.5rem_1fr_auto]",
+                  // 窄屏（< md）：类别 | 金额与变化 两列，条形用 order 挪到第二行并通栏
+                  "max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-2",
+                )}
+              >
+                <span className="flex min-w-0 flex-col">
+                  <span className="truncate text-sm font-medium">{v.label}</span>
+                  <span className="truncate text-[11px] text-muted-foreground">
+                    {v.note}
+                  </span>
                 </span>
-              </span>
-              <span className="flex flex-col gap-1 max-md:order-last max-md:col-span-2" title={`现在 ${money(v.now)} · 12 个月前 ${money(v.then)}`}>
-                <span
-                  className="h-2.5 rounded-full"
-                  style={{
-                    width: `${Math.max(1.5, (v.now / maxScaledMinor) * 100)}%`,
-                    backgroundColor: theme.series3Safe,
-                  }}
-                />
-                <span
-                  className="h-1 rounded-full"
-                  style={{
-                    width: `${Math.max(v.then ? 1.5 : 0, (v.then / maxScaledMinor) * 100)}%`,
-                    backgroundColor: theme.series2Safe,
-                  }}
-                />
-              </span>
-              <span className="flex min-w-24 flex-col items-end">
-                <span className="num text-sm font-medium">{money(v.now, "CNY", { whole: true })}</span>
-                <span
-                  className={cn(
-                    "num text-[11px] whitespace-nowrap",
-                    v.delta > 0 ? "text-positive" : v.delta < 0 ? "text-negative" : "text-muted-foreground",
-                  )}
-                >
-                  {v.delta === 0 ? "持平" : money(v.delta, "CNY", { whole: true, sign: true })} · {percent(v.shareThen, 0)}→{percent(v.shareNow, 0)}
+                <span className="flex flex-col gap-1 max-md:order-last max-md:col-span-2">
+                  <span
+                    className="h-2.5 rounded-full"
+                    style={{
+                      width: `${Math.max(1.5, (v.now / maxScaledMinor) * 100)}%`,
+                      backgroundColor: theme.series3Safe,
+                    }}
+                  />
+                  <span
+                    className="h-1 rounded-full"
+                    style={{
+                      width: `${Math.max(v.then ? 1.5 : 0, (v.then / maxScaledMinor) * 100)}%`,
+                      backgroundColor: theme.series2Safe,
+                    }}
+                  />
                 </span>
-              </span>
-            </button>
+                <span className="flex min-w-24 flex-col items-end">
+                  <span className="num text-sm font-medium">{money(v.now, "CNY", { whole: true })}</span>
+                  <span
+                    className={cn(
+                      "num text-[11px] whitespace-nowrap",
+                      v.delta > 0 ? "text-positive" : v.delta < 0 ? "text-negative" : "text-muted-foreground",
+                    )}
+                  >
+                    {v.delta === 0 ? "持平" : money(v.delta, "CNY", { whole: true, sign: true })} · {percent(v.shareThen, 0)}→{percent(v.shareNow, 0)}
+                  </span>
+                </span>
+              </button>
+            </ChartHoverTooltip>
           </li>
         ))}
       </ul>

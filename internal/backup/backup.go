@@ -12,11 +12,14 @@ import (
 	"fmt"
 	"hash"
 	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"sort"
 	"strings"
 	"time"
+
+	"yunshu/internal/obs"
 )
 
 const (
@@ -176,6 +179,13 @@ func (m *Manager) Create(ctx context.Context, input io.Reader, opts CreateOption
 			return manifest, fmt.Errorf("backup published at %s; retention: %w", backupID, err)
 		}
 	}
+	obs.Default().Logger("backup").Info("backup_created",
+		slog.String("event", "backup_created"),
+		slog.String("backup_id", backupID),
+		slog.String("kind", kind),
+		slog.Int("chunk_count", len(manifest.Chunks)),
+		slog.Int64("plaintext_bytes", manifest.PlaintextBytes),
+	)
 	return manifest, nil
 }
 
@@ -344,8 +354,18 @@ func (m *Manager) Verify(ctx context.Context, id, mnemonic string) error {
 		}
 	}
 	if key != nil && (plainBytes != manifest.PlaintextBytes || fmt.Sprintf("%x", hash.Sum(nil)) != manifest.PlaintextSHA256) {
+		obs.Default().Logger("backup").Error("backup_verify_failed",
+			slog.String("event", "backup_verify_failed"),
+			slog.String("backup_id", manifest.BackupID),
+		)
 		return errors.New("backup plaintext checksum mismatch")
 	}
+	obs.Default().Logger("backup").Info("backup_verified",
+		slog.String("event", "backup_verified"),
+		slog.String("backup_id", manifest.BackupID),
+		slog.Bool("plaintext_checked", key != nil),
+		slog.Int("chunk_count", len(manifest.Chunks)),
+	)
 	return nil
 }
 
@@ -408,8 +428,18 @@ func (m *Manager) Restore(ctx context.Context, id, mnemonic string, dst io.Write
 		written += int64(len(plain))
 	}
 	if written != manifest.PlaintextBytes || fmt.Sprintf("%x", hash.Sum(nil)) != manifest.PlaintextSHA256 {
+		obs.Default().Logger("backup").Error("backup_restore_failed",
+			slog.String("event", "backup_restore_failed"),
+			slog.String("backup_id", manifest.BackupID),
+		)
 		return Manifest{}, errors.New("backup plaintext checksum mismatch")
 	}
+	obs.Default().Logger("backup").Info("backup_restored",
+		slog.String("event", "backup_restored"),
+		slog.String("backup_id", manifest.BackupID),
+		slog.Int("chunk_count", len(manifest.Chunks)),
+		slog.Int64("plaintext_bytes", written),
+	)
 	return manifest, nil
 }
 

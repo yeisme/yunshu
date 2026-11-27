@@ -5,7 +5,7 @@ import (
 	cryptoSha256 "crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
 	"runtime"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"yunshu/internal/importsvc"
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 )
 
 type ConfirmationTicket struct {
@@ -52,7 +53,11 @@ func logCall(method string) {
 	mu.RLock()
 	key := current
 	mu.RUnlock()
-	log.Printf("bound call %s (dataset=%s)", method, key)
+	obs.Default().Logger("runtime").Debug("bound_call",
+		slog.String("event", "bound_call"),
+		slog.String("method", method),
+		slog.String("dataset", key),
+	)
 }
 
 type envelopeWorkspace struct{}

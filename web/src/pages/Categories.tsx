@@ -48,6 +48,7 @@ import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { CashFlowSankeyChart } from "@/components/yunshu/charts/CashFlowSankeyChart";
 import {
   EntryDetailDrawer,
   EntryFormDialog,
@@ -743,6 +744,22 @@ export default function CategoriesPage() {
               <CategoryMerchantConcentrationChart
                 suite={suite}
                 onSelectCategory={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+          </div>
+
+          {/* 第四排通栏（独立 div 包裹防止卡片墙）：资金流向桑基图 */}
+          <div className="grid gap-4">
+            <Section
+              title="资金流向（来源 → 账户 → 支出分类）"
+              icon={Layers}
+              description="仅汇总已确认账目流向；当所选区间无收入记录时，诚实展示「账户 → 支出分类」去向，不编造收入"
+            >
+              <CashFlowSankeyChart
+                entries={allRows.filter(
+                  (r) => (!suite.from || r.business_date >= suite.from) && (!suite.to || r.business_date <= suite.to),
+                )}
+                onSelectCategoryId={(cid) => setDrillCategoryId(cid)}
               />
             </Section>
           </div>

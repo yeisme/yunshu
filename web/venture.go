@@ -122,3 +122,30 @@ func (Ventures) VenturePnLAll(from, to string) (planning.VenturePnLSummary, erro
 	}
 	return svc.VenturePnLAll(from, to)
 }
+
+// VentureMonthlyPnL returns a trailing monthly P&L + cumulative net + persisted output series.
+func (Ventures) VentureMonthlyPnL(ventureID string, months int, anchorMonth string) ([]planning.VentureMonthlyPoint, error) {
+	svc, err := ventureService()
+	if err != nil {
+		return nil, err
+	}
+	return svc.VentureMonthlyPnL(ventureID, months, anchorMonth)
+}
+
+// SetMonthlyOutput persists monthly output counts for one venture and calendar month.
+func (Ventures) SetMonthlyOutput(ventureID, month string, outputCount int, unitLabel, note string) (planning.VentureMonthlyOutput, error) {
+	svc, err := ventureService()
+	if err != nil {
+		return planning.VentureMonthlyOutput{}, err
+	}
+	return svc.SetMonthlyOutput(ventureID, month, outputCount, unitLabel, note)
+}
+
+// ListMonthlyOutputs returns persisted monthly output records for one venture.
+func (Ventures) ListMonthlyOutputs(ventureID string) ([]planning.VentureMonthlyOutput, error) {
+	svc, err := ventureService()
+	if err != nil {
+		return nil, err
+	}
+	return svc.ListMonthlyOutputs(ventureID)
+}

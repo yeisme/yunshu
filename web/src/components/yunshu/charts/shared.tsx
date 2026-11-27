@@ -1,4 +1,6 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import { ChevronLeft, ChevronRight } from "lucide-react";
+import { Tooltip } from "radix-ui";
 import {
   ChartDetailSheet,
   type ChartDrilldownPayload,
@@ -620,6 +622,16 @@ export function useChartDrilldown<T>(
       open={sheetPayload != null}
       onClose={() => setSheetPayload(null)}
       payload={sheetPayload}
+      navigation={
+        count > 1
+          ? {
+              index: clampedIndex,
+              total: count,
+              onPrev: () => triggerAt(Math.max(0, clampedIndex - 1)),
+              onNext: () => triggerAt(Math.min(count - 1, clampedIndex + 1)),
+            }
+          : undefined
+      }
     />
   ) : null;
 
@@ -632,4 +644,162 @@ export function useChartDrilldown<T>(
     containerProps,
     sheetElement,
   };
+}
+
+// ---- 6. 交互图例、键盘焦点栏与 Radix Tooltip ----
+
+export interface LegendSeriesItem {
+  key: string;
+  label: string;
+  /** CSS color variable or token, e.g. "var(--series-accent)" (never raw hex in TSX) */
+  color: string;
+  dashed?: boolean;
+}
+
+/** 可点击、可键盘切换的图表系列图例（aria-pressed 清晰表达显隐状态）。 */
+export function ChartInteractiveLegend({
+  items,
+  hiddenKeys,
+  onToggle,
+  className,
+}: {
+  items: readonly LegendSeriesItem[];
+  hiddenKeys: ReadonlySet<string>;
+  onToggle: (key: string) => void;
+  className?: string;
+}) {
+  return (
+    <div className={cn("flex flex-wrap items-center gap-1.5", className)} role="group" aria-label="图表系列显隐切换">
+      {items.map((item) => {
+        const hidden = hiddenKeys.has(item.key);
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-pressed={!hidden}
+            onClick={() => onToggle(item.key)}
+            className={cn(
+              "inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              hidden
+                ? "border-border/60 bg-muted/30 text-muted-foreground line-through opacity-65 hover:opacity-90"
+                : "border-border bg-card text-foreground hover:bg-muted/50",
+            )}
+          >
+            {item.dashed ? (
+              <span
+                className="inline-block h-0.5 w-3 border-t-2 border-dashed"
+                style={{ borderColor: item.color }}
+                aria-hidden="true"
+              />
+            ) : (
+              <span
+                className="inline-block size-2 rounded-full"
+                style={{ backgroundColor: item.color }}
+                aria-hidden="true"
+              />
+            )}
+            <span>{item.label}</span>
+          </button>
+        );
+      })}
+    </div>
+  );
+}
+
+/** 键盘焦点与相邻点快速步进条，展示当前选中数据点并支持 ←/→ 与查看详情。 */
+export function ChartFocusBar({
+  label,
+  value,
+  hint = "方向键切换 · 回车看明细",
+  index,
+  total,
+  onPrev,
+  onNext,
+  onInspect,
+  className,
+}: {
+  label: string;
+  value?: string;
+  hint?: string;
+  index?: number;
+  total?: number;
+  onPrev?: () => void;
+  onNext?: () => void;
+  onInspect?: () => void;
+  className?: string;
+}) {
+  return (
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-muted/20 px-2.5 py-1 text-xs",
+        className,
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        <span className="truncate font-medium text-foreground">{label}</span>
+        {value && <span className="num shrink-0 font-semibold text-foreground">{value}</span>}
+        <span className="hidden text-[11px] text-muted-foreground sm:inline">· {hint}</span>
+      </div>
+      <div className="flex shrink-0 items-center gap-1">
+        {onPrev && onNext && index != null && total != null && total > 1 && (
+          <>
+            <button
+              type="button"
+              disabled={index <= 0}
+              onClick={onPrev}
+              aria-label="上一个数据点"
+              className="grid size-6 place-items-center rounded border border-border bg-card text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+            >
+              <ChevronLeft className="size-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              disabled={index >= total - 1}
+              onClick={onNext}
+              aria-label="下一个数据点"
+              className="grid size-6 place-items-center rounded border border-border bg-card text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+            >
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            </button>
+          </>
+        )}
+        {onInspect && (
+          <button
+            type="button"
+            onClick={onInspect}
+            className="h-6 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+          >
+            明细
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** 基于 Radix Tooltip 的统一图表悬浮提示（替代浏览器原生 title 属性）。 */
+export function ChartHoverTooltip({
+  content,
+  children,
+}: {
+  content: ReactNode;
+  children: ReactNode;
+}) {
+  return (
+    <Tooltip.Provider delayDuration={180}>
+      <Tooltip.Root>
+        <Tooltip.Trigger asChild>{children}</Tooltip.Trigger>
+        <Tooltip.Portal>
+          <Tooltip.Content
+            side="top"
+            sideOffset={6}
+            className="z-50 max-w-64 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm"
+          >
+            {content}
+            <Tooltip.Arrow className="fill-popover" />
+          </Tooltip.Content>
+        </Tooltip.Portal>
+      </Tooltip.Root>
+    </Tooltip.Provider>
+  );
 }

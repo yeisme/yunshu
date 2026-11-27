@@ -4,19 +4,35 @@
 import { isMyGo } from "mygo-runtime";
 import { Workspace } from "@/mygo";
 import type {
+  AuditChainReport,
+  AuditEntry,
+  AuditListQuery,
   BalanceSheetScreen,
+  ClientLogEvent,
   CoordinateInput,
   CreateVentureInput,
+  CSVDetectionResult,
+  DiagnosticsStatus,
   EntriesPage,
   GoalsScreen,
+  ImportDraft,
+  ImportPairSuggestion,
   LinkSubjectInput,
+  LogEntry,
+  LogFilter,
+  MtdExpense,
+  PendingQueue,
+  PersonalBrief,
   ShockInput,
   TodayScreen,
   UpdateVentureInput,
   VentureLinkItem,
   VentureLinkRecord,
+  VentureMonthlyOutput,
+  VentureMonthlyPoint,
   VenturePnL,
   VentureRecord,
+  WorkspaceInfo,
 } from "@/mygo";
 import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
@@ -97,11 +113,24 @@ export async function installPreviewRuntime(): Promise<void> {
       error: null,
     };
   };
-  const ventureState: Record<Dataset, { records: VentureRecord[]; links: VentureLinkRecord[] }> = {
-    real: { records: [], links: [] },
-    demo: { records: [], links: [] },
+  const ventureState: Record<
+    Dataset,
+    { records: VentureRecord[]; links: VentureLinkRecord[]; outputs: Record<string, VentureMonthlyOutput[]> }
+  > = {
+    real: { records: [], links: [], outputs: {} },
+    demo: { records: [], links: [], outputs: {} },
   };
   let previewSeq = 100;
+  let previewLogLevel = "INFO";
+  const previewLogs: LogEntry[] = [
+    {
+      ts: "2026-11-30T08:00:00+08:00",
+      level: "INFO",
+      component: "runtime",
+      event: "preview_ready",
+      msg: "浏览器预览运行时已挂载（回放 Go 快照）",
+    },
+  ];
 
   const computePreviewVenturePnL = (
     v: VentureRecord,
@@ -403,6 +432,330 @@ export async function installPreviewRuntime(): Promise<void> {
         venture_count: items.length,
         items,
       };
+    },
+    "Audit.ListEvents": ([query]) => {
+      const q = (query ?? {}) as AuditListQuery;
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const sampleRows = (entriesPage?.rows ?? []).slice(0, 12);
+      const demoEvents: AuditEntry[] = sampleRows.map((r, idx) => ({
+        audit_id: `aud_prev_${String(sampleRows.length - idx).padStart(4, "0")}`,
+        trace_id: `trace_prev_${r.entry_id}`,
+        actor_id: "local-user",
+        actor_type: "user",
+        entrypoint: idx % 4 === 1 ? "import" : "webview",
+        action: r.status === "confirmed" ? "entry.confirm" : r.status === "excluded" ? "entry.void" : "entry.record",
+        permission_used: r.status === "confirmed" ? "C" : "D",
+        resource_refs: [r.entry_id],
+        evidence_refs: r.source_ref_count > 0 ? [`src_${r.entry_id.slice(-6)}`] : [],
+        expected_revision: Math.max(1, r.revision),
+        before_hash: `sha256:prev_${r.entry_id.slice(-8)}`,
+        after_hash: `sha256:next_${r.entry_id.slice(-8)}`,
+        prev_event_hash: idx === sampleRows.length - 1 ? "" : `sha256:chain_${idx + 1}`,
+        event_hash: `sha256:chain_${idx}`,
+        occurred_at: r.occurred_at,
+      }));
+      const ep = (q.entrypoint ?? "").trim().toLowerCase();
+      const ap = (q.action_prefix ?? "").trim().toLowerCase();
+      const kw = (q.keyword ?? "").trim().toLowerCase();
+      const filtered = demoEvents.filter((ev) => {
+        if (ep && ep !== "all" && ev.entrypoint.toLowerCase() !== ep) return false;
+        if (ap && ap !== "all" && !ev.action.toLowerCase().startsWith(ap)) return false;
+        if (kw && !`${ev.audit_id} ${ev.trace_id} ${ev.action} ${ev.resource_refs.join(" ")}`.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const limit = q.limit && q.limit > 0 ? q.limit : 50;
+      return { items: filtered.slice(0, limit), total: filtered.length };
+    },
+    "Audit.VerifyChain": () => {
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const count = Math.min(12, entriesPage?.rows?.length ?? 0);
+      const report: AuditChainReport = {
+        valid: true,
+        count,
+        head_hash: count > 0 ? "sha256:chain_0" : "",
+      };
+      return report;
+    },
+    "Diagnostics.GetStatus": () => {
+      const st: DiagnosticsStatus = {
+        level: previewLogLevel,
+        log_file_path: "浏览器预览 · 未挂载本地文件系统",
+        log_file_size: 0,
+        ring_count: previewLogs.length,
+        platform: "browser/preview",
+        go_version: "preview",
+      };
+      return st;
+    },
+    "Diagnostics.SetLogLevel": ([lvl]) => {
+      const normalized = String(lvl ?? "INFO").toUpperCase();
+      if (["DEBUG", "INFO", "WARN", "ERROR"].includes(normalized)) {
+        previewLogLevel = normalized;
+      }
+      return handlers["Diagnostics.GetStatus"]!([]);
+    },
+    "Diagnostics.ListLogs": ([filter]) => {
+      const f = (filter ?? {}) as LogFilter;
+      const lvl = (f.level ?? "").toUpperCase();
+      const comp = (f.component ?? "").toLowerCase();
+      const kw = (f.keyword ?? "").toLowerCase();
+      const matched = previewLogs.filter((it) => {
+        if (lvl && lvl !== "ALL" && it.level !== lvl) return false;
+        if (comp && comp !== "all" && it.component.toLowerCase() !== comp) return false;
+        if (kw && !`${it.msg} ${it.event} ${it.component} ${it.error_code ?? ""}`.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const limit = f.limit && f.limit > 0 ? f.limit : 200;
+      return { items: matched.slice(0, limit), total: matched.length };
+    },
+    "Diagnostics.LogClientEvent": ([evt]) => {
+      const e = (evt ?? {}) as ClientLogEvent;
+      previewLogs.unshift({
+        ts: new Date().toISOString(),
+        level: (e.level || "ERROR").toUpperCase(),
+        component: e.component || "ui",
+        event: e.event || "client_event",
+        msg: e.msg || "",
+        error_code: e.error_code,
+        attrs: e.attrs,
+      });
+      if (previewLogs.length > 200) previewLogs.length = 200;
+      return null;
+    },
+    "Diagnostics.ExportBundle": () => ({
+      exported_at: new Date().toISOString(),
+      dataset,
+      status: handlers["Diagnostics.GetStatus"]!([]),
+      audit_chain: handlers["Audit.VerifyChain"]!([]),
+      entry_count: (snap[dataset]["Ledger.Entries"] as EntriesPage | undefined)?.rows?.length ?? 0,
+      logs: previewLogs.slice(0, 50),
+    }),
+    "Workspace.PersonalBrief": () => {
+      const wsInfo = (visualInfo ?? snap[dataset]["Workspace.Info"]) as WorkspaceInfo;
+      const todayEnv = todayEnvelope() as { warnings?: string[]; refs?: string[] };
+      const todayScreen = snap[dataset]["Ledger.Today"] as TodayScreen;
+      const legacy = snap[dataset]["Ledger.Today"] as LegacyToday;
+      const mtd = legacy.data.mtd as MtdExpense;
+      const pending = legacy.data.pending as PendingQueue | undefined;
+      const pendingCount = pending?.count ?? 0;
+      const warnings = visual ? [] : [...(todayEnv.warnings ?? [])];
+      const topAttention: string[] = [];
+      if (!visual) {
+        if (pendingCount > 0) {
+          topAttention.push(`${pendingCount} 笔待确认账目等待核对（不计入统计）`);
+        }
+        const staleCount = ((snap["BalanceSheet.Snapshot"] as BalanceSheetScreen | undefined)?.assets ?? [])
+          .filter((a) => a.valuation_status === "stale").length;
+        if (staleCount > 0 && dataset === "demo") {
+          topAttention.push(`${staleCount} 项资产估值已过期，建议盘点更新`);
+        }
+      }
+      const brief: PersonalBrief = {
+        workspace: wsInfo,
+        today: todayScreen,
+        confirmed_spend: mtd,
+        pending_count: pendingCount,
+        top_attention: topAttention,
+        warnings,
+        refs: [...(todayEnv.refs ?? [])],
+        formula: "agg-v1",
+        data_scope: wsInfo.dataset,
+      };
+      return brief;
+    },
+    "Importer.DetectCSV": ([rawContent]) => {
+      const text = String(rawContent ?? "").replace(/^\uFEFF/, "");
+      const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+      const emptyMap = {
+        date: "",
+        amount: "",
+        merchant: "",
+        note: "",
+        currency: "",
+        direction: "",
+        status: "",
+        account: "",
+        external_ref: "",
+      };
+      let headerIdx = -1;
+      let template = "generic";
+      let label = "通用 CSV 账单";
+      let confidence = 0.4;
+      for (let i = 0; i < Math.min(lines.length, 30); i++) {
+        const line = (lines[i] ?? "").trim();
+        if (!line) continue;
+        if (line.includes("交易时间") && line.includes("交易对方") && line.includes("金额")) {
+          headerIdx = i;
+          template = "wechat";
+          label = "微信支付账单";
+          confidence = 0.96;
+          break;
+        }
+        if (line.includes("交易时间") && (line.includes("商品说明") || line.includes("商家订单号"))) {
+          headerIdx = i;
+          template = "alipay";
+          label = "支付宝账单";
+          confidence = 0.95;
+          break;
+        }
+        if (line.includes("记账日期") && line.includes("交易摘要")) {
+          headerIdx = i;
+          template = "cmb";
+          label = "招商银行账单";
+          confidence = 0.93;
+          break;
+        }
+      }
+      if (headerIdx < 0) {
+        headerIdx = lines.findIndex((l) => l.trim().includes(","));
+        if (headerIdx < 0) headerIdx = 0;
+      }
+      const headerLine = lines[headerIdx] ?? "";
+      const cols = headerLine.split(",").map((c) => c.trim().replace(/^"|"$/g, ""));
+      const pick = (...aliases: string[]) => cols.find((c) => aliases.some((a) => c.includes(a))) ?? "";
+      const suggested_mapping = {
+        ...emptyMap,
+        date: pick("交易时间", "记账日期", "交易日期", "日期", "date"),
+        amount: pick("金额(元)", "金额（元）", "交易金额", "支出", "金额", "amount"),
+        merchant: pick("交易对方", "商品说明", "交易摘要", "商户名称", "商户", "merchant"),
+        direction: pick("收/支", "收支", "交易类型", "direction"),
+        note: pick("商品", "交易摘要", "备注", "note"),
+        account: pick("支付方式", "收/付款方式", "账户", "account"),
+        status: pick("当前状态", "交易状态", "状态", "status"),
+        external_ref: pick("交易单号", "交易号", "商户单号", "商家订单号", "流水号", "external_ref"),
+        currency: pick("币种", "currency"),
+      };
+      const cleaned_csv = lines.slice(headerIdx).join("\n");
+      const res: CSVDetectionResult = {
+        template,
+        label,
+        confidence,
+        header_row_index: headerIdx,
+        skipped_lines: headerIdx,
+        suggested_mapping,
+        cleaned_csv,
+      };
+      return res;
+    },
+    "Importer.SuggestPairs": ([rawDrafts]) => {
+      const drafts = Array.isArray(rawDrafts) ? (rawDrafts as ImportDraft[]) : [];
+      const suggestions: ImportPairSuggestion[] = [];
+      const used = new Set<number>();
+      for (let i = 0; i < drafts.length; i++) {
+        if (used.has(i)) continue;
+        const a = drafts[i]!;
+        for (let j = i + 1; j < drafts.length; j++) {
+          if (used.has(j)) continue;
+          const b = drafts[j]!;
+          if (a.entry.amount_minor !== b.entry.amount_minor || a.entry.amount_minor <= 0) continue;
+          const da = Date.parse(a.entry.business_date + "T00:00:00Z");
+          const db = Date.parse(b.entry.business_date + "T00:00:00Z");
+          if (Number.isFinite(da) && Number.isFinite(db) && Math.abs(da - db) > 2 * 86400000) continue;
+          const dirA = a.entry.direction;
+          const dirB = b.entry.direction;
+          const isRefundPair =
+            ((dirA === "expense" && (dirB === "refund" || dirB === "income")) ||
+              (dirB === "expense" && (dirA === "refund" || dirA === "income"))) &&
+            Boolean(a.entry.merchant_name) &&
+            a.entry.merchant_name === b.entry.merchant_name;
+          const isTransferPair =
+            (dirA === "transfer" && dirB === "transfer") ||
+            (dirA === "expense" && dirB === "income") ||
+            (dirA === "income" && dirB === "expense");
+          if (!isRefundPair && !isTransferPair) continue;
+          used.add(i);
+          used.add(j);
+          suggestions.push({
+            kind: isRefundPair ? "refund_pair" : "internal_transfer",
+            first_row: a.row,
+            second_row: b.row,
+            amount_minor: a.entry.amount_minor,
+            merchant: a.entry.merchant_name ?? b.entry.merchant_name ?? "未知商户",
+            reason: isRefundPair
+              ? `同商户同金额支出与退款（第 ${a.row} 行 ↔ 第 ${b.row} 行），建议核对后抵消`
+              : `两天内等额双向流水（第 ${a.row} 行 ↔ 第 ${b.row} 行），疑似账户间内部转账`,
+          });
+          break;
+        }
+      }
+      return suggestions;
+    },
+    "BalanceSheet.RecordValuation": ([assetId, marketValueMinor, valuationAt, source]) => {
+      const bs = snap["BalanceSheet.Snapshot"] as BalanceSheetScreen;
+      const targetId = String(assetId);
+      const nextVal = Math.max(0, Math.round(Number(marketValueMinor) || 0));
+      const nextDate = String(valuationAt || new Date().toISOString().slice(0, 10));
+      const nextSource = String(source || "manual_checkin");
+      let updatedAsset = bs.assets[0];
+      bs.assets = bs.assets.map((a) => {
+        if (a.asset_id !== targetId) return a;
+        updatedAsset = {
+          ...a,
+          market_value_minor: nextVal,
+          valuation_at: nextDate,
+          valuation_source: nextSource,
+          valuation_status: "fresh",
+          stale_days: 0,
+        };
+        return updatedAsset;
+      });
+      return updatedAsset;
+    },
+    "Ventures.ListMonthlyOutputs": ([ventureId]) => {
+      return ventureState[dataset].outputs[String(ventureId)] ?? [];
+    },
+    "Ventures.SetMonthlyOutput": ([ventureId, month, outputCount, unitLabel, note]) => {
+      const vid = String(ventureId);
+      const m = String(month);
+      const list = [...(ventureState[dataset].outputs[vid] ?? [])];
+      const rec: VentureMonthlyOutput = {
+        venture_id: vid,
+        month: m,
+        output_count: Math.max(0, Math.floor(Number(outputCount) || 0)),
+        unit_label: String(unitLabel || "期"),
+        note: note ? String(note) : null,
+        updated_at: new Date().toISOString(),
+      };
+      const idx = list.findIndex((item) => item.month === m);
+      if (idx >= 0) list[idx] = rec;
+      else list.push(rec);
+      list.sort((a, b) => a.month.localeCompare(b.month));
+      ventureState[dataset].outputs[vid] = list;
+      return rec;
+    },
+    "Ventures.VentureMonthlyPnL": ([ventureId, monthsRaw, anchorMonthRaw]) => {
+      const vid = String(ventureId);
+      const v = ventureState[dataset].records.find((x) => x.venture_id === vid);
+      if (!v) return [];
+      const count = Math.max(1, Math.min(24, Number(monthsRaw) || 6));
+      const anchor = String(anchorMonthRaw || "2026-11");
+      const [ay, am] = anchor.split("-").map(Number);
+      const outputs = ventureState[dataset].outputs[vid] ?? [];
+      const outputByMonth = new Map(outputs.map((o) => [o.month, o]));
+      let cumNet = 0;
+      const series: VentureMonthlyPoint[] = [];
+      for (let i = count - 1; i >= 0; i--) {
+        const dt = new Date(Date.UTC(ay || 2026, (am || 11) - 1 - i, 1));
+        const m = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+        const lastDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+        const from = `${m}-01`;
+        const to = `${m}-${String(lastDay).padStart(2, "0")}`;
+        const outRec = outputByMonth.get(m);
+        const outCount = outRec?.output_count ?? 0;
+        const p = computePreviewVenturePnL(v, from, to, outCount);
+        cumNet += p.net_minor;
+        series.push({
+          month: m,
+          revenue_minor: p.revenue_minor,
+          cost_minor: p.cost_minor,
+          net_minor: p.net_minor,
+          cumulative_net_minor: cumNet,
+          output_count: outCount,
+          unit_label: outRec?.unit_label ?? "期",
+          cost_per_output_minor: p.unit_cost_minor ?? null,
+        });
+      }
+      return series;
     },
   };
   const callWith = (method: string, args: unknown[]) =>

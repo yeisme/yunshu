@@ -184,6 +184,11 @@
     --brand-swatch-6: #166534;
     --brand-swatch-7: #0369a1;
     --brand-swatch-8: #52525b;
+    /* YunshuMark 品牌几何印记（单色微层次） */
+    --brand-plate: var(--primary);
+    --brand-bar-1: var(--primary-foreground);
+    --brand-bar-2: color-mix(in oklab, var(--primary-foreground) 72%, transparent);
+    --brand-bar-3: color-mix(in oklab, var(--primary-foreground) 46%, transparent);
 }
 
 .dark {
@@ -277,6 +282,11 @@
     --brand-swatch-6: #14532d;
     --brand-swatch-7: #075985;
     --brand-swatch-8: #3f3f46;
+    /* YunshuMark 品牌几何印记（深色单色微层次） */
+    --brand-plate: var(--primary);
+    --brand-bar-1: var(--primary-foreground);
+    --brand-bar-2: color-mix(in oklab, var(--primary-foreground) 75%, transparent);
+    --brand-bar-3: color-mix(in oklab, var(--primary-foreground) 50%, transparent);
 }
 
 /* 强调色 data-accent 绑定（浅/深色自动跟随对应 --accent-preset-* 校准值） */

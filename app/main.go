@@ -15,6 +15,8 @@ import (
 
 func main() {
 	mygo.App.SetName(store.AppName)
+	initDesktopLogging()
+	defer obsClose()
 	local, err := newLocalToday()
 	if err != nil {
 		log.Fatal(err)
@@ -61,6 +63,8 @@ func main() {
 	mygo.BindAs("Importer", newImporter(sharedStore))
 	mygo.BindAs("AgentWriteService", AgentWriteService{})
 	mygo.BindAs("Sync", Sync{})
+	mygo.BindAs("Audit", Audit{})
+	mygo.BindAs("Diagnostics", Diagnostics{})
 	mygo.App.WhenReady(func() {
 		shell.window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "云枢", Width: 1280, Height: 840, MinWidth: 900, MinHeight: 600, StateKey: "main", Content: ui.View(shell.view),

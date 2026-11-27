@@ -91,6 +91,14 @@ END;
 func hasAppSchema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	var count int
 	err := tx.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency','venture_monthly_output'))
+		     + (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('ledger_entries_no_delete','ledger_entries_void_requires_timestamp'))`).Scan(&count)
+	return count == 5, err
+}
+
+func hasLedgerAppRewrite(ctx context.Context, tx *sql.Tx) (bool, error) {
+	var count int
+	err := tx.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('changelog','app_idempotency'))
 		     + (SELECT count(*) FROM sqlite_schema WHERE type='trigger' AND name IN ('ledger_entries_no_delete','ledger_entries_void_requires_timestamp'))`).Scan(&count)
 	return count == 4, err
@@ -101,10 +109,18 @@ func hasAppSchema(ctx context.Context, tx *sql.Tx) (bool, error) {
 //  1. Expands ledger_entries.status CHECK to allow 'voided' while keeping its exact 21 columns.
 //  2. Extends ledger_entry_metadata with voided_at, void_reason, updated_at.
 //  3. Installs DB-level guards forbidding physical DELETE on ledger_entries and requiring voided_at.
-//  4. Creates append-only changelog and app_idempotency tables.
+//  4. Creates append-only changelog, app_idempotency, and venture_monthly_output tables.
 func ensureAppSchema(ctx context.Context, tx *sql.Tx) error {
 	installed, err := hasAppSchema(ctx, tx)
 	if err != nil || installed {
+		return err
+	}
+	rewritten, err := hasLedgerAppRewrite(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if rewritten {
+		_, err = tx.ExecContext(ctx, appSchemaSQL)
 		return err
 	}
 	before, err := reconcileEntries(ctx, tx)

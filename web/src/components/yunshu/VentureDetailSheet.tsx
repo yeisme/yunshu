@@ -62,6 +62,7 @@ import {
 import { VentureMonthlyReportPanel } from "@/components/yunshu/VentureMonthlyReportPanel";
 import { DEMO_PROFILES, deriveSubscriptions } from "@/lib/derive/subscriptions";
 import { money, percent } from "@/lib/format";
+import { ICONS } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 import {
   allocatedMinor,
@@ -335,7 +336,7 @@ export function VentureDetailSheet({
       let report;
       if (isRealMode) {
         const { from, to } = monthDateRange(reportMonth);
-        const recOut = realMonthlyOutputs?.[reportMonth] ?? null;
+        const recOut = realMonthlyOutputs?.[reportMonth] ?? pnl.venture.monthly_outputs[reportMonth] ?? null;
         const goMonthPnl =
           recOut != null && recOut > 0
             ? await VenturesApi.venturePnLOfWithOutput(pnl.venture.venture_id, from, to, recOut)
@@ -537,6 +538,15 @@ export function VentureDetailSheet({
                       </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-1.5">
+                      {(() => {
+                        const KindIcon = ICONS.venture[pnl.venture.kind];
+                        return (
+                          <Badge variant="outline" className="gap-1 rounded-full text-muted-foreground">
+                            <KindIcon className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                            {VENTURE_KIND_LABEL[pnl.venture.kind]}
+                          </Badge>
+                        );
+                      })()}
                       {statusMeta && (
                         <Badge
                           variant="outline"

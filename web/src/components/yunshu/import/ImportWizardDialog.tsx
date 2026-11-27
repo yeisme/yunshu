@@ -1,7 +1,16 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AlertCircle, ChevronLeft, ChevronRight, Clock } from "lucide-react";
-import type { EntryRow, ImportMapping, ImportPreview, ImportResult } from "@/mygo";
+import {
+  Importer,
+  type CSVDetectionResult,
+  type EntryRow,
+  type ImportMapping,
+  type ImportPairSuggestion,
+  type ImportPreview,
+  type ImportResult,
+} from "@/mygo";
 import { useWorkspace } from "@/lib/go";
+import type { DroppedCsvPayload } from "@/lib/shortcuts";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -42,6 +51,8 @@ export interface ImportWizardDialogProps {
   open: boolean;
   onClose: () => void;
   existingEntries: EntryRow[];
+  initialDroppedFile?: DroppedCsvPayload | null;
+  onConsumedDroppedFile?: () => void;
   onImported?: (result: ImportResult) => void;
   onGoToPending?: (result: ImportResult | null) => void;
 }
@@ -56,6 +67,8 @@ export function ImportWizardDialog({
   open,
   onClose,
   existingEntries,
+  initialDroppedFile,
+  onConsumedDroppedFile,
   onImported,
   onGoToPending,
 }: ImportWizardDialogProps) {
@@ -66,6 +79,8 @@ export function ImportWizardDialog({
   const [csvText, setCsvText] = useState("");
   const [table, setTable] = useState<ParsedCsvTable | null>(null);
   const [mapping, setMapping] = useState<ImportMapping>(() => guessImportMapping([]));
+  const [detection, setDetection] = useState<CSVDetectionResult | null>(null);
+  const [pairSuggestions, setPairSuggestions] = useState<ImportPairSuggestion[]>([]);
   const [preview, setPreview] = useState<ImportPreview | null>(null);
   const [result, setResult] = useState<ImportResult | null>(null);
   const [busy, setBusy] = useState(false);
@@ -85,6 +100,8 @@ export function ImportWizardDialog({
     setCsvText("");
     setTable(null);
     setMapping(guessImportMapping([]));
+    setDetection(null);
+    setPairSuggestions([]);
     setPreview(null);
     setResult(null);
     setError("");
@@ -102,27 +119,63 @@ export function ImportWizardDialog({
     onClose();
   };
 
-  const applyValidationResult = (
-    name: string,
-    sizeBytes: number,
-    res: Awaited<ReturnType<typeof validateCsvFile>>,
-  ) => {
-    if (!res.ok) {
-      setError(res.error);
-      setLiveMessage(`文件校验未通过：${res.error}`);
-      return;
-    }
-    setError("");
-    setFileName(name);
-    setFileSizeBytes(sizeBytes);
-    setCsvText(res.text);
-    setTable(res.table);
-    setMapping(res.guessedMapping);
-    setPreview(null);
-    setResult(null);
-    setStep(2);
-    setLiveMessage(`已读取「${name}」，共 ${res.table.rows.length} 条数据行，进入第 2 步：列映射`);
-  };
+  const applyValidationResult = useCallback(
+    (name: string, sizeBytes: number, res: Awaited<ReturnType<typeof validateCsvFile>>) => {
+      if (!res.ok) {
+        setError(res.error);
+        setLiveMessage(`文件校验未通过：${res.error}`);
+        return;
+      }
+      setError("");
+      setFileName(name);
+      setFileSizeBytes(sizeBytes);
+      setCsvText(res.text);
+      setTable(res.table);
+      setMapping(res.guessedMapping);
+      setPreview(null);
+      setPairSuggestions([]);
+      setResult(null);
+      setStep(2);
+      setLiveMessage(`已读取「${name}」，共 ${res.table.rows.length} 条数据行，进入第 2 步：列映射`);
+    },
+    [],
+  );
+
+  const processCsvTextWithDetection = useCallback(
+    async (name: string, sizeBytes: number, rawText: string) => {
+      const detected = await Importer.detectCSV(rawText).catch(() => null);
+      const cleanedText = detected?.cleaned_csv || rawText;
+      const check = validateCsvText(cleanedText, name);
+      if (!check.ok) {
+        setDetection(null);
+        applyValidationResult(name, sizeBytes, check);
+        return;
+      }
+      const nextMapping: ImportMapping = { ...check.guessedMapping };
+      if (detected && detected.template !== "generic") {
+        const headerSet = new Set(check.table.headers);
+        for (const [k, v] of Object.entries(detected.suggested_mapping)) {
+          if (typeof v === "string" && v && headerSet.has(v)) {
+            nextMapping[k as keyof ImportMapping] = v;
+          }
+        }
+      }
+      setDetection(detected);
+      applyValidationResult(name, sizeBytes, { ...check, guessedMapping: nextMapping });
+    },
+    [applyValidationResult],
+  );
+
+  useEffect(() => {
+    if (!open || !initialDroppedFile) return;
+    void processCsvTextWithDetection(
+      initialDroppedFile.fileName,
+      initialDroppedFile.fileSize,
+      initialDroppedFile.content,
+    ).finally(() => {
+      onConsumedDroppedFile?.();
+    });
+  }, [open, initialDroppedFile, processCsvTextWithDetection, onConsumedDroppedFile]);
 
   const handleSelectFile = async (candidate: File | null) => {
     if (!candidate) return;
@@ -130,7 +183,12 @@ export function ImportWizardDialog({
     setBusy(true);
     try {
       const check = await validateCsvFile(candidate);
-      applyValidationResult(candidate.name, candidate.size, check);
+      if (!check.ok) {
+        setDetection(null);
+        applyValidationResult(candidate.name, candidate.size, check);
+        return;
+      }
+      await processCsvTextWithDetection(candidate.name, candidate.size, check.text);
     } catch (e) {
       const msg = formatImporterError(e);
       setError(msg);
@@ -141,8 +199,7 @@ export function ImportWizardDialog({
   };
 
   const handleUseSample = () => {
-    const check = validateCsvText(SAMPLE_IMPORT_CSV, "示例账单-2026-11.csv");
-    applyValidationResult("示例账单-2026-11.csv", SAMPLE_IMPORT_CSV.length, check);
+    void processCsvTextWithDetection("示例账单-2026-11.csv", SAMPLE_IMPORT_CSV.length, SAMPLE_IMPORT_CSV);
   };
 
   const handleGeneratePreview = async () => {
@@ -162,7 +219,11 @@ export function ImportWizardDialog({
         existingEntries,
         dataset: info?.dataset,
       });
+      const pairs = nextPreview.drafts.length > 1
+        ? await Importer.suggestPairs(nextPreview.drafts).catch(() => [])
+        : [];
       setPreview(nextPreview);
+      setPairSuggestions(pairs ?? []);
       setStep(3);
       const counts = summarizePreviewCounts(nextPreview);
       setLiveMessage(
@@ -286,6 +347,7 @@ export function ImportWizardDialog({
               fileSizeBytes={fileSizeBytes}
               table={table}
               mapping={mapping}
+              detection={detection}
               onChangeMapping={(next) => {
                 setMapping(next);
                 setError("");
@@ -297,7 +359,9 @@ export function ImportWizardDialog({
             />
           )}
 
-          {step === 3 && preview && <ImportStepPreview preview={preview} />}
+          {step === 3 && preview && (
+            <ImportStepPreview preview={preview} pairSuggestions={pairSuggestions} />
+          )}
 
           {step === 4 && result && (
             <ImportStepResult

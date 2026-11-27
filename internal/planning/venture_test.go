@@ -694,3 +694,43 @@ func TestVentureCRUDAndMixedCurrencyHonesty(t *testing.T) {
 	}
 	t.Logf("CRUD_AND_CURRENCY_OK archived_status=%s ended_on=%s", archived.Status, *archived.EndedOn)
 }
+
+func TestVentureMonthlyPnLAndOutputPersistence(t *testing.T) {
+	_, svc := newVentureFixture(t, []entrySpec{
+		{id: "led_m1_cost", date: "2026-10-12", amount: 12000, currency: "CNY", direction: "expense", merchant: "腾讯云", status: "confirmed"},
+		{id: "led_m2_rev", date: "2026-11-18", amount: 45000, currency: "CNY", direction: "income", merchant: "赞助", status: "confirmed"},
+		{id: "led_m2_cost", date: "2026-11-20", amount: 15000, currency: "CNY", direction: "expense", merchant: "云存储", status: "confirmed"},
+	})
+	v, err := svc.CreateVenture(CreateVentureInput{Name: "专栏", Kind: "content", StartedOn: "2026-10-01"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"led_m1_cost", "led_m2_rev", "led_m2_cost"} {
+		role := "cost"
+		if id == "led_m2_rev" {
+			role = "revenue"
+		}
+		if _, err := svc.LinkSubject(v.VentureID, "entry", id, role, 10000); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := svc.SetMonthlyOutput(v.VentureID, "2026-11", 3, "篇专栏", "11月正常更新"); err != nil {
+		t.Fatalf("SetMonthlyOutput: %v", err)
+	}
+	series, err := svc.VentureMonthlyPnL(v.VentureID, 3, "2026-11")
+	if err != nil {
+		t.Fatalf("VentureMonthlyPnL: %v", err)
+	}
+	if len(series) != 3 {
+		t.Fatalf("expected 3 months, got %d", len(series))
+	}
+	if series[1].Month != "2026-10" || series[1].CostMinor != 12000 || series[1].NetMinor != -12000 {
+		t.Fatalf("unexpected Oct point: %+v", series[1])
+	}
+	if series[2].Month != "2026-11" || series[2].RevenueMinor != 45000 || series[2].CostMinor != 15000 || series[2].CumulativeNetMinor != 18000 {
+		t.Fatalf("unexpected Nov point: %+v", series[2])
+	}
+	if series[2].OutputCount != 3 || series[2].CostPerOutputMinor == nil || *series[2].CostPerOutputMinor != 5000 {
+		t.Fatalf("unexpected Nov unit cost: %+v", series[2])
+	}
+}

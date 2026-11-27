@@ -1,0 +1,217 @@
+import type { Subscription } from "@/lib/derive/subscriptions";
+
+export interface CalendarRenewalEvent {
+  subscription_id: string;
+  merchant_name: string;
+  plan_name: string | null;
+  billing_period: Subscription["billing_period"];
+  amount_minor: number | null;
+  kind: "renewal" | "trial_convert" | "after_cancel" | "observed";
+  lifecycle_status: Subscription["lifecycle_status"];
+}
+
+export interface SubscriptionCalendarCell {
+  date: string;
+  dayOfMonth: number;
+  inMonth: boolean;
+  events: CalendarRenewalEvent[];
+  totalMinor: number;
+}
+
+export interface SubscriptionMonthGrid {
+  year: number;
+  month: number; // 1..12
+  label: string;
+  cells: SubscriptionCalendarCell[];
+  eventCount: number;
+  renewalDaysCount: number;
+  totalMinor: number;
+}
+
+function pad2(n: number): string {
+  return String(n).padStart(2, "0");
+}
+
+export function daysInMonth(year: number, month: number): number {
+  return new Date(Date.UTC(year, month, 0)).getUTCDate();
+}
+
+function parseYmd(ymd: string | null | undefined): { y: number; m: number; d: number } | null {
+  if (!ymd) return null;
+  const match = ymd.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!match) return null;
+  const y = Number(match[1]);
+  const m = Number(match[2]);
+  const d = Number(match[3]);
+  if (!y || m < 1 || m > 12 || d < 1 || d > 31) return null;
+  return { y, m, d };
+}
+
+function formatYmd(y: number, m: number, d: number): string {
+  return `${String(y).padStart(4, "0")}-${pad2(m)}-${pad2(d)}`;
+}
+
+function addDaysUtc(y: number, m: number, d: number, deltaDays: number): { y: number; m: number; d: number } {
+  const dt = new Date(Date.UTC(y, m - 1, d + deltaDays));
+  return { y: dt.getUTCFullYear(), m: dt.getUTCMonth() + 1, d: dt.getUTCDate() };
+}
+
+function projectedDatesInMonth(sub: Subscription, year: number, month: number): string[] {
+  if (sub.lifecycle_status === "ended" || sub.lifecycle_status === "suspected_stopped") {
+    return [];
+  }
+  const anchorStr = sub.next_renewal_at ?? sub.charges[sub.charges.length - 1]?.date ?? sub.started_on;
+  const anchor = parseYmd(anchorStr);
+  if (!anchor) return [];
+
+  const maxDay = daysInMonth(year, month);
+  const monthStart = formatYmd(year, month, 1);
+  const monthEnd = formatYmd(year, month, maxDay);
+  const minBound = sub.started_on ?? "0000-01-01";
+  const maxBound = sub.cancel_effective_at ?? "9999-12-31";
+  const withinLifecycle = (ymd: string) => ymd >= minBound && ymd <= maxBound;
+
+  if (sub.billing_period === "monthly") {
+    const candidate = formatYmd(year, month, Math.min(anchor.d, maxDay));
+    return withinLifecycle(candidate) ? [candidate] : [];
+  }
+
+  if (sub.billing_period === "quarterly") {
+    const diffMonths = (year - anchor.y) * 12 + (month - anchor.m);
+    if (((diffMonths % 3) + 3) % 3 !== 0) return [];
+    const candidate = formatYmd(year, month, Math.min(anchor.d, maxDay));
+    return withinLifecycle(candidate) ? [candidate] : [];
+  }
+
+  if (sub.billing_period === "half_yearly") {
+    const diffMonths = (year - anchor.y) * 12 + (month - anchor.m);
+    if (((diffMonths % 6) + 6) % 6 !== 0) return [];
+    const candidate = formatYmd(year, month, Math.min(anchor.d, maxDay));
+    return withinLifecycle(candidate) ? [candidate] : [];
+  }
+
+  if (sub.billing_period === "yearly") {
+    if (anchor.m !== month) return [];
+    const candidate = formatYmd(year, month, Math.min(anchor.d, maxDay));
+    return withinLifecycle(candidate) ? [candidate] : [];
+  }
+
+  if (sub.billing_period === "weekly") {
+    const anchorMs = Date.UTC(anchor.y, anchor.m - 1, anchor.d);
+    const startMs = Date.UTC(year, month - 1, 1);
+    const weekMs = 7 * 86400_000;
+    const stepStart = Math.floor((startMs - anchorMs) / weekMs);
+    const out: string[] = [];
+    for (let k = stepStart - 1; k <= stepStart + 6; k++) {
+      const dt = new Date(anchorMs + k * weekMs);
+      const ymd = formatYmd(dt.getUTCFullYear(), dt.getUTCMonth() + 1, dt.getUTCDate());
+      if (ymd >= monthStart && ymd <= monthEnd && withinLifecycle(ymd)) {
+        out.push(ymd);
+      }
+    }
+    return out;
+  }
+
+  // 不定或未知周期仅当 next_renewal_at 显式落入本月时展示
+  if (sub.next_renewal_at && sub.next_renewal_at >= monthStart && sub.next_renewal_at <= monthEnd) {
+    return withinLifecycle(sub.next_renewal_at) ? [sub.next_renewal_at] : [];
+  }
+  return [];
+}
+
+/**
+ * 将订阅扣费与周期续费计划投影到周一为首日的 7 列月历网格。
+ * 金额严格以整数分聚合，月末天数自动钳制（例如 31 号在 2 月/小月自动落到月末日）。
+ */
+export function buildSubscriptionMonthGrid(
+  subs: readonly Subscription[],
+  year: number,
+  month: number,
+): SubscriptionMonthGrid {
+  const eventsByDate = new Map<string, CalendarRenewalEvent[]>();
+
+  for (const sub of subs) {
+    const seenDates = new Set<string>();
+    const amountMinor = sub.next_amount_minor ?? sub.price_minor ?? null;
+
+    for (const c of sub.charges) {
+      const parsed = parseYmd(c.date);
+      if (parsed && parsed.y === year && parsed.m === month) {
+        seenDates.add(c.date);
+        const list = eventsByDate.get(c.date) ?? [];
+        list.push({
+          subscription_id: sub.subscription_id,
+          merchant_name: sub.merchant_name,
+          plan_name: sub.plan_name,
+          billing_period: sub.billing_period,
+          amount_minor: c.amount_minor,
+          kind: c.after_cancel ? "after_cancel" : "observed",
+          lifecycle_status: sub.lifecycle_status,
+        });
+        eventsByDate.set(c.date, list);
+      }
+    }
+
+    for (const ymd of projectedDatesInMonth(sub, year, month)) {
+      if (seenDates.has(ymd)) continue;
+      seenDates.add(ymd);
+      const list = eventsByDate.get(ymd) ?? [];
+      list.push({
+        subscription_id: sub.subscription_id,
+        merchant_name: sub.merchant_name,
+        plan_name: sub.plan_name,
+        billing_period: sub.billing_period,
+        amount_minor: amountMinor,
+        kind:
+          sub.lifecycle_status === "cancelled_pending_end"
+            ? "after_cancel"
+            : sub.lifecycle_status === "trial"
+              ? "trial_convert"
+              : "renewal",
+        lifecycle_status: sub.lifecycle_status,
+      });
+      eventsByDate.set(ymd, list);
+    }
+  }
+
+  const totalDays = daysInMonth(year, month);
+  // 周一=0 .. 周日=6
+  const firstDow = (new Date(Date.UTC(year, month - 1, 1)).getUTCDay() + 6) % 7;
+  const totalCells = firstDow + totalDays > 35 ? 42 : 35;
+
+  const cells: SubscriptionCalendarCell[] = [];
+  let totalMinor = 0;
+  let eventCount = 0;
+  let renewalDaysCount = 0;
+
+  for (let i = 0; i < totalCells; i++) {
+    const offset = i - firstDow;
+    const d = addDaysUtc(year, month, 1, offset);
+    const ymd = formatYmd(d.y, d.m, d.d);
+    const inMonth = d.y === year && d.m === month;
+    const events = inMonth ? (eventsByDate.get(ymd) ?? []) : [];
+    const dayMinor = events.reduce((s, e) => s + (e.amount_minor ?? 0), 0);
+    if (inMonth && events.length > 0) {
+      renewalDaysCount += 1;
+      eventCount += events.length;
+      totalMinor += dayMinor;
+    }
+    cells.push({
+      date: ymd,
+      dayOfMonth: d.d,
+      inMonth,
+      events,
+      totalMinor: dayMinor,
+    });
+  }
+
+  return {
+    year,
+    month,
+    label: `${year}-${pad2(month)}`,
+    cells,
+    eventCount,
+    renewalDaysCount,
+    totalMinor,
+  };
+}

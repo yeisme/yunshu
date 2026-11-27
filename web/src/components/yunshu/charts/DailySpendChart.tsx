@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Area, Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { sparseBarShape, type SparseState } from "@/components/yunshu/SparseChart";
@@ -5,6 +6,8 @@ import type { DailyPoint } from "@/mygo";
 import { money, moneyLabel, mmdd } from "@/lib/format";
 import {
   ChartEmptyState,
+  ChartFocusBar,
+  ChartInteractiveLegend,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
@@ -67,6 +70,16 @@ export function DailySpendChart({
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+  const toggleSeries = (key: string) =>
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const showAmount = !hiddenSeries.has("amount");
+  const showCum = !hiddenSeries.has("cum");
 
   const observed = points.filter((p) => p.state === "observed");
   const hasGap = points.some((p) => p.state === "unavailable");
@@ -170,6 +183,16 @@ export function DailySpendChart({
       data-chart-interactive="true"
       className="flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <ChartInteractiveLegend
+          items={[
+            { key: "amount", label: "日支出", color: "var(--series-1)" },
+            { key: "cum", label: "本月累计", color: "var(--series-accent)" },
+          ]}
+          hiddenKeys={hiddenSeries}
+          onToggle={toggleSeries}
+        />
+      </div>
       <ChartUnitBar
         unit={`左轴 日支出 (${unit}) · 右轴 累计 (${unit})`}
         right={<span className="text-[11px] text-muted-foreground">点击或 ←→ + Enter 查看当日明细</span>}
@@ -233,21 +256,24 @@ export function DailySpendChart({
               );
             }}
           />
-          <Area
-            yAxisId="cum"
-            dataKey="cum"
-            type="linear"
-            stroke={t.accentSafe}
-            strokeWidth={2}
-            fill={t.accentSafe}
-            fillOpacity={t.dark ? 0.16 : 0.12}
-            connectNulls={false}
-            dot={false}
-            isAnimationActive={false}
-          />
-          <Bar
-            yAxisId="day"
-            dataKey="amount"
+          {showCum && (
+            <Area
+              yAxisId="cum"
+              dataKey="cum"
+              type="linear"
+              stroke={t.accentSafe}
+              strokeWidth={2}
+              fill={t.accentSafe}
+              fillOpacity={t.dark ? 0.16 : 0.12}
+              connectNulls={false}
+              dot={false}
+              isAnimationActive={false}
+            />
+          )}
+          {showAmount && (
+            <Bar
+              yAxisId="day"
+              dataKey="amount"
             maxBarSize={22}
             background={{ fill: "transparent" }}
             isAnimationActive={false}
@@ -257,6 +283,7 @@ export function DailySpendChart({
               { surface: t.surface, fg: t.fg, format: (v) => moneyLabel(Math.round(v * 100)) },
             )}
           />
+          )}
           <ReferenceLine
             yAxisId="day"
             x={todayLabel}
@@ -281,6 +308,17 @@ export function DailySpendChart({
           )}
         </ComposedChart>
       </ChartContainer>
+      {drill.activePayload && (
+        <ChartFocusBar
+          label={drill.activePayload.title}
+          value={drill.activePayload.value}
+          index={drill.activeIndex}
+          total={rows.length}
+          onPrev={() => drill.setActiveIndex(Math.max(0, drill.activeIndex - 1))}
+          onNext={() => drill.setActiveIndex(Math.min(rows.length - 1, drill.activeIndex + 1))}
+          onInspect={() => drill.triggerAt(drill.activeIndex)}
+        />
+      )}
       {drill.sheetElement}
     </div>
   );

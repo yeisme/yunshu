@@ -1,6 +1,8 @@
 package main
 
 import (
+	"context"
+	"database/sql"
 	_ "embed"
 
 	"yunshu/internal/model"
@@ -46,6 +48,27 @@ func shockPlanningService() *planning.Service {
 
 func (BalanceSheet) Snapshot() (planning.BalanceSheetScreen, error) {
 	return planningService.Snapshot()
+}
+
+// RecordValuation updates one asset's latest valuation in memory and (when SQLite has that asset) persists it.
+func (BalanceSheet) RecordValuation(assetID string, marketValueMinor int64, valuationAt string, source string) (planning.AssetValuation, error) {
+	updated, err := planningService.RecordValuation(assetID, marketValueMinor, valuationAt, source)
+	if err != nil {
+		return planning.AssetValuation{}, err
+	}
+	mu.RLock()
+	s := appStore
+	mu.RUnlock()
+	if s != nil {
+		_ = s.WithTx(context.Background(), func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(context.Background(),
+				`UPDATE assets SET market_value_minor=?, valuation_status='observed', valuation_at=? WHERE asset_id=?`,
+				marketValueMinor, updated.ValuationAt, assetID,
+			)
+			return err
+		})
+	}
+	return updated, nil
 }
 
 func (envelopePlanner) Goals() model.Envelope[planning.GoalsPayload] {

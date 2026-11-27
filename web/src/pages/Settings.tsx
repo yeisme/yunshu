@@ -27,6 +27,7 @@ import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
+import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import {
   AppearanceSection,
   PolicySection,
@@ -907,6 +908,9 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
                 <Skeleton className="h-20 w-full" />
               )}
             </div>
+
+            {/* 高级 · 4：运行日志与脱敏诊断导出（默认折叠） */}
+            <DiagnosticsSection onAnnounce={setLiveAnnouncement} />
           </div>
 
           {/* 快捷入口提示：数据区备份 */}

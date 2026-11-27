@@ -7,15 +7,23 @@ export type IconStatus = "complete" | "empty" | "partial" | "error";
 export type IconCategory = "housing" | "food" | "transport" | "subscription" | "cloud" | "software" | "shopping" | "health" | "family" | "travel" | "education" | "other" | "uncategorized";
 export type IconSource = "csv" | "bank" | "wallet" | "manual" | "import" | "unknown";
 export type IconAction = "search" | "refresh" | "csv_import" | "csv_export" | "classify" | "confirm" | "retry" | "close" | "more" | "add" | "undo";
+export type IconGoal = "emergency" | "travel" | "home" | "education" | "retirement" | "gadget" | "car" | "health" | "wedding" | "investment" | "career" | "custom";
+export type IconVenture = "content" | "service" | "product" | "other";
+export type IconLiability = "mortgage" | "credit_card" | "car_loan" | "student_loan" | "installment" | "other";
+export type IconLog = "debug" | "info" | "warn" | "error" | "audit" | "chain_ok" | "chain_broken";
 
 type BrandSemantic = `brand.${BrandKey}`;
 type StatusSemantic = `status.${IconStatus}`;
 type CategorySemantic = `cat.${IconCategory}`;
 type SourceSemantic = `source.${IconSource}`;
 type ActionSemantic = `action.${IconAction}`;
-export type IconSemantic = BrandSemantic | "brand.unknown" | StatusSemantic | CategorySemantic | SourceSemantic | ActionSemantic;
+type GoalSemantic = `goal.${IconGoal}`;
+type VentureSemantic = `venture.${IconVenture}`;
+type LiabilitySemantic = `liability.${IconLiability}`;
+type LogSemantic = `log.${IconLog}`;
+export type IconSemantic = BrandSemantic | "brand.unknown" | StatusSemantic | CategorySemantic | SourceSemantic | ActionSemantic | GoalSemantic | VentureSemantic | LiabilitySemantic | LogSemantic;
 
-export type IconTier = "glyph" | "initial" | "category" | "status" | "source" | "action";
+export type IconTier = "glyph" | "initial" | "category" | "status" | "source" | "action" | "goal" | "venture" | "liability" | "log";
 
 export interface IconSemanticContext {
   merchant?: string | null;
@@ -26,7 +34,7 @@ export interface IconSemanticContext {
 export interface IconResolutionBase { semantic: IconSemantic; tier: IconTier; label: string; title: string; }
 export interface BrandGlyphResolution extends IconResolutionBase { kind: "brand-glyph"; tier: "glyph"; icon: SimpleIcon; brand: Brand; color: string; }
 export interface BrandInitialResolution extends IconResolutionBase { kind: "brand-initial"; tier: "initial"; brand: Brand; initial: string; color: string; }
-export interface LucideResolution extends IconResolutionBase { kind: "lucide"; tier: "category" | "status" | "source" | "action"; icon: LucideIcon; }
+export interface LucideResolution extends IconResolutionBase { kind: "lucide"; tier: Exclude<IconTier, "glyph" | "initial">; icon: LucideIcon; }
 export type IconResolution = BrandGlyphResolution | BrandInitialResolution | LucideResolution;
 
 const CATEGORY_BY_ID: Record<string, IconCategory> = {
@@ -45,8 +53,17 @@ const ACTION_LABELS: Record<IconAction, string> = { search: "搜索", refresh: "
 const CATEGORY_ICONS: Record<IconCategory, LucideIcon> = { housing: ICONS.category.housing, food: ICONS.category.food, transport: ICONS.category.transport, subscription: ICONS.category.subscription, cloud: ICONS.category.cloud, software: ICONS.category.software, shopping: ICONS.category.shopping, health: ICONS.category.health, family: ICONS.category.family, travel: ICONS.category.travel, education: ICONS.category.education, other: ICONS.category.other, uncategorized: ICONS.category.uncategorized };
 const STATUS_ICONS: Record<IconStatus, LucideIcon> = { complete: ICONS.status.confirmed, empty: ICONS.status.noRecord, partial: ICONS.status.pending, error: ICONS.status.failed };
 
-export interface IconSemanticRegistry { brands: Readonly<Record<string, Brand>>; categories: Readonly<Record<IconCategory, LucideIcon>>; statuses: Readonly<Record<IconStatus, LucideIcon>>; sources: Readonly<Record<IconSource, LucideIcon>>; actions: Readonly<Record<IconAction, LucideIcon>>; }
-export const ICON_SEMANTICS: IconSemanticRegistry = { brands: Object.fromEntries(BRAND_LIST.map((brand) => [brand.key, brand])), categories: CATEGORY_ICONS, statuses: STATUS_ICONS, sources: SOURCE_ICONS, actions: ACTION_ICONS };
+const GOAL_ICONS: Record<IconGoal, LucideIcon> = { ...ICONS.goal };
+const GOAL_LABELS: Record<IconGoal, string> = { emergency: "应急金", travel: "旅行", home: "购房安家", education: "教育进修", retirement: "养老退休", gadget: "数码装备", car: "购车", health: "健康医疗", wedding: "婚礼", investment: "投资储备", career: "职业转型", custom: "自定义目标" };
+const VENTURE_ICONS: Record<IconVenture, LucideIcon> = { ...ICONS.venture };
+const VENTURE_LABELS: Record<IconVenture, string> = { content: "内容创作", service: "专业服务", product: "独立产品", other: "其他事业" };
+const LIABILITY_ICONS: Record<IconLiability, LucideIcon> = { ...ICONS.liability };
+const LIABILITY_LABELS: Record<IconLiability, string> = { mortgage: "住房按揭", credit_card: "信用卡", car_loan: "车贷", student_loan: "助学贷款", installment: "分期付款", other: "其他负债" };
+const LOG_ICONS: Record<IconLog, LucideIcon> = { ...ICONS.log };
+const LOG_LABELS: Record<IconLog, string> = { debug: "调试", info: "信息", warn: "警告", error: "错误", audit: "审计记录", chain_ok: "链完整性通过", chain_broken: "链异常" };
+
+export interface IconSemanticRegistry { brands: Readonly<Record<string, Brand>>; categories: Readonly<Record<IconCategory, LucideIcon>>; statuses: Readonly<Record<IconStatus, LucideIcon>>; sources: Readonly<Record<IconSource, LucideIcon>>; actions: Readonly<Record<IconAction, LucideIcon>>; goals: Readonly<Record<IconGoal, LucideIcon>>; ventures: Readonly<Record<IconVenture, LucideIcon>>; liabilities: Readonly<Record<IconLiability, LucideIcon>>; logs: Readonly<Record<IconLog, LucideIcon>>; }
+export const ICON_SEMANTICS: IconSemanticRegistry = { brands: Object.fromEntries(BRAND_LIST.map((brand) => [brand.key, brand])), categories: CATEGORY_ICONS, statuses: STATUS_ICONS, sources: SOURCE_ICONS, actions: ACTION_ICONS, goals: GOAL_ICONS, ventures: VENTURE_ICONS, liabilities: LIABILITY_ICONS, logs: LOG_ICONS };
 
 function categoryFromContext(categoryId: string | null | undefined): IconCategory {
   if (!categoryId) return "uncategorized";
@@ -74,6 +91,10 @@ export function resolveIcon(semantic: IconSemantic, context: IconSemanticContext
   if (semantic.startsWith("status.")) { const status = semantic.slice(7) as IconStatus; const copy = STATUS_LABELS[status]; return { kind: "lucide", semantic, tier: "status", icon: STATUS_ICONS[status], label: copy.label, title: copy.title }; }
   if (semantic.startsWith("cat.")) { const category = semantic.slice(4) as IconCategory; const safeCategory = category in CATEGORY_ICONS ? category : "uncategorized"; return { kind: "lucide", semantic, tier: "category", icon: CATEGORY_ICONS[safeCategory], label: CATEGORY_LABELS[safeCategory], title: "分类：" + CATEGORY_LABELS[safeCategory] }; }
   if (semantic.startsWith("source.")) { const source = semantic.slice(7) as IconSource; const safeSource = source in SOURCE_ICONS ? source : "unknown"; return { kind: "lucide", semantic, tier: "source", icon: SOURCE_ICONS[safeSource], label: SOURCE_LABELS[safeSource], title: "来源：" + SOURCE_LABELS[safeSource] }; }
+  if (semantic.startsWith("goal.")) { const goal = semantic.slice(5) as IconGoal; const safeGoal = goal in GOAL_ICONS ? goal : "custom"; return { kind: "lucide", semantic, tier: "goal", icon: GOAL_ICONS[safeGoal], label: GOAL_LABELS[safeGoal], title: "目标：" + GOAL_LABELS[safeGoal] }; }
+  if (semantic.startsWith("venture.")) { const venture = semantic.slice(8) as IconVenture; const safeVenture = venture in VENTURE_ICONS ? venture : "other"; return { kind: "lucide", semantic, tier: "venture", icon: VENTURE_ICONS[safeVenture], label: VENTURE_LABELS[safeVenture], title: "事业：" + VENTURE_LABELS[safeVenture] }; }
+  if (semantic.startsWith("liability.")) { const liab = semantic.slice(10) as IconLiability; const safeLiab = liab in LIABILITY_ICONS ? liab : "other"; return { kind: "lucide", semantic, tier: "liability", icon: LIABILITY_ICONS[safeLiab], label: LIABILITY_LABELS[safeLiab], title: "负债：" + LIABILITY_LABELS[safeLiab] }; }
+  if (semantic.startsWith("log.")) { const logk = semantic.slice(4) as IconLog; const safeLog = logk in LOG_ICONS ? logk : "info"; return { kind: "lucide", semantic, tier: "log", icon: LOG_ICONS[safeLog], label: LOG_LABELS[safeLog], title: "日志：" + LOG_LABELS[safeLog] }; }
   const action = semantic.slice(7) as IconAction; const safeAction = action in ACTION_ICONS ? action : "more"; return { kind: "lucide", semantic, tier: "action", icon: ACTION_ICONS[safeAction], label: ACTION_LABELS[safeAction], title: ACTION_LABELS[safeAction] };
 }
 export function semanticForCategory(categoryId: string | null | undefined): CategorySemantic { return "cat." + categoryFromContext(categoryId) as CategorySemantic; }

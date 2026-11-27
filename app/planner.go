@@ -48,6 +48,11 @@ func (BalanceSheet) Snapshot() (planning.BalanceSheetScreen, error) {
 	return planningService.Snapshot()
 }
 
+// RecordValuation updates one asset's latest valuation in the planning snapshot.
+func (BalanceSheet) RecordValuation(assetID string, marketValueMinor int64, valuationAt string, source string) (planning.AssetValuation, error) {
+	return planningService.RecordValuation(assetID, marketValueMinor, valuationAt, source)
+}
+
 func (envelopePlanner) Goals() model.Envelope[planning.GoalsPayload] {
 	return planningService.GoalsEnvelope()
 }

@@ -221,6 +221,20 @@ export function CalendarHeatmap({
           if (idx >= 0) drill.triggerAt(idx);
         }}
       />
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+        <div className="flex items-center gap-1.5">
+          <span>低</span>
+          <span className="inline-block size-3 rounded-xs border border-border/50" style={{ backgroundColor: "var(--chart-zero)" }} title="¥0" />
+          <span className="inline-block size-3 rounded-xs" style={{ backgroundColor: "var(--chart-low)" }} />
+          <span className="inline-block size-3 rounded-xs" style={{ backgroundColor: "var(--chart-mid)" }} />
+          <span className="inline-block size-3 rounded-xs" style={{ backgroundColor: "var(--chart-high)" }} />
+          <span className="inline-block size-3 rounded-xs" style={{ backgroundColor: "var(--series-3)" }} />
+          <span>高</span>
+        </div>
+        <span className="num">
+          ¥0 → {money(Math.max(0, ...observed.map((p) => p.amount_minor ?? 0)), "CNY", { whole: true })}
+        </span>
+      </div>
       {drill.sheetElement}
     </div>
   );

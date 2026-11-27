@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -7,6 +8,8 @@ import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
+  ChartFocusBar,
+  ChartInteractiveLegend,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
@@ -41,6 +44,7 @@ export function LedgerDailyChart({
   average,
   height = 220,
   unit = "元",
+  selectedDate,
   onDayClick,
   onPointSelect,
 }: {
@@ -48,12 +52,23 @@ export function LedgerDailyChart({
   average: number | null;
   height?: number;
   unit?: string;
+  selectedDate?: string | null;
   onDayClick?: (day: LedgerDay) => void;
   onPointSelect?: ChartPointSelectHandler<LedgerDay>;
 }) {
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+  const toggleSeries = (key: string) =>
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const showConfirmed = !hiddenSeries.has("confirmed");
+  const showPending = !hiddenSeries.has("pending");
 
   const activeDays = days.filter((d) => d.state === "observed" || d.pending_minor > 0);
   const allGap = days.length === 0 || days.every((d) => d.state === "gap");
@@ -150,6 +165,14 @@ export function LedgerDailyChart({
       data-chart-interactive="true"
       className="flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      <ChartInteractiveLegend
+        items={[
+          { key: "confirmed", label: "已确认", color: "var(--series-1)" },
+          { key: "pending", label: "待确认（不计入）", color: "var(--state-warning)" },
+        ]}
+        hiddenKeys={hiddenSeries}
+        onToggle={toggleSeries}
+      />
       <ChartUnitBar
         unit={unit}
         right={
@@ -227,26 +250,44 @@ export function LedgerDailyChart({
               );
             }}
           />
-          <Bar xAxisId="d" dataKey="confirmed" stackId="s" fill={t.series1Safe} maxBarSize={18} isAnimationActive={false} />
-          <Bar
-            xAxisId="d"
-            dataKey="pending"
-            stackId="s"
-            fill="transparent"
-            stroke={t.warningSafe}
-            strokeDasharray="3 2"
-            radius={[3, 3, 0, 0]}
-            maxBarSize={18}
-            isAnimationActive={false}
-          />
+          {showConfirmed && (
+            <Bar xAxisId="d" dataKey="confirmed" stackId="s" fill={t.series1Safe} maxBarSize={18} isAnimationActive={false} />
+          )}
+          {showPending && (
+            <Bar
+              xAxisId="d"
+              dataKey="pending"
+              stackId="s"
+              fill="transparent"
+              stroke={t.warningSafe}
+              strokeDasharray="3 2"
+              radius={[3, 3, 0, 0]}
+              maxBarSize={18}
+              isAnimationActive={false}
+            />
+          )}
           {average != null && average > 0 && (
             <ReferenceLine xAxisId="d" y={average / 100} stroke={t.referenceSafe} strokeDasharray="5 4" />
+          )}
+          {selectedDate && (
+            <ReferenceLine xAxisId="d" x={mmdd(selectedDate)} stroke={t.accentSafe} strokeWidth={2} />
           )}
           {activeDayLabel && (
             <ReferenceLine xAxisId="d" x={activeDayLabel} stroke={t.accentSafe} strokeOpacity={0.25} strokeWidth={1} />
           )}
         </ComposedChart>
       </ChartContainer>
+      {drill.activePayload && (
+        <ChartFocusBar
+          label={drill.activePayload.title}
+          value={drill.activePayload.value}
+          index={drill.activeIndex}
+          total={data.length}
+          onPrev={() => drill.setActiveIndex(Math.max(0, drill.activeIndex - 1))}
+          onNext={() => drill.setActiveIndex(Math.min(data.length - 1, drill.activeIndex + 1))}
+          onInspect={() => drill.triggerAt(drill.activeIndex)}
+        />
+      )}
       {days.some((d) => d.state === "gap") && (
         <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
           <span className="inline-flex items-center gap-1.5">
