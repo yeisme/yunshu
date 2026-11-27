@@ -1,0 +1,58 @@
+name: macOS package
+
+"on":
+  workflow_dispatch:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  package:
+    runs-on: macos-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: web/go.mod
+          cache: false
+      - uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
+      - name: Build the macOS application and disk image
+        working-directory: web
+        run: bun install --frozen-lockfile && bun run build -skip-notarize
+      - name: Verify and stage the app and DMG
+        working-directory: web
+        shell: bash
+        run: |
+          shopt -s nullglob
+          build_dir="build/darwin-$(go env GOARCH)"
+          bundle="$build_dir/云枢.app"
+          dmgs=("$build_dir"/*.dmg)
+          executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$bundle/Contents/Info.plist")
+          test -x "$bundle/Contents/MacOS/$executable"
+          test "${#dmgs[@]}" -eq 1
+          hdiutil verify "${dmgs[0]}"
+
+          artifact_dir="$RUNNER_TEMP/yunshu-macos"
+          mkdir -p "$artifact_dir"
+          ditto -c -k --keepParent "$bundle" "$artifact_dir/云枢.app.zip"
+          cp "${dmgs[0]}" "$artifact_dir/"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: yunshu-macos
+          path: ${{ runner.temp }}/yunshu-macos/
+          if-no-files-found: error
+          retention-days: 7

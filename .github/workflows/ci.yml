@@ -1,0 +1,148 @@
+name: CI
+
+"on":
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  go:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        module: [web, internal, app, cmd/yunshu, cmd/yunshu-mcp, server]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: ${{ matrix.module }}/go.mod
+          cache: true
+          cache-dependency-path: &go-dependencies |
+            web/go.mod
+            web/go.sum
+            internal/go.mod
+            internal/go.sum
+            app/go.mod
+            app/go.sum
+            cmd/yunshu/go.mod
+            cmd/yunshu/go.sum
+            cmd/yunshu-mcp/go.mod
+            cmd/yunshu-mcp/go.sum
+            server/go.mod
+            server/go.sum
+      - name: Build, vet, and test
+        working-directory: ${{ matrix.module }}
+        run: go build ./... && go vet ./... && go test ./...
+
+  fe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - &setup-node
+        uses: actions/setup-node@v7
+        with:
+          node-version: '26.13.1'
+      - &setup-bun
+        uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: '1.4.5'
+      - &bun-cache
+        uses: actions/cache@v6
+        with:
+          path: ~/.bun/install/cache
+          key: ${{ runner.os }}-${{ runner.arch }}-bun-${{ hashFiles('web/bun.lock') }}
+      - run: bun install --frozen-lockfile
+      - run: bun run typecheck
+      - run: bun run build:web
+      - uses: actions/upload-artifact@v7
+        with:
+          name: web-dist
+          path: web/dist
+          if-no-files-found: error
+          retention-days: 1
+
+  audits:
+    needs: fe
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - *setup-node
+      - uses: actions/download-artifact@v8
+        with:
+          name: web-dist
+          path: web/dist
+      - &install-chrome
+        name: Install and verify Chrome
+        shell: bash
+        run: |
+          chrome_deb="$RUNNER_TEMP/google-chrome-stable.deb"
+          architecture=$(dpkg --print-architecture)
+          curl -fsSL --retry 3 -o "$chrome_deb" \
+            "https://dl.google.com/linux/direct/google-chrome-stable_current_${architecture}.deb"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "$chrome_deb" fonts-noto-cjk
+          chrome_bin=$(command -v google-chrome-stable)
+          test -x "$chrome_bin"
+          "$chrome_bin" --version
+          printf 'CHROME_BIN=%s\n' "$chrome_bin" >> "$GITHUB_ENV"
+      - name: Run four CDP audits with Chrome
+        shell: bash
+        run: |
+          if ! ./tools/gate/run.sh --only audits; then
+            echo "Retrying the CDP audits once"
+            ./tools/gate/run.sh --only audits
+          fi
+
+  gate:
+    name: gate
+    needs: [go, fe, audits]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Require successful prerequisite jobs
+        if: ${{ needs.go.result != 'success' || needs.fe.result != 'success' || needs.audits.result != 'success' }}
+        run: |
+          echo "::error::All Go matrix jobs, fe, and audits must pass."
+          exit 1
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: web/go.mod
+          cache: true
+          cache-dependency-path: *go-dependencies
+      - *setup-node
+      - *setup-bun
+      - *bun-cache
+      - run: bun install --frozen-lockfile
+        working-directory: web
+      - *install-chrome
+      - name: Run the full gate
+        shell: bash
+        run: |
+          if ! ./tools/gate/run.sh; then
+            echo "Retrying the full gate once"
+            ./tools/gate/run.sh
+          fi
