@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -22,6 +22,7 @@ import {
 import { money, mmdd, percent, timeHM } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
@@ -42,7 +43,7 @@ type SettingsTab = "general" | "data" | "advanced";
 
 const SETTINGS_TABS: readonly { id: SettingsTab; label: string; hint: string }[] = [
   { id: "general", label: "常用", hint: "云端同步账号、外观与数据来源" },
-  { id: "data", label: "数据", hint: "账本导出、本地快照备份与恢复" },
+  { id: "data", label: "数据", hint: "演示模式、账本导出、本地快照备份与恢复" },
   { id: "advanced", label: "高级", hint: "归类规则、口径六条与确认历史" },
 ] as const;
 
@@ -68,14 +69,81 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElement | null) => void }) {
+  const { info, setDataset } = useWorkspace();
+  const [switching, setSwitching] = useState(false);
+  const [error, setError] = useState(false);
+  if (info?.dataset !== "real" && info?.dataset !== "demo") return null;
+
+  const changeDataset = async (enabled: boolean) => {
+    setSwitching(true);
+    setError(false);
+    try {
+      await setDataset(enabled ? "demo" : "real");
+    } catch {
+      setError(true);
+    } finally {
+      setSwitching(false);
+    }
+  };
+
+  return (
+    <section className="pb-4" aria-labelledby="demo-dataset-label">
+      <label htmlFor="demo-dataset-switch" className="flex min-h-11 cursor-pointer items-center justify-between gap-4 py-2">
+        <span className="min-w-0">
+          <span id="demo-dataset-label" className="block text-sm font-medium">演示数据</span>
+          <span id="demo-dataset-description" className="mt-1 block text-xs leading-5 text-muted-foreground">
+            使用固定种子生成的样本预览功能，与本地真实账本隔离。关闭即返回真实账本。
+          </span>
+        </span>
+        <Switch
+          ref={switchRef}
+          id="demo-dataset-switch"
+          data-testid="settings-demo-switch"
+          aria-labelledby="demo-dataset-label"
+          aria-describedby="demo-dataset-description"
+          aria-disabled={switching}
+          checked={info.dataset === "demo"}
+          onCheckedChange={(enabled) => { if (!switching) void changeDataset(enabled); }}
+          className="mr-2 data-[size=default]:h-6"
+        />
+      </label>
+      {switching && <p role="status" className="text-xs text-muted-foreground">正在切换数据集…</p>}
+      {error && <p role="alert" className="text-xs text-negative">无法切换数据集。请稍后重试。</p>}
+    </section>
+  );
+}
+
 /**
  * 设置页：顶部「设置概览」条 + 三分区（常用 / 数据 / 高级）发丝线偏好布局。
  * - 常用：外观可视化配置（置顶）、数据来源状态摘要（异常项直达下钻 + 按需展开完整清单）、同步状态（占位）
- * - 数据：导出账本、本地备份与恢复
+ * - 数据：演示模式、导出账本、本地备份与恢复
  * - 高级：归类规则与覆盖、口径六条、确认历史（全部默认收起，按需展开）
  */
 export default function SettingsPage() {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const { info } = useWorkspace();
+  const restoreSwitchFocus = useRef(false);
+
+  const switchRef = useCallback((node: HTMLButtonElement | null) => {
+    if (node && restoreSwitchFocus.current) node.focus({ preventScroll: true });
+  }, []);
+
+  return (
+    <div
+      onFocus={(event) => { restoreSwitchFocus.current = event.target.id === "demo-dataset-switch"; }}
+      onBlur={(event) => { if (event.relatedTarget) restoreSwitchFocus.current = false; }}
+    >
+      <SettingsContent key={info?.dataset} activeTab={activeTab} setActiveTab={setActiveTab} switchRef={switchRef} />
+    </div>
+  );
+}
+
+function SettingsContent({ activeTab, setActiveTab, switchRef }: {
+  activeTab: SettingsTab;
+  setActiveTab: (tab: SettingsTab) => void;
+  switchRef: (node: HTMLButtonElement | null) => void;
+}) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -100,7 +168,7 @@ export default function SettingsPage() {
   const { info, version } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
-  const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+  const sheet = useGo(() => info?.dataset === "demo" ? BalanceSheet.snapshot() : Promise.resolve(null), [version]);
 
   // 轻量只读探测上次备份时间，与 BackupSection 口径严格一致
   useEffect(() => {
@@ -195,14 +263,24 @@ export default function SettingsPage() {
 
   if (today.loading && !today.data) {
     return (
-      <div className="flex flex-col gap-4" aria-busy="true">
-        <Skeleton className="h-16 w-full" />
-        <Skeleton className="h-10 w-64" />
-        <Skeleton className="h-72 w-full" />
+      <div>
+        {activeTab === "data" && <DemoDatasetSetting switchRef={switchRef} />}
+        <div className="flex flex-col gap-4" aria-busy="true">
+          <Skeleton className="h-16 w-full" />
+          <Skeleton className="h-10 w-64" />
+          <Skeleton className="h-72 w-full" />
+        </div>
       </div>
     );
   }
-  if (today.error || !today.data) return <LoadError error={today.error} onRetry={refresh} />;
+  if (today.error || !today.data) {
+    return (
+      <>
+        <DemoDatasetSetting switchRef={switchRef} />
+        <LoadError error={today.error} onRetry={refresh} />
+      </>
+    );
+  }
 
   const { data: d, meta } = today.data;
   const asOf = meta.as_of;
@@ -688,7 +766,8 @@ export default function SettingsPage() {
           data-testid="settings-panel-data"
           className="flex flex-col divide-y divide-border"
         >
-          <div id="settings-export" className={cn("pb-6", FLAT_SECTION_CLS)} data-testid="settings-data-export">
+          <DemoDatasetSetting switchRef={switchRef} />
+          <div id="settings-export" className={cn("py-6", FLAT_SECTION_CLS)} data-testid="settings-data-export">
             {entries.error ? (
               <EmptyState
                 variant="sync_failed"
