@@ -76,3 +76,21 @@ currency or stale-source warnings instead of silently aggregating them.
 entry point. `YUNSHU_REVISION_CONFLICT` requires a fresh read and draft.
 Retry only errors marked retryable, and reconcile an unknown write outcome by
 its idempotency key before making another request.
+
+## Repository agent collaboration
+
+1. Create an isolated task worktree from `main` with
+   `herdr worktree create --branch wt/<slug> --base main`. Confirm the assigned
+   write scope and install the repository hooks with `bash tools/gate/setup-hooks.sh`.
+2. Run `./tools/gate/run.sh --fast` before committing. Stage each assigned path
+   explicitly. Include the code, a delivery Markdown file under `docs/`, and
+   negative-case evidence showing the relevant failure is caught.
+3. From the clean task worktree, run
+   `./tools/gate/pr-open.sh <task-id> --allowed <paths> --local`. Hand the
+   coordinator the branch, commit SHA, write scope, documentation, and
+   `.gate/pr.json` from the full gate run. Use `pr-merge.sh` for all merges.
+4. Keep work on the local task branch and leave push credentials and integration
+   to the coordinator. Leave other agents' uncommitted changes alone. Never skip
+   the gate or use `--no-verify` to hide a failure.
+
+See [the development workflow](../../docs/dev-workflow.md) for the full procedure.
