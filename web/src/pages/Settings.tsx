@@ -874,7 +874,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
                     ) : entries.loading && !entries.data ? (
                       <Skeleton className="h-64 w-full" />
                     ) : (
-                      <RulesSection rows={rows} categories={d.categories} />
+                      <RulesSection rows={rows} categories={d.categories} onDataChanged={refresh} />
                     )}
                   </div>
                 </div>

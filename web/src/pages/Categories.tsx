@@ -809,7 +809,10 @@ export default function CategoriesPage() {
             allRows={allRows}
             categories={categories}
             dataset={info?.dataset}
+            workspaceVersion={version}
             onEntryMutated={handleEntryMutated}
+            onRulesApplied={reloadAll}
+            onActionSuccess={(msg) => announce("success", msg)}
             onActionError={(msg) => announce("error", msg)}
             onSelectCategory={(cid) => setDrillCategoryId(cid)}
             onCreateCategoryWithKind={(k) => openCreateCategory(k)}
