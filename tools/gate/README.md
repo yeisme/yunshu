@@ -4,11 +4,12 @@
 
 | 命令 | 用途 |
 | --- | --- |
-| `./tools/gate/run.sh` | 合并前检查。并行检查六个 Go 模块和前端，再用本次构建的 `web/dist` 跑四个 CDP 审计。 |
+| `./tools/gate/run.sh` | 合并前检查。并行检查六个 Go 模块和前端，再跑七条契约与依赖本次 `web/dist` 的四个 CDP 审计。 |
 | `./tools/gate/run.sh --fast` | 提交前检查。执行六模块的 `go vet`、前端 `typecheck` 和 `contracts`，报告中将审计标记为 `skipped by --fast`。 |
+| `./tools/gate/run.sh --only contracts` | 单独执行七条契约检查，无需前端构建。 |
 | `./tools/gate/run.sh --only go,fe` | 按逗号分隔的 section 名称运行指定检查。单独运行 `--only audits` 时需要已有 `web/dist/index.html`。可用 `--only fe,audits` 先重建。 |
 
-任一 section 失败时退出 1，全部已执行的检查通过时退出 0。每次运行写入 `.gate/report.json`，报告包含 `startedAt`、`durationMs`、`ok` 和 `sections`。每段有 `name`、`ok`、`ms`、`detail`、`items`；跳过时 `ok` 为 `null`，失败时为 `false`。选中的 `contracts.mjs` 尚未提供时会在 stderr 警告，并记为跳过。加 `--json` 可在 stdout 获取与报告文件一致的 JSON，诊断日志仍可从 stderr 读取。
+任一 section 失败时退出 1，全部已执行的检查通过时退出 0。每次运行写入 `.gate/report.json`，报告包含 `startedAt`、`durationMs`、`ok` 和 `sections`。每段有 `name`、`ok`、`ms`、`detail`、`items`；跳过时 `ok` 为 `null`，失败时为 `false`。加 `--json` 可在 stdout 获取与报告文件一致的 JSON，诊断日志仍可从 stderr 读取。
 
 ## 新增 section
 
@@ -33,7 +34,11 @@ export async function run(ctx) {
 - `parallelGroup` 按数值升序执行，同组调用通过 `Promise.all` 并行。前端构建在第 1 组。依赖 `web/dist` 的段设置 `needsBuild = true`，使用第 2 组或更晚；与构建组冲突时 runner 会延后依赖方。若本次选中了 `fe`，依赖段要求本次构建成功且生成 `web/dist/index.html`。
 - `ctx` 提供绝对路径 `root`、解析后的 `args`（`fast`、`only`、`json`）、本次运行结束后会清理的 `tmpDir`、写入 stderr 的 `log(msg)` 和 `run(cmd, opts)`。命令支持参数数组或 shell 字符串，返回 `{ code, stdout, stderr, ms }`。可选 `cwd` 默认为仓库根目录，相对路径以仓库为基准。可选 `env` 合并到当前环境，`timeoutMs` 超时返回 124。
 - section 返回 `{ ok, detail, items }`。用布尔值 `ok` 表示检查结果，`detail` 写单行摘要。可省略 `items`。填写细项时使用 `{ name, ok, ms, output }` 并保留失败输出。运行时日志使用 `ctx.log`，以便 stdout 保持可解析。
-- 用 `--only <name>` 单独检查新段，再跑默认模式验证与其他段的编排。后续的契约测试段命名为 `contracts.mjs`，应在 `--fast` 下也能运行，无需前端构建。
+- 用 `--only <name>` 单独检查新段，再跑默认模式验证与其他段的编排。
+
+## 契约检查
+
+`sections/contracts.mjs` 在第 2 组并行执行 `contracts/` 下的七条检查。可从仓库根目录用 `node tools/gate/contracts/<name>.mjs` 单跑某条检查。检查范围、精确白名单和隔离反例输出见 [七条契约与验证记录](../../docs/gate-contracts-2026-11-27.md)。
 
 ## Git hooks
 
@@ -48,7 +53,7 @@ export async function run(ctx) {
 
 默认使用 macOS 的 `/Applications/Google Chrome.app/Contents/MacOS/Google Chrome`。如果该文件不存在，会依次探测 `/usr/bin/google-chrome` 和 `/usr/bin/chromium`。自定义安装时可提前设置 `CHROME_BIN`，例如 `CHROME_BIN=/usr/bin/chromium ./tools/gate/run.sh`。缺少浏览器或单条审计超过 180 秒会使门禁失败。
 
-## 验证记录
+## 门禁框架初次验证记录
 
 在 macOS arm64 上使用 Node.js 26.13.1、Bun 1.4.5 和 Go 1.27.4 实跑。完整门禁退出 0，总耗时 101.131 秒。
 
