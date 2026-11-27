@@ -1,0 +1,36 @@
+#!/bin/bash
+set -euo pipefail
+
+reject() {
+  printf 'pre-commit: %s: %q\n' "$1" "$2" >&2
+  exit 1
+}
+
+# Raw, NUL-delimited records provide the actual staged object and preserve filenames.
+git diff --cached --raw --no-abbrev --no-renames --diff-filter=ACMT -z -- |
+  while IFS= read -r -d '' entry && IFS= read -r -d '' path; do
+    case "$path" in
+      web/build/*) reject 'staged build artifact under web/build/' "$path" ;;
+    esac
+    case "${path##*/}" in
+      .env|*.pem|id_rsa|*.p12) reject 'staged credential filename' "$path" ;;
+    esac
+
+    read -r _ mode _ oid _ <<< "$entry"
+    # A submodule records a commit ID, rather than a file blob.
+    if [[ "$mode" == 160000 ]]; then continue; fi
+    size=$(git cat-file -s "$oid")
+    if (( size > 5000000 )); then
+      reject "staged file exceeds 5 MB ($size bytes)" "$path"
+    fi
+    if [[ "$path" == *.go && "$mode" != 120000 ]]; then
+      if ! unformatted=$(git cat-file blob "$oid" | gofmt -l); then
+        reject 'gofmt could not read staged Go source' "$path"
+      fi
+      if [[ -n "$unformatted" ]]; then
+        reject 'staged Go source needs gofmt' "$path"
+      fi
+    fi
+  done
+
+exec ./tools/gate/run.sh --fast

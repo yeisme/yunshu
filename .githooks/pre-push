@@ -1,0 +1,12 @@
+#!/bin/sh
+set -eu
+
+push_main=false
+while read -r local_ref local_oid remote_ref remote_oid; do
+  if [ "$remote_ref" = refs/heads/main ]; then push_main=true; fi
+done
+
+if [ "$push_main" = true ]; then
+  exec ./tools/gate/run.sh
+fi
+printf '%s\n' 'pre-push: skipping full gate for destinations other than main' >&2
