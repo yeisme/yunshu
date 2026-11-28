@@ -8,6 +8,11 @@ export PATH="/opt/homebrew/bin:$HOME/.local/bin:$HOME/.bun/bin:$HOME/go/bin:$PAT
 
 PRESET="core"
 AGENT_KIND="none"
+ORCHESTRATOR_MODEL="gemini-pro-orchestrator-neon"
+FE_PLANNER="Claude Opus 5.5 (High)"
+DEFAULT_PLANNER="Gemini 4 Neon (High)"
+RECONFIGURE_AGENTS=0
+PROVISIONED_AGENTS=()
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 
 usage() {
@@ -17,6 +22,10 @@ Usage: tools/herdr/setup-tabs.sh [options]
 Options:
   --preset <core|data-lab|release|product|security|all>  Tab group to provision (default: core)
   --agent-kind <agy|codex|claude|none>                   Optional coding agent to start in agent panes (default: none)
+  --orchestrator-model <model-id>                        Orchestrator model for agy agents (default: gemini-pro-orchestrator-neon)
+  --fe-planner <planner-name>                            Planner for yunshu-fe agy agent (default: Claude Opus 5.5 (High))
+  --default-planner <planner-name>                       Planner for all other agy agents (default: Gemini 4 Neon (High))
+  --reconfigure-agents                                   Gracefully exit and restart agents in provisioned panes (requires --agent-kind != none)
   -h, --help                                             Show this help
 EOF
 }
@@ -30,6 +39,34 @@ while [[ $# -gt 0 ]]; do
     --agent-kind)
       AGENT_KIND="${2:-}"
       shift 2
+      ;;
+    --orchestrator-model)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --orchestrator-model" >&2
+        exit 2
+      fi
+      ORCHESTRATOR_MODEL="$2"
+      shift 2
+      ;;
+    --fe-planner)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --fe-planner" >&2
+        exit 2
+      fi
+      FE_PLANNER="$2"
+      shift 2
+      ;;
+    --default-planner)
+      if [[ $# -lt 2 || -z "${2:-}" ]]; then
+        echo "Missing value for --default-planner" >&2
+        exit 2
+      fi
+      DEFAULT_PLANNER="$2"
+      shift 2
+      ;;
+    --reconfigure-agents)
+      RECONFIGURE_AGENTS=1
+      shift
       ;;
     -h|--help)
       usage
@@ -116,6 +153,20 @@ print_banner() {
   herdr pane run "$pane_id" "printf '%b\n' '$msg'" >/dev/null
 }
 
+select_planner_for_agent() {
+  local agent_name="$1"
+  if [[ "$agent_name" == "yunshu-fe" ]]; then
+    printf '%s' "$FE_PLANNER"
+  else
+    printf '%s' "$DEFAULT_PLANNER"
+  fi
+}
+
+build_agy_settings_json() {
+  local planner="$1"
+  node -e 'process.stdout.write(JSON.stringify({ orchestrator: { planner: process.argv[1] } }));' "$planner"
+}
+
 maybe_start_agent() {
   local agent_name="$1"
   local pane_id="$2"
@@ -123,10 +174,136 @@ maybe_start_agent() {
     return 0
   fi
   wait_prompt "$pane_id"
-  echo "[herdr] starting $AGENT_KIND agent '$agent_name' in $pane_id ..."
-  if ! herdr agent start "$agent_name" --kind "$AGENT_KIND" --pane "$pane_id" --timeout 60000 >/dev/null; then
-    echo "[warn] agent '$agent_name' in $pane_id did not reach ready state; inspect with 'herdr agent get $agent_name'" >&2
+  if [[ "$AGENT_KIND" == "agy" ]]; then
+    local planner settings_json
+    planner="$(select_planner_for_agent "$agent_name")"
+    settings_json="$(build_agy_settings_json "$planner")"
+    echo "[herdr] starting agy agent '$agent_name' in $pane_id (model=$ORCHESTRATOR_MODEL, planner=$planner) ..."
+    if ! herdr agent start "$agent_name" --kind agy --pane "$pane_id" --timeout 60000 -- \
+      --model "$ORCHESTRATOR_MODEL" \
+      --settings "$settings_json" >/dev/null; then
+      echo "[warn] agent '$agent_name' in $pane_id did not reach ready state; inspect with 'herdr agent get $agent_name'" >&2
+    fi
+  else
+    echo "[herdr] starting $AGENT_KIND agent '$agent_name' in $pane_id ..."
+    if ! herdr agent start "$agent_name" --kind "$AGENT_KIND" --pane "$pane_id" --timeout 60000 >/dev/null; then
+      echo "[warn] agent '$agent_name' in $pane_id did not reach ready state; inspect with 'herdr agent get $agent_name'" >&2
+    fi
   fi
+}
+
+find_agent_pane_id() {
+  local tab_label="$1"
+  local left_title="$2"
+  local agent_name="$3"
+  local tab_id
+  tab_id="$(herdr tab list --workspace "$WS" | node -e '
+    let raw = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (d) => (raw += d));
+    process.stdin.on("end", () => {
+      const obj = JSON.parse(raw);
+      const tabs = (obj.result && obj.result.tabs) || [];
+      const tab = tabs.find((t) => t.label === process.argv[1]);
+      if (!tab || !tab.tab_id) process.exit(1);
+      process.stdout.write(String(tab.tab_id));
+    });
+  ' "$tab_label")" || return 1
+
+  herdr pane list --workspace "$WS" | node -e '
+    let raw = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (d) => (raw += d));
+    process.stdin.on("end", () => {
+      const obj = JSON.parse(raw);
+      const panes = ((obj.result && obj.result.panes) || []).filter((p) => p.tab_id === process.argv[1]);
+      const match =
+        panes.find((p) => p.label === process.argv[2]) ||
+        panes.find((p) => typeof p.label === "string" && p.label.includes(process.argv[3])) ||
+        panes[0];
+      if (!match || !match.pane_id) process.exit(1);
+      process.stdout.write(String(match.pane_id));
+    });
+  ' "$tab_id" "$left_title" "$agent_name"
+}
+
+pane_is_at_shell() {
+  local pane_id="$1"
+  herdr pane process-info --pane "$pane_id" | node -e '
+    let raw = "";
+    process.stdin.setEncoding("utf8");
+    process.stdin.on("data", (d) => (raw += d));
+    process.stdin.on("end", () => {
+      const obj = JSON.parse(raw);
+      const procs = (obj.result && obj.result.process_info && obj.result.process_info.foreground_processes) || [];
+      if (procs.length === 0) process.exit(1);
+      const shells = new Set(["zsh", "bash", "fish"]);
+      const allShell = procs.every((p) => {
+        const name = String(p.name || p.argv0 || "").replace(/^-/, "").split("/").pop();
+        return shells.has(name);
+      });
+      process.exit(allShell ? 0 : 1);
+    });
+  '
+}
+
+wait_for_shell_foreground() {
+  local pane_id="$1"
+  local max_attempts="${2:-20}"
+  local attempt=0
+  while (( attempt < max_attempts )); do
+    if pane_is_at_shell "$pane_id"; then
+      return 0
+    fi
+    sleep 0.3
+    attempt=$((attempt + 1))
+  done
+  return 1
+}
+
+graceful_exit_pane_process() {
+  local pane_id="$1"
+  local agent_name="$2"
+  if pane_is_at_shell "$pane_id"; then
+    return 0
+  fi
+  echo "[herdr] exiting foreground process for '$agent_name' in $pane_id ..."
+  herdr pane send-keys "$pane_id" ctrl+d >/dev/null
+  sleep 0.4
+  herdr pane send-keys "$pane_id" ctrl+d >/dev/null
+  if ! wait_for_shell_foreground "$pane_id" 20; then
+    echo "[herdr] fallback ctrl+c + double ctrl+d for '$agent_name' in $pane_id ..."
+    herdr pane send-keys "$pane_id" ctrl+c >/dev/null
+    sleep 0.3
+    herdr pane send-keys "$pane_id" ctrl+d >/dev/null
+    sleep 0.4
+    herdr pane send-keys "$pane_id" ctrl+d >/dev/null
+    if ! wait_for_shell_foreground "$pane_id" 20; then
+      echo "[warn] pane $pane_id ($agent_name) did not return to shell prompt after exit signals" >&2
+      return 1
+    fi
+  fi
+  wait_prompt "$pane_id"
+}
+
+reconfigure_provisioned_agents() {
+  if [[ "$AGENT_KIND" == "none" ]]; then
+    echo "[info] --reconfigure-agents skipped because --agent-kind is 'none'"
+    return 0
+  fi
+  local entry label left_title agent_name pane_id
+  for entry in "${PROVISIONED_AGENTS[@]}"; do
+    IFS='|' read -r label left_title agent_name <<< "$entry"
+    pane_id="$(find_agent_pane_id "$label" "$left_title" "$agent_name" || true)"
+    if [[ -z "$pane_id" ]]; then
+      echo "[warn] could not locate pane for '$agent_name' in tab '$label'; skipping reconfigure" >&2
+      continue
+    fi
+    if ! graceful_exit_pane_process "$pane_id" "$agent_name"; then
+      continue
+    fi
+    maybe_start_agent "$agent_name" "$pane_id"
+  done
 }
 
 create_dual_pane_tab() {
@@ -138,6 +315,8 @@ create_dual_pane_tab() {
   local right_title="$6"
   local agent_name="$7"
   local cheatsheet="$8"
+
+  PROVISIONED_AGENTS+=("${label}|${left_title}|${agent_name}")
 
   if tab_exists "$label"; then
     echo "[skip] tab '$label' already exists in $WS"
@@ -157,7 +336,7 @@ create_dual_pane_tab() {
   print_banner "$right_pane" "$cheatsheet"
   if [[ "$AGENT_KIND" == "none" ]]; then
     print_banner "$left_pane" "\\n[${label}] ${left_title} 已就绪（未自动启动 Agent，可使用 herdr agent start ${agent_name}）"
-  else
+  elif [[ "$RECONFIGURE_AGENTS" -eq 0 ]]; then
     maybe_start_agent "$agent_name" "$left_pane"
   fi
   echo "[ok] created tab '$label': left=$left_pane ($left_title) right=$right_pane ($right_title)"
@@ -307,5 +486,9 @@ case "$PRESET" in
     provision_security
     ;;
 esac
+
+if [[ "$RECONFIGURE_AGENTS" -eq 1 ]]; then
+  reconfigure_provisioned_agents
+fi
 
 echo "[done] herdr workspace $WS preset=$PRESET synced."
