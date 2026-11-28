@@ -1399,6 +1399,44 @@ export interface Status {
   last_error?: string;
 }
 
+/** StoreBackupRecord describes a persisted SQLite backup snapshot and its manifest. */
+export interface StoreBackupRecord {
+  file: string;
+  path: string;
+  created_at: string;
+  bytes: number;
+  schema_version: number;
+  sha256: string;
+  app_version: string;
+  kind: string;
+  row_counts: Record<string, number>;
+  audit_head_hash?: string;
+}
+
+/** StoreRestoreResult reports the outcome of a validated SQLite restore operation. */
+export interface StoreRestoreResult {
+  restored_file: string;
+  restored_path: string;
+  pre_restore_dir: string;
+  restored_at: string;
+}
+
+/** StoreVerifyResult summarizes standalone SQLite backup verification results. */
+export interface StoreVerifyResult {
+  file: string;
+  path: string;
+  ok: boolean;
+  integrity_check: string;
+  foreign_key_check: string;
+  sha256: string;
+  sha256_prefix: string;
+  bytes: number;
+  schema_version: number;
+  row_counts: Record<string, number>;
+  checked_at: string;
+  simulated: boolean;
+}
+
 export interface SubscriptionSnapshot {
   subscription_id: string;
   account_id: string | null;
@@ -2088,4 +2126,25 @@ export const Diagnostics = {
   listLogs: bind<[LogFilter], DiagnosticsLogPayload>("Diagnostics.ListLogs", (q: LogFilter) => [q]),
   logClientEvent: bind<[ClientLogEvent], void>("Diagnostics.LogClientEvent", (evt: ClientLogEvent) => [evt]),
   setLogLevel: bind<[string], DiagnosticsStatus>("Diagnostics.SetLogLevel", (level: string) => [level]),
+} as const;
+
+/**
+ * StoreService exposes real SQLite backup, integrity verification, and restore
+ * bindings to the desktop frontend (Settings -> Advanced -> 数据备份与恢复).
+ */
+export const Store = {
+  /** Backup creates a consistent SQLite snapshot in the store's default backup directory. */
+  backup: bind<[string], StoreBackupRecord>("Store.Backup", (dir: string) => [dir]),
+  /** ListBackups lists verified snapshots in the managed backup and pre-restore directories. */
+  listBackups: bind<[], StoreBackupRecord[]>("Store.ListBackups", () => []),
+  /**
+   * Restore validates an allowed backup snapshot, writes a pre-restore checkpoint,
+   * and atomically replaces the live database contents.
+   */
+  restore: bind<[string], StoreRestoreResult>("Store.Restore", (backupPath: string) => [backupPath]),
+  /**
+   * Verify performs standalone SHA-256, SQLite integrity_check, and foreign_key_check
+   * verification against an allowed snapshot file.
+   */
+  verify: bind<[string], StoreVerifyResult>("Store.Verify", (backupPath: string) => [backupPath]),
 } as const;

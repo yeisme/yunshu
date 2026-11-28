@@ -66,6 +66,7 @@ func main() {
 	mygo.BindAs("Sync", Sync{})
 	mygo.BindAs("Audit", Audit{})
 	mygo.BindAs("Diagnostics", Diagnostics{})
+	mygo.BindAs("Store", StoreService{})
 	mygo.App.WhenReady(func() {
 		shell.window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "云枢", Width: 1280, Height: 840, MinWidth: 900, MinHeight: 600, StateKey: "main", Content: ui.View(shell.view),
