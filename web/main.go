@@ -72,6 +72,7 @@ func main() {
 	mygo.Bind(Sync{})
 	mygo.Bind(Audit{})
 	mygo.Bind(Diagnostics{})
+	mygo.BindAs("Store", StoreService{})
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{

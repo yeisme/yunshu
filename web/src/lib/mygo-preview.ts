@@ -34,6 +34,9 @@ import type {
   PendingQueue,
   PersonalBrief,
   ShockInput,
+  StoreBackupRecord,
+  StoreRestoreResult,
+  StoreVerifyResult,
   TodayScreen,
   UpdateVentureInput,
   VentureLinkItem,
@@ -137,6 +140,61 @@ export async function installPreviewRuntime(): Promise<void> {
   const ruleIdempotency: Record<Dataset, Map<string, unknown>> = {
     real: new Map(),
     demo: new Map(),
+  };
+  const storeBackupState: Record<Dataset, StoreBackupRecord[]> = {
+    real: [
+      {
+        file: "yunshu-v6-20261128T093000.db",
+        path: "/Users/demo/Library/Application Support/Yunshu/backups/yunshu-v6-20261128T093000.db",
+        created_at: "2026-11-28T09:30:00+08:00",
+        bytes: 196608,
+        schema_version: 6,
+        sha256: "7f4e9c2b1a8d0e5f6c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5",
+        app_version: "0.1.0",
+        kind: "manual",
+        row_counts: {
+          ledger_entries: 42,
+          ledger_accounts: 4,
+          classification_rule: 6,
+          audit_events: 48,
+        },
+        audit_head_hash: "sha256:9d8c7b6a5f4e3d2c1b0a",
+      },
+      {
+        file: "yunshu-v5-20261120T141500.db",
+        path: "/Users/demo/Library/Application Support/Yunshu/backups/yunshu-v5-20261120T141500.db",
+        created_at: "2026-11-20T14:15:00+08:00",
+        bytes: 184320,
+        schema_version: 5,
+        sha256: "3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b",
+        app_version: "0.1.0",
+        kind: "migration",
+        row_counts: {
+          ledger_entries: 35,
+          ledger_accounts: 4,
+          audit_events: 39,
+        },
+        audit_head_hash: "sha256:4a3b2c1d0e9f8a7b6c5d",
+      },
+    ],
+    demo: [
+      {
+        file: "yunshu-v6-20261130T080000.db",
+        path: "/preview/demo/backups/yunshu-v6-20261130T080000.db",
+        created_at: "2026-11-30T08:00:00+08:00",
+        bytes: 311296,
+        schema_version: 6,
+        sha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
+        app_version: "0.1.0",
+        kind: "manual",
+        row_counts: {
+          ledger_entries: 477,
+          ledger_accounts: 5,
+          audit_events: 12,
+        },
+        audit_head_hash: "sha256:chain_0",
+      },
+    ],
   };
   const PREVIEW_CATEGORY_NAMES: Record<string, string> = {
     cat_housing: "居住",
@@ -1216,6 +1274,101 @@ export async function installPreviewRuntime(): Promise<void> {
         rule: updatedRule,
       };
       ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
+    },
+    "Store.ListBackups": () => storeBackupState[dataset],
+    "Store.Backup": () => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再执行备份");
+      }
+      const seq = ++previewSeq;
+      const now = new Date();
+      const stamp = now.toISOString().replace(/[-:]/g, "").slice(0, 15);
+      const file = `yunshu-v6-${stamp}-${seq}.db`;
+      const path = `/Users/demo/Library/Application Support/Yunshu/backups/${file}`;
+      const sha256 = `${seq.toString(16).padStart(8, "0")}e9c2b1a8d0e5f6c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5`;
+      const entriesPage = snap.real["Ledger.Entries"] as EntriesPage | undefined;
+      const rec: StoreBackupRecord = {
+        file,
+        path,
+        created_at: now.toISOString(),
+        bytes: 204800 + seq * 64,
+        schema_version: 6,
+        sha256,
+        app_version: "0.1.0",
+        kind: "manual",
+        row_counts: {
+          ledger_entries: entriesPage?.rows?.length ?? 42,
+          ledger_accounts: 4,
+          classification_rule: ruleState.real.length || 6,
+          audit_events: 48 + seq,
+        },
+        audit_head_hash: `sha256:prev_backup_${seq}`,
+      };
+      storeBackupState.real.unshift(rec);
+      return rec;
+    },
+    "Store.Verify": ([rawBackupPath]) => {
+      const targetPath = String(rawBackupPath ?? "").trim();
+      if (!targetPath) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: backup path is required");
+      }
+      const found = storeBackupState[dataset].find((item) => item.path === targetPath);
+      if (!found) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: backup not found: ${targetPath}`);
+      }
+      const res: StoreVerifyResult = {
+        file: found.file,
+        path: found.path,
+        ok: true,
+        integrity_check: "ok",
+        foreign_key_check: "ok",
+        sha256: found.sha256,
+        sha256_prefix: found.sha256.slice(0, 8),
+        bytes: found.bytes,
+        schema_version: found.schema_version,
+        row_counts: { ...found.row_counts },
+        checked_at: new Date().toISOString(),
+        simulated: true,
+      };
+      return res;
+    },
+    "Store.Restore": ([rawBackupPath]) => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再执行恢复");
+      }
+      const targetPath = String(rawBackupPath ?? "").trim();
+      if (!targetPath) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: backup path is required");
+      }
+      const found = storeBackupState.real.find((item) => item.path === targetPath);
+      if (!found) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: backup not found: ${targetPath}`);
+      }
+      const seq = ++previewSeq;
+      const now = new Date();
+      const stamp = now.toISOString().replace(/[-:]/g, "").slice(0, 15);
+      const preRestoreDir = "/Users/demo/Library/Application Support/Yunshu/yunshu.db.pre-restore";
+      const checkpointFile = `yunshu-v6-${stamp}-${seq}.db`;
+      const checkpoint: StoreBackupRecord = {
+        file: checkpointFile,
+        path: `${preRestoreDir}/${checkpointFile}`,
+        created_at: now.toISOString(),
+        bytes: 204800 + seq * 64,
+        schema_version: 6,
+        sha256: `${seq.toString(16).padStart(8, "0")}f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2`,
+        app_version: "0.1.0",
+        kind: "pre_restore",
+        row_counts: { ...found.row_counts },
+        audit_head_hash: `sha256:pre_restore_${seq}`,
+      };
+      storeBackupState.real.unshift(checkpoint);
+      const res: StoreRestoreResult = {
+        restored_file: found.file,
+        restored_path: found.path,
+        pre_restore_dir: preRestoreDir,
+        restored_at: now.toISOString(),
+      };
       return res;
     },
   };
