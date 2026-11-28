@@ -1,5 +1,5 @@
 // 无依赖 CDP M4 交互端到端回归审计脚本
-// 覆盖：隐私遮罩、快捷键帮助窗、⌘K 命令面板与谓词、账本键盘分拣与 4 秒延时撤销、资产过期快速盘点、CSV 导入样本与模板流程
+// 覆盖：隐私遮罩、快捷键帮助窗、⌘K 命令面板与谓词、账本键盘分拣与 4 秒延时撤销、资产过期快速盘点、CSV 导入样本与模板流程、持久化归类规则工作台
 // 用法：node tools/m4-interaction-audit.mjs [--base http://127.0.0.1:5173] [--dark] [--verbose]
 // 只有全部检查通过（且 0 console.error / 未捕获异常）才打印 M4_INTERACTION_AUDIT_PASS 并以 0 退出；否则打印 M4_INTERACTION_AUDIT_FAIL 并以 1 退出。
 import { spawn } from "node:child_process";
@@ -738,9 +738,110 @@ try {
     record("6. CSV 导入样本与模板流程", false, err.message);
   }
 
-  // 用例 7：运行时 0 console.error 与未捕获异常
+  // 用例 7：持久化归类规则工作台
+  try {
+    await session.goto("/#/categories");
+    const ready = await session.waitFor(
+      `document.querySelector('[data-testid="categories-page"]') && document.querySelector('[data-testid="categories-tab-rules"]')`,
+      6000,
+    );
+    const clickedTab = ready ? await session.press('[data-testid="categories-tab-rules"]') : false;
+    const workbenchReady = clickedTab
+      ? await session.waitFor(
+          `document.querySelector('[data-testid="persisted-rules-workbench"]') && document.querySelector('[data-testid="rules-create-btn"]') && !document.querySelector('[data-testid="persisted-rules-workbench"] [aria-busy="true"]')`,
+          6000,
+        )
+      : false;
+
+    const clickedCreate = workbenchReady ? await session.press('[data-testid="rules-create-btn"]') : false;
+    const dialogOpened = clickedCreate
+      ? await session.waitFor(
+          `document.querySelector('[data-testid="rule-create-dialog"]') && document.querySelector('[data-testid="rule-form-submit"]') && document.querySelector('[data-testid="rule-matcher-value-input"]')`,
+          3000,
+        )
+      : false;
+
+    const initialEmpty = dialogOpened
+      ? await session.evaluate(`(document.querySelector('[data-testid="rule-matcher-value-input"]')?.value ?? null) === ""`)
+      : false;
+    const clickedSubmitEmpty = initialEmpty ? await session.press('[data-testid="rule-form-submit"]') : false;
+    const validationShown = clickedSubmitEmpty
+      ? await session.waitFor(
+          `(document.querySelector('[data-testid="rule-matcher-value-error"]') || document.querySelector('[data-testid="rule-category-error"]')) && document.querySelector('[data-testid="rule-create-dialog"]')`,
+          2500,
+        )
+      : false;
+    const validationInfo = await session.evaluate(`(() => ({
+      hasValErr: Boolean(document.querySelector('[data-testid="rule-matcher-value-error"]')),
+      hasCatErr: Boolean(document.querySelector('[data-testid="rule-category-error"]')),
+      dialogStillOpen: Boolean(document.querySelector('[data-testid="rule-create-dialog"]')),
+    }))()`);
+
+    const categorySelected = await session.evaluate(`(() => {
+      const sel = document.querySelector('[data-testid="rule-category-select"]');
+      const txt = (sel?.textContent || "").trim();
+      return Boolean(txt && txt !== "请选择目标分类");
+    })()`);
+
+    await session.evaluate(`(() => {
+      const input = document.querySelector('[data-testid="rule-matcher-value-input"]');
+      if (input) { input.focus(); input.select(); }
+    })()`);
+    await session.cmd("Input.insertText", { text: "星巴克" });
+    await sleep(100);
+
+    const typedValue = await session.evaluate(
+      `document.querySelector('[data-testid="rule-matcher-value-input"]')?.value ?? ""`,
+    );
+    const previewBtnReady = await session.waitFor(
+      `document.querySelector('[data-testid="rule-preview-btn"]') && !document.querySelector('[data-testid="rule-preview-btn"]').disabled`,
+      3000,
+    );
+    const clickedPreview = previewBtnReady ? await session.press('[data-testid="rule-preview-btn"]') : false;
+    const previewReady = clickedPreview
+      ? await session.waitFor(
+          `document.querySelector('[data-testid="rule-preview-matched"]') && /\\d+\\s*笔/.test(document.querySelector('[data-testid="rule-preview-matched"]')?.textContent || "") && !document.querySelector('[data-testid="rule-preview-error"]')`,
+          4000,
+        )
+      : false;
+    const previewInfo = await session.evaluate(`(() => ({
+      matchedText: (document.querySelector('[data-testid="rule-preview-matched"]')?.textContent || "").trim(),
+      hasPreviewErr: Boolean(document.querySelector('[data-testid="rule-preview-error"]')),
+    }))()`);
+
+    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+    const closed = await session.waitFor(`!document.querySelector('[data-testid="rule-create-dialog"]')`, 2500);
+
+    const ok =
+      ready &&
+      clickedTab &&
+      workbenchReady &&
+      clickedCreate &&
+      dialogOpened &&
+      initialEmpty &&
+      clickedSubmitEmpty &&
+      validationShown &&
+      validationInfo.dialogStillOpen &&
+      categorySelected &&
+      typedValue === "星巴克" &&
+      previewBtnReady &&
+      clickedPreview &&
+      previewReady &&
+      !previewInfo.hasPreviewErr &&
+      closed;
+
+    record(
+      "7. 持久化归类规则工作台",
+      ok,
+      `valErr=${validationInfo.hasValErr} matched=${previewInfo.matchedText || "none"} escClosed=${closed}`,
+    );
+  } catch (err) {
+    record("7. 持久化归类规则工作台", false, err.message);
+  }
+
+  // 用例 8：运行时 0 console.error 与未捕获异常
   record(
-    "7. 运行时控制台与异常检查",
+    "8. 运行时控制台与异常检查",
     session.errors.length === 0,
     session.errors.length === 0 ? "0 errors" : `${session.errors.length} error(s): ${session.errors[0].slice(0, 160)}`,
   );
@@ -767,10 +868,10 @@ if (verbose && session?.errors?.length) {
   for (const e of session.errors.slice(0, 10)) console.log(`- ${e}`);
 }
 
-const allPassed = checks.length === 7 && checks.every((c) => c.ok);
+const allPassed = checks.length === 8 && checks.every((c) => c.ok);
 console.log(
   allPassed
-    ? `M4_INTERACTION_AUDIT_PASS (${checks.length}/7)`
+    ? `M4_INTERACTION_AUDIT_PASS (${checks.length}/8)`
     : `M4_INTERACTION_AUDIT_FAIL (${checks.filter((c) => !c.ok).map((c) => c.name).join(", ")})`,
 );
 process.exit(allPassed ? 0 : 1);
