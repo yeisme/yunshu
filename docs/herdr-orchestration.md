@@ -36,11 +36,41 @@
 # 仅补全核心 5 个开发 Tab（幂等，已存在自动跳过，默认不自动拉起额外 Agent）
 ./tools/herdr/setup-tabs.sh --preset core
 
+# 按双 Planner Orchestrator 矩阵拉起核心开发 Agent（yunshu-fe 用 Claude Opus 5.5，其余用 Gemini 4 Neon）
+./tools/herdr/setup-tabs.sh --preset core --agent-kind agy
+
+# 优雅退出并按最新模型/Planner 重配已存在 Preset 窗格中的 Agent（全程 --no-focus，不抢焦点）
+./tools/herdr/setup-tabs.sh --preset core --agent-kind agy --reconfigure-agents
+
+# 覆盖默认 Orchestrator 模型与 Planner（示例）
+./tools/herdr/setup-tabs.sh --preset core --agent-kind agy \
+  --orchestrator-model gemini-pro-orchestrator-neon \
+  --fe-planner "Claude Opus 5.5 (High)" \
+  --default-planner "Gemini 4 Neon (High)" \
+  --reconfigure-agents
+
 # 按需拉起指定扩展 Tab 并启动 agy Agent（支持 codex / claude / agy）
 ./tools/herdr/setup-tabs.sh --preset data-lab --agent-kind agy
 ./tools/herdr/setup-tabs.sh --preset release --agent-kind agy
 ./tools/herdr/setup-tabs.sh --preset all --agent-kind none
 ```
+
+### 双 Planner Orchestrator 模型矩阵（`--agent-kind agy`）
+
+`tools/herdr/setup-tabs.sh` 为 `agy` Agent 统一注入 Orchestrator 执行模型与按角色分流的 Planner 配置：
+
+| Agent 角色 | 所属 Tab | `--model` 参数 | `--settings` 注入参数 |
+| --- | --- | --- | --- |
+| `yunshu-fe` | `前端开发` | `gemini-pro-orchestrator-neon` | `'{"orchestrator":{"planner":"Claude Opus 5.5 (High)"}}'` |
+| `yunshu-be`、`yunshu-cicd`、`yunshu-qa` | `后端开发`、`CI/CD 门禁`、`质检审计` | `gemini-pro-orchestrator-neon` | `'{"orchestrator":{"planner":"Gemini 4 Neon (High)"}}'` |
+| `yunshu-data`、`yunshu-rel`、`yunshu-ux`、`yunshu-sec` | 扩展 Tab（`data-lab`/`release`/`product`/`security`） | `gemini-pro-orchestrator-neon` | `'{"orchestrator":{"planner":"Gemini 4 Neon (High)"}}'` |
+
+#### 新增调度参数说明
+
+- `--orchestrator-model <model-id>`：指定传给 `agy --model` 的编排执行模型（默认 `gemini-pro-orchestrator-neon`）。
+- `--fe-planner <planner-name>`：指定 `yunshu-fe` 使用的 Planner（默认 `Claude Opus 5.5 (High)`）。
+- `--default-planner <planner-name>`：指定除 `yunshu-fe` 外其余 Agent 使用的 Planner（默认 `Gemini 4 Neon (High)`）。
+- `--reconfigure-agents`：布尔开关（默认关闭）。当 `--agent-kind != none` 时，脚本在确保所选 `--preset` 的 Tab 全部存在后，遍历该 preset 下的 Agent 窗格：若当前前台进程不是 `zsh`/`bash`/`fish`，依次发送 `ctrl+d`、等待 `0.4s`、再发送 `ctrl+d` 并等待返回交互式 Shell（超时时回退为 `ctrl+c` + 双 `ctrl+d`），随后调用 `maybe_start_agent` 以当前 `--orchestrator-model` 与对应 Planner 重新拉起。全程保持 `--no-focus`，不抢占 Herdr 当前焦点。
 
 ---
 

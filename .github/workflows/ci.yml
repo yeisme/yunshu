@@ -103,12 +103,22 @@ jobs:
           test -x "$chrome_bin"
           "$chrome_bin" --version
           printf 'CHROME_BIN=%s\n' "$chrome_bin" >> "$GITHUB_ENV"
-      - name: Run four CDP audits with Chrome
+      - name: Run five CDP audits with Chrome
         shell: bash
         run: |
           if ! ./tools/gate/run.sh --only audits; then
             echo "Retrying the CDP audits once"
             ./tools/gate/run.sh --only audits
+          fi
+      - name: Run dark-mode CDP audits with Chrome
+        shell: bash
+        working-directory: web
+        run: |
+          if ! (node tools/a11y-audit.mjs --dark && node tools/layout-audit.mjs --dark && node tools/m4-interaction-audit.mjs --dark); then
+            echo "Retrying dark-mode CDP audits once"
+            node tools/a11y-audit.mjs --dark
+            node tools/layout-audit.mjs --dark
+            node tools/m4-interaction-audit.mjs --dark
           fi
 
   contracts:
