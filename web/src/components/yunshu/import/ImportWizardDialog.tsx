@@ -381,7 +381,7 @@ export function ImportWizardDialog({
 
         {/* 底部操作栏（第 4 步动作已收口在结果页内） */}
         {step !== 4 && (
-          <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-background px-5 py-3 max-md:flex-wrap max-md:gap-2 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
+          <DialogFooter className="shrink-0 flex-row items-center justify-between border-t bg-popover px-5 py-3 max-md:flex-wrap max-md:gap-2 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
             <Button
               type="button"
               variant="ghost"

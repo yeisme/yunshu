@@ -316,7 +316,7 @@ function computeCv(values: readonly number[]): { cv: number | null; tier: Stabil
   return { cv, tier };
 }
 
-function ratioToHeatLevel(amountMinor: number, maxMinor: number): 0 | 1 | 2 | 3 | 4 {
+export function ratioToHeatLevel(amountMinor: number, maxMinor: number): 0 | 1 | 2 | 3 | 4 {
   if (amountMinor <= 0 || maxMinor <= 0) return 0;
   const ratio = amountMinor / maxMinor;
   if (ratio <= 0.22) return 1;

@@ -255,7 +255,7 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                       onClick={() => void handleToggleDebug(lvl)}
                       className={cn(
                         "rounded-sm px-2 py-0.5 font-mono text-[11px] font-medium transition-colors",
-                        active ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                        active ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                       )}
                     >
                       {lvl}
@@ -297,7 +297,7 @@ export function DiagnosticsSection({ onAnnounce }: { onAnnounce?: (msg: string) 
                   onClick={() => setLevelFilter(lvl)}
                   className={cn(
                     "rounded-sm px-2 py-0.5 text-[11px] font-medium transition-colors",
-                    levelFilter === lvl ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    levelFilter === lvl ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {lvl === "ALL" ? "全部" : lvl}

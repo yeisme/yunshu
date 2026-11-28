@@ -707,7 +707,7 @@ function VentureCard({
           onClick={onOpen}
           data-testid={`venture-card-${venture.venture_id}`}
           aria-label={`查看事业「${venture.name}」损益详情`}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold"
         >
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
             {(() => {

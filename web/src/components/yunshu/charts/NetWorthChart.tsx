@@ -215,7 +215,7 @@ export function NetWorthChart({
               onClick={() => setWindowMode(opt.id)}
               className={cn(
                 "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
-                windowMode === opt.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                windowMode === opt.id ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
               )}
             >
               {opt.label}

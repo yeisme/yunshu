@@ -1,6 +1,34 @@
-import { useEffect, useState } from "react";
-import { AlertTriangle, Archive, CheckCircle2, HardDriveDownload, History, RotateCcw, ShieldCheck } from "lucide-react";
-import { mmdd, timeHM } from "@/lib/format";
+import { Fragment, useState } from "react";
+import {
+  AlertTriangle,
+  Archive,
+  CircleCheck,
+  CircleX,
+  Eye,
+  HardDriveDownload,
+  History,
+  RotateCcw,
+  ShieldAlert,
+  ShieldCheck,
+} from "lucide-react";
+import { Store, type StoreBackupRecord, type StoreVerifyResult } from "@/mygo";
+import type { GoState } from "@/lib/go";
+import {
+  backupAgeLabel,
+  backupKindLabel,
+  backupModeOf,
+  backupProtection,
+  DEMO_READ_ONLY_NOTICE,
+  formatBackupSize,
+  formatBackupTime,
+  formatRowCount,
+  newestBackup,
+  shortSha256,
+  summarizeRowCounts,
+  verifyCheckRows,
+  type BackupProtection,
+  type RowCountSummary,
+} from "@/lib/backup";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -10,218 +38,149 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Section } from "@/components/yunshu/Section";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { cn } from "@/lib/utils";
 
-export interface BackupRecord {
-  file: string;
-  path: string;
-  created_at: string;
-  bytes: number;
-  schema_version: number;
-  sha256: string;
-  app_version?: string;
-  kind?: "manual" | "pre_restore" | "migration";
-  is_demo?: boolean;
+/**
+ * Which snapshot an action targets. Keyed by `path`, not `file`: Go lists the managed backup folder
+ * and `.pre-restore/` with the same naming scheme, so two snapshots taken in the same second can
+ * share a file name (testids still use `file`, as before).
+ */
+type Busy = { action: "backup" } | { action: "verify" | "restore"; path: string };
+
+interface Notice {
+  tone: "positive" | "negative";
+  text: string;
+  /** Secondary line, e.g. the absolute `.pre-restore` directory */
+  detail?: string;
 }
 
-interface VerifyResult {
-  file: string;
-  ok: boolean;
-  integrity_check: string;
-  foreign_key_check: string;
-  sha256_prefix: string;
-  checked_at: string;
-  simulated?: boolean;
+export interface BackupSectionProps {
+  /** Workspace dataset key. Anything other than "real" is read-only demo mode. */
+  dataset?: string;
+  /** Snapshot list. The page owns the fetch so its「上次备份」overview reads the same state. */
+  backups: GoState<StoreBackupRecord[]>;
+  /** Called after a successful restore so every page re-reads the replaced database. */
+  onRestored?: () => void;
 }
 
-interface MyGoRuntimeShape {
-  preview?: boolean;
-  call?: (method: string, ...args: unknown[]) => Promise<unknown>;
-}
-
-const DEMO_BACKUPS: BackupRecord[] = [
-  {
-    file: "yunshu-v4-20261130T000000.db",
-    path: "~/Library/Application Support/Yunshu/backups/yunshu-v4-20261130T000000.db",
-    created_at: "2026-11-30T08:00:00+08:00",
-    bytes: 253952,
-    schema_version: 4,
-    sha256: "8f3a91c24e7b09d1c3487a11f2b098cd4a56e780112233445566778899aabbcc",
-    app_version: "0.1.0",
-    kind: "manual",
-    is_demo: true,
-  },
-  {
-    file: "yunshu-v4-20261125T141000.db",
-    path: "~/Library/Application Support/Yunshu/backups/yunshu-v4-20261125T141000.db",
-    created_at: "2026-11-25T22:10:00+08:00",
-    bytes: 242176,
-    schema_version: 4,
-    sha256: "4c71e0b95f18ab23d9081c2e778901ab234567890abcdef1234567890abcdef1",
-    app_version: "0.1.0",
-    kind: "manual",
-    is_demo: true,
-  },
-  {
-    file: "yunshu-v4-20261120T093000.db",
-    path: "~/Library/Application Support/Yunshu/backups/yunshu-v4-20261120T093000.db",
-    created_at: "2026-11-20T17:30:00+08:00",
-    bytes: 229376,
-    schema_version: 4,
-    sha256: "d29e60a17b84c312e59f00112233445566778899aabbccddeeff001122334455",
-    app_version: "0.1.0",
-    kind: "pre_restore",
-    is_demo: true,
-  },
-];
-
-function formatSize(bytes: number | null | undefined): string {
-  if (bytes == null || !Number.isFinite(bytes) || bytes <= 0) return "—";
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
-  return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
-}
-
-function getRuntime(): MyGoRuntimeShape | undefined {
-  return (globalThis as { mygo?: MyGoRuntimeShape }).mygo;
-}
+const PROTECTION_TONE: Record<BackupProtection["tone"], { box: string; icon: string; Icon: typeof ShieldCheck }> = {
+  positive: { box: "border-border bg-muted/30", icon: "text-positive", Icon: ShieldCheck },
+  warning: { box: "border-warning/35 bg-warning-bg", icon: "text-warning", Icon: ShieldAlert },
+  info: { box: "border-info/30 bg-info-bg", icon: "text-info-text", Icon: Eye },
+};
 
 /**
- * 本地 SQLite 备份与恢复（对齐 docs/backup-restore-2026-11-22.md）：
- * - 若桌面端尚未暴露 `Store.Backup` 绑定，显式标注「后端未接入」并禁用写入按钮
- * - 展示备份时间、大小、schema 版本、SHA-256 前 8 位
- * - 支持完整性校验（PRAGMA integrity_check）展示与恢复前二次确认 + 自动 `.pre-restore` 备份提示
+ * 本地 SQLite 快照备份与恢复（docs/backup-restore-2026-11-22.md），直接调用类型化的 `Store.*` 绑定：
+ * - 真实账本（dataset === "real"）：一键 `Store.backup("")`、`Store.verify(path)` 实时 PRAGMA 校验、
+ *   `Store.restore(path)` 恢复（Go 侧先留存 `.pre-restore` 再原子替换），成功后通知页面整体刷新
+ * - 演示数据（其余数据集）：只读。保留演示快照的校验，备份与恢复写入停用并说明原因
+ * - 列表与恢复确认框都展示各关键表的记录数，覆盖前可以逐项核对
  */
-export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: string }) {
-  const isDemo = dataset !== "real";
-  const [storeBound, setStoreBound] = useState(false);
-  const [backups, setBackups] = useState<BackupRecord[]>(isDemo ? DEMO_BACKUPS : []);
-  const [busyAction, setBusyAction] = useState<"backup" | "verify" | "restore" | null>(null);
-  const [verifyResult, setVerifyResult] = useState<VerifyResult | null>(null);
-  const [restoreTarget, setRestoreTarget] = useState<BackupRecord | null>(null);
-  const [ackOverwrite, setAckOverwrite] = useState(false);
-  const [liveNotice, setLiveNotice] = useState<string>("");
-  const [actionError, setActionError] = useState<string | null>(null);
+export function BackupSection({ dataset, backups, onRestored }: BackupSectionProps) {
+  const mode = backupModeOf(dataset);
+  const readOnly = mode === "demo";
+  const records = backups.data ?? [];
+  const latest = newestBackup(records);
+  const now = new Date();
+  const protection = backupProtection(records, mode, now);
 
-  useEffect(() => {
-    let alive = true;
-    const rt = getRuntime();
-    if (!rt?.call || rt.preview) {
-      setStoreBound(false);
-      setBackups(isDemo ? DEMO_BACKUPS : []);
-      return;
-    }
-    rt.call("Store.ListBackups")
-      .then((res) => {
-        if (!alive) return;
-        setStoreBound(true);
-        setBackups(Array.isArray(res) ? (res as BackupRecord[]) : []);
-      })
-      .catch(() => {
-        if (!alive) return;
-        setStoreBound(false);
-        setBackups(isDemo ? DEMO_BACKUPS : []);
-      });
-    return () => {
-      alive = false;
-    };
-  }, [isDemo]);
+  const [busy, setBusy] = useState<Busy | null>(null);
+  const [verified, setVerified] = useState<Record<string, StoreVerifyResult>>({});
+  const [shownVerify, setShownVerify] = useState<string | null>(null);
+  const [notice, setNotice] = useState<Notice | null>(null);
+  const [announcement, setAnnouncement] = useState("");
+  const [restoreTarget, setRestoreTarget] = useState<StoreBackupRecord | null>(null);
+  const [ackOverwrite, setAckOverwrite] = useState(false);
+  const [restoreError, setRestoreError] = useState<string | null>(null);
+
+  const isBusy = (action: Busy["action"], path?: string) =>
+    busy?.action === action && (path == null || ("path" in busy && busy.path === path));
 
   const handleBackupNow = async () => {
-    const rt = getRuntime();
-    if (!storeBound || !rt?.call) {
-      setLiveNotice("后端 Store.Backup 未接入，当前无法执行备份写入");
-      return;
-    }
-    setBusyAction("backup");
-    setActionError(null);
+    if (readOnly || busy) return;
+    setBusy({ action: "backup" });
+    setNotice(null);
     try {
-      const created = (await rt.call("Store.Backup", "")) as BackupRecord;
-      setBackups((prev) => [created, ...prev]);
-      setLiveNotice(`已完成快照备份 ${created.file}（schema v${created.schema_version}，SHA-256 ${created.sha256.slice(0, 8)}）`);
-    } catch (e) {
-      setActionError(formatUserError(e, "创建本地快照备份").inlineText);
+      const created = await Store.backup("");
+      const text = `已创建快照 ${created.file}`;
+      const detail = `${formatBackupSize(created.bytes)} · schema v${created.schema_version} · SHA-256 ${shortSha256(created.sha256)}`;
+      setNotice({ tone: "positive", text, detail });
+      setAnnouncement(`${text}，${detail}`);
+    } catch (error) {
+      setNotice({ tone: "negative", text: formatUserError(error, "创建本地快照").inlineText });
     } finally {
-      setBusyAction(null);
+      setBusy(null);
+      // 失败时也重读：Go 可能已写出快照、只是在轮换旧快照时出错，列表不能假装它不存在。
+      backups.reload();
     }
   };
 
-  const handleVerify = async (target: BackupRecord) => {
-    setBusyAction("verify");
-    setActionError(null);
-    const rt = getRuntime();
-    if (storeBound && rt?.call) {
-      try {
-        const res = (await rt.call("Store.Verify", target.path)) as Partial<VerifyResult> | undefined;
-        const result: VerifyResult = {
-          file: target.file,
-          ok: res?.ok !== false,
-          integrity_check: res?.integrity_check ?? "ok",
-          foreign_key_check: res?.foreign_key_check ?? "ok",
-          sha256_prefix: target.sha256.slice(0, 8),
-          checked_at: new Date().toISOString(),
-        };
-        setVerifyResult(result);
-        setLiveNotice(`完整性校验完成：${target.file} · integrity_check=${result.integrity_check}`);
-      } catch (e) {
-        const friendly = formatUserError(e, "校验快照完整性");
-        setVerifyResult({
-          file: target.file,
-          ok: false,
-          integrity_check: "校验未通过",
-          foreign_key_check: "—",
-          sha256_prefix: target.sha256.slice(0, 8),
-          checked_at: new Date().toISOString(),
-        });
-        setActionError(friendly.inlineText);
-      } finally {
-        setBusyAction(null);
-      }
-      return;
+  const handleVerify = async (target: StoreBackupRecord) => {
+    if (busy) return;
+    setBusy({ action: "verify", path: target.path });
+    setNotice(null);
+    try {
+      const result = await Store.verify(target.path);
+      setVerified((prev) => ({ ...prev, [target.path]: result }));
+      setShownVerify(target.path);
+      const checks = verifyCheckRows(result, target).map((row) => `${row.label} ${row.value}`).join("，");
+      setAnnouncement(`${target.file} 校验${result.ok ? "通过" : "未通过"}：${checks}`);
+    } catch (error) {
+      // 不留下旧的「通过」结果冒充这一次：清掉该快照的结果，并让结果面板指向它（于是隐藏）。
+      setVerified((prev) => {
+        const next = { ...prev };
+        delete next[target.path];
+        return next;
+      });
+      setShownVerify(target.path);
+      setNotice({ tone: "negative", text: formatUserError(error, `校验快照 ${target.file} `).inlineText });
+    } finally {
+      setBusy(null);
     }
-
-    // 未接入后端时：在演示预览下展示规范校验结构（显式标注演练模式）
-    const result: VerifyResult = {
-      file: target.file,
-      ok: true,
-      integrity_check: "ok",
-      foreign_key_check: "ok",
-      sha256_prefix: target.sha256.slice(0, 8),
-      checked_at: asOf,
-      simulated: true,
-    };
-    setVerifyResult(result);
-    setLiveNotice(`演练校验 ${target.file}：integrity_check ok，SHA-256 ${result.sha256_prefix} 一致（后端 Store.Verify 未接入）`);
-    setBusyAction(null);
   };
 
-  const openRestoreDialog = (target: BackupRecord) => {
+  const openRestore = (target: StoreBackupRecord) => {
     setAckOverwrite(false);
-    setActionError(null);
+    setRestoreError(null);
     setRestoreTarget(target);
   };
 
+  const closeRestore = () => {
+    setRestoreTarget(null);
+    setAckOverwrite(false);
+    setRestoreError(null);
+  };
+
   const handleConfirmRestore = async () => {
-    if (!restoreTarget || !ackOverwrite || !storeBound) return;
-    const rt = getRuntime();
-    if (!rt?.call) return;
-    setBusyAction("restore");
-    setActionError(null);
+    if (!restoreTarget || !ackOverwrite || readOnly || busy) return;
+    const target = restoreTarget;
+    setBusy({ action: "restore", path: target.path });
+    setRestoreError(null);
     try {
-      await rt.call("Store.Restore", restoreTarget.path);
-      setLiveNotice(`已先自动备份当前库至 .pre-restore/ 并恢复到 ${restoreTarget.file}`);
-      setRestoreTarget(null);
-      setAckOverwrite(false);
-    } catch (e) {
-      setActionError(formatUserError(e, "创建本地快照备份").inlineText);
+      const result = await Store.restore(target.path);
+      const text = `已恢复到 ${result.restored_file}，恢复前的当前库已自动留存`;
+      closeRestore();
+      setNotice({ tone: "positive", text, detail: result.pre_restore_dir });
+      setAnnouncement(`${text}至 ${result.pre_restore_dir}`);
+      if (onRestored) onRestored();
+      else backups.reload();
+    } catch (error) {
+      // 弹窗保持打开：错误必须出现在用户正看着的地方。
+      setRestoreError(formatUserError(error, "从快照恢复数据库").inlineText);
+      // Go 在替换前就写出了 .pre-restore 检查点，替换失败时它仍在磁盘上，列表要如实反映。
+      backups.reload();
     } finally {
-      setBusyAction(null);
+      setBusy(null);
     }
   };
 
-  const latestBackup = backups[0] ?? null;
+  // 只展示仍在列表里的快照的校验结果（轮换掉或读取失败后不再显示）。
+  const shownRecord = shownVerify ? records.find((b) => b.path === shownVerify) : undefined;
+  const shownResult = shownRecord ? verified[shownRecord.path] : undefined;
+  const tone = PROTECTION_TONE[protection.tone];
 
   return (
     <Section
@@ -234,131 +193,171 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
             type="button"
             size="sm"
             variant="outline"
-            disabled={!latestBackup || busyAction != null || (!storeBound && !isDemo)}
-            onClick={() => latestBackup && void handleVerify(latestBackup)}
+            disabled={!latest || busy != null}
+            onClick={() => latest && void handleVerify(latest)}
+            aria-label={
+              latest
+                ? `${isBusy("verify", latest.path) ? "正在校验" : "完整性校验"}最新快照 ${latest.file}`
+                : "完整性校验（暂无快照）"
+            }
             data-testid="backup-integrity-btn"
           >
             <ShieldCheck className="size-3.5" aria-hidden="true" />
-            完整性校验
+            {latest && isBusy("verify", latest.path) ? "校验中…" : "完整性校验"}
           </Button>
           <Button
             type="button"
             size="sm"
-            disabled={!storeBound || busyAction != null}
+            disabled={readOnly || busy != null}
             onClick={() => void handleBackupNow()}
+            aria-label={
+              readOnly ? "立即备份（演示数据只读，不可用）" : isBusy("backup") ? "正在备份当前数据库" : "立即备份当前数据库"
+            }
             data-testid="backup-now-btn"
-            aria-label={storeBound ? "立即备份当前数据库" : "立即备份（后端未接入，不可用）"}
           >
             <HardDriveDownload className="size-3.5" aria-hidden="true" />
-            {storeBound ? (busyAction === "backup" ? "正在备份…" : "立即备份") : "立即备份（后端未接入）"}
+            {isBusy("backup") ? "正在备份…" : "立即备份"}
           </Button>
         </div>
       }
       contentClassName="flex flex-col gap-3"
     >
-      {!storeBound && (
+      {backups.error ? (
+        <div data-testid="backup-backend-status" data-mode={mode} data-tone="error">
+          <EmptyState
+            variant="sync_failed"
+            layout="banner"
+            title={formatUserError(backups.error, "读取本地快照列表").title}
+            description="无法列出备份目录；为避免误导，不显示上一次的列表。请重试。"
+            onAction={backups.reload}
+          />
+        </div>
+      ) : (
         <div
-          role="status"
           data-testid="backup-backend-status"
-          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-warning/35 bg-[var(--state-warning-bg)] px-3 py-2 text-xs"
+          data-mode={mode}
+          data-tone={protection.tone}
+          className={cn("flex items-start gap-2.5 rounded-lg border px-3 py-2.5", tone.box)}
         >
-          <span className="font-medium text-warning">
-            后端未接入：`Store.Backup / Verify / Restore` 尚未注册到 MyGo 运行时
-          </span>
-          <span className="font-mono text-xs text-muted-foreground">
-            CLI: yunshu-backup backup / verify / restore
-          </span>
+          <tone.Icon className={cn("mt-0.5 size-4 shrink-0", tone.icon)} strokeWidth={1.75} aria-hidden="true" />
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <p className="text-sm font-medium text-foreground">{backups.loading && !backups.data ? "正在读取本地快照…" : protection.title}</p>
+            {!(backups.loading && !backups.data) && (
+              <p className="num text-xs leading-5 text-muted-foreground">{protection.detail}</p>
+            )}
+          </div>
         </div>
       )}
 
-      {verifyResult && (
+      {notice && (
         <div
-          role="status"
-          data-testid="backup-integrity-result"
+          role={notice.tone === "negative" ? "alert" : undefined}
           className={cn(
-            "flex flex-col gap-1 rounded-lg border px-3 py-2 text-xs",
-            verifyResult.ok ? "border-positive/35 bg-positive-bg text-positive" : "border-negative/40 bg-negative-bg text-negative",
+            "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs",
+            notice.tone === "positive" ? "border-positive/30 bg-positive-bg" : "border-negative/40 bg-negative-bg text-negative",
           )}
         >
-          <div className="flex flex-wrap items-center justify-between gap-2 font-medium">
-            <span className="flex items-center gap-1.5">
-              <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
-              integrity_check：{verifyResult.integrity_check}
-            </span>
-            <span className="num font-mono text-xs">
-              sha256 {verifyResult.sha256_prefix} · foreign_key_check：{verifyResult.foreign_key_check}
-            </span>
+          {notice.tone === "positive" ? (
+            <CircleCheck className="mt-0.5 size-3.5 shrink-0 text-positive" aria-hidden="true" />
+          ) : (
+            <CircleX className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <span className={cn("font-medium", notice.tone === "positive" && "text-foreground")}>{notice.text}</span>
+            {notice.detail && <span className="num font-mono break-all text-muted-foreground">{notice.detail}</span>}
           </div>
-          <span className="num text-xs text-muted-foreground">
-            对象：{verifyResult.file}
-            {verifyResult.simulated ? " · 演练校验结果（真实盘库校验需接入 Store.Verify）" : ""}
-          </span>
         </div>
       )}
 
-      {actionError && (
-        <p role="alert" className="rounded-md border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative">
-          {actionError}
-        </p>
+      {shownResult && shownRecord && (
+        <VerifyResultPanel file={shownRecord.file} result={shownResult} record={shownRecord} />
       )}
 
-      <div className="flex items-center justify-between gap-2 border-b border-border/70 pb-1.5">
+      <div className="flex items-center justify-between gap-2 border-b border-border pb-2">
         <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
           <History className="size-3.5 text-muted-foreground" aria-hidden="true" />
-          已有备份（{backups.length}）
+          已有快照
+          <span className="num font-normal text-muted-foreground">{backups.error ? "—" : records.length}</span>
         </h3>
         <span className="text-xs text-muted-foreground">
-          {storeBound ? "按创建时间倒序 · 保留最近 10 份" : isDemo ? "演示快照（非真实本地 .db）" : "未连接后端备份目录"}
+          {readOnly ? "演示快照 · 只读" : "按时间倒序 · 自动保留最近 10 份"}
         </span>
       </div>
 
-      {backups.length === 0 ? (
+      {backups.error ? null : backups.loading && !backups.data ? (
+        <div className="flex flex-col gap-2" aria-busy="true">
+          <Skeleton className="h-14 w-full" />
+          <Skeleton className="h-14 w-full" />
+        </div>
+      ) : records.length === 0 ? (
         <EmptyState
           variant="no_data"
           layout="compact"
-          title="还没有本地快照 · 执行一次备份建立保护点"
-          description="接入 Store.Backup 或通过 yunshu-backup 生成快照后，这里将列示时间、大小、schema 版本与 SHA-256 校验位。"
+          icon={Archive}
+          title={readOnly ? "演示数据集不包含本地快照" : "还没有本地快照 · 执行一次备份建立保护点"}
+          description={
+            readOnly
+              ? "切换至真实账本后，可在这里创建、校验与恢复 SQLite 快照。"
+              : "立即备份会生成一致性快照，并记录时间、大小、schema 版本、SHA-256 与各表记录数。"
+          }
         />
       ) : (
-        <ul className="flex flex-col divide-y" data-testid="backup-list">
-          {backups.map((b) => {
-            const shaPrefix = b.sha256 ? b.sha256.slice(0, 8) : "—";
+        <ul className="flex flex-col divide-y divide-border" data-testid="backup-list">
+          {records.map((b) => {
+            const result = verified[b.path];
+            const age = backupAgeLabel(b.created_at, now);
             return (
-              <li key={b.file} className="flex flex-wrap items-center justify-between gap-3 py-2.5 first:pt-1 last:pb-0">
-                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <span className="num truncate font-mono text-xs font-medium text-foreground">{b.file}</span>
-                    <span className="num rounded border px-1.5 py-0.5 text-xs text-muted-foreground">
-                      schema v{b.schema_version ?? "—"}
+              <li key={b.path} className="flex flex-wrap items-center gap-x-4 gap-y-2 py-3 first:pt-1 last:pb-0">
+                <div className="flex min-w-0 flex-1 basis-64 flex-col gap-1">
+                  <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                    <span className="num min-w-0 truncate font-mono text-xs font-medium text-foreground" title={b.path}>
+                      {b.file}
                     </span>
-                    {b.kind === "pre_restore" && (
-                      <span className="rounded bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">.pre-restore</span>
+                    <span className="inline-flex h-5 items-center rounded-md border border-border px-1.5 text-[11px] text-muted-foreground">
+                      {backupKindLabel(b.kind)}
+                    </span>
+                    {result && (
+                      <span
+                        className={cn(
+                          "inline-flex h-5 items-center gap-1 rounded-md px-1.5 text-[11px] font-medium",
+                          result.ok ? "bg-positive-bg text-positive" : "bg-negative-bg text-negative",
+                        )}
+                      >
+                        {result.ok ? <CircleCheck className="size-3" aria-hidden="true" /> : <CircleX className="size-3" aria-hidden="true" />}
+                        {result.ok ? "已校验" : "校验未通过"}
+                      </span>
                     )}
                   </div>
-                  <div className="num flex flex-wrap items-center gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
-                    <span>时间 {mmdd(b.created_at)} {timeHM(b.created_at)}</span>
-                    <span>大小 {formatSize(b.bytes)}</span>
-                    <span className="font-mono">SHA-256 {shaPrefix}</span>
-                  </div>
+                  <p className="num flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                    <span>{formatBackupTime(b.created_at)}{age ? ` · ${age}` : ""}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>{formatBackupSize(b.bytes)}</span>
+                    <span aria-hidden="true">·</span>
+                    <span>schema v{b.schema_version}</span>
+                    <span aria-hidden="true">·</span>
+                    <span className="font-mono">SHA-256 {shortSha256(b.sha256)}</span>
+                  </p>
+                  <RowCountChips summary={summarizeRowCounts(b.row_counts)} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button
                     type="button"
                     size="xs"
                     variant="ghost"
-                    disabled={busyAction != null || (!storeBound && !isDemo)}
+                    disabled={busy != null}
                     onClick={() => void handleVerify(b)}
-                    aria-label={`校验备份 ${b.file}`}
+                    aria-label={`${isBusy("verify", b.path) ? "正在校验" : "校验"}快照 ${b.file}`}
                     data-testid={`verify-backup-${b.file}`}
                   >
-                    校验
+                    {isBusy("verify", b.path) ? "校验中…" : "校验"}
                   </Button>
                   <Button
                     type="button"
                     size="xs"
                     variant="outline"
-                    onClick={() => openRestoreDialog(b)}
-                    aria-label={`恢复备份 ${b.file}`}
+                    disabled={busy != null}
+                    onClick={() => openRestore(b)}
+                    aria-label={readOnly ? `恢复 ${b.file}（演示只读，仅可查看恢复步骤）` : `恢复 ${b.file}`}
                     data-testid={`restore-backup-${b.file}`}
                   >
                     <RotateCcw className="size-3" aria-hidden="true" />
@@ -372,111 +371,264 @@ export function BackupSection({ dataset, asOf }: { dataset?: string; asOf: strin
       )}
 
       <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {liveNotice}
+        {announcement}
       </div>
 
       <Dialog
         open={restoreTarget != null}
         onOpenChange={(open) => {
-          if (!open) {
-            setRestoreTarget(null);
-            setAckOverwrite(false);
-          }
+          if (!open && !isBusy("restore")) closeRestore();
         }}
       >
         <DialogContent size="sm" preventOutsideClose data-testid="restore-confirm-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-              <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
-              确认从快照恢复数据库
+              {readOnly ? (
+                <Eye className="size-4 shrink-0 text-info-text" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
+              )}
+              {readOnly ? "恢复步骤预览（演示只读）" : "确认从快照恢复数据库"}
             </DialogTitle>
             <DialogDescription>
-              请核对目标快照与保护步骤后再执行覆盖操作。
+              {readOnly ? "可以核对快照与其中的记录数；演示数据不会被覆盖。" : "核对快照与其中的记录数；确认之后才会覆盖当前账本。"}
             </DialogDescription>
           </DialogHeader>
 
           {restoreTarget && (
-            <div className="flex flex-col gap-3">
-              <div
-                role="alert"
-                className="rounded-lg border border-negative/40 bg-negative-bg px-3.5 py-2.5 text-xs text-negative"
-              >
-                <p className="font-semibold">警告：恢复会覆盖当前数据</p>
-                <p className="mt-1 leading-5">
-                  当前数据库内容将被所选快照替换；请先确认已停止其他导入任务或客户端写入。
-                </p>
-              </div>
-
-              <div className="rounded-lg border bg-muted/25 px-3.5 py-2.5 text-xs text-muted-foreground">
-                <p className="font-medium text-foreground">恢复前自动备份当前库</p>
-                <p className="mt-1 leading-5">
-                  正式替换前会先自动执行一次完整快照并保存至 <span className="font-mono">.pre-restore/</span> 目录（不参与自动轮换），同时校验 SHA-256、PRAGMA integrity_check 与外键约束；若任一步失败，当前库不会被修改。
-                </p>
-              </div>
-
-              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 rounded-lg border p-3 text-xs">
-                <dt className="text-muted-foreground">快照文件</dt>
-                <dd className="num truncate text-right font-mono font-medium">{restoreTarget.file}</dd>
-                <dt className="text-muted-foreground">创建时间</dt>
-                <dd className="num text-right">{mmdd(restoreTarget.created_at)} {timeHM(restoreTarget.created_at)}</dd>
-                <dt className="text-muted-foreground">文件大小</dt>
-                <dd className="num text-right">{formatSize(restoreTarget.bytes)}</dd>
-                <dt className="text-muted-foreground">Schema 版本</dt>
-                <dd className="num text-right">v{restoreTarget.schema_version}</dd>
-                <dt className="text-muted-foreground">SHA-256（前 8 位）</dt>
-                <dd className="num text-right font-mono">{restoreTarget.sha256.slice(0, 8)}</dd>
-              </dl>
-
-              <label className="flex cursor-pointer items-start gap-2.5 rounded-md border px-3 py-2.5 text-xs">
-                <input
-                  type="checkbox"
-                  checked={ackOverwrite}
-                  onChange={(e) => setAckOverwrite(e.target.checked)}
-                  data-testid="restore-ack-checkbox"
-                  className="mt-0.5 size-4 rounded border-input accent-[var(--series-accent)]"
-                />
-                <span className="leading-5 text-foreground">
-                  我已知晓<strong className="font-semibold">恢复会覆盖当前数据</strong>，并要求系统在恢复前自动备份当前库
-                </span>
-              </label>
-
-              {!storeBound && (
-                <p className="text-xs text-warning">
-                  当前 `Store.Restore` 后端未接入，不可直接写回磁盘；真实库请停写后执行 <span className="font-mono">yunshu-backup restore -db &quot;$DB&quot; -backup &quot;{restoreTarget.file}&quot;</span>。
-                </p>
-              )}
-            </div>
+            <RestoreReview
+              target={restoreTarget}
+              verifiedResult={verified[restoreTarget.path]}
+              readOnly={readOnly}
+              now={now}
+              ackOverwrite={ackOverwrite}
+              onAckChange={setAckOverwrite}
+              error={restoreError}
+            />
           )}
 
           <DialogFooter>
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              onClick={() => {
-                setRestoreTarget(null);
-                setAckOverwrite(false);
-              }}
-            >
+            <Button type="button" variant="outline" size="sm" disabled={isBusy("restore")} onClick={closeRestore}>
               取消
             </Button>
             <Button
               type="button"
               variant="destructive"
               size="sm"
-              disabled={!ackOverwrite || !storeBound || busyAction === "restore"}
+              disabled={readOnly || !ackOverwrite || busy != null}
               onClick={() => void handleConfirmRestore()}
               data-testid="restore-confirm-submit"
             >
-              {storeBound
-                ? busyAction === "restore"
-                  ? "正在恢复…"
-                  : "确认恢复并覆盖"
-                : "确认恢复（后端未接入）"}
+              {readOnly ? "演示数据不可恢复" : isBusy("restore") ? "正在恢复…" : "确认恢复并覆盖"}
             </Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
     </Section>
+  );
+}
+
+/** 关键表记录数小标签：账目 / 订阅 / 目标 / 账户 / 规则，其余表合并成「+N 张表」。 */
+function RowCountChips({ summary }: { summary: RowCountSummary }) {
+  if (summary.tableCount === 0) return null;
+  const label = `快照内记录数：${summary.text || "无关键表"}${summary.otherTableCount > 0 ? `，另有 ${summary.otherTableCount} 张表` : ""}`;
+  return (
+    <ul className="flex flex-wrap items-center gap-1" aria-label={label}>
+      {summary.chips.map((chip) => (
+        <li
+          key={chip.key}
+          className="num inline-flex h-5 items-center gap-1 rounded-md bg-muted/60 px-1.5 text-[11px] text-muted-foreground"
+        >
+          {chip.label}
+          <span className="font-medium text-foreground">{chip.countText}</span>
+        </li>
+      ))}
+      {summary.otherTableCount > 0 && (
+        <li className="num px-0.5 text-[11px] text-muted-foreground">+{summary.otherTableCount} 张表</li>
+      )}
+    </ul>
+  );
+}
+
+/** 校验结果：三项检查对齐成一张小表（检查名 / 结果 / 判定），再附快照内记录数。 */
+function VerifyResultPanel({
+  file,
+  result,
+  record,
+}: {
+  file: string;
+  result: StoreVerifyResult;
+  record?: StoreBackupRecord;
+}) {
+  const rows = verifyCheckRows(result, record);
+  const summary = summarizeRowCounts(result.row_counts);
+  return (
+    <div
+      data-testid="backup-integrity-result"
+      data-ok={result.ok}
+      className={cn(
+        "flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs",
+        result.ok ? "border-positive/30 bg-positive-bg" : "border-negative/40 bg-negative-bg",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1">
+        <span className={cn("flex min-w-0 items-center gap-1.5 font-medium", result.ok ? "text-positive" : "text-negative")}>
+          {result.ok ? (
+            <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <CircleX className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span className="shrink-0">{result.ok ? "校验通过" : "校验未通过"}</span>
+          <span className="num min-w-0 truncate font-mono font-normal text-foreground">{file}</span>
+        </span>
+        <span className="num text-muted-foreground">
+          {result.simulated ? "预览运行时模拟 · " : ""}
+          {formatBackupTime(result.checked_at)} 校验
+        </span>
+      </div>
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1">
+        {rows.map((row) => (
+          <Fragment key={row.key}>
+            <dt className="flex items-center gap-2 font-mono text-muted-foreground">
+              {row.ok ? (
+                <CircleCheck className="size-3.5 shrink-0 text-positive" aria-hidden="true" />
+              ) : (
+                <CircleX className="size-3.5 shrink-0 text-negative" aria-hidden="true" />
+              )}
+              {row.label}
+              <span className="sr-only">{row.ok ? "通过" : "未通过"}</span>
+            </dt>
+            <dd className={cn("num min-w-0 truncate font-mono", row.ok ? "text-foreground" : "text-negative")} title={row.value}>
+              {row.value}
+            </dd>
+          </Fragment>
+        ))}
+      </dl>
+      <RowCountChips summary={summary} />
+    </div>
+  );
+}
+
+/** 恢复确认框正文：先说后果，再给可核对的事实（快照元数据与各表记录数），最后才是确认勾选。 */
+function RestoreReview({
+  target,
+  verifiedResult,
+  readOnly,
+  now,
+  ackOverwrite,
+  onAckChange,
+  error,
+}: {
+  target: StoreBackupRecord;
+  verifiedResult?: StoreVerifyResult;
+  readOnly: boolean;
+  now: Date;
+  ackOverwrite: boolean;
+  onAckChange: (next: boolean) => void;
+  error: string | null;
+}) {
+  const summary = summarizeRowCounts(target.row_counts);
+  const age = backupAgeLabel(target.created_at, now);
+  return (
+    <div className="flex flex-col gap-3 text-xs">
+      {readOnly ? (
+        <p className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-bg px-3 py-2.5 leading-5 text-info-text">
+          <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+          <span>{DEMO_READ_ONLY_NOTICE}</span>
+        </p>
+      ) : (
+        <div className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2.5 text-negative">
+          <p className="font-semibold">恢复会覆盖当前数据</p>
+          <p className="mt-1 leading-5">当前数据库内容将被所选快照替换；请先确认已停止其他导入任务或客户端写入。</p>
+        </div>
+      )}
+
+      <div className="divide-y divide-border rounded-lg border border-border">
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 px-3 py-2.5">
+          <dt className="text-muted-foreground">快照文件</dt>
+          <dd className="num min-w-0 text-right font-mono font-medium break-all">{target.file}</dd>
+          <dt className="text-muted-foreground">类型</dt>
+          <dd className="num text-right">
+            {backupKindLabel(target.kind)} · schema v{target.schema_version}
+          </dd>
+          <dt className="text-muted-foreground">创建时间</dt>
+          <dd className="num text-right">
+            {formatBackupTime(target.created_at)}
+            {age ? `（${age}）` : ""}
+          </dd>
+          <dt className="text-muted-foreground">文件大小</dt>
+          <dd className="num text-right">{formatBackupSize(target.bytes)}</dd>
+          <dt className="text-muted-foreground">SHA-256（前 8 位）</dt>
+          <dd className="num text-right font-mono">{shortSha256(target.sha256)}</dd>
+          {verifiedResult && (
+            <>
+              <dt className="text-muted-foreground">本次会话校验</dt>
+              <dd className={cn("num text-right font-medium", verifiedResult.ok ? "text-positive" : "text-negative")}>
+                {verifiedResult.ok ? "通过" : "未通过"} · {formatBackupTime(verifiedResult.checked_at)}
+              </dd>
+            </>
+          )}
+        </dl>
+        <div className="flex flex-col gap-1.5 px-3 py-2.5">
+          <p className="flex items-baseline justify-between gap-3 font-medium text-foreground">
+            快照内记录数
+            <span className="num font-normal text-muted-foreground">
+              {summary.tableCount} 张表 · {formatRowCount(summary.totalRows)} 行
+            </span>
+          </p>
+          {summary.tableCount === 0 ? (
+            <p className="text-muted-foreground">该快照的清单未记录各表行数。</p>
+          ) : (
+            <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1" data-testid="restore-row-counts">
+              {summary.chips.map((chip) => (
+                <Fragment key={chip.key}>
+                  <dt className="text-muted-foreground">{chip.label}</dt>
+                  <dd className="num text-right font-medium">{chip.countText}</dd>
+                </Fragment>
+              ))}
+              {summary.otherTableCount > 0 && (
+                <>
+                  <dt className="text-muted-foreground">其余 {summary.otherTableCount} 张表</dt>
+                  <dd className="num text-right text-muted-foreground">{formatRowCount(summary.otherRows)} 行</dd>
+                </>
+              )}
+            </dl>
+          )}
+        </div>
+      </div>
+
+      <p className="flex items-start gap-2 leading-5 text-muted-foreground">
+        <ShieldCheck className="mt-0.5 size-3.5 shrink-0 text-positive" aria-hidden="true" />
+        <span>
+          替换前会先完整备份当前库至 <span className="font-mono">.pre-restore/</span>（不参与自动轮换），并校验 SHA-256、integrity_check
+          与外键约束；任一步失败，当前库都不会被修改。
+        </span>
+      </p>
+
+      <label
+        className={cn(
+          "flex items-start gap-2.5 rounded-md border border-border px-3 py-2.5",
+          readOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+        )}
+      >
+        <input
+          type="checkbox"
+          checked={ackOverwrite}
+          disabled={readOnly}
+          onChange={(e) => onAckChange(e.target.checked)}
+          data-testid="restore-ack-checkbox"
+          className="mt-0.5 size-4 shrink-0 rounded border-input accent-[var(--series-accent)]"
+        />
+        <span className="leading-5 text-foreground">
+          我已知晓<strong className="font-semibold">恢复会覆盖当前数据</strong>，并要求系统在恢复前自动备份当前库
+        </span>
+      </label>
+
+      {error && (
+        <p role="alert" className="rounded-md border border-negative/40 bg-negative-bg px-3 py-2 text-negative">
+          {error}
+        </p>
+      )}
+    </div>
   );
 }

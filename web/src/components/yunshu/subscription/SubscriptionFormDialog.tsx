@@ -810,7 +810,7 @@ export function SubscriptionFormDialog({
             {isEdit && subscription && <EditDiffPreview diffs={diffs} testId="sub-edit-diff" />}
           </div>
 
-          <DialogFooter className="shrink-0 border-t bg-background px-6 py-3 max-sm:px-4">
+          <DialogFooter className="shrink-0 border-t bg-popover px-6 py-3 max-sm:px-4">
             <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>

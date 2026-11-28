@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Workspace, type WorkspaceInfo } from "@/mygo";
 import { logger } from "@/lib/logger";
 
@@ -48,9 +48,14 @@ export function useGo<T>(call: () => Promise<T>, deps: unknown[]): GoState<T> {
 
 interface WorkspaceState {
   info: WorkspaceInfo | null;
-  /** 数据集切换后 +1，页面据此重新调 Go */
+  /** 数据集切换或原地刷新后 +1，页面据此重新调 Go */
   version: number;
   setDataset: (key: string) => Promise<void>;
+  /**
+   * 数据在原地被替换（例如从本地快照恢复）后调用：重读工作区信息并 +1 version，
+   * 让所有页面重新调 Go。不会 reject——读取失败时保留旧 info，仍然触发重新读取。
+   */
+  refresh: () => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
@@ -58,6 +63,8 @@ const WorkspaceContext = createContext<WorkspaceState | null>(null);
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const [info, setInfo] = useState<WorkspaceInfo | null>(null);
   const [version, setVersion] = useState(0);
+  // 最近一次发起的工作区信息读取序号（setDataset / refresh 共用）
+  const infoSeq = useRef(0);
   useEffect(() => {
     // ?dataset=demo 启动时直接切到演示数据集（同样经由 Go 的 Workspace.SetDataset）。
     const wanted = new URLSearchParams(location.search).get("dataset");
@@ -71,10 +78,19 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     );
   }, []);
   const setDataset = useCallback(async (key: string) => {
-    setInfo(await Workspace.setDataset(key));
+    const seq = ++infoSeq.current;
+    const next = await Workspace.setDataset(key);
+    // 与 refresh() 交错时只采纳最后一次发起的读取，旧响应不能覆盖新数据集的信息。
+    if (seq === infoSeq.current) setInfo(next);
     setVersion((v) => v + 1);
   }, []);
-  const value = useMemo(() => ({ info, version, setDataset }), [info, version, setDataset]);
+  const refresh = useCallback(async () => {
+    const seq = ++infoSeq.current;
+    const next = await Workspace.info().catch(() => null);
+    if (next && seq === infoSeq.current) setInfo(next);
+    setVersion((v) => v + 1);
+  }, []);
+  const value = useMemo(() => ({ info, version, setDataset, refresh }), [info, version, setDataset, refresh]);
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 
