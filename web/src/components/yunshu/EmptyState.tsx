@@ -39,6 +39,8 @@ export interface EmptyStateProps {
   onAction?: () => void;
   /** 换掉默认图标（例如搜索无结果用放大镜） */
   icon?: LucideIcon;
+  /** 换掉主动作按钮的图标，让图标与动作一致（例如「记一笔」用加号而不是上传箭头） */
+  actionIcon?: LucideIcon;
   /** 竖排块（默认）/ 紧凑块 / 横幅（页面顶部提示 partial、stale 用） */
   layout?: "block" | "compact" | "banner";
   /** @deprecated 用 layout="compact" */
@@ -47,10 +49,10 @@ export interface EmptyStateProps {
 }
 
 /** 空态：图标 + 标题 + 说明 + 至多一个主动作，不用插画（LAYOUT-SYSTEM-V1 §七.3）。 */
-export function EmptyState({ variant, title, description, actionLabel, onAction, icon, layout, compact, className }: EmptyStateProps) {
+export function EmptyState({ variant, title, description, actionLabel, onAction, icon, actionIcon, layout, compact, className }: EmptyStateProps) {
   const s = SPEC[variant];
   const Icon = icon ?? s.icon;
-  const ActionIcon = s.actionIcon ?? RotateCw;
+  const ActionIcon = actionIcon ?? s.actionIcon ?? RotateCw;
   const mode = layout ?? (compact ? "compact" : "block");
   const isError = variant === "sync_failed" || variant === "permission";
   const liveRole = isError ? "alert" : "status";

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Check, ChevronRight, Clock3, FileUp, ListChecks, Plus, RefreshCw, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -34,9 +34,11 @@ import {
 import { useGo, useWorkspace } from "@/lib/go";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
-import { money, moneyCompact, mmdd, percent, timeHM } from "@/lib/format";
+import { money, moneyCompact, mmdd, timeHM } from "@/lib/format";
 import { deriveTodayOnboarding } from "@/lib/onboarding";
 import { formatDailyAmount, formatKpiAmount, isBusinessDateCovered } from "@/lib/today-zero";
+import { paceVerdict, pendingSummary, type PaceTone, type PaceVerdict } from "@/lib/today-pace";
+import { mergePendingQueue } from "@/lib/today-pending";
 import { cn } from "@/lib/utils";
 
 type TodayState = "complete" | "empty" | "partial" | "error";
@@ -166,7 +168,7 @@ function RightRailSummary({
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5 font-medium text-warning">
               <span className="hatch size-3 shrink-0 rounded-[2px] border border-warning/50" aria-hidden />
-              存在缺口
+              {range ? "存在缺口" : "来源滞后"}
             </span>
             <a
               href="#/settings"
@@ -225,6 +227,8 @@ function Metric({
   state,
   primary,
   sensitive,
+  attention,
+  conclusion,
   className,
 }: {
   label: string;
@@ -234,6 +238,10 @@ function Metric({
   state: TodayState;
   primary?: boolean;
   sensitive?: boolean;
+  /** 标签旁的琥珀色提示点：有需要处理的事项（例如待核对账目） */
+  attention?: boolean;
+  /** 取代注脚的一行结论（主指标的「与上月同期比」判断） */
+  conclusion?: ReactNode;
   className?: string;
 }) {
   const { masked } = usePrivacy();
@@ -251,6 +259,7 @@ function Metric({
       <div className={cn("flex items-center gap-1.5 text-sm text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-1")}>
         <Icon className="size-3.5 shrink-0" strokeWidth={1.6} aria-hidden />
         <span className="truncate">{label}</span>
+        {attention && <span className="size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />}
       </div>
       <div
         className={cn(
@@ -262,18 +271,42 @@ function Metric({
       >
         {displayValue}
       </div>
-      <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-2 max-sm:whitespace-normal")}>
-        {note}
-      </div>
+      {conclusion ?? (
+        <div className={cn("mt-0.5 truncate text-xs text-muted-foreground", !primary && "max-sm:col-start-1 max-sm:row-start-2 max-sm:whitespace-normal")}>
+          {note}
+        </div>
+      )}
     </div>
   );
 }
 
-function comparisonNote(data: LedgerTodayPayload | null): string {
-  const comparison = data?.comparison;
-  if (!comparison || comparison.state === "not_comparable") return "上月无记录，暂不可比";
-  if (comparison.ratio != null) return `较${comparison.previous_label} ${percent(comparison.ratio, 1, true)}`;
-  return comparison.reason || "暂无可比区间";
+const PACE_STYLE: Record<PaceTone, { cls: string; Icon: LucideIcon }> = {
+  positive: { cls: "text-positive", Icon: TrendingDown },
+  neutral: { cls: "text-foreground", Icon: Minus },
+  caution: { cls: "text-warning", Icon: TrendingUp },
+  alert: { cls: "text-negative", Icon: TrendingUp },
+  unknown: { cls: "text-muted-foreground", Icon: Minus },
+};
+
+/**
+ * 「本月还好吗？」一行结论：先给带语气色的判断（比上月同期多/少 x%），再给判断依据的事实，
+ * 窄屏自动换行而不是截断。金额在隐私遮罩下由 paceVerdict 去掉，只留百分比。
+ */
+function PaceLine({ verdict }: { verdict: PaceVerdict }) {
+  const { cls, Icon } = PACE_STYLE[verdict.tone];
+  return (
+    <p
+      className="mt-1.5 flex min-w-0 flex-wrap items-center gap-x-2 gap-y-0.5 text-xs"
+      data-testid="today-pace-verdict"
+      data-tone={verdict.tone}
+    >
+      <span className={cn("inline-flex shrink-0 items-center gap-1 font-medium", cls)}>
+        <Icon className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        {verdict.headline}
+      </span>
+      {verdict.detail && <span className="num min-w-0 text-muted-foreground">{verdict.detail}</span>}
+    </p>
+  );
 }
 
 function KpiStrip({
@@ -301,23 +334,33 @@ function KpiStrip({
       : !todayCovered && todayDate
         ? "今天来源未覆盖，非 0"
         : "业务日支出";
+  const { masked } = usePrivacy();
+  const readable = state !== "empty" && state !== "error";
+  const pace = paceVerdict(data?.comparison, {
+    available: readable && !mtdUnknown,
+    hasCoverageGap: missingRanges.length > 0,
+    currency: data?.mtd.currency,
+    hideAmounts: masked,
+  });
+  const pending = pendingSummary(data?.pending, readable, { currency: data?.mtd.currency, hideAmounts: masked });
 
   return (
     <div
-      className="border-b border-border/80"
+      className="border-b border-border"
       data-testid="today-kpi-strip"
       aria-describedby={state !== "complete" ? "today-coverage-summary" : undefined}
     >
-      <div className="grid grid-cols-1 divide-y divide-border/80 sm:grid-cols-2 sm:divide-y-0">
+      <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0">
         <Metric
           primary
           sensitive
           label="本月已确认支出"
           value={mtdUnknown ? "—" : mtdDisplay.value}
-          note={mtdDisplay.note ?? (mtdUnknown ? "暂无已确认支出" : comparisonNote(data))}
+          note={mtdDisplay.note ?? "暂无已确认支出"}
+          conclusion={readable && !mtdUnknown ? <PaceLine verdict={pace} /> : undefined}
           icon={Wallet}
           state={state}
-          className="px-0 sm:border-b sm:border-border/80 sm:pr-5"
+          className="px-0 sm:border-b sm:border-border sm:pr-5"
         />
         <Metric
           sensitive
@@ -326,12 +369,13 @@ function KpiStrip({
           note={todayNote}
           icon={Clock3}
           state={state}
-          className="px-0 sm:border-b sm:border-l sm:border-border/80 sm:pl-5"
+          className="px-0 sm:border-b sm:border-l sm:border-border sm:pl-5"
         />
         <Metric
           label="待确认"
-          value={state === "empty" || state === "error" ? "—" : data?.pending.cleared ? "清完了" : `${data?.pending.count ?? 0} 笔`}
-          note="不计入本月合计"
+          value={pending.value}
+          note={pending.note}
+          attention={pending.waiting}
           icon={ListChecks}
           state={state}
           className="px-0 sm:pr-5"
@@ -342,7 +386,7 @@ function KpiStrip({
           note="来源已确认的账目"
           icon={Check}
           state={state}
-          className="px-0 sm:border-l sm:border-border/80 sm:pl-5"
+          className="px-0 sm:border-l sm:border-border sm:pl-5"
         />
       </div>
     </div>
@@ -499,7 +543,7 @@ function DailySpendPanel({
               onClick={() => setLineMode(opt.id)}
               className={cn(
                 "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
-                lineMode === opt.id ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                lineMode === opt.id ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
               )}
             >
               {opt.label}
@@ -532,7 +576,7 @@ function DailySpendPanel({
                 const val = lineMode === "cumulative" ? point.cumAmount : point.amount;
                 if (val == null) return null;
                 return (
-                  <div className="rounded-md border border-border/80 bg-popover px-2.5 py-1.5 text-xs shadow-sm">
+                  <div className="rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs shadow-sm">
                     <span className="num font-medium">
                       {point.label} · {lineMode === "cumulative" ? "累计 " : ""}{money(Math.round(val * 100))}
                     </span>
@@ -614,6 +658,8 @@ function CoverageRing({
   const okSourceCount = coverage.sources.length - laggingCount;
 
   const hasDayGap = missingDays > 0;
+  // 颜色表达「是否需要留意」，数字只表达业务日覆盖比例：日缺口或来源滞后都转琥珀，与右栏标题「存在缺口 / 来源滞后」同一口径
+  const attention = hasDayGap || laggingCount > 0;
   const radius = 29;
   const circumference = 2 * Math.PI * radius;
   const dash = circumference * (value ?? 0);
@@ -634,7 +680,7 @@ function CoverageRing({
         <div
           className="relative size-[70px] shrink-0"
           role="img"
-          aria-label={`业务日覆盖：${state === "error" ? "读取失败" : value == null ? "暂无数据" : `${Math.round(value * 100)}%`}`}
+          aria-label={`业务日覆盖：${state === "error" ? "读取失败" : value == null ? "暂无数据" : `${Math.round(value * 100)}%${laggingCount > 0 ? `，${laggingCount} 个来源滞后` : ""}`}`}
         >
           <svg viewBox="0 0 72 72" className="size-full -rotate-90" aria-hidden="true">
             <circle
@@ -652,7 +698,7 @@ function CoverageRing({
                 cy="36"
                 r={radius}
                 fill="none"
-                stroke={hasDayGap ? "var(--state-warning)" : "var(--series-accent)"}
+                stroke={attention ? "var(--state-warning)" : "var(--series-accent)"}
                 strokeWidth="6"
                 strokeLinecap="round"
                 strokeDasharray={`${dash} ${circumference - dash}`}
@@ -690,16 +736,24 @@ function CoverageRing({
   );
 }
 
+/** 跨年的待处理项写全日期：截至 2026-11 时「12-01」会被读成下个月，必须带年份才不误导。 */
+function railDate(date: string, asOfDate: string): string {
+  return asOfDate.length >= 4 && date.slice(0, 4) !== asOfDate.slice(0, 4) ? date.slice(0, 10) : mmdd(date);
+}
+
 function PendingQueuePanel({
   pending,
   state,
+  asOf,
   onSelect,
 }: {
   pending: ReviewPayload | null;
   state: TodayState;
+  asOf?: string;
   onSelect: (row: EntryRow) => void;
 }) {
   const empty = pending == null || pending.cleared || pending.items.length === 0;
+  const asOfDate = asOf?.slice(0, 10) ?? "";
   return (
     <section className="pt-3.5" data-testid="today-pending">
       <div className="mb-2 flex items-center justify-between gap-2">
@@ -727,7 +781,7 @@ function PendingQueuePanel({
           今日无待处理事项
         </div>
       ) : (
-        <div className="divide-y divide-border/80">
+        <div className="divide-y divide-border">
           {pending.items.slice(0, 5).map((item) => (
             <button
               type="button"
@@ -738,16 +792,17 @@ function PendingQueuePanel({
               <BrandIcon merchant={item.merchant_name} categoryId={item.category_id} size="sm" />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm">{item.merchant_name ?? "未知商户"}</p>
-                <p className="num text-xs text-muted-foreground">{mmdd(item.business_date)}</p>
+                <p className="num text-xs text-muted-foreground">{railDate(item.business_date, asOfDate)}</p>
               </div>
+              {/* 与「最近账目」同序：状态在前、金额贴右缘，两列金额共用一条右对齐线 */}
+              <StatusBadge status="pending" reason={item.pending_reason} compact />
               <MoneyCell
                 minor={item.amount_minor}
                 currency={item.currency}
                 direction={item.direction as "expense" | "income" | "refund" | "transfer"}
                 muted
-                className="text-xs tabular-nums"
+                className="min-w-20 text-sm tabular-nums"
               />
-              <StatusBadge status="pending" reason={item.pending_reason} compact />
             </button>
           ))}
         </div>
@@ -791,7 +846,7 @@ function RecentEntries({
           description="最近 8 笔账目会出现在这里，点按可查看来源与口径。"
         />
       ) : (
-        <div className="divide-y divide-border/80">
+        <div className="divide-y divide-border">
           {rows.slice(0, 8).map((row) => (
             <button
               type="button"
@@ -939,24 +994,8 @@ export default function TodayPage() {
   }, [data?.recent_entries, allEntries, previewCreated]);
   const mergedData = useMemo<LedgerTodayPayload | null>(() => {
     if (!data) return null;
-    const byId = new Map(allEntries.map((r) => [r.entry_id, r]));
-    const updatedPendingItems = data.pending.items
-      .map((r) => byId.get(r.entry_id) ?? r)
-      .filter((r) => r.status === "pending");
-    const removedCount = data.pending.items.length - updatedPendingItems.length;
-    const baseIds = new Set(updatedPendingItems.map((r) => r.entry_id));
-    const extraPending = previewCreated.filter((r) => r.status === "pending" && !baseIds.has(r.entry_id));
-    if (removedCount === 0 && extraPending.length === 0) return data;
-    const nextCount = Math.max(0, data.pending.count - removedCount + extraPending.length);
-    return {
-      ...data,
-      pending: {
-        ...data.pending,
-        cleared: nextCount === 0,
-        count: nextCount,
-        items: [...extraPending, ...updatedPendingItems],
-      },
-    };
+    const pending = mergePendingQueue(data.pending, allEntries, previewCreated);
+    return pending === data.pending ? data : { ...data, pending };
   }, [data, allEntries, previewCreated]);
   const onboarding = deriveTodayOnboarding({
     dataset: info?.dataset,
@@ -1076,7 +1115,7 @@ export default function TodayPage() {
       {!onboarding.visible && state !== "error" && state !== "empty" && briefNotes.length > 0 && (
         <div
           data-testid="today-personal-brief-strip"
-          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border/80 bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
+          className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
         >
           <span className="min-w-0 flex-1 leading-relaxed">{briefNotes.join(" · ")}</span>
           {(brief.data?.pending_count ?? 0) > 0 && (
@@ -1116,10 +1155,10 @@ export default function TodayPage() {
         <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
       )}
       <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
-        <div className="today-main min-w-0 min-[900px]:pr-6">
+        <div className="today-main min-w-0">
           <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
           <section
-            className="today-block border-b border-border/80"
+            className="today-block border-b border-border"
             data-testid="today-sparkline"
             aria-describedby={state !== "complete" ? "today-coverage-summary" : undefined}
           >
@@ -1140,10 +1179,11 @@ export default function TodayPage() {
           </section>
           <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
         </div>
-        <aside className="today-side !gap-0 min-w-0 divide-y divide-border/80 min-[900px]:border-l min-[900px]:border-border/80 min-[900px]:pl-6">
+        {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}
+        <aside className="today-side !gap-0 min-w-0 divide-y divide-border">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
           <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
-          <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} onSelect={openEntryDetail} />
+          <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} asOf={asOf} onSelect={openEntryDetail} />
         </aside>
       </div>
       <EntryFormDialog

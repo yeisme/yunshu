@@ -249,7 +249,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
                 onClick={() => setMode("audit")}
                 className={cn(
                   "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
-                  mode === "audit" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  mode === "audit" ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 真实审计链（{auditTotal}）
@@ -260,7 +260,7 @@ export function HistorySection({ rows, sources, comparison }: { rows: EntryRow[]
                 onClick={() => setMode("timeline")}
                 className={cn(
                   "rounded-sm px-2.5 py-1 text-xs font-medium transition-colors",
-                  mode === "timeline" ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                  mode === "timeline" ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                 )}
               >
                 账目同步流（{events.length}）

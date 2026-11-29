@@ -43,6 +43,7 @@ export function LedgerDailyChart({
   days,
   average,
   height = 220,
+  fill = false,
   unit = "元",
   selectedDate,
   onDayClick,
@@ -51,6 +52,8 @@ export function LedgerDailyChart({
   days: LedgerDay[];
   average: number | null;
   height?: number;
+  /** 在等高网格里撑满卡片剩余高度：height 退为最小高度，图表随卡片拉伸，不留底部空白 */
+  fill?: boolean;
   unit?: string;
   selectedDate?: string | null;
   onDayClick?: (day: LedgerDay) => void;
@@ -163,7 +166,10 @@ export function LedgerDailyChart({
       ref={wrapRef}
       {...drill.containerProps}
       data-chart-interactive="true"
-      className="flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+      className={cn(
+        "flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+        fill && "flex-1",
+      )}
     >
       <ChartInteractiveLegend
         items={[
@@ -184,7 +190,11 @@ export function LedgerDailyChart({
           ) : undefined
         }
       />
-      <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
+      <ChartContainer
+        config={config}
+        className={cn("aspect-auto w-full", fill && "flex-1")}
+        style={fill ? { minHeight: height } : { height }}
+      >
         <ComposedChart
           data={data}
           accessibilityLayer={false}
@@ -422,24 +432,13 @@ export function MerchantCompareBars({
                     <span className="truncate text-sm">{r.merchant}</span>
                   </span>
                   <span className="num text-right text-sm font-medium whitespace-nowrap">{money(r.now_minor)}</span>
-                  <span className="flex flex-col gap-1" title={`本期 ${money(r.now_minor)}${r.prev_minor == null ? "" : ` · 上期 ${money(r.prev_minor)}`}`}>
-                    <span
-                      className="h-2.5 rounded-full"
-                      style={{
-                        width: `${Math.max(1.5, (r.now_minor / maxScaledMinor) * 100)}%`,
-                        backgroundColor: t.series1Safe,
-                      }}
-                    />
-                    {r.prev_minor != null && (
-                      <span
-                        className="h-1 rounded-full"
-                        style={{
-                          width: `${Math.max(r.prev_minor ? 1.5 : 0, (r.prev_minor / maxScaledMinor) * 100)}%`,
-                          backgroundColor: t.series2Safe,
-                        }}
-                      />
-                    )}
-                  </span>
+                  <CompareBarPair
+                    nowMinor={r.now_minor}
+                    prevMinor={r.prev_minor}
+                    maxMinor={maxScaledMinor}
+                    nowColor={t.series1Safe}
+                    prevColor={t.series2Safe}
+                  />
                   <span
                     className={cn(
                       "num text-right text-xs whitespace-nowrap",
@@ -467,24 +466,13 @@ export function MerchantCompareBars({
                   <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
                   <span className="truncate text-sm">{r.merchant}</span>
                 </span>
-                <span className="flex flex-col gap-1" title={`本期 ${money(r.now_minor)}${r.prev_minor == null ? "" : ` · 上期 ${money(r.prev_minor)}`}`}>
-                  <span
-                    className="h-2.5 rounded-full"
-                    style={{
-                      width: `${Math.max(1.5, (r.now_minor / maxScaledMinor) * 100)}%`,
-                      backgroundColor: t.series1Safe,
-                    }}
-                  />
-                  {r.prev_minor != null && (
-                    <span
-                      className="h-1 rounded-full"
-                      style={{
-                        width: `${Math.max(r.prev_minor ? 1.5 : 0, (r.prev_minor / maxScaledMinor) * 100)}%`,
-                        backgroundColor: t.series2Safe,
-                      }}
-                    />
-                  )}
-                </span>
+                <CompareBarPair
+                  nowMinor={r.now_minor}
+                  prevMinor={r.prev_minor}
+                  maxMinor={maxScaledMinor}
+                  nowColor={t.series1Safe}
+                  prevColor={t.series2Safe}
+                />
                 <span className="flex min-w-22 flex-col items-end">
                   <span className="num text-sm font-medium">{money(r.now_minor)}</span>
                   <span
@@ -530,5 +518,44 @@ export function MerchantCompareBars({
       )}
       {drill.sheetElement}
     </div>
+  );
+}
+
+/**
+ * 本期粗条 + 上期细条，各自落在 bg-muted 轨道里（与分类排行同一条形语言）。
+ * 没有轨道时，极小值会缩成「竖胶囊 + 圆点」，读起来像一个感叹号；有轨道后短条就是短条。
+ */
+function CompareBarPair({
+  nowMinor,
+  prevMinor,
+  maxMinor,
+  nowColor,
+  prevColor,
+}: {
+  nowMinor: number;
+  prevMinor: number | null;
+  maxMinor: number;
+  nowColor: string;
+  prevColor: string;
+}) {
+  const pct = (minor: number) => Math.min(100, (minor / maxMinor) * 100);
+  return (
+    <span
+      className="flex flex-col gap-1"
+      title={`本期 ${money(nowMinor)}${prevMinor == null ? "" : ` · 上期 ${money(prevMinor)}`}`}
+      aria-hidden="true"
+    >
+      <span className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
+        <span className="block h-full rounded-full" style={{ width: `${Math.max(1.5, pct(nowMinor))}%`, backgroundColor: nowColor }} />
+      </span>
+      {prevMinor != null && (
+        <span className="h-1 w-full overflow-hidden rounded-full bg-muted">
+          <span
+            className="block h-full rounded-full"
+            style={{ width: `${Math.max(prevMinor ? 1.5 : 0, pct(prevMinor))}%`, backgroundColor: prevColor }}
+          />
+        </span>
+      )}
+    </span>
   );
 }

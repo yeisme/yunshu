@@ -410,7 +410,7 @@ export function CategoryDetailDrawer({
                 本区间内暂无该分类记录。
               </p>
             ) : (
-              <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+              <ul className="divide-y divide-border rounded-lg border border-border">
                 {analytics.recentEntries.map((row) => (
                   <li key={row.entry_id}>
                     <button

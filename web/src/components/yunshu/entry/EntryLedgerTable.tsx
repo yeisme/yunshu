@@ -29,6 +29,7 @@ import {
   Layers,
   List,
   PenLine,
+  Plus,
   Search,
 } from "lucide-react";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -274,7 +275,13 @@ export function EntryLedgerTable({
       {
         accessorKey: "status",
         header: "状态",
-        cell: (c) => renderStatusBadge(c.row.original),
+        // 已确认是常态：安静的灰字仍回答「算不算」；只有待确认 / 不计入 / 已作废这些例外才用彩色徽章（与手机端一致）
+        cell: (c) =>
+          c.row.original.status === "confirmed" ? (
+            <span className="text-xs text-muted-foreground">已确认</span>
+          ) : (
+            renderStatusBadge(c.row.original)
+          ),
         aggregatedCell: () => null,
       },
       {
@@ -288,7 +295,7 @@ export function EntryLedgerTable({
           const r = c.row.original;
           return (
             <MoneyCell
-              className="block"
+              className="block font-medium"
               minor={r.amount_minor}
               currency={r.currency}
               direction={r.direction as "expense"}
@@ -558,6 +565,7 @@ export function EntryLedgerTable({
           title="这笔还没进账 · 没有匹配的流水"
           description="换个关键词或状态筛选，或点击「记一笔」手工补录到待确认队列。"
           actionLabel={onCreateClick ? "记一笔" : undefined}
+          actionIcon={Plus}
           onAction={onCreateClick}
         />
       ) : isMobile ? (
@@ -608,7 +616,7 @@ export function EntryLedgerTable({
                         <button
                           type="button"
                           className={cn(
-                            "inline-flex items-center gap-1 rounded-sm hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring",
+                            "inline-flex items-center gap-1 rounded-sm hover:text-foreground",
                             right && "flex-row-reverse",
                           )}
                           onClick={h.column.getToggleSortingHandler()}
@@ -647,7 +655,8 @@ export function EntryLedgerTable({
                   onKeyDown={(e) => onRowKey(e, i, open)}
                   aria-selected={!grouped && selected === row.original.entry_id}
                   data-state={!grouped && selected === row.original.entry_id ? "selected" : undefined}
-                  className="group h-11 cursor-pointer"
+                  // 键盘游标与悬停同一层浅底；选中行在首格内侧多一条 2px 强调色竖线（抽屉打开时仍能定位是哪一行）
+                  className="group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]"
                 >
                   {row.getVisibleCells().map((cell) => {
                     const right = (cell.column.columnDef.meta as { align?: string } | undefined)?.align === "right";

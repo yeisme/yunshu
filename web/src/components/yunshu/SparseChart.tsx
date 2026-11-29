@@ -667,7 +667,13 @@ export function SparseChart({
           )}
           {legend && hasOutlierPeak && (
             <span className="inline-flex items-center gap-1.5">
-              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-border bg-[var(--series-1)]" aria-hidden="true" />
+              {/* 样例里画出与柱顶同款的斜向断口，否则和「有数据」的实心样例无从区分 */}
+              <i
+                className="relative inline-block h-2.5 w-3 overflow-hidden rounded-[2px] border border-border bg-[var(--series-1)]"
+                aria-hidden="true"
+              >
+                <span className="absolute inset-x-0 top-1 h-0.5 -rotate-6 bg-background" />
+              </i>
               单日峰值断口标注
             </span>
           )}

@@ -625,9 +625,9 @@ export default function App() {
         {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
             桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
         <header className="yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-10 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6">
-          {/* 窄屏与桌面共用同一个可见 h1：窄屏 18px 标题 + 单行口径，桌面 20px（与之前一致） */}
+          {/* 窄屏与桌面共用同一个可见 h1：窄屏 16px（行内导航标题，360px 下四字标题也不截断）、桌面 20px，均在六档字号内；下接单行口径 */}
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-lg leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
+            <h1 className="truncate text-base leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
             <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">

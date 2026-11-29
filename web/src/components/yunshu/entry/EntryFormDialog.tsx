@@ -1296,7 +1296,7 @@ export function EntryFormDialog({
             )}
           </div>
 
-          <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-background px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
+          <DialogFooter className="shrink-0 flex-row items-center justify-between gap-2 border-t bg-popover px-6 py-3 max-md:px-4 max-md:pb-[max(0.75rem,env(safe-area-inset-bottom))] sm:justify-between">
             <span className="hidden items-center gap-1.5 text-[11px] text-muted-foreground sm:inline-flex">
               <kbd className="rounded border border-border bg-muted px-1 py-0.5 font-mono text-[11px] text-foreground">
                 ⌘↵

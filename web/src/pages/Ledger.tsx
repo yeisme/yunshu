@@ -43,6 +43,7 @@ import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { ImportWizardDialog } from "@/components/yunshu/import";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
+import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Button } from "@/components/ui/button";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
@@ -609,6 +610,7 @@ export default function LedgerPage() {
           description="新记或导入的账目先进入待确认队列，确认后才会计入合计。"
           onAction={() => setCreateOpen(true)}
           actionLabel="记一笔"
+          actionIcon={Plus}
         />
         <ImportWizardDialog
           open={importOpen}
@@ -943,8 +945,10 @@ export default function LedgerPage() {
       </KpiStrip>
 
       <div className="grid gap-4 xl:grid-cols-5">
+        {/* xl 两卡等高：每日图卡的内容区 flex-1 + 图表 fill，跟随右侧 Top 8 卡拉伸，不在图下留空 */}
         <Section
           className={cn("xl:col-span-3", PHONE_CARD)}
+          contentClassName="flex flex-1 flex-col"
           title={`近 ${dailyWindowDays} 天每日`}
           icon={ChartColumnBig}
           description="实心 = 已确认；琥珀虚框 = 待确认（不计入）；斜线 = 来源没覆盖；虚线 = 覆盖日的日均（对照）"
@@ -961,7 +965,7 @@ export default function LedgerPage() {
                   }}
                   className={cn(
                     "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
-                    dailyWindowDays === d ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground",
+                    dailyWindowDays === d ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
                   )}
                 >
                   {d}天
@@ -971,6 +975,7 @@ export default function LedgerPage() {
           }
         >
           <LedgerDailyChart
+            fill
             days={daily.days}
             average={daily.average}
             selectedDate={selectedChartDate}
@@ -1373,7 +1378,7 @@ function PendingQueue({
               onChange={toggleAllVisible}
               aria-label={`全选当前显示的 ${visible.length} 笔待确认账目`}
               data-testid="pending-select-all"
-              className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring max-md:size-6"
+              className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] max-md:size-6"
             />
             <span>全选（{visible.length}）</span>
           </label>
@@ -1483,8 +1488,9 @@ function PendingQueue({
                 data-kbd-focused={focused ? "true" : undefined}
                 className={cn(
                   "today-entry-row flex min-h-11 w-full items-center gap-2 px-1.5 py-1.5 max-md:min-h-14 max-md:gap-1 max-md:px-0",
-                  checked && "bg-muted/40",
-                  focused && "rounded-md bg-muted/40 ring-1 ring-inset ring-ring/60",
+                  // 勾选 = 与账本表格选中行同一条 2px 强调竖线；j/k 游标不弱于悬停（65%）并带内描边
+                  checked && "bg-muted/40 shadow-[inset_2px_0_0_var(--ring)]",
+                  focused && "bg-muted/65 ring-1 ring-inset ring-ring",
                 )}
               >
                 {/* 手机：整个 44×44 的 label 都是勾选热区，checkbox 本体 24px（WCAG 2.5.8），与右侧行按钮之间留 4px 间隔 */}
@@ -1495,13 +1501,13 @@ function PendingQueue({
                     onChange={() => toggleOne(row.entry_id)}
                     aria-label={`选择待确认账目 ${label} ${money(row.amount_minor, row.currency)}`}
                     data-testid={`pending-checkbox-${row.entry_id}`}
-                    className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] focus-visible:ring-2 focus-visible:ring-ring max-md:size-6"
+                    className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] max-md:size-6"
                   />
                 </label>
                 <button
                   type="button"
                   onClick={() => onSelectRow(row)}
-                  className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-2.5 rounded-sm text-left focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-12 max-md:flex-nowrap max-md:gap-3 max-md:py-1.5"
+                  className="flex min-h-9 min-w-0 flex-1 flex-wrap items-center gap-2.5 rounded-sm text-left focus-visible:-outline-offset-2 max-md:min-h-12 max-md:flex-nowrap max-md:gap-3 max-md:py-1.5"
                 >
                   <BrandIcon merchant={row.merchant_name} categoryId={row.category_id} size={isMobile ? "md" : "sm"} />
                   <div className="min-w-36 flex-1 max-md:min-w-0">
@@ -1517,9 +1523,13 @@ function PendingQueue({
                       <span className="max-md:whitespace-nowrap">{pendingReason(row.pending_reason)}</span>
                     </p>
                   </div>
-                  <span className="num text-sm font-medium whitespace-nowrap text-muted-foreground max-md:shrink-0">
-                    {money(row.amount_minor, row.currency)}
-                  </span>
+                  <MoneyCell
+                    minor={row.amount_minor}
+                    currency={row.currency}
+                    direction={row.direction as "expense"}
+                    muted
+                    className="text-sm font-medium max-md:shrink-0"
+                  />
                 </button>
               </div>
             );

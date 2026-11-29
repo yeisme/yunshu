@@ -361,9 +361,8 @@ export function ChartDetailSheet({
                   <div className="flex shrink-0 items-center gap-1" role="group" aria-label="相邻数据点切换">
                     <Button
                       type="button"
-                      size="xs"
+                      size="icon-sm"
                       variant="outline"
-                      className="size-7 px-0"
                       disabled={navigation.index <= 0}
                       onClick={navigation.onPrev}
                       aria-label={navigation.prevLabel ?? "上一项"}
@@ -376,9 +375,8 @@ export function ChartDetailSheet({
                     </span>
                     <Button
                       type="button"
-                      size="xs"
+                      size="icon-sm"
                       variant="outline"
-                      className="size-7 px-0"
                       disabled={navigation.index >= navigation.total - 1}
                       onClick={navigation.onNext}
                       aria-label={navigation.nextLabel ?? "下一项"}
@@ -425,7 +423,7 @@ export function ChartDetailSheet({
             </section>
           )}
         </div>
-        <SheetFooter className="shrink-0 border-t border-border bg-background p-4">{resolvedActions}</SheetFooter>
+        <SheetFooter className="shrink-0 border-t border-border bg-popover p-4">{resolvedActions}</SheetFooter>
       </SheetContent>
     </Sheet>
   );
