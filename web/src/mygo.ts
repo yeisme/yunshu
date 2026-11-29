@@ -1270,6 +1270,7 @@ export interface PendingItem {
   merchant_name: string | null;
   amount_minor: number;
   currency: string;
+  direction?: string;
   pending_reason: string;
 }
 
