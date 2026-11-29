@@ -1,0 +1,41 @@
+{
+  "name": "V-CF-4",
+  "description": "Foreign currency subscription with CNY anchor triggers partial state and currency_mixed warning",
+  "query": {
+    "as_of": "2026-11-29T09:00:00+08:00",
+    "horizon_days": 30,
+    "currency": "CNY"
+  },
+  "source": {
+    "data_scope": "cashflow; dataset=test",
+    "anchors": [
+      {
+        "snapshot_id": "abs_bank",
+        "account_id": "acct_cmb",
+        "as_of": "2026-11-29T08:30:00+08:00",
+        "balance_minor": 500000,
+        "currency": "CNY",
+        "source_ref": "manual:bank",
+        "stale_after_seconds": 86400
+      }
+    ],
+    "recurring": [],
+    "subscriptions": [
+      {
+        "subscription_id": "sub_usd",
+        "merchant_name": "OpenAI",
+        "price_minor": 2000,
+        "currency": "USD",
+        "billing_period": "monthly",
+        "next_renewal_at": "2026-12-05T00:00:00+08:00",
+        "lifecycle_status": "active"
+      }
+    ]
+  },
+  "expected": {
+    "envelope_state": "partial",
+    "safe_state": "partial",
+    "safe_amount_minor": 500000,
+    "required_warning": "currency_mixed"
+  }
+}

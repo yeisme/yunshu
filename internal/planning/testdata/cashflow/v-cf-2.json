@@ -1,0 +1,54 @@
+{
+  "name": "V-CF-2",
+  "description": "Anchor 10,000.00; D+5 rent 3,000.00; D+10 salary 12,000.00 -> S=700000, until=D+10, lowest_on=D+5",
+  "query": {
+    "as_of": "2026-11-29T09:00:00+08:00",
+    "horizon_days": 30,
+    "currency": "CNY"
+  },
+  "source": {
+    "data_scope": "cashflow; dataset=test",
+    "anchors": [
+      {
+        "snapshot_id": "abs_bank",
+        "account_id": "acct_cmb",
+        "as_of": "2026-11-29T08:30:00+08:00",
+        "balance_minor": 1000000,
+        "currency": "CNY",
+        "source_ref": "manual:bank",
+        "stale_after_seconds": 86400
+      }
+    ],
+    "recurring": [
+      {
+        "recurring_id": "rcf_rent",
+        "kind": "expense",
+        "label": "房租",
+        "amount_minor": 300000,
+        "currency": "CNY",
+        "cadence": "monthly",
+        "anchor_date": "2026-12-04",
+        "status": "active"
+      },
+      {
+        "recurring_id": "rcf_salary",
+        "kind": "income",
+        "label": "工资",
+        "amount_minor": 1200000,
+        "currency": "CNY",
+        "cadence": "monthly",
+        "anchor_date": "2026-12-09",
+        "status": "active"
+      }
+    ],
+    "subscriptions": []
+  },
+  "expected": {
+    "envelope_state": "complete",
+    "safe_state": "observed",
+    "safe_amount_minor": 700000,
+    "until": "2026-12-09",
+    "lowest_on": "2026-12-04",
+    "closing_last_minor": 1900000
+  }
+}

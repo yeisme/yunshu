@@ -317,10 +317,8 @@ func TestMigrateV7ToV8InstallsFXSnapshotAndIndexPlan(t *testing.T) {
 	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='fx_rate_snapshot'`, 0)
 	before := fingerprint(t, s)
 
-	for range 2 {
-		if err := s.Migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if done, err := s.migrateOne(ctx); err != nil || done {
+		t.Fatalf("v7->v8 migrateOne failed: done=%v err=%v", done, err)
 	}
 	var count, version int
 	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 8 || version != 8 {
@@ -339,6 +337,79 @@ func TestMigrateV7ToV8InstallsFXSnapshotAndIndexPlan(t *testing.T) {
 	if err = Verify(f[0]); err != nil {
 		t.Fatal(err)
 	}
+}
+
+func assertV9Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v9Objects) != 6 {
+		t.Fatalf("parsed %d v9 objects %v, want 6", len(v9Objects), v9Objects)
+	}
+	for _, name := range v9Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v9 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV9CashflowPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	plan := queryPlan(t, db, `
+		SELECT snapshot_id FROM account_balance_snapshot
+		WHERE account_id = ? AND as_of_epoch_ms <= ?
+		ORDER BY as_of_epoch_ms DESC, rowid DESC LIMIT 1`,
+		"acct_1", int64(1795910400000),
+	)
+	if !planHas(plan, "idx_balance_snapshot_account") || planHas(plan, "TEMP B-TREE") {
+		t.Fatalf("v9 balance snapshot plan = %q, want idx_balance_snapshot_account without temp b-tree", plan)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV9(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV9CashflowPlan(t, s.db)
+}
+
+func TestMigrateV8ToV9InstallsCashflowTablesAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v8 (v1->2->3->4->5->6->7->8 = 7 steps).
+	for range 7 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 8 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='account_balance_snapshot'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 9 || version != 9 {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v9 migration changed ledger rows")
+	}
+	assertV9Objects(t, s)
+	assertV9CashflowPlan(t, s.db)
+	assertFKClean(t, s.db)
 }
 
 func TestEnsureWorkflowSchemaRunsNoDDLOnV7(t *testing.T) {

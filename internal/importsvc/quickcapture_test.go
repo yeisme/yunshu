@@ -187,6 +187,20 @@ func FuzzQuickCapture(f *testing.F) {
 	f.Fuzz(func(t *testing.T, input string) { _, _ = ParseQuickCapture(input, quickCaptureAsOf, nil, nil) })
 }
 
+func TestImporterParseQuickCaptureBinding(t *testing.T) {
+	imp := NewImporter(nil)
+	draft, err := imp.ParseQuickCapture("昨天 瑞幸 18.5 咖啡", "2026-11-29T09:30:00+08:00")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if draft.BusinessDate != "2026-11-28" || draft.AmountMinor != 1850 || draft.MerchantName == nil || *draft.MerchantName != "瑞幸" {
+		t.Fatalf("unexpected draft: %+v", draft)
+	}
+	if _, err := imp.ParseQuickCapture("昨天 瑞幸 18.5", "bad-ts"); serviceCode(err) != ErrorInvalidArgument {
+		t.Fatalf("expected invalid argument for bad asOf, got %v", err)
+	}
+}
+
 func contains(values []string, want string) bool {
 	return strings.Contains("|"+strings.Join(values, "|")+"|", "|"+want+"|")
 }
