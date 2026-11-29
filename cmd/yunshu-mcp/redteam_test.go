@@ -298,7 +298,15 @@ func TestRedTeamExpiryRevisionConflictAndAgentSelfIssueBlock(t *testing.T) {
 		t.Fatalf("expired token must fail with YUNSHU_AUTH_INVALID_TOKEN, got %+v", env.Error)
 	}
 
-	// Edit entry outside confirm (bumps revision 1 -> 2), then issue token for rev=1 and confirm -> YUNSHU_REVISION_CONFLICT.
+	// Issue token at rev=1, then edit entry outside confirm (bumps revision 1 -> 2):
+	// both issuing with stale revision and confirming with the pre-edit token must fail YUNSHU_REVISION_CONFLICT.
+	tokStale, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
+		Action: app.ActionConfirmLedger, TargetID: draftID, ExpectedRevision: 1,
+		ActorType: "user", ActorID: "owner", Entrypoint: "ui",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := a.EditEntry(ctx, draftID, app.WriteRequest{
 		IdempotencyKey:   "rt-bump-rev",
 		ExpectedRevision: 1,
@@ -309,12 +317,11 @@ func TestRedTeamExpiryRevisionConflictAndAgentSelfIssueBlock(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("EditEntry failed: %v", err)
 	}
-	tokStale, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
+	if _, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
 		Action: app.ActionConfirmLedger, TargetID: draftID, ExpectedRevision: 1,
 		ActorType: "user", ActorID: "owner", Entrypoint: "ui",
-	})
-	if err != nil {
-		t.Fatal(err)
+	}); app.ErrorCode(err) != app.CodeRevisionConflict {
+		t.Fatalf("issuing token with stale revision must return YUNSHU_REVISION_CONFLICT, got %v", err)
 	}
 	staleResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0",
