@@ -144,7 +144,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [internal, app, cmd/yunshu, cmd/yunshu-mcp, server]
+        module: [internal, web, app, cmd/yunshu, cmd/yunshu-mcp, server]
     steps:
       - uses: actions/checkout@v7
         with:

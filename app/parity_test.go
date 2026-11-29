@@ -212,6 +212,7 @@ func TestNativeWebDemoParity(t *testing.T) {
 	root := t.TempDir()
 	web := filepath.Join(root, "web")
 	buildForDataset(t, "../web", web, "demo")
+	_ = isolatedLedgerPath(t, root)
 	local := &localToday{dataset: "demo"}
 	defer local.close()
 	asOf := demoDataset.AsOf()
