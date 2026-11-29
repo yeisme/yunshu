@@ -5,6 +5,8 @@ import (
 	"database/sql"
 	"fmt"
 	"path/filepath"
+	"regexp"
+	"strings"
 )
 
 func (s *Store) migrateOne(ctx context.Context) (bool, error) {
@@ -20,12 +22,21 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		return false, err
 	}
 	if v == schemaVersion {
-		installed, err := hasAppSchema(ctx, tx)
+		appInstalled, err := hasAppSchema(ctx, tx)
 		if err != nil {
 			return false, err
 		}
-		if !installed {
+		v7Installed, err := hasV7Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed {
+			// v7 objects go last: ensureAppSchema may rebuild ledger_entries,
+			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV7(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -106,7 +117,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if _, err = tx.ExecContext(ctx, schemaV4+"\n"+migrationV4+"\n"+schemaV5+"\n"+migrationV5+"\n"+schemaV6+"\n"+migrationV6); err != nil {
 			return err
 		}
-		err = ensureAppSchema(ctx, tx)
+		if err = ensureAppSchema(ctx, tx); err != nil {
+			return err
+		}
+		err = installV7(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -120,6 +134,13 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 			return err
 		}
 		err = ensureAppSchema(ctx, tx)
+	case 6:
+		// A v6 file may predate the app-layer rewrite, which was installed at
+		// v6 without a version bump; finish it before adding the v7 indexes.
+		if err = ensureAppSchema(ctx, tx); err != nil {
+			return err
+		}
+		err = installV7(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -128,5 +149,55 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		return err
 	}
 	_, err = tx.ExecContext(ctx, `INSERT INTO schema_version(version) VALUES(?)`, to)
+	return err
+}
+
+// installV7 idempotently adds the schema v7 objects: the MCP workflow tables
+// and the hot-path ledger indexes. Run it after ensureAppSchema.
+func installV7(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV7+"\n"+migrationV7)
+	return err
+}
+
+// v7Objects names every table, index and trigger installV7 creates, parsed
+// from the embedded DDL so the presence check cannot drift from it.
+var v7Objects = createdObjectNames(schemaV7 + "\n" + migrationV7)
+
+var createdObjectPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+(\w+)`)
+
+func createdObjectNames(ddl string) []string {
+	var names []string
+	for _, m := range createdObjectPattern.FindAllStringSubmatch(ddl, -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+func hasV7Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	args := make([]any, len(v7Objects))
+	for i, name := range v7Objects {
+		args[i] = name
+	}
+	var count int
+	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE name IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`, args...).Scan(&count)
+	return count == len(v7Objects), err
+}
+
+// workflowSchemaVersion is the first schema version whose migration installs
+// the MCP workflow tables (schema_v7.sql).
+const workflowSchemaVersion = 7
+
+// EnsureWorkflowSchema makes the MCP workflow tables available inside tx. On a
+// database at schema v7 or later it is one indexed schema_version read and
+// runs no DDL. Databases never migrated to v7 (hand-built fixtures, a
+// maintenance handle on an older file) get the idempotent DDL the workflows
+// used to run in every transaction. A failed probe, such as a missing
+// schema_version table, takes that path too; the DDL reports any real error.
+func EnsureWorkflowSchema(ctx context.Context, tx *sql.Tx) error {
+	var current bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_version WHERE version >= ?)`, workflowSchemaVersion).Scan(&current); err == nil && current {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, schemaV7)
 	return err
 }

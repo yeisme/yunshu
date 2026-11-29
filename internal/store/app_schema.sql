@@ -1,6 +1,8 @@
 -- App use-case layer schema extension (T-yunshu-v61-s1-app-layer).
--- Installed idempotently alongside schema v6 (preserving schema_version=6
--- compatibility with existing v6 tests such as TestVentureMigrationV6Idempotent).
+-- ensureAppSchema installs it idempotently, without a schema_version bump, on
+-- fresh installs, the v5 -> v6 and v6 -> v7 steps, and at-version repair.
+-- Schema v7 objects live in schema_v7.sql and migration_v7.sql and are
+-- installed after it, because its ledger_entries rebuild drops their indexes.
 
 CREATE TABLE IF NOT EXISTS changelog (
     seq INTEGER PRIMARY KEY AUTOINCREMENT,

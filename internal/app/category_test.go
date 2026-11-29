@@ -4,11 +4,14 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math"
+	"reflect"
 	"strings"
 	"testing"
 
 	"yunshu/internal/app"
+	"yunshu/internal/store"
 )
 
 func intp(v int) *int { return &v }
@@ -976,4 +979,238 @@ func TestVerifyAuditChainAcrossMixedEntryCategoryAndMergeEvents(t *testing.T) {
 	if err != nil || !report.Valid || report.Count != 10 {
 		t.Fatalf("VerifyAuditChain failed on mixed events: report=%+v err=%v", report, err)
 	}
+}
+
+// legacyCategoryTotals are the three correlated subqueries per category that
+// schema v7 replaced, verbatim; they are the oracle for the GROUP BY rewrite.
+const legacyCategoryTotals = `
+	COALESCE((SELECT COUNT(*) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status != 'voided'), 0),
+	COALESCE((SELECT COUNT(*) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status = 'confirmed'), 0),
+	COALESCE((SELECT SUM(CASE WHEN e.direction = 'refund' THEN -e.amount_minor ELSE e.amount_minor END) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status = 'confirmed'), 0)`
+
+// legacyListCategoriesSQL is the pre-v7 ListCategories statement for where.
+func legacyListCategoriesSQL(where string) string {
+	return `SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
+		COALESCE((SELECT MAX(ch.revision) FROM changelog ch WHERE ch.entity_type = 'category' AND ch.entity_id = c.category_id), 1),` + legacyCategoryTotals + `
+		FROM category c` + where + ` ORDER BY c.kind ASC, c.sort_order ASC, c.name ASC`
+}
+
+func legacyCategoryRows(t *testing.T, s *store.Store, query string, args ...any) []app.CategorySnapshot {
+	t.Helper()
+	out := []app.CategorySnapshot{}
+	err := s.WithReadTx(context.Background(), func(tx *sql.Tx) error {
+		rows, err := tx.Query(query, args...)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var c app.CategorySnapshot
+			var isSystem int
+			if err := rows.Scan(&c.CategoryID, &c.Name, &c.Kind, &isSystem, &c.SortOrder, &c.Status, &c.Revision, &c.EntryCount, &c.ConfirmedEntryCount, &c.ConfirmedTotalMinor); err != nil {
+				return err
+			}
+			c.IsSystem = isSystem != 0
+			out = append(out, c)
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return out
+}
+
+// seedCategoryLedger writes entries straight into the ledger so aggregates
+// cover every status and direction, NULL categories and negative totals.
+func seedCategoryLedger(t *testing.T, s *store.Store, categories []string) {
+	t.Helper()
+	// Periods 11, 6 and len(categories)+1 = 7 are co-prime, so every category
+	// sees every status and direction. Unequal status counts keep each status
+	// filter observable; cat_other holds refunds only.
+	statuses := []string{"confirmed", "pending", "voided", "confirmed", "excluded", "voided", "confirmed", "pending", "voided", "confirmed", "excluded"}
+	directions := []string{"expense", "refund", "income", "transfer", "expense", "refund"}
+	err := s.WithTx(context.Background(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec(`INSERT INTO source(source_id,name,source_type,status) VALUES('src_cat_eq','fixture','csv','active');
+			INSERT INTO account(account_id,name,account_type,currency,status,source_id) VALUES('acct_cat_eq','分类夹具','bank','CNY','active','src_cat_eq')`); err != nil {
+			return err
+		}
+		for i := range 420 {
+			id := fmt.Sprintf("led_cateq_%03d", i)
+			status := statuses[i%len(statuses)]
+			var category, pending, confirmed, excluded, voided any
+			direction := directions[i%len(directions)]
+			if c := i % (len(categories) + 1); c < len(categories) {
+				category = categories[c]
+				if category == "cat_other" {
+					direction = "refund"
+				}
+			}
+			switch status {
+			case "pending":
+				pending = "missing_evidence"
+			case "confirmed":
+				confirmed = "2026-11-20T10:00:00+08:00"
+			case "excluded":
+				excluded = "duplicate"
+			case "voided":
+				voided = "2026-11-21T10:00:00+08:00"
+			}
+			if _, err := tx.Exec(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,'src_cat_eq',?,?,NULL,'2026-11-20T00:00:00Z','[]')`, "lin_"+id, "h_"+id, id); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO ledger_entries(entry_id,occurred_at,business_date,amount_minor,currency,direction,account_id,category_id,merchant_name,note,status,pending_reason,confirmed_at,excluded_reason,dedupe_key,import_batch_id,lineage_id,external_ref,source_id,match_fingerprint,occurred_at_epoch_ms)
+				VALUES(?,'2026-11-20T10:00:00+08:00','2026-11-20',?,'CNY',?,'acct_cat_eq',?,NULL,NULL,?,?,?,?,?,NULL,?,NULL,'src_cat_eq',?,?)`,
+				id, int64(100+i*37%1000), direction, category, status, pending, confirmed, excluded, "k_"+id, "lin_"+id, "fp_"+id, 1763604000000+int64(i)); err != nil {
+				return err
+			}
+			if _, err := tx.Exec(`INSERT INTO ledger_entry_metadata(entry_id,revision,source_refs,voided_at) VALUES(?,1,'["src_cat_eq"]',?)`, id, voided); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCategoryAggregatesMatchLegacyCorrelatedSubqueries(t *testing.T) {
+	a, s := openTestApp(t)
+	ctx := context.Background()
+	income, err := a.CreateCategory(ctx, app.CategoryWriteRequest{IdempotencyKey: "eq-income", Name: "等价收入", Kind: "income"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer, err := a.CreateCategory(ctx, app.CategoryWriteRequest{IdempotencyKey: "eq-transfer", Name: "等价转账", Kind: "transfer"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	archived, err := a.CreateCategory(ctx, app.CategoryWriteRequest{IdempotencyKey: "eq-archived", Name: "等价归档"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.UpdateCategory(ctx, income.CategoryID, app.CategoryWriteRequest{IdempotencyKey: "eq-rename", ExpectedRevision: 1, Name: "等价收入二"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ArchiveCategory(ctx, archived.CategoryID, app.CategoryWriteRequest{IdempotencyKey: "eq-archive", ExpectedRevision: 1, Reason: "等价校验"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.CreateCategory(ctx, app.CategoryWriteRequest{IdempotencyKey: "eq-empty", Name: "等价空分类"}); err != nil {
+		t.Fatal(err)
+	}
+	// cat_cloud stays empty; the rest share 420 entries with a NULL slot.
+	seedCategoryLedger(t, s, []string{"cat_food", "cat_housing", income.CategoryID, transfer.CategoryID, archived.CategoryID, "cat_other"})
+
+	listed := 0
+	for _, kind := range []string{"", "all", "expense", "income", "transfer"} {
+		for _, includeArchived := range []bool{false, true} {
+			got, err := a.ListCategories(ctx, app.ListCategoriesQuery{Kind: kind, IncludeArchived: includeArchived})
+			if err != nil {
+				t.Fatal(err)
+			}
+			var conds []string
+			var args []any
+			if kind != "" && kind != "all" {
+				conds = append(conds, "c.kind = ?")
+				args = append(args, kind)
+			}
+			if !includeArchived {
+				conds = append(conds, "c.status = 'active'")
+			}
+			where := ""
+			if len(conds) > 0 {
+				where = " WHERE " + strings.Join(conds, " AND ")
+			}
+			want := legacyCategoryRows(t, s, legacyListCategoriesSQL(where), args...)
+			if !reflect.DeepEqual(got.Items, want) || got.Total != len(want) {
+				t.Fatalf("kind=%q archived=%v:\n got %+v\nwant %+v", kind, includeArchived, got.Items, want)
+			}
+			listed++
+		}
+	}
+
+	all := legacyCategoryRows(t, s, `SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
+		(SELECT COALESCE(MAX(revision), 1) FROM changelog WHERE entity_type = 'category' AND entity_id = c.category_id),`+legacyCategoryTotals+`
+		FROM category c ORDER BY c.category_id`)
+	negative, empty := 0, 0
+	for _, want := range all {
+		got, err := a.GetCategory(ctx, want.CategoryID)
+		if err != nil || got != want {
+			t.Fatalf("GetCategory(%s) = %+v, %v; want %+v", want.CategoryID, got, err, want)
+		}
+		if want.ConfirmedTotalMinor < 0 {
+			negative++
+		}
+		if want.EntryCount == 0 {
+			empty++
+		}
+	}
+	if negative == 0 || empty == 0 {
+		t.Fatalf("fixture lacks negative (%d) or empty (%d) categories", negative, empty)
+	}
+	if _, err := a.GetCategory(ctx, "cat_missing"); app.ErrorCode(err) != app.CodeNotFound {
+		t.Fatalf("missing category err = %v", err)
+	}
+	t.Logf("CATEGORY_GROUPBY_IDENTICAL list_variants=%d snapshots=%d negative_totals=%d empty=%d entries=420", listed, len(all), negative, empty)
+}
+
+func TestCategoryAggregateQueryPlansUseIdxLedgerCategory(t *testing.T) {
+	_, s := openTestApp(t)
+	explain := func(q string, args ...any) []string {
+		var plan []string
+		err := s.WithReadTx(context.Background(), func(tx *sql.Tx) error {
+			rows, err := tx.Query("EXPLAIN QUERY PLAN "+q, args...)
+			if err != nil {
+				return err
+			}
+			defer rows.Close()
+			for rows.Next() {
+				var id, parent, unused int
+				var detail string
+				if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+					return err
+				}
+				plan = append(plan, detail)
+			}
+			return rows.Err()
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return plan
+	}
+	check := func(name string, plan []string, want string) {
+		t.Helper()
+		joined := strings.Join(plan, " | ")
+		if !strings.Contains(joined, want) || strings.Contains(joined, "TEMP B-TREE FOR GROUP BY") || strings.Contains(joined, "SCAN ledger_entries") {
+			t.Fatalf("%s plan = %s, want %q and no ledger scan or GROUP BY sort", name, joined, want)
+		}
+		t.Logf("PLAN %s: %s", name, joined)
+	}
+	for _, v := range []struct {
+		kind            string
+		includeArchived bool
+	}{{"", false}, {"all", true}, {"income", false}} {
+		q, args := app.ListCategoriesSQLForTest(v.kind, v.includeArchived)
+		check(fmt.Sprintf("ListCategories(kind=%q,archived=%v)", v.kind, v.includeArchived), explain(q, args...), "SEARCH ledger_entries USING INDEX idx_ledger_category (category_id>?)")
+	}
+	check("category snapshot", explain(app.CategorySnapshotSQLForTest, "cat_food", "cat_food"), "SEARCH ledger_entries USING INDEX idx_ledger_category (category_id=?)")
+
+	// Without the v7 index the replaced statement rescans the ledger once per
+	// category (the O(categories x entries) shape); the rewrite scans it once.
+	if err := s.WithTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec(`DROP INDEX idx_ledger_category`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	legacy := strings.Join(explain(legacyListCategoriesSQL(" WHERE c.status = 'active'")), " | ")
+	// Subquery 1 is the changelog revision; 2 rescans the whole ledger.
+	if !strings.Contains(legacy, "CORRELATED SCALAR SUBQUERY 2 | SCAN e |") {
+		t.Fatalf("legacy plan without index = %s, want a per-category ledger scan", legacy)
+	}
+	q, args := app.ListCategoriesSQLForTest("", false)
+	t.Logf("PLAN v6 legacy ListCategories: %s", legacy)
+	t.Logf("PLAN v6 index set, rewritten ListCategories: %s", strings.Join(explain(q, args...), " | "))
 }
