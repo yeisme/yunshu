@@ -316,7 +316,7 @@ export default function ShockRunwayPage() {
       className="max-md:w-full max-md:items-stretch"
     >
       <ToggleGroupItem value="zero" data-testid="preset-zero" className={PRESET_ITEM}>
-        零冲击
+        当前基准
       </ToggleGroupItem>
       <ToggleGroupItem value="stop6" data-testid="preset-stop6" className={PRESET_ITEM}>
         收入中断 6 月
@@ -372,7 +372,7 @@ export default function ShockRunwayPage() {
       <KpiStrip columns={4} className="max-sm:grid-cols-2" aria-live="polite" aria-atomic="false" data-testid="shock-kpi-strip">
         <KpiCell
           className="border-b sm:border-r xl:border-b-0 max-sm:border-r"
-          label="现金流跑道"
+          label="资金可撑月数"
           icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={<span className="max-sm:text-xl">{res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}</span>}
           unit={res.runway_months != null ? "个月" : undefined}
@@ -410,7 +410,7 @@ export default function ShockRunwayPage() {
           badge={
             res.depletion_date ? (
               <Badge variant="outline" className="border-negative/40 text-negative">
-                有限跑道
+                资金吃紧
               </Badge>
             ) : (
               <Badge variant="outline" className="border-positive/40 text-positive">
@@ -620,7 +620,7 @@ export default function ShockRunwayPage() {
               <span className="num text-muted-foreground">
                 起始流动资产差异 {money(res.liquid_minor - lockedBaseline.liquidMinor, "CNY", { whole: true, sign: true })}
                 {res.runway_months != null && lockedBaseline.runwayMonths != null
-                  ? ` · 跑道 ${res.runway_months - lockedBaseline.runwayMonths >= 0 ? "+" : ""}${(res.runway_months - lockedBaseline.runwayMonths).toFixed(1)} 月`
+                  ? ` · 可撑月数 ${res.runway_months - lockedBaseline.runwayMonths >= 0 ? "+" : ""}${(res.runway_months - lockedBaseline.runwayMonths).toFixed(1)} 月`
                   : ""}
               </span>
             </div>
@@ -804,7 +804,7 @@ function CuttableRow({ item, onToggle }: { item: Cuttable; onToggle: () => void 
   const effectText = item.prevents_depletion
     ? "勾选后可避免见底"
     : item.runway_extension_months != null && item.runway_extension_months > 0
-      ? `跑道 +${item.runway_extension_months.toFixed(1)} 月`
+      ? `可多撑 +${item.runway_extension_months.toFixed(1)} 月`
       : "恢复后减少月支出";
 
   return (

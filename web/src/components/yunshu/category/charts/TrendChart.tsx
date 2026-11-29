@@ -7,6 +7,7 @@ import {
   type CategoryMonthPoint,
 } from "@/lib/derive/category-analytics";
 import { money, moneyCompact } from "@/lib/format";
+import { resolveCategoryColorIndex, resolveCategoryTokens } from "@/lib/category-palette";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import {
@@ -93,13 +94,32 @@ export function CategoryMonthlyTrendChart({
   };
 
   const seriesKeys = useMemo(() => {
-    const list: Array<{ key: string; label: string; color: string }> = [];
-    const palette = [t.series1Safe, t.accentSafe, t.series2Safe, t.series3Safe, t.chart[1] ?? t.neutralSafe];
-    topCategoryIds.forEach((cid, idx) => {
-      list.push({ key: cid, label: topCategoryNames[cid] ?? cid, color: palette[idx % palette.length] ?? t.series2Safe });
+    const list: Array<{ key: string; label: string; color: string; domColor: string }> = [];
+    topCategoryIds.forEach((cid) => {
+      const idx = resolveCategoryColorIndex(cid);
+      list.push({
+        key: cid,
+        label: topCategoryNames[cid] ?? cid,
+        color: t.categories[idx] ?? t.series2Safe,
+        domColor: resolveCategoryTokens(cid).color,
+      });
     });
-    if (hasOtherBucket) list.push({ key: OTHER_BUCKET_KEY, label: "其余分类", color: t.chart[0] ?? t.muted });
-    if (hasUncategorized) list.push({ key: UNCATEGORIZED_ID, label: "未归类", color: t.warningSafe });
+    if (hasOtherBucket) {
+      list.push({
+        key: OTHER_BUCKET_KEY,
+        label: "其余分类",
+        color: t.neutralSafe,
+        domColor: "var(--state-neutral)",
+      });
+    }
+    if (hasUncategorized) {
+      list.push({
+        key: UNCATEGORIZED_ID,
+        label: "未归类",
+        color: t.warningSafe,
+        domColor: "var(--state-warning)",
+      });
+    }
     return list;
   }, [topCategoryIds, topCategoryNames, hasOtherBucket, hasUncategorized, t]);
 
@@ -220,7 +240,9 @@ export function CategoryMonthlyTrendChart({
   }
 
   const xInterval = computeTickInterval(months.length, width, 44, 68);
-  const compareColors = [t.accentSafe, t.series1Safe, t.series2Safe];
+  const compareColors = compareIds.map((cid) =>
+    cid === UNCATEGORIZED_ID ? t.warningSafe : (t.categories[resolveCategoryColorIndex(cid)] ?? t.accentSafe),
+  );
   const coveredAvgMinor = coveredMonthAvgMinor != null && coveredMonthAvgMinor > 0 ? coveredMonthAvgMinor : null;
   const stackedAvgYuan = coveredAvgMinor != null ? coveredAvgMinor / 100 : null;
   const handleChartClick = (
@@ -272,8 +294,6 @@ export function CategoryMonthlyTrendChart({
           poolIds={comparePoolIds}
           names={compareNames}
           selectedIds={compareIds}
-          colors={compareColors}
-          fallbackColor={t.accentSafe}
           onToggle={toggleCompareCategory}
           topOneId={topOneId}
           excludingTopOne={isExcludingTopOne}
@@ -450,7 +470,7 @@ export function CategoryMonthlyTrendChart({
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
           {seriesKeys.map((s) => (
             <span key={s.key} className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: s.color }} aria-hidden="true" />
+              <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: s.domColor }} aria-hidden="true" />
               <span>{s.label}</span>
             </span>
           ))}
@@ -465,8 +485,6 @@ function TrendCompareChips({
   poolIds,
   names,
   selectedIds,
-  colors,
-  fallbackColor,
   onToggle,
   topOneId,
   excludingTopOne,
@@ -475,8 +493,6 @@ function TrendCompareChips({
   poolIds: string[];
   names: Record<string, string>;
   selectedIds: string[];
-  colors: string[];
-  fallbackColor: string;
   onToggle: (categoryId: string) => void;
   topOneId: string | null;
   excludingTopOne: boolean;
@@ -503,7 +519,7 @@ function TrendCompareChips({
             >
               <span
                 className="size-2 shrink-0 rounded-full"
-                style={{ backgroundColor: active ? (colors[activeIdx] ?? fallbackColor) : "var(--border)" }}
+                style={{ backgroundColor: active ? resolveCategoryTokens(cid).color : "var(--border)" }}
                 aria-hidden="true"
               />
               {names[cid]}

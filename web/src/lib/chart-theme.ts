@@ -24,6 +24,7 @@ export interface ChartTheme {
   info: string;
   neutral: string;
   chart: string[];
+  categories: string[];
 }
 
 function read(name: string): string {
@@ -66,6 +67,7 @@ export function useChartTheme(): ChartTheme {
       info: read("--state-info"),
       neutral: read("--state-neutral"),
       chart: ["--chart-1", "--chart-2", "--chart-3", "--chart-4", "--chart-5"].map(read),
+      categories: ["--cat-1", "--cat-2", "--cat-3", "--cat-4", "--cat-5", "--cat-6", "--cat-7", "--cat-8"].map(read),
     };
   }, [resolved, accent, syncTick]);
 }

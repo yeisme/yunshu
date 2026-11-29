@@ -131,34 +131,36 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
         <SheetHeader className="p-0">
           <div className="flex items-center gap-2">
             <ReceiptText className="size-4 text-muted-foreground" aria-hidden="true" />
-            <SheetTitle className="text-base font-semibold">报销与垫付闭环</SheetTitle>
+            <SheetTitle className="text-base font-semibold">报销与垫付管理</SheetTitle>
           </div>
           <SheetDescription className="text-xs text-muted-foreground">
-            原始已确认账目永不原地改写；在途应收独立列示，不并入流动资金或 Safe-to-Spend。
+            原消费账目保持不变；尚未打款的待报销金额单列展示，不混入可用现金。
           </SheetDescription>
         </SheetHeader>
 
         <div className="mt-4 flex flex-col gap-4">
           <div className="flex items-center justify-between gap-2 border-y border-border py-2.5">
-            <span className="text-xs font-medium text-muted-foreground">核算口径 · {period}</span>
+            <span className="text-xs font-medium text-muted-foreground">统计口径 · {period}</span>
             <div className="inline-flex items-center gap-1" role="group" aria-label="支出口径切换">
               <Button
                 type="button"
                 size="xs"
                 variant={basis === "gross" ? "default" : "outline"}
                 onClick={() => setBasis("gross")}
+                title="agg-v1"
                 data-testid="reimb-basis-gross"
               >
-                毛支出 (agg-v1)
+                含报销总支出
               </Button>
               <Button
                 type="button"
                 size="xs"
                 variant={basis === "net_of_reimbursement" ? "default" : "outline"}
                 onClick={() => setBasis("net_of_reimbursement")}
+                title="agg-net-reimb-v1"
                 data-testid="reimb-basis-net"
               >
-                净支出 (agg-net-reimb-v1)
+                个人实际支出
               </Button>
             </div>
           </div>
@@ -166,9 +168,9 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
           <div className="grid grid-cols-2 gap-3 border-b border-border pb-3">
             <div>
               <p className="text-xs text-muted-foreground">
-                {basis === "net_of_reimbursement" ? "净个人支出" : "已确认毛支出"}
+                {basis === "net_of_reimbursement" ? "个人实际支出" : "含报销总支出"}
               </p>
-              <p className="num mt-0.5 text-lg font-semibold text-foreground" data-testid="reimb-basis-spend">
+              <p className="num mt-0.5 text-xl font-semibold text-foreground" data-testid="reimb-basis-spend">
                 <MoneyCell
                   minor={
                     basis === "net_of_reimbursement"
@@ -180,8 +182,8 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
               </p>
             </div>
             <div className="text-right">
-              <p className="text-xs text-muted-foreground">在途应收（独立单列）</p>
-              <p className="num mt-0.5 text-lg font-semibold text-warning" data-testid="reimb-in-transit">
+              <p className="text-xs text-muted-foreground">待报销回款</p>
+              <p className="num mt-0.5 text-xl font-semibold text-warning" data-testid="reimb-in-transit">
                 <MoneyCell
                   minor={claimsPayload?.in_transit_receivable_minor ?? summaryData?.in_transit_receivable_minor}
                   currency={claimsPayload?.currency || "CNY"}
@@ -193,10 +195,10 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
           {summaryData && (
             <div className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
               <span>
-                可报销扣减：<MoneyCell minor={summaryData.reimbursable_minor} currency={summaryData.currency || "CNY"} />
+                可报销抵扣：<MoneyCell minor={summaryData.reimbursable_minor} currency={summaryData.currency || "CNY"} />
               </span>
               <span>
-                结清去重收入：<MoneyCell minor={summaryData.settled_income_excluded_minor} currency={summaryData.currency || "CNY"} />
+                已冲抵回款：<MoneyCell minor={summaryData.settled_income_excluded_minor} currency={summaryData.currency || "CNY"} />
               </span>
             </div>
           )}

@@ -1,5 +1,5 @@
 import type { CategoryAnalyticsSuite } from "@/lib/derive/category-analytics";
-import { resolveCategoryIcon } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartEmptyState, ChartUnitBar } from "@/components/yunshu/charts/shared";
@@ -75,7 +75,6 @@ export function StructureDeltaView({
 
       <ul className="flex flex-col divide-y divide-border/70" aria-label="分类较上期增减归因">
         {items.slice(0, 10).map((item) => {
-          const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
           const isUp = item.deltaMinor > 0;
           const pct = Math.max(4, Math.min(100, (Math.abs(item.deltaMinor) / maxAbsDelta) * 100));
           const tone = deltaTone(item.deltaMinor, suite.direction);
@@ -90,7 +89,7 @@ export function StructureDeltaView({
                 aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
                   <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
                 </span>
 

@@ -8,6 +8,7 @@ import {
   type CategoryScatterPoint,
 } from "@/lib/derive/category-analytics";
 import { money, moneyCompact, percent } from "@/lib/format";
+import { resolveCategoryColorIndex, resolveCategoryTokens } from "@/lib/category-palette";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import {
@@ -202,12 +203,9 @@ export function CategoryQuadrantScatter({
     );
   }
 
-  const pointColor = (p: Pick<CategoryScatterPoint, "categoryId" | "quadrant">) => {
+  const pointColor = (p: Pick<CategoryScatterPoint, "categoryId" | "iconKey">) => {
     if (p.categoryId === UNCATEGORIZED_ID) return t.warningSafe;
-    if (p.quadrant === "high_freq_high_ticket") return t.accentSafe;
-    if (p.quadrant === "low_freq_high_ticket") return t.series1Safe;
-    if (p.quadrant === "high_freq_low_ticket") return t.series2Safe;
-    return t.series3Safe;
+    return t.categories[resolveCategoryColorIndex(p.categoryId, p.iconKey)] ?? t.accentSafe;
   };
 
   return (
@@ -379,7 +377,7 @@ export function CategoryQuadrantScatter({
             className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60 max-md:min-h-9 max-md:px-2.5"
             aria-label={`${p.name}，${p.quadrantLabel}，点击查看明细`}
           >
-            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: pointColor(p) }} aria-hidden="true" />
+            <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resolveCategoryTokens(p.categoryId, p.iconKey).color }} aria-hidden="true" />
             <span className="font-medium">{p.name}</span>
             <span className="num text-muted-foreground">
               {p.entryCount}笔·均{moneyCompact(p.avgTicketMinor)}

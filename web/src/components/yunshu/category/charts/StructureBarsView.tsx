@@ -4,7 +4,8 @@ import {
   type CategoryAnalyticsSuite,
   type CategoryBreakdownItem,
 } from "@/lib/derive/category-analytics";
-import { resolveCategoryIcon } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { resolveCategoryTokens } from "@/lib/category-palette";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartUnitBar } from "@/components/yunshu/charts/shared";
@@ -59,10 +60,10 @@ export function StructureBarsView({
     );
     if (candidates.length > 0) {
       candidates.sort((a, b) => (b.deltaMinor ?? 0) - (a.deltaMinor ?? 0));
-      return { topAccentId: candidates[0]?.categoryId ?? null, accentReason: "蓝条 = 本期增量最大" };
+      return { topAccentId: candidates[0]?.categoryId ?? null, accentReason: "高亮 = 本期增量最高" };
     }
     const first = items.find((i) => i.categoryId !== UNCATEGORIZED_ID);
-    return { topAccentId: first?.categoryId ?? null, accentReason: "蓝条 = 占比最高" };
+    return { topAccentId: first?.categoryId ?? null, accentReason: "按分类语义配色" };
   }, [items]);
 
   const maxMetric = Math.max(1, ...ordered.map((r) => metricOf(r, sort)));
@@ -117,11 +118,11 @@ export function StructureBarsView({
       </div>
       <ul className="flex flex-col gap-1" aria-label="分类消费排行">
         {ordered.map((item) => {
-          const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
           const barPct = Math.max(2, Math.min(100, (metricOf(item, sort) / maxMetric) * 100));
           const isUncat = item.categoryId === UNCATEGORIZED_ID;
           const isAccent = !isUncat && item.categoryId === topAccentId;
-          const barColor = isUncat ? "var(--state-warning)" : isAccent ? "var(--series-accent)" : "var(--series-1)";
+          const catTokens = resolveCategoryTokens(item.categoryId, item.iconKey);
+          const barColor = catTokens.color;
           const deltaText =
             item.deltaMinor == null
               ? "—"
@@ -141,17 +142,17 @@ export function StructureBarsView({
                 className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
               >
                 <span className="flex min-w-0 items-center gap-2">
-                  <span
-                    className={cn(
-                      "grid size-6 shrink-0 place-items-center rounded-md border",
-                      isUncat ? "border-warning/40 bg-warning-bg text-warning" : "border-border bg-muted/40 text-muted-foreground",
-                    )}
-                  >
-                    <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  </span>
+                  <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
                   <span className="flex min-w-0 flex-col">
-                    <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
-                      {item.name}
+                    <span className="flex items-center gap-1.5">
+                      <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
+                        {item.name}
+                      </span>
+                      {isAccent && (
+                        <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
+                          主项
+                        </span>
+                      )}
                     </span>
                     <span className="num text-[11px] text-muted-foreground">
                       {item.entryCount} 笔

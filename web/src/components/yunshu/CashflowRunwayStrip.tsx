@@ -46,7 +46,7 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <TrendingUp className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-          <h2 className="text-base font-semibold">可自由支配水位 · 未来 {horizonDays} 天</h2>
+          <h2 className="text-base font-semibold">未来 {horizonDays} 天可用余钱</h2>
           <StatusBadge status={badgeStatus} compact />
         </div>
         <div className="inline-flex items-center gap-1" role="group" aria-label="预测窗口切换">
@@ -68,18 +68,18 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
 
       <div className="flex flex-wrap items-baseline justify-between gap-3">
         <div>
-          <p className="text-xs text-muted-foreground">Safe-to-Spend（基于已确认账户快照与定期计划）</p>
+          <p className="text-xs text-muted-foreground">扣掉待付房租与固定订阅后的安全余量</p>
           <p className={cn("num mt-1 text-xl leading-7 font-semibold tracking-tight", TONE_CLS[tone])} data-testid="cashflow-safe-to-spend">
             {safe?.amount_minor != null ? (
               <MoneyCell minor={safe.amount_minor} currency={safe.currency || "CNY"} />
             ) : (
-              <span>暂不可计算</span>
+              <span>暂不计算</span>
             )}
           </p>
         </div>
         {result?.starting_balance_minor != null && (
           <div className="text-right">
-            <p className="text-xs text-muted-foreground">起始已确认余额</p>
+            <p className="text-xs text-muted-foreground">当前账户余额</p>
             <p className="num mt-0.5 text-sm font-medium text-foreground">
               <MoneyCell minor={result.starting_balance_minor} currency={result.currency || "CNY"} />
             </p>
@@ -93,7 +93,7 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
             viewBox={`0 0 ${geometry.width} ${geometry.height}`}
             className="h-20 w-full overflow-visible"
             role="img"
-            aria-label={`未来 ${horizonDays} 天资金跑道趋势图`}
+            aria-label={`未来 ${horizonDays} 天结余走势图`}
             data-testid="cashflow-runway-svg"
           >
             {geometry.zeroBaselineY != null && (
@@ -133,8 +133,8 @@ export function CashflowRunwayStrip({ envelope, horizonDays, onChangeHorizon }: 
         </div>
       )}
 
-      <p className="mt-2 text-xs text-muted-foreground">
-        {stateLabel} · 口径 <span className="num">{envelope?.formula ?? "cashflow-forecast-v1"}</span>
+      <p className="mt-2 text-xs text-muted-foreground" title={`计算口径：${envelope?.formula ?? "cashflow-forecast-v1"}`}>
+        {stateLabel}
       </p>
 
       {upcoming.length > 0 && (

@@ -17,7 +17,10 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { pickResponsiveIndices } from "@/components/yunshu/charts/shared";
+import { resolveCategoryTokens } from "@/lib/category-palette";
 import { mmdd, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
 import { resolveCategoryIcon } from "@/lib/categories";
 import type {
@@ -557,16 +560,21 @@ export function CategorySharePanel({
       {category.topMerchantsInCategory.length > 0 && (
         <div className="mt-3 border-t border-border/80 pt-2.5">
           <div className="mb-2 flex items-center justify-between text-[11px] text-muted-foreground">
-            <span>本月该类主要商户</span>
+            <span className="flex items-center gap-1.5 font-medium text-foreground">
+              <Store className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              <span>本月该类主要商户</span>
+            </span>
             <span className="num">前 {category.topMerchantsInCategory.length} 名</span>
           </div>
           <ul className="flex flex-col gap-2">
-            {category.topMerchantsInCategory.map((item) => {
+            {category.topMerchantsInCategory.map((item, idx) => {
               const barPct = Math.max(4, Math.min(100, Math.round(item.ratio * 100)));
+              const catTokens = resolveCategoryTokens(category.id);
               return (
                 <li key={item.name} className="flex flex-col gap-1">
                   <div className="flex items-center justify-between gap-2 text-xs">
                     <span className="flex min-w-0 items-center gap-1.5">
+                      <BrandIcon merchant={item.name} categoryId={category.id} size="xs" decorative />
                       <span
                         className={cn(
                           "truncate",
@@ -595,8 +603,8 @@ export function CategorySharePanel({
                       className="h-full rounded-full"
                       style={{
                         width: `${barPct}%`,
-                        backgroundColor: item.isCurrentMerchant
-                          ? "var(--series-accent)"
+                        backgroundColor: item.isCurrentMerchant || idx === 0
+                          ? catTokens.color
                           : "var(--series-3)",
                       }}
                     />
@@ -648,15 +656,13 @@ export function DayCategoryDistribution({
       ) : (
         <ul className="flex flex-col gap-2.5">
           {items.map((item, idx) => {
-            const Icon = getCategoryIcon(item.categoryId);
+            const tokens = resolveCategoryTokens(item.categoryId);
             const barPct = Math.max(4, Math.min(100, Math.round(item.ratio * 100)));
             return (
               <li key={item.categoryId ?? `uncat-${idx}`} className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
                   <span className="flex min-w-0 items-center gap-1.5">
-                    <span className="flex size-5 shrink-0 items-center justify-center rounded border border-border bg-card text-muted-foreground">
-                      <Icon className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
+                    <CategoryIconBadge categoryId={item.categoryId} size="xs" />
                     <span className="truncate font-medium text-foreground">{item.categoryName}</span>
                     <span className="num shrink-0 text-[11px] text-muted-foreground">{item.count} 笔</span>
                   </span>
@@ -674,7 +680,7 @@ export function DayCategoryDistribution({
                     className="h-full rounded-full"
                     style={{
                       width: `${barPct}%`,
-                      backgroundColor: idx === 0 ? "var(--series-accent)" : "var(--series-3)",
+                      backgroundColor: tokens.color,
                     }}
                   />
                 </div>
