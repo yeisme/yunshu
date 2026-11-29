@@ -152,6 +152,7 @@ type PendingItem struct {
 	MerchantName  *string `json:"merchant_name"`
 	AmountMinor   int64   `json:"amount_minor"`
 	Currency      string  `json:"currency"`
+	Direction     string  `json:"direction,omitempty"` // expense|income|refund|transfer; absent in older snapshots
 	PendingReason string  `json:"pending_reason"`
 }
 

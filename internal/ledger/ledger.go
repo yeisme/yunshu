@@ -318,7 +318,7 @@ func (d *Dataset) PendingQueue() model.PendingQueue {
 		}
 		q.Count++
 		q.AmountMinor += e.AmountMinor
-		q.Items = append(q.Items, model.PendingItem{EntryID: e.EntryID, BusinessDate: e.BusinessDate, MerchantName: e.MerchantName, AmountMinor: e.AmountMinor, Currency: e.Currency, PendingReason: deref(e.PendingReason)})
+		q.Items = append(q.Items, model.PendingItem{EntryID: e.EntryID, BusinessDate: e.BusinessDate, MerchantName: e.MerchantName, AmountMinor: e.AmountMinor, Currency: e.Currency, Direction: e.Direction, PendingReason: deref(e.PendingReason)})
 	}
 	q.Cleared = q.Count == 0
 	return q
@@ -389,11 +389,19 @@ func (d *Dataset) coverage() model.SourceCoverage {
 	return sc
 }
 
+// disposableNotPositive explains why no ratio exists when debt service uses up the income basis.
+const disposableNotPositive = "工资入账扣除月供后可支配额为零或负数，算不出支出占比"
+
 func (d *Dataset) budget(spent int64) model.Budget {
 	if d.incomeMinor == nil {
 		return model.Budget{State: "unavailable", Basis: d.incomeBasis, UnavailableCause: "没有工资类入账，算不出可支配额"}
 	}
 	disposable := *d.incomeMinor - d.debtServiceMinor
+	// A share of a zero or negative amount is undefined: dividing yields ±Inf/NaN, which
+	// encoding/json rejects, or a sign-inverted ratio (spec/money-and-currency.md §3, §5).
+	if disposable <= 0 {
+		return model.Budget{State: "unavailable", DisposableMinor: &disposable, SpentMinor: &spent, Basis: d.incomeBasis, UnavailableCause: disposableNotPositive}
+	}
 	ratio := float64(spent) / float64(disposable)
 	return model.Budget{State: "observed", DisposableMinor: &disposable, SpentMinor: &spent, Ratio: &ratio, Basis: d.incomeBasis}
 }
