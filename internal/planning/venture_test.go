@@ -499,8 +499,8 @@ func TestVentureMigrationV6Idempotent(t *testing.T) {
 	}
 	defer rawDB.Close()
 	var version int
-	if err := rawDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version != 6 {
-		t.Fatalf("schema_version=%d err=%v, want 6", version, err)
+	if err := rawDB.QueryRow(`SELECT MAX(version) FROM schema_version`).Scan(&version); err != nil || version < 6 {
+		t.Fatalf("schema_version=%d err=%v, want >= 6", version, err)
 	}
 	t.Logf("MIGRATION_V6_IDEMPOTENT_OK schema_version=%d ventures=%d links=%d", version, len(list), len(links))
 }
