@@ -48,7 +48,7 @@ total_minor=0 时所有 share 为 null，不返回 NaN。未归类使用虚拟 u
 
 ## 8. 待确认 pending_queue
 
-pending_count = COUNT(status=pending)，pending_minor = Σ amount_minor(status=pending)。金额可跨月，但队列默认按发生时间排序。重复候选、来源冲突、金额推断分别保留 pending_reason。处理为 confirmed 后，确认时间进入审计，但账目发生月不改变。处理为 excluded 永不回填统计。零笔返回 cleared=true。
+pending_count = COUNT(status=pending)。金额统计按 **方向 + 币种** 分别聚合（例如 `expense` / `refund` / `income` / `transfer` 分组），**禁止把不同方向或不同币种的 pending 金额直接加总**（修复 D4）；未指定单方向且队列包含多种方向或币种时，`pending_minor` 返回 null 并在 `warnings` 中标注 `pending_mixed_directions` / `pending_mixed_currencies`，分项明细保留在队列条目与分组汇总中。金额可跨月，队列默认按发生时间排序。重复候选、来源冲突、金额推断分别保留 pending_reason。处理为 confirmed 后，确认时间进入审计，但账目发生月不改变。处理为 excluded 永不回填统计。零笔返回 cleared=true。
 
 ## 9. 来源覆盖与新鲜度 source_coverage
 
@@ -92,4 +92,20 @@ period_start、period_end 按北京时间自然日切分，跨月账按切片日
 
 ## 17. 口径版本和快照
 
-每次聚合固定 formula_id、formula_version、as_of 和输入筛选器。相同快照的 UI、导出、MCP 和 CLI 必须得到相同记录集合与金额。公式升级不得静默改写历史报告，旧报告保留其 formula_version 并能重新定位 source_refs。
+每次聚合固定 formula_id、formula_version、as_of 和输入筛选器。相同快照的 UI、导出、MCP 和 CLI 必须得到相同记录集合与金额。公式升级不得静默改写历史报告，旧报告保留其 formula_version 并能重新定位 source_refs。原有现金口径固定为 `agg-v1`，本文第 18–19 节新增口径不得改动 `agg-v1` 既有行为。
+
+## 18. 报销净支出与在途应收口径（`agg-net-reimb-v1`）
+
+Envelope 新增可选参数 `basis: "gross" | "net_of_reimbursement"`，默认 `gross`（即保持既有 `agg-v1` 的 `mtd_expense` 不变）；使用 `net_of_reimbursement` 时 `formula_id` 标为 `agg-net-reimb-v1`：
+
+- `gross_spend`：等于 §2 已确认 `mtd_expense`，原始 `ledger_entries` 永不被报销状态原地改写。
+- `reimbursable(period)`：关联到符合 period、已确认、`direction='expense'` 账目的生效申领项 `claimed_minor` 之和（已移除墓碑项及所属申领状态为 `rejected` / `written_off` 的项不计入）。同笔账目所有生效申领 `Σ claimed_minor <= amount_minor`，超额返回 `YUNSHU_REIMBURSEMENT_EXCEEDED`。
+- `net_personal_spend = gross_spend - reimbursable`；若申领后续变为 `rejected` 或 `written_off`，相应金额自动回流为个人净支出，形成「垫付 -> 结清或核销」闭环。
+- 收入与结清不重复计账：在 `net_of_reimbursement` 口径下，已通过 `reimbursement_settlement` 链接到申领的入账金额不计入个人收入。
+- 在途应收（`in_transit_receivable`）：仅统计 `submitted` / `partially_settled` 申领的 `Σ claimed_minor - Σ settled_minor`，独立展示于应收栏目，**禁止并入流动现金余额或 Safe-to-Spend**。
+
+## 19. 现金流预测与 Safe-to-Spend 边界
+
+- **严格事实边界**：Safe-to-Spend（`safe_to_spend`）与 30/90 日现金流预测只读取已确认账户余额快照（`account_balance_snapshot`）、定期收支与活跃订阅事实；预测结果标为 `projected` / `observed` / `partial` / `unavailable`，**绝不进入或改写已确认/本月已发生账目（`mtd_expense` 等）聚合**。
+- **无锚点与缺口降级**：缺失未过期余额快照时状态为 `empty` / `unavailable`，`AmountMinor == nil`（禁止以 0 冒充未知）；存在 `irregular` / 未知周期订阅或混币种时，顶部或子项标记 `partial` 并附 `period_unknown` / `currency_mixed` warning，同时保留完整 `formula` 与 `refs` 供 AI 副驾与导出逐字溯源。
+- **确定性**：同一 `as_of`、同一已确认快照与定期计划集合下，预测序列与性质守恒（`Σ(inflow - outflow) == closing(last) - L0`）必须逐字节可复现，禁止浮点计算。

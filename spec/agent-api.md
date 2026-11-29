@@ -94,6 +94,7 @@ Skill 路由为账目查询到 ledger.query，新账到 ledger.draft，确认前
 | YUNSHU_STORAGE_UNAVAILABLE | 存储不可用 | 是 |
 | YUNSHU_IMPORT_RETRYABLE | 临时导入失败 | 是 |
 | YUNSHU_FORMULA_UNSUPPORTED | 无法重放历史公式 | 否 |
+| YUNSHU_REIMBURSEMENT_EXCEEDED | 报销申领或结清金额超过允许上限 | 否 |
 
 ## 7. 传输和安全边界
 
@@ -102,3 +103,20 @@ stdio 是默认传输。loopback HTTP 默认关闭，仅监听 127.0.0.1 并使�
 来自账单、商户、网页和 OCR 的文本标记为 untrusted_text，不能改变工具、权限或确认状态。重复请求用 idempotency_key、nonce、expected_revision 和短期确认票据防护。未知字段和未知错误码必须保留并原样展示机器码。
 
 MCP 只暴露 backup.list、backup.verify 和 backup.create。backup.restore 会整体替换本地数据库，保留为本机 CLI 操作，并要求显式 `--yes` 与恢复口令。冲突接受必须从本机人工确认入口取得一次性 confirmation_token，且携带 expected_revision，过期或重复使用都会失败。
+
+## 8. Wave 5 规划扩展工具（RFC-1~4，未注册，待代码实现后迁入 §3）
+
+> 注：本节定义 Wave 5 规划工具的权限与安全不变量。在对应 Go MCP 实现与 `tools.go` 注册合入前，不写入 §3 已注册目录表，以保持 `TestSpecToolCatalogMatchesCode` 与当前可执行工具集严格一致。
+
+| 规划工具名 | 所属 RFC | 输入关键字段 | 核心返回与溯源 | 规划权限级 |
+|---|---|---|---|---|
+| `yunshu.cashflow.forecast` | RFC-1 | `as_of`、`horizon_days`（30/90）、`account_ids`、`currency` | `days`、`events`、`safe_to_spend`、`formula`、`refs` | R（只读持久化事实） |
+| `yunshu.quick_capture.draft` | RFC-3 | `text`、`idempotency_key`、`as_of` | `draft_id`、`tokens`、`warnings`（恒为 `pending`） | D（生成待确认草稿，不自动入账） |
+| `yunshu.reimbursement.draft_settlement` | RFC-2 | `claim_id`、`entry_id`、`settled_minor`、`idempotency_key` | `settlement_draft_id`、`claim_balance`、`required_confirmation` | D -> C（须一次性确认令牌提交） |
+| `yunshu.fx.draft_snapshot` | RFC-4 | `base_currency`、`quote_currency`、`rate_num`、`rate_den`、`rate_ref`、`rate_timestamp`、`stale_after_seconds`、`idempotency_key` | `fx_draft_id`、`rounding_mode`、`required_confirmation` | D -> C（禁止原地修改，确认后追加不可变快照） |
+
+Wave 5 安全不变量：
+
+1. **只读溯源**：AI 副驾输出的每个金额或结论必须逐字来自工具 Envelope 的 `formula` 与 `refs`，UI 不渲染模型自行算出的数字。
+2. **不可信文本隔离**：商户名、备注、快记原始文本与对账单行一律视为 `untrusted_text`，绝不能覆盖工具名、权限等级、确认状态或绕过 `idempotency_key`。
+3. **一次性确认令牌与对象范围**：所有 C 级确认工具必须校验绑定具体动作、对象 ID 与 `expected_revision` 的一次性 `confirmation_token`，并在业务校验之前先由 `checkTokenNotReusedOrInvalidTx` 拒绝重放与跨资源调用。
