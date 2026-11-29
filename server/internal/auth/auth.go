@@ -623,9 +623,9 @@ func (s *Service) AuthenticateAccessToken(ctx context.Context, rawToken string) 
 	now := s.store.Now()
 
 	var (
-		sessionID, userID, deviceID, email            string
-		sessionStatus, userStatus, deviceStatus       string
-		accessExpiresStr                              string
+		sessionID, userID, deviceID, email      string
+		sessionStatus, userStatus, deviceStatus string
+		accessExpiresStr                        string
 	)
 	err := s.store.DB().QueryRowContext(ctx, `
 		SELECT s.session_id, s.user_id, s.device_id, u.email,
