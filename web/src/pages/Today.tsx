@@ -9,6 +9,7 @@ import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { CashflowRunwayStrip } from "@/components/yunshu/CashflowRunwayStrip";
 import { ChartFocusBar } from "@/components/yunshu/charts/shared";
 import { DayDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import {
@@ -23,6 +24,7 @@ import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } 
 import {
   Ledger,
   LedgerEnvelope,
+  Planner,
   Workspace,
   type Coverage,
   type DailyPoint,
@@ -927,6 +929,8 @@ function TodayToolbar({
 
 export default function TodayPage() {
   const { info, version, setDataset } = useWorkspace();
+  const [cashflowHorizon, setCashflowHorizon] = useState<30 | 90>(30);
+  const cashflow = useGo(() => Planner.forecastCashflow(cashflowHorizon), [version, cashflowHorizon]);
   const today = useGo(() => LedgerEnvelope.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const brief = useGo(() => Workspace.personalBrief().catch(() => null), [version]);
@@ -1177,6 +1181,11 @@ export default function TodayPage() {
               onSelectDate={openDayDetail}
             />
           </section>
+          <CashflowRunwayStrip
+            envelope={cashflow.data}
+            horizonDays={cashflowHorizon}
+            onChangeHorizon={setCashflowHorizon}
+          />
           <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
         </div>
         {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}

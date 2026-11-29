@@ -29,7 +29,7 @@ export function PageToolbar({ lead, actions, className, "data-testid": testId }:
     >
       {/* 窄屏 basis 16rem：放不下时口径整行在上、操作换到下一行，而不是把口径挤成「一字一行」；桌面仍是 flex-1 */}
       <div className="min-w-0 flex-1 text-xs leading-5 text-muted-foreground max-md:basis-64">{lead}</div>
-      {actions && <div className="flex shrink-0 flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex max-w-full shrink-0 flex-wrap items-center gap-2">{actions}</div>}
     </div>
   );
 }

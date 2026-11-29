@@ -14,11 +14,13 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Importer,
   Ledger,
   Planner,
   Ventures as VenturesApi,
   type EntryRow,
   type Goal,
+  type QuickCaptureDraft,
 } from "@/mygo";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -31,7 +33,9 @@ import {
   CommandShortcut,
 } from "@/components/ui/command";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
-import { EntryDetailDrawer } from "@/components/yunshu/entry";
+import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { createEntry, EntryDetailDrawer } from "@/components/yunshu/entry";
+import { looksLikeQuickCapture, toCreateEntryRequest } from "@/lib/quick-capture";
 import { useWorkspace } from "@/lib/go";
 import { useIsMobile } from "@/lib/use-mobile";
 import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
@@ -212,6 +216,30 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const [earliest, setEarliest] = useState<string | null>(null);
   const [recentVisits, setRecentVisits] = useState<RecentVisitItem[]>(() => readRecentVisits(dataset));
   const [selectedEntry, setSelectedEntry] = useState<EntryRow | null>(null);
+  const [quickDraft, setQuickDraft] = useState<QuickCaptureDraft | null>(null);
+  const [quickSaving, setQuickSaving] = useState(false);
+  const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    const q = debouncedQuery.trim();
+    if (!open || !looksLikeQuickCapture(q)) {
+      setQuickDraft(null);
+      return;
+    }
+    let cancelled = false;
+    Importer.parseQuickCapture(q, info?.as_of ?? new Date().toISOString())
+      .then((res) => {
+        if (!cancelled) {
+          setQuickDraft(res.amount_minor > 0 ? res : null);
+        }
+      })
+      .catch(() => {
+        if (!cancelled) setQuickDraft(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, debouncedQuery, info?.as_of]);
 
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -498,6 +526,30 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     [onOpenChange, navigateTo],
   );
 
+  const handleSaveQuickDraft = useCallback(async () => {
+    if (!quickDraft || quickDraft.amount_minor <= 0 || quickSaving) return;
+    setQuickSaving(true);
+    setQuickFeedback(null);
+    try {
+      await createEntry(toCreateEntryRequest(quickDraft), {
+        dataset: info?.dataset,
+        allRows: entries,
+      });
+      setQuickFeedback("已保存至「待确认」草稿队列，须人工确认后方计入统计。");
+      setInputValue("");
+      setDebouncedQuery("");
+      setQuickDraft(null);
+      openingDetailRef.current = false;
+      openerRef.current = null;
+      onOpenChange(false);
+      navigateTo("/ledger");
+    } catch (err) {
+      setQuickFeedback(err instanceof Error ? err.message : "快速记账创建草稿失败");
+    } finally {
+      setQuickSaving(false);
+    }
+  }, [quickDraft, quickSaving, info?.dataset, entries, onOpenChange, navigateTo]);
+
 
   return (
     <>
@@ -577,6 +629,47 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
             )}
 
             <CommandList className="max-h-[min(56vh,24rem)]">
+              {quickFeedback && (
+                <div role="status" className="border-b border-border/70 px-3 py-2 text-xs text-foreground">
+                  {quickFeedback}
+                </div>
+              )}
+
+              {hasQuery && !isLoading && quickDraft && (
+                <>
+                  <CommandGroup heading="快速记账预览（存为待确认草稿）" data-testid="search-group-quick-capture">
+                    <CommandItem
+                      value={`quick-capture:${quickDraft.input}`}
+                      onSelect={() => void handleSaveQuickDraft()}
+                      disabled={quickSaving}
+                      className="min-h-11 gap-2.5"
+                      data-testid="search-quick-capture-commit"
+                    >
+                      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-foreground">
+                        <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                      <div className="flex min-w-0 flex-1 flex-col">
+                        <span className="truncate text-sm font-medium">
+                          {quickDraft.merchant_name ?? "快捷记账"} · {quickDraft.business_date}
+                        </span>
+                        <span className="truncate text-xs text-muted-foreground">
+                          {quickDraft.direction === "income" ? "收入" : quickDraft.direction === "refund" ? "退款" : "支出"}
+                          {quickDraft.category_id ? ` · ${quickDraft.category_id}` : ""}
+                          {quickDraft.warnings.length > 0 ? ` · ${quickDraft.warnings[0]}` : " · 仅存为待确认草稿"}
+                        </span>
+                      </div>
+                      <MoneyCell
+                        minor={quickDraft.amount_minor}
+                        currency={quickDraft.currency || "CNY"}
+                        direction={quickDraft.direction as "expense" | "income" | "refund"}
+                        className="text-sm font-medium"
+                      />
+                    </CommandItem>
+                  </CommandGroup>
+                  <CommandSeparator />
+                </>
+              )}
+
               {/* 1. 输入为空：置顶最近访问（最多 5 条） + 页面快速跳转 */}
               {!hasQuery && !isLoading && (
                 <>
@@ -730,7 +823,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               )}
 
               {/* 3. 空结果 + 建议 */}
-              {hasQuery && !isLoading && groupedResults.length === 0 && matchingActions.length === 0 && (
+              {hasQuery && !isLoading && !quickDraft && groupedResults.length === 0 && matchingActions.length === 0 && (
                 <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
                   <div className="flex flex-col gap-1">
                     <p className="text-sm font-medium text-foreground">没有匹配「{debouncedQuery.trim()}」</p>
