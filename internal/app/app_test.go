@@ -747,3 +747,39 @@ func TestDomainErrorMapping(t *testing.T) {
 		})
 	}
 }
+
+func TestAppRequiresExplicitClockOnClockDependentCalls(t *testing.T) {
+	_, s := openTestApp(t)
+	noClock := app.New(s)
+
+	// Read-only calls that do not read the clock remain safe.
+	if _, err := noClock.ListAuditEvents(context.Background(), 0); err != nil {
+		t.Fatalf("ListAuditEvents without clock failed: %v", err)
+	}
+
+	// Clock-dependent writes fail loudly instead of silently reading wall time.
+	panicked := false
+	func() {
+		defer func() {
+			if recover() != nil {
+				panicked = true
+			}
+		}()
+		_, _ = noClock.RecordEntry(context.Background(), app.WriteRequest{
+			AmountMinor:    1000,
+			IdempotencyKey: "no-clock-panic",
+		})
+	}()
+	if !panicked {
+		t.Fatal("expected RecordEntry without WithClock to fail loudly")
+	}
+
+	withClock := app.New(s, app.WithClock(func() time.Time { return fixedClock }))
+	res, err := withClock.RecordEntry(context.Background(), app.WriteRequest{
+		AmountMinor:    1000,
+		IdempotencyKey: "with-clock-ok",
+	})
+	if err != nil || res.EntryID == "" {
+		t.Fatalf("RecordEntry with WithClock failed: res=%+v err=%v", res, err)
+	}
+}

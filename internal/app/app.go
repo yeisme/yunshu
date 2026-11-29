@@ -114,10 +114,7 @@ func WithLogger(logger *slog.Logger) Option {
 // New constructs an App with dependency-injected store, clock, and config.
 func New(s Store, opts ...Option) *App {
 	a := &App{
-		store: s,
-		// The system clock is only the default for callers that inject none
-		// (cmd/yunshu-mcp); the desktop shells and CLI pass WithClock.
-		clock:       time.Now,
+		store:       s,
 		config:      (Config{}).withDefaults(),
 		auditWriter: &SQLAuditWriter{},
 		logger:      slog.New(slog.DiscardHandler),
@@ -139,8 +136,9 @@ func (a *App) log() *slog.Logger {
 }
 
 func (a *App) now() time.Time {
-	// New always installs a clock and WithClock ignores nil, so a.clock is
-	// never nil here and this layer has no wall-clock fallback of its own.
+	if a == nil || a.clock == nil {
+		panic("app: clock is required (pass app.WithClock)")
+	}
 	return a.clock()
 }
 

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"yunshu/internal/app"
 	"yunshu/internal/obs"
@@ -147,7 +148,7 @@ func main() {
 		}
 		defer st.Close()
 
-		a := app.New(st, app.WithConfig(app.Config{
+		a := app.New(st, app.WithClock(time.Now), app.WithConfig(app.Config{
 			DefaultCurrency:   "CNY",
 			DefaultEntrypoint: "cli",
 			DefaultActorType:  "user",
@@ -230,7 +231,7 @@ func main() {
 		defer mgr.Close()
 	}
 
-	a := app.New(st, app.WithLogger(obs.Default().Logger("mcp")), app.WithConfig(app.Config{
+	a := app.New(st, app.WithClock(time.Now), app.WithLogger(obs.Default().Logger("mcp")), app.WithConfig(app.Config{
 		DefaultCurrency:   "CNY",
 		DefaultEntrypoint: "mcp",
 		DefaultActorType:  "agent",
