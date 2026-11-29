@@ -1,5 +1,5 @@
 // 无依赖 CDP M4 交互端到端回归审计脚本
-// 覆盖：隐私遮罩、快捷键帮助窗、⌘K 命令面板与谓词、账本键盘分拣与 4 秒延时撤销、资产过期快速盘点、CSV 导入样本与模板流程、持久化归类规则工作台
+// 覆盖（8 项交互用例 + 1 项运行时控制台检查）：隐私遮罩、快捷键帮助窗、⌘K 命令面板与谓词、账本键盘分拣与 4 秒延时撤销、资产过期快速盘点、CSV 导入样本与模板流程、持久化归类规则工作台、设置页备份与恢复 UX
 // 用法：node tools/m4-interaction-audit.mjs [--base http://127.0.0.1:5173] [--dark] [--verbose]
 // 只有全部检查通过（且 0 console.error / 未捕获异常）才打印 M4_INTERACTION_AUDIT_PASS 并以 0 退出；否则打印 M4_INTERACTION_AUDIT_FAIL 并以 1 退出。
 import { spawn } from "node:child_process";
@@ -839,9 +839,121 @@ try {
     record("7. 持久化归类规则工作台", false, err.message);
   }
 
-  // 用例 8：运行时 0 console.error 与未捕获异常
+  // 用例 8：设置页备份与恢复 UX (只读演示与校验)
+  try {
+    await session.goto("/#/settings");
+    const tabReady = await session.waitFor(
+      `document.querySelector('[data-testid="settings-tablist"]') && document.querySelector('[data-testid="settings-tab-data"]')`,
+      6000,
+    );
+    const clickedDataTab = tabReady ? await session.press('[data-testid="settings-tab-data"]') : false;
+    const backupReady = clickedDataTab
+      ? await session.waitFor(
+          `document.querySelector('[data-testid="settings-panel-data"]') && document.querySelector('[data-testid="backup-list"]') && document.querySelector('[data-testid="backup-backend-status"]') && document.querySelector('[data-testid="backup-now-btn"]') && document.querySelector('[data-testid="backup-integrity-btn"]') && document.querySelectorAll('[data-testid^="restore-backup-"]').length > 0 && !document.querySelector('[data-testid="settings-data-backup"] [aria-busy="true"]')`,
+          6000,
+        )
+      : false;
+
+    const statusInfo = backupReady
+      ? await session.evaluate(`(() => {
+          const status = document.querySelector('[data-testid="backup-backend-status"]');
+          const nowBtn = document.querySelector('[data-testid="backup-now-btn"]');
+          const statusText = (status?.textContent || "").replace(/\\s+/g, " ").trim();
+          const listCount = document.querySelectorAll('[data-testid="backup-list"] > li').length;
+          return {
+            mode: status?.getAttribute("data-mode") || "",
+            statusText,
+            noLegacyFallback: !statusText.includes("后端未接入"),
+            hasDemoReadOnly: statusText.includes("演示数据") && statusText.includes("只读"),
+            nowDisabled: Boolean(nowBtn?.disabled),
+            listCount,
+          };
+        })()`)
+      : { mode: "", statusText: "", noLegacyFallback: false, hasDemoReadOnly: false, nowDisabled: false, listCount: 0 };
+
+    const clickedVerify = backupReady ? await session.press('[data-testid="backup-integrity-btn"]') : false;
+    const verifyReady = clickedVerify
+      ? await session.waitFor(`Boolean(document.querySelector('[data-testid="backup-integrity-result"]'))`, 4000)
+      : false;
+    const verifyInfo = verifyReady
+      ? await session.evaluate(`(() => {
+          const panel = document.querySelector('[data-testid="backup-integrity-result"]');
+          const panelText = (panel?.textContent || "").replace(/\\s+/g, " ").trim();
+          const listText = document.querySelector('[data-testid="backup-list"]')?.textContent || "";
+          return {
+            dataOk: panel?.getAttribute("data-ok") === "true",
+            hasIntegrity: panelText.includes("integrity_check"),
+            hasForeignKey: panelText.includes("foreign_key_check"),
+            hasVerifiedBadge: listText.includes("已校验"),
+          };
+        })()`)
+      : { dataOk: false, hasIntegrity: false, hasForeignKey: false, hasVerifiedBadge: false };
+
+    const clickedRestore = verifyReady ? await session.press('[data-testid^="restore-backup-"]') : false;
+    const dialogReady = clickedRestore
+      ? await session.waitFor(
+          `document.querySelector('[data-testid="restore-confirm-dialog"]') && document.querySelector('[data-testid="restore-confirm-submit"]')`,
+          3000,
+        )
+      : false;
+    const restoreInfo = dialogReady
+      ? await session.evaluate(`(() => {
+          const dlg = document.querySelector('[data-testid="restore-confirm-dialog"]');
+          const submitBtn = document.querySelector('[data-testid="restore-confirm-submit"]');
+          const ackBox = document.querySelector('[data-testid="restore-ack-checkbox"]');
+          const rowCounts = document.querySelector('[data-testid="restore-row-counts"]');
+          const dlgText = (dlg?.textContent || "").replace(/\\s+/g, " ").trim();
+          const rowTables = rowCounts ? rowCounts.querySelectorAll("dt").length : 0;
+          return {
+            hasFileMeta: dlgText.includes("快照文件") && /\\.db\\b/.test(dlgText),
+            hasSchemaSha: dlgText.includes("schema v") && dlgText.includes("SHA-256"),
+            hasRowCounts: dlgText.includes("快照内记录数") && rowTables > 0,
+            rowTables,
+            restoreDisabled: Boolean(submitBtn?.disabled),
+            ackDisabled: Boolean(ackBox?.disabled),
+          };
+        })()`)
+      : { hasFileMeta: false, hasSchemaSha: false, hasRowCounts: false, rowTables: 0, restoreDisabled: false, ackDisabled: false };
+
+    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+    const escClosed = await session.waitFor(`!document.querySelector('[data-testid="restore-confirm-dialog"]')`, 2500);
+
+    const ok =
+      tabReady &&
+      clickedDataTab &&
+      backupReady &&
+      statusInfo.noLegacyFallback &&
+      statusInfo.mode === "demo" &&
+      statusInfo.hasDemoReadOnly &&
+      statusInfo.nowDisabled &&
+      statusInfo.listCount > 0 &&
+      clickedVerify &&
+      verifyReady &&
+      verifyInfo.dataOk &&
+      verifyInfo.hasIntegrity &&
+      verifyInfo.hasForeignKey &&
+      verifyInfo.hasVerifiedBadge &&
+      clickedRestore &&
+      dialogReady &&
+      restoreInfo.hasFileMeta &&
+      restoreInfo.hasSchemaSha &&
+      restoreInfo.hasRowCounts &&
+      restoreInfo.restoreDisabled &&
+      restoreInfo.ackDisabled &&
+      escClosed;
+
+    record(
+      "8. 设置页备份与恢复 UX",
+      ok,
+      `mode=${statusInfo.mode || "none"} nowDisabled=${statusInfo.nowDisabled} verified=${verifyInfo.dataOk && verifyInfo.hasVerifiedBadge} rowTables=${restoreInfo.rowTables} restoreDisabled=${restoreInfo.restoreDisabled} escClosed=${escClosed}`,
+    );
+  } catch (err) {
+    record("8. 设置页备份与恢复 UX", false, err.message);
+  }
+
+  // 用例 9：运行时 0 console.error 与未捕获异常
   record(
-    "8. 运行时控制台与异常检查",
+    "9. 运行时控制台与异常检查",
     session.errors.length === 0,
     session.errors.length === 0 ? "0 errors" : `${session.errors.length} error(s): ${session.errors[0].slice(0, 160)}`,
   );
@@ -868,10 +980,10 @@ if (verbose && session?.errors?.length) {
   for (const e of session.errors.slice(0, 10)) console.log(`- ${e}`);
 }
 
-const allPassed = checks.length === 8 && checks.every((c) => c.ok);
+const allPassed = checks.length === 9 && checks.every((c) => c.ok);
 console.log(
   allPassed
-    ? `M4_INTERACTION_AUDIT_PASS (${checks.length}/8)`
+    ? `M4_INTERACTION_AUDIT_PASS (${checks.length}/9)`
     : `M4_INTERACTION_AUDIT_FAIL (${checks.filter((c) => !c.ok).map((c) => c.name).join(", ")})`,
 );
 process.exit(allPassed ? 0 : 1);
