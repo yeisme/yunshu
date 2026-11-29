@@ -18,21 +18,36 @@ import type {
   ClassificationRuleWriteRequest,
   ClassificationRuleWriteResult,
   ClientLogEvent,
+  CashflowDay,
+  CashflowEvent,
   CoordinateInput,
   CreateVentureInput,
   CSVDetectionResult,
   DiagnosticsStatus,
   EntriesPage,
+  EnvelopeCashflowResult,
+  EnvelopeReimbursementBasisResult,
   GoalsScreen,
   ImportDraft,
   ImportPairSuggestion,
   LinkSubjectInput,
   ListClassificationRulesQuery,
+  ListReimbursementClaimsPayload,
+  ListReimbursementClaimsQuery,
   LogEntry,
   LogFilter,
   MtdExpense,
   PendingQueue,
   PersonalBrief,
+  QuickCaptureDraft,
+  ReimbursementBasisQuery,
+  ReimbursementClaimCreateRequest,
+  ReimbursementClaimSnapshot,
+  ReimbursementItemAddRequest,
+  ReimbursementItemRemoveRequest,
+  ReimbursementSettlementRequest,
+  ReimbursementTransitionRequest,
+  ReimbursementWriteResult,
   ShockInput,
   StoreBackupRecord,
   StoreRestoreResult,
@@ -1370,6 +1385,268 @@ export async function installPreviewRuntime(): Promise<void> {
         restored_at: now.toISOString(),
       };
       return res;
+    },
+    "Planner.ForecastCashflow": ([rawHorizon]) => {
+      const horizon = Math.max(7, Math.min(365, Number(rawHorizon ?? 30) || 30));
+      const baseAsOf = visualInfo?.as_of ?? (snap[dataset]["Workspace.Info"] as WorkspaceInfo | undefined)?.as_of ?? "2026-11-29T10:00:00+08:00";
+      const baseDate = baseAsOf.slice(0, 10);
+      if (visualKey === "empty" || visualKey === "error") {
+        const emptyEnv: EnvelopeCashflowResult = {
+          request_id: `req_cf_preview_${++previewSeq}`,
+          state: visualKey === "error" ? "error" : "empty",
+          data: {
+            currency: "CNY",
+            horizon_days: horizon,
+            starting_balance_minor: null,
+            days: [],
+            events: [],
+            safe_to_spend: {
+              state: "unavailable",
+              amount_minor: null,
+              currency: "CNY",
+              until: null,
+              lowest_on: null,
+              unavailable_cause: "missing_anchor",
+            },
+          },
+          as_of: baseAsOf,
+          timezone: "Asia/Shanghai",
+          data_scope: `cashflow; dataset=${dataset}; preview`,
+          coverage: { covered_days: 0, missing_ranges: [], sources: [] },
+          formula: "cashflow-forecast-v1",
+          refs: [],
+          warnings: ["尚未确认账户余额快照，暂不可计算 Safe-to-Spend"],
+          error: null,
+        };
+        return emptyEnv;
+      }
+      const addDays = (ymd: string, offset: number) => {
+        const dt = new Date(`${ymd}T00:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + offset);
+        return dt.toISOString().slice(0, 10);
+      };
+      let balance = 1485000;
+      const events: CashflowEvent[] = [];
+      const days: CashflowDay[] = [];
+      let minBal = balance;
+      let minDate = baseDate;
+      for (let i = 0; i < horizon; i++) {
+        const d = addDays(baseDate, i);
+        let inflow = 0;
+        let outflow = 0;
+        if (i > 0 && (i % 30 === 5)) {
+          outflow += 420000;
+          events.push({ event_date: d, source_kind: "recurring", source_id: "rcf_demo_rent", direction: "outflow", label: "房租", amount_minor: 420000, currency: "CNY" });
+        }
+        if (i > 0 && (i % 14 === 2)) {
+          outflow += 85000;
+          events.push({ event_date: d, source_kind: "recurring", source_id: "rcf_demo_dining", direction: "outflow", label: "通勤餐饮预留", amount_minor: 85000, currency: "CNY" });
+        }
+        if (i > 0 && (i % 30 === 7)) {
+          outflow += 3800;
+          events.push({ event_date: d, source_kind: "subscription", source_id: "sub_demo_icloud", direction: "outflow", label: "iCloud+", amount_minor: 3800, currency: "CNY" });
+        }
+        if (i > 0 && (i % 30 === 11)) {
+          inflow += 1850000;
+          events.push({ event_date: d, source_kind: "recurring", source_id: "rcf_demo_salary", direction: "inflow", label: "工资入账", amount_minor: 1850000, currency: "CNY" });
+        }
+        balance = balance + inflow - outflow;
+        if (balance < minBal) {
+          minBal = balance;
+          minDate = d;
+        }
+        days.push({
+          business_date: d,
+          inflow_minor: inflow,
+          outflow_minor: outflow,
+          closing_minor: balance,
+          state: i === 0 ? "observed" : "projected",
+        });
+      }
+      const partial = visualKey === "partial" || visualKey === "partial_no_data";
+      const env: EnvelopeCashflowResult = {
+        request_id: `req_cf_preview_${++previewSeq}`,
+        state: partial ? "partial" : "complete",
+        data: {
+          currency: "CNY",
+          horizon_days: horizon,
+          starting_balance_minor: 1485000,
+          days,
+          events,
+          safe_to_spend: {
+            state: partial ? "partial" : "observed",
+            amount_minor: minBal,
+            currency: "CNY",
+            until: addDays(baseDate, horizon - 1),
+            lowest_on: minDate,
+          },
+        },
+        as_of: baseAsOf,
+        timezone: "Asia/Shanghai",
+        data_scope: `cashflow; dataset=${dataset}; preview`,
+        coverage: { covered_days: 1, missing_ranges: [], sources: [] },
+        formula: "cashflow-forecast-v1",
+        refs: ["abs_demo_checking", "rcf_demo_rent", "rcf_demo_salary"],
+        warnings: partial ? ["部分订阅周期未知，已按保守口径估算"] : [],
+        error: null,
+      };
+      return env;
+    },
+    "Importer.ParseQuickCapture": ([rawText, rawAsOf]) => {
+      const text = String(rawText ?? "").trim();
+      const asOf = String(rawAsOf ?? "2026-11-29T10:00:00+08:00");
+      const baseDay = asOf.slice(0, 10) || "2026-11-29";
+      const shiftDay = (offset: number) => {
+        const dt = new Date(`${baseDay}T00:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + offset);
+        return dt.toISOString().slice(0, 10);
+      };
+      let businessDate = baseDay;
+      if (text.includes("昨天")) businessDate = shiftDay(-1);
+      else if (text.includes("大前天")) businessDate = shiftDay(-3);
+      else if (text.includes("前天")) businessDate = shiftDay(-2);
+
+      const amountMatch = text.match(/([+-]?)(\d+(?:\.\d{1,2})?)\s*(?:元|块|rmb|cny)?/i);
+      const amountMinor = amountMatch?.[2] ? Math.round(Number.parseFloat(amountMatch[2]) * 100) : 0;
+      const isIncome = amountMatch?.[1] === "+" || /(?:工资|奖金|报销|收款|转入|收入)/.test(text);
+      const isRefund = /(?:退款|退货|返现)/.test(text);
+      const direction = isRefund ? "refund" : isIncome ? "income" : "expense";
+      const cleaned = text
+        .replace(/昨天|今天|前天|大前天/g, " ")
+        .replace(/[+-]?\d+(?:\.\d{1,2})?\s*(?:元|块|rmb|cny)?/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const merchant = cleaned || null;
+      const categoryId = /星巴克|咖啡|餐|饭|外卖|奶茶/.test(text) ? "cat_food" : /地铁|滴滴|打车|高铁|航空/.test(text) ? "cat_transport" : null;
+      const draft: QuickCaptureDraft = {
+        input: text,
+        tokens: amountMinor > 0 ? [{ kind: "amount", text: amountMatch?.[0] ?? "", start: 0, end: 0 }] : [],
+        business_date: businessDate,
+        occurred_at: `${businessDate}T12:00:00+08:00`,
+        amount_minor: amountMinor,
+        currency: "CNY",
+        direction,
+        merchant_name: merchant,
+        category_id: categoryId,
+        rule_id: categoryId ? "rule_preview_local" : null,
+        note: text,
+        warnings: amountMinor <= 0 ? ["未识别到明确金额"] : [],
+      };
+      return draft;
+    },
+    "Reimbursements.ListClaims": ([rawQuery]) => {
+      const q = (rawQuery ?? {}) as ListReimbursementClaimsQuery;
+      const items: ReimbursementClaimSnapshot[] = [
+        {
+          claim_id: "rc_demo_travel",
+          title: "北京差旅高铁与住宿",
+          counterparty: "云舒科技",
+          currency: "CNY",
+          status: "partially_settled",
+          submitted_on: "2026-11-23",
+          revision: 3,
+          created_at: "2026-11-23T10:00:00+08:00",
+          updated_at: "2026-11-27T14:00:00+08:00",
+          claimed_minor: 175300,
+          settled_minor: 120000,
+          remaining_minor: 55300,
+          items: [
+            { claim_id: "rc_demo_travel", entry_id: "led_demo_hotel", claimed_minor: 120000, added_at: "2026-11-23T10:01:00+08:00", audit_id: "aud_1", entry_currency: "CNY", entry_merchant: "全季酒店", entry_business_date: "2026-11-22" },
+            { claim_id: "rc_demo_travel", entry_id: "led_demo_train", claimed_minor: 55300, added_at: "2026-11-23T10:02:00+08:00", audit_id: "aud_2", entry_currency: "CNY", entry_merchant: "铁路12306", entry_business_date: "2026-11-22" },
+          ],
+          settlements: [
+            { settlement_id: "rs_demo_1", claim_id: "rc_demo_travel", entry_id: "led_demo_reimb", settled_minor: 120000, settled_on: "2026-11-27", audit_id: "aud_3", created_at: "2026-11-27T14:00:00+08:00", entry_direction: "income", entry_currency: "CNY" },
+          ],
+        },
+        {
+          claim_id: "rc_demo_office",
+          title: "客户招待与办公耗材",
+          counterparty: "云舒科技",
+          currency: "CNY",
+          status: "draft",
+          revision: 1,
+          created_at: "2026-11-27T09:00:00+08:00",
+          updated_at: "2026-11-27T09:00:00+08:00",
+          claimed_minor: 32800,
+          settled_minor: 0,
+          remaining_minor: 32800,
+          items: [
+            { claim_id: "rc_demo_office", entry_id: "led_demo_coffee", claimed_minor: 32800, added_at: "2026-11-27T09:01:00+08:00", audit_id: "aud_4", entry_currency: "CNY", entry_merchant: "星巴克", entry_business_date: "2026-11-27" },
+          ],
+          settlements: [],
+        },
+      ];
+      const status = (q.status ?? "all").trim() || "all";
+      const filtered = items.filter((c) => status === "all" || (status === "in_transit" ? c.status === "submitted" || c.status === "partially_settled" : c.status === status));
+      const payload: ListReimbursementClaimsPayload = {
+        items: filtered,
+        total: filtered.length,
+        in_transit_receivable_minor: 55300,
+        currency: "CNY",
+      };
+      return payload;
+    },
+    "Reimbursements.GetClaim": () => {
+      throw new Error("YUNSHU_NOT_FOUND: preview mode single-claim lookup unavailable");
+    },
+    "Reimbursements.BasisSummary": ([rawQuery]) => {
+      const q = (rawQuery ?? {}) as ReimbursementBasisQuery;
+      const basis = q.basis === "net_of_reimbursement" ? "net_of_reimbursement" : "gross";
+      const grossSpend = 825600;
+      const reimbursable = 208100;
+      const env: EnvelopeReimbursementBasisResult = {
+        request_id: `req_reimb_${++previewSeq}`,
+        state: "complete",
+        data: {
+          period: q.period || "2026-11",
+          basis,
+          currency: "CNY",
+          gross_spend_minor: grossSpend,
+          reimbursable_minor: reimbursable,
+          net_personal_spend_minor: basis === "net_of_reimbursement" ? grossSpend - reimbursable : grossSpend,
+          gross_income_minor: 1970000,
+          settled_income_excluded_minor: 120000,
+          net_personal_income_minor: basis === "net_of_reimbursement" ? 1850000 : 1970000,
+          in_transit_receivable_minor: 55300,
+          active_claim_count: 2,
+          settled_claim_count: 0,
+          refluxed_claim_count: 0,
+          confirmed_expense_count: 12,
+        },
+        as_of: "2026-11-29T10:00:00+08:00",
+        timezone: "Asia/Shanghai",
+        data_scope: `reimbursement; dataset=${dataset}; basis=${basis}`,
+        coverage: { covered_days: 24, missing_ranges: [], sources: [] },
+        formula: basis === "net_of_reimbursement" ? "agg-net-reimb-v1" : "agg-v1",
+        refs: ["rc_demo_travel", "rc_demo_office"],
+        warnings: [],
+        error: null,
+      };
+      return env;
+    },
+    "Reimbursements.CreateClaim": ([rawReq]): ReimbursementWriteResult => {
+      void (rawReq as ReimbursementClaimCreateRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可新建报销单");
+    },
+    "Reimbursements.AddItem": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementItemAddRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可添加报销项");
+    },
+    "Reimbursements.RemoveItem": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementItemRemoveRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可移除报销项");
+    },
+    "Reimbursements.TransitionClaim": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementTransitionRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可变更报销状态");
+    },
+    "Reimbursements.RecordSettlement": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementSettlementRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可登记结清");
     },
   };
   const callWith = (method: string, args: unknown[]) =>

@@ -47,6 +47,7 @@ import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Button } from "@/components/ui/button";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { ReimbursementDrawer } from "@/components/yunshu/ReimbursementDrawer";
 import { DayDetailPanel, MerchantDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import { notifyPersistedRulesChanged } from "@/components/yunshu/category/PersistedRulesWorkbench";
 import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
@@ -86,6 +87,7 @@ export default function LedgerPage() {
   const { info, version } = useWorkspace();
   const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
+  const [reimbursementOpen, setReimbursementOpen] = useState(false);
   const [droppedCsv, setDroppedCsv] = useState<DroppedCsvPayload | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<{
@@ -749,6 +751,17 @@ export default function LedgerPage() {
               size="sm"
               variant="outline"
               className="max-md:h-10"
+              onClick={() => setReimbursementOpen(true)}
+              data-testid="ledger-reimbursement-btn"
+            >
+              <ReceiptText className="size-4" aria-hidden="true" />
+              报销闭环
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="max-md:h-10"
               onClick={() => setImportOpen(true)}
               data-testid="ledger-open-import-btn"
             >
@@ -1171,6 +1184,13 @@ export default function LedgerPage() {
         onConsumedDroppedFile={() => setDroppedCsv(null)}
         onImported={() => reloadLedger()}
         onGoToPending={handleGoToPending}
+      />
+      <ReimbursementDrawer
+        open={reimbursementOpen}
+        onOpenChange={setReimbursementOpen}
+        entries={list}
+        isDemo={info?.dataset !== "real"}
+        period={asOf.slice(0, 7)}
       />
       <ChartDetailSheet
         open={drill != null}
