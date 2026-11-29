@@ -30,13 +30,20 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed {
-			// v7 objects go last: ensureAppSchema may rebuild ledger_entries,
+		v8Installed, err := hasV8Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed {
+			// v7/v8 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = installV7(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV8(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -120,7 +127,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = ensureAppSchema(ctx, tx); err != nil {
 			return err
 		}
-		err = installV7(ctx, tx)
+		if err = installV7(ctx, tx); err != nil {
+			return err
+		}
+		err = installV8(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -141,6 +151,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 			return err
 		}
 		err = installV7(ctx, tx)
+	case 7:
+		err = installV8(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -174,13 +186,31 @@ func createdObjectNames(ddl string) []string {
 }
 
 func hasV7Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	args := make([]any, len(v7Objects))
-	for i, name := range v7Objects {
+	return hasAllSQLiteObjects(ctx, tx, v7Objects)
+}
+
+func installV8(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV8+"\n"+migrationV8)
+	return err
+}
+
+var v8Objects = createdObjectNames(schemaV8 + "\n" + migrationV8)
+
+func hasV8Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v8Objects)
+}
+
+func hasAllSQLiteObjects(ctx context.Context, tx *sql.Tx, names []string) (bool, error) {
+	if len(names) == 0 {
+		return true, nil
+	}
+	args := make([]any, len(names))
+	for i, name := range names {
 		args[i] = name
 	}
 	var count int
 	err := tx.QueryRowContext(ctx, `SELECT count(*) FROM sqlite_schema WHERE name IN (`+strings.TrimSuffix(strings.Repeat("?,", len(args)), ",")+`)`, args...).Scan(&count)
-	return count == len(v7Objects), err
+	return count == len(names), err
 }
 
 // workflowSchemaVersion is the first schema version whose migration installs
