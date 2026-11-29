@@ -189,6 +189,9 @@ func (m *Manager) QueryLogs(filter LogFilter) ([]LogEntry, int) {
 
 // RecordExternal injects an externally produced entry (e.g. from the webview
 // ErrorBoundary or slow-RPC telemetry) into the redacted ring buffer and disk log.
+// An RFC 3339 entry.Timestamp is kept as the record time in every sink; the
+// ring renders it in Asia/Shanghai like its other entries. An empty, invalid or
+// zero Timestamp falls back to the time the entry is recorded.
 func (m *Manager) RecordExternal(entry LogEntry) {
 	if m == nil {
 		return
@@ -216,7 +219,20 @@ func (m *Manager) RecordExternal(entry LogEntry) {
 	for k, v := range RedactMap(entry.Attrs) {
 		attrs = append(attrs, k, v)
 	}
-	m.Logger(entry.Component).Log(context.Background(), lvl, RedactString(entry.Message), attrs...)
+	ctx := context.Background()
+	logger := m.Logger(entry.Component)
+	msg := RedactString(entry.Message)
+	at, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(entry.Timestamp))
+	if err != nil || at.IsZero() {
+		logger.Log(ctx, lvl, msg, attrs...)
+		return
+	}
+	// Logger.Log would stamp the wall clock, so build the record directly.
+	if h := logger.Handler(); h.Enabled(ctx, lvl) {
+		r := slog.NewRecord(at, lvl, msg, 0)
+		r.Add(attrs...)
+		_ = h.Handle(ctx, r)
+	}
 }
 
 // LogFilePath returns the active JSONL file path (or empty if file logging is off).

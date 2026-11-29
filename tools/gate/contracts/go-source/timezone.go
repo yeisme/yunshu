@@ -1,8 +1,10 @@
 package main
 
 import (
+	"fmt"
 	"go/ast"
 	"go/constant"
+	"go/parser"
 	"go/token"
 	"go/types"
 	"strconv"
@@ -17,7 +19,6 @@ var clockExceptions = []clockUse{
 	// Injected system-clock defaults and their existing fallbacks. The owning
 	// clock or caller supplies the UTC instant or Shanghai business context.
 	{"internal/app/app.go", "New", "clock:       time.Now,"},
-	{"internal/app/app.go", "now", "return time.Now()"},
 	{"internal/store/store.go", "OpenStore", "s := &Store{db: db, path: path, now: time.Now}"},
 	{"internal/store/store.go", "OpenMaintenance", "return &Store{db: db, path: path, now: time.Now}, nil"},
 	{"internal/syncclient/client.go", "New", "clock = time.Now"},
@@ -82,10 +83,13 @@ func timeSymbol(node ast.Node, imports map[string]bool) string {
 }
 
 func (c *check) timezone() {
-	exceptions := make(map[clockUse]bool)
-	for _, entry := range clockExceptions {
-		exceptions[entry] = true
+	// Each entry waives one occurrence, so an entry that is duplicated or no
+	// longer matches stays unused and fails instead of lingering as a waiver.
+	waivers := make(map[clockUse][]int)
+	for i, entry := range clockExceptions {
+		waivers[entry] = append(waivers[entry], i)
 	}
+	used := make([]bool, len(clockExceptions))
 
 	const zoneFile = "internal/model/model.go"
 	var zoneFilePos, zoneDeclPos token.Pos
@@ -105,8 +109,9 @@ func (c *check) timezone() {
 				case "Now":
 					line := c.positions.PositionFor(node.Pos(), false).Line
 					entry := clockUse{s.path, function, strings.TrimSpace(lines[line-1])}
-					if exceptions[entry] {
-						delete(exceptions, entry)
+					if free := waivers[entry]; len(free) > 0 {
+						used[free[0]] = true
+						waivers[entry] = free[1:]
 					} else {
 						c.report(node.Pos(), "禁止直接使用 time.Now；请复用 App.now()/已注入时钟并用 model.Shanghai 计算业务日期")
 					}
@@ -137,12 +142,65 @@ func (c *check) timezone() {
 			}
 		}
 	}
+	c.reportUnusedClockExceptions(used)
 	if !zoneFilePos.IsValid() {
 		c.failed = true
 		println(zoneFile + ":1: 找不到 model.Shanghai 的源文件")
 	} else if !zoneDeclPos.IsValid() {
 		c.report(zoneFilePos, "找不到 model.Shanghai；请保留共享 Asia/Shanghai 时区")
 	}
+}
+
+// allowlistFile declares clockExceptions; unused entries are reported there.
+const allowlistFile = "tools/gate/contracts/go-source/timezone.go"
+
+// reportUnusedClockExceptions fails each clockExceptions entry that waived no
+// time.Now use, at the line that declares it.
+func (c *check) reportUnusedClockExceptions(used []bool) {
+	positions := c.clockExceptionPositions()
+	for i, entry := range clockExceptions {
+		if used[i] {
+			continue
+		}
+		msg := fmt.Sprintf("白名单条目 {%q, %q, %q} 未命中任何 time.Now；删除该条目，或在只改写了被豁免那一行时按新行文本更新它", entry.path, entry.function, entry.line)
+		if positions == nil {
+			c.failed = true
+			fmt.Printf("%s:1: %s\n", allowlistFile, msg)
+			continue
+		}
+		c.report(positions[i], "%s", msg)
+	}
+}
+
+// clockExceptionPositions parses allowlistFile and returns the position of
+// each clockExceptions element in order, or nil if the literal is not found.
+func (c *check) clockExceptionPositions() []token.Pos {
+	f, err := parser.ParseFile(c.positions, allowlistFile, nil, parser.SkipObjectResolution)
+	if err != nil {
+		return nil
+	}
+	for _, decl := range f.Decls {
+		gen, ok := decl.(*ast.GenDecl)
+		if !ok || gen.Tok != token.VAR {
+			continue
+		}
+		for _, spec := range gen.Specs {
+			v := spec.(*ast.ValueSpec)
+			if len(v.Names) != 1 || v.Names[0].Name != "clockExceptions" || len(v.Values) != 1 {
+				continue
+			}
+			lit, ok := v.Values[0].(*ast.CompositeLit)
+			if !ok || len(lit.Elts) != len(clockExceptions) {
+				return nil
+			}
+			positions := make([]token.Pos, len(lit.Elts))
+			for i, elt := range lit.Elts {
+				positions[i] = elt.Pos()
+			}
+			return positions
+		}
+	}
+	return nil
 }
 
 func (c *check) shanghaiZone(expr ast.Expr, imports map[string]bool, text string) bool {

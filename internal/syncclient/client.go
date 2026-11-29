@@ -123,7 +123,9 @@ func (c *Client) hydrateState(ctx context.Context) error {
 		c.userID = uid
 		c.email = email
 		c.deviceID = devID
-		if devName != "" && c.deviceName == "MacBook · 云枢" {
+		// The saved name belongs to the saved device_id, so it replaces a
+		// placeholder; a configured custom name is kept.
+		if devName != "" && isPlaceholderDeviceName(c.deviceName) {
 			c.deviceName = devName
 		}
 		c.sessionID = sessID
@@ -132,6 +134,19 @@ func (c *Client) hydrateState(ctx context.Context) error {
 		}
 		return nil
 	})
+}
+
+// isPlaceholderDeviceName reports whether name is empty or the
+// defaultDeviceName() of any platform (custody_darwin.go, custody_windows.go,
+// custody_other.go) rather than a name the user chose. Listing every platform
+// makes the rule the same on each OS; defaultDeviceName() is checked too so
+// this build's own default always counts.
+func isPlaceholderDeviceName(name string) bool {
+	switch strings.TrimSpace(name) {
+	case "", defaultDeviceName(), "MacBook · 云枢", "Windows · 云枢", "Other · 云枢":
+		return true
+	}
+	return false
 }
 
 func sanitizeServerURL(raw string) string {

@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"net"
 	"net/http"
@@ -17,6 +20,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -1151,5 +1155,131 @@ func TestRemoteWinsConflictAndAutoRefreshRotation(t *testing.T) {
 	}
 	if confsB[0].WinnerDeviceID != authA.DeviceID {
 		t.Fatalf("expected winner %s, got %s", authA.DeviceID, confsB[0].WinnerDeviceID)
+	}
+}
+
+// ---- D3: Saved Device Name Restored On Every Platform ----
+
+// defaultDeviceNameIn returns the literal that file's build-tagged
+// defaultDeviceName() returns. Reading the source exercises the Windows and
+// Other defaults on any host and fails here if one drifts from client.go.
+func defaultDeviceNameIn(t *testing.T, file string) string {
+	t.Helper()
+	f, err := parser.ParseFile(token.NewFileSet(), file, nil, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatalf("parse %s: %v", file, err)
+	}
+	for _, decl := range f.Decls {
+		fn, ok := decl.(*ast.FuncDecl)
+		if !ok || fn.Name.Name != "defaultDeviceName" || len(fn.Body.List) != 1 {
+			continue
+		}
+		if ret, ok := fn.Body.List[0].(*ast.ReturnStmt); ok && len(ret.Results) == 1 {
+			if lit, ok := ret.Results[0].(*ast.BasicLit); ok && lit.Kind == token.STRING {
+				name, err := strconv.Unquote(lit.Value)
+				if err == nil && name != "" {
+					return name
+				}
+			}
+		}
+	}
+	t.Fatalf("%s: defaultDeviceName() must return a single non-empty string literal", file)
+	return ""
+}
+
+// restartedLoginDeviceName simulates an app restart: it saves saved as the
+// device name of an earlier session, builds a new client with configured as
+// Config.DeviceName, and returns the device_name sent by Login("") on it.
+func restartedLoginDeviceName(t *testing.T, saved, configured string) string {
+	t.Helper()
+	ctx := context.Background()
+	clock := func() time.Time { return time.Date(2026, 11, 29, 9, 0, 0, 0, time.UTC) }
+	st, err := store.OpenStore(":memory:")
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+
+	// The first client creates the sync_state row that Login later updates.
+	if _, err := syncclient.New(st, syncclient.Config{Keychain: syncclient.NewMemoryKeychain(), Clock: clock}); err != nil {
+		t.Fatalf("first syncclient.New: %v", err)
+	}
+	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE sync_state SET device_name = ? WHERE profile_id = 'default'`, saved)
+		if err != nil {
+			return err
+		}
+		if n, err := res.RowsAffected(); err != nil || n != 1 {
+			return fmt.Errorf("saved device name on %d sync_state rows (%v), want 1", n, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("save device name: %v", err)
+	}
+
+	var mu sync.Mutex
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			DeviceName string `json:"device_name"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&body)
+		mu.Lock()
+		sent = append(sent, r.URL.Path+" "+body.DeviceName)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusUnauthorized)
+		_, _ = io.WriteString(w, `{"error":{"code":"YUNSHU_TEST_CAPTURED","message":"login captured"}}`)
+	}))
+	t.Cleanup(srv.Close)
+
+	cli, err := syncclient.New(st, syncclient.Config{
+		ServerURL:  srv.URL,
+		DeviceName: configured,
+		Keychain:   syncclient.NewMemoryKeychain(),
+		Clock:      clock,
+	})
+	if err != nil {
+		t.Fatalf("restarted syncclient.New: %v", err)
+	}
+	if _, err := cli.Login(ctx, "restore@yunshu.app", "unused-password", ""); err == nil {
+		t.Fatal("Login against the capturing server must fail")
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(sent) != 1 || !strings.HasPrefix(sent[0], "/v1/auth/login ") {
+		t.Fatalf("captured requests = %q, want exactly one /v1/auth/login", sent)
+	}
+	return strings.TrimPrefix(sent[0], "/v1/auth/login ")
+}
+
+func TestRestartRestoresSavedDeviceNameOverAnyPlatformDefault(t *testing.T) {
+	darwin := defaultDeviceNameIn(t, "custody_darwin.go")
+	windows := defaultDeviceNameIn(t, "custody_windows.go")
+	other := defaultDeviceNameIn(t, "custody_other.go")
+	const saved = "Study ThinkPad"
+	const custom = "Living Room Mini"
+
+	cases := []struct {
+		name, saved, configured, want string
+	}{
+		// Production callers leave DeviceName empty, so this case runs the real
+		// defaultDeviceName() of the host: darwin locally, ubuntu and windows-go in CI.
+		{"unset name falls back to this platform's default", saved, "", saved},
+		{"macOS default", saved, darwin, saved},
+		{"Windows default", saved, windows, saved},
+		{"Other default", saved, other, saved},
+		{"configured custom name is kept", saved, custom, custom},
+		{"nothing saved keeps the default", "", windows, windows},
+		// The server keeps a device's first name for its device_id, so a
+		// database moved between platforms keeps the saved name, even a default.
+		{"saved default from another platform is restored", windows, darwin, windows},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := restartedLoginDeviceName(t, tc.saved, tc.configured); got != tc.want {
+				t.Fatalf("saved %q, configured %q: Login sent device_name %q, want %q", tc.saved, tc.configured, got, tc.want)
+			}
+		})
 	}
 }
