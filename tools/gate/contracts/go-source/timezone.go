@@ -18,7 +18,6 @@ type clockUse struct {
 var clockExceptions = []clockUse{
 	// Injected system-clock defaults and their existing fallbacks. The owning
 	// clock or caller supplies the UTC instant or Shanghai business context.
-	{"internal/app/app.go", "New", "clock:       time.Now,"},
 	{"internal/store/store.go", "OpenStore", "s := &Store{db: db, path: path, now: time.Now}"},
 	{"internal/store/store.go", "OpenMaintenance", "return &Store{db: db, path: path, now: time.Now}, nil"},
 	{"internal/syncclient/client.go", "New", "clock = time.Now"},

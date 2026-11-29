@@ -31,8 +31,8 @@ type GoalWriteRequest struct {
 
 	Name              string  `json:"name,omitempty"`
 	Currency          string  `json:"currency,omitempty"`
-	TargetDate        string  `json:"target_date,omitempty"`        // YYYY-MM-DD
-	FundsNeededBy     string  `json:"funds_needed_by,omitempty"`    // YYYY-MM-DD; defaults to target_date on create
+	TargetDate        string  `json:"target_date,omitempty"`     // YYYY-MM-DD
+	FundsNeededBy     string  `json:"funds_needed_by,omitempty"` // YYYY-MM-DD; defaults to target_date on create
 	FundsNeededReason *string `json:"funds_needed_reason,omitempty"`
 	TargetAmountMinor *int64  `json:"target_amount_minor,omitempty"` // nil = unknown (never coerced to 0)
 	PriorityRank      *int    `json:"priority_rank,omitempty"`       // >= 0; auto-assigned on create when omitted
