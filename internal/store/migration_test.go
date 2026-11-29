@@ -395,9 +395,13 @@ func TestMigrateV8ToV9InstallsCashflowTablesAndIndexPlan(t *testing.T) {
 	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='account_balance_snapshot'`, 0)
 	before := fingerprint(t, s)
 
+	if done, err := s.migrateOne(ctx); err != nil || done {
+		t.Fatalf("v8->v9 migrateOne failed: done=%v err=%v", done, err)
+	}
 	for range 2 {
-		if err := s.Migrate(ctx); err != nil {
-			t.Fatal(err)
+		v, err := readSchemaVersion(s.db)
+		if err != nil || v != 9 {
+			t.Fatalf("v9 version=%d: %v", v, err)
 		}
 	}
 	var count, version int
@@ -409,6 +413,87 @@ func TestMigrateV8ToV9InstallsCashflowTablesAndIndexPlan(t *testing.T) {
 	}
 	assertV9Objects(t, s)
 	assertV9CashflowPlan(t, s.db)
+	assertFKClean(t, s.db)
+}
+
+func assertV10Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v10Objects) != 12 {
+		t.Fatalf("parsed %d v10 objects %v, want 12", len(v10Objects), v10Objects)
+	}
+	for _, name := range v10Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v10 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV10ReimbursementPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	planItem := queryPlan(t, db, `
+		SELECT claim_id, claimed_minor FROM reimbursement_claim_item
+		WHERE entry_id = ? AND removed_at IS NULL`,
+		"led_v1",
+	)
+	if !planHas(planItem, "idx_reimb_item_entry") {
+		t.Fatalf("v10 item plan = %q, want idx_reimb_item_entry", planItem)
+	}
+	planSettle := queryPlan(t, db, `
+		SELECT settlement_id, settled_minor FROM reimbursement_settlement
+		WHERE claim_id = ?`,
+		"rc_1",
+	)
+	if !planHas(planSettle, "idx_reimb_settlement_claim") {
+		t.Fatalf("v10 settlement plan = %q, want idx_reimb_settlement_claim", planSettle)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV10(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV10Objects(t, s)
+	assertV10ReimbursementPlan(t, s.db)
+}
+
+func TestMigrateV9ToV10InstallsReimbursementTablesAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v9 (v1->2->3->4->5->6->7->8->9 = 8 steps).
+	for range 8 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 9 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='reimbursement_claim'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 10 || version != 10 {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v10 migration changed ledger rows")
+	}
+	assertV10Objects(t, s)
+	assertV10ReimbursementPlan(t, s.db)
 	assertFKClean(t, s.db)
 }
 

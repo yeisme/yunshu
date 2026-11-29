@@ -6,6 +6,7 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
+	"yunshu/internal/model"
 	"yunshu/internal/store"
 )
 
@@ -279,4 +280,57 @@ func (Rules) PreviewRule(req app.ClassificationRulePreviewRequest) (app.Classifi
 func (Rules) ApplyRule(ruleID string, req app.ClassificationRuleApplyRequest) (app.ClassificationRuleApplyResult, error) {
 	logCall("Rules.ApplyRule")
 	return desktop.CommandOn(shared, (*app.App).ApplyClassificationRule, ruleID, req)
+}
+
+// ---- Reimbursement closed-loop bindings (RFC-2) ----
+
+// Reimbursements exposes audited reimbursement claim & settlement flows backed by internal/desktop.
+type Reimbursements struct{}
+
+// ListClaims lists persisted claims (or demo claims in demo mode) with in-transit receivable total.
+func (Reimbursements) ListClaims(q app.ListReimbursementClaimsQuery) (app.ListReimbursementClaimsPayload, error) {
+	logCall("Reimbursements.ListClaims")
+	return shared.ListReimbursementClaims(q)
+}
+
+// GetClaim returns one reimbursement claim snapshot.
+func (Reimbursements) GetClaim(claimID string) (app.ReimbursementClaimSnapshot, error) {
+	logCall("Reimbursements.GetClaim")
+	return shared.GetReimbursementClaim(claimID)
+}
+
+// BasisSummary computes gross vs net_of_reimbursement spend and isolated in-transit receivables.
+func (Reimbursements) BasisSummary(q app.ReimbursementBasisQuery) (model.Envelope[app.ReimbursementBasisResult], error) {
+	logCall("Reimbursements.BasisSummary")
+	return shared.ReimbursementBasisSummary(q)
+}
+
+// CreateClaim creates a draft reimbursement claim.
+func (Reimbursements) CreateClaim(req app.ReimbursementClaimCreateRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.CreateClaim")
+	return shared.CreateReimbursementClaim(req)
+}
+
+// AddItem attaches an expense slice onto a draft claim.
+func (Reimbursements) AddItem(claimID string, req app.ReimbursementItemAddRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.AddItem")
+	return shared.AddReimbursementItem(claimID, req)
+}
+
+// RemoveItem tombstones an active item on a draft claim.
+func (Reimbursements) RemoveItem(claimID string, req app.ReimbursementItemRemoveRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.RemoveItem")
+	return shared.RemoveReimbursementItem(claimID, req)
+}
+
+// TransitionClaim moves a claim along its lifecycle (submit, reject, write off).
+func (Reimbursements) TransitionClaim(claimID string, req app.ReimbursementTransitionRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.TransitionClaim")
+	return shared.TransitionReimbursementClaim(claimID, req)
+}
+
+// RecordSettlement records an immutable settlement link and updates claim status.
+func (Reimbursements) RecordSettlement(claimID string, req app.ReimbursementSettlementRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.RecordSettlement")
+	return shared.RecordReimbursementSettlement(claimID, req)
 }

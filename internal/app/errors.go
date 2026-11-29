@@ -31,37 +31,40 @@ const (
 	CodeAuditChainBroken        = "YUNSHU_AUDIT_CHAIN_BROKEN"
 	CodePhysicalDeleteForbidden = "YUNSHU_PHYSICAL_DELETE_FORBIDDEN"
 	CodeVentureShareExceeded    = "YUNSHU_VENTURE_SHARE_EXCEEDED"
+	CodeReimbursementExceeded   = "YUNSHU_REIMBURSEMENT_EXCEEDED"
 )
 
 // Domain sentinel errors for errors.Is checks across entrypoints.
 var (
-	ErrInvalidArgument      = errors.New(CodeInvalidArgument)
-	ErrNotFound             = errors.New(CodeNotFound)
-	ErrRevisionConflict     = errors.New(CodeRevisionConflict)
-	ErrIdempotencyConflict  = errors.New(CodeIdempotencyConflict)
-	ErrPermissionDenied     = errors.New(CodePermissionDenied)
-	ErrConfirmationRequired = errors.New(CodeConfirmationRequired)
-	ErrDuplicate            = errors.New(CodeDuplicate)
-	ErrStorageBusy          = errors.New(CodeStorageBusy)
-	ErrStorageUnavailable   = errors.New(CodeStorageUnavailable)
-	ErrAuditWriteFailed     = errors.New(CodeAuditWriteFailed)
-	ErrAuditChainBroken     = errors.New(CodeAuditChainBroken)
-	ErrVentureShareExceeded = errors.New(CodeVentureShareExceeded)
+	ErrInvalidArgument       = errors.New(CodeInvalidArgument)
+	ErrNotFound              = errors.New(CodeNotFound)
+	ErrRevisionConflict      = errors.New(CodeRevisionConflict)
+	ErrIdempotencyConflict   = errors.New(CodeIdempotencyConflict)
+	ErrPermissionDenied      = errors.New(CodePermissionDenied)
+	ErrConfirmationRequired  = errors.New(CodeConfirmationRequired)
+	ErrDuplicate             = errors.New(CodeDuplicate)
+	ErrStorageBusy           = errors.New(CodeStorageBusy)
+	ErrStorageUnavailable    = errors.New(CodeStorageUnavailable)
+	ErrAuditWriteFailed      = errors.New(CodeAuditWriteFailed)
+	ErrAuditChainBroken      = errors.New(CodeAuditChainBroken)
+	ErrVentureShareExceeded  = errors.New(CodeVentureShareExceeded)
+	ErrReimbursementExceeded = errors.New(CodeReimbursementExceeded)
 )
 
 var codeToSentinel = map[string]error{
-	CodeInvalidArgument:      ErrInvalidArgument,
-	CodeNotFound:             ErrNotFound,
-	CodeRevisionConflict:     ErrRevisionConflict,
-	CodeIdempotencyConflict:  ErrIdempotencyConflict,
-	CodePermissionDenied:     ErrPermissionDenied,
-	CodeConfirmationRequired: ErrConfirmationRequired,
-	CodeDuplicate:            ErrDuplicate,
-	CodeStorageBusy:          ErrStorageBusy,
-	CodeStorageUnavailable:   ErrStorageUnavailable,
-	CodeAuditWriteFailed:     ErrAuditWriteFailed,
-	CodeAuditChainBroken:     ErrAuditChainBroken,
-	CodeVentureShareExceeded: ErrVentureShareExceeded,
+	CodeInvalidArgument:       ErrInvalidArgument,
+	CodeNotFound:              ErrNotFound,
+	CodeRevisionConflict:      ErrRevisionConflict,
+	CodeIdempotencyConflict:   ErrIdempotencyConflict,
+	CodePermissionDenied:      ErrPermissionDenied,
+	CodeConfirmationRequired:  ErrConfirmationRequired,
+	CodeDuplicate:             ErrDuplicate,
+	CodeStorageBusy:           ErrStorageBusy,
+	CodeStorageUnavailable:    ErrStorageUnavailable,
+	CodeAuditWriteFailed:      ErrAuditWriteFailed,
+	CodeAuditChainBroken:      ErrAuditChainBroken,
+	CodeVentureShareExceeded:  ErrVentureShareExceeded,
+	CodeReimbursementExceeded: ErrReimbursementExceeded,
 }
 
 var codeCategory = map[string]string{
@@ -84,6 +87,7 @@ var codeCategory = map[string]string{
 	CodeAuditChainBroken:        "audit",
 	CodePhysicalDeleteForbidden: "permission",
 	CodeVentureShareExceeded:    "validation",
+	CodeReimbursementExceeded:   "validation",
 }
 
 var defaultMessages = map[string]string{
@@ -100,6 +104,7 @@ var defaultMessages = map[string]string{
 	CodeAuditChainBroken:        "审计哈希链校验失败",
 	CodePhysicalDeleteForbidden: "禁止物理删除账目，请使用作废状态变更",
 	CodeVentureShareExceeded:    "跨事业分摊比例之和超过 100%（10000 bp）",
+	CodeReimbursementExceeded:   "报销申领或结清金额超过允许上限",
 }
 
 // AppError is the structured domain error returned by internal/app.

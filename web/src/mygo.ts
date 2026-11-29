@@ -781,6 +781,20 @@ export interface EnvelopeMtdPayload {
   error: Error | null;
 }
 
+export interface EnvelopeReimbursementBasisResult {
+  request_id: string;
+  state: string;
+  data: ReimbursementBasisResult | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
 export interface EnvelopeReviewPayload {
   request_id: string;
   state: string;
@@ -1189,6 +1203,19 @@ export interface ListGoalsQuery {
   limit?: number;
 }
 
+export interface ListReimbursementClaimsPayload {
+  items: ReimbursementClaimSnapshot[];
+  total: number;
+  in_transit_receivable_minor: number;
+  currency: string;
+}
+
+export interface ListReimbursementClaimsQuery {
+  status?: string;
+  currency?: string;
+  limit?: number;
+}
+
 export interface ListSubscriptionsPayload {
   items: SubscriptionSnapshot[];
   total: number;
@@ -1379,6 +1406,158 @@ export interface QuickCaptureToken {
   text: string;
   start: number;
   end: number;
+}
+
+export interface ReimbursementBasisQuery {
+  period?: string;
+  basis?: string;
+  currency?: string;
+}
+
+export interface ReimbursementBasisResult {
+  period: string;
+  basis: string;
+  currency: string;
+  gross_spend_minor: number | null;
+  reimbursable_minor: number | null;
+  net_personal_spend_minor: number | null;
+  gross_income_minor: number | null;
+  settled_income_excluded_minor: number | null;
+  net_personal_income_minor: number | null;
+  in_transit_receivable_minor: number | null;
+  active_claim_count: number;
+  settled_claim_count: number;
+  refluxed_claim_count: number;
+  confirmed_expense_count: number;
+}
+
+export interface ReimbursementClaimCreateRequest {
+  idempotency_key: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  title: string;
+  counterparty?: string;
+  currency?: string;
+}
+
+export interface ReimbursementClaimItemSnapshot {
+  claim_id: string;
+  entry_id: string;
+  claimed_minor: number;
+  fx_snapshot_id?: string;
+  added_at: string;
+  audit_id: string;
+  removed_at?: string;
+  removed_audit_id?: string;
+  entry_currency?: string;
+  entry_merchant?: string;
+  entry_business_date?: string;
+}
+
+export interface ReimbursementClaimSnapshot {
+  claim_id: string;
+  title: string;
+  counterparty?: string;
+  currency: string;
+  status: string;
+  submitted_on?: string;
+  revision: number;
+  created_at: string;
+  updated_at: string;
+  claimed_minor: number;
+  settled_minor: number;
+  remaining_minor: number;
+  items: ReimbursementClaimItemSnapshot[];
+  settlements: ReimbursementSettlementSnapshot[];
+}
+
+export interface ReimbursementItemAddRequest {
+  idempotency_key: string;
+  expected_revision: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  entry_id: string;
+  claimed_minor: number;
+  fx_snapshot_id?: string;
+}
+
+export interface ReimbursementItemRemoveRequest {
+  idempotency_key: string;
+  expected_revision: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  entry_id: string;
+  added_at?: string;
+}
+
+export interface ReimbursementSettlementRequest {
+  idempotency_key: string;
+  expected_revision: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  entry_id: string;
+  settled_minor: number;
+  settled_on?: string;
+  fx_snapshot_id?: string;
+}
+
+export interface ReimbursementSettlementSnapshot {
+  settlement_id: string;
+  claim_id: string;
+  entry_id: string;
+  settled_minor: number;
+  fx_snapshot_id?: string;
+  settled_on: string;
+  audit_id: string;
+  created_at: string;
+  entry_direction?: string;
+  entry_currency?: string;
+}
+
+export interface ReimbursementTransitionRequest {
+  idempotency_key: string;
+  expected_revision: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  target_status: string;
+  submitted_on?: string;
+}
+
+export interface ReimbursementWriteResult {
+  claim_id: string;
+  settlement_id?: string;
+  status: string;
+  revision: number;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  claim: ReimbursementClaimSnapshot;
 }
 
 export interface RequiredMonthly {
@@ -2067,6 +2246,26 @@ export const Rules = {
   previewRule: bind<[ClassificationRulePreviewRequest], ClassificationRulePreviewResult>("Rules.PreviewRule", (req: ClassificationRulePreviewRequest) => [req]),
   /** UpdateRule edits an existing classification rule using optimistic revision locking. */
   updateRule: bind<[string, ClassificationRuleWriteRequest], ClassificationRuleWriteResult>("Rules.UpdateRule", (ruleID: string, req: ClassificationRuleWriteRequest) => [ruleID, req]),
+} as const;
+
+/** Reimbursements exposes audited reimbursement claim & settlement flows backed by internal/desktop. */
+export const Reimbursements = {
+  /** AddItem attaches an expense slice onto a draft claim. */
+  addItem: bind<[string, ReimbursementItemAddRequest], ReimbursementWriteResult>("Reimbursements.AddItem", (claimID: string, req: ReimbursementItemAddRequest) => [claimID, req]),
+  /** BasisSummary computes gross vs net_of_reimbursement spend and isolated in-transit receivables. */
+  basisSummary: bind<[ReimbursementBasisQuery], EnvelopeReimbursementBasisResult>("Reimbursements.BasisSummary", (q: ReimbursementBasisQuery) => [q]),
+  /** CreateClaim creates a draft reimbursement claim. */
+  createClaim: bind<[ReimbursementClaimCreateRequest], ReimbursementWriteResult>("Reimbursements.CreateClaim", (req: ReimbursementClaimCreateRequest) => [req]),
+  /** GetClaim returns one reimbursement claim snapshot. */
+  getClaim: bind<[string], ReimbursementClaimSnapshot>("Reimbursements.GetClaim", (claimID: string) => [claimID]),
+  /** ListClaims lists persisted claims (or demo claims in demo mode) with in-transit receivable total. */
+  listClaims: bind<[ListReimbursementClaimsQuery], ListReimbursementClaimsPayload>("Reimbursements.ListClaims", (q: ListReimbursementClaimsQuery) => [q]),
+  /** RecordSettlement records an immutable settlement link and updates claim status. */
+  recordSettlement: bind<[string, ReimbursementSettlementRequest], ReimbursementWriteResult>("Reimbursements.RecordSettlement", (claimID: string, req: ReimbursementSettlementRequest) => [claimID, req]),
+  /** RemoveItem tombstones an active item on a draft claim. */
+  removeItem: bind<[string, ReimbursementItemRemoveRequest], ReimbursementWriteResult>("Reimbursements.RemoveItem", (claimID: string, req: ReimbursementItemRemoveRequest) => [claimID, req]),
+  /** TransitionClaim moves a claim along its lifecycle (submit, reject, write off). */
+  transitionClaim: bind<[string, ReimbursementTransitionRequest], ReimbursementWriteResult>("Reimbursements.TransitionClaim", (claimID: string, req: ReimbursementTransitionRequest) => [claimID, req]),
 } as const;
 
 export const LedgerEnvelope = {

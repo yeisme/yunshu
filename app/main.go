@@ -54,6 +54,7 @@ func main() {
 	mygo.BindAs("Goals", Goals{})
 	mygo.BindAs("Accounts", Accounts{})
 	mygo.BindAs("Rules", Rules{})
+	mygo.BindAs("Reimbursements", Reimbursements{})
 	mygo.BindAs("Ventures", Ventures{})
 	mygo.BindAs("LedgerEnvelope", envelopeLedger{})
 	mygo.BindAs("PlannerEnvelope", envelopePlanner{})
