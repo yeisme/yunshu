@@ -1,6 +1,7 @@
 package store
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
@@ -197,5 +198,108 @@ func TestResolveAllowedBackupPath(t *testing.T) {
 		if got, err := ResolveAllowedBackupPath(tc.dbPath, tc.candidate); err == nil {
 			t.Fatalf("%s: expected error, got %q", tc.name, got)
 		}
+	}
+}
+
+func TestRestoreFromSnapshotFilePreRestoreDirAndRejections(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	importCSV(t, s, "date,amount,merchant\n2026-11-20,10.00,first\n")
+
+	snapDir := t.TempDir()
+	snapManifest, err := s.Backup(snapDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSnap := filepath.Join(t.TempDir(), "decrypted.db")
+	rawBytes, err := os.ReadFile(snapManifest.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rawSnap, rawBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Mutate live database, then perform a desktop Restore first so PreRestoreDir already exists as a directory.
+	importCSV(t, s, "date,amount,merchant\n2026-11-21,20.00,second\n")
+	if err := s.Restore(snapManifest.Path); err != nil {
+		t.Fatal(err)
+	}
+	preInfo, err := os.Lstat(PreRestoreDir(s.Path()))
+	if err != nil || !preInfo.IsDir() {
+		t.Fatalf("expected PreRestoreDir to be directory, got info=%v err=%v", preInfo, err)
+	}
+
+	// Mutate live database again, then run RestoreFromSnapshotFile into the live open DB.
+	importCSV(t, s, "date,amount,merchant\n2026-11-22,30.00,third\n")
+	if n, err := s.CountEntries(); err != nil || n != 2 {
+		t.Fatalf("count before snapshot restore = %d, err=%v", n, err)
+	}
+	restoredManifest, err := RestoreFromSnapshotFile(ctx, s.Path(), rawSnap, testAsOf.Add(10*time.Second))
+	if err != nil {
+		t.Fatalf("RestoreFromSnapshotFile failed: %v", err)
+	}
+	if restoredManifest.Path != "" || restoredManifest.RowCounts["ledger_entries"] != 1 {
+		t.Fatalf("unexpected manifest returned: %+v", restoredManifest)
+	}
+	if n, err := s.CountEntries(); err != nil || n != 1 {
+		t.Fatalf("live open store count after restore = %d, want 1 (err=%v)", n, err)
+	}
+	listed, err := ListBackups(s.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(listed) != 2 || listed[0].Kind != "pre_restore" || listed[1].Kind != "pre_restore" {
+		t.Fatalf("expected 2 pre_restore checkpoints in PreRestoreDir, got %+v", listed)
+	}
+
+	// Subsequent desktop Restore still works cleanly.
+	if err := s.Restore(listed[0].Path); err != nil {
+		t.Fatalf("subsequent desktop restore failed: %v", err)
+	}
+	if n, err := s.CountEntries(); err != nil || n != 2 {
+		t.Fatalf("count after restoring pre_restore = %d, want 2 (err=%v)", n, err)
+	}
+
+	// Reject corrupted snapshot file without altering live store.
+	badSnap := filepath.Join(t.TempDir(), "corrupt.db")
+	if err := os.WriteFile(badSnap, []byte("not-a-sqlite-db"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreFromSnapshotFile(ctx, s.Path(), badSnap, testAsOf); err == nil {
+		t.Fatal("expected corrupt snapshot to fail")
+	}
+	if n, err := s.CountEntries(); err != nil || n != 2 {
+		t.Fatalf("corrupt restore mutated store: count=%d err=%v", n, err)
+	}
+}
+
+func TestRestoreFromSnapshotFileFailsIfPreRestoreIsRegularFile(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	importCSV(t, s, "date,amount,merchant\n2026-11-20,10.00,first\n")
+	snapManifest, err := s.Backup(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rawSnap := filepath.Join(t.TempDir(), "decrypted.db")
+	rawBytes, err := os.ReadFile(snapManifest.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(rawSnap, rawBytes, 0600); err != nil {
+		t.Fatal(err)
+	}
+
+	importCSV(t, s, "date,amount,merchant\n2026-11-21,20.00,second\n")
+	// Simulate legacy collision file at PreRestoreDir(s.Path()).
+	if err := os.WriteFile(PreRestoreDir(s.Path()), []byte("legacy-file"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := RestoreFromSnapshotFile(ctx, s.Path(), rawSnap, testAsOf); err == nil {
+		t.Fatal("expected collision when PreRestoreDir is a regular file")
+	}
+	if n, err := s.CountEntries(); err != nil || n != 2 {
+		t.Fatalf("failed restore altered live db: count=%d err=%v", n, err)
 	}
 }

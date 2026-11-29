@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"flag"
 	"fmt"
 	"io"
@@ -157,57 +156,33 @@ func backupCreate(ctx context.Context, manager *backup.Manager, dbPath, mnemonic
 }
 
 func backupRestore(ctx context.Context, manager *backup.Manager, id, mnemonic, dbPath string, jsonOut bool, stdout, stderr io.Writer) int {
-	dir := filepath.Dir(dbPath)
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return backupCLIError(err, jsonOut, stdout, stderr)
-	}
-	tmp, err := os.CreateTemp(dir, ".yunshu-restore-")
+	stageDir, err := os.MkdirTemp("", "yunshu-restore-decrypt-")
 	if err != nil {
 		return backupCLIError(err, jsonOut, stdout, stderr)
 	}
-	tmpPath := tmp.Name()
-	if err := tmp.Close(); err != nil {
-		os.Remove(tmpPath)
+	defer os.RemoveAll(stageDir)
+	if err := os.Chmod(stageDir, 0700); err != nil {
 		return backupCLIError(err, jsonOut, stdout, stderr)
 	}
-	defer os.Remove(tmpPath)
+	tmpPath := filepath.Join(stageDir, "decrypted.db")
 	manifest, err := manager.RestoreToFile(ctx, id, mnemonic, tmpPath)
 	if err != nil {
 		return backupCLIError(err, jsonOut, stdout, stderr)
 	}
-	if existing, statErr := os.Stat(dbPath); statErr == nil && existing.Mode().IsRegular() {
-		prior := dbPath + ".pre-restore"
-		if err := copyFile0600(dbPath, prior); err != nil {
-			return backupCLIError(fmt.Errorf("pre-restore snapshot: %w", err), jsonOut, stdout, stderr)
-		}
-	} else if statErr != nil && !errors.Is(statErr, os.ErrNotExist) {
-		return backupCLIError(statErr, jsonOut, stdout, stderr)
-	}
-	if err := os.Rename(tmpPath, dbPath); err != nil {
+	if _, err := store.RestoreFromSnapshotFile(ctx, dbPath, tmpPath, manifest.CreatedAt); err != nil {
 		return backupCLIError(err, jsonOut, stdout, stderr)
 	}
+	preRestoreDir := store.PreRestoreDir(dbPath)
 	if jsonOut {
-		return writeBackupJSON(stdout, map[string]any{"backup_id": manifest.BackupID, "restored_to": dbPath, "verified": true})
+		return writeBackupJSON(stdout, map[string]any{
+			"backup_id":       manifest.BackupID,
+			"restored_to":     dbPath,
+			"pre_restore_dir": preRestoreDir,
+			"verified":        true,
+		})
 	}
-	fmt.Fprintf(stdout, "BACKUP_RESTORED %s target=%s\n", manifest.BackupID, dbPath)
+	fmt.Fprintf(stdout, "BACKUP_RESTORED %s target=%s pre_restore_dir=%s\n", manifest.BackupID, dbPath, preRestoreDir)
 	return cli.ExitOK
-}
-
-func copyFile0600(source, destination string) error {
-	in, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(destination, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0600)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }
 
 func writeBackupJSON(w io.Writer, value any) int {
