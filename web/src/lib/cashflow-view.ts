@@ -130,14 +130,23 @@ export function classifySafeToSpendTone(safe: SafeToSpend | null | undefined, en
   return "positive";
 }
 
+const UNAVAILABLE_CAUSE_LABEL: Record<string, string> = {
+  missing_anchor: "尚未录入账户余额",
+  stale_anchor: "账户余额已过期",
+  mixed_currency: "包含多币种账户，暂不合并估算",
+};
+
 export function describeSafeToSpendState(safe: SafeToSpend | null | undefined): string {
   if (!safe || safe.amount_minor == null || safe.state === "unavailable") {
-    return safe?.unavailable_cause ? `暂不可计算 · ${safe.unavailable_cause}` : "尚未确认账户余额快照，暂不推断可用金额";
+    const cause = safe?.unavailable_cause
+      ? (UNAVAILABLE_CAUSE_LABEL[safe.unavailable_cause] ?? safe.unavailable_cause)
+      : "尚未确认账户余额";
+    return `暂不计算 · ${cause}`;
   }
   if (safe.state === "partial") {
-    return "部分来源周期未知，已按保守口径扣减已知固定支出";
+    return "部分周期尚不确定，已按保守方式扣减已知固定支出";
   }
-  return safe.lowest_on ? `最低水位落在 ${safe.lowest_on}（已扣减周期性固定支出）` : "基于已确认账户余额快照与定期计划计算";
+  return safe.lowest_on ? `最低结余在 ${safe.lowest_on}（已预留房租与固定订阅）` : "基于账户当前余额与已知固定收支测算";
 }
 
 export function selectUpcomingCashflowEvents(events: CashflowEvent[] | null | undefined, limit = 3): CashflowEvent[] {

@@ -129,7 +129,7 @@ export function ShockRunwayChart({
 
   const buildPayload = (pt: TrajectoryPoint): ChartDrilldownPayload<TrajectoryPoint> => ({
     chartId: "shock-runway",
-    title: `压力跑道 · ${pt.month === 0 ? "起始点（M0）" : `第 ${pt.month} 个月末`}`,
+    title: `压力推演 · ${pt.month === 0 ? "起始点（M0）" : `第 ${pt.month} 个月末`}`,
     time: pt.month === 0 ? "现在（M0）" : `第 ${pt.month} 个月末`,
     value: money(pt.liquid_minor, "CNY", { whole: true }),
     rawValue: pt.liquid_minor,
@@ -146,8 +146,8 @@ export function ShockRunwayChart({
       },
       { label: "刚性月支出基线", value: `${money(result.rigid_monthly_minor)}/月`, tone: "muted" },
       ...(result.runway_months != null
-        ? [{ label: "预计跑道", value: `${result.runway_months.toFixed(1)} 个月`, tone: "warning" as const }]
-        : [{ label: "预计跑道", value: "24 个月内不会见底", tone: "positive" as const }]),
+        ? [{ label: "预计可撑", value: `${result.runway_months.toFixed(1)} 个月`, tone: "warning" as const }]
+        : [{ label: "预计可撑", value: "24 个月内不会见底", tone: "positive" as const }]),
     ],
     formula: "plan-shock-v1",
     raw: pt,

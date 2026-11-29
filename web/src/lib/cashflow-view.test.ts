@@ -33,7 +33,7 @@ describe("cashflow-view", () => {
     expect(classifySafeToSpendTone({ state: "observed", amount_minor: -5000, currency: "CNY", until: "2026-12-28", lowest_on: "2026-12-04" })).toBe("negative");
     expect(classifySafeToSpendTone({ state: "partial", amount_minor: 800000, currency: "CNY", until: "2026-12-28", lowest_on: "2026-12-04" })).toBe("warning");
     expect(classifySafeToSpendTone({ state: "observed", amount_minor: 850000, currency: "CNY", until: "2026-12-28", lowest_on: "2026-12-04" })).toBe("positive");
-    expect(describeSafeToSpendState({ state: "unavailable", amount_minor: null, currency: "CNY", until: null, lowest_on: null, unavailable_cause: "missing_anchor" })).toBe("暂不可计算 · missing_anchor");
+    expect(describeSafeToSpendState({ state: "unavailable", amount_minor: null, currency: "CNY", until: null, lowest_on: null, unavailable_cause: "missing_anchor" })).toBe("暂不计算 · 尚未录入账户余额");
   });
 
   test("limits upcoming cashflow events cleanly", () => {

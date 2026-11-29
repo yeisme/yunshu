@@ -67,7 +67,7 @@ export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/goals", label: "目标", subtitle: "多目标统筹、每月需存与买房/买车联动试算", keywords: "goals 目标 统筹 coordinate 买房 买车 旅行 储蓄 月供" },
   { route: "/ventures", label: "事业", subtitle: "副业损益、分摊比例、回本进度与事业月报", keywords: "ventures 事业 副业 损益 月报 回本 分摊 share_bp" },
   { route: "/balance", label: "资产负债", subtitle: "净值曲线、资产构成与四项健康指标", keywords: "balance 资产 负债 净值 健康指标 流动性 公积金 房贷" },
-  { route: "/shock", label: "现金跑道", subtitle: "收入中断与大额支出下的 24 个月现金安全边界", keywords: "shock runway 现金跑道 压力测试 跑道 断收 见底 削减" },
+  { route: "/shock", label: "压力测试", subtitle: "收入中断与大额支出下的 24 个月现金安全边界", keywords: "shock runway 现金跑道 压力测试 跑道 断收 见底 削减" },
   { route: "/subs", label: "订阅", subtitle: "订阅生命周期甘特、试用转正、涨价与未来 30 天预测", keywords: "subs subscriptions 订阅 周期 续费 试用 涨价 退订" },
   { route: "/settings", label: "设置", subtitle: "数据来源水位、归类规则、确认历史与主题外观", keywords: "settings 设置 来源 规则 历史 主题 深浅色 覆盖" },
 ];

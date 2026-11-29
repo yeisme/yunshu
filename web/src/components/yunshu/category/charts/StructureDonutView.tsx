@@ -5,7 +5,8 @@ import {
   type CategoryAnalyticsSuite,
   type CategoryBreakdownItem,
 } from "@/lib/derive/category-analytics";
-import { resolveCategoryIcon } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { resolveCategoryColorIndex, resolveCategoryTokens } from "@/lib/category-palette";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ChartUnitBar, useAccessibleChartTheme } from "@/components/yunshu/charts/shared";
@@ -62,20 +63,16 @@ export function StructureDonutView({
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const slices = toSlices(items, suite.totalConfirmedMinor);
 
-  const tonalPalette = [
-    t.accentSafe,
-    t.series1Safe,
-    t.series2Safe,
-    t.series3Safe,
-    t.chart[2] ?? t.series2Safe,
-    t.chart[1] ?? t.series3Safe,
-    t.chart[0] ?? t.series3Safe,
-    t.neutralSafe,
-  ];
-  const sliceColor = (s: DonutSlice, idx: number) => {
+  const sliceColor = (s: DonutSlice, _idx: number) => {
     if (s.id === UNCATEGORIZED_ID) return t.warningSafe;
-    if (hoveredId === s.id) return t.accentSafe;
-    return tonalPalette[idx % tonalPalette.length] ?? t.series2Safe;
+    if (s.isOtherGroup) return t.neutralSafe;
+    const toneIdx = resolveCategoryColorIndex(s.id, s.iconKey);
+    return t.categories[toneIdx] ?? t.series2Safe;
+  };
+  const sliceDomColor = (s: DonutSlice) => {
+    if (s.id === UNCATEGORIZED_ID) return "var(--state-warning)";
+    if (s.isOtherGroup) return "var(--state-neutral)";
+    return resolveCategoryTokens(s.id, s.iconKey).color;
   };
   const focused = slices.find((s) => s.id === hoveredId) ?? null;
 
@@ -117,6 +114,14 @@ export function StructureDonutView({
             </Pie>
           </PieChart>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
+            {focused && (
+              <CategoryIconBadge
+                categoryId={focused.isOtherGroup ? null : focused.id}
+                iconKey={focused.iconKey}
+                size="xs"
+                className="mb-1"
+              />
+            )}
             <span className="max-w-full truncate text-[11px] text-muted-foreground">
               {focused ? focused.name : "已确认合计"}
             </span>
@@ -130,12 +135,11 @@ export function StructureDonutView({
         </div>
 
         <ul className="flex flex-col divide-y divide-border/70">
-          {slices.map((s, idx) => {
-            const Icon = resolveCategoryIcon(s.isOtherGroup ? null : s.id, s.iconKey);
+          {slices.map((s) => {
             const inner = (
               <>
-                <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: sliceColor(s, idx) }} aria-hidden="true" />
-                <Icon className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" strokeWidth={1.75} aria-hidden="true" />
+                <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: sliceDomColor(s) }} aria-hidden="true" />
+                <CategoryIconBadge categoryId={s.isOtherGroup ? null : s.id} iconKey={s.iconKey} size="xs" className="max-md:hidden" />
                 <span className="min-w-0 flex-1 truncate text-sm font-medium text-foreground">{s.name}</span>
                 <span className="num shrink-0 text-xs text-muted-foreground">{s.entryCount} 笔</span>
                 <span className="num min-w-20 shrink-0 text-right text-sm font-medium text-foreground max-md:min-w-0">

@@ -4,6 +4,7 @@ import { EChart } from "./EChart";
 import type { Budget, CategoryShare, DailyPoint } from "@/mygo";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { type ChartTheme } from "@/lib/chart-theme";
+import { resolveCategoryColorIndex } from "@/lib/category-palette";
 import { useIsMobile } from "@/lib/use-mobile";
 import {
   ChartEmptyState,
@@ -346,10 +347,13 @@ export function CategoryTreemap({
           },
           itemStyle: { borderColor: surfaceHex, borderWidth: 2, gapWidth: 2, borderRadius: 6 },
           data: activeRows.map((r, i) => {
+            const catIdx = resolveCategoryColorIndex(r.category_id);
+            const fallbackBg = shades[i % shades.length] ?? shades[0]!;
+            const catBg = resolveCssColorHex(t.categories[catIdx] ?? fallbackBg, fallbackBg);
             const bg =
               r.category_id === "uncategorized"
                 ? resolveCssColorHex(t.warningSafe, t.warning)
-                : (shades[i % shades.length] ?? shades[0]!);
+                : catBg;
             return {
               name: r.name,
               value: r.amount_minor / 100,

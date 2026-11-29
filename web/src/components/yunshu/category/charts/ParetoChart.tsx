@@ -6,7 +6,8 @@ import {
   type CategoryAnalyticsSuite,
   type CategoryBreakdownItem,
 } from "@/lib/derive/category-analytics";
-import { resolveCategoryIcon } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { resolveCategoryColorIndex } from "@/lib/category-palette";
 import { money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -207,15 +208,13 @@ export function CategoryParetoChart({
               drill.triggerAt(targetIdx);
             }}
           >
-            {data.map((r, idx) => (
+            {data.map((r) => (
               <Cell
                 key={r.categoryId}
                 fill={
                   r.categoryId === UNCATEGORIZED_ID
                     ? t.warningSafe
-                    : suite.pareto80Count != null && idx < suite.pareto80Count
-                      ? t.series1Safe
-                      : t.series3Safe
+                    : (t.categories[resolveCategoryColorIndex(r.categoryId, r.iconKey)] ?? t.series1Safe)
                 }
               />
             ))}
@@ -312,9 +311,7 @@ function ParetoHighlights({
 
   return (
     <ul className="mt-1 divide-y divide-border/70 rounded-lg border border-border bg-muted/20">
-      {highlights.slice(0, 4).map((h) => {
-        const Icon = resolveCategoryIcon(h.cat.categoryId, h.cat.iconKey);
-        return (
+      {highlights.slice(0, 4).map((h) => (
           <li key={h.key}>
             <button
               type="button"
@@ -322,15 +319,14 @@ function ParetoHighlights({
               className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 max-md:min-h-11"
             >
               <span className="flex min-w-0 items-center gap-2">
-                <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <CategoryIconBadge categoryId={h.cat.categoryId} iconKey={h.cat.iconKey} size="xs" />
                 <span className="shrink-0 text-muted-foreground">{h.label}</span>
                 <span className="truncate font-medium text-foreground">{h.cat.name}</span>
               </span>
               <span className={cn("num shrink-0 font-medium", h.cls)}>{h.metric}</span>
             </button>
           </li>
-        );
-      })}
+      ))}
     </ul>
   );
 }

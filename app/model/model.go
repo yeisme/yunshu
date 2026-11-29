@@ -45,7 +45,7 @@ func (r Route) Label() string {
 	case RouteBalance:
 		return "资产负债"
 	case RouteShock:
-		return "现金跑道"
+		return "压力测试"
 	case RouteSubscriptions:
 		return "订阅"
 	case RouteSettings:

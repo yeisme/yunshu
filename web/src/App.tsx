@@ -69,23 +69,23 @@ const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = 
   { route: "today", label: "今日", icon: Sun, group: "核心" },
   { route: "ledger", label: "账本", icon: ReceiptText, group: "核心" },
   { route: "ventures", label: "事业", icon: Briefcase, group: "核心" },
-  { route: "shock", label: "现金跑道", icon: ShieldAlert, group: "核心" },
+  { route: "shock", label: "压力测试", icon: ShieldAlert, group: "核心" },
   { route: "categories", label: "分类", icon: Tags, group: "分析" },
   { route: "subs", label: "订阅", icon: Repeat, group: "分析" },
   { route: "goals", label: "目标", icon: Target, group: "规划" },
   { route: "balance", label: "资产负债", icon: Scale, group: "规划" },
   { route: "settings", label: "设置", icon: Settings2, group: "系统" },
 ];
-const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", categories: "分类", goals: "目标", ventures: "事业", balance: "资产负债", shock: "现金跑道", subs: "订阅", settings: "设置" };
+const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", categories: "分类", goals: "目标", ventures: "事业", balance: "资产负债", shock: "压力测试", subs: "订阅", settings: "设置" };
 const SUBTITLE: Record<Route, string> = {
-  today: "本月到现在为止 · 只算已确认",
-  ledger: "每一笔都能回答「算不算」",
-  categories: "多维分类图表分析、分类体系管理与归类规则",
-  goals: "目标倒推每月要存多少",
-  ventures: "投入与回报的因果账 · 分摊比例显式可见",
-  balance: "净值、负债与四项健康指标",
-  shock: "收入中断、一次性支出与固定成本上涨下的现金安全边界（只读）",
-  subs: "一切按周期扣的钱：开始 → 当前周期 → 下次扣费 → 结束",
+  today: "本月到现在 · 只统计已确认账目",
+  ledger: "每笔流水都留有来源与归类依据",
+  categories: "多维消费结构、月度变化与分类归类规则",
+  goals: "从目标总额反推每月储蓄进度",
+  ventures: "副业投入、分摊比例与月度回本",
+  balance: "净资产趋势、负债结构与健康指标",
+  shock: "假设停收或大额支出时，现有存款能撑多久",
+  subs: "周期性扣费与续费提醒一览",
   settings: "同步 · 外观 · 账户 · 来源 · 归类规则 · 确认历史 · 口径",
 };
 const ROUTES = new Set<string>(Object.keys(TITLE));

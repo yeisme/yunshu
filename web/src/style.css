@@ -6,7 +6,7 @@
 
 @theme inline {
     --font-heading: var(--font-sans);
-    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
+    --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Noto Sans SC", "Helvetica Neue", "Microsoft YaHei", sans-serif;
     --font-mono: ui-monospace, "SF Mono", Menlo, monospace;
     --color-positive: var(--state-positive);
     --color-negative: var(--state-negative);
@@ -101,11 +101,28 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: var(--accent-user, #0a84ff);
-    --chart-1: oklch(0.87 0 0);
-    --chart-2: oklch(0.556 0 0);
-    --chart-3: oklch(0.439 0 0);
-    --chart-4: oklch(0.371 0 0);
-    --chart-5: oklch(0.269 0 0);
+    --chart-1: #2563eb;
+    --chart-2: #0d9488;
+    --chart-3: #d97706;
+    --chart-4: #4f46e5;
+    --chart-5: #0284c7;
+    /* 分类语义色板（浅色态：图标描边与图表条满足 >= 3.2:1 对卡片底，淡底用于图标底板） */
+    --cat-1: #2563eb;
+    --cat-1-bg: #eff6ff;
+    --cat-2: #0d9488;
+    --cat-2-bg: #f0fdfa;
+    --cat-3: #d97706;
+    --cat-3-bg: #fffbeb;
+    --cat-4: #4f46e5;
+    --cat-4-bg: #eef2ff;
+    --cat-5: #dc2626;
+    --cat-5-bg: #fef2f2;
+    --cat-6: #0284c7;
+    --cat-6-bg: #f0f9ff;
+    --cat-7: #4d7c0f;
+    --cat-7-bg: #f7fee7;
+    --cat-8: #7c3aed;
+    --cat-8-bg: #f5f3ff;
     --radius: 0.625rem;
     --sidebar: oklch(0.985 0 0);
     --sidebar-foreground: oklch(0.145 0 0);
@@ -219,11 +236,28 @@
     --border: oklch(1 0 0 / 10%);
     --input: oklch(1 0 0 / 15%);
     --ring: var(--accent-user, #409cff);
-    --chart-1: oklch(0.9 0 0);
-    --chart-2: oklch(0.76 0 0);
-    --chart-3: oklch(0.64 0 0);
-    --chart-4: oklch(0.52 0 0);
-    --chart-5: oklch(0.42 0 0);
+    --chart-1: #60a5fa;
+    --chart-2: #2dd4bf;
+    --chart-3: #fbbf24;
+    --chart-4: #a5b4fc;
+    --chart-5: #38bdf8;
+    /* 分类语义色板（深色态：低饱和柔和底板 + 清晰亮色描边，拒绝刺眼高饱和色块） */
+    --cat-1: #60a5fa;
+    --cat-1-bg: #172554;
+    --cat-2: #2dd4bf;
+    --cat-2-bg: #13312e;
+    --cat-3: #fbbf24;
+    --cat-3-bg: #392c14;
+    --cat-4: #a5b4fc;
+    --cat-4-bg: #23214a;
+    --cat-5: #fb7185;
+    --cat-5-bg: #3b1c26;
+    --cat-6: #38bdf8;
+    --cat-6-bg: #0f2c3f;
+    --cat-7: #a3e635;
+    --cat-7-bg: #223214;
+    --cat-8: #c4b5fd;
+    --cat-8-bg: #2b1f47;
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: var(--accent-user, #409cff);
@@ -336,12 +370,14 @@ html[data-density="compact"] {
   html {
     @apply font-sans;
     -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
     background-color: var(--background);
     color: var(--foreground);
     transition: background-color 160ms ease, color 160ms ease;
   }
   .num {
     font-variant-numeric: tabular-nums;
+    font-feature-settings: "tnum" 1;
   }
   /* 统一焦点环系统：所有可交互元素在键盘聚焦（:focus-visible）时继承系统蓝描边 */
   :where(
