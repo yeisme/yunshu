@@ -9,6 +9,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
+
+	"yunshu/internal/model"
 )
 
 func TestRedactionMasksSecretsInAllSinks(t *testing.T) {
@@ -157,5 +160,56 @@ func TestRingBufferConcurrencyAndFiltering(t *testing.T) {
 	warnItems, warnTotal := mgr.QueryLogs(LogFilter{Level: "WARN", Component: "sync", Keyword: "tr_test", Limit: 5})
 	if warnTotal != 20 || len(warnItems) != 5 {
 		t.Fatalf("QueryLogs got len=%d total=%d, want len=5 total=20", len(warnItems), warnTotal)
+	}
+}
+
+func TestRecordExternalKeepsCallerTimestamp(t *testing.T) {
+	var stderr bytes.Buffer
+	mgr, err := NewManager(Config{Level: slog.LevelDebug, LogDir: t.TempDir(), Stderr: &stderr, RingSize: 8})
+	if err != nil {
+		t.Fatalf("NewManager: %v", err)
+	}
+	defer mgr.Close()
+
+	// desktop.LogClientEvent sends its injected clock in exactly this form.
+	past := time.Date(2026, 11, 1, 9, 30, 15, 123456789, model.Shanghai)
+	ts := past.Format(time.RFC3339Nano)
+	mgr.RecordExternal(LogEntry{Timestamp: ts, Level: "WARN", Component: "ui", Event: "render_failed", Message: "boom"})
+
+	items, total := mgr.QueryLogs(LogFilter{Component: "ui"})
+	if total != 1 || items[0].Timestamp != ts {
+		t.Fatalf("ring entries = %+v, want one with Timestamp %q", items, ts)
+	}
+	// The stderr and disk JSON records carry the same instant.
+	disk, err := os.ReadFile(mgr.LogFilePath())
+	if err != nil {
+		t.Fatalf("read disk log: %v", err)
+	}
+	for sink, raw := range map[string][]byte{"stderr": stderr.Bytes(), "disk": disk} {
+		var rec struct {
+			Time time.Time `json:"time"`
+		}
+		if err := json.Unmarshal(bytes.TrimSpace(raw), &rec); err != nil || !rec.Time.Equal(past) {
+			t.Fatalf("%s record time = %v (err %v), want %v: %s", sink, rec.Time, err, past, raw)
+		}
+	}
+
+	// Another offset keeps the instant and is shown in Asia/Shanghai.
+	mgr.RecordExternal(LogEntry{Timestamp: "2026-11-01T01:30:15.5Z", Component: "utc"})
+	if items, _ := mgr.QueryLogs(LogFilter{Component: "utc"}); len(items) != 1 || items[0].Timestamp != "2026-11-01T09:30:15.5+08:00" {
+		t.Fatalf("UTC entries = %+v, want Timestamp 2026-11-01T09:30:15.5+08:00", items)
+	}
+
+	// Without a usable Timestamp the entry is kept at the time it is recorded.
+	// A formatted zero time.Time counts as missing: slog drops zero record times.
+	for _, raw := range []string{"", "yesterday", time.Time{}.Format(time.RFC3339Nano)} {
+		before := time.Now()
+		mgr.RecordExternal(LogEntry{Timestamp: raw, Component: "fallback"})
+		after := time.Now()
+		items, _ := mgr.QueryLogs(LogFilter{Component: "fallback", Limit: 1})
+		got, err := time.Parse(time.RFC3339Nano, items[0].Timestamp)
+		if err != nil || got.Before(before) || got.After(after) {
+			t.Fatalf("Timestamp %q recorded as %q, want a time within [%v, %v]", raw, items[0].Timestamp, before, after)
+		}
 	}
 }
