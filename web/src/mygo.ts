@@ -185,6 +185,33 @@ export interface CSVDetectionResult {
   cleaned_csv: string;
 }
 
+export interface CashflowDay {
+  business_date: string;
+  inflow_minor: number;
+  outflow_minor: number;
+  closing_minor: number | null;
+  state: string;
+}
+
+export interface CashflowEvent {
+  event_date: string;
+  source_kind: string;
+  source_id: string;
+  direction: string;
+  label: string;
+  amount_minor: number;
+  currency: string;
+}
+
+export interface CashflowResult {
+  currency: string;
+  horizon_days: number;
+  starting_balance_minor: number | null;
+  days: CashflowDay[];
+  events: CashflowEvent[];
+  safe_to_spend: SafeToSpend;
+}
+
 export interface CategoryShare {
   category_id: string;
   name: string;
@@ -604,6 +631,20 @@ export interface EnvelopeBalancePayload {
   request_id: string;
   state: string;
   data: BalancePayload | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
+export interface EnvelopeCashflowResult {
+  request_id: string;
+  state: string;
+  data: CashflowResult | null;
   as_of: string;
   timezone: string;
   data_scope: string;
@@ -1316,6 +1357,30 @@ export interface PushPullResult {
   conflicts: ConflictRecord[];
 }
 
+/** QuickCaptureDraft is a deterministic, date-only draft awaiting confirmation. */
+export interface QuickCaptureDraft {
+  input: string;
+  tokens: QuickCaptureToken[];
+  business_date: string;
+  occurred_at: string;
+  amount_minor: number;
+  currency: string;
+  direction: string;
+  merchant_name: string | null;
+  category_id: string | null;
+  rule_id: string | null;
+  note: string;
+  warnings: string[];
+}
+
+/** QuickCaptureToken is a normalized token and its rune range in Input. */
+export interface QuickCaptureToken {
+  kind: string;
+  text: string;
+  start: number;
+  end: number;
+}
+
 export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
@@ -1327,6 +1392,15 @@ export interface ReviewPayload {
   amount_minor: number | null;
   cleared: boolean;
   items: EntryRow[];
+}
+
+export interface SafeToSpend {
+  state: string;
+  amount_minor: number | null;
+  currency: string;
+  until: string | null;
+  lowest_on: string | null;
+  unavailable_cause?: string;
 }
 
 export interface ShockInput {
@@ -2024,6 +2098,8 @@ export const WorkspaceEnvelope = {
 
 export const Planner = {
   coordinate: bind<[CoordinateInput], CoordinateResult>("Planner.Coordinate", (in_: CoordinateInput) => [in_]),
+  /** ForecastCashflow computes Safe-to-Spend and the 30/90-day cashflow forecast from persisted facts. */
+  forecastCashflow: bind<[number], EnvelopeCashflowResult>("Planner.ForecastCashflow", (horizonDays: number) => [horizonDays]),
   goals: bind<[], GoalsScreen>("Planner.Goals", () => []),
   /** PreviewShockRunway is read-only and follows the selected workspace dataset. */
   previewShockRunway: bind<[ShockInput], ShockResult>("Planner.PreviewShockRunway", (in_: ShockInput) => [in_]),
@@ -2063,6 +2139,12 @@ export const Importer = {
   configureSource: bind<[string], void>("Importer.ConfigureSource", (sourceID: string) => [sourceID]),
   /** DetectCSV inspects CSV content for known domestic templates (WeChat/Alipay/CMB/ICBC/CCB/BOC). */
   detectCSV: bind<[string], CSVDetectionResult>("Importer.DetectCSV", (content: string) => [content]),
+  /**
+   * ParseQuickCapture parses a Chinese natural-language quick-capture string at the
+   * supplied RFC3339 asOf timestamp using persisted active classification rules and
+   * categories when bound to a real SQLite store. Zero network/LLM calls.
+   */
+  parseQuickCapture: bind<[string, string], QuickCaptureDraft>("Importer.ParseQuickCapture", (text: string, asOf: string) => [text, asOf]),
   previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
   /**
    * PreviewCSVAs records whether a human or scheduler initiated the capture.

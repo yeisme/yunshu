@@ -1,0 +1,21 @@
+{
+  "name": "V-CF-1",
+  "description": "No balance snapshot -> empty envelope, SafeToSpend unavailable with nil amount",
+  "query": {
+    "as_of": "2026-11-29T09:00:00+08:00",
+    "horizon_days": 30,
+    "currency": "CNY"
+  },
+  "source": {
+    "data_scope": "cashflow; dataset=test",
+    "anchors": [],
+    "recurring": [],
+    "subscriptions": []
+  },
+  "expected": {
+    "envelope_state": "empty",
+    "safe_state": "unavailable",
+    "safe_amount_minor": null,
+    "closing_last_minor": null
+  }
+}

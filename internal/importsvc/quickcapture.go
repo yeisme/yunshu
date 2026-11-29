@@ -1,6 +1,8 @@
 package importsvc
 
 import (
+	"context"
+	"database/sql"
 	"regexp"
 	"strconv"
 	"strings"
@@ -493,4 +495,44 @@ func ParseQuickCapture(input string, asOf time.Time, rules []store.Classificatio
 		}
 	}
 	return QuickCaptureDraft{Input: normalized, Tokens: tokens, BusinessDate: date.Format(time.DateOnly), OccurredAt: date.Format("2006-01-02") + "T12:00:00.000+08:00", AmountMinor: amount, Currency: currency, Direction: direction, MerchantName: merchant, CategoryID: categoryID, RuleID: ruleID, Note: strings.Join(notes, " "), Warnings: warnings}, nil
+}
+
+// ParseQuickCapture parses a Chinese natural-language quick-capture string at the
+// supplied RFC3339 asOf timestamp using persisted active classification rules and
+// categories when bound to a real SQLite store. Zero network/LLM calls.
+func (i *Importer) ParseQuickCapture(text string, asOf string) (QuickCaptureDraft, error) {
+	trimmedAsOf := strings.TrimSpace(asOf)
+	if trimmedAsOf == "" {
+		return QuickCaptureDraft{}, quickError(ErrorInvalidArgument, "as_of 不能为空")
+	}
+	parsedAsOf, err := time.Parse(time.RFC3339Nano, trimmedAsOf)
+	if err != nil {
+		return QuickCaptureDraft{}, quickError(ErrorInvalidArgument, "as_of 必须是有效 RFC3339 时间")
+	}
+	var rules []store.ClassificationRuleRecord
+	var categories []CategoryName
+	if i != nil && i.store != nil {
+		loadedRules, err := i.store.ListClassificationRules(false)
+		if err != nil {
+			return QuickCaptureDraft{}, ServiceErrorFor(err, ErrorImportRetryable)
+		}
+		rules = loadedRules
+		if err := i.store.WithReadTx(context.Background(), func(tx *sql.Tx) error {
+			cats, err := store.ListActiveCategoryNamesTx(context.Background(), tx)
+			if err != nil {
+				return err
+			}
+			for _, c := range cats {
+				categories = append(categories, CategoryName{
+					CategoryID: c.CategoryID,
+					Name:       c.Name,
+					Direction:  c.Kind,
+				})
+			}
+			return nil
+		}); err != nil {
+			return QuickCaptureDraft{}, ServiceErrorFor(err, ErrorImportRetryable)
+		}
+	}
+	return ParseQuickCapture(text, parsedAsOf, rules, categories)
 }

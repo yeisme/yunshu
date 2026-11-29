@@ -34,8 +34,12 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed {
-			// v7/v8 objects go last: ensureAppSchema may rebuild ledger_entries,
+		v9Installed, err := hasV9Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed {
+			// v7/v8/v9 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
 				return false, err
@@ -44,6 +48,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV8(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV9(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -130,7 +137,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV7(ctx, tx); err != nil {
 			return err
 		}
-		err = installV8(ctx, tx)
+		if err = installV8(ctx, tx); err != nil {
+			return err
+		}
+		err = installV9(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -153,6 +163,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV7(ctx, tx)
 	case 7:
 		err = installV8(ctx, tx)
+	case 8:
+		err = installV9(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -198,6 +210,17 @@ var v8Objects = createdObjectNames(schemaV8 + "\n" + migrationV8)
 
 func hasV8Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, v8Objects)
+}
+
+func installV9(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV9+"\n"+migrationV9)
+	return err
+}
+
+var v9Objects = createdObjectNames(schemaV9 + "\n" + migrationV9)
+
+func hasV9Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v9Objects)
 }
 
 func hasAllSQLiteObjects(ctx context.Context, tx *sql.Tx, names []string) (bool, error) {

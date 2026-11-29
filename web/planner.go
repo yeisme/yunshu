@@ -27,6 +27,11 @@ func (Planner) Coordinate(in planning.CoordinateInput) (planning.CoordinateResul
 	return planningService.Coordinate(in)
 }
 
+// ForecastCashflow computes Safe-to-Spend and the 30/90-day cashflow forecast from persisted facts.
+func (Planner) ForecastCashflow(horizonDays int) model.Envelope[planning.CashflowResult] {
+	return shared.ForecastCashflow(horizonDays)
+}
+
 // PreviewShockRunway is read-only and follows the selected workspace dataset.
 func (Planner) PreviewShockRunway(in planning.ShockInput) (planning.ShockResult, error) {
 	return shockPlanningService().ShockRunway(in)

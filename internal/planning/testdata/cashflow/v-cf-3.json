@@ -1,0 +1,40 @@
+{
+  "name": "V-CF-3",
+  "description": "Irregular subscription causes partial state with period_unknown warning",
+  "query": {
+    "as_of": "2026-11-29T09:00:00+08:00",
+    "horizon_days": 30,
+    "currency": "CNY"
+  },
+  "source": {
+    "data_scope": "cashflow; dataset=test",
+    "anchors": [
+      {
+        "snapshot_id": "abs_bank",
+        "account_id": "acct_cmb",
+        "as_of": "2026-11-29T08:30:00+08:00",
+        "balance_minor": 500000,
+        "currency": "CNY",
+        "source_ref": "manual:bank",
+        "stale_after_seconds": 86400
+      }
+    ],
+    "recurring": [],
+    "subscriptions": [
+      {
+        "subscription_id": "sub_irreg",
+        "merchant_name": "云服务按量",
+        "price_minor": 4200,
+        "currency": "CNY",
+        "billing_period": "irregular",
+        "lifecycle_status": "active"
+      }
+    ]
+  },
+  "expected": {
+    "envelope_state": "partial",
+    "safe_state": "partial",
+    "safe_amount_minor": 500000,
+    "required_warning": "period_unknown"
+  }
+}

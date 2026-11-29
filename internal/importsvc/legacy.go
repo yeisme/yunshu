@@ -25,6 +25,7 @@ type ImportResult = store.ImportResult
 
 // Importer keeps previews server-side: commit cannot promote or alter a submitted draft.
 type Importer struct {
+	store   *store.Store
 	service *store.Importer
 	mu      sync.Mutex
 	audits  []AuditEvent
@@ -32,7 +33,7 @@ type Importer struct {
 }
 
 func NewImporter(s *store.Store) *Importer {
-	return &Importer{service: store.NewImporter(s), keys: map[string]string{}}
+	return &Importer{store: s, service: store.NewImporter(s), keys: map[string]string{}}
 }
 func (i *Importer) ConfigureMapping(mapping ImportMapping) { i.service.ConfigureMapping(mapping) }
 
