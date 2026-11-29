@@ -32,6 +32,7 @@
 | YUNSHU_IMPORT_RETRYABLE | 503 | 是 | 导入暂时失败，请重试 | 是 |
 | YUNSHU_FORMULA_UNSUPPORTED | 422 | 否 | 无法重放历史公式 | 是 |
 | YUNSHU_DEDUPE_COLLISION | 422 | 否 | 去重指纹冲突，需人工处理 | 是 |
+| YUNSHU_REIMBURSEMENT_EXCEEDED | 422 | 否 | 报销申领或结清金额超过允许上限 | 是 |
 
 错误对象必须含 code、message、retryable。retryable=true 只能表示同一输入可安全重试。日志不得写原图、音频全文、token 或完整账目行。
 
@@ -132,3 +133,9 @@ Details 只能包含 source_id、field、retry_after_ms、migration_id 等非敏
 ## 12. 现实现差异
 
 当前 web/model.go 的 Meta 使用旧 coverage_state 和 error return，不提供顶层 ServiceError。该差异已在 design/contract/CONTRACT.md 登记，本文件只补消费者行为。
+
+## 13. Wave 5 汇率、快记与报销降级契约
+
+- **显式汇率折算降级（RFC-4）**：默认单币种查询遇混币仍返回 `YUNSHU_CURRENCY_MIXED`。仅在调用方显式指定 `reporting_currency` 时执行逐笔折算：全量成功为 `complete`；存在未命中快照或过期快照时保留未折算明细并将顶层置为 `partial`，`warnings` 分别记录 `fx_missing:<BASE>/<QUOTE>` 与 `fx_stale:<snapshot_id>`（过期快照绝不参与换算，目标金额为 `null`）；全部待折算明细均无法换算时为 `error`（附诊断 warnings，不丢弃数据）。
+- **确定性快记降级（RFC-3）**：快记解析纯离线执行且不猜测。纯日期输入统一生成 `<BusinessDate>T12:00:00.000+08:00` 与 `warnings: ["time_inferred=day"]`；规则冲突时保留分类为空并附加 `warnings: ["rule_conflict"]`；未来日期、负数金额或非单一金额返回 `YUNSHU_INVALID_ARGUMENT`，超小数位返回 `YUNSHU_AMOUNT_PRECISION`，int64 溢出返回 `YUNSHU_AMOUNT_OVERFLOW`，且草稿保持 `pending` 等待人工确认。
+- **报销闭环校验（RFC-2）**：同笔支出所有生效申领额之和超过原账额、或申领结清额超过已申领额时返回 `YUNSHU_REIMBURSEMENT_EXCEEDED`；未凭汇率快照跨币种关联返回 `YUNSHU_CURRENCY_MIXED`。
