@@ -10,13 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	"yunshu/app/model"
 	"yunshu/app/pages"
+	"yunshu/internal/desktop"
 	"yunshu/internal/store"
 )
 
 func main() {
 	mygo.App.SetName(store.AppName)
-	initDesktopLogging()
-	defer obsClose()
+	desktop.InitLogging()
+	defer desktop.CloseLogging()
 	local, err := newLocalToday()
 	if err != nil {
 		log.Fatal(err)
@@ -90,3 +91,7 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+// shellStore is the desktop.Runtime store for the native shell: the SQLite
+// handle shared with the native workspace, opened on first use.
+func shellStore() (*Store, error) { return ensureNativeStore() }

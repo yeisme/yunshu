@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"yunshu/internal/desktop"
 	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
@@ -24,8 +25,8 @@ func main() {
 	mygo.App.SetName(store.AppName)
 	// Binding generation must not open or mutate a user's database.
 	if os.Getenv("MYGO_GENERATE") == "" {
-		initDesktopLogging()
-		defer obsClose()
+		desktop.InitLogging()
+		defer desktop.CloseLogging()
 		store, err := OpenStore("")
 		if err != nil {
 			log.Fatal(err)
@@ -94,6 +95,14 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// shellStore is the desktop.Runtime store for the web shell: the SQLite handle
+// main binds with setAppStore. The web shell never opens a store lazily.
+func shellStore() (*Store, error) {
+	mu.RLock()
+	defer mu.RUnlock()
+	return appStore, nil
 }
 
 // AgentWriteService is the binding boundary for C-level writes. It validates
