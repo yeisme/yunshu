@@ -56,6 +56,43 @@ type FXConvertRequest struct {
 	Items             []model.FXConversionInput `json:"items"`
 }
 
+// ListFXSnapshots returns immutable confirmed FX snapshots, optionally filtered
+// by the exact base and quote currencies.
+func (a *App) ListFXSnapshots(ctx context.Context, baseCurrency, quoteCurrency string) ([]model.FXRateSnapshot, error) {
+	if err := a.requireStore(); err != nil {
+		return []model.FXRateSnapshot{}, err
+	}
+	base := strings.TrimSpace(baseCurrency)
+	if base != "" {
+		var err error
+		base, err = validateSupportedCurrency("base_currency", base)
+		if err != nil {
+			return []model.FXRateSnapshot{}, err
+		}
+	}
+	quote := strings.TrimSpace(quoteCurrency)
+	if quote != "" {
+		var err error
+		quote, err = validateSupportedCurrency("quote_currency", quote)
+		if err != nil {
+			return []model.FXRateSnapshot{}, err
+		}
+	}
+	var snapshots []model.FXRateSnapshot
+	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		snapshots, err = store.ListFXSnapshotsTx(ctx, tx, base, quote)
+		return err
+	})
+	if err != nil {
+		return []model.FXRateSnapshot{}, MapError(err)
+	}
+	if snapshots == nil {
+		snapshots = []model.FXRateSnapshot{}
+	}
+	return snapshots, nil
+}
+
 func validateSupportedCurrency(field, raw string) (string, error) {
 	code := strings.TrimSpace(raw)
 	if _, ok := model.CurrencyExponent(code); !ok {
@@ -74,7 +111,13 @@ func (a *App) RecordFXSnapshot(ctx context.Context, req FXSnapshotWriteRequest) 
 	if err != nil {
 		return FXSnapshotWriteResult{}, err
 	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	entrypointForValidation := req.Entrypoint
+	if strings.TrimSpace(entrypointForValidation) == "desktop" {
+		// Desktop is a shared binding entrypoint. Use the existing native audit
+		// vocabulary for compatibility with the deployed SQLite schema.
+		entrypointForValidation = "native"
+	}
+	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, entrypointForValidation, req.TraceID)
 	if err != nil {
 		return FXSnapshotWriteResult{}, err
 	}

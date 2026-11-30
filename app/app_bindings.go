@@ -334,3 +334,24 @@ func (Reimbursements) RecordSettlement(claimID string, req app.ReimbursementSett
 	logCall("Reimbursements.RecordSettlement")
 	return shared.RecordReimbursementSettlement(claimID, req)
 }
+
+// FX exposes immutable exchange-rate snapshots and explicit reporting-currency conversion.
+type FX struct{}
+
+// ListSnapshots lists confirmed FX snapshots, optionally filtered by base and quote currency.
+func (FX) ListSnapshots(baseCurrency, quoteCurrency string) ([]model.FXRateSnapshot, error) {
+	logCall("FX.ListSnapshots")
+	return shared.ListFXSnapshots(baseCurrency, quoteCurrency)
+}
+
+// RecordSnapshot appends a confirmed immutable FX snapshot in the real dataset.
+func (FX) RecordSnapshot(req app.FXSnapshotWriteRequest) (app.FXSnapshotWriteResult, error) {
+	logCall("FX.RecordSnapshot")
+	return shared.RecordFXSnapshot(req)
+}
+
+// ConvertCurrentMonth converts confirmed current-month expenses and refunds.
+func (FX) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[model.FXConversionReport], error) {
+	logCall("FX.ConvertCurrentMonth")
+	return shared.ConvertCurrentMonth(reportingCurrency)
+}

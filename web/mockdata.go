@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"sync"
 	"time"
 
@@ -21,6 +22,12 @@ var (
 	appStore  *Store
 	realClock = time.Now
 )
+
+func init() {
+	if os.Getenv("YUNSHU_DATASET") == "real" {
+		current = "real"
+	}
+}
 
 func setAppStore(s *Store) { mu.Lock(); appStore = s; mu.Unlock() }
 

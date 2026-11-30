@@ -151,3 +151,36 @@ func TestFXRecordSnapshotAndRFC4ConversionRules(t *testing.T) {
 		t.Fatalf("audit chain failed after FX snapshot writes: %+v err=%v", chain, err)
 	}
 }
+
+func TestListFXSnapshotsFiltersAndRejectsInvalidCurrency(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := context.Background()
+	empty, err := a.ListFXSnapshots(ctx, "", "")
+	if err != nil || empty == nil || len(empty) != 0 {
+		t.Fatalf("empty FX snapshot list = %#v err=%v", empty, err)
+	}
+	created, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{
+		IdempotencyKey:    "fx-list-usd-cny",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           725,
+		RateDen:           100,
+		RateRef:           "test",
+		RateTimestamp:     "2026-11-29T00:00:00+08:00",
+		StaleAfterSeconds: 86400,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	all, err := a.ListFXSnapshots(ctx, "", "")
+	if err != nil || len(all) != 1 || all[0].SnapshotID != created.SnapshotID {
+		t.Fatalf("all snapshots = %#v err=%v", all, err)
+	}
+	filtered, err := a.ListFXSnapshots(ctx, "USD", "CNY")
+	if err != nil || len(filtered) != 1 || filtered[0].SnapshotID != created.SnapshotID {
+		t.Fatalf("filtered snapshots = %#v err=%v", filtered, err)
+	}
+	if _, err := a.ListFXSnapshots(ctx, "bad", ""); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("invalid currency error = %v", err)
+	}
+}

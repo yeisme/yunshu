@@ -711,6 +711,20 @@ export interface EnvelopeDailyPoint {
   error: Error | null;
 }
 
+export interface EnvelopeFXConversionReport {
+  request_id: string;
+  state: string;
+  data: FXConversionReport | null;
+  as_of: string;
+  timezone: string;
+  data_scope: string;
+  coverage: Coverage;
+  formula: string;
+  refs: string[];
+  warnings: string[];
+  error: Error | null;
+}
+
 export interface EnvelopeGoalsPayload {
   request_id: string;
   state: string;
@@ -875,6 +889,76 @@ export interface ExtraCost {
   label: string;
   amount_minor: number;
   basis: string;
+}
+
+export interface FXConversionItem {
+  ref?: string;
+  source_minor: number;
+  source_currency: string;
+  target_minor: number | null;
+  target_currency: string;
+  snapshot_id?: string;
+  rate_ref?: string;
+  warning?: string;
+  converted: boolean;
+}
+
+export interface FXConversionReport {
+  state: string;
+  reporting_currency: string;
+  conversion_as_of: string;
+  total_minor: number | null;
+  converted_count: number;
+  unconverted_count: number;
+  items: FXConversionItem[];
+  refs: string[];
+  warnings: string[];
+}
+
+export interface FXRateSnapshot {
+  snapshot_id: string;
+  base_currency: string;
+  quote_currency: string;
+  rate_num: number;
+  rate_den: number;
+  rate_ref: string;
+  rate_timestamp: string;
+  stale_after_seconds: number;
+  rounding_mode: string;
+  confirmed_by: string;
+  audit_id: string;
+  created_at: string;
+}
+
+export interface FXSnapshotWriteRequest {
+  idempotency_key: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  base_currency: string;
+  quote_currency: string;
+  rate_num: number;
+  rate_den: number;
+  rate_ref: string;
+  rate_timestamp: string;
+  stale_after_seconds: number;
+}
+
+export interface FXSnapshotWriteResult {
+  snapshot_id: string;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  snapshot: FXRateSnapshot;
 }
 
 export interface Feasibility {
@@ -2266,6 +2350,16 @@ export const Reimbursements = {
   removeItem: bind<[string, ReimbursementItemRemoveRequest], ReimbursementWriteResult>("Reimbursements.RemoveItem", (claimID: string, req: ReimbursementItemRemoveRequest) => [claimID, req]),
   /** TransitionClaim moves a claim along its lifecycle (submit, reject, write off). */
   transitionClaim: bind<[string, ReimbursementTransitionRequest], ReimbursementWriteResult>("Reimbursements.TransitionClaim", (claimID: string, req: ReimbursementTransitionRequest) => [claimID, req]),
+} as const;
+
+/** FX exposes immutable exchange-rate snapshots and explicit reporting-currency conversion. */
+export const FX = {
+  /** ConvertCurrentMonth converts confirmed current-month expenses and refunds. */
+  convertCurrentMonth: bind<[string], EnvelopeFXConversionReport>("FX.ConvertCurrentMonth", (reportingCurrency: string) => [reportingCurrency]),
+  /** ListSnapshots lists confirmed FX snapshots, optionally filtered by base and quote currency. */
+  listSnapshots: bind<[string, string], FXRateSnapshot[]>("FX.ListSnapshots", (baseCurrency: string, quoteCurrency: string) => [baseCurrency, quoteCurrency]),
+  /** RecordSnapshot appends a confirmed immutable FX snapshot in the real dataset. */
+  recordSnapshot: bind<[FXSnapshotWriteRequest], FXSnapshotWriteResult>("FX.RecordSnapshot", (req: FXSnapshotWriteRequest) => [req]),
 } as const;
 
 export const LedgerEnvelope = {

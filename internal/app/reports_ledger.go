@@ -78,7 +78,14 @@ func occurredAfterAsOf(occurredAt string, asOf time.Time) bool {
 	return t.After(asOf)
 }
 
-func (a *App) buildDailyCheckReport(ctx context.Context, snap *ReportSnapshot, includeSensitive bool) error {
+func (a *App) buildDailyCheckReport(ctx context.Context, snap *ReportSnapshot, includeSensitive bool, reportingCurrency string) error {
+	if reportingCurrency != "" {
+		return a.buildDailyCheckReportWithCurrency(ctx, snap, includeSensitive, reportingCurrency)
+	}
+	return a.buildDailyCheckReportLegacy(ctx, snap, includeSensitive)
+}
+
+func (a *App) buildDailyCheckReportLegacy(ctx context.Context, snap *ReportSnapshot, includeSensitive bool) error {
 	day, err := time.ParseInLocation(time.DateOnly, snap.Period, model.Shanghai)
 	if err != nil {
 		return err
@@ -198,7 +205,14 @@ func (a *App) buildDailyCheckReport(ctx context.Context, snap *ReportSnapshot, i
 	})
 }
 
-func (a *App) buildMonthlyReviewReport(ctx context.Context, snap *ReportSnapshot, includeSensitive bool) error {
+func (a *App) buildMonthlyReviewReport(ctx context.Context, snap *ReportSnapshot, includeSensitive bool, reportingCurrency string) error {
+	if reportingCurrency != "" {
+		return a.buildMonthlyReviewReportWithCurrency(ctx, snap, includeSensitive, reportingCurrency)
+	}
+	return a.buildMonthlyReviewReportLegacy(ctx, snap, includeSensitive)
+}
+
+func (a *App) buildMonthlyReviewReportLegacy(ctx context.Context, snap *ReportSnapshot, includeSensitive bool) error {
 	monthStart, err := time.ParseInLocation("2006-01", snap.Period, model.Shanghai)
 	if err != nil {
 		return err
@@ -364,4 +378,412 @@ func (a *App) buildMonthlyReviewReport(ctx context.Context, snap *ReportSnapshot
 		}
 		return nil
 	})
+}
+
+type reportConversionItem struct {
+	entry       EntrySnapshot
+	amountMinor int64
+	kind        string
+	mtd         bool
+	day         bool
+}
+
+func (a *App) convertReportItems(ctx context.Context, snap *ReportSnapshot, items []reportConversionItem, reportingCurrency string) (map[string]int64, bool, error) {
+	inputs := make([]model.FXConversionInput, 0, len(items))
+	for _, item := range items {
+		inputs = append(inputs, model.FXConversionInput{Ref: item.entry.EntryID, AmountMinor: item.amountMinor, Currency: item.entry.Currency})
+	}
+	conversion, err := a.ConvertAmounts(ctx, FXConvertRequest{
+		AsOf:              snap.AsOf.Format(time.RFC3339Nano),
+		ConversionAsOf:    snap.AsOf.Format(time.RFC3339Nano),
+		ReportingCurrency: reportingCurrency,
+		Items:             inputs,
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	for _, ref := range conversion.Refs {
+		if !containsString(snap.Refs, ref) {
+			snap.Refs = append(snap.Refs, ref)
+		}
+	}
+	snap.Warnings = appendUniqueStrings(snap.Warnings, conversion.Warnings...)
+	if conversion.UnconvertedCount > 0 {
+		snap.Status = model.StatePartial
+	}
+	values := make(map[string]int64, conversion.ConvertedCount)
+	for _, item := range conversion.Items {
+		if item.TargetMinor != nil {
+			values[item.Ref] = *item.TargetMinor
+		}
+	}
+	return values, conversion.UnconvertedCount > 0, nil
+}
+
+func appendUniqueStrings(dst []string, values ...string) []string {
+	for _, value := range values {
+		if !containsString(dst, value) {
+			dst = append(dst, value)
+		}
+	}
+	return dst
+}
+
+func containsString(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) buildDailyCheckReportWithCurrency(ctx context.Context, snap *ReportSnapshot, includeSensitive bool, reportingCurrency string) error {
+	day, err := time.ParseInLocation(time.DateOnly, snap.Period, model.Shanghai)
+	if err != nil {
+		return err
+	}
+	monthStart := time.Date(day.Year(), day.Month(), 1, 0, 0, 0, 0, model.Shanghai)
+	monthStartStr := monthStart.Format(time.DateOnly)
+	snap.Currency = reportingCurrency
+	snap.DataScope = fmt.Sprintf("report=daily_check; period=%s; mtd=%s..%s; confirmed_only; currency=%s", snap.Period, monthStartStr, snap.Period, reportingCurrency)
+
+	var entries []EntrySnapshot
+	var sources []model.Source
+	var pendAmt int64
+	var pendCurrency string
+	var pendMixed bool
+	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		sources, err = loadSourcesTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if len(sources) == 0 {
+			snap.Status = model.StateEmpty
+			snap.Entries = []EntrySnapshot{}
+			snap.Warnings = append(snap.Warnings, "尚未接入任何账单来源，无法确认当日支出（未知 ≠ 0）")
+			return nil
+		}
+		snap.Coverage = computeCoverage(sources, monthStart, day)
+		if day.After(dayStartShanghai(snap.AsOf)) {
+			snap.Status = model.StatePartial
+			snap.Entries = []EntrySnapshot{}
+			snap.Warnings = append(snap.Warnings, fmt.Sprintf("查询日期 %s 晚于当前时刻，不纳入已发生统计", snap.Period))
+			return nil
+		}
+		entries, err = a.loadEntriesWindowTx(ctx, tx, monthStartStr, snap.Period)
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if occurredAfterAsOf(entry.OccurredAt, snap.AsOf) {
+				continue
+			}
+			if entry.BusinessDate == snap.Period && entry.Status == "pending" {
+				snap.PendingCount++
+				if pendCurrency == "" {
+					pendCurrency = entry.Currency
+				} else if pendCurrency != entry.Currency {
+					pendMixed = true
+				}
+				if !pendMixed {
+					pendAmt, err = checkedAddInt64(pendAmt, entry.AmountMinor)
+					if err != nil {
+						return err
+					}
+				}
+			}
+			if entry.BusinessDate == snap.Period {
+				rowCopy := entry
+				if !includeSensitive {
+					rowCopy.Note = nil
+				}
+				if snap.Entries == nil {
+					snap.Entries = []EntrySnapshot{}
+				}
+				snap.Entries = append(snap.Entries, rowCopy)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if snap.Status == model.StateEmpty || len(sources) == 0 || day.After(dayStartShanghai(snap.AsOf)) {
+		return nil
+	}
+
+	items := make([]reportConversionItem, 0)
+	for _, entry := range entries {
+		if entry.Status != "confirmed" || occurredAfterAsOf(entry.OccurredAt, snap.AsOf) {
+			continue
+		}
+		switch entry.Direction {
+		case "expense", "refund":
+			delta := entry.AmountMinor
+			if entry.Direction == "refund" {
+				delta = -delta
+			}
+			items = append(items, reportConversionItem{entry: entry, amountMinor: delta, kind: "expense", mtd: true, day: entry.BusinessDate == snap.Period})
+		case "income":
+			if entry.BusinessDate == snap.Period {
+				items = append(items, reportConversionItem{entry: entry, amountMinor: entry.AmountMinor, kind: "income", day: true})
+			}
+		}
+	}
+	values, conversionPartial, err := a.convertReportItems(ctx, snap, items, reportingCurrency)
+	if err != nil {
+		return err
+	}
+	var dayExp, dayInc, mtdExp int64
+	convertedAny := false
+	for _, item := range items {
+		value, ok := values[item.entry.EntryID]
+		if ok {
+			convertedAny = true
+			if item.mtd {
+				mtdExp, err = checkedAddInt64(mtdExp, value)
+				if err != nil {
+					return err
+				}
+				snap.MtdConfirmedCount++
+			}
+			if item.kind == "expense" && item.day {
+				dayExp, err = checkedAddInt64(dayExp, value)
+				if err != nil {
+					return err
+				}
+				snap.ConfirmedCount++
+			}
+			if item.kind == "income" && item.day {
+				dayInc, err = checkedAddInt64(dayInc, value)
+				if err != nil {
+					return err
+				}
+				snap.ConfirmedCount++
+			}
+		}
+		if item.day {
+			snap.Refs = appendUniqueStrings(snap.Refs, item.entry.EntryID)
+		}
+	}
+	if len(snap.Coverage.MissingRanges) > 0 {
+		first := snap.Coverage.MissingRanges[0]
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("来源覆盖有缺口：%s 至 %s，统计仅包含已覆盖部分", first.From, first.To))
+	}
+	if convertedAny || snap.Coverage.CoveredDays > 0 {
+		snap.ConfirmedExpense = &dayExp
+		snap.ConfirmedIncome = &dayInc
+		snap.MtdExpense = &mtdExp
+	}
+	if !pendMixed && (pendCurrency == "" || pendCurrency == reportingCurrency) {
+		snap.PendingAmount = &pendAmt
+	} else if pendMixed {
+		snap.Warnings = append(snap.Warnings, "当日待确认账目包含多种币种，不合计待确认金额")
+	} else {
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("当日待确认账目币种为 %s，未折算到 %s", pendCurrency, reportingCurrency))
+	}
+	if !conversionPartial {
+		snap.Status = model.StateComplete
+	}
+	return nil
+}
+
+func (a *App) buildMonthlyReviewReportWithCurrency(ctx context.Context, snap *ReportSnapshot, includeSensitive bool, reportingCurrency string) error {
+	monthStart, err := time.ParseInLocation("2006-01", snap.Period, model.Shanghai)
+	if err != nil {
+		return err
+	}
+	monthEnd := monthStart.AddDate(0, 1, -1)
+	asOfDay := dayStartShanghai(snap.AsOf)
+	effectiveEnd := monthEnd
+	if asOfDay.Before(effectiveEnd) {
+		effectiveEnd = asOfDay
+	}
+	snap.Currency = reportingCurrency
+	snap.DataScope = fmt.Sprintf("report=monthly_review; period=%s; window=%s..%s; confirmed_only; currency=%s", snap.Period, monthStart.Format(time.DateOnly), monthEnd.Format(time.DateOnly), reportingCurrency)
+
+	var entries []EntrySnapshot
+	var sources []model.Source
+	var pendAmt int64
+	var pendCurrency string
+	var pendMixed bool
+	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		sources, err = loadSourcesTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if len(sources) == 0 {
+			snap.Status = model.StateEmpty
+			snap.Categories = []ReportCategoryTotal{}
+			snap.TopMerchants = []ReportMerchantTotal{}
+			snap.Warnings = append(snap.Warnings, "尚未接入任何账单来源，无法生成月度复盘（未知 ≠ 0）")
+			return nil
+		}
+		if monthStart.After(asOfDay) {
+			snap.Status = model.StatePartial
+			snap.Categories = []ReportCategoryTotal{}
+			snap.TopMerchants = []ReportMerchantTotal{}
+			snap.Coverage = computeCoverage(sources, monthStart, monthEnd)
+			snap.Warnings = append(snap.Warnings, fmt.Sprintf("账期 %s 尚未开始，暂无已发生数据", snap.Period))
+			return nil
+		}
+		snap.Coverage = computeCoverage(sources, monthStart, effectiveEnd)
+		entries, err = a.loadEntriesWindowTx(ctx, tx, monthStart.Format(time.DateOnly), effectiveEnd.Format(time.DateOnly))
+		if err != nil {
+			return err
+		}
+		for _, entry := range entries {
+			if occurredAfterAsOf(entry.OccurredAt, snap.AsOf) {
+				continue
+			}
+			if entry.Status == "pending" {
+				snap.PendingCount++
+				if pendCurrency == "" {
+					pendCurrency = entry.Currency
+				} else if pendCurrency != entry.Currency {
+					pendMixed = true
+				}
+				if !pendMixed {
+					pendAmt, err = checkedAddInt64(pendAmt, entry.AmountMinor)
+					if err != nil {
+						return err
+					}
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return err
+	}
+	if snap.Status == model.StateEmpty || len(sources) == 0 || monthStart.After(asOfDay) {
+		return nil
+	}
+
+	items := make([]reportConversionItem, 0)
+	for _, entry := range entries {
+		if entry.Status != "confirmed" || occurredAfterAsOf(entry.OccurredAt, snap.AsOf) {
+			continue
+		}
+		switch entry.Direction {
+		case "expense", "refund":
+			delta := entry.AmountMinor
+			if entry.Direction == "refund" {
+				delta = -delta
+			}
+			items = append(items, reportConversionItem{entry: entry, amountMinor: delta, kind: "expense"})
+		case "income":
+			items = append(items, reportConversionItem{entry: entry, amountMinor: entry.AmountMinor, kind: "income"})
+		}
+	}
+	values, conversionPartial, err := a.convertReportItems(ctx, snap, items, reportingCurrency)
+	if err != nil {
+		return err
+	}
+	var expNet, incTotal int64
+	catMap := map[string]*ReportCategoryTotal{}
+	merchMap := map[string]*ReportMerchantTotal{}
+	convertedAny := false
+	for _, item := range items {
+		snap.Refs = appendUniqueStrings(snap.Refs, item.entry.EntryID)
+		value, ok := values[item.entry.EntryID]
+		if !ok {
+			continue
+		}
+		convertedAny = true
+		if item.kind == "expense" {
+			expNet, err = checkedAddInt64(expNet, value)
+			if err != nil {
+				return err
+			}
+			snap.ConfirmedCount++
+			catKey := "uncategorized"
+			if item.entry.CategoryID != nil && *item.entry.CategoryID != "" {
+				catKey = *item.entry.CategoryID
+			}
+			ct := catMap[catKey]
+			if ct == nil {
+				ct = &ReportCategoryTotal{CategoryID: catKey, Currency: reportingCurrency}
+				catMap[catKey] = ct
+			}
+			ct.AmountMinor, err = checkedAddInt64(ct.AmountMinor, value)
+			if err != nil {
+				return err
+			}
+			ct.EntryCount++
+			merchantKey := "未知商户"
+			if item.entry.MerchantName != nil && strings.TrimSpace(*item.entry.MerchantName) != "" {
+				merchantKey = strings.TrimSpace(*item.entry.MerchantName)
+			}
+			mt := merchMap[merchantKey]
+			if mt == nil {
+				mt = &ReportMerchantTotal{MerchantName: merchantKey, Currency: reportingCurrency}
+				merchMap[merchantKey] = mt
+			}
+			mt.AmountMinor, err = checkedAddInt64(mt.AmountMinor, value)
+			if err != nil {
+				return err
+			}
+			mt.EntryCount++
+		} else if item.kind == "income" {
+			incTotal, err = checkedAddInt64(incTotal, value)
+			if err != nil {
+				return err
+			}
+			snap.ConfirmedCount++
+		}
+	}
+	cats := make([]ReportCategoryTotal, 0, len(catMap))
+	for _, value := range catMap {
+		cats = append(cats, *value)
+	}
+	sort.Slice(cats, func(i, j int) bool {
+		if cats[i].AmountMinor != cats[j].AmountMinor {
+			return cats[i].AmountMinor > cats[j].AmountMinor
+		}
+		return cats[i].CategoryID < cats[j].CategoryID
+	})
+	snap.Categories = cats
+	merchants := make([]ReportMerchantTotal, 0, len(merchMap))
+	for _, value := range merchMap {
+		merchants = append(merchants, *value)
+	}
+	sort.Slice(merchants, func(i, j int) bool {
+		if merchants[i].AmountMinor != merchants[j].AmountMinor {
+			return merchants[i].AmountMinor > merchants[j].AmountMinor
+		}
+		return merchants[i].MerchantName < merchants[j].MerchantName
+	})
+	if len(merchants) > 10 {
+		merchants = merchants[:10]
+	}
+	snap.TopMerchants = merchants
+	if len(snap.Coverage.MissingRanges) > 0 {
+		first := snap.Coverage.MissingRanges[0]
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("来源覆盖有缺口：%s 至 %s，未覆盖日未补 0", first.From, first.To))
+	}
+	if effectiveEnd.Before(monthEnd) {
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("本月尚未结束，统计截至 %s", effectiveEnd.Format(time.DateOnly)))
+	}
+	if convertedAny {
+		snap.ConfirmedExpense = &expNet
+		snap.ConfirmedIncome = &incTotal
+	}
+	if !pendMixed && (pendCurrency == "" || pendCurrency == reportingCurrency) {
+		snap.PendingAmount = &pendAmt
+	} else if pendMixed {
+		snap.Warnings = append(snap.Warnings, "待确认账目包含多种币种，不合计待确认金额")
+	} else {
+		snap.Warnings = append(snap.Warnings, fmt.Sprintf("待确认账目币种为 %s，未折算到 %s", pendCurrency, reportingCurrency))
+	}
+	if includeSensitive {
+		snap.Entries = entries
+	}
+	if !conversionPartial {
+		snap.Status = model.StateComplete
+	}
+	return nil
 }
