@@ -27,6 +27,10 @@
    - `app/shared_db_test.go`、`app/parity_test.go`、`cmd/yunshu/main_test.go`、`cmd/yunshu-mcp/server_test.go`、`cmd/yunshu-mcp/c_level_test.go`、`internal/syncclient/syncclient_test.go`、`web/internal/syncclient/e2e/syncclient_e2e_test.go` 中调用 `go build -o <bin>` 时未加 `.exe` 扩展名，Windows 下 `exec.Command` 查找失败。
    - 修复：当 `runtime.GOOS == "windows"` 时统一追加 `".exe"`。
 
+6. **Windows 8.3 短路径导致文件身份字符串比较失败**
+   - `internal/store/store_test.go` 中 `TestStoreUsesMyGoUserData` 此前直接比对 SQLite `PRAGMA database_list` 返回路径与 `filepath.EvalSymlinks(dir)` 字符串是否相等；Windows Runner 上 `TEMP` 含 8.3 短名 `RUNNER~1` 而长路径为 `runneradmin`。
+   - 修复：改用 `os.Stat` 与 `os.SameFile` 校验二者指向同一物理文件。
+
 ## 3. 验证记录
 
 - `internal/store`：`go test ./store -v -run TestSqliteFileURI` 通过；
