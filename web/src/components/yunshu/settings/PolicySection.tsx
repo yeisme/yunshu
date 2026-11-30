@@ -592,7 +592,7 @@ export function AppearanceSection({
             <span className="text-xs leading-5 text-muted-foreground">
               {setAccent
                 ? "用于焦点环、当前选中态与主图表高亮"
-                : "默认系统蓝；待主题引擎（T1）接入后开放切换"}
+                : "默认系统蓝；当前固定默认设置，后续版本开放切换"}
             </span>
           </div>
 
@@ -613,7 +613,7 @@ export function AppearanceSection({
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    aria-label={`强调色：${opt.label}${selected ? "（当前选中）" : ""}${!setAccent ? "（待主题引擎启用）" : ""}`}
+                    aria-label={`强调色：${opt.label}${selected ? "（当前选中）" : ""}${!setAccent ? "（暂未开放）" : ""}`}
                     disabled={!setAccent}
                     data-testid={`settings-accent-option-${opt.key}`}
                     onClick={() => handleAccentSelect(opt)}
@@ -657,7 +657,7 @@ export function AppearanceSection({
             <span className="text-xs leading-5 text-muted-foreground">
               {setDensity
                 ? "调节列表行高与留白，不改变数据口径"
-                : "默认舒适密度；待主题引擎（T1）接入后开放切换"}
+                : "默认舒适密度；当前固定默认设置，后续版本开放切换"}
             </span>
           </div>
 
@@ -678,7 +678,7 @@ export function AppearanceSection({
                     type="button"
                     role="radio"
                     aria-checked={selected}
-                    aria-label={`界面密度：${opt.label}（${opt.hint}）${selected ? "（当前选中）" : ""}${!setDensity ? "（待主题引擎启用）" : ""}`}
+                    aria-label={`界面密度：${opt.label}（${opt.hint}）${selected ? "（当前选中）" : ""}${!setDensity ? "（暂未开放）" : ""}`}
                     disabled={!setDensity}
                     data-testid={`settings-density-option-${opt.key}`}
                     onClick={() => handleDensitySelect(opt.key)}
@@ -707,7 +707,7 @@ export function AppearanceSection({
             </div>
             {!setDensity && (
               <span className="text-xs text-muted-foreground">
-                当前保持「{densityLabel}」 · 等待主题引擎接入密度变量
+                当前保持「{densityLabel}」 · 暂未开放切换
               </span>
             )}
           </div>

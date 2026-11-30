@@ -27,10 +27,8 @@ import {
 import type { EntryRow, WriteRequest, WriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
-import { ICONS } from "@/lib/icons";
 import {
   categoryCompatibleWithDirection,
-  resolveCategoryIcon,
   useCategories,
 } from "@/lib/categories";
 import { Button } from "@/components/ui/button";
@@ -50,6 +48,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { cn } from "@/lib/utils";
 import {
   categoryNameById,
@@ -374,11 +373,13 @@ export function EntryFormDialog({
   );
   const categoryGridItems = useMemo(
     () => [
-      { id: UNCATEGORIZED_VALUE, name: "未归类", icon: ICONS.category.uncategorized },
+      // 徽章认 "uncategorized" 哨兵 id（未归类图标 + 警示配色），与表单值 UNCATEGORIZED_VALUE 不同
+      { id: UNCATEGORIZED_VALUE, name: "未归类", badgeCategoryId: "uncategorized", iconKey: null },
       ...eligibleCategories.map((cat) => ({
         id: cat.category_id,
         name: cat.name,
-        icon: resolveCategoryIcon(cat.category_id, cat.icon_key),
+        badgeCategoryId: cat.category_id,
+        iconKey: cat.icon_key,
       })),
     ],
     [eligibleCategories],
@@ -1114,7 +1115,6 @@ export function EntryFormDialog({
                 )}
               >
                 {categoryGridItems.map((cat, idx) => {
-                  const Icon = cat.icon;
                   const selected = categoryValue === cat.id;
                   return (
                     <button
@@ -1137,10 +1137,7 @@ export function EntryFormDialog({
                           : "border-border bg-background text-muted-foreground hover:bg-muted/30 hover:text-foreground",
                       )}
                     >
-                      <Icon
-                        className={cn("size-3.5 shrink-0", selected ? "text-foreground" : "text-muted-foreground")}
-                        aria-hidden="true"
-                      />
+                      <CategoryIconBadge categoryId={cat.badgeCategoryId} iconKey={cat.iconKey} size="xs" />
                       <span className="truncate">{cat.name}</span>
                     </button>
                   );

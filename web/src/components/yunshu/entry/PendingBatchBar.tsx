@@ -2,7 +2,6 @@ import { useId, useState } from "react";
 import { Ban, CheckCircle2, Clock, Tag, X } from "lucide-react";
 import type { EntryRow } from "@/mygo";
 import { money } from "@/lib/format";
-import { ICONS } from "@/lib/icons";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -13,8 +12,9 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { useWorkspace } from "@/lib/go";
-import { resolveCategoryIcon, useCategories } from "@/lib/categories";
+import { useCategories } from "@/lib/categories";
 import { UNCATEGORIZED_VALUE } from "./entry-service";
 
 export interface PendingBatchBarProps {
@@ -165,21 +165,19 @@ export function PendingBatchBar({
               <SelectContent>
                 <SelectItem value={UNCATEGORIZED_VALUE} className="text-sm">
                   <span className="inline-flex items-center gap-2">
-                    <ICONS.category.uncategorized className="size-4 text-muted-foreground" aria-hidden="true" />
+                    {/* 徽章认 "uncategorized" 哨兵 id（未归类图标 + 警示配色），与表单值 UNCATEGORIZED_VALUE 不同 */}
+                    <CategoryIconBadge categoryId="uncategorized" size="xs" />
                     <span>未归类</span>
                   </span>
                 </SelectItem>
-                {expenseCategories.map((c) => {
-                  const Icon = resolveCategoryIcon(c.category_id, c.icon_key);
-                  return (
-                    <SelectItem key={c.category_id} value={c.category_id} className="text-sm">
-                      <span className="inline-flex items-center gap-2">
-                        <Icon className="size-4 text-muted-foreground" aria-hidden="true" />
-                        <span>{c.name}</span>
-                      </span>
-                    </SelectItem>
-                  );
-                })}
+                {expenseCategories.map((c) => (
+                  <SelectItem key={c.category_id} value={c.category_id} className="text-sm">
+                    <span className="inline-flex items-center gap-2">
+                      <CategoryIconBadge categoryId={c.category_id} iconKey={c.icon_key} size="xs" />
+                      <span>{c.name}</span>
+                    </span>
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>

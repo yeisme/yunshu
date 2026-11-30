@@ -633,7 +633,7 @@ export default function ShockRunwayPage() {
             onSelectPoint={(pt) => {
               const rows = buildShockTrajectory(res, incomeStopMonths).slice(0, 13);
               setDrill({
-                title: `逐月余额推演 · ${pt.month === 0 ? "起始点" : `第 ${pt.month} 个月`}`,
+                title: `逐月余额变化 · ${pt.month === 0 ? "起始点" : `第 ${pt.month} 个月`}`,
                 subtitle: `当前节点余额 ${money(pt.liquid_minor, "CNY", { whole: true })} · 公式 ${env?.formula ?? "plan-shock-v1"}`,
                 body: (
                   <div className="flex flex-col gap-3">
