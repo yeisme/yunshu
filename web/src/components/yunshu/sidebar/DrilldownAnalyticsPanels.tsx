@@ -64,7 +64,7 @@ export function DayDetailPanel({
         label: "较日均偏差",
         value: delta != null ? percent(delta, 0, true) : "—",
         tone: delta == null ? "muted" : delta >= 0.35 ? "warning" : delta <= -0.2 ? "positive" : "default",
-        sublabel: dailyAvgMinor != null ? `日均 ${moneyCompact(dailyAvgMinor)}` : "暂无日均基线",
+        sublabel: dailyAvgMinor != null ? `日均 ${moneyCompact(dailyAvgMinor)}` : "暂无日均参考",
       },
       {
         id: "day-max",

@@ -4,9 +4,9 @@ import {
   type CategoryAnalyticsSuite,
   type CategoryMonthPoint,
 } from "@/lib/derive/category-analytics";
-import { resolveCategoryIcon } from "@/lib/categories";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { ChartUnitBar, GAP_PATTERN, GapLegendSwatch } from "@/components/yunshu/charts/shared";
 import { deltaTone, sparklineSegments } from "./chart-math";
 import { DELTA_TEXT_CLASS, heatCellStyle } from "./primitives";
@@ -93,7 +93,6 @@ export function TrendMatrixView({
           </thead>
           <tbody className="divide-y divide-border/60">
             {matrixRows.map((row) => {
-              const Icon = resolveCategoryIcon(row.categoryId, row.iconKey);
               const rowMax = Math.max(100, row.maxMinor ?? 0);
               const devRatio =
                 row.latestCovered && row.latestMinor != null && row.avgMinor != null && row.avgMinor > 0
@@ -115,7 +114,7 @@ export function TrendMatrixView({
                       onClick={() => onSelectCategory?.(row.categoryId)}
                       className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-9 max-md:max-w-20"
                     >
-                      <Icon className="size-3.5 shrink-0 text-muted-foreground max-md:hidden" strokeWidth={1.75} aria-hidden="true" />
+                      <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" className="max-md:hidden" />
                       <span className="truncate font-medium text-foreground">{row.name}</span>
                     </button>
                   </th>

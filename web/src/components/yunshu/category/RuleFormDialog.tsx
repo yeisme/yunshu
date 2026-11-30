@@ -17,7 +17,7 @@ import {
   type ClassificationRuleWriteResult,
 } from "@/mygo";
 import { isPreview } from "@/lib/mygo-preview";
-import { resolveCategoryIcon, type ManagedCategory } from "@/lib/categories";
+import type { ManagedCategory } from "@/lib/categories";
 import { mmdd, money } from "@/lib/format";
 import {
   buildRuleIdempotencyKey,
@@ -32,6 +32,7 @@ import {
 } from "@/lib/rules";
 import { parseDomainApiError, type ParsedDomainError } from "@/components/yunshu/shared/form-utils";
 import { AuditEditNotice, DomainApiErrorAlert } from "@/components/yunshu/shared/FormFeedback";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -379,7 +380,7 @@ export function RuleFormDialog({
           </DialogTitle>
           <DialogDescription className="text-xs">
             {isEdit
-              ? "修改匹配条件、目标分类或优先级，保存后写入 SQLite 规则引擎与审计链。"
+              ? "修改匹配条件、目标分类或优先级，保存后写入本地规则并记录变更历史。"
               : "支持商户精确、商户包含与来源精确规则；保存前可先试跑影响预览。"}
           </DialogDescription>
         </DialogHeader>
@@ -542,17 +543,14 @@ export function RuleFormDialog({
                     <SelectValue placeholder="请选择目标分类" />
                   </SelectTrigger>
                   <SelectContent>
-                    {selectableCategories.map((c) => {
-                      const Icon = resolveCategoryIcon(c.category_id, c.icon_key);
-                      return (
-                        <SelectItem key={c.category_id} value={c.category_id}>
-                          <span className="inline-flex items-center gap-1.5">
-                            <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                            <span>{c.name}</span>
-                          </span>
-                        </SelectItem>
-                      );
-                    })}
+                    {selectableCategories.map((c) => (
+                      <SelectItem key={c.category_id} value={c.category_id}>
+                        <span className="inline-flex items-center gap-1.5">
+                          <CategoryIconBadge categoryId={c.category_id} iconKey={c.icon_key} size="xs" />
+                          <span>{c.name}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
                 {fieldErrors.category_id && (

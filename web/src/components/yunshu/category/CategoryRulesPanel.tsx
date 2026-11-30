@@ -13,7 +13,6 @@ import { Rules, type ClassificationRuleSnapshot, type EntryRow, type WriteResult
 import { isPreview } from "@/lib/mygo-preview";
 import {
   categoryCompatibleWithDirection,
-  resolveCategoryIcon,
   type CategoryKind,
   type ManagedCategory,
 } from "@/lib/categories";
@@ -47,6 +46,7 @@ import {
 } from "@/components/ui/select";
 import { Section } from "@/components/yunshu/Section";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState } from "@/components/yunshu/EmptyState";
@@ -546,17 +546,14 @@ export function CategoryRulesPanel({
                           <SelectItem value={UNCATEGORIZED_VALUE} disabled className="text-xs">
                             未归类
                           </SelectItem>
-                          {eligibleCats.map((c) => {
-                            const Icon = resolveCategoryIcon(c.category_id, c.icon_key);
-                            return (
-                              <SelectItem key={c.category_id} value={c.category_id} className="text-xs">
-                                <span className="inline-flex items-center gap-1.5">
-                                  <Icon className="size-3 text-muted-foreground" aria-hidden="true" />
-                                  <span>{c.name}</span>
-                                </span>
-                              </SelectItem>
-                            );
-                          })}
+                          {eligibleCats.map((c) => (
+                            <SelectItem key={c.category_id} value={c.category_id} className="text-xs">
+                              <span className="inline-flex items-center gap-1.5">
+                                <CategoryIconBadge categoryId={c.category_id} iconKey={c.icon_key} size="xs" />
+                                <span>{c.name}</span>
+                              </span>
+                            </SelectItem>
+                          ))}
                         </SelectContent>
                       </Select>
                     </div>
@@ -587,10 +584,10 @@ export function CategoryRulesPanel({
         </Section>
       </div>
 
-      {/* 2. 已持久化规则（SQLite 规则引擎） */}
+      {/* 2. 自动归类规则（持久化规则工作台） */}
       <div className="grid gap-4">
         <Section
-          title="已持久化规则（SQLite 规则引擎）"
+          title="自动归类规则"
           icon={Tags}
           description="支持商户精确、商户包含与来源精确规则；支持试跑影响预览、启停控制与审计留痕"
           action={

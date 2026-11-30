@@ -6,10 +6,10 @@ import type {
   WeekdayHeatmapCell,
   WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
-import { resolveCategoryIcon } from "@/lib/categories";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { ChartEmptyState, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { phoneCellAmount } from "./chart-math";
 import { HeatScaleLegend, heatCellStyle } from "./primitives";
@@ -107,7 +107,6 @@ export function CategoryWeekdayHeatmap({
           </thead>
           <tbody className="divide-y divide-border/60">
             {rows.map((row) => {
-              const Icon = resolveCategoryIcon(row.categoryId, row.iconKey);
               return (
                 <tr key={row.categoryId}>
                   <th scope="row" className="py-1.5 pr-2 text-left font-normal max-md:pr-1">
@@ -117,7 +116,7 @@ export function CategoryWeekdayHeatmap({
                       className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-9 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
                       aria-label={`查看「${row.name}」分类详情`}
                     >
-                      {!isMobile && <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />}
+                      {!isMobile && <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" />}
                       <span className="truncate font-medium text-foreground max-md:max-w-full">{row.name}</span>
                       {isMobile && (
                         <span className="num text-[11px] leading-4 whitespace-nowrap text-muted-foreground">

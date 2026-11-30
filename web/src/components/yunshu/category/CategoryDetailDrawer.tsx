@@ -295,7 +295,7 @@ export function CategoryDetailDrawer({
                 </div>
               ) : (
                 <p className="mt-1.5 text-xs text-muted-foreground">
-                  尚未设置月度上限（显示 —）。配置后将在走势与稳定性视图中标出参考红线。
+                  尚未设置月度上限（显示 —）。配置后将在走势与稳定性视图中标出月度上限线。
                 </p>
               )}
             </div>

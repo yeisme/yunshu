@@ -20,7 +20,7 @@ import {
 } from "./shared";
 
 const config = {
-  liquid: { label: "当前推演剩余资产", color: "var(--series-accent)" },
+  liquid: { label: "推演后可用资产", color: "var(--series-accent)" },
   baseline: { label: "锁定基准剩余资产", color: "var(--series-3)" },
 } satisfies ChartConfig;
 
@@ -144,7 +144,7 @@ export function ShockRunwayChart({
         value: money(pt.liquid_minor, "CNY", { whole: true }),
         tone: pt.liquid_minor === 0 ? "negative" : "default",
       },
-      { label: "刚性月支出基线", value: `${money(result.rigid_monthly_minor)}/月`, tone: "muted" },
+      { label: "固定月支出", value: `${money(result.rigid_monthly_minor)}/月`, tone: "muted" },
       ...(result.runway_months != null
         ? [{ label: "预计可撑", value: `${result.runway_months.toFixed(1)} 个月`, tone: "warning" as const }]
         : [{ label: "预计可撑", value: "24 个月内不会见底", tone: "positive" as const }]),
@@ -169,7 +169,7 @@ export function ShockRunwayChart({
       <div ref={wrapRef}>
         <ChartEmptyState
           variant="unavailable"
-          reason="缺少可动用资产或刚性支出基线"
+          reason="缺少可动用资产或固定月支出数据"
           detail="请先配置流动资产估值与账本支出覆盖，再运行现金流压力测试。"
         />
       </div>
@@ -219,7 +219,7 @@ export function ShockRunwayChart({
       {baseline && (
         <ChartInteractiveLegend
           items={[
-            { key: "liquid", label: "当前推演", color: "var(--series-accent)" },
+            { key: "liquid", label: "模拟走势", color: "var(--series-accent)" },
             { key: "baseline", label: `锁定基准（${baseline.label}）`, color: "var(--series-3)", dashed: true },
           ]}
           hiddenKeys={hiddenSeries}

@@ -755,7 +755,7 @@ export default function LedgerPage() {
               data-testid="ledger-reimbursement-btn"
             >
               <ReceiptText className="size-4" aria-hidden="true" />
-              报销闭环
+              报销与垫付
             </Button>
             <Button
               type="button"

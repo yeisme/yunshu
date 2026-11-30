@@ -260,7 +260,7 @@ export function PersistedRulesWorkbench({
           <div className="flex flex-col gap-0.5">
             <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
               <Tags className="size-3.5 text-muted-foreground" aria-hidden="true" />
-              <span>已持久化规则（SQLite 规则引擎）</span>
+              <span>自动归类规则</span>
               <span className="num font-normal text-muted-foreground">
                 · {enabledCount}/{rules.length} 条启用
               </span>
