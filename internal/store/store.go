@@ -125,7 +125,11 @@ func OpenStore(path string) (*Store, error) {
 	return s, nil
 }
 func sqliteFileURI(path, query string) string {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: query}
 	return u.String()
 }
 

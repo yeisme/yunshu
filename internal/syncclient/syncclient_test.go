@@ -73,6 +73,9 @@ func getYunshudBinary(t *testing.T) string {
 			return
 		}
 		bin := filepath.Join(tmpDir, "yunshud")
+		if runtime.GOOS == "windows" {
+			bin += ".exe"
+		}
 		goBin := filepath.Join(runtime.GOROOT(), "bin", "go")
 		if _, err := os.Stat(goBin); err != nil {
 			goBin = "go"

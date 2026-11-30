@@ -16,7 +16,7 @@ import (
 func v2Fixture(t *testing.T) *Store {
 	t.Helper()
 	path := filepath.Join(t.TempDir(), "v2.db")
-	db, err := sql.Open("sqlite", "file:"+filepath.ToSlash(path)+"?_pragma=foreign_keys(1)&_txlock=immediate")
+	db, err := sql.Open("sqlite", sqliteFileURI(path, "_pragma=foreign_keys(1)&_txlock=immediate"))
 	if err != nil {
 		t.Fatal(err)
 	}

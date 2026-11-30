@@ -14,7 +14,8 @@ func specToolCatalog(t *testing.T) map[string]string {
 	if err != nil {
 		t.Fatalf("read agent spec: %v", err)
 	}
-	section := strings.SplitN(string(raw), "## 4. CLI", 2)[0]
+	normalized := strings.ReplaceAll(string(raw), "\r\n", "\n")
+	section := strings.SplitN(normalized, "## 4. CLI", 2)[0]
 	re := regexp.MustCompile(`(?m)^\| (yunshu\.[a-z0-9_.]+) \|.*\| ([RDC])(?:，.*)? \|$`)
 	out := map[string]string{}
 	for _, m := range re.FindAllStringSubmatch(section, -1) {
