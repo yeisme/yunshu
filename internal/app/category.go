@@ -134,17 +134,31 @@ func categoryRevisionInTx(ctx context.Context, tx *sql.Tx, categoryID string) (i
 	return rev, err
 }
 
+// categoryEntryTotalsSQL computes, in one pass over ledger_entries grouped by
+// category_id, what used to be three correlated subqueries per category: the
+// non-voided count, the confirmed count and the confirmed signed total
+// (refunds negative). Callers add a WHERE on category_id, served by
+// idx_ledger_category (schema v7), so the grouping reads index order.
+const categoryEntryTotalsSQL = `
+	SELECT category_id,
+	       COUNT(CASE WHEN status != 'voided' THEN 1 END) AS entry_count,
+	       COUNT(CASE WHEN status = 'confirmed' THEN 1 END) AS confirmed_entry_count,
+	       SUM(CASE WHEN status = 'confirmed' THEN CASE WHEN direction = 'refund' THEN -amount_minor ELSE amount_minor END END) AS confirmed_total_minor
+	FROM ledger_entries`
+
+// categorySnapshotSQL takes the category ID twice: aggregate filter, then row.
+const categorySnapshotSQL = `
+	SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
+	       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0)
+	FROM category c
+	LEFT JOIN (` + categoryEntryTotalsSQL + `
+	WHERE category_id = ? GROUP BY category_id) t ON t.category_id = c.category_id
+	WHERE c.category_id = ?`
+
 func loadCategorySnapshot(ctx context.Context, tx *sql.Tx, categoryID string) (CategorySnapshot, error) {
 	var s CategorySnapshot
 	var isSystem int
-	err := tx.QueryRowContext(ctx, `
-		SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
-		       COALESCE((SELECT COUNT(*) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status != 'voided'), 0),
-		       COALESCE((SELECT COUNT(*) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status = 'confirmed'), 0),
-		       COALESCE((SELECT SUM(CASE WHEN e.direction = 'refund' THEN -e.amount_minor ELSE e.amount_minor END) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status = 'confirmed'), 0)
-		FROM category c
-		WHERE c.category_id = ?`, categoryID,
-	).Scan(
+	err := tx.QueryRowContext(ctx, categorySnapshotSQL, categoryID, categoryID).Scan(
 		&s.CategoryID, &s.Name, &s.Kind, &isSystem, &s.SortOrder, &s.Status,
 		&s.EntryCount, &s.ConfirmedEntryCount, &s.ConfirmedTotalMinor,
 	)
@@ -184,6 +198,33 @@ func (a *App) GetCategory(ctx context.Context, categoryID string) (CategorySnaps
 	return snap, nil
 }
 
+// listCategoriesSQL builds the ListCategories statement for a validated kind
+// filter. Entry aggregates come from one categoryEntryTotalsSQL scan; NULL
+// category_id rows can never join, so the scan skips them via the index.
+func listCategoriesSQL(kind string, includeArchived bool) (string, []any) {
+	var conds []string
+	var args []any
+	if kind != "" && kind != "all" {
+		conds = append(conds, "c.kind = ?")
+		args = append(args, kind)
+	}
+	if !includeArchived {
+		conds = append(conds, "c.status = 'active'")
+	}
+	whereClause := ""
+	if len(conds) > 0 {
+		whereClause = " WHERE " + strings.Join(conds, " AND ")
+	}
+	return `
+		SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
+		       COALESCE((SELECT MAX(ch.revision) FROM changelog ch WHERE ch.entity_type = 'category' AND ch.entity_id = c.category_id), 1),
+		       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0)
+		FROM category c
+		LEFT JOIN (` + categoryEntryTotalsSQL + `
+		WHERE category_id IS NOT NULL GROUP BY category_id) t ON t.category_id = c.category_id` + whereClause + `
+		ORDER BY c.kind ASC, c.sort_order ASC, c.name ASC`, args
+}
+
 // ListCategories returns categories ordered by kind, sort_order, name with
 // changelog-derived revisions and non-voided / confirmed entry aggregates.
 func (a *App) ListCategories(ctx context.Context, q ListCategoriesQuery) (ListCategoriesPayload, error) {
@@ -195,30 +236,9 @@ func (a *App) ListCategories(ctx context.Context, q ListCategoriesQuery) (ListCa
 		return ListCategoriesPayload{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的分类方向过滤: %q（可选 all|expense|income|transfer）", q.Kind)).WithDetail("field", "kind")
 	}
 
-	var conds []string
-	var args []any
-	if kind != "" && kind != "all" {
-		conds = append(conds, "c.kind = ?")
-		args = append(args, kind)
-	}
-	if !q.IncludeArchived {
-		conds = append(conds, "c.status = 'active'")
-	}
-	whereClause := ""
-	if len(conds) > 0 {
-		whereClause = " WHERE " + strings.Join(conds, " AND ")
-	}
-
 	out := ListCategoriesPayload{Items: []CategorySnapshot{}}
 	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		querySQL := `
-			SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
-			       COALESCE((SELECT MAX(ch.revision) FROM changelog ch WHERE ch.entity_type = 'category' AND ch.entity_id = c.category_id), 1),
-			       COALESCE((SELECT COUNT(*) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status != 'voided'), 0),
-			       COALESCE((SELECT COUNT(*) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status = 'confirmed'), 0),
-			       COALESCE((SELECT SUM(CASE WHEN e.direction = 'refund' THEN -e.amount_minor ELSE e.amount_minor END) FROM ledger_entries e WHERE e.category_id = c.category_id AND e.status = 'confirmed'), 0)
-			FROM category c` + whereClause + `
-			ORDER BY c.kind ASC, c.sort_order ASC, c.name ASC`
+		querySQL, args := listCategoriesSQL(kind, q.IncludeArchived)
 		rows, err := tx.QueryContext(ctx, querySQL, args...)
 		if err != nil {
 			return err

@@ -5,6 +5,8 @@ import {
   CalendarDays,
   CheckCircle2,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   Database,
   Info,
   ShieldCheck,
@@ -91,6 +93,15 @@ export interface ChartDetailSheetProps {
   evidenceSummary?: string;
   /** 是否隐藏默认底部来源折叠区（当自定义 children 内部自行承载来源折叠时使用） */
   hideEvidenceSection?: boolean;
+  /** 连续步进导航（← / → 在同图表数据点间切换，忽略输入框焦点） */
+  navigation?: {
+    index: number;
+    total: number;
+    prevLabel?: string;
+    nextLabel?: string;
+    onPrev: () => void;
+    onNext: () => void;
+  };
   actions?: ReactNode;
   className?: string;
 }
@@ -136,6 +147,7 @@ export function ChartDetailSheet({
   evidence,
   evidenceSummary,
   hideEvidenceSection = false,
+  navigation,
   actions,
   className,
 }: ChartDetailSheetProps) {
@@ -150,6 +162,31 @@ export function ChartDetailSheet({
     }
     wasOpenRef.current = open;
   }, [open]);
+
+  useEffect(() => {
+    if (!open || !navigation || navigation.total <= 1) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT" ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft" && navigation.index > 0) {
+        e.preventDefault();
+        navigation.onPrev();
+      } else if (e.key === "ArrowRight" && navigation.index < navigation.total - 1) {
+        e.preventDefault();
+        navigation.onNext();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [open, navigation]);
 
   const resolvedTitle = title || payload?.title || "数据明细";
   const resolvedSubtitle =
@@ -318,7 +355,38 @@ export function ChartDetailSheet({
           <div className="flex items-start gap-3">
             {headerLeading && <div className="shrink-0">{headerLeading}</div>}
             <div className="flex min-w-0 flex-1 flex-col gap-1">
-              <SheetTitle className="truncate text-base font-semibold">{resolvedTitle}</SheetTitle>
+              <div className="flex items-center justify-between gap-2">
+                <SheetTitle className="truncate text-base font-semibold">{resolvedTitle}</SheetTitle>
+                {navigation && navigation.total > 1 && (
+                  <div className="flex shrink-0 items-center gap-1" role="group" aria-label="相邻数据点切换">
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="outline"
+                      disabled={navigation.index <= 0}
+                      onClick={navigation.onPrev}
+                      aria-label={navigation.prevLabel ?? "上一项"}
+                      data-testid="sheet-nav-prev"
+                    >
+                      <ChevronLeft className="size-3.5" aria-hidden="true" />
+                    </Button>
+                    <span className="num px-1 text-[11px] text-muted-foreground">
+                      {navigation.index + 1}/{navigation.total}
+                    </span>
+                    <Button
+                      type="button"
+                      size="icon-sm"
+                      variant="outline"
+                      disabled={navigation.index >= navigation.total - 1}
+                      onClick={navigation.onNext}
+                      aria-label={navigation.nextLabel ?? "下一项"}
+                      data-testid="sheet-nav-next"
+                    >
+                      <ChevronRight className="size-3.5" aria-hidden="true" />
+                    </Button>
+                  </div>
+                )}
+              </div>
               {resolvedSubtitle ? (
                 <SheetDescription className="text-xs leading-5">{resolvedSubtitle}</SheetDescription>
               ) : null}
@@ -355,7 +423,7 @@ export function ChartDetailSheet({
             </section>
           )}
         </div>
-        <SheetFooter className="shrink-0 border-t border-border bg-background p-4">{resolvedActions}</SheetFooter>
+        <SheetFooter className="shrink-0 border-t border-border bg-popover p-4">{resolvedActions}</SheetFooter>
       </SheetContent>
     </Sheet>
   );

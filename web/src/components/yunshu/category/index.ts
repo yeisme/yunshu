@@ -18,3 +18,9 @@ export { CategoryFormDialog, type CategoryFormDialogProps } from "./CategoryForm
 export { CategoryMergeDialog, type CategoryMergeDialogProps } from "./CategoryMergeDialog";
 export { CategoryManagementPanel, type CategoryManagementPanelProps } from "./CategoryManagementPanel";
 export { CategoryRulesPanel, type CategoryRulesPanelProps } from "./CategoryRulesPanel";
+export { RuleFormDialog, type RuleFormDialogProps, type RuleFormPrefill } from "./RuleFormDialog";
+export {
+  PersistedRulesWorkbench,
+  notifyPersistedRulesChanged,
+  type PersistedRulesWorkbenchProps,
+} from "./PersistedRulesWorkbench";

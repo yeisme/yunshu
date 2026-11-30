@@ -6,15 +6,12 @@ import {
   ArrowUp,
   CalendarClock,
   CalendarRange,
-  Car,
   Check,
   ChevronDown,
   CircleCheck,
   CircleHelp,
   Coins,
   Ellipsis,
-  Globe,
-  House,
   Landmark,
   Layers,
   PenLine,
@@ -36,6 +33,7 @@ import {
   type SimulateResult,
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { ICONS } from "@/lib/icons";
 import { daysBetween, money, percent } from "@/lib/format";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -71,7 +69,21 @@ const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
   unreal: { label: "不现实", tone: "negative", cls: "bg-negative-bg text-negative" },
   insufficient_data: { label: "数据不足", tone: "neutral", cls: "bg-muted text-muted-foreground" },
 };
-const CAT_ICON = { housing: House, vehicle: Car, travel: Globe } as const;
+const CAT_ICON = {
+  emergency: ICONS.goal.emergency,
+  travel: ICONS.goal.travel,
+  housing: ICONS.goal.home,
+  home: ICONS.goal.home,
+  education: ICONS.goal.education,
+  retirement: ICONS.goal.retirement,
+  gadget: ICONS.goal.gadget,
+  vehicle: ICONS.goal.car,
+  car: ICONS.goal.car,
+  health: ICONS.goal.health,
+  wedding: ICONS.goal.wedding,
+  investment: ICONS.goal.investment,
+  career: ICONS.goal.career,
+} as const;
 
 /** 手机（< md）滑杆：根容器 40px 高（整条都能按住拖），拇指 24px；桌面沿用 16px 拇指 */
 const SLIDER_TOUCH = "max-md:h-10 max-md:[&_[data-slot=slider-thumb]]:size-6";
@@ -741,6 +753,7 @@ export default function GoalsPage() {
   const [editingGoal, setEditingGoal] = useState<GoalSnapshot | null>(null);
   const [archivingGoal, setArchivingGoal] = useState<GoalSnapshot | null>(null);
   const [liveMsg, setLiveMsg] = useState("");
+  const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
 
   const persistedById = useMemo(
     () => new Map(persisted.items.map((g) => [g.goal_id, g])),
@@ -918,7 +931,12 @@ export default function GoalsPage() {
             </Button>
           }
         >
-          <RequiredVsPace goals={activePlannerGoals} surplus={s.profile.surplus_minor} />
+          <RequiredVsPace
+            goals={activePlannerGoals}
+            surplus={s.profile.surplus_minor}
+            highlightedGoalId={highlightedGoalId}
+            onHoverGoal={setHighlightedGoalId}
+          />
         </Section>
         <Section
           title="到位日 vs 预计达成"
@@ -960,7 +978,12 @@ export default function GoalsPage() {
             </Button>
           }
         >
-          <DeadlineTimeline goals={activePlannerGoals} asOf={asOf} />
+          <DeadlineTimeline
+            goals={activePlannerGoals}
+            asOf={asOf}
+            highlightedGoalId={highlightedGoalId}
+            onHoverGoal={setHighlightedGoalId}
+          />
         </Section>
       </div>
 

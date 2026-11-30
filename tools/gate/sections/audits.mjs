@@ -7,7 +7,7 @@ export const needsBuild = true;
 
 const macChrome = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const linuxChrome = ["/usr/bin/google-chrome", "/usr/bin/chromium"];
-const scripts = ["a11y-audit.mjs", "layout-audit.mjs", "mobile-audit.mjs", "conflict-audit.mjs"];
+const scripts = ["a11y-audit.mjs", "layout-audit.mjs", "mobile-audit.mjs", "conflict-audit.mjs", "m4-interaction-audit.mjs"];
 
 export async function run(ctx) {
   let env;

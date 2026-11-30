@@ -7,11 +7,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"time"
 
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -23,6 +25,7 @@ type ImportResult = store.ImportResult
 
 // Importer keeps previews server-side: commit cannot promote or alter a submitted draft.
 type Importer struct {
+	store   *store.Store
 	service *store.Importer
 	mu      sync.Mutex
 	audits  []AuditEvent
@@ -30,7 +33,7 @@ type Importer struct {
 }
 
 func NewImporter(s *store.Store) *Importer {
-	return &Importer{service: store.NewImporter(s), keys: map[string]string{}}
+	return &Importer{store: s, service: store.NewImporter(s), keys: map[string]string{}}
 }
 func (i *Importer) ConfigureMapping(mapping ImportMapping) { i.service.ConfigureMapping(mapping) }
 
@@ -46,10 +49,20 @@ func (i *Importer) PreviewCSVAs(pathOrContent, actorType string) (ImportPreview,
 	if actorType != "user" && actorType != "scheduler" {
 		return ImportPreview{}, NewServiceError(ErrorInvalidArgument, false, "导入发起者无效")
 	}
+	log := obs.Default().Logger("import")
 	p, err := i.service.PreviewCSV(pathOrContent)
 	if err != nil {
+		log.Warn("import_preview_failed", slog.String("event", "import_preview_failed"), slog.String("actor_type", actorType), slog.String("error_code", ErrorImportRetryable))
 		return ImportPreview{}, ServiceErrorFor(err, ErrorImportRetryable)
 	}
+	log.Info("import_preview_ready",
+		slog.String("event", "import_preview_ready"),
+		slog.String("preview_id", p.PreviewID),
+		slog.String("batch_id", p.BatchID),
+		slog.Int("draft_count", len(p.Drafts)),
+		slog.Int("duplicate_count", p.DuplicateCount),
+		slog.Int("failure_count", len(p.Failures)),
+	)
 	i.recordAudit(AuditEvent{Action: "import.preview", ActorType: actorType, Entrypoint: "import", ResourceIDs: []string{p.PreviewID, p.BatchID}, AfterHash: p.FileHash})
 	return p, nil
 }
@@ -96,8 +109,22 @@ func (i *Importer) CommitImportWithActor(batch ImportPreview, idempotencyKey, ac
 	}
 	i.recordAudit(AuditEvent{Action: "import.commit", ActorType: actorType, Entrypoint: "import", ResourceIDs: append([]string{batch.PreviewID, batch.BatchID}, result.EntryIDs...), IdempotencyKey: idempotencyKey, BeforeHash: batch.FileHash, AfterHash: afterHash})
 	if err != nil {
+		obs.Default().Logger("import").Warn("import_commit_failed",
+			slog.String("event", "import_commit_failed"),
+			slog.String("preview_id", batch.PreviewID),
+			slog.String("batch_id", batch.BatchID),
+			slog.String("error_code", ErrorImportRetryable),
+		)
 		return ImportResult{}, ServiceErrorFor(err, ErrorImportRetryable)
 	}
+	obs.Default().Logger("import").Info("import_committed",
+		slog.String("event", "import_committed"),
+		slog.String("preview_id", batch.PreviewID),
+		slog.String("batch_id", batch.BatchID),
+		slog.Int("imported_count", result.Imported),
+		slog.Int("duplicate_count", result.Duplicates),
+		slog.Int("failure_count", len(result.FailureReport)),
+	)
 	return result, nil
 }
 

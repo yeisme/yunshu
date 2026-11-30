@@ -1,7 +1,8 @@
 import { useState, type ReactNode } from "react";
 import { Building2, ChartLine, ChartNoAxesCombined, HeartPulse, Landmark, Plug, TriangleAlert, Wallet, type LucideIcon } from "lucide-react";
-import { BalanceSheet, type AssetValuation, type HealthMetrics, type Indicator, type Liability } from "@/mygo";
+import { BalanceSheet, type AssetValuation, type HealthMetrics, type Indicator, type Liability, type NetWorthPoint } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { recognizeBrand } from "@/lib/brands";
 import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -9,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { HealthGauge, type Tier } from "@/components/yunshu/HealthGauge";
@@ -19,6 +21,7 @@ import { NetWorthChart } from "@/components/yunshu/charts/NetWorthChart";
 import { AllocationCompare } from "@/components/yunshu/charts/BalanceCharts";
 import { Section } from "@/components/yunshu/Section";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
 
 const CLASS_LABEL: Record<string, string> = { cash: "现金类", fixed_income: "固收", equity: "权益", mixed: "混合", locked: "锁定", self_use: "自用" };
 const SOURCE_LABEL: Record<string, string> = { statement: "对账单", nav: "基金净值", amortized: "摊销余额（不是二手价）", market: "行情", self_estimate: "自估", broker_quote: "中介报价", appraisal: "评估报告" };
@@ -36,6 +39,16 @@ const ASSET_ICON: Record<string, LucideIcon> = {
   self_use: ICONS.asset.selfUse,
 };
 
+const LIAB_ICON: Record<string, LucideIcon> = {
+  credit_card: ICONS.liability.credit_card,
+  bnpl: ICONS.liability.installment,
+  consumer_loan: ICONS.liability.installment,
+  mortgage: ICONS.liability.mortgage,
+  auto_loan: ICONS.liability.car_loan,
+  student_loan: ICONS.liability.student_loan,
+  other: ICONS.liability.other,
+};
+
 /** 窄屏列表行共用的整行按钮样式：≥56px 高、按下有底色反馈（触屏没有 hover）、键盘焦点环 */
 const ROW_BTN =
   "flex min-h-14 w-full items-start gap-3 py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset";
@@ -47,12 +60,17 @@ const ROW_BTN =
  */
 function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
   const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
+  const brandMatch = recognizeBrand(a.name);
   return (
     <li>
       <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`asset-row-${a.asset_id}`}>
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-          <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-        </span>
+        {brandMatch.brand ? (
+          <BrandIcon merchant={a.name} match={brandMatch} size="md" decorative />
+        ) : (
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+            <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        )}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
             <span className="min-w-0 truncate text-sm font-medium">{a.name}</span>
@@ -83,15 +101,20 @@ function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
  * 备注独占最后一行、自然换行——不再被挤进名称下的窄列。
  */
 function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
-  const LiabilityIcon = ICONS.asset.liability;
+  const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
+  const brandMatch = recognizeBrand(l.name);
   const unlinked = l.link_status === "unlinked";
   const apr = l.apr == null ? (l.type === "credit_card" ? "免息" : "实际年化 —") : `实际年化 ${percent(l.apr, 2)}`;
   return (
     <li>
       <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`liability-row-${l.liability_id}`}>
-        <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-          <LiabilityIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-        </span>
+        {brandMatch.brand ? (
+          <BrandIcon merchant={l.name} match={brandMatch} size="md" decorative />
+        ) : (
+          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
+            <LiabilityIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+          </span>
+        )}
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
             <span className="min-w-0 truncate text-sm font-medium">{l.name}</span>
@@ -122,7 +145,9 @@ export default function AssetsLiabilitiesPage() {
   // 窄屏（< md）资产 / 负债清单从表格换成触屏列表，只渲染其中一套 DOM；卡片内边距也收到 16px 给图表与列表让宽
   const isMobile = useIsMobile();
   const cardSize = isMobile ? "sm" : "default";
-  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [drill, setDrill] = useState<{ title: string; subtitle: string; snapshotIndex?: number; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const [highlightedAssetClass, setHighlightedAssetClass] = useState<keyof NetWorthPoint | null>(null);
+  const [checkinOpen, setCheckinOpen] = useState(false);
   if (sheet.loading && !sheet.data) return <div className="grid gap-4" aria-busy="true"><Skeleton className="h-36" /><Skeleton className="h-80" /></div>;
   if (sheet.error || !sheet.data) return <LoadError error={sheet.error} onRetry={sheet.reload} />;
   const s = sheet.data;
@@ -273,7 +298,7 @@ export default function AssetsLiabilitiesPage() {
             </Button>
           }
         >
-          <NetWorthChart points={s.net_worth_series} />
+          <NetWorthChart points={s.net_worth_series} highlightedClass={highlightedAssetClass} />
         </Section>
         <Section
           size={cardSize}
@@ -293,7 +318,11 @@ export default function AssetsLiabilitiesPage() {
             </Button>
           }
         >
-          <AllocationCompare series={s.net_worth_series} />
+          <AllocationCompare
+            series={s.net_worth_series}
+            highlightedClass={highlightedAssetClass}
+            onHoverClass={setHighlightedAssetClass}
+          />
         </Section>
       </div>
       <Section
@@ -309,12 +338,31 @@ export default function AssetsLiabilitiesPage() {
           <HealthGauge title="流动性比例" formula="未划拨现金 ÷ 短期负债" format={(v) => `${v.toFixed(1)} 倍`} green={2} red={1} higherIsBetter max={10} points={gauge("liquidity_ratio")} />
       </Section>
       <ChartDetailSheet open={drill != null} onClose={() => setDrill(null)} title={drill?.title ?? ""} subtitle={drill?.subtitle} evidence={drill?.evidence}>{drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}</ChartDetailSheet>
+      <ValuationCheckinSheet
+        open={checkinOpen}
+        onClose={() => setCheckinOpen(false)}
+        assets={s.assets}
+        asOfDate={s.meta.as_of.slice(0, 10)}
+        onUpdated={() => sheet.reload()}
+      />
       <div className="grid gap-4 xl:grid-cols-2">
         <Section
           size={cardSize}
           title={`资产 · ${s.assets.length} 项`}
           icon={Wallet}
           description={`每一项都带估值来源与时间；过期的标出来，不悄悄当最新 · ${isMobile ? "点一行看估值明细" : "点按或回车看估值明细"}`}
+          action={
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="max-md:h-9"
+              onClick={() => setCheckinOpen(true)}
+              data-testid="balance-checkin-btn"
+            >
+              {staleAssets.length > 0 ? `快速盘点（${staleAssets.length} 项过期）` : "快速盘点"}
+            </Button>
+          }
         >
           {isMobile ? (
             <ul role="list" aria-label="资产清单" data-testid="balance-assets-list" className="flex flex-col divide-y divide-border">
@@ -333,7 +381,10 @@ export default function AssetsLiabilitiesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {s.assets.map((a) => (
+                {s.assets.map((a) => {
+                  const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
+                  const brandMatch = recognizeBrand(a.name);
+                  return (
                   <TableRow
                     key={a.asset_id}
                     tabIndex={0}
@@ -346,7 +397,21 @@ export default function AssetsLiabilitiesPage() {
                     }}
                     className="h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                   >
-                    <TableCell className="max-w-44 font-medium whitespace-normal">{a.name}<div className="text-xs font-normal text-muted-foreground">{a.liquidity}</div></TableCell>
+                    <TableCell className="max-w-44 font-medium whitespace-normal">
+                      <div className="flex items-start gap-2">
+                        {brandMatch.brand ? (
+                          <BrandIcon merchant={a.name} match={brandMatch} size="xs" decorative className="mt-0.5" />
+                        ) : (
+                          <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-muted text-muted-foreground">
+                            <Icon className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          {a.name}
+                          <div className="text-xs font-normal text-muted-foreground">{a.liquidity}</div>
+                        </div>
+                      </div>
+                    </TableCell>
                     <TableCell className="text-muted-foreground">{CLASS_LABEL[a.asset_class] ?? a.asset_class}</TableCell>
                     <TableCell className="text-xs whitespace-normal text-muted-foreground">
                       {SOURCE_LABEL[a.valuation_source] ?? a.valuation_source}
@@ -359,7 +424,8 @@ export default function AssetsLiabilitiesPage() {
                     </TableCell>
                     <TableCell className="text-right"><MoneyCell minor={a.market_value_minor} whole /></TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
               </TableBody>
             </Table>
           )}
@@ -387,7 +453,10 @@ export default function AssetsLiabilitiesPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {s.liabilities.map((l) => (
+                {s.liabilities.map((l) => {
+                  const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
+                  const brandMatch = recognizeBrand(l.name);
+                  return (
                   <TableRow
                     key={l.liability_id}
                     tabIndex={0}
@@ -400,7 +469,21 @@ export default function AssetsLiabilitiesPage() {
                     }}
                     className="h-11 cursor-pointer transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
                   >
-                    <TableCell className="max-w-48 font-medium whitespace-normal">{l.name}<div className="text-xs font-normal text-muted-foreground">{l.note}</div></TableCell>
+                    <TableCell className="max-w-48 font-medium whitespace-normal">
+                      <div className="flex items-start gap-2">
+                        {brandMatch.brand ? (
+                          <BrandIcon merchant={l.name} match={brandMatch} size="xs" decorative className="mt-0.5" />
+                        ) : (
+                          <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-muted text-muted-foreground">
+                            <LiabilityIcon className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          </span>
+                        )}
+                        <div className="min-w-0">
+                          {l.name}
+                          {l.note && <div className="text-xs font-normal text-muted-foreground">{l.note}</div>}
+                        </div>
+                      </div>
+                    </TableCell>
                     <TableCell className="text-muted-foreground">{LIAB_LABEL[l.type] ?? l.type}</TableCell>
                     <TableCell className="num text-right text-muted-foreground">{l.apr == null ? (l.type === "credit_card" ? "免息" : "—") : percent(l.apr, 2)}</TableCell>
                     <TableCell className="text-right">
@@ -414,7 +497,8 @@ export default function AssetsLiabilitiesPage() {
                       )}
                     </TableCell>
                   </TableRow>
-                ))}
+                  );
+                })}
               </TableBody>
             </Table>
           )}

@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -116,4 +117,463 @@ func TestMigrateV1RollbackOnDuplicateExternalReference(t *testing.T) {
 		t.Fatalf("partial schema: %d: %v", n, err)
 	}
 	t.Log("V1_ROLLBACK_OK version=1 entries=2")
+}
+
+// queryPlan returns the EXPLAIN QUERY PLAN detail lines for q.
+func queryPlan(t *testing.T, db *sql.DB, q string, args ...any) []string {
+	t.Helper()
+	rows, err := db.Query("EXPLAIN QUERY PLAN "+q, args...)
+	if err != nil {
+		t.Fatalf("explain %q: %v", q, err)
+	}
+	defer rows.Close()
+	var plan []string
+	for rows.Next() {
+		var id, parent, unused int
+		var detail string
+		if err := rows.Scan(&id, &parent, &unused, &detail); err != nil {
+			t.Fatal(err)
+		}
+		plan = append(plan, detail)
+	}
+	if err := rows.Err(); err != nil {
+		t.Fatal(err)
+	}
+	return plan
+}
+
+func planHas(plan []string, part string) bool {
+	for _, line := range plan {
+		if strings.Contains(line, part) {
+			return true
+		}
+	}
+	return false
+}
+
+// v7HotPaths are the ledger query shapes the v7 indexes exist for. Each must
+// read through its index with no temporary sort.
+var v7HotPaths = []struct {
+	name, query string
+	args        []any
+	index       string
+}{
+	{"category totals", `SELECT category_id, COUNT(CASE WHEN status != 'voided' THEN 1 END), COUNT(CASE WHEN status = 'confirmed' THEN 1 END),
+	        SUM(CASE WHEN status = 'confirmed' THEN CASE WHEN direction = 'refund' THEN -amount_minor ELSE amount_minor END END)
+	   FROM ledger_entries WHERE category_id IS NOT NULL GROUP BY category_id`, nil, "INDEX idx_ledger_category (category_id>?)"},
+	{"one category", `SELECT category_id, COUNT(CASE WHEN status != 'voided' THEN 1 END) FROM ledger_entries WHERE category_id = ? GROUP BY category_id`, []any{"cat_food"}, "INDEX idx_ledger_category (category_id=?)"},
+	{"timeline page", `SELECT entry_id FROM ledger_entries ORDER BY occurred_at_epoch_ms DESC, entry_id DESC LIMIT 50`, nil, "SCAN ledger_entries USING COVERING INDEX idx_ledger_occurred"},
+	{"timeline page with metadata", `SELECT e.entry_id, m.revision, l.locator FROM ledger_entries e JOIN ledger_entry_metadata m USING(entry_id)
+	   LEFT JOIN lineage_records l ON l.lineage_id = e.lineage_id ORDER BY e.occurred_at_epoch_ms DESC, e.entry_id DESC LIMIT ?`, []any{51}, "SCAN e USING INDEX idx_ledger_occurred"},
+}
+
+func assertV7HotPathPlans(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, hp := range v7HotPaths {
+		plan := queryPlan(t, db, hp.query, hp.args...)
+		if !planHas(plan, hp.index) || planHas(plan, "TEMP B-TREE") {
+			t.Fatalf("%s plan = %q, want %q without a temp b-tree", hp.name, plan, hp.index)
+		}
+		t.Logf("PLAN v7 %s: %s", hp.name, strings.Join(plan, " | "))
+	}
+}
+
+func assertV7Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if n := strings.Count(schemaV7+migrationV7, "\nCREATE "); len(v7Objects) != n || n != 15 {
+		t.Fatalf("parsed %d v7 objects %v from %d CREATE statements, want 15", len(v7Objects), v7Objects, n)
+	}
+	for _, name := range v7Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v7 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV7(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v", v, err)
+	}
+	assertV7Objects(t, s)
+	assertV7HotPathPlans(t, s.db)
+	t.Logf("FRESH_V7_OK schema_version=%d v7_objects=%d", schemaVersion, len(v7Objects))
+}
+
+func TestMigrateV6ToV7AddsIndexesAndKeepsWorkflowRows(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for range 5 {
+		if _, err := s.migrateOne(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 6 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name IN ('idx_ledger_category','idx_ledger_occurred')`, 0)
+	for _, hp := range v7HotPaths {
+		t.Logf("PLAN v6 %s: %s", hp.name, strings.Join(queryPlan(t, s.db, hp.query, hp.args...), " | "))
+	}
+	if plan := queryPlan(t, s.db, v7HotPaths[2].query); !planHas(plan, "USE TEMP B-TREE FOR ORDER BY") {
+		t.Fatalf("v6 timeline plan = %q, want a temp b-tree sort", plan)
+	}
+	// A workflow that ran under v6 created its tables lazily and left a row.
+	execSQL(t, s.db, schemaV7)
+	execSQL(t, s.db, `INSERT INTO app_confirmation_tokens VALUES('ctok_v6','sha256:v6','yunshu.ledger.confirm','led_v1',4,'sha256:s','local-owner','cli','2026-11-01T10:00:00+08:00','2026-11-01T10:10:00+08:00',1,NULL,NULL)`)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v7+ migration changed ledger rows")
+	}
+	checkCount(t, s, `SELECT count(*) FROM app_confirmation_tokens WHERE token_id='ctok_v6' AND target_id='led_v1'`, 1)
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV7HotPathPlans(t, s.db)
+	assertV8FXPlan(t, s.db)
+	assertFKClean(t, s.db)
+
+	f := migrationFiles(t, s, 6)
+	if len(f) != 1 {
+		t.Fatalf("v6 checkpoints=%v, want exactly one after two Migrate calls", f)
+	}
+	if err = Verify(f[0]); err != nil {
+		t.Fatal(err)
+	}
+	m, err := readManifest(f[0])
+	if err != nil || m.SchemaVersion != 6 || m.Migration == nil || m.Migration.FromVersion != 6 || m.Migration.ToVersion != 7 || m.RowCounts["app_confirmation_tokens"] != 1 {
+		t.Fatalf("v6 checkpoint manifest=%+v: %v", m, err)
+	}
+	t.Log("V6_TO_V8_OK history=8 workflow_rows_kept=1 checkpoint_v6=1 ledger_hash_unchanged=true")
+}
+
+func assertV8Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v8Objects) != 4 {
+		t.Fatalf("parsed %d v8 objects %v, want 4", len(v8Objects), v8Objects)
+	}
+	for _, name := range v8Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v8 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV8FXPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	plan := queryPlan(t, db, `
+		SELECT snapshot_id FROM fx_rate_snapshot
+		WHERE base_currency = ? AND quote_currency = ? AND rate_timestamp_epoch_ms <= ?
+		ORDER BY rate_timestamp_epoch_ms DESC, rowid DESC LIMIT 1`,
+		"USD", "CNY", int64(1795910400000),
+	)
+	if !planHas(plan, "idx_fx_lookup") || planHas(plan, "TEMP B-TREE") {
+		t.Fatalf("v8 fx lookup plan = %q, want idx_fx_lookup without temp b-tree", plan)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV8(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV7HotPathPlans(t, s.db)
+	assertV8FXPlan(t, s.db)
+}
+
+func TestMigrateV7ToV8InstallsFXSnapshotAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step cleanly up to v7 (v1->2->3->4->5->6->7 = 6 steps).
+	for range 6 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 7 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='fx_rate_snapshot'`, 0)
+	before := fingerprint(t, s)
+
+	if done, err := s.migrateOne(ctx); err != nil || done {
+		t.Fatalf("v7->v8 migrateOne failed: done=%v err=%v", done, err)
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 8 || version != 8 {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v8 migration changed ledger rows")
+	}
+	assertV8Objects(t, s)
+	assertV8FXPlan(t, s.db)
+	assertFKClean(t, s.db)
+	f := migrationFiles(t, s, 7)
+	if len(f) != 1 {
+		t.Fatalf("v7 checkpoints=%v, want 1", f)
+	}
+	if err = Verify(f[0]); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func assertV9Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v9Objects) != 6 {
+		t.Fatalf("parsed %d v9 objects %v, want 6", len(v9Objects), v9Objects)
+	}
+	for _, name := range v9Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v9 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV9CashflowPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	plan := queryPlan(t, db, `
+		SELECT snapshot_id FROM account_balance_snapshot
+		WHERE account_id = ? AND as_of_epoch_ms <= ?
+		ORDER BY as_of_epoch_ms DESC, rowid DESC LIMIT 1`,
+		"acct_1", int64(1795910400000),
+	)
+	if !planHas(plan, "idx_balance_snapshot_account") || planHas(plan, "TEMP B-TREE") {
+		t.Fatalf("v9 balance snapshot plan = %q, want idx_balance_snapshot_account without temp b-tree", plan)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV9(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV9CashflowPlan(t, s.db)
+}
+
+func TestMigrateV8ToV9InstallsCashflowTablesAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v8 (v1->2->3->4->5->6->7->8 = 7 steps).
+	for range 7 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 8 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='account_balance_snapshot'`, 0)
+	before := fingerprint(t, s)
+
+	if done, err := s.migrateOne(ctx); err != nil || done {
+		t.Fatalf("v8->v9 migrateOne failed: done=%v err=%v", done, err)
+	}
+	for range 2 {
+		v, err := readSchemaVersion(s.db)
+		if err != nil || v != 9 {
+			t.Fatalf("v9 version=%d: %v", v, err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 9 || version != 9 {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v9 migration changed ledger rows")
+	}
+	assertV9Objects(t, s)
+	assertV9CashflowPlan(t, s.db)
+	assertFKClean(t, s.db)
+}
+
+func assertV10Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v10Objects) != 12 {
+		t.Fatalf("parsed %d v10 objects %v, want 12", len(v10Objects), v10Objects)
+	}
+	for _, name := range v10Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v10 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV10ReimbursementPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	planItem := queryPlan(t, db, `
+		SELECT claim_id, claimed_minor FROM reimbursement_claim_item
+		WHERE entry_id = ? AND removed_at IS NULL`,
+		"led_v1",
+	)
+	if !planHas(planItem, "idx_reimb_item_entry") {
+		t.Fatalf("v10 item plan = %q, want idx_reimb_item_entry", planItem)
+	}
+	planSettle := queryPlan(t, db, `
+		SELECT settlement_id, settled_minor FROM reimbursement_settlement
+		WHERE claim_id = ?`,
+		"rc_1",
+	)
+	if !planHas(planSettle, "idx_reimb_settlement_claim") {
+		t.Fatalf("v10 settlement plan = %q, want idx_reimb_settlement_claim", planSettle)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV10(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV10Objects(t, s)
+	assertV10ReimbursementPlan(t, s.db)
+}
+
+func TestMigrateV9ToV10InstallsReimbursementTablesAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v9 (v1->2->3->4->5->6->7->8->9 = 8 steps).
+	for range 8 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 9 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='reimbursement_claim'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 10 || version != 10 {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v10 migration changed ledger rows")
+	}
+	assertV10Objects(t, s)
+	assertV10ReimbursementPlan(t, s.db)
+	assertFKClean(t, s.db)
+}
+
+func TestEnsureWorkflowSchemaRunsNoDDLOnV7(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+	// Drop one object the workflow DDL recreates: had EnsureWorkflowSchema run
+	// any of it, the index would be back.
+	execSQL(t, s.db, `DROP INDEX idx_amortization_slices_draft`)
+	const probe = `SELECT count(*) FROM sqlite_schema WHERE name='idx_amortization_slices_draft'`
+	for range 3 {
+		if err := s.WithTx(ctx, func(tx *sql.Tx) error { return EnsureWorkflowSchema(ctx, tx) }); err != nil {
+			t.Fatal(err)
+		}
+	}
+	checkCount(t, s, probe, 0)
+	// Control: replaying the DDL restores it, so the probe does observe DDL.
+	execSQL(t, s.db, schemaV7)
+	checkCount(t, s, probe, 1)
+
+	// A hand-built database without schema_version still gets the tables.
+	db, err := sql.Open("sqlite", filepath.Join(t.TempDir(), "fixture.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	for range 2 {
+		tx, err := db.BeginTx(ctx, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = EnsureWorkflowSchema(ctx, tx); err != nil {
+			t.Fatal(err)
+		}
+		if err = tx.Commit(); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var tables int
+	if err = db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('app_confirmation_tokens','app_workflow_drafts','subscription_lifecycle_events','anomaly_triage_records','amortization_slices')`).Scan(&tables); err != nil || tables != 5 {
+		t.Fatalf("fallback tables=%d: %v", tables, err)
+	}
+	t.Log("WORKFLOW_SCHEMA_FAST_PATH_OK v7_ddl_statements=0 fallback_tables=5")
+}
+
+// Store.Restore copies an older snapshot into the open database in place and
+// does not migrate, so a workflow write on that same handle must not rely on a
+// cached "v7 installed" fact: the per-transaction probe sees v6 and installs.
+func TestEnsureWorkflowSchemaAfterInPlaceRestoreOfV6Backup(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	if err = s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	f := migrationFiles(t, s, 6)
+	if len(f) != 1 {
+		t.Fatalf("v6 checkpoints=%v", f)
+	}
+	if err = s.Restore(f[0]); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 6 {
+		t.Fatalf("restored version=%d: %v", v, err)
+	}
+	const workflowTables = `SELECT count(*) FROM sqlite_schema WHERE type='table' AND name IN ('app_confirmation_tokens','app_workflow_drafts','subscription_lifecycle_events','anomaly_triage_records','amortization_slices')`
+	checkCount(t, s, workflowTables, 0)
+	if err = s.WithTx(ctx, func(tx *sql.Tx) error { return EnsureWorkflowSchema(ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(t, s, workflowTables, 5)
+	if err = s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("re-migrated version=%d: %v", v, err)
+	}
+	assertV7Objects(t, s)
+	t.Log("RESTORE_V6_IN_PLACE_OK probe_fallback_tables=5 remigrated=7")
 }

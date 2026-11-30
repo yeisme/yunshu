@@ -3,8 +3,10 @@ import type { AssetValuation, Liability, Source } from "@/mygo";
 import { ledgerFreshness, liabilityLinks, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
 import { mmdd, timeHM } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { Section } from "@/components/yunshu/Section";
 import { FreshnessBar, FreshnessLegend, ageText, TIER_TEXT } from "@/components/yunshu/FreshnessBar";
+import { recognizeBrand } from "@/lib/brands";
 import { cn } from "@/lib/utils";
 
 const TIER_CLS: Record<string, string> = {
@@ -69,17 +71,22 @@ function FreshList({
         const never = r.tier === "never";
         const when = r.last_at ? (r.last_at.length > 10 ? `${mmdd(r.last_at)} ${timeHM(r.last_at)}` : mmdd(r.last_at)) : null;
         const tierLabel = r.tier_label ?? TIER_TEXT[r.tier];
+        const brandMatch = !never ? recognizeBrand(r.name) : { brand: null, via: "none" as const };
         const rowBody = (
           <>
             <div className="flex min-w-0 items-start gap-2.5">
-              <span
-                className={cn(
-                  "mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg",
-                  never ? "border border-dashed text-muted-foreground" : "bg-muted text-foreground",
-                )}
-              >
-                {never ? <Plug className="size-4" strokeWidth={1.75} aria-hidden /> : <Icon className="size-4" strokeWidth={1.75} aria-hidden />}
-              </span>
+              {brandMatch.brand ? (
+                <BrandIcon merchant={r.name} match={brandMatch} size="md" decorative className="mt-0.5" />
+              ) : (
+                <span
+                  className={cn(
+                    "mt-0.5 grid size-8 shrink-0 place-items-center rounded-lg",
+                    never ? "border border-dashed text-muted-foreground" : "bg-muted text-foreground",
+                  )}
+                >
+                  {never ? <Plug className="size-4" strokeWidth={1.75} aria-hidden /> : <Icon className="size-4" strokeWidth={1.75} aria-hidden />}
+                </span>
+              )}
               <div className="flex min-w-0 flex-col gap-0.5">
                 <span className="truncate text-sm font-medium">{r.name}</span>
                 <span className="num text-xs text-muted-foreground">

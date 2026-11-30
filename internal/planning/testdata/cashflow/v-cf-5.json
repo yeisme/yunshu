@@ -1,0 +1,42 @@
+{
+  "name": "V-CF-5",
+  "description": "90-day multi-month projection with Jan-31 anchor clamping to Feb-28/29 and conservation invariant",
+  "query": {
+    "as_of": "2026-01-31T09:00:00+08:00",
+    "horizon_days": 90,
+    "currency": "CNY"
+  },
+  "source": {
+    "data_scope": "cashflow; dataset=test",
+    "anchors": [
+      {
+        "snapshot_id": "abs_bank",
+        "account_id": "acct_cmb",
+        "as_of": "2026-01-31T08:30:00+08:00",
+        "balance_minor": 800000,
+        "currency": "CNY",
+        "source_ref": "manual:bank",
+        "stale_after_seconds": 86400
+      }
+    ],
+    "recurring": [
+      {
+        "recurring_id": "rcf_rent_31",
+        "kind": "expense",
+        "label": "月末房租",
+        "amount_minor": 200000,
+        "currency": "CNY",
+        "cadence": "monthly",
+        "anchor_date": "2026-01-31",
+        "status": "active"
+      }
+    ],
+    "subscriptions": []
+  },
+  "expected": {
+    "envelope_state": "complete",
+    "safe_state": "observed",
+    "safe_amount_minor": 0,
+    "closing_last_minor": 0
+  }
+}

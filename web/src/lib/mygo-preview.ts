@@ -4,19 +4,63 @@
 import { isMyGo } from "mygo-runtime";
 import { Workspace } from "@/mygo";
 import type {
+  AuditChainReport,
+  AuditEntry,
+  AuditListQuery,
   BalanceSheetScreen,
+  ClassificationRuleApplyRequest,
+  ClassificationRuleApplyResult,
+  ClassificationRuleConflictPeer,
+  ClassificationRulePreviewRequest,
+  ClassificationRulePreviewResult,
+  ClassificationRulePreviewSample,
+  ClassificationRuleSnapshot,
+  ClassificationRuleWriteRequest,
+  ClassificationRuleWriteResult,
+  ClientLogEvent,
+  CashflowDay,
+  CashflowEvent,
   CoordinateInput,
   CreateVentureInput,
+  CSVDetectionResult,
+  DiagnosticsStatus,
   EntriesPage,
+  EnvelopeCashflowResult,
+  EnvelopeReimbursementBasisResult,
   GoalsScreen,
+  ImportDraft,
+  ImportPairSuggestion,
   LinkSubjectInput,
+  ListClassificationRulesQuery,
+  ListReimbursementClaimsPayload,
+  ListReimbursementClaimsQuery,
+  LogEntry,
+  LogFilter,
+  MtdExpense,
+  PendingQueue,
+  PersonalBrief,
+  QuickCaptureDraft,
+  ReimbursementBasisQuery,
+  ReimbursementClaimCreateRequest,
+  ReimbursementClaimSnapshot,
+  ReimbursementItemAddRequest,
+  ReimbursementItemRemoveRequest,
+  ReimbursementSettlementRequest,
+  ReimbursementTransitionRequest,
+  ReimbursementWriteResult,
   ShockInput,
+  StoreBackupRecord,
+  StoreRestoreResult,
+  StoreVerifyResult,
   TodayScreen,
   UpdateVentureInput,
   VentureLinkItem,
   VentureLinkRecord,
+  VentureMonthlyOutput,
+  VentureMonthlyPoint,
   VenturePnL,
   VentureRecord,
+  WorkspaceInfo,
 } from "@/mygo";
 import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
@@ -97,11 +141,164 @@ export async function installPreviewRuntime(): Promise<void> {
       error: null,
     };
   };
-  const ventureState: Record<Dataset, { records: VentureRecord[]; links: VentureLinkRecord[] }> = {
-    real: { records: [], links: [] },
-    demo: { records: [], links: [] },
+  const ventureState: Record<
+    Dataset,
+    { records: VentureRecord[]; links: VentureLinkRecord[]; outputs: Record<string, VentureMonthlyOutput[]> }
+  > = {
+    real: { records: [], links: [], outputs: {} },
+    demo: { records: [], links: [], outputs: {} },
   };
+  const ruleState: Record<Dataset, ClassificationRuleSnapshot[]> = {
+    real: [],
+    demo: [],
+  };
+  const ruleIdempotency: Record<Dataset, Map<string, unknown>> = {
+    real: new Map(),
+    demo: new Map(),
+  };
+  const storeBackupState: Record<Dataset, StoreBackupRecord[]> = {
+    real: [
+      {
+        file: "yunshu-v6-20261128T093000.db",
+        path: "/Users/demo/Library/Application Support/Yunshu/backups/yunshu-v6-20261128T093000.db",
+        created_at: "2026-11-28T09:30:00+08:00",
+        bytes: 196608,
+        schema_version: 6,
+        sha256: "7f4e9c2b1a8d0e5f6c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5",
+        app_version: "0.1.0",
+        kind: "manual",
+        row_counts: {
+          ledger_entries: 42,
+          ledger_accounts: 4,
+          classification_rule: 6,
+          audit_events: 48,
+        },
+        audit_head_hash: "sha256:9d8c7b6a5f4e3d2c1b0a",
+      },
+      {
+        file: "yunshu-v5-20261120T141500.db",
+        path: "/Users/demo/Library/Application Support/Yunshu/backups/yunshu-v5-20261120T141500.db",
+        created_at: "2026-11-20T14:15:00+08:00",
+        bytes: 184320,
+        schema_version: 5,
+        sha256: "3a2b1c0d9e8f7a6b5c4d3e2f1a0b9c8d7e6f5a4b3c2d1e0f9a8b7c6d5e4f3a2b",
+        app_version: "0.1.0",
+        kind: "migration",
+        row_counts: {
+          ledger_entries: 35,
+          ledger_accounts: 4,
+          audit_events: 39,
+        },
+        audit_head_hash: "sha256:4a3b2c1d0e9f8a7b6c5d",
+      },
+    ],
+    demo: [
+      {
+        file: "yunshu-v6-20261130T080000.db",
+        path: "/preview/demo/backups/yunshu-v6-20261130T080000.db",
+        created_at: "2026-11-30T08:00:00+08:00",
+        bytes: 311296,
+        schema_version: 6,
+        sha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
+        app_version: "0.1.0",
+        kind: "manual",
+        row_counts: {
+          ledger_entries: 477,
+          ledger_accounts: 5,
+          audit_events: 12,
+        },
+        audit_head_hash: "sha256:chain_0",
+      },
+    ],
+  };
+  const PREVIEW_CATEGORY_NAMES: Record<string, string> = {
+    cat_housing: "居住",
+    cat_food: "餐饮",
+    cat_transport: "交通",
+    cat_subscription: "订阅",
+    cat_cloud: "云服务",
+    cat_software: "软件",
+    cat_shopping: "购物",
+    cat_health: "健康",
+    cat_family: "家庭",
+    cat_other: "其他",
+  };
+  const VALID_MATCHERS = new Set(["merchant_exact", "merchant_contains", "source_exact"]);
+  const normalizeMatcherValue = (matcherType: string, raw: string): string => {
+    const nfkc = String(raw ?? "").normalize("NFKC").trim();
+    if (matcherType === "merchant_exact" || matcherType === "merchant_contains") {
+      return nfkc.split(/\s+/).filter(Boolean).join(" ");
+    }
+    return nfkc;
+  };
+  const normalizeMerchantFold = (raw: string | null | undefined): string =>
+    String(raw ?? "").normalize("NFKC").toLowerCase().trim().split(/\s+/).filter(Boolean).join(" ");
+  const matcherSpecificity = (matcherType: string): number =>
+    matcherType === "merchant_exact" ? 0 : matcherType === "source_exact" ? 1 : matcherType === "merchant_contains" ? 2 : 99;
+  const ruleMatchesRow = (rule: ClassificationRuleSnapshot, merchant: string | null | undefined, sourceId: string): boolean => {
+    if (rule.matcher_type === "merchant_exact") {
+      const m = normalizeMerchantFold(merchant);
+      const v = normalizeMerchantFold(rule.matcher_value);
+      return Boolean(m && v && m === v);
+    }
+    if (rule.matcher_type === "merchant_contains") {
+      const m = normalizeMerchantFold(merchant);
+      const v = normalizeMerchantFold(rule.matcher_value);
+      return Boolean(m && v && m.includes(v));
+    }
+    if (rule.matcher_type === "source_exact") {
+      const s = sourceId.normalize("NFKC").trim();
+      const v = rule.matcher_value.normalize("NFKC").trim();
+      return Boolean(s && v && s === v);
+    }
+    return false;
+  };
+  const matchPreviewRules = (
+    rules: ClassificationRuleSnapshot[],
+    merchant: string | null | undefined,
+    sourceId: string,
+  ): { matched: boolean; conflict: boolean; rule?: ClassificationRuleSnapshot; conflict_rule_ids: string[] } => {
+    const matched = rules
+      .filter((r) => r.enabled && ruleMatchesRow(r, merchant, sourceId))
+      .sort((a, b) => {
+        if (a.priority !== b.priority) return a.priority - b.priority;
+        const sa = matcherSpecificity(a.matcher_type);
+        const sb = matcherSpecificity(b.matcher_type);
+        if (sa !== sb) return sa - sb;
+        if (a.created_at !== b.created_at) return a.created_at.localeCompare(b.created_at);
+        return a.rule_id.localeCompare(b.rule_id);
+      });
+    if (matched.length === 0) return { matched: false, conflict: false, conflict_rule_ids: [] };
+    const topPriority = matched[0]!.priority;
+    const topSpec = matcherSpecificity(matched[0]!.matcher_type);
+    const topTier = matched.filter((r) => r.priority === topPriority && matcherSpecificity(r.matcher_type) === topSpec);
+    const cats = new Set(topTier.map((r) => r.category_id));
+    if (cats.size > 1) {
+      return { matched: false, conflict: true, conflict_rule_ids: topTier.map((r) => r.rule_id) };
+    }
+    return { matched: true, conflict: false, rule: matched[0], conflict_rule_ids: [] };
+  };
+  const sortRules = (list: ClassificationRuleSnapshot[]): ClassificationRuleSnapshot[] =>
+    [...list].sort((a, b) => {
+      if (a.enabled !== b.enabled) return a.enabled ? -1 : 1;
+      if (a.priority !== b.priority) return a.priority - b.priority;
+      const sa = matcherSpecificity(a.matcher_type);
+      const sb = matcherSpecificity(b.matcher_type);
+      if (sa !== sb) return sa - sb;
+      if (a.created_at !== b.created_at) return a.created_at.localeCompare(b.created_at);
+      return a.rule_id.localeCompare(b.rule_id);
+    });
   let previewSeq = 100;
+  let previewLogLevel = "INFO";
+  const previewLogs: LogEntry[] = [
+    {
+      ts: "2026-11-30T08:00:00+08:00",
+      level: "INFO",
+      component: "runtime",
+      event: "preview_ready",
+      msg: "浏览器预览运行时已挂载（回放 Go 快照）",
+    },
+  ];
 
   const computePreviewVenturePnL = (
     v: VentureRecord,
@@ -403,6 +600,1053 @@ export async function installPreviewRuntime(): Promise<void> {
         venture_count: items.length,
         items,
       };
+    },
+    "Audit.ListEvents": ([query]) => {
+      const q = (query ?? {}) as AuditListQuery;
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const sampleRows = (entriesPage?.rows ?? []).slice(0, 12);
+      const demoEvents: AuditEntry[] = sampleRows.map((r, idx) => ({
+        audit_id: `aud_prev_${String(sampleRows.length - idx).padStart(4, "0")}`,
+        trace_id: `trace_prev_${r.entry_id}`,
+        actor_id: "local-user",
+        actor_type: "user",
+        entrypoint: idx % 4 === 1 ? "import" : "webview",
+        action: r.status === "confirmed" ? "entry.confirm" : r.status === "excluded" ? "entry.void" : "entry.record",
+        permission_used: r.status === "confirmed" ? "C" : "D",
+        resource_refs: [r.entry_id],
+        evidence_refs: r.source_ref_count > 0 ? [`src_${r.entry_id.slice(-6)}`] : [],
+        expected_revision: Math.max(1, r.revision),
+        before_hash: `sha256:prev_${r.entry_id.slice(-8)}`,
+        after_hash: `sha256:next_${r.entry_id.slice(-8)}`,
+        prev_event_hash: idx === sampleRows.length - 1 ? "" : `sha256:chain_${idx + 1}`,
+        event_hash: `sha256:chain_${idx}`,
+        occurred_at: r.occurred_at,
+      }));
+      const ep = (q.entrypoint ?? "").trim().toLowerCase();
+      const ap = (q.action_prefix ?? "").trim().toLowerCase();
+      const kw = (q.keyword ?? "").trim().toLowerCase();
+      const filtered = demoEvents.filter((ev) => {
+        if (ep && ep !== "all" && ev.entrypoint.toLowerCase() !== ep) return false;
+        if (ap && ap !== "all" && !ev.action.toLowerCase().startsWith(ap)) return false;
+        if (kw && !`${ev.audit_id} ${ev.trace_id} ${ev.action} ${ev.resource_refs.join(" ")}`.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const limit = q.limit && q.limit > 0 ? q.limit : 50;
+      return { items: filtered.slice(0, limit), total: filtered.length };
+    },
+    "Audit.VerifyChain": () => {
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const count = Math.min(12, entriesPage?.rows?.length ?? 0);
+      const report: AuditChainReport = {
+        valid: true,
+        count,
+        head_hash: count > 0 ? "sha256:chain_0" : "",
+      };
+      return report;
+    },
+    "Diagnostics.GetStatus": () => {
+      const st: DiagnosticsStatus = {
+        level: previewLogLevel,
+        log_file_path: "浏览器预览 · 未挂载本地文件系统",
+        log_file_size: 0,
+        ring_count: previewLogs.length,
+        platform: "browser/preview",
+        go_version: "preview",
+      };
+      return st;
+    },
+    "Diagnostics.SetLogLevel": ([lvl]) => {
+      const normalized = String(lvl ?? "INFO").toUpperCase();
+      if (["DEBUG", "INFO", "WARN", "ERROR"].includes(normalized)) {
+        previewLogLevel = normalized;
+      }
+      return handlers["Diagnostics.GetStatus"]!([]);
+    },
+    "Diagnostics.ListLogs": ([filter]) => {
+      const f = (filter ?? {}) as LogFilter;
+      const lvl = (f.level ?? "").toUpperCase();
+      const comp = (f.component ?? "").toLowerCase();
+      const kw = (f.keyword ?? "").toLowerCase();
+      const matched = previewLogs.filter((it) => {
+        if (lvl && lvl !== "ALL" && it.level !== lvl) return false;
+        if (comp && comp !== "all" && it.component.toLowerCase() !== comp) return false;
+        if (kw && !`${it.msg} ${it.event} ${it.component} ${it.error_code ?? ""}`.toLowerCase().includes(kw)) return false;
+        return true;
+      });
+      const limit = f.limit && f.limit > 0 ? f.limit : 200;
+      return { items: matched.slice(0, limit), total: matched.length };
+    },
+    "Diagnostics.LogClientEvent": ([evt]) => {
+      const e = (evt ?? {}) as ClientLogEvent;
+      previewLogs.unshift({
+        ts: new Date().toISOString(),
+        level: (e.level || "ERROR").toUpperCase(),
+        component: e.component || "ui",
+        event: e.event || "client_event",
+        msg: e.msg || "",
+        error_code: e.error_code,
+        attrs: e.attrs,
+      });
+      if (previewLogs.length > 200) previewLogs.length = 200;
+      return null;
+    },
+    "Diagnostics.ExportBundle": () => ({
+      exported_at: new Date().toISOString(),
+      dataset,
+      status: handlers["Diagnostics.GetStatus"]!([]),
+      audit_chain: handlers["Audit.VerifyChain"]!([]),
+      entry_count: (snap[dataset]["Ledger.Entries"] as EntriesPage | undefined)?.rows?.length ?? 0,
+      logs: previewLogs.slice(0, 50),
+    }),
+    "Workspace.PersonalBrief": () => {
+      const wsInfo = (visualInfo ?? snap[dataset]["Workspace.Info"]) as WorkspaceInfo;
+      const todayEnv = todayEnvelope() as { warnings?: string[]; refs?: string[] };
+      const todayScreen = snap[dataset]["Ledger.Today"] as TodayScreen;
+      const legacy = snap[dataset]["Ledger.Today"] as LegacyToday;
+      const mtd = legacy.data.mtd as MtdExpense;
+      const pending = legacy.data.pending as PendingQueue | undefined;
+      const pendingCount = pending?.count ?? 0;
+      const warnings = visual ? [] : [...(todayEnv.warnings ?? [])];
+      const topAttention: string[] = [];
+      if (!visual) {
+        if (pendingCount > 0) {
+          topAttention.push(`${pendingCount} 笔待确认账目等待核对（不计入统计）`);
+        }
+        const staleCount = ((snap["BalanceSheet.Snapshot"] as BalanceSheetScreen | undefined)?.assets ?? [])
+          .filter((a) => a.valuation_status === "stale").length;
+        if (staleCount > 0 && dataset === "demo") {
+          topAttention.push(`${staleCount} 项资产估值已过期，建议盘点更新`);
+        }
+      }
+      const brief: PersonalBrief = {
+        workspace: wsInfo,
+        today: todayScreen,
+        confirmed_spend: mtd,
+        pending_count: pendingCount,
+        top_attention: topAttention,
+        warnings,
+        refs: [...(todayEnv.refs ?? [])],
+        formula: "agg-v1",
+        data_scope: wsInfo.dataset,
+      };
+      return brief;
+    },
+    "Importer.DetectCSV": ([rawContent]) => {
+      const text = String(rawContent ?? "").replace(/^\uFEFF/, "");
+      const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
+      const emptyMap = {
+        date: "",
+        amount: "",
+        merchant: "",
+        note: "",
+        currency: "",
+        direction: "",
+        status: "",
+        account: "",
+        external_ref: "",
+      };
+      let headerIdx = -1;
+      let template = "generic";
+      let label = "通用 CSV 账单";
+      let confidence = 0.4;
+      let preambleHint = "";
+      for (let i = 0; i < Math.min(lines.length, 40); i++) {
+        const line = (lines[i] ?? "").trim();
+        if (!line) continue;
+        const lower = line.normalize("NFKC").toLowerCase();
+        if (!preambleHint) {
+          if (lower.includes("中国工商银行") || lower.includes("工商银行") || lower.includes("icbc")) preambleHint = "icbc";
+          else if (lower.includes("中国建设银行") || lower.includes("建设银行") || lower.includes("龙卡") || lower.includes("ccb")) preambleHint = "ccb";
+          else if (lower.includes("招商银行") || lower.includes("一卡通") || lower.includes("cmb")) preambleHint = "cmb";
+          else if (lower.includes("中国银行") || lower.includes("长城信用卡") || /\bboc\b/.test(lower)) preambleHint = "boc";
+        }
+        const cols = line.split(",").map((c) => c.normalize("NFKC").trim().replace(/^"|"$/g, ""));
+        if (cols.length < 3) continue;
+        const hasDate = cols.some((c) => ["交易日期", "交易时间", "记账日期", "记账日", "交易日"].some((k) => c.includes(k)));
+        const hasAmt = cols.some((c) => !c.includes("余额") && (c.includes("金额") || c.includes("支出") || c.includes("收入")));
+        const hasDesc = cols.some((c) => ["摘要", "交易对方", "对方户名", "对方账户", "对方账号", "交易场所", "交易描述", "商户"].some((k) => c.includes(k)));
+        if (line.includes("交易时间") && line.includes("交易对方") && (line.includes("金额(元)") || line.includes("支付方式"))) {
+          headerIdx = i;
+          template = "wechat";
+          label = "微信支付账单";
+          confidence = 0.98;
+          break;
+        }
+        if (line.includes("交易时间") && line.includes("交易分类") && line.includes("交易对方")) {
+          headerIdx = i;
+          template = "alipay";
+          label = "支付宝交易流水";
+          confidence = 0.98;
+          break;
+        }
+        if (hasDate && (
+          (cols.some((c) => c.includes("交易场所")) && cols.some((c) => c.includes("摘要"))) ||
+          (cols.some((c) => c.includes("交易金额(收入)") || c.includes("记账金额(收入)")) && cols.some((c) => c.includes("交易金额(支出)") || c.includes("记账金额(支出)"))) ||
+          (preambleHint === "icbc" && hasAmt && hasDesc)
+        )) {
+          headerIdx = i;
+          template = "icbc";
+          label = "中国工商银行账单";
+          confidence = 0.96;
+          break;
+        }
+        if (hasDate && (
+          cols.some((c) => c.includes("交易地点/附言") || c.includes("对方账号与户名")) ||
+          (cols.includes("币别") && cols.includes("钞汇") && hasAmt) ||
+          (preambleHint === "ccb" && hasAmt && hasDesc)
+        )) {
+          headerIdx = i;
+          template = "ccb";
+          label = "中国建设银行账单";
+          confidence = 0.96;
+          break;
+        }
+        if (hasDate && (
+          cols.some((c) => c.includes("业务摘要") || c.includes("对方账户名称") || c.includes("交易渠道/场所")) ||
+          (cols.includes("收入金额") && cols.includes("支出金额") && cols.includes("余额")) ||
+          (preambleHint === "boc" && hasAmt && hasDesc)
+        )) {
+          headerIdx = i;
+          template = "boc";
+          label = "中国银行账单";
+          confidence = 0.96;
+          break;
+        }
+        if (((line.includes("记账日期") || line.includes("交易日") || line.includes("记账日")) && (line.includes("交易摘要") || line.includes("交易描述"))) || (preambleHint === "cmb" && hasDate && hasAmt && hasDesc)) {
+          headerIdx = i;
+          template = "cmb";
+          label = "招商银行账单";
+          confidence = 0.95;
+          break;
+        }
+      }
+      if (headerIdx < 0) {
+        headerIdx = lines.findIndex((l) => l.trim().includes(","));
+        if (headerIdx < 0) headerIdx = 0;
+      }
+      const headerLine = lines[headerIdx] ?? "";
+      const cols = headerLine.split(",").map((c) => c.normalize("NFKC").trim().replace(/^"|"$/g, ""));
+      const usedCols = new Set<string>();
+      const pick = (exclude: string[], ...aliases: string[]) => {
+        for (const a of aliases) {
+          const exact = cols.find((c) => c && !usedCols.has(c) && !exclude.some((ex) => c.includes(ex)) && c.toLowerCase() === a.toLowerCase());
+          if (exact) {
+            usedCols.add(exact);
+            return exact;
+          }
+          const partial = cols.find((c) => c && !usedCols.has(c) && !exclude.some((ex) => c.includes(ex)) && c.toLowerCase().includes(a.toLowerCase()));
+          if (partial) {
+            usedCols.add(partial);
+            return partial;
+          }
+        }
+        return "";
+      };
+      const suggested_mapping = {
+        ...emptyMap,
+        date: pick([], "交易日期", "交易时间", "交易日", "记账日期", "记账日", "日期", "date", "时间"),
+        amount: pick(["余额", "收入"], "金额(元)", "人民币金额", "交易金额(支出)", "记账金额(支出)", "交易金额", "记账金额", "支出金额", "金额", "amount", "支出"),
+        merchant: pick(["卡号", "余额"], "交易对方", "对方账户名称", "对方账号与户名", "对方户名", "商户名称", "商户", "merchant", "交易描述", "交易场所", "交易摘要", "业务摘要", "摘要"),
+        direction: pick([], "收/支", "借/贷", "方向", "direction", "交易类型"),
+        currency: pick([], "交易币种", "记账币种", "币种", "币别", "currency"),
+        account: pick(["余额", "对方"], "支付方式", "收/付款方式", "卡号末四位", "卡号后四位", "交易卡号", "账户", "卡号", "account"),
+        external_ref: pick([], "交易单号", "交易订单号", "交易流水号", "流水号", "external_ref"),
+        status: pick([], "当前状态", "交易状态", "状态", "status"),
+        note: pick([], "商品说明", "商品", "交易地点/附言", "附言", "备注", "说明", "交易渠道/场所", "交易场所", "交易摘要", "业务摘要", "摘要", "note"),
+      };
+      const cleaned_csv = lines.slice(headerIdx).join("\n");
+      const res: CSVDetectionResult = {
+        template,
+        label,
+        confidence,
+        header_row_index: headerIdx,
+        skipped_lines: headerIdx,
+        suggested_mapping,
+        cleaned_csv,
+      };
+      return res;
+    },
+    "Importer.SuggestPairs": ([rawDrafts]) => {
+      const drafts = Array.isArray(rawDrafts) ? (rawDrafts as ImportDraft[]) : [];
+      const suggestions: ImportPairSuggestion[] = [];
+      const used = new Set<number>();
+      for (let i = 0; i < drafts.length; i++) {
+        if (used.has(i)) continue;
+        const a = drafts[i]!;
+        for (let j = i + 1; j < drafts.length; j++) {
+          if (used.has(j)) continue;
+          const b = drafts[j]!;
+          if (a.entry.amount_minor !== b.entry.amount_minor || a.entry.amount_minor <= 0) continue;
+          const da = Date.parse(a.entry.business_date + "T00:00:00Z");
+          const db = Date.parse(b.entry.business_date + "T00:00:00Z");
+          if (Number.isFinite(da) && Number.isFinite(db) && Math.abs(da - db) > 2 * 86400000) continue;
+          const dirA = a.entry.direction;
+          const dirB = b.entry.direction;
+          const isRefundPair =
+            ((dirA === "expense" && (dirB === "refund" || dirB === "income")) ||
+              (dirB === "expense" && (dirA === "refund" || dirA === "income"))) &&
+            Boolean(a.entry.merchant_name) &&
+            a.entry.merchant_name === b.entry.merchant_name;
+          const isTransferPair =
+            (dirA === "transfer" && dirB === "transfer") ||
+            (dirA === "expense" && dirB === "income") ||
+            (dirA === "income" && dirB === "expense");
+          if (!isRefundPair && !isTransferPair) continue;
+          used.add(i);
+          used.add(j);
+          suggestions.push({
+            kind: isRefundPair ? "refund_pair" : "internal_transfer",
+            first_row: a.row,
+            second_row: b.row,
+            amount_minor: a.entry.amount_minor,
+            merchant: a.entry.merchant_name ?? b.entry.merchant_name ?? "未知商户",
+            reason: isRefundPair
+              ? `同商户同金额支出与退款（第 ${a.row} 行 ↔ 第 ${b.row} 行），建议核对后抵消`
+              : `两天内等额双向流水（第 ${a.row} 行 ↔ 第 ${b.row} 行），疑似账户间内部转账`,
+          });
+          break;
+        }
+      }
+      return suggestions;
+    },
+    "BalanceSheet.RecordValuation": ([assetId, marketValueMinor, valuationAt, source]) => {
+      const bs = snap["BalanceSheet.Snapshot"] as BalanceSheetScreen;
+      const targetId = String(assetId);
+      const nextVal = Math.max(0, Math.round(Number(marketValueMinor) || 0));
+      const nextDate = String(valuationAt || new Date().toISOString().slice(0, 10));
+      const nextSource = String(source || "manual_checkin");
+      let updatedAsset = bs.assets[0];
+      bs.assets = bs.assets.map((a) => {
+        if (a.asset_id !== targetId) return a;
+        updatedAsset = {
+          ...a,
+          market_value_minor: nextVal,
+          valuation_at: nextDate,
+          valuation_source: nextSource,
+          valuation_status: "fresh",
+          stale_days: 0,
+        };
+        return updatedAsset;
+      });
+      return updatedAsset;
+    },
+    "Ventures.ListMonthlyOutputs": ([ventureId]) => {
+      return ventureState[dataset].outputs[String(ventureId)] ?? [];
+    },
+    "Ventures.SetMonthlyOutput": ([ventureId, month, outputCount, unitLabel, note]) => {
+      const vid = String(ventureId);
+      const m = String(month);
+      const list = [...(ventureState[dataset].outputs[vid] ?? [])];
+      const rec: VentureMonthlyOutput = {
+        venture_id: vid,
+        month: m,
+        output_count: Math.max(0, Math.floor(Number(outputCount) || 0)),
+        unit_label: String(unitLabel || "期"),
+        note: note ? String(note) : null,
+        updated_at: new Date().toISOString(),
+      };
+      const idx = list.findIndex((item) => item.month === m);
+      if (idx >= 0) list[idx] = rec;
+      else list.push(rec);
+      list.sort((a, b) => a.month.localeCompare(b.month));
+      ventureState[dataset].outputs[vid] = list;
+      return rec;
+    },
+    "Ventures.VentureMonthlyPnL": ([ventureId, monthsRaw, anchorMonthRaw]) => {
+      const vid = String(ventureId);
+      const v = ventureState[dataset].records.find((x) => x.venture_id === vid);
+      if (!v) return [];
+      const count = Math.max(1, Math.min(24, Number(monthsRaw) || 6));
+      const anchor = String(anchorMonthRaw || "2026-11");
+      const [ay, am] = anchor.split("-").map(Number);
+      const outputs = ventureState[dataset].outputs[vid] ?? [];
+      const outputByMonth = new Map(outputs.map((o) => [o.month, o]));
+      let cumNet = 0;
+      const series: VentureMonthlyPoint[] = [];
+      for (let i = count - 1; i >= 0; i--) {
+        const dt = new Date(Date.UTC(ay || 2026, (am || 11) - 1 - i, 1));
+        const m = `${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`;
+        const lastDay = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth() + 1, 0)).getUTCDate();
+        const from = `${m}-01`;
+        const to = `${m}-${String(lastDay).padStart(2, "0")}`;
+        const outRec = outputByMonth.get(m);
+        const outCount = outRec?.output_count ?? 0;
+        const p = computePreviewVenturePnL(v, from, to, outCount);
+        cumNet += p.net_minor;
+        series.push({
+          month: m,
+          revenue_minor: p.revenue_minor,
+          cost_minor: p.cost_minor,
+          net_minor: p.net_minor,
+          cumulative_net_minor: cumNet,
+          output_count: outCount,
+          unit_label: outRec?.unit_label ?? "期",
+          cost_per_output_minor: p.unit_cost_minor ?? null,
+        });
+      }
+      return series;
+    },
+    "Rules.ListRules": ([rawQuery]) => {
+      const q = (rawQuery ?? {}) as ListClassificationRulesQuery;
+      const mt = (q.matcher_type ?? "").trim();
+      if (mt && mt !== "all" && !VALID_MATCHERS.has(mt)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${mt}`);
+      }
+      const cid = (q.category_id ?? "").trim();
+      const filtered = sortRules(ruleState[dataset]).filter((r) => {
+        if (!q.include_disabled && !r.enabled) return false;
+        if (mt && mt !== "all" && r.matcher_type !== mt) return false;
+        if (cid && r.category_id !== cid) return false;
+        return true;
+      });
+      const limit = q.limit && q.limit > 0 ? q.limit : 200;
+      return { items: filtered.slice(0, limit), total: filtered.length };
+    },
+    "Rules.CreateRule": ([rawReq]) => {
+      const req = (rawReq ?? {}) as ClassificationRuleWriteRequest;
+      const key = (req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: idempotency_key 必填");
+      const cacheKey = `create:${key}`;
+      const cached = ruleIdempotency[dataset].get(cacheKey) as ClassificationRuleWriteResult | undefined;
+      if (cached) return { ...cached, idempotent_replay: true };
+
+      const matcherType = (req.matcher_type ?? "").trim();
+      if (!VALID_MATCHERS.has(matcherType)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${matcherType}`);
+      }
+      const matcherValue = normalizeMatcherValue(matcherType, req.matcher_value ?? "");
+      if (!matcherValue) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: matcher_value 不能为空");
+      }
+      const categoryId = (req.category_id ?? "").trim();
+      if (!categoryId) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: category_id 必填");
+      }
+      const priority = req.priority ?? 100;
+      if (priority < 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: priority 不能为负数");
+      }
+      const now = new Date().toISOString();
+      const seq = ++previewSeq;
+      const ruleId = `rule_prev_${seq}`;
+      const snap: ClassificationRuleSnapshot = {
+        rule_id: ruleId,
+        matcher_type: matcherType,
+        matcher_value: matcherValue,
+        category_id: categoryId,
+        category_name: PREVIEW_CATEGORY_NAMES[categoryId] ?? categoryId,
+        category_kind: "expense",
+        priority,
+        enabled: req.enabled ?? true,
+        confirmed_count: 0,
+        created_by: req.created_by === "system" ? "system" : "user",
+        revision: 1,
+        created_at: now,
+        updated_at: now,
+      };
+      ruleState[dataset].push(snap);
+      const res: ClassificationRuleWriteResult = {
+        rule_id: ruleId,
+        revision: 1,
+        audit_id: `aud_prev_rule_${seq}`,
+        after_hash: `sha256:prev_rule_${seq}`,
+        event_hash: `sha256:prev_ev_${seq}`,
+        change_id: `chg_prev_rule_${seq}`,
+        change_seq: seq,
+        occurred_at: now,
+        idempotent_replay: false,
+        rule: snap,
+      };
+      ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
+    },
+    "Rules.UpdateRule": ([rawRuleId, rawReq]) => {
+      const ruleId = String(rawRuleId ?? "").trim();
+      const req = (rawReq ?? {}) as ClassificationRuleWriteRequest;
+      const key = (req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: idempotency_key 必填");
+      const cacheKey = `update:${ruleId}:${key}`;
+      const cached = ruleIdempotency[dataset].get(cacheKey) as ClassificationRuleWriteResult | undefined;
+      if (cached) return { ...cached, idempotent_replay: true };
+
+      if (!req.expected_revision || req.expected_revision <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: expected_revision 必须为正整数");
+      }
+      const idx = ruleState[dataset].findIndex((r) => r.rule_id === ruleId);
+      const cur = idx >= 0 ? ruleState[dataset][idx] : undefined;
+      if (!cur) throw new Error(`YUNSHU_NOT_FOUND: 找不到归类规则 ${ruleId}`);
+      if (cur.revision !== req.expected_revision) {
+        throw new Error(`YUNSHU_REVISION_CONFLICT: 期望 revision=${req.expected_revision}，当前 revision=${cur.revision}`);
+      }
+      const nextType = (req.matcher_type ?? "").trim() || cur.matcher_type;
+      if (!VALID_MATCHERS.has(nextType)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${nextType}`);
+      }
+      const nextValue = normalizeMatcherValue(nextType, req.matcher_value ?? cur.matcher_value);
+      if (!nextValue) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: matcher_value 不能为空");
+      }
+      const nextCat = (req.category_id ?? "").trim() || cur.category_id;
+      const nextPriority = req.priority ?? cur.priority;
+      if (nextPriority < 0) throw new Error("YUNSHU_INVALID_ARGUMENT: priority 不能为负数");
+      const now = new Date().toISOString();
+      const next: ClassificationRuleSnapshot = {
+        ...cur,
+        matcher_type: nextType,
+        matcher_value: nextValue,
+        category_id: nextCat,
+        category_name: PREVIEW_CATEGORY_NAMES[nextCat] ?? nextCat,
+        priority: nextPriority,
+        enabled: req.enabled ?? cur.enabled,
+        revision: cur.revision + 1,
+        updated_at: now,
+      };
+      ruleState[dataset][idx] = next;
+      const seq = ++previewSeq;
+      const res: ClassificationRuleWriteResult = {
+        rule_id: ruleId,
+        revision: next.revision,
+        audit_id: `aud_prev_rule_${seq}`,
+        before_hash: `sha256:prev_rule_before_${seq}`,
+        after_hash: `sha256:prev_rule_${seq}`,
+        event_hash: `sha256:prev_ev_${seq}`,
+        change_id: `chg_prev_rule_${seq}`,
+        change_seq: seq,
+        occurred_at: now,
+        idempotent_replay: false,
+        rule: next,
+      };
+      ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
+    },
+    "Rules.PreviewRule": ([rawReq]) => {
+      const req = (rawReq ?? {}) as ClassificationRulePreviewRequest;
+      const ruleId = (req.rule_id ?? "").trim();
+      const existing = ruleId ? ruleState[dataset].find((r) => r.rule_id === ruleId) : undefined;
+      if (ruleId && !existing) {
+        throw new Error(`YUNSHU_NOT_FOUND: 找不到归类规则 ${ruleId}`);
+      }
+      const matcherType = (req.matcher_type ?? "").trim() || existing?.matcher_type || "";
+      if (!VALID_MATCHERS.has(matcherType)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的匹配类型 matcher_type: ${matcherType}`);
+      }
+      const matcherValue = normalizeMatcherValue(matcherType, req.matcher_value ?? existing?.matcher_value ?? "");
+      if (!matcherValue) throw new Error("YUNSHU_INVALID_ARGUMENT: matcher_value 不能为空");
+      const categoryId = (req.category_id ?? "").trim() || existing?.category_id || "";
+      if (!categoryId) throw new Error("YUNSHU_INVALID_ARGUMENT: category_id 必填");
+      const priority = req.priority ?? existing?.priority ?? 100;
+      if (priority < 0) throw new Error("YUNSHU_INVALID_ARGUMENT: priority 不能为负数");
+
+      const candidate: ClassificationRuleSnapshot = {
+        rule_id: ruleId || "rule_preview_draft",
+        matcher_type: matcherType,
+        matcher_value: matcherValue,
+        category_id: categoryId,
+        category_name: PREVIEW_CATEGORY_NAMES[categoryId] ?? categoryId,
+        category_kind: "expense",
+        priority,
+        enabled: true,
+        confirmed_count: existing?.confirmed_count ?? 0,
+        created_by: existing?.created_by ?? "user",
+        revision: existing?.revision ?? 1,
+        created_at: existing?.created_at ?? new Date().toISOString(),
+        updated_at: new Date().toISOString(),
+      };
+      const evalRules = ruleState[dataset]
+        .filter((r) => r.enabled && r.rule_id !== candidate.rule_id)
+        .concat([candidate]);
+      const conflictPeerIds = new Set<string>();
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const rows = entriesPage?.rows ?? [];
+      let matchedTotal = 0;
+      let pendingRewrite = 0;
+      let conflictEntryCount = 0;
+      const samples: ClassificationRulePreviewSample[] = [];
+      for (const row of rows) {
+        const sourceId = `src_${dataset}`;
+        if (!ruleMatchesRow(candidate, row.merchant_name, sourceId)) continue;
+        matchedTotal += 1;
+        const m = matchPreviewRules(evalRules, row.merchant_name, sourceId);
+        if (m.conflict) {
+          conflictEntryCount += 1;
+          for (const cid of m.conflict_rule_ids) {
+            if (cid !== candidate.rule_id) conflictPeerIds.add(cid);
+          }
+        }
+        const uncategorized = !row.category_id || row.category_id === "uncategorized";
+        const eligible = row.status !== "excluded" && (row.status === "pending" || uncategorized) && row.category_id !== candidate.category_id;
+        const willRewrite = eligible && !m.conflict && m.matched && m.rule?.rule_id === candidate.rule_id;
+        if (willRewrite) pendingRewrite += 1;
+        if (samples.length < 8) {
+          samples.push({
+            entry_id: row.entry_id,
+            business_date: row.business_date,
+            merchant_name: row.merchant_name ?? "",
+            source_id: sourceId,
+            amount_minor: row.amount_minor,
+            currency: row.currency,
+            direction: row.direction,
+            status: row.status,
+            current_category_id: row.category_id,
+            current_category_name: row.category_name || "未归类",
+            target_category_id: candidate.category_id,
+            will_rewrite: willRewrite,
+            conflict: m.conflict,
+            conflict_rule_ids: m.conflict_rule_ids.length > 0 ? m.conflict_rule_ids : undefined,
+          });
+        }
+      }
+      const conflictRules: ClassificationRuleConflictPeer[] = [...conflictPeerIds]
+        .map((id) => ruleState[dataset].find((r) => r.rule_id === id))
+        .filter((r): r is ClassificationRuleSnapshot => Boolean(r))
+        .map((r) => ({
+          rule_id: r.rule_id,
+          matcher_type: r.matcher_type,
+          matcher_value: r.matcher_value,
+          category_id: r.category_id,
+          category_name: r.category_name,
+          priority: r.priority,
+        }));
+      const res: ClassificationRulePreviewResult = {
+        rule_id: ruleId || undefined,
+        matcher_type: candidate.matcher_type,
+        matcher_value: candidate.matcher_value,
+        category_id: candidate.category_id,
+        category_name: candidate.category_name,
+        priority: candidate.priority,
+        matched_total: matchedTotal,
+        pending_rewrite: pendingRewrite,
+        conflict_entry_count: conflictEntryCount,
+        conflict_rules: conflictRules,
+        samples,
+      };
+      return res;
+    },
+    "Rules.ApplyRule": ([rawRuleId, rawReq]) => {
+      const ruleId = String(rawRuleId ?? "").trim();
+      const req = (rawReq ?? {}) as ClassificationRuleApplyRequest;
+      const key = (req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: idempotency_key 必填");
+      const cacheKey = `apply:${ruleId}:${key}`;
+      const cached = ruleIdempotency[dataset].get(cacheKey) as ClassificationRuleApplyResult | undefined;
+      if (cached) return { ...cached, idempotent_replay: true };
+
+      const idx = ruleState[dataset].findIndex((r) => r.rule_id === ruleId);
+      const cur = idx >= 0 ? ruleState[dataset][idx] : undefined;
+      if (!cur) throw new Error(`YUNSHU_NOT_FOUND: 找不到归类规则 ${ruleId}`);
+      if (!cur.enabled) throw new Error(`YUNSHU_INVALID_ARGUMENT: 规则 ${ruleId} 已禁用`);
+      if (req.expected_revision && cur.revision !== req.expected_revision) {
+        throw new Error(`YUNSHU_REVISION_CONFLICT: 期望 revision=${req.expected_revision}，当前 revision=${cur.revision}`);
+      }
+
+      const enabledRules = ruleState[dataset].filter((r) => r.enabled);
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const rows = entriesPage?.rows ?? [];
+      const updatedEntryIds: string[] = [];
+      const conflictEntryIds: string[] = [];
+      const auditIds: string[] = [];
+      const changeIds: string[] = [];
+      for (const row of rows) {
+        const sourceId = `src_${dataset}`;
+        if (!ruleMatchesRow(cur, row.merchant_name, sourceId)) continue;
+        const uncategorized = !row.category_id || row.category_id === "uncategorized";
+        if (row.status === "excluded" || (row.status !== "pending" && !uncategorized) || row.category_id === cur.category_id) {
+          continue;
+        }
+        const m = matchPreviewRules(enabledRules, row.merchant_name, sourceId);
+        if (m.conflict) {
+          conflictEntryIds.push(row.entry_id);
+          continue;
+        }
+        if (!m.matched || m.rule?.rule_id !== ruleId) continue;
+        row.category_id = cur.category_id;
+        row.category_name = cur.category_name;
+        row.revision += 1;
+        const seq = ++previewSeq;
+        updatedEntryIds.push(row.entry_id);
+        auditIds.push(`aud_prev_apply_${seq}`);
+        changeIds.push(`chg_prev_apply_${seq}`);
+      }
+      const now = new Date().toISOString();
+      const updatedRule: ClassificationRuleSnapshot = {
+        ...cur,
+        confirmed_count: cur.confirmed_count + updatedEntryIds.length,
+        updated_at: updatedEntryIds.length > 0 ? now : cur.updated_at,
+      };
+      ruleState[dataset][idx] = updatedRule;
+      const res: ClassificationRuleApplyResult = {
+        rule_id: ruleId,
+        category_id: cur.category_id,
+        updated_count: updatedEntryIds.length,
+        skipped_conflict: conflictEntryIds.length,
+        updated_entry_ids: updatedEntryIds,
+        conflict_entry_ids: conflictEntryIds,
+        audit_ids: auditIds,
+        change_ids: changeIds,
+        confirmed_count: updatedRule.confirmed_count,
+        occurred_at: now,
+        idempotent_replay: false,
+        rule: updatedRule,
+      };
+      ruleIdempotency[dataset].set(cacheKey, res);
+      return res;
+    },
+    "Store.ListBackups": () => storeBackupState[dataset],
+    "Store.Backup": () => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再执行备份");
+      }
+      const seq = ++previewSeq;
+      const now = new Date();
+      const stamp = now.toISOString().replace(/[-:]/g, "").slice(0, 15);
+      const file = `yunshu-v6-${stamp}-${seq}.db`;
+      const path = `/Users/demo/Library/Application Support/Yunshu/backups/${file}`;
+      const sha256 = `${seq.toString(16).padStart(8, "0")}e9c2b1a8d0e5f6c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5`;
+      const entriesPage = snap.real["Ledger.Entries"] as EntriesPage | undefined;
+      const rec: StoreBackupRecord = {
+        file,
+        path,
+        created_at: now.toISOString(),
+        bytes: 204800 + seq * 64,
+        schema_version: 6,
+        sha256,
+        app_version: "0.1.0",
+        kind: "manual",
+        row_counts: {
+          ledger_entries: entriesPage?.rows?.length ?? 42,
+          ledger_accounts: 4,
+          classification_rule: ruleState.real.length || 6,
+          audit_events: 48 + seq,
+        },
+        audit_head_hash: `sha256:prev_backup_${seq}`,
+      };
+      storeBackupState.real.unshift(rec);
+      return rec;
+    },
+    "Store.Verify": ([rawBackupPath]) => {
+      const targetPath = String(rawBackupPath ?? "").trim();
+      if (!targetPath) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: backup path is required");
+      }
+      const found = storeBackupState[dataset].find((item) => item.path === targetPath);
+      if (!found) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: backup not found: ${targetPath}`);
+      }
+      const res: StoreVerifyResult = {
+        file: found.file,
+        path: found.path,
+        ok: true,
+        integrity_check: "ok",
+        foreign_key_check: "ok",
+        sha256: found.sha256,
+        sha256_prefix: found.sha256.slice(0, 8),
+        bytes: found.bytes,
+        schema_version: found.schema_version,
+        row_counts: { ...found.row_counts },
+        checked_at: new Date().toISOString(),
+        simulated: true,
+      };
+      return res;
+    },
+    "Store.Restore": ([rawBackupPath]) => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再执行恢复");
+      }
+      const targetPath = String(rawBackupPath ?? "").trim();
+      if (!targetPath) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: backup path is required");
+      }
+      const found = storeBackupState.real.find((item) => item.path === targetPath);
+      if (!found) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: backup not found: ${targetPath}`);
+      }
+      const seq = ++previewSeq;
+      const now = new Date();
+      const stamp = now.toISOString().replace(/[-:]/g, "").slice(0, 15);
+      const preRestoreDir = "/Users/demo/Library/Application Support/Yunshu/yunshu.db.pre-restore";
+      const checkpointFile = `yunshu-v6-${stamp}-${seq}.db`;
+      const checkpoint: StoreBackupRecord = {
+        file: checkpointFile,
+        path: `${preRestoreDir}/${checkpointFile}`,
+        created_at: now.toISOString(),
+        bytes: 204800 + seq * 64,
+        schema_version: 6,
+        sha256: `${seq.toString(16).padStart(8, "0")}f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b1c2d3e4f5a6b7c8d9e0f1a2`,
+        app_version: "0.1.0",
+        kind: "pre_restore",
+        row_counts: { ...found.row_counts },
+        audit_head_hash: `sha256:pre_restore_${seq}`,
+      };
+      storeBackupState.real.unshift(checkpoint);
+      const res: StoreRestoreResult = {
+        restored_file: found.file,
+        restored_path: found.path,
+        pre_restore_dir: preRestoreDir,
+        restored_at: now.toISOString(),
+      };
+      return res;
+    },
+    "Planner.ForecastCashflow": ([rawHorizon]) => {
+      const horizon = Math.max(7, Math.min(365, Number(rawHorizon ?? 30) || 30));
+      const baseAsOf = visualInfo?.as_of ?? (snap[dataset]["Workspace.Info"] as WorkspaceInfo | undefined)?.as_of ?? "2026-11-29T10:00:00+08:00";
+      const baseDate = baseAsOf.slice(0, 10);
+      if (visualKey === "empty" || visualKey === "error") {
+        const emptyEnv: EnvelopeCashflowResult = {
+          request_id: `req_cf_preview_${++previewSeq}`,
+          state: visualKey === "error" ? "error" : "empty",
+          data: {
+            currency: "CNY",
+            horizon_days: horizon,
+            starting_balance_minor: null,
+            days: [],
+            events: [],
+            safe_to_spend: {
+              state: "unavailable",
+              amount_minor: null,
+              currency: "CNY",
+              until: null,
+              lowest_on: null,
+              unavailable_cause: "missing_anchor",
+            },
+          },
+          as_of: baseAsOf,
+          timezone: "Asia/Shanghai",
+          data_scope: `cashflow; dataset=${dataset}; preview`,
+          coverage: { covered_days: 0, missing_ranges: [], sources: [] },
+          formula: "cashflow-forecast-v1",
+          refs: [],
+          warnings: ["尚未确认账户余额快照，暂不可计算 Safe-to-Spend"],
+          error: null,
+        };
+        return emptyEnv;
+      }
+      const addDays = (ymd: string, offset: number) => {
+        const dt = new Date(`${ymd}T00:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + offset);
+        return dt.toISOString().slice(0, 10);
+      };
+      let balance = 1485000;
+      const events: CashflowEvent[] = [];
+      const days: CashflowDay[] = [];
+      let minBal = balance;
+      let minDate = baseDate;
+      for (let i = 0; i < horizon; i++) {
+        const d = addDays(baseDate, i);
+        let inflow = 0;
+        let outflow = 0;
+        if (i > 0 && (i % 30 === 5)) {
+          outflow += 420000;
+          events.push({ event_date: d, source_kind: "recurring", source_id: "rcf_demo_rent", direction: "outflow", label: "房租", amount_minor: 420000, currency: "CNY" });
+        }
+        if (i > 0 && (i % 14 === 2)) {
+          outflow += 85000;
+          events.push({ event_date: d, source_kind: "recurring", source_id: "rcf_demo_dining", direction: "outflow", label: "通勤餐饮预留", amount_minor: 85000, currency: "CNY" });
+        }
+        if (i > 0 && (i % 30 === 7)) {
+          outflow += 3800;
+          events.push({ event_date: d, source_kind: "subscription", source_id: "sub_demo_icloud", direction: "outflow", label: "iCloud+", amount_minor: 3800, currency: "CNY" });
+        }
+        if (i > 0 && (i % 30 === 11)) {
+          inflow += 1850000;
+          events.push({ event_date: d, source_kind: "recurring", source_id: "rcf_demo_salary", direction: "inflow", label: "工资入账", amount_minor: 1850000, currency: "CNY" });
+        }
+        balance = balance + inflow - outflow;
+        if (balance < minBal) {
+          minBal = balance;
+          minDate = d;
+        }
+        days.push({
+          business_date: d,
+          inflow_minor: inflow,
+          outflow_minor: outflow,
+          closing_minor: balance,
+          state: i === 0 ? "observed" : "projected",
+        });
+      }
+      const partial = visualKey === "partial" || visualKey === "partial_no_data";
+      const env: EnvelopeCashflowResult = {
+        request_id: `req_cf_preview_${++previewSeq}`,
+        state: partial ? "partial" : "complete",
+        data: {
+          currency: "CNY",
+          horizon_days: horizon,
+          starting_balance_minor: 1485000,
+          days,
+          events,
+          safe_to_spend: {
+            state: partial ? "partial" : "observed",
+            amount_minor: minBal,
+            currency: "CNY",
+            until: addDays(baseDate, horizon - 1),
+            lowest_on: minDate,
+          },
+        },
+        as_of: baseAsOf,
+        timezone: "Asia/Shanghai",
+        data_scope: `cashflow; dataset=${dataset}; preview`,
+        coverage: { covered_days: 1, missing_ranges: [], sources: [] },
+        formula: "cashflow-forecast-v1",
+        refs: ["abs_demo_checking", "rcf_demo_rent", "rcf_demo_salary"],
+        warnings: partial ? ["部分订阅周期未知，已按保守口径估算"] : [],
+        error: null,
+      };
+      return env;
+    },
+    "Importer.ParseQuickCapture": ([rawText, rawAsOf]) => {
+      const text = String(rawText ?? "").trim();
+      const asOf = String(rawAsOf ?? "2026-11-29T10:00:00+08:00");
+      const baseDay = asOf.slice(0, 10) || "2026-11-29";
+      const shiftDay = (offset: number) => {
+        const dt = new Date(`${baseDay}T00:00:00Z`);
+        dt.setUTCDate(dt.getUTCDate() + offset);
+        return dt.toISOString().slice(0, 10);
+      };
+      let businessDate = baseDay;
+      if (text.includes("昨天")) businessDate = shiftDay(-1);
+      else if (text.includes("大前天")) businessDate = shiftDay(-3);
+      else if (text.includes("前天")) businessDate = shiftDay(-2);
+
+      const amountMatch = text.match(/([+-]?)(\d+(?:\.\d{1,2})?)\s*(?:元|块|rmb|cny)?/i);
+      const amountMinor = amountMatch?.[2] ? Math.round(Number.parseFloat(amountMatch[2]) * 100) : 0;
+      const isIncome = amountMatch?.[1] === "+" || /(?:工资|奖金|报销|收款|转入|收入)/.test(text);
+      const isRefund = /(?:退款|退货|返现)/.test(text);
+      const direction = isRefund ? "refund" : isIncome ? "income" : "expense";
+      const cleaned = text
+        .replace(/昨天|今天|前天|大前天/g, " ")
+        .replace(/[+-]?\d+(?:\.\d{1,2})?\s*(?:元|块|rmb|cny)?/gi, " ")
+        .replace(/\s+/g, " ")
+        .trim();
+      const merchant = cleaned || null;
+      const categoryId = /星巴克|咖啡|餐|饭|外卖|奶茶/.test(text) ? "cat_food" : /地铁|滴滴|打车|高铁|航空/.test(text) ? "cat_transport" : null;
+      const draft: QuickCaptureDraft = {
+        input: text,
+        tokens: amountMinor > 0 ? [{ kind: "amount", text: amountMatch?.[0] ?? "", start: 0, end: 0 }] : [],
+        business_date: businessDate,
+        occurred_at: `${businessDate}T12:00:00+08:00`,
+        amount_minor: amountMinor,
+        currency: "CNY",
+        direction,
+        merchant_name: merchant,
+        category_id: categoryId,
+        rule_id: categoryId ? "rule_preview_local" : null,
+        note: text,
+        warnings: amountMinor <= 0 ? ["未识别到明确金额"] : [],
+      };
+      return draft;
+    },
+    "Reimbursements.ListClaims": ([rawQuery]) => {
+      const q = (rawQuery ?? {}) as ListReimbursementClaimsQuery;
+      const items: ReimbursementClaimSnapshot[] = [
+        {
+          claim_id: "rc_demo_travel",
+          title: "北京差旅高铁与住宿",
+          counterparty: "云舒科技",
+          currency: "CNY",
+          status: "partially_settled",
+          submitted_on: "2026-11-23",
+          revision: 3,
+          created_at: "2026-11-23T10:00:00+08:00",
+          updated_at: "2026-11-27T14:00:00+08:00",
+          claimed_minor: 175300,
+          settled_minor: 120000,
+          remaining_minor: 55300,
+          items: [
+            { claim_id: "rc_demo_travel", entry_id: "led_demo_hotel", claimed_minor: 120000, added_at: "2026-11-23T10:01:00+08:00", audit_id: "aud_1", entry_currency: "CNY", entry_merchant: "全季酒店", entry_business_date: "2026-11-22" },
+            { claim_id: "rc_demo_travel", entry_id: "led_demo_train", claimed_minor: 55300, added_at: "2026-11-23T10:02:00+08:00", audit_id: "aud_2", entry_currency: "CNY", entry_merchant: "铁路12306", entry_business_date: "2026-11-22" },
+          ],
+          settlements: [
+            { settlement_id: "rs_demo_1", claim_id: "rc_demo_travel", entry_id: "led_demo_reimb", settled_minor: 120000, settled_on: "2026-11-27", audit_id: "aud_3", created_at: "2026-11-27T14:00:00+08:00", entry_direction: "income", entry_currency: "CNY" },
+          ],
+        },
+        {
+          claim_id: "rc_demo_office",
+          title: "客户招待与办公耗材",
+          counterparty: "云舒科技",
+          currency: "CNY",
+          status: "draft",
+          revision: 1,
+          created_at: "2026-11-27T09:00:00+08:00",
+          updated_at: "2026-11-27T09:00:00+08:00",
+          claimed_minor: 32800,
+          settled_minor: 0,
+          remaining_minor: 32800,
+          items: [
+            { claim_id: "rc_demo_office", entry_id: "led_demo_coffee", claimed_minor: 32800, added_at: "2026-11-27T09:01:00+08:00", audit_id: "aud_4", entry_currency: "CNY", entry_merchant: "星巴克", entry_business_date: "2026-11-27" },
+          ],
+          settlements: [],
+        },
+      ];
+      const status = (q.status ?? "all").trim() || "all";
+      const filtered = items.filter((c) => status === "all" || (status === "in_transit" ? c.status === "submitted" || c.status === "partially_settled" : c.status === status));
+      const payload: ListReimbursementClaimsPayload = {
+        items: filtered,
+        total: filtered.length,
+        in_transit_receivable_minor: 55300,
+        currency: "CNY",
+      };
+      return payload;
+    },
+    "Reimbursements.GetClaim": () => {
+      throw new Error("YUNSHU_NOT_FOUND: preview mode single-claim lookup unavailable");
+    },
+    "Reimbursements.BasisSummary": ([rawQuery]) => {
+      const q = (rawQuery ?? {}) as ReimbursementBasisQuery;
+      const basis = q.basis === "net_of_reimbursement" ? "net_of_reimbursement" : "gross";
+      const grossSpend = 825600;
+      const reimbursable = 208100;
+      const env: EnvelopeReimbursementBasisResult = {
+        request_id: `req_reimb_${++previewSeq}`,
+        state: "complete",
+        data: {
+          period: q.period || "2026-11",
+          basis,
+          currency: "CNY",
+          gross_spend_minor: grossSpend,
+          reimbursable_minor: reimbursable,
+          net_personal_spend_minor: basis === "net_of_reimbursement" ? grossSpend - reimbursable : grossSpend,
+          gross_income_minor: 1970000,
+          settled_income_excluded_minor: 120000,
+          net_personal_income_minor: basis === "net_of_reimbursement" ? 1850000 : 1970000,
+          in_transit_receivable_minor: 55300,
+          active_claim_count: 2,
+          settled_claim_count: 0,
+          refluxed_claim_count: 0,
+          confirmed_expense_count: 12,
+        },
+        as_of: "2026-11-29T10:00:00+08:00",
+        timezone: "Asia/Shanghai",
+        data_scope: `reimbursement; dataset=${dataset}; basis=${basis}`,
+        coverage: { covered_days: 24, missing_ranges: [], sources: [] },
+        formula: basis === "net_of_reimbursement" ? "agg-net-reimb-v1" : "agg-v1",
+        refs: ["rc_demo_travel", "rc_demo_office"],
+        warnings: [],
+        error: null,
+      };
+      return env;
+    },
+    "Reimbursements.CreateClaim": ([rawReq]): ReimbursementWriteResult => {
+      void (rawReq as ReimbursementClaimCreateRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可新建报销单");
+    },
+    "Reimbursements.AddItem": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementItemAddRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可添加报销项");
+    },
+    "Reimbursements.RemoveItem": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementItemRemoveRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可移除报销项");
+    },
+    "Reimbursements.TransitionClaim": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementTransitionRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可变更报销状态");
+    },
+    "Reimbursements.RecordSettlement": ([rawId, rawReq]): ReimbursementWriteResult => {
+      void rawId;
+      void (rawReq as ReimbursementSettlementRequest);
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可登记结清");
     },
   };
   const callWith = (method: string, args: unknown[]) =>

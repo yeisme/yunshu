@@ -25,7 +25,6 @@ import {
   CATEGORY_KIND_LABEL,
   CATEGORY_QUICK_PRESETS,
   generateCategoryIdempotencyKey,
-  resolveCategoryIcon,
   restoreCategory,
   swapCategoryOrder,
   type CategoryAuditLogItem,
@@ -167,8 +166,9 @@ function CategoryRowMenuItems({
   );
 }
 
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+
 interface CategoryRowState {
-  Icon: ReturnType<typeof resolveCategoryIcon>;
   stats?: { confirmedCount: number; confirmedMinor: number; monthMinor: number };
   canMoveUp: boolean;
   canMoveDown: boolean;
@@ -209,7 +209,7 @@ function CategoryMobileRow({
   onArchive: () => void;
   onRestore: () => void;
 }) {
-  const { Icon, stats, canMoveUp, canMoveDown, canMerge, rowBusy, monthMinor, budgetMinor, budgetRatio, budgetOver, budgetNear } =
+  const { stats, canMoveUp, canMoveDown, canMerge, rowBusy, monthMinor, budgetMinor, budgetRatio, budgetOver, budgetNear } =
     state;
   const sortHint = manualSortEnabled ? null : "切回「默认顺序」后可调序";
   return (
@@ -223,9 +223,7 @@ function CategoryMobileRow({
         aria-label={`查看分类 ${cat.name} 的图表分析`}
         className="-mx-1 flex min-h-14 min-w-0 flex-1 items-center gap-3 rounded-lg px-1 py-2.5 text-left transition-colors active:bg-muted/60"
       >
-        <span className="grid size-9 shrink-0 place-items-center rounded-lg border border-border bg-muted/40 text-foreground">
-          <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-        </span>
+        <CategoryIconBadge categoryId={cat.category_id} iconKey={cat.icon_key} size="md" />
         <span className="flex min-w-0 flex-1 flex-col gap-1">
           <span className="flex min-w-0 items-center gap-1.5">
             <span className="truncate text-sm font-medium text-foreground">{cat.name}</span>
@@ -554,7 +552,6 @@ export function CategoryManagementPanel({
     const budgetMinor = cat.monthly_budget_minor ?? null;
     const budgetRatio = budgetMinor != null && budgetMinor > 0 ? monthMinor / budgetMinor : null;
     return {
-      Icon: resolveCategoryIcon(cat.category_id, cat.icon_key),
       stats,
       canMoveUp: manualSortEnabled && kindIdx > 0,
       canMoveDown: manualSortEnabled && kindIdx >= 0 && kindIdx < sameKind.length - 1,
@@ -582,7 +579,7 @@ export function CategoryManagementPanel({
           compactValue
           value={`${activeCount} 启用`}
           conclusion={`系统内置 10 类 · 自定义 ${customCount} 类 · 已归档 ${archivedCount} 类`}
-          footnote="全生命周期写入不可变审计链，永不物理删除"
+          footnote="调整均会保留变更记录，历史账目完整不受影响"
         />
         <KpiCell
           className="border-b xl:border-r xl:border-b-0"
@@ -654,25 +651,22 @@ export function CategoryManagementPanel({
         {/* 快捷模板条：仅展示尚未创建的常用分类，点击预填新建弹窗 */}
         {availablePresets.length > 0 &&
           (() => {
-            const presetChips = availablePresets.slice(0, 5).map((preset) => {
-              const PIcon = resolveCategoryIcon(null, preset.icon_key);
-              return (
-                <button
-                  key={preset.id}
-                  type="button"
-                  data-testid={`cat-preset-${preset.id}`}
-                  onClick={() => onCreateFromPreset(preset)}
-                  className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs text-foreground transition-colors hover:border-primary/50 hover:bg-muted/50 max-md:min-h-9 max-md:shrink-0 max-md:px-2.5 max-md:whitespace-nowrap"
-                >
-                  <Plus className="size-3 text-muted-foreground" aria-hidden="true" />
-                  <PIcon className="size-3 text-muted-foreground" aria-hidden="true" />
-                  <span>{preset.name}</span>
-                  <span className="text-[11px] text-muted-foreground">
-                    {CATEGORY_KIND_LABEL[preset.kind]}
-                  </span>
-                </button>
-              );
-            });
+            const presetChips = availablePresets.slice(0, 5).map((preset) => (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`cat-preset-${preset.id}`}
+                onClick={() => onCreateFromPreset(preset)}
+                className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-card px-2 text-xs text-foreground transition-colors hover:border-primary/50 hover:bg-muted/50 max-md:min-h-9 max-md:shrink-0 max-md:px-2.5 max-md:whitespace-nowrap"
+              >
+                <Plus className="size-3 text-muted-foreground" aria-hidden="true" />
+                <CategoryIconBadge iconKey={preset.icon_key} size="xs" />
+                <span>{preset.name}</span>
+                <span className="text-[11px] text-muted-foreground">
+                  {CATEGORY_KIND_LABEL[preset.kind]}
+                </span>
+              </button>
+            ));
             // 窄屏：5 个模板芯片堆成竖列要吃掉 250px，改成一行可横滑的芯片带（筛选芯片类，符合设计过的横滑条场景）
             return isMobile ? (
               <div
@@ -900,7 +894,6 @@ export function CategoryManagementPanel({
               <tbody className="divide-y divide-border/70">
                 {filtered.map((cat) => {
                   const {
-                    Icon,
                     stats,
                     canMoveUp,
                     canMoveDown,
@@ -977,9 +970,7 @@ export function CategoryManagementPanel({
                           className="group flex min-h-9 max-w-64 items-center gap-2.5 rounded-md text-left"
                           aria-label={`查看分类 ${cat.name} 的图表分析`}
                         >
-                          <span className="grid size-7 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-foreground">
-                            <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                          </span>
+                          <CategoryIconBadge categoryId={cat.category_id} iconKey={cat.icon_key} size="md" />
                           <span className="flex min-w-0 flex-col">
                             <span className="flex items-center gap-1.5">
                               <span className="truncate font-medium text-foreground group-hover:text-primary group-hover:underline">
@@ -1149,9 +1140,9 @@ export function CategoryManagementPanel({
         >
           <span className="flex items-center gap-2 text-sm font-semibold text-foreground max-md:min-w-0 max-md:flex-1 max-md:flex-wrap max-md:gap-y-0">
             <ShieldCheck className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-            分类变更审计轨迹
+            分类变更记录
             <span className="num text-xs font-normal text-muted-foreground">
-              · {auditLog.length > 0 ? `已记录 ${auditLog.length} 条哈希链审计` : "尚无本会话变更"}
+              · {auditLog.length > 0 ? `已留存 ${auditLog.length} 条记录` : "本期间尚无变更"}
             </span>
           </span>
           <span className="inline-flex items-center gap-1 text-xs text-muted-foreground max-md:shrink-0 max-md:whitespace-nowrap">

@@ -4,6 +4,8 @@ import {
   Check,
   ChevronDown,
   Cpu,
+  Eye,
+  EyeOff,
   GitMerge,
   Monitor,
   Moon,
@@ -21,7 +23,11 @@ import {
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Skeleton } from "@/components/ui/skeleton";
+import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
+import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
+import { ShortcutHelpDialog } from "@/components/yunshu/ShortcutHelpDialog";
+import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import {
   ACCENT_PRESETS,
   DENSITY_OPTIONS,
@@ -29,6 +35,13 @@ import {
   useTheme,
   type ThemeChoice,
 } from "@/lib/theme";
+import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
+import {
+  EVENT_OPEN_IMPORT,
+  EVENT_OPEN_QUICK_ENTRY,
+  EVENT_OPEN_SHORTCUTS,
+  isEditableTarget,
+} from "@/lib/shortcuts";
 import { useWorkspace } from "@/lib/go";
 import { useAuth } from "@/lib/auth-context";
 import { isPreview } from "@/lib/mygo-preview";
@@ -53,26 +66,26 @@ const SettingsPage = lazy(() => import("@/pages/Settings"));
 
 type Route = "today" | "ledger" | "categories" | "goals" | "ventures" | "balance" | "shock" | "subs" | "settings";
 const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
-  { route: "today", label: "今日", icon: Sun, group: "钱" },
-  { route: "ledger", label: "账本", icon: ReceiptText, group: "钱" },
-  { route: "categories", label: "分类", icon: Tags, group: "钱" },
+  { route: "today", label: "今日", icon: Sun, group: "核心" },
+  { route: "ledger", label: "账本", icon: ReceiptText, group: "核心" },
+  { route: "ventures", label: "事业", icon: Briefcase, group: "核心" },
+  { route: "shock", label: "压力测试", icon: ShieldAlert, group: "核心" },
+  { route: "categories", label: "分类", icon: Tags, group: "分析" },
+  { route: "subs", label: "订阅", icon: Repeat, group: "分析" },
   { route: "goals", label: "目标", icon: Target, group: "规划" },
-  { route: "ventures", label: "事业", icon: Briefcase, group: "规划" },
   { route: "balance", label: "资产负债", icon: Scale, group: "规划" },
-  { route: "shock", label: "压力测试", icon: ShieldAlert, group: "规划" },
-  { route: "subs", label: "订阅", icon: Repeat, group: "生活" },
-  { route: "settings", label: "设置", icon: Settings2, group: "生活" },
+  { route: "settings", label: "设置", icon: Settings2, group: "系统" },
 ];
 const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", categories: "分类", goals: "目标", ventures: "事业", balance: "资产负债", shock: "压力测试", subs: "订阅", settings: "设置" };
 const SUBTITLE: Record<Route, string> = {
-  today: "本月到现在为止 · 只算已确认",
-  ledger: "每一笔都能回答「算不算」",
-  categories: "多维分类图表分析、分类体系管理与归类规则",
-  goals: "目标倒推每月要存多少",
-  ventures: "投入与回报的因果账 · 分摊比例显式可见",
-  balance: "净值、负债与四项健康指标",
-  shock: "收入中断、一次性支出与固定成本上涨下的现金流跑道（只读）",
-  subs: "一切按周期扣的钱：开始 → 当前周期 → 下次扣费 → 结束",
+  today: "本月到现在 · 只统计已确认账目",
+  ledger: "每笔流水都留有来源与归类依据",
+  categories: "多维消费结构、月度变化与分类归类规则",
+  goals: "从目标总额反推每月储蓄进度",
+  ventures: "副业投入、分摊比例与月度回本",
+  balance: "净资产趋势、负债结构与健康指标",
+  shock: "假设停收或大额支出时，现有存款能撑多久",
+  subs: "周期性扣费与续费提醒一览",
   settings: "同步 · 外观 · 账户 · 来源 · 归类规则 · 确认历史 · 口径",
 };
 const ROUTES = new Set<string>(Object.keys(TITLE));
@@ -395,11 +408,56 @@ function focusMain() {
   main.scrollIntoView({ block: "start" });
 }
 
+function PrivacyToggleButton() {
+  const { masked, toggle } = usePrivacy();
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-pressed={masked}
+      aria-label={masked ? "关闭隐私遮罩 (⌘⇧P)" : "开启隐私遮罩 (⌘⇧P)"}
+      title={masked ? "关闭隐私遮罩 (⌘⇧P)" : "开启隐私遮罩 (⌘⇧P)"}
+      data-testid="privacy-toggle-btn"
+      className="hidden h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex"
+    >
+      {masked ? (
+        <EyeOff className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
+      ) : (
+        <Eye className="size-4" strokeWidth={1.75} aria-hidden="true" />
+      )}
+    </button>
+  );
+}
+
+function MobilePrivacyDrawerButton() {
+  const { masked, toggle } = usePrivacy();
+  return (
+    <button
+      type="button"
+      onClick={toggle}
+      aria-pressed={masked}
+      data-testid="mobile-privacy-toggle-btn"
+      className="mt-3 flex min-h-11 w-full items-center justify-between gap-2 rounded-lg border border-border bg-card px-3 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50"
+    >
+      <span className="flex items-center gap-2">
+        {masked ? (
+          <EyeOff className="size-4 text-primary" strokeWidth={1.75} aria-hidden="true" />
+        ) : (
+          <Eye className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+        )}
+        <span>隐私金额遮罩</span>
+      </span>
+      <span className="text-[11px] text-muted-foreground">{masked ? "已开启 · 点按恢复" : "已关闭"}</span>
+    </button>
+  );
+}
+
 export default function App() {
   const [route, go] = useRoute();
   const { info } = useWorkspace();
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [moreOpen, setMoreOpen] = useState(false);
   const conflicts = useSyncConflicts();
   const unreadConflicts = conflicts.unreadCount;
@@ -430,7 +488,57 @@ export default function App() {
     mq.addEventListener("change", onChange);
     return () => mq.removeEventListener("change", onChange);
   }, []);
+
+  // 全局快捷键：⌘1–9 切换主视图、⌘N 记一笔、⌘I 导入 CSV、? 快捷键指南
+  useEffect(() => {
+    const onKeyDown = (e: globalThis.KeyboardEvent) => {
+      const editable = isEditableTarget(e.target);
+      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
+        const lower = e.key.toLowerCase();
+        if (e.key >= "1" && e.key <= "9" && !editable) {
+          const item = NAV[Number(e.key) - 1];
+          if (item) {
+            e.preventDefault();
+            go(item.route);
+          }
+          return;
+        }
+        if (lower === "n" && !editable) {
+          e.preventDefault();
+          sessionStorage.setItem("yunshu.openCreate", "1");
+          window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+          if (route !== "today" && route !== "ledger") {
+            go("ledger");
+          }
+          return;
+        }
+        if (lower === "i" && !editable) {
+          e.preventDefault();
+          sessionStorage.setItem("yunshu.openImport", "1");
+          window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
+          if (route !== "ledger") {
+            go("ledger");
+          }
+          return;
+        }
+      }
+
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "?" && !editable) {
+        e.preventDefault();
+        setShortcutHelpOpen((v) => !v);
+      }
+    };
+    const onOpenHelp = () => setShortcutHelpOpen(true);
+    window.addEventListener("keydown", onKeyDown);
+    window.addEventListener(EVENT_OPEN_SHORTCUTS, onOpenHelp);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      window.removeEventListener(EVENT_OPEN_SHORTCUTS, onOpenHelp);
+    };
+  }, [go, route]);
+
   return (
+    <PrivacyProvider>
     <div className="yunshu-shell flex min-h-svh bg-background">
       <ThemeStatusLive />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
@@ -448,7 +556,7 @@ export default function App() {
           能滚到底部导航与状态。常规桌面高度不加 overflow，免得滚动容器改变合成层、扰动 1440/1100 的像素。 */}
       <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
         <div className="mb-5 flex items-center gap-2 px-2">
-          <span className="grid size-7 place-items-center rounded-lg bg-primary text-sm font-semibold text-primary-foreground" aria-hidden="true">枢</span>
+          <YunshuMark size="sm" />
           <span className="font-semibold">云枢</span>
         </div>
         <nav className="flex flex-col gap-4" aria-label="主导航">
@@ -517,13 +625,14 @@ export default function App() {
         {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
             桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
         <header className="yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-10 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6">
-          {/* 窄屏与桌面共用同一个可见 h1：窄屏 18px 标题 + 单行口径，桌面 20px（与之前一致） */}
+          {/* 窄屏与桌面共用同一个可见 h1：窄屏 16px（行内导航标题，360px 下四字标题也不截断）、桌面 20px，均在六档字号内；下接单行口径 */}
           <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-lg leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
+            <h1 className="truncate text-base leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
             <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
           </div>
           <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
             <DemoDataBanner />
+            <PrivacyToggleButton />
             <SearchTriggerButton onClick={() => setSearchOpen(true)} />
             <AppearanceMenu />
           </div>
@@ -536,21 +645,25 @@ export default function App() {
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
           {!info && route !== "settings" && <Skeleton className="h-96 w-full" />}
           {info && route !== "settings" && (
-            <Suspense key={info.dataset} fallback={<Skeleton className="h-96 w-full" />}>
-              {route === "today" && <TodayPage />}
-              {route === "ledger" && <LedgerPage />}
-              {route === "categories" && <CategoriesPage />}
-              {route === "goals" && <GoalsPage />}
-              {route === "ventures" && <VenturesPage />}
-              {route === "balance" && <AssetsPage />}
-              {route === "shock" && <ShockRunwayPage />}
-              {route === "subs" && <SubsPage />}
-            </Suspense>
+            <AppErrorBoundary key={`eb:${info.dataset}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("today")}>
+              <Suspense key={info.dataset} fallback={<Skeleton className="h-96 w-full" />}>
+                {route === "today" && <TodayPage />}
+                {route === "ledger" && <LedgerPage />}
+                {route === "categories" && <CategoriesPage />}
+                {route === "goals" && <GoalsPage />}
+                {route === "ventures" && <VenturesPage />}
+                {route === "balance" && <AssetsPage />}
+                {route === "shock" && <ShockRunwayPage />}
+                {route === "subs" && <SubsPage />}
+              </Suspense>
+            </AppErrorBoundary>
           )}
           {route === "settings" && (
-            <Suspense fallback={<Skeleton className="h-96 w-full" />}>
-              <SettingsPage />
-            </Suspense>
+            <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("today")}>
+              <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+                <SettingsPage />
+              </Suspense>
+            </AppErrorBoundary>
           )}
         </main>
       </div>
@@ -592,6 +705,7 @@ export default function App() {
             <span className="truncate">同步离线 · 本地只读 · 去设置处理</span>
           </button>
         )}
+        <MobilePrivacyDrawerButton />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
           <RuntimeStatus data-testid="mobile-runtime-status" />
         </div>
@@ -604,11 +718,14 @@ export default function App() {
           location.hash = path;
         }}
       />
+      <ShortcutHelpDialog open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} />
+      <GlobalDropImportOverlay />
       {reviewMounted && (
         <Suspense fallback={null}>
           <ConflictReviewSheet />
         </Suspense>
       )}
     </div>
+    </PrivacyProvider>
   );
 }

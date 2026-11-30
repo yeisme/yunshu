@@ -435,7 +435,7 @@ export function EntryDetailDrawer({
           )}
 
           {/* 3. 2×2 图标化核心属性格（分类支持行内直接调整） */}
-          <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-border bg-card">
+          <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-border">
             <div className="flex min-w-0 flex-col gap-1 border-r border-b border-border p-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Tag className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -568,7 +568,7 @@ export function EntryDetailDrawer({
                   </button>
                 )}
               </div>
-              <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+              <ul className="divide-y divide-border rounded-lg border border-border">
                 {analytics.merchant.recentPeers.slice(0, 3).map((peer) => {
                   const interactive = Boolean(onSelectEntry);
                   const content = (

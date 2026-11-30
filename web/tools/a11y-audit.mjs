@@ -1,4 +1,4 @@
-// 无依赖 CDP 无障碍与 Token 审计脚本：扫描 8 个路由（1440×900 & 1100×820）
+// 无依赖 CDP 无障碍与 Token 审计脚本：扫描 9 个路由（1440×900 & 1100×820）
 // 用法：node tools/a11y-audit.mjs [--base http://127.0.0.1:5173] [--dark]
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
@@ -13,6 +13,7 @@ const SRC_DIR = join(ROOT, "src");
 const ROUTES = [
   ["today", "今日"],
   ["ledger", "账本"],
+  ["categories", "分类"],
   ["goals", "目标"],
   ["ventures", "事业"],
   ["balance", "资产负债"],
@@ -465,5 +466,5 @@ console.log(
 );
 
 const allPassed = results.every((r) => r.pass) && skipLinkOk && focusRingOk && reducedMotionOk;
-console.log(allPassed ? "ALL_8_ROUTES_PASS" : "AUDIT_FAILED");
+console.log(allPassed ? "ALL_9_ROUTES_PASS" : "AUDIT_FAILED");
 process.exit(allPassed ? 0 : 1);

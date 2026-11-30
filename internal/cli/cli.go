@@ -20,6 +20,7 @@ import (
 	"yunshu/internal/app"
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -135,7 +136,7 @@ func (r *runner) openApp() (*app.App, func() error, error) {
 	if cfg.DefaultActorID == "" {
 		cfg.DefaultActorID = "cli-user"
 	}
-	a := app.New(st, app.WithClock(r.clock), app.WithConfig(cfg))
+	a := app.New(st, app.WithClock(r.clock), app.WithConfig(cfg), app.WithLogger(obs.Default().Logger("cli")))
 	return a, st.Close, nil
 }
 
@@ -212,6 +213,26 @@ func (r *runner) extractGlobals(args []string) ([]string, error) {
 			r.dbPath = args[i]
 		case strings.HasPrefix(arg, "--db="):
 			r.dbPath = strings.TrimPrefix(arg, "--db=")
+		case arg == "--log-level":
+			if i+1 >= len(args) {
+				return nil, app.NewError(app.CodeInvalidArgument, false, "--log-level 缺少级别参数")
+			}
+			i++
+			lvl, err := obs.ParseLevel(args[i])
+			if err != nil {
+				return nil, app.NewError(app.CodeInvalidArgument, false, err.Error())
+			}
+			if mgr, mErr := obs.NewManager(obs.Config{Level: lvl, Stderr: r.stderr, Format: "text"}); mErr == nil {
+				obs.SetDefault(mgr)
+			}
+		case strings.HasPrefix(arg, "--log-level="):
+			lvl, err := obs.ParseLevel(strings.TrimPrefix(arg, "--log-level="))
+			if err != nil {
+				return nil, app.NewError(app.CodeInvalidArgument, false, err.Error())
+			}
+			if mgr, mErr := obs.NewManager(obs.Config{Level: lvl, Stderr: r.stderr, Format: "text"}); mErr == nil {
+				obs.SetDefault(mgr)
+			}
 		default:
 			out = append(out, arg)
 		}

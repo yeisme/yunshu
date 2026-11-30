@@ -1,6 +1,9 @@
 import { useMemo, useState } from "react";
 import { SlidersHorizontal } from "lucide-react";
-import { CATEGORY_GROUP_LABEL, resolveCategoryIcon } from "@/lib/categories";
+import { CATEGORY_GROUP_LABEL } from "@/lib/categories";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { resolveCategoryTokens } from "@/lib/category-palette";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -154,7 +157,6 @@ function StabilityRow({
   onSelectCategory: (categoryId: string) => void;
   onConfigureBudget?: (categoryId: string) => void;
 }) {
-  const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
   const minVal = item.minMinor ?? 0;
   const maxVal = item.maxMinor ?? 0;
   const avgVal = item.avgMinor ?? 0;
@@ -253,9 +255,7 @@ function StabilityRow({
           /* 窄屏：第一行 图标 + 名称 + 分层徽章（nowrap）+ 月均靠右；第二行 整宽极差轨道；第三行 区间 · CV · 近月/上限 */
           <span className="flex min-w-0 flex-1 flex-col gap-1.5 py-1">
             <span className="flex min-w-0 items-center gap-2">
-              <span className="grid size-6 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-muted-foreground">
-                <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </span>
+              <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
               <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
               <span
                 className={cn(
@@ -283,9 +283,7 @@ function StabilityRow({
           <>
             {/* 分类名 + 稳定分层 */}
             <span className="flex min-w-0 items-center gap-2">
-              <span className="grid size-6 shrink-0 place-items-center rounded-md border border-border bg-muted/40 text-muted-foreground">
-                <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              </span>
+              <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
               <span className="flex min-w-0 flex-col">
                 <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
                 <span className="flex items-center gap-1">
@@ -492,7 +490,7 @@ function MerchantConcentrationRow({
   currency: string;
   onSelectCategory: (categoryId: string) => void;
 }) {
-  const Icon = resolveCategoryIcon(item.categoryId, item.iconKey);
+  const catTokens = resolveCategoryTokens(item.categoryId, item.iconKey);
   const p1 = Math.max(0, Math.min(100, item.top1Share * 100));
   const p23 = Math.max(0, Math.min(100 - p1, item.top2to3Share * 100));
   const pTail = Math.max(0, 100 - p1 - p23);
@@ -507,7 +505,7 @@ function MerchantConcentrationRow({
       >
         <div className="flex items-center justify-between gap-2">
           <span className="flex min-w-0 items-center gap-2">
-            <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="xs" />
             <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
             <span className={cn("shrink-0 rounded border px-1.5 py-0 text-[11px] leading-4 max-md:whitespace-nowrap", CONC_BADGE_CLS[item.tier])}>
               {item.tierLabel}
@@ -515,8 +513,9 @@ function MerchantConcentrationRow({
           </span>
           {/* 窄屏不再重复「Top1 商户名」——第三行已按占比列出前三商户，这里只留 占比 + 家数，名称才不会被挤成「健..」 */}
           <span className="num flex shrink-0 items-baseline gap-2 text-xs">
-            <span className="max-w-32 truncate text-muted-foreground max-md:hidden">
-              Top1 {item.top1Name}
+            <span className="inline-flex max-w-36 items-center gap-1 truncate text-muted-foreground max-md:hidden">
+              <BrandIcon merchant={item.top1Name} categoryId={item.categoryId} size="xs" decorative />
+              <span className="truncate">{item.top1Name}</span>
             </span>
             <span className="font-medium text-foreground">{percent(item.top1Share, 0)}</span>
             <span className="text-[11px] text-muted-foreground">{item.distinctMerchants} 家</span>
@@ -528,13 +527,13 @@ function MerchantConcentrationRow({
           {p1 > 0 && (
             <span
               className="h-full border-r border-card last:border-r-0"
-              style={{ width: `${p1}%`, backgroundColor: "var(--series-accent)" }}
+              style={{ width: `${p1}%`, backgroundColor: catTokens.color }}
             />
           )}
           {p23 > 0.4 && (
             <span
               className="h-full border-r border-card last:border-r-0"
-              style={{ width: `${p23}%`, backgroundColor: "var(--series-1)" }}
+              style={{ width: `${p23}%`, backgroundColor: "var(--series-2)" }}
             />
           )}
           {pTail > 0.4 && (

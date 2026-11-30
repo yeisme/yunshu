@@ -3,6 +3,7 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import {
   ChartEmptyState,
+  ChartHoverTooltip,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
@@ -486,104 +487,104 @@ export function SparseChart({
               const nearRight = i >= points.length - 3;
 
               return (
-                <div
-                  key={p.key}
-                  data-bar
-                  // 单一目标模式（手机）：柱只是图形，不再是 button / tab 停靠点；焦点与点击由外层绘图区统一承接
-                  data-active={singleTarget ? i === active : undefined}
-                  data-pressed={singleTarget && pressed === i ? true : undefined}
-                  role={singleTarget || insideButton ? undefined : "button"}
-                  tabIndex={singleTarget || insideButton ? undefined : i === active ? 0 : -1}
-                  onFocus={singleTarget ? undefined : () => setCursor(i)}
-                  onClick={
-                    singleTarget
-                      ? undefined
-                      : (e) => {
-                          if (insideButton) e.stopPropagation();
-                          drill.triggerAt(i, buildPayload(p));
-                        }
-                  }
-                  onKeyDown={singleTarget ? undefined : (e) => onKey(e, i, p)}
-                  className={cn(
-                    "group relative flex h-full min-w-0 flex-col items-center justify-end rounded-sm transition-colors",
-                    singleTarget
-                      ? "data-[pressed=true]:bg-muted/60 group-focus-visible/chart:data-[active=true]:bg-muted/60 group-focus-visible/chart:data-[active=true]:ring-2 group-focus-visible/chart:data-[active=true]:ring-ring"
-                      : "cursor-pointer hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    p.partialLag && p.state !== "gap" && "border-t border-dashed border-warning/50",
-                  )}
-                  style={p.partialLag && p.state !== "gap" ? GAP_PATTERN.partialHtmlStyle : undefined}
-                  title={full}
-                  aria-label={singleTarget ? undefined : `${full}，按回车查看明细`}
-                >
-                  {showPeakCallout && (
-                    <span
-                      className={cn(
-                        "num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-[11px] leading-4 font-semibold whitespace-nowrap text-foreground",
-                        nearRight ? "right-0" : nearLeft ? "left-0" : "left-1/2 -translate-x-1/2",
-                      )}
-                    >
-                      {compactFormat ? compactFormat(p.value ?? 0) : format(p.value ?? 0)}
-                      {isOutlier ? " ↗" : ""}
-                    </span>
-                  )}
-                  {!compactBars && (
-                    <span className="mb-1 flex flex-col items-center text-xs leading-tight whitespace-nowrap">
-                      {shown(p) && <span className={cn("num font-medium", p.highlight && "text-[var(--series-accent)]")}>{label(p.value ?? 0)}</span>}
-                      {share != null && <span className="num text-muted-foreground">{share}%</span>}
-                      {p.state === "no_record" && <span className="text-[11px] text-muted-foreground">无记录</span>}
-                      {p.state === "future" && <span className="text-[11px] text-muted-foreground">未到</span>}
-                    </span>
-                  )}
-                  {p.state === "observed" && (
-                    <span
-                      className={cn(
-                        "relative block w-full max-w-11 overflow-hidden rounded-t-[3px] transition-opacity group-hover:opacity-85",
-                      )}
-                      style={{
-                        height: `${h}%`,
-                        backgroundColor: p.highlight ? theme.accentSafe : theme.series1Safe,
-                      }}
-                    >
-                      {isOutlier && (
-                        <span
-                          aria-hidden="true"
-                          className="pointer-events-none absolute inset-x-0 top-2.5 h-1 -rotate-6 bg-background"
-                        />
-                      )}
-                    </span>
-                  )}
-                  {p.state === "open" && (
-                    <span
-                      className="block w-full max-w-11 rounded-t-[3px] border-2 border-b-0 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]"
-                      style={{ height: `${h}%` }}
-                    />
-                  )}
-                  {p.state === "no_record" && (
-                    <span className="flex h-[3px] w-full max-w-11 items-center justify-between" aria-hidden="true">
-                      <i className="block h-full w-[40%] rounded-full bg-muted-foreground/65" />
-                      <i className="block h-full w-[40%] rounded-full bg-muted-foreground/65" />
-                    </span>
-                  )}
-                  {p.state === "future" && (
-                    <span
-                      className="block h-[16%] w-full max-w-11 rounded-t-[3px] border border-b-0 border-dashed border-muted-foreground/70"
-                      aria-hidden="true"
-                    />
-                  )}
-                  {p.state === "gap" && (
-                    <span
-                      className="flex h-[76%] w-full max-w-11 items-center justify-center rounded-t-[3px] border border-b-0 border-dashed border-warning/70"
-                      style={GAP_PATTERN.htmlStyle}
-                      aria-hidden="true"
-                    >
-                      {!compactBars && (
-                        <span className="rounded bg-background/90 px-0.5 text-[11px] text-warning [writing-mode:vertical-rl]">
-                          无数据
-                        </span>
-                      )}
-                    </span>
-                  )}
-                </div>
+                <ChartHoverTooltip key={p.key} content={full}>
+                  <div
+                    data-bar
+                    // 单一目标模式（手机）：柱只是图形，不再是 button / tab 停靠点；焦点与点击由外层绘图区统一承接
+                    data-active={singleTarget ? i === active : undefined}
+                    data-pressed={singleTarget && pressed === i ? true : undefined}
+                    role={singleTarget || insideButton ? undefined : "button"}
+                    tabIndex={singleTarget || insideButton ? undefined : i === active ? 0 : -1}
+                    onFocus={singleTarget ? undefined : () => setCursor(i)}
+                    onClick={
+                      singleTarget
+                        ? undefined
+                        : (e) => {
+                            if (insideButton) e.stopPropagation();
+                            drill.triggerAt(i, buildPayload(p));
+                          }
+                    }
+                    onKeyDown={singleTarget ? undefined : (e) => onKey(e, i, p)}
+                    className={cn(
+                      "group relative flex h-full min-w-0 flex-col items-center justify-end rounded-sm transition-colors",
+                      singleTarget
+                        ? "data-[pressed=true]:bg-muted/60 group-focus-visible/chart:data-[active=true]:bg-muted/60 group-focus-visible/chart:data-[active=true]:ring-2 group-focus-visible/chart:data-[active=true]:ring-ring"
+                        : "cursor-pointer hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      p.partialLag && p.state !== "gap" && "border-t border-dashed border-warning/50",
+                    )}
+                    style={p.partialLag && p.state !== "gap" ? GAP_PATTERN.partialHtmlStyle : undefined}
+                    aria-label={singleTarget ? undefined : `${full}，按回车查看明细`}
+                  >
+                    {showPeakCallout && (
+                      <span
+                        className={cn(
+                          "num pointer-events-none absolute top-0 z-20 rounded bg-card/95 px-1 text-[11px] leading-4 font-semibold whitespace-nowrap text-foreground",
+                          nearRight ? "right-0" : nearLeft ? "left-0" : "left-1/2 -translate-x-1/2",
+                        )}
+                      >
+                        {compactFormat ? compactFormat(p.value ?? 0) : format(p.value ?? 0)}
+                        {isOutlier ? " ↗" : ""}
+                      </span>
+                    )}
+                    {!compactBars && (
+                      <span className="mb-1 flex flex-col items-center text-xs leading-tight whitespace-nowrap">
+                        {shown(p) && <span className={cn("num font-medium", p.highlight && "text-[var(--series-accent)]")}>{label(p.value ?? 0)}</span>}
+                        {share != null && <span className="num text-muted-foreground">{share}%</span>}
+                        {p.state === "no_record" && <span className="text-[11px] text-muted-foreground">无记录</span>}
+                        {p.state === "future" && <span className="text-[11px] text-muted-foreground">未到</span>}
+                      </span>
+                    )}
+                    {p.state === "observed" && (
+                      <span
+                        className={cn(
+                          "relative block w-full max-w-11 overflow-hidden rounded-t-[3px] transition-opacity group-hover:opacity-85",
+                        )}
+                        style={{
+                          height: `${h}%`,
+                          backgroundColor: p.highlight ? theme.accentSafe : theme.series1Safe,
+                        }}
+                      >
+                        {isOutlier && (
+                          <span
+                            aria-hidden="true"
+                            className="pointer-events-none absolute inset-x-0 top-2.5 h-1 -rotate-6 bg-background"
+                          />
+                        )}
+                      </span>
+                    )}
+                    {p.state === "open" && (
+                      <span
+                        className="block w-full max-w-11 rounded-t-[3px] border-2 border-b-0 border-dashed border-[var(--series-accent)] bg-[color-mix(in_oklab,var(--series-accent)_22%,transparent)]"
+                        style={{ height: `${h}%` }}
+                      />
+                    )}
+                    {p.state === "no_record" && (
+                      <span className="flex h-[3px] w-full max-w-11 items-center justify-between" aria-hidden="true">
+                        <i className="block h-full w-[40%] rounded-full bg-muted-foreground/65" />
+                        <i className="block h-full w-[40%] rounded-full bg-muted-foreground/65" />
+                      </span>
+                    )}
+                    {p.state === "future" && (
+                      <span
+                        className="block h-[16%] w-full max-w-11 rounded-t-[3px] border border-b-0 border-dashed border-muted-foreground/70"
+                        aria-hidden="true"
+                      />
+                    )}
+                    {p.state === "gap" && (
+                      <span
+                        className="flex h-[76%] w-full max-w-11 items-center justify-center rounded-t-[3px] border border-b-0 border-dashed border-warning/70"
+                        style={GAP_PATTERN.htmlStyle}
+                        aria-hidden="true"
+                      >
+                        {!compactBars && (
+                          <span className="rounded bg-background/90 px-0.5 text-[11px] text-warning [writing-mode:vertical-rl]">
+                            无数据
+                          </span>
+                        )}
+                      </span>
+                    )}
+                  </div>
+                </ChartHoverTooltip>
               );
             })}
           </div>
@@ -666,7 +667,13 @@ export function SparseChart({
           )}
           {legend && hasOutlierPeak && (
             <span className="inline-flex items-center gap-1.5">
-              <i className="inline-block h-2.5 w-3 rounded-[2px] border border-border bg-[var(--series-1)]" aria-hidden="true" />
+              {/* 样例里画出与柱顶同款的斜向断口，否则和「有数据」的实心样例无从区分 */}
+              <i
+                className="relative inline-block h-2.5 w-3 overflow-hidden rounded-[2px] border border-border bg-[var(--series-1)]"
+                aria-hidden="true"
+              >
+                <span className="absolute inset-x-0 top-1 h-0.5 -rotate-6 bg-background" />
+              </i>
               单日峰值断口标注
             </span>
           )}

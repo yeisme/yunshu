@@ -5,7 +5,7 @@ import (
 	cryptoSha256 "crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"log"
+	"log/slog"
 	"runtime"
 	"strings"
 	"time"
@@ -13,6 +13,7 @@ import (
 	"yunshu/internal/importsvc"
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
+	"yunshu/internal/obs"
 )
 
 type ConfirmationTicket struct {
@@ -52,7 +53,11 @@ func logCall(method string) {
 	mu.RLock()
 	key := current
 	mu.RUnlock()
-	log.Printf("bound call %s (dataset=%s)", method, key)
+	obs.Default().Logger("runtime").Debug("bound_call",
+		slog.String("event", "bound_call"),
+		slog.String("method", method),
+		slog.String("dataset", key),
+	)
 }
 
 type envelopeWorkspace struct{}
@@ -71,6 +76,37 @@ func (envelopeWorkspace) Info() model.Envelope[WorkspaceInfo] {
 
 // Workspace switches between persisted real data and the isolated, generated demo.
 type Workspace struct{}
+
+// PersonalBrief composes existing read-only domain services for the personal
+// workspace home. It deliberately does not recalculate any ledger formula.
+func (w Workspace) PersonalBrief() (PersonalBrief, error) {
+	info, err := w.Info()
+	if err != nil {
+		return PersonalBrief{}, err
+	}
+	today, err := (Ledger{}).Today()
+	if err != nil {
+		return PersonalBrief{}, err
+	}
+	attention := make([]string, 0, 2)
+	if today.Data.Pending.Count > 0 {
+		attention = append(attention, "有待确认账目")
+	}
+	if len(today.Meta.Warnings) > 0 {
+		attention = append(attention, today.Meta.Warnings[0])
+	}
+	return PersonalBrief{
+		Workspace:      info,
+		Today:          today,
+		ConfirmedSpend: today.Data.Mtd,
+		PendingCount:   today.Data.Pending.Count,
+		TopAttention:   attention,
+		Warnings:       append([]string(nil), today.Meta.Warnings...),
+		Refs:           append([]string(nil), today.Meta.SourceRefs...),
+		Formula:        today.Meta.FormulaID + "/" + today.Meta.FormulaVersion,
+		DataScope:      today.Meta.DataScope,
+	}, nil
+}
 
 func (Workspace) Info() (WorkspaceInfo, error) {
 	d, err := active()

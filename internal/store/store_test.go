@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"github.com/egoist/mygo"
+	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
@@ -116,12 +117,17 @@ func TestStoreUsesMyGoUserData(t *testing.T) {
 	if err := s.db.QueryRow(`PRAGMA database_list`).Scan(&seq, &name, &path); err != nil {
 		t.Fatal(err)
 	}
-	realDir, err := filepath.EvalSymlinks(dir)
+	wantPath := filepath.Join(dir, "yunshu.db")
+	gotInfo, err := os.Stat(path)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("stat database path %q: %v", path, err)
 	}
-	if path != filepath.Join(realDir, "yunshu.db") {
-		t.Fatalf("database path=%s", path)
+	wantInfo, err := os.Stat(wantPath)
+	if err != nil {
+		t.Fatalf("stat expected path %q: %v", wantPath, err)
+	}
+	if !os.SameFile(gotInfo, wantInfo) {
+		t.Fatalf("database path=%s, want same file as %s", path, wantPath)
 	}
 	n, err := s.CountEntries()
 	if err != nil || n != 0 {
@@ -237,5 +243,14 @@ func TestStoreRejectsConstraintFailuresNotAsDuplicates(t *testing.T) {
 	e.AccountID = "acct_missing"
 	if _, err := s.InsertEntry(e); err == nil {
 		t.Fatal("missing account accepted")
+	}
+}
+
+func TestSqliteFileURI(t *testing.T) {
+	if got, want := sqliteFileURI("/tmp/a b/yunshu.db", "mode=rw"), "file:///tmp/a%20b/yunshu.db?mode=rw"; got != want {
+		t.Fatalf("posix URI=%q, want %q", got, want)
+	}
+	if got, want := sqliteFileURI("C:/Users/runner/yunshu.db", "mode=rw"), "file:///C:/Users/runner/yunshu.db?mode=rw"; got != want {
+		t.Fatalf("windows URI=%q, want %q", got, want)
 	}
 }

@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 	"database/sql"
+	"log/slog"
 	"time"
 
 	"yunshu/internal/ledger"
@@ -68,6 +69,7 @@ type App struct {
 	clock       func() time.Time
 	config      Config
 	auditWriter AuditWriter
+	logger      *slog.Logger
 }
 
 // Option customizes an App instance.
@@ -100,27 +102,44 @@ func WithAuditWriter(w AuditWriter) Option {
 	}
 }
 
+// WithLogger sets the structured logger used for domain operations and audit trails.
+func WithLogger(logger *slog.Logger) Option {
+	return func(a *App) {
+		if logger != nil {
+			a.logger = logger
+		}
+	}
+}
+
 // New constructs an App with dependency-injected store, clock, and config.
 func New(s Store, opts ...Option) *App {
 	a := &App{
 		store:       s,
-		clock:       time.Now,
 		config:      (Config{}).withDefaults(),
 		auditWriter: &SQLAuditWriter{},
+		logger:      slog.New(slog.DiscardHandler),
 	}
 	for _, opt := range opts {
 		if opt != nil {
 			opt(a)
 		}
 	}
+	a.auditWriter = loggingAuditWriter{inner: a.auditWriter, logger: a.log()}
 	return a
 }
 
-func (a *App) now() time.Time {
-	if a.clock != nil {
-		return a.clock()
+func (a *App) log() *slog.Logger {
+	if a != nil && a.logger != nil {
+		return a.logger
 	}
-	return time.Now()
+	return slog.New(slog.DiscardHandler)
+}
+
+func (a *App) now() time.Time {
+	if a == nil || a.clock == nil {
+		panic("app: clock is required (pass app.WithClock)")
+	}
+	return a.clock()
 }
 
 func (a *App) requireStore() error {

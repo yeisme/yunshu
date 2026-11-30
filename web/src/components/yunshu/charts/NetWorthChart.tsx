@@ -1,9 +1,13 @@
+import { useEffect, useState } from "react";
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
+import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
+  ChartFocusBar,
+  ChartInteractiveLegend,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
@@ -29,23 +33,55 @@ const config = {
   nw: { label: "净值", color: "var(--foreground)" },
 } satisfies ChartConfig;
 
-/** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；有缺项的月末快照画琥珀虚线标记与空心点。 */
+const AREA_CLASS_KEY: Record<"cash" | "fixed" | "equity" | "locked" | "use", keyof NetWorthPoint> = {
+  cash: "cash_minor",
+  fixed: "fixed_minor",
+  equity: "equity_minor",
+  locked: "locked_minor",
+  use: "self_use_minor",
+};
+
+/** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；支持时间窗口切换、区间游标与图例交互。 */
 export function NetWorthChart({
   points,
   height = 300,
   unit = "元",
+  highlightedClass = null,
   onPointSelect,
 }: {
   points: NetWorthPoint[];
   height?: number;
   unit?: string;
+  highlightedClass?: keyof NetWorthPoint | null;
   onPointSelect?: ChartPointSelectHandler<NetWorthPoint>;
 }) {
   const theme = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [windowMode, setWindowMode] = useState<"3M" | "6M" | "1Y" | "ALL">("ALL");
+  const [endOffset, setEndOffset] = useState(0);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+  const toggleSeries = (key: string) =>
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
-  const rows = points.map((p) => ({
+  useEffect(() => {
+    setEndOffset(0);
+  }, [points.length, windowMode]);
+
+  const spanCount =
+    windowMode === "3M" ? 3 : windowMode === "6M" ? 6 : windowMode === "1Y" ? 12 : points.length;
+  const maxOffset = Math.max(0, points.length - spanCount);
+  const clampedOffset = Math.min(endOffset, maxOffset);
+  const endIdx = Math.max(0, points.length - clampedOffset);
+  const startIdx = Math.max(0, endIdx - spanCount);
+  const visiblePoints = points.slice(startIdx, endIdx);
+
+  const rows = visiblePoints.map((p) => ({
     d: p.d.slice(2, 7).replace("-", "/"),
     date: p.d,
     cash: p.cash_minor / 100,
@@ -92,8 +128,10 @@ export function NetWorthChart({
   const drill = useChartDrilldown<NetWorthPoint>(rows.length, {
     onPointSelect,
     buildPayload: (idx) => {
-      const pt = points[idx];
-      return pt ? buildPayload(pt, idx) : null;
+      const pt = visiblePoints[idx];
+      if (!pt) return null;
+      const globalIdx = startIdx + idx;
+      return buildPayload(pt, globalIdx);
     },
     insideButton,
     ariaLabel: "净值曲线",
@@ -148,6 +186,13 @@ export function NetWorthChart({
     cash: theme.accentSafe,
   } as const;
 
+  const showAssets = !hiddenSeries.has("assets");
+  const showLiab = !hiddenSeries.has("liab");
+  const showNw = !hiddenSeries.has("nw");
+  const firstVis = visiblePoints[0];
+  const lastVis = visiblePoints[visiblePoints.length - 1];
+  const windowDeltaMinor = firstVis && lastVis ? lastVis.nw_minor - firstVis.nw_minor : null;
+
   return (
     <div
       ref={wrapRef}
@@ -155,6 +200,59 @@ export function NetWorthChart({
       data-chart-interactive="true"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="净值曲线时间窗口">
+          {([
+            { id: "3M", label: "3M" },
+            { id: "6M", label: "6M" },
+            { id: "1Y", label: "1Y" },
+            { id: "ALL", label: "全部" },
+          ] as const).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              aria-pressed={windowMode === opt.id}
+              onClick={() => setWindowMode(opt.id)}
+              className={cn(
+                "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                windowMode === opt.id ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
+              )}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+        <ChartInteractiveLegend
+          items={[
+            { key: "nw", label: "净值", color: "var(--foreground)" },
+            { key: "assets", label: "资产堆叠", color: "var(--series-accent)" },
+            { key: "liab", label: "负债", color: "var(--state-negative)" },
+          ]}
+          hiddenKeys={hiddenSeries}
+          onToggle={toggleSeries}
+        />
+      </div>
+      {windowMode !== "ALL" && maxOffset > 0 && (
+        <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+          <span className="num">
+            滑窗：{firstVis?.d ?? "—"} → {lastVis?.d ?? "—"}
+          </span>
+          <input
+            type="range"
+            min={0}
+            max={maxOffset}
+            value={maxOffset - clampedOffset}
+            onChange={(e) => setEndOffset(maxOffset - Number(e.target.value))}
+            aria-label="净值曲线时间区间游标"
+            className="h-4 min-w-24 flex-1 cursor-pointer accent-[var(--primary)]"
+          />
+          {windowDeltaMinor != null && (
+            <span className={cn("num font-medium", windowDeltaMinor >= 0 ? "text-positive" : "text-negative")}>
+              区间净变化 {money(windowDeltaMinor, "CNY", { whole: true, sign: true })}
+            </span>
+          )}
+        </div>
+      )}
       <ChartUnitBar
         unit={unit}
         right={
@@ -232,54 +330,74 @@ export function NetWorthChart({
               );
             }}
           />
-          {(["use", "locked", "equity", "fixed", "cash"] as const).map((k) => (
+          {showAssets &&
+            (["use", "locked", "equity", "fixed", "cash"] as const).map((k) => {
+              const matched = highlightedClass != null && AREA_CLASS_KEY[k] === highlightedClass;
+              const dimmed = highlightedClass != null && !matched;
+              return (
+                <Area
+                  key={k}
+                  dataKey={k}
+                  stackId="assets"
+                  type="monotone"
+                  stroke={layerColor[k]}
+                  strokeWidth={matched ? 2.5 : 1.5}
+                  strokeOpacity={dimmed ? 0.35 : theme.dark ? 0.92 : 0.78}
+                  fill={layerColor[k]}
+                  fillOpacity={matched ? 0.42 : dimmed ? 0.08 : theme.dark ? 0.24 : 0.2}
+                  isAnimationActive={false}
+                />
+              );
+            })}
+          {showLiab && (
             <Area
-              key={k}
-              dataKey={k}
-              stackId="assets"
+              dataKey="liab"
+              stackId="liab"
               type="monotone"
-              stroke={layerColor[k]}
-              strokeWidth={1.5}
-              strokeOpacity={theme.dark ? 0.92 : 0.78}
-              fill={layerColor[k]}
-              fillOpacity={theme.dark ? 0.24 : 0.2}
+              stroke={theme.negativeSafe}
+              strokeWidth={1.75}
+              fill={theme.negativeSafe}
+              fillOpacity={theme.dark ? 0.24 : 0.18}
               isAnimationActive={false}
             />
-          ))}
-          <Area
-            dataKey="liab"
-            stackId="liab"
-            type="monotone"
-            stroke={theme.negativeSafe}
-            strokeWidth={1.75}
-            fill={theme.negativeSafe}
-            fillOpacity={theme.dark ? 0.24 : 0.18}
-            isAnimationActive={false}
-          />
-          <Line
-            dataKey="nw"
-            type="monotone"
-            stroke={theme.fg}
-            strokeWidth={2.25}
-            isAnimationActive={false}
-            dot={(p: { cx?: number; cy?: number; index?: number; payload?: { flags: string[] } }) =>
-              p.cx == null || p.cy == null ? (
-                <g key={p.index} />
-              ) : (
-                <circle
-                  key={p.index}
-                  cx={p.cx}
-                  cy={p.cy}
-                  r={p.payload?.flags.length ? 4.5 : p.index === drill.activeIndex ? 4 : 2.5}
-                  fill={p.payload?.flags.length ? theme.surface : theme.fg}
-                  stroke={p.payload?.flags.length ? theme.warningSafe : theme.fg}
-                  strokeWidth={p.payload?.flags.length ? 2 : 1.5}
-                />
-              )
-            }
-          />
+          )}
+          {showNw && (
+            <Line
+              dataKey="nw"
+              type="monotone"
+              stroke={theme.fg}
+              strokeWidth={2.25}
+              isAnimationActive={false}
+              dot={(p: { cx?: number; cy?: number; index?: number; payload?: { flags: string[] } }) =>
+                p.cx == null || p.cy == null ? (
+                  <g key={p.index} />
+                ) : (
+                  <circle
+                    key={p.index}
+                    cx={p.cx}
+                    cy={p.cy}
+                    r={p.payload?.flags.length ? 4.5 : p.index === drill.activeIndex ? 4 : 2.5}
+                    fill={p.payload?.flags.length ? theme.surface : theme.fg}
+                    stroke={p.payload?.flags.length ? theme.warningSafe : theme.fg}
+                    strokeWidth={p.payload?.flags.length ? 2 : 1.5}
+                  />
+                )
+              }
+            />
+          )}
         </ComposedChart>
       </ChartContainer>
+      {drill.activePayload && (
+        <ChartFocusBar
+          label={drill.activePayload.time}
+          value={drill.activePayload.value}
+          index={drill.activeIndex}
+          total={rows.length}
+          onPrev={() => drill.setActiveIndex(Math.max(0, drill.activeIndex - 1))}
+          onNext={() => drill.setActiveIndex(Math.min(rows.length - 1, drill.activeIndex + 1))}
+          onInspect={() => drill.triggerAt(drill.activeIndex)}
+        />
+      )}
       {drill.sheetElement}
     </div>
   );

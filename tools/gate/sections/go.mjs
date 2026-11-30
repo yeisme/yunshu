@@ -12,6 +12,20 @@ export async function run(ctx) {
     let ok = true;
     let ms = 0;
     const output = [];
+    const fmt = await ctx.run(["gofmt", "-l", "."], { cwd: module });
+    ms += fmt.ms;
+    const unformatted = fmt.stdout
+      .split("\n")
+      .map((line) => line.trim())
+      .filter((line) => line && !line.startsWith("node_modules/") && !line.includes("/node_modules/"));
+    if (fmt.code !== 0 || unformatted.length > 0) {
+      ok = false;
+      output.push(commandOutput("gofmt -l .", {
+        code: fmt.code !== 0 ? fmt.code : 1,
+        stdout: unformatted.join("\n"),
+        stderr: fmt.stderr,
+      }));
+    }
     for (const step of steps) {
       const command = ["go", step, "./..."];
       const executed = await ctx.run(command, { cwd: module });
@@ -23,5 +37,5 @@ export async function run(ctx) {
   }));
 
   const passed = items.filter((item) => item.ok).length;
-  return { ok: passed === modules.length, detail: `${passed}/${modules.length} 模块 ${steps.join("+")} 通过`, items };
+  return { ok: passed === modules.length, detail: `${passed}/${modules.length} 模块 gofmt+${steps.join("+")} 通过`, items };
 }

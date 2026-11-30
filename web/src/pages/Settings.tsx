@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -9,7 +9,7 @@ import {
   SlidersHorizontal,
   Tags,
 } from "lucide-react";
-import { Ledger, BalanceSheet, type AssetValuation, type Source } from "@/mygo";
+import { Ledger, BalanceSheet, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { useTheme } from "@/lib/theme";
 import {
@@ -19,6 +19,7 @@ import {
   valuationFreshness,
   type FreshnessRow,
 } from "@/lib/derive/settings";
+import { backupAgeLabel, backupModeOf, formatBackupTime, newestBackup } from "@/lib/backup";
 import { money, mmdd, percent, timeHM } from "@/lib/format";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
@@ -27,13 +28,14 @@ import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
+import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import {
   AppearanceSection,
   PolicySection,
   readExtendedTheme,
 } from "@/components/yunshu/settings/PolicySection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
-import { BackupSection, type BackupRecord } from "@/components/yunshu/settings/BackupSection";
+import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { SyncSection } from "@/components/yunshu/settings/SyncSection";
 import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
@@ -57,13 +59,6 @@ const FLAT_SECTION_CLS =
   "[&>[data-slot=card]]:gap-4 [&>[data-slot=card]]:rounded-none [&>[data-slot=card]]:bg-transparent [&>[data-slot=card]]:py-0 [&>[data-slot=card]]:shadow-none [&>[data-slot=card]]:ring-0 [&>[data-slot=card]>[data-slot=card-header]]:px-0 [&>[data-slot=card]>[data-slot=card-content]]:px-0";
 
 const HIDE_CARD_HEADER_CLS = "[&>[data-slot=card]>[data-slot=card-header]]:hidden";
-
-interface MyGoRuntimeShape {
-  preview?: boolean;
-  call?: (method: string, ...args: unknown[]) => Promise<unknown>;
-}
-
-const DEMO_LATEST_BACKUP_AT = "2026-11-30T08:00:00+08:00";
 
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -147,9 +142,6 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const [lastBackupSummary, setLastBackupSummary] = useState<{ text: string; sub?: string }>({
-    text: "—",
-  });
   const [drill, setDrill] = useState<{
     title: string;
     subtitle: string;
@@ -165,47 +157,21 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
 
   const rawTheme = useTheme();
   const extTheme = readExtendedTheme(rawTheme);
-  const { info, version } = useWorkspace();
+  const { info, version, refresh: refreshWorkspace } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const sheet = useGo(() => info?.dataset === "demo" ? BalanceSheet.snapshot() : Promise.resolve(null), [version]);
-
-  // 轻量只读探测上次备份时间，与 BackupSection 口径严格一致
-  useEffect(() => {
-    let alive = true;
-    const isDemo = info?.dataset !== "real";
-    const rt = (globalThis as { mygo?: MyGoRuntimeShape }).mygo;
-    if (!rt?.call || rt.preview) {
-      setLastBackupSummary(
-        isDemo
-          ? { text: `${mmdd(DEMO_LATEST_BACKUP_AT)} ${timeHM(DEMO_LATEST_BACKUP_AT)}`, sub: "演示" }
-          : { text: "未接入" },
-      );
-      return;
-    }
-    rt.call("Store.ListBackups")
-      .then((res) => {
-        if (!alive) return;
-        const list = Array.isArray(res) ? (res as BackupRecord[]) : [];
-        const latest = list[0];
-        if (latest?.created_at) {
-          setLastBackupSummary({ text: `${mmdd(latest.created_at)} ${timeHM(latest.created_at)}` });
-        } else {
-          setLastBackupSummary({ text: "暂无备份" });
-        }
-      })
-      .catch(() => {
-        if (!alive) return;
-        setLastBackupSummary(
-          isDemo
-            ? { text: `${mmdd(DEMO_LATEST_BACKUP_AT)} ${timeHM(DEMO_LATEST_BACKUP_AT)}`, sub: "演示" }
-            : { text: "未接入" },
-        );
-      });
-    return () => {
-      alive = false;
-    };
-  }, [info?.dataset, version]);
+  // 快照列表只读一次：概览条「上次备份」与数据分区的 BackupSection 共用同一份状态，备份或恢复后同步刷新。
+  const backups = useGo(() => Store.listBackups(), [info?.dataset, version]);
+  // 每次渲染重算（很便宜）：「今天 / 昨天」跨过午夜也要跟着变，不能被 memo 冻住。
+  const lastBackupSummary = (() => {
+    const demo = backupModeOf(info?.dataset) === "demo" ? "演示" : undefined;
+    if (backups.error) return { text: "读取失败", sub: demo };
+    if (!backups.data) return { text: "—", sub: demo };
+    const latest = newestBackup(backups.data);
+    if (!latest) return { text: "暂无备份", sub: demo };
+    return { text: formatBackupTime(latest.created_at), sub: demo ?? backupAgeLabel(latest.created_at, new Date()) ?? undefined };
+  })();
 
   const rows = entries.data?.rows ?? [];
   const derivedRules = useMemo(() => deriveRules(rows), [rows]);
@@ -790,7 +756,14 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
           </div>
 
           <div id="settings-backup" className={cn("pt-6", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
-            <BackupSection dataset={info?.dataset} asOf={asOf} />
+            <BackupSection
+              dataset={info?.dataset}
+              backups={backups}
+              onRestored={() => {
+                setLiveAnnouncement("已从快照恢复数据库，正在重新读取全部页面数据");
+                void refreshWorkspace();
+              }}
+            />
           </div>
         </div>
       )}
@@ -873,7 +846,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
                     ) : entries.loading && !entries.data ? (
                       <Skeleton className="h-64 w-full" />
                     ) : (
-                      <RulesSection rows={rows} categories={d.categories} />
+                      <RulesSection rows={rows} categories={d.categories} onDataChanged={refresh} />
                     )}
                   </div>
                 </div>
@@ -907,6 +880,9 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
                 <Skeleton className="h-20 w-full" />
               )}
             </div>
+
+            {/* 高级 · 4：运行日志与脱敏诊断导出（默认折叠） */}
+            <DiagnosticsSection onAnnounce={setLiveAnnouncement} />
           </div>
 
           {/* 快捷入口提示：数据区备份 */}

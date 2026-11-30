@@ -930,26 +930,26 @@ type mcpReportMerchantTotal struct {
 }
 
 type mcpReportJSONContent struct {
-	Report              string                   `json:"report"`
-	Period              string                   `json:"period"`
-	Currency            string                   `json:"currency,omitempty"`
-	ConfirmedExpense    *int64                   `json:"confirmed_expense_minor"`
-	ConfirmedIncome     *int64                   `json:"confirmed_income_minor"`
-	ConfirmedCount      int                      `json:"confirmed_count"`
-	PendingCount        int                      `json:"pending_count"`
-	PendingAmount       *int64                   `json:"pending_amount_minor"`
-	MtdExpense          *int64                   `json:"mtd_expense_minor,omitempty"`
-	MtdConfirmedCount   int                      `json:"mtd_confirmed_count,omitempty"`
+	Report              string                    `json:"report"`
+	Period              string                    `json:"period"`
+	Currency            string                    `json:"currency,omitempty"`
+	ConfirmedExpense    *int64                    `json:"confirmed_expense_minor"`
+	ConfirmedIncome     *int64                    `json:"confirmed_income_minor"`
+	ConfirmedCount      int                       `json:"confirmed_count"`
+	PendingCount        int                       `json:"pending_count"`
+	PendingAmount       *int64                    `json:"pending_amount_minor"`
+	MtdExpense          *int64                    `json:"mtd_expense_minor,omitempty"`
+	MtdConfirmedCount   int                       `json:"mtd_confirmed_count,omitempty"`
 	Categories          []app.ReportCategoryTotal `json:"categories,omitempty"`
-	TopMerchants        []mcpReportMerchantTotal `json:"top_merchants,omitempty"`
-	Entries             []mcpLedgerEntry         `json:"entries,omitempty"`
-	Subscriptions       []mcpSubscription        `json:"subscriptions,omitempty"`
-	ActiveSubTotal      *int64                   `json:"active_subscription_known_total_minor,omitempty"`
-	UnknownPriceSubCnt  int                      `json:"unknown_price_subscription_count,omitempty"`
-	Anomalies           []model.EventCase        `json:"anomalies,omitempty"`
-	PendingReviewCount  int                      `json:"pending_review_count,omitempty"`
-	SecurityAssets      []model.Asset            `json:"security_assets,omitempty"`
-	SecurityMarketTotal *int64                   `json:"security_market_value_minor,omitempty"`
+	TopMerchants        []mcpReportMerchantTotal  `json:"top_merchants,omitempty"`
+	Entries             []mcpLedgerEntry          `json:"entries,omitempty"`
+	Subscriptions       []mcpSubscription         `json:"subscriptions,omitempty"`
+	ActiveSubTotal      *int64                    `json:"active_subscription_known_total_minor,omitempty"`
+	UnknownPriceSubCnt  int                       `json:"unknown_price_subscription_count,omitempty"`
+	Anomalies           []model.EventCase         `json:"anomalies,omitempty"`
+	PendingReviewCount  int                       `json:"pending_review_count,omitempty"`
+	SecurityAssets      []model.Asset             `json:"security_assets,omitempty"`
+	SecurityMarketTotal *int64                    `json:"security_market_value_minor,omitempty"`
 }
 
 type reportsGenerateData struct {

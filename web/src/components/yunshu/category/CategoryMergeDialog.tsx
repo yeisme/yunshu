@@ -5,10 +5,10 @@ import {
   CATEGORY_KIND_LABEL,
   generateCategoryIdempotencyKey,
   mergeCategory,
-  resolveCategoryIcon,
   type CategoryWriteReceipt,
   type ManagedCategory,
 } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { parseEntryApiError } from "@/components/yunshu/entry/entry-service";
 import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -177,17 +177,14 @@ export function CategoryMergeDialog({
                   <SelectValue placeholder="选择迁入目标分类" />
                 </SelectTrigger>
                 <SelectContent>
-                  {candidates.map((c) => {
-                    const Icon = resolveCategoryIcon(c.category_id, c.icon_key);
-                    return (
-                      <SelectItem key={c.category_id} value={c.category_id} className="text-sm">
-                        <span className="inline-flex items-center gap-2">
-                          <Icon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                          <span>{c.name}</span>
-                        </span>
-                      </SelectItem>
-                    );
-                  })}
+                  {candidates.map((c) => (
+                    <SelectItem key={c.category_id} value={c.category_id} className="text-sm">
+                      <span className="inline-flex items-center gap-2">
+                        <CategoryIconBadge categoryId={c.category_id} iconKey={c.icon_key} size="xs" />
+                        <span>{c.name}</span>
+                      </span>
+                    </SelectItem>
+                  ))}
                 </SelectContent>
               </Select>
             </div>

@@ -9,6 +9,7 @@ import (
 )
 
 func commandGroups(text string) []string {
+	text = strings.ReplaceAll(text, "\r\n", "\n")
 	start := -1
 	for _, header := range []string{"命令树:", "命令树："} {
 		if i := strings.Index(text, header); i >= 0 && (start < 0 || i < start) {

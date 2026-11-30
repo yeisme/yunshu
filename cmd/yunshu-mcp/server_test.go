@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -704,6 +705,9 @@ func TestCLevelRejectionPromptInjectionAndStorageErrors(t *testing.T) {
 
 func TestSubprocessRealStdioRoundTrip(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "yunshu-mcp")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Env = append(build.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -755,6 +759,50 @@ func TestSubprocessRealStdioRoundTrip(t *testing.T) {
 	}
 	if envAudit.Data.Total != 1 || envAudit.Data.Events[0].AuditID != envDraft.Data.Receipt.AuditID {
 		t.Fatalf("stdio draft -> audit mismatch: draft=%+v audit=%+v", envDraft.Data, envAudit.Data)
+	}
+}
+
+func TestStdioDebugLoggingNeverPollutesStdout(t *testing.T) {
+	bin := filepath.Join(t.TempDir(), "yunshu-mcp-debug")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
+	build := exec.Command("go", "build", "-o", bin, ".")
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("go build yunshu-mcp: %v\n%s", err, string(out))
+	}
+
+	dbPath := filepath.Join(t.TempDir(), "stdio_debug.db")
+	stdinPayload := strings.Join([]string{
+		`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","clientInfo":{"name":"dbg","version":"1.0"}}}`,
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}`,
+		`{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"yunshu.ledger.draft","arguments":{"idempotency_key":"dbg-draft-1","occurred_at":"2026-11-25T09:15:00+08:00","currency":"CNY","amount_minor":5000,"direction":"expense","merchant":"星巴克"}}}`,
+	}, "\n") + "\n"
+
+	cmd := exec.Command(bin, "--db", dbPath, "--log-level", "DEBUG")
+	cmd.Stdin = strings.NewReader(stdinPayload)
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("subprocess failed: %v\nstderr=%s\nstdout=%s", err, stderr.String(), stdout.String())
+	}
+
+	lines := strings.Split(strings.TrimSpace(stdout.String()), "\n")
+	if len(lines) != 2 {
+		t.Fatalf("expected 2 pure JSON-RPC lines on stdout, got %d:\n%s", len(lines), stdout.String())
+	}
+	for i, line := range lines {
+		var resp rpcResponse
+		if err := json.Unmarshal([]byte(line), &resp); err != nil {
+			t.Fatalf("stdout line %d polluted with non-JSON-RPC content: %v (%s)", i+1, err, line)
+		}
+	}
+	if !strings.Contains(stderr.String(), "audit_appended") {
+		t.Fatalf("expected structured audit_appended log on stderr, got: %s", stderr.String())
+	}
+	if strings.Contains(stderr.String(), "星巴克") {
+		t.Fatalf("stderr leaked merchant plaintext under INFO/DEBUG audit log: %s", stderr.String())
 	}
 }
 

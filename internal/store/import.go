@@ -203,6 +203,29 @@ func resolveMapping(headers []string, mapping ImportMapping) (ImportMapping, err
 	}
 	return mapping, nil
 }
+
+// normalizeCSVDirection maps a direction cell onto the four canonical values
+// (spec/domain-model.md §2.1). Exports label it in Chinese: WeChat and Alipay write
+// 支出/收入 in 收/支, Alipay marks neutral rows 不计收支 and WeChat marks them "/"
+// (中性交易 in its summary). A neutral row moves money between the user's own
+// accounts, so it is a transfer, neither spend nor income (spec/money-and-currency.md §2).
+// An empty cell returns "" so the caller infers from the sign; any other label is
+// not a direction and fails the row rather than being guessed.
+func normalizeCSVDirection(raw string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(norm.NFKC.String(raw))) {
+	case "":
+		return "", true
+	case "expense", "支出", "消费":
+		return "expense", true
+	case "income", "收入", "入账":
+		return "income", true
+	case "refund", "退款":
+		return "refund", true
+	case "transfer", "转账", "不计收支", "中性交易", "/":
+		return "transfer", true
+	}
+	return "", false
+}
 func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line int, now time.Time, legacy bool) (ImportDraft, error) {
 	get := func(name string) string {
 		for idx, s := range h {
@@ -221,7 +244,10 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		code, _ := classifyCSVFailure(err)
 		return ImportDraft{}, csvFieldError{code, "amount", err}
 	}
-	direction := strings.ToLower(get(m.Direction))
+	direction, ok := normalizeCSVDirection(get(m.Direction))
+	if !ok {
+		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_MAPPING", "direction", errors.New("invalid direction")}
+	}
 	explicitDirection := direction != ""
 	negative := minor < 0
 	if direction == "" {
@@ -229,9 +255,6 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		if minor < 0 {
 			direction = "refund"
 		}
-	}
-	if direction != "expense" && direction != "income" && direction != "refund" && direction != "transfer" {
-		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_MAPPING", "direction", errors.New("invalid direction")}
 	}
 	if minor < 0 {
 		minor = -minor

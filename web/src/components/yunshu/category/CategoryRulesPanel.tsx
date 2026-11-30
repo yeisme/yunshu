@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import {
+  BookmarkPlus,
   CheckCircle2,
   GitBranch,
   PieChart,
@@ -8,7 +9,8 @@ import {
   Tags,
   TriangleAlert,
 } from "lucide-react";
-import type { EntryRow, WriteResult } from "@/mygo";
+import { Rules, type ClassificationRuleSnapshot, type EntryRow, type WriteResult } from "@/mygo";
+import { isPreview } from "@/lib/mygo-preview";
 import {
   categoryCompatibleWithDirection,
   resolveCategoryIcon,
@@ -17,6 +19,13 @@ import {
 } from "@/lib/categories";
 import { UNCATEGORIZED_ID, type CategoryAnalyticsSuite } from "@/lib/derive/category-analytics";
 import { deriveRules } from "@/lib/derive/settings";
+import {
+  buildRuleIdempotencyKey,
+  DEMO_READONLY_RULE_HINT,
+  findMatchingPersistedRule,
+  isReadOnlyDemoRulesMode,
+} from "@/lib/rules";
+import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import {
   deriveAccountOptions,
   generateIdempotencyKey,
@@ -27,6 +36,7 @@ import {
 import { mmdd, money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Select,
@@ -40,13 +50,20 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState } from "@/components/yunshu/EmptyState";
+import {
+  notifyPersistedRulesChanged,
+  PersistedRulesWorkbench,
+} from "./PersistedRulesWorkbench";
 
 export interface CategoryRulesPanelProps {
   suite: CategoryAnalyticsSuite;
   allRows: EntryRow[];
   categories: ManagedCategory[];
   dataset?: string;
+  workspaceVersion?: number;
   onEntryMutated: (res: WriteResult, message: string) => void;
+  onRulesApplied?: () => void;
+  onActionSuccess?: (message: string) => void;
   onActionError: (message: string) => void;
   onSelectCategory: (categoryId: string) => void;
   onCreateCategoryWithKind?: (kind: CategoryKind) => void;
@@ -56,23 +73,31 @@ export interface CategoryRulesPanelProps {
  * 归类覆盖、未归类清理工作台与商户归类规则面板：
  * - 升级原设置页静态覆盖条为可交互点击下钻的分类覆盖横条
  * - 直接列出未归类账目并支持一键改分类（经由 updateEntry 写入审计链）
- * - 展示商户归类规则、冲突提醒与可落地的品牌归类建议
+ * - 接入持久化归类规则工作台（SQLite 规则引擎 CRUD + 试跑 + 启停 + 应用）
+ * - 展示商户归类规则、冲突提醒与可一键存为永久规则的品牌归类建议
  */
 export function CategoryRulesPanel({
   suite,
   allRows,
   categories,
   dataset,
+  workspaceVersion = 0,
   onEntryMutated,
+  onRulesApplied,
+  onActionSuccess,
   onActionError,
   onSelectCategory,
   onCreateCategoryWithKind,
 }: CategoryRulesPanelProps) {
   const [busyEntryId, setBusyEntryId] = useState<string | null>(null);
   const [busyMerchant, setBusyMerchant] = useState<string | null>(null);
+  const [savingRuleMerchant, setSavingRuleMerchant] = useState<string | null>(null);
+  const [persistedRules, setPersistedRules] = useState<ClassificationRuleSnapshot[]>([]);
+  const [createSignal, setCreateSignal] = useState(0);
   const [showAllUncat, setShowAllUncat] = useState(false);
   // 窄屏：覆盖条细段点不准，改成纯展示条，点按交给下方图例列表（每项 ≥ 40px 高）
   const isMobile = useIsMobile();
+  const readOnlyDemo = isReadOnlyDemoRulesMode(dataset, isPreview());
 
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
   const activeCategories = useMemo(
@@ -206,6 +231,35 @@ export function CategoryRulesPanel({
       onActionError(parseEntryApiError(err).message);
     } finally {
       setBusyMerchant(null);
+    }
+  };
+
+  const handleSaveSuggestionRule = async (merchant: string, categoryId: string, categoryName: string) => {
+    if (savingRuleMerchant) return;
+    if (readOnlyDemo) {
+      onActionError(DEMO_READONLY_RULE_HINT);
+      return;
+    }
+    setSavingRuleMerchant(merchant);
+    try {
+      const req = {
+        matcher_type: "merchant_exact" as const,
+        matcher_value: merchant,
+        category_id: categoryId,
+        priority: 100,
+        enabled: true,
+        reason: `分类规则工作台建议沉淀永久规则（${merchant} → ${categoryName}）`,
+      };
+      const res = await Rules.createRule({
+        ...req,
+        idempotency_key: buildRuleIdempotencyKey("create", req),
+      });
+      notifyPersistedRulesChanged();
+      onActionSuccess?.(`已将「${res.rule.matcher_value} → ${categoryName}」保存为永久规则（审计 ${res.audit_id}）`);
+    } catch (err) {
+      onActionError(parseDomainApiError(err).message);
+    } finally {
+      setSavingRuleMerchant(null);
     }
   };
 
@@ -533,106 +587,169 @@ export function CategoryRulesPanel({
         </Section>
       </div>
 
+      {/* 2. 已持久化规则（SQLite 规则引擎） */}
+      <div className="grid gap-4">
+        <Section
+          title="已持久化规则（SQLite 规则引擎）"
+          icon={Tags}
+          description="支持商户精确、商户包含与来源精确规则；支持试跑影响预览、启停控制与审计留痕"
+          action={
+            <Button
+              type="button"
+              size="sm"
+              className="max-md:h-9"
+              data-testid="rules-create-btn"
+              onClick={() => setCreateSignal((n) => n + 1)}
+            >
+              <Plus className="size-3.5" aria-hidden="true" />
+              新建规则
+            </Button>
+          }
+          contentClassName="flex flex-col gap-3"
+        >
+          <PersistedRulesWorkbench
+            showHeader={false}
+            createSignal={createSignal}
+            categories={categories}
+            dataset={dataset}
+            workspaceVersion={workspaceVersion}
+            onRulesLoaded={setPersistedRules}
+            onRuleMutated={(msg) => onActionSuccess?.(msg)}
+            onEntriesApplied={onRulesApplied}
+            onActionError={onActionError}
+          />
+        </Section>
+      </div>
+
       {/* 3. 商户归类规则与品牌建议 */}
-      <Section
-        title="商户归类规则与冲突核查"
-        icon={Tags}
-        description="从已确认账目自动沉淀「商户 → 分类」映射；同一商户归到多类时标出冲突，品牌建议支持一键批量归类"
-        contentClassName="flex flex-col gap-4"
-      >
-        {conflicts.length > 0 && (
-          <div className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning-bg p-3 text-xs">
-            <div className="flex items-center gap-1.5 font-medium text-warning">
-              <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
-              发现 {conflicts.length} 个商户曾归入多个分类（无法唯一命中时将保持未归类）
+      <div className="grid gap-4">
+        <Section
+          title="商户归类规则与冲突核查"
+          icon={Tags}
+          description="从已确认账目自动沉淀「商户 → 分类」映射；同一商户归到多类时标出冲突，品牌建议支持一键批量归类或存为永久规则"
+          contentClassName="flex flex-col gap-4"
+        >
+          {conflicts.length > 0 && (
+            <div className="flex flex-col gap-1.5 rounded-lg border border-warning/40 bg-warning-bg p-3 text-xs">
+              <div className="flex items-center gap-1.5 font-medium text-warning">
+                <TriangleAlert className="size-3.5 shrink-0" aria-hidden="true" />
+                发现 {conflicts.length} 个商户曾归入多个分类（无法唯一命中时将保持未归类）
+              </div>
+              <ul className="flex flex-col gap-1 pl-5 text-foreground">
+                {conflicts.map((c) => (
+                  <li key={c.merchant}>
+                    {c.merchant}：{c.categories.join(" / ")}
+                  </li>
+                ))}
+              </ul>
             </div>
-            <ul className="flex flex-col gap-1 pl-5 text-foreground">
-              {conflicts.map((c) => (
-                <li key={c.merchant}>
-                  {c.merchant}：{c.categories.join(" / ")}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        {suggestions.length > 0 && (
-          <div className="flex flex-col gap-2">
-            <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
-              <GitBranch className="size-3.5" aria-hidden="true" />
-              可采纳的品牌归类建议（{suggestions.length} 项）
-            </h3>
-            <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-              {suggestions.map((s) => (
-                <li key={s.merchant} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
-                  <div className="flex min-w-0 items-center gap-2.5 max-md:basis-full">
-                    <BrandIcon merchant={s.merchant} categoryId={s.category_id} size="sm" decorative />
-                    <div className="min-w-0">
-                      <p className="truncate text-sm text-foreground">
-                        <span className="font-medium">{s.merchant}</span>{" "}
-                        <span className="text-muted-foreground">→</span> {s.category_name}
-                      </p>
-                      <p className="num text-xs text-muted-foreground">
-                        命中 {s.count} 笔 · 合计 {money(s.amount_minor)}
-                      </p>
-                    </div>
-                  </div>
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    className="max-md:h-10 max-md:w-full"
-                    disabled={busyMerchant != null}
-                    onClick={() => void handleApplySuggestion(s.merchant, s.category_id, s.category_name)}
-                  >
-                    {busyMerchant === s.merchant ? "正在应用…" : "一键应用"}
-                  </Button>
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center justify-between text-xs text-muted-foreground">
-            <span>已沉淀商户映射规则 · 共 {rules.length} 条</span>
-            <span>按命中笔数降序</span>
-          </div>
-          {rules.length === 0 ? (
-            <EmptyState
-              variant="no_data"
-              layout="compact"
-              title="还没有商户归类规则"
-              description="确认任意已归类账目后，这里自动归纳对应商户规则。"
-            />
-          ) : (
-            <ul className="grid grid-cols-1 divide-y divide-border rounded-lg border border-border bg-card sm:grid-cols-2 sm:divide-y-0">
-              {rules.slice(0, 12).map((r) => (
-                <li
-                  key={r.rule_id}
-                  className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2 text-xs last:border-b-0 sm:odd:border-r"
-                >
-                  <span className="flex min-w-0 items-center gap-2">
-                    <BrandIcon merchant={r.matcher_value} categoryId={r.category_id} size="sm" decorative />
-                    <span className="truncate font-medium text-foreground">{r.matcher_value}</span>
-                    <span className="text-muted-foreground">→</span>
-                    <button
-                      type="button"
-                      onClick={() => onSelectCategory(r.category_id)}
-                      className="shrink-0 font-medium text-primary hover:underline max-md:-mx-1 max-md:inline-flex max-md:min-h-9 max-md:items-center max-md:px-1"
-                    >
-                      {r.category_name}
-                    </button>
-                  </span>
-                  <span className="num shrink-0 text-[11px] text-muted-foreground max-md:whitespace-nowrap">
-                    {r.confirmed_count} 笔 · {mmdd(r.last_date)}
-                  </span>
-                </li>
-              ))}
-            </ul>
           )}
-        </div>
-      </Section>
+
+          {suggestions.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <h3 className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                <GitBranch className="size-3.5" aria-hidden="true" />
+                可采纳的品牌归类建议（{suggestions.length} 项）
+              </h3>
+              <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+                {suggestions.map((s) => {
+                  const alreadySaved = findMatchingPersistedRule(persistedRules, "merchant_exact", s.merchant);
+                  const savingRule = savingRuleMerchant === s.merchant;
+                  return (
+                    <li key={s.merchant} className="flex flex-wrap items-center justify-between gap-3 px-3.5 py-2.5">
+                      <div className="flex min-w-0 items-center gap-2.5 max-md:basis-full">
+                        <BrandIcon merchant={s.merchant} categoryId={s.category_id} size="sm" decorative />
+                        <div className="min-w-0">
+                          <p className="truncate text-sm text-foreground">
+                            <span className="font-medium">{s.merchant}</span>{" "}
+                            <span className="text-muted-foreground">→</span> {s.category_name}
+                          </p>
+                          <p className="num text-xs text-muted-foreground">
+                            命中 {s.count} 笔 · 合计 {money(s.amount_minor)}
+                          </p>
+                        </div>
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-2 max-md:w-full">
+                        {alreadySaved ? (
+                          <Badge
+                            variant="outline"
+                            className="h-6 border-positive/35 bg-positive-bg px-2 text-xs font-normal text-positive"
+                          >
+                            已存为永久规则
+                          </Badge>
+                        ) : (
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            className="max-md:h-10 max-md:flex-1"
+                            disabled={savingRule || savingRuleMerchant != null || readOnlyDemo}
+                            data-testid={`cat-save-suggestion-${s.merchant}`}
+                            onClick={() => void handleSaveSuggestionRule(s.merchant, s.category_id, s.category_name)}
+                          >
+                            <BookmarkPlus className="size-3.5" aria-hidden="true" />
+                            {savingRule ? "正在保存…" : "存为永久规则"}
+                          </Button>
+                        )}
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="max-md:h-10 max-md:flex-1"
+                          disabled={busyMerchant != null}
+                          onClick={() => void handleApplySuggestion(s.merchant, s.category_id, s.category_name)}
+                        >
+                          {busyMerchant === s.merchant ? "正在应用…" : "一键应用"}
+                        </Button>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+            </div>
+          )}
+
+          <div className="flex flex-col gap-2">
+            <div className="flex items-center justify-between text-xs text-muted-foreground">
+              <span>已沉淀商户映射规则 · 共 {rules.length} 条</span>
+              <span>按命中笔数降序</span>
+            </div>
+            {rules.length === 0 ? (
+              <EmptyState
+                variant="no_data"
+                layout="compact"
+                title="还没有商户归类规则"
+                description="确认任意已归类账目后，这里自动归纳对应商户规则。"
+              />
+            ) : (
+              <ul className="grid grid-cols-1 divide-y divide-border rounded-lg border border-border bg-card sm:grid-cols-2 sm:divide-y-0">
+                {rules.slice(0, 12).map((r) => (
+                  <li
+                    key={r.rule_id}
+                    className="flex items-center justify-between gap-2 border-b border-border/60 px-3.5 py-2 text-xs last:border-b-0 sm:odd:border-r"
+                  >
+                    <span className="flex min-w-0 items-center gap-2">
+                      <BrandIcon merchant={r.matcher_value} categoryId={r.category_id} size="sm" decorative />
+                      <span className="truncate font-medium text-foreground">{r.matcher_value}</span>
+                      <span className="text-muted-foreground">→</span>
+                      <button
+                        type="button"
+                        onClick={() => onSelectCategory(r.category_id)}
+                        className="shrink-0 font-medium text-primary hover:underline max-md:-mx-1 max-md:inline-flex max-md:min-h-9 max-md:items-center max-md:px-1"
+                      >
+                        {r.category_name}
+                      </button>
+                    </span>
+                    <span className="num shrink-0 text-[11px] text-muted-foreground max-md:whitespace-nowrap">
+                      {r.confirmed_count} 笔 · {mmdd(r.last_date)}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        </Section>
+      </div>
     </div>
   );
 }

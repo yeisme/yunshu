@@ -8,6 +8,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
+	"time"
 
 	"modernc.org/sqlite"
 )
@@ -71,6 +73,92 @@ func RestoreTo(path, backupPath string) error {
 		return err
 	}
 	return syncDir(dir)
+}
+
+// RestoreFromSnapshotFile validates a standalone decrypted SQLite snapshot file,
+// stages it with an ephemeral Manifest in a private directory, and delegates
+// installation to RestoreTo (preserving PreRestoreDir checkpoints and live ACID
+// semantics).
+func RestoreFromSnapshotFile(ctx context.Context, dbPath, snapshotDBPath string, createdAt time.Time) (Manifest, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	trimmedDB := strings.TrimSpace(dbPath)
+	if trimmedDB == "" || trimmedDB == ":memory:" {
+		return Manifest{}, errors.New("restore requires a file database path")
+	}
+	trimmedSnap := strings.TrimSpace(snapshotDBPath)
+	if trimmedSnap == "" || trimmedSnap == ":memory:" {
+		return Manifest{}, errors.New("snapshot path is required")
+	}
+	if createdAt.IsZero() {
+		return Manifest{}, errors.New("snapshot created_at timestamp is required")
+	}
+	absDB, err := filepath.Abs(trimmedDB)
+	if err != nil {
+		return Manifest{}, err
+	}
+	absSnap, err := filepath.Abs(trimmedSnap)
+	if err != nil {
+		return Manifest{}, err
+	}
+	snapInfo, err := os.Lstat(absSnap)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if !snapInfo.Mode().IsRegular() {
+		return Manifest{}, fmt.Errorf("snapshot path must be a regular file: %s", absSnap)
+	}
+	if err := os.MkdirAll(filepath.Dir(absDB), 0700); err != nil {
+		return Manifest{}, err
+	}
+
+	stageRoot, err := os.MkdirTemp("", ".yunshu-snapshot-restore-")
+	if err != nil {
+		return Manifest{}, err
+	}
+	defer os.RemoveAll(stageRoot)
+	if err := os.Chmod(stageRoot, 0700); err != nil {
+		return Manifest{}, err
+	}
+
+	stagedDB := filepath.Join(stageRoot, "snapshot.db")
+	if err := copyBackupBytes(absSnap, stagedDB, snapInfo.Size()); err != nil {
+		return Manifest{}, err
+	}
+	if err := syncPrivateFile(stagedDB); err != nil {
+		return Manifest{}, err
+	}
+	m, err := inspectSnapshot(ctx, stagedDB)
+	if err != nil {
+		return Manifest{}, err
+	}
+	if m.SchemaVersion > schemaVersion {
+		return Manifest{}, fmt.Errorf("backup schema v%d is newer than supported v%d", m.SchemaVersion, schemaVersion)
+	}
+	m.SHA256, m.Bytes, err = fileDigest(stagedDB)
+	if err != nil {
+		return Manifest{}, err
+	}
+	m.CreatedAt = createdAt.UTC()
+	m.AppVersion = BackupAppVersion
+
+	pubDir := filepath.Join(stageRoot, "pub")
+	manifestStage := filepath.Join(stageRoot, "manifest")
+	if err := ensureBackupDir(pubDir); err != nil {
+		return Manifest{}, err
+	}
+	if err := ensureBackupDir(manifestStage); err != nil {
+		return Manifest{}, err
+	}
+	if err := publishBackup(pubDir, manifestStage, stagedDB, &m); err != nil {
+		return Manifest{}, err
+	}
+	if err := RestoreTo(absDB, m.Path); err != nil {
+		return Manifest{}, err
+	}
+	m.Path = ""
+	return m, nil
 }
 
 func checkNoSidecars(path string) error {

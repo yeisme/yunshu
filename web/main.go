@@ -3,10 +3,13 @@ package main
 import (
 	"encoding/json"
 	"log"
+	"log/slog"
 	"os"
 	"time"
 
 	"github.com/egoist/mygo"
+	"yunshu/internal/desktop"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -22,6 +25,8 @@ func main() {
 	mygo.App.SetName(store.AppName)
 	// Binding generation must not open or mutate a user's database.
 	if os.Getenv("MYGO_GENERATE") == "" {
+		desktop.InitLogging()
+		defer desktop.CloseLogging()
 		store, err := OpenStore("")
 		if err != nil {
 			log.Fatal(err)
@@ -53,6 +58,8 @@ func main() {
 	mygo.Bind(Subscriptions{})
 	mygo.Bind(Goals{})
 	mygo.Bind(Accounts{})
+	mygo.Bind(Rules{})
+	mygo.Bind(Reimbursements{})
 	if envelopeBindingEnabled() {
 		mygo.BindAs("LedgerEnvelope", envelopeLedger{})
 		mygo.BindAs("PlannerEnvelope", envelopePlanner{})
@@ -65,9 +72,12 @@ func main() {
 	mygo.Bind(newImporter(appStore))
 	mygo.Bind(AgentWriteService{})
 	mygo.Bind(Sync{})
+	mygo.Bind(Audit{})
+	mygo.Bind(Diagnostics{})
+	mygo.BindAs("Store", StoreService{})
 
 	mygo.App.WhenReady(func() {
-		mygo.NewWindow(mygo.WindowOptions{
+		win := mygo.NewWindow(mygo.WindowOptions{
 			Title:           "云枢",
 			Width:           1280,
 			Height:          840,
@@ -79,10 +89,21 @@ func main() {
 			// The frontend: devUrl during `mygo dev`, frontendDist embedded by `mygo build` otherwise.
 			URL: "/",
 		})
+		if _, err := setupTray(win); err != nil {
+			obs.Default().Logger("tray").Warn("tray_init_failed", slog.String("error", err.Error()))
+		}
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// shellStore is the desktop.Runtime store for the web shell: the SQLite handle
+// main binds with setAppStore. The web shell never opens a store lazily.
+func shellStore() (*Store, error) {
+	mu.RLock()
+	defer mu.RUnlock()
+	return appStore, nil
 }
 
 // AgentWriteService is the binding boundary for C-level writes. It validates

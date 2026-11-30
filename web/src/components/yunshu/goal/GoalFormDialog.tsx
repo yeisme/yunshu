@@ -829,7 +829,7 @@ export function GoalFormDialog({
             {isEdit && goal && <EditDiffPreview diffs={diffs} testId="goal-edit-diff" />}
           </div>
 
-          <DialogFooter className="shrink-0 border-t bg-background px-6 py-3">
+          <DialogFooter className="shrink-0 border-t bg-popover px-6 py-3">
             <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>

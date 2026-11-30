@@ -2,47 +2,48 @@ package main
 
 import (
 	"context"
+	"time"
 
 	"yunshu/internal/app"
+	"yunshu/internal/desktop"
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 )
 
-// activeApp builds an app.App backed by the bound SQLite store and clock.
-// Writes are explicitly forbidden in demo dataset mode to keep demo/real isolated.
-func activeApp() (*app.App, error) {
+// This file, sync_bindings.go, diagnostics.go and store_bindings.go are
+// identical in web/ and app/: each bound method is a thin wrapper over the
+// shared internal/desktop service. The only shell-specific piece is
+// shellStore in main.go.
+
+// shellRuntime adapts this executable's binding state to desktop.Runtime:
+// the dataset selector and clock guarded by mu, the SQLite store from
+// shellStore, and Workspace.Info.
+type shellRuntime struct{}
+
+func (shellRuntime) Dataset() string {
 	mu.RLock()
-	key, s, clock := current, appStore, realClock
-	mu.RUnlock()
-	if key == "demo" {
-		return nil, app.NewError(model.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再执行写操作")
-	}
-	if s == nil {
-		return nil, app.NewError(model.CodeStorageUnavailable, true, "SQLite 账本尚未就绪")
-	}
-	return app.New(s, app.WithClock(clock), app.WithConfig(app.Config{
-		DefaultCurrency:   "CNY",
-		DefaultEntrypoint: "webview",
-		DefaultActorType:  "user",
-		DefaultActorID:    "local-user",
-	})), nil
+	defer mu.RUnlock()
+	return current
 }
 
-// activeReadApp builds an app.App for read-only snapshots of persisted SQLite entities.
-func activeReadApp() (*app.App, error) {
-	s, err := ensureNativeStore()
-	if err != nil {
-		return nil, app.NewError(model.CodeStorageUnavailable, true, err.Error())
-	}
+func (shellRuntime) Clock() func() time.Time {
 	mu.RLock()
-	clock := realClock
-	mu.RUnlock()
-	return app.New(s, app.WithClock(clock), app.WithConfig(app.Config{
-		DefaultCurrency:   "CNY",
-		DefaultEntrypoint: "webview",
-		DefaultActorType:  "user",
-		DefaultActorID:    "local-user",
-	})), nil
+	defer mu.RUnlock()
+	return realClock
 }
+
+func (shellRuntime) Store() (*store.Store, error) { return shellStore() }
+
+func (shellRuntime) Workspace() (desktop.WorkspaceStatus, error) {
+	info, err := (Workspace{}).Info()
+	if err != nil {
+		return desktop.WorkspaceStatus{}, err
+	}
+	return desktop.WorkspaceStatus{Dataset: info.Dataset, AsOf: info.AsOf, Datasets: info.Datasets}, nil
+}
+
+// shared is the desktop service behind every binding in these four files.
+var shared = desktop.New(shellRuntime{})
 
 // ---- Ledger entry writes (v61 / v66) ----
 
@@ -50,44 +51,28 @@ func activeReadApp() (*app.App, error) {
 // and changelog written atomically in a single SQLite transaction.
 func (Ledger) CreateEntry(req app.WriteRequest) (app.WriteResult, error) {
 	logCall("Ledger.CreateEntry")
-	a, err := activeApp()
-	if err != nil {
-		return app.WriteResult{}, err
-	}
-	return a.RecordEntry(context.Background(), req)
+	return desktop.Command(shared, (*app.App).RecordEntry, req)
 }
 
 // UpdateEntry edits an existing non-voided entry using optimistic revision locking
 // and records before/after snapshot hashes in the audit chain.
 func (Ledger) UpdateEntry(entryID string, req app.WriteRequest) (app.WriteResult, error) {
 	logCall("Ledger.UpdateEntry")
-	a, err := activeApp()
-	if err != nil {
-		return app.WriteResult{}, err
-	}
-	return a.EditEntry(context.Background(), entryID, req)
+	return desktop.CommandOn(shared, (*app.App).EditEntry, entryID, req)
 }
 
 // VoidEntry marks an entry as status="voided" with voided_at (never physical delete)
 // and appends an immutable audit event and changelog entry in the same transaction.
 func (Ledger) VoidEntry(entryID string, req app.WriteRequest) (app.WriteResult, error) {
 	logCall("Ledger.VoidEntry")
-	a, err := activeApp()
-	if err != nil {
-		return app.WriteResult{}, err
-	}
-	return a.VoidEntry(context.Background(), entryID, req)
+	return desktop.CommandOn(shared, (*app.App).VoidEntry, entryID, req)
 }
 
 // ConfirmEntries atomically confirms one or more pending entries in a single
 // SQLite transaction (all-or-nothing), chaining one audit event per entry.
 func (Ledger) ConfirmEntries(entryIDs []string, req app.WriteRequest) ([]app.WriteResult, error) {
 	logCall("Ledger.ConfirmEntries")
-	a, err := activeApp()
-	if err != nil {
-		return nil, err
-	}
-	return a.ConfirmEntries(context.Background(), entryIDs, req)
+	return desktop.CommandOn(shared, (*app.App).ConfirmEntries, entryIDs, req)
 }
 
 // ---- Subscriptions CRUD & lifecycle bindings (v70 / S3) ----
@@ -99,65 +84,41 @@ type Subscriptions struct{}
 // ListSubscriptions queries persisted subscriptions (including ended/cancelled rows).
 func (Subscriptions) ListSubscriptions(q app.ListSubscriptionsQuery) (app.ListSubscriptionsPayload, error) {
 	logCall("Subscriptions.ListSubscriptions")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.ListSubscriptionsPayload{}, err
-	}
-	return a.ListSubscriptions(context.Background(), q)
+	return desktop.Query(shared, (*app.App).ListSubscriptions, q)
 }
 
 // GetSubscription returns the current persisted snapshot of one subscription.
 func (Subscriptions) GetSubscription(subscriptionID string) (app.SubscriptionSnapshot, error) {
 	logCall("Subscriptions.GetSubscription")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.SubscriptionSnapshot{}, err
-	}
-	return a.GetSubscription(context.Background(), subscriptionID)
+	return desktop.Query(shared, (*app.App).GetSubscription, subscriptionID)
 }
 
 // CreateSubscription creates a new subscription with idempotency, audit chain,
 // and changelog in one SQLite transaction.
 func (Subscriptions) CreateSubscription(req app.SubscriptionWriteRequest) (app.SubscriptionWriteResult, error) {
 	logCall("Subscriptions.CreateSubscription")
-	a, err := activeApp()
-	if err != nil {
-		return app.SubscriptionWriteResult{}, err
-	}
-	return a.CreateSubscription(context.Background(), req)
+	return desktop.Command(shared, (*app.App).CreateSubscription, req)
 }
 
 // UpdateSubscription edits mutable fields of a non-ended subscription using
 // optimistic revision locking.
 func (Subscriptions) UpdateSubscription(subscriptionID string, req app.SubscriptionWriteRequest) (app.SubscriptionWriteResult, error) {
 	logCall("Subscriptions.UpdateSubscription")
-	a, err := activeApp()
-	if err != nil {
-		return app.SubscriptionWriteResult{}, err
-	}
-	return a.EditSubscription(context.Background(), subscriptionID, req)
+	return desktop.CommandOn(shared, (*app.App).EditSubscription, subscriptionID, req)
 }
 
 // PauseSubscription pauses an active/trial subscription via status transition
 // to suspected_stopped (never physical delete).
 func (Subscriptions) PauseSubscription(subscriptionID string, req app.SubscriptionWriteRequest) (app.SubscriptionWriteResult, error) {
 	logCall("Subscriptions.PauseSubscription")
-	a, err := activeApp()
-	if err != nil {
-		return app.SubscriptionWriteResult{}, err
-	}
-	return a.PauseSubscription(context.Background(), subscriptionID, req)
+	return desktop.CommandOn(shared, (*app.App).PauseSubscription, subscriptionID, req)
 }
 
 // CancelSubscription unsubscribes a subscription via status transition to
 // ended (or cancelled_pending_end when pending_end=true), preserving the row.
 func (Subscriptions) CancelSubscription(subscriptionID string, req app.SubscriptionWriteRequest) (app.SubscriptionWriteResult, error) {
 	logCall("Subscriptions.CancelSubscription")
-	a, err := activeApp()
-	if err != nil {
-		return app.SubscriptionWriteResult{}, err
-	}
-	return a.CancelSubscription(context.Background(), subscriptionID, req)
+	return desktop.CommandOn(shared, (*app.App).CancelSubscription, subscriptionID, req)
 }
 
 // ---- Goals CRUD & archive bindings (v70 / S3) ----
@@ -168,52 +129,32 @@ type Goals struct{}
 // ListGoals queries persisted goals (including archived/cancelled rows).
 func (Goals) ListGoals(q app.ListGoalsQuery) (app.ListGoalsPayload, error) {
 	logCall("Goals.ListGoals")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.ListGoalsPayload{}, err
-	}
-	return a.ListGoals(context.Background(), q)
+	return desktop.Query(shared, (*app.App).ListGoals, q)
 }
 
 // GetGoal returns the current persisted snapshot of one goal.
 func (Goals) GetGoal(goalID string) (app.GoalSnapshot, error) {
 	logCall("Goals.GetGoal")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.GoalSnapshot{}, err
-	}
-	return a.GetGoal(context.Background(), goalID)
+	return desktop.Query(shared, (*app.App).GetGoal, goalID)
 }
 
 // CreateGoal creates a new goal with idempotency, audit chain, and changelog in one transaction.
 func (Goals) CreateGoal(req app.GoalWriteRequest) (app.GoalWriteResult, error) {
 	logCall("Goals.CreateGoal")
-	a, err := activeApp()
-	if err != nil {
-		return app.GoalWriteResult{}, err
-	}
-	return a.CreateGoal(context.Background(), req)
+	return desktop.Command(shared, (*app.App).CreateGoal, req)
 }
 
 // UpdateGoal edits a non-cancelled goal using optimistic revision locking.
 func (Goals) UpdateGoal(goalID string, req app.GoalWriteRequest) (app.GoalWriteResult, error) {
 	logCall("Goals.UpdateGoal")
-	a, err := activeApp()
-	if err != nil {
-		return app.GoalWriteResult{}, err
-	}
-	return a.EditGoal(context.Background(), goalID, req)
+	return desktop.CommandOn(shared, (*app.App).EditGoal, goalID, req)
 }
 
 // ArchiveGoal archives a goal via status transition (default cancelled; also supports
 // achieved/converted) without deleting the record.
 func (Goals) ArchiveGoal(goalID string, req app.GoalWriteRequest) (app.GoalWriteResult, error) {
 	logCall("Goals.ArchiveGoal")
-	a, err := activeApp()
-	if err != nil {
-		return app.GoalWriteResult{}, err
-	}
-	return a.ArchiveGoal(context.Background(), goalID, req)
+	return desktop.CommandOn(shared, (*app.App).ArchiveGoal, goalID, req)
 }
 
 // ---- Ventures transactional CRUD & link bindings (v70 / S3) ----
@@ -223,69 +164,45 @@ func (Goals) ArchiveGoal(goalID string, req app.GoalWriteRequest) (app.GoalWrite
 // ListVentureSnapshots returns persisted ventures with their current optimistic-locking revisions.
 func (Ventures) ListVentureSnapshots(q app.ListVenturesQuery) (app.ListVenturesPayload, error) {
 	logCall("Ventures.ListVentureSnapshots")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.ListVenturesPayload{}, err
-	}
-	return a.ListVentures(context.Background(), q)
+	return desktop.Query(shared, (*app.App).ListVentures, q)
 }
 
 // GetVenture returns one venture snapshot with its current optimistic-locking revision.
 func (Ventures) GetVenture(ventureID string) (app.VentureSnapshot, error) {
 	logCall("Ventures.GetVenture")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.VentureSnapshot{}, err
-	}
-	return a.GetVenture(context.Background(), ventureID)
+	return desktop.Query(shared, (*app.App).GetVenture, ventureID)
 }
 
 // CreateVentureRecord creates a new venture atomically with idempotency, audit, and changelog.
 func (Ventures) CreateVentureRecord(req app.VentureWriteRequest) (app.VentureWriteResult, error) {
 	logCall("Ventures.CreateVentureRecord")
-	a, err := activeApp()
-	if err != nil {
-		return app.VentureWriteResult{}, err
-	}
-	return a.CreateVenture(context.Background(), req)
+	return desktop.Command(shared, (*app.App).CreateVenture, req)
 }
 
 // UpdateVentureRecord edits a non-ended venture with optimistic revision locking, audit, and changelog.
 func (Ventures) UpdateVentureRecord(ventureID string, req app.VentureWriteRequest) (app.VentureWriteResult, error) {
 	logCall("Ventures.UpdateVentureRecord")
-	a, err := activeApp()
-	if err != nil {
-		return app.VentureWriteResult{}, err
-	}
-	return a.EditVenture(context.Background(), ventureID, req)
+	return desktop.CommandOn(shared, (*app.App).EditVenture, ventureID, req)
 }
 
 // ArchiveVentureRecord transitions a venture to status="ended" atomically (never deleting the row).
 func (Ventures) ArchiveVentureRecord(ventureID string, req app.VentureWriteRequest) (app.VentureWriteResult, error) {
 	logCall("Ventures.ArchiveVentureRecord")
-	a, err := activeApp()
-	if err != nil {
-		return app.VentureWriteResult{}, err
-	}
-	return a.ArchiveVenture(context.Background(), ventureID, req)
+	return desktop.CommandOn(shared, (*app.App).ArchiveVenture, ventureID, req)
 }
 
 // LinkVentureSubject attaches/updates a subject link on a venture with explicit share_bp
 // (cross-venture sum <= 10000 bp), optimistic locking, audit, and changelog.
 func (Ventures) LinkVentureSubject(ventureID string, req app.VentureLinkRequest) (app.VentureLinkWriteResult, error) {
 	logCall("Ventures.LinkVentureSubject")
-	a, err := activeApp()
-	if err != nil {
-		return app.VentureLinkWriteResult{}, err
-	}
-	return a.LinkVentureSubject(context.Background(), ventureID, req)
+	return desktop.CommandOn(shared, (*app.App).LinkVentureSubject, ventureID, req)
 }
 
 // UnlinkVentureSubject detaches a subject link from a venture atomically with optimistic
 // locking, audit, and changelog.
 func (Ventures) UnlinkVentureSubject(ventureID, subjectKind, subjectID string, req app.VentureUnlinkRequest) (app.VentureLinkWriteResult, error) {
 	logCall("Ventures.UnlinkVentureSubject")
-	a, err := activeApp()
+	a, err := shared.WriteApp()
 	if err != nil {
 		return app.VentureLinkWriteResult{}, err
 	}
@@ -300,49 +217,120 @@ type Accounts struct{}
 // ListAccounts queries persisted accounts (including disabled/archived rows).
 func (Accounts) ListAccounts(q app.ListAccountsQuery) (app.ListAccountsPayload, error) {
 	logCall("Accounts.ListAccounts")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.ListAccountsPayload{}, err
-	}
-	return a.ListAccounts(context.Background(), q)
+	return desktop.Query(shared, (*app.App).ListAccounts, q)
 }
 
 // GetAccount returns the current persisted snapshot of one account.
 func (Accounts) GetAccount(accountID string) (app.AccountSnapshot, error) {
 	logCall("Accounts.GetAccount")
-	a, err := activeReadApp()
-	if err != nil {
-		return app.AccountSnapshot{}, err
-	}
-	return a.GetAccount(context.Background(), accountID)
+	return desktop.Query(shared, (*app.App).GetAccount, accountID)
 }
 
 // CreateAccount creates a new active account with idempotency, audit chain, and changelog.
 func (Accounts) CreateAccount(req app.AccountWriteRequest) (app.AccountWriteResult, error) {
 	logCall("Accounts.CreateAccount")
-	a, err := activeApp()
-	if err != nil {
-		return app.AccountWriteResult{}, err
-	}
-	return a.CreateAccount(context.Background(), req)
+	return desktop.Command(shared, (*app.App).CreateAccount, req)
 }
 
 // UpdateAccount edits an active account using optimistic revision locking.
 func (Accounts) UpdateAccount(accountID string, req app.AccountWriteRequest) (app.AccountWriteResult, error) {
 	logCall("Accounts.UpdateAccount")
-	a, err := activeApp()
-	if err != nil {
-		return app.AccountWriteResult{}, err
-	}
-	return a.EditAccount(context.Background(), accountID, req)
+	return desktop.CommandOn(shared, (*app.App).EditAccount, accountID, req)
 }
 
 // DisableAccount transitions an account to status="archived" (never physical delete).
 func (Accounts) DisableAccount(accountID string, req app.AccountWriteRequest) (app.AccountWriteResult, error) {
 	logCall("Accounts.DisableAccount")
-	a, err := activeApp()
-	if err != nil {
-		return app.AccountWriteResult{}, err
-	}
-	return a.DisableAccount(context.Background(), accountID, req)
+	return desktop.CommandOn(shared, (*app.App).DisableAccount, accountID, req)
+}
+
+// ---- Classification rules CRUD, preview & apply bindings ----
+
+// Rules exposes audited classification_rule CRUD, deterministic dry-run preview,
+// and transactional rule application backed by internal/app.
+type Rules struct{}
+
+// ListRules queries persisted classification rules ordered by enabled, priority, and specificity.
+func (Rules) ListRules(q app.ListClassificationRulesQuery) (app.ListClassificationRulesPayload, error) {
+	logCall("Rules.ListRules")
+	return desktop.Query(shared, (*app.App).ListClassificationRules, q)
+}
+
+// CreateRule validates and persists a new classification rule with idempotency,
+// audit hash chain, and changelog in one SQLite transaction.
+func (Rules) CreateRule(req app.ClassificationRuleWriteRequest) (app.ClassificationRuleWriteResult, error) {
+	logCall("Rules.CreateRule")
+	return desktop.Command(shared, (*app.App).CreateClassificationRule, req)
+}
+
+// UpdateRule edits an existing classification rule using optimistic revision locking.
+func (Rules) UpdateRule(ruleID string, req app.ClassificationRuleWriteRequest) (app.ClassificationRuleWriteResult, error) {
+	logCall("Rules.UpdateRule")
+	return desktop.CommandOn(shared, (*app.App).UpdateClassificationRule, ruleID, req)
+}
+
+// PreviewRule performs a read-only dry-run of an existing or draft classification rule.
+func (Rules) PreviewRule(req app.ClassificationRulePreviewRequest) (app.ClassificationRulePreviewResult, error) {
+	logCall("Rules.PreviewRule")
+	return desktop.Query(shared, (*app.App).PreviewClassificationRule, req)
+}
+
+// ApplyRule applies an enabled classification rule to matching pending/uncategorized
+// entries in one transaction, skipping conflicted matches without guessing.
+func (Rules) ApplyRule(ruleID string, req app.ClassificationRuleApplyRequest) (app.ClassificationRuleApplyResult, error) {
+	logCall("Rules.ApplyRule")
+	return desktop.CommandOn(shared, (*app.App).ApplyClassificationRule, ruleID, req)
+}
+
+// ---- Reimbursement closed-loop bindings (RFC-2) ----
+
+// Reimbursements exposes audited reimbursement claim & settlement flows backed by internal/desktop.
+type Reimbursements struct{}
+
+// ListClaims lists persisted claims (or demo claims in demo mode) with in-transit receivable total.
+func (Reimbursements) ListClaims(q app.ListReimbursementClaimsQuery) (app.ListReimbursementClaimsPayload, error) {
+	logCall("Reimbursements.ListClaims")
+	return shared.ListReimbursementClaims(q)
+}
+
+// GetClaim returns one reimbursement claim snapshot.
+func (Reimbursements) GetClaim(claimID string) (app.ReimbursementClaimSnapshot, error) {
+	logCall("Reimbursements.GetClaim")
+	return shared.GetReimbursementClaim(claimID)
+}
+
+// BasisSummary computes gross vs net_of_reimbursement spend and isolated in-transit receivables.
+func (Reimbursements) BasisSummary(q app.ReimbursementBasisQuery) (model.Envelope[app.ReimbursementBasisResult], error) {
+	logCall("Reimbursements.BasisSummary")
+	return shared.ReimbursementBasisSummary(q)
+}
+
+// CreateClaim creates a draft reimbursement claim.
+func (Reimbursements) CreateClaim(req app.ReimbursementClaimCreateRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.CreateClaim")
+	return shared.CreateReimbursementClaim(req)
+}
+
+// AddItem attaches an expense slice onto a draft claim.
+func (Reimbursements) AddItem(claimID string, req app.ReimbursementItemAddRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.AddItem")
+	return shared.AddReimbursementItem(claimID, req)
+}
+
+// RemoveItem tombstones an active item on a draft claim.
+func (Reimbursements) RemoveItem(claimID string, req app.ReimbursementItemRemoveRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.RemoveItem")
+	return shared.RemoveReimbursementItem(claimID, req)
+}
+
+// TransitionClaim moves a claim along its lifecycle (submit, reject, write off).
+func (Reimbursements) TransitionClaim(claimID string, req app.ReimbursementTransitionRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.TransitionClaim")
+	return shared.TransitionReimbursementClaim(claimID, req)
+}
+
+// RecordSettlement records an immutable settlement link and updates claim status.
+func (Reimbursements) RecordSettlement(claimID string, req app.ReimbursementSettlementRequest) (app.ReimbursementWriteResult, error) {
+	logCall("Reimbursements.RecordSettlement")
+	return shared.RecordReimbursementSettlement(claimID, req)
 }

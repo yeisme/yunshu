@@ -1,13 +1,31 @@
 import { useEffect, useId, useMemo, useRef, useState, type FormEvent } from "react";
-import { AlertCircle, ArrowDownLeft, ArrowLeftRight, ArrowUpRight, Clock, PenLine, Plus, ShieldCheck } from "lucide-react";
+import {
+  AlertCircle,
+  ArrowDownLeft,
+  ArrowLeftRight,
+  ArrowUpRight,
+  Car,
+  Clock,
+  Gamepad2,
+  House,
+  Laptop,
+  Search,
+  ShieldCheck,
+  ShoppingBag,
+  Wallet,
+} from "lucide-react";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { resolveCategoryTokens } from "@/lib/category-palette";
 import {
   CATEGORY_GROUP_LABEL,
   CATEGORY_ICON_CHOICES,
+  CATEGORY_ICON_GROUP_LABELS,
   CATEGORY_KIND_LABEL,
   createCategory,
   generateCategoryIdempotencyKey,
   updateCategory,
   type CategoryGroupTag,
+  type CategoryIconGroup,
   type CategoryKind,
   type CategoryQuickPreset,
   type CategoryWriteReceipt,
@@ -53,6 +71,15 @@ const GROUP_OPTIONS: readonly { value: CategoryGroupTag; label: string }[] = [
   { value: "income", label: CATEGORY_GROUP_LABEL.income },
 ] as const;
 
+const ICON_GROUP_GLYPHS: Record<CategoryIconGroup, typeof House> = {
+  life: House,
+  food_shop: ShoppingBag,
+  transport: Car,
+  work: Laptop,
+  finance: Wallet,
+  leisure: Gamepad2,
+};
+
 /** 将元字符串严格解析为正整数分（空串返回 null，非法返回 "invalid"） */
 function parseBudgetYuanToMinor(raw: string): number | null | "invalid" {
   const s = raw.trim();
@@ -90,6 +117,8 @@ export function CategoryFormDialog({
   const [kind, setKind] = useState<CategoryKind>("expense");
   const [iconKey, setIconKey] = useState("tag");
   const [showAllIcons, setShowAllIcons] = useState(false);
+  const [iconGroup, setIconGroup] = useState<CategoryIconGroup | "all">("all");
+  const [iconSearch, setIconSearch] = useState("");
   const [groupTag, setGroupTag] = useState<CategoryGroupTag | null>(null);
   const [budgetYuanInput, setBudgetYuanInput] = useState("");
   const [sortOrderInput, setSortOrderInput] = useState("");
@@ -111,6 +140,8 @@ export function CategoryFormDialog({
       setBusy(false);
       setReason("");
       setShowAllIcons(false);
+      setIconGroup("all");
+      setIconSearch("");
 
       if (mode === "edit" && category) {
         setName(category.name);
@@ -165,9 +196,18 @@ export function CategoryFormDialog({
       trimmedNote !== (category.note ?? "")
     : trimmedName.length > 0;
 
+  const filteredIcons = useMemo(() => {
+    const q = iconSearch.trim().toLowerCase();
+    return CATEGORY_ICON_CHOICES.filter((c) => {
+      if (iconGroup !== "all" && c.group !== iconGroup) return false;
+      if (q && !c.label.toLowerCase().includes(q) && !c.key.toLowerCase().includes(q)) return false;
+      return true;
+    });
+  }, [iconGroup, iconSearch]);
+
   const iconChoices = useMemo(
-    () => (showAllIcons ? CATEGORY_ICON_CHOICES : CATEGORY_ICON_CHOICES.slice(0, 18)),
-    [showAllIcons],
+    () => (showAllIcons || iconGroup !== "all" || iconSearch.trim().length > 0 ? filteredIcons : filteredIcons.slice(0, 18)),
+    [showAllIcons, iconGroup, iconSearch, filteredIcons],
   );
 
   const resetKey = () => {
@@ -282,17 +322,13 @@ export function CategoryFormDialog({
       >
         <DialogHeader>
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
-            {isEdit ? (
-              <PenLine className="size-4 text-muted-foreground" aria-hidden="true" />
-            ) : (
-              <Plus className="size-4 text-muted-foreground" aria-hidden="true" />
-            )}
+            <CategoryIconBadge categoryId={category?.category_id} iconKey={iconKey} size="sm" />
             {isEdit ? `编辑分类 · ${category?.name ?? ""}` : "新建分类"}
           </DialogTitle>
           <DialogDescription className="text-xs">
             {isEdit
-              ? `修改将同步更新所有关联账目与图表，并写入哈希链审计日志（当前第 ${category?.revision ?? 1} 版）。`
-              : "新建分类立即生效于记账表单、批量归类与全部统计图表，并留存审计记录。"}
+              ? `修改后会同步更新关联账目与统计图表（第 ${category?.revision ?? 1} 版）。`
+              : "新建后即可用于记账表单、批量归类与各类收支图表。"}
           </DialogDescription>
         </DialogHeader>
 
@@ -302,6 +338,22 @@ export function CategoryFormDialog({
           noValidate
           className="flex max-h-[72vh] flex-col gap-3.5 overflow-y-auto pr-0.5 max-sm:max-h-[calc(100svh-10rem)]"
         >
+          {/* 实时图标与色板预览条 */}
+          <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-muted/20 px-3 py-2">
+            <div className="flex min-w-0 items-center gap-2.5">
+              <CategoryIconBadge categoryId={category?.category_id} iconKey={iconKey} size="md" />
+              <div className="min-w-0">
+                <p className="truncate text-sm font-medium text-foreground">
+                  {name.trim() || (isEdit ? category?.name : "未命名分类")}
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  {CATEGORY_KIND_LABEL[kind]}
+                  {groupTag ? ` · ${CATEGORY_GROUP_LABEL[groupTag]}` : ""}
+                </p>
+              </div>
+            </div>
+            <span className="shrink-0 text-xs text-muted-foreground">图标与图表色预览</span>
+          </div>
           {apiError && (
             <div
               role="alert"
@@ -387,7 +439,7 @@ export function CategoryFormDialog({
 
           {/* 2.5 属性分组 */}
           <div className="flex flex-col gap-1.5">
-            <span className="text-xs font-medium text-foreground">属性分组（用于稳定性与消费结构分析）</span>
+            <span className="text-xs font-medium text-foreground">消费性质（用于消费结构与弹性拆解）</span>
             <div className="flex flex-wrap gap-1.5" role="radiogroup" aria-label="选择分类属性分组">
               {availableGroups.map((opt) => {
                 const active = groupTag === opt.value;
@@ -415,49 +467,104 @@ export function CategoryFormDialog({
             </div>
           </div>
 
-          {/* 3. 语义图标选择器（支持展开全部 43 枚 Lucide 线性图标，零 Emoji） */}
+          {/* 3. 语义图标选择器（分组过滤 + 搜索 + 展开全部 Lucide 线性图标，零 Emoji） */}
           <div className="flex flex-col gap-1.5">
-            <div className="flex items-center justify-between">
+            <div className="flex items-center justify-between gap-2">
               <span className="text-xs font-medium text-foreground">分类图标</span>
+              {iconGroup === "all" && iconSearch.trim() === "" && (
+                <button
+                  type="button"
+                  onClick={() => setShowAllIcons((v) => !v)}
+                  className="text-[11px] font-medium text-info-text hover:underline"
+                >
+                  {showAllIcons ? "收起图标" : `展开全部 ${CATEGORY_ICON_CHOICES.length} 枚`}
+                </button>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
               <button
                 type="button"
-                onClick={() => setShowAllIcons((v) => !v)}
-                className="text-[11px] font-medium text-info-text hover:underline"
+                onClick={() => setIconGroup("all")}
+                className={cn(
+                  "rounded-md px-2 py-0.5 text-[11px] transition-colors",
+                  iconGroup === "all" ? "bg-primary/12 font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                )}
               >
-                {showAllIcons ? "收起图标" : `展开全部 ${CATEGORY_ICON_CHOICES.length} 枚`}
+                全部
               </button>
+              {(Object.entries(CATEGORY_ICON_GROUP_LABELS) as [CategoryIconGroup, string][]).map(([gk, gl]) => {
+                const GroupIcon = ICON_GROUP_GLYPHS[gk];
+                return (
+                  <button
+                    key={gk}
+                    type="button"
+                    onClick={() => setIconGroup(gk)}
+                    className={cn(
+                      "inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] transition-colors",
+                      iconGroup === gk ? "bg-primary/12 font-medium text-foreground" : "text-muted-foreground hover:bg-muted/60 hover:text-foreground",
+                    )}
+                  >
+                    <GroupIcon className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                    {gl}
+                  </button>
+                );
+              })}
+            </div>
+            <div className="relative">
+              <Search className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground" aria-hidden="true" />
+              <Input
+                value={iconSearch}
+                onChange={(e) => setIconSearch(e.target.value)}
+                placeholder="按用途或关键词搜索图标（如：咖啡、药、服务器）…"
+                aria-label="搜索分类图标"
+                className="h-8 pl-8 text-xs"
+              />
             </div>
             <div
               role="radiogroup"
               aria-label="选择分类图标"
-              className="grid grid-cols-6 gap-1.5 rounded-lg border border-border bg-muted/20 p-2"
+              className="grid max-h-44 grid-cols-6 gap-1.5 overflow-y-auto rounded-lg border border-border bg-muted/20 p-2"
             >
-              {iconChoices.map((choice) => {
-                const Icon = choice.icon;
-                const active = iconKey === choice.key;
-                return (
-                  <button
-                    key={choice.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={active}
-                    aria-label={choice.label}
-                    title={choice.label}
-                    onClick={() => {
-                      setIconKey(choice.key);
-                      resetKey();
-                    }}
-                    className={cn(
-                      "flex min-h-9 items-center justify-center rounded-md border transition-colors",
-                      active
-                        ? "border-primary bg-primary/10 text-primary"
-                        : "border-transparent bg-card text-muted-foreground hover:border-border hover:text-foreground",
-                    )}
-                  >
-                    <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                  </button>
-                );
-              })}
+              {iconChoices.length === 0 ? (
+                <span className="col-span-6 py-4 text-center text-xs text-muted-foreground">未找到匹配图标</span>
+              ) : (
+                iconChoices.map((choice) => {
+                  const Icon = choice.icon;
+                  const active = iconKey === choice.key;
+                  const tone = resolveCategoryTokens(category?.category_id, choice.key);
+                  return (
+                    <button
+                      key={choice.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      aria-label={choice.label}
+                      title={choice.label}
+                      onClick={() => {
+                        setIconKey(choice.key);
+                        resetKey();
+                      }}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: tone.bg,
+                              borderColor: tone.color,
+                              color: tone.color,
+                            }
+                          : undefined
+                      }
+                      className={cn(
+                        "flex min-h-9 items-center justify-center rounded-md border transition-colors",
+                        active
+                          ? "font-medium"
+                          : "border-transparent bg-card text-muted-foreground hover:border-border hover:text-foreground",
+                      )}
+                    >
+                      <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  );
+                })
+              )}
             </div>
           </div>
 

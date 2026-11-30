@@ -17,9 +17,9 @@ import type { EntryRow, Source } from "@/mygo";
 import {
   CATEGORY_GROUP_LABEL,
   CATEGORY_KIND_LABEL,
-  resolveCategoryIcon,
   type ManagedCategory,
 } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import {
   deriveCategoryDrilldownAnalytics,
   UNCATEGORIZED_ID,
@@ -138,7 +138,6 @@ export function CategoryDetailDrawer({
     ];
   }, [analytics, suite.currency]);
 
-  const Icon = resolveCategoryIcon(categoryId, analytics?.iconKey);
   const isUncat = categoryId === UNCATEGORIZED_ID;
 
   const actions = analytics ? (
@@ -184,18 +183,7 @@ export function CategoryDetailDrawer({
       open={Boolean(categoryId && analytics)}
       onClose={onClose}
       size="md"
-      headerLeading={
-        <span
-          className={cn(
-            "grid size-9 place-items-center rounded-lg border",
-            isUncat
-              ? "border-warning/40 bg-warning-bg text-warning"
-              : "border-border bg-muted/40 text-foreground",
-          )}
-        >
-          <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-        </span>
-      }
+      headerLeading={<CategoryIconBadge categoryId={categoryId} iconKey={analytics?.iconKey} size="lg" />}
       title={analytics ? `分类分析 · ${analytics.name}` : "分类分析"}
       subtitle={
         analytics
@@ -410,7 +398,7 @@ export function CategoryDetailDrawer({
                 本区间内暂无该分类记录。
               </p>
             ) : (
-              <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+              <ul className="divide-y divide-border rounded-lg border border-border">
                 {analytics.recentEntries.map((row) => (
                   <li key={row.entry_id}>
                     <button

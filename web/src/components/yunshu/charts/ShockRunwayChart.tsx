@@ -1,9 +1,11 @@
-import { Area, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
+import { useState } from "react";
+import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { ShockResult } from "@/mygo";
 import { money } from "@/lib/format";
 import {
   ChartEmptyState,
+  ChartInteractiveLegend,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
@@ -18,8 +20,16 @@ import {
 } from "./shared";
 
 const config = {
-  liquid: { label: "预计剩余可动用资产", color: "var(--series-accent)" },
+  liquid: { label: "当前推演剩余资产", color: "var(--series-accent)" },
+  baseline: { label: "锁定基准剩余资产", color: "var(--series-3)" },
 } satisfies ChartConfig;
+
+export interface ShockBaselineSnapshot {
+  label: string;
+  points: TrajectoryPoint[];
+  runwayMonths: number | null;
+  liquidMinor: number;
+}
 
 export interface TrajectoryPoint {
   month: number;
@@ -82,6 +92,7 @@ const PHASE_TEXT: Record<TrajectoryPoint["phase"], string> = {
 export function ShockRunwayChart({
   result,
   incomeStopMonths,
+  baseline,
   height = 230,
   unit = "元",
   onSelectPoint,
@@ -89,6 +100,7 @@ export function ShockRunwayChart({
 }: {
   result: ShockResult;
   incomeStopMonths: number;
+  baseline?: ShockBaselineSnapshot | null;
   height?: number;
   unit?: string;
   onSelectPoint?: (point: TrajectoryPoint) => void;
@@ -97,13 +109,27 @@ export function ShockRunwayChart({
   const theme = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+  const toggleSeries = (key: string) =>
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
+  const showBaseline = Boolean(baseline) && !hiddenSeries.has("baseline");
 
   const points = buildShockTrajectory(result, incomeStopMonths);
-  const data = points.map((p) => ({ ...p, liquid: p.liquid_minor / 100 }));
+  const data = points.map((p, idx) => ({
+    ...p,
+    liquid: p.liquid_minor / 100,
+    baseline_minor: baseline?.points[idx]?.liquid_minor ?? null,
+    baselineLiquid: baseline?.points[idx] ? baseline.points[idx].liquid_minor / 100 : null,
+  }));
 
   const buildPayload = (pt: TrajectoryPoint): ChartDrilldownPayload<TrajectoryPoint> => ({
     chartId: "shock-runway",
-    title: `压力跑道 · ${pt.month === 0 ? "起始点（M0）" : `第 ${pt.month} 个月末`}`,
+    title: `压力推演 · ${pt.month === 0 ? "起始点（M0）" : `第 ${pt.month} 个月末`}`,
     time: pt.month === 0 ? "现在（M0）" : `第 ${pt.month} 个月末`,
     value: money(pt.liquid_minor, "CNY", { whole: true }),
     rawValue: pt.liquid_minor,
@@ -120,8 +146,8 @@ export function ShockRunwayChart({
       },
       { label: "刚性月支出基线", value: `${money(result.rigid_monthly_minor)}/月`, tone: "muted" },
       ...(result.runway_months != null
-        ? [{ label: "预计跑道", value: `${result.runway_months.toFixed(1)} 个月`, tone: "warning" as const }]
-        : [{ label: "预计跑道", value: "24 个月内不会见底", tone: "positive" as const }]),
+        ? [{ label: "预计可撑", value: `${result.runway_months.toFixed(1)} 个月`, tone: "warning" as const }]
+        : [{ label: "预计可撑", value: "24 个月内不会见底", tone: "positive" as const }]),
     ],
     formula: "plan-shock-v1",
     raw: pt,
@@ -150,7 +176,10 @@ export function ShockRunwayChart({
     );
   }
 
-  const maxYuan = Math.max(100, ...data.map((d) => d.liquid));
+  const maxYuan = Math.max(
+    100,
+    ...data.map((d) => Math.max(d.liquid, showBaseline && d.baselineLiquid != null ? d.baselineLiquid : 0)),
+  );
   const minYuan = Math.min(0, ...data.map((d) => d.liquid));
   const scale = computeNiceScale(minYuan, maxYuan, { tickCount: 5, includeZero: true });
   const depletedMonth =
@@ -187,6 +216,16 @@ export function ShockRunwayChart({
       data-chart-interactive="true"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      {baseline && (
+        <ChartInteractiveLegend
+          items={[
+            { key: "liquid", label: "当前推演", color: "var(--series-accent)" },
+            { key: "baseline", label: `锁定基准（${baseline.label}）`, color: "var(--series-3)", dashed: true },
+          ]}
+          hiddenKeys={hiddenSeries}
+          onToggle={toggleSeries}
+        />
+      )}
       <ChartUnitBar
         unit={unit}
         right={<span>{narrow ? "点按曲线查看单月" : "横轴：未来 24 个月 · 点击或 ←→ + Enter 查单月"}</span>}
@@ -219,15 +258,21 @@ export function ShockRunwayChart({
           <ChartTooltip
             cursor={{ stroke: theme.neutralSafe, strokeDasharray: "3 3" }}
             content={({ active, payload }) => {
-              const pt = active && payload?.[0] ? (payload[0].payload as TrajectoryPoint) : null;
+              const pt = active && payload?.[0] ? (payload[0].payload as TrajectoryPoint & { baseline_minor: number | null }) : null;
               if (!pt) return null;
               return (
                 <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
                   <div className="mb-1 font-medium">{pt.month === 0 ? "冲击起始点" : `第 ${pt.month} 个月末`}</div>
                   <div className="num flex items-center justify-between gap-4">
-                    <span className="text-muted-foreground">预计可动用资产</span>
+                    <span className="text-muted-foreground">当前可动用资产</span>
                     <span className="font-semibold">{money(pt.liquid_minor, "CNY", { whole: true })}</span>
                   </div>
+                  {showBaseline && pt.baseline_minor != null && (
+                    <div className="num mt-0.5 flex items-center justify-between gap-4 text-muted-foreground">
+                      <span>基准方案</span>
+                      <span>{money(pt.baseline_minor, "CNY", { whole: true })}</span>
+                    </div>
+                  )}
                   <p className="mt-1 max-w-56 text-[11px] text-muted-foreground">{PHASE_TEXT[pt.phase]}</p>
                 </div>
               );
@@ -263,15 +308,28 @@ export function ShockRunwayChart({
               }}
             />
           )}
-          <Area
-            type="linear"
-            dataKey="liquid"
-            stroke={strokeColor}
-            strokeWidth={2.25}
-            fill={strokeColor}
-            fillOpacity={theme.dark ? 0.16 : 0.12}
-            isAnimationActive={false}
-          />
+          {showBaseline && (
+            <Line
+              type="linear"
+              dataKey="baselineLiquid"
+              stroke={theme.series3Safe}
+              strokeWidth={1.75}
+              strokeDasharray="5 4"
+              dot={false}
+              isAnimationActive={false}
+            />
+          )}
+          {!hiddenSeries.has("liquid") && (
+            <Area
+              type="linear"
+              dataKey="liquid"
+              stroke={strokeColor}
+              strokeWidth={2.25}
+              fill={strokeColor}
+              fillOpacity={theme.dark ? 0.16 : 0.12}
+              isAnimationActive={false}
+            />
+          )}
         </ComposedChart>
       </ChartContainer>
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">

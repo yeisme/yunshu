@@ -48,6 +48,7 @@ import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { CashFlowSankeyChart } from "@/components/yunshu/charts/CashFlowSankeyChart";
 import {
   EntryDetailDrawer,
   EntryFormDialog,
@@ -608,7 +609,7 @@ export default function CategoriesPage() {
               className="xl:col-span-3"
               title="分类构成与同期对比"
               icon={PieChart}
-              description="支持排行、较上期增减归因、面积树图与环形四种视角；点按任意分类开深度抽屉"
+              description="从排行、较上期增减、树图与环形四种视角查看消费构成，点按分类即可下钻明细"
               action={
                 <ToggleGroup
                   type="single"
@@ -642,9 +643,9 @@ export default function CategoriesPage() {
 
             <Section
               className="xl:col-span-2"
-              title="帕累托集中度曲线"
+              title="核心支出集中度"
               icon={TrendingUp}
-              description="柱 = 单类金额，系统蓝线 = 累计占比，虚线 = 80% 线；一眼识别核心支出大头"
+              description="柱条为单类金额，折线为累计占比，虚线标出 80% 核心支出分界"
             >
               <CategoryParetoChart
                 suite={suite}
@@ -656,9 +657,9 @@ export default function CategoriesPage() {
           {/* 第二排通栏（独立 div 包裹防止卡片墙）：多月分类演变趋势（4 模式） */}
           <div className="grid gap-4">
             <Section
-              title="多月分类演变趋势"
+              title="近几个月分类变化"
               icon={BarChart3}
-              description="支持堆叠金额、100% 占比漂移、任意多类折线对比与分类×月份演变矩阵；未覆盖月画斜线不补 0"
+              description="查看各月金额堆叠、占比变化、多类走势与月度矩阵，未覆盖月份留白不补 0"
               action={
                 <ToggleGroup
                   type="single"
@@ -746,6 +747,22 @@ export default function CategoriesPage() {
               />
             </Section>
           </div>
+
+          {/* 第四排通栏（独立 div 包裹防止卡片墙）：资金流向桑基图 */}
+          <div className="grid gap-4">
+            <Section
+              title="资金流向（来源 → 账户 → 支出分类）"
+              icon={Layers}
+              description="仅汇总已确认账目流向；当所选区间无收入记录时，诚实展示「账户 → 支出分类」去向，不编造收入"
+            >
+              <CashFlowSankeyChart
+                entries={allRows.filter(
+                  (r) => (!suite.from || r.business_date >= suite.from) && (!suite.to || r.business_date <= suite.to),
+                )}
+                onSelectCategoryId={(cid) => setDrillCategoryId(cid)}
+              />
+            </Section>
+          </div>
         </div>
       )}
 
@@ -792,7 +809,10 @@ export default function CategoriesPage() {
             allRows={allRows}
             categories={categories}
             dataset={info?.dataset}
+            workspaceVersion={version}
             onEntryMutated={handleEntryMutated}
+            onRulesApplied={reloadAll}
+            onActionSuccess={(msg) => announce("success", msg)}
             onActionError={(msg) => announce("error", msg)}
             onSelectCategory={(cid) => setDrillCategoryId(cid)}
             onCreateCategoryWithKind={(k) => openCreateCategory(k)}

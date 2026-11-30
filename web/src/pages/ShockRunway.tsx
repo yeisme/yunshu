@@ -29,7 +29,7 @@ import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { Section } from "@/components/yunshu/Section";
-import { buildShockTrajectory, ShockRunwayChart } from "@/components/yunshu/charts/ShockRunwayChart";
+import { buildShockTrajectory, ShockRunwayChart, type ShockBaselineSnapshot } from "@/components/yunshu/charts/ShockRunwayChart";
 
 const ZERO_INPUT: ShockInput = {
   income_stop_months: 0,
@@ -79,6 +79,7 @@ export default function ShockRunwayPage() {
   const [err, setErr] = useState<Error | null>(null);
   const [reloadTick, setReloadTick] = useState(0);
   const [drill, setDrill] = useState<DrillState | null>(null);
+  const [lockedBaseline, setLockedBaseline] = useState<ShockBaselineSnapshot | null>(null);
 
   const input = useMemo<ShockInput>(
     () => ({
@@ -315,7 +316,7 @@ export default function ShockRunwayPage() {
       className="max-md:w-full max-md:items-stretch"
     >
       <ToggleGroupItem value="zero" data-testid="preset-zero" className={PRESET_ITEM}>
-        零冲击
+        当前基准
       </ToggleGroupItem>
       <ToggleGroupItem value="stop6" data-testid="preset-stop6" className={PRESET_ITEM}>
         收入中断 6 月
@@ -371,7 +372,7 @@ export default function ShockRunwayPage() {
       <KpiStrip columns={4} className="max-sm:grid-cols-2" aria-live="polite" aria-atomic="false" data-testid="shock-kpi-strip">
         <KpiCell
           className="border-b sm:border-r xl:border-b-0 max-sm:border-r"
-          label="现金流跑道"
+          label="资金可撑月数"
           icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
           value={<span className="max-sm:text-xl">{res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}</span>}
           unit={res.runway_months != null ? "个月" : undefined}
@@ -409,7 +410,7 @@ export default function ShockRunwayPage() {
           badge={
             res.depletion_date ? (
               <Badge variant="outline" className="border-negative/40 text-negative">
-                有限跑道
+                资金吃紧
               </Badge>
             ) : (
               <Badge variant="outline" className="border-positive/40 text-positive">
@@ -577,17 +578,57 @@ export default function ShockRunwayPage() {
           icon={ShieldAlert}
           description="依据后端 runway 与刚性月支出绘制；收入恢复后若不再净消耗则保守持平，不假设额外结余或投资收益"
           action={
-            isMobile ? undefined : (
-              <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
-                查看假设与证据
-              </Button>
-            )
+            <div className="flex flex-wrap items-center gap-1.5">
+              {lockedBaseline ? (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setLockedBaseline(null)}
+                  data-testid="shock-clear-baseline-btn"
+                >
+                  清除基准对比
+                </Button>
+              ) : (
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() =>
+                    setLockedBaseline({
+                      label: `断收${incomeStopMonths}月`,
+                      points: buildShockTrajectory(res, incomeStopMonths),
+                      runwayMonths: res.runway_months ?? null,
+                      liquidMinor: res.liquid_minor,
+                    })
+                  }
+                  data-testid="shock-lock-baseline-btn"
+                >
+                  锁定当前方案为基准
+                </Button>
+              )}
+              {!isMobile && (
+                <Button size="sm" variant="outline" onClick={openEvidenceSheet}>
+                  查看假设与证据
+                </Button>
+              )}
+            </div>
           }
           contentClassName="max-md:flex max-md:flex-col max-md:gap-3"
         >
+          {lockedBaseline && (
+            <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-md border border-border/80 bg-muted/20 px-2.5 py-1.5 text-xs">
+              <span className="font-medium text-foreground">对比基准：{lockedBaseline.label}</span>
+              <span className="num text-muted-foreground">
+                起始流动资产差异 {money(res.liquid_minor - lockedBaseline.liquidMinor, "CNY", { whole: true, sign: true })}
+                {res.runway_months != null && lockedBaseline.runwayMonths != null
+                  ? ` · 可撑月数 ${res.runway_months - lockedBaseline.runwayMonths >= 0 ? "+" : ""}${(res.runway_months - lockedBaseline.runwayMonths).toFixed(1)} 月`
+                  : ""}
+              </span>
+            </div>
+          )}
           <ShockRunwayChart
             result={res}
             incomeStopMonths={incomeStopMonths}
+            baseline={lockedBaseline}
             height={250}
             onSelectPoint={(pt) => {
               const rows = buildShockTrajectory(res, incomeStopMonths).slice(0, 13);
@@ -763,7 +804,7 @@ function CuttableRow({ item, onToggle }: { item: Cuttable; onToggle: () => void 
   const effectText = item.prevents_depletion
     ? "勾选后可避免见底"
     : item.runway_extension_months != null && item.runway_extension_months > 0
-      ? `跑道 +${item.runway_extension_months.toFixed(1)} 月`
+      ? `可多撑 +${item.runway_extension_months.toFixed(1)} 月`
       : "恢复后减少月支出";
 
   return (

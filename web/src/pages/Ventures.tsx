@@ -17,6 +17,8 @@ import {
 import {
   Ventures as VenturesApi,
   type VentureLinkRecord,
+  type VentureMonthlyOutput,
+  type VentureMonthlyPoint,
   type VenturePnL as GoVenturePnL,
   type VentureRecord,
   type VentureSnapshot,
@@ -46,6 +48,7 @@ import {
 } from "@/components/yunshu/venture";
 import { generateDomainIdempotencyKey } from "@/components/yunshu/shared/form-utils";
 import { money } from "@/lib/format";
+import { ICONS } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 import {
   deriveAllVenturesOverview,
@@ -103,6 +106,8 @@ function adaptGoVenturePnl(
   rawLinks: VentureLinkRecord[] | undefined,
   asOfMonth: string,
   monthlyOutputs: Record<string, number | null>,
+  monthlySeries?: VentureMonthlyPoint[],
+  outputUnit?: string | null,
 ): VenturePnl {
   const rev = goPnl?.revenue_minor ?? 0;
   const cost = goPnl?.cost_minor ?? 0;
@@ -158,6 +163,16 @@ function adaptGoVenturePnl(
   const oneTimeCost = goPnl?.entry_cost_minor ?? 0;
   const curOutput = monthlyOutputs[asOfMonth] ?? (monthPnl && monthPnl.output_count > 0 ? monthPnl.output_count : null);
   const validCurOutput = curOutput != null && curOutput > 0 ? curOutput : null;
+  const monthly =
+    monthlySeries && monthlySeries.length > 0
+      ? monthlySeries.map((pt) => ({
+          month: pt.month,
+          revenue_minor: pt.revenue_minor,
+          cost_minor: pt.cost_minor,
+          net_minor: pt.net_minor,
+          output_count: pt.output_count > 0 ? pt.output_count : (monthlyOutputs[pt.month] ?? null),
+        }))
+      : [{ month: asOfMonth, revenue_minor: monthRev, cost_minor: monthCost, net_minor: monthNet, output_count: validCurOutput }];
 
   return {
     venture: {
@@ -171,7 +186,7 @@ function adaptGoVenturePnl(
       notes: record.notes,
       created_at: record.created_at,
       revision: record.revision ?? 1,
-      output_unit: null,
+      output_unit: outputUnit ?? null,
       monthly_outputs: monthlyOutputs,
     },
     links,
@@ -186,7 +201,7 @@ function adaptGoVenturePnl(
     paid_back: paidBack,
     projected_payback_month: paidBack ? asOfMonth : null,
     projected_payback_reason: paidBack ? "累计收入已覆盖累计成本" : cost <= 0 ? "暂无已归属成本" : "尚未达成回本，需更多月度记录推算",
-    monthly: [{ month: asOfMonth, revenue_minor: monthRev, cost_minor: monthCost, net_minor: monthNet, output_count: validCurOutput }],
+    monthly,
     cost_breakdown: [
       { bucket: "subscription", label: "订阅", amount_minor: subCost, ratio: cost > 0 ? subCost / cost : 0 },
       { bucket: "amortization", label: "设备摊销", amount_minor: amortCost, ratio: cost > 0 ? amortCost / cost : 0 },
@@ -255,14 +270,29 @@ export default function VenturesPage() {
         VenturesApi.venturePnLAll(monthFrom, monthTo),
       ]);
       const list = snapshots ?? [];
-      const linkLists = await Promise.all(
-        list.map((r) => VenturesApi.listVentureLinks(r.venture_id).catch(() => [] as VentureLinkRecord[])),
-      );
+      const [linkLists, seriesLists, outputLists] = await Promise.all([
+        Promise.all(list.map((r) => VenturesApi.listVentureLinks(r.venture_id).catch(() => [] as VentureLinkRecord[]))),
+        Promise.all(list.map((r) => VenturesApi.ventureMonthlyPnL(r.venture_id, 6, asOfMonth).catch(() => [] as VentureMonthlyPoint[]))),
+        Promise.all(list.map((r) => VenturesApi.listMonthlyOutputs(r.venture_id).catch(() => [] as VentureMonthlyOutput[]))),
+      ]);
       const linksByVenture = new Map<string, VentureLinkRecord[]>();
+      const seriesByVenture = new Map<string, VentureMonthlyPoint[]>();
+      const outputsMapByVenture: Record<string, Record<string, number | null>> = {};
+      const unitByVenture = new Map<string, string | null>();
       const flattened: CrossVentureLinkRef[] = [];
       list.forEach((r, idx) => {
         const rows = linkLists[idx] ?? [];
         linksByVenture.set(r.venture_id, rows);
+        seriesByVenture.set(r.venture_id, seriesLists[idx] ?? []);
+        const outRows = outputLists[idx] ?? [];
+        const outMap: Record<string, number | null> = {};
+        let unitLabel: string | null = null;
+        for (const o of outRows) {
+          outMap[o.month] = o.output_count > 0 ? o.output_count : null;
+          if (o.unit_label) unitLabel = o.unit_label;
+        }
+        outputsMapByVenture[r.venture_id] = outMap;
+        unitByVenture.set(r.venture_id, unitLabel);
         for (const row of rows) {
           flattened.push({
             link_id: row.link_id,
@@ -274,6 +304,7 @@ export default function VenturesPage() {
         }
       });
       setRealAllLinks(flattened);
+      setRealOutputsByVenture(outputsMapByVenture);
 
       const pnlMap = new Map((summary?.items ?? []).map((item) => [item.venture_id, item]));
       const monthMap = new Map((monthSummary?.items ?? []).map((item) => [item.venture_id, item]));
@@ -285,7 +316,9 @@ export default function VenturesPage() {
             monthMap.get(r.venture_id),
             linksByVenture.get(r.venture_id),
             asOfMonth,
-            realOutputsByVenture[r.venture_id] ?? {},
+            outputsMapByVenture[r.venture_id] ?? {},
+            seriesByVenture.get(r.venture_id),
+            unitByVenture.get(r.venture_id),
           ),
         ),
       );
@@ -296,7 +329,7 @@ export default function VenturesPage() {
     } finally {
       setRealLoading(false);
     }
-  }, [asOfYmd, asOfMonth, realOutputsByVenture]);
+  }, [asOfYmd, asOfMonth]);
 
   useEffect(() => {
     if (isReal) void loadRealVentures();
@@ -338,14 +371,16 @@ export default function VenturesPage() {
     }));
   }, [isReal, realAllLinks, demoStore.links]);
 
-  const handleRealRecordOutput = (ventureId: string, month: string, count: number | null) => {
-    setRealOutputsByVenture((prev) => ({
-      ...prev,
-      [ventureId]: {
-        ...(prev[ventureId] ?? {}),
-        [month]: count,
-      },
-    }));
+  const handleRealRecordOutput = async (ventureId: string, month: string, count: number | null) => {
+    const existing = realItems?.find((i) => i.venture.venture_id === ventureId);
+    const unitLabel = existing?.venture.output_unit ?? "期";
+    await VenturesApi.setMonthlyOutput(ventureId, month, count ?? 0, unitLabel, "");
+    setLiveStatus(
+      count != null && count > 0
+        ? `已持久化记录 ${month} 产出 ${count} ${unitLabel}`
+        : `已清空 ${month} 产出记录`,
+    );
+    await loadRealVentures();
   };
 
   const handleRealStatusChange = async (ventureId: string, nextStatus: VentureStatus) => {
@@ -672,10 +707,13 @@ function VentureCard({
           onClick={onOpen}
           data-testid={`venture-card-${venture.venture_id}`}
           aria-label={`查看事业「${venture.name}」损益详情`}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold focus-visible:ring-2 focus-visible:ring-ring"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold"
         >
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-            <Briefcase className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            {(() => {
+              const KindIcon = ICONS.venture[venture.kind] ?? Briefcase;
+              return <KindIcon className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
+            })()}
           </span>
           <span className="flex min-w-0 flex-col">
             <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{venture.name}</span>

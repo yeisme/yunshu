@@ -10,11 +10,14 @@ import (
 	"github.com/egoist/mygo/ui"
 	"yunshu/app/model"
 	"yunshu/app/pages"
+	"yunshu/internal/desktop"
 	"yunshu/internal/store"
 )
 
 func main() {
 	mygo.App.SetName(store.AppName)
+	desktop.InitLogging()
+	defer desktop.CloseLogging()
 	local, err := newLocalToday()
 	if err != nil {
 		log.Fatal(err)
@@ -50,6 +53,8 @@ func main() {
 	mygo.BindAs("Subscriptions", Subscriptions{})
 	mygo.BindAs("Goals", Goals{})
 	mygo.BindAs("Accounts", Accounts{})
+	mygo.BindAs("Rules", Rules{})
+	mygo.BindAs("Reimbursements", Reimbursements{})
 	mygo.BindAs("Ventures", Ventures{})
 	mygo.BindAs("LedgerEnvelope", envelopeLedger{})
 	mygo.BindAs("PlannerEnvelope", envelopePlanner{})
@@ -61,6 +66,9 @@ func main() {
 	mygo.BindAs("Importer", newImporter(sharedStore))
 	mygo.BindAs("AgentWriteService", AgentWriteService{})
 	mygo.BindAs("Sync", Sync{})
+	mygo.BindAs("Audit", Audit{})
+	mygo.BindAs("Diagnostics", Diagnostics{})
+	mygo.BindAs("Store", StoreService{})
 	mygo.App.WhenReady(func() {
 		shell.window = mygo.NewWindow(mygo.WindowOptions{
 			Title: "云枢", Width: 1280, Height: 840, MinWidth: 900, MinHeight: 600, StateKey: "main", Content: ui.View(shell.view),
@@ -84,3 +92,7 @@ func main() {
 		log.Fatal(err)
 	}
 }
+
+// shellStore is the desktop.Runtime store for the native shell: the SQLite
+// handle shared with the native workspace, opened on first use.
+func shellStore() (*Store, error) { return ensureNativeStore() }

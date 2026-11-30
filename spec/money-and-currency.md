@@ -37,11 +37,30 @@
 ## 4. 多币种和汇率
 
 - 单 currency 查询遇到其他币种返回 YUNSHU_CURRENCY_MIXED，不能丢弃后声称 complete。
-- 不允许隐式 1:1 换算。
-- 只有同时提供 rate_source、rate_timestamp、conversion_as_of、rate_num、rate_den 才可折算。
-- 汇率缺失、过期或晚于 conversion_as_of 时，目标金额为 null，Envelope 为 partial 或 error，并写 warning。
-- 汇率来源和更新时间进入 refs，历史报告保存原 snapshot。
-- 首版不做实时汇率抓取，只接受已确认快照。
+- 不允许隐式 1:1 换算；查询时不自动取倒数，也不经第三币种做三角换算（反向汇率须单独录入并确认快照）。
+- 只有同时提供已确认快照的 rate_ref、rate_timestamp、stale_after_seconds、conversion_as_of、rate_num、rate_den 才可折算；统一使用字段名 rate_ref（取消旧称 rate_source）。
+- 取 rate_timestamp <= conversion_as_of 的最新 (base_currency, quote_currency) 快照；缺失时目标金额为 null 并写 warning `fx_missing:<BASE>/<QUOTE>`。
+- 当 conversion_as_of - rate_timestamp > stale_after_seconds 时视为过期，不得用于换算，目标金额为 null 并写 warning `fx_stale:<snapshot_id>`。
+- conversion_as_of 晚于查询 as_of 时返回 YUNSHU_INVALID_ARGUMENT。
+- 显式传入 reporting_currency 时逐笔折算：全部成功为 complete，部分成功为 partial（未折算项保留并逐条写 warnings，禁止静默丢弃），全部失败为 error。
+- 汇率快照字段、rate_ref、rate_timestamp 与所用 snapshot_id 进入 refs，历史报告保存原 snapshot。
+- 首版不做实时汇率抓取，只接受手工录入或对账单导入并经人工确认的不可变快照（修正通过追加新快照完成，禁止原地 UPDATE/DELETE）。
+
+### 4.1 精确整数换算与 ISO 4217 小数位指数（e）
+
+| 币种代码（currency） | 小数位指数 e | 最小单位 |
+|---|---:|---|
+| CNY、USD、EUR、GBP、HKD、SGD、AUD、CAD、CHF | 2 | 分 / cent |
+| JPY、KRW | 0 | 日元 / 韩元 |
+| KWD、BHD、OMR | 3 | 费尔斯 / 第纳尔分 |
+
+换算必须使用 `big.Int` 精确整数运算（禁止 float64），按 half_away_from_zero 舍入：
+
+```text
+target_minor = round_half_away_from_zero( source_minor * rate_num * 10^e_quote / (rate_den * 10^e_base) )
+```
+
+中间结果或最终 target_minor 超出有符号 int64 范围时返回 YUNSHU_AMOUNT_OVERFLOW。
 
 ## 5. 金额边界矩阵
 
@@ -121,14 +140,18 @@ ParseMoney 接收原始字符串、默认币种和来源方向。Error 非空时
 
 | 字段 | 类型 | 约束 |
 |---|---|---|
-| rate_ref | TEXT | 必填 |
-| rate_timestamp | TIMESTAMP | 必填 |
-| conversion_as_of | TIMESTAMP | 不晚于查询 as_of |
-| rate_num | INTEGER | >0 |
+| snapshot_id | TEXT | `fx_<id>` 主键，不可变 |
+| base_currency | TEXT | ISO 4217 三字母，且 base_currency <> quote_currency |
+| quote_currency | TEXT | ISO 4217 三字母 |
+| rate_ref | TEXT | 必填（替代旧称 rate_source） |
+| rate_timestamp | TIMESTAMP | 必填，RFC 3339 带偏移 |
+| stale_after_seconds | INTEGER | >0，超期即判过期且不参与换算 |
+| conversion_as_of | TIMESTAMP | 查询时指定，不晚于查询 as_of |
+| rate_num | INTEGER | >0（1 主单位 base 折合 rate_num/rate_den 主单位 quote） |
 | rate_den | INTEGER | >0 |
 | rounding_mode | TEXT | half_away_from_zero |
 
-conversion_as_of 晚于查询 as_of 返回 YUNSHU_INVALID_ARGUMENT。历史报告保留原 snapshot。
+conversion_as_of 晚于查询 as_of 返回 YUNSHU_INVALID_ARGUMENT。历史报告保留原 snapshot；快照禁止 UPDATE/DELETE 或隐式求倒/三角套算。
 
 ## 13. 额外解析测试
 

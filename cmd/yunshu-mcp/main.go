@@ -5,11 +5,15 @@ import (
 	"encoding/json"
 	"flag"
 	"fmt"
+	"io"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"yunshu/internal/app"
+	"yunshu/internal/obs"
 	"yunshu/internal/store"
 )
 
@@ -63,7 +67,7 @@ func parseCSVList(raw string) []string {
 }
 
 func main() {
-	var dbPath, role, scopes, actorID, transportMode, tokenEnv string
+	var dbPath, role, scopes, actorID, transportMode, tokenEnv, logLevel string
 	var allowedAccounts, allowedSubscriptions, allowedAnomalies string
 	var backupDir string
 	var allowSensitive bool
@@ -88,6 +92,7 @@ func main() {
 	fs.StringVar(&allowedAnomalies, "allowed-anomalies", "", "optional comma-separated anomaly case_ids restricting resource scope")
 	fs.StringVar(&backupDir, "backup-dir", os.Getenv("YUNSHU_BACKUP_DIR"), "local backup object directory for backup MCP tools")
 	fs.BoolVar(&allowSensitive, "allow-sensitive", false, "allow returning sensitive fields such as entry notes")
+	fs.StringVar(&logLevel, "log-level", os.Getenv("YUNSHU_LOG_LEVEL"), "structured log level written to stderr (DEBUG|INFO|WARN|ERROR)")
 
 	fs.BoolVar(&issueConfirmToken, "issue-confirm-token", false, "local human CLI mode: issue a one-time C-level confirmation_token and exit (never exposed over MCP)")
 	fs.StringVar(&confirmAction, "action", "", "C-level tool action for --issue-confirm-token (e.g. yunshu.ledger.confirm)")
@@ -143,7 +148,7 @@ func main() {
 		}
 		defer st.Close()
 
-		a := app.New(st, app.WithConfig(app.Config{
+		a := app.New(st, app.WithClock(time.Now), app.WithConfig(app.Config{
 			DefaultCurrency:   "CNY",
 			DefaultEntrypoint: "cli",
 			DefaultActorType:  "user",
@@ -207,7 +212,26 @@ func main() {
 	}
 	defer st.Close()
 
-	a := app.New(st, app.WithConfig(app.Config{
+	var mcpStderr io.Writer
+	parsedLevel := slog.LevelWarn
+	if strings.TrimSpace(logLevel) != "" {
+		lvl, lvlErr := obs.ParseLevel(logLevel)
+		if lvlErr != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", lvlErr)
+			os.Exit(2)
+		}
+		parsedLevel = lvl
+		mcpStderr = os.Stderr
+	}
+	if mgr, logErr := obs.NewManager(obs.Config{
+		Level:  parsedLevel,
+		Stderr: mcpStderr,
+	}); logErr == nil {
+		obs.SetDefault(mgr)
+		defer mgr.Close()
+	}
+
+	a := app.New(st, app.WithClock(time.Now), app.WithLogger(obs.Default().Logger("mcp")), app.WithConfig(app.Config{
 		DefaultCurrency:   "CNY",
 		DefaultEntrypoint: "mcp",
 		DefaultActorType:  "agent",

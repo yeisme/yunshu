@@ -5,10 +5,10 @@ import {
   archiveCategory,
   CATEGORY_KIND_LABEL,
   generateCategoryIdempotencyKey,
-  resolveCategoryIcon,
   type CategoryWriteReceipt,
   type ManagedCategory,
 } from "@/lib/categories";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { parseEntryApiError } from "@/components/yunshu/entry/entry-service";
 import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -99,8 +99,6 @@ export function CategoryArchiveDialog({
     }
   };
 
-  const Icon = resolveCategoryIcon(category?.category_id, category?.icon_key);
-
   return (
     <Dialog open={open} onOpenChange={(next) => !next && !busy && onClose()}>
       {/* 窄屏：面板底部内边距让给吸底操作条（操作条自带 24px + 安全区），否则按钮下方会多出一条空白 */}
@@ -130,9 +128,7 @@ export function CategoryArchiveDialog({
             {/* 分类概要 */}
             <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2.5">
               <span className="flex min-w-0 items-center gap-2">
-                <span className="grid size-7 shrink-0 place-items-center rounded-md border border-border bg-card text-foreground">
-                  <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                </span>
+                <CategoryIconBadge categoryId={category.category_id} iconKey={category.icon_key} size="md" />
                 <span className="min-w-0">
                   <span className="block truncate text-sm font-semibold text-foreground">{category.name}</span>
                   <span className="num block text-[11px] text-muted-foreground">

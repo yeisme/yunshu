@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -258,4 +259,120 @@ func TestCSVExternalRefUniqueWithinSource(t *testing.T) {
 	if err != nil || n != 0 {
 		t.Fatalf("failed batch not rolled back: %d %v", n, err)
 	}
+}
+
+// TestCSVChineseDirectionMatrix pins spec/money-and-currency.md §2 for the direction labels
+// that CSV exports really contain (D7). WeChat/Alipay 收/支 labels normalize to the four
+// canonical directions on both the legacy adapter (PreviewCSV) and strict jobs (Parse). An
+// explicit direction that contradicts the sign is source_conflict and is never confirmed; a
+// missing one is inferred from the sign but stays pending; any other label fails the row.
+func TestCSVChineseDirectionMatrix(t *testing.T) {
+	type outcome struct {
+		direction    string // "" = the row fails: YUNSHU_INVALID_MAPPING on field direction
+		minor        int64
+		legacyStatus string
+		legacyReason string // "" = no pending_reason (confirmed)
+		strictReason string // strict jobs are always pending
+	}
+	pending := func(direction string, minor int64) outcome {
+		return outcome{direction, minor, "pending", "missing_evidence", "missing_evidence"}
+	}
+	conflict := func(direction string, minor int64) outcome {
+		return outcome{direction, minor, "pending", "source_conflict", "source_conflict"}
+	}
+	cases := []struct {
+		label, amount, status string
+		want                  outcome
+	}{
+		{"支出", "19.00", "", pending("expense", 1900)},
+		{"收入", "20.00", "", pending("income", 2000)},
+		{"退款", "30.00", "", pending("refund", 3000)},
+		{"不计收支", "1000.00", "", pending("transfer", 100000)}, // Alipay neutral row
+		{"中性交易", "100.00", "", pending("transfer", 10000)},
+		{"转账", "50.00", "", pending("transfer", 5000)},
+		{"/", "100.00", "", pending("transfer", 10000)}, // WeChat neutral row (中性交易)
+		{"／", "1.00", "", pending("transfer", 100)},     // full-width, NFKC
+		{"消费", "1.00", "", pending("expense", 100)},
+		{"入账", "1.00", "", pending("income", 100)},
+		{"EXPENSE", "1.00", "", pending("expense", 100)},
+		{"　支出　", "2.00", "", pending("expense", 200)},
+		// A normalized label behaves exactly like its canonical value, including confirmation.
+		{"支出", "19.00", "confirmed", outcome{"expense", 1900, "confirmed", "", "missing_evidence"}},
+		// §13 #13: an explicit refund with a negative sign is a positive refund, not a conflict.
+		{"退款", "-30.00", "", pending("refund", 3000)},
+		// §2: an explicit direction against the sign is source_conflict, even if marked confirmed.
+		{"支出", "-19.00", "confirmed", conflict("expense", 1900)},
+		{"收入", "-20.00", "", conflict("income", 2000)},
+		{"不计收支", "-5.00", "", conflict("transfer", 500)},
+		// §2 / §6 #1: no direction is inferred from the sign, and an inferred refund stays pending.
+		{"", "19.00", "", pending("expense", 1900)},
+		{"", "-19.00", "", outcome{"refund", 1900, "pending", "missing_evidence", "amount_inferred"}},
+		// Unknown or contradictory labels fail closed instead of guessing.
+		{"其他", "1.00", "", outcome{}},
+		{"支出/收入", "1.00", "", outcome{}},
+		{"支付成功", "1.00", "", outcome{}},
+	}
+	var csv strings.Builder
+	csv.WriteString("date,amount,merchant,account_id,direction,status\n")
+	for n, c := range cases {
+		fmt.Fprintf(&csv, "2026-11-20,%s,m%02d,acct_wallet,%s,%s\n", c.amount, n, c.label, c.status)
+	}
+	content := csv.String()
+	s := testStore(t)
+	i := &Importer{store: s}
+	legacy, err := i.PreviewCSV(content)
+	if err != nil {
+		t.Fatal(err)
+	}
+	strict, err := i.Parse(beginCSVJob(t, i, content).ID, content, ImportMapping{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	reason := func(e model.LedgerEntry) string {
+		if e.PendingReason == nil {
+			return ""
+		}
+		return *e.PendingReason
+	}
+	for _, run := range []struct {
+		name    string
+		preview ImportPreview
+		legacy  bool
+	}{{"legacy", legacy, true}, {"strict", strict, false}} {
+		report, err := i.PreviewFailures(run.preview.PreviewID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		drafts := map[int]model.LedgerEntry{}
+		for _, d := range run.preview.Drafts {
+			drafts[d.Row] = d.Entry
+		}
+		failed := map[int]RowFailure{}
+		for _, f := range report {
+			failed[f.Row] = f
+		}
+		for n, c := range cases {
+			line := n + 2 // the header is line 1
+			e, drafted := drafts[line]
+			f, rejected := failed[line]
+			if c.want.direction == "" {
+				if drafted || !rejected || f.Code != "YUNSHU_INVALID_MAPPING" || f.Field != "direction" {
+					t.Errorf("%s %q: want direction failure, got draft=%+v failure=%+v", run.name, c.label, e, f)
+				}
+				continue
+			}
+			status, why := "pending", c.want.strictReason
+			if run.legacy {
+				status, why = c.want.legacyStatus, c.want.legacyReason
+			}
+			if !drafted || rejected || e.Direction != c.want.direction || e.AmountMinor != c.want.minor || e.Status != status || reason(e) != why {
+				t.Errorf("%s %q %s: got draft=%v %s/%d/%s/%s failure=%+v, want %s/%d/%s/%s", run.name, c.label, c.amount,
+					drafted, e.Direction, e.AmountMinor, e.Status, reason(e), f, c.want.direction, c.want.minor, status, why)
+			}
+		}
+		if len(drafts) != 19 || len(failed) != 3 {
+			t.Errorf("%s: drafts=%d failures=%d", run.name, len(drafts), len(failed))
+		}
+	}
+	t.Logf("CSV_DIRECTION_MATRIX cases=%d legacy_drafts=%d strict_drafts=%d", len(cases), len(legacy.Drafts), len(strict.Drafts))
 }

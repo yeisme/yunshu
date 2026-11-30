@@ -1,4 +1,4 @@
-import { Car, Globe, House, Target } from "lucide-react";
+import { ICONS } from "@/lib/icons";
 import type { Goal } from "@/mygo";
 import { addMonths, daysBetween, money, mmdd } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -17,8 +17,22 @@ import {
   type ChartPointSelectHandler,
 } from "./shared";
 
-const CAT_ICON = { housing: House, vehicle: Car, travel: Globe } as const;
-const iconOf = (g: Goal) => CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
+const CAT_ICON = {
+  emergency: ICONS.goal.emergency,
+  travel: ICONS.goal.travel,
+  housing: ICONS.goal.home,
+  home: ICONS.goal.home,
+  education: ICONS.goal.education,
+  retirement: ICONS.goal.retirement,
+  gadget: ICONS.goal.gadget,
+  vehicle: ICONS.goal.car,
+  car: ICONS.goal.car,
+  health: ICONS.goal.health,
+  wedding: ICONS.goal.wedding,
+  investment: ICONS.goal.investment,
+  career: ICONS.goal.career,
+} as const;
+const iconOf = (g: Goal) => CAT_ICON[g.category as keyof typeof CAT_ICON] ?? ICONS.goal.custom;
 
 /**
  * 每月需存 vs 现在速度（含公积金自动划入），最后一行把各目标需存加总，对照每月可支配结余。
@@ -28,11 +42,15 @@ export function RequiredVsPace({
   goals,
   surplus,
   unit = "元/月",
+  highlightedGoalId = null,
+  onHoverGoal,
   onPointSelect,
 }: {
   goals: Goal[];
   surplus: number;
   unit?: string;
+  highlightedGoalId?: string | null;
+  onHoverGoal?: (goalId: string | null) => void;
   onPointSelect?: ChartPointSelectHandler<Goal>;
 }) {
   const theme = useAccessibleChartTheme();
@@ -137,10 +155,15 @@ export function RequiredVsPace({
             <li key={g.goal_id}>
               <button
                 type="button"
+                onMouseEnter={() => onHoverGoal?.(g.goal_id)}
+                onMouseLeave={() => onHoverGoal?.(null)}
+                onFocus={() => onHoverGoal?.(g.goal_id)}
+                onBlur={() => onHoverGoal?.(null)}
                 onClick={() => drill.triggerAt(idx, buildPayload(g))}
                 aria-label={`${g.short_name}：每月需存 ${money(need, "CNY", { whole: true })}，现在速度 ${money(pace, "CNY", { whole: true })}，查看明细`}
                 className={cn(
                   "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  highlightedGoalId === g.goal_id && "bg-muted/60 ring-1 ring-primary/40",
                   narrow ? "grid-cols-[4.75rem_1fr_auto]" : "grid-cols-[6rem_1fr_auto]",
                 )}
               >
@@ -250,10 +273,14 @@ export function RequiredVsPace({
 export function DeadlineTimeline({
   goals,
   asOf,
+  highlightedGoalId = null,
+  onHoverGoal,
   onPointSelect,
 }: {
   goals: Goal[];
   asOf: string;
+  highlightedGoalId?: string | null;
+  onHoverGoal?: (goalId: string | null) => void;
   onPointSelect?: ChartPointSelectHandler<Goal>;
 }) {
   const theme = useAccessibleChartTheme();
@@ -428,10 +455,15 @@ export function DeadlineTimeline({
               <li key={g.goal_id}>
                 <button
                   type="button"
+                  onMouseEnter={() => onHoverGoal?.(g.goal_id)}
+                  onMouseLeave={() => onHoverGoal?.(null)}
+                  onFocus={() => onHoverGoal?.(g.goal_id)}
+                  onBlur={() => onHoverGoal?.(null)}
                   onClick={() => drill.triggerAt(idx, buildPayload(g))}
                   aria-label={`${g.short_name}：资金到位 ${g.funds_needed_by}，预计 ${p ?? "达不成"}（${deltaText}），查看明细`}
                   className={cn(
                     "grid w-full min-h-[46px] items-center rounded-md px-1 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    highlightedGoalId === g.goal_id && "bg-muted/60 ring-1 ring-primary/40",
                     narrow ? "grid-cols-[4.75rem_1fr]" : "grid-cols-[6rem_1fr]",
                   )}
                 >

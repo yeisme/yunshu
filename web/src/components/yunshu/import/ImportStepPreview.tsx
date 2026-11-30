@@ -1,5 +1,5 @@
-import { AlertTriangle, ClockAlert, CopyCheck, FileWarning } from "lucide-react";
-import type { ImportFailure, ImportPreview } from "@/mygo";
+import { AlertTriangle, ClockAlert, CopyCheck, FileWarning, GitCompareArrows } from "lucide-react";
+import type { ImportFailure, ImportPairSuggestion, ImportPreview } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { money } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -8,6 +8,7 @@ import { summarizePreviewCounts } from "@/lib/import-preview";
 
 export interface ImportStepPreviewProps {
   preview: ImportPreview;
+  pairSuggestions?: ImportPairSuggestion[];
 }
 
 const DIRECTION_LABEL: Record<string, string> = {
@@ -26,7 +27,7 @@ const PENDING_REASON_LABEL: Record<string, string> = {
 };
 
 /** Step 3：预览结果（可导入 / 失败行 / 重复行三类计数 + 失败原因明细 + pending 口径声明） */
-export function ImportStepPreview({ preview }: ImportStepPreviewProps) {
+export function ImportStepPreview({ preview, pairSuggestions = [] }: ImportStepPreviewProps) {
   const { importableCount, failureCount, duplicateCount } = summarizePreviewCounts(preview);
   const sampleDrafts = preview.drafts.slice(0, 8);
   // 手机：六列样本表换成堆叠行（商户 + 金额一行，业务日 · 方向 · 行号一行，入库状态徽章一行）
@@ -80,6 +81,37 @@ export function ImportStepPreview({ preview }: ImportStepPreviewProps) {
           <CopyCheck className="size-3.5 shrink-0 text-warning" aria-hidden="true" />
           <span className="num">已跳过 {duplicateCount} 条重复候选（按流水号或日期+金额+商户去重，不重复写入）。</span>
         </div>
+      )}
+
+      {pairSuggestions.length > 0 && (
+        <details className="rounded-lg border bg-muted/20 px-3.5 py-2.5 text-xs" data-testid="import-pair-suggestions">
+          <summary className="flex cursor-pointer list-none items-center justify-between gap-2 font-medium text-foreground">
+            <span className="flex items-center gap-1.5">
+              <GitCompareArrows className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              疑似内部转账 / 退款配对建议（{pairSuggestions.length} 组）
+            </span>
+            <span className="text-[11px] font-normal text-muted-foreground">展开核对</span>
+          </summary>
+          <ul className="mt-2.5 flex flex-col divide-y divide-border/70 border-t border-border/70 pt-2">
+            {pairSuggestions.map((pair) => (
+              <li key={`${pair.kind}-${pair.first_row}-${pair.second_row}`} className="flex flex-wrap items-center justify-between gap-2 py-2 first:pt-0 last:pb-0">
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <div className="flex items-center gap-1.5">
+                    <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                      {pair.kind === "refund_pair" ? "疑似退款配对" : "疑似内部转账"}
+                    </Badge>
+                    <span className="truncate font-medium text-foreground">{pair.merchant}</span>
+                    <span className="num text-[11px] text-muted-foreground">
+                      第 {pair.first_row} 行 ↔ 第 {pair.second_row} 行
+                    </span>
+                  </div>
+                  <p className="text-[11px] text-muted-foreground">{pair.reason}</p>
+                </div>
+                <span className="num shrink-0 font-medium text-foreground">{money(pair.amount_minor)}</span>
+              </li>
+            ))}
+          </ul>
+        </details>
       )}
 
       {/* 失败行详细原因列表（永不静默丢弃） */}

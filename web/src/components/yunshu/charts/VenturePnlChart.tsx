@@ -1,9 +1,11 @@
-import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
+import { useState } from "react";
+import { Bar, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { money, monthLabel } from "@/lib/format";
 import type { MonthlyPnlPoint } from "@/lib/ventures";
 import {
   ChartEmptyState,
+  ChartInteractiveLegend,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
@@ -21,6 +23,7 @@ import {
 const config = {
   revenue: { label: "收入（按比例计入）", color: "var(--state-positive)" },
   cost: { label: "成本（按比例计入）", color: "var(--state-negative)" },
+  cumNet: { label: "累计净收益", color: "var(--series-accent)" },
 } satisfies ChartConfig;
 
 export interface VenturePnlChartProps {
@@ -33,20 +36,34 @@ export interface VenturePnlChartProps {
 
 /**
  * 月度损益柱状图（spec/venture-pnl.md §4.1）：
- * 收入为正（绿，向上），成本为负（红，向下），对称 Y 轴使零轴严格居中。
+ * 收入为正（绿，向上），成本为负（红，向下），对称 Y 轴使零轴严格居中；叠加累计净收益曲线。
  */
 export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元", onPointSelect }: VenturePnlChartProps) {
   const theme = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+  const toggleSeries = (key: string) =>
+    setHiddenSeries((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
 
   const hasAny = points.some((p) => p.revenue_minor > 0 || p.cost_minor > 0);
-  const data = points.map((p) => ({
-    ...p,
-    label: monthLabel(p.month),
-    revenue: p.revenue_minor / 100,
-    cost: -p.cost_minor / 100,
-  }));
+  let runningNetMinor = 0;
+  const data = points.map((p) => {
+    runningNetMinor += p.net_minor;
+    return {
+      ...p,
+      label: monthLabel(p.month),
+      revenue: p.revenue_minor / 100,
+      cost: -p.cost_minor / 100,
+      cum_net_minor: runningNetMinor,
+      cumNet: runningNetMinor / 100,
+    };
+  });
 
   const buildPayload = (p: MonthlyPnlPoint): ChartDrilldownPayload<MonthlyPnlPoint> => ({
     chartId: "venture-pnl",
@@ -119,7 +136,19 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
     );
   }
 
-  const maxYuan = Math.max(...data.map((d) => Math.max(Math.abs(d.revenue), Math.abs(d.cost))), 100);
+  const showRevenue = !hiddenSeries.has("revenue");
+  const showCost = !hiddenSeries.has("cost");
+  const showCumNet = !hiddenSeries.has("cumNet");
+  const maxYuan = Math.max(
+    ...data.map((d) =>
+      Math.max(
+        showRevenue ? Math.abs(d.revenue) : 0,
+        showCost ? Math.abs(d.cost) : 0,
+        showCumNet ? Math.abs(d.cumNet) : 0,
+      ),
+    ),
+    100,
+  );
   const scale = computeNiceScale(-maxYuan, maxYuan, { symmetric: true });
   // 窄容器（手机）：Y 轴刻度收窄、右侧少留白，给柱子更多宽度
   const narrow = width > 0 && width < 430;
@@ -135,6 +164,15 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
       data-chart-interactive="true"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      <ChartInteractiveLegend
+        items={[
+          { key: "revenue", label: "收入", color: "var(--state-positive)" },
+          { key: "cost", label: "成本", color: "var(--state-negative)" },
+          { key: "cumNet", label: "累计净收益", color: "var(--series-accent)" },
+        ]}
+        hiddenKeys={hiddenSeries}
+        onToggle={toggleSeries}
+      />
       <ChartUnitBar
         unit={unit}
         right={<span>{narrow ? "点按柱子查看单月" : "零轴居中 · 点击或 ←→ + Enter 查单月"}</span>}
@@ -197,34 +235,48 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
               );
             }}
           />
-          <Bar
-            dataKey="revenue"
-            stackId="pnl"
-            fill={theme.positiveSafe}
-            radius={[3, 3, 0, 0]}
-            maxBarSize={26}
-            isAnimationActive={false}
-            cursor="pointer"
-            onClick={(item, idx, e) => {
-              e?.stopPropagation?.();
-              const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-              drill.triggerAt(targetIdx);
-            }}
-          />
-          <Bar
-            dataKey="cost"
-            stackId="pnl"
-            fill={theme.negativeSafe}
-            radius={[3, 3, 0, 0]}
-            maxBarSize={26}
-            isAnimationActive={false}
-            cursor="pointer"
-            onClick={(item, idx, e) => {
-              e?.stopPropagation?.();
-              const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-              drill.triggerAt(targetIdx);
-            }}
-          />
+          {showRevenue && (
+            <Bar
+              dataKey="revenue"
+              stackId="pnl"
+              fill={theme.positiveSafe}
+              radius={[3, 3, 0, 0]}
+              maxBarSize={26}
+              isAnimationActive={false}
+              cursor="pointer"
+              onClick={(item, idx, e) => {
+                e?.stopPropagation?.();
+                const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
+                drill.triggerAt(targetIdx);
+              }}
+            />
+          )}
+          {showCost && (
+            <Bar
+              dataKey="cost"
+              stackId="pnl"
+              fill={theme.negativeSafe}
+              radius={[3, 3, 0, 0]}
+              maxBarSize={26}
+              isAnimationActive={false}
+              cursor="pointer"
+              onClick={(item, idx, e) => {
+                e?.stopPropagation?.();
+                const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
+                drill.triggerAt(targetIdx);
+              }}
+            />
+          )}
+          {showCumNet && (
+            <Line
+              dataKey="cumNet"
+              type="monotone"
+              stroke={theme.accentSafe}
+              strokeWidth={2}
+              dot={{ r: 2.5, fill: theme.accentSafe }}
+              isAnimationActive={false}
+            />
+          )}
         </ComposedChart>
       </ChartContainer>
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
@@ -235,6 +287,10 @@ export function VenturePnlChart({ points, outputUnit, height = 220, unit = "元"
         <span className="inline-flex items-center gap-1.5">
           <span className="size-2.5 rounded-xs" style={{ backgroundColor: theme.negativeSafe }} aria-hidden="true" />
           成本（负轴向下，已按 share_bp 折算）
+        </span>
+        <span className="inline-flex items-center gap-1.5">
+          <span className="inline-block h-0.5 w-3 bg-[var(--series-accent)]" aria-hidden="true" />
+          累计净收益
         </span>
         <span className="ml-auto max-md:ml-0">零轴居中 · 单位：{unit}</span>
       </div>

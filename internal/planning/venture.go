@@ -31,6 +31,21 @@ type Venture = store.VentureRecord
 // VentureLink links an entry, subscription, or asset to a venture with explicit share_bp (§2.3).
 type VentureLink = store.VentureLinkRecord
 
+// VentureMonthlyOutput persists recorded creative/product output count per venture month.
+type VentureMonthlyOutput = store.VentureMonthlyOutput
+
+// VentureMonthlyPoint is a single calendar month inside a multi-month P&L series.
+type VentureMonthlyPoint struct {
+	Month              string `json:"month"`
+	RevenueMinor       int64  `json:"revenue_minor"`
+	CostMinor          int64  `json:"cost_minor"`
+	NetMinor           int64  `json:"net_minor"`
+	CumulativeNetMinor int64  `json:"cumulative_net_minor"`
+	OutputCount        int    `json:"output_count"`
+	UnitLabel          string `json:"unit_label"`
+	CostPerOutputMinor *int64 `json:"cost_per_output_minor"`
+}
+
 // CreateVentureInput creates a new venture.
 type CreateVentureInput struct {
 	Name               string  `json:"name"`
@@ -725,4 +740,84 @@ func ratioBp(numMinor, denMinor int64) (int64, error) {
 		return 0, errors.New("YUNSHU_AMOUNT_OVERFLOW")
 	}
 	return q.Int64(), nil
+}
+
+// SetMonthlyOutput persists recorded output counts for a venture and calendar month (YYYY-MM).
+func (vs *VentureService) SetMonthlyOutput(ventureID, month string, outputCount int, unitLabel, note string) (VentureMonthlyOutput, error) {
+	if err := vs.ensureStore(); err != nil {
+		return VentureMonthlyOutput{}, err
+	}
+	if _, err := time.Parse("2006-01", month); err != nil {
+		return VentureMonthlyOutput{}, fmt.Errorf("%w: invalid month %q", ErrVentureInvalid, month)
+	}
+	return vs.store.UpsertVentureMonthlyOutput(ventureID, month, outputCount, unitLabel, note)
+}
+
+// ListMonthlyOutputs returns persisted monthly outputs for one venture ordered chronologically.
+func (vs *VentureService) ListMonthlyOutputs(ventureID string) ([]VentureMonthlyOutput, error) {
+	if err := vs.ensureStore(); err != nil {
+		return nil, err
+	}
+	return vs.store.ListVentureMonthlyOutputs(ventureID)
+}
+
+// VentureMonthlyPnL computes trailing N calendar months ending at anchorMonth (YYYY-MM),
+// combining SQLite ledger/subscription/asset P&L with persisted monthly output counts.
+func (vs *VentureService) VentureMonthlyPnL(ventureID string, months int, anchorMonth string) ([]VentureMonthlyPoint, error) {
+	if err := vs.ensureStore(); err != nil {
+		return nil, err
+	}
+	if months < 1 {
+		months = 6
+	}
+	if months > 24 {
+		months = 24
+	}
+	anchor, err := time.Parse("2006-01", anchorMonth)
+	if err != nil {
+		return nil, fmt.Errorf("%w: invalid anchor_month %q", ErrVentureInvalid, anchorMonth)
+	}
+	facts, err := vs.store.VenturePnLSnapshot(ventureID)
+	if err != nil {
+		return nil, err
+	}
+	if len(facts.Ventures) == 0 {
+		return nil, fmt.Errorf("%w: %s", ErrVentureNotFound, ventureID)
+	}
+	v := facts.Ventures[0]
+	outputs, err := vs.store.ListVentureMonthlyOutputs(ventureID)
+	if err != nil {
+		return nil, err
+	}
+	outputByMonth := make(map[string]VentureMonthlyOutput, len(outputs))
+	for _, o := range outputs {
+		outputByMonth[o.Month] = o
+	}
+
+	out := make([]VentureMonthlyPoint, 0, months)
+	var cumNet int64
+	for i := months - 1; i >= 0; i-- {
+		mDate := anchor.AddDate(0, -i, 0)
+		fromDate := time.Date(mDate.Year(), mDate.Month(), 1, 0, 0, 0, 0, time.UTC)
+		toDate := fromDate.AddDate(0, 1, -1)
+		ym := fromDate.Format("2006-01")
+		recOut := outputByMonth[ym]
+
+		pnl, err := computeVenturePnL(v, facts, fromDate, toDate, recOut.OutputCount)
+		if err != nil {
+			return nil, err
+		}
+		cumNet += pnl.NetMinor
+		out = append(out, VentureMonthlyPoint{
+			Month:              ym,
+			RevenueMinor:       pnl.RevenueMinor,
+			CostMinor:          pnl.CostMinor,
+			NetMinor:           pnl.NetMinor,
+			CumulativeNetMinor: cumNet,
+			OutputCount:        recOut.OutputCount,
+			UnitLabel:          recOut.UnitLabel,
+			CostPerOutputMinor: pnl.UnitCostMinor,
+		})
+	}
+	return out, nil
 }

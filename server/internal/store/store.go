@@ -46,9 +46,13 @@ func Open(path string) (*Store, error) {
 		if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 			return nil, fmt.Errorf("create db directory: %w", err)
 		}
+		p := filepath.ToSlash(path)
+		if !strings.HasPrefix(p, "/") {
+			p = "/" + p
+		}
 		u := url.URL{
 			Scheme:   "file",
-			Path:     filepath.ToSlash(path),
+			Path:     p,
 			RawQuery: "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_txlock=immediate",
 		}
 		dsn = u.String()

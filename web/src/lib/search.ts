@@ -67,18 +67,18 @@ export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/goals", label: "目标", subtitle: "多目标统筹、每月需存与买房/买车联动试算", keywords: "goals 目标 统筹 coordinate 买房 买车 旅行 储蓄 月供" },
   { route: "/ventures", label: "事业", subtitle: "副业损益、分摊比例、回本进度与事业月报", keywords: "ventures 事业 副业 损益 月报 回本 分摊 share_bp" },
   { route: "/balance", label: "资产负债", subtitle: "净值曲线、资产构成与四项健康指标", keywords: "balance 资产 负债 净值 健康指标 流动性 公积金 房贷" },
-  { route: "/shock", label: "压力测试", subtitle: "收入中断与大额支出下的 24 个月现金流跑道", keywords: "shock runway 压力测试 跑道 断收 见底 削减" },
+  { route: "/shock", label: "压力测试", subtitle: "收入中断与大额支出下的 24 个月现金安全边界", keywords: "shock runway 现金跑道 压力测试 跑道 断收 见底 削减" },
   { route: "/subs", label: "订阅", subtitle: "订阅生命周期甘特、试用转正、涨价与未来 30 天预测", keywords: "subs subscriptions 订阅 周期 续费 试用 涨价 退订" },
   { route: "/settings", label: "设置", subtitle: "数据来源水位、归类规则、确认历史与主题外观", keywords: "settings 设置 来源 规则 历史 主题 深浅色 覆盖" },
 ];
 
 export const SEARCH_SUGGESTIONS: string[] = [
   "星巴克",
-  "3800",
+  ">500",
+  "待确认",
   "视频创作",
   "Netflix",
   "买房",
-  "压力测试",
 ];
 
 export const ENTRY_STATUS_LABEL: Record<string, string> = {
@@ -294,10 +294,97 @@ function normalizeNumericTerm(term: string): string | null {
   return cleaned;
 }
 
-function scoreItem(item: SearchItem, terms: string[]): number {
+export interface SearchPredicates {
+  minMinor?: number;
+  minExclusive?: boolean;
+  maxMinor?: number;
+  maxExclusive?: boolean;
+  statusFilter?: "pending" | "confirmed" | "excluded";
+  monthPrefix?: string;
+  textTerms: string[];
+}
+
+/**
+ * 解析高级检索谓词：
+ * - 金额门槛：`>500`、`>=500`、`<100`、`<=100`（单位：元，转为整数分）
+ * - 账目状态：`pending`/`待确认`、`confirmed`/`已确认`、`excluded`/`已排除`
+ * - 年月前缀：`YYYY-MM`（如 `2026-11`）
+ */
+export function parseSearchPredicates(rawQuery: string): SearchPredicates {
+  const tokens = rawQuery.trim().split(/\s+/).filter(Boolean);
+  const res: SearchPredicates = { textTerms: [] };
+
+  for (const token of tokens) {
+    const lower = token.toLowerCase();
+    const cmpMatch = /^(>=|<=|>|<)[¥￥]?(\d+(?:\.\d+)?)$/.exec(lower);
+    if (cmpMatch) {
+      const op = cmpMatch[1]!;
+      const minor = Math.round(Number(cmpMatch[2]) * 100);
+      if (op === ">" || op === ">=") {
+        res.minMinor = minor;
+        res.minExclusive = op === ">";
+      } else {
+        res.maxMinor = minor;
+        res.maxExclusive = op === "<";
+      }
+      continue;
+    }
+
+    if (lower === "pending" || token === "待确认") {
+      res.statusFilter = "pending";
+      continue;
+    }
+    if (lower === "confirmed" || token === "已确认") {
+      res.statusFilter = "confirmed";
+      continue;
+    }
+    if (lower === "excluded" || token === "已排除") {
+      res.statusFilter = "excluded";
+      continue;
+    }
+    if (/^\d{4}-\d{2}$/.test(token)) {
+      res.monthPrefix = token;
+      continue;
+    }
+
+    res.textTerms.push(lower);
+  }
+
+  return res;
+}
+
+function matchesPredicates(item: SearchItem, pred: SearchPredicates): boolean {
+  if (pred.statusFilter) {
+    if (item.kind !== "entry" || !item.entry) return false;
+    if (item.entry.status !== pred.statusFilter) return false;
+  }
+  if (pred.monthPrefix) {
+    if (item.kind === "entry" && item.entry) {
+      if (!item.entry.business_date.startsWith(pred.monthPrefix)) return false;
+    } else if (!item.keywords.includes(pred.monthPrefix)) {
+      return false;
+    }
+  }
+  if (pred.minMinor != null || pred.maxMinor != null) {
+    const val = item.kind === "entry" && item.entry ? item.entry.amount_minor : item.amountMinor;
+    if (val == null) return false;
+    if (pred.minMinor != null) {
+      if (pred.minExclusive ? !(val > pred.minMinor) : !(val >= pred.minMinor)) return false;
+    }
+    if (pred.maxMinor != null) {
+      if (pred.maxExclusive ? !(val < pred.maxMinor) : !(val <= pred.maxMinor)) return false;
+    }
+  }
+  return true;
+}
+
+function scoreItem(item: SearchItem, pred: SearchPredicates): number {
+  if (!matchesPredicates(item, pred)) return 0;
+
   const titleLower = item.title.toLowerCase();
   const subLower = item.subtitle.toLowerCase();
-  let total = 0;
+  const terms = pred.textTerms;
+  let total = terms.length === 0 ? 50 : 0;
 
   for (const term of terms) {
     const numTerm = normalizeNumericTerm(term);
@@ -336,14 +423,19 @@ export function searchGroupedItems(
   const { maxEntries = 12, maxPerGroup = 8 } = options;
   const q = rawQuery.trim().toLowerCase();
   if (!q) return [];
-  const terms = q.split(/\s+/).filter(Boolean);
-  if (terms.length === 0) return [];
+  const pred = parseSearchPredicates(rawQuery);
+  const hasAnyPredicate =
+    pred.minMinor != null ||
+    pred.maxMinor != null ||
+    pred.statusFilter != null ||
+    pred.monthPrefix != null;
+  if (pred.textTerms.length === 0 && !hasAnyPredicate) return [];
 
   const buckets = new Map<SearchCategory, Array<{ item: SearchItem; score: number }>>();
   for (const kind of DEFAULT_GROUP_ORDER) buckets.set(kind, []);
 
   for (const item of allItems) {
-    const score = scoreItem(item, terms);
+    const score = scoreItem(item, pred);
     if (score > 0) {
       buckets.get(item.kind)!.push({ item, score });
     }

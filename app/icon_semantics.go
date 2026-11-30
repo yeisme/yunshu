@@ -44,6 +44,39 @@ const (
 	IconActionMore      IconSemantic = "action.more"
 	IconActionAdd       IconSemantic = "action.add"
 	IconActionUndo      IconSemantic = "action.undo"
+
+	IconGoalEmergency  IconSemantic = "goal.emergency"
+	IconGoalTravel     IconSemantic = "goal.travel"
+	IconGoalHome       IconSemantic = "goal.home"
+	IconGoalEducation  IconSemantic = "goal.education"
+	IconGoalRetirement IconSemantic = "goal.retirement"
+	IconGoalGadget     IconSemantic = "goal.gadget"
+	IconGoalCar        IconSemantic = "goal.car"
+	IconGoalHealth     IconSemantic = "goal.health"
+	IconGoalWedding    IconSemantic = "goal.wedding"
+	IconGoalInvestment IconSemantic = "goal.investment"
+	IconGoalCareer     IconSemantic = "goal.career"
+	IconGoalCustom     IconSemantic = "goal.custom"
+
+	IconVentureContent IconSemantic = "venture.content"
+	IconVentureService IconSemantic = "venture.service"
+	IconVentureProduct IconSemantic = "venture.product"
+	IconVentureOther   IconSemantic = "venture.other"
+
+	IconLiabilityMortgage    IconSemantic = "liability.mortgage"
+	IconLiabilityCreditCard  IconSemantic = "liability.credit_card"
+	IconLiabilityCarLoan     IconSemantic = "liability.car_loan"
+	IconLiabilityStudentLoan IconSemantic = "liability.student_loan"
+	IconLiabilityInstallment IconSemantic = "liability.installment"
+	IconLiabilityOther       IconSemantic = "liability.other"
+
+	IconLogDebug       IconSemantic = "log.debug"
+	IconLogInfo        IconSemantic = "log.info"
+	IconLogWarn        IconSemantic = "log.warn"
+	IconLogError       IconSemantic = "log.error"
+	IconLogAudit       IconSemantic = "log.audit"
+	IconLogChainOK     IconSemantic = "log.chain_ok"
+	IconLogChainBroken IconSemantic = "log.chain_broken"
 )
 
 // StatusIconSpec keeps native shape, color and copy aligned with webview.

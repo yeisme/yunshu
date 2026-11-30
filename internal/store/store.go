@@ -22,7 +22,31 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 6
+const schemaVersion = 10
+
+//go:embed schema_v10.sql
+var schemaV10 string
+
+//go:embed migration_v10.sql
+var migrationV10 string
+
+//go:embed schema_v9.sql
+var schemaV9 string
+
+//go:embed migration_v9.sql
+var migrationV9 string
+
+//go:embed schema_v8.sql
+var schemaV8 string
+
+//go:embed migration_v8.sql
+var migrationV8 string
+
+//go:embed schema_v7.sql
+var schemaV7 string
+
+//go:embed migration_v7.sql
+var migrationV7 string
 
 //go:embed schema_v6.sql
 var schemaV6 string
@@ -101,7 +125,11 @@ func OpenStore(path string) (*Store, error) {
 	return s, nil
 }
 func sqliteFileURI(path, query string) string {
-	u := url.URL{Scheme: "file", Path: filepath.ToSlash(path), RawQuery: query}
+	p := filepath.ToSlash(path)
+	if !strings.HasPrefix(p, "/") {
+		p = "/" + p
+	}
+	u := url.URL{Scheme: "file", Path: p, RawQuery: query}
 	return u.String()
 }
 
