@@ -252,7 +252,7 @@ export default function AssetsLiabilitiesPage() {
           icon={<HeartPulse className="size-4" strokeWidth={1.75} aria-hidden />}
           value={now.worst === "green" ? "全绿" : now.worst === "yellow" ? "有黄" : "有红"}
           conclusion={`买车后 ${s.health[1]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"} · 买房后 ${s.health[2]?.metrics.worst === "yellow" ? "进黄区" : "仍健康"}`}
-          footnote="按当前优先级推演，不含收益与市值变动"
+          footnote="按当前顺序估算，不含收益与市值变动"
         />
       </KpiStrip>
       <div className="grid gap-4 xl:grid-cols-3">
@@ -329,7 +329,7 @@ export default function AssetsLiabilitiesPage() {
         size={cardSize}
         title="健康指标 · 现在 / 买车后 / 买房后"
         icon={HeartPulse}
-        description="阈值是教材参考值与监管上限的组合，不是为你定制的最优解；推演按当前优先级，不含收益与市值变动"
+        description="阈值是教材参考值与监管上限的组合，不是为你定制的最优解；按当前顺序估算，不含收益与市值变动"
         contentClassName="grid gap-x-8 gap-y-6 md:grid-cols-2"
       >
           <HealthGauge title="负债率" formula="负债 ÷ 资产" format={(v) => percent(v, 1)} green={0.5} red={0.7} max={1} points={gauge("debt_ratio")} />

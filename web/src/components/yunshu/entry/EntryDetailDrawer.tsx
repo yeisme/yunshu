@@ -26,7 +26,6 @@ import { useWorkspace } from "@/lib/go";
 import { recognizeBrand } from "@/lib/brands";
 import {
   categoryCompatibleWithDirection,
-  resolveCategoryIcon,
   useCategories,
 } from "@/lib/categories";
 import { mmdd, money, moneyCompact, PENDING_REASON, percent, timeHM } from "@/lib/format";
@@ -36,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EntryVentureSection } from "@/components/yunshu/VentureAttributionControl";
@@ -253,7 +253,7 @@ export function EntryDetailDrawer({
         ? `本月第 ${analytics.category.categoryRankInMonth} 大分类`
         : analytics.category.isProjected
           ? "确认后预计占比"
-          : "暂无月度基线";
+          : "暂无月度参考";
 
     return [
       {
@@ -457,19 +457,20 @@ export function EntryDetailDrawer({
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value={UNCATEGORIZED_VALUE} className="text-xs">
-                      未归类
+                      <span className="inline-flex items-center gap-1.5">
+                        {/* 徽章认 "uncategorized" 哨兵 id（未归类图标 + 警示配色），与表单值 UNCATEGORIZED_VALUE 不同 */}
+                        <CategoryIconBadge categoryId="uncategorized" size="xs" />
+                        <span>未归类</span>
+                      </span>
                     </SelectItem>
-                    {eligibleCategories.map((cat) => {
-                      const OptionIcon = resolveCategoryIcon(cat.category_id, cat.icon_key);
-                      return (
-                        <SelectItem key={cat.category_id} value={cat.category_id} className="text-xs">
-                          <span className="inline-flex items-center gap-1.5">
-                            <OptionIcon className="size-3.5 text-muted-foreground" aria-hidden="true" />
-                            <span>{cat.name}</span>
-                          </span>
-                        </SelectItem>
-                      );
-                    })}
+                    {eligibleCategories.map((cat) => (
+                      <SelectItem key={cat.category_id} value={cat.category_id} className="text-xs">
+                        <span className="inline-flex items-center gap-1.5">
+                          <CategoryIconBadge categoryId={cat.category_id} iconKey={cat.icon_key} size="xs" />
+                          <span>{cat.name}</span>
+                        </span>
+                      </SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               ) : (
