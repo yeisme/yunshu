@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"regexp"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -111,7 +112,7 @@ func TestNativeWebTodayParity(t *testing.T) {
 	// to demo, so make the test's dataset choice explicit for both binaries.
 	t.Setenv(datasetEnv, "real")
 	root := t.TempDir()
-	web := filepath.Join(root, "web")
+	web := testBinaryPath(root, "web")
 	buildForDataset(t, "../web", web, "real")
 	dbPath := isolatedLedgerPath(t, root)
 	local := &localToday{}
@@ -210,7 +211,7 @@ func TestNativeWebTodayParity(t *testing.T) {
 func TestNativeWebDemoParity(t *testing.T) {
 	t.Setenv(datasetEnv, "demo")
 	root := t.TempDir()
-	web := filepath.Join(root, "web")
+	web := testBinaryPath(root, "web")
 	buildForDataset(t, "../web", web, "demo")
 	_ = isolatedLedgerPath(t, root)
 	local := &localToday{dataset: "demo"}
@@ -395,7 +396,11 @@ func TestNativeCSVSummaryUsesCommittedRowsNotExistingQueue(t *testing.T) {
 	isolatedLedgerPath(t, root)
 	local := &localToday{}
 	defer local.close()
-	path := filepath.Join(root, "name,with\nnewline.csv")
+	filename := "name,with\nnewline.csv"
+	if runtime.GOOS == "windows" {
+		filename = "name,with space.csv"
+	}
+	path := filepath.Join(root, filename)
 	csv := "date,amount,merchant,status\n2026-11-01,1.50,first,\n2026-11-02,broken,bad,\n2026-11-03,2.00,third,confirmed\n"
 	if err := os.WriteFile(path, []byte(csv), 0600); err != nil {
 		t.Fatal(err)

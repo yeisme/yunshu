@@ -239,3 +239,12 @@ func TestStoreRejectsConstraintFailuresNotAsDuplicates(t *testing.T) {
 		t.Fatal("missing account accepted")
 	}
 }
+
+func TestSqliteFileURI(t *testing.T) {
+	if got, want := sqliteFileURI("/tmp/a b/yunshu.db", "mode=rw"), "file:///tmp/a%20b/yunshu.db?mode=rw"; got != want {
+		t.Fatalf("posix URI=%q, want %q", got, want)
+	}
+	if got, want := sqliteFileURI("C:/Users/runner/yunshu.db", "mode=rw"), "file:///C:/Users/runner/yunshu.db?mode=rw"; got != want {
+		t.Fatalf("windows URI=%q, want %q", got, want)
+	}
+}

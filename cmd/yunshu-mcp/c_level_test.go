@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -1003,6 +1004,9 @@ func TestUntrustedTextPromptInjectionCannotAlterBehavior(t *testing.T) {
 // 11. Full subprocess stdio end-to-end confirm flow: draft -> local CLI token -> confirm -> reuse rejected.
 func TestSubprocessStdioConfirmFlowEndToEnd(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "yunshu-mcp")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Env = append(build.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {

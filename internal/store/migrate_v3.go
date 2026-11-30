@@ -152,10 +152,11 @@ func migrateV3(ctx context.Context, tx *sql.Tx) error {
 func v3LedgerDDL() (string, error) {
 	const old = "account_id TEXT NOT NULL REFERENCES ledger_accounts(account_id),\n    category_id TEXT REFERENCES ledger_categories(category_id),"
 	const new = "account_id TEXT NOT NULL REFERENCES account(account_id) ON DELETE RESTRICT,\n    category_id TEXT REFERENCES category(category_id) ON DELETE RESTRICT,"
-	if strings.Count(schemaSQL, old) != 1 {
+	normalized := strings.ReplaceAll(schemaSQL, "\r\n", "\n")
+	if strings.Count(normalized, old) != 1 {
 		return "", fmt.Errorf("v2 ledger FK definitions changed")
 	}
-	return strings.Replace(schemaSQL, old, new, 1), nil
+	return strings.Replace(normalized, old, new, 1), nil
 }
 
 // DowngradeV2 restores the v2 ledger FK definitions and legacy read path. Call

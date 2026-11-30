@@ -9,6 +9,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -27,7 +28,7 @@ func TestNativeAndWebShareDatabase(t *testing.T) {
 	// production default is demo, so both subprocesses must be explicit.
 	t.Setenv(datasetEnv, "real")
 	root := t.TempDir()
-	web, native := filepath.Join(root, "web"), filepath.Join(root, "native")
+	web, native := testBinaryPath(root, "web"), testBinaryPath(root, "native")
 	buildForDataset(t, "../web", web, "real")
 	buildForTest(t, ".", native)
 
@@ -121,6 +122,13 @@ func TestNativeAndWebShareDatabase(t *testing.T) {
 		t.Fatalf("native corrupt DB=%+v", envelope)
 	}
 	t.Logf("native error: state=%s data=null code=%s message=%q", envelope.State, envelope.Error.Code, pages.EmptyMessage(envelope))
+}
+
+func testBinaryPath(dir, name string) string {
+	if runtime.GOOS == "windows" {
+		name += ".exe"
+	}
+	return filepath.Join(dir, name)
 }
 
 func buildForTest(t *testing.T, dir, output string) {

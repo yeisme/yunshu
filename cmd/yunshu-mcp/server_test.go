@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -704,6 +705,9 @@ func TestCLevelRejectionPromptInjectionAndStorageErrors(t *testing.T) {
 
 func TestSubprocessRealStdioRoundTrip(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "yunshu-mcp")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, ".")
 	build.Env = append(build.Environ(), "CGO_ENABLED=0")
 	if out, err := build.CombinedOutput(); err != nil {
@@ -760,6 +764,9 @@ func TestSubprocessRealStdioRoundTrip(t *testing.T) {
 
 func TestStdioDebugLoggingNeverPollutesStdout(t *testing.T) {
 	bin := filepath.Join(t.TempDir(), "yunshu-mcp-debug")
+	if runtime.GOOS == "windows" {
+		bin += ".exe"
+	}
 	build := exec.Command("go", "build", "-o", bin, ".")
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("go build yunshu-mcp: %v\n%s", err, string(out))
