@@ -715,6 +715,14 @@ export interface DiagnosticsStatus {
   go_version: string;
 }
 
+export interface EntityAttachmentSummary {
+  entity_id: string;
+  count: number;
+  first_link_id?: string;
+  first_thumb_link_id?: string;
+  has_image: boolean;
+}
+
 export interface EntityMemo {
   memo_id: string;
   entity_type: string;
@@ -776,6 +784,7 @@ export interface EntryRow {
   effective_rate_den?: number;
   fx_snapshot_id?: string;
   settlement_rate_ref?: string;
+  attachment_count?: number;
 }
 
 export interface EntrySettlement {
@@ -1275,6 +1284,9 @@ export interface Goal {
   urgency: number | null;
   feasibility: Feasibility;
   post_purchase_health: HealthMetrics | null;
+  status?: string;
+  revision?: number;
+  fx_missing?: boolean;
 }
 
 export interface GoalProgress {
@@ -1479,6 +1491,7 @@ export interface LedgerEntry {
   effective_rate_den?: number;
   fx_snapshot_id?: string;
   settlement_rate_ref?: string;
+  attachment_count?: number;
 }
 
 export interface LedgerTodayPayload {
@@ -1792,6 +1805,16 @@ export interface PersonalBrief {
   data_scope: string;
 }
 
+export interface PlanningBaseline {
+  baseline_id: string;
+  monthly_income_minor: number | null;
+  monthly_expense_minor: number | null;
+  monthly_debt_service_minor: number | null;
+  currency: string;
+  note: string;
+  updated_at: string;
+}
+
 export interface Profile {
   income_minor: number;
   expense_minor: number;
@@ -1799,6 +1822,9 @@ export interface Profile {
   surplus_minor: number;
   income_basis: string;
   expense_basis: string;
+  baseline_source?: string;
+  has_manual_baseline?: boolean;
+  baseline_note?: string;
 }
 
 export interface PushPullResult {
@@ -2007,6 +2033,19 @@ export interface SafeToSpend {
   until: string | null;
   lowest_on: string | null;
   unavailable_cause?: string;
+}
+
+export interface SavePlanningBaselineRequest {
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  monthly_income_minor: number | null;
+  monthly_expense_minor: number | null;
+  monthly_debt_service_minor: number | null;
+  currency?: string;
+  note?: string;
 }
 
 export interface ShockInput {
@@ -2823,6 +2862,8 @@ export const Attachments = {
   getMemo: bind<[string, string], EntityMemo | null>("Attachments.GetMemo", (entityType: string, entityID: string) => [entityType, entityID]),
   /** List returns active (non-removed) attachments for (entityType, entityID). */
   list: bind<[string, string], AttachmentItem[]>("Attachments.List", (entityType: string, entityID: string) => [entityType, entityID]),
+  /** ListEntitySummaries returns grouped active attachment summaries keyed by entity_id for entityType. */
+  listEntitySummaries: bind<[string], Record<string, EntityAttachmentSummary>>("Attachments.ListEntitySummaries", (entityType: string) => [entityType]),
   /** ReadDataURL returns a data URL for an active attachment link (or its thumbnail when thumb=true). */
   readDataURL: bind<[string, boolean], AttachmentDataURL>("Attachments.ReadDataURL", (linkID: string, thumb: boolean) => [linkID, thumb]),
   /** Remove soft-removes an active attachment link (sets removed_at and appends an audit event). */
@@ -2861,12 +2902,18 @@ export const WorkspaceEnvelope = {
 } as const;
 
 export const Planner = {
+  /** ClearPlanningBaseline clears the manual monthly cashflow baseline in real mode. */
+  clearPlanningBaseline: bind<[], void>("Planner.ClearPlanningBaseline", () => []),
   coordinate: bind<[CoordinateInput], CoordinateResult>("Planner.Coordinate", (in_: CoordinateInput) => [in_]),
   /** ForecastCashflow computes Safe-to-Spend and the 30/90-day cashflow forecast from persisted facts. */
   forecastCashflow: bind<[number], EnvelopeCashflowResult>("Planner.ForecastCashflow", (horizonDays: number) => [horizonDays]),
+  /** GetPlanningBaseline returns the optional manual monthly cashflow baseline for real goals planning. */
+  getPlanningBaseline: bind<[], PlanningBaseline>("Planner.GetPlanningBaseline", () => []),
   goals: bind<[], GoalsScreen>("Planner.Goals", () => []),
   /** PreviewShockRunway is read-only and follows the selected workspace dataset. */
   previewShockRunway: bind<[ShockInput], ShockResult>("Planner.PreviewShockRunway", (in_: ShockInput) => [in_]),
+  /** SavePlanningBaseline persists the manual monthly cashflow baseline in real mode. */
+  savePlanningBaseline: bind<[SavePlanningBaselineRequest], PlanningBaseline>("Planner.SavePlanningBaseline", (req: SavePlanningBaselineRequest) => [req]),
   simulate: bind<[string, number, number], SimulateResult>("Planner.Simulate", (goalID: string, paceMinor: number, annualRate: number) => [goalID, paceMinor, annualRate]),
 } as const;
 
