@@ -26,7 +26,13 @@ import type {
   DiagnosticsStatus,
   EntriesPage,
   EnvelopeCashflowResult,
+  EnvelopeFXConversionReport,
   EnvelopeReimbursementBasisResult,
+  FXConversionItem,
+  FXConversionReport,
+  FXRateSnapshot,
+  FXSnapshotWriteRequest,
+  FXSnapshotWriteResult,
   GoalsScreen,
   ImportDraft,
   ImportPairSuggestion,
@@ -64,6 +70,7 @@ import type {
 } from "@/mygo";
 import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
+import { convertMinorBigInt, isValidFxCurrency } from "./fx";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
 import syncConflictsPreview from "./sync-conflicts-preview.json";
@@ -103,6 +110,26 @@ export async function installPreviewRuntime(): Promise<void> {
   let dataset: Dataset = "demo";
   const visualInfo = visual ? { dataset: "visual", datasets: [{ key: "visual", label: visualKey === "empty" ? "空库" : visualKey === "partial" || visualKey === "partial_no_data" ? "有缺口" : visualKey === "error" ? "错误" : "有数据", description: "来自真实 Go envelope 的截图状态", entry_count: visual.data?.recent_entries?.length ?? 0 }], as_of: visual.as_of, timezone: visual.timezone, go_version: "go1.27.4", platform: "darwin/arm64" } : null;
   const todayEnvelope = (): Json => {
+    if (visualKey === "currency_mixed") {
+      const baseAsOf = (snap[dataset]["Workspace.Info"] as WorkspaceInfo | undefined)?.as_of ?? "2026-11-29T10:00:00+08:00";
+      return {
+        request_id: `req_today_mixed_${++previewSeq}`,
+        state: "error",
+        data: null,
+        as_of: baseAsOf,
+        timezone: "Asia/Shanghai",
+        data_scope: `today; dataset=${dataset}; preview_mixed`,
+        coverage: { covered_days: 0, missing_ranges: [], sources: [] },
+        formula: "agg-v1",
+        refs: [],
+        warnings: [],
+        error: {
+          code: "YUNSHU_CURRENCY_MIXED",
+          message: "YUNSHU_CURRENCY_MIXED: 本月已确认账目包含多种币种（CNY、USD），请显式指定折算币种",
+          retryable: false,
+        },
+      };
+    }
     if (visual) return visual;
     const legacy = snap[dataset]["Ledger.Today"] as LegacyToday;
     const data = { ...legacy.data };
@@ -140,6 +167,26 @@ export async function installPreviewRuntime(): Promise<void> {
       warnings: legacy.meta.warnings,
       error: null,
     };
+  };
+  const demoAsOf = (snap.demo["Workspace.Info"] as WorkspaceInfo | undefined)?.as_of ?? "2026-11-30T23:59:00+08:00";
+  const fxState: Record<Dataset, FXRateSnapshot[]> = {
+    real: [],
+    demo: [
+      {
+        snapshot_id: "fx_demo_usd_cny",
+        base_currency: "USD",
+        quote_currency: "CNY",
+        rate_num: 725,
+        rate_den: 100,
+        rate_ref: "演示参考汇率",
+        rate_timestamp: demoAsOf,
+        stale_after_seconds: 86400,
+        rounding_mode: "half_away_from_zero",
+        confirmed_by: "demo",
+        audit_id: "aud_fx_demo_1",
+        created_at: demoAsOf,
+      },
+    ],
   };
   const ventureState: Record<
     Dataset,
@@ -1647,6 +1694,203 @@ export async function installPreviewRuntime(): Promise<void> {
       void rawId;
       void (rawReq as ReimbursementSettlementRequest);
       throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可登记结清");
+    },
+    "FX.ListSnapshots": ([rawBase, rawQuote]): FXRateSnapshot[] => {
+      const base = String(rawBase ?? "").trim().toUpperCase();
+      const quote = String(rawQuote ?? "").trim().toUpperCase();
+      if (base && !isValidFxCurrency(base)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: base_currency 无效或不支持的币种 "${rawBase}"`);
+      }
+      if (quote && !isValidFxCurrency(quote)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: quote_currency 无效或不支持的币种 "${rawQuote}"`);
+      }
+      return fxState[dataset].filter(
+        (item) => (!base || item.base_currency === base) && (!quote || item.quote_currency === quote),
+      );
+    },
+    "FX.RecordSnapshot": ([rawReq]): FXSnapshotWriteResult => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再录入汇率快照");
+      }
+      const req = (rawReq ?? {}) as FXSnapshotWriteRequest;
+      const base = String(req.base_currency ?? "").trim().toUpperCase();
+      const quote = String(req.quote_currency ?? "").trim().toUpperCase();
+      if (!isValidFxCurrency(base) || !isValidFxCurrency(quote) || base === quote) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 源币种与目标币种必须为不同的有效 ISO 4217 币种");
+      }
+      if (!Number.isSafeInteger(req.rate_num) || !Number.isSafeInteger(req.rate_den) || req.rate_num <= 0 || req.rate_den <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: rate_num 与 rate_den 必须为正整数");
+      }
+      const rateRef = String(req.rate_ref ?? "").trim();
+      if (!rateRef) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: rate_ref 必填");
+      }
+      const staleAfter = Number(req.stale_after_seconds);
+      if (!Number.isSafeInteger(staleAfter) || staleAfter <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: stale_after_seconds 必须大于 0");
+      }
+      const seq = ++previewSeq;
+      const nowIso = new Date().toISOString();
+      const snapshot: FXRateSnapshot = {
+        snapshot_id: `fx_preview_${seq}`,
+        base_currency: base,
+        quote_currency: quote,
+        rate_num: req.rate_num,
+        rate_den: req.rate_den,
+        rate_ref: rateRef,
+        rate_timestamp: String(req.rate_timestamp ?? "").trim() || nowIso,
+        stale_after_seconds: staleAfter,
+        rounding_mode: "half_away_from_zero",
+        confirmed_by: "preview-user",
+        audit_id: `aud_fx_${seq}`,
+        created_at: nowIso,
+      };
+      fxState[dataset].unshift(snapshot);
+      return {
+        snapshot_id: snapshot.snapshot_id,
+        audit_id: snapshot.audit_id,
+        after_hash: `sha256:fx_${seq}`,
+        event_hash: `sha256:fx_ev_${seq}`,
+        change_id: `chg_fx_${seq}`,
+        change_seq: seq,
+        occurred_at: nowIso,
+        idempotent_replay: false,
+        snapshot,
+      };
+    },
+    "FX.ConvertCurrentMonth": ([rawReporting]): EnvelopeFXConversionReport => {
+      const reporting = String(rawReporting ?? "CNY").trim().toUpperCase() || "CNY";
+      const baseAsOf = visualInfo?.as_of ?? (snap[dataset]["Workspace.Info"] as WorkspaceInfo | undefined)?.as_of ?? "2026-11-29T10:00:00+08:00";
+      if (!isValidFxCurrency(reporting)) {
+        return {
+          request_id: `req_fx_preview_${++previewSeq}`,
+          state: "error",
+          data: null,
+          as_of: baseAsOf,
+          timezone: "Asia/Shanghai",
+          data_scope: `fx.convert_current_month; dataset=${dataset}; preview`,
+          coverage: { covered_days: 0, missing_ranges: [], sources: [] },
+          formula: "fx-v1",
+          refs: [],
+          warnings: [],
+          error: {
+            code: "YUNSHU_INVALID_ARGUMENT",
+            message: `reporting_currency 无效或不支持的币种 "${reporting}"`,
+            retryable: false,
+          },
+        };
+      }
+      const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
+      const monthPrefix = baseAsOf.slice(0, 7);
+      const confirmedRows = (entriesPage?.rows ?? []).filter(
+        (r) => r.status === "confirmed" && r.business_date.startsWith(monthPrefix) && (r.direction === "expense" || r.direction === "refund"),
+      );
+      const sourceRows =
+        visualKey === "currency_mixed"
+          ? [
+              ...confirmedRows.slice(0, 2),
+              { entry_id: "led_preview_usd_1", amount_minor: 9900, currency: "USD", direction: "expense" },
+            ]
+          : confirmedRows;
+
+      const items: FXConversionItem[] = [];
+      const refs: string[] = [];
+      const warnings: string[] = [];
+      const pushUnique = (arr: string[], val: string) => {
+        if (!arr.includes(val)) arr.push(val);
+      };
+
+      let sum = 0;
+      let convertedCount = 0;
+      let unconvertedCount = 0;
+      for (const row of sourceRows) {
+        const signedSource = row.direction === "refund" ? -row.amount_minor : row.amount_minor;
+        if (row.currency === reporting) {
+          sum += signedSource;
+          convertedCount += 1;
+          items.push({
+            ref: row.entry_id,
+            source_minor: signedSource,
+            source_currency: row.currency,
+            target_minor: signedSource,
+            target_currency: reporting,
+            converted: true,
+          });
+          continue;
+        }
+        const match = fxState[dataset].find((s) => s.base_currency === row.currency && s.quote_currency === reporting);
+        if (!match) {
+          const warn = `fx_missing:${row.currency}/${reporting}`;
+          pushUnique(warnings, warn);
+          unconvertedCount += 1;
+          items.push({
+            ref: row.entry_id,
+            source_minor: signedSource,
+            source_currency: row.currency,
+            target_minor: null,
+            target_currency: reporting,
+            warning: warn,
+            converted: false,
+          });
+          continue;
+        }
+        const convertedMinor = convertMinorBigInt(signedSource, row.currency, reporting, match.rate_num, match.rate_den);
+        if (convertedMinor == null) {
+          const warn = "YUNSHU_AMOUNT_OVERFLOW";
+          pushUnique(warnings, warn);
+          unconvertedCount += 1;
+          items.push({
+            ref: row.entry_id,
+            source_minor: signedSource,
+            source_currency: row.currency,
+            target_minor: null,
+            target_currency: reporting,
+            warning: warn,
+            converted: false,
+          });
+          continue;
+        }
+        sum += convertedMinor;
+        convertedCount += 1;
+        pushUnique(refs, match.snapshot_id);
+        pushUnique(refs, `rate_ref:${match.rate_ref}`);
+        items.push({
+          ref: row.entry_id,
+          source_minor: signedSource,
+          source_currency: row.currency,
+          target_minor: convertedMinor,
+          target_currency: reporting,
+          snapshot_id: match.snapshot_id,
+          rate_ref: match.rate_ref,
+          converted: true,
+        });
+      }
+
+      const reportState = unconvertedCount === 0 ? "complete" : convertedCount > 0 ? "partial" : "error";
+      const report: FXConversionReport = {
+        state: reportState,
+        reporting_currency: reporting,
+        conversion_as_of: baseAsOf,
+        total_minor: unconvertedCount === 0 ? sum : null,
+        converted_count: convertedCount,
+        unconverted_count: unconvertedCount,
+        items,
+        refs,
+        warnings,
+      };
+      return {
+        request_id: `req_fx_preview_${++previewSeq}`,
+        state: reportState,
+        data: report,
+        as_of: baseAsOf,
+        timezone: "Asia/Shanghai",
+        data_scope: `fx.convert_current_month; dataset=${dataset}; period=${monthPrefix}; confirmed_only`,
+        coverage: { covered_days: 0, missing_ranges: [], sources: [] },
+        formula: "fx-v1",
+        refs,
+        warnings,
+        error: null,
+      };
     },
   };
   const callWith = (method: string, args: unknown[]) =>
