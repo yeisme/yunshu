@@ -374,3 +374,50 @@ func (FX) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[model.FX
 	logCall("FX.ConvertCurrentMonth")
 	return shared.ConvertCurrentMonth(reportingCurrency)
 }
+
+// ---- Evidence Vault & Entity Memo bindings (v12 / v0.3.0 Phase B) ----
+
+// Attachments exposes content-addressed attachment vault and structured entity memo bindings.
+type Attachments struct{}
+
+// Attach validates, sanitizes (stripping EXIF/GPS/XMP), deduplicates, and links an attachment to an entity.
+func (Attachments) Attach(req app.AttachRequest) (app.AttachmentItem, error) {
+	logCall("Attachments.Attach")
+	return shared.AttachAttachment(req)
+}
+
+// List returns active (non-removed) attachments for (entityType, entityID).
+func (Attachments) List(entityType, entityID string) ([]app.AttachmentItem, error) {
+	logCall("Attachments.List")
+	return shared.ListAttachments(entityType, entityID)
+}
+
+// ReadDataURL returns a data URL for an active attachment link (or its thumbnail when thumb=true).
+func (Attachments) ReadDataURL(linkID string, thumb bool) (app.AttachmentDataURL, error) {
+	logCall("Attachments.ReadDataURL")
+	return shared.ReadAttachmentDataURL(linkID, thumb)
+}
+
+// Remove soft-removes an active attachment link (sets removed_at and appends an audit event).
+func (Attachments) Remove(linkID string) (app.AttachmentItem, error) {
+	logCall("Attachments.Remove")
+	return shared.RemoveAttachment(linkID)
+}
+
+// GetMemo returns the structured memo for (entityType, entityID), or null when none exists.
+func (Attachments) GetMemo(entityType, entityID string) (*app.EntityMemo, error) {
+	logCall("Attachments.GetMemo")
+	return shared.GetEntityMemo(entityType, entityID)
+}
+
+// UpsertMemo creates or updates structured tags, metadata, and markdown notes for an entity.
+func (Attachments) UpsertMemo(req app.EntityMemoUpsertRequest) (app.EntityMemo, error) {
+	logCall("Attachments.UpsertMemo")
+	return shared.UpsertEntityMemo(req)
+}
+
+// SearchMemos searches persisted memos matching query across tags, order number, companion, location, story, and markdown.
+func (Attachments) SearchMemos(query string) ([]app.EntityMemo, error) {
+	logCall("Attachments.SearchMemos")
+	return shared.SearchEntityMemos(query)
+}

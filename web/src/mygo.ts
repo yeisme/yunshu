@@ -84,6 +84,55 @@ export interface AssetValuation {
   auto_inflow_minor: number | null;
 }
 
+export interface AttachRequest {
+  entity_type: string;
+  entity_id: string;
+  role: string;
+  caption?: string;
+  sort_order?: number;
+  orig_filename?: string;
+  mime_type?: string;
+  data_base64: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+}
+
+export interface AttachmentDataURL {
+  link_id: string;
+  blob_id: string;
+  mime_type: string;
+  orig_filename: string;
+  sha256: string;
+  byte_size: number;
+  exif_stripped: boolean;
+  is_thumb: boolean;
+  data_url: string;
+}
+
+export interface AttachmentItem {
+  link_id: string;
+  blob_id: string;
+  entity_type: string;
+  entity_id: string;
+  role: string;
+  caption: string;
+  sort_order: number;
+  created_at: string;
+  removed_at?: string;
+  sha256: string;
+  mime_type: string;
+  ext: string;
+  byte_size: number;
+  width: number | null;
+  height: number | null;
+  orig_filename: string;
+  exif_stripped: boolean;
+  has_thumb: boolean;
+  audit_id?: string;
+}
+
 export interface AuditChainReport {
   valid: boolean;
   count: number;
@@ -576,6 +625,39 @@ export interface DiagnosticsStatus {
   ring_count: number;
   platform: string;
   go_version: string;
+}
+
+export interface EntityMemo {
+  memo_id: string;
+  entity_type: string;
+  entity_id: string;
+  tags: string[];
+  order_no: string;
+  warranty_until: string | null;
+  companion: string;
+  location: string;
+  external_url: string;
+  vision_story: string;
+  memo_markdown: string;
+  updated_at: string;
+  audit_id?: string;
+}
+
+export interface EntityMemoUpsertRequest {
+  entity_type: string;
+  entity_id: string;
+  tags?: string[];
+  order_no?: string;
+  warranty_until?: string;
+  companion?: string;
+  location?: string;
+  external_url?: string;
+  vision_story?: string;
+  memo_markdown?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
 }
 
 export interface EntriesPage {
@@ -1840,6 +1922,39 @@ export interface Status {
   last_error?: string;
 }
 
+/** StoreArchiveResult summarizes a completed .ysarchive.zip export bundle. */
+export interface StoreArchiveResult {
+  archive_file: string;
+  archive_path: string;
+  created_at: string;
+  archive_bytes: number;
+  archive_sha256: string;
+  db_bytes: number;
+  db_sha256: string;
+  schema_version: number;
+  attachment_count: number;
+  row_counts: Record<string, number>;
+  audit_head_hash?: string;
+}
+
+/** StoreArchiveVerifyResult summarizes verification of a .ysarchive.zip bundle. */
+export interface StoreArchiveVerifyResult {
+  archive_file: string;
+  archive_path: string;
+  ok: boolean;
+  integrity_check: string;
+  foreign_key_check: string;
+  audit_chain_valid: boolean;
+  audit_event_count: number;
+  audit_head_hash?: string;
+  db_sha256: string;
+  db_bytes: number;
+  schema_version: number;
+  attachment_count: number;
+  row_counts: Record<string, number>;
+  checked_at: string;
+}
+
 /** StoreBackupRecord describes a persisted SQLite backup snapshot and its manifest. */
 export interface StoreBackupRecord {
   file: string;
@@ -2475,6 +2590,24 @@ export const FX = {
   recordSnapshot: bind<[FXSnapshotWriteRequest], FXSnapshotWriteResult>("FX.RecordSnapshot", (req: FXSnapshotWriteRequest) => [req]),
 } as const;
 
+/** Attachments exposes content-addressed attachment vault and structured entity memo bindings. */
+export const Attachments = {
+  /** Attach validates, sanitizes (stripping EXIF/GPS/XMP), deduplicates, and links an attachment to an entity. */
+  attach: bind<[AttachRequest], AttachmentItem>("Attachments.Attach", (req: AttachRequest) => [req]),
+  /** GetMemo returns the structured memo for (entityType, entityID), or null when none exists. */
+  getMemo: bind<[string, string], EntityMemo | null>("Attachments.GetMemo", (entityType: string, entityID: string) => [entityType, entityID]),
+  /** List returns active (non-removed) attachments for (entityType, entityID). */
+  list: bind<[string, string], AttachmentItem[]>("Attachments.List", (entityType: string, entityID: string) => [entityType, entityID]),
+  /** ReadDataURL returns a data URL for an active attachment link (or its thumbnail when thumb=true). */
+  readDataURL: bind<[string, boolean], AttachmentDataURL>("Attachments.ReadDataURL", (linkID: string, thumb: boolean) => [linkID, thumb]),
+  /** Remove soft-removes an active attachment link (sets removed_at and appends an audit event). */
+  remove: bind<[string], AttachmentItem>("Attachments.Remove", (linkID: string) => [linkID]),
+  /** SearchMemos searches persisted memos matching query across tags, order number, companion, location, story, and markdown. */
+  searchMemos: bind<[string], EntityMemo[]>("Attachments.SearchMemos", (query: string) => [query]),
+  /** UpsertMemo creates or updates structured tags, metadata, and markdown notes for an entity. */
+  upsertMemo: bind<[EntityMemoUpsertRequest], EntityMemo>("Attachments.UpsertMemo", (req: EntityMemoUpsertRequest) => [req]),
+} as const;
+
 export const LedgerEnvelope = {
   categoryBreakdown: bind<[], EnvelopeCategoryShare>("LedgerEnvelope.CategoryBreakdown", () => []),
   compare: bind<[], EnvelopeComparison>("LedgerEnvelope.Compare", () => []),
@@ -2624,6 +2757,11 @@ export const Diagnostics = {
 export const Store = {
   /** Backup creates a consistent SQLite snapshot in the store's default backup directory. */
   backup: bind<[string], StoreBackupRecord>("Store.Backup", (dir: string) => [dir]),
+  /**
+   * ExportArchiveBundle exports a complete .ysarchive.zip archive containing yunshu.db,
+   * manifest.json, and all active attachments.
+   */
+  exportArchiveBundle: bind<[string], StoreArchiveResult>("Store.ExportArchiveBundle", (destDir: string) => [destDir]),
   /** ListBackups lists verified snapshots in the managed backup and pre-restore directories. */
   listBackups: bind<[], StoreBackupRecord[]>("Store.ListBackups", () => []),
   /**
@@ -2636,4 +2774,9 @@ export const Store = {
    * verification against an allowed snapshot file.
    */
   verify: bind<[string], StoreVerifyResult>("Store.Verify", (backupPath: string) => [backupPath]),
+  /**
+   * VerifyArchiveBundle validates zip-slip, manifest, DB SHA-256, integrity_check,
+   * foreign_key_check, audit hash chain, and every attachment entry's SHA-256.
+   */
+  verifyArchiveBundle: bind<[string], StoreArchiveVerifyResult>("Store.VerifyArchiveBundle", (archivePath: string) => [archivePath]),
 } as const;

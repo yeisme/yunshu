@@ -46,7 +46,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed {
+		v12Installed, err := hasV12Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -65,6 +69,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV11(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV12(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -160,7 +167,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV10(ctx, tx); err != nil {
 			return err
 		}
-		err = installV11(ctx, tx)
+		if err = installV11(ctx, tx); err != nil {
+			return err
+		}
+		err = installV12(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -189,6 +199,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV10(ctx, tx)
 	case 10:
 		err = installV11(ctx, tx)
+	case 11:
+		err = installV12(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -267,6 +279,17 @@ var v11Objects = createdObjectNames(schemaV11 + "\n" + migrationV11)
 
 func hasV11Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, v11Objects)
+}
+
+func installV12(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV12+"\n"+migrationV12)
+	return err
+}
+
+var v12Objects = createdObjectNames(schemaV12 + "\n" + migrationV12)
+
+func hasV12Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v12Objects)
 }
 
 func hasAllSQLiteObjects(ctx context.Context, tx *sql.Tx, names []string) (bool, error) {

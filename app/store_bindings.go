@@ -19,6 +19,12 @@ type StoreVerifyResult desktop.StoreVerifyResult
 // StoreRestoreResult reports the outcome of a validated SQLite restore operation.
 type StoreRestoreResult desktop.StoreRestoreResult
 
+// StoreArchiveResult summarizes a completed .ysarchive.zip export bundle.
+type StoreArchiveResult desktop.StoreArchiveResult
+
+// StoreArchiveVerifyResult summarizes verification of a .ysarchive.zip bundle.
+type StoreArchiveVerifyResult desktop.StoreArchiveVerifyResult
+
 // ListBackups lists verified snapshots in the managed backup and pre-restore directories.
 func (StoreService) ListBackups() ([]StoreBackupRecord, error) {
 	logCall("Store.ListBackups")
@@ -54,4 +60,20 @@ func (StoreService) Restore(backupPath string) (StoreRestoreResult, error) {
 	logCall("Store.Restore")
 	result, err := shared.Restore(backupPath)
 	return StoreRestoreResult(result), err
+}
+
+// ExportArchiveBundle exports a complete .ysarchive.zip archive containing yunshu.db,
+// manifest.json, and all active attachments.
+func (StoreService) ExportArchiveBundle(destDir string) (StoreArchiveResult, error) {
+	logCall("Store.ExportArchiveBundle")
+	result, err := shared.ExportArchiveBundle(destDir)
+	return StoreArchiveResult(result), err
+}
+
+// VerifyArchiveBundle validates zip-slip, manifest, DB SHA-256, integrity_check,
+// foreign_key_check, audit hash chain, and every attachment entry's SHA-256.
+func (StoreService) VerifyArchiveBundle(archivePath string) (StoreArchiveVerifyResult, error) {
+	logCall("Store.VerifyArchiveBundle")
+	result, err := shared.VerifyArchiveBundle(archivePath)
+	return StoreArchiveVerifyResult(result), err
 }
