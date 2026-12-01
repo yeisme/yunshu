@@ -1,4 +1,4 @@
-import type { EnvelopeLedgerTodayPayload, FXConversionReport, FXRateSnapshot } from "@/mygo";
+import type { EntryRow, EnvelopeLedgerTodayPayload, FXConversionReport, FXRateSnapshot } from "@/mygo";
 
 export interface FxCurrencyOption {
   code: string;
@@ -302,4 +302,303 @@ export function isSnapshotStale(
     return false;
   }
   return referenceMs - ts > snapshot.stale_after_seconds * 1000;
+}
+
+const ENTRY_CURRENCY_CODES = ["CNY", "USD", "HKD", "EUR", "JPY", "GBP", "SGD", "AUD", "CAD", "CHF"] as const;
+
+export const ENTRY_CURRENCY_OPTIONS: readonly FxCurrencyOption[] = SUPPORTED_FX_CURRENCIES.filter((c) =>
+  (ENTRY_CURRENCY_CODES as readonly string[]).includes(c.code),
+);
+
+const CURRENCY_SYMBOL_BY_CODE: Record<string, string> = {
+  CNY: "¥",
+  USD: "$",
+  HKD: "HK$",
+  EUR: "€",
+  JPY: "¥",
+  GBP: "£",
+  SGD: "S$",
+  AUD: "A$",
+  CAD: "C$",
+  CHF: "CHF ",
+  KRW: "₩",
+};
+
+export function currencySymbol(code: string): string {
+  const upper = code.trim().toUpperCase();
+  return CURRENCY_SYMBOL_BY_CODE[upper] ?? `${upper} `;
+}
+
+function gcdBigInt(a: bigint, b: bigint): bigint {
+  let x = a < 0n ? -a : a;
+  let y = b < 0n ? -b : b;
+  while (y !== 0n) {
+    const t = x % y;
+    x = y;
+    y = t;
+  }
+  return x === 0n ? 1n : x;
+}
+
+/**
+ * 纯 BigInt 计算实付隐含汇率有理数（rateNum / rateDen），与 Go `model.ComputeEffectiveRational` 对齐。
+ * rate = (targetMinor / 10^e_target) / (sourceMinor / 10^e_source)
+ */
+export function computeEffectiveRational(
+  sourceMinor: number,
+  sourceCurrency: string,
+  targetMinor: number,
+  targetCurrency: string,
+): { rateNum: number; rateDen: number } | null {
+  if (!Number.isSafeInteger(sourceMinor) || !Number.isSafeInteger(targetMinor)) return null;
+  if (sourceMinor <= 0 || targetMinor <= 0) return null;
+  const sourceExp = currencyExponent(sourceCurrency);
+  const targetExp = currencyExponent(targetCurrency);
+  if (sourceExp == null || targetExp == null) return null;
+
+  const rawNum = BigInt(targetMinor) * (10n ** BigInt(sourceExp));
+  const rawDen = BigInt(sourceMinor) * (10n ** BigInt(targetExp));
+  const g = gcdBigInt(rawNum, rawDen);
+  const num = rawNum / g;
+  const den = rawDen / g;
+  if (num <= 0n || den <= 0n || num > MAX_SAFE_BIGINT || den > MAX_SAFE_BIGINT) {
+    return null;
+  }
+  return { rateNum: Number(num), rateDen: Number(den) };
+}
+
+/**
+ * 使用纯 BigInt 对正有理数做四舍五入（half_away_from_zero）并输出不带尾随零的十进制字符串。
+ */
+export function formatRationalRounded(
+  rateNum: number,
+  rateDen: number,
+  maxDecimals = 4,
+): string {
+  if (!Number.isSafeInteger(rateNum) || !Number.isSafeInteger(rateDen) || rateNum <= 0 || rateDen <= 0) {
+    return "—";
+  }
+  const decimals = Math.max(0, Math.min(8, Math.trunc(maxDecimals)));
+  const scale = 10n ** BigInt(decimals);
+  const num = BigInt(rateNum);
+  const den = BigInt(rateDen);
+  const scaled = num * scale;
+  let quo = scaled / den;
+  const rem = scaled % den;
+  if (rem * 2n >= den) {
+    quo += 1n;
+  }
+  if (decimals === 0) {
+    return quo.toString();
+  }
+  const intPart = quo / scale;
+  const fracRaw = (quo % scale).toString().padStart(decimals, "0");
+  const fracTrimmed = fracRaw.replace(/0+$/, "");
+  return fracTrimmed ? `${intPart.toString()}.${fracTrimmed}` : intPart.toString();
+}
+
+/**
+ * 纯 BigInt 计算并格式化有效汇率（例如 `9900 USD` & `71824 CNY` -> `"7.2549"`）。
+ */
+export function computeEffectiveRateLabel(
+  sourceMinor: number,
+  sourceCurrency: string,
+  targetMinor: number,
+  targetCurrency: string,
+  maxDecimals = 4,
+): string {
+  const rat = computeEffectiveRational(sourceMinor, sourceCurrency, targetMinor, targetCurrency);
+  if (!rat) return "—";
+  return formatRationalRounded(rat.rateNum, rat.rateDen, maxDecimals);
+}
+
+export type SettlementRowLike = Pick<
+  EntryRow,
+  | "currency"
+  | "settlement_currency"
+  | "settlement_amount_minor"
+  | "settlement_mode"
+  | "settlement_date"
+  | "effective_rate_num"
+  | "effective_rate_den"
+>;
+
+/** 判断外币账目是否已有有效的人民币（CNY）结算记录。 */
+export function hasCnySettlement(row: Pick<EntryRow, "currency" | "settlement_currency" | "settlement_amount_minor"> | null | undefined): boolean {
+  if (!row) return false;
+  const srcCur = (row.currency || "CNY").trim().toUpperCase();
+  if (srcCur === "CNY") return false;
+  const stlCur = (row.settlement_currency ?? "").trim().toUpperCase();
+  return (
+    stlCur === "CNY" &&
+    row.settlement_amount_minor != null &&
+    Number.isSafeInteger(row.settlement_amount_minor) &&
+    row.settlement_amount_minor > 0
+  );
+}
+
+/** 判断是否为尚未录入人民币结算的外币账目。 */
+export function isForeignUnsettled(row: Pick<EntryRow, "currency" | "settlement_currency" | "settlement_amount_minor"> | null | undefined): boolean {
+  if (!row) return false;
+  const srcCur = (row.currency || "CNY").trim().toUpperCase();
+  return srcCur !== "CNY" && !hasCnySettlement(row);
+}
+
+/** 纯 BigInt 将整数最小单位格式化为十进制数字字符串（按 ISO 4217 小数位）。 */
+export function formatMinorDecimal(
+  minor: number,
+  currency = "CNY",
+  withGrouping = true,
+): string {
+  if (!Number.isSafeInteger(minor)) return "—";
+  const exp = currencyExponent(currency) ?? 2;
+  const bi = BigInt(minor);
+  const abs = bi < 0n ? -bi : bi;
+  const sign = bi < 0n ? "−" : "";
+  if (exp === 0) {
+    const intFormatted = withGrouping ? abs.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",") : abs.toString();
+    return `${sign}${intFormatted}`;
+  }
+  const base = 10n ** BigInt(exp);
+  const intPart = abs / base;
+  const fracPart = (abs % base).toString().padStart(exp, "0");
+  const intFormatted = withGrouping
+    ? intPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",")
+    : intPart.toString();
+  return `${sign}${intFormatted}.${fracPart}`;
+}
+
+/** 纯 BigInt 格式化带币种标识的金额（支持紧凑符号如 `$99.00` 或 ISO 代码如 `USD 99.00`）。 */
+export function formatCurrencyAmount(
+  minor: number | null | undefined,
+  currency = "CNY",
+  opts: { symbol?: boolean; sign?: boolean } = {},
+): string {
+  if (minor == null || !Number.isSafeInteger(minor)) return "—";
+  const upper = currency.trim().toUpperCase() || "CNY";
+  const absMinor = minor < 0 ? -minor : minor;
+  const body = formatMinorDecimal(absMinor, upper, true);
+  const prefix = minor < 0 ? "−" : opts.sign && minor > 0 ? "+" : "";
+  const unit = upper === "CNY" ? "¥" : opts.symbol ? currencySymbol(upper) : `${upper} `;
+  return `${prefix}${unit}${body}`;
+}
+
+export type ParseMinorAmountResult = { ok: true; minor: number } | { ok: false; error: string };
+
+/**
+ * 纯字符串 + BigInt 金额解析（主币种金额 → 最小整数单位），零浮点运算，兼容各币种小数位（如 JPY=0, USD/CNY=2）。
+ */
+export function parseMinorAmount(raw: string, currency = "CNY"): ParseMinorAmountResult {
+  const upper = currency.trim().toUpperCase() || "CNY";
+  const exp = currencyExponent(upper) ?? 2;
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "请输入金额" };
+  }
+  const withoutSymbol = trimmed
+    .replace(/^(?:CNY|USD|HKD|EUR|JPY|GBP|SGD|AUD|CAD|CHF|KRW|HK\$|US\$|S\$|A\$|C\$|[¥￥$€£₩])\s*/i, "")
+    .replace(/\s+/g, "");
+  if (withoutSymbol.startsWith("-")) {
+    return { ok: false, error: "金额必须大于 0（退款请切换方向为「退款」，不要输入负号）" };
+  }
+  const unsigned = withoutSymbol.startsWith("+") ? withoutSymbol.slice(1) : withoutSymbol;
+  const stripped = unsigned.replace(/,/g, "");
+
+  if (!/^\d+(?:\.\d*)?$/.test(stripped) || stripped === ".") {
+    return {
+      ok: false,
+      error: exp === 0 ? "金额格式不正确，请输入正整数（例如 1500）" : "金额格式不正确，请输入正数（例如 88.00 或 1,280.50）",
+    };
+  }
+
+  const [intRaw = "0", fracRaw = ""] = stripped.split(".");
+  const intStr = intRaw.replace(/^0+(?=\d)/, "") || "0";
+
+  if (exp === 0) {
+    if (fracRaw.length > 0 && /[1-9]/.test(fracRaw)) {
+      return { ok: false, error: `${upper} 最小单位为 1，不支持小数位` };
+    }
+    if (stripped.includes(".")) {
+      return { ok: false, error: `${upper} 请直接输入整数金额（例如 1500）` };
+    }
+  } else if (fracRaw.length > exp) {
+    return { ok: false, error: `${upper} 金额最多保留 ${exp} 位小数` };
+  }
+
+  const fracStr = exp === 0 ? "" : fracRaw.padEnd(exp, "0");
+
+  try {
+    const scale = 10n ** BigInt(exp);
+    const minor = BigInt(intStr) * scale + (fracStr ? BigInt(fracStr) : 0n);
+    if (minor <= 0n) {
+      return { ok: false, error: "金额必须大于 0" };
+    }
+    if (minor > MAX_SAFE_BIGINT) {
+      return { ok: false, error: "金额超出可存储上限" };
+    }
+    return { ok: true, minor: Number(minor) };
+  } catch {
+    return { ok: false, error: "金额格式不正确" };
+  }
+}
+
+/** 输入时即时千分位格式化（保留用户输入中的小数点与尾部数字，兼容零小数币种）。 */
+export function formatCurrencyTyping(raw: string, currency = "CNY"): string {
+  const exp = currencyExponent(currency) ?? 2;
+  const cleaned = raw.replace(/[¥￥$€£₩,\s]/g, "");
+  if (!cleaned) return "";
+  if (exp === 0) {
+    if (!/^\d*$/.test(cleaned)) return raw;
+    const normalized = cleaned.replace(/^0+(?=\d)/, "");
+    return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  if (!/^\d*(?:\.\d*)?$/.test(cleaned)) return raw;
+  const dotIdx = cleaned.indexOf(".");
+  if (dotIdx === -1) {
+    const normalized = cleaned.replace(/^0+(?=\d)/, "");
+    return normalized.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  const intRaw = cleaned.slice(0, dotIdx);
+  const fracRaw = cleaned.slice(dotIdx + 1);
+  const intNormalized = intRaw ? intRaw.replace(/^0+(?=\d)/, "") : "0";
+  const intFormatted = intNormalized.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${intFormatted}.${fracRaw}`;
+}
+
+export function settlementModeLabel(mode: string | null | undefined): string {
+  if (mode === "actual_billed") return "银行实付";
+  if (mode === "fx_snapshot") return "当日汇率锁定";
+  return "已结算";
+}
+
+/** 格式化单笔账目的结算摘要（用于详情抽屉、无障碍标签与单测验证）。 */
+export function formatSettlementSummary(
+  row: Pick<
+    EntryRow,
+    | "amount_minor"
+    | "currency"
+    | "settlement_currency"
+    | "settlement_amount_minor"
+    | "settlement_mode"
+    | "settlement_date"
+    | "effective_rate_num"
+    | "effective_rate_den"
+  >,
+): string {
+  const srcCur = (row.currency || "CNY").trim().toUpperCase();
+  if (srcCur === "CNY") {
+    return `人民币记账 ${formatCurrencyAmount(row.amount_minor, "CNY")}`;
+  }
+  const origLabel = formatCurrencyAmount(row.amount_minor, srcCur, { symbol: true });
+  if (!hasCnySettlement(row)) {
+    return `待人民币结算（原币 ${origLabel}）`;
+  }
+  const cnyLabel = formatCurrencyAmount(row.settlement_amount_minor, "CNY");
+  const modeText = settlementModeLabel(row.settlement_mode);
+  const rateText =
+    row.effective_rate_num && row.effective_rate_den
+      ? formatRationalRounded(row.effective_rate_num, row.effective_rate_den, 4)
+      : computeEffectiveRateLabel(row.amount_minor, srcCur, row.settlement_amount_minor!, "CNY", 4);
+  const datePart = row.settlement_date ? ` · ${row.settlement_date}` : "";
+  return `${modeText} ${cnyLabel}（原币 ${origLabel} · 汇率 ${rateText}${datePart}）`;
 }
