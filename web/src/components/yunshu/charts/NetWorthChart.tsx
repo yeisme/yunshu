@@ -1,9 +1,16 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { Camera } from "lucide-react";
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
-import type { NetWorthPoint } from "@/mygo";
+import type { AttachmentItem, NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { EvidenceGallery, listEntityEvidence } from "@/components/yunshu/evidence";
+import {
+  applyNetWorthBasis,
+  type NetWorthWindowMode,
+} from "@/components/yunshu/balance";
 import {
   ChartEmptyState,
   ChartFocusBar,
@@ -41,26 +48,35 @@ const AREA_CLASS_KEY: Record<"cash" | "fixed" | "equity" | "locked" | "use", key
   use: "self_use_minor",
 };
 
-/** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；支持时间窗口切换、区间游标与图例交互。 */
+/** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；支持时间窗口、口径切换、盘点事件标点与下钻凭证查看。 */
 export function NetWorthChart({
   points,
   height = 300,
   unit = "元",
+  dataset,
   highlightedClass = null,
   onPointSelect,
 }: {
   points: NetWorthPoint[];
   height?: number;
   unit?: string;
+  dataset?: string | null;
   highlightedClass?: keyof NetWorthPoint | null;
   onPointSelect?: ChartPointSelectHandler<NetWorthPoint>;
 }) {
   const theme = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
-  const [windowMode, setWindowMode] = useState<"3M" | "6M" | "1Y" | "ALL">("ALL");
+  const [windowMode, setWindowMode] = useState<NetWorthWindowMode>("ALL");
+  const [excludeSelfUse, setExcludeSelfUse] = useState(false);
+  const [excludeLocked, setExcludeLocked] = useState(false);
   const [endOffset, setEndOffset] = useState(0);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+
+  const [checkinInspectPoint, setCheckinInspectPoint] = useState<NetWorthPoint | null>(null);
+  const [checkinAttachments, setCheckinAttachments] = useState<Record<string, AttachmentItem[]>>({});
+  const [loadingCheckinProof, setLoadingCheckinProof] = useState(false);
+
   const toggleSeries = (key: string) =>
     setHiddenSeries((prev) => {
       const next = new Set(prev);
@@ -73,13 +89,18 @@ export function NetWorthChart({
     setEndOffset(0);
   }, [points.length, windowMode]);
 
+  const basisPoints = useMemo(
+    () => applyNetWorthBasis(points, { excludeSelfUse, excludeLocked }),
+    [points, excludeSelfUse, excludeLocked],
+  );
+
   const spanCount =
-    windowMode === "3M" ? 3 : windowMode === "6M" ? 6 : windowMode === "1Y" ? 12 : points.length;
-  const maxOffset = Math.max(0, points.length - spanCount);
+    windowMode === "3M" ? 3 : windowMode === "6M" ? 6 : windowMode === "1Y" ? 12 : basisPoints.length;
+  const maxOffset = Math.max(0, basisPoints.length - spanCount);
   const clampedOffset = Math.min(endOffset, maxOffset);
-  const endIdx = Math.max(0, points.length - clampedOffset);
+  const endIdx = Math.max(0, basisPoints.length - clampedOffset);
   const startIdx = Math.max(0, endIdx - spanCount);
-  const visiblePoints = points.slice(startIdx, endIdx);
+  const visiblePoints = basisPoints.slice(startIdx, endIdx);
 
   const rows = visiblePoints.map((p) => ({
     d: p.d.slice(2, 7).replace("-", "/"),
@@ -92,13 +113,19 @@ export function NetWorthChart({
     liab: -p.liabilities_minor / 100,
     nw: p.nw_minor / 100,
     flags: p.flags,
+    checkinIds: p.checkin_ids ?? [],
     raw: p,
   }));
 
   const buildPayload = (p: NetWorthPoint, idx: number): ChartDrilldownPayload<NetWorthPoint> => {
-    const prev = idx > 0 ? points[idx - 1] : undefined;
-    const delta = prev ? p.nw_minor - prev.nw_minor : null;
+    const prev = idx > 0 ? basisPoints[idx - 1] : undefined;
+    const delta = prev ? Number(BigInt(p.nw_minor) - BigInt(prev.nw_minor)) : null;
     const hasFlags = p.flags.length > 0;
+    const checkinCount = p.checkin_ids?.length ?? 0;
+    const basisTags = [
+      excludeSelfUse ? "已扣除自用资产" : null,
+      excludeLocked ? "不含锁定资产" : null,
+    ].filter(Boolean);
     return {
       chartId: "net-worth",
       title: `净值快照 · ${p.d}`,
@@ -108,21 +135,58 @@ export function NetWorthChart({
       unit,
       source: "BalanceSheet.Snapshot",
       status: hasFlags ? "partial" : "observed",
-      statusLabel: hasFlags ? `估值有缺项（${p.flags.join("、")}）` : "月末估值完整",
-      note: delta != null ? `较上月 ${money(delta, "CNY", { whole: true, sign: true })}` : "首期基准快照",
+      statusLabel: hasFlags
+        ? `估值有缺项（${p.flags.join("、")}）`
+        : checkinCount > 0
+          ? `含 ${checkinCount} 笔盘点记录`
+          : "月末估值完整",
+      note:
+        [
+          delta != null ? `较上月 ${money(delta, "CNY", { whole: true, sign: true })}` : "首期基准快照",
+          ...basisTags,
+        ].join(" · "),
       breakdown: [
         { label: "净值", value: money(p.nw_minor, "CNY", { whole: true }) },
         { label: "资产合计", value: money(p.assets_minor, "CNY", { whole: true }), tone: "positive" },
         { label: "现金类", value: money(p.cash_minor, "CNY", { whole: true }), tone: "muted" },
         { label: "固收", value: money(p.fixed_minor, "CNY", { whole: true }), tone: "muted" },
         { label: "权益", value: money(p.equity_minor, "CNY", { whole: true }), tone: "muted" },
-        { label: "公积金（锁定）", value: money(p.locked_minor, "CNY", { whole: true }), tone: "muted" },
-        { label: "自用资产（摊销）", value: money(p.self_use_minor, "CNY", { whole: true }), tone: "muted" },
-        { label: "负债合计", value: `−${money(p.liabilities_minor, "CNY", { whole: true })}`, tone: "negative" },
+        ...(!excludeLocked
+          ? [{ label: "公积金（锁定）", value: money(p.locked_minor, "CNY", { whole: true }), tone: "muted" as const }]
+          : []),
+        ...(!excludeSelfUse
+          ? [{ label: "自用资产（摊销）", value: money(p.self_use_minor, "CNY", { whole: true }), tone: "muted" as const }]
+          : []),
+        { label: "负债合计", value: money(-p.liabilities_minor, "CNY", { whole: true }), tone: "negative" },
       ],
-      formula: "balance-snapshot-v1",
+      formula: basisTags.length ? `balance-snapshot-v1 (${basisTags.join(", ")})` : "balance-snapshot-v1",
       raw: p,
     };
+  };
+
+  const inspectCheckinPoint = async (pt: NetWorthPoint) => {
+    setCheckinInspectPoint(pt);
+    const ids = pt.checkin_ids ?? [];
+    if (ids.length === 0) {
+      setCheckinAttachments({});
+      return;
+    }
+    setLoadingCheckinProof(true);
+    try {
+      const entries = await Promise.all(
+        ids.map(async (cid) => {
+          const items = await listEntityEvidence("valuation", cid, dataset).catch(() => []);
+          return [cid, items] as const;
+        }),
+      );
+      const map: Record<string, AttachmentItem[]> = {};
+      for (const [cid, items] of entries) {
+        map[cid] = items;
+      }
+      setCheckinAttachments(map);
+    } finally {
+      setLoadingCheckinProof(false);
+    }
   };
 
   const drill = useChartDrilldown<NetWorthPoint>(rows.length, {
@@ -150,7 +214,7 @@ export function NetWorthChart({
   }
 
   if (points.length < 3) {
-    const summaryItems = points.map((p, idx) => ({
+    const summaryItems = basisPoints.map((p, idx) => ({
       key: p.d,
       label: p.d,
       valueText: money(p.nw_minor, "CNY", { whole: true }),
@@ -158,7 +222,37 @@ export function NetWorthChart({
       payload: buildPayload(p, idx),
     }));
     return (
-      <div ref={wrapRef}>
+      <div ref={wrapRef} className="flex flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="净值口径切换">
+          <button
+            type="button"
+            aria-pressed={excludeSelfUse}
+            onClick={() => setExcludeSelfUse((v) => !v)}
+            data-testid="networth-toggle-exclude-self-use"
+            className={cn(
+              "min-h-11 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7",
+              excludeSelfUse
+                ? "border-primary bg-primary/10 font-medium text-primary"
+                : "border-border bg-background text-muted-foreground hover:text-foreground",
+            )}
+          >
+            扣除自用资产
+          </button>
+          <button
+            type="button"
+            aria-pressed={excludeLocked}
+            onClick={() => setExcludeLocked((v) => !v)}
+            data-testid="networth-toggle-exclude-locked"
+            className={cn(
+              "min-h-11 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7",
+              excludeLocked
+                ? "border-primary bg-primary/10 font-medium text-primary"
+                : "border-border bg-background text-muted-foreground hover:text-foreground",
+            )}
+          >
+            仅看可动用/不含锁定
+          </button>
+        </div>
         <ChartSparseSummary
           items={summaryItems}
           ariaLabel="净值估值稀疏摘要"
@@ -176,6 +270,7 @@ export function NetWorthChart({
   const scale = computeNiceScale(minLiab, maxAssets, { tickCount: 5, includeZero: true });
   const xInterval = computeTickInterval(rows.length, width, 48, 68);
   const flaggedRows = rows.filter((r) => r.flags.length > 0);
+  const checkinPoints = visiblePoints.filter((p) => (p.checkin_ids?.length ?? 0) > 0);
   const activeRow = rows[drill.activeIndex];
 
   const layerColor = {
@@ -191,7 +286,8 @@ export function NetWorthChart({
   const showNw = !hiddenSeries.has("nw");
   const firstVis = visiblePoints[0];
   const lastVis = visiblePoints[visiblePoints.length - 1];
-  const windowDeltaMinor = firstVis && lastVis ? lastVis.nw_minor - firstVis.nw_minor : null;
+  const windowDeltaMinor =
+    firstVis && lastVis ? Number(BigInt(lastVis.nw_minor) - BigInt(firstVis.nw_minor)) : null;
 
   return (
     <div
@@ -200,28 +296,68 @@ export function NetWorthChart({
       data-chart-interactive="true"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      {/* 紧凑工具栏：时间窗口 + 净值口径切换 + 图例 */}
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="净值曲线时间窗口">
-          {([
-            { id: "3M", label: "3M" },
-            { id: "6M", label: "6M" },
-            { id: "1Y", label: "1Y" },
-            { id: "ALL", label: "全部" },
-          ] as const).map((opt) => (
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="净值曲线时间窗口">
+            {(
+              [
+                { id: "3M", label: "近3月" },
+                { id: "6M", label: "近6月" },
+                { id: "1Y", label: "近1年" },
+                { id: "ALL", label: "全部" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                aria-pressed={windowMode === opt.id}
+                onClick={() => setWindowMode(opt.id)}
+                data-testid={`networth-window-${opt.id}`}
+                className={cn(
+                  "min-h-11 rounded-sm px-2.5 text-xs font-medium transition-colors sm:min-h-7 sm:px-2 sm:text-[11px]",
+                  windowMode === opt.id
+                    ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
+                    : "text-muted-foreground hover:text-foreground",
+                )}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          <div className="inline-flex flex-wrap items-center gap-1.5" role="group" aria-label="净值计算口径">
             <button
-              key={opt.id}
               type="button"
-              aria-pressed={windowMode === opt.id}
-              onClick={() => setWindowMode(opt.id)}
+              aria-pressed={excludeSelfUse}
+              onClick={() => setExcludeSelfUse((v) => !v)}
+              data-testid="networth-toggle-exclude-self-use"
               className={cn(
-                "min-h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
-                windowMode === opt.id ? "bg-background text-foreground shadow-sm dark:bg-foreground/15" : "text-muted-foreground hover:text-foreground",
+                "min-h-11 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:px-2 sm:text-[11px]",
+                excludeSelfUse
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground",
               )}
             >
-              {opt.label}
+              扣除自用资产
             </button>
-          ))}
+            <button
+              type="button"
+              aria-pressed={excludeLocked}
+              onClick={() => setExcludeLocked((v) => !v)}
+              data-testid="networth-toggle-exclude-locked"
+              className={cn(
+                "min-h-11 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:px-2 sm:text-[11px]",
+                excludeLocked
+                  ? "border-primary bg-primary/10 text-primary"
+                  : "border-border bg-background text-muted-foreground hover:text-foreground",
+              )}
+            >
+              仅看可动用/不含锁定
+            </button>
+          </div>
         </div>
+
         <ChartInteractiveLegend
           items={[
             { key: "nw", label: "净值", color: "var(--foreground)" },
@@ -232,6 +368,7 @@ export function NetWorthChart({
           onToggle={toggleSeries}
         />
       </div>
+
       {windowMode !== "ALL" && maxOffset > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border/70 bg-muted/15 px-2.5 py-1.5 text-[11px] text-muted-foreground">
           <span className="num">
@@ -253,6 +390,7 @@ export function NetWorthChart({
           )}
         </div>
       )}
+
       <ChartUnitBar
         unit={unit}
         right={
@@ -266,6 +404,7 @@ export function NetWorthChart({
           )
         }
       />
+
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={rows}
@@ -275,7 +414,14 @@ export function NetWorthChart({
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
             const idx = resolveRechartsClickIndex(state, rows, "d", event, { leftAxisPx: 66, rightPadPx: 18 });
-            if (idx != null) drill.triggerAt(idx);
+            if (idx != null) {
+              const pt = visiblePoints[idx];
+              if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
+                void inspectCheckinPoint(pt);
+              } else {
+                drill.triggerAt(idx);
+              }
+            }
           }}
         >
           <CartesianGrid vertical={false} stroke={theme.grid} strokeDasharray="3 3" />
@@ -309,18 +455,31 @@ export function NetWorthChart({
                 <div className="min-w-48 rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
                   <div className="mb-1 flex justify-between font-medium">
                     <span>{r.date}</span>
-                    <span className="num">净值 {money(Math.round(r.nw * 100))}</span>
+                    <span className="num">净值 {money(r.raw.nw_minor)}</span>
                   </div>
-                  {(["cash", "fixed", "equity", "locked", "use"] as const).map((k) => (
-                    <div key={k} className="num flex justify-between gap-4 text-muted-foreground">
-                      <span>{config[k].label}</span>
-                      <span>{money(Math.round(r[k] * 100))}</span>
+                  {(
+                    [
+                      { k: "cash", label: config.cash.label, val: r.raw.cash_minor },
+                      { k: "fixed", label: config.fixed.label, val: r.raw.fixed_minor },
+                      { k: "equity", label: config.equity.label, val: r.raw.equity_minor },
+                      { k: "locked", label: config.locked.label, val: r.raw.locked_minor },
+                      { k: "use", label: config.use.label, val: r.raw.self_use_minor },
+                    ] as const
+                  ).map((item) => (
+                    <div key={item.k} className="num flex justify-between gap-4 text-muted-foreground">
+                      <span>{item.label}</span>
+                      <span>{money(item.val)}</span>
                     </div>
                   ))}
                   <div className="num flex justify-between gap-4 text-negative">
                     <span>负债</span>
-                    <span>{money(Math.round(r.liab * 100))}</span>
+                    <span>{money(-r.raw.liabilities_minor)}</span>
                   </div>
+                  {r.checkinIds.length > 0 && (
+                    <div className="mt-1 text-primary">
+                      ● 含 {r.checkinIds.length} 笔估值盘点（点击查看凭证）
+                    </div>
+                  )}
                   {r.flags.map((f) => (
                     <div key={f} className="mt-1 text-warning">
                       ◌ {f}
@@ -368,25 +527,52 @@ export function NetWorthChart({
               stroke={theme.fg}
               strokeWidth={2.25}
               isAnimationActive={false}
-              dot={(p: { cx?: number; cy?: number; index?: number; payload?: { flags: string[] } }) =>
-                p.cx == null || p.cy == null ? (
-                  <g key={p.index} />
-                ) : (
+              dot={(p: { cx?: number; cy?: number; index?: number; payload?: { flags: string[]; checkinIds: string[]; raw: NetWorthPoint } }) => {
+                if (p.cx == null || p.cy == null) return <g key={p.index} />;
+                const hasCheckin = (p.payload?.checkinIds?.length ?? 0) > 0;
+                const hasFlags = (p.payload?.flags?.length ?? 0) > 0;
+                return (
                   <circle
                     key={p.index}
                     cx={p.cx}
                     cy={p.cy}
-                    r={p.payload?.flags.length ? 4.5 : p.index === drill.activeIndex ? 4 : 2.5}
-                    fill={p.payload?.flags.length ? theme.surface : theme.fg}
-                    stroke={p.payload?.flags.length ? theme.warningSafe : theme.fg}
-                    strokeWidth={p.payload?.flags.length ? 2 : 1.5}
+                    r={hasCheckin ? 5 : hasFlags ? 4.5 : p.index === drill.activeIndex ? 4 : 2.5}
+                    fill={hasCheckin ? theme.accentSafe : hasFlags ? theme.surface : theme.fg}
+                    stroke={hasCheckin ? theme.surface : hasFlags ? theme.warningSafe : theme.fg}
+                    strokeWidth={hasCheckin || hasFlags ? 2 : 1.5}
                   />
-                )
-              }
+                );
+              }}
             />
           )}
         </ComposedChart>
       </ChartContainer>
+
+      {/* 盘点事件节点标记条：可直接点击查阅对应估值盘点明细与截图凭证 */}
+      {checkinPoints.length > 0 && (
+        <div
+          className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2 text-xs"
+          data-testid="networth-checkin-markers"
+        >
+          <span className="inline-flex items-center gap-1 text-muted-foreground">
+            <Camera className="size-3.5" aria-hidden="true" />
+            估值盘点节点：
+          </span>
+          {checkinPoints.map((pt) => (
+            <button
+              key={pt.d}
+              type="button"
+              onClick={() => void inspectCheckinPoint(pt)}
+              data-testid={`networth-checkin-marker-${pt.d}`}
+              className="num inline-flex min-h-11 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+            >
+              <span>{pt.d}</span>
+              <span className="text-muted-foreground">({pt.checkin_ids?.length ?? 0}笔)</span>
+            </button>
+          ))}
+        </div>
+      )}
+
       {drill.activePayload && (
         <ChartFocusBar
           label={drill.activePayload.time}
@@ -398,7 +584,59 @@ export function NetWorthChart({
           onInspect={() => drill.triggerAt(drill.activeIndex)}
         />
       )}
+
       {drill.sheetElement}
+
+      {/* 含盘点事件点的凭证与详情抽屉 */}
+      <ChartDetailSheet
+        open={checkinInspectPoint != null}
+        onClose={() => setCheckinInspectPoint(null)}
+        title={`净值盘点快照 · ${checkinInspectPoint?.d ?? ""}`}
+        subtitle="估值快照构成与关联盘点凭据"
+        evidence={
+          checkinInspectPoint ? (
+            <p className="text-xs text-muted-foreground">
+              BalanceSheet.Snapshot · checkin_ids={(checkinInspectPoint.checkin_ids ?? []).join(", ")}
+            </p>
+          ) : undefined
+        }
+      >
+        {checkinInspectPoint && (
+          <div className="flex flex-col gap-4">
+            <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+              <dt className="text-muted-foreground">净值</dt>
+              <dd className="num text-right font-semibold">{money(checkinInspectPoint.nw_minor, "CNY", { whole: true })}</dd>
+              <dt className="text-muted-foreground">资产合计</dt>
+              <dd className="num text-right text-positive">{money(checkinInspectPoint.assets_minor, "CNY", { whole: true })}</dd>
+              <dt className="text-muted-foreground">负债合计</dt>
+              <dd className="num text-right text-negative">{money(-checkinInspectPoint.liabilities_minor, "CNY", { whole: true })}</dd>
+            </dl>
+            <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+              <h3 className="text-sm font-medium text-foreground">
+                关联盘点凭据（{(checkinInspectPoint.checkin_ids ?? []).length} 笔）
+              </h3>
+              {loadingCheckinProof ? (
+                <p className="text-xs text-muted-foreground">正在加载关联截图凭证…</p>
+              ) : (
+                (checkinInspectPoint.checkin_ids ?? []).map((cid) => {
+                  const items = checkinAttachments[cid] ?? [];
+                  return (
+                    <div key={cid} className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
+                      <span className="font-mono text-xs text-muted-foreground">盘点编号：{cid}</span>
+                      <EvidenceGallery
+                        items={items}
+                        dataset={dataset}
+                        compact
+                        emptyText="该次盘点暂未附带截图凭据"
+                      />
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        )}
+      </ChartDetailSheet>
     </div>
   );
 }

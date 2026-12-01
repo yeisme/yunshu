@@ -4,6 +4,10 @@
 import { isMyGo } from "mygo-runtime";
 import { Workspace } from "@/mygo";
 import type {
+  AssetCreateRequest,
+  AssetUpdateRequest,
+  AssetValuation,
+  AssetWriteResult,
   AuditChainReport,
   AuditEntry,
   AuditListQuery,
@@ -11,6 +15,14 @@ import type {
   AttachmentDataURL,
   AttachmentItem,
   BalanceSheetScreen,
+  CurrencyExposureItem,
+  Liability,
+  LiabilityCreateRequest,
+  LiabilityUpdateRequest,
+  LiabilityWriteResult,
+  ValuationCheckinRequest,
+  ValuationCheckinResult,
+  ValuationHistoryItem,
   ClassificationRuleApplyRequest,
   ClassificationRuleApplyResult,
   ClassificationRuleConflictPeer,
@@ -239,6 +251,231 @@ export async function installPreviewRuntime(): Promise<void> {
     real: new Map(),
     demo: new Map(),
   };
+
+  const baseDemoBs = structuredClone(snap["BalanceSheet.Snapshot"] as BalanceSheetScreen);
+  const emptyRealBs: BalanceSheetScreen = {
+    ...structuredClone(baseDemoBs),
+    meta: {
+      ...baseDemoBs.meta,
+      data_scope: "plan.balance_sheet; dataset=real",
+      coverage_state: "empty",
+      source_refs: [],
+      warnings: [],
+    },
+    assumption_set_id: "asm_real_sqlite",
+    data_note: "真实账本暂未录入资产与负债",
+    assets: [],
+    liabilities: [],
+    net_worth_series: [],
+    net_worth_change: { delta_minor: 0, savings_minor: 0, market_minor: 0, depreciation_minor: 0 },
+    health: [
+      {
+        key: "now",
+        label: "当前",
+        d: baseDemoBs.meta.as_of.slice(0, 10),
+        metrics: {
+          assets_minor: 0,
+          liabilities_minor: 0,
+          net_worth_minor: 0,
+          liquid_minor: 0,
+          short_term_minor: 0,
+          debt_service_minor: 0,
+          income_minor: 0,
+          outflow_minor: 0,
+          debt_ratio: { value: null, tier: "unavailable" },
+          dti: { value: null, tier: "unavailable" },
+          emergency_months: { value: null, tier: "unavailable" },
+          liquidity_ratio: { value: null, tier: "unavailable" },
+          worst: "unavailable",
+        },
+      },
+    ],
+    currency_exposure: [],
+    wealth_bridge: undefined,
+  };
+
+  const recomputePreviewBalance = (ds: Dataset) => {
+    const sc = balanceState[ds].screen;
+    const fxList = fxState[ds];
+    const expMap = new Map<string, CurrencyExposureItem>();
+    const ensureExp = (cur: string): CurrencyExposureItem => {
+      const c = (cur || "CNY").toUpperCase();
+      let item = expMap.get(c);
+      if (!item) {
+        const fx = c === "CNY" ? null : fxList.find((f) => f.base_currency === c && f.quote_currency === "CNY");
+        item = {
+          currency: c,
+          asset_count: 0,
+          liability_count: 0,
+          original_assets_minor: 0,
+          original_liabilities_minor: 0,
+          cny_assets_minor: 0,
+          cny_liabilities_minor: 0,
+          cny_net_minor: 0,
+          ...(fx ? { fx_rate_num: fx.rate_num, fx_rate_den: fx.rate_den, fx_snapshot_id: fx.snapshot_id, fx_stale: false, fx_missing: false } : c === "CNY" ? { fx_missing: false } : { fx_missing: true }),
+        };
+        expMap.set(c, item);
+      }
+      return item;
+    };
+
+    let totalAssets = 0n;
+    let cashMinor = 0n;
+    let fixedMinor = 0n;
+    let equityMinor = 0n;
+    let lockedMinor = 0n;
+    let selfUseMinor = 0n;
+    let liquidMinor = 0n;
+
+    for (const a of sc.assets) {
+      const cur = (a.currency || "CNY").toUpperCase();
+      const exp = ensureExp(cur);
+      exp.asset_count += 1;
+      const orig = a.original_value_minor ?? a.market_value_minor;
+      exp.original_assets_minor = Number(BigInt(exp.original_assets_minor) + BigInt(orig));
+      if (cur === "CNY" || (a.fx_rate_num && a.fx_rate_den && a.valuation_status !== "unavailable")) {
+        const val = BigInt(a.market_value_minor);
+        exp.cny_assets_minor = Number(BigInt(exp.cny_assets_minor) + val);
+        totalAssets += val;
+        if (a.asset_class === "cash") {
+          cashMinor += val;
+          if (!a.goal_id) liquidMinor += val;
+        } else if (a.asset_class === "fixed_income") fixedMinor += val;
+        else if (a.asset_class === "equity" || a.asset_class === "mixed") equityMinor += val;
+        else if (a.asset_class === "locked") lockedMinor += val;
+        else if (a.asset_class === "self_use") selfUseMinor += val;
+      }
+    }
+
+    let totalLiab = 0n;
+    let shortTermLiab = 0n;
+    for (const l of sc.liabilities) {
+      const cur = (l.currency || "CNY").toUpperCase();
+      const exp = ensureExp(cur);
+      exp.liability_count += 1;
+      if (l.link_status === "unlinked") continue;
+      const orig = l.original_balance_minor ?? l.balance_minor ?? 0;
+      exp.original_liabilities_minor = Number(BigInt(exp.original_liabilities_minor) + BigInt(orig));
+      if (l.balance_minor != null) {
+        exp.cny_liabilities_minor = Number(BigInt(exp.cny_liabilities_minor) + BigInt(l.balance_minor));
+        totalLiab += BigInt(l.balance_minor);
+      }
+      if (l.short_term_minor != null) {
+        shortTermLiab += BigInt(l.short_term_minor);
+      }
+    }
+
+    const exposures: CurrencyExposureItem[] = [];
+    for (const item of expMap.values()) {
+      item.cny_net_minor = Number(BigInt(item.cny_assets_minor) - BigInt(item.cny_liabilities_minor));
+      if (totalAssets > 0n && !item.fx_missing) {
+        item.share_ratio = Number((BigInt(item.cny_assets_minor) * 10000n) / totalAssets) / 10000;
+      }
+      exposures.push(item);
+    }
+    exposures.sort((a, b) => (a.currency === "CNY" ? -1 : b.currency === "CNY" ? 1 : a.currency.localeCompare(b.currency)));
+    sc.currency_exposure = exposures;
+
+    if (sc.net_worth_series.length > 0) {
+      const last = sc.net_worth_series[sc.net_worth_series.length - 1]!;
+      last.assets_minor = Number(totalAssets);
+      last.liabilities_minor = Number(totalLiab);
+      last.cash_minor = Number(cashMinor);
+      last.fixed_minor = Number(fixedMinor);
+      last.equity_minor = Number(equityMinor);
+      last.locked_minor = Number(lockedMinor);
+      last.self_use_minor = Number(selfUseMinor);
+      last.nw_minor = Number(totalAssets - totalLiab);
+    } else if (sc.assets.length > 0 || sc.liabilities.length > 0) {
+      sc.net_worth_series = [
+        {
+          d: sc.meta.as_of.slice(0, 10),
+          nw_minor: Number(totalAssets - totalLiab),
+          assets_minor: Number(totalAssets),
+          liabilities_minor: Number(totalLiab),
+          cash_minor: Number(cashMinor),
+          fixed_minor: Number(fixedMinor),
+          equity_minor: Number(equityMinor),
+          locked_minor: Number(lockedMinor),
+          self_use_minor: Number(selfUseMinor),
+          flags: [],
+        },
+      ];
+    }
+
+    if (sc.health[0]) {
+      sc.health[0].metrics.assets_minor = Number(totalAssets);
+      sc.health[0].metrics.liabilities_minor = Number(totalLiab);
+      sc.health[0].metrics.net_worth_minor = Number(totalAssets - totalLiab);
+      sc.health[0].metrics.liquid_minor = Number(liquidMinor);
+      sc.health[0].metrics.short_term_minor = Number(shortTermLiab);
+    }
+
+    if (sc.net_worth_series.length >= 2) {
+      const first = sc.net_worth_series[0]!;
+      const last = sc.net_worth_series[sc.net_worth_series.length - 1]!;
+      const delta = BigInt(last.nw_minor) - BigInt(first.nw_minor);
+      const savings = BigInt(sc.net_worth_change.savings_minor);
+      const market = BigInt(sc.net_worth_change.market_minor);
+      const dep = BigInt(sc.net_worth_change.depreciation_minor);
+      const liabDelta = savings + market - dep - delta;
+      sc.wealth_bridge = {
+        start_date: first.d,
+        end_date: last.d,
+        opening_minor: first.nw_minor,
+        savings_minor: Number(savings),
+        market_delta_minor: Number(market),
+        depreciation_minor: Number(dep),
+        liabilities_delta_minor: Number(liabDelta),
+        closing_minor: last.nw_minor,
+        delta_minor: Number(delta),
+        basis_note: "期初至期末净值变动归因（含储蓄、估值波动、折旧与负债变化）",
+      };
+    } else if (sc.net_worth_series.length === 1) {
+      const only = sc.net_worth_series[0]!;
+      sc.wealth_bridge = {
+        start_date: only.d,
+        end_date: only.d,
+        opening_minor: only.nw_minor,
+        savings_minor: 0,
+        market_delta_minor: 0,
+        depreciation_minor: 0,
+        liabilities_delta_minor: 0,
+        closing_minor: only.nw_minor,
+        delta_minor: 0,
+        basis_note: "首期净值基准快照",
+      };
+    } else {
+      sc.wealth_bridge = undefined;
+    }
+  };
+
+  const balanceState: Record<
+    Dataset,
+    { screen: BalanceSheetScreen; history: Record<string, ValuationHistoryItem[]> }
+  > = {
+    real: { screen: emptyRealBs, history: {} },
+    demo: {
+      screen: baseDemoBs,
+      history: {
+        ast_a1: [
+          {
+            valuation_id: "val_demo_ast_a1_1",
+            asset_id: "ast_a1",
+            market_value_minor: 2130000,
+            currency: "CNY",
+            cny_equivalent_minor: 2130000,
+            valuation_at: "2026-11-20",
+            valuation_source: "statement",
+            note: "11 月对账单余额",
+            recorded_at: "2026-11-20T18:00:00+08:00",
+          },
+        ],
+      },
+    },
+  };
+  recomputePreviewBalance("demo");
+  recomputePreviewBalance("real");
   const storeArchiveState: Record<Dataset, StoreArchiveResult[]> = {
     real: [],
     demo: [
@@ -909,7 +1146,10 @@ export async function installPreviewRuntime(): Promise<void> {
       return result;
     },
     "Planner.Goals": () => snap["Planner.Goals"],
-    "BalanceSheet.Snapshot": () => snap["BalanceSheet.Snapshot"],
+    "BalanceSheet.Snapshot": () => {
+      recomputePreviewBalance(dataset);
+      return balanceState[dataset].screen;
+    },
     "Planner.Simulate": ([goal, pace]) => {
       const grid = snap["Planner.Simulate"][String(goal)] ?? {};
       const keys = Object.keys(grid).map(Number).sort((a, b) => a - b);
@@ -1361,25 +1601,307 @@ export async function installPreviewRuntime(): Promise<void> {
       return suggestions;
     },
     "BalanceSheet.RecordValuation": ([assetId, marketValueMinor, valuationAt, source]) => {
-      const bs = snap["BalanceSheet.Snapshot"] as BalanceSheetScreen;
+      const bs = balanceState[dataset].screen;
       const targetId = String(assetId);
-      const nextVal = Math.max(0, Math.round(Number(marketValueMinor) || 0));
-      const nextDate = String(valuationAt || new Date().toISOString().slice(0, 10));
+      const nextVal = Math.max(0, Math.trunc(Number(marketValueMinor) || 0));
+      const nextDate = String(valuationAt || bs.meta.as_of.slice(0, 10));
       const nextSource = String(source || "manual_checkin");
       let updatedAsset = bs.assets[0];
       bs.assets = bs.assets.map((a) => {
         if (a.asset_id !== targetId) return a;
+        const cur = (a.currency || "CNY").toUpperCase();
+        const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
+        const cnyVal = cur === "CNY" ? nextVal : fx ? (convertMinorBigInt(nextVal, cur, "CNY", fx.rate_num, fx.rate_den) ?? 0) : 0;
         updatedAsset = {
           ...a,
-          market_value_minor: nextVal,
+          market_value_minor: cnyVal,
+          ...(cur !== "CNY" ? { original_value_minor: nextVal } : {}),
           valuation_at: nextDate,
           valuation_source: nextSource,
-          valuation_status: "fresh",
+          valuation_status: cur !== "CNY" && !fx ? "unavailable" : "observed",
           stale_days: 0,
         };
         return updatedAsset;
       });
+      recomputePreviewBalance(dataset);
       return updatedAsset;
+    },
+    "BalanceSheet.RecordValuationCheckin": ([rawReq]) => {
+      const req = rawReq as ValuationCheckinRequest;
+      const bs = balanceState[dataset].screen;
+      const targetId = String(req.asset_id);
+      const existing = bs.assets.find((a) => a.asset_id === targetId);
+      if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到资产 ${targetId}`);
+      const nextVal = Math.max(0, Math.trunc(Number(req.market_value_minor) || 0));
+      const nextDate = String(req.valuation_at || bs.meta.as_of.slice(0, 10));
+      const nextSource = String(req.valuation_source || "manual_checkin");
+      const cur = (existing.currency || "CNY").toUpperCase();
+      const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
+      const cnyVal = cur === "CNY" ? nextVal : fx ? (convertMinorBigInt(nextVal, cur, "CNY", fx.rate_num, fx.rate_den) ?? 0) : 0;
+      const updatedAsset: AssetValuation = {
+        ...existing,
+        market_value_minor: cnyVal,
+        ...(cur !== "CNY" ? { original_value_minor: nextVal, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : {}),
+        valuation_at: nextDate,
+        valuation_source: nextSource,
+        valuation_status: cur !== "CNY" && !fx ? "unavailable" : "observed",
+        stale_days: 0,
+      };
+      bs.assets = bs.assets.map((a) => (a.asset_id === targetId ? updatedAsset : a));
+      const seq = ++previewSeq;
+      const valuationId = `val_prev_${seq}`;
+      const histItem: ValuationHistoryItem = {
+        valuation_id: valuationId,
+        asset_id: targetId,
+        market_value_minor: nextVal,
+        currency: cur,
+        ...(cur === "CNY" || fx ? { cny_equivalent_minor: cnyVal } : {}),
+        ...(fx ? { fx_rate_num: fx.rate_num, fx_rate_den: fx.rate_den } : {}),
+        valuation_at: nextDate,
+        valuation_source: nextSource,
+        note: req.note ?? "",
+        recorded_at: new Date().toISOString(),
+      };
+      balanceState[dataset].history[targetId] = [histItem, ...(balanceState[dataset].history[targetId] ?? [])];
+      if (bs.net_worth_series.length > 0) {
+        const last = bs.net_worth_series[bs.net_worth_series.length - 1]!;
+        last.checkin_ids = [...(last.checkin_ids ?? []), valuationId];
+      }
+      recomputePreviewBalance(dataset);
+      const res: ValuationCheckinResult = {
+        asset: updatedAsset,
+        valuation_id: valuationId,
+        audit_id: `aud_val_${seq}`,
+      };
+      return res;
+    },
+    "BalanceSheet.ListValuationHistory": ([assetId]) => {
+      const id = String(assetId || "");
+      if (!id) {
+        return Object.values(balanceState[dataset].history).flat();
+      }
+      return balanceState[dataset].history[id] ?? [];
+    },
+    "BalanceSheet.CreateAsset": ([rawReq]) => {
+      const req = rawReq as AssetCreateRequest;
+      const bs = balanceState[dataset].screen;
+      const seq = ++previewSeq;
+      const assetId = `ast_prev_${seq}`;
+      const valuationId = `val_prev_${seq}`;
+      const cur = (req.currency || "CNY").toUpperCase();
+      const origVal = Math.max(0, Math.trunc(Number(req.market_value_minor) || 0));
+      const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
+      const cnyVal = cur === "CNY" ? origVal : fx ? (convertMinorBigInt(origVal, cur, "CNY", fx.rate_num, fx.rate_den) ?? 0) : 0;
+      const valDate = req.valuation_at || bs.meta.as_of.slice(0, 10);
+      const asset: AssetValuation = {
+        asset_id: assetId,
+        name: req.name.trim(),
+        asset_class: req.asset_class,
+        liquidity: req.liquidity || "T+1",
+        market_value_minor: cnyVal,
+        cost_minor: req.cost_minor ?? null,
+        valuation_source: req.valuation_source || "statement",
+        valuation_at: valDate,
+        stale_after_days: req.stale_after_days ?? null,
+        stale_days: 0,
+        valuation_status: cur !== "CNY" && !fx ? "unavailable" : "observed",
+        goal_id: req.goal_id ?? null,
+        auto_inflow_minor: req.auto_inflow_minor ?? null,
+        currency: cur,
+        ...(cur !== "CNY" ? { original_value_minor: origVal, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : {}),
+        ...(req.note ? { note: req.note } : {}),
+      };
+      bs.assets = [...bs.assets, asset];
+      balanceState[dataset].history[assetId] = [
+        {
+          valuation_id: valuationId,
+          asset_id: assetId,
+          market_value_minor: origVal,
+          currency: cur,
+          ...(cur === "CNY" || fx ? { cny_equivalent_minor: cnyVal } : {}),
+          ...(fx ? { fx_rate_num: fx.rate_num, fx_rate_den: fx.rate_den } : {}),
+          valuation_at: valDate,
+          valuation_source: asset.valuation_source,
+          note: req.note ?? "",
+          recorded_at: new Date().toISOString(),
+        },
+      ];
+      recomputePreviewBalance(dataset);
+      const res: AssetWriteResult = {
+        asset,
+        valuation_id: valuationId,
+        audit_id: `aud_ast_${seq}`,
+        change_id: `chg_ast_${seq}`,
+      };
+      return res;
+    },
+    "BalanceSheet.UpdateAsset": ([rawReq]) => {
+      const req = rawReq as AssetUpdateRequest;
+      const bs = balanceState[dataset].screen;
+      const existing = bs.assets.find((a) => a.asset_id === req.asset_id);
+      if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到资产 ${req.asset_id}`);
+      const seq = ++previewSeq;
+      const cur = (req.currency ?? existing.currency ?? "CNY").toUpperCase();
+      const origVal =
+        req.market_value_minor != null
+          ? Math.max(0, Math.trunc(req.market_value_minor))
+          : cur !== "CNY" && existing.original_value_minor != null
+            ? existing.original_value_minor
+            : existing.market_value_minor;
+      const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
+      const cnyVal = cur === "CNY" ? origVal : fx ? (convertMinorBigInt(origVal, cur, "CNY", fx.rate_num, fx.rate_den) ?? 0) : 0;
+      const updated: AssetValuation = {
+        ...existing,
+        ...(req.name !== undefined ? { name: req.name.trim() } : {}),
+        ...(req.asset_class !== undefined ? { asset_class: req.asset_class } : {}),
+        ...(req.liquidity !== undefined ? { liquidity: req.liquidity } : {}),
+        ...(req.cost_minor !== undefined ? { cost_minor: req.cost_minor } : {}),
+        ...(req.valuation_source !== undefined ? { valuation_source: req.valuation_source } : {}),
+        ...(req.valuation_at !== undefined ? { valuation_at: req.valuation_at } : {}),
+        ...(req.clear_stale_days ? { stale_after_days: null } : req.stale_after_days !== undefined ? { stale_after_days: req.stale_after_days } : {}),
+        ...(req.clear_goal_id ? { goal_id: null } : req.goal_id !== undefined ? { goal_id: req.goal_id } : {}),
+        ...(req.note !== undefined ? { note: req.note } : {}),
+        currency: cur,
+        market_value_minor: cnyVal,
+        ...(cur !== "CNY" ? { original_value_minor: origVal, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : { original_value_minor: undefined, fx_rate_num: undefined, fx_rate_den: undefined }),
+        valuation_status: cur !== "CNY" && !fx ? "unavailable" : "observed",
+      };
+      bs.assets = bs.assets.map((a) => (a.asset_id === req.asset_id ? updated : a));
+      recomputePreviewBalance(dataset);
+      const res: AssetWriteResult = {
+        asset: updated,
+        audit_id: `aud_ast_${seq}`,
+        change_id: `chg_ast_${seq}`,
+      };
+      return res;
+    },
+    "BalanceSheet.ArchiveAsset": ([assetId]) => {
+      const bs = balanceState[dataset].screen;
+      const targetId = String(assetId);
+      const existing = bs.assets.find((a) => a.asset_id === targetId);
+      if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到资产 ${targetId}`);
+      bs.assets = bs.assets.filter((a) => a.asset_id !== targetId);
+      recomputePreviewBalance(dataset);
+      const seq = ++previewSeq;
+      return {
+        asset: existing,
+        audit_id: `aud_ast_arch_${seq}`,
+        change_id: `chg_ast_arch_${seq}`,
+      } satisfies AssetWriteResult;
+    },
+    "BalanceSheet.CreateLiability": ([rawReq]) => {
+      const req = rawReq as LiabilityCreateRequest;
+      const bs = balanceState[dataset].screen;
+      const seq = ++previewSeq;
+      const linkStatus = req.link_status || "manual";
+      const cur = (req.currency || "CNY").toUpperCase();
+      const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
+      const rawOrig =
+        linkStatus === "unlinked"
+          ? null
+          : req.principal_minor ??
+            req.balance_minor ??
+            (req.billed_minor != null || req.unbilled_minor != null
+              ? (req.billed_minor ?? 0) + (req.unbilled_known !== false ? req.unbilled_minor ?? 0 : 0)
+              : null);
+      const cnyBal =
+        rawOrig == null
+          ? null
+          : cur === "CNY"
+            ? rawOrig
+            : fx
+              ? convertMinorBigInt(rawOrig, cur, "CNY", fx.rate_num, fx.rate_den)
+              : null;
+      const liab: Liability = {
+        liability_id: `lia_prev_${seq}`,
+        name: req.name.trim(),
+        type: req.type,
+        link_status: linkStatus,
+        balance_minor: cnyBal,
+        billed_minor: linkStatus === "unlinked" ? null : req.billed_minor ?? null,
+        unbilled_minor: linkStatus === "unlinked" || req.unbilled_known === false ? null : req.unbilled_minor ?? null,
+        unbilled_known: linkStatus === "unlinked" ? false : req.unbilled_known ?? false,
+        short_term_minor: linkStatus === "unlinked" ? null : req.short_term_minor ?? cnyBal,
+        annual_rate: req.annual_rate_bps != null ? req.annual_rate_bps / 10000 : req.annual_rate ?? null,
+        apr: req.apr_bps != null ? req.apr_bps / 10000 : req.apr ?? null,
+        installment: req.installment ?? null,
+        due_on: req.due_on ?? null,
+        note: req.note ?? "",
+        currency: cur,
+        ...(rawOrig != null && cur !== "CNY" ? { original_balance_minor: rawOrig, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : {}),
+      };
+      bs.liabilities = [...bs.liabilities, liab];
+      recomputePreviewBalance(dataset);
+      return {
+        liability: liab,
+        audit_id: `aud_lia_${seq}`,
+        change_id: `chg_lia_${seq}`,
+      } satisfies LiabilityWriteResult;
+    },
+    "BalanceSheet.UpdateLiability": ([rawReq]) => {
+      const req = rawReq as LiabilityUpdateRequest;
+      const bs = balanceState[dataset].screen;
+      const existing = bs.liabilities.find((l) => l.liability_id === req.liability_id);
+      if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到负债 ${req.liability_id}`);
+      const seq = ++previewSeq;
+      const linkStatus = req.link_status ?? existing.link_status;
+      const cur = (req.currency ?? existing.currency ?? "CNY").toUpperCase();
+      const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
+      const billed = linkStatus === "unlinked" ? null : req.billed_minor !== undefined ? req.billed_minor : existing.billed_minor;
+      const unbilledKnown = linkStatus === "unlinked" ? false : req.unbilled_known !== undefined ? req.unbilled_known : existing.unbilled_known;
+      const unbilled = linkStatus === "unlinked" || !unbilledKnown ? null : req.unbilled_minor !== undefined ? req.unbilled_minor : existing.unbilled_minor;
+      const rawOrig =
+        linkStatus === "unlinked"
+          ? null
+          : req.principal_minor ??
+            req.balance_minor ??
+            (billed != null || unbilled != null ? (billed ?? 0) + (unbilled ?? 0) : existing.original_balance_minor ?? existing.balance_minor);
+      const cnyBal =
+        rawOrig == null
+          ? null
+          : cur === "CNY"
+            ? rawOrig
+            : fx
+              ? convertMinorBigInt(rawOrig, cur, "CNY", fx.rate_num, fx.rate_den)
+              : null;
+      const updated: Liability = {
+        ...existing,
+        ...(req.name !== undefined ? { name: req.name.trim() } : {}),
+        ...(req.type !== undefined ? { type: req.type } : {}),
+        link_status: linkStatus,
+        currency: cur,
+        balance_minor: cnyBal,
+        billed_minor: billed,
+        unbilled_minor: unbilled,
+        unbilled_known: unbilledKnown,
+        short_term_minor: linkStatus === "unlinked" ? null : req.short_term_minor ?? existing.short_term_minor,
+        ...(req.annual_rate_bps != null ? { annual_rate: req.annual_rate_bps / 10000 } : {}),
+        ...(req.apr_bps != null ? { apr: req.apr_bps / 10000 } : {}),
+        ...(req.clear_due_on ? { due_on: null } : req.due_on !== undefined ? { due_on: req.due_on } : {}),
+        ...(req.note !== undefined ? { note: req.note } : {}),
+        ...(rawOrig != null && cur !== "CNY" ? { original_balance_minor: rawOrig, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : {}),
+      };
+      bs.liabilities = bs.liabilities.map((l) => (l.liability_id === req.liability_id ? updated : l));
+      recomputePreviewBalance(dataset);
+      return {
+        liability: updated,
+        audit_id: `aud_lia_${seq}`,
+        change_id: `chg_lia_${seq}`,
+      } satisfies LiabilityWriteResult;
+    },
+    "BalanceSheet.ArchiveLiability": ([liabilityId]) => {
+      const bs = balanceState[dataset].screen;
+      const targetId = String(liabilityId);
+      const existing = bs.liabilities.find((l) => l.liability_id === targetId);
+      if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到负债 ${targetId}`);
+      bs.liabilities = bs.liabilities.filter((l) => l.liability_id !== targetId);
+      recomputePreviewBalance(dataset);
+      const seq = ++previewSeq;
+      return {
+        liability: existing,
+        audit_id: `aud_lia_arch_${seq}`,
+        change_id: `chg_lia_arch_${seq}`,
+      } satisfies LiabilityWriteResult;
     },
     "Ventures.ListMonthlyOutputs": ([ventureId]) => {
       return ventureState[dataset].outputs[String(ventureId)] ?? [];
