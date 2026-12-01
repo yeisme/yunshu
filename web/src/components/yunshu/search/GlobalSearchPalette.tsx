@@ -23,10 +23,12 @@ import {
   Ledger,
   Planner,
   Ventures as VenturesApi,
+  type EntityMemo,
   type EntryRow,
   type Goal,
   type QuickCaptureDraft,
 } from "@/mygo";
+import { searchEntityMemos } from "@/components/yunshu/evidence";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -208,7 +210,23 @@ function QuickActionGlyph({ kind }: { kind: QuickActionSpec["icon"] }) {
   );
 }
 
-function SearchPreviewPanel({ item }: { item: SearchItem | null }) {
+function memoEntityRoute(memo: EntityMemo): { route: string; label: string; settingsAnchor?: string } {
+  switch (memo.entity_type) {
+    case "goal":
+      return { route: "/goals", label: "目标" };
+    case "asset":
+    case "liability":
+      return { route: "/balance", label: "资产负债" };
+    case "account":
+      return { route: "/settings", label: "账户", settingsAnchor: "settings-accounts" };
+    case "reimbursement":
+      return { route: "/ledger", label: "报销单" };
+    default:
+      return { route: "/ledger", label: "账目" };
+  }
+}
+
+function SearchPreviewPanel({ item, memo }: { item: SearchItem | null; memo?: EntityMemo | null }) {
   if (!item) {
     return (
       <div
@@ -230,7 +248,15 @@ function SearchPreviewPanel({ item }: { item: SearchItem | null }) {
   }
 
   const rows: Array<{ label: string; value: string }> = [];
-  if (item.kind === "entry" && item.entry) {
+  if (memo) {
+    const meta = memoEntityRoute(memo);
+    rows.push({ label: "关联对象", value: meta.label });
+    if (memo.tags.length > 0) rows.push({ label: "标签", value: memo.tags.map((t) => `#${t}`).join(" ") });
+    if (memo.order_no) rows.push({ label: "订单号", value: memo.order_no });
+    if (memo.warranty_until) rows.push({ label: "质保到期", value: memo.warranty_until });
+    if (memo.companion) rows.push({ label: "同行人", value: memo.companion });
+    if (memo.location) rows.push({ label: "地点", value: memo.location });
+  } else if (item.kind === "entry" && item.entry) {
     rows.push({ label: "日期", value: item.entry.business_date });
     rows.push({ label: "分类", value: item.entry.category_name || "未归类" });
     rows.push({ label: "账户", value: item.entry.account_name || "—" });
@@ -328,6 +354,27 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const [quickDraft, setQuickDraft] = useState<QuickCaptureDraft | null>(null);
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
+  const [memoMatches, setMemoMatches] = useState<EntityMemo[]>([]);
+
+  useEffect(() => {
+    const raw = debouncedQuery.trim();
+    const memoQuery = raw.startsWith("#") ? raw.slice(1).trim() : raw;
+    if (!open || !memoQuery || raw.startsWith(">")) {
+      setMemoMatches([]);
+      return;
+    }
+    let cancelled = false;
+    searchEntityMemos(memoQuery, dataset)
+      .then((res) => {
+        if (!cancelled) setMemoMatches(res.slice(0, 8));
+      })
+      .catch(() => {
+        if (!cancelled) setMemoMatches([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [open, debouncedQuery, dataset]);
 
   useEffect(() => {
     const q = debouncedQuery.trim();
@@ -544,14 +591,54 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const effectiveScope: SearchScope = queryPred.scopePrefix ?? scope;
   const showFilteredView = hasQuery || scope !== "all";
 
+  const memoEntries = useMemo(() => {
+    const entryMap = new Map(entries.map((e) => [e.entry_id, e]));
+    return memoMatches.map((memo) => {
+      const linkedEntry = memo.entity_type === "entry" ? entryMap.get(memo.entity_id) : undefined;
+      const meta = memoEntityRoute(memo);
+      const tagSummary = memo.tags.map((t) => `#${t}`).join(" ");
+      const detailParts = [
+        tagSummary || null,
+        memo.order_no ? `订单 ${memo.order_no}` : null,
+        memo.companion ? `同行 ${memo.companion}` : null,
+        memo.location ? `地点 ${memo.location}` : null,
+        memo.vision_story || memo.memo_markdown || null,
+      ].filter(Boolean);
+      const item: SearchItem = {
+        id: `memo:${memo.entity_type}:${memo.entity_id}`,
+        kind: linkedEntry ? "entry" : memo.entity_type === "goal" ? "goal" : memo.entity_type === "account" ? "account" : "entry",
+        title: linkedEntry?.merchant_name?.trim() || (memo.order_no ? `订单 ${memo.order_no}` : `${meta.label}备注`),
+        subtitle: detailParts.join(" · ") || `${meta.label} · ${memo.entity_id}`,
+        keywords: "",
+        route: meta.route,
+        settingsAnchor: meta.settingsAnchor,
+        merchantName: linkedEntry?.merchant_name,
+        categoryId: linkedEntry?.category_id,
+        entry: linkedEntry,
+        statusLabel: `${meta.label}备注`,
+        statusTone: "info",
+      };
+      return { item, memo };
+    });
+  }, [memoMatches, entries]);
+
+  const memoByItemId = useMemo(
+    () => new Map(memoEntries.map((m) => [m.item.id, m.memo])),
+    [memoEntries],
+  );
+  const memoItemById = useMemo(
+    () => new Map(memoEntries.map((m) => [m.item.id, m.item])),
+    [memoEntries],
+  );
+
   const groupedResults = useMemo(
     () => (showFilteredView ? searchGroupedItems(allItems, debouncedQuery, { scope }) : []),
     [allItems, debouncedQuery, scope, showFilteredView],
   );
 
   const totalFound = useMemo(
-    () => groupedResults.reduce((sum, g) => sum + g.totalMatches, 0),
-    [groupedResults],
+    () => groupedResults.reduce((sum, g) => sum + g.totalMatches, 0) + memoEntries.length,
+    [groupedResults, memoEntries.length],
   );
 
   const navigateTo = useCallback(
@@ -692,14 +779,19 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const previewItem = useMemo<SearchItem | null>(() => {
     if (activeValue) {
       const cleanId = activeValue.startsWith("recent:") ? activeValue.slice(7) : activeValue;
-      const hit = itemById.get(cleanId);
+      const hit = itemById.get(cleanId) ?? memoItemById.get(cleanId);
       if (hit) return hit;
     }
     if (showFilteredView) {
-      return groupedResults[0]?.items[0] ?? null;
+      return groupedResults[0]?.items[0] ?? memoEntries[0]?.item ?? null;
     }
     return pageItems[0] ?? null;
-  }, [activeValue, itemById, showFilteredView, groupedResults, pageItems]);
+  }, [activeValue, itemById, memoItemById, showFilteredView, groupedResults, memoEntries, pageItems]);
+
+  const previewMemo = useMemo<EntityMemo | null>(
+    () => (previewItem ? memoByItemId.get(previewItem.id) ?? null : null),
+    [previewItem, memoByItemId],
+  );
 
   return (
     <>
@@ -962,7 +1054,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 )}
 
                 {/* 2. 有搜索词或选定作用域：分组展示 */}
-                {showFilteredView && !isLoading && groupedResults.length > 0 && (
+                {showFilteredView && !isLoading && (groupedResults.length > 0 || memoEntries.length > 0) && (
                   <>
                     {groupedResults.map((group, groupIdx) => (
                       <div key={group.kind}>
@@ -1008,11 +1100,40 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                         </CommandGroup>
                       </div>
                     ))}
+
+                    {memoEntries.length > 0 && (
+                      <div>
+                        {groupedResults.length > 0 && <CommandSeparator />}
+                        <CommandGroup
+                          heading={`标签与结构化备注（${memoEntries.length}）`}
+                          data-testid="search-group-memos"
+                        >
+                          {memoEntries.map(({ item }) => (
+                            <CommandItem
+                              key={item.id}
+                              value={item.id}
+                              onSelect={() => handleSelectItem(item)}
+                              className="min-h-11 gap-2.5"
+                              data-testid={`search-item-${item.id}`}
+                            >
+                              <ItemGlyph item={item} />
+                              <div className="flex min-w-0 flex-1 flex-col">
+                                <span className="truncate text-sm font-medium">{item.title}</span>
+                                <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
+                              </div>
+                              {item.statusLabel ? (
+                                <span className="shrink-0 text-[11px] text-info-text">{item.statusLabel}</span>
+                              ) : null}
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </div>
+                    )}
                   </>
                 )}
 
                 {/* 3. 空结果 + 建议 */}
-                {showFilteredView && !isLoading && !quickDraft && groupedResults.length === 0 && (
+                {showFilteredView && !isLoading && !quickDraft && groupedResults.length === 0 && memoEntries.length === 0 && (
                   <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
                     <div className="flex flex-col gap-1">
                       <p className="text-sm font-medium text-foreground">
@@ -1043,7 +1164,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 )}
               </CommandList>
 
-              <SearchPreviewPanel item={previewItem} />
+              <SearchPreviewPanel item={previewItem} memo={previewMemo} />
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">

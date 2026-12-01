@@ -26,13 +26,20 @@ import {
   GOAL_VISION_PRESETS,
   GoalVisionError,
   addInspirationPhoto,
+  addRealGoalGalleryPhoto,
+  clearRealGoalCoverPhoto,
   compressImageToDataUrl,
   extractImageFile,
   loadGoalVision,
+  readCachedRealGoalVision,
+  rehydrateRealGoalVision,
   removeInspirationPhoto,
+  removeRealGoalGalleryPhoto,
   resolveGoalCover,
+  saveRealGoalCoverPhoto,
   subscribeGoalVision,
   suggestGoalVisionPreset,
+  syncRealGoalMemoFields,
   updateGoalVision,
   type GoalVision,
   type GoalVisionPhoto,
@@ -53,16 +60,23 @@ import { cn } from "@/lib/utils";
 /* ─────────────────────────── React Hook ─────────────────────────── */
 
 export function useGoalVision(dataset: string | null | undefined, goalId: string): GoalVision {
-  const [vision, setVision] = useState<GoalVision>(() => loadGoalVision(dataset, goalId));
+  const isReal = dataset === "real";
+  const [vision, setVision] = useState<GoalVision>(() =>
+    isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId),
+  );
 
   useEffect(() => {
-    setVision(loadGoalVision(dataset, goalId));
-    return subscribeGoalVision((ds, id) => {
+    setVision(isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId));
+    const unsub = subscribeGoalVision((ds, id) => {
       if (ds === (dataset || "default") && id === goalId) {
-        setVision(loadGoalVision(dataset, goalId));
+        setVision(isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId));
       }
     });
-  }, [dataset, goalId]);
+    if (isReal && goalId) {
+      void rehydrateRealGoalVision(goalId);
+    }
+    return unsub;
+  }, [dataset, goalId, isReal]);
 
   return vision;
 }
@@ -199,42 +213,70 @@ function GoalVisionDialog({
   );
   const gallery = vision.gallery ?? [];
 
+  const isReal = dataset === "real";
+
   const commitMotto = useCallback(
-    (nextMotto: string) => {
+    async (nextMotto: string) => {
       const cleaned = nextMotto.replace(/\s+/g, " ").trim();
       if (cleaned === (vision.motto ?? "")) return;
       try {
-        updateGoalVision(dataset, goalId, { motto: cleaned || undefined });
+        if (isReal) {
+          setBusy(true);
+          await syncRealGoalMemoFields(goalId, { motto: cleaned || null });
+          await rehydrateRealGoalVision(goalId);
+        } else {
+          updateGoalVision(dataset, goalId, { motto: cleaned || undefined });
+        }
         setErrorMsg(null);
         setMottoSavedHint(true);
       } catch (err) {
         setErrorMsg(formatVisionError(err));
+      } finally {
+        if (isReal) setBusy(false);
       }
     },
-    [dataset, goalId, vision.motto],
+    [dataset, goalId, isReal, vision.motto],
   );
 
-  const handleSelectPreset = (presetId: GoalVisionPresetId) => {
+  const handleSelectPreset = async (presetId: GoalVisionPresetId) => {
     try {
       setErrorMsg(null);
-      updateGoalVision(dataset, goalId, {
-        coverPresetId: presetId,
-        customCoverDataUrl: undefined,
-      });
+      if (isReal) {
+        setBusy(true);
+        await clearRealGoalCoverPhoto(goalId);
+        await syncRealGoalMemoFields(goalId, { coverPresetId: presetId });
+        await rehydrateRealGoalVision(goalId);
+      } else {
+        updateGoalVision(dataset, goalId, {
+          coverPresetId: presetId,
+          customCoverDataUrl: undefined,
+        });
+      }
     } catch (err) {
       setErrorMsg(formatVisionError(err));
+    } finally {
+      if (isReal) setBusy(false);
     }
   };
 
-  const handleResetToSuggested = () => {
+  const handleResetToSuggested = async () => {
     try {
       setErrorMsg(null);
-      updateGoalVision(dataset, goalId, {
-        coverPresetId: undefined,
-        customCoverDataUrl: undefined,
-      });
+      if (isReal) {
+        setBusy(true);
+        await clearRealGoalCoverPhoto(goalId);
+        await syncRealGoalMemoFields(goalId, { coverPresetId: null });
+        await rehydrateRealGoalVision(goalId);
+      } else {
+        updateGoalVision(dataset, goalId, {
+          coverPresetId: undefined,
+          customCoverDataUrl: undefined,
+        });
+      }
     } catch (err) {
       setErrorMsg(formatVisionError(err));
+    } finally {
+      if (isReal) setBusy(false);
     }
   };
 
@@ -247,7 +289,17 @@ function GoalVisionDialog({
           maxEdge: target === "cover" ? 1600 : 1280,
           quality: 0.82,
         });
-        if (target === "cover") {
+        if (isReal) {
+          if (target === "cover") {
+            await saveRealGoalCoverPhoto(goalId, dataUrl);
+          } else {
+            await addRealGoalGalleryPhoto(goalId, {
+              dataUrl,
+              note: galleryNote.trim() || undefined,
+            });
+            setGalleryNote("");
+          }
+        } else if (target === "cover") {
           updateGoalVision(dataset, goalId, {
             customCoverDataUrl: dataUrl,
             coverPresetId: undefined,
@@ -265,7 +317,7 @@ function GoalVisionDialog({
         setBusy(false);
       }
     },
-    [dataset, goalId, galleryNote],
+    [dataset, goalId, galleryNote, isReal],
   );
 
   const handlePaste = (e: ClipboardEvent<HTMLDivElement>) => {
@@ -286,26 +338,40 @@ function GoalVisionDialog({
     void ingestFile(file, pasteTarget);
   };
 
-  const handleUseGalleryAsCover = (photo: GoalVisionPhoto) => {
+  const handleUseGalleryAsCover = async (photo: GoalVisionPhoto) => {
     try {
       setErrorMsg(null);
-      updateGoalVision(dataset, goalId, {
-        customCoverDataUrl: photo.dataUrl,
-        coverPresetId: undefined,
-      });
+      if (isReal) {
+        setBusy(true);
+        await saveRealGoalCoverPhoto(goalId, photo.dataUrl);
+      } else {
+        updateGoalVision(dataset, goalId, {
+          customCoverDataUrl: photo.dataUrl,
+          coverPresetId: undefined,
+        });
+      }
       setLightboxPhoto(null);
     } catch (err) {
       setErrorMsg(formatVisionError(err));
+    } finally {
+      if (isReal) setBusy(false);
     }
   };
 
-  const handleRemovePhoto = (photoId: string) => {
+  const handleRemovePhoto = async (photoId: string) => {
     try {
       setErrorMsg(null);
-      removeInspirationPhoto(dataset, goalId, photoId);
+      if (isReal) {
+        setBusy(true);
+        await removeRealGoalGalleryPhoto(goalId, photoId);
+      } else {
+        removeInspirationPhoto(dataset, goalId, photoId);
+      }
       if (lightboxPhoto?.id === photoId) setLightboxPhoto(null);
     } catch (err) {
       setErrorMsg(formatVisionError(err));
+    } finally {
+      if (isReal) setBusy(false);
     }
   };
 

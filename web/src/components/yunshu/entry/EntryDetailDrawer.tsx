@@ -23,6 +23,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import type {
+  AttachmentItem,
   EntryRow,
   EntrySettlement,
   EntrySettlementWriteResult,
@@ -53,6 +54,12 @@ import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EntryVentureSection } from "@/components/yunshu/VentureAttributionControl";
+import {
+  EntityMemoEditor,
+  EvidenceGallery,
+  EvidencePasteDropzone,
+  listEntityEvidence,
+} from "@/components/yunshu/evidence";
 import {
   CategorySharePanel,
   CollapsibleSourceDisclosure,
@@ -156,6 +163,8 @@ export function EntryDetailDrawer({
   const [settlementDialogOpen, setSettlementDialogOpen] = useState(false);
   const [settlements, setSettlements] = useState<EntrySettlement[]>([]);
   const [settlementReloadTick, setSettlementReloadTick] = useState(0);
+  const [attachments, setAttachments] = useState<AttachmentItem[]>([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
 
   // 始终读取 allRows 中最新版本的该笔记录，确保抽屉内确认/改分类后界面立即同步
   const liveRow = useMemo(() => {
@@ -170,6 +179,33 @@ export function EntryDetailDrawer({
   }, [liveRow?.entry_id]);
 
   const isForeignCurrency = Boolean(liveRow && (liveRow.currency || "CNY").toUpperCase() !== "CNY");
+
+  useEffect(() => {
+    if (!liveRow) {
+      setAttachments([]);
+      setAttachmentsLoading(false);
+      return;
+    }
+    let alive = true;
+    setAttachmentsLoading(true);
+    listEntityEvidence("entry", liveRow.entry_id, info?.dataset).then(
+      (list) => {
+        if (alive) {
+          setAttachments(list);
+          setAttachmentsLoading(false);
+        }
+      },
+      () => {
+        if (alive) {
+          setAttachments([]);
+          setAttachmentsLoading(false);
+        }
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [liveRow?.entry_id, info?.dataset]);
 
   useEffect(() => {
     if (!liveRow || !isForeignCurrency) {
@@ -697,6 +733,47 @@ export function EntryDetailDrawer({
               <span className="leading-5 text-foreground">{previewMeta.note}</span>
             </div>
           )}
+
+          {/* 3.8 凭证截图仓库与结构化备注 */}
+          <section
+            aria-label="凭证截图与结构化备注"
+            data-testid="entry-detail-evidence-section"
+            className="flex flex-col gap-3"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-foreground">
+                凭证截图与发票（{attachments.length}）
+              </h3>
+              <span className="text-[11px] text-muted-foreground">
+                点击缩略图放大核验
+              </span>
+            </div>
+            <EvidenceGallery
+              items={attachments}
+              loading={attachmentsLoading}
+              dataset={info?.dataset}
+              compact
+              onRemoved={(removed) =>
+                setAttachments((prev) => prev.filter((item) => item.link_id !== removed.link_id))
+              }
+            />
+            {!isVoided && (
+              <EvidencePasteDropzone
+                entityType="entry"
+                entityID={liveRow.entry_id}
+                dataset={info?.dataset}
+                listenWindowPaste={Boolean(liveRow)}
+                compact
+                onAttached={(item) => setAttachments((prev) => [...prev, item])}
+              />
+            )}
+            <EntityMemoEditor
+              entityType="entry"
+              entityID={liveRow.entry_id}
+              dataset={info?.dataset}
+              compact
+            />
+          </section>
 
           {/* 4. 事实核对信号 */}
           <SidebarSignalList signals={analytics.signals} />
