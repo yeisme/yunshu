@@ -84,8 +84,13 @@ interface FeedbackBanner {
   refreshable?: boolean;
 }
 
+export interface LedgerPageProps {
+  initialAccountId?: string;
+  onConsumeInitialAccount?: () => void;
+}
+
 /** 账本：支持记一笔、行内编辑/作废与待确认队列批量操作，全部经由 internal/app 写接口。 */
-export default function LedgerPage() {
+export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }: LedgerPageProps = {}) {
   const { info, version } = useWorkspace();
   const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
@@ -114,8 +119,15 @@ export default function LedgerPage() {
   const [batchProgress, setBatchProgress] = useState("");
   const [dailyWindowDays, setDailyWindowDays] = useState<14 | 30 | 90>(30);
   const [selectedChartDate, setSelectedChartDate] = useState<string | null>(null);
-  const [selectedAccountId, setSelectedAccountId] = useState<string>("");
+  const [selectedAccountId, setSelectedAccountId] = useState<string>(() => initialAccountId ?? "");
   const { items: allAccounts } = useAccounts(info?.dataset, version);
+
+  useEffect(() => {
+    if (!initialAccountId) return;
+    setSelectedAccountId(initialAccountId);
+    setLiveAnnouncement("已按所选账户筛选账本流水");
+    onConsumeInitialAccount?.();
+  }, [initialAccountId, onConsumeInitialAccount]);
 
   const pendingSectionRef = useRef<HTMLDivElement | null>(null);
   const batchConfirmKeyRef = useRef<{ sig: string; key: string } | null>(null);
@@ -1107,6 +1119,18 @@ export default function LedgerPage() {
                 data-testid="ledger-clear-chart-date-filter"
               >
                 已筛选 {selectedChartDate}（{tableRows.length} 笔）
+                <X className="size-3" aria-hidden="true" />
+              </Button>
+            )}
+            {selectedAccountObj && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setSelectedAccountId("")}
+                data-testid="ledger-clear-account-filter"
+              >
+                账户：{selectedAccountObj.name}（{tableRows.length} 笔）
                 <X className="size-3" aria-hidden="true" />
               </Button>
             )}
