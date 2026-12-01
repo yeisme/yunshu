@@ -57,9 +57,36 @@ import {
   isEmptyGoalVision,
   loadGoalVision,
   normalizeGoalVision,
+  readCachedRealGoalVision,
+  rehydrateRealGoalVision,
   saveGoalVision,
+  syncFullRealGoalVision,
   type GoalVision,
 } from "@/lib/goal-vision-presets";
+
+export interface GoalVisionPersistDeps {
+  syncReal?: (goalId: string, vision: GoalVision) => Promise<GoalVision>;
+  saveLocal?: (dataset: string | null | undefined, goalId: string, vision: GoalVision) => GoalVision;
+}
+
+/**
+ * 持久化目标愿景封面与宣言：
+ * - 真实账本（dataset === "real"）必须 await SQLite 仓库同步，失败向上抛出以便表单提示用户；
+ * - 演示模式仅写入本地 localStorage 镜像。
+ */
+export async function persistGoalVision(
+  dataset: string | null | undefined,
+  goalId: string,
+  vision: GoalVision,
+  deps?: GoalVisionPersistDeps,
+): Promise<GoalVision> {
+  if (dataset === "real") {
+    const syncReal = deps?.syncReal ?? syncFullRealGoalVision;
+    return await syncReal(goalId, vision);
+  }
+  const saveLocal = deps?.saveLocal ?? saveGoalVision;
+  return saveLocal(dataset, goalId, vision);
+}
 
 export interface GoalFormDialogProps {
   mode: "create" | "edit";
@@ -128,6 +155,7 @@ export function GoalFormDialog({
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const busyRef = useRef(false);
+  const visionTouchedRef = useRef(false);
   const idempotencyKeyRef = useRef("");
 
   const [name, setName] = useState("");
@@ -171,6 +199,7 @@ export function GoalFormDialog({
       setApiError(null);
       setBusy(false);
       busyRef.current = false;
+      visionTouchedRef.current = false;
 
       if (mode === "edit" && goal) {
         const nextStatus = (
@@ -199,9 +228,21 @@ export function GoalFormDialog({
         setStatus(snap.status);
         setReason("");
         setBaseline(snap);
-        const loadedVision = loadGoalVision(info?.dataset, goal.goal_id);
+        const loadedVision =
+          info?.dataset === "real" ? readCachedRealGoalVision(goal.goal_id) : loadGoalVision(info?.dataset, goal.goal_id);
         setDraftVision(loadedVision);
         setBaselineVision(loadedVision);
+        if (info?.dataset === "real") {
+          let active = true;
+          void rehydrateRealGoalVision(goal.goal_id).then((hydrated) => {
+            if (!active || visionTouchedRef.current) return;
+            setDraftVision(hydrated);
+            setBaselineVision(hydrated);
+          });
+          return () => {
+            active = false;
+          };
+        }
       } else {
         const suggestedRank = String(nextAvailableRank(existingGoals));
         const snap: FormBaseline = {
@@ -415,7 +456,7 @@ export function GoalFormDialog({
         };
         const res = await createGoal(req, { dataset: info?.dataset, allSnapshots: existingGoals });
         if (!isEmptyGoalVision(normalizedDraftVision)) {
-          saveGoalVision(info?.dataset, res.goal.goal_id, normalizedDraftVision);
+          await persistGoalVision(info?.dataset, res.goal.goal_id, normalizedDraftVision);
         }
         const amtLabel = res.goal.target_amount_minor != null ? money(res.goal.target_amount_minor, res.goal.currency) : "金额未知（—）";
         onSuccess(
@@ -425,7 +466,7 @@ export function GoalFormDialog({
         onClose();
       } else if (goal) {
         if (diffs.length === 0 && visionDirty) {
-          saveGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
+          await persistGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
           onVisionUpdated?.(`已更新目标「${goal.name}」的愿景封面与宣言`);
           onClose();
           return;
@@ -457,7 +498,7 @@ export function GoalFormDialog({
           allSnapshots: existingGoals,
         });
         if (visionDirty) {
-          saveGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
+          await persistGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
         }
         onSuccess(
           res,
@@ -850,6 +891,7 @@ export function GoalFormDialog({
               value={draftVision}
               disabled={busy}
               onChange={(next) => {
+                visionTouchedRef.current = true;
                 setDraftVision(next);
                 if (fieldErrors.general) {
                   setFieldErrors((p) => ({ ...p, general: undefined }));

@@ -1,6 +1,10 @@
 export { GoalFormDialog, type GoalFormDialogProps } from "./GoalFormDialog";
 export { GoalArchiveDialog, type GoalArchiveDialogProps } from "./GoalArchiveDialog";
 export {
+  PlanningBaselineDialog,
+  type PlanningBaselineDialogProps,
+} from "./PlanningBaselineDialog";
+export {
   GOAL_ARCHIVE_OPTIONS,
   GOAL_STATUS_LABEL,
   archiveGoal,
