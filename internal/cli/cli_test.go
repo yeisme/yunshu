@@ -5,6 +5,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -466,5 +467,68 @@ func TestExitCodeMappingSpecSection4(t *testing.T) {
 		if got := cli.ExitCodeForError(tc.err); got != tc.want {
 			t.Fatalf("ExitCodeForError(%v) = %d, want %d", tc.err, got, tc.want)
 		}
+	}
+}
+
+func TestVersionAlignedAndYUNSHUDBEnvPrecedence(t *testing.T) {
+	if cli.Version != "0.3.1" {
+		t.Fatalf("cli.Version = %q, want 0.3.1", cli.Version)
+	}
+
+	// DefaultDBPath honors YUNSHU_DB when set, and falls back when unset/blank.
+	t.Setenv("YUNSHU_DB", "")
+	fallbackPath, err := cli.DefaultDBPath()
+	if err != nil || !strings.HasSuffix(fallbackPath, filepath.Join("Yunshu", "yunshu.db")) {
+		t.Fatalf("DefaultDBPath() fallback = %q, err=%v", fallbackPath, err)
+	}
+
+	envDB := filepath.Join(t.TempDir(), "env-yunshu.db")
+	flagDB := filepath.Join(t.TempDir(), "flag-yunshu.db")
+	t.Setenv("YUNSHU_DB", envDB)
+
+	gotDefault, err := cli.DefaultDBPath()
+	if err != nil || gotDefault != envDB {
+		t.Fatalf("DefaultDBPath() with YUNSHU_DB = %q, want %q (err=%v)", gotDefault, envDB, err)
+	}
+
+	// 1. Without --db, Run uses YUNSHU_DB.
+	var out, errBuf bytes.Buffer
+	code := cli.Run(context.Background(), []string{"ledger", "add", "--amount", "10.00", "--date", "2026-11-24", "--merchant", "EnvDB", "--yes"}, cli.Options{
+		Stdout: &out,
+		Stderr: &errBuf,
+		Clock:  func() time.Time { return fixedTime },
+	})
+	if code != cli.ExitOK {
+		t.Fatalf("cli.Run with YUNSHU_DB failed (%d): %s", code, errBuf.String())
+	}
+	if _, err := os.Stat(envDB); err != nil {
+		t.Fatalf("expected YUNSHU_DB file created at %s: %v", envDB, err)
+	}
+
+	// 2. Explicit --db overrides YUNSHU_DB.
+	out.Reset()
+	errBuf.Reset()
+	code = cli.Run(context.Background(), []string{"--db", flagDB, "ledger", "add", "--amount", "20.00", "--date", "2026-11-24", "--merchant", "FlagDB", "--yes"}, cli.Options{
+		Stdout: &out,
+		Stderr: &errBuf,
+		Clock:  func() time.Time { return fixedTime },
+	})
+	if code != cli.ExitOK {
+		t.Fatalf("cli.Run with --db failed (%d): %s", code, errBuf.String())
+	}
+	if _, err := os.Stat(flagDB); err != nil {
+		t.Fatalf("expected --db file created at %s: %v", flagDB, err)
+	}
+
+	// 3. Version JSON reports 0.3.1.
+	out.Reset()
+	errBuf.Reset()
+	code = cli.Run(context.Background(), []string{"version", "--json"}, cli.Options{
+		Stdout: &out,
+		Stderr: &errBuf,
+		Clock:  func() time.Time { return fixedTime },
+	})
+	if code != cli.ExitOK || !strings.Contains(out.String(), `"version": "0.3.1"`) {
+		t.Fatalf("version --json = code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 }

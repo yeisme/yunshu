@@ -37,7 +37,7 @@ func TestOpenStoreEnablesWALAndSynchronousFullOnFileDB(t *testing.T) {
 	// Write a row, verify checkpointTruncate empties -wal cleanly.
 	importCSV(t, s, "date,amount,merchant,status\n2026-11-20,12.34,WAL测试,confirmed\n")
 	s.mu.Lock()
-	err = s.checkpointTruncate(context.Background())
+	err = s.checkpointTruncate(context.Background(), false)
 	s.mu.Unlock()
 	if err != nil {
 		t.Fatalf("checkpointTruncate: %v", err)
@@ -160,5 +160,80 @@ func TestWALBackupRestoreAndArchiveRoundtripLeavesNoStaleSidecars(t *testing.T) 
 	}
 	if n, err := reopened.CountEntries(); err != nil || n != 1 {
 		t.Fatalf("reopened entries = %d (%v), want 1", n, err)
+	}
+}
+
+func TestCheckpointTruncateStrictReturnsErrCheckpointBusy(t *testing.T) {
+	dir := t.TempDir()
+	dbPath := filepath.Join(dir, "wal-strict.db")
+	s, err := OpenStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+
+	importCSV(t, s, "date,amount,merchant,status\n2026-11-20,10.00,第一笔,confirmed\n")
+	m, err := s.Backup(filepath.Join(dir, "backups"))
+	if err != nil {
+		t.Fatalf("Backup: %v", err)
+	}
+	importCSV(t, s, "date,amount,merchant,status\n2026-11-21,20.00,第二笔,confirmed\n")
+
+	// Hold an open read transaction on a second connection so WAL frames written
+	// afterwards cannot be truncated while the reader holds an older WAL mark.
+	roDB, err := sql.Open("sqlite", sqliteFileURI(dbPath, "mode=ro&_pragma=busy_timeout(25)"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer roDB.Close()
+
+	roTx, err := roDB.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var cnt int
+	if err := roTx.QueryRow(`SELECT count(*) FROM ledger_entries`).Scan(&cnt); err != nil {
+		_ = roTx.Rollback()
+		t.Fatal(err)
+	}
+
+	// Write another entry after roTx started so WAL cannot truncate to zero.
+	importCSV(t, s, "date,amount,merchant,status\n2026-11-22,30.00,第三笔,confirmed\n")
+
+	s.mu.Lock()
+	strictErr := s.checkpointTruncate(context.Background(), true)
+	nonStrictErr := s.checkpointTruncate(context.Background(), false)
+	s.mu.Unlock()
+	if !errors.Is(strictErr, ErrCheckpointBusy) {
+		_ = roTx.Rollback()
+		t.Fatalf("strict checkpointTruncate err = %v, want ErrCheckpointBusy", strictErr)
+	}
+	if nonStrictErr != nil {
+		_ = roTx.Rollback()
+		t.Fatalf("non-strict checkpointTruncate err = %v, want nil", nonStrictErr)
+	}
+
+	// Restore uses strict=true and must fail with ErrCheckpointBusy without overwriting live DB.
+	restoreErr := s.Restore(m.Path)
+	if !errors.Is(restoreErr, ErrCheckpointBusy) {
+		_ = roTx.Rollback()
+		t.Fatalf("Restore while WAL busy err = %v, want ErrCheckpointBusy", restoreErr)
+	}
+	if n, err := s.CountEntries(); err != nil || n != 3 {
+		_ = roTx.Rollback()
+		t.Fatalf("live DB entries after rejected Restore = %d (err=%v), want 3", n, err)
+	}
+
+	// Once the external reader finishes, strict checkpoint and Restore succeed.
+	if err := roTx.Rollback(); err != nil {
+		t.Fatal(err)
+	}
+	_ = roDB.Close()
+
+	if err := s.Restore(m.Path); err != nil {
+		t.Fatalf("Restore after reader released: %v", err)
+	}
+	if n, err := s.CountEntries(); err != nil || n != 1 {
+		t.Fatalf("live DB entries after Restore = %d (err=%v), want 1", n, err)
 	}
 }

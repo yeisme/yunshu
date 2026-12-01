@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the yunshu CLI semantic version.
-const Version = "0.1.0"
+const Version = "0.3.1"
 
 // Fixed process exit codes from spec/agent-api.md §4.
 const (
@@ -48,9 +48,13 @@ type Options struct {
 	AppFactory func(dbPath string, clock func() time.Time) (*app.App, func() error, error)
 }
 
-// DefaultDBPath returns ~/Library/Application Support/Yunshu/yunshu.db on macOS
-// (matching the desktop app) or <UserConfigDir>/Yunshu/yunshu.db elsewhere.
+// DefaultDBPath honors YUNSHU_DB when set, otherwise falling back to
+// ~/Library/Application Support/Yunshu/yunshu.db on macOS (matching the desktop
+// app) or <UserConfigDir>/Yunshu/yunshu.db elsewhere.
 func DefaultDBPath() (string, error) {
+	if env := strings.TrimSpace(os.Getenv("YUNSHU_DB")); env != "" {
+		return env, nil
+	}
 	if dir, err := os.UserConfigDir(); err == nil && dir != "" {
 		return filepath.Join(dir, "Yunshu", "yunshu.db"), nil
 	}
