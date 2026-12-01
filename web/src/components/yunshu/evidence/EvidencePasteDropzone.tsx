@@ -23,6 +23,7 @@ import {
   attachEntityEvidence,
   DROPZONE_EVIDENCE_ROLES,
   EVIDENCE_ACCEPT_ATTR,
+  EVIDENCE_MAX_BYTES,
   evidenceRoleLabel,
   extractEvidenceFiles,
   fileToBase64,
@@ -32,6 +33,43 @@ import {
   type EvidenceMimeType,
   type EvidenceRole,
 } from "./evidence-service";
+
+const HEIC_EXT_RE = /\.(heic|heif)$/i;
+const HEIC_MIME_SET = new Set(["image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"]);
+
+export const EVIDENCE_DROPZONE_ACCEPT = `${EVIDENCE_ACCEPT_ATTR},.heic,.heif,image/heic,image/heif`;
+
+export function resolveHeicMimeType(file: { type?: string | null; name?: string | null }): string | null {
+  const rawMime = (file.type ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (HEIC_MIME_SET.has(rawMime)) {
+    return rawMime === "image/heif" || rawMime === "image/heif-sequence" ? "image/heif" : "image/heic";
+  }
+  const name = (file.name ?? "").trim();
+  if (HEIC_EXT_RE.test(name)) {
+    return /\.heif$/i.test(name) ? "image/heif" : "image/heic";
+  }
+  return null;
+}
+
+export function validateDropzoneEvidenceFile(file: {
+  size: number;
+  type?: string | null;
+  name?: string | null;
+}): { ok: true; mimeType: EvidenceMimeType; uploadMimeType: string } | { ok: false; error: string } {
+  const heicMime = resolveHeicMimeType(file);
+  if (heicMime) {
+    if (!Number.isFinite(file.size) || file.size <= 0) {
+      return { ok: false, error: "文件内容为空，无法上传" };
+    }
+    if (file.size > EVIDENCE_MAX_BYTES) {
+      return { ok: false, error: "文件超过 20 MiB 上限，请压缩后再试" };
+    }
+    return { ok: true, mimeType: "image/jpeg", uploadMimeType: heicMime };
+  }
+  const res = validateEvidenceFile(file);
+  if (!res.ok) return res;
+  return { ok: true, mimeType: res.mimeType, uploadMimeType: res.mimeType };
+}
 
 export interface QueuedEvidenceInput {
   file: File;
@@ -63,7 +101,7 @@ export interface EvidencePasteDropzoneProps {
 /**
  * 凭证上传与剪贴板粘贴区：
  * - 支持 ⌘V / Ctrl+V 剪贴板图片或 PDF 粘贴（聚焦区域及可选激活容器监听）
- * - 支持拖拽文件高亮与传统文件选择器（≤ 20 MiB，PNG/JPG/WebP/PDF）
+ * - 支持拖拽文件高亮与传统文件选择器（≤ 20 MiB，PNG/JPG/WebP/HEIC/HEIF/PDF）
  * - 支持可选凭证角色与一句话说明
  * - 状态与错误通过 aria-live 播报
  */
@@ -103,18 +141,21 @@ export function EvidencePasteDropzone({
       setErrorMessage(null);
       setStatusMessage(null);
 
-      const validated: QueuedEvidenceInput[] = [];
+      const validated: Array<{ queue: QueuedEvidenceInput; uploadMimeType: string }> = [];
       const errors: string[] = [];
       for (const file of rawFiles) {
-        const res = validateEvidenceFile(file);
+        const res = validateDropzoneEvidenceFile(file);
         if (!res.ok) {
           errors.push(`${file.name || "文件"}：${res.error}`);
         } else {
           validated.push({
-            file,
-            mimeType: res.mimeType,
-            role,
-            caption: caption.trim(),
+            queue: {
+              file,
+              mimeType: res.mimeType,
+              role,
+              caption: caption.trim(),
+            },
+            uploadMimeType: res.uploadMimeType,
           });
         }
       }
@@ -125,7 +166,7 @@ export function EvidencePasteDropzone({
       }
 
       if (isQueueMode && onQueueFiles) {
-        onQueueFiles(validated);
+        onQueueFiles(validated.map((v) => v.queue));
         setCaption("");
         setStatusMessage(
           errors.length > 0
@@ -146,15 +187,15 @@ export function EvidencePasteDropzone({
       try {
         for (let i = 0; i < validated.length; i += 1) {
           const entry = validated[i]!;
-          const dataBase64 = await fileToBase64(entry.file);
+          const dataBase64 = await fileToBase64(entry.queue.file);
           const item = await attachEntityEvidence(
             {
               entity_type: entityType,
               entity_id: entityID,
-              role: entry.role,
-              caption: entry.caption || undefined,
-              orig_filename: entry.file.name || undefined,
-              mime_type: entry.mimeType,
+              role: entry.queue.role,
+              caption: entry.queue.caption || undefined,
+              orig_filename: entry.queue.file.name || undefined,
+              mime_type: entry.uploadMimeType,
               data_base64: dataBase64,
             },
             dataset,
@@ -244,11 +285,11 @@ export function EvidencePasteDropzone({
         <div className="flex min-w-0 items-center gap-2 text-xs text-foreground">
           <Upload className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
           <span className="font-medium">
-            按 ⌘V 粘贴截图，或拖入 / 选择图片与 PDF（≤ 20 MiB）
+            按 ⌘V 粘贴截图，或拖入 / 选择 PNG · JPG · WebP · HEIC/HEIF · PDF（≤ 20 MiB）
           </span>
         </div>
         <span className="shrink-0 text-[11px] text-muted-foreground">
-          {realMode ? "自动清除 EXIF/GPS" : "演示内存预览"}
+          {realMode ? "自动清除 EXIF/GPS · macOS 自动将 HEIC 转为无 EXIF 的 JPEG" : "演示内存预览"}
         </span>
       </div>
 
@@ -304,7 +345,7 @@ export function EvidencePasteDropzone({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={EVIDENCE_ACCEPT_ATTR}
+            accept={EVIDENCE_DROPZONE_ACCEPT}
             disabled={disabled || busy}
             className="sr-only"
             data-testid={`${testId}-file-input`}
@@ -335,7 +376,7 @@ export function EvidencePasteDropzone({
             ref={fileInputRef}
             type="file"
             multiple
-            accept={EVIDENCE_ACCEPT_ATTR}
+            accept={EVIDENCE_DROPZONE_ACCEPT}
             disabled={disabled || busy}
             className="sr-only"
             data-testid={`${testId}-file-input`}
