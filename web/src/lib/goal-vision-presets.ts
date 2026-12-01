@@ -3,11 +3,14 @@
  *
  * 1. 六幅离线内置的编辑风插画封面：纯矢量 SVG，编码为 data:image/svg+xml，
  *    零网络 / 零 CDN，任意 DPI 都锐利。颜色只在本文件以 hsl() 定义（组件 TSX 内不出现色值）。
- * 2. 本地持久化适配层：localStorage（按数据集 + 目标隔离），接口与 Phase B 的 SQLite
- *    Attachments 后端对齐（见 GoalVisionRepository），切换实现时调用方无需改动。
+ * 2. 本地持久化适配层：演示模式继续使用 localStorage（按数据集 + 目标隔离）；
+ *    真实账本（dataset === "real"）接入 SQLite Attachments 仓库（role="vision_cover" / "vision_gallery"）
+ *    与 EntityMemo（vision_story / vision_preset 标签），并保留内存与 localStorage 镜像缓存以便即时首屏渲染。
  * 3. 图片压缩工具：粘贴 / 拖入 / 选择的照片在浏览器端等比缩放并转 WebP（不支持时回落 JPEG），
- *    让 data URL 足够小，能长期放在 localStorage 里。
+ *    让 data URL 足够小，能长期放在 localStorage 与附件库里。
  */
+
+import { Attachments, type AttachmentItem } from "@/mygo";
 
 /* ───────────────────────────── 类型 ───────────────────────────── */
 
@@ -771,18 +774,31 @@ export function saveGoalVision(
   dataset: string | null | undefined,
   goalId: string,
   vision: GoalVision,
-  storage: GoalVisionStorage = defaultStorage(),
+  storage?: GoalVisionStorage,
 ): GoalVision {
+  const targetStorage = storage ?? defaultStorage();
   const next = normalizeGoalVision(vision);
   const key = goalVisionKey(dataset, goalId);
   try {
-    if (isEmptyGoalVision(next)) storage.removeItem(key);
-    else storage.setItem(key, JSON.stringify(next));
+    if (isEmptyGoalVision(next)) targetStorage.removeItem(key);
+    else targetStorage.setItem(key, JSON.stringify(next));
   } catch (err) {
     if (isQuotaError(err)) {
+      if (dataset === "real" && storage === undefined && typeof window !== "undefined" && (globalThis as { mygo?: unknown }).mygo) {
+        realVisionMemory.set(goalId, next);
+        emit("real", goalId);
+        void syncFullRealGoalVision(goalId, next).catch(() => undefined);
+        return next;
+      }
       throw new GoalVisionError("quota", "本地空间不够了：试着移除几张灵感图，或换一张更小的照片");
     }
     throw err;
+  }
+  if (dataset === "real") {
+    realVisionMemory.set(goalId, next);
+    if (storage === undefined && typeof window !== "undefined" && (globalThis as { mygo?: unknown }).mygo) {
+      void syncFullRealGoalVision(goalId, next).catch(() => undefined);
+    }
   }
   emit(dataset, goalId);
   return next;
@@ -846,7 +862,7 @@ export function clearGoalVision(dataset: string | null | undefined, goalId: stri
   emit(dataset, goalId);
 }
 
-/** localStorage 版仓储；Phase B 换成 SQLite Attachments 实现后，调用方不需要改 */
+/** localStorage 版仓储；演示模式使用 */
 export function createLocalGoalVisionRepository(dataset: string | null | undefined, storage?: GoalVisionStorage): GoalVisionRepository {
   return {
     load: async (goalId) => loadGoalVision(dataset, goalId, storage),
@@ -854,6 +870,245 @@ export function createLocalGoalVisionRepository(dataset: string | null | undefin
     addPhoto: async (goalId, photo) => addInspirationPhoto(dataset, goalId, photo, { storage }),
     removePhoto: async (goalId, photoId) => removeInspirationPhoto(dataset, goalId, photoId, storage),
     clear: async (goalId) => clearGoalVision(dataset, goalId, storage),
+  };
+}
+
+/* ─────────────────────── SQLite Attachments 真实仓储 ─────────────────────── */
+
+const VISION_PRESET_TAG_PREFIX = "vision_preset:";
+const realVisionMemory = new Map<string, GoalVision>();
+const realHydrateInflight = new Map<string, Promise<GoalVision>>();
+
+function writeRealMirror(goalId: string, vision: GoalVision): GoalVision {
+  const normalized = normalizeGoalVision(vision);
+  realVisionMemory.set(goalId, normalized);
+  try {
+    const key = goalVisionKey("real", goalId);
+    const storage = defaultStorage();
+    if (isEmptyGoalVision(normalized)) storage.removeItem(key);
+    else storage.setItem(key, JSON.stringify(normalized));
+  } catch {
+    /* SQLite 已持久化，localStorage 满时不阻断真实模式 */
+  }
+  emit("real", goalId);
+  return normalized;
+}
+
+export function readCachedRealGoalVision(goalId: string): GoalVision {
+  return realVisionMemory.get(goalId) ?? loadGoalVision("real", goalId);
+}
+
+function stripPresetTags(tags: readonly string[]): string[] {
+  return tags.filter((t) => !t.startsWith(VISION_PRESET_TAG_PREFIX));
+}
+
+function extractPresetTag(tags: readonly string[] | undefined): GoalVisionPresetId | undefined {
+  if (!tags) return undefined;
+  for (const t of tags) {
+    if (t.startsWith(VISION_PRESET_TAG_PREFIX)) {
+      const id = t.slice(VISION_PRESET_TAG_PREFIX.length);
+      if (isGoalVisionPresetId(id)) return id;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * 从 SQLite Attachments + EntityMemo 水合真实账本的目标愿景封面、灵感图集与一句话宣言。
+ */
+export async function rehydrateRealGoalVision(goalId: string): Promise<GoalVision> {
+  if (!goalId) return {};
+  const existing = realHydrateInflight.get(goalId);
+  if (existing) return existing;
+
+  const task = (async (): Promise<GoalVision> => {
+    try {
+      const [atts, memo] = await Promise.all([
+        Attachments.list("goal", goalId),
+        Attachments.getMemo("goal", goalId),
+      ]);
+      const covers = atts
+        .filter((a) => !a.removed_at && a.role === "vision_cover")
+        .sort((a, b) => b.created_at.localeCompare(a.created_at));
+      const latestCover = covers[0];
+      let customCoverDataUrl: string | undefined;
+      if (latestCover) {
+        const res = await Attachments.readDataURL(latestCover.link_id, false).catch(() => null);
+        if (res?.data_url && isAcceptedDataUrl(res.data_url)) {
+          customCoverDataUrl = res.data_url;
+        }
+      }
+
+      const galleryAtts = atts
+        .filter((a) => !a.removed_at && a.role === "vision_gallery")
+        .sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at))
+        .slice(0, GOAL_VISION_GALLERY_MAX);
+
+      const galleryResults = await Promise.all(
+        galleryAtts.map(async (att): Promise<GoalVisionPhoto | null> => {
+          const res = await Attachments.readDataURL(att.link_id, false).catch(() => null);
+          if (!res?.data_url || !isAcceptedDataUrl(res.data_url)) return null;
+          return {
+            id: att.link_id,
+            dataUrl: res.data_url,
+            addedAt: att.created_at,
+            ...(att.caption?.trim() ? { note: clip(att.caption.trim(), GOAL_VISION_NOTE_MAX) } : {}),
+          };
+        }),
+      );
+      const gallery = galleryResults.filter((p): p is GoalVisionPhoto => p !== null);
+
+      const presetFromMemo = extractPresetTag(memo?.tags);
+      const mottoFromMemo = memo?.vision_story?.trim()
+        ? clip(memo.vision_story.trim(), GOAL_VISION_MOTTO_MAX)
+        : undefined;
+
+      const hydrated: GoalVision = {
+        ...(!customCoverDataUrl && presetFromMemo ? { coverPresetId: presetFromMemo } : {}),
+        ...(customCoverDataUrl ? { customCoverDataUrl } : {}),
+        ...(mottoFromMemo ? { motto: mottoFromMemo } : {}),
+        ...(gallery.length > 0 ? { gallery } : {}),
+      };
+      return writeRealMirror(goalId, hydrated);
+    } catch {
+      return readCachedRealGoalVision(goalId);
+    } finally {
+      realHydrateInflight.delete(goalId);
+    }
+  })();
+
+  realHydrateInflight.set(goalId, task);
+  return task;
+}
+
+export async function syncRealGoalMemoFields(
+  goalId: string,
+  patch: { motto?: string | null; coverPresetId?: string | null },
+): Promise<void> {
+  const currentMemo = await Attachments.getMemo("goal", goalId).catch(() => null);
+  const baseTags = stripPresetTags(currentMemo?.tags ?? []);
+  const nextPreset =
+    patch.coverPresetId !== undefined
+      ? patch.coverPresetId && isGoalVisionPresetId(patch.coverPresetId)
+        ? patch.coverPresetId
+        : null
+      : extractPresetTag(currentMemo?.tags) ?? null;
+  if (nextPreset) {
+    baseTags.push(`${VISION_PRESET_TAG_PREFIX}${nextPreset}`);
+  }
+  const nextMotto =
+    patch.motto !== undefined ? (patch.motto ?? "").trim() : (currentMemo?.vision_story ?? "");
+
+  await Attachments.upsertMemo({
+    entity_type: "goal",
+    entity_id: goalId,
+    tags: baseTags,
+    order_no: currentMemo?.order_no ?? "",
+    ...(currentMemo?.warranty_until ? { warranty_until: currentMemo.warranty_until } : {}),
+    companion: currentMemo?.companion ?? "",
+    location: currentMemo?.location ?? "",
+    external_url: currentMemo?.external_url ?? "",
+    vision_story: clip(nextMotto, GOAL_VISION_MOTTO_MAX),
+    memo_markdown: currentMemo?.memo_markdown ?? "",
+  });
+}
+
+async function removeActiveCoverLinks(goalId: string, keepLinkId?: string): Promise<void> {
+  const atts = await Attachments.list("goal", goalId).catch(() => [] as AttachmentItem[]);
+  for (const att of atts) {
+    if (!att.removed_at && att.role === "vision_cover" && att.link_id !== keepLinkId) {
+      await Attachments.remove(att.link_id).catch(() => undefined);
+    }
+  }
+}
+
+export async function saveRealGoalCoverPhoto(goalId: string, dataUrl: string): Promise<GoalVision> {
+  if (!isAcceptedDataUrl(dataUrl)) {
+    throw new GoalVisionError("invalid_image", "只支持 PNG、JPG、WebP 图片");
+  }
+  const mimeMatch = /^data:(image\/[a-z0-9+.-]+);base64,/i.exec(dataUrl);
+  const mimeType = mimeMatch?.[1]?.toLowerCase() ?? "image/webp";
+  const ext = mimeType === "image/png" ? "png" : mimeType === "image/jpeg" ? "jpg" : "webp";
+  const created = await Attachments.attach({
+    entity_type: "goal",
+    entity_id: goalId,
+    role: "vision_cover",
+    orig_filename: `goal-cover-${goalId}.${ext}`,
+    mime_type: mimeType,
+    data_base64: dataUrl,
+  });
+  await removeActiveCoverLinks(goalId, created.link_id);
+  await syncRealGoalMemoFields(goalId, { coverPresetId: null }).catch(() => undefined);
+  return rehydrateRealGoalVision(goalId);
+}
+
+export async function clearRealGoalCoverPhoto(goalId: string): Promise<void> {
+  await removeActiveCoverLinks(goalId);
+}
+
+export async function addRealGoalGalleryPhoto(
+  goalId: string,
+  photo: { dataUrl: string; note?: string },
+): Promise<GoalVision> {
+  if (!isAcceptedDataUrl(photo.dataUrl)) {
+    throw new GoalVisionError("invalid_image", "只支持 PNG、JPG、WebP 图片");
+  }
+  const existing = await Attachments.list("goal", goalId).catch(() => [] as AttachmentItem[]);
+  const galleryCount = existing.filter((a) => !a.removed_at && a.role === "vision_gallery").length;
+  if (galleryCount >= GOAL_VISION_GALLERY_MAX) {
+    throw new GoalVisionError("gallery_full", `灵感图集最多 ${GOAL_VISION_GALLERY_MAX} 张，先移除一张再添加`);
+  }
+  const mimeMatch = /^data:(image\/[a-z0-9+.-]+);base64,/i.exec(photo.dataUrl);
+  const mimeType = mimeMatch?.[1]?.toLowerCase() ?? "image/webp";
+  const ext = mimeType === "image/png" ? "png" : mimeType === "image/jpeg" ? "jpg" : "webp";
+  await Attachments.attach({
+    entity_type: "goal",
+    entity_id: goalId,
+    role: "vision_gallery",
+    caption: photo.note?.trim() ? clip(photo.note.trim(), GOAL_VISION_NOTE_MAX) : undefined,
+    sort_order: galleryCount,
+    orig_filename: `goal-gallery-${Date.now()}.${ext}`,
+    mime_type: mimeType,
+    data_base64: photo.dataUrl,
+  });
+  return rehydrateRealGoalVision(goalId);
+}
+
+export async function removeRealGoalGalleryPhoto(goalId: string, linkId: string): Promise<GoalVision> {
+  await Attachments.remove(linkId);
+  return rehydrateRealGoalVision(goalId);
+}
+
+export async function syncFullRealGoalVision(goalId: string, vision: GoalVision): Promise<GoalVision> {
+  const next = normalizeGoalVision(vision);
+  writeRealMirror(goalId, next);
+  if (next.customCoverDataUrl) {
+    await saveRealGoalCoverPhoto(goalId, next.customCoverDataUrl);
+  } else {
+    await clearRealGoalCoverPhoto(goalId);
+  }
+  await syncRealGoalMemoFields(goalId, {
+    motto: next.motto ?? null,
+    coverPresetId: next.coverPresetId ?? null,
+  });
+  return rehydrateRealGoalVision(goalId);
+}
+
+export function createSqliteGoalVisionRepository(): GoalVisionRepository {
+  return {
+    load: (goalId) => rehydrateRealGoalVision(goalId),
+    save: (goalId, vision) => syncFullRealGoalVision(goalId, vision),
+    addPhoto: (goalId, photo) => addRealGoalGalleryPhoto(goalId, photo),
+    removePhoto: (goalId, photoId) => removeRealGoalGalleryPhoto(goalId, photoId),
+    clear: async (goalId) => {
+      const atts = await Attachments.list("goal", goalId).catch(() => [] as AttachmentItem[]);
+      for (const a of atts) {
+        if (!a.removed_at) await Attachments.remove(a.link_id).catch(() => undefined);
+      }
+      await syncRealGoalMemoFields(goalId, { motto: null, coverPresetId: null }).catch(() => undefined);
+      clearGoalVision("real", goalId);
+      realVisionMemory.delete(goalId);
+    },
   };
 }
 

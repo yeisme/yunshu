@@ -7,6 +7,9 @@ import type {
   AuditChainReport,
   AuditEntry,
   AuditListQuery,
+  AttachRequest,
+  AttachmentDataURL,
+  AttachmentItem,
   BalanceSheetScreen,
   ClassificationRuleApplyRequest,
   ClassificationRuleApplyResult,
@@ -24,6 +27,8 @@ import type {
   CreateVentureInput,
   CSVDetectionResult,
   DiagnosticsStatus,
+  EntityMemo,
+  EntityMemoUpsertRequest,
   EntriesPage,
   EntryRow,
   EntrySettlement,
@@ -62,6 +67,8 @@ import type {
   ReimbursementTransitionRequest,
   ReimbursementWriteResult,
   ShockInput,
+  StoreArchiveResult,
+  StoreArchiveVerifyResult,
   StoreBackupRecord,
   StoreRestoreResult,
   StoreVerifyResult,
@@ -223,6 +230,38 @@ export async function installPreviewRuntime(): Promise<void> {
   const entryWriteIdempotency: Record<Dataset, Map<string, { fp: string; result: unknown }>> = {
     real: new Map(),
     demo: new Map(),
+  };
+  const vaultAttachmentState: Record<Dataset, Array<{ item: AttachmentItem; dataUrl: string }>> = {
+    real: [],
+    demo: [],
+  };
+  const vaultMemoState: Record<Dataset, Map<string, EntityMemo>> = {
+    real: new Map(),
+    demo: new Map(),
+  };
+  const storeArchiveState: Record<Dataset, StoreArchiveResult[]> = {
+    real: [],
+    demo: [
+      {
+        archive_file: "yunshu-archive-20261130-080000.ysarchive.zip",
+        archive_path: "/preview/demo/archives/yunshu-archive-20261130-080000.ysarchive.zip",
+        created_at: "2026-11-30T08:00:00+08:00",
+        archive_bytes: 524288,
+        archive_sha256: "b1c2d3e4f5a60718293a4b5c6d7e8f90112233445566778899aabbccddeeff11",
+        db_bytes: 311296,
+        db_sha256: "a1b2c3d4e5f60718293a4b5c6d7e8f90112233445566778899aabbccddeeff00",
+        schema_version: 12,
+        attachment_count: 2,
+        row_counts: {
+          ledger_entries: 477,
+          ledger_accounts: 5,
+          attachment_blob: 2,
+          entity_memo: 1,
+          audit_events: 15,
+        },
+        audit_head_hash: "sha256:chain_0",
+      },
+    ],
   };
   const storeBackupState: Record<Dataset, StoreBackupRecord[]> = {
     real: [
@@ -1797,6 +1836,227 @@ export async function installPreviewRuntime(): Promise<void> {
         restored_at: now.toISOString(),
       };
       return res;
+    },
+    "Store.ExportArchiveBundle": ([rawDestDir]): StoreArchiveResult => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再导出完整档案包");
+      }
+      const destDir = String(rawDestDir ?? "").trim();
+      if (destDir.includes("..")) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 归档导出目录不允许包含路径穿越片段");
+      }
+      const seq = ++previewSeq;
+      const now = new Date();
+      const stamp = now.toISOString().replace(/[-:]/g, "").slice(0, 15).replace("T", "-");
+      const file = `yunshu-archive-${stamp}.ysarchive.zip`;
+      const baseDir = destDir || "/Users/demo/Library/Application Support/Yunshu/archives";
+      const entriesPage = snap.real["Ledger.Entries"] as EntriesPage | undefined;
+      const activeAttachments = vaultAttachmentState.real.filter((x) => !x.item.removed_at).length;
+      const archive: StoreArchiveResult = {
+        archive_file: file,
+        archive_path: `${baseDir}/${file}`,
+        created_at: now.toISOString(),
+        archive_bytes: 245760 + activeAttachments * 4096 + seq * 128,
+        archive_sha256: `${seq.toString(16).padStart(8, "0")}a1b2c3d4e5f60718293a4b5c6d7e8f90a1b2c3d4e5f60718293a4b5c6d7e8f90`,
+        db_bytes: 204800 + seq * 64,
+        db_sha256: `${seq.toString(16).padStart(8, "0")}9e8d7c6b5a4f3e2d1c0b9a8f7e6d5c4b3a2f1e0d9c8b7a6f5e4d3c2b1a0f9e8d`,
+        schema_version: 12,
+        attachment_count: activeAttachments,
+        row_counts: {
+          ledger_entries: entriesPage?.rows?.length ?? 42,
+          ledger_accounts: 4,
+          attachment_blob: activeAttachments,
+          entity_memo: vaultMemoState.real.size,
+          audit_events: 48 + seq,
+        },
+        audit_head_hash: `sha256:archive_${seq}`,
+      };
+      storeArchiveState.real.unshift(archive);
+      return archive;
+    },
+    "Store.VerifyArchiveBundle": ([rawArchivePath]): StoreArchiveVerifyResult => {
+      const archivePath = String(rawArchivePath ?? "").trim();
+      if (!archivePath) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 归档文件路径不能为空");
+      }
+      if (archivePath.includes("..")) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 归档文件路径不允许包含路径穿越片段");
+      }
+      const found =
+        storeArchiveState[dataset].find((item) => item.archive_path === archivePath) ??
+        storeArchiveState.demo.find((item) => item.archive_path === archivePath);
+      if (!found && !archivePath.endsWith(".ysarchive.zip")) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 归档文件不存在或扩展名不是 .ysarchive.zip (${archivePath})`);
+      }
+      const target = found ?? {
+        archive_file: archivePath.split("/").pop() || "archive.ysarchive.zip",
+        archive_path: archivePath,
+        db_sha256: "7f4e9c2b1a8d0e5f6c3b2a1908f7e6d5c4b3a29180f7e6d5c4b3a29180f7e6d5",
+        db_bytes: 196608,
+        schema_version: 12,
+        attachment_count: vaultAttachmentState[dataset].filter((x) => !x.item.removed_at).length,
+        row_counts: {
+          ledger_entries: 42,
+          ledger_accounts: 4,
+          attachment_blob: vaultAttachmentState[dataset].filter((x) => !x.item.removed_at).length,
+          entity_memo: vaultMemoState[dataset].size,
+          audit_events: 48,
+        },
+        audit_head_hash: "sha256:9d8c7b6a5f4e3d2c1b0a",
+      };
+      return {
+        archive_file: target.archive_file,
+        archive_path: target.archive_path,
+        ok: true,
+        integrity_check: "ok",
+        foreign_key_check: "ok",
+        audit_chain_valid: true,
+        audit_event_count: target.row_counts.audit_events ?? 48,
+        audit_head_hash: target.audit_head_hash,
+        db_sha256: target.db_sha256,
+        db_bytes: target.db_bytes,
+        schema_version: target.schema_version,
+        attachment_count: target.attachment_count,
+        row_counts: { ...target.row_counts },
+        checked_at: new Date().toISOString(),
+      };
+    },
+    "Attachments.List": ([rawEntityType, rawEntityID]): AttachmentItem[] => {
+      if (dataset === "demo") return [];
+      const et = String(rawEntityType ?? "").trim();
+      const eid = String(rawEntityID ?? "").trim();
+      return vaultAttachmentState.real
+        .filter((x) => !x.item.removed_at && x.item.entity_type === et && x.item.entity_id === eid)
+        .map((x) => x.item);
+    },
+    "Attachments.Attach": ([rawReq]): AttachmentItem => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可上传附件");
+      }
+      const req = (rawReq ?? {}) as AttachRequest;
+      const rawB64 = String(req.data_base64 ?? "").trim();
+      if (!rawB64) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: data_base64 不能为空");
+      }
+      const seq = ++previewSeq;
+      const b64Body = rawB64.includes(",") ? rawB64.slice(rawB64.indexOf(",") + 1) : rawB64;
+      const mime = (req.mime_type || "image/png").trim().toLowerCase();
+      const ext = mime === "application/pdf" ? "pdf" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "png";
+      const approxBytes = Math.max(1, Math.floor((b64Body.length * 3) / 4));
+      const item: AttachmentItem = {
+        link_id: `att_preview_${seq}`,
+        blob_id: `blb_preview_${seq}`,
+        entity_type: req.entity_type,
+        entity_id: req.entity_id,
+        role: req.role || "other",
+        caption: (req.caption ?? "").trim(),
+        sort_order: req.sort_order ?? 0,
+        created_at: new Date().toISOString(),
+        sha256: `${seq.toString(16).padStart(8, "0")}e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0c1d2e3f4a5b6c7d8e9f0a1b2c3d4e5f6`,
+        mime_type: mime,
+        ext,
+        byte_size: approxBytes,
+        width: mime === "application/pdf" ? null : 1200,
+        height: mime === "application/pdf" ? null : 900,
+        orig_filename: req.orig_filename || `attachment-${seq}.${ext}`,
+        exif_stripped: mime !== "application/pdf",
+        has_thumb: mime === "image/png" || mime === "image/jpeg",
+        audit_id: `aud_att_${seq}`,
+      };
+      const dataUrl = rawB64.startsWith("data:") ? rawB64 : `data:${mime};base64,${b64Body}`;
+      vaultAttachmentState.real.push({ item, dataUrl });
+      return item;
+    },
+    "Attachments.ReadDataURL": ([rawLinkID, rawThumb]): AttachmentDataURL => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_NOT_FOUND: 演示数据模式不包含本地附件文件");
+      }
+      const linkID = String(rawLinkID ?? "").trim();
+      const found = vaultAttachmentState.real.find((x) => x.item.link_id === linkID && !x.item.removed_at);
+      if (!found) {
+        throw new Error("YUNSHU_NOT_FOUND: attachment link not found");
+      }
+      return {
+        link_id: found.item.link_id,
+        blob_id: found.item.blob_id,
+        mime_type: found.item.mime_type,
+        orig_filename: found.item.orig_filename,
+        sha256: found.item.sha256,
+        byte_size: found.item.byte_size,
+        exif_stripped: found.item.exif_stripped,
+        is_thumb: Boolean(rawThumb) && found.item.has_thumb,
+        data_url: found.dataUrl,
+      };
+    },
+    "Attachments.Remove": ([rawLinkID]): AttachmentItem => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可移除附件");
+      }
+      const linkID = String(rawLinkID ?? "").trim();
+      const idx = vaultAttachmentState.real.findIndex((x) => x.item.link_id === linkID && !x.item.removed_at);
+      if (idx < 0) {
+        throw new Error("YUNSHU_NOT_FOUND: attachment link not found");
+      }
+      const updated: AttachmentItem = {
+        ...vaultAttachmentState.real[idx]!.item,
+        removed_at: new Date().toISOString(),
+        audit_id: `aud_att_rm_${++previewSeq}`,
+      };
+      vaultAttachmentState.real[idx] = { ...vaultAttachmentState.real[idx]!, item: updated };
+      return updated;
+    },
+    "Attachments.GetMemo": ([rawEntityType, rawEntityID]): EntityMemo | null => {
+      if (dataset === "demo") return null;
+      const key = `${String(rawEntityType ?? "").trim()}:${String(rawEntityID ?? "").trim()}`;
+      return vaultMemoState.real.get(key) ?? null;
+    },
+    "Attachments.UpsertMemo": ([rawReq]): EntityMemo => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可保存备注");
+      }
+      const req = (rawReq ?? {}) as EntityMemoUpsertRequest;
+      const key = `${req.entity_type.trim()}:${req.entity_id.trim()}`;
+      const existing = vaultMemoState.real.get(key);
+      const seq = ++previewSeq;
+      const memo: EntityMemo = {
+        memo_id: existing?.memo_id ?? `mem_preview_${seq}`,
+        entity_type: req.entity_type.trim(),
+        entity_id: req.entity_id.trim(),
+        tags: req.tags ?? [],
+        order_no: (req.order_no ?? "").trim(),
+        warranty_until: req.warranty_until?.trim() ? req.warranty_until.trim() : null,
+        companion: (req.companion ?? "").trim(),
+        location: (req.location ?? "").trim(),
+        external_url: (req.external_url ?? "").trim(),
+        vision_story: (req.vision_story ?? "").trim(),
+        memo_markdown: (req.memo_markdown ?? "").trim(),
+        updated_at: new Date().toISOString(),
+        audit_id: `aud_mem_${seq}`,
+      };
+      vaultMemoState.real.set(key, memo);
+      return memo;
+    },
+    "Attachments.SearchMemos": ([rawQuery]): EntityMemo[] => {
+      if (dataset === "demo") return [];
+      const q = String(rawQuery ?? "").trim().toLowerCase();
+      if (!q) return [];
+      const out: EntityMemo[] = [];
+      for (const memo of vaultMemoState.real.values()) {
+        const hay = [
+          ...memo.tags,
+          memo.order_no,
+          memo.warranty_until ?? "",
+          memo.companion,
+          memo.location,
+          memo.external_url,
+          memo.vision_story,
+          memo.memo_markdown,
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (hay.includes(q)) out.push(memo);
+      }
+      return out;
     },
     "Planner.ForecastCashflow": ([rawHorizon]) => {
       const horizon = Math.max(7, Math.min(365, Number(rawHorizon ?? 30) || 30));

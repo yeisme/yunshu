@@ -18,15 +18,19 @@ import {
   ChevronDown,
   CircleCheck,
   Clock,
+  FileText,
+  Paperclip,
   PenLine,
   ReceiptText,
   RefreshCw,
   RotateCcw,
   ShieldAlert,
+  X,
   type LucideIcon,
 } from "lucide-react";
 import {
   FX,
+  type AttachmentItem,
   type EntryRow,
   type EntrySettlementInput,
   type FXDateRateResult,
@@ -70,6 +74,26 @@ import {
 } from "@/components/ui/dialog";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import {
+  attachEntityEvidence,
+  EMPTY_MEMO_DRAFT,
+  EntityMemoFields,
+  EvidenceGallery,
+  EvidencePasteDropzone,
+  evidenceRoleLabel,
+  fileToBase64,
+  formatEvidenceError,
+  formatEvidenceSize,
+  getEntityMemo,
+  isMemoDraftEmpty,
+  listEntityEvidence,
+  memoToDraft,
+  normalizeEntityMemoInput,
+  upsertEntityMemo,
+  type EntityMemoDraft,
+  type QueuedEvidenceFile,
+  type QueuedEvidenceInput,
+} from "@/components/yunshu/evidence";
 import { cn } from "@/lib/utils";
 import {
   categoryNameById,
@@ -270,6 +294,11 @@ export function EntryFormDialog({
   const [note, setNote] = useState("");
   const [sourceNote, setSourceNote] = useState("");
   const [showSourceDisclosure, setShowSourceDisclosure] = useState(false);
+  const [showEvidenceSection, setShowEvidenceSection] = useState(false);
+  const [queuedFiles, setQueuedFiles] = useState<QueuedEvidenceFile[]>([]);
+  const [editAttachments, setEditAttachments] = useState<AttachmentItem[]>([]);
+  const [memoDraft, setMemoDraft] = useState<EntityMemoDraft>(() => ({ ...EMPTY_MEMO_DRAFT, tags: [] }));
+  const [memoBaseline, setMemoBaseline] = useState<EntityMemoDraft>(() => ({ ...EMPTY_MEMO_DRAFT, tags: [] }));
   const [categoryManuallyPicked, setCategoryManuallyPicked] = useState(false);
   const [categoryAutoSuggested, setCategoryAutoSuggested] = useState(false);
 
@@ -328,6 +357,16 @@ export function EntryFormDialog({
       setApiError(null);
       setBusyIntent(null);
       setShowSourceDisclosure(false);
+      setShowEvidenceSection(false);
+      setQueuedFiles((prev) => {
+        for (const q of prev) {
+          if (q.previewUrl) URL.revokeObjectURL(q.previewUrl);
+        }
+        return [];
+      });
+      setEditAttachments([]);
+      setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
+      setMemoBaseline({ ...EMPTY_MEMO_DRAFT, tags: [] });
       setSavedBanner("");
       setSessionSavedCount(0);
       setAccountSwitchHint("");
@@ -467,6 +506,28 @@ export function EntryFormDialog({
     allAccounts,
   ]);
 
+  // 编辑模式加载已有凭证与结构化备注
+  useEffect(() => {
+    if (!open || !isEdit || !entry) return;
+    let alive = true;
+    Promise.all([
+      listEntityEvidence("entry", entry.entry_id, info?.dataset).catch(() => []),
+      getEntityMemo("entry", entry.entry_id, info?.dataset).catch(() => null),
+    ]).then(([atts, memo]) => {
+      if (!alive) return;
+      setEditAttachments(atts);
+      const nextMemo = memoToDraft(memo);
+      setMemoDraft(nextMemo);
+      setMemoBaseline(nextMemo);
+      if (atts.length > 0 || !isMemoDraftEmpty(nextMemo)) {
+        setShowEvidenceSection(true);
+      }
+    });
+    return () => {
+      alive = false;
+    };
+  }, [open, isEdit, entry?.entry_id, info?.dataset]);
+
   // 若默认账户在弹窗刚挂载时异步加载完成，且用户尚未手动改过币种，则自动同步该账户的币种
   useEffect(() => {
     if (!open || isEdit || currencyManualOverride || !accountValue) return;
@@ -575,6 +636,11 @@ export function EntryFormDialog({
     return null;
   }, [parsedAmount, currency, hasFreshLookupSnapshot, dateRateResult, parsedInlineRate]);
 
+  const memoDirty = useMemo(
+    () => JSON.stringify(memoDraft) !== JSON.stringify(memoBaseline),
+    [memoDraft, memoBaseline],
+  );
+
   const isDirty =
     amountInput !== baseline.amountInput ||
     currency !== baseline.currency ||
@@ -590,7 +656,9 @@ export function EntryFormDialog({
     settlementDateInput !== baseline.settlementDateInput ||
     settlementNoteInput !== baseline.settlementNoteInput ||
     settlementRateInput !== baseline.settlementRateInput ||
-    settlementRateRefInput !== baseline.settlementRateRefInput;
+    settlementRateRefInput !== baseline.settlementRateRefInput ||
+    queuedFiles.length > 0 ||
+    memoDirty;
 
   // 编辑模式实时「修改前后对比」
   const diffs = useMemo<DiffItem[]>(() => {
@@ -724,8 +792,24 @@ export function EntryFormDialog({
         }
       }
     }
-    if (mode === "edit" && entry && diffs.length === 0 && Object.keys(errors).length === 0) {
+    if (mode === "edit" && entry && diffs.length === 0 && !memoDirty && Object.keys(errors).length === 0) {
       errors.general = "尚未修改任何字段，请调整至少一项后再保存";
+    }
+    if (!isMemoDraftEmpty(memoDraft) || memoDirty) {
+      const memoCheck = normalizeEntityMemoInput({
+        entity_type: "entry",
+        entity_id: entry?.entry_id || "pending",
+        tags: memoDraft.tags,
+        order_no: memoDraft.order_no,
+        warranty_until: memoDraft.warranty_until || undefined,
+        companion: memoDraft.companion,
+        location: memoDraft.location,
+        external_url: memoDraft.external_url,
+        memo_markdown: memoDraft.memo_markdown,
+      });
+      if (!memoCheck.ok) {
+        errors.general = memoCheck.error;
+      }
     }
     if (Object.keys(errors).length > 0 || !amt.ok) {
       return { ok: false, errors };
@@ -933,9 +1017,55 @@ export function EntryFormDialog({
           accounts: allAccounts,
           allRows: existingRows,
         });
+        let attachedCount = 0;
+        let vaultWarning = "";
+        for (let i = 0; i < queuedFiles.length; i += 1) {
+          const q = queuedFiles[i]!;
+          try {
+            const b64 = await fileToBase64(q.file);
+            await attachEntityEvidence(
+              {
+                entity_type: "entry",
+                entity_id: res.entry_id,
+                role: q.role,
+                caption: q.caption || undefined,
+                sort_order: i,
+                orig_filename: q.file.name || undefined,
+                mime_type: q.mimeType,
+                data_base64: b64,
+              },
+              info?.dataset,
+            );
+            attachedCount += 1;
+          } catch (attachErr) {
+            vaultWarning = formatEvidenceError(attachErr, "上传凭证");
+          }
+        }
+        if (!isMemoDraftEmpty(memoDraft)) {
+          try {
+            await upsertEntityMemo(
+              {
+                entity_type: "entry",
+                entity_id: res.entry_id,
+                tags: memoDraft.tags,
+                order_no: memoDraft.order_no,
+                warranty_until: memoDraft.warranty_until || undefined,
+                companion: memoDraft.companion,
+                location: memoDraft.location,
+                external_url: memoDraft.external_url,
+                memo_markdown: memoDraft.memo_markdown,
+              },
+              info?.dataset,
+            );
+          } catch (memoErr) {
+            vaultWarning = vaultWarning || formatEvidenceError(memoErr, "保存备注");
+          }
+        }
         const formatted = formatCurrencyAmount(check.minor, currency, { symbol: true });
         const stlSuffix = settlement ? "，已同步锁定人民币结算" : "";
-        const summary = `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计${stlSuffix}）`;
+        const attSuffix = attachedCount > 0 ? `，已归档 ${attachedCount} 份凭证` : "";
+        const warnSuffix = vaultWarning ? `（凭证/备注提示：${vaultWarning}）` : "";
+        const summary = `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计${stlSuffix}${attSuffix}）${warnSuffix}`;
         onSuccess(res, summary);
 
         if (keepOpen) {
@@ -946,6 +1076,14 @@ export function EntryFormDialog({
           setCategoryValue(UNCATEGORIZED_VALUE);
           setNote("");
           setSourceNote("");
+          setQueuedFiles((prev) => {
+            for (const q of prev) {
+              if (q.previewUrl) URL.revokeObjectURL(q.previewUrl);
+            }
+            return [];
+          });
+          setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
+          setMemoBaseline({ ...EMPTY_MEMO_DRAFT, tags: [] });
           setSettlementCnyInput("");
           setSettlementDateInput("");
           setSettlementNoteInput("");
@@ -978,29 +1116,52 @@ export function EntryFormDialog({
           onClose();
         }
       } else if (entry) {
-        const req: WriteRequest = {
-          idempotency_key: idempotencyKeyRef.current,
-          expected_revision: entry.revision,
-          amount_minor: check.minor,
-          ...(currency !== (entry.currency || "CNY").toUpperCase() ? { currency } : {}),
-          direction,
-          occurred_at:
-            trimmedDate !== entry.business_date ? `${trimmedDate}T12:00:00+08:00` : undefined,
-          merchant_name: trimmedMerchant,
-          category_id: resolvedCategoryId ?? "",
-          note: trimmedNote,
-          ...(resolvedAccountId ? { account_id: resolvedAccountId } : {}),
-          ...(trimmedSource ? { reason: trimmedSource } : {}),
-        };
-        const res = await updateEntry(entry.entry_id, req, {
-          dataset: info?.dataset,
-          accountOptions,
-          accounts: allAccounts,
-          currentRow: entry,
-          allRows: existingRows,
-        });
-        const summary = `已更新 ${trimmedMerchant}（${formatCurrencyAmount(check.minor, currency, { symbol: true })} · 第 ${res.revision} 版）`;
-        onSuccess(res, summary);
+        let res: WriteResult | null = null;
+        if (diffs.length > 0) {
+          const req: WriteRequest = {
+            idempotency_key: idempotencyKeyRef.current,
+            expected_revision: entry.revision,
+            amount_minor: check.minor,
+            ...(currency !== (entry.currency || "CNY").toUpperCase() ? { currency } : {}),
+            direction,
+            occurred_at:
+              trimmedDate !== entry.business_date ? `${trimmedDate}T12:00:00+08:00` : undefined,
+            merchant_name: trimmedMerchant,
+            category_id: resolvedCategoryId ?? "",
+            note: trimmedNote,
+            ...(resolvedAccountId ? { account_id: resolvedAccountId } : {}),
+            ...(trimmedSource ? { reason: trimmedSource } : {}),
+          };
+          res = await updateEntry(entry.entry_id, req, {
+            dataset: info?.dataset,
+            accountOptions,
+            accounts: allAccounts,
+            currentRow: entry,
+            allRows: existingRows,
+          });
+        }
+        if (memoDirty) {
+          await upsertEntityMemo(
+            {
+              entity_type: "entry",
+              entity_id: entry.entry_id,
+              tags: memoDraft.tags,
+              order_no: memoDraft.order_no,
+              warranty_until: memoDraft.warranty_until || undefined,
+              companion: memoDraft.companion,
+              location: memoDraft.location,
+              external_url: memoDraft.external_url,
+              memo_markdown: memoDraft.memo_markdown,
+            },
+            info?.dataset,
+          );
+        }
+        if (res) {
+          const summary = `已更新 ${trimmedMerchant}（${formatCurrencyAmount(check.minor, currency, { symbol: true })} · 第 ${res.revision} 版）`;
+          onSuccess(res, summary);
+        } else {
+          onRefreshRequested?.();
+        }
         onClose();
       }
     } catch (err) {
@@ -1040,6 +1201,7 @@ export function EntryFormDialog({
   const noteId = `${idPrefix}-note`;
   const sourceId = `${idPrefix}-source`;
   const sourcePanelId = `${idPrefix}-source-panel`;
+  const evidencePanelId = `${idPrefix}-evidence-panel`;
   const stlCnyId = `${idPrefix}-stl-cny`;
   const stlCnyErrId = `${idPrefix}-stl-cny-err`;
   const stlDateId = `${idPrefix}-stl-date`;
@@ -1924,6 +2086,144 @@ export function EntryFormDialog({
                       resetIdempotency();
                     }}
                   />
+                </div>
+              )}
+            </div>
+
+            {/* 折叠扩展：凭证截图与结构化备注 */}
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                aria-expanded={showEvidenceSection}
+                aria-controls={evidencePanelId}
+                data-testid="entry-evidence-toggle"
+                onClick={() => setShowEvidenceSection((v) => !v)}
+                className="inline-flex w-fit items-center gap-1.5 rounded-md py-1 text-xs text-muted-foreground transition-colors hover:text-foreground max-md:min-h-10"
+              >
+                <ChevronDown
+                  className={cn("size-3.5 transition-transform", showEvidenceSection && "rotate-180")}
+                  aria-hidden="true"
+                />
+                <Paperclip className="size-3.5" aria-hidden="true" />
+                <span>凭证截图与备注</span>
+                {(queuedFiles.length > 0 || editAttachments.length > 0 || !isMemoDraftEmpty(memoDraft)) && (
+                  <span className="num rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-foreground">
+                    {isEdit
+                      ? `${editAttachments.length} 份凭证`
+                      : `${queuedFiles.length} 份待归档`}
+                  </span>
+                )}
+              </button>
+
+              {showEvidenceSection && (
+                <div
+                  id={evidencePanelId}
+                  data-testid="entry-evidence-section"
+                  className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3"
+                >
+                  {isEdit && entry ? (
+                    <>
+                      <EvidenceGallery
+                        items={editAttachments}
+                        dataset={info?.dataset}
+                        compact
+                        onRemoved={(removed) =>
+                          setEditAttachments((prev) =>
+                            prev.filter((item) => item.link_id !== removed.link_id),
+                          )
+                        }
+                      />
+                      <EvidencePasteDropzone
+                        entityType="entry"
+                        entityID={entry.entry_id}
+                        dataset={info?.dataset}
+                        listenWindowPaste={open}
+                        disabled={busy}
+                        compact
+                        onAttached={(item) => setEditAttachments((prev) => [...prev, item])}
+                      />
+                    </>
+                  ) : (
+                    <>
+                      <EvidencePasteDropzone
+                        dataset={info?.dataset}
+                        listenWindowPaste={open}
+                        disabled={busy}
+                        compact
+                        onQueueFiles={(files: QueuedEvidenceInput[]) => {
+                          setQueuedFiles((prev) => [
+                            ...prev,
+                            ...files.map((item, idx) => ({
+                              tempId: `q_${Date.now()}_${prev.length + idx}`,
+                              file: item.file,
+                              mimeType: item.mimeType,
+                              role: item.role,
+                              caption: item.caption,
+                              previewUrl:
+                                item.mimeType !== "application/pdf"
+                                  ? URL.createObjectURL(item.file)
+                                  : null,
+                            })),
+                          ]);
+                        }}
+                      />
+                      {queuedFiles.length > 0 && (
+                        <ul className="grid grid-cols-1 gap-2 sm:grid-cols-2" data-testid="entry-queued-evidence-list">
+                          {queuedFiles.map((q) => (
+                            <li
+                              key={q.tempId}
+                              className="flex items-center gap-2.5 rounded-lg border border-border bg-card p-2"
+                            >
+                              {q.previewUrl ? (
+                                <img
+                                  src={q.previewUrl}
+                                  alt={q.caption || q.file.name}
+                                  className="size-10 shrink-0 rounded border border-border object-cover"
+                                />
+                              ) : (
+                                <span className="grid size-10 shrink-0 place-items-center rounded border border-border bg-muted text-foreground">
+                                  <FileText className="size-4" aria-hidden="true" />
+                                </span>
+                              )}
+                              <div className="min-w-0 flex-1">
+                                <p className="truncate text-xs font-medium text-foreground">
+                                  {q.caption || q.file.name}
+                                </p>
+                                <p className="num truncate text-[11px] text-muted-foreground">
+                                  {evidenceRoleLabel(q.role)} · {formatEvidenceSize(q.file.size)}
+                                </p>
+                              </div>
+                              <Button
+                                type="button"
+                                size="icon-xs"
+                                variant="ghost"
+                                disabled={busy}
+                                aria-label={`移除待归档凭证 ${q.file.name}`}
+                                onClick={() =>
+                                  setQueuedFiles((prev) => {
+                                    const target = prev.find((x) => x.tempId === q.tempId);
+                                    if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
+                                    return prev.filter((x) => x.tempId !== q.tempId);
+                                  })
+                                }
+                              >
+                                <X className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            </li>
+                          ))}
+                        </ul>
+                      )}
+                    </>
+                  )}
+
+                  <div className="border-t border-border/70 pt-2.5">
+                    <EntityMemoFields
+                      value={memoDraft}
+                      onChange={setMemoDraft}
+                      disabled={busy}
+                      compact
+                    />
+                  </div>
                 </div>
               )}
             </div>

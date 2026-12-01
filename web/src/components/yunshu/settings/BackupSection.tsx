@@ -5,13 +5,20 @@ import {
   CircleCheck,
   CircleX,
   Eye,
+  FileArchive,
   HardDriveDownload,
   History,
   RotateCcw,
   ShieldAlert,
   ShieldCheck,
 } from "lucide-react";
-import { Store, type StoreBackupRecord, type StoreVerifyResult } from "@/mygo";
+import {
+  Store,
+  type StoreArchiveResult,
+  type StoreArchiveVerifyResult,
+  type StoreBackupRecord,
+  type StoreVerifyResult,
+} from "@/mygo";
 import type { GoState } from "@/lib/go";
 import {
   backupAgeLabel,
@@ -22,6 +29,7 @@ import {
   formatBackupSize,
   formatBackupTime,
   formatRowCount,
+  isCheckOk,
   newestBackup,
   shortSha256,
   summarizeRowCounts,
@@ -30,6 +38,7 @@ import {
   type RowCountSummary,
 } from "@/lib/backup";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import {
   Dialog,
   DialogContent,
@@ -48,7 +57,11 @@ import { cn } from "@/lib/utils";
  * and `.pre-restore/` with the same naming scheme, so two snapshots taken in the same second can
  * share a file name (testids still use `file`, as before).
  */
-type Busy = { action: "backup" } | { action: "verify" | "restore"; path: string };
+type Busy =
+  | { action: "backup" }
+  | { action: "archive_export" }
+  | { action: "archive_verify" }
+  | { action: "verify" | "restore"; path: string };
 
 interface Notice {
   tone: "positive" | "negative";
@@ -95,6 +108,12 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   const [restoreTarget, setRestoreTarget] = useState<StoreBackupRecord | null>(null);
   const [ackOverwrite, setAckOverwrite] = useState(false);
   const [restoreError, setRestoreError] = useState<string | null>(null);
+  const [archiveExported, setArchiveExported] = useState<StoreArchiveResult | null>(null);
+  const [archiveVerifyPath, setArchiveVerifyPath] = useState(
+    readOnly ? "/preview/demo/archives/yunshu-archive-20261130-080000.ysarchive.zip" : "",
+  );
+  const [archiveVerified, setArchiveVerified] = useState<StoreArchiveVerifyResult | null>(null);
+  const [archiveError, setArchiveError] = useState<string | null>(null);
 
   const isBusy = (action: Busy["action"], path?: string) =>
     busy?.action === action && (path == null || ("path" in busy && busy.path === path));
@@ -172,6 +191,48 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
       setRestoreError(formatUserError(error, "从快照恢复数据库").inlineText);
       // Go 在替换前就写出了 .pre-restore 检查点，替换失败时它仍在磁盘上，列表要如实反映。
       backups.reload();
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleExportArchive = async () => {
+    if (readOnly || busy) return;
+    setBusy({ action: "archive_export" });
+    setArchiveError(null);
+    setNotice(null);
+    try {
+      const exported = await Store.exportArchiveBundle("");
+      setArchiveExported(exported);
+      setArchiveVerifyPath(exported.archive_path);
+      setAnnouncement(
+        `已导出完整档案包 ${exported.archive_file}，含 ${exported.attachment_count} 份凭证附件`,
+      );
+    } catch (error) {
+      setArchiveError(formatUserError(error, "导出完整档案包").inlineText);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const handleVerifyArchive = async (targetPath?: string) => {
+    if (busy) return;
+    const raw = (targetPath ?? archiveVerifyPath).trim();
+    if (!raw) {
+      setArchiveError("请输入 .ysarchive.zip 档案包路径后再校验");
+      return;
+    }
+    setBusy({ action: "archive_verify" });
+    setArchiveError(null);
+    try {
+      const result = await Store.verifyArchiveBundle(raw);
+      setArchiveVerified(result);
+      setAnnouncement(
+        `档案包 ${result.archive_file} 校验${result.ok ? "通过" : "未通过"}，已核验 ${result.attachment_count} 份附件`,
+      );
+    } catch (error) {
+      setArchiveVerified(null);
+      setArchiveError(formatUserError(error, "校验档案包").inlineText);
     } finally {
       setBusy(null);
     }
@@ -374,6 +435,119 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
         {announcement}
       </div>
 
+      {/* 完整档案包 (.ysarchive.zip)：SQLite + manifest.json + 全部凭证附件 */}
+      <div
+        data-testid="archive-bundle-panel"
+        className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3.5"
+      >
+        <div className="flex flex-col gap-2.5 sm:flex-row sm:items-start sm:justify-between">
+          <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+            <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <FileArchive className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
+              完整档案包（.ysarchive.zip）
+            </h3>
+            <p className="text-xs leading-5 text-muted-foreground">
+              打包导出数据库快照、清单与全部有效凭证附件（EXIF 脱敏原图/PDF），支持逐项核验数据库、审计链与附件 SHA-256。
+            </p>
+          </div>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={readOnly || busy != null}
+            onClick={() => void handleExportArchive()}
+            aria-label={
+              readOnly
+                ? "导出完整档案包（演示数据只读，不可用）"
+                : isBusy("archive_export")
+                  ? "正在导出完整档案包"
+                  : "导出完整档案包 (.ysarchive.zip)"
+            }
+            data-testid="archive-export-btn"
+            className="shrink-0 max-md:h-9"
+          >
+            <FileArchive className="size-3.5" aria-hidden="true" />
+            {isBusy("archive_export") ? "正在打包…" : "导出完整档案包 (.ysarchive.zip)"}
+          </Button>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Input
+            type="text"
+            value={archiveVerifyPath}
+            onChange={(e) => setArchiveVerifyPath(e.target.value)}
+            placeholder="输入或粘贴 .ysarchive.zip 完整路径进行核验"
+            aria-label="档案包文件路径"
+            disabled={busy != null}
+            data-testid="archive-verify-path-input"
+            className="h-8 min-w-[200px] flex-1 bg-background font-mono text-base sm:text-xs max-md:h-9"
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy != null || !archiveVerifyPath.trim()}
+            onClick={() => void handleVerifyArchive()}
+            data-testid="archive-verify-btn"
+            className="h-8 shrink-0 text-xs max-md:h-9"
+          >
+            <ShieldCheck className="size-3.5" aria-hidden="true" />
+            {isBusy("archive_verify") ? "核验中…" : "校验档案包"}
+          </Button>
+        </div>
+
+        {archiveError && (
+          <p
+            role="alert"
+            data-testid="archive-bundle-error"
+            className="rounded-md border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative"
+          >
+            {archiveError}
+          </p>
+        )}
+
+        {archiveExported && (
+          <div
+            data-testid="archive-export-result"
+            className="flex flex-col gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2.5 text-xs"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="flex items-center gap-1.5 font-medium text-positive">
+                <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
+                <span>已生成完整档案包</span>
+                <span className="num font-mono text-foreground">{archiveExported.archive_file}</span>
+              </span>
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                disabled={busy != null}
+                onClick={() => void handleVerifyArchive(archiveExported.archive_path)}
+              >
+                立即校验
+              </Button>
+            </div>
+            <p className="num flex flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground">
+              <span>包大小 {formatBackupSize(archiveExported.archive_bytes)}</span>
+              <span aria-hidden="true">·</span>
+              <span>SQLite {formatBackupSize(archiveExported.db_bytes)} (v{archiveExported.schema_version})</span>
+              <span aria-hidden="true">·</span>
+              <span>凭证附件 {archiveExported.attachment_count} 份</span>
+              <span aria-hidden="true">·</span>
+              <span className="font-mono">Archive SHA-256 {shortSha256(archiveExported.archive_sha256)}</span>
+            </p>
+            <p className="num font-mono text-[11px] break-all text-muted-foreground">
+              {archiveExported.archive_path}
+            </p>
+            <RowCountChips summary={summarizeRowCounts(archiveExported.row_counts)} />
+          </div>
+        )}
+
+        {archiveVerified && (
+          <ArchiveVerifyResultPanel result={archiveVerified} />
+        )}
+      </div>
+
       <Dialog
         open={restoreTarget != null}
         onOpenChange={(open) => {
@@ -504,6 +678,57 @@ function VerifyResultPanel({
           </Fragment>
         ))}
       </dl>
+      <RowCountChips summary={summary} />
+    </div>
+  );
+}
+
+/** 完整档案包校验结果面板：展示 SQLite PRAGMA、审计链与附件凭证 SHA-256 核验计数。 */
+function ArchiveVerifyResultPanel({ result }: { result: StoreArchiveVerifyResult }) {
+  const summary = summarizeRowCounts(result.row_counts);
+  const integrityOk = isCheckOk(result.integrity_check);
+  const fkOk = isCheckOk(result.foreign_key_check);
+  return (
+    <div
+      data-testid="archive-verify-result"
+      data-ok={result.ok}
+      className={cn(
+        "flex flex-col gap-2 rounded-lg border px-3 py-2.5 text-xs",
+        result.ok ? "border-positive/30 bg-positive-bg" : "border-negative/40 bg-negative-bg",
+      )}
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <span className={cn("flex items-center gap-1.5 font-medium", result.ok ? "text-positive" : "text-negative")}>
+          {result.ok ? (
+            <CircleCheck className="size-3.5 shrink-0" aria-hidden="true" />
+          ) : (
+            <CircleX className="size-3.5 shrink-0" aria-hidden="true" />
+          )}
+          <span>{result.ok ? "档案包校验通过" : "档案包校验未通过"}</span>
+          <span className="num font-mono font-normal text-foreground">{result.archive_file}</span>
+        </span>
+        <span className="num text-muted-foreground">{formatBackupTime(result.checked_at)} 核验</span>
+      </div>
+
+      <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-1">
+        <dt className="text-muted-foreground">SQLite 完整性</dt>
+        <dd className={cn("num font-mono", integrityOk ? "text-foreground" : "text-negative")}>
+          integrity_check: {result.integrity_check} · foreign_key_check: {result.foreign_key_check}
+        </dd>
+        <dt className="text-muted-foreground">数据库摘要</dt>
+        <dd className="num font-mono text-foreground">
+          SHA-256 {shortSha256(result.db_sha256)} · {formatBackupSize(result.db_bytes)} · schema v{result.schema_version}
+        </dd>
+        <dt className="text-muted-foreground">审计哈希链</dt>
+        <dd className={cn("num", result.audit_chain_valid ? "text-foreground" : "text-negative")}>
+          {result.audit_chain_valid ? "完整有效" : "存在断裂"}（共 {result.audit_event_count} 条事件）
+        </dd>
+        <dt className="text-muted-foreground">凭证附件核验</dt>
+        <dd className={cn("num font-medium", fkOk && result.ok ? "text-foreground" : "text-negative")}>
+          已逐一校验 {result.attachment_count} 份附件 SHA-256
+        </dd>
+      </dl>
+
       <RowCountChips summary={summary} />
     </div>
   );
