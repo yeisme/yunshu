@@ -602,8 +602,10 @@ func writePrivateVaultFile(root, relPath string, data []byte) error {
 			return fmt.Errorf("%w: vault target exists and is not a regular file", ErrAttachmentInvalid)
 		}
 		if info.Size() == int64(len(data)) {
-			// Content-addressed file already exists with expected size.
-			return os.Chmod(target, 0600)
+			// Verify content digest before trusting an existing file of the same length.
+			if existing, readErr := os.ReadFile(target); readErr == nil && sha256.Sum256(existing) == sha256.Sum256(data) {
+				return os.Chmod(target, 0600)
+			}
 		}
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return err

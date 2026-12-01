@@ -70,7 +70,9 @@ type ValuationHistoryRow struct {
 }
 
 const assetSelectCols = `
-	asset_id, asset_type, account_id, coalesce(asset_class, 'other'), quantity_decimal,
+	asset_id, asset_type, account_id,
+	coalesce(asset_class, CASE asset_type WHEN 'cash' THEN 'cash' WHEN 'security' THEN 'mixed' WHEN 'property' THEN 'self_use' ELSE 'cash' END),
+	quantity_decimal,
 	market_value_minor, currency, valuation_status, valuation_at, valuation_source_id,
 	name, liquidity, cost_minor, valuation_source, stale_after_days,
 	goal_id, auto_inflow_minor, note, archived_at`

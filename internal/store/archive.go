@@ -42,9 +42,91 @@ type ArchiveVerifyReport struct {
 	AttachmentHashes map[string]string `json:"attachment_hashes"`
 }
 
+// ArchiveRecord describes a persisted .ysarchive.zip archive bundle on disk.
+type ArchiveRecord struct {
+	ArchiveFile string    `json:"archive_file"`
+	ArchivePath string    `json:"archive_path"`
+	Bytes       int64     `json:"bytes"`
+	ModTime     time.Time `json:"mod_time"`
+}
+
+// ArchiveRestoreReport summarizes a verified .ysarchive.zip restore operation.
+type ArchiveRestoreReport struct {
+	ArchiveFile        string           `json:"archive_file"`
+	ArchivePath        string           `json:"archive_path"`
+	RestoredPath       string           `json:"restored_path"`
+	PreRestoreDir      string           `json:"pre_restore_dir"`
+	PreRestoreSnapshot string           `json:"pre_restore_snapshot,omitempty"`
+	SchemaVersion      int              `json:"schema_version"`
+	DBSHA256           string           `json:"db_sha256"`
+	DBBytes            int64            `json:"db_bytes"`
+	AuditEventCount    int              `json:"audit_event_count"`
+	AuditHeadHash      string           `json:"audit_head_hash,omitempty"`
+	AttachmentCount    int              `json:"attachment_count"`
+	RowCounts          map[string]int64 `json:"row_counts"`
+}
+
 // DefaultArchiveDir returns the default archive directory alongside dbPath.
 func DefaultArchiveDir(dbPath string) string {
 	return filepath.Join(filepath.Dir(dbPath), "archives")
+}
+
+// ListArchiveBundles scans dir for regular *.ysarchive.zip files, returning them
+// sorted newest-first. Missing directories return an empty slice; symlink
+// directories are rejected and symlink files are ignored.
+func ListArchiveBundles(dir string) ([]ArchiveRecord, error) {
+	trimmed := strings.TrimSpace(dir)
+	if trimmed == "" {
+		return nil, errors.New("archive directory is required")
+	}
+	absDir, err := filepath.Abs(trimmed)
+	if err != nil {
+		return nil, err
+	}
+	dirInfo, err := os.Lstat(absDir)
+	if err != nil {
+		if errors.Is(err, os.ErrNotExist) {
+			return []ArchiveRecord{}, nil
+		}
+		return nil, err
+	}
+	if dirInfo.Mode()&os.ModeSymlink != 0 {
+		return nil, fmt.Errorf("archive directory must not be a symlink: %s", absDir)
+	}
+	if !dirInfo.IsDir() {
+		return nil, fmt.Errorf("archive path must be a directory: %s", absDir)
+	}
+
+	entries, err := os.ReadDir(absDir)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]ArchiveRecord, 0, len(entries))
+	for _, entry := range entries {
+		name := entry.Name()
+		if strings.HasPrefix(name, ".") || !strings.HasSuffix(name, ".ysarchive.zip") {
+			continue
+		}
+		fullPath := filepath.Join(absDir, name)
+		info, err := os.Lstat(fullPath)
+		if err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
+			continue
+		}
+		out = append(out, ArchiveRecord{
+			ArchiveFile: name,
+			ArchivePath: fullPath,
+			Bytes:       info.Size(),
+			ModTime:     info.ModTime().UTC(),
+		})
+	}
+
+	sort.Slice(out, func(i, j int) bool {
+		if !out[i].ModTime.Equal(out[j].ModTime) {
+			return out[i].ModTime.After(out[j].ModTime)
+		}
+		return out[i].ArchiveFile > out[j].ArchiveFile
+	})
+	return out, nil
 }
 
 // ExportArchiveBundle exports a self-contained .ysarchive.zip bundle containing:
@@ -69,7 +151,7 @@ func (s *Store) ExportArchiveBundle(ctx context.Context, destDir string) (Manife
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
-	if err := s.checkpointTruncate(ctx); err != nil {
+	if err := s.checkpointTruncate(ctx, false); err != nil {
 		return Manifest{}, err
 	}
 
@@ -336,12 +418,44 @@ func validateZipEntryName(stageDir, rawName string) error {
 	return nil
 }
 
+func openValidatedArchiveZip(stageDir, archivePath string) (*zip.ReadCloser, map[string]*zip.File, error) {
+	info, err := os.Lstat(archivePath)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, fmt.Errorf("archive path must be a regular file: %s", archivePath)
+	}
+	zr, err := zip.OpenReader(archivePath)
+	if err != nil {
+		return nil, nil, fmt.Errorf("open archive zip: %w", err)
+	}
+	entryMap := make(map[string]*zip.File, len(zr.File))
+	for _, f := range zr.File {
+		if err := validateZipEntryName(stageDir, f.Name); err != nil {
+			_ = zr.Close()
+			return nil, nil, err
+		}
+		if f.Mode()&os.ModeSymlink != 0 {
+			_ = zr.Close()
+			return nil, nil, fmt.Errorf("archive symlink entry forbidden: %q", f.Name)
+		}
+		if _, dup := entryMap[f.Name]; dup {
+			_ = zr.Close()
+			return nil, nil, fmt.Errorf("duplicate archive entry: %q", f.Name)
+		}
+		entryMap[f.Name] = f
+	}
+	return zr, entryMap, nil
+}
+
 // VerifyArchiveBundle validates a .ysarchive.zip archive end-to-end:
 //   - Zip-slip, symlink, and duplicate-entry guards on all zip members
 //   - manifest.json schema and field validation
 //   - yunshu.db SHA-256 + byte count + PRAGMA integrity_check + PRAGMA foreign_key_check
 //   - Full audit_events hash chain verification
-//   - Exact SHA-256 verification of every listed attachment entry
+//   - Exact SHA-256 verification of every listed attachment entry AND every active
+//     attachment_blob (and thumbnail) referenced by yunshu.db
 func VerifyArchiveBundle(ctx context.Context, archivePath string) (ArchiveVerifyReport, error) {
 	if ctx == nil {
 		ctx = context.Background()
@@ -354,19 +468,6 @@ func VerifyArchiveBundle(ctx context.Context, archivePath string) (ArchiveVerify
 	if err != nil {
 		return ArchiveVerifyReport{}, err
 	}
-	info, err := os.Lstat(absPath)
-	if err != nil {
-		return ArchiveVerifyReport{}, err
-	}
-	if !info.Mode().IsRegular() {
-		return ArchiveVerifyReport{}, fmt.Errorf("archive path must be a regular file: %s", absPath)
-	}
-
-	zr, err := zip.OpenReader(absPath)
-	if err != nil {
-		return ArchiveVerifyReport{}, fmt.Errorf("open archive zip: %w", err)
-	}
-	defer zr.Close()
 
 	stageDir, err := os.MkdirTemp("", ".yunshu-archive-verify-")
 	if err != nil {
@@ -377,19 +478,11 @@ func VerifyArchiveBundle(ctx context.Context, archivePath string) (ArchiveVerify
 		return ArchiveVerifyReport{}, err
 	}
 
-	entryMap := make(map[string]*zip.File, len(zr.File))
-	for _, f := range zr.File {
-		if err := validateZipEntryName(stageDir, f.Name); err != nil {
-			return ArchiveVerifyReport{}, err
-		}
-		if f.Mode()&os.ModeSymlink != 0 {
-			return ArchiveVerifyReport{}, fmt.Errorf("archive symlink entry forbidden: %q", f.Name)
-		}
-		if _, dup := entryMap[f.Name]; dup {
-			return ArchiveVerifyReport{}, fmt.Errorf("duplicate archive entry: %q", f.Name)
-		}
-		entryMap[f.Name] = f
+	zr, entryMap, err := openValidatedArchiveZip(stageDir, absPath)
+	if err != nil {
+		return ArchiveVerifyReport{}, err
 	}
+	defer zr.Close()
 
 	manifestZF, ok := entryMap["manifest.json"]
 	if !ok || manifestZF.FileInfo().IsDir() {
@@ -461,6 +554,10 @@ func VerifyArchiveBundle(ctx context.Context, archivePath string) (ArchiveVerify
 		}
 	}
 
+	if err := verifyStagedAttachments(ctx, stagedDB, m, entryMap, verifiedHashes); err != nil {
+		return ArchiveVerifyReport{}, err
+	}
+
 	rowCounts := maps.Clone(actual.RowCounts)
 	if rowCounts == nil {
 		rowCounts = map[string]int64{}
@@ -480,6 +577,200 @@ func VerifyArchiveBundle(ctx context.Context, archivePath string) (ArchiveVerify
 		RowCounts:        rowCounts,
 		AttachmentCount:  len(verifiedHashes),
 		AttachmentHashes: verifiedHashes,
+	}, nil
+}
+
+func verifyStagedAttachments(
+	ctx context.Context,
+	dbPath string,
+	m Manifest,
+	entryMap map[string]*zip.File,
+	verifiedHashes map[string]string,
+) error {
+	db, err := sql.Open("sqlite", sqliteFileURI(dbPath, "mode=ro&immutable=1"))
+	if err != nil {
+		return err
+	}
+	defer db.Close()
+
+	var hasAttachments bool
+	if err := db.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='attachment_blob')`).Scan(&hasAttachments); err != nil {
+		return err
+	}
+	if !hasAttachments {
+		return nil
+	}
+
+	rows, err := db.QueryContext(ctx, `
+		SELECT DISTINCT b.rel_path, b.thumb_rel_path, b.sha256
+		FROM attachment_blob b
+		WHERE EXISTS (
+			SELECT 1 FROM attachment_link l
+			WHERE l.blob_id = b.blob_id AND l.removed_at IS NULL
+		)
+		ORDER BY b.rel_path ASC`)
+	if err != nil {
+		return fmt.Errorf("attachment_blob query: %w", err)
+	}
+	defer rows.Close()
+
+	for rows.Next() {
+		var relPath, thumbRelPath, dbSHA256 string
+		if err := rows.Scan(&relPath, &thumbRelPath, &dbSHA256); err != nil {
+			return err
+		}
+		attPath := "attachments/" + relPath
+		manifestHash, inManifest := m.AttachmentHashes[attPath]
+		if !inManifest {
+			return fmt.Errorf("archive manifest missing active attachment %q", attPath)
+		}
+		zf, inZip := entryMap[attPath]
+		if !inZip || zf.FileInfo().IsDir() {
+			return fmt.Errorf("archive missing active attachment %q", attPath)
+		}
+		gotHex, ok := verifiedHashes[attPath]
+		if !ok {
+			return fmt.Errorf("archive missing verified hash for active attachment %q", attPath)
+		}
+		if gotHex != dbSHA256 || manifestHash != dbSHA256 {
+			return fmt.Errorf("active attachment %q sha256 mismatch with attachment_blob: zip=%s manifest=%s db=%s", attPath, gotHex, manifestHash, dbSHA256)
+		}
+
+		if thumbRelPath != "" {
+			thumbPath := "attachments/" + thumbRelPath
+			if _, inManifest := m.AttachmentHashes[thumbPath]; !inManifest {
+				return fmt.Errorf("archive manifest missing active thumbnail %q", thumbPath)
+			}
+			tzf, inZip := entryMap[thumbPath]
+			if !inZip || tzf.FileInfo().IsDir() {
+				return fmt.Errorf("archive missing active thumbnail %q", thumbPath)
+			}
+			if _, ok := verifiedHashes[thumbPath]; !ok {
+				return fmt.Errorf("archive missing verified hash for active thumbnail %q", thumbPath)
+			}
+		}
+	}
+	return rows.Err()
+}
+
+// RestoreArchiveBundle verifies a .ysarchive.zip archive end-to-end before
+// touching the live database or attachment vault, stages yunshu.db and every
+// verified attachment in a private 0700 directory, creates a .pre-restore
+// snapshot, installs verified attachments, and atomically replaces live SQLite.
+func (s *Store) RestoreArchiveBundle(ctx context.Context, archivePath string) (ArchiveRestoreReport, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s == nil {
+		return ArchiveRestoreReport{}, errors.New("store is nil")
+	}
+
+	rep, err := VerifyArchiveBundle(ctx, archivePath)
+	if err != nil {
+		return ArchiveRestoreReport{}, err
+	}
+	if rep.SchemaVersion > schemaVersion {
+		return ArchiveRestoreReport{}, fmt.Errorf("archive schema v%d is newer than supported v%d", rep.SchemaVersion, schemaVersion)
+	}
+
+	stageDir, err := os.MkdirTemp("", ".yunshu-archive-restore-")
+	if err != nil {
+		return ArchiveRestoreReport{}, err
+	}
+	defer os.RemoveAll(stageDir)
+	if err := os.Chmod(stageDir, 0700); err != nil {
+		return ArchiveRestoreReport{}, err
+	}
+
+	zr, entryMap, err := openValidatedArchiveZip(stageDir, rep.ArchivePath)
+	if err != nil {
+		return ArchiveRestoreReport{}, err
+	}
+	defer zr.Close()
+
+	dbZF, ok := entryMap["yunshu.db"]
+	if !ok || dbZF.FileInfo().IsDir() {
+		return ArchiveRestoreReport{}, errors.New("archive missing yunshu.db")
+	}
+	stagedDB := filepath.Join(stageDir, "yunshu.db")
+	if err := extractAndVerifyZipFile(dbZF, stagedDB, rep.DBBytes, rep.DBSHA256); err != nil {
+		return ArchiveRestoreReport{}, fmt.Errorf("yunshu.db: %w", err)
+	}
+
+	stagedAttRoot := filepath.Join(stageDir, "attachments")
+	attKeys := make([]string, 0, len(rep.AttachmentHashes))
+	for k := range rep.AttachmentHashes {
+		attKeys = append(attKeys, k)
+	}
+	sort.Strings(attKeys)
+
+	stagedRels := make([]string, 0, len(attKeys))
+	for _, attPath := range attKeys {
+		relPath := strings.TrimPrefix(attPath, "attachments/")
+		if relPath == attPath || relPath == "" {
+			return ArchiveRestoreReport{}, fmt.Errorf("invalid archive attachment path %q", attPath)
+		}
+		zf, ok := entryMap[attPath]
+		if !ok || zf.FileInfo().IsDir() {
+			return ArchiveRestoreReport{}, fmt.Errorf("archive missing attachment %q", attPath)
+		}
+		data, err := readZipEntryBounded(zf, MaxAttachmentBytes)
+		if err != nil {
+			return ArchiveRestoreReport{}, fmt.Errorf("attachment %q: %w", attPath, err)
+		}
+		sum := sha256.Sum256(data)
+		if gotHex := hex.EncodeToString(sum[:]); gotHex != rep.AttachmentHashes[attPath] {
+			return ArchiveRestoreReport{}, fmt.Errorf("attachment %q sha256 mismatch: got %s, want %s", attPath, gotHex, rep.AttachmentHashes[attPath])
+		}
+		if err := writePrivateVaultFile(stagedAttRoot, relPath, data); err != nil {
+			return ArchiveRestoreReport{}, fmt.Errorf("stage attachment %q: %w", attPath, err)
+		}
+		stagedRels = append(stagedRels, relPath)
+	}
+	_ = zr.Close()
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil || s.closed {
+		return ArchiveRestoreReport{}, errors.New("store is closed")
+	}
+	if s.path == ":memory:" {
+		return ArchiveRestoreReport{}, errors.New("restore requires a file database")
+	}
+	liveAttRoot, err := s.attachmentsRoot()
+	if err != nil {
+		return ArchiveRestoreReport{}, err
+	}
+
+	preSnap, err := s.restoreVerifiedSnapshot(ctx, stagedDB, func() error {
+		for _, relPath := range stagedRels {
+			data, err := readPrivateVaultFile(stagedAttRoot, relPath)
+			if err != nil {
+				return fmt.Errorf("read staged attachment %s: %w", relPath, err)
+			}
+			if err := writePrivateVaultFile(liveAttRoot, relPath, data); err != nil {
+				return fmt.Errorf("install attachment %s: %w", relPath, err)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return ArchiveRestoreReport{}, err
+	}
+
+	return ArchiveRestoreReport{
+		ArchiveFile:        rep.ArchiveFile,
+		ArchivePath:        rep.ArchivePath,
+		RestoredPath:       s.path,
+		PreRestoreDir:      PreRestoreDir(s.path),
+		PreRestoreSnapshot: preSnap,
+		SchemaVersion:      rep.SchemaVersion,
+		DBSHA256:           rep.DBSHA256,
+		DBBytes:            rep.DBBytes,
+		AuditEventCount:    rep.AuditEventCount,
+		AuditHeadHash:      rep.AuditHeadHash,
+		AttachmentCount:    len(stagedRels),
+		RowCounts:          maps.Clone(rep.RowCounts),
 	}, nil
 }
 
@@ -548,7 +839,7 @@ func isCanonicalHashedAuditAction(action string) bool {
 	for _, prefix := range []string{
 		"entry.", "category.", "rule.", "subscription.", "goal.", "venture.", "account.",
 		"anomaly.", "amortization.", "investment.", "confirmation.",
-		"attachment.", "entity_memo.",
+		"attachment.", "entity_memo.", "balance.", "fx.", "reimbursement.",
 	} {
 		if strings.HasPrefix(action, prefix) {
 			return true

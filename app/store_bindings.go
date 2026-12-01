@@ -25,6 +25,12 @@ type StoreArchiveResult desktop.StoreArchiveResult
 // StoreArchiveVerifyResult summarizes verification of a .ysarchive.zip bundle.
 type StoreArchiveVerifyResult desktop.StoreArchiveVerifyResult
 
+// StoreArchiveListItem describes one .ysarchive.zip bundle in the managed archive directory.
+type StoreArchiveListItem desktop.StoreArchiveListItem
+
+// StoreArchiveRestoreResult reports the outcome of a verified .ysarchive.zip restore.
+type StoreArchiveRestoreResult desktop.StoreArchiveRestoreResult
+
 // ListBackups lists verified snapshots in the managed backup and pre-restore directories.
 func (StoreService) ListBackups() ([]StoreBackupRecord, error) {
 	logCall("Store.ListBackups")
@@ -76,4 +82,28 @@ func (StoreService) VerifyArchiveBundle(archivePath string) (StoreArchiveVerifyR
 	logCall("Store.VerifyArchiveBundle")
 	result, err := shared.VerifyArchiveBundle(archivePath)
 	return StoreArchiveVerifyResult(result), err
+}
+
+// ListArchiveBundles lists regular .ysarchive.zip bundles in the managed archives
+// directory, newest first.
+func (StoreService) ListArchiveBundles() ([]StoreArchiveListItem, error) {
+	logCall("Store.ListArchiveBundles")
+	records, err := shared.ListArchiveBundles()
+	if records == nil {
+		return nil, err
+	}
+	out := make([]StoreArchiveListItem, len(records))
+	for i, record := range records {
+		out[i] = StoreArchiveListItem(record)
+	}
+	return out, err
+}
+
+// RestoreArchiveBundle verifies a .ysarchive.zip bundle end-to-end, writes a
+// pre-restore SQLite checkpoint, installs verified attachments, and atomically
+// replaces the live database.
+func (StoreService) RestoreArchiveBundle(archivePath string) (StoreArchiveRestoreResult, error) {
+	logCall("Store.RestoreArchiveBundle")
+	result, err := shared.RestoreArchiveBundle(archivePath)
+	return StoreArchiveRestoreResult(result), err
 }
