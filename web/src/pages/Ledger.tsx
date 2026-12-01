@@ -1344,7 +1344,37 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
               : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
         }
         action={
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            onClick={() => setAccountChartsOpen(true)}
+            data-testid="ledger-account-charts-btn"
+            className="max-md:h-10"
+          >
+            <BarChart3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            <span>账户图表</span>
+          </Button>
+        }
+      >
+        <div className="mb-3 flex flex-wrap items-center justify-between gap-2 border-b border-border/60 pb-3">
           <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant={onlyWithEvidence ? "secondary" : "outline"}
+              aria-pressed={onlyWithEvidence}
+              onClick={() => setOnlyWithEvidence((v) => !v)}
+              data-testid="ledger-evidence-filter-btn"
+              className={cn(
+                "max-md:h-10",
+                onlyWithEvidence && "border-ring/50 bg-accent text-accent-foreground",
+              )}
+            >
+              <Paperclip className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>仅看有凭证</span>
+              <span className="num text-xs text-muted-foreground">{evidenceCount}</span>
+            </Button>
             {selectedChartDate && (
               <Button
                 type="button"
@@ -1369,49 +1399,21 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
                 <X className="size-3" aria-hidden="true" />
               </Button>
             )}
-            <Button
-              type="button"
-              size="sm"
-              variant={onlyWithEvidence ? "secondary" : "outline"}
-              aria-pressed={onlyWithEvidence}
-              onClick={() => setOnlyWithEvidence((v) => !v)}
-              data-testid="ledger-evidence-filter-btn"
-              className={cn(
-                "max-md:h-10",
-                onlyWithEvidence && "border-ring/50 bg-accent text-accent-foreground",
-              )}
-            >
-              <Paperclip className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>仅看有凭证</span>
-              <span className="num text-xs text-muted-foreground">{evidenceCount}</span>
-            </Button>
-            <AccountSelect
-              value={selectedAccountId}
-              onValueChange={setSelectedAccountId}
-              accounts={allAccounts}
-              noneValue=""
-              noneLabel="全部账户"
-              placeholder="全部账户"
-              includeArchived
-              size="sm"
-              className="w-44 sm:w-52"
-              aria-label="按账户筛选流水"
-              data-testid="ledger-account-filter"
-            />
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              onClick={() => setAccountChartsOpen(true)}
-              data-testid="ledger-account-charts-btn"
-              className="max-md:h-10"
-            >
-              <BarChart3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              <span>账户图表</span>
-            </Button>
           </div>
-        }
-      >
+          <AccountSelect
+            value={selectedAccountId}
+            onValueChange={setSelectedAccountId}
+            accounts={allAccounts}
+            noneValue=""
+            noneLabel="全部账户"
+            placeholder="全部账户"
+            includeArchived
+            size="sm"
+            className="w-44 max-w-full sm:w-52"
+            aria-label="按账户筛选流水"
+            data-testid="ledger-account-filter"
+          />
+        </div>
         <EntryLedgerTable
           rows={tableRows}
           pageSize={50}

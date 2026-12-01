@@ -1260,7 +1260,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               data-testid="search-scope-pills"
               role="group"
               aria-label="检索作用域"
-              className="flex items-center gap-1 overflow-x-auto border-b border-border/70 px-2.5 py-1.5"
+              className="flex flex-wrap items-center gap-1 border-b border-border/70 px-2.5 py-1.5"
             >
               {SEARCH_SCOPES.map((s) => {
                 const active = effectiveScope === s.id;

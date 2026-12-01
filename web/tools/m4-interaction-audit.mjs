@@ -493,7 +493,7 @@ try {
     await session.dispatchKey({ key: "k", code: "KeyK", vk: 75, modifiers: 2 });
     const opened = await session.waitFor(`document.querySelector('[data-testid="global-search-dialog"]')`, 2500);
     const actionsLoaded = await session.waitFor(
-      `document.querySelectorAll('[data-testid="search-group-actions"] [data-slot="command-item"]').length === 5`,
+      `document.querySelectorAll('[data-testid="search-group-actions"] [data-slot="command-item"]').length === 6`,
       4000,
     );
 
@@ -504,6 +504,7 @@ try {
       return {
         actionCount: items.length,
         hasQuickEntry: ids.includes("search-item-action:quick-entry"),
+        hasPasteQuickEntry: ids.includes("search-item-action:paste-quick-entry"),
         hasImportCsv: ids.includes("search-item-action:import-csv"),
         hasPrivacyMask: ids.includes("search-item-action:privacy-mask"),
       };
@@ -550,8 +551,9 @@ try {
     const ok =
       opened &&
       actionsLoaded &&
-      initialInfo.actionCount === 5 &&
+      initialInfo.actionCount === 6 &&
       initialInfo.hasQuickEntry &&
+      initialInfo.hasPasteQuickEntry &&
       initialInfo.hasImportCsv &&
       initialInfo.hasPrivacyMask &&
       gt500Ready &&
