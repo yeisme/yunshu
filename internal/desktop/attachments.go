@@ -51,6 +51,26 @@ type StoreArchiveVerifyResult struct {
 	CheckedAt       string           `json:"checked_at"`
 }
 
+// StoreArchiveListItem describes one .ysarchive.zip bundle in the managed archive directory.
+type StoreArchiveListItem struct {
+	ArchiveFile string `json:"archive_file"`
+	ArchivePath string `json:"archive_path"`
+	Bytes       int64  `json:"bytes"`
+	ModTime     string `json:"mod_time"`
+}
+
+// StoreArchiveRestoreResult reports the outcome of a verified .ysarchive.zip restore.
+type StoreArchiveRestoreResult struct {
+	ArchiveFile     string           `json:"archive_file"`
+	ArchivePath     string           `json:"archive_path"`
+	PreRestoreDir   string           `json:"pre_restore_dir"`
+	SchemaVersion   int              `json:"schema_version"`
+	AttachmentCount int              `json:"attachment_count"`
+	AuditEventCount int              `json:"audit_event_count"`
+	RowCounts       map[string]int64 `json:"row_counts"`
+	RestoredAt      string           `json:"restored_at"`
+}
+
 // AttachAttachment sanitizes, stores, and links an attachment in the real dataset.
 func (s *Service) AttachAttachment(req app.AttachRequest) (app.AttachmentItem, error) {
 	if s.rt.Dataset() == DatasetDemo {
@@ -319,5 +339,89 @@ func (s *Service) VerifyArchiveBundle(archivePath string) (StoreArchiveVerifyRes
 		AttachmentCount: rep.AttachmentCount,
 		RowCounts:       rowCounts,
 		CheckedAt:       s.now().In(model.Shanghai).Format(time.RFC3339),
+	}, nil
+}
+
+// ListArchiveBundles lists regular .ysarchive.zip bundles in the managed
+// archives directory, newest first. Demo mode and in-memory stores return empty.
+func (s *Service) ListArchiveBundles() ([]StoreArchiveListItem, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return []StoreArchiveListItem{}, nil
+	}
+	st, err := s.rt.Store()
+	if err != nil || st == nil {
+		return nil, errStoreNotReady()
+	}
+	dbPath := st.Path()
+	if isMemoryPath(dbPath) {
+		return []StoreArchiveListItem{}, nil
+	}
+	records, err := store.ListArchiveBundles(store.DefaultArchiveDir(dbPath))
+	if err != nil {
+		return nil, app.NewError(model.CodeStorageUnavailable, true, err.Error())
+	}
+	out := make([]StoreArchiveListItem, 0, len(records))
+	for _, rec := range records {
+		out = append(out, StoreArchiveListItem{
+			ArchiveFile: rec.ArchiveFile,
+			ArchivePath: rec.ArchivePath,
+			Bytes:       rec.Bytes,
+			ModTime:     rec.ModTime.In(model.Shanghai).Format(time.RFC3339),
+		})
+	}
+	return out, nil
+}
+
+// RestoreArchiveBundle verifies a .ysarchive.zip bundle end-to-end, writes a
+// pre-restore SQLite checkpoint, installs verified attachments, and atomically
+// replaces the live database.
+func (s *Service) RestoreArchiveBundle(archivePath string) (StoreArchiveRestoreResult, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return StoreArchiveRestoreResult{}, errDemoReadOnly("恢复完整归档")
+	}
+	st, err := s.rt.Store()
+	if err != nil || st == nil {
+		return StoreArchiveRestoreResult{}, errStoreNotReady()
+	}
+	dbPath := st.Path()
+	if isMemoryPath(dbPath) {
+		return StoreArchiveRestoreResult{}, app.NewError(model.CodeInvalidArgument, false, "内存数据库不支持归档恢复")
+	}
+	absPath, err := resolveArchiveFilePath(archivePath)
+	if err != nil {
+		return StoreArchiveRestoreResult{}, err
+	}
+	log := s.logs().Logger("store")
+	rep, err := st.RestoreArchiveBundle(context.Background(), absPath)
+	if err != nil {
+		log.Warn("store_archive_restore_failed",
+			slog.String("event", "store_archive_restore_failed"),
+			slog.String("file", filepath.Base(absPath)),
+			slog.String("error", err.Error()),
+		)
+		if errors.Is(err, store.ErrCheckpointBusy) {
+			return StoreArchiveRestoreResult{}, app.NewError(model.CodeStorageBusy, true, err.Error())
+		}
+		return StoreArchiveRestoreResult{}, app.NewError(model.CodeInvalidArgument, false, err.Error())
+	}
+	rowCounts := maps.Clone(rep.RowCounts)
+	if rowCounts == nil {
+		rowCounts = map[string]int64{}
+	}
+	log.Info("store_archive_restored",
+		slog.String("event", "store_archive_restored"),
+		slog.String("file", rep.ArchiveFile),
+		slog.Int("attachment_count", rep.AttachmentCount),
+		slog.String("pre_restore_dir", rep.PreRestoreDir),
+	)
+	return StoreArchiveRestoreResult{
+		ArchiveFile:     rep.ArchiveFile,
+		ArchivePath:     rep.ArchivePath,
+		PreRestoreDir:   rep.PreRestoreDir,
+		SchemaVersion:   rep.SchemaVersion,
+		AttachmentCount: rep.AttachmentCount,
+		AuditEventCount: rep.AuditEventCount,
+		RowCounts:       rowCounts,
+		RestoredAt:      s.now().In(model.Shanghai).Format(time.RFC3339),
 	}, nil
 }

@@ -19,7 +19,7 @@ import (
 
 const (
 	serverName    = "yunshu-mcp"
-	serverVersion = "0.2.0"
+	serverVersion = "0.3.1"
 
 	// Latest MCP protocol version advertised by this server.
 	latestProtocolVersion = "2025-06-18"

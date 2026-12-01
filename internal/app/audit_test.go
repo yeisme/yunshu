@@ -1,12 +1,19 @@
 package app
 
 import (
+	"archive/zip"
+	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"io"
 	"math"
 	"math/rand/v2"
+	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -385,5 +392,224 @@ func TestAuditFilteredQueryPlans(t *testing.T) {
 			t.Fatalf("%s plan = %q, want %q (temp b-tree %v)", tc.name, got, tc.want, tc.sort)
 		}
 		t.Logf("PLAN %s: %s", tc.name, strings.Join(got, " | "))
+	}
+}
+
+func TestIsAppAuditActionCoversAllCanonicalPrefixes(t *testing.T) {
+	prefixes := []string{
+		"entry.", "category.", "rule.", "subscription.", "goal.", "venture.", "account.",
+		"anomaly.", "amortization.", "investment.", "confirmation.",
+		"attachment.", "entity_memo.", "balance.", "fx.", "reimbursement.",
+	}
+	for _, p := range prefixes {
+		if !isAppAuditAction(p + "sample") {
+			t.Fatalf("isAppAuditAction(%q) = false, want true", p+"sample")
+		}
+	}
+	for _, other := range []string{"", "unknown.op", "sync.pull", "cashflow.anchor"} {
+		if isAppAuditAction(other) {
+			t.Fatalf("isAppAuditAction(%q) = true, want false", other)
+		}
+	}
+}
+
+func TestAuditChainDetectsTamperingOnBalanceVaultFXAndReimbursement(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "audit-tamper.db")
+	st, err := store.OpenStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	a := New(st, WithClock(func() time.Time { return time.Date(2026, 11, 29, 9, 0, 0, 0, model.Shanghai) }))
+
+	// 1. balance.asset.create
+	if _, err := a.CreateAsset(ctx, AssetCreateRequest{
+		IdempotencyKey:   "aud-bal-1",
+		Name:             "现金测试",
+		AssetClass:       "cash",
+		MarketValueMinor: 10000,
+	}); err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
+
+	// 2. attachment.attach (written by store.appendVaultAuditTx)
+	pdfB64 := base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\n%%EOF\n"))
+	if _, err := a.AttachFile(ctx, AttachRequest{
+		EntityType:   "entry",
+		EntityID:     "led_aud_1",
+		Role:         "invoice",
+		OrigFilename: "inv.pdf",
+		DataBase64:   pdfB64,
+	}); err != nil {
+		t.Fatalf("AttachFile: %v", err)
+	}
+
+	// 3. entity_memo.upsert (written by store.appendVaultAuditTx)
+	if _, err := a.UpsertEntityMemo(ctx, EntityMemoUpsertRequest{
+		EntityType:   "entry",
+		EntityID:     "led_aud_1",
+		Tags:         []string{"报销"},
+		MemoMarkdown: "审计测试备注",
+	}); err != nil {
+		t.Fatalf("UpsertEntityMemo: %v", err)
+	}
+
+	// 4. fx.snapshot_record
+	if _, err := a.RecordFXSnapshot(ctx, FXSnapshotWriteRequest{
+		IdempotencyKey:    "aud-fx-1",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           725,
+		RateDen:           100,
+		RateRef:           "manual:test",
+		RateTimestamp:     "2026-11-29T08:00:00+08:00",
+		StaleAfterSeconds: 86400,
+	}); err != nil {
+		t.Fatalf("RecordFXSnapshot: %v", err)
+	}
+
+	// 5. reimbursement.claim_create
+	if _, err := a.CreateReimbursementClaim(ctx, ReimbursementClaimCreateRequest{
+		IdempotencyKey: "aud-reimb-1",
+		Title:          "出差报销",
+		Currency:       "CNY",
+		EvidenceRefs:   []string{"ev_doc_1"},
+	}); err != nil {
+		t.Fatalf("CreateReimbursementClaim: %v", err)
+	}
+
+	// Intact chain passes both App.VerifyAuditChain and store.VerifyArchiveBundle.
+	rep, err := a.VerifyAuditChain(ctx)
+	if err != nil || !rep.Valid {
+		t.Fatalf("intact VerifyAuditChain: %+v err=%v", rep, err)
+	}
+	archDir := t.TempDir()
+	bundle, err := st.ExportArchiveBundle(ctx, archDir)
+	if err != nil {
+		t.Fatalf("ExportArchiveBundle: %v", err)
+	}
+	archRep, err := store.VerifyArchiveBundle(ctx, bundle.Path)
+	if err != nil || !archRep.OK || !archRep.AuditChainValid {
+		t.Fatalf("intact VerifyArchiveBundle: %+v err=%v", archRep, err)
+	}
+
+	actions := []string{
+		"balance.asset.create",
+		"attachment.attach",
+		"entity_memo.upsert",
+		"fx.snapshot_record",
+		"reimbursement.claim_create",
+	}
+	tamperCases := []struct {
+		name string
+		sql  string
+	}{
+		{name: "after_hash", sql: `UPDATE audit_events SET after_hash = 'sha256:tampered' WHERE action = ?`},
+		{name: "resource_refs", sql: `UPDATE audit_events SET resource_refs = '["tampered_ref"]' WHERE action = ?`},
+		{name: "evidence_refs", sql: `UPDATE audit_events SET evidence_refs = '["sha256:tampered_evidence"]' WHERE action = ?`},
+	}
+
+	for _, action := range actions {
+		for _, tc := range tamperCases {
+			t.Run(action+"/"+tc.name, func(t *testing.T) {
+				tmpDir := t.TempDir()
+				tamperedZip := filepath.Join(tmpDir, "tampered.ysarchive.zip")
+				dbTmp := filepath.Join(tmpDir, "yunshu.db")
+
+				zr, err := zip.OpenReader(bundle.Path)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var mf store.Manifest
+				entries := map[string][]byte{}
+				for _, f := range zr.File {
+					rc, err := f.Open()
+					if err != nil {
+						t.Fatal(err)
+					}
+					raw, err := io.ReadAll(rc)
+					_ = rc.Close()
+					if err != nil {
+						t.Fatal(err)
+					}
+					entries[f.Name] = raw
+					if f.Name == "manifest.json" {
+						if err := json.Unmarshal(raw, &mf); err != nil {
+							t.Fatal(err)
+						}
+					}
+				}
+				_ = zr.Close()
+
+				if err := os.WriteFile(dbTmp, entries["yunshu.db"], 0o600); err != nil {
+					t.Fatal(err)
+				}
+				rawDB, err := sql.Open("sqlite", dbTmp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if _, err := rawDB.Exec(`DROP TRIGGER IF EXISTS audit_events_no_update`); err != nil {
+					t.Fatal(err)
+				}
+				res, err := rawDB.Exec(tc.sql, action)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if n, _ := res.RowsAffected(); n != 1 {
+					t.Fatalf("expected 1 row affected for %s, got %d", action, n)
+				}
+				_ = rawDB.Close()
+
+				// 1. Caught by App.VerifyAuditChain.
+				tamperedSt, err := store.OpenStore(dbTmp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				tamperedApp := New(tamperedSt)
+				chainRep, chainErr := tamperedApp.VerifyAuditChain(ctx)
+				_ = tamperedSt.Close()
+				if ErrorCode(chainErr) != CodeAuditChainBroken || chainRep.Valid {
+					t.Fatalf("App.VerifyAuditChain missed %s/%s tamper: rep=%+v err=%v", action, tc.name, chainRep, chainErr)
+				}
+
+				// 2. Caught by store.VerifyArchiveBundle (even with manifest updated to match tampered DB digest).
+				tamperedBytes, err := os.ReadFile(dbTmp)
+				if err != nil {
+					t.Fatal(err)
+				}
+				sum := sha256.Sum256(tamperedBytes)
+				mf.SHA256 = hex.EncodeToString(sum[:])
+				mf.Bytes = int64(len(tamperedBytes))
+				mfRaw, _ := json.MarshalIndent(mf, "", "  ")
+				entries["yunshu.db"] = tamperedBytes
+				entries["manifest.json"] = bytes.Join([][]byte{mfRaw, []byte("\n")}, nil)
+
+				outFile, err := os.OpenFile(tamperedZip, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+				if err != nil {
+					t.Fatal(err)
+				}
+				zw := zip.NewWriter(outFile)
+				for name, raw := range entries {
+					w, err := zw.Create(name)
+					if err != nil {
+						t.Fatal(err)
+					}
+					if _, err := w.Write(raw); err != nil {
+						t.Fatal(err)
+					}
+				}
+				if err := zw.Close(); err != nil {
+					t.Fatal(err)
+				}
+				if err := outFile.Close(); err != nil {
+					t.Fatal(err)
+				}
+
+				if _, err := store.VerifyArchiveBundle(ctx, tamperedZip); err == nil || !strings.Contains(err.Error(), "audit_chain_broken") {
+					t.Fatalf("store.VerifyArchiveBundle missed %s/%s tamper: got %v", action, tc.name, err)
+				}
+			})
+		}
 	}
 }

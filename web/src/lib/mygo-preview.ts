@@ -57,11 +57,15 @@ import type {
   FXRateSnapshot,
   FXSnapshotWriteRequest,
   FXSnapshotWriteResult,
+  Goal,
+  GoalSnapshot,
   GoalsScreen,
   ImportDraft,
   ImportPairSuggestion,
   LinkSubjectInput,
   ListClassificationRulesQuery,
+  ListGoalsPayload,
+  ListGoalsQuery,
   ListReimbursementClaimsPayload,
   ListReimbursementClaimsQuery,
   LogEntry,
@@ -79,6 +83,8 @@ import type {
   ReimbursementTransitionRequest,
   ReimbursementWriteResult,
   ShockInput,
+  StoreArchiveListItem,
+  StoreArchiveRestoreResult,
   StoreArchiveResult,
   StoreArchiveVerifyResult,
   StoreBackupRecord,
@@ -404,11 +410,38 @@ export async function installPreviewRuntime(): Promise<void> {
     }
 
     if (sc.health[0]) {
-      sc.health[0].metrics.assets_minor = Number(totalAssets);
-      sc.health[0].metrics.liabilities_minor = Number(totalLiab);
-      sc.health[0].metrics.net_worth_minor = Number(totalAssets - totalLiab);
-      sc.health[0].metrics.liquid_minor = Number(liquidMinor);
-      sc.health[0].metrics.short_term_minor = Number(shortTermLiab);
+      const m = sc.health[0].metrics;
+      const assetsNum = Number(totalAssets);
+      const liabNum = Number(totalLiab);
+      const liquidNum = Number(liquidMinor);
+      const shortNum = Number(shortTermLiab);
+      m.assets_minor = assetsNum;
+      m.liabilities_minor = liabNum;
+      m.net_worth_minor = Number(totalAssets - totalLiab);
+      m.liquid_minor = liquidNum;
+      m.short_term_minor = shortNum;
+
+      if (ds === "real") {
+        const debtVal = assetsNum > 0 ? liabNum / assetsNum : liabNum > 0 ? null : 0;
+        const debtTier =
+          debtVal == null ? "red" : debtVal < 0.5 ? "green" : debtVal >= 0.7 ? "red" : "yellow";
+        const dtiTier = m.debt_service_minor > 0 && m.income_minor <= 0 ? "red" : "green";
+        const emgVal = m.outflow_minor > 0 ? liquidNum / m.outflow_minor : null;
+        const emgTier =
+          emgVal == null ? "green" : emgVal >= 6 ? "green" : emgVal < 3 ? "red" : "yellow";
+        const liqVal = shortNum > 0 ? liquidNum / shortNum : null;
+        const liqTier =
+          liqVal == null ? "green" : liqVal >= 2 ? "green" : liqVal < 1 ? "red" : "yellow";
+        const rank = (t: string) => (t === "red" ? 2 : t === "yellow" ? 1 : 0);
+        const worst = [debtTier, dtiTier, emgTier, liqTier].reduce((a, b) =>
+          rank(b) > rank(a) ? b : a,
+        );
+        m.debt_ratio = { value: debtVal, tier: debtTier };
+        m.dti = { value: m.income_minor > 0 ? m.debt_service_minor / m.income_minor : 0, tier: dtiTier };
+        m.emergency_months = { value: emgVal, tier: emgTier };
+        m.liquidity_ratio = { value: liqVal, tier: liqTier };
+        m.worst = worst;
+      }
     }
 
     if (sc.net_worth_series.length >= 2) {
@@ -1146,6 +1179,35 @@ export async function installPreviewRuntime(): Promise<void> {
       return result;
     },
     "Planner.Goals": () => snap["Planner.Goals"],
+    "Goals.ListGoals": ([rawQuery]): ListGoalsPayload => {
+      const q = (rawQuery ?? {}) as ListGoalsQuery;
+      const goalStatus = (q.status ?? "all").trim();
+      const limit = q.limit && q.limit > 0 ? Math.trunc(q.limit) : 200;
+      const rawGoals =
+        dataset === "demo"
+          ? ((snap["Planner.Goals"] as { goals?: Goal[] } | undefined)?.goals ?? [])
+          : [];
+      const items: GoalSnapshot[] = rawGoals.map((g) => ({
+        goal_id: g.goal_id,
+        name: g.name,
+        currency: g.currency || "CNY",
+        target_date: g.target_date,
+        funds_needed_by: g.funds_needed_by,
+        funds_needed_reason: g.lead_reason || null,
+        target_amount_minor: g.target_amount_minor ?? null,
+        priority_rank: g.priority_rank,
+        status: "active",
+        source_id: null,
+        revision: 1,
+        updated_at: null,
+      }));
+      const filtered =
+        goalStatus && goalStatus !== "all" ? items.filter((g) => g.status === goalStatus) : items;
+      return {
+        items: filtered.slice(0, limit),
+        total: filtered.length,
+      };
+    },
     "BalanceSheet.Snapshot": () => {
       recomputePreviewBalance(dataset);
       return balanceState[dataset].screen;
@@ -1692,14 +1754,26 @@ export async function installPreviewRuntime(): Promise<void> {
       const origVal = Math.max(0, Math.trunc(Number(req.market_value_minor) || 0));
       const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
       const cnyVal = cur === "CNY" ? origVal : fx ? (convertMinorBigInt(origVal, cur, "CNY", fx.rate_num, fx.rate_den) ?? 0) : 0;
+      const origCost = req.cost_minor ?? undefined;
+      const cnyCost =
+        origCost == null
+          ? null
+          : cur === "CNY"
+            ? origCost
+            : fx
+              ? convertMinorBigInt(origCost, cur, "CNY", fx.rate_num, fx.rate_den)
+              : null;
       const valDate = req.valuation_at || bs.meta.as_of.slice(0, 10);
       const asset: AssetValuation = {
         asset_id: assetId,
         name: req.name.trim(),
+        ...(req.asset_type ? { asset_type: req.asset_type } : {}),
+        ...(req.account_id ? { account_id: req.account_id } : {}),
         asset_class: req.asset_class,
         liquidity: req.liquidity || "T+1",
         market_value_minor: cnyVal,
-        cost_minor: req.cost_minor ?? null,
+        cost_minor: cnyCost,
+        ...(origCost != null ? { original_cost_minor: origCost } : {}),
         valuation_source: req.valuation_source || "statement",
         valuation_at: valDate,
         stale_after_days: req.stale_after_days ?? null,
@@ -1741,6 +1815,7 @@ export async function installPreviewRuntime(): Promise<void> {
       const existing = bs.assets.find((a) => a.asset_id === req.asset_id);
       if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到资产 ${req.asset_id}`);
       const seq = ++previewSeq;
+      const clearFields = new Set(req.clear_fields ?? []);
       const cur = (req.currency ?? existing.currency ?? "CNY").toUpperCase();
       const origVal =
         req.market_value_minor != null
@@ -1750,16 +1825,45 @@ export async function installPreviewRuntime(): Promise<void> {
             : existing.market_value_minor;
       const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
       const cnyVal = cur === "CNY" ? origVal : fx ? (convertMinorBigInt(origVal, cur, "CNY", fx.rate_num, fx.rate_den) ?? 0) : 0;
+      const origCost = clearFields.has("cost_minor")
+        ? undefined
+        : req.cost_minor !== undefined
+          ? req.cost_minor
+          : existing.original_cost_minor ?? existing.cost_minor ?? undefined;
+      const cnyCost =
+        origCost == null
+          ? null
+          : cur === "CNY"
+            ? origCost
+            : fx
+              ? convertMinorBigInt(origCost, cur, "CNY", fx.rate_num, fx.rate_den)
+              : null;
       const updated: AssetValuation = {
         ...existing,
         ...(req.name !== undefined ? { name: req.name.trim() } : {}),
+        ...(req.asset_type !== undefined ? { asset_type: req.asset_type } : {}),
+        ...(req.account_id !== undefined ? { account_id: req.account_id || undefined } : {}),
         ...(req.asset_class !== undefined ? { asset_class: req.asset_class } : {}),
         ...(req.liquidity !== undefined ? { liquidity: req.liquidity } : {}),
-        ...(req.cost_minor !== undefined ? { cost_minor: req.cost_minor } : {}),
+        cost_minor: cnyCost,
+        ...(origCost != null ? { original_cost_minor: origCost } : { original_cost_minor: undefined }),
         ...(req.valuation_source !== undefined ? { valuation_source: req.valuation_source } : {}),
         ...(req.valuation_at !== undefined ? { valuation_at: req.valuation_at } : {}),
-        ...(req.clear_stale_days ? { stale_after_days: null } : req.stale_after_days !== undefined ? { stale_after_days: req.stale_after_days } : {}),
-        ...(req.clear_goal_id ? { goal_id: null } : req.goal_id !== undefined ? { goal_id: req.goal_id } : {}),
+        ...(req.clear_stale_days || clearFields.has("stale_after_days")
+          ? { stale_after_days: null }
+          : req.stale_after_days !== undefined
+            ? { stale_after_days: req.stale_after_days }
+            : {}),
+        ...(req.clear_goal_id || clearFields.has("goal_id")
+          ? { goal_id: null }
+          : req.goal_id !== undefined
+            ? { goal_id: req.goal_id }
+            : {}),
+        ...(clearFields.has("auto_inflow_minor")
+          ? { auto_inflow_minor: null }
+          : req.auto_inflow_minor !== undefined
+            ? { auto_inflow_minor: req.auto_inflow_minor }
+            : {}),
         ...(req.note !== undefined ? { note: req.note } : {}),
         currency: cur,
         market_value_minor: cnyVal,
@@ -1812,8 +1916,24 @@ export async function installPreviewRuntime(): Promise<void> {
             : fx
               ? convertMinorBigInt(rawOrig, cur, "CNY", fx.rate_num, fx.rate_den)
               : null;
+      const origShort =
+        linkStatus === "unlinked"
+          ? undefined
+          : req.short_term_minor ?? undefined;
+      const cnyShort =
+        linkStatus === "unlinked"
+          ? null
+          : origShort != null
+            ? cur === "CNY"
+              ? origShort
+              : fx
+                ? convertMinorBigInt(origShort, cur, "CNY", fx.rate_num, fx.rate_den)
+                : null
+            : cnyBal;
+      const fxMissing = cur !== "CNY" && linkStatus !== "unlinked" && !fx && (rawOrig != null || origShort != null);
       const liab: Liability = {
         liability_id: `lia_prev_${seq}`,
+        ...(req.account_id ? { account_id: req.account_id } : {}),
         name: req.name.trim(),
         type: req.type,
         link_status: linkStatus,
@@ -1821,7 +1941,8 @@ export async function installPreviewRuntime(): Promise<void> {
         billed_minor: linkStatus === "unlinked" ? null : req.billed_minor ?? null,
         unbilled_minor: linkStatus === "unlinked" || req.unbilled_known === false ? null : req.unbilled_minor ?? null,
         unbilled_known: linkStatus === "unlinked" ? false : req.unbilled_known ?? false,
-        short_term_minor: linkStatus === "unlinked" ? null : req.short_term_minor ?? cnyBal,
+        short_term_minor: cnyShort,
+        ...(origShort != null ? { original_short_term_minor: origShort } : {}),
         annual_rate: req.annual_rate_bps != null ? req.annual_rate_bps / 10000 : req.annual_rate ?? null,
         apr: req.apr_bps != null ? req.apr_bps / 10000 : req.apr ?? null,
         installment: req.installment ?? null,
@@ -1829,6 +1950,7 @@ export async function installPreviewRuntime(): Promise<void> {
         note: req.note ?? "",
         currency: cur,
         ...(rawOrig != null && cur !== "CNY" ? { original_balance_minor: rawOrig, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : {}),
+        fx_missing: fxMissing,
       };
       bs.liabilities = [...bs.liabilities, liab];
       recomputePreviewBalance(dataset);
@@ -1844,15 +1966,23 @@ export async function installPreviewRuntime(): Promise<void> {
       const existing = bs.liabilities.find((l) => l.liability_id === req.liability_id);
       if (!existing) throw new Error(`YUNSHU_NOT_FOUND: 找不到负债 ${req.liability_id}`);
       const seq = ++previewSeq;
+      const clearFields = new Set(req.clear_fields ?? []);
       const linkStatus = req.link_status ?? existing.link_status;
       const cur = (req.currency ?? existing.currency ?? "CNY").toUpperCase();
       const fx = cur === "CNY" ? null : fxState[dataset].find((f) => f.base_currency === cur && f.quote_currency === "CNY");
-      const billed = linkStatus === "unlinked" ? null : req.billed_minor !== undefined ? req.billed_minor : existing.billed_minor;
+      const billed =
+        linkStatus === "unlinked" || clearFields.has("billed_minor")
+          ? null
+          : req.billed_minor !== undefined
+            ? req.billed_minor
+            : existing.billed_minor;
       const unbilledKnown = linkStatus === "unlinked" ? false : req.unbilled_known !== undefined ? req.unbilled_known : existing.unbilled_known;
       const unbilled = linkStatus === "unlinked" || !unbilledKnown ? null : req.unbilled_minor !== undefined ? req.unbilled_minor : existing.unbilled_minor;
       const rawOrig =
-        linkStatus === "unlinked"
-          ? null
+        linkStatus === "unlinked" || clearFields.has("principal_minor")
+          ? billed != null || unbilled != null
+            ? (billed ?? 0) + (unbilled ?? 0)
+            : null
           : req.principal_minor ??
             req.balance_minor ??
             (billed != null || unbilled != null ? (billed ?? 0) + (unbilled ?? 0) : existing.original_balance_minor ?? existing.balance_minor);
@@ -1864,8 +1994,24 @@ export async function installPreviewRuntime(): Promise<void> {
             : fx
               ? convertMinorBigInt(rawOrig, cur, "CNY", fx.rate_num, fx.rate_den)
               : null;
+      const origShort =
+        linkStatus === "unlinked" || clearFields.has("short_term_minor")
+          ? undefined
+          : req.short_term_minor !== undefined
+            ? req.short_term_minor
+            : existing.original_short_term_minor ?? existing.short_term_minor ?? undefined;
+      const cnyShort =
+        origShort == null
+          ? null
+          : cur === "CNY"
+            ? origShort
+            : fx
+              ? convertMinorBigInt(origShort, cur, "CNY", fx.rate_num, fx.rate_den)
+              : null;
+      const fxMissing = cur !== "CNY" && linkStatus !== "unlinked" && !fx && (rawOrig != null || origShort != null);
       const updated: Liability = {
         ...existing,
+        ...(req.account_id !== undefined ? { account_id: req.account_id || undefined } : {}),
         ...(req.name !== undefined ? { name: req.name.trim() } : {}),
         ...(req.type !== undefined ? { type: req.type } : {}),
         link_status: linkStatus,
@@ -1874,12 +2020,24 @@ export async function installPreviewRuntime(): Promise<void> {
         billed_minor: billed,
         unbilled_minor: unbilled,
         unbilled_known: unbilledKnown,
-        short_term_minor: linkStatus === "unlinked" ? null : req.short_term_minor ?? existing.short_term_minor,
-        ...(req.annual_rate_bps != null ? { annual_rate: req.annual_rate_bps / 10000 } : {}),
-        ...(req.apr_bps != null ? { apr: req.apr_bps / 10000 } : {}),
-        ...(req.clear_due_on ? { due_on: null } : req.due_on !== undefined ? { due_on: req.due_on } : {}),
+        short_term_minor: cnyShort,
+        ...(origShort != null ? { original_short_term_minor: origShort } : { original_short_term_minor: undefined }),
+        annual_rate: clearFields.has("annual_rate_bps")
+          ? null
+          : req.annual_rate_bps != null
+            ? req.annual_rate_bps / 10000
+            : existing.annual_rate,
+        apr: clearFields.has("apr_bps")
+          ? null
+          : req.apr_bps != null
+            ? req.apr_bps / 10000
+            : existing.apr,
+        ...(req.clear_due_on || clearFields.has("due_on") ? { due_on: null } : req.due_on !== undefined ? { due_on: req.due_on } : {}),
         ...(req.note !== undefined ? { note: req.note } : {}),
-        ...(rawOrig != null && cur !== "CNY" ? { original_balance_minor: rawOrig, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den } : {}),
+        ...(rawOrig != null && cur !== "CNY"
+          ? { original_balance_minor: rawOrig, fx_rate_num: fx?.rate_num, fx_rate_den: fx?.rate_den }
+          : { original_balance_minor: undefined, fx_rate_num: undefined, fx_rate_den: undefined }),
+        fx_missing: fxMissing,
       };
       bs.liabilities = bs.liabilities.map((l) => (l.liability_id === req.liability_id ? updated : l));
       recomputePreviewBalance(dataset);
@@ -2359,6 +2517,13 @@ export async function installPreviewRuntime(): Promise<void> {
       };
       return res;
     },
+    "Store.ListArchiveBundles": (): StoreArchiveListItem[] =>
+      storeArchiveState[dataset].map((item) => ({
+        archive_file: item.archive_file,
+        archive_path: item.archive_path,
+        bytes: item.archive_bytes,
+        mod_time: item.created_at,
+      })),
     "Store.ExportArchiveBundle": ([rawDestDir]): StoreArchiveResult => {
       if (dataset === "demo") {
         throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再导出完整档案包");
@@ -2441,6 +2606,32 @@ export async function installPreviewRuntime(): Promise<void> {
         attachment_count: target.attachment_count,
         row_counts: { ...target.row_counts },
         checked_at: new Date().toISOString(),
+      };
+    },
+    "Store.RestoreArchiveBundle": ([rawArchivePath]): StoreArchiveRestoreResult => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再从档案包恢复");
+      }
+      const archivePath = String(rawArchivePath ?? "").trim();
+      if (!archivePath) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 归档文件路径不能为空");
+      }
+      if (archivePath.includes("..") || !archivePath.endsWith(".ysarchive.zip")) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 归档文件路径无效或不是 .ysarchive.zip (${archivePath})`);
+      }
+      const found = storeArchiveState.real.find((item) => item.archive_path === archivePath);
+      if (!found) {
+        throw new Error(`YUNSHU_NOT_FOUND: 找不到档案包 ${archivePath}`);
+      }
+      return {
+        archive_file: found.archive_file,
+        archive_path: found.archive_path,
+        pre_restore_dir: "/Users/demo/Library/Application Support/Yunshu/yunshu.db.pre-restore",
+        schema_version: found.schema_version,
+        attachment_count: found.attachment_count,
+        audit_event_count: found.row_counts.audit_events ?? 0,
+        row_counts: { ...found.row_counts },
+        restored_at: new Date().toISOString(),
       };
     },
     "Attachments.List": ([rawEntityType, rawEntityID]): AttachmentItem[] => {

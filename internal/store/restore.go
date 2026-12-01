@@ -30,17 +30,27 @@ func (s *Store) Restore(backupPath string) error {
 		return err
 	}
 	defer cleanup()
-	if err = s.checkpointTruncate(context.Background()); err != nil {
-		return err
+	_, err = s.restoreVerifiedSnapshot(context.Background(), stage, nil)
+	return err
+}
+
+func (s *Store) restoreVerifiedSnapshot(ctx context.Context, stagedDB string, beforeInstall func() error) (string, error) {
+	if err := s.checkpointTruncate(ctx, true); err != nil {
+		return "", err
 	}
-	checkpoint, err := s.backup(context.Background(), s.db, s.path+".pre-restore", 0, nil)
+	checkpoint, err := s.backup(ctx, s.db, s.path+".pre-restore", 0, nil)
 	if err != nil {
-		return fmt.Errorf("pre-restore snapshot (current database not replaced): %w", err)
+		return "", fmt.Errorf("pre-restore snapshot (current database not replaced): %w", err)
 	}
-	if err = installSnapshot(stage, s.path); err != nil {
-		return fmt.Errorf("restore replacement: %w; prior snapshot: %s", err, checkpoint.Path)
+	if beforeInstall != nil {
+		if err := beforeInstall(); err != nil {
+			return "", fmt.Errorf("pre-install hook (current database not replaced; prior snapshot: %s): %w", checkpoint.Path, err)
+		}
 	}
-	return nil
+	if err := installSnapshot(stagedDB, s.path); err != nil {
+		return "", fmt.Errorf("restore replacement: %w; prior snapshot: %s", err, checkpoint.Path)
+	}
+	return checkpoint.Path, nil
 }
 
 // RestoreTo restores into an explicit path. An absent target is installed

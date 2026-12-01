@@ -6,6 +6,7 @@ import (
 	"image"
 	"image/color"
 	"image/png"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -85,11 +86,58 @@ func TestDesktopAttachmentsAndArchiveBundle(t *testing.T) {
 		t.Fatalf("unexpected VerifyArchiveBundle result: %+v", ver)
 	}
 
-	// Path traversal rejected on ExportArchiveBundle / VerifyArchiveBundle.
+	// Path traversal rejected on ExportArchiveBundle / VerifyArchiveBundle / RestoreArchiveBundle.
 	if _, err := svc.ExportArchiveBundle(filepath.Join("..", "outside")); app.ErrorCode(err) != model.CodeInvalidArgument {
 		t.Fatalf("expected traversal rejection on ExportArchiveBundle, got %v", err)
 	}
 	if _, err := svc.VerifyArchiveBundle(filepath.Join("..", "outside.ysarchive.zip")); app.ErrorCode(err) != model.CodeInvalidArgument {
 		t.Fatalf("expected traversal rejection on VerifyArchiveBundle, got %v", err)
+	}
+	if _, err := svc.RestoreArchiveBundle(filepath.Join("..", "outside.ysarchive.zip")); app.ErrorCode(err) != model.CodeInvalidArgument {
+		t.Fatalf("expected traversal rejection on RestoreArchiveBundle, got %v", err)
+	}
+
+	// ListArchiveBundles returns exported archives in real mode and empty in demo mode.
+	archList, err := svc.ListArchiveBundles()
+	if err != nil || len(archList) != 1 || archList[0].ArchivePath != exp.ArchivePath || archList[0].Bytes <= 0 {
+		t.Fatalf("ListArchiveBundles = %+v err=%v", archList, err)
+	}
+	rt.setDataset(DatasetDemo)
+	if demoList, err := svc.ListArchiveBundles(); err != nil || len(demoList) != 0 {
+		t.Fatalf("demo ListArchiveBundles = %+v err=%v", demoList, err)
+	}
+	if _, err := svc.RestoreArchiveBundle(exp.ArchivePath); app.ErrorCode(err) != model.CodePermissionDenied {
+		t.Fatalf("demo RestoreArchiveBundle err = %v", err)
+	}
+	rt.setDataset(DatasetReal)
+
+	// Symlink archive rejected on RestoreArchiveBundle.
+	symArchive := filepath.Join(t.TempDir(), "sym.ysarchive.zip")
+	if err := os.Symlink(exp.ArchivePath, symArchive); err == nil {
+		if _, err := svc.RestoreArchiveBundle(symArchive); app.ErrorCode(err) != model.CodeInvalidArgument {
+			t.Fatalf("expected symlink rejection on RestoreArchiveBundle, got %v", err)
+		}
+	}
+
+	// Mutate DB + delete attachments dir, then restore via desktop RestoreArchiveBundle.
+	recordEntry(t, svc, "after-export-1", 4200)
+	if n, err := st.CountEntries(); err != nil || n != 1 {
+		t.Fatalf("expected 1 entry before restore, got %d (%v)", n, err)
+	}
+	if err := os.RemoveAll(filepath.Join(filepath.Dir(st.Path()), "attachments")); err != nil {
+		t.Fatal(err)
+	}
+	restored, err := svc.RestoreArchiveBundle(exp.ArchivePath)
+	if err != nil {
+		t.Fatalf("RestoreArchiveBundle: %v", err)
+	}
+	if restored.ArchiveFile != exp.ArchiveFile || restored.AttachmentCount != 2 {
+		t.Fatalf("unexpected RestoreArchiveBundle result: %+v", restored)
+	}
+	if n, err := st.CountEntries(); err != nil || n != 0 {
+		t.Fatalf("expected 0 entries after restore, got %d (%v)", n, err)
+	}
+	if duAfter, err := svc.ReadAttachmentDataURL(att.LinkID, false); err != nil || !strings.HasPrefix(duAfter.DataURL, "data:image/png;base64,") {
+		t.Fatalf("attachment not restored: %+v err=%v", duAfter, err)
 	}
 }

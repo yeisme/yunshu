@@ -178,9 +178,14 @@ func OpenMaintenance(path string) (*Store, error) {
 	return &Store{db: db, path: path, now: time.Now}, nil
 }
 
+// ErrCheckpointBusy is returned by strict WAL checkpointTruncate when another
+// SQLite reader/writer still prevents truncating the WAL after retries.
+var ErrCheckpointBusy = errors.New("wal checkpoint busy")
+
 // checkpointTruncate flushes committed WAL frames back into the main database file
-// and truncates the -wal sidecar. Callers must hold s.mu.
-func (s *Store) checkpointTruncate(ctx context.Context) error {
+// and truncates the -wal sidecar. Callers must hold s.mu. When strict is true and
+// SQLite reports busy != 0 after retries, ErrCheckpointBusy is returned.
+func (s *Store) checkpointTruncate(ctx context.Context, strict bool) error {
 	if s == nil || s.db == nil || s.path == ":memory:" {
 		return nil
 	}
@@ -195,6 +200,7 @@ func (s *Store) checkpointTruncate(ctx context.Context) error {
 	}()
 
 	const maxAttempts = 5
+	lastBusy := 0
 	for attempt := 1; attempt <= maxAttempts; attempt++ {
 		var busy, logFrames, checkpointed int
 		if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
@@ -203,6 +209,7 @@ func (s *Store) checkpointTruncate(ctx context.Context) error {
 			}
 			return err
 		}
+		lastBusy = busy
 		if busy == 0 {
 			return nil
 		}
@@ -215,6 +222,9 @@ func (s *Store) checkpointTruncate(ctx context.Context) error {
 			case <-timer.C:
 			}
 		}
+	}
+	if strict && lastBusy != 0 {
+		return ErrCheckpointBusy
 	}
 	return nil
 }
@@ -229,7 +239,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
-	chkErr := s.checkpointTruncate(context.Background())
+	chkErr := s.checkpointTruncate(context.Background(), false)
 	closeErr := s.db.Close()
 	return errors.Join(chkErr, closeErr)
 }

@@ -180,6 +180,7 @@ type LiabilityUpdateRequest struct {
 	Currency       *string               `json:"currency,omitempty"`
 	DueOn          *string               `json:"due_on,omitempty"`
 	ClearDueOn     bool                  `json:"clear_due_on,omitempty"`
+	ClearFields    []string              `json:"clear_fields,omitempty"`
 	Note           *string               `json:"note,omitempty"`
 }
 
@@ -327,13 +328,29 @@ func toPlanningAsset(row store.AssetRow, asOf time.Time, cnyValueMinor *int64, f
 		v := *row.MarketValueMinor
 		origPtr = &v
 	}
+	var costMinor, origCostMinor *int64
+	if row.CostMinor != nil {
+		oc := *row.CostMinor
+		origCostMinor = &oc
+		if row.Currency == "" || row.Currency == "CNY" {
+			c := *row.CostMinor
+			costMinor = &c
+		} else if fxNum != nil && fxDen != nil {
+			if converted, err := model.ConvertMinor(*row.CostMinor, row.Currency, "CNY", *fxNum, *fxDen); err == nil {
+				costMinor = &converted
+			}
+		}
+	}
 	return planning.AssetValuation{
 		AssetID:            row.AssetID,
 		Name:               name,
+		AssetType:          row.AssetType,
+		AccountID:          row.AccountID,
 		AssetClass:         row.AssetClass,
 		Liquidity:          row.Liquidity,
 		MarketValueMinor:   mv,
-		CostMinor:          row.CostMinor,
+		CostMinor:          costMinor,
+		OriginalCostMinor:  origCostMinor,
 		ValuationSource:    row.ValuationSource,
 		ValuationAt:        row.ValuationAt,
 		StaleAfterDays:     row.StaleAfterDays,
@@ -398,15 +415,39 @@ func rateToBpsPtr(bps *int64, rate *float64, field string) (*int64, error) {
 
 func toPlanningLiability(row store.LiabilityRow, cnyBal, cnyShort *int64, fxNum, fxDen *int64) planning.Liability {
 	origBal := rawLiabilityBalance(row)
-	bal := origBal
-	if cnyBal != nil {
-		v := *cnyBal
-		bal = &v
+	var origShort *int64
+	if row.LinkStatus != "unlinked" && row.ShortTermMinor != nil {
+		v := *row.ShortTermMinor
+		origShort = &v
 	}
-	shortTerm := row.ShortTermMinor
-	if cnyShort != nil {
-		v := *cnyShort
-		shortTerm = &v
+	var bal, shortTerm *int64
+	var fxMissing bool
+	if row.LinkStatus != "unlinked" {
+		if row.Currency == "" || row.Currency == "CNY" {
+			bal = origBal
+			if cnyBal != nil {
+				v := *cnyBal
+				bal = &v
+			}
+			shortTerm = origShort
+			if cnyShort != nil {
+				v := *cnyShort
+				shortTerm = &v
+			}
+		} else if cnyBal == nil {
+			bal = nil
+			shortTerm = nil
+			if origBal != nil || origShort != nil {
+				fxMissing = true
+			}
+		} else {
+			v := *cnyBal
+			bal = &v
+			if cnyShort != nil {
+				sv := *cnyShort
+				shortTerm = &sv
+			}
+		}
 	}
 	var inst *planning.Installment
 	if row.RepaymentJSON != nil && strings.TrimSpace(*row.RepaymentJSON) != "" {
@@ -420,24 +461,27 @@ func toPlanningLiability(row store.LiabilityRow, cnyBal, cnyShort *int64, fxNum,
 		name = row.LiabilityID
 	}
 	return planning.Liability{
-		LiabilityID:          row.LiabilityID,
-		Name:                 name,
-		Type:                 row.LiabilityType,
-		LinkStatus:           row.LinkStatus,
-		BalanceMinor:         bal,
-		BilledMinor:          row.BilledMinor,
-		UnbilledMinor:        row.UnbilledMinor,
-		UnbilledKnown:        row.UnbilledKnown,
-		ShortTermMinor:       shortTerm,
-		AnnualRate:           bpsToRatePtr(row.AnnualRateBps),
-		Apr:                  bpsToRatePtr(row.AprBps),
-		Installment:          inst,
-		DueOn:                row.DueOn,
-		Note:                 row.Note,
-		Currency:             row.Currency,
-		OriginalBalanceMinor: origBal,
-		FXRateNum:            fxNum,
-		FXRateDen:            fxDen,
+		LiabilityID:            row.LiabilityID,
+		AccountID:              row.AccountID,
+		Name:                   name,
+		Type:                   row.LiabilityType,
+		LinkStatus:             row.LinkStatus,
+		BalanceMinor:           bal,
+		BilledMinor:            row.BilledMinor,
+		UnbilledMinor:          row.UnbilledMinor,
+		UnbilledKnown:          row.UnbilledKnown,
+		ShortTermMinor:         shortTerm,
+		OriginalShortTermMinor: origShort,
+		AnnualRate:             bpsToRatePtr(row.AnnualRateBps),
+		Apr:                    bpsToRatePtr(row.AprBps),
+		Installment:            inst,
+		DueOn:                  row.DueOn,
+		Note:                   row.Note,
+		Currency:               row.Currency,
+		OriginalBalanceMinor:   origBal,
+		FXRateNum:              fxNum,
+		FXRateDen:              fxDen,
+		FXMissing:              fxMissing,
 	}
 }
 
@@ -864,8 +908,19 @@ func (a *App) UpdateAsset(ctx context.Context, req AssetUpdateRequest) (AssetWri
 	return result, nil
 }
 
+func (a *App) resolveBalanceActors(actors []store.AuditActor) (resolvedActor, error) {
+	var actorType, actorID, entrypoint, traceID string
+	if len(actors) > 0 {
+		actorType = actors[0].ActorType
+		actorID = actors[0].ActorID
+		entrypoint = normalizeBalanceEntrypoint(actors[0].Entrypoint)
+		traceID = actors[0].TraceID
+	}
+	return a.resolveActorFields(actorType, actorID, entrypoint, traceID)
+}
+
 // ArchiveAsset soft-archives an active asset by setting archived_at (never physical delete).
-func (a *App) ArchiveAsset(ctx context.Context, assetID string) (AssetWriteResult, error) {
+func (a *App) ArchiveAsset(ctx context.Context, assetID string, actors ...store.AuditActor) (AssetWriteResult, error) {
 	if err := a.requireStore(); err != nil {
 		return AssetWriteResult{}, err
 	}
@@ -873,7 +928,7 @@ func (a *App) ArchiveAsset(ctx context.Context, assetID string) (AssetWriteResul
 	if trimmedID == "" {
 		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "asset_id 必填").WithDetail("field", "asset_id")
 	}
-	actor, err := a.resolveActorFields("", "", "", "")
+	actor, err := a.resolveBalanceActors(actors)
 	if err != nil {
 		return AssetWriteResult{}, err
 	}
@@ -1344,6 +1399,7 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 			return NewError(CodeInvalidArgument, false, "已归档负债不可修改").WithDetail("liability_id", liabilityID)
 		}
 
+		oldBal := rawLiabilityBalance(before)
 		updated := before
 		if req.Name != nil {
 			name := strings.TrimSpace(*req.Name)
@@ -1386,7 +1442,15 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 			}
 			updated.AccountID = acct
 		}
-		if req.PrincipalMinor != nil {
+		clearPrincipal := slices.Contains(req.ClearFields, "principal_minor")
+		clearBilled := slices.Contains(req.ClearFields, "billed_minor")
+		clearShortTerm := slices.Contains(req.ClearFields, "short_term_minor")
+		clearAnnualRate := slices.Contains(req.ClearFields, "annual_rate_bps")
+		clearApr := slices.Contains(req.ClearFields, "apr_bps")
+
+		if clearPrincipal {
+			updated.PrincipalMinor = nil
+		} else if req.PrincipalMinor != nil {
 			if *req.PrincipalMinor < 0 {
 				return NewError(CodeInvalidArgument, false, "principal_minor 不能为负数").WithDetail("field", "principal_minor")
 			}
@@ -1399,12 +1463,17 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 			v := *req.BalanceMinor
 			updated.PrincipalMinor = &v
 		}
-		if req.BilledMinor != nil {
+		if clearBilled {
+			updated.BilledMinor = nil
+		} else if req.BilledMinor != nil {
 			if *req.BilledMinor < 0 {
 				return NewError(CodeInvalidArgument, false, "billed_minor 不能为负数").WithDetail("field", "billed_minor")
 			}
 			v := *req.BilledMinor
 			updated.BilledMinor = &v
+			if req.PrincipalMinor == nil {
+				updated.PrincipalMinor = nil
+			}
 		}
 		if req.UnbilledKnown != nil {
 			updated.UnbilledKnown = *req.UnbilledKnown
@@ -1419,7 +1488,9 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 				updated.UnbilledKnown = true
 			}
 		}
-		if req.ShortTermMinor != nil {
+		if clearShortTerm {
+			updated.ShortTermMinor = nil
+		} else if req.ShortTermMinor != nil {
 			if *req.ShortTermMinor < 0 {
 				return NewError(CodeInvalidArgument, false, "short_term_minor 不能为负数").WithDetail("field", "short_term_minor")
 			}
@@ -1437,15 +1508,31 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 			if !updated.UnbilledKnown {
 				updated.UnbilledMinor = nil
 			}
+			if req.ShortTermMinor == nil && !clearShortTerm && (updated.LiabilityType == "credit_card" || updated.LiabilityType == "bnpl") {
+				newBal := rawLiabilityBalance(updated)
+				balanceChanged := (oldBal == nil) != (newBal == nil) || (oldBal != nil && newBal != nil && *oldBal != *newBal)
+				if balanceChanged {
+					if newBal != nil {
+						v := *newBal
+						updated.ShortTermMinor = &v
+					} else {
+						updated.ShortTermMinor = nil
+					}
+				}
+			}
 		}
-		if req.AnnualRateBps != nil || req.AnnualRate != nil {
+		if clearAnnualRate {
+			updated.AnnualRateBps = nil
+		} else if req.AnnualRateBps != nil || req.AnnualRate != nil {
 			bps, err := rateToBpsPtr(req.AnnualRateBps, req.AnnualRate, "annual_rate_bps")
 			if err != nil {
 				return err
 			}
 			updated.AnnualRateBps = bps
 		}
-		if req.AprBps != nil || req.Apr != nil {
+		if clearApr {
+			updated.AprBps = nil
+		} else if req.AprBps != nil || req.Apr != nil {
 			bps, err := rateToBpsPtr(req.AprBps, req.Apr, "apr_bps")
 			if err != nil {
 				return err
@@ -1460,7 +1547,7 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 			s := string(raw)
 			updated.RepaymentJSON = &s
 		}
-		if req.ClearDueOn {
+		if req.ClearDueOn || slices.Contains(req.ClearFields, "due_on") {
 			updated.DueOn = nil
 		} else if req.DueOn != nil {
 			due, err := parseOptionalDateOnly("due_on", req.DueOn)
@@ -1532,7 +1619,7 @@ func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (
 }
 
 // ArchiveLiability soft-archives an active liability by setting archived_at.
-func (a *App) ArchiveLiability(ctx context.Context, liabilityID string) (LiabilityWriteResult, error) {
+func (a *App) ArchiveLiability(ctx context.Context, liabilityID string, actors ...store.AuditActor) (LiabilityWriteResult, error) {
 	if err := a.requireStore(); err != nil {
 		return LiabilityWriteResult{}, err
 	}
@@ -1540,7 +1627,7 @@ func (a *App) ArchiveLiability(ctx context.Context, liabilityID string) (Liabili
 	if trimmedID == "" {
 		return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, "liability_id 必填").WithDetail("field", "liability_id")
 	}
-	actor, err := a.resolveActorFields("", "", "", "")
+	actor, err := a.resolveBalanceActors(actors)
 	if err != nil {
 		return LiabilityWriteResult{}, err
 	}
@@ -1965,6 +2052,11 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 					cnyBal = &v
 					fxNum = exp.item.FXRateNum
 					fxDen = exp.item.FXRateDen
+				} else {
+					unpricedFXCount++
+					if ci, ok := convByRef["liab:"+lia.LiabilityID]; ok && ci.Warning != nil && !slices.Contains(warnings, *ci.Warning) {
+						warnings = append(warnings, *ci.Warning)
+					}
 				}
 			}
 			if lia.ShortTermMinor != nil {

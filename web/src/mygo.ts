@@ -122,10 +122,13 @@ export interface AssetUpdateRequest {
 export interface AssetValuation {
   asset_id: string;
   name: string;
+  asset_type?: string;
+  account_id?: string;
   asset_class: string;
   liquidity: string;
   market_value_minor: number;
   cost_minor: number | null;
+  original_cost_minor?: number;
   valuation_source: string;
   valuation_at: string | null;
   stale_after_days: number | null;
@@ -1499,6 +1502,7 @@ export interface Lever {
 
 export interface Liability {
   liability_id: string;
+  account_id?: string;
   name: string;
   type: string;
   link_status: string;
@@ -1507,6 +1511,7 @@ export interface Liability {
   unbilled_minor: number | null;
   unbilled_known: boolean;
   short_term_minor: number | null;
+  original_short_term_minor?: number;
   annual_rate: number | null;
   apr: number | null;
   installment: Installment | null;
@@ -1516,6 +1521,7 @@ export interface Liability {
   original_balance_minor?: number;
   fx_rate_num?: number;
   fx_rate_den?: number;
+  fx_missing?: boolean;
 }
 
 export interface LiabilityCreateRequest {
@@ -1569,6 +1575,7 @@ export interface LiabilityUpdateRequest {
   currency?: string;
   due_on?: string;
   clear_due_on?: boolean;
+  clear_fields?: string[];
   note?: string;
 }
 
@@ -2071,6 +2078,26 @@ export interface Status {
   last_synced_at: string | null;
   token_custody: string;
   last_error?: string;
+}
+
+/** StoreArchiveListItem describes one .ysarchive.zip bundle in the managed archive directory. */
+export interface StoreArchiveListItem {
+  archive_file: string;
+  archive_path: string;
+  bytes: number;
+  mod_time: string;
+}
+
+/** StoreArchiveRestoreResult reports the outcome of a verified .ysarchive.zip restore. */
+export interface StoreArchiveRestoreResult {
+  archive_file: string;
+  archive_path: string;
+  pre_restore_dir: string;
+  schema_version: number;
+  attachment_count: number;
+  audit_event_count: number;
+  row_counts: Record<string, number>;
+  restored_at: string;
 }
 
 /** StoreArchiveResult summarizes a completed .ysarchive.zip export bundle. */
@@ -2977,6 +3004,11 @@ export const Store = {
    * manifest.json, and all active attachments.
    */
   exportArchiveBundle: bind<[string], StoreArchiveResult>("Store.ExportArchiveBundle", (destDir: string) => [destDir]),
+  /**
+   * ListArchiveBundles lists regular .ysarchive.zip bundles in the managed archives
+   * directory, newest first.
+   */
+  listArchiveBundles: bind<[], StoreArchiveListItem[]>("Store.ListArchiveBundles", () => []),
   /** ListBackups lists verified snapshots in the managed backup and pre-restore directories. */
   listBackups: bind<[], StoreBackupRecord[]>("Store.ListBackups", () => []),
   /**
@@ -2984,6 +3016,12 @@ export const Store = {
    * and atomically replaces the live database contents.
    */
   restore: bind<[string], StoreRestoreResult>("Store.Restore", (backupPath: string) => [backupPath]),
+  /**
+   * RestoreArchiveBundle verifies a .ysarchive.zip bundle end-to-end, writes a
+   * pre-restore SQLite checkpoint, installs verified attachments, and atomically
+   * replaces the live database.
+   */
+  restoreArchiveBundle: bind<[string], StoreArchiveRestoreResult>("Store.RestoreArchiveBundle", (archivePath: string) => [archivePath]),
   /**
    * Verify performs standalone SHA-256, SQLite integrity_check, and foreign_key_check
    * verification against an allowed snapshot file.

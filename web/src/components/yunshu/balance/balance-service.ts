@@ -273,7 +273,26 @@ export function formatRatioToPercentInput(ratio: number | null | undefined): str
 }
 
 /**
- * 根据时间窗口截取净值序列末端切片。
+ * 将 YYYY-MM-DD（或 YYYY-MM）日期字符串解析为纯整数月序号 `year * 12 + month`。
+ */
+export function parseYearMonthIndex(dateStr: string): number | null {
+  const match = /^(\d{4})-(\d{2})(?:-\d{2})?$/.exec(dateStr.trim());
+  if (!match) return null;
+  const year = Number(match[1]);
+  const month = Number(match[2]);
+  if (!Number.isSafeInteger(year) || !Number.isSafeInteger(month) || month < 1 || month > 12) {
+    return null;
+  }
+  return year * 12 + month;
+}
+
+/**
+ * 根据自然日历月窗口截取净值序列（相对于最新点的 YYYY-MM-DD，纯整数 year*12+month 算术）：
+ * - 3M：最近 3 个自然月（含最新点所在月）
+ * - 6M：最近 6 个自然月
+ * - 1Y：最近 12 个自然月
+ * - ALL：全部点
+ * 同月存在多次估值盘点时不会截断为仅最近 N 个数据点。
  */
 export function filterNetWorthSeriesByWindow(
   points: readonly NetWorthPoint[],
@@ -283,10 +302,21 @@ export function filterNetWorthSeriesByWindow(
     return [...points];
   }
   const span = windowMode === "3M" ? 3 : windowMode === "6M" ? 6 : 12;
-  if (points.length <= span) {
-    return [...points];
+  let latestMonth: number | null = null;
+  for (const p of points) {
+    const idx = parseYearMonthIndex(p.d);
+    if (idx != null && (latestMonth == null || idx > latestMonth)) {
+      latestMonth = idx;
+    }
   }
-  return points.slice(points.length - span);
+  if (latestMonth == null) {
+    return points.length <= span ? [...points] : points.slice(points.length - span);
+  }
+  const minMonth = latestMonth - (span - 1);
+  return points.filter((p) => {
+    const idx = parseYearMonthIndex(p.d);
+    return idx != null && idx >= minMonth && idx <= latestMonth;
+  });
 }
 
 function toSafeInt(v: bigint): number {

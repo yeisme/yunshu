@@ -168,10 +168,13 @@ type SimulateResult struct {
 type AssetValuation struct {
 	AssetID            string  `json:"asset_id"`
 	Name               string  `json:"name"`
+	AssetType          string  `json:"asset_type,omitempty"`
+	AccountID          string  `json:"account_id,omitempty"`
 	AssetClass         string  `json:"asset_class"` // cash|fixed_income|equity|mixed|locked|self_use
 	Liquidity          string  `json:"liquidity"`
 	MarketValueMinor   int64   `json:"market_value_minor"`
 	CostMinor          *int64  `json:"cost_minor"`
+	OriginalCostMinor  *int64  `json:"original_cost_minor,omitempty"`
 	ValuationSource    string  `json:"valuation_source"`
 	ValuationAt        *string `json:"valuation_at"`
 	StaleAfterDays     *int    `json:"stale_after_days"`
@@ -194,24 +197,27 @@ type Installment struct {
 }
 
 type Liability struct {
-	LiabilityID          string       `json:"liability_id"`
-	Name                 string       `json:"name"`
-	Type                 string       `json:"type"`        // mortgage|auto_loan|credit_card|consumer_loan|bnpl|other
-	LinkStatus           string       `json:"link_status"` // linked|manual|unlinked (unlinked balance is null, not 0)
-	BalanceMinor         *int64       `json:"balance_minor"`
-	BilledMinor          *int64       `json:"billed_minor"`
-	UnbilledMinor        *int64       `json:"unbilled_minor"`
-	UnbilledKnown        bool         `json:"unbilled_known"`
-	ShortTermMinor       *int64       `json:"short_term_minor"`
-	AnnualRate           *float64     `json:"annual_rate"`
-	Apr                  *float64     `json:"apr"`
-	Installment          *Installment `json:"installment"`
-	DueOn                *string      `json:"due_on"`
-	Note                 string       `json:"note"`
-	Currency             string       `json:"currency,omitempty"`
-	OriginalBalanceMinor *int64       `json:"original_balance_minor,omitempty"`
-	FXRateNum            *int64       `json:"fx_rate_num,omitempty"`
-	FXRateDen            *int64       `json:"fx_rate_den,omitempty"`
+	LiabilityID            string       `json:"liability_id"`
+	AccountID              *string      `json:"account_id,omitempty"`
+	Name                   string       `json:"name"`
+	Type                   string       `json:"type"`        // mortgage|auto_loan|credit_card|consumer_loan|bnpl|other
+	LinkStatus             string       `json:"link_status"` // linked|manual|unlinked (unlinked balance is null, not 0)
+	BalanceMinor           *int64       `json:"balance_minor"`
+	BilledMinor            *int64       `json:"billed_minor"`
+	UnbilledMinor          *int64       `json:"unbilled_minor"`
+	UnbilledKnown          bool         `json:"unbilled_known"`
+	ShortTermMinor         *int64       `json:"short_term_minor"`
+	OriginalShortTermMinor *int64       `json:"original_short_term_minor,omitempty"`
+	AnnualRate             *float64     `json:"annual_rate"`
+	Apr                    *float64     `json:"apr"`
+	Installment            *Installment `json:"installment"`
+	DueOn                  *string      `json:"due_on"`
+	Note                   string       `json:"note"`
+	Currency               string       `json:"currency,omitempty"`
+	OriginalBalanceMinor   *int64       `json:"original_balance_minor,omitempty"`
+	FXRateNum              *int64       `json:"fx_rate_num,omitempty"`
+	FXRateDen              *int64       `json:"fx_rate_den,omitempty"`
+	FXMissing              bool         `json:"fx_missing,omitempty"`
 }
 
 type NetWorthPoint struct {

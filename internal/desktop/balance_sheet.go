@@ -8,6 +8,7 @@ import (
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
+	"yunshu/internal/store"
 )
 
 // BalanceSheetSnapshot returns either the demo balance sheet snapshot or the live
@@ -112,7 +113,15 @@ func (s *Service) ArchiveAsset(assetID string) (app.AssetWriteResult, error) {
 	if s.rt.Dataset() == DatasetDemo {
 		return app.AssetWriteResult{}, errDemoReadOnly("归档资产")
 	}
-	return Command(s, (*app.App).ArchiveAsset, assetID)
+	a, err := s.WriteApp()
+	if err != nil {
+		return app.AssetWriteResult{}, err
+	}
+	return a.ArchiveAsset(context.Background(), assetID, store.AuditActor{
+		ActorType:  "user",
+		ActorID:    "desktop-user",
+		Entrypoint: "desktop",
+	})
 }
 
 // CreateLiability creates a persisted liability in real mode.
@@ -154,7 +163,15 @@ func (s *Service) ArchiveLiability(liabilityID string) (app.LiabilityWriteResult
 	if s.rt.Dataset() == DatasetDemo {
 		return app.LiabilityWriteResult{}, errDemoReadOnly("归档负债")
 	}
-	return Command(s, (*app.App).ArchiveLiability, liabilityID)
+	a, err := s.WriteApp()
+	if err != nil {
+		return app.LiabilityWriteResult{}, err
+	}
+	return a.ArchiveLiability(context.Background(), liabilityID, store.AuditActor{
+		ActorType:  "user",
+		ActorID:    "desktop-user",
+		Entrypoint: "desktop",
+	})
 }
 
 // ListValuationHistory lists immutable valuation check-ins (empty in demo mode).

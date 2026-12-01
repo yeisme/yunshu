@@ -111,4 +111,38 @@ func TestDesktopBalanceSheetDemoIsolationAndRealCRUD(t *testing.T) {
 	if err != nil || len(hist) != 2 {
 		t.Fatalf("real ListValuationHistory: %+v err=%v", hist, err)
 	}
+
+	// 3. Desktop ArchiveAsset & ArchiveLiability attribute actor_id=desktop-user and normalize entrypoint=native.
+	liab, err := svc.CreateLiability(app.LiabilityCreateRequest{Name: "桌面负债", Type: "credit_card"})
+	if err != nil {
+		t.Fatalf("CreateLiability: %v", err)
+	}
+	archAsset, err := svc.ArchiveAsset(created.Asset.AssetID)
+	if err != nil {
+		t.Fatalf("ArchiveAsset: %v", err)
+	}
+	archLiab, err := svc.ArchiveLiability(liab.Liability.LiabilityID)
+	if err != nil {
+		t.Fatalf("ArchiveLiability: %v", err)
+	}
+	a, err := svc.ReadApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	evs, err := a.ListAuditEvents(t.Context(), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	matched := 0
+	for _, ev := range evs {
+		if ev.AuditID == archAsset.AuditID || ev.AuditID == archLiab.AuditID {
+			if ev.ActorID != "desktop-user" || ev.Entrypoint != "native" {
+				t.Fatalf("desktop archive audit attribution mismatch: %+v", ev)
+			}
+			matched++
+		}
+	}
+	if matched != 2 {
+		t.Fatalf("expected 2 desktop archive audit events, got %d", matched)
+	}
 }
