@@ -5,6 +5,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -33,6 +34,15 @@ func main() {
 		}
 		defer store.Close()
 		setAppStore(store)
+		// YUNSHU_DATASET always wins; otherwise reopen the dataset the user
+		// last chose (preferences.json beside the store), defaulting to demo.
+		initial, err := desktop.ResolveInitialDataset(strings.ToLower(os.Getenv("YUNSHU_DATASET")), store.Path())
+		if err != nil {
+			log.Fatal(err)
+		}
+		mu.Lock()
+		current = initial
+		mu.Unlock()
 		for _, arg := range os.Args[1:] {
 			if arg == "--seed-demo" {
 				if n, err := store.CountEntries(); err != nil {
