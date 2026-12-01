@@ -1,24 +1,32 @@
 import { useState } from "react";
+import { CalendarDays, TrendingUp } from "lucide-react";
 import { Area, Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { sparseBarShape, type SparseState } from "@/components/yunshu/SparseChart";
 import type { DailyPoint } from "@/mygo";
 import { money, moneyLabel, mmdd } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import {
+  ChartAreaGradientDef,
+  ChartBarGradientDef,
   ChartEmptyState,
   ChartFocusBar,
-  ChartInteractiveLegend,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
   formatChartMoneyAxis,
   GapPatternDef,
+  InteractiveChartLegend,
+  MobileChartReadoutBar,
   resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
   useInsideButton,
+  useInteractiveSeries,
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
@@ -48,6 +56,8 @@ interface Row {
   raw: DailyPoint;
 }
 
+const DAILY_SERIES_KEYS = ["amount", "cum"] as const;
+
 /** 日支出柱 + 本月累计面积（双轴）。柱用 SparseChart 的同一套稀疏语法；超大单日画断口并标实际金额（refs/02 §1）。 */
 export function DailySpendChart({
   points,
@@ -68,18 +78,13 @@ export function DailySpendChart({
   onPointSelect?: ChartPointSelectHandler<DailyPoint>;
 }) {
   const t = useAccessibleChartTheme();
+  const isMobile = useIsMobile();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
-  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
-  const toggleSeries = (key: string) =>
-    setHiddenSeries((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const showAmount = !hiddenSeries.has("amount");
-  const showCum = !hiddenSeries.has("cum");
+  const series = useInteractiveSeries(DAILY_SERIES_KEYS);
+  const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
+  const showAmount = !series.isMuted("amount");
+  const showCum = !series.isMuted("cum");
 
   const observed = points.filter((p) => p.state === "observed");
   const hasGap = points.some((p) => p.state === "unavailable");
@@ -175,6 +180,7 @@ export function DailySpendChart({
   const cumScale = computeNiceScale(0, maxCum * 1.05, { tickCount: 4, includeZero: true });
   const todayLabel = String(Number(today.slice(8)));
   const xInterval = computeTickInterval(rows.length, width, 42, 112);
+  const touchedRow = isMobile && touchedIdx != null ? rows[touchedIdx] ?? null : null;
 
   return (
     <div
@@ -184,19 +190,43 @@ export function DailySpendChart({
       className="flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
-        <ChartInteractiveLegend
+        <InteractiveChartLegend
           items={[
-            { key: "amount", label: "日支出", color: "var(--series-1)" },
-            { key: "cum", label: "本月累计", color: "var(--series-accent)" },
+            { key: "amount", label: "日支出", color: "var(--series-1)", icon: CalendarDays },
+            { key: "cum", label: "本月累计", color: "var(--series-accent)", icon: TrendingUp },
           ]}
-          hiddenKeys={hiddenSeries}
-          onToggle={toggleSeries}
+          muted={series.muted}
+          hoveredKey={series.hoveredKey}
+          onHover={series.setHoveredKey}
+          onToggleMute={series.toggleMute}
+          onIsolate={series.isolate}
+          onReset={series.reset}
         />
       </div>
       <ChartUnitBar
         unit={`左轴 日支出 (${unit}) · 右轴 累计 (${unit})`}
         right={<span className="text-[11px] text-muted-foreground">点击或 ←→ + Enter 查看当日明细</span>}
       />
+      {isMobile && (
+        <MobileChartReadoutBar
+          activeItem={
+            touchedRow
+              ? {
+                  title: mmdd(touchedRow.date),
+                  value: touchedRow.state === "observed" ? money(touchedRow.raw.amount_minor) : STATE_TEXT[touchedRow.state],
+                  subtitle:
+                    touchedRow.cum != null
+                      ? `本月累计 ${money(touchedRow.raw.cumulative_minor)}`
+                      : STATE_TEXT[touchedRow.state],
+                  icon: CalendarDays,
+                  color: "var(--series-1)",
+                }
+              : null
+          }
+          onInspect={() => touchedIdx != null && drill.triggerAt(touchedIdx)}
+          onDismiss={() => setTouchedIdx(null)}
+        />
+      )}
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={rows}
@@ -206,11 +236,28 @@ export function DailySpendChart({
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
             const idx = resolveRechartsClickIndex(state, rows, "d", event, { leftAxisPx: 62, rightPadPx: 66 });
-            if (idx != null) drill.triggerAt(idx);
+            if (idx == null) return;
+            if (isMobile) {
+              if (touchedIdx === idx) {
+                drill.triggerAt(idx);
+              } else {
+                setTouchedIdx(idx);
+              }
+              return;
+            }
+            drill.triggerAt(idx);
           }}
         >
           <defs>
             <GapPatternDef id="hatch-daily" />
+            <ChartBarGradientDef id="daily-bar-grad" color={t.series1Safe} topOpacity={0.96} bottomOpacity={0.68} />
+            <ChartBarGradientDef id="daily-accent-grad" color={t.accentSafe} topOpacity={0.96} bottomOpacity={0.68} />
+            <ChartAreaGradientDef
+              id="daily-cum-grad"
+              color={t.accentSafe}
+              topOpacity={t.dark ? 0.28 : 0.22}
+              bottomOpacity={0.02}
+            />
           </defs>
           <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
           <XAxis dataKey="d" tickLine={false} axisLine={false} tickMargin={8} interval={xInterval} minTickGap={16} />
@@ -235,24 +282,36 @@ export function DailySpendChart({
             tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
           />
           <ChartTooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.6 }}
+            cursor={{ fill: "var(--muted)", fillOpacity: 0.45 }}
             content={({ active, payload }) => {
               const r = active && payload?.[0] ? (payload[0].payload as Row) : null;
               if (!r) return null;
               return (
-                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="mb-1 font-medium">
-                    {mmdd(r.date)} · {STATE_TEXT[r.state]}
-                  </div>
-                  {r.state === "observed" && (
-                    <div className="num">
-                      当日 {money(Math.round(r.amount * 100))} · {r.count} 笔
-                    </div>
+                <ChartTooltipCard
+                  title={mmdd(r.date)}
+                  value={r.state === "observed" ? money(r.raw.amount_minor) : STATE_TEXT[r.state]}
+                  subtitle={r.state === "observed" ? `${r.count} 笔已确认` : STATE_TEXT[r.state]}
+                  icon={CalendarDays}
+                >
+                  {r.state === "observed" && showAmount && (
+                    <ChartTooltipRow
+                      icon={CalendarDays}
+                      label="当日支出"
+                      value={money(r.raw.amount_minor)}
+                      color={t.series1Safe}
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "amount"}
+                    />
                   )}
-                  {r.cum != null && (
-                    <div className="num text-muted-foreground">累计 {money(Math.round(r.cum * 100))}</div>
+                  {r.cum != null && showCum && (
+                    <ChartTooltipRow
+                      icon={TrendingUp}
+                      label="本月累计"
+                      value={money(r.raw.cumulative_minor)}
+                      color={t.accentSafe}
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "cum"}
+                    />
                   )}
-                </div>
+                </ChartTooltipCard>
               );
             }}
           />
@@ -260,11 +319,12 @@ export function DailySpendChart({
             <Area
               yAxisId="cum"
               dataKey="cum"
-              type="linear"
+              type="monotone"
               stroke={t.accentSafe}
               strokeWidth={2}
-              fill={t.accentSafe}
-              fillOpacity={t.dark ? 0.16 : 0.12}
+              strokeOpacity={series.getOpacity("cum")}
+              fill="url(#daily-cum-grad)"
+              fillOpacity={series.getOpacity("cum")}
               connectNulls={false}
               dot={false}
               isAnimationActive={false}
@@ -274,15 +334,23 @@ export function DailySpendChart({
             <Bar
               yAxisId="day"
               dataKey="amount"
-            maxBarSize={22}
-            background={{ fill: "transparent" }}
-            isAnimationActive={false}
-            shape={sparseBarShape(
-              "hatch-daily",
-              { solid: t.series1Safe, accent: t.accentSafe, muted: t.neutralSafe, warning: t.warningSafe },
-              { surface: t.surface, fg: t.fg, format: (v) => moneyLabel(Math.round(v * 100)) },
-            )}
-          />
+              maxBarSize={22}
+              background={{ fill: "transparent" }}
+              isAnimationActive={false}
+              shape={(props: unknown) => {
+                const renderShape = sparseBarShape(
+                  "hatch-daily",
+                  {
+                    solid: "url(#daily-bar-grad)",
+                    accent: "url(#daily-accent-grad)",
+                    muted: t.neutralSafe,
+                    warning: t.warningSafe,
+                  },
+                  { surface: t.surface, fg: t.fg, format: (v) => moneyLabel(Math.round(v * 100)) },
+                );
+                return <g opacity={series.getOpacity("amount")}>{renderShape(props)}</g>;
+              }}
+            />
           )}
           <ReferenceLine
             yAxisId="day"

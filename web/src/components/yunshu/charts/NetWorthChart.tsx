@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { Camera } from "lucide-react";
+import { Camera, Layers, TrendingDown, TrendingUp } from "lucide-react";
 import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { AttachmentItem, NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EvidenceGallery, listEntityEvidence } from "@/components/yunshu/evidence";
@@ -14,20 +15,25 @@ import {
 } from "@/components/yunshu/balance";
 import { parseYearMonthIndex } from "@/components/yunshu/balance/balance-service";
 import {
+  ChartAreaGradientDef,
   ChartEmptyState,
   ChartFocusBar,
-  ChartInteractiveLegend,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
   formatChartMoneyAxis,
   GapLegendSwatch,
+  InteractiveChartLegend,
+  MobileChartReadoutBar,
   resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
   useInsideButton,
+  useInteractiveSeries,
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
@@ -50,6 +56,8 @@ const AREA_CLASS_KEY: Record<"cash" | "fixed" | "equity" | "locked" | "use", key
   use: "self_use_minor",
 };
 
+const NET_WORTH_SERIES_KEYS = ["nw", "assets", "liab"] as const;
+
 /** 净值曲线：资产按类别堆叠在 0 上方、负债画在 0 下方、净值一条线；支持时间窗口、口径切换、盘点事件标点与下钻凭证查看。 */
 export function NetWorthChart({
   points,
@@ -67,25 +75,19 @@ export function NetWorthChart({
   onPointSelect?: ChartPointSelectHandler<NetWorthPoint>;
 }) {
   const theme = useAccessibleChartTheme();
+  const isMobile = useIsMobile();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
   const [windowMode, setWindowMode] = useState<NetWorthWindowMode>("ALL");
   const [excludeSelfUse, setExcludeSelfUse] = useState(false);
   const [excludeLocked, setExcludeLocked] = useState(false);
   const [endOffset, setEndOffset] = useState(0);
-  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
+  const series = useInteractiveSeries(NET_WORTH_SERIES_KEYS);
+  const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
 
   const [checkinInspectPoint, setCheckinInspectPoint] = useState<NetWorthPoint | null>(null);
   const [checkinAttachments, setCheckinAttachments] = useState<Record<string, AttachmentItem[]>>({});
   const [loadingCheckinProof, setLoadingCheckinProof] = useState(false);
-
-  const toggleSeries = (key: string) =>
-    setHiddenSeries((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
 
   useEffect(() => {
     setEndOffset(0);
@@ -252,7 +254,7 @@ export function NetWorthChart({
             type="button"
             onClick={() => void inspectCheckinPoint(pt)}
             data-testid={`networth-checkin-marker-${pt.d}`}
-            className="num inline-flex min-h-11 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+            className="num inline-flex h-8 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-9"
           >
             <span>{pt.d}</span>
             <span className="text-muted-foreground">({pt.checkin_ids?.length ?? 0}笔)</span>
@@ -343,7 +345,7 @@ export function NetWorthChart({
             onClick={() => setExcludeSelfUse((v) => !v)}
             data-testid="networth-toggle-exclude-self-use"
             className={cn(
-              "min-h-11 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7",
+              "h-8 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-9",
               excludeSelfUse
                 ? "border-primary bg-primary/10 font-medium text-primary"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -357,7 +359,7 @@ export function NetWorthChart({
             onClick={() => setExcludeLocked((v) => !v)}
             data-testid="networth-toggle-exclude-locked"
             className={cn(
-              "min-h-11 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7",
+              "h-8 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-9",
               excludeLocked
                 ? "border-primary bg-primary/10 font-medium text-primary"
                 : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -395,13 +397,14 @@ export function NetWorthChart({
     cash: theme.accentSafe,
   } as const;
 
-  const showAssets = !hiddenSeries.has("assets");
-  const showLiab = !hiddenSeries.has("liab");
-  const showNw = !hiddenSeries.has("nw");
+  const showAssets = !series.isMuted("assets");
+  const showLiab = !series.isMuted("liab");
+  const showNw = !series.isMuted("nw");
   const firstVis = visiblePoints[0];
   const lastVis = visiblePoints[visiblePoints.length - 1];
   const windowDeltaMinor =
     firstVis && lastVis ? Number(BigInt(lastVis.nw_minor) - BigInt(firstVis.nw_minor)) : null;
+  const touchedRow = isMobile && touchedIdx != null ? rows[touchedIdx] ?? null : null;
 
   return (
     <div
@@ -429,7 +432,7 @@ export function NetWorthChart({
                 onClick={() => setWindowMode(opt.id)}
                 data-testid={`networth-window-${opt.id}`}
                 className={cn(
-                  "min-h-11 rounded-sm px-2.5 text-xs font-medium transition-colors sm:min-h-7 sm:px-2 sm:text-[11px]",
+                  "h-8 rounded-sm px-2.5 text-xs font-medium transition-colors max-md:h-9",
                   windowMode === opt.id
                     ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                     : "text-muted-foreground hover:text-foreground",
@@ -447,7 +450,7 @@ export function NetWorthChart({
               onClick={() => setExcludeSelfUse((v) => !v)}
               data-testid="networth-toggle-exclude-self-use"
               className={cn(
-                "min-h-11 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:px-2 sm:text-[11px]",
+                "h-8 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-9",
                 excludeSelfUse
                   ? "border-primary bg-primary/10 text-primary"
                   : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -461,7 +464,7 @@ export function NetWorthChart({
               onClick={() => setExcludeLocked((v) => !v)}
               data-testid="networth-toggle-exclude-locked"
               className={cn(
-                "min-h-11 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7 sm:px-2 sm:text-[11px]",
+                "h-8 rounded-md border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-9",
                 excludeLocked
                   ? "border-primary bg-primary/10 text-primary"
                   : "border-border bg-background text-muted-foreground hover:text-foreground",
@@ -472,14 +475,18 @@ export function NetWorthChart({
           </div>
         </div>
 
-        <ChartInteractiveLegend
+        <InteractiveChartLegend
           items={[
-            { key: "nw", label: "净值", color: "var(--foreground)" },
-            { key: "assets", label: "资产堆叠", color: "var(--series-accent)" },
-            { key: "liab", label: "负债", color: "var(--state-negative)" },
+            { key: "nw", label: "净值", color: "var(--foreground)", icon: TrendingUp },
+            { key: "assets", label: "资产堆叠", color: "var(--series-accent)", icon: Layers },
+            { key: "liab", label: "负债", color: "var(--state-negative)", icon: TrendingDown },
           ]}
-          hiddenKeys={hiddenSeries}
-          onToggle={toggleSeries}
+          muted={series.muted}
+          hoveredKey={series.hoveredKey}
+          onHover={series.setHoveredKey}
+          onToggleMute={series.toggleMute}
+          onIsolate={series.isolate}
+          onReset={series.reset}
         />
       </div>
 
@@ -519,6 +526,32 @@ export function NetWorthChart({
         }
       />
 
+      {isMobile && (
+        <MobileChartReadoutBar
+          activeItem={
+            touchedRow
+              ? {
+                  title: touchedRow.date,
+                  value: money(touchedRow.raw.nw_minor, "CNY", { whole: true }),
+                  subtitle: `资产 ${money(touchedRow.raw.assets_minor, "CNY", { whole: true })} · 负债 ${money(-touchedRow.raw.liabilities_minor, "CNY", { whole: true })}`,
+                  icon: TrendingUp,
+                  color: "var(--series-accent)",
+                }
+              : null
+          }
+          onInspect={() => {
+            if (touchedIdx == null) return;
+            const pt = visiblePoints[touchedIdx];
+            if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
+              void inspectCheckinPoint(pt);
+            } else {
+              drill.triggerAt(touchedIdx);
+            }
+          }}
+          onDismiss={() => setTouchedIdx(null)}
+        />
+      )}
+
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={rows}
@@ -528,16 +561,45 @@ export function NetWorthChart({
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
             const idx = resolveRechartsClickIndex(state, rows, "d", event, { leftAxisPx: 66, rightPadPx: 18 });
-            if (idx != null) {
-              const pt = visiblePoints[idx];
-              if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
-                void inspectCheckinPoint(pt);
+            if (idx == null) return;
+            if (isMobile) {
+              if (touchedIdx === idx) {
+                const pt = visiblePoints[idx];
+                if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
+                  void inspectCheckinPoint(pt);
+                } else {
+                  drill.triggerAt(idx);
+                }
               } else {
-                drill.triggerAt(idx);
+                setTouchedIdx(idx);
               }
+              return;
+            }
+            const pt = visiblePoints[idx];
+            if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
+              void inspectCheckinPoint(pt);
+            } else {
+              drill.triggerAt(idx);
             }
           }}
         >
+          <defs>
+            {(["use", "locked", "equity", "fixed", "cash"] as const).map((k) => (
+              <ChartAreaGradientDef
+                key={k}
+                id={`nw-area-${k}`}
+                color={layerColor[k]}
+                topOpacity={theme.dark ? 0.34 : 0.28}
+                bottomOpacity={0.04}
+              />
+            ))}
+            <ChartAreaGradientDef
+              id="nw-area-liab"
+              color={theme.negativeSafe}
+              topOpacity={theme.dark ? 0.28 : 0.22}
+              bottomOpacity={0.04}
+            />
+          </defs>
           <CartesianGrid vertical={false} stroke={theme.grid} strokeDasharray="3 3" />
           <XAxis dataKey="d" tickLine={false} axisLine={false} interval={xInterval} minTickGap={16} padding={{ left: 6, right: 10 }} tickMargin={8} />
           <YAxis
@@ -562,51 +624,58 @@ export function NetWorthChart({
             <ReferenceLine x={activeRow.d} stroke={theme.accentSafe} strokeOpacity={0.35} strokeWidth={1.5} />
           )}
           <ChartTooltip
+            cursor={{ stroke: "var(--border)", strokeWidth: 1, strokeDasharray: "3 3" }}
             content={({ active, payload }) => {
               const r = active && payload?.[0] ? (payload[0].payload as (typeof rows)[number]) : null;
               if (!r) return null;
               return (
-                <div className="min-w-48 rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="mb-1 flex justify-between font-medium">
-                    <span>{r.date}</span>
-                    <span className="num">净值 {money(r.raw.nw_minor)}</span>
-                  </div>
+                <ChartTooltipCard
+                  title={r.date}
+                  value={`净值 ${money(r.raw.nw_minor)}`}
+                  icon={TrendingUp}
+                  subtitle={
+                    r.checkinIds.length > 0
+                      ? `含 ${r.checkinIds.length} 笔估值盘点（点击查看凭证）`
+                      : r.flags.length > 0
+                        ? r.flags.join(" · ")
+                        : undefined
+                  }
+                >
                   {(
                     [
-                      { k: "cash", label: config.cash.label, val: r.raw.cash_minor },
-                      { k: "fixed", label: config.fixed.label, val: r.raw.fixed_minor },
-                      { k: "equity", label: config.equity.label, val: r.raw.equity_minor },
-                      { k: "locked", label: config.locked.label, val: r.raw.locked_minor },
-                      { k: "use", label: config.use.label, val: r.raw.self_use_minor },
+                      { k: "cash", label: config.cash.label, val: r.raw.cash_minor, color: layerColor.cash },
+                      { k: "fixed", label: config.fixed.label, val: r.raw.fixed_minor, color: layerColor.fixed },
+                      { k: "equity", label: config.equity.label, val: r.raw.equity_minor, color: layerColor.equity },
+                      { k: "locked", label: config.locked.label, val: r.raw.locked_minor, color: layerColor.locked },
+                      { k: "use", label: config.use.label, val: r.raw.self_use_minor, color: layerColor.use },
                     ] as const
                   ).map((item) => (
-                    <div key={item.k} className="num flex justify-between gap-4 text-muted-foreground">
-                      <span>{item.label}</span>
-                      <span>{money(item.val)}</span>
-                    </div>
+                    <ChartTooltipRow
+                      key={item.k}
+                      label={item.label}
+                      value={money(item.val)}
+                      color={item.color}
+                      swatch="dot"
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "assets"}
+                    />
                   ))}
-                  <div className="num flex justify-between gap-4 text-negative">
-                    <span>负债</span>
-                    <span>{money(-r.raw.liabilities_minor)}</span>
-                  </div>
-                  {r.checkinIds.length > 0 && (
-                    <div className="mt-1 text-primary">
-                      ● 含 {r.checkinIds.length} 笔估值盘点（点击查看凭证）
-                    </div>
-                  )}
-                  {r.flags.map((f) => (
-                    <div key={f} className="mt-1 text-warning">
-                      ◌ {f}
-                    </div>
-                  ))}
-                </div>
+                  <ChartTooltipRow
+                    label="负债"
+                    value={money(-r.raw.liabilities_minor)}
+                    color={theme.negativeSafe}
+                    swatch="dot"
+                    valueClassName="text-negative"
+                    dimmed={series.hoveredKey != null && series.hoveredKey !== "liab"}
+                  />
+                </ChartTooltipCard>
               );
             }}
           />
           {showAssets &&
             (["use", "locked", "equity", "fixed", "cash"] as const).map((k) => {
               const matched = highlightedClass != null && AREA_CLASS_KEY[k] === highlightedClass;
-              const dimmed = highlightedClass != null && !matched;
+              const dimmedByClass = highlightedClass != null && !matched;
+              const seriesOpacity = series.getOpacity("assets");
               return (
                 <Area
                   key={k}
@@ -615,9 +684,9 @@ export function NetWorthChart({
                   type="monotone"
                   stroke={layerColor[k]}
                   strokeWidth={matched ? 2.5 : 1.5}
-                  strokeOpacity={dimmed ? 0.35 : theme.dark ? 0.92 : 0.78}
-                  fill={layerColor[k]}
-                  fillOpacity={matched ? 0.42 : dimmed ? 0.08 : theme.dark ? 0.24 : 0.2}
+                  strokeOpacity={(dimmedByClass ? 0.35 : theme.dark ? 0.92 : 0.78) * seriesOpacity}
+                  fill={`url(#nw-area-${k})`}
+                  fillOpacity={(matched ? 1 : dimmedByClass ? 0.35 : 0.9) * seriesOpacity}
                   isAnimationActive={false}
                 />
               );
@@ -629,8 +698,9 @@ export function NetWorthChart({
               type="monotone"
               stroke={theme.negativeSafe}
               strokeWidth={1.75}
-              fill={theme.negativeSafe}
-              fillOpacity={theme.dark ? 0.24 : 0.18}
+              strokeOpacity={series.getOpacity("liab")}
+              fill="url(#nw-area-liab)"
+              fillOpacity={series.getOpacity("liab")}
               isAnimationActive={false}
             />
           )}
@@ -640,11 +710,13 @@ export function NetWorthChart({
               type="monotone"
               stroke={theme.fg}
               strokeWidth={2.25}
+              strokeOpacity={series.getOpacity("nw")}
               isAnimationActive={false}
               dot={(p: { cx?: number; cy?: number; index?: number; payload?: { flags: string[]; checkinIds: string[]; raw: NetWorthPoint } }) => {
                 if (p.cx == null || p.cy == null) return <g key={p.index} />;
                 const hasCheckin = (p.payload?.checkinIds?.length ?? 0) > 0;
                 const hasFlags = (p.payload?.flags?.length ?? 0) > 0;
+                const nwOp = series.getOpacity("nw");
                 return (
                   <circle
                     key={p.index}
@@ -652,7 +724,9 @@ export function NetWorthChart({
                     cy={p.cy}
                     r={hasCheckin ? 5 : hasFlags ? 4.5 : p.index === drill.activeIndex ? 4 : 2.5}
                     fill={hasCheckin ? theme.accentSafe : hasFlags ? theme.surface : theme.fg}
+                    fillOpacity={nwOp}
                     stroke={hasCheckin ? theme.surface : hasFlags ? theme.warningSafe : theme.fg}
+                    strokeOpacity={nwOp}
                     strokeWidth={hasCheckin || hasFlags ? 2 : 1.5}
                   />
                 );

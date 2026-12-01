@@ -10,8 +10,15 @@ import {
   type AccountSpendItem,
 } from "@/lib/derive/account-analytics";
 import { money } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
-import { formatChartMoneyAxis } from "./shared";
+import {
+  ChartBarGradientDef,
+  ChartHoverTooltip,
+  ChartTooltipRow,
+  formatChartMoneyAxis,
+  MobileChartReadoutBar,
+} from "./shared";
 
 const ACCOUNT_SERIES_TOKENS = [
   "var(--chart-1)",
@@ -77,7 +84,9 @@ export function AccountAnalyticsCharts({
   onSelectAccount,
   className,
 }: AccountAnalyticsChartsProps) {
+  const isMobile = useIsMobile();
   const [focusedAccountId, setFocusedAccountId] = useState<string | null>(null);
+  const [hoveredLegendId, setHoveredLegendId] = useState<string | null>(null);
   const [hoveredMonthIdx, setHoveredMonthIdx] = useState<number | null>(null);
   const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
 
@@ -221,78 +230,95 @@ export function AccountAnalyticsCharts({
 
             return (
               <li key={acct.account_id}>
-                <button
-                  type="button"
-                  disabled={!interactive}
-                  onClick={() => onSelectAccount?.(acct.account_id, acct.name)}
-                  data-testid={`account-chart-row-${acct.account_id}`}
-                  aria-label={`${acct.name}，已结算 ${money(acct.settledCnyMinor, "CNY")}，占比 ${shareText}，${acct.entryCount} 笔${acct.unsettledForeignCount > 0 ? `，含 ${acct.unsettledForeignCount} 笔未结算外币` : ""}${interactive ? "，点击前往账本筛选该账户" : ""}`}
-                  className={cn(
-                    "group flex min-h-11 w-full flex-col gap-1.5 rounded-md border border-transparent px-2 py-2 text-left transition-colors",
-                    interactive
-                      ? "cursor-pointer hover:border-border hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:bg-muted/70"
-                      : "cursor-default",
-                  )}
-                >
-                  <div className="flex items-center justify-between gap-2">
-                    <div className="flex min-w-0 items-center gap-2">
-                      <span
-                        className="size-2.5 shrink-0 rounded-full"
-                        style={{ backgroundColor: colorToken }}
-                        aria-hidden="true"
-                      />
-                      <BrandIcon
+                <ChartHoverTooltip
+                  content={
+                    <div className="flex min-w-44 flex-col gap-1">
+                      <ChartTooltipRow
                         merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name}
-                        size="sm"
-                        decorative
+                        label={acct.name}
+                        value={money(acct.settledCnyMinor, "CNY")}
+                        badge={accountTypeLabel(acct.account_type)}
                       />
-                      <span className="truncate text-sm font-medium text-foreground">{acct.name}</span>
-                      <span className="hidden text-xs text-muted-foreground sm:inline">
-                        {accountTypeLabel(acct.account_type)}
-                      </span>
-                      {acct.currency !== "CNY" && (
-                        <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px] font-normal">
-                          {acct.currency}
-                        </Badge>
-                      )}
-                      {acct.unsettledForeignCount > 0 && (
-                        <Badge
-                          variant="outline"
-                          data-testid={`account-unsettled-badge-${acct.account_id}`}
-                          className="num h-5 gap-1 border-warning/40 bg-warning-bg px-1.5 text-[11px] font-normal text-warning"
-                        >
-                          <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
-                          {acct.unsettledForeignCount} 笔外币未结算
-                        </Badge>
-                      )}
+                      <ChartTooltipRow
+                        label="占比 / 笔数"
+                        value={`${shareText} · ${acct.entryCount} 笔`}
+                      />
                     </div>
-
-                    <div className="flex shrink-0 items-center gap-2">
-                      <div className="flex items-baseline gap-1.5">
-                        <span className="num text-sm font-medium text-foreground">
-                          {money(acct.settledCnyMinor, "CNY")}
-                        </span>
-                        <span className="num text-xs text-muted-foreground">{shareText}</span>
-                        <span className="num hidden text-[11px] text-muted-foreground sm:inline">
-                          · {acct.entryCount} 笔
-                        </span>
-                      </div>
-                      {interactive && (
-                        <ChevronRight
-                          className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                  }
+                >
+                  <button
+                    type="button"
+                    disabled={!interactive}
+                    onClick={() => onSelectAccount?.(acct.account_id, acct.name)}
+                    data-testid={`account-chart-row-${acct.account_id}`}
+                    aria-label={`${acct.name}，已结算 ${money(acct.settledCnyMinor, "CNY")}，占比 ${shareText}，${acct.entryCount} 笔${acct.unsettledForeignCount > 0 ? `，含 ${acct.unsettledForeignCount} 笔未结算外币` : ""}${interactive ? "，点击前往账本筛选该账户" : ""}`}
+                    className={cn(
+                      "group flex min-h-11 w-full flex-col gap-1.5 rounded-md border border-transparent px-2 py-2 text-left transition-colors",
+                      interactive
+                        ? "cursor-pointer hover:border-border hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none active:bg-muted/70"
+                        : "cursor-default",
+                    )}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex min-w-0 items-center gap-2">
+                        <span
+                          className="size-2.5 shrink-0 rounded-full"
+                          style={{ backgroundColor: colorToken }}
                           aria-hidden="true"
                         />
-                      )}
-                    </div>
-                  </div>
+                        <BrandIcon
+                          merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name}
+                          size="sm"
+                          decorative
+                        />
+                        <span className="truncate text-sm font-medium text-foreground">{acct.name}</span>
+                        <span className="hidden text-xs text-muted-foreground sm:inline">
+                          {accountTypeLabel(acct.account_type)}
+                        </span>
+                        {acct.currency !== "CNY" && (
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px] font-normal">
+                            {acct.currency}
+                          </Badge>
+                        )}
+                        {acct.unsettledForeignCount > 0 && (
+                          <Badge
+                            variant="outline"
+                            data-testid={`account-unsettled-badge-${acct.account_id}`}
+                            className="num h-5 gap-1 border-warning/40 bg-warning-bg px-1.5 text-[11px] font-normal text-warning"
+                          >
+                            <AlertTriangle className="size-3 shrink-0" aria-hidden="true" />
+                            {acct.unsettledForeignCount} 笔外币未结算
+                          </Badge>
+                        )}
+                      </div>
 
-                  <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                    <div
-                      className="h-full rounded-full transition-[width] duration-200"
-                      style={{ width: widthPct, backgroundColor: colorToken }}
-                    />
-                  </div>
-                </button>
+                      <div className="flex shrink-0 items-center gap-2">
+                        <div className="flex items-baseline gap-1.5">
+                          <span className="num text-sm font-medium text-foreground">
+                            {money(acct.settledCnyMinor, "CNY")}
+                          </span>
+                          <span className="num text-xs text-muted-foreground">{shareText}</span>
+                          <span className="num hidden text-[11px] text-muted-foreground sm:inline">
+                            · {acct.entryCount} 笔
+                          </span>
+                        </div>
+                        {interactive && (
+                          <ChevronRight
+                            className="size-3.5 text-muted-foreground transition-transform group-hover:translate-x-0.5 group-hover:text-foreground"
+                            aria-hidden="true"
+                          />
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                      <div
+                        className="h-full rounded-full transition-[width] duration-200"
+                        style={{ width: widthPct, backgroundColor: colorToken }}
+                      />
+                    </div>
+                  </button>
+                </ChartHoverTooltip>
               </li>
             );
           })}
@@ -334,30 +360,41 @@ export function AccountAnalyticsCharts({
             )}
           </div>
 
-          {/* 交互式账户图例（点按可单选/取消聚焦某一账户） */}
+          {/* 交互式账户图例（点按可单选/取消聚焦某一账户，悬停交叉高亮） */}
           {trendAccounts.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="趋势图账户图例筛选">
               {trendAccounts.map((acct, idx) => {
                 const token = colorByAccountId.get(acct.account_id) ?? seriesTokenFor(idx);
                 const selected = activeFocusedId === acct.account_id;
-                const dimmed = activeFocusedId != null && !selected;
+                const dimmed =
+                  (activeFocusedId != null && !selected) ||
+                  (hoveredLegendId != null && hoveredLegendId !== acct.account_id);
                 return (
                   <button
                     key={acct.account_id}
                     type="button"
                     aria-pressed={selected}
+                    onMouseEnter={() => setHoveredLegendId(acct.account_id)}
+                    onMouseLeave={() => setHoveredLegendId(null)}
+                    onFocus={() => setHoveredLegendId(acct.account_id)}
+                    onBlur={() => setHoveredLegendId(null)}
                     onClick={() =>
                       setFocusedAccountId((prev) => (prev === acct.account_id ? null : acct.account_id))
                     }
                     data-testid={`account-trend-legend-${acct.account_id}`}
                     className={cn(
-                      "inline-flex min-h-7 items-center gap-1.5 rounded-full border px-2 py-0.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      "inline-flex h-8 items-center gap-1.5 rounded-full border pr-2.5 pl-1 text-xs transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-9",
                       selected
                         ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                         : "border-border bg-background text-muted-foreground hover:text-foreground",
                       dimmed && "opacity-50",
                     )}
                   >
+                    <BrandIcon
+                      merchant={acct.institution ? `${acct.institution} ${acct.name}` : acct.name}
+                      size="xs"
+                      decorative
+                    />
                     <span
                       className="size-2 shrink-0 rounded-full"
                       style={{ backgroundColor: token }}
@@ -370,6 +407,24 @@ export function AccountAnalyticsCharts({
             </div>
           )}
         </div>
+
+        {isMobile && selectedMonthIdx != null && activeMonthPoint && (
+          <MobileChartReadoutBar
+            activeItem={{
+              title: activeMonthPoint.month,
+              value: money(activeMonthTotalMinor, "CNY"),
+              subtitle:
+                displayedTrendAccounts
+                  .filter((a) => (activeMonthPoint.byAccountMinor[a.account_id] ?? 0) > 0)
+                  .slice(0, 2)
+                  .map((a) => `${a.name} ${money(activeMonthPoint.byAccountMinor[a.account_id] ?? 0, "CNY")}`)
+                  .join(" · ") || "该月暂无支出",
+              icon: TrendingUp,
+              color: "var(--chart-1)",
+            }}
+            onDismiss={() => setSelectedMonthIdx(null)}
+          />
+        )}
 
         {/* 6 个月堆叠柱形图（HTML 坐标轴 + 可访问 SVG 堆叠柱列） */}
         <div className="flex flex-col gap-2">
@@ -457,6 +512,17 @@ export function AccountAnalyticsCharts({
                           className="h-full w-full max-w-7 overflow-visible"
                           aria-hidden="true"
                         >
+                          <defs>
+                            {segments.map((seg) => (
+                              <ChartBarGradientDef
+                                key={seg.accountId}
+                                id={`grad-acct-${mIdx}-${seg.accountId.replace(/[^a-zA-Z0-9_-]/g, "_")}`}
+                                color={seg.color}
+                                topOpacity={0.96}
+                                bottomOpacity={0.68}
+                              />
+                            ))}
+                          </defs>
                           {segments.length === 0 ? (
                             <rect
                               x={4}
@@ -467,17 +533,22 @@ export function AccountAnalyticsCharts({
                               fill="var(--border)"
                             />
                           ) : (
-                            segments.map((seg, sIdx) => (
-                              <rect
-                                key={seg.accountId}
-                                x={3}
-                                y={seg.y}
-                                width={22}
-                                height={seg.h}
-                                rx={sIdx === segments.length - 1 ? 2 : 0}
-                                fill={seg.color}
-                              />
-                            ))
+                            segments.map((seg, sIdx) => {
+                              const segOpacity =
+                                hoveredLegendId != null && hoveredLegendId !== seg.accountId ? 0.22 : 1;
+                              return (
+                                <rect
+                                  key={seg.accountId}
+                                  x={3}
+                                  y={seg.y}
+                                  width={22}
+                                  height={seg.h}
+                                  rx={sIdx === segments.length - 1 ? 3 : 0}
+                                  fill={`url(#grad-acct-${mIdx}-${seg.accountId.replace(/[^a-zA-Z0-9_-]/g, "_")})`}
+                                  fillOpacity={segOpacity}
+                                />
+                              );
+                            })
                           )}
                         </svg>
                       </div>

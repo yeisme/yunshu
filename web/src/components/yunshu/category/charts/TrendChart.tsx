@@ -1,6 +1,8 @@
 import { useMemo, useState } from "react";
-import { Bar, BarChart, CartesianGrid, Line, LineChart, ReferenceLine, XAxis, YAxis } from "recharts";
+import { Layers } from "lucide-react";
+import { Area, Bar, BarChart, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -11,7 +13,11 @@ import { resolveCategoryColorIndex, resolveCategoryTokens } from "@/lib/category
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import {
+  ChartAreaGradientDef,
+  ChartBarGradientDef,
   ChartEmptyState,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
@@ -19,13 +25,16 @@ import {
   GAP_PATTERN,
   GapLegendSwatch,
   GapPatternDef,
+  InteractiveChartLegend,
+  MobileChartReadoutBar,
   resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
   useInsideButton,
+  useInteractiveSeries,
 } from "@/components/yunshu/charts/shared";
-import { ChartTooltipCard, ChartTooltipRow, toggleChipClass } from "./primitives";
+import { toggleChipClass } from "./primitives";
 import { TrendMatrixView } from "./TrendMatrixView";
 
 /** 多月分类趋势：堆叠金额 / 100% 占比漂移 / 多类折线对比 / 月度热力矩阵 */
@@ -33,6 +42,10 @@ export type TrendViewMode = "stacked" | "share" | "compare" | "matrix";
 
 const OTHER_BUCKET_KEY = "__other_bucket__";
 const MAX_COMPARE = 3;
+
+function safeGradId(key: string): string {
+  return key.replace(/[^a-zA-Z0-9_-]/g, "_");
+}
 
 export function CategoryMonthlyTrendChart({
   suite,
@@ -122,6 +135,15 @@ export function CategoryMonthlyTrendChart({
     }
     return list;
   }, [topCategoryIds, topCategoryNames, hasOtherBucket, hasUncategorized, t]);
+
+  const allSeriesKeys = useMemo(() => seriesKeys.map((s) => s.key), [seriesKeys]);
+  const series = useInteractiveSeries(allSeriesKeys);
+  const visibleSeries = useMemo(
+    () => seriesKeys.filter((s) => !series.isMuted(s.key)),
+    [seriesKeys, series],
+  );
+  const [hoveredCompareId, setHoveredCompareId] = useState<string | null>(null);
+  const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
 
   const coveredMonths = useMemo(() => months.filter((m) => m.covered && (m.totalMinor ?? 0) > 0), [months]);
 
@@ -251,8 +273,40 @@ export function CategoryMonthlyTrendChart({
   ) => {
     if (insideButton) event?.stopPropagation?.();
     const idx = resolveRechartsClickIndex(state, chartData.rows, "label", event, { leftAxisPx: 60, rightPadPx: 16 });
-    if (idx != null) drill.triggerAt(idx);
+    if (idx == null) return;
+    if (isMobile) {
+      if (touchedIdx === idx) {
+        drill.triggerAt(idx);
+      } else {
+        setTouchedIdx(idx);
+      }
+      return;
+    }
+    drill.triggerAt(idx);
   };
+
+  const activeHoveredCompareId =
+    hoveredCompareId && compareIds.includes(hoveredCompareId) ? hoveredCompareId : null;
+  const touchedMonth = touchedIdx != null ? months[touchedIdx] ?? null : null;
+  const touchedReadout = touchedMonth
+    ? mode === "compare" && primaryCompareId
+      ? {
+          title: `${touchedMonth.month} · ${compareNames[primaryCompareId] ?? ""}`,
+          value: touchedMonth.covered
+            ? money(touchedMonth.byCategory[primaryCompareId] ?? 0, suite.currency)
+            : "缺口",
+          subtitle: touchedMonth.covered
+            ? `全分类合计 ${money(touchedMonth.totalMinor, suite.currency)} · ${touchedMonth.entryCount} 笔`
+            : "来源未覆盖，不补 0",
+          categoryId: primaryCompareId,
+        }
+      : {
+          title: touchedMonth.month,
+          value: touchedMonth.covered ? money(touchedMonth.totalMinor, suite.currency) : "缺口",
+          subtitle: touchedMonth.covered ? `${touchedMonth.entryCount} 笔已确认` : "来源未覆盖，不补 0",
+          color: touchedMonth.covered ? "var(--series-accent)" : "var(--state-warning)",
+        }
+    : null;
 
   return (
     <div
@@ -294,6 +348,8 @@ export function CategoryMonthlyTrendChart({
           poolIds={comparePoolIds}
           names={compareNames}
           selectedIds={compareIds}
+          hoveredId={activeHoveredCompareId}
+          onHover={setHoveredCompareId}
           onToggle={toggleCompareCategory}
           topOneId={topOneId}
           excludingTopOne={isExcludingTopOne}
@@ -301,14 +357,32 @@ export function CategoryMonthlyTrendChart({
         />
       )}
 
+      {isMobile && (
+        <MobileChartReadoutBar
+          activeItem={touchedReadout}
+          onInspect={() => {
+            if (touchedIdx != null) drill.triggerAt(touchedIdx);
+          }}
+          onDismiss={() => setTouchedIdx(null)}
+        />
+      )}
+
       <ChartContainer config={chartConfig} className="aspect-auto h-[250px] w-full">
         {mode === "compare" ? (
-          <LineChart
+          <ComposedChart
             data={chartData.rows}
             accessibilityLayer={false}
             margin={{ top: 10, right: 16, left: 4, bottom: 2 }}
             onClick={handleChartClick}
           >
+            <defs>
+              <ChartAreaGradientDef
+                id="trend-compare-primary-area"
+                color={compareColors[0] ?? t.accentSafe}
+                topOpacity={t.dark ? 0.28 : 0.22}
+                bottomOpacity={0.02}
+              />
+            </defs>
             <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
             <XAxis dataKey="label" tickLine={false} axisLine={false} interval={xInterval} tickMargin={8} />
             <YAxis
@@ -320,7 +394,7 @@ export function CategoryMonthlyTrendChart({
               tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
             />
             <ChartTooltip
-              cursor={{ stroke: "var(--border)", strokeWidth: 1 }}
+              cursor={{ stroke: "var(--border)", strokeWidth: 1, strokeDasharray: "3 3" }}
               content={({ active, payload }) => {
                 const row = active && payload?.[0] ? (payload[0].payload as Record<string, unknown>) : null;
                 if (!row) return null;
@@ -334,7 +408,8 @@ export function CategoryMonthlyTrendChart({
                           label={compareNames[cid]}
                           value={money(Math.round(Number(row[cid] ?? 0) * 100), suite.currency)}
                           color={compareColors[i % compareColors.length]}
-                          swatch="dot"
+                          categoryId={cid}
+                          dimmed={activeHoveredCompareId != null && activeHoveredCompareId !== cid}
                         />
                       ))
                     ) : (
@@ -347,20 +422,43 @@ export function CategoryMonthlyTrendChart({
             {primaryCompareAvgYuan != null && primaryCompareAvgYuan > 0 && (
               <ReferenceLine y={primaryCompareAvgYuan} stroke={t.referenceSafe} strokeDasharray="4 4" />
             )}
-            {compareIds.map((cid, idx) => (
-              <Line
-                key={cid}
-                type="linear"
-                dataKey={cid}
-                stroke={compareColors[idx % compareColors.length]}
-                strokeWidth={idx === 0 ? 2.25 : 1.75}
+            {primaryCompareId && (
+              <Area
+                type="monotone"
+                dataKey={primaryCompareId}
+                stroke="none"
+                fill="url(#trend-compare-primary-area)"
+                fillOpacity={activeHoveredCompareId && activeHoveredCompareId !== primaryCompareId ? 0.2 : 1}
                 connectNulls={false}
                 isAnimationActive={false}
-                dot={{ r: idx === 0 ? 3.5 : 2.5, fill: compareColors[idx % compareColors.length], stroke: "var(--card)", strokeWidth: 1.5 }}
-                activeDot={{ r: 5 }}
               />
-            ))}
-          </LineChart>
+            )}
+            {compareIds.map((cid, idx) => {
+              const color = compareColors[idx % compareColors.length];
+              const dimmed = activeHoveredCompareId != null && activeHoveredCompareId !== cid;
+              return (
+                <Line
+                  key={cid}
+                  type="monotone"
+                  dataKey={cid}
+                  stroke={color}
+                  strokeWidth={idx === 0 ? 2.25 : 1.85}
+                  strokeOpacity={dimmed ? 0.22 : 1}
+                  connectNulls={false}
+                  isAnimationActive={false}
+                  dot={{
+                    r: idx === 0 ? 3.5 : 2.5,
+                    fill: color,
+                    fillOpacity: dimmed ? 0.25 : 1,
+                    stroke: "var(--card)",
+                    strokeWidth: 1.5,
+                    strokeOpacity: dimmed ? 0.25 : 1,
+                  }}
+                  activeDot={{ r: 5.5, fill: color, stroke: "var(--card)", strokeWidth: 2 }}
+                />
+              );
+            })}
+          </ComposedChart>
         ) : (
           <BarChart
             data={chartData.rows}
@@ -371,6 +469,15 @@ export function CategoryMonthlyTrendChart({
           >
             <defs>
               <GapPatternDef id="hatch-cat-trend" />
+              {seriesKeys.map((s) => (
+                <ChartBarGradientDef
+                  key={s.key}
+                  id={`trend-bar-${safeGradId(s.key)}`}
+                  color={s.color}
+                  topOpacity={0.96}
+                  bottomOpacity={0.68}
+                />
+              ))}
             </defs>
             <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
             {mode === "stacked" && stackedAvgYuan != null && (
@@ -393,7 +500,7 @@ export function CategoryMonthlyTrendChart({
               tickFormatter={(v: number) => (mode === "share" ? `${v}%` : formatChartMoneyAxis(v * 100))}
             />
             <ChartTooltip
-              cursor={{ fill: "var(--muted)", opacity: 0.55 }}
+              cursor={{ fill: "var(--muted)", fillOpacity: 0.42 }}
               content={({ active, payload }) => {
                 const row = active && payload?.[0] ? (payload[0].payload as Record<string, unknown>) : null;
                 if (!row) return null;
@@ -404,7 +511,7 @@ export function CategoryMonthlyTrendChart({
                     value={covered ? money(row.totalMinor as number | null, suite.currency) : "缺口（非 0）"}
                   >
                     {covered ? (
-                      seriesKeys.map((s) => {
+                      visibleSeries.map((s) => {
                         const val = Number(row[s.key] ?? 0);
                         if (val <= 0) return null;
                         return (
@@ -413,6 +520,9 @@ export function CategoryMonthlyTrendChart({
                             label={s.label}
                             value={mode === "share" ? `${val.toFixed(1)}%` : money(Math.round(val * 100), suite.currency)}
                             color={s.color}
+                            categoryId={s.key === OTHER_BUCKET_KEY ? null : s.key}
+                            icon={s.key === OTHER_BUCKET_KEY ? Layers : undefined}
+                            dimmed={series.hoveredKey != null && series.hoveredKey !== s.key}
                           />
                         );
                       })
@@ -438,7 +548,7 @@ export function CategoryMonthlyTrendChart({
                     y={p.y}
                     width={Math.max(4, p.width)}
                     height={p.height}
-                    rx={3}
+                    rx={5}
                     fill="url(#hatch-cat-trend)"
                     stroke={t.warningSafe}
                     strokeOpacity={0.7}
@@ -447,35 +557,50 @@ export function CategoryMonthlyTrendChart({
                 );
               }}
             />
-            {seriesKeys.map((s, idx) => (
-              <Bar
-                key={s.key}
-                dataKey={s.key}
-                stackId="cat"
-                fill={s.color}
-                stroke="var(--card)"
-                strokeWidth={1}
-                maxBarSize={28}
-                radius={idx === seriesKeys.length - 1 ? [3, 3, 0, 0] : [0, 0, 0, 0]}
-                isAnimationActive={false}
-                cursor="pointer"
-              />
-            ))}
+            {visibleSeries.map((s, idx) => {
+              const opacity = series.getOpacity(s.key);
+              return (
+                <Bar
+                  key={s.key}
+                  dataKey={s.key}
+                  stackId="cat"
+                  fill={`url(#trend-bar-${safeGradId(s.key)})`}
+                  fillOpacity={opacity}
+                  stroke="var(--card)"
+                  strokeOpacity={opacity}
+                  strokeWidth={1}
+                  maxBarSize={28}
+                  radius={idx === visibleSeries.length - 1 ? [5, 5, 0, 0] : [0, 0, 0, 0]}
+                  isAnimationActive={false}
+                  cursor="pointer"
+                  onMouseEnter={() => series.setHoveredKey(s.key)}
+                  onMouseLeave={() => series.setHoveredKey(null)}
+                />
+              );
+            })}
           </BarChart>
         )}
       </ChartContainer>
 
-      {/* 图例行（折线模式已由上方对比芯片承担图例，此处仅在堆叠/占比模式展示） */}
+      {/* 交互图例（折线模式已由上方对比芯片承担图例，此处仅在堆叠/占比模式展示） */}
       {mode !== "compare" && (
-        <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-muted-foreground">
-          {seriesKeys.map((s) => (
-            <span key={s.key} className="inline-flex items-center gap-1.5">
-              <span className="size-2.5 shrink-0 rounded-[2px]" style={{ backgroundColor: s.domColor }} aria-hidden="true" />
-              <span>{s.label}</span>
-            </span>
-          ))}
-        </div>
+        <InteractiveChartLegend
+          items={seriesKeys.map((s) => ({
+            key: s.key,
+            label: s.label,
+            color: s.domColor,
+            categoryId: s.key === OTHER_BUCKET_KEY ? null : s.key,
+            icon: s.key === OTHER_BUCKET_KEY ? Layers : undefined,
+          }))}
+          muted={series.muted}
+          hoveredKey={series.hoveredKey}
+          onHover={series.setHoveredKey}
+          onToggleMute={series.toggleMute}
+          onIsolate={series.isolate}
+          onReset={series.reset}
+        />
       )}
+      {drill.sheetElement}
     </div>
   );
 }
@@ -485,6 +610,8 @@ function TrendCompareChips({
   poolIds,
   names,
   selectedIds,
+  hoveredId,
+  onHover,
   onToggle,
   topOneId,
   excludingTopOne,
@@ -493,6 +620,8 @@ function TrendCompareChips({
   poolIds: string[];
   names: Record<string, string>;
   selectedIds: string[];
+  hoveredId?: string | null;
+  onHover?: (categoryId: string | null) => void;
   onToggle: (categoryId: string) => void;
   topOneId: string | null;
   excludingTopOne: boolean;
@@ -505,24 +634,26 @@ function TrendCompareChips({
         {poolIds.slice(0, 8).map((cid) => {
           const activeIdx = selectedIds.indexOf(cid);
           const active = activeIdx >= 0;
+          const dimmed = active && hoveredId != null && hoveredId !== cid;
           return (
             <button
               key={cid}
               type="button"
               aria-pressed={active}
               data-testid={`trend-compare-chip-${cid}`}
+              onMouseEnter={() => active && onHover?.(cid)}
+              onMouseLeave={() => onHover?.(null)}
+              onFocus={() => active && onHover?.(cid)}
+              onBlur={() => onHover?.(null)}
               onClick={() => onToggle(cid)}
               className={cn(
-                "inline-flex min-h-7 items-center gap-1.5 rounded-md border px-2 text-xs transition-colors max-md:min-h-9 max-md:px-2.5",
+                "inline-flex h-8 items-center gap-1.5 rounded-md border pr-2.5 pl-1.5 text-xs transition-all max-md:h-9 max-md:pr-2.5 max-md:pl-1.5",
                 toggleChipClass(active),
+                dimmed && "opacity-50",
               )}
             >
-              <span
-                className="size-2 shrink-0 rounded-full"
-                style={{ backgroundColor: active ? resolveCategoryTokens(cid).color : "var(--border)" }}
-                aria-hidden="true"
-              />
-              {names[cid]}
+              <CategoryIconBadge categoryId={cid} size="xs" className={cn(!active && "opacity-55")} />
+              <span>{names[cid]}</span>
             </button>
           );
         })}
@@ -534,7 +665,7 @@ function TrendCompareChips({
           data-testid="trend-compare-exclude-top"
           onClick={onToggleExcludeTopOne}
           className={cn(
-            "min-h-6 shrink-0 rounded-md border px-2 text-[11px] transition-colors max-md:min-h-9 max-md:px-2.5",
+            "h-8 shrink-0 rounded-md border px-2.5 text-xs transition-colors max-md:h-9",
             toggleChipClass(excludingTopOne),
           )}
         >
