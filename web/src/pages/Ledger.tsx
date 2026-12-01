@@ -51,6 +51,8 @@ import { ReimbursementDrawer } from "@/components/yunshu/ReimbursementDrawer";
 import { DayDetailPanel, MerchantDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import { notifyPersistedRulesChanged } from "@/components/yunshu/category/PersistedRulesWorkbench";
 import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
+import { AccountSelect, useAccounts } from "@/components/yunshu/account";
+import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import {
   confirmEntries,
   deriveAccountOptions,
@@ -112,6 +114,8 @@ export default function LedgerPage() {
   const [batchProgress, setBatchProgress] = useState("");
   const [dailyWindowDays, setDailyWindowDays] = useState<14 | 30 | 90>(30);
   const [selectedChartDate, setSelectedChartDate] = useState<string | null>(null);
+  const [selectedAccountId, setSelectedAccountId] = useState<string>("");
+  const { items: allAccounts } = useAccounts(info?.dataset, version);
 
   const pendingSectionRef = useRef<HTMLDivElement | null>(null);
   const batchConfirmKeyRef = useRef<{ sig: string; key: string } | null>(null);
@@ -191,6 +195,21 @@ export default function LedgerPage() {
 
   const list = useMergedEntryRows(importedCombined, info?.dataset);
   const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
+  const selectedAccountObj = useMemo(
+    () => (selectedAccountId ? allAccounts.find((a) => a.account_id === selectedAccountId) ?? null : null),
+    [allAccounts, selectedAccountId],
+  );
+  const tableRows = useMemo(() => {
+    let next = selectedChartDate ? list.filter((r) => r.business_date === selectedChartDate) : list;
+    if (selectedAccountObj) {
+      next = next.filter(
+        (r) =>
+          r.account_name === selectedAccountObj.name ||
+          resolveAccountIdFromName(r.account_name) === selectedAccountObj.account_id,
+      );
+    }
+    return next;
+  }, [list, selectedChartDate, selectedAccountObj]);
 
   const pending = useMemo(() => list.filter((r) => r.status === "pending"), [list]);
   const visiblePending = useMemo(
@@ -647,7 +666,6 @@ export default function LedgerPage() {
   const prevTotal = merchants.prevCovered ? merchants.rows.reduce((s, r) => s + (r.prev_minor ?? 0), 0) : null;
   const excludedOrVoided = list.filter((r) => r.status === "excluded" || r.status === "voided");
   const sum = (xs: typeof list) => xs.reduce((s, r) => s + r.amount_minor, 0);
-  const tableRows = selectedChartDate ? list.filter((r) => r.business_date === selectedChartDate) : list;
 
   const openLedgerDayDrill = (idx: number) => {
     const day = daily.days[idx];
@@ -1079,18 +1097,33 @@ export default function LedgerPage() {
             : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
         }
         action={
-          selectedChartDate ? (
-            <Button
-              type="button"
-              size="xs"
-              variant="outline"
-              onClick={() => setSelectedChartDate(null)}
-              data-testid="ledger-clear-chart-date-filter"
-            >
-              已筛选 {selectedChartDate}（{tableRows.length} 笔）
-              <X className="size-3" aria-hidden="true" />
-            </Button>
-          ) : undefined
+          <div className="flex flex-wrap items-center gap-2">
+            {selectedChartDate && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                onClick={() => setSelectedChartDate(null)}
+                data-testid="ledger-clear-chart-date-filter"
+              >
+                已筛选 {selectedChartDate}（{tableRows.length} 笔）
+                <X className="size-3" aria-hidden="true" />
+              </Button>
+            )}
+            <AccountSelect
+              value={selectedAccountId}
+              onValueChange={setSelectedAccountId}
+              accounts={allAccounts}
+              noneValue=""
+              noneLabel="全部账户"
+              placeholder="全部账户"
+              includeArchived
+              size="sm"
+              className="w-44 sm:w-52"
+              aria-label="按账户筛选流水"
+              data-testid="ledger-account-filter"
+            />
+          </div>
         }
       >
         <EntryLedgerTable
