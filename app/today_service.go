@@ -9,6 +9,7 @@ import (
 	"sync"
 	"time"
 
+	"yunshu/internal/desktop"
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/store"
@@ -25,20 +26,37 @@ type localToday struct {
 	db      *store.Store
 	done    bool
 	dataset string
+	// prefPath is the store path whose directory holds preferences.json. When
+	// empty (test fixtures), the opened store's own path is used instead.
+	prefPath string
 }
 
-// newLocalToday is the production constructor. Demo is the explicit default so
-// the native window and browser preview open on the same rich, non-personal
-// dataset; YUNSHU_DATASET=real opts into the user's SQLite ledger.
+// userStorePath locates the user's SQLite file, whose directory also holds
+// preferences.json. It is a variable so tests never read the real user
+// directory; an error or empty path simply disables the saved preference.
+var userStorePath = store.UserDBPath
+
+// newLocalToday is the production constructor. YUNSHU_DATASET always wins;
+// otherwise the dataset saved beside the user's store is restored, and demo is
+// the default so the native window and browser preview open on the same rich,
+// non-personal dataset.
 func newLocalToday() (*localToday, error) {
-	key := strings.ToLower(strings.TrimSpace(os.Getenv(datasetEnv)))
-	if key == "" {
-		key = "demo"
+	path, err := userStorePath()
+	if err != nil {
+		log.Printf("locate local ledger for dataset preference: %v", err)
+		path = ""
 	}
-	if key != "demo" && key != "real" {
-		return nil, fmt.Errorf("%s must be demo or real, got %q", datasetEnv, key)
+	return newLocalTodayWithStorePath(path)
+}
+
+// newLocalTodayWithStorePath resolves the initial dataset against storePath's
+// preferences.json. An empty storePath disables the saved preference.
+func newLocalTodayWithStorePath(storePath string) (*localToday, error) {
+	key, err := desktop.ResolveInitialDataset(strings.ToLower(os.Getenv(datasetEnv)), storePath)
+	if err != nil {
+		return nil, fmt.Errorf("%s must be demo or real: %w", datasetEnv, err)
 	}
-	return &localToday{dataset: key}, nil
+	return &localToday{dataset: key, prefPath: storePath}, nil
 }
 
 func (s *localToday) mode() string {
@@ -87,10 +105,20 @@ func (s *localToday) switchDataset(key string) error {
 	}
 	s.mu.Lock()
 	s.dataset = key
+	path := s.prefPath
+	if path == "" && s.db != nil {
+		path = s.db.Path()
+	}
 	s.mu.Unlock()
 	mu.Lock()
 	current = key
 	mu.Unlock()
+	if path != "" {
+		// Best effort: a read-only data directory must not undo the switch.
+		if err := desktop.SaveDatasetPreference(path, key); err != nil {
+			log.Printf("save dataset preference: %v", err)
+		}
+	}
 	return nil
 }
 

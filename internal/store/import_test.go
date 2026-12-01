@@ -376,3 +376,122 @@ func TestCSVChineseDirectionMatrix(t *testing.T) {
 	}
 	t.Logf("CSV_DIRECTION_MATRIX cases=%d legacy_drafts=%d strict_drafts=%d", len(cases), len(legacy.Drafts), len(strict.Drafts))
 }
+
+// TestCSVLegacyNonCanonicalAccountCommit guards schema_v3's CHECK (account_id GLOB 'acct_?*'):
+// raw payment-method labels mapped to the account column must never reach the ledger.
+func TestCSVLegacyNonCanonicalAccountCommit(t *testing.T) {
+	const header = "date,amount,merchant,account_id,direction\n"
+	canonical := func(id string) bool { return strings.HasPrefix(id, "acct_") && len(id) > len("acct_") }
+	entriesByMerchant := func(t *testing.T, s *Store) map[string]model.LedgerEntry {
+		t.Helper()
+		all, err := s.Entries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]model.LedgerEntry{}
+		for _, e := range all {
+			if e.MerchantName != nil {
+				out[*e.MerchantName] = e
+			}
+		}
+		return out
+	}
+
+	t.Run("legacy non-canonical falls back and commits", func(t *testing.T) {
+		s := testStore(t)
+		i := &Importer{store: s}
+		content := header +
+			"2026-11-20,10.00,m-label,零钱,expense\n" +
+			"2026-11-20,11.00,m-slash,/,expense\n" +
+			"2026-11-20,12.00,m-bare-prefix,acct_,expense\n" +
+			"2026-11-20,13.00,m-empty,,expense\n"
+		p, err := i.PreviewCSV(content)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Drafts) != 4 || len(p.Failures) != 0 {
+			t.Fatalf("preview = %+v", p)
+		}
+		for _, d := range p.Drafts {
+			if want := defaultCSVAccount(p.SourceID, d.Entry.Currency); d.Entry.AccountID != want {
+				t.Fatalf("row %d account = %q, want fallback %q", d.Row, d.Entry.AccountID, want)
+			}
+		}
+		r, err := i.CommitImport(p)
+		if err != nil || r.Imported != 4 || r.Duplicates != 0 {
+			t.Fatalf("commit = %+v err = %v", r, err)
+		}
+		got := entriesByMerchant(t, s)
+		for _, m := range []string{"m-label", "m-slash", "m-bare-prefix", "m-empty"} {
+			if e, ok := got[m]; !ok || !canonical(e.AccountID) {
+				t.Fatalf("%s committed with account %q (found=%v)", m, e.AccountID, ok)
+			}
+		}
+		// The raw label survives in lineage, not in the account column.
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM lineage_records WHERE raw_row LIKE '%零钱%'`).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("lineage raw label rows = %d err = %v", n, err)
+		}
+		replay, err := i.CommitImport(p)
+		if err != nil || replay.Imported != 0 || replay.Duplicates != 4 {
+			t.Fatalf("replay = %+v err = %v", replay, err)
+		}
+	})
+
+	t.Run("canonical account preserved verbatim", func(t *testing.T) {
+		s := testStore(t)
+		i := &Importer{store: s}
+		p, err := i.PreviewCSV(header + "2026-11-20,20.00,m-canon,acct_manual_cmb,expense\n")
+		if err != nil || len(p.Drafts) != 1 {
+			t.Fatalf("preview = %+v err = %v", p, err)
+		}
+		if p.Drafts[0].Entry.AccountID != "acct_manual_cmb" {
+			t.Fatalf("account = %q", p.Drafts[0].Entry.AccountID)
+		}
+		r, err := i.CommitImport(p)
+		if err != nil || r.Imported != 1 {
+			t.Fatalf("commit = %+v err = %v", r, err)
+		}
+		if e := entriesByMerchant(t, s)["m-canon"]; e.AccountID != "acct_manual_cmb" {
+			t.Fatalf("committed account = %q", e.AccountID)
+		}
+	})
+
+	t.Run("strict mode still flags invalid_mapping", func(t *testing.T) {
+		s := testStore(t)
+		i := &Importer{store: s}
+		content := header +
+			"2026-11-20,30.00,s-label,零钱,expense\n" +
+			"2026-11-20,31.00,s-bare-prefix,acct_,expense\n" +
+			"2026-11-20,32.00,s-canon,acct_manual_cmb,expense\n"
+		p, err := i.Parse(beginCSVJob(t, i, content).ID, content, ImportMapping{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(p.Drafts) != 3 {
+			t.Fatalf("preview = %+v", p)
+		}
+		for _, d := range p.Drafts {
+			if !canonical(d.Entry.AccountID) {
+				t.Fatalf("row %d non-canonical account %q", d.Row, d.Entry.AccountID)
+			}
+		}
+		r, err := i.Commit(p.PreviewID, "strict-acct-1")
+		if err != nil || r.Imported != 3 {
+			t.Fatalf("commit = %+v err = %v", r, err)
+		}
+		got := entriesByMerchant(t, s)
+		for m, want := range map[string]string{"s-label": "invalid_mapping", "s-bare-prefix": "invalid_mapping", "s-canon": "missing_evidence"} {
+			e := got[m]
+			if e.PendingReason == nil || *e.PendingReason != want {
+				t.Fatalf("%s pending_reason = %v, want %s", m, e.PendingReason, want)
+			}
+			if !canonical(e.AccountID) {
+				t.Fatalf("%s committed non-canonical account %q", m, e.AccountID)
+			}
+		}
+		if got["s-canon"].AccountID != "acct_manual_cmb" {
+			t.Fatalf("canonical strict account = %q", got["s-canon"].AccountID)
+		}
+	})
+}

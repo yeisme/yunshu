@@ -271,7 +271,9 @@ func draftCSV(row []string, h []string, m ImportMapping, p ImportPreview, line i
 		return ImportDraft{}, csvFieldError{"YUNSHU_INVALID_ARGUMENT", "merchant", errors.New("merchant is empty")}
 	}
 	account := get(m.Account)
-	invalidAccount := !legacy && account != "" && !strings.HasPrefix(account, "acct_")
+	// Must mirror schema_v3.sql `CHECK (account_id GLOB 'acct_?*')` in both modes: raw
+	// payment-method labels (零钱, 花呗, "/") stay in lineage_records.raw_row only.
+	invalidAccount := account != "" && (!strings.HasPrefix(account, "acct_") || len(account) <= len("acct_"))
 	if account == "" || invalidAccount {
 		account = defaultCSVAccount(p.SourceID, currency)
 	}
