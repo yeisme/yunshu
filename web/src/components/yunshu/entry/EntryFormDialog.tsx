@@ -90,6 +90,7 @@ import {
   memoToDraft,
   normalizeEntityMemoInput,
   upsertEntityMemo,
+  validateEvidenceFile,
   type EntityMemoDraft,
   type QueuedEvidenceFile,
   type QueuedEvidenceInput,
@@ -135,6 +136,10 @@ export interface EntryFormDialogProps {
   initialDate?: string;
   /** 可选预填：分类 ID */
   initialCategoryId?: string | null;
+  /** 可选预填：全局 ⌘⇧V 快捷粘贴带入的截图/凭证文件 */
+  initialPastedFile?: File | null;
+  /** 无文件但需自动展开并高亮凭证粘贴区（提示「按 ⌘V 直接粘贴截图」） */
+  autoFocusEvidence?: boolean;
 }
 
 type SettlementChoice = "actual_billed" | "fx_snapshot" | "skip";
@@ -255,6 +260,8 @@ export function EntryFormDialog({
   initialMerchant,
   initialDate,
   initialCategoryId,
+  initialPastedFile = null,
+  autoFocusEvidence = false,
 }: EntryFormDialogProps) {
   const { info, version } = useWorkspace();
   const { items: allAccounts, reload: reloadAccounts } = useAccounts(info?.dataset, version);
@@ -263,6 +270,8 @@ export function EntryFormDialog({
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
   const amountInputRef = useRef<HTMLInputElement | null>(null);
+  const evidenceSectionRef = useRef<HTMLDivElement | null>(null);
+  const consumedInitialFileRef = useRef<File | null>(null);
   const idempotencyKeyRef = useRef<string>("");
   const directionRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const categoryRefs = useRef<(HTMLButtonElement | null)[]>([]);
@@ -295,6 +304,8 @@ export function EntryFormDialog({
   const [sourceNote, setSourceNote] = useState("");
   const [showSourceDisclosure, setShowSourceDisclosure] = useState(false);
   const [showEvidenceSection, setShowEvidenceSection] = useState(false);
+  const [evidenceAutoHighlight, setEvidenceAutoHighlight] = useState(false);
+  const [initialEvidenceError, setInitialEvidenceError] = useState<string | null>(null);
   const [queuedFiles, setQueuedFiles] = useState<QueuedEvidenceFile[]>([]);
   const [editAttachments, setEditAttachments] = useState<AttachmentItem[]>([]);
   const [memoDraft, setMemoDraft] = useState<EntityMemoDraft>(() => ({ ...EMPTY_MEMO_DRAFT, tags: [] }));
@@ -349,21 +360,61 @@ export function EntryFormDialog({
     idempotencyKeyRef.current = generateIdempotencyKey(mode === "edit" ? "edit" : "create");
   };
 
+  const clearQueuedFiles = () => {
+    setQueuedFiles((prev) => {
+      for (const q of prev) {
+        if (q.previewUrl) URL.revokeObjectURL(q.previewUrl);
+      }
+      return [];
+    });
+  };
+
+  const enqueueInitialFile = (file: File) => {
+    if (consumedInitialFileRef.current === file) return;
+    consumedInitialFileRef.current = file;
+    setShowEvidenceSection(true);
+    setEvidenceAutoHighlight(false);
+    const check = validateEvidenceFile(file);
+    if (!check.ok) {
+      setInitialEvidenceError(`${file.name || "剪贴板文件"}：${check.error}`);
+      return;
+    }
+    setInitialEvidenceError(null);
+    const previewUrl = check.mimeType !== "application/pdf" ? URL.createObjectURL(file) : null;
+    setQueuedFiles((prev) => [
+      ...prev,
+      {
+        tempId: `q_init_${Date.now()}_${prev.length}`,
+        file,
+        mimeType: check.mimeType,
+        role: "receipt",
+        caption: "",
+        previewUrl,
+      },
+    ]);
+  };
+
   useEffect(() => {
+    if (!open && wasOpenRef.current) {
+      clearQueuedFiles();
+      setEvidenceAutoHighlight(false);
+      setInitialEvidenceError(null);
+      consumedInitialFileRef.current = null;
+      wasOpenRef.current = false;
+      return;
+    }
     if (open && !wasOpenRef.current) {
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       idempotencyKeyRef.current = generateIdempotencyKey(mode === "edit" ? "edit" : "create");
+      consumedInitialFileRef.current = null;
       setFieldErrors({});
       setApiError(null);
       setBusyIntent(null);
       setShowSourceDisclosure(false);
       setShowEvidenceSection(false);
-      setQueuedFiles((prev) => {
-        for (const q of prev) {
-          if (q.previewUrl) URL.revokeObjectURL(q.previewUrl);
-        }
-        return [];
-      });
+      setEvidenceAutoHighlight(false);
+      setInitialEvidenceError(null);
+      clearQueuedFiles();
       setEditAttachments([]);
       setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
       setMemoBaseline({ ...EMPTY_MEMO_DRAFT, tags: [] });
@@ -489,8 +540,23 @@ export function EntryFormDialog({
           settlementRateInput: "",
           settlementRateRefInput: "",
         });
+        if (initialPastedFile) {
+          enqueueInitialFile(initialPastedFile);
+        } else if (autoFocusEvidence) {
+          setShowEvidenceSection(true);
+          setEvidenceAutoHighlight(true);
+        }
       }
-      setTimeout(() => amountInputRef.current?.focus(), 40);
+      if (mode === "create" && !initialPastedFile && autoFocusEvidence) {
+        setTimeout(() => {
+          evidenceSectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+          evidenceSectionRef.current
+            ?.querySelector<HTMLElement>('[data-testid="evidence-paste-dropzone"]')
+            ?.focus();
+        }, 50);
+      } else {
+        setTimeout(() => amountInputRef.current?.focus(), 40);
+      }
     }
     wasOpenRef.current = open;
   }, [
@@ -501,10 +567,28 @@ export function EntryFormDialog({
     initialMerchant,
     initialDate,
     initialCategoryId,
+    initialPastedFile,
+    autoFocusEvidence,
     merchantCategoryMap,
     validCategoryIds,
     allAccounts,
   ]);
+
+  // 弹窗已打开时若再次通过 ⌘⇧V 传入新粘贴文件或请求聚焦凭证区，同步响应
+  useEffect(() => {
+    if (!open || mode !== "create") return;
+    if (initialPastedFile) {
+      enqueueInitialFile(initialPastedFile);
+      return;
+    }
+    if (autoFocusEvidence && queuedFiles.length === 0) {
+      setShowEvidenceSection(true);
+      setEvidenceAutoHighlight(true);
+      setTimeout(() => {
+        evidenceSectionRef.current?.scrollIntoView({ block: "nearest", behavior: "smooth" });
+      }, 40);
+    }
+  }, [open, mode, initialPastedFile, autoFocusEvidence, queuedFiles.length]);
 
   // 编辑模式加载已有凭证与结构化备注
   useEffect(() => {
@@ -1076,12 +1160,9 @@ export function EntryFormDialog({
           setCategoryValue(UNCATEGORIZED_VALUE);
           setNote("");
           setSourceNote("");
-          setQueuedFiles((prev) => {
-            for (const q of prev) {
-              if (q.previewUrl) URL.revokeObjectURL(q.previewUrl);
-            }
-            return [];
-          });
+          clearQueuedFiles();
+          setEvidenceAutoHighlight(false);
+          setInitialEvidenceError(null);
           setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
           setMemoBaseline({ ...EMPTY_MEMO_DRAFT, tags: [] });
           setSettlementCnyInput("");
@@ -1113,6 +1194,9 @@ export function EntryFormDialog({
           });
           setTimeout(() => amountInputRef.current?.focus(), 20);
         } else {
+          clearQueuedFiles();
+          setEvidenceAutoHighlight(false);
+          setInitialEvidenceError(null);
           onClose();
         }
       } else if (entry) {
@@ -2117,9 +2201,15 @@ export function EntryFormDialog({
 
               {showEvidenceSection && (
                 <div
+                  ref={evidenceSectionRef}
                   id={evidencePanelId}
                   data-testid="entry-evidence-section"
-                  className="flex flex-col gap-3 rounded-lg border border-border bg-muted/20 p-3"
+                  className={cn(
+                    "flex flex-col gap-3 rounded-lg border bg-muted/20 p-3 transition-colors",
+                    evidenceAutoHighlight && queuedFiles.length === 0
+                      ? "border-primary/60 ring-2 ring-ring/60"
+                      : "border-border",
+                  )}
                 >
                   {isEdit && entry ? (
                     <>
@@ -2145,12 +2235,38 @@ export function EntryFormDialog({
                     </>
                   ) : (
                     <>
+                      {evidenceAutoHighlight && queuedFiles.length === 0 && (
+                        <p
+                          data-testid="entry-evidence-paste-hint"
+                          className="flex items-center gap-1.5 rounded-md border border-primary/25 bg-accent/50 px-2.5 py-1.5 text-xs font-medium text-foreground"
+                        >
+                          <Paperclip className="size-3.5 shrink-0 text-primary" aria-hidden="true" />
+                          <span>按 ⌘V 直接粘贴截图</span>
+                        </p>
+                      )}
+                      {initialEvidenceError && (
+                        <p
+                          role="alert"
+                          data-testid="entry-evidence-initial-error"
+                          className="flex items-center gap-1.5 rounded-md border border-negative/40 bg-negative-bg px-2.5 py-1.5 text-xs text-negative"
+                        >
+                          <AlertCircle className="size-3.5 shrink-0" aria-hidden="true" />
+                          <span>{initialEvidenceError}</span>
+                        </p>
+                      )}
                       <EvidencePasteDropzone
                         dataset={info?.dataset}
                         listenWindowPaste={open}
                         disabled={busy}
                         compact
+                        className={
+                          evidenceAutoHighlight && queuedFiles.length === 0
+                            ? "border-primary bg-accent/40"
+                            : undefined
+                        }
                         onQueueFiles={(files: QueuedEvidenceInput[]) => {
+                          setEvidenceAutoHighlight(false);
+                          setInitialEvidenceError(null);
                           setQueuedFiles((prev) => [
                             ...prev,
                             ...files.map((item, idx) => ({

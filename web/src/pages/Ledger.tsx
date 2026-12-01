@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Ban,
+  BarChart3,
   BookmarkPlus,
   ChartColumnBig,
   CheckCircle2,
@@ -9,6 +10,7 @@ import {
   ChevronUp,
   ClockAlert,
   FileUp,
+  Paperclip,
   Plus,
   ReceiptText,
   RefreshCw,
@@ -25,6 +27,7 @@ import { useSessionImportedEntries } from "@/lib/import-preview";
 import { money, mmdd } from "@/lib/format";
 import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
+import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import {
   consumeDroppedCsv,
@@ -35,6 +38,7 @@ import {
 } from "@/lib/shortcuts";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 import { Section } from "@/components/yunshu/Section";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
@@ -45,6 +49,7 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { Button } from "@/components/ui/button";
+import { AccountAnalyticsCharts } from "@/components/yunshu/charts/AccountAnalyticsCharts";
 import { LedgerDailyChart, MerchantCompareBars } from "@/components/yunshu/charts/LedgerCharts";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { ReimbursementDrawer } from "@/components/yunshu/ReimbursementDrawer";
@@ -84,6 +89,107 @@ interface FeedbackBanner {
   refreshable?: boolean;
 }
 
+declare global {
+  interface Window {
+    __yunshuPendingPasteFile?: File | null;
+  }
+}
+
+export type LedgerKeymapMode = "standard" | "vim";
+
+export const KEYMAP_MODE_STORAGE_KEY = "yunshu:keymap-mode";
+export const EVENT_KEYMAP_MODE_CHANGED = "yunshu:keymap-mode-changed";
+
+export function readLedgerKeymapMode(): LedgerKeymapMode {
+  try {
+    return typeof localStorage !== "undefined" && localStorage.getItem(KEYMAP_MODE_STORAGE_KEY) === "vim"
+      ? "vim"
+      : "standard";
+  } catch {
+    return "standard";
+  }
+}
+
+export interface LedgerFilterCriteria {
+  chartDate?: string | null;
+  accountId?: string | null;
+  accountName?: string | null;
+  onlyWithEvidence?: boolean;
+}
+
+export function hasEntryEvidence(row: Pick<EntryRow, "attachment_count">): boolean {
+  return (row.attachment_count ?? 0) > 0;
+}
+
+export function countRowsWithEvidence(rows: readonly Pick<EntryRow, "attachment_count">[]): number {
+  let count = 0;
+  for (const row of rows) {
+    if (hasEntryEvidence(row)) count += 1;
+  }
+  return count;
+}
+
+export function filterLedgerRows(
+  rows: readonly EntryRow[],
+  criteria: LedgerFilterCriteria,
+  resolveAccountId: (accountName: string) => string = resolveAccountIdFromName,
+): EntryRow[] {
+  const chartDate = criteria.chartDate?.trim() || "";
+  const accountId = criteria.accountId?.trim() || "";
+  const accountName = criteria.accountName?.trim() || "";
+  const onlyWithEvidence = Boolean(criteria.onlyWithEvidence);
+
+  if (!chartDate && !accountId && !accountName && !onlyWithEvidence) {
+    return rows as EntryRow[];
+  }
+
+  return rows.filter((row) => {
+    if (chartDate && row.business_date !== chartDate) return false;
+    if (accountId || accountName) {
+      const matchesName = Boolean(accountName && row.account_name === accountName);
+      const matchesId = Boolean(accountId && resolveAccountId(row.account_name) === accountId);
+      if (!matchesName && !matchesId) return false;
+    }
+    if (onlyWithEvidence && !hasEntryEvidence(row)) return false;
+    return true;
+  });
+}
+
+export function clampRowIndex(index: number, total: number): number {
+  if (total <= 0) return -1;
+  if (!Number.isFinite(index) || index < 0) return 0;
+  if (index >= total) return total - 1;
+  return Math.trunc(index);
+}
+
+export function stepVimRowCursor(
+  rows: readonly Pick<EntryRow, "entry_id">[],
+  currentEntryId: string | null,
+  direction: "next" | "prev",
+  options: { wrap?: boolean } = {},
+): string | null {
+  if (rows.length === 0) return null;
+  const wrap = options.wrap ?? false;
+  const idx = currentEntryId ? rows.findIndex((r) => r.entry_id === currentEntryId) : -1;
+  if (idx === -1) {
+    return direction === "prev" && wrap ? rows[rows.length - 1]!.entry_id : rows[0]!.entry_id;
+  }
+  if (direction === "next") {
+    const nextIdx = idx + 1 >= rows.length ? (wrap ? 0 : rows.length - 1) : idx + 1;
+    return rows[nextIdx]!.entry_id;
+  }
+  const prevIdx = idx - 1 < 0 ? (wrap ? rows.length - 1 : 0) : idx - 1;
+  return rows[prevIdx]!.entry_id;
+}
+
+export function reconcileFocusedEntryId(
+  rows: readonly Pick<EntryRow, "entry_id">[],
+  currentEntryId: string | null,
+): string | null {
+  if (!currentEntryId || rows.length === 0) return null;
+  return rows.some((r) => r.entry_id === currentEntryId) ? currentEntryId : rows[0]!.entry_id;
+}
+
 export interface LedgerPageProps {
   initialAccountId?: string;
   onConsumeInitialAccount?: () => void;
@@ -101,12 +207,20 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     merchant?: string;
     date?: string;
     categoryId?: string | null;
+    pastedFile?: File | null;
+    focusEvidence?: boolean;
   } | null>(null);
   const [inspectTarget, setInspectTarget] = useState<EntryRow | null>(null);
   const [editTarget, setEditTarget] = useState<EntryRow | null>(null);
   const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
 
-  const openCreateModal = (prefill?: { merchant?: string; date?: string; categoryId?: string | null }) => {
+  const openCreateModal = (prefill?: {
+    merchant?: string;
+    date?: string;
+    categoryId?: string | null;
+    pastedFile?: File | null;
+    focusEvidence?: boolean;
+  }) => {
     setCreatePrefill(prefill ?? null);
     setCreateOpen(true);
   };
@@ -120,6 +234,11 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
   const [dailyWindowDays, setDailyWindowDays] = useState<14 | 30 | 90>(30);
   const [selectedChartDate, setSelectedChartDate] = useState<string | null>(null);
   const [selectedAccountId, setSelectedAccountId] = useState<string>(() => initialAccountId ?? "");
+  const [onlyWithEvidence, setOnlyWithEvidence] = useState(false);
+  const [accountChartsOpen, setAccountChartsOpen] = useState(false);
+  const [keymapMode, setKeymapMode] = useState<LedgerKeymapMode>(() => readLedgerKeymapMode());
+  const [visibleLedgerRows, setVisibleLedgerRows] = useState<EntryRow[]>([]);
+  const [focusedEntryId, setFocusedEntryId] = useState<string | null>(null);
   const { items: allAccounts } = useAccounts(info?.dataset, version);
 
   useEffect(() => {
@@ -152,9 +271,23 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
       sessionStorage.removeItem("yunshu.openImport");
       setImportOpen(true);
     }
-    if (sessionStorage.getItem("yunshu.openCreate") === "1") {
+    const pendingPasteFile = window.__yunshuPendingPasteFile ?? null;
+    if ("__yunshuPendingPasteFile" in window) {
+      window.__yunshuPendingPasteFile = null;
+    }
+    const pendingFocusEvidence = sessionStorage.getItem("yunshu.openCreateFocusEvidence") === "1";
+    sessionStorage.removeItem("yunshu.openCreateFocusEvidence");
+
+    if (sessionStorage.getItem("yunshu.openCreate") === "1" || pendingPasteFile || pendingFocusEvidence) {
       sessionStorage.removeItem("yunshu.openCreate");
-      setCreateOpen(true);
+      openCreateModal(
+        pendingPasteFile || pendingFocusEvidence
+          ? {
+              pastedFile: pendingPasteFile,
+              focusEvidence: pendingFocusEvidence || Boolean(pendingPasteFile),
+            }
+          : undefined,
+      );
     }
     const onOpenImport = (e: Event) => {
       sessionStorage.removeItem("yunshu.openImport");
@@ -163,15 +296,49 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
       if (stashed) setDroppedCsv(stashed);
       setImportOpen(true);
     };
-    const onOpenQuickEntry = () => {
+    const onOpenQuickEntry = (e: Event) => {
       sessionStorage.removeItem("yunshu.openCreate");
-      setCreateOpen(true);
+      sessionStorage.removeItem("yunshu.openCreateFocusEvidence");
+      const detail = (
+        e as CustomEvent<{ pastedFile?: File | null; focusEvidence?: boolean } | undefined>
+      ).detail;
+      const windowFile = window.__yunshuPendingPasteFile ?? null;
+      if ("__yunshuPendingPasteFile" in window) {
+        window.__yunshuPendingPasteFile = null;
+      }
+      const pastedFile = detail?.pastedFile ?? windowFile ?? null;
+      const focusEvidence = Boolean(detail?.focusEvidence || pastedFile);
+      openCreateModal(
+        pastedFile || focusEvidence ? { pastedFile, focusEvidence } : undefined,
+      );
     };
     window.addEventListener(EVENT_OPEN_IMPORT, onOpenImport);
     window.addEventListener(EVENT_OPEN_QUICK_ENTRY, onOpenQuickEntry);
     return () => {
       window.removeEventListener(EVENT_OPEN_IMPORT, onOpenImport);
       window.removeEventListener(EVENT_OPEN_QUICK_ENTRY, onOpenQuickEntry);
+    };
+  }, []);
+
+  useEffect(() => {
+    const syncKeymapMode = (e?: Event) => {
+      const detailMode = (e as CustomEvent<{ mode?: string } | undefined> | undefined)?.detail?.mode;
+      if (detailMode === "vim" || detailMode === "standard") {
+        setKeymapMode(detailMode);
+        return;
+      }
+      setKeymapMode(readLedgerKeymapMode());
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === null || e.key === KEYMAP_MODE_STORAGE_KEY) {
+        syncKeymapMode();
+      }
+    };
+    window.addEventListener(EVENT_KEYMAP_MODE_CHANGED, syncKeymapMode);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EVENT_KEYMAP_MODE_CHANGED, syncKeymapMode);
+      window.removeEventListener("storage", onStorage);
     };
   }, []);
 
@@ -206,22 +373,93 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
   const [ruleBusy, setRuleBusy] = useState<"batch" | "persist" | null>(null);
 
   const list = useMergedEntryRows(importedCombined, info?.dataset);
+  const asOf = rows.data?.meta.as_of.slice(0, 10) ?? "";
   const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
   const selectedAccountObj = useMemo(
     () => (selectedAccountId ? allAccounts.find((a) => a.account_id === selectedAccountId) ?? null : null),
     [allAccounts, selectedAccountId],
   );
-  const tableRows = useMemo(() => {
-    let next = selectedChartDate ? list.filter((r) => r.business_date === selectedChartDate) : list;
-    if (selectedAccountObj) {
-      next = next.filter(
-        (r) =>
-          r.account_name === selectedAccountObj.name ||
-          resolveAccountIdFromName(r.account_name) === selectedAccountObj.account_id,
-      );
+  const evidenceCount = useMemo(() => countRowsWithEvidence(list), [list]);
+  const tableRows = useMemo(
+    () =>
+      filterLedgerRows(list, {
+        chartDate: selectedChartDate,
+        accountId: selectedAccountObj?.account_id,
+        accountName: selectedAccountObj?.name,
+        onlyWithEvidence,
+      }),
+    [list, selectedChartDate, selectedAccountObj, onlyWithEvidence],
+  );
+  const accountAnalytics = useMemo(
+    () =>
+      deriveAccountAnalytics({
+        accounts: allAccounts,
+        rows: list,
+        asOf: asOf || undefined,
+        resolveAccountId: resolveAccountIdFromName,
+      }),
+    [allAccounts, list, asOf],
+  );
+
+  useEffect(() => {
+    if (keymapMode !== "vim") {
+      setFocusedEntryId(null);
+      return;
     }
-    return next;
-  }, [list, selectedChartDate, selectedAccountObj]);
+    setFocusedEntryId((prev) => reconcileFocusedEntryId(visibleLedgerRows, prev));
+  }, [keymapMode, visibleLedgerRows]);
+
+  const anyModalOpen =
+    createOpen ||
+    importOpen ||
+    inspectTarget != null ||
+    editTarget != null ||
+    voidTarget != null ||
+    drill != null ||
+    reimbursementOpen ||
+    accountChartsOpen;
+
+  useEffect(() => {
+    if (keymapMode !== "vim" || anyModalOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
+      if (visibleLedgerRows.length === 0) return;
+
+      if (e.key === "j" && !e.shiftKey) {
+        e.preventDefault();
+        setFocusedEntryId((prev) => stepVimRowCursor(visibleLedgerRows, prev, "next"));
+        return;
+      }
+      if (e.key === "k" && !e.shiftKey) {
+        e.preventDefault();
+        setFocusedEntryId((prev) => stepVimRowCursor(visibleLedgerRows, prev, "prev"));
+        return;
+      }
+      if (!focusedEntryId) return;
+      const visibleMatch = visibleLedgerRows.find((r) => r.entry_id === focusedEntryId);
+      if (!visibleMatch) return;
+      const targetRow = list.find((r) => r.entry_id === visibleMatch.entry_id) ?? visibleMatch;
+
+      if (e.key === "Enter") {
+        if (
+          e.target instanceof HTMLElement &&
+          e.target.closest("button, a, [role='button'], [role='menuitem'], [data-row]")
+        ) {
+          return;
+        }
+        e.preventDefault();
+        setInspectTarget(targetRow);
+      } else if (e.key === "e" && !e.shiftKey) {
+        e.preventDefault();
+        setEditTarget(targetRow);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, [keymapMode, anyModalOpen, visibleLedgerRows, focusedEntryId, list]);
 
   const pending = useMemo(() => list.filter((r) => r.status === "pending"), [list]);
   const visiblePending = useMemo(
@@ -664,12 +902,13 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           initialMerchant={createPrefill?.merchant}
           initialDate={createPrefill?.date}
           initialCategoryId={createPrefill?.categoryId}
+          initialPastedFile={createPrefill?.pastedFile ?? null}
+          autoFocusEvidence={createPrefill?.focusEvidence ?? false}
         />
       </div>
     );
   }
 
-  const asOf = rows.data.meta.as_of.slice(0, 10);
   const sources = today.data?.data.source_coverage.sources ?? [];
   // 浏览器预览只回放最近 60 笔：更早的日子是「没载入」，按缺口画，不当 0
   const loadedFrom = isPreview() && list.length <= 60 ? (list.map((r) => r.business_date).sort()[0] ?? null) : null;
@@ -932,14 +1171,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           rows={visiblePending}
           expandSignal={pendingExpandSignal}
           selectedIds={selectedPendingIds}
-          modalOpen={
-            createOpen ||
-            importOpen ||
-            inspectTarget != null ||
-            editTarget != null ||
-            voidTarget != null ||
-            drill != null
-          }
+          modalOpen={anyModalOpen}
+          disableJkNavigation={keymapMode === "vim"}
           onChangeSelectedIds={setSelectedPendingIds}
           onSelectRow={(row) => setInspectTarget(row)}
           onQuickEdit={(row) => setEditTarget(row)}
@@ -1106,7 +1339,9 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         description={
           isMobile
             ? "点按一笔看详情与审计版本；编辑、作废、确认入账都在详情底部"
-            : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
+            : keymapMode === "vim"
+              ? "悬停或键盘 Tab 至行尾可编辑或作废账目；Vim 模式支持 j/k 移动行、Enter 看详情、e 编辑"
+              : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
         }
         action={
           <div className="flex flex-wrap items-center gap-2">
@@ -1134,6 +1369,22 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
                 <X className="size-3" aria-hidden="true" />
               </Button>
             )}
+            <Button
+              type="button"
+              size="sm"
+              variant={onlyWithEvidence ? "secondary" : "outline"}
+              aria-pressed={onlyWithEvidence}
+              onClick={() => setOnlyWithEvidence((v) => !v)}
+              data-testid="ledger-evidence-filter-btn"
+              className={cn(
+                "max-md:h-10",
+                onlyWithEvidence && "border-ring/50 bg-accent text-accent-foreground",
+              )}
+            >
+              <Paperclip className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>仅看有凭证</span>
+              <span className="num text-xs text-muted-foreground">{evidenceCount}</span>
+            </Button>
             <AccountSelect
               value={selectedAccountId}
               onValueChange={setSelectedAccountId}
@@ -1147,12 +1398,25 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
               aria-label="按账户筛选流水"
               data-testid="ledger-account-filter"
             />
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              onClick={() => setAccountChartsOpen(true)}
+              data-testid="ledger-account-charts-btn"
+              className="max-md:h-10"
+            >
+              <BarChart3 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              <span>账户图表</span>
+            </Button>
           </div>
         }
       >
         <EntryLedgerTable
           rows={tableRows}
           pageSize={50}
+          focusedEntryId={keymapMode === "vim" ? focusedEntryId : null}
+          onVisibleRowsChange={setVisibleLedgerRows}
           onEdit={(row) => setEditTarget(row)}
           onVoid={(row) => setVoidTarget(row)}
           onMutated={handleWriteSuccess}
@@ -1190,6 +1454,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         initialMerchant={createPrefill?.merchant}
         initialDate={createPrefill?.date}
         initialCategoryId={createPrefill?.categoryId}
+        initialPastedFile={createPrefill?.pastedFile ?? null}
+        autoFocusEvidence={createPrefill?.focusEvidence ?? false}
       />
 
       {/* 编辑账目居中弹窗 */}
@@ -1273,6 +1539,46 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
       >
         {drill?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
       </ChartDetailSheet>
+
+      <Sheet open={accountChartsOpen} onOpenChange={setAccountChartsOpen}>
+        <SheetContent
+          side="right"
+          size="lg"
+          data-testid="ledger-account-charts-sheet"
+          className="gap-0 overflow-hidden"
+        >
+          <SheetHeader className="border-b border-border pr-12">
+            <SheetTitle className="flex items-center gap-2 text-base font-semibold">
+              <BarChart3 className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              账户消费与趋势分析
+            </SheetTitle>
+            <SheetDescription className="text-xs">
+              按人民币结算口径统计各账户已确认支出占比与近 6 个月趋势，点击任意账户立即筛选账本流水
+            </SheetDescription>
+          </SheetHeader>
+          <div className="flex-1 overflow-y-auto p-4">
+            {accountAnalytics.structure.totalAccounts === 0 ? (
+              <EmptyState
+                variant="no_data"
+                layout="compact"
+                icon={BarChart3}
+                title="暂无账户分析数据"
+                description="在设置中添加账户并确认支出流水后，即可在此查看各账户消费占比与趋势。"
+              />
+            ) : (
+              <AccountAnalyticsCharts
+                analytics={accountAnalytics}
+                onSelectAccount={(accountId) => {
+                  setSelectedAccountId(accountId);
+                  setAccountChartsOpen(false);
+                  setLiveAnnouncement("已按所选账户筛选账本流水");
+                }}
+                className="mb-0 lg:grid-cols-1 [&>*]:lg:col-span-1"
+              />
+            )}
+          </div>
+        </SheetContent>
+      </Sheet>
     </div>
   );
 }
@@ -1290,6 +1596,7 @@ function PendingQueue({
   expandSignal = 0,
   selectedIds,
   modalOpen = false,
+  disableJkNavigation = false,
   onChangeSelectedIds,
   onSelectRow,
   onQuickEdit,
@@ -1301,6 +1608,7 @@ function PendingQueue({
   expandSignal?: number;
   selectedIds: string[];
   modalOpen?: boolean;
+  disableJkNavigation?: boolean;
   onChangeSelectedIds: (next: string[]) => void;
   onSelectRow: (row: EntryRow) => void;
   onQuickEdit?: (row: EntryRow) => void;
@@ -1377,7 +1685,7 @@ function PendingQueue({
         }
         return;
       }
-      if (visible.length === 0) return;
+      if (visible.length === 0 || disableJkNavigation) return;
       if (lower === "j") {
         e.preventDefault();
         setKeyboardActive(true);
@@ -1409,7 +1717,7 @@ function PendingQueue({
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [modalOpen, visible, focusedIdx, keyboardActive, onSelectRow, onQuickEdit, onQuickConfirm, onQuickExclude, onCancelDeferred]);
+  }, [modalOpen, disableJkNavigation, visible, focusedIdx, keyboardActive, onSelectRow, onQuickEdit, onQuickConfirm, onQuickExclude, onCancelDeferred]);
 
   if (!rows.length) return null;
 
