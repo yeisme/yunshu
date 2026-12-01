@@ -17,6 +17,8 @@ import {
   listEntityEvidence,
 } from "@/components/yunshu/evidence";
 import { claimStatusBadge, claimStatusLabel, formatReimbursementError, settlementPercentInt } from "@/lib/reimbursement";
+import { resolveSettledCnyMinor } from "@/lib/derive/account-analytics";
+import { hasCnySettlement } from "@/lib/fx";
 import {
   Reimbursements,
   type AttachmentItem,
@@ -31,6 +33,12 @@ export interface ReimbursementDrawerProps {
   entries: EntryRow[];
   isDemo: boolean;
   period: string;
+}
+
+type ExpenseCandidate = EntryRow & { effective_cny_minor?: number | null };
+
+function effectiveCnyMinor(entry: ExpenseCandidate): number | null {
+  return resolveSettledCnyMinor(entry);
 }
 
 /** Ledger 报销闭环抽屉：展示 agg-v1 vs agg-net-reimb-v1 口径切换、独立在途应收与申领生命周期。 */
@@ -69,7 +77,7 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
     } finally {
       setBusy(false);
     }
-  }, [period, basis]);
+  }, [period, basis, dataset]);
 
   useEffect(() => {
     if (open) {
@@ -104,9 +112,16 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
   };
 
   const handleAttachFirstExpense = async (claimId: string, revision: number) => {
-    const candidate = entries.find((e) => e.direction === "expense" && e.status === "confirmed" && e.amount_minor > 0);
-    if (!candidate) {
-      setFeedback({ tone: "error", text: "暂无可关联的已确认支出账目。" });
+    const candidate = (entries as ExpenseCandidate[]).find((e) => {
+      if (e.direction !== "expense" || e.status !== "confirmed") return false;
+      const cur = (e.currency || "CNY").trim().toUpperCase();
+      if (cur !== "CNY" && !hasCnySettlement(e) && e.effective_cny_minor == null) return false;
+      const settledMinor = effectiveCnyMinor(e);
+      return settledMinor != null && settledMinor > 0;
+    });
+    const claimedMinor = candidate ? effectiveCnyMinor(candidate) : null;
+    if (!candidate || claimedMinor == null || claimedMinor <= 0) {
+      setFeedback({ tone: "error", text: "暂无可关联的已确认人民币或已结汇支出账目。" });
       return;
     }
     setBusy(true);
@@ -116,7 +131,7 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
         idempotency_key: `ui-add-${claimId}-${candidate.entry_id}-${revision}`,
         expected_revision: revision,
         entry_id: candidate.entry_id,
-        claimed_minor: candidate.amount_minor,
+        claimed_minor: claimedMinor,
       });
       setFeedback({ tone: "success", text: `已挂载支出 ${candidate.merchant_name ?? candidate.entry_id}` });
       await loadData();

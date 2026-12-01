@@ -19,6 +19,7 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Goals,
   Importer,
   Ledger,
   Planner,
@@ -26,8 +27,11 @@ import {
   type EntityMemo,
   type EntryRow,
   type Goal,
+  type GoalSnapshot,
   type QuickCaptureDraft,
 } from "@/mygo";
+import { goalStatusLabel } from "@/components/yunshu/goal";
+import { money } from "@/lib/format";
 import { searchEntityMemos } from "@/components/yunshu/evidence";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -217,13 +221,97 @@ function memoEntityRoute(memo: EntityMemo): { route: string; label: string; sett
     case "asset":
     case "liability":
       return { route: "/balance", label: "资产负债" };
+    case "valuation":
+      return { route: "/balance", label: "估值盘点" };
     case "account":
       return { route: "/settings", label: "账户", settingsAnchor: "settings-accounts" };
     case "reimbursement":
       return { route: "/ledger", label: "报销单" };
+    case "venture":
+      return { route: "/ventures", label: "事业" };
+    case "subscription":
+      return { route: "/subs", label: "订阅" };
     default:
       return { route: "/ledger", label: "账目" };
   }
+}
+
+function buildRealGoalSearchItems(snapshots: readonly GoalSnapshot[]): SearchItem[] {
+  if (snapshots.length === 0) return [];
+  const adapted: Goal[] = snapshots.map((g) => {
+    const tier: Goal["feasibility"]["tier"] =
+      g.status === "active" || g.status === "achieved" || g.status === "converted"
+        ? "feasible"
+        : g.status === "paused" || g.status === "draft"
+          ? "tight"
+          : "infeasible";
+    const label = goalStatusLabel(g.status);
+    const targetText =
+      g.target_amount_minor != null
+        ? money(g.target_amount_minor, g.currency || "CNY", { whole: true })
+        : "";
+    return {
+      goal_id: g.goal_id,
+      name: g.name,
+      short_name: g.funds_needed_reason || `优先级 #${g.priority_rank}`,
+      kind: "goal",
+      category: g.status,
+      currency: g.currency || "CNY",
+      priority_rank: g.priority_rank,
+      target_date: g.target_date,
+      funds_needed_by: g.funds_needed_by,
+      lead_reason: [g.funds_needed_reason, targetText, label].filter(Boolean).join(" "),
+      date_flexibility: "flexible",
+      max_delay_months: 0,
+      target_amount_minor: g.target_amount_minor,
+      price_minor: null,
+      down_ratio: null,
+      extra_costs: [],
+      loan_plan: [],
+      pace: { v_minor: 0, source: "manual" },
+      progress: {
+        saved_minor: 0,
+        paid_minor: 0,
+        total_minor: g.target_amount_minor ?? 0,
+        need_minor: g.target_amount_minor ?? 0,
+        remain_minor: g.target_amount_minor ?? 0,
+        pct: 0,
+        auto_inflow_minor: 0,
+      },
+      required_monthly: { n: 0, pmt_minor: 0, pmt_r2_minor: 0 },
+      projected_date: g.target_date || null,
+      late_months: null,
+      required_return: null,
+      urgency: null,
+      feasibility: {
+        tier,
+        label,
+        reasons: g.funds_needed_reason ? [g.funds_needed_reason] : [],
+        levers: [],
+        capacity_done: null,
+        buy_date: null,
+        avg_ratio: null,
+        required_return_capacity: null,
+        bucket: g.status,
+      },
+      post_purchase_health: null,
+    };
+  });
+  const byId = new Map(snapshots.map((s) => [`goal:${s.goal_id}`, s]));
+  return buildGoalSearchItems(adapted).map((item) => {
+    const snap = byId.get(item.id);
+    if (!snap) return item;
+    const cur = snap.currency || "CNY";
+    return {
+      ...item,
+      currency: cur,
+      amountText:
+        snap.target_amount_minor != null
+          ? money(snap.target_amount_minor, cur, { whole: true })
+          : undefined,
+      amountMinor: snap.target_amount_minor,
+    };
+  });
 }
 
 function SearchPreviewPanel({ item, memo }: { item: SearchItem | null; memo?: EntityMemo | null }) {
@@ -346,6 +434,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const [loadingData, setLoadingData] = useState(false);
   const [entries, setEntries] = useState<EntryRow[]>([]);
   const [goals, setGoals] = useState<Goal[]>([]);
+  const [realGoals, setRealGoals] = useState<GoalSnapshot[]>([]);
   const [realVentures, setRealVentures] = useState<VenturePnl[]>([]);
   const [asOf, setAsOf] = useState("2026-11-30");
   const [earliest, setEarliest] = useState<string | null>(null);
@@ -464,10 +553,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     setLoadingData(true);
 
     const loadAll = async () => {
-      const [entriesRes, todayRes, goalsRes, realVentureRes] = await Promise.all([
+      const [entriesRes, todayRes, goalsRes, realGoalsRes, realVentureRes] = await Promise.all([
         Ledger.entries("", "", "all", 0).catch(() => null),
         Ledger.today().catch(() => null),
-        Planner.goals().catch(() => null),
+        dataset === "real" ? Promise.resolve(null) : Planner.goals().catch(() => null),
+        dataset === "real" ? Goals.listGoals({ status: "all", limit: 200 }).catch(() => null) : Promise.resolve(null),
         dataset === "real"
           ? Promise.all([
               VenturesApi.listVentures().catch(() => []),
@@ -493,6 +583,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       setAsOf(nextAsOf);
       setEarliest(nextEarliest);
       setGoals(goalsRes?.goals ?? []);
+      setRealGoals(realGoalsRes?.items ?? []);
 
       if (realVentureRes) {
         const [records, summary] = realVentureRes;
@@ -567,7 +658,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ? deriveSubscriptions(entries, { asOf, earliest, profiles: isDemo ? DEMO_PROFILES : [] }).subs
       : [];
     const subItems = buildSubscriptionSearchItems(derivedSubs);
-    const goalItems = buildGoalSearchItems(goals);
+    const goalItems = isDemo ? buildGoalSearchItems(goals) : buildRealGoalSearchItems(realGoals);
 
     return [
       ...commandItems,
@@ -579,7 +670,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ...subItems,
       ...entryItems,
     ];
-  }, [accounts, managedCategories, entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals]);
+  }, [accounts, managedCategories, entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals, realGoals]);
 
   const itemById = useMemo(() => new Map(allItems.map((it) => [it.id, it])), [allItems]);
   const pageItems = useMemo(() => allItems.filter((it) => it.kind === "page"), [allItems]);
@@ -593,8 +684,19 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
 
   const memoEntries = useMemo(() => {
     const entryMap = new Map(entries.map((e) => [e.entry_id, e]));
+    const accountMap = new Map(accounts.map((a) => [a.account_id, a]));
+    const goalNameMap = new Map<string, string>(
+      isDemo
+        ? goals.map((g) => [g.goal_id, g.name])
+        : realGoals.map((g) => [g.goal_id, g.name]),
+    );
     return memoMatches.map((memo) => {
-      const linkedEntry = memo.entity_type === "entry" ? entryMap.get(memo.entity_id) : undefined;
+      const linkedEntry =
+        memo.entity_type === "entry" || memo.entity_type === "ledger_entry"
+          ? entryMap.get(memo.entity_id)
+          : undefined;
+      const linkedAccount = memo.entity_type === "account" ? accountMap.get(memo.entity_id) : undefined;
+      const linkedGoalName = memo.entity_type === "goal" ? goalNameMap.get(memo.entity_id) : undefined;
       const meta = memoEntityRoute(memo);
       const tagSummary = memo.tags.map((t) => `#${t}`).join(" ");
       const detailParts = [
@@ -606,21 +708,36 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ].filter(Boolean);
       const item: SearchItem = {
         id: `memo:${memo.entity_type}:${memo.entity_id}`,
-        kind: linkedEntry ? "entry" : memo.entity_type === "goal" ? "goal" : memo.entity_type === "account" ? "account" : "entry",
-        title: linkedEntry?.merchant_name?.trim() || (memo.order_no ? `订单 ${memo.order_no}` : `${meta.label}备注`),
+        kind: linkedEntry
+          ? "entry"
+          : memo.entity_type === "goal"
+            ? "goal"
+            : memo.entity_type === "account"
+              ? "account"
+              : memo.entity_type === "venture"
+                ? "venture"
+                : memo.entity_type === "subscription"
+                  ? "subscription"
+                  : "entry",
+        title:
+          linkedEntry?.merchant_name?.trim() ||
+          linkedAccount?.name ||
+          linkedGoalName ||
+          (memo.order_no ? `订单 ${memo.order_no}` : `${meta.label}备注`),
         subtitle: detailParts.join(" · ") || `${meta.label} · ${memo.entity_id}`,
         keywords: "",
         route: meta.route,
         settingsAnchor: meta.settingsAnchor,
-        merchantName: linkedEntry?.merchant_name,
+        merchantName: linkedEntry?.merchant_name ?? linkedAccount?.name,
         categoryId: linkedEntry?.category_id,
         entry: linkedEntry,
+        account: linkedAccount,
         statusLabel: `${meta.label}备注`,
         statusTone: "info",
       };
       return { item, memo };
     });
-  }, [memoMatches, entries]);
+  }, [memoMatches, entries, accounts, isDemo, goals, realGoals]);
 
   const memoByItemId = useMemo(
     () => new Map(memoEntries.map((m) => [m.item.id, m.memo])),
@@ -728,6 +845,12 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       }
       if (item.settingsAnchor) {
         sessionStorage.setItem("yunshu.settingsScrollTarget", item.settingsAnchor);
+        if (location.hash.replace(/^#/, "") === item.route) {
+          const anchor = item.settingsAnchor;
+          requestAnimationFrame(() => {
+            document.getElementById(anchor)?.scrollIntoView({ behavior: "smooth", block: "start" });
+          });
+        }
       }
       openingDetailRef.current = false;
       openerRef.current = null;
@@ -739,17 +862,30 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
 
   const handleSelectRecent = useCallback(
     (recent: RecentVisitItem) => {
-      const liveItem = itemById.get(recent.id);
+      const liveItem = itemById.get(recent.id) ?? memoItemById.get(recent.id);
       if (liveItem) {
         handleSelectItem(liveItem);
         return;
+      }
+      if (recent.id.startsWith("memo:entry:") || recent.id.startsWith("memo:ledger_entry:")) {
+        const eid = recent.id.split(":").slice(2).join(":");
+        const found = entries.find((e) => e.entry_id === eid);
+        if (found) {
+          openingDetailRef.current = true;
+          onOpenChange(false);
+          setSelectedEntry(found);
+          return;
+        }
+      }
+      if (recent.id.startsWith("memo:account:")) {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", "settings-accounts");
       }
       openingDetailRef.current = false;
       openerRef.current = null;
       onOpenChange(false);
       navigateTo(recent.route);
     },
-    [itemById, handleSelectItem, onOpenChange, navigateTo],
+    [itemById, memoItemById, entries, handleSelectItem, onOpenChange, navigateTo],
   );
 
   const handleSaveQuickDraft = useCallback(async () => {

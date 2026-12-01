@@ -8,11 +8,11 @@ import {
 import { Archive, Info, Landmark, PenLine, TriangleAlert } from "lucide-react";
 import {
   BalanceSheet,
+  Goals,
   Planner,
   type AssetCreateRequest,
   type AssetUpdateRequest,
   type AssetValuation,
-  type Goal,
 } from "@/mygo";
 import { useGo } from "@/lib/go";
 import { SUPPORTED_FX_CURRENCIES } from "@/lib/fx";
@@ -92,8 +92,19 @@ export function AssetFormDialog({
   const writeNotice = getBalanceWriteNotice(dataset, previewMode);
   const writeBlocked = Boolean(writeNotice?.readOnly);
 
-  const goalsScreen = useGo(() => Planner.goals(), [open]);
-  const goalsList: Goal[] = goalsScreen.data?.goals ?? [];
+  const goalsQuery = useGo<Array<{ goal_id: string; name: string }>>(
+    async () => {
+      if (!open) return [];
+      if (dataset === "real") {
+        const res = await Goals.listGoals({ status: "active", limit: 200 });
+        return (res.items ?? []).map((g) => ({ goal_id: g.goal_id, name: g.name }));
+      }
+      const res = await Planner.goals();
+      return (res.goals ?? []).map((g) => ({ goal_id: g.goal_id, name: g.name }));
+    },
+    [open, dataset],
+  );
+  const goalsList = goalsQuery.data ?? [];
 
   const [name, setName] = useState("");
   const [assetClass, setAssetClass] = useState("cash");
@@ -136,18 +147,22 @@ export function AssetFormDialog({
           cur !== "CNY" && asset.original_value_minor != null
             ? asset.original_value_minor
             : asset.market_value_minor;
+        const rawCostMinor =
+          cur !== "CNY" && asset.original_cost_minor != null
+            ? asset.original_cost_minor
+            : asset.cost_minor;
         setName(asset.name);
         setAssetClass(asset.asset_class || "cash");
-        setAssetType(defaultAssetTypeForClass(asset.asset_class || "cash"));
+        setAssetType(asset.asset_type || defaultAssetTypeForClass(asset.asset_class || "cash"));
         setLiquidity(asset.liquidity || defaultLiquidityForClass(asset.asset_class || "cash"));
         setLiquidityTouched(true);
         setAssetTypeTouched(true);
         setCurrency(cur);
         setMarketValueStr(formatMinorForBalanceInput(rawMarketMinor, cur));
-        setCostStr(asset.cost_minor != null ? formatMinorForBalanceInput(asset.cost_minor, cur) : "");
+        setCostStr(rawCostMinor != null ? formatMinorForBalanceInput(rawCostMinor, cur) : "");
         setValuationSource(asset.valuation_source || "statement");
         setStaleAfterDaysStr(asset.stale_after_days != null ? String(asset.stale_after_days) : "");
-        setAccountId("");
+        setAccountId(asset.account_id ?? "");
         setGoalId(asset.goal_id ?? "");
         setNote(asset.note ?? "");
       } else {
@@ -253,6 +268,10 @@ export function AssetFormDialog({
     setLiveStatus(isEdit ? "正在保存资产修改…" : "正在创建资产…");
     try {
       if (isEdit && asset) {
+        const clearFields: string[] = [];
+        if (costStr.trim() === "" && (asset.cost_minor != null || asset.original_cost_minor != null)) {
+          clearFields.push("cost_minor");
+        }
         const req: AssetUpdateRequest = {
           asset_id: asset.asset_id,
           idempotency_key: idempotencyKeyRef.current,
@@ -272,6 +291,7 @@ export function AssetFormDialog({
               : {}),
           ...(accountId ? { account_id: accountId } : {}),
           ...(goalId ? { goal_id: goalId } : asset.goal_id ? { clear_goal_id: true } : {}),
+          ...(clearFields.length > 0 ? { clear_fields: clearFields } : {}),
         };
         const res = await BalanceSheet.updateAsset(req);
         const msg = `已更新资产「${res.asset.name}」`;

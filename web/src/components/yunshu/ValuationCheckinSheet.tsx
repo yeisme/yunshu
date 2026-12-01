@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Camera,
@@ -88,6 +88,15 @@ function assetIconForClass(assetClass: string) {
   return ICONS.asset.selfUse;
 }
 
+function formatAssetDraftValue(asset: AssetValuation): string {
+  const cur = (asset.currency || "CNY").toUpperCase();
+  const rawMinor =
+    cur !== "CNY" && asset.original_value_minor != null
+      ? asset.original_value_minor
+      : asset.market_value_minor;
+  return formatMinorForBalanceInput(rawMinor, cur);
+}
+
 export function ValuationCheckinSheet({
   open,
   onClose,
@@ -98,6 +107,8 @@ export function ValuationCheckinSheet({
   onUpdated,
 }: ValuationCheckinSheetProps) {
   const idPrefix = useId();
+  const wasOpenRef = useRef(false);
+  const dirtyDraftIdsRef = useRef<Set<string>>(new Set());
   const previewMode = isPreview();
   const realMode = isRealBalanceDataset(dataset);
   const writeNotice = getBalanceWriteNotice(dataset, previewMode);
@@ -158,27 +169,45 @@ export function ValuationCheckinSheet({
   );
 
   useEffect(() => {
-    if (!open) return;
-    const init: Record<string, string> = {};
-    for (const a of assets) {
-      const cur = (a.currency || "CNY").toUpperCase();
-      const rawMinor =
-        cur !== "CNY" && a.original_value_minor != null
-          ? a.original_value_minor
-          : a.market_value_minor;
-      init[a.asset_id] = formatMinorForBalanceInput(rawMinor, cur);
+    if (!open) {
+      wasOpenRef.current = false;
+      return;
     }
-    setDrafts(init);
-    setSavedIds({});
-    setError("");
-    setLiveStatus("");
-    setSelectedAssetId(initialAssetId ?? null);
-    if (initialAssetId) {
-      const found = assets.find((a) => a.asset_id === initialAssetId) ?? null;
-      populateDetailForm(found);
-    } else {
-      setQueuedProofs([]);
+    if (!wasOpenRef.current) {
+      wasOpenRef.current = true;
+      dirtyDraftIdsRef.current.clear();
+      const init: Record<string, string> = {};
+      for (const a of assets) {
+        init[a.asset_id] = formatAssetDraftValue(a);
+      }
+      setDrafts(init);
+      setSavedIds({});
+      setError("");
+      setLiveStatus("");
+      setSelectedAssetId(initialAssetId ?? null);
+      if (initialAssetId) {
+        const found = assets.find((a) => a.asset_id === initialAssetId) ?? null;
+        populateDetailForm(found);
+      } else {
+        setQueuedProofs([]);
+      }
+      return;
     }
+
+    setDrafts((prev) => {
+      const next: Record<string, string> = {};
+      let changed = Object.keys(prev).length !== assets.length;
+      for (const a of assets) {
+        if (dirtyDraftIdsRef.current.has(a.asset_id) && prev[a.asset_id] !== undefined) {
+          next[a.asset_id] = prev[a.asset_id]!;
+        } else {
+          const fresh = formatAssetDraftValue(a);
+          next[a.asset_id] = fresh;
+          if (prev[a.asset_id] !== fresh) changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
   }, [open, assets, initialAssetId, populateDetailForm]);
 
   const loadHistoryAndEvidence = useCallback(
@@ -207,10 +236,12 @@ export function ValuationCheckinSheet({
     [dataset],
   );
 
+  const activeAssetId = activeAsset?.asset_id ?? null;
+
   useEffect(() => {
-    if (!open || !activeAsset) return;
-    void loadHistoryAndEvidence(activeAsset.asset_id);
-  }, [open, activeAsset, loadHistoryAndEvidence]);
+    if (!open || !activeAssetId) return;
+    void loadHistoryAndEvidence(activeAssetId);
+  }, [open, activeAssetId, loadHistoryAndEvidence]);
 
   const performCheckin = async (
     asset: AssetValuation,
@@ -248,6 +279,7 @@ export function ValuationCheckinSheet({
     setSavingId(asset.asset_id);
     try {
       const { updatedAsset } = await performCheckin(asset, parsed.minor, asOfDate, "manual_checkin", "");
+      dirtyDraftIdsRef.current.delete(asset.asset_id);
       setSavedIds((prev) => ({ ...prev, [asset.asset_id]: true }));
       setLiveStatus(`已更新「${asset.name}」最新估值`);
       onUpdated(updatedAsset);
@@ -281,6 +313,7 @@ export function ValuationCheckinSheet({
         const unchanged = parsed.minor === rawOrig && asset.valuation_status !== "stale";
         if (unchanged) continue;
         const { updatedAsset } = await performCheckin(asset, parsed.minor, asOfDate, "manual_checkin", "");
+        dirtyDraftIdsRef.current.delete(asset.asset_id);
         setSavedIds((prev) => ({ ...prev, [asset.asset_id]: true }));
         onUpdated(updatedAsset);
       }
@@ -362,6 +395,7 @@ export function ValuationCheckinSheet({
 
       setQueuedProofs([]);
       setCheckinNote("");
+      dirtyDraftIdsRef.current.delete(activeAsset.asset_id);
       setSavedIds((prev) => ({ ...prev, [activeAsset.asset_id]: true }));
       setDrafts((prev) => ({
         ...prev,
@@ -812,7 +846,10 @@ export function ValuationCheckinSheet({
                       type="text"
                       inputMode="decimal"
                       value={drafts[asset.asset_id] ?? ""}
-                      onChange={(e) => setDrafts((prev) => ({ ...prev, [asset.asset_id]: e.target.value }))}
+                      onChange={(e) => {
+                        dirtyDraftIdsRef.current.add(asset.asset_id);
+                        setDrafts((prev) => ({ ...prev, [asset.asset_id]: e.target.value }));
+                      }}
                       aria-label={`${asset.name} 最新估值（${cur}）`}
                       className="num h-11 w-32 text-right text-base sm:h-8 sm:text-xs"
                     />
