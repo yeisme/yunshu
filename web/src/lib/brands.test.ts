@@ -36,6 +36,14 @@ describe("brands registry & recognition", () => {
     expect(recognizeBrand("瑞幸咖啡（中关村店）").brand?.key).toBe("luckin");
     expect(recognizeBrand("蔚来NIO Power充电").brand?.key).toBe("nio");
     expect(recognizeBrand("百度网盘会员").brand?.key).toBe("baidu");
+    expect(recognizeBrand("汇丰银行卓越理财").brand?.key).toBe("hsbc");
+    expect(recognizeBrand("渣打银行信用卡").brand?.key).toBe("standardchartered");
+    expect(recognizeBrand("Amex Platinum").brand?.key).toBe("amex");
+    expect(recognizeBrand("中国国航").brand?.key).toBe("airchina");
+    expect(recognizeBrand("东方航空").brand?.key).toBe("ceair");
+    expect(recognizeBrand("南方航空").brand?.key).toBe("csair");
+    expect(recognizeBrand("Google One").brand?.key).toBe("google-one");
+    expect(recognizeBrand("Cloudflare Workers").brand?.key).toBe("cloudflare");
     expect(recognizeBrand("未登记的街边小店").brand).toBe(null);
   });
 

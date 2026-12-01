@@ -1,4 +1,7 @@
-import type { EntryRow, Goal } from "@/mygo";
+import type { AccountSnapshot, EntryRow, Goal } from "@/mygo";
+import { accountTypeLabel } from "@/components/yunshu/account/account-service";
+import { recognizeBrand } from "@/lib/brands";
+import type { ManagedCategory } from "@/lib/categories";
 import { cadenceText, type Subscription } from "@/lib/derive/subscriptions";
 import { money, PENDING_REASON, timeHM } from "@/lib/format";
 import {
@@ -7,9 +10,31 @@ import {
   type VenturePnl,
 } from "@/lib/ventures";
 
-export type SearchCategory = "entry" | "venture" | "subscription" | "goal" | "page";
+export type SearchCategory =
+  | "command"
+  | "account"
+  | "category"
+  | "entry"
+  | "venture"
+  | "subscription"
+  | "goal"
+  | "page";
+
+export type SearchScope = "all" | "account" | "category" | "fx_amount" | "command" | "entry";
+
+export const SEARCH_SCOPES: readonly { id: SearchScope; label: string; prefix?: string }[] = [
+  { id: "all", label: "全部" },
+  { id: "account", label: "@ 账户", prefix: "@" },
+  { id: "category", label: "# 分类", prefix: "#" },
+  { id: "fx_amount", label: "$ 外币/金额", prefix: "$" },
+  { id: "command", label: "> 命令", prefix: ">" },
+  { id: "entry", label: "账目" },
+] as const;
 
 export const SEARCH_CATEGORY_LABEL: Record<SearchCategory, string> = {
+  command: "命令",
+  account: "账户",
+  category: "分类",
   entry: "账目",
   venture: "事业",
   subscription: "订阅",
@@ -26,12 +51,18 @@ export interface SearchItem {
   amountText?: string;
   amountDirection?: "expense" | "income" | "refund" | "transfer";
   amountMinor?: number | null;
+  currency?: string;
   statusLabel?: string;
   statusTone?: "positive" | "negative" | "warning" | "neutral" | "info";
   route: string;
   merchantName?: string | null;
   categoryId?: string | null;
   entry?: EntryRow;
+  account?: AccountSnapshot;
+  managedCategory?: ManagedCategory;
+  commandId?: string;
+  shortcut?: string;
+  settingsAnchor?: string;
   sortDate?: string;
 }
 
@@ -60,6 +91,16 @@ export interface PageNavSpec {
   keywords: string;
 }
 
+export interface CommandSearchSpec {
+  id: string;
+  title: string;
+  subtitle: string;
+  shortcut?: string;
+  keywords: string;
+  route?: string;
+  settingsAnchor?: string;
+}
+
 export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/today", label: "今日", subtitle: "本月已确认支出、日趋势与待处理队列", keywords: "today 今日 本月支出 覆盖率 待处理 最近账目" },
   { route: "/ledger", label: "账本", subtitle: "全部流水、待确认队列、商户 Top 8 与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入" },
@@ -72,13 +113,88 @@ export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/settings", label: "设置", subtitle: "数据来源水位、归类规则、确认历史与主题外观", keywords: "settings 设置 来源 规则 历史 主题 深浅色 覆盖" },
 ];
 
+export const SEARCH_COMMANDS: CommandSearchSpec[] = [
+  {
+    id: "cmd:toggle-dataset",
+    title: "切换真实 / 演示数据",
+    subtitle: "在本地真实 SQLite 账本与演示沙盒之间一键切换",
+    shortcut: "⌘⇧D",
+    keywords: "切换 真实 演示 数据 沙盒 real demo dataset toggle switch",
+  },
+  {
+    id: "cmd:open-accounts",
+    title: "打开账户管理",
+    subtitle: "管理银行卡、信用卡、电子钱包、尾号与停用状态",
+    keywords: "打开 账户 银行卡 信用卡 管理 accounts settings",
+    route: "/settings",
+    settingsAnchor: "settings-accounts",
+  },
+  {
+    id: "cmd:cycle-theme",
+    title: "切换深浅色主题",
+    subtitle: "在浅色、深色与跟随系统之间循环切换",
+    shortcut: "⌘⇧L",
+    keywords: "切换 深浅色 主题 深色 浅色 外观 theme dark light",
+  },
+  {
+    id: "cmd:open-fx",
+    title: "录入汇率快照",
+    subtitle: "前往设置 → 汇率快照，录入或查看多币种折算参考",
+    keywords: "录入 汇率 快照 外币 多币种 fx usd hkd jpy",
+    route: "/settings",
+    settingsAnchor: "settings-fx",
+  },
+  {
+    id: "cmd:open-account-switcher",
+    title: "打开工作区与账户切换器",
+    subtitle: "设置默认支付账户、查看云同步身份与数据集状态",
+    shortcut: "⌘⇧A",
+    keywords: "工作区 切换器 默认账户 身份 云同步 workspace switcher",
+  },
+  {
+    id: "action:quick-entry",
+    title: "新建记账",
+    subtitle: "打开记一笔表单（不跳过待确认与审计）",
+    shortcut: "⌘N",
+    keywords: "新建 记一笔 记账 create entry new",
+  },
+  {
+    id: "action:import-csv",
+    title: "导入 CSV 账单",
+    subtitle: "支持微信、支付宝、招商银行账单自动识别",
+    shortcut: "⌘I",
+    keywords: "导入 csv 账单 微信 支付宝 招行 import",
+  },
+  {
+    id: "action:privacy-mask",
+    title: "切换隐私遮罩",
+    subtitle: "隐藏或恢复所有页面金额显示",
+    shortcut: "⌘⇧P",
+    keywords: "隐私 遮罩 隐藏 金额 mask privacy eye",
+  },
+  {
+    id: "action:shortcuts",
+    title: "快捷键参考",
+    subtitle: "查看导航、Go-To 和弦、分拣与图表抽屉快捷键",
+    shortcut: "?",
+    keywords: "快捷键 键盘 帮助 shortcut help keymap",
+  },
+  {
+    id: "action:diagnostics",
+    title: "诊断与运行日志",
+    subtitle: "前往设置 → 高级查看脱敏结构化日志与审计链",
+    keywords: "诊断 日志 审计 导出 diagnostics logs audit",
+    route: "/settings",
+  },
+];
+
 export const SEARCH_SUGGESTIONS: string[] = [
   "星巴克",
   ">500",
   "待确认",
-  "视频创作",
-  "Netflix",
-  "买房",
+  "@招行",
+  "#餐饮",
+  ">切换",
 ];
 
 export const ENTRY_STATUS_LABEL: Record<string, string> = {
@@ -114,6 +230,90 @@ export function buildPageSearchItems(): SearchItem[] {
   }));
 }
 
+export function buildCommandSearchItems(commands: readonly CommandSearchSpec[] = SEARCH_COMMANDS): SearchItem[] {
+  return commands.map((c) => ({
+    id: c.id,
+    kind: "command",
+    title: c.title,
+    subtitle: c.subtitle,
+    keywords: `${c.title} ${c.subtitle} ${c.keywords} ${c.shortcut ?? ""}`.toLowerCase(),
+    statusLabel: c.shortcut ? c.shortcut : "命令",
+    statusTone: "info",
+    route: c.route ?? "/today",
+    commandId: c.id,
+    shortcut: c.shortcut,
+    settingsAnchor: c.settingsAnchor,
+  }));
+}
+
+export function buildAccountSearchItems(accounts: readonly AccountSnapshot[]): SearchItem[] {
+  return accounts.map((acct) => {
+    const typeLabel = accountTypeLabel(acct.account_type);
+    const archived = acct.status === "archived";
+    const statusLabel = archived ? "已停用" : "启用中";
+    const brandQuery = acct.institution ? `${acct.institution} ${acct.name}` : acct.name;
+    const brandMatch = recognizeBrand(brandQuery);
+    const brandTokens = brandMatch.brand
+      ? [brandMatch.brand.key, brandMatch.brand.name, ...brandMatch.brand.aliases]
+      : [];
+    const subtitleParts = [
+      acct.institution || typeLabel,
+      acct.last4 ? `···· ${acct.last4}` : null,
+      acct.institution ? typeLabel : null,
+      acct.currency,
+    ].filter(Boolean);
+
+    return {
+      id: `account:${acct.account_id}`,
+      kind: "account",
+      title: acct.name,
+      subtitle: subtitleParts.join(" · "),
+      keywords: [
+        acct.name,
+        acct.institution ?? "",
+        acct.last4 ?? "",
+        acct.currency,
+        typeLabel,
+        acct.account_type,
+        statusLabel,
+        ...brandTokens,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+      amountText: acct.currency,
+      currency: acct.currency,
+      statusLabel,
+      statusTone: archived ? "neutral" : "positive",
+      route: "/settings",
+      settingsAnchor: "settings-accounts",
+      merchantName: brandQuery,
+      account: acct,
+    };
+  });
+}
+
+export function buildCategorySearchItems(categories: readonly ManagedCategory[]): SearchItem[] {
+  return categories.map((cat) => {
+    const kindLabel = cat.kind === "income" ? "收入分类" : cat.kind === "transfer" ? "转账分类" : "支出分类";
+    const archived = cat.status === "archived";
+    return {
+      id: `category:${cat.category_id}`,
+      kind: "category",
+      title: cat.name,
+      subtitle: `${kindLabel} · ${cat.category_id}${archived ? " · 已归档" : ""}`,
+      keywords: [cat.name, cat.category_id, kindLabel, cat.kind, archived ? "归档" : "启用"]
+        .join(" ")
+        .toLowerCase(),
+      statusLabel: archived ? "已归档" : kindLabel,
+      statusTone: archived ? "neutral" : "info",
+      route: "/categories",
+      categoryId: cat.category_id,
+      managedCategory: cat,
+    };
+  });
+}
+
 export function buildEntrySearchItems(rows: EntryRow[]): SearchItem[] {
   return rows.map((r) => {
     const merchant = r.merchant_name?.trim() || "未知商户";
@@ -140,6 +340,7 @@ export function buildEntrySearchItems(rows: EntryRow[]): SearchItem[] {
         merchant,
         r.category_name,
         r.account_name,
+        r.currency,
         r.business_date,
         r.entry_id,
         statusText,
@@ -154,6 +355,7 @@ export function buildEntrySearchItems(rows: EntryRow[]): SearchItem[] {
         ? r.direction
         : "expense") as SearchItem["amountDirection"],
       amountMinor: r.amount_minor,
+      currency: r.currency,
       statusLabel: statusText,
       statusTone: ENTRY_STATUS_TONE[r.status] ?? "neutral",
       route: "/ledger",
@@ -192,6 +394,7 @@ export function buildVentureSearchItems(items: VenturePnl[]): SearchItem[] {
         .toLowerCase(),
       amountText: netText,
       amountMinor: pnl.total_net_minor,
+      currency: "CNY",
       statusLabel: pnl.paid_back ? "已回本" : statusMeta.label,
       statusTone: pnl.total_net_minor >= 0 ? "positive" : "negative",
       route: "/ventures",
@@ -241,6 +444,7 @@ export function buildSubscriptionSearchItems(subs: Subscription[]): SearchItem[]
         .toLowerCase(),
       amountText: priceText,
       amountMinor: s.price_minor,
+      currency: "CNY",
       statusLabel,
       statusTone,
       route: "/subs",
@@ -281,6 +485,7 @@ export function buildGoalSearchItems(goals: Goal[]): SearchItem[] {
         .toLowerCase(),
       amountText: `${needMonthly}/月`,
       amountMinor: g.required_monthly.pmt_minor,
+      currency: "CNY",
       statusLabel: g.feasibility.label,
       statusTone: tierTone,
       route: "/goals",
@@ -289,7 +494,7 @@ export function buildGoalSearchItems(goals: Goal[]): SearchItem[] {
 }
 
 function normalizeNumericTerm(term: string): string | null {
-  const cleaned = term.replace(/[¥￥,，元\s]/g, "");
+  const cleaned = term.replace(/[¥￥$,，元\s]/g, "");
   if (!/^\d+(\.\d+)?$/.test(cleaned)) return null;
   return cleaned;
 }
@@ -301,22 +506,37 @@ export interface SearchPredicates {
   maxExclusive?: boolean;
   statusFilter?: "pending" | "confirmed" | "excluded";
   monthPrefix?: string;
+  scopePrefix?: SearchScope;
+  foreignOnly?: boolean;
+  currencyFilter?: string;
   textTerms: string[];
 }
 
 /**
- * 解析高级检索谓词：
+ * 解析高级检索谓词与作用域前缀：
  * - 金额门槛：`>500`、`>=500`、`<100`、`<=100`（单位：元，转为整数分）
  * - 账目状态：`pending`/`待确认`、`confirmed`/`已确认`、`excluded`/`已排除`
  * - 年月前缀：`YYYY-MM`（如 `2026-11`）
+ * - 作用域前缀：`@账户`、`#分类`、`$外币/币种/金额`、`>命令`（不与 `>500` 冲突）
  */
 export function parseSearchPredicates(rawQuery: string): SearchPredicates {
-  const tokens = rawQuery.trim().split(/\s+/).filter(Boolean);
+  const trimmed = rawQuery.trim();
   const res: SearchPredicates = { textTerms: [] };
+  if (!trimmed) return res;
+
+  let working = trimmed;
+  // 命令行前缀：`>` 开头且不是 `>500` / `>=500` 等金额门槛
+  if (working.startsWith(">") && !/^(>=|>)[¥￥]?\d/.test(working)) {
+    res.scopePrefix = "command";
+    working = working.slice(1).trim();
+    if (!working) return res;
+  }
+
+  const tokens = working.split(/\s+/).filter(Boolean);
 
   for (const token of tokens) {
     const lower = token.toLowerCase();
-    const cmpMatch = /^(>=|<=|>|<)[¥￥]?(\d+(?:\.\d+)?)$/.exec(lower);
+    const cmpMatch = /^(>=|<=|>|<)[¥￥$]?(\d+(?:\.\d+)?)$/.exec(lower);
     if (cmpMatch) {
       const op = cmpMatch[1]!;
       const minor = Math.round(Number(cmpMatch[2]) * 100);
@@ -326,6 +546,36 @@ export function parseSearchPredicates(rawQuery: string): SearchPredicates {
       } else {
         res.maxMinor = minor;
         res.maxExclusive = op === "<";
+      }
+      continue;
+    }
+
+    if (token.startsWith("@")) {
+      res.scopePrefix = "account";
+      const rest = token.slice(1).toLowerCase();
+      if (rest) res.textTerms.push(rest);
+      continue;
+    }
+
+    if (token.startsWith("#")) {
+      res.scopePrefix = "category";
+      const rest = token.slice(1).toLowerCase();
+      if (rest) res.textTerms.push(rest);
+      continue;
+    }
+
+    if (token.startsWith("$")) {
+      res.scopePrefix = "fx_amount";
+      const rest = token.slice(1).trim();
+      const upperRest = rest.toUpperCase();
+      if (!rest || rest.toLowerCase() === "外币" || rest.toLowerCase() === "fx") {
+        res.foreignOnly = true;
+      } else if (/^[A-Z]{3}$/.test(upperRest)) {
+        res.currencyFilter = upperRest;
+      } else if (/^\d+(\.\d+)?$/.test(rest)) {
+        res.textTerms.push(rest);
+      } else {
+        res.textTerms.push(rest.toLowerCase());
       }
       continue;
     }
@@ -353,7 +603,35 @@ export function parseSearchPredicates(rawQuery: string): SearchPredicates {
   return res;
 }
 
-function matchesPredicates(item: SearchItem, pred: SearchPredicates): boolean {
+function matchesScope(item: SearchItem, scope: SearchScope, pred: SearchPredicates): boolean {
+  if (scope === "account") return item.kind === "account";
+  if (scope === "category") return item.kind === "category";
+  if (scope === "command") return item.kind === "command";
+  if (scope === "entry") return item.kind === "entry";
+  if (scope === "fx_amount") {
+    if (pred.currencyFilter) {
+      return (item.currency ?? "").toUpperCase() === pred.currencyFilter;
+    }
+    if (pred.foreignOnly) {
+      return Boolean(item.currency && item.currency.toUpperCase() !== "CNY");
+    }
+    if (pred.minMinor != null || pred.maxMinor != null) {
+      return item.amountMinor != null;
+    }
+    return Boolean((item.currency && item.currency.toUpperCase() !== "CNY") || item.amountMinor != null);
+  }
+  return true;
+}
+
+function matchesPredicates(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope): boolean {
+  if (!matchesScope(item, activeScope, pred)) return false;
+
+  if (pred.currencyFilter && (item.currency ?? "").toUpperCase() !== pred.currencyFilter) {
+    return false;
+  }
+  if (pred.foreignOnly && !(item.currency && item.currency.toUpperCase() !== "CNY")) {
+    return false;
+  }
   if (pred.statusFilter) {
     if (item.kind !== "entry" || !item.entry) return false;
     if (item.entry.status !== pred.statusFilter) return false;
@@ -378,8 +656,8 @@ function matchesPredicates(item: SearchItem, pred: SearchPredicates): boolean {
   return true;
 }
 
-function scoreItem(item: SearchItem, pred: SearchPredicates): number {
-  if (!matchesPredicates(item, pred)) return 0;
+function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope): number {
+  if (!matchesPredicates(item, pred, activeScope)) return 0;
 
   const titleLower = item.title.toLowerCase();
   const subLower = item.subtitle.toLowerCase();
@@ -402,40 +680,58 @@ function scoreItem(item: SearchItem, pred: SearchPredicates): number {
     total += termScore;
   }
 
-  // 同分下轻微偏好页面/事业/订阅/目标等高阶对象
+  // 同分下轻微偏好命令/页面/账户/分类/事业/订阅/目标
   const kindBoost: Record<SearchCategory, number> = {
+    command: 8,
+    account: 7,
+    category: 7,
     page: 6,
     venture: 5,
     goal: 4,
     subscription: 3,
     entry: 1,
   };
+  // 外币/金额作用域优先展示外币账目与外币账户
+  if (activeScope === "fx_amount" && item.currency && item.currency.toUpperCase() !== "CNY") {
+    total += 25;
+  }
   return total + kindBoost[item.kind];
 }
 
-const DEFAULT_GROUP_ORDER: SearchCategory[] = ["entry", "venture", "subscription", "goal", "page"];
+const DEFAULT_GROUP_ORDER: SearchCategory[] = [
+  "command",
+  "account",
+  "category",
+  "entry",
+  "venture",
+  "subscription",
+  "goal",
+  "page",
+];
 
 export function searchGroupedItems(
   allItems: SearchItem[],
   rawQuery: string,
-  options: { maxEntries?: number; maxPerGroup?: number } = {},
+  options: { maxEntries?: number; maxPerGroup?: number; scope?: SearchScope } = {},
 ): SearchGroup[] {
-  const { maxEntries = 12, maxPerGroup = 8 } = options;
-  const q = rawQuery.trim().toLowerCase();
-  if (!q) return [];
+  const { maxEntries = 12, maxPerGroup = 8, scope = "all" } = options;
   const pred = parseSearchPredicates(rawQuery);
+  const activeScope = pred.scopePrefix ?? scope;
   const hasAnyPredicate =
     pred.minMinor != null ||
     pred.maxMinor != null ||
     pred.statusFilter != null ||
-    pred.monthPrefix != null;
+    pred.monthPrefix != null ||
+    pred.foreignOnly === true ||
+    pred.currencyFilter != null ||
+    activeScope !== "all";
   if (pred.textTerms.length === 0 && !hasAnyPredicate) return [];
 
   const buckets = new Map<SearchCategory, Array<{ item: SearchItem; score: number }>>();
   for (const kind of DEFAULT_GROUP_ORDER) buckets.set(kind, []);
 
   for (const item of allItems) {
-    const score = scoreItem(item, pred);
+    const score = scoreItem(item, pred, activeScope);
     if (score > 0) {
       buckets.get(item.kind)!.push({ item, score });
     }

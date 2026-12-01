@@ -1,7 +1,7 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Ban, CircleCheck, Ellipsis, Landmark, PenLine, Plus } from "lucide-react";
-import type { AccountSnapshot } from "@/mygo";
-import { useWorkspace } from "@/lib/go";
+import { Ledger, type AccountSnapshot } from "@/mygo";
+import { useGo, useWorkspace } from "@/lib/go";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,11 +13,23 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import { recognizeBrand } from "@/lib/brands";
+import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ACCOUNT_STATUS_LABEL, accountTypeLabel, useAccounts } from "./account-service";
 import { AccountFormDialog } from "./AccountFormDialog";
 import { AccountDisableDialog } from "./AccountDisableDialog";
+
+const TYPE_SEGMENT_CLS: Record<string, string> = {
+  bank: "bg-primary",
+  card: "bg-chart-2",
+  wallet: "bg-chart-3",
+  investment: "bg-chart-4",
+  cash: "bg-chart-5",
+  service: "bg-info",
+  other: "bg-muted-foreground",
+};
 
 export interface AccountsSectionProps {
   onAnnounce?: (msg: string) => void;
@@ -30,6 +42,7 @@ export interface AccountsSectionProps {
 export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
   const { info, version } = useWorkspace();
   const { items, loading, error, reload } = useAccounts(info?.dataset, version);
+  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const [filter, setFilter] = useState<"all" | "active" | "archived">("all");
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
@@ -40,6 +53,38 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
   const activeCount = items.filter((a) => a.status === "active").length;
   const archivedCount = items.filter((a) => a.status === "archived").length;
   const visible = filter === "all" ? items : items.filter((a) => a.status === filter);
+
+  const summary = useMemo(() => {
+    const active = items.filter((a) => a.status === "active");
+    const byCurrency = new Map<string, number>();
+    const byType = new Map<string, number>();
+    for (const a of active) {
+      byCurrency.set(a.currency, (byCurrency.get(a.currency) ?? 0) + 1);
+      byType.set(a.account_type, (byType.get(a.account_type) ?? 0) + 1);
+    }
+    const currencies = [...byCurrency.entries()].sort((a, b) => b[1] - a[1]);
+    const types = [...byType.entries()].sort((a, b) => b[1] - a[1]);
+    return { totalActive: active.length, currencies, types };
+  }, [items]);
+
+  const spendStats = useMemo(() => {
+    const rows = entries.data?.rows ?? [];
+    const perAccount = new Map<string, { minor: number; count: number; currency: string }>();
+    let totalMatchedMinor = 0;
+    for (const r of rows) {
+      if (r.status !== "confirmed" || r.direction !== "expense") continue;
+      const acct = items.find(
+        (a) => r.account_name === a.name || resolveAccountIdFromName(r.account_name) === a.account_id,
+      );
+      if (!acct) continue;
+      const prev = perAccount.get(acct.account_id) ?? { minor: 0, count: 0, currency: acct.currency };
+      prev.minor += r.amount_minor;
+      prev.count += 1;
+      perAccount.set(acct.account_id, prev);
+      totalMatchedMinor += r.amount_minor;
+    }
+    return { perAccount, totalMatchedMinor };
+  }, [entries.data?.rows, items]);
 
   const announce = (msg: string) => {
     setFeedback(msg);
@@ -89,6 +134,43 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
           </div>
         )}
       </div>
+
+      {/* 币种与账户类型结构条 */}
+      {summary.totalActive > 0 && (
+        <div
+          data-testid="accounts-summary-bar"
+          className="mb-3 flex flex-col gap-2 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-1.5">
+              <span className="text-muted-foreground">启用构成</span>
+              {summary.types.map(([type, count]) => (
+                <span key={type} className="inline-flex items-center gap-1 text-foreground">
+                  <span className={cn("size-2 rounded-full", TYPE_SEGMENT_CLS[type] ?? "bg-muted-foreground")} aria-hidden="true" />
+                  <span>{accountTypeLabel(type)}</span>
+                  <span className="num text-muted-foreground">{count}</span>
+                </span>
+              ))}
+            </div>
+            <div className="flex flex-wrap items-center gap-1">
+              {summary.currencies.map(([cur, count]) => (
+                <Badge key={cur} variant="outline" className="num h-5 px-1.5 font-mono text-[11px] font-normal">
+                  {cur} · {count}
+                </Badge>
+              ))}
+            </div>
+          </div>
+          <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+            {summary.types.map(([type, count]) => (
+              <div
+                key={type}
+                className={cn("h-full", TYPE_SEGMENT_CLS[type] ?? "bg-muted-foreground")}
+                style={{ width: `${Math.max(4, Math.round((count / summary.totalActive) * 100))}%` }}
+              />
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* 紧凑状态过滤条 */}
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -199,7 +281,26 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
                   </div>
                 </div>
 
-                <div className="flex shrink-0 items-center gap-1">
+                <div className="flex shrink-0 items-center gap-3">
+                  {(() => {
+                    const st = spendStats.perAccount.get(acct.account_id);
+                    if (!st || spendStats.totalMatchedMinor <= 0) return null;
+                    const pct = Math.max(1, Math.round((st.minor / spendStats.totalMatchedMinor) * 100));
+                    return (
+                      <div
+                        className="hidden w-28 flex-col items-end gap-1 sm:flex"
+                        data-testid={`account-spend-share-${acct.account_id}`}
+                      >
+                        <div className="flex items-baseline gap-1.5 text-[11px]">
+                          <span className="num font-medium text-foreground">{money(st.minor, st.currency, { whole: true })}</span>
+                          <span className="num text-muted-foreground">{pct}%</span>
+                        </div>
+                        <div className="h-1 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                          <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                        </div>
+                      </div>
+                    );
+                  })()}
                   {isArchived ? (
                     <span className="text-xs text-muted-foreground">已停用</span>
                   ) : (

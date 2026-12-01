@@ -363,4 +363,13 @@ export const ICONS = {
     chain_broken: ShieldAlert,
   },
   theme: { light: Sun, dark: Moon, system: SunMoon },
+  account: {
+    bank: Landmark,
+    card: CreditCard,
+    wallet: Wallet,
+    cash: Wallet,
+    service: Cloud,
+    investment: TrendingUp,
+    other: Building2,
+  },
 } satisfies Record<string, Record<string, LucideIcon>>;
