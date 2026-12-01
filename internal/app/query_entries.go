@@ -174,10 +174,16 @@ func (a *App) QueryEntries(ctx context.Context, q EntryQuery) (EntryQueryResult,
 			       e.dedupe_key, e.import_batch_id, e.lineage_id, e.external_ref, e.source_id,
 			       m.revision, m.source_refs, m.voided_at, m.void_reason, m.updated_at,
 			       e.occurred_at_epoch_ms,
-			       l.source_id, l.content_hash, l.locator, l.raw_label, l.imported_at
+			       l.source_id, l.content_hash, l.locator, l.raw_label, l.imported_at,
+			       s.settlement_currency, s.settlement_amount_minor, s.settlement_mode, s.settlement_date,
+			       s.effective_rate_num, s.effective_rate_den, s.fx_snapshot_id, s.rate_ref
 			FROM ledger_entries e
 			JOIN ledger_entry_metadata m USING(entry_id)
-			LEFT JOIN lineage_records l ON l.lineage_id = e.lineage_id` + pageWhere + `
+			LEFT JOIN lineage_records l ON l.lineage_id = e.lineage_id
+			LEFT JOIN entry_settlement s ON s.settlement_id = (
+				SELECT x.settlement_id FROM entry_settlement x
+				WHERE x.entry_id = e.entry_id AND x.superseded_at IS NULL
+				ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)` + pageWhere + `
 			ORDER BY e.occurred_at_epoch_ms DESC, e.entry_id DESC
 			LIMIT ?`
 
@@ -196,6 +202,8 @@ func (a *App) QueryEntries(ctx context.Context, q EntryQuery) (EntryQueryResult,
 			var s EntrySnapshot
 			var cat, merchant, note, pendingReason, confirmedAt, excludedReason, importBatch, externalRef sql.NullString
 			var voidedAt, voidReason, updatedAt sql.NullString
+			var sCur, sMode, sDate, sSnap, sRef sql.NullString
+			var sAmount, sNum, sDen sql.NullInt64
 			var refsRaw string
 			var epochMS int64
 			var linSource, linHash, linLocator, linRawLabel, linImported sql.NullString
@@ -207,26 +215,29 @@ func (a *App) QueryEntries(ctx context.Context, q EntryQuery) (EntryQueryResult,
 				&s.Revision, &refsRaw, &voidedAt, &voidReason, &updatedAt,
 				&epochMS,
 				&linSource, &linHash, &linLocator, &linRawLabel, &linImported,
+				&sCur, &sAmount, &sMode, &sDate, &sNum, &sDen, &sSnap, &sRef,
 			); err != nil {
 				return err
 			}
-			assignNull := func(dst **string, ns sql.NullString) {
-				if ns.Valid {
-					v := ns.String
-					*dst = &v
-				}
-			}
-			assignNull(&s.CategoryID, cat)
-			assignNull(&s.MerchantName, merchant)
-			assignNull(&s.Note, note)
-			assignNull(&s.PendingReason, pendingReason)
-			assignNull(&s.ConfirmedAt, confirmedAt)
-			assignNull(&s.ExcludedReason, excludedReason)
-			assignNull(&s.ImportBatchID, importBatch)
-			assignNull(&s.ExternalRef, externalRef)
-			assignNull(&s.VoidedAt, voidedAt)
-			assignNull(&s.VoidReason, voidReason)
-			assignNull(&s.UpdatedAt, updatedAt)
+			assignNullStr(&s.CategoryID, cat)
+			assignNullStr(&s.MerchantName, merchant)
+			assignNullStr(&s.Note, note)
+			assignNullStr(&s.PendingReason, pendingReason)
+			assignNullStr(&s.ConfirmedAt, confirmedAt)
+			assignNullStr(&s.ExcludedReason, excludedReason)
+			assignNullStr(&s.ImportBatchID, importBatch)
+			assignNullStr(&s.ExternalRef, externalRef)
+			assignNullStr(&s.VoidedAt, voidedAt)
+			assignNullStr(&s.VoidReason, voidReason)
+			assignNullStr(&s.UpdatedAt, updatedAt)
+			assignNullStr(&s.SettlementCurrency, sCur)
+			assignNullStr(&s.SettlementMode, sMode)
+			assignNullStr(&s.SettlementDate, sDate)
+			assignNullStr(&s.FXSnapshotID, sSnap)
+			assignNullStr(&s.SettlementRateRef, sRef)
+			assignNullInt(&s.SettlementAmountMinor, sAmount)
+			assignNullInt(&s.EffectiveRateNum, sNum)
+			assignNullInt(&s.EffectiveRateDen, sDen)
 			if err := json.Unmarshal([]byte(refsRaw), &s.SourceRefs); err != nil {
 				return err
 			}
@@ -242,7 +253,7 @@ func (a *App) QueryEntries(ctx context.Context, q EntryQuery) (EntryQueryResult,
 					Locator:     linLocator.String,
 					ImportedAt:  linImported.String,
 				}
-				assignNull(&ls.RawLabel, linRawLabel)
+				assignNullStr(&ls.RawLabel, linRawLabel)
 				item.Lineage = ls
 			}
 			batch = append(batch, scanned{item: item, epochMS: epochMS})

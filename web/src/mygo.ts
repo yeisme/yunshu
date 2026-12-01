@@ -598,6 +598,85 @@ export interface EntryRow {
   pending_reason: string | null;
   source_ref_count: number;
   revision: number;
+  settlement_currency?: string;
+  settlement_amount_minor?: number;
+  settlement_mode?: string;
+  settlement_date?: string;
+  effective_rate_num?: number;
+  effective_rate_den?: number;
+  fx_snapshot_id?: string;
+  settlement_rate_ref?: string;
+}
+
+export interface EntrySettlement {
+  settlement_id: string;
+  entry_id: string;
+  settlement_currency: string;
+  settlement_amount_minor: number;
+  settlement_mode: string;
+  settlement_date: string;
+  fx_snapshot_id?: string;
+  effective_rate_num: number;
+  effective_rate_den: number;
+  rate_ref?: string;
+  source_ref?: string;
+  audit_id: string;
+  created_at: string;
+  superseded_at?: string;
+  superseded_by?: string;
+}
+
+export interface EntrySettlementInput {
+  settlement_mode: string;
+  settlement_currency?: string;
+  settlement_amount_minor?: number;
+  settlement_date?: string;
+  fx_snapshot_id?: string;
+  business_date?: string;
+  rate_ref?: string;
+  source_ref?: string;
+  rate_num?: number;
+  rate_den?: number;
+  rate_timestamp?: string;
+  stale_after_seconds?: number;
+}
+
+export interface EntrySettlementWriteRequest {
+  idempotency_key: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  settlement_mode: string;
+  settlement_currency?: string;
+  settlement_amount_minor?: number;
+  settlement_date?: string;
+  fx_snapshot_id?: string;
+  business_date?: string;
+  rate_ref?: string;
+  source_ref?: string;
+  rate_num?: number;
+  rate_den?: number;
+  rate_timestamp?: string;
+  stale_after_seconds?: number;
+}
+
+export interface EntrySettlementWriteResult {
+  settlement_id: string;
+  entry_id: string;
+  audit_id: string;
+  before_hash?: string;
+  after_hash: string;
+  prev_event_hash?: string;
+  event_hash: string;
+  change_id: string;
+  change_seq: number;
+  occurred_at: string;
+  idempotent_replay: boolean;
+  settlement: EntrySettlement;
+  snapshot?: FXRateSnapshot;
 }
 
 export interface EntrySnapshot {
@@ -625,6 +704,14 @@ export interface EntrySnapshot {
   revision: number;
   source_refs: string[];
   updated_at: string | null;
+  settlement_currency?: string;
+  settlement_amount_minor?: number;
+  settlement_mode?: string;
+  settlement_date?: string;
+  effective_rate_num?: number;
+  effective_rate_den?: number;
+  fx_snapshot_id?: string;
+  settlement_rate_ref?: string;
 }
 
 export interface EnvelopeBalancePayload {
@@ -913,6 +1000,14 @@ export interface FXConversionReport {
   items: FXConversionItem[];
   refs: string[];
   warnings: string[];
+}
+
+export interface FXDateRateResult {
+  found: boolean;
+  stale: boolean;
+  warning?: string;
+  business_date: string;
+  snapshot?: FXRateSnapshot;
 }
 
 export interface FXRateSnapshot {
@@ -1206,6 +1301,14 @@ export interface LedgerEntry {
   external_ref: string | null;
   revision: number;
   source_refs: string[];
+  settlement_currency?: string;
+  settlement_amount_minor?: number;
+  settlement_mode?: string;
+  settlement_date?: string;
+  effective_rate_num?: number;
+  effective_rate_den?: number;
+  fx_snapshot_id?: string;
+  settlement_rate_ref?: string;
 }
 
 export interface LedgerTodayPayload {
@@ -2118,6 +2221,7 @@ export interface WriteRequest {
   status?: string;
   pending_reason?: string;
   external_ref?: string;
+  settlement?: EntrySettlementInput;
 }
 
 export interface WriteResult {
@@ -2222,6 +2326,8 @@ export const Ledger = {
    * from/to are business dates (inclusive); limit <= 0 means no limit.
    */
   entries: bind<[string, string, string, number], EntriesPage>("Ledger.Entries", (from: string, to: string, status: string, limit: number) => [from, to, status, limit]),
+  /** ListEntrySettlements lists active and superseded settlements for one entry. */
+  listEntrySettlements: bind<[string], EntrySettlement[]>("Ledger.ListEntrySettlements", (entryID: string) => [entryID]),
   /** MonthSpend is aggregation §2 (mtd_expense) for the month containing as_of. */
   monthSpend: bind<[], MtdExpense>("Ledger.MonthSpend", () => []),
   /**
@@ -2231,6 +2337,11 @@ export const Ledger = {
   monthlyTrend: bind<[], MonthPoint[]>("Ledger.MonthlyTrend", () => []),
   /** PendingQueue is aggregation §8: pending entries are listed separately and never counted. */
   pendingQueue: bind<[], PendingQueue>("Ledger.PendingQueue", () => []),
+  /**
+   * RecordEntrySettlement records or supersedes an immutable per-entry settlement
+   * (actual billed amount or FX snapshot conversion) without mutating the entry amount.
+   */
+  recordEntrySettlement: bind<[string, EntrySettlementWriteRequest], EntrySettlementWriteResult>("Ledger.RecordEntrySettlement", (entryID: string, req: EntrySettlementWriteRequest) => [entryID, req]),
   /** Today is GET /ui/today (ui-contract §2): one call for everything the today page shows. */
   today: bind<[], TodayScreen>("Ledger.Today", () => []),
   /**
@@ -2358,6 +2469,8 @@ export const FX = {
   convertCurrentMonth: bind<[string], EnvelopeFXConversionReport>("FX.ConvertCurrentMonth", (reportingCurrency: string) => [reportingCurrency]),
   /** ListSnapshots lists confirmed FX snapshots, optionally filtered by base and quote currency. */
   listSnapshots: bind<[string, string], FXRateSnapshot[]>("FX.ListSnapshots", (baseCurrency: string, quoteCurrency: string) => [baseCurrency, quoteCurrency]),
+  /** LookupDateRate resolves the latest confirmed snapshot for a pair on or before businessDate. */
+  lookupDateRate: bind<[string, string, string], FXDateRateResult>("FX.LookupDateRate", (baseCurrency: string, quoteCurrency: string, businessDate: string) => [baseCurrency, quoteCurrency, businessDate]),
   /** RecordSnapshot appends a confirmed immutable FX snapshot in the real dataset. */
   recordSnapshot: bind<[FXSnapshotWriteRequest], FXSnapshotWriteResult>("FX.RecordSnapshot", (req: FXSnapshotWriteRequest) => [req]),
 } as const;

@@ -260,6 +260,95 @@ func (a *App) RecordFXSnapshot(ctx context.Context, req FXSnapshotWriteRequest) 
 	return result, nil
 }
 
+// LookupSnapshotForDate returns the latest confirmed snapshot for (baseCurrency, quoteCurrency)
+// with rate_timestamp <= endOfBusinessDate(businessDate) in Asia/Shanghai that is NOT stale
+// relative to endOfBusinessDate. Returns (nil, nil) if missing or stale.
+func (a *App) LookupSnapshotForDate(ctx context.Context, baseCurrency, quoteCurrency, businessDate string) (*model.FXRateSnapshot, error) {
+	res, err := a.LookupDateRate(ctx, baseCurrency, quoteCurrency, businessDate)
+	if err != nil {
+		return nil, err
+	}
+	if !res.Found || res.Stale {
+		return nil, nil
+	}
+	return res.Snapshot, nil
+}
+
+// LookupDateRate returns the latest confirmed snapshot for (baseCurrency, quoteCurrency) on
+// or before endOfBusinessDate(businessDate) in Asia/Shanghai, together with explicit stale
+// diagnostics so callers can distinguish fx_missing from fx_stale without silent fallback.
+func (a *App) LookupDateRate(ctx context.Context, baseCurrency, quoteCurrency, businessDate string) (model.FXDateRateResult, error) {
+	if err := a.requireStore(); err != nil {
+		return model.FXDateRateResult{}, err
+	}
+	base, err := validateSupportedCurrency("base_currency", baseCurrency)
+	if err != nil {
+		return model.FXDateRateResult{}, err
+	}
+	quote, err := validateSupportedCurrency("quote_currency", quoteCurrency)
+	if err != nil {
+		return model.FXDateRateResult{}, err
+	}
+	if base == quote {
+		return model.FXDateRateResult{}, NewError(CodeInvalidArgument, false, "base_currency 与 quote_currency 不能相同").WithDetail("field", "quote_currency")
+	}
+	dateStr, endOfDay, err := parseBusinessDate("business_date", businessDate)
+	if err != nil {
+		return model.FXDateRateResult{}, err
+	}
+
+	out := model.FXDateRateResult{BusinessDate: dateStr}
+	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		snap, stale, err := lookupSnapshotAtCutoffTx(ctx, tx, base, quote, endOfDay)
+		if err != nil {
+			return err
+		}
+		if snap == nil {
+			w := "fx_missing:" + base + "/" + quote
+			out.Warning = &w
+			return nil
+		}
+		out.Found = true
+		out.Stale = stale
+		out.Snapshot = snap
+		if stale {
+			w := "fx_stale:" + snap.SnapshotID
+			out.Warning = &w
+		}
+		return nil
+	})
+	if err != nil {
+		return model.FXDateRateResult{}, MapError(err)
+	}
+	return out, nil
+}
+
+func parseBusinessDate(field, raw string) (string, time.Time, error) {
+	s := strings.TrimSpace(raw)
+	if s == "" {
+		return "", time.Time{}, NewError(CodeInvalidArgument, false, field+" 必填").WithDetail("field", field)
+	}
+	day, err := time.ParseInLocation(time.DateOnly, s, model.Shanghai)
+	if err != nil || day.Format(time.DateOnly) != s {
+		return "", time.Time{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("%s 必须是 YYYY-MM-DD 日期: %q", field, raw)).WithDetail("field", field)
+	}
+	endOfDay := time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 999999999, model.Shanghai)
+	return s, endOfDay, nil
+}
+
+func lookupSnapshotAtCutoffTx(ctx context.Context, tx *sql.Tx, baseCurrency, quoteCurrency string, cutoff time.Time) (*model.FXRateSnapshot, bool, error) {
+	snap, err := store.FindLatestFXSnapshotTx(ctx, tx, baseCurrency, quoteCurrency, cutoff.UnixMilli())
+	if err != nil || snap == nil {
+		return snap, false, err
+	}
+	rateTS, err := time.Parse(time.RFC3339Nano, snap.RateTimestamp)
+	if err != nil {
+		return nil, false, err
+	}
+	stale := cutoff.Sub(rateTS) > time.Duration(snap.StaleAfterSeconds)*time.Second
+	return snap, stale, nil
+}
+
 // ConvertAmounts applies RFC-4 multi-currency rules cleanly:
 //   - conversion_as_of > as_of -> YUNSHU_INVALID_ARGUMENT
 //   - omitted reporting_currency -> preserves single-currency YUNSHU_CURRENCY_MIXED contract
@@ -328,14 +417,34 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 
 	var runningSum int64
 	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		cache := map[string]*model.FXRateSnapshot{}
-		convEpochMS := convTime.UnixMilli()
+		type fxLookupKey struct {
+			src  string
+			date string
+		}
+		type fxLookupVal struct {
+			snap   *model.FXRateSnapshot
+			cutoff time.Time
+		}
+		cache := map[fxLookupKey]fxLookupVal{}
 
 		for _, in := range req.Items {
 			srcCurrency, err := validateSupportedCurrency("items.currency", in.Currency)
 			if err != nil {
 				return err
 			}
+			itemDate := strings.TrimSpace(in.BusinessDate)
+			itemCutoff := convTime
+			if itemDate != "" {
+				var endOfDay time.Time
+				itemDate, endOfDay, err = parseBusinessDate("items.business_date", itemDate)
+				if err != nil {
+					return err
+				}
+				if endOfDay.Before(convTime) {
+					itemCutoff = endOfDay
+				}
+			}
+
 			item := model.FXConversionItem{
 				Ref:            in.Ref,
 				SourceMinor:    in.AmountMinor,
@@ -357,15 +466,17 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 				continue
 			}
 
-			snap, cached := cache[srcCurrency]
+			ck := fxLookupKey{src: srcCurrency, date: itemDate}
+			cachedVal, cached := cache[ck]
 			if !cached {
-				var err error
-				snap, err = store.FindLatestFXSnapshotTx(ctx, tx, srcCurrency, reportingCurrency, convEpochMS)
+				found, err := store.FindLatestFXSnapshotTx(ctx, tx, srcCurrency, reportingCurrency, itemCutoff.UnixMilli())
 				if err != nil {
 					return err
 				}
-				cache[srcCurrency] = snap
+				cachedVal = fxLookupVal{snap: found, cutoff: itemCutoff}
+				cache[ck] = cachedVal
 			}
+			snap := cachedVal.snap
 
 			if snap == nil {
 				w := "fx_missing:" + srcCurrency + "/" + reportingCurrency
@@ -381,7 +492,7 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 			if err != nil {
 				return err
 			}
-			if convTime.Sub(rateTS) > time.Duration(snap.StaleAfterSeconds)*time.Second {
+			if cachedVal.cutoff.Sub(rateTS) > time.Duration(snap.StaleAfterSeconds)*time.Second {
 				w := "fx_stale:" + snap.SnapshotID
 				snapID := snap.SnapshotID
 				rateRef := snap.RateRef

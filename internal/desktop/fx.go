@@ -68,6 +68,53 @@ func optionalFXCurrency(field, raw string) (string, error) {
 	return fxCurrency(field, raw)
 }
 
+// LookupDateRate resolves the latest confirmed snapshot for (baseCurrency, quoteCurrency)
+// on or before endOfBusinessDate(businessDate) in Asia/Shanghai, with explicit stale info.
+func (s *Service) LookupDateRate(baseCurrency, quoteCurrency, businessDate string) (model.FXDateRateResult, error) {
+	base, err := fxCurrency("base_currency", baseCurrency)
+	if err != nil {
+		return model.FXDateRateResult{}, err
+	}
+	quote, err := fxCurrency("quote_currency", quoteCurrency)
+	if err != nil {
+		return model.FXDateRateResult{}, err
+	}
+	if base == quote {
+		return model.FXDateRateResult{}, app.NewError(app.CodeInvalidArgument, false, "base_currency 与 quote_currency 不能相同")
+	}
+	dateStr := strings.TrimSpace(businessDate)
+	if dateStr == "" {
+		return model.FXDateRateResult{}, app.NewError(app.CodeInvalidArgument, false, "business_date 必填")
+	}
+	day, parseErr := time.ParseInLocation(time.DateOnly, dateStr, model.Shanghai)
+	if parseErr != nil || day.Format(time.DateOnly) != dateStr {
+		return model.FXDateRateResult{}, app.NewError(app.CodeInvalidArgument, false, fmt.Sprintf("business_date 必须是 YYYY-MM-DD 日期: %q", businessDate))
+	}
+	if s.rt.Dataset() == DatasetDemo {
+		snap := demoFXSnapshot(s.now())
+		if base == snap.BaseCurrency && quote == snap.QuoteCurrency {
+			return model.FXDateRateResult{
+				Found:        true,
+				Stale:        false,
+				BusinessDate: dateStr,
+				Snapshot:     &snap,
+			}, nil
+		}
+		w := "fx_missing:" + base + "/" + quote
+		return model.FXDateRateResult{
+			Found:        false,
+			Stale:        false,
+			Warning:      &w,
+			BusinessDate: dateStr,
+		}, nil
+	}
+	a, err := s.ReadApp()
+	if err != nil {
+		return model.FXDateRateResult{}, err
+	}
+	return a.LookupDateRate(context.Background(), base, quote, dateStr)
+}
+
 // RecordFXSnapshot appends a confirmed immutable snapshot in the real dataset.
 func (s *Service) RecordFXSnapshot(req app.FXSnapshotWriteRequest) (app.FXSnapshotWriteResult, error) {
 	if s.rt.Dataset() == DatasetDemo {
@@ -117,7 +164,22 @@ func (s *Service) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[
 			if row.Direction == "refund" {
 				amount = -amount
 			}
-			items = append(items, model.FXConversionInput{Ref: row.EntryID, AmountMinor: amount, Currency: row.Currency})
+			in := model.FXConversionInput{
+				Ref:          row.EntryID,
+				AmountMinor:  amount,
+				Currency:     row.Currency,
+				BusinessDate: row.BusinessDate,
+			}
+			if eff, ok := model.EffectiveMinorIn(reportingCurrency, row.Currency, row.AmountMinor, row.SettlementCurrency, row.SettlementAmountMinor); ok && row.Currency != reportingCurrency {
+				sign := int64(1)
+				if amount < 0 {
+					sign = -1
+				}
+				in.AmountMinor = sign * eff
+				in.Currency = reportingCurrency
+				in.BusinessDate = ""
+			}
+			items = append(items, in)
 		}
 		report := convertDemoFX(items, reportingCurrency, demoFXSnapshot(asOf), asOf)
 		return fxEnvelope(asOf, scope, report), nil
@@ -144,7 +206,22 @@ func (s *Service) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[
 			if row.Direction == "refund" {
 				amount = -amount
 			}
-			items = append(items, model.FXConversionInput{Ref: row.EntryID, AmountMinor: amount, Currency: row.Currency})
+			in := model.FXConversionInput{
+				Ref:          row.EntryID,
+				AmountMinor:  amount,
+				Currency:     row.Currency,
+				BusinessDate: row.BusinessDate,
+			}
+			if eff, ok := row.EffectiveMinorIn(reportingCurrency); ok && row.Currency != reportingCurrency {
+				sign := int64(1)
+				if amount < 0 {
+					sign = -1
+				}
+				in.AmountMinor = sign * eff
+				in.Currency = reportingCurrency
+				in.BusinessDate = ""
+			}
+			items = append(items, in)
 		}
 		if result.NextCursor == nil || strings.TrimSpace(*result.NextCursor) == "" {
 			break

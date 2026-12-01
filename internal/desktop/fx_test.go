@@ -66,3 +66,96 @@ func TestDesktopFXRealRecordAndConversion(t *testing.T) {
 		t.Fatalf("invalid currency envelope=%+v err=%v", invalid, err)
 	}
 }
+
+func TestDesktopLookupDateRateSettlementAndPerDateConversion(t *testing.T) {
+	// Demo mode checks.
+	demoSvc := New(&fakeRuntime{dataset: DatasetDemo, clock: func() time.Time { return testAsOf }})
+	demoRate, err := demoSvc.LookupDateRate("USD", "CNY", "2026-11-24")
+	if err != nil || !demoRate.Found || demoRate.Stale || demoRate.Snapshot == nil || demoRate.Snapshot.RateNum != 725 {
+		t.Fatalf("demo LookupDateRate = %+v err=%v", demoRate, err)
+	}
+	if _, err := demoSvc.RecordEntrySettlement("led_demo", app.EntrySettlementWriteRequest{
+		EntrySettlementInput: app.EntrySettlementInput{SettlementMode: "actual_billed", SettlementCurrency: "CNY", SettlementAmountMinor: 100},
+	}); app.ErrorCode(err) != app.CodePermissionDenied {
+		t.Fatalf("demo RecordEntrySettlement err=%v, want permission denied", err)
+	}
+
+	// Real mode: two unsettled USD entries on 2026-11-05 and 2026-11-27 + one settled USD entry.
+	st := openTestStore(t)
+	svc, rt, _ := newTestService(t, st)
+	rt.clock = func() time.Time { return time.Date(2026, 11, 30, 15, 0, 0, 0, model.Shanghai) }
+	a, err := svc.WriteApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+
+	if _, err := svc.RecordFXSnapshot(app.FXSnapshotWriteRequest{
+		IdempotencyKey:    "desk-fx-nov5",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           710,
+		RateDen:           100,
+		RateRef:           "boc:nov5",
+		RateTimestamp:     "2026-11-05T10:00:00+08:00",
+		StaleAfterSeconds: 86400 * 30,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RecordFXSnapshot(app.FXSnapshotWriteRequest{
+		IdempotencyKey:    "desk-fx-nov27",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           725,
+		RateDen:           100,
+		RateRef:           "boc:nov27",
+		RateTimestamp:     "2026-11-27T10:00:00+08:00",
+		StaleAfterSeconds: 86400 * 30,
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	r5, err := svc.LookupDateRate("USD", "CNY", "2026-11-05")
+	if err != nil || !r5.Found || r5.Snapshot == nil || r5.Snapshot.RateNum != 710 {
+		t.Fatalf("LookupDateRate(2026-11-05) = %+v err=%v", r5, err)
+	}
+	r27, err := svc.LookupDateRate("USD", "CNY", "2026-11-27")
+	if err != nil || !r27.Found || r27.Snapshot == nil || r27.Snapshot.RateNum != 725 {
+		t.Fatalf("LookupDateRate(2026-11-27) = %+v err=%v", r27, err)
+	}
+
+	e5, err := a.RecordEntry(ctx, app.WriteRequest{IdempotencyKey: "desk-e5", OccurredAt: "2026-11-05T12:00:00+08:00", AmountMinor: 1000, Currency: "USD", Direction: "expense"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e27, err := a.RecordEntry(ctx, app.WriteRequest{IdempotencyKey: "desk-e27", OccurredAt: "2026-11-27T12:00:00+08:00", AmountMinor: 1000, Currency: "USD", Direction: "expense"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	eSettled, err := a.RecordEntry(ctx, app.WriteRequest{IdempotencyKey: "desk-estl", OccurredAt: "2026-11-27T14:00:00+08:00", AmountMinor: 9900, Currency: "USD", Direction: "expense"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmEntries(ctx, []string{e5.EntryID, e27.EntryID, eSettled.EntryID}, app.WriteRequest{IdempotencyKey: "desk-cfm"}); err != nil {
+		t.Fatal(err)
+	}
+	ref := "cmb-visa"
+	stlRes, err := svc.RecordEntrySettlement(eSettled.EntryID, app.EntrySettlementWriteRequest{
+		EntrySettlementInput: app.EntrySettlementInput{
+			SettlementMode:        "actual_billed",
+			SettlementCurrency:    "CNY",
+			SettlementAmountMinor: 71824,
+			SettlementDate:        "2026-11-27",
+			RateRef:               &ref,
+		},
+	})
+	if err != nil || stlRes.Settlement.SettlementAmountMinor != 71824 {
+		t.Fatalf("RecordEntrySettlement failed: %+v err=%v", stlRes, err)
+	}
+
+	// ConvertCurrentMonth converts e5 at 7.10 (7100), e27 at 7.25 (7250), and uses settled 71824 for eSettled -> 86174.
+	env, err := svc.ConvertCurrentMonth("CNY")
+	if err != nil || env.State != model.StateComplete || env.Data == nil || env.Data.TotalMinor == nil || *env.Data.TotalMinor != 86174 {
+		t.Fatalf("ConvertCurrentMonth = %+v err=%v, want 86174", env, err)
+	}
+}

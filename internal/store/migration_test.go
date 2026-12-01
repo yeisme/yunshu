@@ -480,10 +480,8 @@ func TestMigrateV9ToV10InstallsReimbursementTablesAndIndexPlan(t *testing.T) {
 	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='reimbursement_claim'`, 0)
 	before := fingerprint(t, s)
 
-	for range 2 {
-		if err := s.Migrate(ctx); err != nil {
-			t.Fatal(err)
-		}
+	if done, err := s.migrateOne(ctx); err != nil || done {
+		t.Fatalf("v9->v10 migrateOne failed: done=%v err=%v", done, err)
 	}
 	var count, version int
 	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != 10 || version != 10 {
@@ -494,6 +492,80 @@ func TestMigrateV9ToV10InstallsReimbursementTablesAndIndexPlan(t *testing.T) {
 	}
 	assertV10Objects(t, s)
 	assertV10ReimbursementPlan(t, s.db)
+	assertFKClean(t, s.db)
+}
+
+func assertV11Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v11Objects) != 6 {
+		t.Fatalf("parsed %d v11 objects %v, want 6", len(v11Objects), v11Objects)
+	}
+	for _, name := range v11Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v11 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV11SettlementPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	plan := queryPlan(t, db, `
+		SELECT settlement_id FROM entry_settlement
+		WHERE entry_id = ? AND superseded_at IS NULL`,
+		"led_v1",
+	)
+	if !planHas(plan, "uq_entry_settlement_active") && !planHas(plan, "idx_entry_settlement_entry") {
+		t.Fatalf("v11 settlement plan = %q, want uq_entry_settlement_active or idx_entry_settlement_entry", plan)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV11(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV10Objects(t, s)
+	assertV11Objects(t, s)
+	assertV11SettlementPlan(t, s.db)
+}
+
+func TestMigrateV10ToV11InstallsSettlementTableAndIndexPlan(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v10 (v1->2->3->4->5->6->7->8->9->10 = 9 steps).
+	for range 9 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 10 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='entry_settlement'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v11 migration changed ledger rows")
+	}
+	assertV11Objects(t, s)
+	assertV11SettlementPlan(t, s.db)
 	assertFKClean(t, s.db)
 }
 

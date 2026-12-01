@@ -22,7 +22,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 10
+const schemaVersion = 11
+
+//go:embed schema_v11.sql
+var schemaV11 string
+
+//go:embed migration_v11.sql
+var migrationV11 string
 
 //go:embed schema_v10.sql
 var schemaV10 string
@@ -312,10 +318,41 @@ type queryer interface {
 	QueryRow(string, ...any) *sql.Row
 }
 
+// settlementColumns are the active entry_settlement projection appended to every entries() row.
+const settlementColumns = `s.settlement_currency,s.settlement_amount_minor,s.settlement_mode,s.settlement_date,s.effective_rate_num,s.effective_rate_den,s.fx_snapshot_id,s.rate_ref`
+
+// activeSettlementJoin attaches at most one active settlement per entry in the same statement
+// (no N+1). The correlated pick keeps the join one-to-one even if legacy data has several actives.
+func activeSettlementJoin(entryIDExpr string) string {
+	return ` LEFT JOIN entry_settlement s ON s.settlement_id=(SELECT x.settlement_id FROM entry_settlement x WHERE x.entry_id=` + entryIDExpr + ` AND x.superseded_at IS NULL ORDER BY x.created_at DESC,x.rowid DESC LIMIT 1)`
+}
+
+func hasSettlementTable(q queryer) bool {
+	var ok bool
+	if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entry_settlement')`).Scan(&ok); err != nil {
+		return false
+	}
+	return ok
+}
+
 func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
-	query := `SELECT ` + entrySelectColumns + `,m.revision,m.source_refs FROM ledger_entries e LEFT JOIN ledger_entry_metadata m ON m.entry_id=e.entry_id ORDER BY e.occurred_at_epoch_ms,e.entry_id`
+	settled := hasSettlementTable(q)
+	cols := `NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL`
+	join := ``
+	if settled {
+		cols = settlementColumns
+	}
+	query := `SELECT ` + entrySelectColumns + `,m.revision,m.source_refs,` + cols + ` FROM ledger_entries e LEFT JOIN ledger_entry_metadata m ON m.entry_id=e.entry_id`
+	if settled {
+		join = activeSettlementJoin(`e.entry_id`)
+	}
+	query += join + ` ORDER BY e.occurred_at_epoch_ms,e.entry_id`
 	if normalized {
-		query = `SELECT entry.*,m.revision,m.source_refs FROM (` + normalizedEntriesSQL + `) entry LEFT JOIN ledger_entry_metadata m ON m.entry_id=entry.entry_id ORDER BY entry.occurred_at_epoch_ms,entry.entry_id`
+		query = `SELECT entry.*,m.revision,m.source_refs,` + cols + ` FROM (` + normalizedEntriesSQL + `) entry LEFT JOIN ledger_entry_metadata m ON m.entry_id=entry.entry_id`
+		if settled {
+			query += activeSettlementJoin(`entry.entry_id`)
+		}
+		query += ` ORDER BY entry.occurred_at_epoch_ms,entry.entry_id`
 	}
 	rows, err := q.Query(query)
 	if err != nil {
@@ -328,7 +365,10 @@ func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
 		var a, b, c, d, f, g, h, i sql.NullString
 		var revision sql.NullInt64
 		var sourceRefs sql.NullString
-		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i, &e.SourceID, &e.MatchFingerprint, &e.OccurredAtEpochMS, &revision, &sourceRefs); err != nil {
+		var sCur, sMode, sDate, sSnap, sRef sql.NullString
+		var sAmount, sNum, sDen sql.NullInt64
+		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i, &e.SourceID, &e.MatchFingerprint, &e.OccurredAtEpochMS, &revision, &sourceRefs,
+			&sCur, &sAmount, &sMode, &sDate, &sNum, &sDen, &sSnap, &sRef); err != nil {
 			return nil, err
 		}
 		if !revision.Valid || !sourceRefs.Valid {
@@ -341,9 +381,19 @@ func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
 		for _, p := range []struct {
 			dst **string
 			v   sql.NullString
-		}{{&e.CategoryID, a}, {&e.MerchantName, b}, {&e.Note, c}, {&e.PendingReason, d}, {&e.ConfirmedAt, f}, {&e.ExcludedReason, g}, {&e.ImportBatchID, h}, {&e.ExternalRef, i}} {
+		}{{&e.CategoryID, a}, {&e.MerchantName, b}, {&e.Note, c}, {&e.PendingReason, d}, {&e.ConfirmedAt, f}, {&e.ExcludedReason, g}, {&e.ImportBatchID, h}, {&e.ExternalRef, i},
+			{&e.SettlementCurrency, sCur}, {&e.SettlementMode, sMode}, {&e.SettlementDate, sDate}, {&e.FXSnapshotID, sSnap}, {&e.SettlementRateRef, sRef}} {
 			if p.v.Valid {
 				v := p.v.String
+				*p.dst = &v
+			}
+		}
+		for _, p := range []struct {
+			dst **int64
+			v   sql.NullInt64
+		}{{&e.SettlementAmountMinor, sAmount}, {&e.EffectiveRateNum, sNum}, {&e.EffectiveRateDen, sDen}} {
+			if p.v.Valid {
+				v := p.v.Int64
 				*p.dst = &v
 			}
 		}

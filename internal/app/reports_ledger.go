@@ -18,9 +18,15 @@ func (a *App) loadEntriesWindowTx(ctx context.Context, tx *sql.Tx, fromDate, toD
 		       e.account_id, e.category_id, e.merchant_name, e.note, e.status,
 		       e.pending_reason, e.confirmed_at, e.excluded_reason,
 		       e.dedupe_key, e.import_batch_id, e.lineage_id, e.external_ref, e.source_id,
-		       m.revision, m.source_refs, m.voided_at, m.void_reason, m.updated_at
+		       m.revision, m.source_refs, m.voided_at, m.void_reason, m.updated_at,
+		       s.settlement_currency, s.settlement_amount_minor, s.settlement_mode, s.settlement_date,
+		       s.effective_rate_num, s.effective_rate_den, s.fx_snapshot_id, s.rate_ref
 		FROM ledger_entries e
 		JOIN ledger_entry_metadata m USING(entry_id)
+		LEFT JOIN entry_settlement s ON s.settlement_id = (
+			SELECT x.settlement_id FROM entry_settlement x
+			WHERE x.entry_id = e.entry_id AND x.superseded_at IS NULL
+			ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)
 		WHERE e.business_date >= ? AND e.business_date <= ?
 		ORDER BY e.occurred_at_epoch_ms DESC, e.entry_id DESC`, fromDate, toDate)
 	if err != nil {
@@ -32,6 +38,8 @@ func (a *App) loadEntriesWindowTx(ctx context.Context, tx *sql.Tx, fromDate, toD
 		var s EntrySnapshot
 		var cat, merchant, note, pendingReason, confirmedAt, excludedReason, importBatch, externalRef sql.NullString
 		var voidedAt, voidReason, updatedAt sql.NullString
+		var sCur, sMode, sDate, sSnap, sRef sql.NullString
+		var sAmount, sNum, sDen sql.NullInt64
 		var refsRaw string
 		if err := rows.Scan(
 			&s.EntryID, &s.OccurredAt, &s.BusinessDate, &s.AmountMinor, &s.Currency, &s.Direction,
@@ -39,9 +47,18 @@ func (a *App) loadEntriesWindowTx(ctx context.Context, tx *sql.Tx, fromDate, toD
 			&pendingReason, &confirmedAt, &excludedReason,
 			&s.DedupeKey, &importBatch, &s.LineageID, &externalRef, &s.SourceID,
 			&s.Revision, &refsRaw, &voidedAt, &voidReason, &updatedAt,
+			&sCur, &sAmount, &sMode, &sDate, &sNum, &sDen, &sSnap, &sRef,
 		); err != nil {
 			return nil, err
 		}
+		assignNullStr(&s.SettlementCurrency, sCur)
+		assignNullStr(&s.SettlementMode, sMode)
+		assignNullStr(&s.SettlementDate, sDate)
+		assignNullStr(&s.FXSnapshotID, sSnap)
+		assignNullStr(&s.SettlementRateRef, sRef)
+		assignNullInt(&s.SettlementAmountMinor, sAmount)
+		assignNullInt(&s.EffectiveRateNum, sNum)
+		assignNullInt(&s.EffectiveRateDen, sDen)
 		assignNull := func(dst **string, ns sql.NullString) {
 			if ns.Valid {
 				v := ns.String
@@ -68,6 +85,20 @@ func (a *App) loadEntriesWindowTx(ctx context.Context, tx *sql.Tx, fromDate, toD
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+func assignNullStr(dst **string, ns sql.NullString) {
+	if ns.Valid {
+		v := ns.String
+		*dst = &v
+	}
+}
+
+func assignNullInt(dst **int64, ni sql.NullInt64) {
+	if ni.Valid {
+		v := ni.Int64
+		*dst = &v
+	}
 }
 
 func occurredAfterAsOf(occurredAt string, asOf time.Time) bool {
@@ -130,10 +161,11 @@ func (a *App) buildDailyCheckReportLegacy(ctx context.Context, snap *ReportSnaps
 				continue
 			}
 			if e.Status == "confirmed" && (e.Direction == "expense" || e.Direction == "refund") {
-				if e.Currency != "CNY" {
+				effMinor, ok := e.EffectiveMinorIn("CNY")
+				if !ok {
 					return NewError(CodeCurrencyMixed, false, fmt.Sprintf("账期包含非 CNY 币种 %s，禁止隐式混币种合计", e.Currency))
 				}
-				delta := e.AmountMinor
+				delta := effMinor
 				if e.Direction == "refund" {
 					delta = -delta
 				}
@@ -149,10 +181,11 @@ func (a *App) buildDailyCheckReportLegacy(ctx context.Context, snap *ReportSnaps
 					snap.Refs = append(snap.Refs, e.EntryID)
 				}
 			} else if e.Status == "confirmed" && e.Direction == "income" && e.BusinessDate == snap.Period {
-				if e.Currency != "CNY" {
+				effMinor, ok := e.EffectiveMinorIn("CNY")
+				if !ok {
 					return NewError(CodeCurrencyMixed, false, fmt.Sprintf("账期包含非 CNY 币种 %s，禁止隐式混币种合计", e.Currency))
 				}
-				if dayInc, err = checkedAddInt64(dayInc, e.AmountMinor); err != nil {
+				if dayInc, err = checkedAddInt64(dayInc, effMinor); err != nil {
 					return err
 				}
 				snap.Refs = append(snap.Refs, e.EntryID)
@@ -267,11 +300,12 @@ func (a *App) buildMonthlyReviewReportLegacy(ctx context.Context, snap *ReportSn
 			}
 			switch e.Status {
 			case "confirmed":
-				if e.Currency != "CNY" && (e.Direction == "expense" || e.Direction == "refund" || e.Direction == "income") {
+				effMinor, effOK := e.EffectiveMinorIn("CNY")
+				if !effOK && (e.Direction == "expense" || e.Direction == "refund" || e.Direction == "income") {
 					return NewError(CodeCurrencyMixed, false, fmt.Sprintf("月度账期 %s 包含非 CNY 币种 %s，禁止隐式混币种合计", snap.Period, e.Currency))
 				}
 				if e.Direction == "expense" || e.Direction == "refund" {
-					delta := e.AmountMinor
+					delta := effMinor
 					if e.Direction == "refund" {
 						delta = -delta
 					}
@@ -309,7 +343,7 @@ func (a *App) buildMonthlyReviewReportLegacy(ctx context.Context, snap *ReportSn
 					}
 					mt.EntryCount++
 				} else if e.Direction == "income" {
-					if incTotal, err = checkedAddInt64(incTotal, e.AmountMinor); err != nil {
+					if incTotal, err = checkedAddInt64(incTotal, effMinor); err != nil {
 						return err
 					}
 					snap.Refs = append(snap.Refs, e.EntryID)
@@ -391,7 +425,16 @@ type reportConversionItem struct {
 func (a *App) convertReportItems(ctx context.Context, snap *ReportSnapshot, items []reportConversionItem, reportingCurrency string) (map[string]int64, bool, error) {
 	inputs := make([]model.FXConversionInput, 0, len(items))
 	for _, item := range items {
-		inputs = append(inputs, model.FXConversionInput{Ref: item.entry.EntryID, AmountMinor: item.amountMinor, Currency: item.entry.Currency})
+		in := model.FXConversionInput{Ref: item.entry.EntryID, AmountMinor: item.amountMinor, Currency: item.entry.Currency, BusinessDate: item.entry.BusinessDate}
+		// An active settlement in the reporting currency is authoritative (no re-conversion).
+		if eff, ok := item.entry.EffectiveMinorIn(reportingCurrency); ok && item.entry.Currency != reportingCurrency {
+			sign := int64(1)
+			if item.amountMinor < 0 {
+				sign = -1
+			}
+			in.AmountMinor, in.Currency, in.BusinessDate = sign*eff, reportingCurrency, ""
+		}
+		inputs = append(inputs, in)
 	}
 	conversion, err := a.ConvertAmounts(ctx, FXConvertRequest{
 		AsOf:              snap.AsOf.Format(time.RFC3339Nano),
