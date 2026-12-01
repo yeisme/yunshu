@@ -1,4 +1,4 @@
-import { useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   Ban,
   BellRing,
@@ -65,6 +65,8 @@ import {
   useSubscriptionSnapshots,
 } from "@/components/yunshu/subscription";
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
+import { EVENT_OPEN_CREATE_SUB } from "@/components/yunshu/FloatingQuickDock";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 
@@ -470,6 +472,16 @@ export default function SubsPage() {
   const [actionDialog, setActionDialog] = useState<{ action: "pause" | "cancel"; sub: SubscriptionSnapshot } | null>(null);
   const [liveMsg, setLiveMsg] = useState("");
 
+  useEffect(() => {
+    const onOpenCreate = () => {
+      setFormMode("create");
+      setEditingSub(null);
+      setFormOpen(true);
+    };
+    window.addEventListener(EVENT_OPEN_CREATE_SUB, onOpenCreate);
+    return () => window.removeEventListener(EVENT_OPEN_CREATE_SUB, onOpenCreate);
+  }, []);
+
   const demo = info?.dataset === "demo";
   const asOf = entries.data?.meta.as_of.slice(0, 10) ?? info?.as_of.slice(0, 10) ?? "";
   const earliest = today.data?.data.source_coverage.sources.map((s) => s.coverage_start).filter((d): d is string => !!d).sort()[0] ?? null;
@@ -532,6 +544,22 @@ export default function SubsPage() {
     today.reload();
     persisted.reload();
   };
+
+  const hasSubsContent = Boolean(
+    entries.data && derived && !(entries.data.rows.length === 0 && mergedSubs.length === 0),
+  );
+  const subsAnchors = useMemo<readonly PageAnchorItem[]>(
+    () =>
+      hasSubsContent
+        ? [
+            { id: "subs-overview", label: "订阅概览", icon: CalendarClock },
+            { id: "subs-lifecycle", label: "周期日历", icon: ChartGantt },
+            { id: "subs-all", label: "全部订阅", icon: ListChecks },
+          ]
+        : [],
+    [hasSubsContent],
+  );
+  usePageAnchors(subsAnchors, "subs");
 
   if (entries.loading && !entries.data) {
     return (
@@ -713,7 +741,7 @@ export default function SubsPage() {
       </div>
 
       {/* 首屏顶部：左侧 2×2 发丝线 KPI 容器（p-4），右侧置顶「这几天要你决定的」 */}
-      <div className="grid items-stretch gap-4 lg:grid-cols-[minmax(0,1.22fr)_minmax(0,1fr)]" data-testid="subs-top-hero">
+      <div id="subs-overview" className="grid scroll-mt-28 items-stretch gap-4 lg:grid-cols-[minmax(0,1.22fr)_minmax(0,1fr)] max-md:scroll-mt-24" data-testid="subs-top-hero">
         <KpiStrip columns={2} data-testid="subs-kpi-grid">
           {compactKpis.map((k, idx) => {
             const Icon = k.icon;
@@ -830,6 +858,7 @@ export default function SubsPage() {
       )}
 
       <Section
+        anchorId="subs-lifecycle"
         size="sm"
         title={
           isMobile ? (
@@ -975,7 +1004,7 @@ export default function SubsPage() {
           )}
         </section>
 
-        <section className="flex flex-col gap-4 p-6 max-md:p-4">
+        <section id="subs-all" className="flex scroll-mt-28 flex-col gap-4 p-6 max-md:scroll-mt-24 max-md:p-4">
           <div className="flex min-w-0 flex-col gap-1">
             <h2 className="flex items-center gap-2 text-base font-semibold">
               <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />

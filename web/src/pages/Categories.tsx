@@ -31,24 +31,28 @@ import {
 import {
   CATEGORY_RANGE_OPTIONS,
   deriveCategoryAnalyticsSuite,
-  UNCATEGORIZED_ID,
   type CategoryDirectionFilter,
   type CategoryMonthPoint,
   type CategoryRangeKey,
   type WeekdayHeatmapCell,
   type WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
-import { money, moneyCompact, percent } from "@/lib/format";
+import { money, percent, moneyCompact } from "@/lib/format";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { Section } from "@/components/yunshu/Section";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
-import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
+import { LoadError } from "@/components/yunshu/EmptyState";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { CashFlowSankeyChart } from "@/components/yunshu/charts/CashFlowSankeyChart";
+import { WeekdayCellDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
+import { MonthCategoryDetailPanel } from "@/components/yunshu/sidebar/MonthCategoryDetailPanel";
 import {
   EntryDetailDrawer,
   EntryFormDialog,
@@ -69,7 +73,6 @@ import {
   CategoryStabilityChart,
   CategoryStructureChart,
   CategoryWeekdayHeatmap,
-  WeekdayCellDrillList,
   type StructureViewMode,
   type TrendViewMode,
 } from "@/components/yunshu/category";
@@ -135,13 +138,30 @@ export default function CategoriesPage() {
     setCreateCatOpen(true);
   };
 
+  const [monthSheetKey, setMonthSheetKey] = useState<string | null>(null);
   const [customSheet, setCustomSheet] = useState<{
     title: string;
     subtitle: string;
+    headerLeading?: ReactNode;
     body: ReactNode;
     evidenceSummary?: string;
     evidence?: ReactNode;
   } | null>(null);
+
+  const pageAnchors = useMemo<readonly PageAnchorItem[]>(
+    () =>
+      activeTab === "analytics"
+        ? [
+            { id: "cat-overview", label: "总览", icon: Wallet },
+            { id: "cat-structure", label: "分类构成", icon: PieChart },
+            { id: "cat-trend", label: "近月变化", icon: BarChart3 },
+            { id: "cat-heatmap", label: "星期热力", icon: CalendarDays },
+            { id: "cat-flow", label: "资金流向", icon: Layers },
+          ]
+        : [],
+    [activeTab],
+  );
+  usePageAnchors(pageAnchors, `categories-${activeTab}`);
 
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -223,73 +243,31 @@ export default function CategoriesPage() {
   };
 
   const openMonthSheet = (month: CategoryMonthPoint) => {
-    const entries = Object.entries(month.byCategory)
-      .filter(([, amt]) => amt > 0)
-      .sort((a, b) => b[1] - a[1]);
-    const catNameMap = new Map(categories.map((c) => [c.category_id, c.name]));
-
-    setCustomSheet({
-      title: `${month.month} 分类构成`,
-      subtitle: month.covered
-        ? `${month.entryCount} 笔已确认 · 合计 ${money(month.totalMinor, suite.currency)}`
-        : "该月无来源覆盖（无数据，非 0）",
-      evidenceSummary: month.covered ? "口径核验 · 来源覆盖完整" : "口径核验 · 该月存在覆盖缺口",
-      evidence: (
-        <p className="text-xs text-muted-foreground">
-          {month.covered
-            ? `按 ${month.month} 业务日汇总已确认${direction === "expense" ? "支出" : "收入"}；待确认与作废不计入。`
-            : `账单来源未覆盖 ${month.month}，图表以斜线纹理标示缺口，不按 0 参与趋势或月均计算。`}
-        </p>
-      ),
-      body: !month.covered ? (
-        <EmptyState
-          variant="no_data"
-          layout="compact"
-          title="该月无来源覆盖 · 非零支出"
-          description="请前往设置或账本导入该月份账单 CSV 以补齐覆盖区间。"
-        />
-      ) : entries.length === 0 ? (
-        <EmptyState
-          variant="zero"
-          layout="compact"
-          title="该月无已确认记录"
-          description="来源已覆盖该月，区间内无已确认记录（真 0）。"
-        />
-      ) : (
-        <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-          {entries.map(([cid, amt]) => {
-            const name = cid === UNCATEGORIZED_ID ? "未归类" : (catNameMap.get(cid) ?? cid);
-            const share = month.totalMinor && month.totalMinor > 0 ? amt / month.totalMinor : 0;
-            return (
-              <li key={cid}>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setCustomSheet(null);
-                    setDrillCategoryId(cid);
-                  }}
-                  className="flex min-h-11 w-full items-center justify-between gap-3 px-3.5 py-2 text-left transition-colors hover:bg-muted/50"
-                >
-                  <span className="truncate text-sm font-medium text-foreground">{name}</span>
-                  <span className="num flex shrink-0 items-baseline gap-2">
-                    <span className="text-sm font-medium text-foreground">
-                      {money(amt, suite.currency)}
-                    </span>
-                    <span className="text-xs text-muted-foreground">{percent(share, 1)}</span>
-                  </span>
-                </button>
-              </li>
-            );
-          })}
-        </ul>
-      ),
-    });
+    setCustomSheet(null);
+    setMonthSheetKey(month.month);
   };
 
+  const coveredMonths = useMemo(
+    () => suite.monthlyTrend.months.filter((m) => m.covered),
+    [suite.monthlyTrend.months],
+  );
+  const activeMonthPoint = useMemo(
+    () =>
+      monthSheetKey
+        ? (suite.monthlyTrend.months.find((m) => m.month === monthSheetKey) ?? null)
+        : null,
+    [monthSheetKey, suite.monthlyTrend.months],
+  );
+  const activeCoveredIdx = activeMonthPoint
+    ? coveredMonths.findIndex((m) => m.month === activeMonthPoint.month)
+    : -1;
+
   const openHeatmapCellSheet = (row: WeekdayHeatmapRow, cell: WeekdayHeatmapCell) => {
+    setMonthSheetKey(null);
     setCustomSheet({
       title: `${row.name} · ${cell.weekdayLabel}`,
       subtitle: `${suite.rangeLabel} · ${cell.count} 笔已确认`,
+      headerLeading: <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="md" />,
       evidenceSummary: `星期分布下钻 · 占「${row.name}」${percent(cell.rowRatio, 1)}`,
       evidence: (
         <p className="text-xs text-muted-foreground">
@@ -297,9 +275,10 @@ export default function CategoriesPage() {
         </p>
       ),
       body: (
-        <WeekdayCellDrillList
+        <WeekdayCellDetailPanel
           row={row}
           cell={cell}
+          weekdayTotalMinor={suite.weekdayHeatmap.weekdayTotals[cell.weekdayIndex] ?? null}
           currency={suite.currency}
           onSelectEntry={(entry) => {
             setCustomSheet(null);
@@ -493,7 +472,8 @@ export default function CategoriesPage() {
           className="flex flex-col gap-4"
         >
           {/* 顶部 4 格发丝线 KPI 条 */}
-          <KpiStrip columns={4} data-testid="category-kpi-strip">
+          <div id="cat-overview" className="scroll-mt-28 max-md:scroll-mt-24">
+            <KpiStrip columns={4} data-testid="category-kpi-strip">
             <KpiCell
               className="border-b sm:border-r xl:border-b-0"
               label={direction === "expense" ? "区间已确认支出" : "区间已确认收入"}
@@ -602,10 +582,12 @@ export default function CategoriesPage() {
               }
             />
           </KpiStrip>
+          </div>
 
           {/* 第一排双图（3:2）：结构 4 视图（排行条/增减归因/树图/环形） + 帕累托集中度 */}
           <div className="grid gap-4 xl:grid-cols-5">
             <Section
+              anchorId="cat-structure"
               className="xl:col-span-3"
               title="分类构成与同期对比"
               icon={PieChart}
@@ -657,6 +639,7 @@ export default function CategoriesPage() {
           {/* 第二排通栏（独立 div 包裹防止卡片墙）：多月分类演变趋势（4 模式） */}
           <div className="grid gap-4">
             <Section
+              anchorId="cat-trend"
               title="近几个月分类变化"
               icon={BarChart3}
               description="查看各月金额堆叠、占比变化、多类走势与月度矩阵，未覆盖月份留白不补 0"
@@ -696,6 +679,7 @@ export default function CategoriesPage() {
           {/* 第三排双图（1:1）：星期热力矩阵 + 频次×均价四象限散点 */}
           <div className="grid gap-4 xl:grid-cols-2">
             <Section
+              anchorId="cat-heatmap"
               title="分类 × 星期消费热力"
               icon={CalendarDays}
               description="默认按每类行内峰值着色识别周内节奏，可切全局金额视角；点按有数格查明细"
@@ -751,6 +735,7 @@ export default function CategoriesPage() {
           {/* 第四排通栏（独立 div 包裹防止卡片墙）：资金流向桑基图 */}
           <div className="grid gap-4">
             <Section
+              anchorId="cat-flow"
               title="资金流向（来源 → 账户 → 支出分类）"
               icon={Layers}
               description="仅汇总已确认账目流向；当所选区间无收入记录时，诚实展示「账户 → 支出分类」去向，不编造收入"
@@ -841,10 +826,72 @@ export default function CategoriesPage() {
         onEditCategory={(cat) => setEditCatTarget(cat)}
       />
 
-      {/* 月度 / 星期单元格下钻侧边栏 */}
+      {/* 月度分类构成旗舰下钻 / 星期单元格下钻侧边栏 */}
+      <ChartDetailSheet
+        open={activeMonthPoint != null}
+        onClose={() => setMonthSheetKey(null)}
+        size="md"
+        headerLeading={<YunshuIcon icon={CalendarDays} tone="accent" size="md" decorative />}
+        title={activeMonthPoint ? `${activeMonthPoint.month} 分类构成` : ""}
+        subtitle={
+          activeMonthPoint
+            ? activeMonthPoint.covered
+              ? `${activeMonthPoint.entryCount} 笔已确认 · 合计 ${money(activeMonthPoint.totalMinor, suite.currency)}`
+              : "该月无来源覆盖（无数据，非 0）"
+            : undefined
+        }
+        evidenceSummary={
+          activeMonthPoint?.covered ? "口径核验 · 来源覆盖完整" : "口径核验 · 该月存在覆盖缺口"
+        }
+        evidence={
+          activeMonthPoint ? (
+            <p className="text-xs text-muted-foreground">
+              {activeMonthPoint.covered
+                ? `按 ${activeMonthPoint.month} 业务日汇总已确认${direction === "expense" ? "支出" : "收入"}；待确认与作废不计入。`
+                : `账单来源未覆盖 ${activeMonthPoint.month}，图表以斜线纹理标示缺口，不按 0 参与趋势或月均计算。`}
+            </p>
+          ) : undefined
+        }
+        navigation={
+          coveredMonths.length > 1 && activeCoveredIdx >= 0
+            ? {
+                index: activeCoveredIdx,
+                total: coveredMonths.length,
+                prevLabel: "上一月",
+                nextLabel: "下一月",
+                onPrev: () => {
+                  const prev = coveredMonths[Math.max(0, activeCoveredIdx - 1)];
+                  if (prev) setMonthSheetKey(prev.month);
+                },
+                onNext: () => {
+                  const next = coveredMonths[Math.min(coveredMonths.length - 1, activeCoveredIdx + 1)];
+                  if (next) setMonthSheetKey(next.month);
+                },
+              }
+            : undefined
+        }
+      >
+        {activeMonthPoint ? (
+          <MonthCategoryDetailPanel
+            month={activeMonthPoint}
+            months={suite.monthlyTrend.months}
+            allRows={allRows}
+            categories={categories}
+            direction={direction}
+            currency={suite.currency}
+            onSelectCategory={(cid) => {
+              setMonthSheetKey(null);
+              setDrillCategoryId(cid);
+            }}
+            onSelectMonth={(mKey) => setMonthSheetKey(mKey)}
+          />
+        ) : null}
+      </ChartDetailSheet>
+
       <ChartDetailSheet
         open={customSheet != null}
         onClose={() => setCustomSheet(null)}
+        headerLeading={customSheet?.headerLeading}
         title={customSheet?.title ?? ""}
         subtitle={customSheet?.subtitle}
         evidenceSummary={customSheet?.evidenceSummary}
