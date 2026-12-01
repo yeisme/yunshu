@@ -139,6 +139,31 @@ func (cw *captureWriter) Write(p []byte) (int, error) {
 	return cw.ResponseWriter.Write(p)
 }
 
+// lockedBuffer synchronizes concurrent stdout/stderr writes from exec.Cmd
+// pipe-copying goroutines with test reads and resets.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
+
+func (b *lockedBuffer) Reset() {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.buf.Reset()
+}
+
 func launchTestServer(t *testing.T) *inMemoryServer {
 	t.Helper()
 	bin := yunshudBinary(t)
@@ -146,7 +171,7 @@ func launchTestServer(t *testing.T) *inMemoryServer {
 	var (
 		target *url.URL
 		proc   *exec.Cmd
-		outBuf bytes.Buffer
+		outBuf lockedBuffer
 		dbPath string
 	)
 	for attempt := 0; attempt < 3; attempt++ {
@@ -186,7 +211,7 @@ func launchTestServer(t *testing.T) *inMemoryServer {
 			break
 		}
 		_ = cmd.Process.Kill()
-		_, _ = cmd.Process.Wait()
+		_ = cmd.Wait()
 	}
 	if proc == nil || target == nil {
 		t.Fatalf("yunshud did not become ready:\n%s", outBuf.String())
@@ -224,10 +249,12 @@ func launchTestServer(t *testing.T) *inMemoryServer {
 
 	t.Cleanup(func() {
 		srv.ts.Close()
-		_ = proc.Process.Signal(syscall.SIGTERM)
+		if err := proc.Process.Signal(syscall.SIGTERM); err != nil {
+			_ = proc.Process.Kill()
+		}
 		done := make(chan struct{})
 		go func() {
-			_, _ = proc.Process.Wait()
+			_ = proc.Wait()
 			close(done)
 		}()
 		select {
@@ -883,4 +910,23 @@ func minInt(a, b int) int {
 		return a
 	}
 	return b
+}
+
+func TestLockedBufferConcurrent(t *testing.T) {
+	var buf lockedBuffer
+	var wg sync.WaitGroup
+	for g := 0; g < 4; g++ {
+		wg.Add(1)
+		go func(id int) {
+			defer wg.Done()
+			for i := 0; i < 100; i++ {
+				_, _ = fmt.Fprintf(&buf, "g=%d,i=%d\n", id, i)
+				_ = buf.String()
+				if i%25 == 0 {
+					buf.Reset()
+				}
+			}
+		}(g)
+	}
+	wg.Wait()
 }
