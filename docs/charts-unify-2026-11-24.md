@@ -68,7 +68,7 @@
 ## 三、校验命令输出摘要
 
 ```text
-$ cd /Users/yeshugen/workspace/yunshu/web && bun run typecheck && bun run build:web
+$ cd <repo-root>/web && bun run typecheck && bun run build:web
 BUILD_OK
 $ grep -rqE 'onPointSelect' web/src/components/yunshu/charts/ && echo DRILL_API
 DRILL_API

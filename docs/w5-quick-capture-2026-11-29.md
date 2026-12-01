@@ -5,7 +5,7 @@
 
 ## 1. 实现摘要
 
-- **纯确定性离线解析器**（[`internal/importsvc/quickcapture.go`](file:///Users/yeshugen/workspace/yunshu/internal/importsvc/quickcapture.go)）：
+- **纯确定性离线解析器**（[`internal/importsvc/quickcapture.go`](../internal/importsvc/quickcapture.go)）：
   - 零网络调用、零 LLM、零浮点运算、零 `time.Now()` / `time.Local`；全部日期运算基于注入的 `asOf.In(model.Shanghai)`。
   - 先经 `norm.NFKC` 规范化全角数字/符号（如 `１８．５` -> `18.5`、`￥` -> `¥`），按空白及 `,` / `，` / `、` 切分并精确计算 `QuickCaptureToken.Start` / `End` rune 偏移。
   - **日期槽**：支持 `今天` / `昨天` / `前天` / `大前天`、`周X` / `星期X` / `礼拜X`（不晚于今天的最近一天）、`上周X`（含 `上周日`/`上周天`）、`N号`/`N日`、`M月N日`、`YYYY-MM-DD`、`YYYY/MM/DD`；未来日期严格拒绝并返回 `YUNSHU_INVALID_ARGUMENT`。纯日期输入统一生成 `<BusinessDate>T12:00:00.000+08:00` 与 `warnings: ["time_inferred=day"]`。
@@ -15,8 +15,8 @@
 
 ## 2. 黄金向量与测试覆盖
 
-- [`internal/importsvc/testdata/quickcapture/`](file:///Users/yeshugen/workspace/yunshu/internal/importsvc/testdata/quickcapture/) 收录 10 条 RFC-3 黄金向量（`01-yesterday.json` ~ `10-two-amounts.json`）。
-- [`internal/importsvc/quickcapture_test.go`](file:///Users/yeshugen/workspace/yunshu/internal/importsvc/quickcapture_test.go) 覆盖：
+- [`internal/importsvc/testdata/quickcapture/`](../internal/importsvc/testdata/quickcapture/) 收录 10 条 RFC-3 黄金向量（`01-yesterday.json` ~ `10-two-amounts.json`）。
+- [`internal/importsvc/quickcapture_test.go`](../internal/importsvc/quickcapture_test.go) 覆盖：
   - `TestQuickCaptureGoldenVectors`（10/10 子测试）
   - `TestQuickCaptureRulesConflictAndCategoryFallback`（规则唯一命中、冲突降级与精确分类回退）
   - `TestQuickCaptureValidationAndRuneOffsets`（溢出、三位小数精度、缺失、空串、负数及 rune 起止偏移与 `OccurredAt` 验证）

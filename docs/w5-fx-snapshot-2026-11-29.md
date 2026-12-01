@@ -5,15 +5,15 @@
 
 ## 1. 设计与契约实现
 
-1. **纯 `big.Int` 精确整数换算（[`internal/model/fx.go`](file:///Users/yeshugen/workspace/yunshu/internal/model/fx.go)）**：
+1. **纯 `big.Int` 精确整数换算（[`internal/model/fx.go`](../internal/model/fx.go)）**：
    - 零浮点、`time.Now()` 与 `time.Local`；通过 `contracts/money` 与 `contracts/timezone` 契约校验。
    - 收录 ISO 4217 最小单位指数表（`CNY/USD/EUR/GBP/HKD/SGD/AUD/CAD/CHF: 2`、`JPY/KRW: 0`、`KWD/BHD/OMR: 3`）。
    - 实现 `ConvertMinor`：`round_half_away_from_zero(source_minor * rate_num * 10^e_quote / (rate_den * 10^e_base))`，正负对称 `.5` 向远离零方向舍入，超出 `int64` 返回 `YUNSHU_AMOUNT_OVERFLOW`。
-2. **SQLite `schemaVersion = 8` 不可变快照表（[`internal/store/schema_v8.sql`](file:///Users/yeshugen/workspace/yunshu/internal/store/schema_v8.sql)、[`migration_v8.sql`](file:///Users/yeshugen/workspace/yunshu/internal/store/migration_v8.sql)）**：
+2. **SQLite `schemaVersion = 8` 不可变快照表（[`internal/store/schema_v8.sql`](../internal/store/schema_v8.sql)、[`migration_v8.sql`](../internal/store/migration_v8.sql)）**：
    - 新建 `fx_rate_snapshot`（含 `rate_num > 0`、`rate_den > 0`、`stale_after_seconds > 0`、`base_currency <> quote_currency`、`rounding_mode = 'half_away_from_zero'`、`audit_id` 外键）与不可变触发器 `trg_fx_rate_snapshot_no_update` / `trg_fx_rate_snapshot_no_delete`。
    - 新建复合索引 `idx_fx_lookup(base_currency, quote_currency, rate_timestamp_epoch_ms)`，使 `ORDER BY rate_timestamp_epoch_ms DESC, rowid DESC LIMIT 1` 通过反向索引扫描完成且无 `TEMP B-TREE`。
-   - [`internal/store/fx.go`](file:///Users/yeshugen/workspace/yunshu/internal/store/fx.go) 提供 `InsertFXSnapshotTx`、`FindLatestFXSnapshotTx`、`ListFXSnapshotsTx`。
-3. **应用层快照确认与 RFC-4 查找引擎（[`internal/app/fx.go`](file:///Users/yeshugen/workspace/yunshu/internal/app/fx.go)）**：
+   - [`internal/store/fx.go`](../internal/store/fx.go) 提供 `InsertFXSnapshotTx`、`FindLatestFXSnapshotTx`、`ListFXSnapshotsTx`。
+3. **应用层快照确认与 RFC-4 查找引擎（[`internal/app/fx.go`](../internal/app/fx.go)）**：
    - `RecordFXSnapshot`：按注入时钟 `a.now()` 原子写入 `audit_events`（`fx.snapshot_record`）、`fx_rate_snapshot`、`changelog` 与幂等收据。
    - `ConvertAmounts` 严格执行 RFC-4 六条查找原则：
      1. `conversion_as_of > as_of` 返回 `YUNSHU_INVALID_ARGUMENT`；

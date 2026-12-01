@@ -1,7 +1,7 @@
 # Herdr 双 Planner Orchestrator 编排与暗色模式 CI 审计交付记录（2026-11-28）
 
 - **Task ID**: `T-yunshu-herdr-models-ci-dark`
-- **Worktree**: `/Users/yeshugen/workspace/wt-herdr-models-ci-dark`
+- **Worktree**: `<worktree-root>/wt-herdr-models-ci-dark`
 - **Branch**: `wt/herdr-models-ci-dark`
 - **Strict Write Scope**: `tools/herdr/`, `docs/herdr-orchestration.md`, `.github/workflows/ci.yml`, `docs/ci-dark-herdr-2026-11-28.md`
 

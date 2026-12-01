@@ -1,7 +1,7 @@
 # Track C — 前端持久化归类规则工作台交付报告（2026-11-28）
 
 - **任务 ID**：`T-yunshu-fe-rules-workbench`
-- **Worktree / 分支**：`/Users/yeshugen/.herdr/worktrees/yunshu/wt-fe-rules-workbench`（`wt/fe-rules-workbench`）
+- **Worktree / 分支**：`<worktree-root>/wt-fe-rules-workbench`（`wt/fe-rules-workbench`）
 - **写域范围**：仅修改 `web/src/` 与 `docs/fe-rules-workbench-2026-11-28.md`；未修改 `web/src/mygo.ts`、`web/src/lib/mygo-preview.ts` 或任何 Go 后端代码。
 
 ---

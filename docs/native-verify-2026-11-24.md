@@ -4,7 +4,7 @@
 
 - 主仓库 HEAD：`22430975352ffb5aa60ec7b072328c6e503d8dd4`
 - 隔离目录：`/tmp/yunshu-native-verify-1795494278`
-- 隔离副本通过 `git clone /Users/yeshugen/workspace/yunshu ...` 创建，并 checkout 到上述提交。
+- 隔离副本通过 `git clone <repo-root> ...` 创建，并 checkout 到上述提交。
 - 主仓库没有运行 go 或 bun 构建命令。主仓库只写入本目录和 `docs/shots-v50/`。
 
 ## 基线

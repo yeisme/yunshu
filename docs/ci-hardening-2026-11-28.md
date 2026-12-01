@@ -96,7 +96,7 @@ error: expect(received).toBe(expected)
 Expected: 2
 Received: 1
 
-      at <anonymous> (/Users/yeshugen/.herdr/worktrees/yunshu/wt-cicd-hardening/web/src/__gate_neg_probe__.test.ts:5:15)
+      at <anonymous> (<worktree-root>/wt-cicd-hardening/web/src/__gate_neg_probe__.test.ts:5:15)
 (fail) gate negative probe > intentionally fails to verify fe gate blocks pipeline [0.10ms]
 ...
 1 tests failed:
