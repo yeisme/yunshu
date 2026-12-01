@@ -1,9 +1,13 @@
 package importsvc
 
 import (
+	"database/sql"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"testing"
+
+	_ "modernc.org/sqlite"
 
 	"yunshu/internal/store"
 )
@@ -12,7 +16,8 @@ import (
 // direction to the 收/支 column, whose values are Chinese labels. Detection, mapping and
 // drafting must agree end to end, exactly as the import wizard chains them.
 func TestCSVChineseDirection(t *testing.T) {
-	s, err := store.OpenStore(filepath.Join(t.TempDir(), "yunshu.db"))
+	dbPath := filepath.Join(t.TempDir(), "yunshu.db")
+	s, err := store.OpenStore(dbPath)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -22,6 +27,71 @@ func TestCSVChineseDirection(t *testing.T) {
 		}
 	})
 	imp := NewImporter(s)
+	// commitAndVerify is the commit-level regression for the legacy account bug: the
+	// detected template maps raw payment-method labels (零钱, 花呗, "/") to the account
+	// column, but schema_v3 only accepts canonical acct_ ids, so the preview must never
+	// carry a label into AccountID, and the raw label must survive in lineage.
+	commitAndVerify := func(t *testing.T, p ImportPreview, wantLabels ...string) {
+		t.Helper()
+		if len(p.Drafts) == 0 {
+			t.Fatal("no drafts to commit")
+		}
+		for _, d := range p.Drafts {
+			if !strings.HasPrefix(d.Entry.AccountID, "acct_") || len(d.Entry.AccountID) <= len("acct_") {
+				t.Fatalf("draft row %d carries non-canonical account %q", d.Row, d.Entry.AccountID)
+			}
+		}
+		res, err := imp.CommitImport(p)
+		if err != nil {
+			t.Fatalf("CommitImport: %v", err)
+		}
+		if res.Imported != len(p.Drafts) || res.Duplicates != 0 {
+			t.Fatalf("commit = %+v, want imported %d duplicates 0", res, len(p.Drafts))
+		}
+		replay, err := imp.CommitImport(p)
+		if err != nil {
+			t.Fatalf("replay CommitImport: %v", err)
+		}
+		if replay.Imported != 0 || replay.Duplicates != len(p.Drafts) {
+			t.Fatalf("replay = %+v, want imported 0 duplicates %d", replay, len(p.Drafts))
+		}
+		entries, err := s.Entries()
+		if err != nil {
+			t.Fatal(err)
+		}
+		committed := map[string]bool{}
+		for _, id := range res.EntryIDs {
+			committed[id] = true
+		}
+		matched := 0
+		for _, e := range entries {
+			if !committed[e.EntryID] {
+				continue
+			}
+			matched++
+			if !strings.HasPrefix(e.AccountID, "acct_") || len(e.AccountID) <= len("acct_") {
+				t.Fatalf("committed entry %s has non-canonical account %q", e.EntryID, e.AccountID)
+			}
+		}
+		if matched != len(p.Drafts) {
+			t.Fatalf("matched %d committed entries, want %d", matched, len(p.Drafts))
+		}
+		// Raw labels are preserved in lineage_records.raw_row (read through a second handle).
+		db, err := sql.Open("sqlite", dbPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer db.Close()
+		for _, label := range wantLabels {
+			var n int
+			if err := db.QueryRow(`SELECT count(*) FROM lineage_records WHERE source_id=? AND raw_row LIKE ?`, p.SourceID, "%"+label+"%").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n == 0 {
+				t.Fatalf("lineage_records.raw_row lost raw label %q", label)
+			}
+		}
+	}
 	type draft struct {
 		merchant, direction string
 		minor               int64
@@ -92,6 +162,7 @@ func TestCSVChineseDirection(t *testing.T) {
 		if len(pairs) != 1 || pairs[0].Kind != "refund_pair" || pairs[0].Merchant != "美团" || pairs[0].AmountMinor != 3000 {
 			t.Fatalf("pairs = %+v", pairs)
 		}
+		commitAndVerify(t, p, "零钱", "招商银行(1234)")
 	})
 
 	t.Run("alipay", func(t *testing.T) {
@@ -115,7 +186,7 @@ func TestCSVChineseDirection(t *testing.T) {
 			"2026-11-27 10:00:00,转账红包,王五,c***@example.com,转账,收入,3000.00,余额,交易成功,2026112722001400002\t,,,\n" +
 			"2026-11-26 15:00:00,信用借还,花呗,d***@example.com,花呗主动还款-2026年11月账单,不计收支,1000.00,招商银行储蓄卡(1234),还款成功,2026112622001400003\t,,,\n" +
 			"2026-11-25 12:00:00,退款,星巴克,b***@example.com,退款-美式咖啡,不计收支,32.00,花呗,退款成功,2026112522001400004\t,T2026112501\t,,\n"
-		drafts, report, _ := preview(t, raw, "alipay", "收/支")
+		drafts, report, p := preview(t, raw, "alipay", "收/支")
 		want := []draft{
 			{"星巴克", "expense", 3200},
 			{"王五", "income", 300000},
@@ -125,6 +196,20 @@ func TestCSVChineseDirection(t *testing.T) {
 		if len(report) != 0 || !reflect.DeepEqual(drafts, want) {
 			t.Fatalf("drafts = %+v failures = %+v", drafts, report)
 		}
+		commitAndVerify(t, p, "花呗", "余额", "招商银行储蓄卡(1234)")
+	})
+
+	// CMB credit card exports map 卡号末四位 to the account column; the bare digits are not
+	// a canonical account id and must fall back to the default CSV account at commit.
+	t.Run("cmb credit card", func(t *testing.T) {
+		raw := "招商银行信用卡交易记录\n交易日,记账日,交易摘要,人民币金额,卡号末四位\n" +
+			"2026-11-15,2026-11-16,滴滴出行,-45.50,8899\n" +
+			"2026-11-16,2026-11-17,星巴克,-32.00,8899\n"
+		_, report, p := preview(t, raw, "cmb", "")
+		if len(report) != 0 || len(p.Drafts) != 2 {
+			t.Fatalf("cmb drafts = %d failures = %+v", len(p.Drafts), report)
+		}
+		commitAndVerify(t, p, "8899")
 	})
 
 	// Bank templates map no direction column: the sign decides, and the draft stays pending
