@@ -16,6 +16,7 @@ import { DayDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPa
 import {
   EntryDetailDrawer,
   EntryFormDialog,
+  EntrySettlementDialog,
   EntryVoidDialog,
   useMergedEntryRows,
   usePreviewCreatedEntries,
@@ -40,7 +41,12 @@ import { useGo, useWorkspace } from "@/lib/go";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
 import { money, moneyCompact, mmdd, timeHM } from "@/lib/format";
-import { extractMissingCurrencyPairs, formatFxWarning, isTodayCurrencyMixed } from "@/lib/fx";
+import {
+  extractMissingCurrencyPairs,
+  formatFxWarning,
+  hasCnySettlement,
+  isTodayCurrencyMixed,
+} from "@/lib/fx";
 import { deriveTodayOnboarding } from "@/lib/onboarding";
 import { formatDailyAmount, formatKpiAmount, isBusinessDateCovered } from "@/lib/today-zero";
 import { paceVerdict, pendingSummary, type PaceTone, type PaceVerdict } from "@/lib/today-pace";
@@ -137,19 +143,27 @@ function MultiCurrencyTodayCard({
   envelope,
   loading,
   error,
+  allEntries,
   onRetry,
   onOpenRecordDialog,
+  onSettleEntry,
 }: {
   envelope: EnvelopeFXConversionReport | null;
   loading: boolean;
   error: Error | null;
+  allEntries: EntryRow[];
   onRetry: () => void;
   onOpenRecordDialog: (baseCurrency?: string, quoteCurrency?: string) => void;
+  onSettleEntry: (row: EntryRow) => void;
 }) {
   const report = envelope?.data ?? null;
   const missingPairs = useMemo(() => extractMissingCurrencyPairs(report), [report]);
   const primaryMissing = missingPairs[0];
   const reportingCurrency = report?.reporting_currency || "CNY";
+  const entryById = useMemo(
+    () => new Map(allEntries.map((r) => [r.entry_id, r])),
+    [allEntries],
+  );
   const statusLabel =
     report?.state === "complete"
       ? "已全部折算"
@@ -187,7 +201,7 @@ function MultiCurrencyTodayCard({
             )}
           </div>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            原账目币种与原始金额保持不变；以下仅按已确认汇率快照折算为 {reportingCurrency} 展示。
+            原账目币种与原始金额保持不变；可录入当日汇率快照统一折算，或点击未折算条目单独补录人民币实付结算。
           </p>
         </div>
 
@@ -267,32 +281,61 @@ function MultiCurrencyTodayCard({
           {report.items.length > 0 && (
             <div className="max-h-52 overflow-y-auto rounded-lg border border-border bg-background/60">
               <ul className="divide-y divide-border text-xs" data-testid="today-fx-items">
-                {report.items.map((item, idx) => (
-                  <li key={`${item.ref ?? "fx"}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
-                    <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-1.5">
-                        <span className="num font-medium text-foreground">
-                          <MoneyCell minor={item.source_minor} currency={item.source_currency} />
-                        </span>
-                        <span className="text-muted-foreground">→</span>
-                        {item.converted && item.target_minor != null ? (
+                {report.items.map((item, idx) => {
+                  const matchedEntry = item.ref ? entryById.get(item.ref) : undefined;
+                  const canSettle = Boolean(matchedEntry && matchedEntry.status !== "voided" && !item.converted);
+                  return (
+                    <li key={`${item.ref ?? "fx"}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
                           <span className="num font-medium text-foreground">
-                            <MoneyCell minor={item.target_minor} currency={item.target_currency} />
+                            <MoneyCell minor={item.source_minor} currency={item.source_currency} />
                           </span>
-                        ) : (
-                          <span className="text-warning">
-                            {item.warning ? formatFxWarning(item.warning) : "未折算"}
-                          </span>
+                          <span className="text-muted-foreground">→</span>
+                          {item.converted && item.target_minor != null ? (
+                            <span className="num font-medium text-foreground">
+                              <MoneyCell minor={item.target_minor} currency={item.target_currency} />
+                            </span>
+                          ) : (
+                            <span className="text-warning">
+                              {item.warning ? formatFxWarning(item.warning) : "未折算"}
+                            </span>
+                          )}
+                        </div>
+                        {(item.ref || item.snapshot_id || item.rate_ref) && (
+                          <p className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                            {[
+                              matchedEntry?.merchant_name || item.ref,
+                              item.rate_ref,
+                              item.snapshot_id,
+                            ]
+                              .filter(Boolean)
+                              .join(" · ")}
+                          </p>
                         )}
                       </div>
-                      {(item.ref || item.snapshot_id || item.rate_ref) && (
-                        <p className="num mt-0.5 truncate text-[11px] text-muted-foreground">
-                          {[item.ref, item.rate_ref, item.snapshot_id].filter(Boolean).join(" · ")}
-                        </p>
-                      )}
-                    </div>
-                  </li>
-                ))}
+                      {canSettle && matchedEntry ? (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          data-testid={`today-fx-settle-${matchedEntry.entry_id}`}
+                          onClick={() => onSettleEntry(matchedEntry)}
+                        >
+                          补录结算
+                        </Button>
+                      ) : !item.converted && item.source_currency !== reportingCurrency ? (
+                        <a
+                          href="#/ledger"
+                          className="inline-flex shrink-0 items-center gap-0.5 text-[11px] font-medium text-foreground hover:underline"
+                        >
+                          去账本结算
+                          <ChevronRight className="size-3" aria-hidden="true" />
+                        </a>
+                      ) : null}
+                    </li>
+                  );
+                })}
               </ul>
             </div>
           )}
@@ -301,13 +344,22 @@ function MultiCurrencyTodayCard({
             <span className="num truncate">
               {report.refs.length > 0 ? `引用快照：${report.refs.join(" · ")}` : "尚未引用外部汇率快照"}
             </span>
-            <a
-              href="#/settings"
-              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              前往设置管理快照
-              <ChevronRight className="size-3" aria-hidden="true" />
-            </a>
+            <div className="flex shrink-0 items-center gap-3">
+              <a
+                href="#/ledger"
+                className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                去账本按笔结算
+                <ChevronRight className="size-3" aria-hidden="true" />
+              </a>
+              <a
+                href="#/settings"
+                className="inline-flex items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+              >
+                前往设置管理快照
+                <ChevronRight className="size-3" aria-hidden="true" />
+              </a>
+            </div>
           </div>
         </>
       ) : null}
@@ -986,8 +1038,8 @@ function PendingQueuePanel({
               {/* 与「最近账目」同序：状态在前、金额贴右缘，两列金额共用一条右对齐线 */}
               <StatusBadge status="pending" reason={item.pending_reason} compact />
               <MoneyCell
-                minor={item.amount_minor}
-                currency={item.currency}
+                minor={hasCnySettlement(item) ? item.settlement_amount_minor! : item.amount_minor}
+                currency={hasCnySettlement(item) ? "CNY" : item.currency}
                 direction={item.direction as "expense" | "income" | "refund" | "transfer"}
                 muted
                 className="min-w-20 text-sm tabular-nums"
@@ -1056,8 +1108,8 @@ function RecentEntries({
                 <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} compact />
               )}
               <MoneyCell
-                minor={row.amount_minor}
-                currency={row.currency}
+                minor={hasCnySettlement(row) ? row.settlement_amount_minor! : row.amount_minor}
+                currency={hasCnySettlement(row) ? "CNY" : row.currency}
                 direction={row.direction as "expense" | "income" | "refund" | "transfer"}
                 muted={row.status === "pending" || row.status === "voided"}
                 struck={row.status === "excluded" || row.status === "voided"}
@@ -1149,6 +1201,7 @@ export default function TodayPage() {
   const [inspectTarget, setInspectTarget] = useState<EntryRow | null>(null);
   const [editTarget, setEditTarget] = useState<EntryRow | null>(null);
   const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
+  const [settleTarget, setSettleTarget] = useState<EntryRow | null>(null);
   const [createFeedback, setCreateFeedback] = useState("");
   const [detail, setDetail] = useState<{
     title: string;
@@ -1169,6 +1222,7 @@ export default function TodayPage() {
     setCreateFeedback(summary);
     today.reload();
     entries.reload();
+    setFxReloadTick((n) => n + 1);
   };
 
   const screen = today.data;
@@ -1381,6 +1435,7 @@ export default function TodayPage() {
           envelope={fxReport}
           loading={fxLoading}
           error={fxError}
+          allEntries={allEntries}
           onRetry={() => {
             today.reload();
             setFxReloadTick((n) => n + 1);
@@ -1389,6 +1444,7 @@ export default function TodayPage() {
             setFxDialogPair({ base, quote });
             setFxDialogOpen(true);
           }}
+          onSettleEntry={(row) => setSettleTarget(row)}
         />
       ) : (
         <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
@@ -1516,6 +1572,18 @@ export default function TodayPage() {
         initialBaseCurrency={fxDialogPair.base}
         initialQuoteCurrency={fxDialogPair.quote}
         onSuccess={(_res, summary) => {
+          setCreateFeedback(summary);
+          today.reload();
+          entries.reload();
+          setFxReloadTick((n) => n + 1);
+        }}
+      />
+      <EntrySettlementDialog
+        open={settleTarget != null}
+        entry={settleTarget}
+        allRows={allEntries}
+        onClose={() => setSettleTarget(null)}
+        onSettled={(_res, summary) => {
           setCreateFeedback(summary);
           today.reload();
           entries.reload();

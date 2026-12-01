@@ -33,7 +33,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
-import { useAccounts } from "@/components/yunshu/account/account-service";
+import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import {
   CURRENCY_OPTIONS,
   extractDateOnly,
@@ -110,7 +110,7 @@ export function SubscriptionFormDialog({
   onRefreshRequested,
 }: SubscriptionFormDialogProps) {
   const { info, version } = useWorkspace();
-  const { activeAccounts, items: allAccounts } = useAccounts(info?.dataset, version);
+  const { items: allAccounts } = useAccounts(info?.dataset, version);
   const idPrefix = useId();
   const merchantInputRef = useRef<HTMLInputElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -725,9 +725,18 @@ export function SubscriptionFormDialog({
                 <label htmlFor={acctId} className="text-xs font-medium text-foreground">
                   扣费账户（可选）
                 </label>
-                <Select
+                <AccountSelect
+                  id={acctId}
                   value={accountValue}
+                  accounts={allAccounts}
+                  noneValue={NO_ACCOUNT_VALUE}
+                  noneLabel="不指定账户"
+                  placeholder="不指定账户"
                   disabled={busy}
+                  portal={false}
+                  aria-invalid={Boolean(fieldErrors.accountId)}
+                  aria-describedby={fieldErrors.accountId ? acctErrId : undefined}
+                  data-testid="sub-account-select"
                   onValueChange={(v) => {
                     setAccountValue(v);
                     resetIdempotency();
@@ -735,26 +744,7 @@ export function SubscriptionFormDialog({
                       setFieldErrors((p) => ({ ...p, accountId: undefined, general: undefined }));
                     }
                   }}
-                >
-                  <SelectTrigger
-                    id={acctId}
-                    size="sm"
-                    aria-invalid={Boolean(fieldErrors.accountId)}
-                    aria-describedby={fieldErrors.accountId ? acctErrId : undefined}
-                    data-testid="sub-account-select"
-                    className={cn("h-9 w-full text-sm max-sm:data-[size=sm]:h-11", fieldErrors.accountId && "border-negative")}
-                  >
-                    <SelectValue placeholder="不指定账户" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value={NO_ACCOUNT_VALUE}>不指定账户</SelectItem>
-                    {activeAccounts.map((a) => (
-                      <SelectItem key={a.account_id} value={a.account_id}>
-                        {a.name}（{a.currency}）
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                />
                 {fieldErrors.accountId && (
                   <p id={acctErrId} role="alert" data-testid="sub-account-error" className="text-xs text-negative">
                     {fieldErrors.accountId}

@@ -3,6 +3,7 @@ import {
   AlertCircle,
   ArrowDownLeft,
   ArrowLeftRight,
+  ArrowRightLeft,
   ArrowUpRight,
   Ban,
   CalendarDays,
@@ -21,7 +22,12 @@ import {
   Wallet,
   type LucideIcon,
 } from "lucide-react";
-import type { EntryRow, WriteResult } from "@/mygo";
+import type {
+  EntryRow,
+  EntrySettlement,
+  EntrySettlementWriteResult,
+  WriteResult,
+} from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { recognizeBrand } from "@/lib/brands";
 import {
@@ -29,6 +35,14 @@ import {
   useCategories,
 } from "@/lib/categories";
 import { mmdd, money, moneyCompact, PENDING_REASON, percent, timeHM } from "@/lib/format";
+import {
+  computeEffectiveRateLabel,
+  formatCurrencyAmount,
+  formatRate,
+  formatRationalRounded,
+  hasCnySettlement,
+  settlementModeLabel,
+} from "@/lib/fx";
 import { deriveEntryAnalytics } from "@/lib/derive/entry-analytics";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -55,10 +69,12 @@ import {
   directionLabel,
   generateIdempotencyKey,
   getPreviewEntryMeta,
+  listEntrySettlements,
   parseEntryApiError,
   UNCATEGORIZED_VALUE,
   updateEntry,
 } from "./entry-service";
+import { EntrySettlementDialog } from "./EntrySettlementDialog";
 
 export interface EntryDetailDrawerProps {
   row: EntryRow | null;
@@ -137,6 +153,9 @@ export function EntryDetailDrawer({
   const { activeCategories } = useCategories(info?.dataset);
   const [inlineBusy, setInlineBusy] = useState<"confirm" | "category" | null>(null);
   const [inlineFeedback, setInlineFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
+  const [settlementDialogOpen, setSettlementDialogOpen] = useState(false);
+  const [settlements, setSettlements] = useState<EntrySettlement[]>([]);
+  const [settlementReloadTick, setSettlementReloadTick] = useState(0);
 
   // 始终读取 allRows 中最新版本的该笔记录，确保抽屉内确认/改分类后界面立即同步
   const liveRow = useMemo(() => {
@@ -147,7 +166,51 @@ export function EntryDetailDrawer({
   useEffect(() => {
     setInlineFeedback(null);
     setInlineBusy(null);
+    setSettlementDialogOpen(false);
   }, [liveRow?.entry_id]);
+
+  const isForeignCurrency = Boolean(liveRow && (liveRow.currency || "CNY").toUpperCase() !== "CNY");
+
+  useEffect(() => {
+    if (!liveRow || !isForeignCurrency) {
+      setSettlements([]);
+      return;
+    }
+    let alive = true;
+    listEntrySettlements(liveRow.entry_id, info?.dataset).then(
+      (list) => {
+        if (alive) setSettlements(list);
+      },
+      () => {
+        if (alive) setSettlements([]);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [liveRow?.entry_id, isForeignCurrency, info?.dataset, settlementReloadTick]);
+
+  const activeSettlement = useMemo(
+    () => settlements.find((s) => !s.superseded_at && s.settlement_currency === "CNY") ?? settlements[0] ?? null,
+    [settlements],
+  );
+  const rowSettledCny = hasCnySettlement(liveRow);
+  const settledCnyMinor = rowSettledCny
+    ? liveRow!.settlement_amount_minor!
+    : activeSettlement?.settlement_currency === "CNY"
+      ? activeSettlement.settlement_amount_minor
+      : null;
+  const effectiveRateNum = liveRow?.effective_rate_num ?? activeSettlement?.effective_rate_num;
+  const effectiveRateDen = liveRow?.effective_rate_den ?? activeSettlement?.effective_rate_den;
+  const settledMode = liveRow?.settlement_mode ?? activeSettlement?.settlement_mode;
+  const settledDate = liveRow?.settlement_date ?? activeSettlement?.settlement_date;
+  const settledRateRef = liveRow?.settlement_rate_ref ?? activeSettlement?.rate_ref;
+  const settledRateShort =
+    effectiveRateNum && effectiveRateDen
+      ? formatRationalRounded(effectiveRateNum, effectiveRateDen, 4)
+      : liveRow && settledCnyMinor != null
+        ? computeEffectiveRateLabel(liveRow.amount_minor, liveRow.currency, settledCnyMinor, "CNY", 4)
+        : null;
 
   const brandMatch = useMemo(
     () => (liveRow ? recognizeBrand(liveRow.merchant_name) : null),
@@ -369,6 +432,7 @@ export function EntryDetailDrawer({
   ) : undefined;
 
   return (
+    <>
     <ChartDetailSheet
       open={liveRow != null}
       onClose={onClose}
@@ -399,15 +463,44 @@ export function EntryDetailDrawer({
           {/* 1. 金额与状态主视区 */}
           <div className="flex flex-col gap-2">
             <div className="flex items-end justify-between gap-3">
-              <MoneyCell
-                className="text-3xl leading-none font-semibold tracking-tight"
-                minor={liveRow.amount_minor}
-                currency={liveRow.currency}
-                direction={liveRow.direction as "expense"}
-                muted={liveRow.status === "pending" || liveRow.status === "voided"}
-                struck={liveRow.status === "excluded" || liveRow.status === "voided"}
-              />
-              {renderStatusBadge(liveRow)}
+              <div className="flex flex-col gap-1">
+                {settledCnyMinor != null ? (
+                  <>
+                    <MoneyCell
+                      className="text-3xl leading-none font-semibold tracking-tight"
+                      minor={settledCnyMinor}
+                      currency="CNY"
+                      direction={liveRow.direction as "expense"}
+                      muted={liveRow.status === "pending" || liveRow.status === "voided"}
+                      struck={liveRow.status === "excluded" || liveRow.status === "voided"}
+                    />
+                    <span className="num font-mono text-xs text-muted-foreground" data-testid="drawer-original-amount-sub">
+                      原币 {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })}
+                      {settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
+                    </span>
+                  </>
+                ) : (
+                  <MoneyCell
+                    className="text-3xl leading-none font-semibold tracking-tight"
+                    minor={liveRow.amount_minor}
+                    currency={liveRow.currency}
+                    direction={liveRow.direction as "expense"}
+                    muted={liveRow.status === "pending" || liveRow.status === "voided"}
+                    struck={liveRow.status === "excluded" || liveRow.status === "voided"}
+                  />
+                )}
+              </div>
+              <div className="flex flex-wrap items-center justify-end gap-1.5">
+                {isForeignCurrency && settledCnyMinor == null && (
+                  <span
+                    data-testid="drawer-unsettled-badge"
+                    className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning"
+                  >
+                    待结算
+                  </span>
+                )}
+                {renderStatusBadge(liveRow)}
+              </div>
             </div>
             <p className="text-xs leading-5 text-muted-foreground max-md:text-balance">{statusExplanation(liveRow)}</p>
           </div>
@@ -518,6 +611,84 @@ export function EntryDetailDrawer({
               </span>
             </div>
           </div>
+
+          {/* 3.5 外币原币与人民币结算 */}
+          {isForeignCurrency && (
+            <section
+              aria-label="外币原币与人民币结算"
+              data-testid="drawer-fx-settlement-card"
+              className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+                  <ArrowRightLeft className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                  外币原币与人民币结算
+                </span>
+                {settledCnyMinor != null ? (
+                  <span className="rounded-md border border-positive/35 bg-positive-bg px-1.5 py-0.5 text-[11px] font-medium text-positive">
+                    {settlementModeLabel(settledMode)}
+                  </span>
+                ) : (
+                  <span className="rounded-md border border-warning/40 bg-warning-bg px-1.5 py-0.5 text-[11px] font-medium text-warning">
+                    待结算
+                  </span>
+                )}
+              </div>
+
+              <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-1.5 text-xs">
+                <dt className="text-muted-foreground">外币原币</dt>
+                <dd className="num text-right font-medium text-foreground">
+                  {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })} ({liveRow.currency})
+                </dd>
+                <dt className="text-muted-foreground">结算人民币</dt>
+                <dd className="num text-right font-semibold text-foreground">
+                  {settledCnyMinor != null ? formatCurrencyAmount(settledCnyMinor, "CNY") : "尚未结算"}
+                </dd>
+                {settledCnyMinor != null && effectiveRateNum && effectiveRateDen && (
+                  <>
+                    <dt className="text-muted-foreground">折算汇率</dt>
+                    <dd className="num text-right text-foreground">
+                      {formatRate(liveRow.currency, "CNY", effectiveRateNum, effectiveRateDen)}
+                    </dd>
+                  </>
+                )}
+                {settledDate && (
+                  <>
+                    <dt className="text-muted-foreground">结算日期</dt>
+                    <dd className="num text-right text-muted-foreground">{settledDate}</dd>
+                  </>
+                )}
+                {settledRateRef && (
+                  <>
+                    <dt className="text-muted-foreground">汇率 / 结算来源</dt>
+                    <dd className="truncate text-right text-muted-foreground" title={settledRateRef}>
+                      {settledRateRef}
+                    </dd>
+                  </>
+                )}
+              </dl>
+
+              {settlements.length > 1 && (
+                <p className="text-[11px] text-muted-foreground">
+                  共 {settlements.length} 条结算记录，当前以最新一条为准（旧记录保留审计）。
+                </p>
+              )}
+
+              {!isVoided && (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant={settledCnyMinor != null ? "outline" : "default"}
+                  className="w-full max-md:h-10"
+                  data-testid="drawer-settle-entry-btn"
+                  onClick={() => setSettlementDialogOpen(true)}
+                >
+                  <ArrowRightLeft className="size-3.5" aria-hidden="true" />
+                  补录 / 更新人民币结算
+                </Button>
+              )}
+            </section>
+          )}
 
           {/* 备注（仅当存在时展示） */}
           {previewMeta?.note && (
@@ -646,5 +817,68 @@ export function EntryDetailDrawer({
         </div>
       )}
     </ChartDetailSheet>
+
+    <EntrySettlementDialog
+      open={settlementDialogOpen}
+      entry={liveRow}
+      allRows={allRows}
+      onClose={() => setSettlementDialogOpen(false)}
+      onSettled={(res: EntrySettlementWriteResult, summary: string) => {
+        setInlineFeedback({ tone: "success", text: summary });
+        setSettlementReloadTick((t) => t + 1);
+        if (liveRow && onMutated) {
+          const syntheticWriteResult: WriteResult = {
+            entry_id: res.entry_id,
+            status: liveRow.status,
+            revision: liveRow.revision,
+            audit_id: res.audit_id,
+            before_hash: res.before_hash,
+            after_hash: res.after_hash,
+            prev_event_hash: res.prev_event_hash,
+            event_hash: res.event_hash,
+            change_id: res.change_id,
+            change_seq: res.change_seq,
+            occurred_at: res.occurred_at,
+            idempotent_replay: res.idempotent_replay,
+            entry: {
+              entry_id: liveRow.entry_id,
+              occurred_at: liveRow.occurred_at,
+              business_date: liveRow.business_date,
+              amount_minor: liveRow.amount_minor,
+              currency: liveRow.currency,
+              direction: liveRow.direction,
+              account_id: "",
+              category_id: liveRow.category_id,
+              merchant_name: liveRow.merchant_name,
+              note: null,
+              status: liveRow.status,
+              pending_reason: liveRow.pending_reason,
+              confirmed_at: null,
+              excluded_reason: null,
+              voided_at: null,
+              void_reason: null,
+              dedupe_key: "",
+              import_batch_id: null,
+              lineage_id: "",
+              external_ref: null,
+              source_id: "",
+              revision: liveRow.revision,
+              source_refs: [],
+              updated_at: res.occurred_at,
+              settlement_currency: res.settlement.settlement_currency,
+              settlement_amount_minor: res.settlement.settlement_amount_minor,
+              settlement_mode: res.settlement.settlement_mode,
+              settlement_date: res.settlement.settlement_date,
+              effective_rate_num: res.settlement.effective_rate_num,
+              effective_rate_den: res.settlement.effective_rate_den,
+              fx_snapshot_id: res.settlement.fx_snapshot_id,
+              settlement_rate_ref: res.settlement.rate_ref,
+            },
+          };
+          onMutated(syntheticWriteResult, summary);
+        }
+      }}
+    />
+    </>
   );
 }

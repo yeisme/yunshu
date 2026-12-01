@@ -1,16 +1,26 @@
 import { describe, expect, test } from "bun:test";
 import {
+  computeEffectiveRateLabel,
+  computeEffectiveRational,
   convertMinorBigInt,
   extractMissingCurrencyPairs,
   extractStaleSnapshotIds,
+  formatCurrencyAmount,
+  formatCurrencyTyping,
   formatFxWarning,
+  formatMinorDecimal,
   formatRate,
   formatRationalDecimal,
+  formatRationalRounded,
+  formatSettlementSummary,
   formatStaleWindow,
+  hasCnySettlement,
   isCurrencyMixedError,
+  isForeignUnsettled,
   isSnapshotStale,
   isTodayCurrencyMixed,
   parseDecimalRate,
+  parseMinorAmount,
 } from "./fx";
 
 describe("fx helpers", () => {
@@ -137,5 +147,81 @@ describe("fx helpers", () => {
     expect(
       isSnapshotStale({ rate_timestamp: "2026-12-01T10:00:00Z", stale_after_seconds: 86400 }, nowMs),
     ).toBe(false);
+  });
+
+  test("computes exact effective rational and rate label with zero float math", () => {
+    expect(computeEffectiveRational(9900, "USD", 71824, "CNY")).toEqual({
+      rateNum: 17956,
+      rateDen: 2475,
+    });
+    expect(computeEffectiveRateLabel(9900, "USD", 71824, "CNY")).toBe("7.2549");
+    expect(computeEffectiveRateLabel(2000, "USD", 14500, "CNY")).toBe("7.25");
+    // JPY (exp=0) -> CNY (exp=2): 1000 JPY settled at 4850 CNY分 (¥48.50) -> 0.0485
+    expect(computeEffectiveRational(1000, "JPY", 4850, "CNY")).toEqual({
+      rateNum: 97,
+      rateDen: 2000,
+    });
+    expect(computeEffectiveRateLabel(1000, "JPY", 4850, "CNY")).toBe("0.0485");
+    // Rounding half away from zero at 4 decimals: 1/3 -> 0.3333, 2/3 -> 0.6667
+    expect(formatRationalRounded(1, 3, 4)).toBe("0.3333");
+    expect(formatRationalRounded(2, 3, 4)).toBe("0.6667");
+    expect(formatRationalRounded(700, 100, 4)).toBe("7");
+    expect(computeEffectiveRateLabel(0, "USD", 71824, "CNY")).toBe("—");
+    expect(computeEffectiveRateLabel(9900, "USD", 0, "CNY")).toBe("—");
+  });
+
+  test("identifies settled vs unsettled foreign entries and formats summaries", () => {
+    const settledUsd = {
+      amount_minor: 9900,
+      currency: "USD",
+      settlement_currency: "CNY",
+      settlement_amount_minor: 71824,
+      settlement_mode: "actual_billed",
+      settlement_date: "2026-11-24",
+      effective_rate_num: 17956,
+      effective_rate_den: 2475,
+    };
+    const unsettledUsd = {
+      amount_minor: 9900,
+      currency: "USD",
+    };
+    const cnyRow = {
+      amount_minor: 8800,
+      currency: "CNY",
+    };
+
+    expect(hasCnySettlement(settledUsd)).toBe(true);
+    expect(isForeignUnsettled(settledUsd)).toBe(false);
+    expect(hasCnySettlement(unsettledUsd)).toBe(false);
+    expect(isForeignUnsettled(unsettledUsd)).toBe(true);
+    expect(hasCnySettlement(cnyRow)).toBe(false);
+    expect(isForeignUnsettled(cnyRow)).toBe(false);
+
+    expect(formatSettlementSummary(settledUsd)).toBe(
+      "银行实付 ¥718.24（原币 $99.00 · 汇率 7.2549 · 2026-11-24）",
+    );
+    expect(formatSettlementSummary(unsettledUsd)).toBe("待人民币结算（原币 $99.00）");
+    expect(formatSettlementSummary(cnyRow)).toBe("人民币记账 ¥88.00");
+  });
+
+  test("parses and formats multi-currency minor amounts with BigInt across exponents", () => {
+    expect(parseMinorAmount("99.00", "USD")).toEqual({ ok: true, minor: 9900 });
+    expect(parseMinorAmount("$1,299.50", "USD")).toEqual({ ok: true, minor: 129950 });
+    expect(parseMinorAmount("718.24", "CNY")).toEqual({ ok: true, minor: 71824 });
+    // Classic float trap: 19.99 * 100 in float is 1998.9999999999998
+    expect(parseMinorAmount("19.99", "USD")).toEqual({ ok: true, minor: 1999 });
+    // Zero-exponent JPY
+    expect(parseMinorAmount("1500", "JPY")).toEqual({ ok: true, minor: 1500 });
+    expect(parseMinorAmount("1500.5", "JPY").ok).toBe(false);
+    expect(parseMinorAmount("-10", "USD").ok).toBe(false);
+    expect(parseMinorAmount("0", "USD").ok).toBe(false);
+
+    expect(formatMinorDecimal(71824, "CNY")).toBe("718.24");
+    expect(formatMinorDecimal(1500, "JPY")).toBe("1,500");
+    expect(formatCurrencyAmount(9900, "USD", { symbol: true })).toBe("$99.00");
+    expect(formatCurrencyAmount(9900, "USD")).toBe("USD 99.00");
+    expect(formatCurrencyAmount(1500, "JPY", { symbol: true })).toBe("¥1,500");
+    expect(formatCurrencyTyping("$1234.5", "USD")).toBe("1,234.5");
+    expect(formatCurrencyTyping("1500", "JPY")).toBe("1,500");
   });
 });

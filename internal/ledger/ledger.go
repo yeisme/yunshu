@@ -20,15 +20,22 @@ func (d *Dataset) meta(formula, scope, coverage string, refs []string, warnings 
 		CoverageState: coverage, FormulaID: formula, FormulaVersion: formulaVersion, SourceRefs: refs, Warnings: warnings}
 }
 
-func signed(e *model.LedgerEntry) int64 {
+func signed(e *model.LedgerEntry) int64 { return signedMinor(e, e.AmountMinor) }
+
+func signedMinor(e *model.LedgerEntry, amount int64) int64 {
 	switch e.Direction {
 	case "expense":
-		return e.AmountMinor
+		return amount
 	case "refund":
-		return -e.AmountMinor
+		return -amount
 	}
 	return 0
 }
+
+// effectiveCNYMinor is the RFC-6 rule: CNY entries are themselves; a foreign entry with an
+// active CNY settlement counts as its settled CNY amount; an unsettled foreign entry is not
+// CNY-comparable (callers keep YUNSHU_CURRENCY_MIXED).
+func effectiveCNYMinor(e *model.LedgerEntry) (int64, bool) { return e.EffectiveCNYMinor() }
 
 // The canonical filter uses Beijing business_date and occurred_at_epoch_ms.
 // The nanosecond checks preserve exact boundaries within the same millisecond.
@@ -53,14 +60,14 @@ func (d *Dataset) visitConfirmed(from, to time.Time, visit func(*model.LedgerEnt
 }
 
 func (d *Dataset) hasNonCNY(from, to time.Time) (found bool) {
-	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool { found = e.Currency != "CNY"; return !found })
+	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool { _, ok := effectiveCNYMinor(e); found = !ok; return !found })
 	return found
 }
 
 func (d *Dataset) Sum(from, to time.Time, pred func(*model.LedgerEntry) bool) (total int64, n int, ids []string) {
 	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool {
-		if e.Currency == "CNY" && (pred == nil || pred(e)) {
-			total += signed(e)
+		if amt, ok := effectiveCNYMinor(e); ok && (pred == nil || pred(e)) {
+			total += signedMinor(e, amt)
 			n++
 			ids = append(ids, e.EntryID)
 		}
@@ -341,7 +348,10 @@ func (d *Dataset) row(i int) model.EntryRow {
 	return model.EntryRow{EntryID: e.EntryID, BusinessDate: e.BusinessDate, OccurredAt: e.OccurredAt, MerchantName: e.MerchantName,
 		CategoryID: e.CategoryID, CategoryName: d.categoryName(e.CategoryID), AccountName: d.accounts[e.AccountID].Name,
 		AmountMinor: e.AmountMinor, Currency: e.Currency, Direction: e.Direction, Status: e.Status, PendingReason: e.PendingReason,
-		SourceRefCount: len(e.SourceRefs), Revision: e.Revision}
+		SourceRefCount: len(e.SourceRefs), Revision: e.Revision,
+		SettlementCurrency: e.SettlementCurrency, SettlementAmountMinor: e.SettlementAmountMinor, SettlementMode: e.SettlementMode,
+		SettlementDate: e.SettlementDate, EffectiveRateNum: e.EffectiveRateNum, EffectiveRateDen: e.EffectiveRateDen,
+		FXSnapshotID: e.FXSnapshotID, SettlementRateRef: e.SettlementRateRef}
 }
 
 // Entries lists ledger rows (ui-contract §3), newest first. status: all|pending|confirmed|excluded;

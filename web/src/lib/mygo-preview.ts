@@ -25,11 +25,18 @@ import type {
   CSVDetectionResult,
   DiagnosticsStatus,
   EntriesPage,
+  EntryRow,
+  EntrySettlement,
+  EntrySettlementInput,
+  EntrySettlementWriteRequest,
+  EntrySettlementWriteResult,
+  EntrySnapshot,
   EnvelopeCashflowResult,
   EnvelopeFXConversionReport,
   EnvelopeReimbursementBasisResult,
   FXConversionItem,
   FXConversionReport,
+  FXDateRateResult,
   FXRateSnapshot,
   FXSnapshotWriteRequest,
   FXSnapshotWriteResult,
@@ -67,10 +74,12 @@ import type {
   VenturePnL,
   VentureRecord,
   WorkspaceInfo,
+  WriteRequest,
+  WriteResult,
 } from "@/mygo";
 import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
-import { convertMinorBigInt, isValidFxCurrency } from "./fx";
+import { computeEffectiveRational, convertMinorBigInt, isValidFxCurrency } from "./fx";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
 import syncConflictsPreview from "./sync-conflicts-preview.json";
@@ -200,6 +209,18 @@ export async function installPreviewRuntime(): Promise<void> {
     demo: [],
   };
   const ruleIdempotency: Record<Dataset, Map<string, unknown>> = {
+    real: new Map(),
+    demo: new Map(),
+  };
+  const settlementState: Record<Dataset, Record<string, EntrySettlement[]>> = {
+    real: {},
+    demo: {},
+  };
+  const previewCreatedEntries: Record<Dataset, EntryRow[]> = {
+    real: [],
+    demo: [],
+  };
+  const entryWriteIdempotency: Record<Dataset, Map<string, { fp: string; result: unknown }>> = {
     real: new Map(),
     demo: new Map(),
   };
@@ -487,6 +508,170 @@ export async function installPreviewRuntime(): Promise<void> {
     return rec;
   };
 
+  const lookupDateRateFor = (
+    curDataset: Dataset,
+    rawBase: string,
+    rawQuote: string,
+    rawDate: string,
+  ): FXDateRateResult => {
+    const base = String(rawBase ?? "").trim().toUpperCase();
+    const quote = String(rawQuote ?? "").trim().toUpperCase();
+    const businessDate = String(rawDate ?? "").trim();
+    if (!isValidFxCurrency(base) || !isValidFxCurrency(quote) || base === quote) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: base_currency 与 quote_currency 必须为不同的有效 ISO 4217 币种");
+    }
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(businessDate)) {
+      throw new Error(`YUNSHU_INVALID_ARGUMENT: business_date 必须是 YYYY-MM-DD 日期: "${rawDate}"`);
+    }
+    const cutoffMs = Date.parse(`${businessDate}T23:59:59.999+08:00`);
+    const candidates = fxState[curDataset]
+      .filter((item) => {
+        if (item.base_currency !== base || item.quote_currency !== quote) return false;
+        const ts = Date.parse(item.rate_timestamp);
+        return Number.isFinite(ts) && ts <= cutoffMs;
+      })
+      .sort((a, b) => Date.parse(b.rate_timestamp) - Date.parse(a.rate_timestamp));
+    const match = candidates[0];
+    if (!match) {
+      return {
+        found: false,
+        stale: false,
+        warning: `fx_missing:${base}/${quote}`,
+        business_date: businessDate,
+      };
+    }
+    const matchTs = Date.parse(match.rate_timestamp);
+    const stale = match.stale_after_seconds > 0 && cutoffMs - matchTs > match.stale_after_seconds * 1000;
+    return {
+      found: true,
+      stale,
+      ...(stale ? { warning: `fx_stale:${match.snapshot_id}` } : {}),
+      business_date: businessDate,
+      snapshot: match,
+    };
+  };
+
+  const applyPreviewEntrySettlement = (
+    curDataset: Dataset,
+    entryId: string,
+    entryAmountMinor: number,
+    entryCurrency: string,
+    entryBusinessDate: string,
+    input: EntrySettlementInput,
+    nowIso: string,
+  ): { settlement: EntrySettlement; snapshot?: FXRateSnapshot } => {
+    const mode = String(input.settlement_mode ?? "").trim().toLowerCase();
+    if (mode !== "actual_billed" && mode !== "fx_snapshot") {
+      throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 settlement_mode "${input.settlement_mode}"`);
+    }
+    const settlementCurrency = String(input.settlement_currency ?? "CNY").trim().toUpperCase() || "CNY";
+    if (!isValidFxCurrency(settlementCurrency)) {
+      throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的结算币种 "${settlementCurrency}"`);
+    }
+    const settlementDate = String(input.settlement_date ?? "").trim() || entryBusinessDate;
+    const lookupDate = String(input.business_date ?? "").trim() || settlementDate;
+    const seq = ++previewSeq;
+    const settlementId = `stl_prev_${seq}`;
+    const auditId = `aud_stl_${seq}`;
+    let settledAmount = 0;
+    let effNum = 1;
+    let effDen = 1;
+    let fxSnapshotId: string | undefined;
+    let rateRef = input.rate_ref?.trim() || undefined;
+    let createdSnapshot: FXRateSnapshot | undefined;
+
+    if (mode === "actual_billed") {
+      const amt = Number(input.settlement_amount_minor);
+      if (!Number.isSafeInteger(amt) || amt <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: actual_billed 模式必须提供正整数 settlement_amount_minor");
+      }
+      settledAmount = amt;
+      const rat = computeEffectiveRational(entryAmountMinor, entryCurrency, settledAmount, settlementCurrency);
+      if (!rat) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 无法计算有效汇率");
+      }
+      effNum = rat.rateNum;
+      effDen = rat.rateDen;
+      rateRef = rateRef ?? "银行入账实付";
+    } else {
+      if (entryCurrency === settlementCurrency) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: fx_snapshot 模式要求结算币种与原账目币种不同");
+      }
+      let snapMatch: FXRateSnapshot | undefined;
+      if (input.fx_snapshot_id) {
+        snapMatch = fxState[curDataset].find((s) => s.snapshot_id === input.fx_snapshot_id);
+        if (!snapMatch) {
+          throw new Error(`YUNSHU_NOT_FOUND: 找不到汇率快照 ${input.fx_snapshot_id}`);
+        }
+      } else if (input.rate_num && input.rate_den) {
+        if (!Number.isSafeInteger(input.rate_num) || !Number.isSafeInteger(input.rate_den) || input.rate_num <= 0 || input.rate_den <= 0) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: rate_num 与 rate_den 必须同为正整数");
+        }
+        if (!rateRef) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: 内联汇率快照必须提供 rate_ref");
+        }
+        const staleAfter = input.stale_after_seconds && input.stale_after_seconds > 0 ? input.stale_after_seconds : 86400;
+        const rateTs = input.rate_timestamp?.trim() || `${lookupDate}T12:00:00+08:00`;
+        const fxSeq = ++previewSeq;
+        snapMatch = {
+          snapshot_id: `fx_preview_${fxSeq}`,
+          base_currency: entryCurrency,
+          quote_currency: settlementCurrency,
+          rate_num: input.rate_num,
+          rate_den: input.rate_den,
+          rate_ref: rateRef,
+          rate_timestamp: rateTs,
+          stale_after_seconds: staleAfter,
+          rounding_mode: "half_away_from_zero",
+          confirmed_by: "preview-user",
+          audit_id: `aud_fx_${fxSeq}`,
+          created_at: nowIso,
+        };
+        fxState[curDataset].unshift(snapMatch);
+        createdSnapshot = snapMatch;
+      } else {
+        const lookedUp = lookupDateRateFor(curDataset, entryCurrency, settlementCurrency, lookupDate);
+        if (!lookedUp.found || lookedUp.stale || !lookedUp.snapshot) {
+          throw new Error(`YUNSHU_NOT_FOUND: ${lookedUp.warning ?? `fx_missing:${entryCurrency}/${settlementCurrency}`}`);
+        }
+        snapMatch = lookedUp.snapshot;
+      }
+      const converted = convertMinorBigInt(entryAmountMinor, entryCurrency, settlementCurrency, snapMatch.rate_num, snapMatch.rate_den);
+      if (converted == null || converted <= 0) {
+        throw new Error("YUNSHU_AMOUNT_OVERFLOW: 折算金额无效或溢出");
+      }
+      settledAmount = converted;
+      effNum = snapMatch.rate_num;
+      effDen = snapMatch.rate_den;
+      fxSnapshotId = snapMatch.snapshot_id;
+      rateRef = rateRef ?? snapMatch.rate_ref;
+    }
+
+    const existingList = settlementState[curDataset][entryId] ?? [];
+    const updatedPrev = existingList.map((item) =>
+      item.settlement_currency === settlementCurrency && !item.superseded_at
+        ? { ...item, superseded_at: nowIso, superseded_by: settlementId }
+        : item,
+    );
+    const settlement: EntrySettlement = {
+      settlement_id: settlementId,
+      entry_id: entryId,
+      settlement_currency: settlementCurrency,
+      settlement_amount_minor: settledAmount,
+      settlement_mode: mode,
+      settlement_date: settlementDate,
+      ...(fxSnapshotId ? { fx_snapshot_id: fxSnapshotId } : {}),
+      effective_rate_num: effNum,
+      effective_rate_den: effDen,
+      ...(rateRef ? { rate_ref: rateRef } : {}),
+      ...(input.source_ref ? { source_ref: input.source_ref } : {}),
+      audit_id: auditId,
+      created_at: nowIso,
+    };
+    settlementState[curDataset][entryId] = [settlement, ...updatedPrev];
+    return { settlement, ...(createdSnapshot ? { snapshot: createdSnapshot } : {}) };
+  };
+
   const handlers: Record<string, (args: unknown[]) => Json> = {
     "Workspace.Info": () => visualInfo ?? snap[dataset]["Workspace.Info"],
     "Workspace.SetDataset": ([key]) => {
@@ -503,7 +688,187 @@ export async function installPreviewRuntime(): Promise<void> {
     "Sync.Conflicts": () => (dataset === "demo" ? [] : syncConflictsPreview["Sync.Conflicts"]),
     "Ledger.Today": () => snap[dataset]["Ledger.Today"],
     "LedgerEnvelope.Today": todayEnvelope,
-    "Ledger.Entries": () => snap[dataset]["Ledger.Entries"],
+    "Ledger.Entries": () => {
+      const base = snap[dataset]["Ledger.Entries"] as EntriesPage;
+      if (previewCreatedEntries[dataset].length === 0) return base;
+      return { ...base, rows: [...previewCreatedEntries[dataset], ...(base?.rows ?? [])] };
+    },
+    "Ledger.CreateEntry": ([rawReq]): WriteResult => {
+      const req = (rawReq ?? {}) as WriteRequest;
+      const key = String(req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
+      if (!req.amount_minor || !Number.isSafeInteger(req.amount_minor) || req.amount_minor <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 金额必须为正整数");
+      }
+      const fp = JSON.stringify({ ...req, idempotency_key: "" });
+      const hit = entryWriteIdempotency[dataset].get(`create:${key}`);
+      if (hit) {
+        if (hit.fp !== fp) {
+          throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
+        }
+        return { ...(hit.result as WriteResult), idempotent_replay: true };
+      }
+      const seq = ++previewSeq;
+      const nowIso = new Date().toISOString();
+      const currency = String(req.currency ?? "CNY").trim().toUpperCase() || "CNY";
+      if (!isValidFxCurrency(currency)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的币种 "${currency}"`);
+      }
+      const businessDate = String(req.occurred_at ?? nowIso).slice(0, 10);
+      const occurredAt = req.occurred_at?.includes("T") ? req.occurred_at : `${businessDate}T12:00:00+08:00`;
+      const entryId = `led_prev_${seq}`;
+      const direction = req.direction || (req.is_refund ? "refund" : "expense");
+      const categoryId = req.category_id?.trim() || null;
+
+      let stlFields: Partial<EntryRow> = {};
+      if (req.settlement) {
+        const applied = applyPreviewEntrySettlement(
+          dataset,
+          entryId,
+          req.amount_minor,
+          currency,
+          businessDate,
+          req.settlement,
+          nowIso,
+        );
+        stlFields = {
+          settlement_currency: applied.settlement.settlement_currency,
+          settlement_amount_minor: applied.settlement.settlement_amount_minor,
+          settlement_mode: applied.settlement.settlement_mode,
+          settlement_date: applied.settlement.settlement_date,
+          effective_rate_num: applied.settlement.effective_rate_num,
+          effective_rate_den: applied.settlement.effective_rate_den,
+          ...(applied.settlement.fx_snapshot_id ? { fx_snapshot_id: applied.settlement.fx_snapshot_id } : {}),
+          ...(applied.settlement.rate_ref ? { settlement_rate_ref: applied.settlement.rate_ref } : {}),
+        };
+      }
+
+      const row: EntryRow = {
+        entry_id: entryId,
+        business_date: businessDate,
+        occurred_at: occurredAt,
+        merchant_name: req.merchant_name?.trim() || null,
+        category_id: categoryId,
+        category_name: categoryId ? (PREVIEW_CATEGORY_NAMES[categoryId] ?? categoryId) : "未归类",
+        account_name: req.account_id || `手工记账账户 (${currency})`,
+        amount_minor: req.amount_minor,
+        currency,
+        direction,
+        status: req.status || "pending",
+        pending_reason: req.pending_reason || "missing_evidence",
+        source_ref_count: 1 + (req.evidence_refs?.length ?? 0),
+        revision: 1,
+        ...stlFields,
+      };
+      previewCreatedEntries[dataset].unshift(row);
+
+      const entrySnap: EntrySnapshot = {
+        entry_id: entryId,
+        occurred_at: occurredAt,
+        business_date: businessDate,
+        amount_minor: row.amount_minor,
+        currency,
+        direction,
+        account_id: req.account_id || "acct_manual_cny",
+        category_id: categoryId,
+        merchant_name: row.merchant_name,
+        note: req.note?.trim() || null,
+        status: row.status,
+        pending_reason: row.pending_reason,
+        confirmed_at: null,
+        excluded_reason: null,
+        voided_at: null,
+        void_reason: null,
+        dedupe_key: `dedupe_${seq}`,
+        import_batch_id: null,
+        lineage_id: `lin_${seq}`,
+        external_ref: req.external_ref ?? null,
+        source_id: `src_manual_${businessDate}`,
+        revision: 1,
+        source_refs: [`src_manual_${businessDate}`],
+        updated_at: nowIso,
+        ...stlFields,
+      };
+      const result: WriteResult = {
+        entry_id: entryId,
+        status: row.status,
+        revision: 1,
+        audit_id: `aud_ent_${seq}`,
+        after_hash: `sha256:ent_${seq}`,
+        event_hash: `sha256:ent_ev_${seq}`,
+        change_id: `chg_ent_${seq}`,
+        change_seq: seq,
+        occurred_at: nowIso,
+        idempotent_replay: false,
+        entry: entrySnap,
+      };
+      entryWriteIdempotency[dataset].set(`create:${key}`, { fp, result });
+      return result;
+    },
+    "Ledger.ListEntrySettlements": ([rawEntryId]): EntrySettlement[] => {
+      const entryId = String(rawEntryId ?? "").trim();
+      return settlementState[dataset][entryId] ?? [];
+    },
+    "Ledger.RecordEntrySettlement": ([rawEntryId, rawReq]): EntrySettlementWriteResult => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再录入人民币结算");
+      }
+      const entryId = String(rawEntryId ?? "").trim();
+      const req = (rawReq ?? {}) as EntrySettlementWriteRequest;
+      const key = String(req.idempotency_key ?? "").trim();
+      if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
+      const fp = JSON.stringify({ entryId, ...req, idempotency_key: "" });
+      const hit = entryWriteIdempotency[dataset].get(`settle:${key}`);
+      if (hit) {
+        if (hit.fp !== fp) {
+          throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
+        }
+        return { ...(hit.result as EntrySettlementWriteResult), idempotent_replay: true };
+      }
+      const baseRows = (snap[dataset]["Ledger.Entries"] as EntriesPage | undefined)?.rows ?? [];
+      const row = previewCreatedEntries[dataset].find((r) => r.entry_id === entryId)
+        ?? baseRows.find((r) => r.entry_id === entryId);
+      if (!row) {
+        throw new Error(`YUNSHU_NOT_FOUND: 找不到账目 ${entryId}`);
+      }
+      if (row.status === "voided") {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 已作废账目不能登记结算");
+      }
+      const nowIso = new Date().toISOString();
+      const applied = applyPreviewEntrySettlement(
+        dataset,
+        entryId,
+        row.amount_minor,
+        row.currency,
+        row.business_date,
+        req,
+        nowIso,
+      );
+      row.settlement_currency = applied.settlement.settlement_currency;
+      row.settlement_amount_minor = applied.settlement.settlement_amount_minor;
+      row.settlement_mode = applied.settlement.settlement_mode;
+      row.settlement_date = applied.settlement.settlement_date;
+      row.effective_rate_num = applied.settlement.effective_rate_num;
+      row.effective_rate_den = applied.settlement.effective_rate_den;
+      row.fx_snapshot_id = applied.settlement.fx_snapshot_id;
+      row.settlement_rate_ref = applied.settlement.rate_ref;
+      const seq = ++previewSeq;
+      const result: EntrySettlementWriteResult = {
+        settlement_id: applied.settlement.settlement_id,
+        entry_id: entryId,
+        audit_id: applied.settlement.audit_id,
+        after_hash: `sha256:stl_${seq}`,
+        event_hash: `sha256:stl_ev_${seq}`,
+        change_id: `chg_stl_${seq}`,
+        change_seq: seq,
+        occurred_at: nowIso,
+        idempotent_replay: false,
+        settlement: applied.settlement,
+        ...(applied.snapshot ? { snapshot: applied.snapshot } : {}),
+      };
+      entryWriteIdempotency[dataset].set(`settle:${key}`, { fp, result });
+      return result;
+    },
     "Planner.Goals": () => snap["Planner.Goals"],
     "BalanceSheet.Snapshot": () => snap["BalanceSheet.Snapshot"],
     "Planner.Simulate": ([goal, pace]) => {
@@ -1758,6 +2123,8 @@ export async function installPreviewRuntime(): Promise<void> {
         snapshot,
       };
     },
+    "FX.LookupDateRate": ([rawBase, rawQuote, rawDate]): FXDateRateResult =>
+      lookupDateRateFor(dataset, String(rawBase ?? ""), String(rawQuote ?? ""), String(rawDate ?? "")),
     "FX.ConvertCurrentMonth": ([rawReporting]): EnvelopeFXConversionReport => {
       const reporting = String(rawReporting ?? "CNY").trim().toUpperCase() || "CNY";
       const baseAsOf = visualInfo?.as_of ?? (snap[dataset]["Workspace.Info"] as WorkspaceInfo | undefined)?.as_of ?? "2026-11-29T10:00:00+08:00";

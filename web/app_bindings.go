@@ -75,6 +75,19 @@ func (Ledger) ConfirmEntries(entryIDs []string, req app.WriteRequest) ([]app.Wri
 	return desktop.CommandOn(shared, (*app.App).ConfirmEntries, entryIDs, req)
 }
 
+// RecordEntrySettlement records or supersedes an immutable per-entry settlement
+// (actual billed amount or FX snapshot conversion) without mutating the entry amount.
+func (Ledger) RecordEntrySettlement(entryID string, req app.EntrySettlementWriteRequest) (app.EntrySettlementWriteResult, error) {
+	logCall("Ledger.RecordEntrySettlement")
+	return shared.RecordEntrySettlement(entryID, req)
+}
+
+// ListEntrySettlements lists active and superseded settlements for one entry.
+func (Ledger) ListEntrySettlements(entryID string) ([]model.EntrySettlement, error) {
+	logCall("Ledger.ListEntrySettlements")
+	return shared.ListEntrySettlements(entryID)
+}
+
 // ---- Subscriptions CRUD & lifecycle bindings (v70 / S3) ----
 
 // Subscriptions exposes audited subscription CRUD and lifecycle transitions
@@ -348,6 +361,12 @@ func (FX) ListSnapshots(baseCurrency, quoteCurrency string) ([]model.FXRateSnaps
 func (FX) RecordSnapshot(req app.FXSnapshotWriteRequest) (app.FXSnapshotWriteResult, error) {
 	logCall("FX.RecordSnapshot")
 	return shared.RecordFXSnapshot(req)
+}
+
+// LookupDateRate resolves the latest confirmed snapshot for a pair on or before businessDate.
+func (FX) LookupDateRate(baseCurrency, quoteCurrency, businessDate string) (model.FXDateRateResult, error) {
+	logCall("FX.LookupDateRate")
+	return shared.LookupDateRate(baseCurrency, quoteCurrency, businessDate)
 }
 
 // ConvertCurrentMonth converts confirmed current-month expenses and refunds.

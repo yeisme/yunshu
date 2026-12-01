@@ -12,7 +12,9 @@ import {
   ArrowDownLeft,
   ArrowLeftRight,
   ArrowRight,
+  ArrowRightLeft,
   ArrowUpRight,
+  CheckCircle2,
   ChevronDown,
   CircleCheck,
   Clock,
@@ -21,12 +23,30 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Wallet,
   type LucideIcon,
 } from "lucide-react";
-import type { EntryRow, WriteRequest, WriteResult } from "@/mygo";
+import {
+  FX,
+  type EntryRow,
+  type EntrySettlementInput,
+  type FXDateRateResult,
+  type WriteRequest,
+  type WriteResult,
+} from "@/mygo";
 import { useWorkspace } from "@/lib/go";
-import { money } from "@/lib/format";
+import {
+  computeEffectiveRateLabel,
+  convertMinorBigInt,
+  currencyExponent,
+  currencySymbol,
+  ENTRY_CURRENCY_OPTIONS,
+  formatCurrencyAmount,
+  formatCurrencyTyping,
+  formatRate,
+  hasCnySettlement,
+  parseDecimalRate,
+  parseMinorAmount,
+} from "@/lib/fx";
 import {
   categoryCompatibleWithDirection,
   useCategories,
@@ -48,6 +68,7 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { cn } from "@/lib/utils";
 import {
@@ -59,12 +80,10 @@ import {
   DIRECTION_OPTIONS,
   directionLabel,
   formatMinorForInput,
-  formatYuanTyping,
   generateIdempotencyKey,
   getPreviewEntryMeta,
   isValidYmd,
   parseEntryApiError,
-  parseYuanToMinor,
   resolveAccountIdFromName,
   resolveAccountNameFromId,
   todayInShanghai,
@@ -94,11 +113,18 @@ export interface EntryFormDialogProps {
   initialCategoryId?: string | null;
 }
 
+type SettlementChoice = "actual_billed" | "fx_snapshot" | "skip";
+
 interface FieldErrors {
   amount?: string;
   businessDate?: string;
   merchant?: string;
   direction?: string;
+  account?: string;
+  settlementCny?: string;
+  settlementDate?: string;
+  settlementRate?: string;
+  settlementRateRef?: string;
   general?: string;
 }
 
@@ -110,6 +136,7 @@ interface DiffItem {
 
 interface FormSnapshot {
   amountInput: string;
+  currency: string;
   direction: EntryDirection;
   businessDate: string;
   merchant: string;
@@ -117,10 +144,23 @@ interface FormSnapshot {
   accountValue: string;
   note: string;
   sourceNote: string;
+  settlementChoice: SettlementChoice;
+  settlementCnyInput: string;
+  settlementDateInput: string;
+  settlementNoteInput: string;
+  settlementRateInput: string;
+  settlementRateRefInput: string;
 }
 
-const DEFAULT_ACCOUNT_SELECT = "__default_manual__";
-const KEEP_CURRENT_ACCOUNT_SELECT = "__keep_current__";
+const DEFAULT_ACCOUNT_STORAGE_KEY = "yunshu.default_account_id";
+
+function readDefaultAccountPreference(): string {
+  try {
+    return localStorage.getItem(DEFAULT_ACCOUNT_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
 
 const DIRECTION_ITEMS: {
   value: EntryDirection;
@@ -192,7 +232,8 @@ export function EntryFormDialog({
   initialDate,
   initialCategoryId,
 }: EntryFormDialogProps) {
-  const { info } = useWorkspace();
+  const { info, version } = useWorkspace();
+  const { items: allAccounts, reload: reloadAccounts } = useAccounts(info?.dataset, version);
   const { activeCategories, categories: allManagedCategories } = useCategories(info?.dataset);
   const idPrefix = useId();
   const openerRef = useRef<HTMLElement | null>(null);
@@ -218,16 +259,31 @@ export function EntryFormDialog({
   const yesterdayYmd = offsetYmd(todayYmd, -1);
 
   const [amountInput, setAmountInput] = useState("");
+  const [currency, setCurrency] = useState("CNY");
+  const [currencyManualOverride, setCurrencyManualOverride] = useState(false);
   const [direction, setDirection] = useState<EntryDirection>("expense");
   const [businessDate, setBusinessDate] = useState(() => todayInShanghai());
   const [merchant, setMerchant] = useState("");
   const [categoryValue, setCategoryValue] = useState(UNCATEGORIZED_VALUE);
-  const [accountValue, setAccountValue] = useState(DEFAULT_ACCOUNT_SELECT);
+  const [accountValue, setAccountValue] = useState("");
+  const [accountSwitchHint, setAccountSwitchHint] = useState("");
   const [note, setNote] = useState("");
   const [sourceNote, setSourceNote] = useState("");
   const [showSourceDisclosure, setShowSourceDisclosure] = useState(false);
   const [categoryManuallyPicked, setCategoryManuallyPicked] = useState(false);
   const [categoryAutoSuggested, setCategoryAutoSuggested] = useState(false);
+
+  // 多币种人民币结算面板状态（仅非 CNY 记账时显示）
+  const [settlementChoice, setSettlementChoice] = useState<SettlementChoice>("actual_billed");
+  const [settlementCnyInput, setSettlementCnyInput] = useState("");
+  const [settlementDateInput, setSettlementDateInput] = useState("");
+  const [settlementNoteInput, setSettlementNoteInput] = useState("");
+  const [settlementRateInput, setSettlementRateInput] = useState("");
+  const [settlementRateRefInput, setSettlementRateRefInput] = useState("");
+  const [dateRateResult, setDateRateResult] = useState<FXDateRateResult | null>(null);
+  const [dateRateLoading, setDateRateLoading] = useState(false);
+  const [dateRateError, setDateRateError] = useState<string | null>(null);
+
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [apiError, setApiError] = useState<ParsedEntryError | null>(null);
   const [busyIntent, setBusyIntent] = useState<"primary" | "continue" | null>(null);
@@ -235,13 +291,20 @@ export function EntryFormDialog({
   const [sessionSavedCount, setSessionSavedCount] = useState(0);
   const [baseline, setBaseline] = useState<FormSnapshot>({
     amountInput: "",
+    currency: "CNY",
     direction: "expense",
     businessDate: todayYmd,
     merchant: "",
     categoryValue: UNCATEGORIZED_VALUE,
-    accountValue: DEFAULT_ACCOUNT_SELECT,
+    accountValue: "",
     note: "",
     sourceNote: "",
+    settlementChoice: "actual_billed",
+    settlementCnyInput: "",
+    settlementDateInput: "",
+    settlementNoteInput: "",
+    settlementRateInput: "",
+    settlementRateRefInput: "",
   });
 
   const busy = busyIntent !== null;
@@ -267,41 +330,58 @@ export function EntryFormDialog({
       setShowSourceDisclosure(false);
       setSavedBanner("");
       setSessionSavedCount(0);
+      setAccountSwitchHint("");
+      setDateRateResult(null);
+      setDateRateError(null);
 
       if (mode === "edit" && entry) {
-        const nextAmount = formatMinorForInput(entry.amount_minor);
+        const entryCur = (entry.currency || "CNY").toUpperCase();
+        const nextAmount = formatMinorForInput(entry.amount_minor, entryCur);
         const dir = (entry.direction as EntryDirection) || "expense";
         const nextDir: EntryDirection = DIRECTION_OPTIONS.some((d) => d.value === dir) ? dir : "expense";
         const nextDate = entry.business_date || todayInShanghai();
         const nextMerchant = entry.merchant_name ?? "";
         const nextCat = entry.category_id ?? UNCATEGORIZED_VALUE;
-        const mappedAcct = resolveAccountIdFromName(entry.account_name);
-        const nextAcct = mappedAcct
-          ? mappedAcct
-          : entry.account_name?.trim()
-            ? KEEP_CURRENT_ACCOUNT_SELECT
-            : DEFAULT_ACCOUNT_SELECT;
+        const matchedAcct = allAccounts.find(
+          (a) => a.name === entry.account_name || a.account_id === entry.account_name,
+        );
+        const mappedAcct = matchedAcct?.account_id ?? resolveAccountIdFromName(entry.account_name);
         const nextNote = getPreviewEntryMeta(entry.entry_id, info?.dataset)?.note ?? "";
 
         setAmountInput(nextAmount);
+        setCurrency(entryCur);
+        setCurrencyManualOverride(true);
         setDirection(nextDir);
         setBusinessDate(nextDate);
         setMerchant(nextMerchant);
         setCategoryValue(nextCat);
-        setAccountValue(nextAcct);
+        setAccountValue(mappedAcct);
         setNote(nextNote);
         setSourceNote("");
+        setSettlementChoice("actual_billed");
+        setSettlementCnyInput("");
+        setSettlementDateInput("");
+        setSettlementNoteInput("");
+        setSettlementRateInput("");
+        setSettlementRateRefInput("");
         setCategoryManuallyPicked(true);
         setCategoryAutoSuggested(false);
         setBaseline({
           amountInput: nextAmount,
+          currency: entryCur,
           direction: nextDir,
           businessDate: nextDate,
           merchant: nextMerchant,
           categoryValue: nextCat,
-          accountValue: nextAcct,
+          accountValue: mappedAcct,
           note: nextNote,
           sourceNote: "",
+          settlementChoice: "actual_billed",
+          settlementCnyInput: "",
+          settlementDateInput: "",
+          settlementNoteInput: "",
+          settlementRateInput: "",
+          settlementRateRefInput: "",
         });
       } else {
         const prefillDate =
@@ -325,25 +405,50 @@ export function EntryFormDialog({
           }
         }
 
+        const storedDefaultId = readDefaultAccountPreference();
+        const defaultAcct = storedDefaultId
+          ? allAccounts.find((a) => a.account_id === storedDefaultId && a.status === "active")
+          : undefined;
+        const initialAcctId = defaultAcct ? defaultAcct.account_id : storedDefaultId;
+        const initialCur =
+          defaultAcct && ENTRY_CURRENCY_OPTIONS.some((c) => c.code === defaultAcct.currency)
+            ? defaultAcct.currency
+            : "CNY";
+
         setAmountInput("");
+        setCurrency(initialCur);
+        setCurrencyManualOverride(false);
         setDirection("expense");
         setBusinessDate(prefillDate);
         setMerchant(prefillMerchant);
         setCategoryValue(prefillCat);
-        setAccountValue(DEFAULT_ACCOUNT_SELECT);
+        setAccountValue(initialAcctId);
         setNote("");
         setSourceNote("");
+        setSettlementChoice("actual_billed");
+        setSettlementCnyInput("");
+        setSettlementDateInput("");
+        setSettlementNoteInput("");
+        setSettlementRateInput("");
+        setSettlementRateRefInput("");
         setCategoryManuallyPicked(picked);
         setCategoryAutoSuggested(suggested);
         setBaseline({
           amountInput: "",
+          currency: initialCur,
           direction: "expense",
           businessDate: prefillDate,
           merchant: prefillMerchant,
           categoryValue: prefillCat,
-          accountValue: DEFAULT_ACCOUNT_SELECT,
+          accountValue: initialAcctId,
           note: "",
           sourceNote: "",
+          settlementChoice: "actual_billed",
+          settlementCnyInput: "",
+          settlementDateInput: "",
+          settlementNoteInput: "",
+          settlementRateInput: "",
+          settlementRateRefInput: "",
         });
       }
       setTimeout(() => amountInputRef.current?.focus(), 40);
@@ -359,13 +464,60 @@ export function EntryFormDialog({
     initialCategoryId,
     merchantCategoryMap,
     validCategoryIds,
+    allAccounts,
   ]);
 
+  // 若默认账户在弹窗刚挂载时异步加载完成，且用户尚未手动改过币种，则自动同步该账户的币种
+  useEffect(() => {
+    if (!open || isEdit || currencyManualOverride || !accountValue) return;
+    const acct = allAccounts.find((a) => a.account_id === accountValue);
+    if (!acct) return;
+    if (acct.status === "archived") {
+      setAccountValue("");
+      return;
+    }
+    if (acct.currency && acct.currency !== currency && ENTRY_CURRENCY_OPTIONS.some((c) => c.code === acct.currency)) {
+      setCurrency(acct.currency);
+    }
+  }, [open, isEdit, currencyManualOverride, accountValue, allAccounts, currency]);
+
+  // 外币记账选择「按当天汇率算」时，自动查询业务日对应的汇率快照
+  useEffect(() => {
+    if (!open || isEdit || currency === "CNY" || settlementChoice !== "fx_snapshot" || !isValidYmd(businessDate.trim())) {
+      setDateRateLoading(false);
+      return;
+    }
+    let alive = true;
+    setDateRateLoading(true);
+    setDateRateError(null);
+    FX.lookupDateRate(currency, "CNY", businessDate.trim()).then(
+      (res) => {
+        if (!alive) return;
+        setDateRateResult(res);
+        setDateRateLoading(false);
+      },
+      (err: unknown) => {
+        if (!alive) return;
+        setDateRateResult(null);
+        setDateRateError(parseEntryApiError(err).message);
+        setDateRateLoading(false);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [open, isEdit, currency, settlementChoice, businessDate]);
+
   const resolvedCategoryId = categoryValue === UNCATEGORIZED_VALUE ? null : categoryValue;
-  const resolvedAccountId =
-    accountValue === DEFAULT_ACCOUNT_SELECT || accountValue === KEEP_CURRENT_ACCOUNT_SELECT ? "" : accountValue;
-  const hasCustomCurrentAccount =
-    mode === "edit" && Boolean(entry?.account_name?.trim()) && !resolveAccountIdFromName(entry?.account_name ?? "");
+  const resolvedAccountId = accountValue.trim();
+  const selectedAccount = useMemo(
+    () => (resolvedAccountId ? allAccounts.find((a) => a.account_id === resolvedAccountId) ?? null : null),
+    [allAccounts, resolvedAccountId],
+  );
+  const editCustomNoneLabel =
+    isEdit && entry?.account_name?.trim() && !selectedAccount
+      ? `${entry.account_name}（保持原账户）`
+      : `手工记账账户（默认 ${currency}）`;
 
   const eligibleCategories = useMemo(
     () => activeCategories.filter((c) => categoryCompatibleWithDirection(c.kind, direction)),
@@ -386,27 +538,76 @@ export function EntryFormDialog({
   );
   const isCategoryDisabled = eligibleCategories.length === 0;
 
-  const parsedAmount = useMemo(() => parseYuanToMinor(amountInput), [amountInput]);
+  const parsedAmount = useMemo(() => parseMinorAmount(amountInput, currency), [amountInput, currency]);
+  const parsedSettlementCny = useMemo(() => parseMinorAmount(settlementCnyInput, "CNY"), [settlementCnyInput]);
+  const parsedInlineRate = useMemo(() => parseDecimalRate(settlementRateInput), [settlementRateInput]);
+
+  const effectiveImpliedRate = useMemo(() => {
+    if (!parsedAmount.ok || !parsedSettlementCny.ok || currency === "CNY") return null;
+    const label = computeEffectiveRateLabel(parsedAmount.minor, currency, parsedSettlementCny.minor, "CNY", 4);
+    return label === "—" ? null : label;
+  }, [parsedAmount, parsedSettlementCny, currency]);
+
+  const hasFreshLookupSnapshot = Boolean(
+    dateRateResult?.found && !dateRateResult.stale && dateRateResult.snapshot,
+  );
+
+  const fxPreviewCnyMinor = useMemo(() => {
+    if (!parsedAmount.ok || currency === "CNY") return null;
+    if (hasFreshLookupSnapshot && dateRateResult?.snapshot) {
+      return convertMinorBigInt(
+        parsedAmount.minor,
+        currency,
+        "CNY",
+        dateRateResult.snapshot.rate_num,
+        dateRateResult.snapshot.rate_den,
+      );
+    }
+    if (parsedInlineRate.ok) {
+      return convertMinorBigInt(
+        parsedAmount.minor,
+        currency,
+        "CNY",
+        parsedInlineRate.rateNum,
+        parsedInlineRate.rateDen,
+      );
+    }
+    return null;
+  }, [parsedAmount, currency, hasFreshLookupSnapshot, dateRateResult, parsedInlineRate]);
 
   const isDirty =
     amountInput !== baseline.amountInput ||
+    currency !== baseline.currency ||
     direction !== baseline.direction ||
     businessDate !== baseline.businessDate ||
     merchant !== baseline.merchant ||
     categoryValue !== baseline.categoryValue ||
     accountValue !== baseline.accountValue ||
     note !== baseline.note ||
-    sourceNote !== baseline.sourceNote;
+    sourceNote !== baseline.sourceNote ||
+    settlementChoice !== baseline.settlementChoice ||
+    settlementCnyInput !== baseline.settlementCnyInput ||
+    settlementDateInput !== baseline.settlementDateInput ||
+    settlementNoteInput !== baseline.settlementNoteInput ||
+    settlementRateInput !== baseline.settlementRateInput ||
+    settlementRateRefInput !== baseline.settlementRateRefInput;
 
   // 编辑模式实时「修改前后对比」
   const diffs = useMemo<DiffItem[]>(() => {
     if (mode !== "edit" || !entry) return [];
     const out: DiffItem[] = [];
+    if (currency !== (entry.currency || "CNY").toUpperCase()) {
+      out.push({
+        label: "币种",
+        before: entry.currency || "CNY",
+        after: currency,
+      });
+    }
     if (parsedAmount.ok && parsedAmount.minor !== entry.amount_minor) {
       out.push({
         label: "金额",
-        before: money(entry.amount_minor, entry.currency),
-        after: money(parsedAmount.minor, entry.currency),
+        before: formatCurrencyAmount(entry.amount_minor, entry.currency),
+        after: formatCurrencyAmount(parsedAmount.minor, currency),
       });
     }
     if (direction !== entry.direction) {
@@ -440,12 +641,14 @@ export function EntryFormDialog({
         after: categoryNameById(resolvedCategoryId),
       });
     }
-    const origAcctId = resolveAccountIdFromName(entry.account_name);
+    const origAcctId =
+      allAccounts.find((a) => a.name === entry.account_name || a.account_id === entry.account_name)?.account_id ??
+      resolveAccountIdFromName(entry.account_name);
     if (resolvedAccountId !== origAcctId && resolvedAccountId !== "") {
       out.push({
         label: "账户",
         before: entry.account_name || DEFAULT_MANUAL_ACCOUNT.name,
-        after: resolveAccountNameFromId(resolvedAccountId, accountOptions),
+        after: resolveAccountNameFromId(resolvedAccountId, accountOptions, allAccounts),
       });
     }
     if (note.trim() !== initialEditNote.trim()) {
@@ -459,6 +662,7 @@ export function EntryFormDialog({
   }, [
     mode,
     entry,
+    currency,
     parsedAmount,
     direction,
     businessDate,
@@ -466,13 +670,14 @@ export function EntryFormDialog({
     resolvedCategoryId,
     resolvedAccountId,
     accountOptions,
+    allAccounts,
     note,
     initialEditNote,
   ]);
 
   const validateForm = (): { ok: true; minor: number } | { ok: false; errors: FieldErrors } => {
     const errors: FieldErrors = {};
-    const amt = parseYuanToMinor(amountInput);
+    const amt = parseMinorAmount(amountInput, currency);
     if (!amt.ok) {
       errors.amount = amt.error;
     }
@@ -490,6 +695,33 @@ export function EntryFormDialog({
       const cat = allManagedCategories.find((c) => c.category_id === resolvedCategoryId);
       if (cat && !categoryCompatibleWithDirection(cat.kind, direction)) {
         errors.direction = `当前所选分类「${cat.name}」与「${directionLabel(direction)}」方向不匹配，请清空分类或调整交易方向`;
+      }
+    }
+    if (selectedAccount) {
+      if (selectedAccount.status !== "active" && (!isEdit || selectedAccount.name !== entry?.account_name)) {
+        errors.account = `账户「${selectedAccount.name}」已停用，请选择其他启用中的账户`;
+      } else if (selectedAccount.currency.toUpperCase() !== currency) {
+        errors.account = `账户「${selectedAccount.name}」币种为 ${selectedAccount.currency}，与当前记账币种 ${currency} 不一致`;
+      }
+    }
+    if (!isEdit && currency !== "CNY") {
+      if (settlementChoice === "actual_billed") {
+        const cny = parseMinorAmount(settlementCnyInput, "CNY");
+        if (!cny.ok) {
+          errors.settlementCny = cny.error;
+        }
+        const trimmedStlDate = settlementDateInput.trim();
+        if (trimmedStlDate && !isValidYmd(trimmedStlDate)) {
+          errors.settlementDate = "结算日期格式须为 YYYY-MM-DD";
+        }
+      } else if (settlementChoice === "fx_snapshot" && !hasFreshLookupSnapshot) {
+        const rateCheck = parseDecimalRate(settlementRateInput);
+        if (!rateCheck.ok) {
+          errors.settlementRate = rateCheck.error;
+        }
+        if (!settlementRateRefInput.trim()) {
+          errors.settlementRateRef = "请填写汇率来源说明（例如：中国银行现汇卖出价）";
+        }
       }
     }
     if (mode === "edit" && entry && diffs.length === 0 && Object.keys(errors).length === 0) {
@@ -591,6 +823,32 @@ export function EntryFormDialog({
     }
   };
 
+  const handleCurrencyChange = (nextCur: string) => {
+    setCurrency(nextCur);
+    setCurrencyManualOverride(true);
+    setAccountSwitchHint("");
+    resetIdempotency();
+    if (resolvedAccountId) {
+      const curAcct = allAccounts.find((a) => a.account_id === resolvedAccountId);
+      if (curAcct && curAcct.currency.toUpperCase() !== nextCur) {
+        setAccountValue("");
+        setAccountSwitchHint(`已自动切换为 ${nextCur} 默认手工账户（原账户币种为 ${curAcct.currency}）`);
+      }
+    }
+    if (currencyExponent(nextCur) === 0 && amountInput.includes(".")) {
+      setAmountInput(amountInput.split(".")[0] ?? "");
+    }
+    setFieldErrors((prev) => ({
+      ...prev,
+      amount: undefined,
+      account: undefined,
+      settlementCny: undefined,
+      settlementRate: undefined,
+      settlementRateRef: undefined,
+      general: undefined,
+    }));
+  };
+
   const submitEntry = async (keepOpen: boolean) => {
     if (busy) return;
     setApiError(null);
@@ -611,13 +869,53 @@ export function EntryFormDialog({
       const trimmedMerchant = merchant.trim();
       const trimmedNote = note.trim();
       const trimmedSource = sourceNote.trim();
+      const trimmedDate = businessDate.trim();
 
       if (mode === "create") {
+        let settlement: EntrySettlementInput | undefined;
+        if (currency !== "CNY" && settlementChoice === "actual_billed") {
+          const cnyParsed = parseMinorAmount(settlementCnyInput, "CNY");
+          if (cnyParsed.ok) {
+            settlement = {
+              settlement_mode: "actual_billed",
+              settlement_currency: "CNY",
+              settlement_amount_minor: cnyParsed.minor,
+              settlement_date: settlementDateInput.trim() || trimmedDate,
+              rate_ref: settlementNoteInput.trim() || "银行入账实付",
+            };
+          }
+        } else if (currency !== "CNY" && settlementChoice === "fx_snapshot") {
+          if (hasFreshLookupSnapshot && dateRateResult?.snapshot) {
+            settlement = {
+              settlement_mode: "fx_snapshot",
+              settlement_currency: "CNY",
+              fx_snapshot_id: dateRateResult.snapshot.snapshot_id,
+              settlement_date: trimmedDate,
+              business_date: trimmedDate,
+            };
+          } else {
+            const rateParsed = parseDecimalRate(settlementRateInput);
+            if (rateParsed.ok) {
+              settlement = {
+                settlement_mode: "fx_snapshot",
+                settlement_currency: "CNY",
+                settlement_date: trimmedDate,
+                business_date: trimmedDate,
+                rate_num: rateParsed.rateNum,
+                rate_den: rateParsed.rateDen,
+                rate_ref: settlementRateRefInput.trim(),
+                rate_timestamp: `${trimmedDate}T12:00:00+08:00`,
+                stale_after_seconds: 86400,
+              };
+            }
+          }
+        }
+
         const req: WriteRequest = {
           idempotency_key: idempotencyKeyRef.current,
-          occurred_at: `${businessDate.trim()}T12:00:00+08:00`,
+          occurred_at: `${trimmedDate}T12:00:00+08:00`,
           amount_minor: check.minor,
-          currency: "CNY",
+          currency,
           direction,
           is_refund: direction === "refund",
           merchant_name: trimmedMerchant,
@@ -627,14 +925,17 @@ export function EntryFormDialog({
           ...(resolvedCategoryId ? { category_id: resolvedCategoryId } : {}),
           ...(trimmedNote ? { note: trimmedNote } : {}),
           ...(trimmedSource ? { reason: trimmedSource, evidence_refs: [`manual:${trimmedSource}`] } : {}),
+          ...(settlement ? { settlement } : {}),
         };
         const res = await createEntry(req, {
           dataset: info?.dataset,
           accountOptions,
+          accounts: allAccounts,
           allRows: existingRows,
         });
-        const formatted = money(check.minor, "CNY");
-        const summary = `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计）`;
+        const formatted = formatCurrencyAmount(check.minor, currency, { symbol: true });
+        const stlSuffix = settlement ? "，已同步锁定人民币结算" : "";
+        const summary = `已记一笔 ${formatted} ${trimmedMerchant}（已加入待确认，确认后才计入合计${stlSuffix}）`;
         onSuccess(res, summary);
 
         if (keepOpen) {
@@ -645,6 +946,11 @@ export function EntryFormDialog({
           setCategoryValue(UNCATEGORIZED_VALUE);
           setNote("");
           setSourceNote("");
+          setSettlementCnyInput("");
+          setSettlementDateInput("");
+          setSettlementNoteInput("");
+          setSettlementRateInput("");
+          setSettlementRateRefInput("");
           setCategoryManuallyPicked(false);
           setCategoryAutoSuggested(false);
           setFieldErrors({});
@@ -652,6 +958,7 @@ export function EntryFormDialog({
           idempotencyKeyRef.current = generateIdempotencyKey("create");
           setBaseline({
             amountInput: "",
+            currency,
             direction,
             businessDate,
             merchant: "",
@@ -659,6 +966,12 @@ export function EntryFormDialog({
             accountValue,
             note: "",
             sourceNote: "",
+            settlementChoice,
+            settlementCnyInput: "",
+            settlementDateInput: "",
+            settlementNoteInput: "",
+            settlementRateInput: "",
+            settlementRateRefInput: "",
           });
           setTimeout(() => amountInputRef.current?.focus(), 20);
         } else {
@@ -669,9 +982,10 @@ export function EntryFormDialog({
           idempotency_key: idempotencyKeyRef.current,
           expected_revision: entry.revision,
           amount_minor: check.minor,
+          ...(currency !== (entry.currency || "CNY").toUpperCase() ? { currency } : {}),
           direction,
           occurred_at:
-            businessDate.trim() !== entry.business_date ? `${businessDate.trim()}T12:00:00+08:00` : undefined,
+            trimmedDate !== entry.business_date ? `${trimmedDate}T12:00:00+08:00` : undefined,
           merchant_name: trimmedMerchant,
           category_id: resolvedCategoryId ?? "",
           note: trimmedNote,
@@ -681,10 +995,11 @@ export function EntryFormDialog({
         const res = await updateEntry(entry.entry_id, req, {
           dataset: info?.dataset,
           accountOptions,
+          accounts: allAccounts,
           currentRow: entry,
           allRows: existingRows,
         });
-        const summary = `已更新 ${trimmedMerchant}（${money(check.minor, entry.currency)} · 第 ${res.revision} 版）`;
+        const summary = `已更新 ${trimmedMerchant}（${formatCurrencyAmount(check.minor, currency, { symbol: true })} · 第 ${res.revision} 版）`;
         onSuccess(res, summary);
         onClose();
       }
@@ -711,6 +1026,7 @@ export function EntryFormDialog({
 
   const amountId = `${idPrefix}-amount`;
   const amountErrId = `${idPrefix}-amount-err`;
+  const currencyId = `${idPrefix}-currency`;
   const dirLabelId = `${idPrefix}-direction-label`;
   const dirErrId = `${idPrefix}-direction-err`;
   const dateId = `${idPrefix}-date`;
@@ -720,9 +1036,21 @@ export function EntryFormDialog({
   const merchantDatalistId = `${idPrefix}-merchant-list`;
   const catLabelId = `${idPrefix}-category-label`;
   const acctId = `${idPrefix}-account`;
+  const acctErrId = `${idPrefix}-account-err`;
   const noteId = `${idPrefix}-note`;
   const sourceId = `${idPrefix}-source`;
   const sourcePanelId = `${idPrefix}-source-panel`;
+  const stlCnyId = `${idPrefix}-stl-cny`;
+  const stlCnyErrId = `${idPrefix}-stl-cny-err`;
+  const stlDateId = `${idPrefix}-stl-date`;
+  const stlDateErrId = `${idPrefix}-stl-date-err`;
+  const stlNoteId = `${idPrefix}-stl-note`;
+  const stlRateId = `${idPrefix}-stl-rate`;
+  const stlRateErrId = `${idPrefix}-stl-rate-err`;
+  const stlRateRefId = `${idPrefix}-stl-rate-ref`;
+  const stlRateRefErrId = `${idPrefix}-stl-rate-ref-err`;
+  const amountPrefix = currencySymbol(currency);
+  const amountExp = currencyExponent(currency) ?? 2;
 
   return (
     <Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
@@ -896,31 +1224,59 @@ export function EntryFormDialog({
               )}
             </div>
 
-            {/* Row 2 · Hero 金额输入区 */}
+            {/* Row 2 · Hero 金额输入区 + 币种选择 */}
             <div className="flex flex-col gap-1.5">
-              <div className="flex items-baseline justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <label htmlFor={amountId} className="text-xs font-medium text-foreground">
-                  金额（元）<span className="text-negative" aria-hidden="true"> *</span>
+                  {currency === "CNY" ? "金额（元）" : `金额（${currency}）`}
+                  <span className="text-negative" aria-hidden="true"> *</span>
                 </label>
-                <span className="text-[11px] text-muted-foreground">
-                  {parsedAmount.ok ? "精确到分 · 整数存储" : "正数，最多两位小数"}
-                </span>
+                <div className="flex items-center gap-2">
+                  <span className="text-[11px] text-muted-foreground">
+                    {parsedAmount.ok
+                      ? amountExp === 0
+                        ? "零小数 · 整数存储"
+                        : "精确到分 · 整数存储"
+                      : amountExp === 0
+                        ? "正整数"
+                        : "正数，最多两位小数"}
+                  </span>
+                  <Select value={currency} disabled={busy} onValueChange={handleCurrencyChange}>
+                    <SelectTrigger
+                      id={currencyId}
+                      size="sm"
+                      aria-label="记账币种"
+                      data-testid="entry-currency-select"
+                      className="h-7 min-w-[5.5rem] bg-card px-2 font-mono text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {ENTRY_CURRENCY_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.code} value={opt.code} className="text-xs">
+                          <span className="font-mono font-medium">{opt.code}</span>
+                          <span className="ml-1.5 text-muted-foreground">{opt.label.split(" ")[0]}</span>
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
               </div>
               <div className="relative">
                 <span
                   aria-hidden="true"
                   className="pointer-events-none absolute top-1/2 left-4 -translate-y-1/2 text-xl font-medium text-muted-foreground select-none"
                 >
-                  ¥
+                  {amountPrefix}
                 </span>
                 <Input
                   ref={amountInputRef}
                   id={amountId}
                   name="amount"
                   type="text"
-                  inputMode="decimal"
+                  inputMode={amountExp === 0 ? "numeric" : "decimal"}
                   autoComplete="off"
-                  placeholder="0.00"
+                  placeholder={amountExp === 0 ? "0" : "0.00"}
                   value={amountInput}
                   disabled={busy}
                   aria-required="true"
@@ -928,20 +1284,21 @@ export function EntryFormDialog({
                   aria-describedby={fieldErrors.amount ? amountErrId : undefined}
                   data-testid="entry-amount-input"
                   className={cn(
-                    "num h-14 rounded-xl bg-muted/20 pr-4 pl-10 text-right text-3xl font-semibold md:text-3xl",
+                    "num h-14 rounded-xl bg-muted/20 pr-4 text-right text-3xl font-semibold md:text-3xl",
+                    amountPrefix.trim().length >= 3 ? "pl-16" : amountPrefix.trim().length >= 2 ? "pl-14" : "pl-10",
                     fieldErrors.amount && "border-negative focus-visible:border-negative focus-visible:ring-negative/30",
                   )}
                   onChange={(e) => {
-                    setAmountInput(formatYuanTyping(e.target.value));
+                    setAmountInput(formatCurrencyTyping(e.target.value, currency));
                     resetIdempotency();
                     if (fieldErrors.amount || fieldErrors.general) {
                       setFieldErrors((prev) => ({ ...prev, amount: undefined, general: undefined }));
                     }
                   }}
                   onBlur={() => {
-                    const check = parseYuanToMinor(amountInput);
+                    const check = parseMinorAmount(amountInput, currency);
                     if (check.ok) {
-                      setAmountInput(formatMinorForInput(check.minor));
+                      setAmountInput(formatMinorForInput(check.minor, currency));
                     }
                   }}
                 />
@@ -1090,6 +1447,309 @@ export function EntryFormDialog({
               </div>
             </div>
 
+            {/* Row 3.5 · 外币账目内联「人民币结算」面板 */}
+            {!isEdit && currency !== "CNY" && (
+              <section
+                aria-label="人民币结算"
+                data-testid="entry-settlement-card"
+                className="flex flex-col gap-3 rounded-xl border border-border bg-muted/25 p-3.5"
+              >
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <ArrowRightLeft className="size-3.5 text-muted-foreground" aria-hidden="true" />
+                    <span className="text-xs font-semibold text-foreground">人民币结算</span>
+                    <span className="rounded-md border border-border bg-background px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground">
+                      {currency} → CNY
+                    </span>
+                  </div>
+                  <span className="text-[11px] text-muted-foreground">原币金额保持不变，同步锁定人民币统计口径</span>
+                </div>
+
+                <div
+                  role="radiogroup"
+                  aria-label="人民币结算方式"
+                  className="grid grid-cols-1 gap-1 rounded-lg border border-border bg-background/70 p-1 sm:grid-cols-3"
+                >
+                  {(
+                    [
+                      { value: "actual_billed" as const, label: "填实付人民币", badge: "推荐" },
+                      { value: "fx_snapshot" as const, label: "按当天汇率算", badge: null },
+                      { value: "skip" as const, label: "暂跳过（待出账后补录）", badge: null },
+                    ] as const
+                  ).map((tab) => {
+                    const active = settlementChoice === tab.value;
+                    return (
+                      <button
+                        key={tab.value}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={busy}
+                        data-testid={`entry-settlement-mode-${tab.value}`}
+                        onClick={() => {
+                          setSettlementChoice(tab.value);
+                          resetIdempotency();
+                          setFieldErrors((prev) => ({
+                            ...prev,
+                            settlementCny: undefined,
+                            settlementDate: undefined,
+                            settlementRate: undefined,
+                            settlementRateRef: undefined,
+                          }));
+                        }}
+                        className={cn(
+                          "flex min-h-8 items-center justify-center gap-1 rounded-md px-2 py-1 text-xs transition-colors max-md:min-h-9",
+                          active
+                            ? "bg-muted font-medium text-foreground ring-1 ring-border"
+                            : "text-muted-foreground hover:bg-muted/40 hover:text-foreground",
+                        )}
+                      >
+                        <span className="truncate">{tab.label}</span>
+                        {tab.badge && (
+                          <span className="rounded bg-positive-bg px-1 py-0.5 text-[10px] font-medium text-positive">
+                            {tab.badge}
+                          </span>
+                        )}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {settlementChoice === "actual_billed" && (
+                  <div className="flex flex-col gap-2.5" data-testid="entry-settlement-actual-panel">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-baseline justify-between gap-2">
+                        <label htmlFor={stlCnyId} className="text-xs font-medium text-foreground">
+                          实付人民币（元）<span className="text-negative" aria-hidden="true"> *</span>
+                        </label>
+                        <span className="num text-[11px] text-muted-foreground" data-testid="entry-settlement-implied-rate">
+                          {effectiveImpliedRate
+                            ? `隐含汇率：1 ${currency} ≈ ${effectiveImpliedRate} CNY`
+                            : "输入原币与实付人民币后自动反推汇率"}
+                        </span>
+                      </div>
+                      <div className="relative">
+                        <span
+                          aria-hidden="true"
+                          className="pointer-events-none absolute top-1/2 left-3 -translate-y-1/2 text-sm font-medium text-muted-foreground"
+                        >
+                          ¥
+                        </span>
+                        <Input
+                          id={stlCnyId}
+                          type="text"
+                          inputMode="decimal"
+                          autoComplete="off"
+                          placeholder="例如：718.24"
+                          value={settlementCnyInput}
+                          disabled={busy}
+                          aria-invalid={Boolean(fieldErrors.settlementCny)}
+                          aria-describedby={fieldErrors.settlementCny ? stlCnyErrId : undefined}
+                          data-testid="entry-settlement-cny-input"
+                          className={cn(
+                            "num h-9 bg-background pl-7 text-right text-sm font-medium max-md:h-11",
+                            fieldErrors.settlementCny && "border-negative",
+                          )}
+                          onChange={(e) => {
+                            setSettlementCnyInput(formatCurrencyTyping(e.target.value, "CNY"));
+                            resetIdempotency();
+                            if (fieldErrors.settlementCny) {
+                              setFieldErrors((prev) => ({ ...prev, settlementCny: undefined }));
+                            }
+                          }}
+                          onBlur={() => {
+                            const check = parseMinorAmount(settlementCnyInput, "CNY");
+                            if (check.ok) {
+                              setSettlementCnyInput(formatMinorForInput(check.minor, "CNY"));
+                            }
+                          }}
+                        />
+                      </div>
+                      {fieldErrors.settlementCny && (
+                        <p id={stlCnyErrId} role="alert" className="text-xs text-negative">
+                          {fieldErrors.settlementCny}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor={stlDateId} className="text-[11px] font-medium text-muted-foreground">
+                          入账/结算日期（默认同业务日期）
+                        </label>
+                        <Input
+                          id={stlDateId}
+                          type="date"
+                          value={settlementDateInput || businessDate}
+                          disabled={busy}
+                          aria-invalid={Boolean(fieldErrors.settlementDate)}
+                          aria-describedby={fieldErrors.settlementDate ? stlDateErrId : undefined}
+                          data-testid="entry-settlement-date-input"
+                          className={cn("num h-8 bg-background text-xs max-md:h-10", fieldErrors.settlementDate && "border-negative")}
+                          onChange={(e) => {
+                            setSettlementDateInput(e.target.value);
+                            resetIdempotency();
+                            if (fieldErrors.settlementDate) {
+                              setFieldErrors((prev) => ({ ...prev, settlementDate: undefined }));
+                            }
+                          }}
+                        />
+                        {fieldErrors.settlementDate && (
+                          <p id={stlDateErrId} role="alert" className="text-xs text-negative">
+                            {fieldErrors.settlementDate}
+                          </p>
+                        )}
+                      </div>
+
+                      <div className="flex flex-col gap-1">
+                        <label htmlFor={stlNoteId} className="text-[11px] font-medium text-muted-foreground">
+                          结算说明（可选）
+                        </label>
+                        <Input
+                          id={stlNoteId}
+                          type="text"
+                          placeholder="银行入账实付"
+                          value={settlementNoteInput}
+                          disabled={busy}
+                          data-testid="entry-settlement-note-input"
+                          className="h-8 bg-background text-xs max-md:h-10"
+                          onChange={(e) => {
+                            setSettlementNoteInput(e.target.value);
+                            resetIdempotency();
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {settlementChoice === "fx_snapshot" && (
+                  <div className="flex flex-col gap-2.5" data-testid="entry-settlement-fx-panel">
+                    {dateRateLoading ? (
+                      <p className="text-xs text-muted-foreground">
+                        正在查询 {businessDate} 的 {currency} → CNY 汇率快照…
+                      </p>
+                    ) : dateRateError ? (
+                      <div role="alert" className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative">
+                        {dateRateError}
+                      </div>
+                    ) : hasFreshLookupSnapshot && dateRateResult?.snapshot ? (
+                      <div className="flex flex-col gap-1.5 rounded-lg border border-positive/35 bg-positive-bg px-3 py-2 text-xs">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
+                          <span className="flex items-center gap-1.5 font-medium text-positive">
+                            <CheckCircle2 className="size-3.5 shrink-0" aria-hidden="true" />
+                            <span>
+                              {formatRate(
+                                currency,
+                                "CNY",
+                                dateRateResult.snapshot.rate_num,
+                                dateRateResult.snapshot.rate_den,
+                              )}
+                            </span>
+                          </span>
+                          <span className="num text-[11px] text-muted-foreground">
+                            {dateRateResult.snapshot.rate_ref}
+                          </span>
+                        </div>
+                        <p className="num text-xs text-foreground" data-testid="entry-settlement-fx-preview">
+                          {fxPreviewCnyMinor != null
+                            ? `预计锁定人民币结算：${formatCurrencyAmount(fxPreviewCnyMinor, "CNY")}`
+                            : "输入原币金额后显示预计人民币结算金额"}
+                        </p>
+                      </div>
+                    ) : (
+                      <div className="flex flex-col gap-2.5">
+                        <div className="rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning">
+                          {dateRateResult?.stale && dateRateResult.snapshot
+                            ? `已有快照（${formatRate(currency, "CNY", dateRateResult.snapshot.rate_num, dateRateResult.snapshot.rate_den)}）在 ${businessDate} 已过有效期，请补录当日汇率`
+                            : `暂未记录 ${businessDate} 的 ${currency} → CNY 汇率，录入后将自动建立快照并完成结算`}
+                        </div>
+                        <div className="grid grid-cols-1 gap-2.5 sm:grid-cols-2">
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor={stlRateId} className="text-xs font-medium text-foreground">
+                              当日汇率（1 {currency} = ? CNY）<span className="text-negative" aria-hidden="true"> *</span>
+                            </label>
+                            <Input
+                              id={stlRateId}
+                              type="text"
+                              inputMode="decimal"
+                              placeholder="例如：7.25"
+                              value={settlementRateInput}
+                              disabled={busy}
+                              aria-invalid={Boolean(fieldErrors.settlementRate)}
+                              aria-describedby={fieldErrors.settlementRate ? stlRateErrId : undefined}
+                              data-testid="entry-settlement-rate-input"
+                              className={cn("num h-8 bg-background text-xs max-md:h-10", fieldErrors.settlementRate && "border-negative")}
+                              onChange={(e) => {
+                                setSettlementRateInput(e.target.value);
+                                resetIdempotency();
+                                if (fieldErrors.settlementRate) {
+                                  setFieldErrors((prev) => ({ ...prev, settlementRate: undefined }));
+                                }
+                              }}
+                            />
+                            {fieldErrors.settlementRate && (
+                              <p id={stlRateErrId} role="alert" className="text-xs text-negative">
+                                {fieldErrors.settlementRate}
+                              </p>
+                            )}
+                          </div>
+                          <div className="flex flex-col gap-1">
+                            <label htmlFor={stlRateRefId} className="text-xs font-medium text-foreground">
+                              汇率来源说明<span className="text-negative" aria-hidden="true"> *</span>
+                            </label>
+                            <Input
+                              id={stlRateRefId}
+                              type="text"
+                              placeholder="例如：中国银行现汇卖出价"
+                              value={settlementRateRefInput}
+                              disabled={busy}
+                              aria-invalid={Boolean(fieldErrors.settlementRateRef)}
+                              aria-describedby={fieldErrors.settlementRateRef ? stlRateRefErrId : undefined}
+                              data-testid="entry-settlement-rate-ref-input"
+                              className={cn("h-8 bg-background text-xs max-md:h-10", fieldErrors.settlementRateRef && "border-negative")}
+                              onChange={(e) => {
+                                setSettlementRateRefInput(e.target.value);
+                                resetIdempotency();
+                                if (fieldErrors.settlementRateRef) {
+                                  setFieldErrors((prev) => ({ ...prev, settlementRateRef: undefined }));
+                                }
+                              }}
+                            />
+                            {fieldErrors.settlementRateRef && (
+                              <p id={stlRateRefErrId} role="alert" className="text-xs text-negative">
+                                {fieldErrors.settlementRateRef}
+                              </p>
+                            )}
+                          </div>
+                        </div>
+                        <p className="num text-xs text-muted-foreground" data-testid="entry-settlement-fx-preview">
+                          {fxPreviewCnyMinor != null
+                            ? `按所填汇率预计结算：${formatCurrencyAmount(fxPreviewCnyMinor, "CNY")}`
+                            : "输入原币金额与当日汇率后显示预计人民币金额"}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {settlementChoice === "skip" && (
+                  <p className="text-xs leading-relaxed text-muted-foreground" data-testid="entry-settlement-skip-hint">
+                    将以原币（{currency}）记入待确认清单，出账后可在账目详情侧边栏随时补录实付人民币金额或锁定当日汇率。
+                  </p>
+                )}
+              </section>
+            )}
+
+            {isEdit && entry && hasCnySettlement(entry) && (
+              <div className="flex items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2 text-xs">
+                <span className="text-muted-foreground">当前人民币结算</span>
+                <span className="num font-medium text-foreground">
+                  {formatCurrencyAmount(entry.settlement_amount_minor, "CNY")}（调整结算请在详情侧边栏操作）
+                </span>
+              </div>
+            )}
+
             {/* Row 4 · 分类可视化图标选择区 */}
             <div className="flex flex-col gap-1.5">
               <div className="flex items-baseline justify-between gap-2">
@@ -1151,47 +1811,55 @@ export function EntryFormDialog({
                 <label htmlFor={acctId} className="text-xs font-medium text-foreground">
                   账户
                 </label>
-                <Select
+                <AccountSelect
+                  id={acctId}
                   value={accountValue}
+                  accounts={allAccounts}
+                  noneValue=""
+                  noneLabel={editCustomNoneLabel}
+                  placeholder="选择账户"
+                  includeArchived={isEdit}
                   disabled={busy}
-                  onValueChange={(v) => {
-                    setAccountValue(v);
+                  aria-label="账户"
+                  aria-invalid={Boolean(fieldErrors.account)}
+                  aria-describedby={fieldErrors.account ? acctErrId : undefined}
+                  data-testid="entry-account-select"
+                  onValueChange={(nextId) => {
+                    setAccountValue(nextId);
+                    setAccountSwitchHint("");
                     resetIdempotency();
-                    if (fieldErrors.general) {
-                      setFieldErrors((prev) => ({ ...prev, general: undefined }));
+                    const picked = nextId ? allAccounts.find((a) => a.account_id === nextId) : undefined;
+                    if (picked && picked.currency) {
+                      const acctCur = picked.currency.toUpperCase();
+                      if (acctCur !== currency && ENTRY_CURRENCY_OPTIONS.some((c) => c.code === acctCur)) {
+                        setCurrency(acctCur);
+                        setCurrencyManualOverride(false);
+                        if (currencyExponent(acctCur) === 0 && amountInput.includes(".")) {
+                          setAmountInput(amountInput.split(".")[0] ?? "");
+                        }
+                      }
+                    }
+                    if (fieldErrors.account || fieldErrors.general) {
+                      setFieldErrors((prev) => ({ ...prev, account: undefined, general: undefined }));
                     }
                   }}
-                >
-                  <SelectTrigger
-                    id={acctId}
-                    aria-label="账户"
-                    data-testid="entry-account-select"
-                    className="h-9 w-full bg-card text-sm max-md:h-11"
-                  >
-                    <span className="flex min-w-0 items-center gap-2">
-                      <Wallet className="size-3.5 shrink-0 text-muted-foreground" aria-hidden="true" />
-                      <span className="truncate">
-                        <SelectValue placeholder="选择账户" />
-                      </span>
-                    </span>
-                  </SelectTrigger>
-                  <SelectContent>
-                    {hasCustomCurrentAccount && entry?.account_name && (
-                      <SelectItem value={KEEP_CURRENT_ACCOUNT_SELECT} className="text-sm">
-                        {entry.account_name}（保持原账户）
-                      </SelectItem>
-                    )}
-                    {accountOptions.map((acct) => (
-                      <SelectItem
-                        key={acct.id || DEFAULT_ACCOUNT_SELECT}
-                        value={acct.id || DEFAULT_ACCOUNT_SELECT}
-                        className="text-sm"
-                      >
-                        {acct.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onCreateSuccess={(created) => {
+                    reloadAccounts();
+                    const createdCur = created.currency.toUpperCase();
+                    if (createdCur !== currency && ENTRY_CURRENCY_OPTIONS.some((c) => c.code === createdCur)) {
+                      setCurrency(createdCur);
+                      setCurrencyManualOverride(false);
+                    }
+                  }}
+                />
+                {accountSwitchHint && (
+                  <p className="text-[11px] text-muted-foreground">{accountSwitchHint}</p>
+                )}
+                {fieldErrors.account && (
+                  <p id={acctErrId} role="alert" data-testid="entry-account-error" className="text-xs text-negative">
+                    {fieldErrors.account}
+                  </p>
+                )}
               </div>
 
               <div className="flex flex-col gap-1.5">

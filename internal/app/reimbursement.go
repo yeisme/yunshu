@@ -349,6 +349,23 @@ func resolveReimbursementEntryCap(ctx context.Context, tx *sql.Tx, entryID, entr
 	}
 	snapID := strings.TrimSpace(derefStr(fxSnapshotID))
 	if snapID == "" {
+		// RFC-6: if the foreign entry has an active per-entry settlement in claimCurrency,
+		// use the authoritative settled amount as its cap without requiring a second FX snapshot.
+		var settledMinor int64
+		err := tx.QueryRowContext(ctx, `
+			SELECT settlement_amount_minor
+			FROM entry_settlement
+			WHERE entry_id = ? AND settlement_currency = ? AND superseded_at IS NULL
+			ORDER BY created_at DESC, rowid DESC
+			LIMIT 1`,
+			entryID, claimCurrency,
+		).Scan(&settledMinor)
+		if err == nil {
+			return settledMinor, nil
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, err
+		}
 		return 0, NewError(CodeCurrencyMixed, false,
 			fmt.Sprintf("跨币种报销关联 (%s -> %s) 必须显式指定 fx_snapshot_id", entryCurrency, claimCurrency),
 		).WithDetail("entry_id", entryID).WithDetail("entry_currency", entryCurrency).WithDetail("claim_currency", claimCurrency)
@@ -1424,24 +1441,25 @@ func (a *App) ComputeReimbursementBasis(ctx context.Context, q ReimbursementBasi
 			if occurredAfterAsOf(e.OccurredAt, now) || e.Status != "confirmed" {
 				continue
 			}
-			if e.Currency != currency {
+			effMinor, ok := e.EffectiveMinorIn(currency)
+			if !ok {
 				return NewError(CodeCurrencyMixed, false, fmt.Sprintf("账期 %s 存在非 %s 币种账目 %s", period, currency, e.Currency))
 			}
 			switch e.Direction {
 			case "expense":
-				if grossExp, err = checkedAddInt64(grossExp, e.AmountMinor); err != nil {
+				if grossExp, err = checkedAddInt64(grossExp, effMinor); err != nil {
 					return err
 				}
 				res.ConfirmedExpenseCount++
 				env.Refs = append(env.Refs, e.EntryID)
 			case "refund":
-				if grossExp, err = checkedAddInt64(grossExp, -e.AmountMinor); err != nil {
+				if grossExp, err = checkedAddInt64(grossExp, -effMinor); err != nil {
 					return err
 				}
 				res.ConfirmedExpenseCount++
 				env.Refs = append(env.Refs, e.EntryID)
 			case "income":
-				if grossInc, err = checkedAddInt64(grossInc, e.AmountMinor); err != nil {
+				if grossInc, err = checkedAddInt64(grossInc, effMinor); err != nil {
 					return err
 				}
 				env.Refs = append(env.Refs, e.EntryID)

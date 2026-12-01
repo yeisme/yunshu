@@ -53,6 +53,14 @@ import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState } from "@/components/yunshu/EmptyState";
 import type { EntryRow, WriteResult } from "@/mygo";
 import { money, mmdd, timeHM } from "@/lib/format";
+import {
+  computeEffectiveRateLabel,
+  formatCurrencyAmount,
+  formatRationalRounded,
+  hasCnySettlement,
+  isForeignUnsettled,
+} from "@/lib/fx";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import { EntryDetailDrawer } from "./EntryDetailDrawer";
@@ -73,6 +81,77 @@ function renderStatusBadge(row: EntryRow) {
     return <StatusBadge status="excluded" label="已作废" />;
   }
   return <StatusBadge status={row.status as EntryStatus} reason={row.pending_reason} />;
+}
+
+function EntryAmountDisplay({ row, className }: { row: EntryRow; className?: string }) {
+  const { masked } = usePrivacy();
+  const muted = row.status === "pending" || row.status === "voided";
+  const struck = row.status === "excluded" || row.status === "voided";
+
+  if (hasCnySettlement(row)) {
+    const rateShort =
+      row.effective_rate_num && row.effective_rate_den
+        ? formatRationalRounded(row.effective_rate_num, row.effective_rate_den, 4)
+        : computeEffectiveRateLabel(row.amount_minor, row.currency, row.settlement_amount_minor!, "CNY", 4);
+    const origText = formatCurrencyAmount(row.amount_minor, row.currency, { symbol: true });
+    return (
+      <div className={cn("flex shrink-0 flex-col items-end", className)}>
+        <MoneyCell
+          className="block font-medium"
+          minor={row.settlement_amount_minor!}
+          currency="CNY"
+          direction={row.direction as "expense"}
+          muted={muted}
+          struck={struck}
+        />
+        <span
+          data-testid={`entry-settled-sub-${row.entry_id}`}
+          className="num font-mono text-[11px] leading-4 text-muted-foreground whitespace-nowrap"
+        >
+          {masked ? PRIVACY_MASK_TEXT : `${origText}${rateShort && rateShort !== "—" ? ` · @${rateShort}` : ""}`}
+        </span>
+      </div>
+    );
+  }
+
+  if (isForeignUnsettled(row)) {
+    const signedMinor = row.direction === "expense" ? -row.amount_minor : row.amount_minor;
+    const origText = formatCurrencyAmount(signedMinor, row.currency, {
+      symbol: true,
+      sign: row.direction === "income" || row.direction === "refund",
+    });
+    return (
+      <div className={cn("flex shrink-0 flex-col items-end", className)}>
+        <span
+          data-privacy-masked={masked ? "true" : undefined}
+          className={cn(
+            "num inline-block text-right font-medium whitespace-nowrap",
+            muted && "text-muted-foreground",
+            struck && "text-muted-foreground line-through",
+          )}
+        >
+          {masked ? PRIVACY_MASK_TEXT : origText}
+        </span>
+        <span
+          data-testid={`entry-unsettled-tag-${row.entry_id}`}
+          className="text-[11px] leading-4 text-warning whitespace-nowrap"
+        >
+          待结算
+        </span>
+      </div>
+    );
+  }
+
+  return (
+    <MoneyCell
+      className={cn("block shrink-0 font-medium", className)}
+      minor={row.amount_minor}
+      currency={row.currency}
+      direction={row.direction as "expense"}
+      muted={muted}
+      struck={struck}
+    />
+  );
 }
 
 /** 手机排序下拉：与桌面表头排序共用同一份 sorting 状态（值 = 列 id:方向）。 */
@@ -143,14 +222,7 @@ function PhoneEntryRow({
             <VentureEntryTags entryId={r.entry_id} />
           </span>
         </span>
-        <MoneyCell
-          minor={r.amount_minor}
-          currency={r.currency}
-          direction={r.direction as "expense"}
-          muted={r.status === "pending" || r.status === "voided"}
-          struck={r.status === "excluded" || r.status === "voided"}
-          className="shrink-0 text-sm font-medium"
-        />
+        <EntryAmountDisplay row={r} className="text-sm" />
       </button>
     </li>
   );
@@ -289,21 +361,13 @@ export function EntryLedgerTable({
         header: "金额",
         meta: { align: "right" },
         aggregationFn: (_id, leafRows) =>
-          leafRows.reduce((s, r) => s + (r.original.status === "confirmed" ? r.original.amount_minor : 0), 0),
+          leafRows.reduce((s, r) => {
+            if (r.original.status !== "confirmed") return s;
+            if (hasCnySettlement(r.original)) return s + r.original.settlement_amount_minor!;
+            return s + (r.original.currency === "CNY" ? r.original.amount_minor : 0);
+          }, 0),
         aggregatedCell: (c) => <span className="num block text-right font-medium">小计 {money(c.getValue<number>())}</span>,
-        cell: (c) => {
-          const r = c.row.original;
-          return (
-            <MoneyCell
-              className="block font-medium"
-              minor={r.amount_minor}
-              currency={r.currency}
-              direction={r.direction as "expense"}
-              muted={r.status === "pending" || r.status === "voided"}
-              struck={r.status === "excluded" || r.status === "voided"}
-            />
-          );
-        },
+        cell: (c) => <EntryAmountDisplay row={c.row.original} />,
       },
       {
         id: "actions",
@@ -371,7 +435,11 @@ export function EntryLedgerTable({
     onColumnVisibilityChange: setVisibility,
     globalFilterFn: (row, _col, q: string) => {
       const r = row.original;
-      const hay = `${r.merchant_name ?? "未知商户"} ${r.category_name} ${r.account_name} ${formatMinorPlain(r.amount_minor)} ${formatMinorForInput(r.amount_minor)}`.toLowerCase();
+      const stlPlain =
+        r.settlement_amount_minor != null
+          ? ` ${formatMinorPlain(r.settlement_amount_minor)} ${formatMinorForInput(r.settlement_amount_minor)}`
+          : "";
+      const hay = `${r.merchant_name ?? "未知商户"} ${r.category_name} ${r.account_name} ${r.currency} ${formatMinorPlain(r.amount_minor)} ${formatMinorForInput(r.amount_minor)}${stlPlain}`.toLowerCase();
       return hay.includes(String(q).trim().toLowerCase());
     },
     getCoreRowModel: getCoreRowModel(),

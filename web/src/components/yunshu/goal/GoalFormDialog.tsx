@@ -52,6 +52,14 @@ import {
   updateGoal,
   type GoalStatusValue,
 } from "./goal-service";
+import { GoalVisionFormField } from "./GoalVisionCover";
+import {
+  isEmptyGoalVision,
+  loadGoalVision,
+  normalizeGoalVision,
+  saveGoalVision,
+  type GoalVision,
+} from "@/lib/goal-vision-presets";
 
 export interface GoalFormDialogProps {
   mode: "create" | "edit";
@@ -60,6 +68,7 @@ export interface GoalFormDialogProps {
   existingGoals: GoalSnapshot[];
   onClose: () => void;
   onSuccess: (result: GoalWriteResult, summaryText: string) => void;
+  onVisionUpdated?: (summaryText: string) => void;
   onRefreshRequested?: () => void;
 }
 
@@ -110,6 +119,7 @@ export function GoalFormDialog({
   existingGoals,
   onClose,
   onSuccess,
+  onVisionUpdated,
   onRefreshRequested,
 }: GoalFormDialogProps) {
   const { info } = useWorkspace();
@@ -132,6 +142,8 @@ export function GoalFormDialog({
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
   const [busy, setBusy] = useState(false);
+  const [draftVision, setDraftVision] = useState<GoalVision>({});
+  const [baselineVision, setBaselineVision] = useState<GoalVision>({});
   const [baseline, setBaseline] = useState<FormBaseline>({
     name: "",
     amountInput: "",
@@ -187,6 +199,9 @@ export function GoalFormDialog({
         setStatus(snap.status);
         setReason("");
         setBaseline(snap);
+        const loadedVision = loadGoalVision(info?.dataset, goal.goal_id);
+        setDraftVision(loadedVision);
+        setBaselineVision(loadedVision);
       } else {
         const suggestedRank = String(nextAvailableRank(existingGoals));
         const snap: FormBaseline = {
@@ -210,11 +225,13 @@ export function GoalFormDialog({
         setStatus("active");
         setReason("");
         setBaseline(snap);
+        setDraftVision({});
+        setBaselineVision({});
       }
       setTimeout(() => nameInputRef.current?.focus(), 40);
     }
     wasOpenRef.current = open;
-  }, [open, mode, goal, existingGoals]);
+  }, [open, mode, goal, existingGoals, info?.dataset]);
 
   const parsedAmount = useMemo(
     () => parseOptionalYuanToMinor(amountInput, { fieldLabel: "目标金额" }),
@@ -223,6 +240,13 @@ export function GoalFormDialog({
   const effectiveFundsBy = fundsNeededBy.trim() || targetDate.trim();
   const needsLeadReason =
     Boolean(targetDate.trim()) && Boolean(effectiveFundsBy) && effectiveFundsBy > targetDate.trim();
+
+  const normalizedDraftVision = useMemo(() => normalizeGoalVision(draftVision), [draftVision]);
+  const normalizedBaseVision = useMemo(() => normalizeGoalVision(baselineVision), [baselineVision]);
+  const visionDirty =
+    normalizedDraftVision.coverPresetId !== normalizedBaseVision.coverPresetId ||
+    normalizedDraftVision.customCoverDataUrl !== normalizedBaseVision.customCoverDataUrl ||
+    normalizedDraftVision.motto !== normalizedBaseVision.motto;
 
   const isDirty =
     name !== baseline.name ||
@@ -233,7 +257,8 @@ export function GoalFormDialog({
     fundsNeededReason !== baseline.fundsNeededReason ||
     priorityInput !== baseline.priorityInput ||
     status !== baseline.status ||
-    reason !== baseline.reason;
+    reason !== baseline.reason ||
+    visionDirty;
 
   const diffs = useMemo<DiffRow[]>(() => {
     if (!isEdit || !goal) return [];
@@ -336,7 +361,7 @@ export function GoalFormDialog({
       errors.currency = "请选择有效的 3 位币种代码";
     }
 
-    if (isEdit && goal && diffs.length === 0 && Object.keys(errors).length === 0) {
+    if (isEdit && goal && diffs.length === 0 && !visionDirty && Object.keys(errors).length === 0) {
       errors.general = "尚未修改任何字段，请调整至少一项后再保存";
     }
 
@@ -389,6 +414,9 @@ export function GoalFormDialog({
           ...(trimmedReason ? { reason: trimmedReason } : {}),
         };
         const res = await createGoal(req, { dataset: info?.dataset, allSnapshots: existingGoals });
+        if (!isEmptyGoalVision(normalizedDraftVision)) {
+          saveGoalVision(info?.dataset, res.goal.goal_id, normalizedDraftVision);
+        }
         const amtLabel = res.goal.target_amount_minor != null ? money(res.goal.target_amount_minor, res.goal.currency) : "金额未知（—）";
         onSuccess(
           res,
@@ -396,6 +424,12 @@ export function GoalFormDialog({
         );
         onClose();
       } else if (goal) {
+        if (diffs.length === 0 && visionDirty) {
+          saveGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
+          onVisionUpdated?.(`已更新目标「${goal.name}」的愿景封面与宣言`);
+          onClose();
+          return;
+        }
         const req: GoalWriteRequest = {
           idempotency_key: idempotencyKeyRef.current,
           expected_revision: goal.revision,
@@ -422,6 +456,9 @@ export function GoalFormDialog({
           currentSnapshot: goal,
           allSnapshots: existingGoals,
         });
+        if (visionDirty) {
+          saveGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
+        }
         onSuccess(
           res,
           `已更新目标「${res.goal.name}」（第 ${res.revision} 版 · 审计 ${res.audit_id}）`,
@@ -806,6 +843,19 @@ export function GoalFormDialog({
                 </Select>
               </div>
             </div>
+
+            <GoalVisionFormField
+              goalName={name}
+              goalId={goal?.goal_id}
+              value={draftVision}
+              disabled={busy}
+              onChange={(next) => {
+                setDraftVision(next);
+                if (fieldErrors.general) {
+                  setFieldErrors((p) => ({ ...p, general: undefined }));
+                }
+              }}
+            />
 
             {/* 审计备注 */}
             <div className="flex flex-col gap-1.5">

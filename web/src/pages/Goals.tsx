@@ -61,6 +61,7 @@ import {
   isGoalArchivedStatus,
   useGoalSnapshots,
 } from "@/components/yunshu/goal";
+import { GoalVisionCover, useGoalVision } from "@/components/yunshu/goal/GoalVisionCover";
 import { cn } from "@/lib/utils";
 
 const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
@@ -227,9 +228,9 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
 
   return (
     <Section
-      title="多目标统筹（共享资金池与贷款联动）"
+      title="多目标统筹"
       icon={Layers}
-      description="按优先级从同一月度资金池分配；调整顺序、启停目标或结余增量，实时看买房/买车月供挤占与下游延迟（plan-coordinate-v1）"
+      description="按优先级规划每月结余的去向；试着调整顺位、启停某项计划，或改变月结余，看看买房、买车与远行各自何时水到渠成。"
       action={
         <div className="flex items-center gap-2">
           {tier && (
@@ -477,11 +478,13 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
 function GoalCard({
   g,
   asOf,
+  dataset,
   onEdit,
   onArchive,
 }: {
   g: Goal;
   asOf: string;
+  dataset?: string;
   onEdit: () => void;
   onArchive: () => void;
 }) {
@@ -494,8 +497,10 @@ function GoalCard({
   const sim = useSimulate(g.goal_id, pace);
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
+  const vision = useGoalVision(dataset, g.goal_id);
   return (
     <article className="flex flex-col gap-4 border-r border-b border-border p-6 max-md:p-4" data-testid={`goal-card-${g.goal_id}`}>
+      <GoalVisionCover dataset={dataset} goalId={g.goal_id} goalName={g.name} category={g.category} />
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
@@ -504,8 +509,16 @@ function GoalCard({
           <span className="flex min-w-0 flex-col">
             {/* 手机：目标名宁可折成两行也不截断成「春节前出游 · 2 人 7…」 */}
             <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{g.name}</span>
+            {vision.motto && (
+              <span
+                className="truncate text-xs font-normal text-foreground/80 max-md:whitespace-normal"
+                data-testid={`goal-card-motto-${g.goal_id}`}
+              >
+                {vision.motto}
+              </span>
+            )}
             <span className="text-xs font-normal text-muted-foreground">
-              优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "死线不能动" : `最多可晚 ${g.max_delay_months} 个月`}
+              优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "时间固定" : `最多可顺延 ${g.max_delay_months} 个月`}
             </span>
           </span>
         </div>
@@ -656,17 +669,21 @@ function GoalCard({
 function PersistedGoalCard({
   goal,
   asOf,
+  dataset,
   onEdit,
   onArchive,
 }: {
   goal: GoalSnapshot;
   asOf: string;
+  dataset?: string;
   onEdit: () => void;
   onArchive: () => void;
 }) {
   const daysLeft = asOf ? daysBetween(asOf, goal.funds_needed_by || goal.target_date) : null;
+  const vision = useGoalVision(dataset, goal.goal_id);
   return (
     <article className="flex flex-col gap-4 border-r border-b border-border p-6 max-md:p-4" data-testid={`goal-card-${goal.goal_id}`}>
+      <GoalVisionCover dataset={dataset} goalId={goal.goal_id} goalName={goal.name} />
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
           <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
@@ -674,6 +691,14 @@ function PersistedGoalCard({
           </span>
           <span className="flex min-w-0 flex-col">
             <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{goal.name}</span>
+            {vision.motto && (
+              <span
+                className="truncate text-xs font-normal text-foreground/80 max-md:whitespace-normal"
+                data-testid={`goal-card-motto-${goal.goal_id}`}
+              >
+                {vision.motto}
+              </span>
+            )}
             <span className="num text-xs font-normal text-muted-foreground">
               优先级 #{goal.priority_rank} · 第 {goal.revision} 版
             </span>
@@ -847,7 +872,7 @@ export default function GoalsPage() {
     <div className="flex flex-col gap-4" data-testid="goals-page">
       {/* 页顶工具行：与账本 / 事业 / 订阅同一节奏，新建入口统一在右上 */}
       <PageToolbar
-        lead="按优先级把每月可支配结余分给各目标；滑杆试算只读不落库，归档只变更状态、记录完整保留。"
+        lead="把人生的几件大事放进同一张画布——从一场远行到安顿一个家，看清每月结余如何稳步托举你的生活愿景。"
         actions={
           <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="goals-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -859,7 +884,7 @@ export default function GoalsPage() {
       {/* 结余摘要条：上边界复用工具行发丝线，只画底线 */}
       <section className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4" data-testid="goals-surplus-strip">
         <div className="flex flex-col gap-1">
-          <span className="text-sm text-muted-foreground">每月可支配结余（按优先级分给目标）</span>
+          <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
           <span className="num text-3xl leading-tight font-semibold tracking-tight">{money(s.profile.surplus_minor)}</span>
           <span className="num text-xs text-muted-foreground">
             收入 {money(s.profile.income_minor, "CNY", { whole: true })} − 支出 {money(s.profile.expense_minor, "CNY", { whole: true })} − 月供{" "}
@@ -996,6 +1021,7 @@ export default function GoalsPage() {
                 key={g.goal_id}
                 g={g}
                 asOf={asOf}
+                dataset={info?.dataset}
                 onEdit={() => openEditSnapshot(snap)}
                 onArchive={() => setArchivingGoal(snap)}
               />
@@ -1006,6 +1032,7 @@ export default function GoalsPage() {
               key={snap.goal_id}
               goal={snap}
               asOf={asOf}
+              dataset={info?.dataset}
               onEdit={() => openEditSnapshot(snap)}
               onArchive={() => setArchivingGoal(snap)}
             />
@@ -1046,7 +1073,7 @@ export default function GoalsPage() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        单目标试算与多目标统筹均为 Go 实时只读计算，不落库；规划收益只是假设，所需年化 &gt; 8% 一律不靠收益救。
+        进度滑杆与统筹推演均为本地实时试算，不会改动你的账本记录；规划时不依赖高于 8% 的激进收益假设，让每个心愿都脚踏实地。
       </p>
 
       <ChartDetailSheet
@@ -1066,6 +1093,10 @@ export default function GoalsPage() {
         existingGoals={allSnapshots}
         onClose={() => setFormOpen(false)}
         onSuccess={(_res, summary) => {
+          setLiveMsg(summary);
+          handleRefreshAll();
+        }}
+        onVisionUpdated={(summary) => {
           setLiveMsg(summary);
           handleRefreshAll();
         }}

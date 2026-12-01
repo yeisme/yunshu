@@ -42,7 +42,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed {
+		v11Installed, err := hasV11Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -58,6 +62,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV10(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV11(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -150,7 +157,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV9(ctx, tx); err != nil {
 			return err
 		}
-		err = installV10(ctx, tx)
+		if err = installV10(ctx, tx); err != nil {
+			return err
+		}
+		err = installV11(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -177,6 +187,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV9(ctx, tx)
 	case 9:
 		err = installV10(ctx, tx)
+	case 10:
+		err = installV11(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -244,6 +256,17 @@ var v10Objects = createdObjectNames(schemaV10 + "\n" + migrationV10)
 
 func hasV10Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, v10Objects)
+}
+
+func installV11(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV11+"\n"+migrationV11)
+	return err
+}
+
+var v11Objects = createdObjectNames(schemaV11 + "\n" + migrationV11)
+
+func hasV11Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v11Objects)
 }
 
 func hasAllSQLiteObjects(ctx context.Context, tx *sql.Tx, names []string) (bool, error) {

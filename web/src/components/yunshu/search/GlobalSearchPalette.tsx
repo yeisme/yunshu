@@ -3,12 +3,17 @@ import {
   ArrowRight,
   Briefcase,
   Compass,
+  Database,
   Eye,
   FileUp,
   History,
   Keyboard,
+  Landmark,
+  Palette,
   Plus,
   Repeat,
+  SlidersHorizontal,
+  Tag,
   Target,
   Terminal,
 } from "lucide-react";
@@ -22,6 +27,7 @@ import {
   type Goal,
   type QuickCaptureDraft,
 } from "@/mygo";
+import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   Command,
@@ -34,33 +40,44 @@ import {
 } from "@/components/ui/command";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { accountTypeLabel, useAccounts } from "@/components/yunshu/account";
 import { createEntry, EntryDetailDrawer } from "@/components/yunshu/entry";
+import { useCategories } from "@/lib/categories";
 import { looksLikeQuickCapture, toCreateEntryRequest } from "@/lib/quick-capture";
 import { useWorkspace } from "@/lib/go";
+import { useTheme } from "@/lib/theme";
 import { useIsMobile } from "@/lib/use-mobile";
 import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
 import { deriveAllVenturesOverview, useVentures, type VenturePnl } from "@/lib/ventures";
 import {
+  EVENT_OPEN_ACCOUNT_SWITCHER,
   EVENT_OPEN_IMPORT,
   EVENT_OPEN_QUICK_ENTRY,
   EVENT_OPEN_SHORTCUTS,
   EVENT_TOGGLE_PRIVACY,
 } from "@/lib/shortcuts";
 import {
+  buildAccountSearchItems,
+  buildCategorySearchItems,
+  buildCommandSearchItems,
   buildEntrySearchItems,
   buildGoalSearchItems,
   buildPageSearchItems,
   buildSubscriptionSearchItems,
   buildVentureSearchItems,
   clearRecentVisits,
+  parseSearchPredicates,
   readRecentVisits,
   recordRecentVisit,
   SEARCH_CATEGORY_LABEL,
+  SEARCH_COMMANDS,
+  SEARCH_SCOPES,
   SEARCH_SUGGESTIONS,
   searchGroupedItems,
   type RecentVisitItem,
   type SearchCategory,
   type SearchItem,
+  type SearchScope,
 } from "@/lib/search";
 import { cn } from "@/lib/utils";
 
@@ -72,27 +89,23 @@ const TONE_CLS: Record<NonNullable<SearchItem["statusTone"]>, string> = {
   info: "text-info-text",
 };
 
-function CategoryGlyph({ item }: { item: SearchItem }) {
-  if (item.kind === "entry" || item.kind === "subscription") {
+function ItemGlyph({ item }: { item: SearchItem }) {
+  if (item.kind === "entry" || item.kind === "subscription" || item.kind === "account") {
     return <BrandIcon merchant={item.merchantName} categoryId={item.categoryId} size="sm" decorative />;
   }
-  if (item.kind === "venture") {
-    return (
-      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-        <Briefcase className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-      </span>
-    );
-  }
-  if (item.kind === "goal") {
-    return (
-      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-        <Target className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-      </span>
-    );
-  }
+  const Icon =
+    item.kind === "venture"
+      ? Briefcase
+      : item.kind === "goal"
+        ? Target
+        : item.kind === "category"
+          ? Tag
+          : item.kind === "command"
+            ? Terminal
+            : Compass;
   return (
     <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
-      <Compass className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
     </span>
   );
 }
@@ -105,9 +118,15 @@ function RecentGlyph({ kind }: { kind: SearchCategory }) {
         ? Repeat
         : kind === "goal"
           ? Target
-          : kind === "page"
-            ? Compass
-            : History;
+          : kind === "account"
+            ? Landmark
+            : kind === "category"
+              ? Tag
+              : kind === "command"
+                ? Terminal
+                : kind === "page"
+                  ? Compass
+                  : History;
   return (
     <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
       <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -127,50 +146,39 @@ interface QuickActionSpec {
   subtitle: string;
   shortcut?: string;
   keywords: string;
-  icon: "entry" | "import" | "privacy" | "shortcuts" | "diagnostics";
+  icon: "entry" | "import" | "privacy" | "shortcuts" | "diagnostics" | "dataset" | "accounts" | "theme" | "fx" | "switcher";
 }
 
-const QUICK_ACTIONS: QuickActionSpec[] = [
-  {
-    id: "action:quick-entry",
-    title: "新建记账",
-    subtitle: "打开记一笔表单（不跳过待确认与审计）",
-    shortcut: "⌘N",
-    keywords: "新建 记一笔 记账 create entry new",
-    icon: "entry",
-  },
-  {
-    id: "action:import-csv",
-    title: "导入 CSV 账单",
-    subtitle: "支持微信、支付宝、招商银行账单自动识别",
-    shortcut: "⌘I",
-    keywords: "导入 csv 账单 微信 支付宝 招行 import",
-    icon: "import",
-  },
-  {
-    id: "action:privacy-mask",
-    title: "切换隐私遮罩",
-    subtitle: "隐藏或恢复所有页面金额显示",
-    shortcut: "⌘⇧P",
-    keywords: "隐私 遮罩 隐藏 金额 mask privacy eye",
-    icon: "privacy",
-  },
-  {
-    id: "action:shortcuts",
-    title: "快捷键参考",
-    subtitle: "查看导航、分拣与图表抽屉键盘快捷键",
-    shortcut: "?",
-    keywords: "快捷键 键盘 帮助 shortcut help",
-    icon: "shortcuts",
-  },
-  {
-    id: "action:diagnostics",
-    title: "诊断与运行日志",
-    subtitle: "前往设置 → 高级查看脱敏结构化日志与审计链",
-    keywords: "诊断 日志 审计 导出 diagnostics logs audit",
-    icon: "diagnostics",
-  },
-];
+const CORE_QUICK_ACTION_IDS = new Set([
+  "action:quick-entry",
+  "action:import-csv",
+  "action:privacy-mask",
+  "action:shortcuts",
+  "action:diagnostics",
+]);
+
+function iconForAction(id: string): QuickActionSpec["icon"] {
+  if (id === "action:quick-entry") return "entry";
+  if (id === "action:import-csv") return "import";
+  if (id === "action:privacy-mask") return "privacy";
+  if (id === "action:shortcuts") return "shortcuts";
+  if (id === "cmd:toggle-dataset") return "dataset";
+  if (id === "cmd:open-accounts") return "accounts";
+  if (id === "cmd:cycle-theme") return "theme";
+  if (id === "cmd:open-fx") return "fx";
+  if (id === "cmd:open-account-switcher") return "switcher";
+  return "diagnostics";
+}
+
+const CORE_QUICK_ACTIONS: QuickActionSpec[] = SEARCH_COMMANDS.filter((c) => CORE_QUICK_ACTION_IDS.has(c.id)).map((c) => ({
+  ...c,
+  icon: iconForAction(c.id),
+}));
+
+const WORKSPACE_QUICK_COMMANDS: QuickActionSpec[] = SEARCH_COMMANDS.filter((c) => !CORE_QUICK_ACTION_IDS.has(c.id)).map((c) => ({
+  ...c,
+  icon: iconForAction(c.id),
+}));
 
 function QuickActionGlyph({ kind }: { kind: QuickActionSpec["icon"] }) {
   const Icon =
@@ -182,7 +190,17 @@ function QuickActionGlyph({ kind }: { kind: QuickActionSpec["icon"] }) {
           ? Eye
           : kind === "shortcuts"
             ? Keyboard
-            : Terminal;
+            : kind === "dataset"
+              ? Database
+              : kind === "accounts"
+                ? Landmark
+                : kind === "theme"
+                  ? Palette
+                  : kind === "fx"
+                    ? SlidersHorizontal
+                    : kind === "switcher"
+                      ? Compass
+                      : Terminal;
   return (
     <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
       <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -190,22 +208,113 @@ function QuickActionGlyph({ kind }: { kind: QuickActionSpec["icon"] }) {
   );
 }
 
+function SearchPreviewPanel({ item }: { item: SearchItem | null }) {
+  if (!item) {
+    return (
+      <div
+        data-testid="search-preview-panel"
+        className="hidden w-60 shrink-0 flex-col justify-between border-l border-border/80 bg-muted/20 p-3.5 md:flex"
+      >
+        <div className="flex flex-col gap-2">
+          <span className="text-[11px] font-medium text-muted-foreground">实时预览</span>
+          <p className="text-xs leading-relaxed text-muted-foreground">
+            使用方向键或悬停选择账目、账户、分类或命令，可在此预览详细字段。
+          </p>
+        </div>
+        <div className="flex flex-col gap-1 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
+          <span>前缀语法：</span>
+          <span>@ 账户 · # 分类 · $ 外币 · &gt; 命令</span>
+        </div>
+      </div>
+    );
+  }
+
+  const rows: Array<{ label: string; value: string }> = [];
+  if (item.kind === "entry" && item.entry) {
+    rows.push({ label: "日期", value: item.entry.business_date });
+    rows.push({ label: "分类", value: item.entry.category_name || "未归类" });
+    rows.push({ label: "账户", value: item.entry.account_name || "—" });
+    rows.push({ label: "币种", value: item.entry.currency || "CNY" });
+  } else if (item.kind === "account" && item.account) {
+    rows.push({ label: "机构", value: item.account.institution || "未填写" });
+    rows.push({ label: "类型", value: accountTypeLabel(item.account.account_type) });
+    rows.push({ label: "币种", value: item.account.currency });
+    if (item.account.last4) rows.push({ label: "尾号", value: `···· ${item.account.last4}` });
+  } else if (item.kind === "category" && item.managedCategory) {
+    rows.push({ label: "收支方向", value: item.managedCategory.kind === "income" ? "收入" : item.managedCategory.kind === "transfer" ? "转账" : "支出" });
+    rows.push({ label: "标识", value: item.managedCategory.category_id });
+    rows.push({ label: "状态", value: item.managedCategory.status === "archived" ? "已归档" : "启用中" });
+  } else if (item.kind === "command") {
+    if (item.shortcut) rows.push({ label: "快捷键", value: item.shortcut });
+    rows.push({ label: "动作", value: item.settingsAnchor ? "前往设置分区" : "立即执行" });
+  } else {
+    rows.push({ label: "目标视图", value: item.route });
+    if (item.currency) rows.push({ label: "币种", value: item.currency });
+  }
+
+  return (
+    <div
+      data-testid="search-preview-panel"
+      className="hidden w-60 shrink-0 flex-col justify-between border-l border-border/80 bg-muted/20 p-3.5 md:flex"
+    >
+      <div className="flex flex-col gap-3">
+        <div className="flex items-start justify-between gap-2">
+          <ItemGlyph item={item} />
+          <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">
+            {SEARCH_CATEGORY_LABEL[item.kind]}
+          </Badge>
+        </div>
+        <div className="flex flex-col gap-1">
+          <h3 className="line-clamp-2 text-sm font-semibold text-foreground">{item.title}</h3>
+          <p className="line-clamp-3 text-xs text-muted-foreground">{item.subtitle}</p>
+        </div>
+        {(item.amountText || item.statusLabel) && (
+          <div className="flex items-baseline justify-between gap-2 border-y border-border/70 py-2">
+            <span className="num text-base font-semibold text-foreground">{item.amountText ?? "—"}</span>
+            {item.statusLabel && (
+              <span className={cn("text-[11px] font-medium", item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground")}>
+                {item.statusLabel}
+              </span>
+            )}
+          </div>
+        )}
+        <dl className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1.5 text-xs">
+          {rows.map((r) => (
+            <div key={r.label} className="contents">
+              <dt className="text-muted-foreground">{r.label}</dt>
+              <dd className="num truncate text-right font-medium text-foreground">{r.value}</dd>
+            </div>
+          ))}
+        </dl>
+      </div>
+      <div className="flex items-center justify-between border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
+        <span>Enter {item.kind === "command" ? "执行" : "打开"}</span>
+        <ArrowRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
+      </div>
+    </div>
+  );
+}
+
 const DEBOUNCE_MS = 150;
 
 /**
  * 全局命令面板（⌘K / Ctrl+K）：
- * 支持账目、事业、订阅、目标、页面跳转五类分组检索；
- * 150ms 防抖与加载状态、最近访问 5 条置顶、空态建议、键盘全可达与焦点精确归还；
- * 点击账目直接打开复用 ChartDetailSheet 的详情抽屉。
+ * - 索引账目、账户、分类、命令、事业、订阅、目标、页面跳转八类对象
+ * - 支持 Scope 过滤胶囊与前缀语法（@账户 / #分类 / $外币金额 / >命令）
+ * - 桌面端右侧实时微预览面板（md+）
  */
 export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSearchPaletteProps) {
-  const { info, version } = useWorkspace();
+  const { info, version, setDataset } = useWorkspace();
+  const { cycleTheme } = useTheme();
   const dataset = info?.dataset ?? "demo";
   const isDemo = dataset === "demo";
   const demoVentures = useVentures();
+  const { items: accounts } = useAccounts(dataset, version);
+  const { categories: managedCategories } = useCategories(dataset);
 
   const [inputValue, setInputValue] = useState("");
-  // 窄屏：顶部搜索面板加「取消」、收短占位符、隐藏只对键盘有意义的 ↑↓ / Enter / Esc 提示
+  const [scope, setScope] = useState<SearchScope>("all");
+  const [activeValue, setActiveValue] = useState("");
   const isMobile = useIsMobile();
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loadingData, setLoadingData] = useState(false);
@@ -256,7 +365,6 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     [onOpenChange],
   );
 
-  // 全局快捷键：⌘K / Ctrl+K
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
@@ -268,7 +376,6 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, handleOpenChange]);
 
-  // 记录打开前的焦点元素
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
@@ -278,13 +385,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     wasOpenRef.current = open;
   }, [open, dataset]);
 
-  // 切换数据集时刷新最近访问记录与清理过期数据
   useEffect(() => {
     setRecentVisits(readRecentVisits(dataset));
     loadedVersionRef.current = null;
   }, [dataset, version]);
 
-  // 150ms 防抖
   useEffect(() => {
     if (!open) return;
     if (inputValue === debouncedQuery) return;
@@ -294,15 +399,15 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     return () => window.clearTimeout(timer);
   }, [inputValue, debouncedQuery, open]);
 
-  // 面板关闭时重置输入态，保证下次打开干净
   useEffect(() => {
     if (!open) {
       setInputValue("");
       setDebouncedQuery("");
+      setScope("all");
+      setActiveValue("");
     }
   }, [open]);
 
-  // 按需拉取搜索数据源（首次打开或 dataset/version 变化时）
   useEffect(() => {
     if (!open) return;
     const cacheKey = `${dataset}:${version}`;
@@ -401,8 +506,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     };
   }, [open, dataset, version, info?.as_of]);
 
-  // 构造统一搜索索引
+  // 构造统一搜索索引（含账户、分类、命令、账目、事业、订阅、目标、页面）
   const allItems = useMemo<SearchItem[]>(() => {
+    const commandItems = buildCommandSearchItems();
+    const accountItems = buildAccountSearchItems(accounts);
+    const categoryItems = buildCategorySearchItems(managedCategories);
     const pageItems = buildPageSearchItems();
     const entryItems = buildEntrySearchItems(entries);
     const ventureItems = buildVentureSearchItems(
@@ -414,8 +522,17 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     const subItems = buildSubscriptionSearchItems(derivedSubs);
     const goalItems = buildGoalSearchItems(goals);
 
-    return [...pageItems, ...ventureItems, ...goalItems, ...subItems, ...entryItems];
-  }, [entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals]);
+    return [
+      ...commandItems,
+      ...accountItems,
+      ...categoryItems,
+      ...pageItems,
+      ...ventureItems,
+      ...goalItems,
+      ...subItems,
+      ...entryItems,
+    ];
+  }, [accounts, managedCategories, entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals]);
 
   const itemById = useMemo(() => new Map(allItems.map((it) => [it.id, it])), [allItems]);
   const pageItems = useMemo(() => allItems.filter((it) => it.kind === "page"), [allItems]);
@@ -423,26 +540,19 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const isDebouncing = open && inputValue !== debouncedQuery;
   const isLoading = isDebouncing || (loadingData && entries.length === 0);
   const hasQuery = debouncedQuery.trim().length > 0;
+  const queryPred = useMemo(() => parseSearchPredicates(debouncedQuery), [debouncedQuery]);
+  const effectiveScope: SearchScope = queryPred.scopePrefix ?? scope;
+  const showFilteredView = hasQuery || scope !== "all";
 
   const groupedResults = useMemo(
-    () => (hasQuery ? searchGroupedItems(allItems, debouncedQuery) : []),
-    [allItems, debouncedQuery, hasQuery],
+    () => (showFilteredView ? searchGroupedItems(allItems, debouncedQuery, { scope }) : []),
+    [allItems, debouncedQuery, scope, showFilteredView],
   );
 
   const totalFound = useMemo(
     () => groupedResults.reduce((sum, g) => sum + g.totalMatches, 0),
     [groupedResults],
   );
-
-  const matchingActions = useMemo(() => {
-    const q = debouncedQuery.trim().toLowerCase();
-    if (!q) return QUICK_ACTIONS;
-    const terms = q.split(/\s+/).filter(Boolean);
-    return QUICK_ACTIONS.filter((a) => {
-      const hay = `${a.title} ${a.subtitle} ${a.keywords}`.toLowerCase();
-      return terms.every((t) => hay.includes(t));
-    });
-  }, [debouncedQuery]);
 
   const navigateTo = useCallback(
     (routePath: string) => {
@@ -460,43 +570,33 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     }, 0);
   }, []);
 
-  const handleSelectItem = useCallback(
-    (item: SearchItem) => {
-      setRecentVisits(recordRecentVisit(item, dataset));
-      if (item.kind === "entry" && item.entry) {
-        openingDetailRef.current = true;
-        onOpenChange(false);
-        setSelectedEntry(item.entry);
-        return;
-      }
-      openingDetailRef.current = false;
-      openerRef.current = null;
-      onOpenChange(false);
-      navigateTo(item.route);
-    },
-    [dataset, onOpenChange, navigateTo],
-  );
-
-  const handleSelectRecent = useCallback(
-    (recent: RecentVisitItem) => {
-      const liveItem = itemById.get(recent.id);
-      if (liveItem) {
-        handleSelectItem(liveItem);
-        return;
-      }
-      openingDetailRef.current = false;
-      openerRef.current = null;
-      onOpenChange(false);
-      navigateTo(recent.route);
-    },
-    [itemById, handleSelectItem, onOpenChange, navigateTo],
-  );
-
   const handleRunAction = useCallback(
     (actionId: string) => {
       openingDetailRef.current = false;
       openerRef.current = null;
       onOpenChange(false);
+      if (actionId === "cmd:toggle-dataset") {
+        void setDataset(dataset === "demo" ? "real" : "demo");
+        return;
+      }
+      if (actionId === "cmd:open-accounts") {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", "settings-accounts");
+        navigateTo("/settings");
+        return;
+      }
+      if (actionId === "cmd:cycle-theme") {
+        cycleTheme();
+        return;
+      }
+      if (actionId === "cmd:open-fx") {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", "settings-fx");
+        navigateTo("/settings");
+        return;
+      }
+      if (actionId === "cmd:open-account-switcher") {
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_ACCOUNT_SWITCHER));
+        return;
+      }
       if (actionId === "action:quick-entry") {
         sessionStorage.setItem("yunshu.openCreate", "1");
         window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
@@ -523,7 +623,46 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         navigateTo("/settings");
       }
     },
-    [onOpenChange, navigateTo],
+    [onOpenChange, navigateTo, setDataset, dataset, cycleTheme],
+  );
+
+  const handleSelectItem = useCallback(
+    (item: SearchItem) => {
+      if (item.kind === "command" && item.commandId) {
+        handleRunAction(item.commandId);
+        return;
+      }
+      setRecentVisits(recordRecentVisit(item, dataset));
+      if (item.kind === "entry" && item.entry) {
+        openingDetailRef.current = true;
+        onOpenChange(false);
+        setSelectedEntry(item.entry);
+        return;
+      }
+      if (item.settingsAnchor) {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", item.settingsAnchor);
+      }
+      openingDetailRef.current = false;
+      openerRef.current = null;
+      onOpenChange(false);
+      navigateTo(item.route);
+    },
+    [dataset, onOpenChange, navigateTo, handleRunAction],
+  );
+
+  const handleSelectRecent = useCallback(
+    (recent: RecentVisitItem) => {
+      const liveItem = itemById.get(recent.id);
+      if (liveItem) {
+        handleSelectItem(liveItem);
+        return;
+      }
+      openingDetailRef.current = false;
+      openerRef.current = null;
+      onOpenChange(false);
+      navigateTo(recent.route);
+    },
+    [itemById, handleSelectItem, onOpenChange, navigateTo],
   );
 
   const handleSaveQuickDraft = useCallback(async () => {
@@ -550,13 +689,24 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     }
   }, [quickDraft, quickSaving, info?.dataset, entries, onOpenChange, navigateTo]);
 
+  const previewItem = useMemo<SearchItem | null>(() => {
+    if (activeValue) {
+      const cleanId = activeValue.startsWith("recent:") ? activeValue.slice(7) : activeValue;
+      const hit = itemById.get(cleanId);
+      if (hit) return hit;
+    }
+    if (showFilteredView) {
+      return groupedResults[0]?.items[0] ?? null;
+    }
+    return pageItems[0] ?? null;
+  }, [activeValue, itemById, showFilteredView, groupedResults, pageItems]);
 
   return (
     <>
       <Dialog open={open} onOpenChange={handleOpenChange}>
         <DialogContent
           size="lg"
-          className="top-[16vh] translate-y-0 overflow-hidden rounded-xl border p-0 max-sm:top-0 max-sm:bottom-auto max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-0 max-sm:rounded-t-none max-sm:rounded-b-2xl max-sm:data-open:slide-in-from-top-10 max-sm:data-closed:slide-out-to-top-10"
+          className="top-[14vh] translate-y-0 overflow-hidden rounded-xl border p-0 max-sm:top-0 max-sm:bottom-auto max-sm:pt-[env(safe-area-inset-top)] max-sm:pb-0 max-sm:rounded-t-none max-sm:rounded-b-2xl max-sm:data-open:slide-in-from-top-10 max-sm:data-closed:slide-out-to-top-10"
           showCloseButton={false}
           data-testid="global-search-dialog"
           onCloseAutoFocus={(event) => {
@@ -568,16 +718,22 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         >
           <DialogHeader className="sr-only">
             <DialogTitle>全局搜索与快速跳转</DialogTitle>
-            <DialogDescription>检索账目、事业、订阅、目标或跳转到指定页面</DialogDescription>
+            <DialogDescription>检索账目、账户、分类、命令、事业、订阅、目标或跳转到指定页面</DialogDescription>
           </DialogHeader>
-          <Command shouldFilter={false} loop className="rounded-xl">
+          <Command
+            shouldFilter={false}
+            loop
+            value={activeValue}
+            onValueChange={setActiveValue}
+            className="rounded-xl"
+          >
             {isMobile ? (
               <div className="flex items-center gap-1 pr-2">
                 <div className="min-w-0 flex-1">
                   <CommandInput
                     value={inputValue}
                     onValueChange={setInputValue}
-                    placeholder="搜商户、金额、事业、订阅、目标…"
+                    placeholder="搜商户、@账户、#分类、$外币、>命令…"
                     aria-label="全局搜索输入框"
                     data-testid="global-search-input"
                   />
@@ -586,7 +742,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                   type="button"
                   onClick={() => handleOpenChange(false)}
                   data-testid="global-search-cancel"
-                  className="mt-1 h-10 shrink-0 rounded-md px-2 text-sm font-medium text-primary transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  className="mt-1 h-10 shrink-0 rounded-md px-2 text-sm font-medium text-primary transition-colors active:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                 >
                   取消
                 </button>
@@ -595,19 +751,53 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               <CommandInput
                 value={inputValue}
                 onValueChange={setInputValue}
-                placeholder="搜商户、>500、待确认、2026-11 或快捷操作…"
+                placeholder="搜商户、>500、待确认、@账户、#分类、$外币、>命令…"
                 aria-label="全局搜索输入框"
                 data-testid="global-search-input"
               />
             )}
 
-            {/* 异步防抖与搜索结果数量播报 */}
+            {/* 作用域筛选胶囊 */}
+            <div
+              data-testid="search-scope-pills"
+              role="group"
+              aria-label="检索作用域"
+              className="flex items-center gap-1 overflow-x-auto border-b border-border/70 px-2.5 py-1.5"
+            >
+              {SEARCH_SCOPES.map((s) => {
+                const active = effectiveScope === s.id;
+                return (
+                  <button
+                    key={s.id}
+                    type="button"
+                    aria-pressed={active}
+                    data-testid={`search-scope-${s.id}`}
+                    onClick={() => {
+                      setScope(s.id);
+                      if (queryPred.scopePrefix && s.id !== queryPred.scopePrefix) {
+                        setInputValue("");
+                        setDebouncedQuery("");
+                      }
+                    }}
+                    className={cn(
+                      "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                      active
+                        ? "border-primary/50 bg-primary/10 text-primary"
+                        : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    {s.label}
+                  </button>
+                );
+              })}
+            </div>
+
             <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
               {isLoading
                 ? `正在搜索「${inputValue.trim()}」…`
-                : hasQuery
+                : showFilteredView
                   ? totalFound > 0
-                    ? `找到 ${totalFound} 条匹配「${debouncedQuery.trim()}」的结果`
+                    ? `找到 ${totalFound} 条匹配结果`
                     : `没有匹配「${debouncedQuery.trim()}」`
                   : recentVisits.length > 0
                     ? `显示最近访问的 ${recentVisits.length} 条记录和页面跳转`
@@ -628,230 +818,234 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               </div>
             )}
 
-            <CommandList className="max-h-[min(56vh,24rem)]">
-              {quickFeedback && (
-                <div role="status" className="border-b border-border/70 px-3 py-2 text-xs text-foreground">
-                  {quickFeedback}
-                </div>
-              )}
+            <div className="flex min-h-0">
+              <CommandList className="max-h-[min(54vh,23rem)] flex-1">
+                {quickFeedback && (
+                  <div role="status" className="border-b border-border/70 px-3 py-2 text-xs text-foreground">
+                    {quickFeedback}
+                  </div>
+                )}
 
-              {hasQuery && !isLoading && quickDraft && (
-                <>
-                  <CommandGroup heading="快速记账预览（存为待确认草稿）" data-testid="search-group-quick-capture">
-                    <CommandItem
-                      value={`quick-capture:${quickDraft.input}`}
-                      onSelect={() => void handleSaveQuickDraft()}
-                      disabled={quickSaving}
-                      className="min-h-11 gap-2.5"
-                      data-testid="search-quick-capture-commit"
-                    >
-                      <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-foreground">
-                        <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                      </span>
-                      <div className="flex min-w-0 flex-1 flex-col">
-                        <span className="truncate text-sm font-medium">
-                          {quickDraft.merchant_name ?? "快捷记账"} · {quickDraft.business_date}
+                {hasQuery && !isLoading && quickDraft && (
+                  <>
+                    <CommandGroup heading="快速记账预览（存为待确认草稿）" data-testid="search-group-quick-capture">
+                      <CommandItem
+                        value={`quick-capture:${quickDraft.input}`}
+                        onSelect={() => void handleSaveQuickDraft()}
+                        disabled={quickSaving}
+                        className="min-h-11 gap-2.5"
+                        data-testid="search-quick-capture-commit"
+                      >
+                        <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-foreground">
+                          <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                         </span>
-                        <span className="truncate text-xs text-muted-foreground">
-                          {quickDraft.direction === "income" ? "收入" : quickDraft.direction === "refund" ? "退款" : "支出"}
-                          {quickDraft.category_id ? ` · ${quickDraft.category_id}` : ""}
-                          {quickDraft.warnings.length > 0 ? ` · ${quickDraft.warnings[0]}` : " · 仅存为待确认草稿"}
-                        </span>
-                      </div>
-                      <MoneyCell
-                        minor={quickDraft.amount_minor}
-                        currency={quickDraft.currency || "CNY"}
-                        direction={quickDraft.direction as "expense" | "income" | "refund"}
-                        className="text-sm font-medium"
-                      />
-                    </CommandItem>
-                  </CommandGroup>
-                  <CommandSeparator />
-                </>
-              )}
-
-              {/* 1. 输入为空：置顶最近访问（最多 5 条） + 页面快速跳转 */}
-              {!hasQuery && !isLoading && (
-                <>
-                  {recentVisits.length > 0 && (
-                    <CommandGroup heading="最近访问" data-testid="search-group-recent">
-                      {recentVisits.map((r) => (
-                        <CommandItem
-                          key={`recent:${r.id}`}
-                          value={`recent:${r.id}`}
-                          onSelect={() => handleSelectRecent(r)}
-                          className="min-h-10 gap-2.5"
-                          data-testid={`search-recent-${r.id}`}
-                        >
-                          <RecentGlyph kind={r.kind} />
-                          <div className="flex min-w-0 flex-1 flex-col">
-                            <span className="truncate text-sm font-medium">{r.title}</span>
-                            <span className="truncate text-xs text-muted-foreground">
-                              {SEARCH_CATEGORY_LABEL[r.kind]} · {r.subtitle}
-                            </span>
-                          </div>
-                          {r.amountText && (
-                            <span className="num shrink-0 text-xs font-medium text-foreground">{r.amountText}</span>
-                          )}
-                        </CommandItem>
-                      ))}
+                        <div className="flex min-w-0 flex-1 flex-col">
+                          <span className="truncate text-sm font-medium">
+                            {quickDraft.merchant_name ?? "快捷记账"} · {quickDraft.business_date}
+                          </span>
+                          <span className="truncate text-xs text-muted-foreground">
+                            {quickDraft.direction === "income" ? "收入" : quickDraft.direction === "refund" ? "退款" : "支出"}
+                            {quickDraft.category_id ? ` · ${quickDraft.category_id}` : ""}
+                            {quickDraft.warnings.length > 0 ? ` · ${quickDraft.warnings[0]}` : " · 仅存为待确认草稿"}
+                          </span>
+                        </div>
+                        <MoneyCell
+                          minor={quickDraft.amount_minor}
+                          currency={quickDraft.currency || "CNY"}
+                          direction={quickDraft.direction as "expense" | "income" | "refund"}
+                          className="text-sm font-medium"
+                        />
+                      </CommandItem>
                     </CommandGroup>
-                  )}
+                    <CommandSeparator />
+                  </>
+                )}
 
-                  {recentVisits.length > 0 && <CommandSeparator />}
-
-                  <CommandGroup heading="页面跳转" data-testid="search-group-pages">
-                    {pageItems.map((item) => (
-                      <CommandItem
-                        key={item.id}
-                        value={item.id}
-                        onSelect={() => handleSelectItem(item)}
-                        className="min-h-10 gap-2.5"
-                        data-testid={`search-item-${item.id}`}
-                      >
-                        <CategoryGlyph item={item} />
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-sm font-medium">{item.title}</span>
-                          <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
-                        </div>
-                        <CommandShortcut className="inline-flex items-center gap-1 tracking-normal">
-                          <span>跳转</span>
-                          <ArrowRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                        </CommandShortcut>
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-
-                  <CommandSeparator />
-
-                  <CommandGroup heading="快捷操作" data-testid="search-group-actions">
-                    {QUICK_ACTIONS.map((action) => (
-                      <CommandItem
-                        key={action.id}
-                        value={action.id}
-                        onSelect={() => handleRunAction(action.id)}
-                        className="min-h-10 gap-2.5"
-                        data-testid={`search-item-${action.id}`}
-                      >
-                        <QuickActionGlyph kind={action.icon} />
-                        <div className="flex min-w-0 flex-1 flex-col">
-                          <span className="truncate text-sm font-medium">{action.title}</span>
-                          <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
-                        </div>
-                        {action.shortcut && (
-                          <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>
-                        )}
-                      </CommandItem>
-                    ))}
-                  </CommandGroup>
-                </>
-              )}
-
-              {/* 2. 有搜索词且有分组结果（含匹配的快捷操作） */}
-              {hasQuery && !isLoading && (groupedResults.length > 0 || matchingActions.length > 0) && (
-                <>
-                  {matchingActions.length > 0 && (
-                    <>
-                      <CommandGroup heading={`快捷操作（${matchingActions.length}）`} data-testid="search-group-actions">
-                        {matchingActions.map((action) => (
+                {/* 1. 无检索词且全部作用域：置顶最近访问 + 页面跳转 + 核心快捷操作(5) + 工作区命令 */}
+                {!showFilteredView && !isLoading && (
+                  <>
+                    {recentVisits.length > 0 && (
+                      <CommandGroup heading="最近访问" data-testid="search-group-recent">
+                        {recentVisits.map((r) => (
                           <CommandItem
-                            key={action.id}
-                            value={action.id}
-                            onSelect={() => handleRunAction(action.id)}
+                            key={`recent:${r.id}`}
+                            value={`recent:${r.id}`}
+                            onSelect={() => handleSelectRecent(r)}
                             className="min-h-10 gap-2.5"
-                            data-testid={`search-item-${action.id}`}
+                            data-testid={`search-recent-${r.id}`}
                           >
-                            <QuickActionGlyph kind={action.icon} />
+                            <RecentGlyph kind={r.kind} />
                             <div className="flex min-w-0 flex-1 flex-col">
-                              <span className="truncate text-sm font-medium">{action.title}</span>
-                              <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
+                              <span className="truncate text-sm font-medium">{r.title}</span>
+                              <span className="truncate text-xs text-muted-foreground">
+                                {SEARCH_CATEGORY_LABEL[r.kind]} · {r.subtitle}
+                              </span>
                             </div>
-                            {action.shortcut && (
-                              <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>
+                            {r.amountText && (
+                              <span className="num shrink-0 text-xs font-medium text-foreground">{r.amountText}</span>
                             )}
                           </CommandItem>
                         ))}
                       </CommandGroup>
-                      {groupedResults.length > 0 && <CommandSeparator />}
-                    </>
-                  )}
-                  {groupedResults.map((group, groupIdx) => (
-                    <div key={group.kind}>
-                      {groupIdx > 0 && <CommandSeparator />}
-                      <CommandGroup
-                        heading={
-                          group.totalMatches > group.items.length
-                            ? `${group.label}（显示前 ${group.items.length} / 共 ${group.totalMatches} 条）`
-                            : `${group.label}（${group.totalMatches}）`
-                        }
-                        data-testid={`search-group-${group.kind}`}
-                      >
-                        {group.items.map((item) => (
-                          <CommandItem
-                            key={item.id}
-                            value={item.id}
-                            onSelect={() => handleSelectItem(item)}
-                            className="min-h-11 gap-2.5"
-                            data-testid={`search-item-${item.id}`}
-                          >
-                            <CategoryGlyph item={item} />
-                            <div className="flex min-w-0 flex-1 flex-col">
-                              <span className="truncate text-sm font-medium">{item.title}</span>
-                              <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
-                            </div>
-                            <div className="flex shrink-0 flex-col items-end">
-                              {item.amountText ? (
-                                <span className="num text-sm font-medium text-foreground">{item.amountText}</span>
-                              ) : null}
-                              {item.statusLabel ? (
-                                <span
-                                  className={cn(
-                                    "text-[11px]",
-                                    item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground",
-                                  )}
-                                >
-                                  {item.statusLabel}
-                                </span>
-                              ) : null}
-                            </div>
-                          </CommandItem>
-                        ))}
-                      </CommandGroup>
-                    </div>
-                  ))}
-                </>
-              )}
+                    )}
 
-              {/* 3. 空结果 + 建议 */}
-              {hasQuery && !isLoading && !quickDraft && groupedResults.length === 0 && matchingActions.length === 0 && (
-                <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
-                  <div className="flex flex-col gap-1">
-                    <p className="text-sm font-medium text-foreground">没有匹配「{debouncedQuery.trim()}」</p>
-                    <p className="text-xs text-muted-foreground">
-                      可以搜商户名（如星巴克）、金额条件（如 &gt;500）、待确认、2026-11、事业、订阅或快捷操作。
-                    </p>
-                  </div>
-                  <div className="flex flex-wrap justify-center gap-1.5" role="group" aria-label="推荐搜索词">
-                    {SEARCH_SUGGESTIONS.map((s) => (
-                      <button
-                        key={s}
-                        type="button"
-                        onClick={() => {
-                          setInputValue(s);
-                          setDebouncedQuery(s);
-                          document.querySelector<HTMLInputElement>('[data-testid="global-search-input"]')?.focus();
-                        }}
-                        className="rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
-                      >
-                        {s}
-                      </button>
+                    {recentVisits.length > 0 && <CommandSeparator />}
+
+                    <CommandGroup heading="页面跳转" data-testid="search-group-pages">
+                      {pageItems.map((item) => (
+                        <CommandItem
+                          key={item.id}
+                          value={item.id}
+                          onSelect={() => handleSelectItem(item)}
+                          className="min-h-10 gap-2.5"
+                          data-testid={`search-item-${item.id}`}
+                        >
+                          <ItemGlyph item={item} />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-sm font-medium">{item.title}</span>
+                            <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
+                          </div>
+                          <CommandShortcut className="inline-flex items-center gap-1 tracking-normal">
+                            <span>跳转</span>
+                            <ArrowRight className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                          </CommandShortcut>
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+
+                    <CommandSeparator />
+
+                    <CommandGroup heading="快捷操作" data-testid="search-group-actions">
+                      {CORE_QUICK_ACTIONS.map((action) => (
+                        <CommandItem
+                          key={action.id}
+                          value={action.id}
+                          onSelect={() => handleRunAction(action.id)}
+                          className="min-h-10 gap-2.5"
+                          data-testid={`search-item-${action.id}`}
+                        >
+                          <QuickActionGlyph kind={action.icon} />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-sm font-medium">{action.title}</span>
+                            <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
+                          </div>
+                          {action.shortcut && (
+                            <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>
+                          )}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+
+                    <CommandSeparator />
+
+                    <CommandGroup heading="工作区与系统命令" data-testid="search-group-commands">
+                      {WORKSPACE_QUICK_COMMANDS.map((action) => (
+                        <CommandItem
+                          key={action.id}
+                          value={action.id}
+                          onSelect={() => handleRunAction(action.id)}
+                          className="min-h-10 gap-2.5"
+                          data-testid={`search-item-${action.id}`}
+                        >
+                          <QuickActionGlyph kind={action.icon} />
+                          <div className="flex min-w-0 flex-1 flex-col">
+                            <span className="truncate text-sm font-medium">{action.title}</span>
+                            <span className="truncate text-xs text-muted-foreground">{action.subtitle}</span>
+                          </div>
+                          {action.shortcut && (
+                            <CommandShortcut className="num tracking-normal">{action.shortcut}</CommandShortcut>
+                          )}
+                        </CommandItem>
+                      ))}
+                    </CommandGroup>
+                  </>
+                )}
+
+                {/* 2. 有搜索词或选定作用域：分组展示 */}
+                {showFilteredView && !isLoading && groupedResults.length > 0 && (
+                  <>
+                    {groupedResults.map((group, groupIdx) => (
+                      <div key={group.kind}>
+                        {groupIdx > 0 && <CommandSeparator />}
+                        <CommandGroup
+                          heading={
+                            group.totalMatches > group.items.length
+                              ? `${group.label}（显示前 ${group.items.length} / 共 ${group.totalMatches} 条）`
+                              : `${group.label}（${group.totalMatches}）`
+                          }
+                          data-testid={`search-group-${group.kind}`}
+                        >
+                          {group.items.map((item) => (
+                            <CommandItem
+                              key={item.id}
+                              value={item.id}
+                              onSelect={() => handleSelectItem(item)}
+                              className="min-h-11 gap-2.5"
+                              data-testid={`search-item-${item.id}`}
+                            >
+                              <ItemGlyph item={item} />
+                              <div className="flex min-w-0 flex-1 flex-col">
+                                <span className="truncate text-sm font-medium">{item.title}</span>
+                                <span className="truncate text-xs text-muted-foreground">{item.subtitle}</span>
+                              </div>
+                              <div className="flex shrink-0 flex-col items-end">
+                                {item.amountText ? (
+                                  <span className="num text-sm font-medium text-foreground">{item.amountText}</span>
+                                ) : null}
+                                {item.statusLabel ? (
+                                  <span
+                                    className={cn(
+                                      "text-[11px]",
+                                      item.statusTone ? TONE_CLS[item.statusTone] : "text-muted-foreground",
+                                    )}
+                                  >
+                                    {item.statusLabel}
+                                  </span>
+                                ) : null}
+                              </div>
+                            </CommandItem>
+                          ))}
+                        </CommandGroup>
+                      </div>
                     ))}
-                  </div>
-                </div>
-              )}
-            </CommandList>
+                  </>
+                )}
 
-            {/* 底部操作指引与最近记录清理 */}
+                {/* 3. 空结果 + 建议 */}
+                {showFilteredView && !isLoading && !quickDraft && groupedResults.length === 0 && (
+                  <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
+                    <div className="flex flex-col gap-1">
+                      <p className="text-sm font-medium text-foreground">
+                        {debouncedQuery.trim() ? `没有匹配「${debouncedQuery.trim()}」` : "该作用域下暂无条目"}
+                      </p>
+                      <p className="text-xs text-muted-foreground">
+                        试试商户名、&gt;500、待确认、@招行、#餐饮、$USD 或 &gt;切换。
+                      </p>
+                    </div>
+                    <div className="flex flex-wrap justify-center gap-1.5" role="group" aria-label="推荐搜索词">
+                      {SEARCH_SUGGESTIONS.map((s) => (
+                        <button
+                          key={s}
+                          type="button"
+                          onClick={() => {
+                            setScope("all");
+                            setInputValue(s);
+                            setDebouncedQuery(s);
+                            document.querySelector<HTMLInputElement>('[data-testid="global-search-input"]')?.focus();
+                          }}
+                          className="rounded-md border border-border bg-muted/50 px-2.5 py-1 text-xs text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                        >
+                          {s}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </CommandList>
+
+              <SearchPreviewPanel item={previewItem} />
+            </div>
+
             <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">
               {isMobile ? (
                 <span>轻点结果打开</span>
@@ -866,7 +1060,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 <button
                   type="button"
                   onClick={() => setRecentVisits(clearRecentVisits(dataset))}
-                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-8 max-md:px-2"
+                  className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-8 max-md:px-2"
                 >
                   清空最近记录
                 </button>
@@ -880,7 +1074,6 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         </DialogContent>
       </Dialog>
 
-      {/* 账目详情抽屉：复用 ChartDetailSheet，与 EntriesTable 口径保持一致 */}
       <EntryDetailDrawer
         row={selectedEntry}
         allRows={entries}

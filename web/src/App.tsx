@@ -1,9 +1,8 @@
-import { lazy, Suspense, useEffect, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   Briefcase,
   Check,
   ChevronDown,
-  Cpu,
   Eye,
   EyeOff,
   GitMerge,
@@ -27,6 +26,7 @@ import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
 import { ShortcutHelpDialog } from "@/components/yunshu/ShortcutHelpDialog";
+import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import {
   ACCENT_PRESETS,
@@ -37,15 +37,17 @@ import {
 } from "@/lib/theme";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
 import {
+  EVENT_OPEN_ACCOUNT_SWITCHER,
+  EVENT_OPEN_APPEARANCE,
   EVENT_OPEN_IMPORT,
   EVENT_OPEN_QUICK_ENTRY,
   EVENT_OPEN_SHORTCUTS,
+  GO_TO_CHORD_TIMEOUT_MS,
   isEditableTarget,
+  resolveGoToChordRoute,
 } from "@/lib/shortcuts";
 import { useWorkspace } from "@/lib/go";
 import { useAuth } from "@/lib/auth-context";
-import { isPreview } from "@/lib/mygo-preview";
-import { mmdd, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
@@ -103,7 +105,10 @@ function useRoute(): [Route, (r: Route) => void] {
     window.addEventListener("hashchange", on);
     return () => window.removeEventListener("hashchange", on);
   }, []);
-  return [route, (r) => (location.hash = `/${r}`)];
+  const navigate = useCallback((r: Route) => {
+    location.hash = `/${r}`;
+  }, []);
+  return [route, navigate];
 }
 
 function themeIconFor(choice: ThemeChoice): LucideIcon {
@@ -138,10 +143,21 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
-/** 顶栏外观控制中心：统一承载深浅色、5 预设强调色、两档密度与 ⌘⇧L 快捷键说明。 */
-function AppearanceMenu() {
+/** 顶栏外观控制中心：统一承载深浅色、8 预设强调色、两档密度与 ⌘⇧L 快捷键说明。 */
+function AppearanceMenu({
+  open: controlledOpen,
+  onOpenChange,
+}: {
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
+}) {
   const { choice, resolved, setChoice, accent, setAccent, density, setDensity, resetAppearance } = useTheme();
-  const [open, setOpen] = useState(false);
+  const [internalOpen, setInternalOpen] = useState(false);
+  const open = controlledOpen ?? internalOpen;
+  const setOpen = (next: boolean) => {
+    setInternalOpen(next);
+    onOpenChange?.(next);
+  };
 
   const ModeIcon = themeIconFor(choice);
   const choiceLabel = THEME_OPTIONS.find((o) => o.value === choice)?.label ?? "跟随系统";
@@ -248,7 +264,7 @@ function AppearanceMenu() {
               <div
                 role="radiogroup"
                 aria-labelledby="appearance-accent-label"
-                className="flex items-center justify-between gap-1"
+                className="grid grid-cols-4 gap-1"
               >
                 {ACCENT_PRESETS.map((preset) => {
                   const active = accent === preset.id;
@@ -381,26 +397,6 @@ function ThemeStatusLive() {
   );
 }
 
-/** 运行时与数据时点：桌面在侧栏底部，窄屏在「更多」抽屉底部 */
-function RuntimeStatus({ "data-testid": testId }: { "data-testid"?: string }) {
-  const { info } = useWorkspace();
-  const preview = isPreview();
-  return (
-    <div className="flex flex-col gap-0.5" data-testid={testId}>
-      <span className="flex items-center gap-1.5 text-foreground/80">
-        <Cpu className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-        <span className="truncate">{preview ? "浏览器预览 · Go 响应快照" : `MyGo · ${info?.go_version ?? ""} · ${info?.platform ?? ""}`}</span>
-      </span>
-      {info && (
-        <span className="num pl-5">
-          数据截至 {mmdd(info.as_of)} {timeHM(info.as_of)}
-          <span className="block truncate">{info.timezone}</span>
-        </span>
-      )}
-    </div>
-  );
-}
-
 function focusMain() {
   const main = document.getElementById("main");
   if (!main) return;
@@ -454,10 +450,15 @@ function MobilePrivacyDrawerButton() {
 
 export default function App() {
   const [route, go] = useRoute();
-  const { info } = useWorkspace();
+  const { info, setDataset } = useWorkspace();
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
+  const [accountMenuOpen, setAccountMenuOpen] = useState(false);
+  const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [pendingChord, setPendingChord] = useState<string | null>(null);
+  const pendingChordRef = useRef<string | null>(null);
+  const chordTimerRef = useRef<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
   const conflicts = useSyncConflicts();
   const unreadConflicts = conflicts.unreadCount;
@@ -465,6 +466,46 @@ export default function App() {
   useEffect(() => {
     if (conflicts.reviewOpen) setReviewMounted(true);
   }, [conflicts.reviewOpen]);
+
+  const navigateSettingsSection = useCallback(
+    (sectionId?: string) => {
+      if (sectionId) {
+        sessionStorage.setItem("yunshu.settingsScrollTarget", sectionId);
+      }
+      if (route !== "settings") {
+        go("settings");
+      } else if (sectionId) {
+        requestAnimationFrame(() => {
+          const el = document.getElementById(sectionId);
+          if (el) {
+            el.scrollIntoView({ behavior: "smooth", block: "start" });
+            sessionStorage.removeItem("yunshu.settingsScrollTarget");
+          }
+        });
+      }
+    },
+    [route, go],
+  );
+
+  // 设置页按需滚动定位（供 WorkspaceAccountMenu / 命令面板跳转具体分区）
+  useEffect(() => {
+    if (route !== "settings") return;
+    const targetId = sessionStorage.getItem("yunshu.settingsScrollTarget");
+    if (!targetId) return;
+    let attempts = 0;
+    const tryScroll = () => {
+      const el = document.getElementById(targetId);
+      if (el) {
+        el.scrollIntoView({ behavior: "smooth", block: "start" });
+        sessionStorage.removeItem("yunshu.settingsScrollTarget");
+        return;
+      }
+      if (++attempts < 12) {
+        window.setTimeout(tryScroll, 80);
+      }
+    };
+    window.setTimeout(tryScroll, 60);
+  }, [route]);
   // 从「更多」抽屉直达：先收起 vaul 抽屉，等它退场后再开审阅抽屉，避免两层遮罩同时抢焦点与 pointer-events
   const openConflictsFromMore = () => {
     setMoreOpen(false);
@@ -489,22 +530,51 @@ export default function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // 全局快捷键：⌘1–9 切换主视图、⌘N 记一笔、⌘I 导入 CSV、? 快捷键指南
+  // 全局快捷键：⌘1–9、g + 键 Go-To 和弦、⌘⇧D 切数据集、⌘⇧A 账户切换器、⌘N 记一笔、⌘I 导入 CSV、? 快捷键指南
   useEffect(() => {
+    const clearChord = () => {
+      if (chordTimerRef.current != null) {
+        window.clearTimeout(chordTimerRef.current);
+        chordTimerRef.current = null;
+      }
+      pendingChordRef.current = null;
+      setPendingChord(null);
+    };
+
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const editable = isEditableTarget(e.target);
+
+      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && !editable) {
+        const lower = e.key.toLowerCase();
+        if (lower === "d") {
+          e.preventDefault();
+          clearChord();
+          const nextDataset = info?.dataset === "demo" ? "real" : "demo";
+          void setDataset(nextDataset);
+          return;
+        }
+        if (lower === "a") {
+          e.preventDefault();
+          clearChord();
+          setAccountMenuOpen((v) => !v);
+          return;
+        }
+      }
+
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const lower = e.key.toLowerCase();
         if (e.key >= "1" && e.key <= "9" && !editable) {
           const item = NAV[Number(e.key) - 1];
           if (item) {
             e.preventDefault();
+            clearChord();
             go(item.route);
           }
           return;
         }
         if (lower === "n" && !editable) {
           e.preventDefault();
+          clearChord();
           sessionStorage.setItem("yunshu.openCreate", "1");
           window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
           if (route !== "today" && route !== "ledger") {
@@ -514,6 +584,7 @@ export default function App() {
         }
         if (lower === "i" && !editable) {
           e.preventDefault();
+          clearChord();
           sessionStorage.setItem("yunshu.openImport", "1");
           window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
           if (route !== "ledger") {
@@ -525,17 +596,62 @@ export default function App() {
 
       if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "?" && !editable) {
         e.preventDefault();
+        clearChord();
         setShortcutHelpOpen((v) => !v);
+        return;
+      }
+
+      // 两键 Go-To 和弦（仅在非输入焦点且无打开模态框时生效）
+      if (!e.metaKey && !e.ctrlKey && !e.altKey && !editable) {
+        const hasOpenDialog = Boolean(document.querySelector('[role="dialog"][data-state="open"]'));
+        if (hasOpenDialog) {
+          if (pendingChordRef.current) clearChord();
+          return;
+        }
+        if (pendingChordRef.current === "g") {
+          const nextRoute = resolveGoToChordRoute(e.key);
+          if (nextRoute) {
+            e.preventDefault();
+            clearChord();
+            go(nextRoute);
+            return;
+          }
+          if (!["Shift", "Control", "Meta", "Alt"].includes(e.key)) {
+            clearChord();
+          }
+          return;
+        }
+        if (e.key.toLowerCase() === "g" && !e.shiftKey) {
+          pendingChordRef.current = "g";
+          setPendingChord("g");
+          chordTimerRef.current = window.setTimeout(() => {
+            clearChord();
+          }, GO_TO_CHORD_TIMEOUT_MS);
+        }
       }
     };
     const onOpenHelp = () => setShortcutHelpOpen(true);
+    const onOpenAccountSwitcher = () => setAccountMenuOpen(true);
+    const onOpenAppearance = () => setAppearanceOpen(true);
     window.addEventListener("keydown", onKeyDown);
     window.addEventListener(EVENT_OPEN_SHORTCUTS, onOpenHelp);
+    window.addEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
+    window.addEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     return () => {
       window.removeEventListener("keydown", onKeyDown);
       window.removeEventListener(EVENT_OPEN_SHORTCUTS, onOpenHelp);
+      window.removeEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
+      window.removeEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     };
-  }, [go, route]);
+  }, [go, route, info?.dataset, setDataset]);
+
+  useEffect(() => {
+    return () => {
+      if (chordTimerRef.current != null) {
+        window.clearTimeout(chordTimerRef.current);
+      }
+    };
+  }, []);
 
   return (
     <PrivacyProvider>
@@ -618,7 +734,14 @@ export default function App() {
               <span className="truncate">同步离线 · 本地只读</span>
             </button>
           )}
-          <RuntimeStatus data-testid="sidebar-runtime-status" />
+          <WorkspaceAccountMenu
+            open={accountMenuOpen}
+            onOpenChange={setAccountMenuOpen}
+            onNavigateSettings={navigateSettingsSection}
+            onOpenAppearance={() => setAppearanceOpen(true)}
+            onOpenShortcuts={() => setShortcutHelpOpen(true)}
+            data-testid="sidebar-runtime-status"
+          />
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
@@ -634,7 +757,7 @@ export default function App() {
             <DemoDataBanner />
             <PrivacyToggleButton />
             <SearchTriggerButton onClick={() => setSearchOpen(true)} />
-            <AppearanceMenu />
+            <AppearanceMenu open={appearanceOpen} onOpenChange={setAppearanceOpen} />
           </div>
         </header>
         <main
@@ -707,7 +830,22 @@ export default function App() {
         )}
         <MobilePrivacyDrawerButton />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
-          <RuntimeStatus data-testid="mobile-runtime-status" />
+          <WorkspaceAccountMenu
+            compact
+            onNavigateSettings={(sectionId) => {
+              setMoreOpen(false);
+              navigateSettingsSection(sectionId);
+            }}
+            onOpenAppearance={() => {
+              setMoreOpen(false);
+              setAppearanceOpen(true);
+            }}
+            onOpenShortcuts={() => {
+              setMoreOpen(false);
+              setShortcutHelpOpen(true);
+            }}
+            data-testid="mobile-runtime-status"
+          />
         </div>
       </MobileMoreDrawer>
       <GlobalSearchPalette
@@ -718,7 +856,25 @@ export default function App() {
           location.hash = path;
         }}
       />
-      <ShortcutHelpDialog open={shortcutHelpOpen} onOpenChange={setShortcutHelpOpen} />
+      <ShortcutHelpDialog
+        open={shortcutHelpOpen}
+        onOpenChange={setShortcutHelpOpen}
+        currentRoute={route}
+        pendingChord={pendingChord}
+      />
+      {pendingChord && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="chord-indicator"
+          className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-20"
+        >
+          <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
+            {pendingChord}
+          </kbd>
+          <span className="text-muted-foreground">→ 等待目标键 (t/l/c/s/g/b/v/r/,)</span>
+        </div>
+      )}
       <GlobalDropImportOverlay />
       {reviewMounted && (
         <Suspense fallback={null}>

@@ -11,7 +11,7 @@ import {
 } from "react";
 
 export type ThemeChoice = "light" | "dark" | "system";
-export type AccentPresetId = "blue" | "cyan" | "green" | "amber" | "purple";
+export type AccentPresetId = "blue" | "cyan" | "green" | "amber" | "purple" | "ink" | "pine" | "terracotta";
 export type DensityChoice = "comfortable" | "compact";
 
 export interface AccentPreset {
@@ -62,6 +62,9 @@ export const ACCENT_PRESETS: readonly AccentPreset[] = [
   { id: "green", label: "绿", token: "var(--accent-preset-green)" },
   { id: "amber", label: "橙", token: "var(--accent-preset-amber)" },
   { id: "purple", label: "紫", token: "var(--accent-preset-purple)" },
+  { id: "ink", label: "墨石黑", token: "var(--accent-preset-ink)" },
+  { id: "pine", label: "松烟青", token: "var(--accent-preset-pine)" },
+  { id: "terracotta", label: "陶土金", token: "var(--accent-preset-terracotta)" },
 ];
 
 export const DENSITY_OPTIONS: readonly DensityOption[] = [
@@ -90,6 +93,9 @@ function parseAccent(raw: string | null): AccentPresetId {
   if (norm === "green" || norm === "teal" || norm === "emerald") return "green";
   if (norm === "amber" || norm === "orange" || norm === "warm") return "amber";
   if (norm === "purple" || norm === "indigo" || norm === "violet") return "purple";
+  if (norm === "ink" || norm === "stone" || norm === "obsidian" || norm === "墨石黑") return "ink";
+  if (norm === "pine" || norm === "sage" || norm === "松烟青") return "pine";
+  if (norm === "terracotta" || norm === "clay" || norm === "ochre" || norm === "gold" || norm === "陶土金") return "terracotta";
   return "blue";
 }
 
