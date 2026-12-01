@@ -2,7 +2,7 @@
 
 - **任务 ID**: `T-yunshu-qa-categories-rules-cdp`
 - **日期**: 2026-11-28
-- **Worktree / 分支**: `/Users/yeshugen/workspace/wt-qa-categories-rules-cdp` (`wt/qa-categories-rules-cdp`)
+- **Worktree / 分支**: `<worktree-root>/wt-qa-categories-rules-cdp` (`wt/qa-categories-rules-cdp`)
 - **基线提交**: `66c1267` (`Merge wt/gate-wire-m4`)
 - **写域声明**: 严格仅修改/新增 `web/tools/`（`a11y-audit.mjs`、`layout-audit.mjs`、`m4-interaction-audit.mjs`）与 `docs/qa-categories-rules-cdp-2026-11-28.md`，未改动 `web/src/` 及其他任何路径（`.gate/pr.json` 由 `tools/gate/pr-open.sh --local` 生成）。
 
@@ -11,12 +11,12 @@
 ## 1. 新增覆盖范围摘要
 
 ### 1.1 `a11y-audit.mjs` 与 `layout-audit.mjs` 扩展至全部 9 个路由
-- 在 [`web/tools/a11y-audit.mjs`](file:///Users/yeshugen/workspace/wt-qa-categories-rules-cdp/web/tools/a11y-audit.mjs) 与 [`web/tools/layout-audit.mjs`](file:///Users/yeshugen/workspace/wt-qa-categories-rules-cdp/web/tools/layout-audit.mjs) 的 `ROUTES` 中新增 `["categories", "分类"]`（位于 `["ledger", "账本"]` 之后），与前端全部 9 个路由（`today`、`ledger`、`categories`、`goals`、`ventures`、`balance`、`shock`、`subs`、`settings`）对齐。
+- 在 [`web/tools/a11y-audit.mjs`](../web/tools/a11y-audit.mjs) 与 [`web/tools/layout-audit.mjs`](../web/tools/layout-audit.mjs) 的 `ROUTES` 中新增 `["categories", "分类"]`（位于 `["ledger", "账本"]` 之后），与前端全部 9 个路由（`today`、`ledger`、`categories`、`goals`、`ventures`、`balance`、`shock`、`subs`、`settings`）对齐。
 - 将两个脚本顶部注释中的 `8 个路由` 更新为 `9 个路由`，并将 `web/tools/a11y-audit.mjs` 的成功输出标识由 `ALL_8_ROUTES_PASS` 更新为 `ALL_9_ROUTES_PASS`。
 - 实测 `categories` 路由在浅色与深色模式下无障碍与布局指标全部一次通过（`h1Count=1`、`nestedButtons=0`、`svgsWithoutHidden=0`、`hardcodedColors=0`、`outlineNone=0`、`horizontalOverflow=0`、`cards=8`、`cardPads=24px`、`secGaps=16`、`btnH=24,32`、`nest=0`、`walls=0`），未在 `web/src/pages/Categories.tsx` 中发现缺陷。
 
 ### 1.2 `m4-interaction-audit.mjs` 新增用例 7（持久化归类规则工作台）
-- 在 [`web/tools/m4-interaction-audit.mjs`](file:///Users/yeshugen/workspace/wt-qa-categories-rules-cdp/web/tools/m4-interaction-audit.mjs) 中新增 **用例 7：持久化归类规则工作台**（原运行时控制台与异常检查顺延为 **用例 8**，总断言计数更新为 `8/8`）：
+- 在 [`web/tools/m4-interaction-audit.mjs`](../web/tools/m4-interaction-audit.mjs) 中新增 **用例 7：持久化归类规则工作台**（原运行时控制台与异常检查顺延为 **用例 8**，总断言计数更新为 `8/8`）：
   1. 导航至 `/#/categories`，等待 `[data-testid="categories-page"]` 与 `[data-testid="categories-tab-rules"]`，点击切换至「归类与规则」分区并等待 `[data-testid="persisted-rules-workbench"]` 与 `[data-testid="rules-create-btn"]` 就绪。
   2. 点击 `[data-testid="rules-create-btn"]`，等待 `[data-testid="rule-create-dialog"]` 打开。
   3. **空值负向校验**：在 `[data-testid="rule-matcher-value-input"]` 为空时点击 `[data-testid="rule-form-submit"]`，验证 `[data-testid="rule-matcher-value-error"]` 渲染且弹窗保持打开不关闭。
@@ -27,7 +27,7 @@
 
 ## 2. 完整验证命令与实测输出
 
-执行目录：`/Users/yeshugen/workspace/wt-qa-categories-rules-cdp/web`
+执行目录：`<worktree-root>/wt-qa-categories-rules-cdp/web`
 
 ### 2.1 无障碍审计（浅色 & 深色：`node tools/a11y-audit.mjs && node tools/a11y-audit.mjs --dark`）— 退出码 `0`
 

@@ -39,7 +39,7 @@
 ### 3.1 构建与类型检查
 
 ```text
-$ export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH; cd /Users/yeshugen/workspace/yunshu/web && bun run typecheck && bun run build:web >/tmp/b1.log 2>&1 && echo BUILD_OK
+$ export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH; cd <repo-root>/web && bun run typecheck && bun run build:web >/tmp/b1.log 2>&1 && echo BUILD_OK
 BUILD_OK
 ```
 

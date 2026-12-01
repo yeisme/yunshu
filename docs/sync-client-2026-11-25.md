@@ -31,7 +31,7 @@
 命令：
 
 ```text
-cd /Users/yeshugen/.herdr/worktrees/yunshu/wt-s7-sync/internal
+cd <worktree-root>/wt-s7-sync/internal
 go test ./syncclient -run '^TestTwoDatabasesPushPullConsistency$' -count=1 -v
 ```
 

@@ -2,9 +2,9 @@
 
 - **任务 ID**: `T-yunshu-qa-m4-cdp-dark`
 - **日期**: 2026-11-28
-- **Worktree / 分支**: `/Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-m4-cdp-dark` (`wt/qa-m4-cdp-dark`)
+- **Worktree / 分支**: `<worktree-root>/wt-qa-m4-cdp-dark` (`wt/qa-m4-cdp-dark`)
 - **基线提交**: `82d2108` (`Merge wt/polish-m1-m4`)
-- **写域声明**: 全程严格遵守只写 `web/tools/` 与 `docs/qa-m4-cdp-dark-2026-11-28.md`，未修改 `web/src/`、未修改 `tools/gate/`、未修改主仓库 `/Users/yeshugen/workspace/yunshu`。
+- **写域声明**: 全程严格遵守只写 `web/tools/` 与 `docs/qa-m4-cdp-dark-2026-11-28.md`，未修改 `web/src/`、未修改 `tools/gate/`、未修改主仓库 `<repo-root>`。
 
 ---
 
@@ -33,7 +33,7 @@
 
 ## 3. `web/tools/m4-interaction-audit.mjs` 实测结果
 
-新增零依赖 CDP 端到端交互回归脚本 [`web/tools/m4-interaction-audit.mjs`](file:///Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-m4-cdp-dark/web/tools/m4-interaction-audit.mjs)，支持内置 `web/dist` 静态服务、`--base URL`、`--dark` 与 `--verbose`。
+新增零依赖 CDP 端到端交互回归脚本 [`web/tools/m4-interaction-audit.mjs`](../web/tools/m4-interaction-audit.mjs)，支持内置 `web/dist` 静态服务、`--base URL`、`--dark` 与 `--verbose`。
 
 ### 3.1 浅色模式 (`node tools/m4-interaction-audit.mjs`) — 退出码 `0`
 

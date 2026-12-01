@@ -36,7 +36,7 @@
 
 ```text
 export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH
-cd /Users/yeshugen/.herdr/worktrees/yunshu/wt-native-shell/app
+cd <worktree-root>/wt-native-shell/app
 CGO_ENABLED=0 go build ./... && echo APP_BUILD_OK
 ```
 
@@ -49,7 +49,7 @@ APP_BUILD_OK
 原生应用产物
 
 ```text
-/Users/yeshugen/.herdr/worktrees/yunshu/wt-native-shell/app/build-native/darwin-arm64/Yunshu.app
+<worktree-root>/wt-native-shell/app/build-native/darwin-arm64/Yunshu.app
 ```
 
 主可执行文件大小为 `23,911,616 bytes`。打包日志显示 `Yunshu.app 22.8 MB`。
@@ -57,7 +57,7 @@ APP_BUILD_OK
 测试命令
 
 ```text
-cd /Users/yeshugen/.herdr/worktrees/yunshu/wt-native-shell/app
+cd <worktree-root>/wt-native-shell/app
 go test ./...
 ```
 

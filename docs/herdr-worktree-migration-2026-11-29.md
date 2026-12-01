@@ -1,7 +1,7 @@
 # Herdr `worktree` + 三运行时混合编排迁移交付记录（2026-11-29）
 
 - **Task ID**: `T-yunshu-herdr-worktree-workflow`
-- **Worktree**: `/Users/yeshugen/.herdr/worktrees/yunshu/wt-herdr-worktree-workflow`
+- **Worktree**: `<worktree-root>/wt-herdr-worktree-workflow`
 - **Branch**: `wt/herdr-worktree-workflow`
 - **Strict Write Scope**: `tools/herdr/`, `docs/herdr-orchestration.md`, `docs/herdr-worktree-migration-2026-11-29.md`
 

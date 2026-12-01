@@ -120,7 +120,7 @@ server/
 ### 实测命令输出
 
 ```text
-$ cd /Users/yeshugen/workspace/yunshu/server && CGO_ENABLED=0 go build ./... && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test -count=1 -v ./...
+$ cd <repo-root>/server && CGO_ENABLED=0 go build ./... && CGO_ENABLED=0 go vet ./... && CGO_ENABLED=0 go test -count=1 -v ./...
 === RUN   TestServerHealthzAndBearerEnforcement
 --- PASS: TestServerHealthzAndBearerEnforcement (0.00s)
 === RUN   TestServerFullFlowAndSecretFreeLogs
@@ -202,7 +202,7 @@ ok  	yunshu/server/internal/sync	7.228s
 
 ```bash
 export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH
-cd /Users/yeshugen/workspace/yunshu/server
+cd <repo-root>/server
 
 # 默认监听 127.0.0.1:8787，数据库默认位于 ~/Library/Application Support/Yunshu/yunshud.db
 CGO_ENABLED=0 go run ./cmd/yunshud
