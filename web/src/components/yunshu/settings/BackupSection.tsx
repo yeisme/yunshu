@@ -14,12 +14,13 @@ import {
 } from "lucide-react";
 import {
   Store,
+  type StoreArchiveListItem,
   type StoreArchiveResult,
   type StoreArchiveVerifyResult,
   type StoreBackupRecord,
   type StoreVerifyResult,
 } from "@/mygo";
-import type { GoState } from "@/lib/go";
+import { useGo, type GoState } from "@/lib/go";
 import {
   backupAgeLabel,
   backupKindLabel,
@@ -60,7 +61,8 @@ import { cn } from "@/lib/utils";
 type Busy =
   | { action: "backup" }
   | { action: "archive_export" }
-  | { action: "archive_verify" }
+  | { action: "archive_verify"; path?: string }
+  | { action: "archive_restore"; path: string }
   | { action: "verify" | "restore"; path: string };
 
 interface Notice {
@@ -100,6 +102,9 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   const now = new Date();
   const protection = backupProtection(records, mode, now);
 
+  const archives = useGo(() => Store.listArchiveBundles(), [dataset]);
+  const archiveItems = archives.data ?? [];
+
   const [busy, setBusy] = useState<Busy | null>(null);
   const [verified, setVerified] = useState<Record<string, StoreVerifyResult>>({});
   const [shownVerify, setShownVerify] = useState<string | null>(null);
@@ -114,6 +119,9 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
   );
   const [archiveVerified, setArchiveVerified] = useState<StoreArchiveVerifyResult | null>(null);
   const [archiveError, setArchiveError] = useState<string | null>(null);
+  const [archiveRestoreTarget, setArchiveRestoreTarget] = useState<StoreArchiveListItem | null>(null);
+  const [ackArchiveOverwrite, setAckArchiveOverwrite] = useState(false);
+  const [archiveRestoreError, setArchiveRestoreError] = useState<string | null>(null);
 
   const isBusy = (action: Busy["action"], path?: string) =>
     busy?.action === action && (path == null || ("path" in busy && busy.path === path));
@@ -208,6 +216,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
       setAnnouncement(
         `已导出完整档案包 ${exported.archive_file}，含 ${exported.attachment_count} 份凭证附件`,
       );
+      archives.reload();
     } catch (error) {
       setArchiveError(formatUserError(error, "导出完整档案包").inlineText);
     } finally {
@@ -222,7 +231,8 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
       setArchiveError("请输入 .ysarchive.zip 档案包路径后再校验");
       return;
     }
-    setBusy({ action: "archive_verify" });
+    if (targetPath) setArchiveVerifyPath(targetPath);
+    setBusy({ action: "archive_verify", path: raw });
     setArchiveError(null);
     try {
       const result = await Store.verifyArchiveBundle(raw);
@@ -233,6 +243,40 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
     } catch (error) {
       setArchiveVerified(null);
       setArchiveError(formatUserError(error, "校验档案包").inlineText);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const openArchiveRestore = (item: StoreArchiveListItem) => {
+    setAckArchiveOverwrite(false);
+    setArchiveRestoreError(null);
+    setArchiveRestoreTarget(item);
+  };
+
+  const closeArchiveRestore = () => {
+    setArchiveRestoreTarget(null);
+    setAckArchiveOverwrite(false);
+    setArchiveRestoreError(null);
+  };
+
+  const handleConfirmArchiveRestore = async () => {
+    if (!archiveRestoreTarget || !ackArchiveOverwrite || readOnly || busy) return;
+    const target = archiveRestoreTarget;
+    setBusy({ action: "archive_restore", path: target.archive_path });
+    setArchiveRestoreError(null);
+    try {
+      const result = await Store.restoreArchiveBundle(target.archive_path);
+      const text = `已从档案包 ${result.archive_file} 恢复（schema v${result.schema_version}，${result.attachment_count} 份附件），恢复前的当前库已自动留存`;
+      closeArchiveRestore();
+      setNotice({ tone: "positive", text, detail: result.pre_restore_dir });
+      setAnnouncement(`${text}至 ${result.pre_restore_dir}`);
+      archives.reload();
+      if (onRestored) onRestored();
+      else backups.reload();
+    } catch (error) {
+      setArchiveRestoreError(formatUserError(error, "从完整档案包恢复").inlineText);
+      backups.reload();
     } finally {
       setBusy(null);
     }
@@ -476,7 +520,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
             type="text"
             value={archiveVerifyPath}
             onChange={(e) => setArchiveVerifyPath(e.target.value)}
-            placeholder="输入或粘贴 .ysarchive.zip 完整路径进行核验"
+            placeholder="输入或粘贴 .ysarchive.zip 完整路径进行核验或恢复"
             aria-label="档案包文件路径"
             disabled={busy != null}
             data-testid="archive-verify-path-input"
@@ -494,6 +538,119 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
             <ShieldCheck className="size-3.5" aria-hidden="true" />
             {isBusy("archive_verify") ? "核验中…" : "校验档案包"}
           </Button>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={busy != null || !archiveVerifyPath.trim()}
+            onClick={() => {
+              const raw = archiveVerifyPath.trim();
+              if (!raw) return;
+              openArchiveRestore({
+                archive_file: raw.split(/[/\\]/).pop() || "archive.ysarchive.zip",
+                archive_path: raw,
+                bytes: -1,
+                mod_time: "",
+              });
+            }}
+            data-testid="archive-restore-path-btn"
+            className="h-8 shrink-0 text-xs max-md:h-9"
+          >
+            <RotateCcw className="size-3.5" aria-hidden="true" />
+            恢复档案包
+          </Button>
+        </div>
+
+        <div className="flex flex-col gap-2 border-t border-border/70 pt-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <h4 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
+              <History className="size-3.5 text-muted-foreground" aria-hidden="true" />
+              已保存档案包
+              <span className="num font-normal text-muted-foreground">
+                {archives.error ? "—" : archiveItems.length}
+              </span>
+            </h4>
+            <span className="text-xs text-muted-foreground">
+              {readOnly ? "演示档案 · 只读" : "按修改时间倒序 · 支持校验与整包恢复"}
+            </span>
+          </div>
+
+          {archives.error ? (
+            <EmptyState
+              variant="sync_failed"
+              layout="compact"
+              title="读取已保存档案包失败"
+              description={formatUserError(archives.error, "读取档案包列表").inlineText}
+              onAction={archives.reload}
+            />
+          ) : archives.loading && !archives.data ? (
+            <Skeleton className="h-12 w-full" />
+          ) : archiveItems.length === 0 ? (
+            <p className="text-xs text-muted-foreground" data-testid="archive-bundle-empty">
+              暂无已保存的 .ysarchive.zip 档案包；导出后将自动列在此处。
+            </p>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border" data-testid="archive-bundle-list">
+              {archiveItems.map((item) => {
+                const modAge = backupAgeLabel(item.mod_time, now);
+                return (
+                  <li
+                    key={item.archive_path}
+                    className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 py-2.5 first:pt-1 last:pb-0"
+                    data-testid={`archive-bundle-item-${item.archive_file}`}
+                  >
+                    <div className="flex min-w-0 flex-1 basis-56 flex-col gap-0.5">
+                      <span
+                        className="num truncate font-mono text-xs font-medium text-foreground"
+                        title={item.archive_path}
+                      >
+                        {item.archive_file}
+                      </span>
+                      <p className="num flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
+                        <span>
+                          {formatBackupTime(item.mod_time)}
+                          {modAge ? ` · ${modAge}` : ""}
+                        </span>
+                        <span aria-hidden="true">·</span>
+                        <span>{formatBackupSize(item.bytes)}</span>
+                      </p>
+                    </div>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="ghost"
+                        disabled={busy != null}
+                        onClick={() => void handleVerifyArchive(item.archive_path)}
+                        aria-label={`校验档案包 ${item.archive_file}`}
+                        data-testid={`archive-verify-item-${item.archive_file}`}
+                        className="max-md:min-h-9"
+                      >
+                        {isBusy("archive_verify", item.archive_path) ? "核验中…" : "校验"}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        disabled={busy != null}
+                        onClick={() => openArchiveRestore(item)}
+                        aria-label={
+                          readOnly
+                            ? `恢复档案包 ${item.archive_file}（演示只读，仅可查看恢复步骤）`
+                            : `从档案包 ${item.archive_file} 恢复`
+                        }
+                        data-testid={`archive-restore-item-${item.archive_file}`}
+                        className="max-md:min-h-9"
+                      >
+                        <RotateCcw className="size-3" aria-hidden="true" />
+                        恢复
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
         </div>
 
         {archiveError && (
@@ -594,6 +751,127 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
               data-testid="restore-confirm-submit"
             >
               {readOnly ? "演示数据不可恢复" : isBusy("restore") ? "正在恢复…" : "确认恢复并覆盖"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog
+        open={archiveRestoreTarget != null}
+        onOpenChange={(open) => {
+          if (!open && !isBusy("archive_restore")) closeArchiveRestore();
+        }}
+      >
+        <DialogContent size="sm" preventOutsideClose data-testid="archive-restore-confirm-dialog">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+              {readOnly ? (
+                <Eye className="size-4 shrink-0 text-info-text" aria-hidden="true" />
+              ) : (
+                <AlertTriangle className="size-4 shrink-0 text-negative" aria-hidden="true" />
+              )}
+              {readOnly ? "档案包恢复步骤预览（演示只读）" : "确认从完整档案包恢复"}
+            </DialogTitle>
+            <DialogDescription>
+              {readOnly
+                ? "可查看档案包信息与恢复校验说明；演示数据不会被覆盖。"
+                : "核对档案包文件信息；恢复将替换当前数据库与全部凭证附件。"}
+            </DialogDescription>
+          </DialogHeader>
+
+          {archiveRestoreTarget && (
+            <div className="flex flex-col gap-3 text-xs">
+              {readOnly ? (
+                <p className="flex items-start gap-2 rounded-lg border border-info/30 bg-info-bg px-3 py-2.5 leading-5 text-info-text">
+                  <Eye className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{DEMO_READ_ONLY_NOTICE}</span>
+                </p>
+              ) : (
+                <div className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2.5 text-negative">
+                  <p className="font-semibold">恢复会覆盖当前数据库与凭证附件</p>
+                  <p className="mt-1 leading-5">
+                    系统会先对 .ysarchive.zip 执行全量完整性、审计哈希链与附件 SHA-256 校验，再自动留存当前库至 .pre-restore/ 并原子替换。
+                  </p>
+                </div>
+              )}
+
+              <dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-4 gap-y-1.5 rounded-lg border border-border px-3 py-2.5">
+                <dt className="text-muted-foreground">档案包文件</dt>
+                <dd className="num min-w-0 text-right font-mono font-medium break-all">
+                  {archiveRestoreTarget.archive_file}
+                </dd>
+                <dt className="text-muted-foreground">档案路径</dt>
+                <dd className="num min-w-0 text-right font-mono break-all text-muted-foreground">
+                  {archiveRestoreTarget.archive_path}
+                </dd>
+                {archiveRestoreTarget.bytes >= 0 && (
+                  <>
+                    <dt className="text-muted-foreground">包大小</dt>
+                    <dd className="num text-right">{formatBackupSize(archiveRestoreTarget.bytes)}</dd>
+                  </>
+                )}
+                {archiveRestoreTarget.mod_time && (
+                  <>
+                    <dt className="text-muted-foreground">修改时间</dt>
+                    <dd className="num text-right">{formatBackupTime(archiveRestoreTarget.mod_time)}</dd>
+                  </>
+                )}
+              </dl>
+
+              <label
+                className={cn(
+                  "flex items-start gap-2.5 rounded-md border border-border px-3 py-2.5",
+                  readOnly ? "cursor-not-allowed opacity-60" : "cursor-pointer",
+                )}
+              >
+                <input
+                  type="checkbox"
+                  checked={ackArchiveOverwrite}
+                  disabled={readOnly}
+                  onChange={(e) => setAckArchiveOverwrite(e.target.checked)}
+                  data-testid="archive-restore-ack-checkbox"
+                  className="mt-0.5 size-4 shrink-0 rounded border-input accent-[var(--series-accent)]"
+                />
+                <span className="leading-5 text-foreground">
+                  我已知晓<strong className="font-semibold">从档案包恢复会覆盖当前数据与附件</strong>，并要求在替换前执行完整校验与当前库留存
+                </span>
+              </label>
+
+              {archiveRestoreError && (
+                <p
+                  role="alert"
+                  data-testid="archive-restore-error"
+                  className="rounded-md border border-negative/40 bg-negative-bg px-3 py-2 text-negative"
+                >
+                  {archiveRestoreError}
+                </p>
+              )}
+            </div>
+          )}
+
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              disabled={isBusy("archive_restore")}
+              onClick={closeArchiveRestore}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              size="sm"
+              disabled={readOnly || !ackArchiveOverwrite || busy != null}
+              onClick={() => void handleConfirmArchiveRestore()}
+              data-testid="archive-restore-confirm-submit"
+            >
+              {readOnly
+                ? "演示数据不可恢复"
+                : isBusy("archive_restore")
+                  ? "正在恢复档案包…"
+                  : "确认从档案包恢复"}
             </Button>
           </DialogFooter>
         </DialogContent>

@@ -130,12 +130,16 @@ export function LiabilityFormDialog({
           cur !== "CNY" && liability.original_balance_minor != null
             ? liability.original_balance_minor
             : liability.balance_minor;
+        const rawShortTerm =
+          cur !== "CNY" && liability.original_short_term_minor != null
+            ? liability.original_short_term_minor
+            : liability.short_term_minor;
         const hasBilled = liability.billed_minor != null;
         setName(liability.name);
         setLiabilityType(liability.type || "other");
         setLinkStatus(liability.link_status || "manual");
         setCurrency(cur);
-        setAccountId("");
+        setAccountId(liability.account_id ?? "");
         setPrincipalStr(
           hasBilled || liability.link_status === "unlinked"
             ? ""
@@ -144,7 +148,7 @@ export function LiabilityFormDialog({
         setBilledStr(formatMinorForBalanceInput(liability.billed_minor, cur));
         setUnbilledKnown(liability.unbilled_known);
         setUnbilledStr(formatMinorForBalanceInput(liability.unbilled_minor, cur));
-        setShortTermStr(formatMinorForBalanceInput(liability.short_term_minor, cur));
+        setShortTermStr(formatMinorForBalanceInput(rawShortTerm, cur));
         setAnnualRateStr(formatRatioToPercentInput(liability.annual_rate));
         setAprStr(formatRatioToPercentInput(liability.apr));
         setDueOn(liability.due_on ?? "");
@@ -261,6 +265,20 @@ export function LiabilityFormDialog({
     setLiveStatus(isEdit ? "正在保存负债修改…" : "正在创建负债…");
     try {
       if (isEdit && liability) {
+        const clearFields: string[] = [];
+        if (annualRateStr.trim() === "" && liability.annual_rate != null) {
+          clearFields.push("annual_rate_bps");
+        }
+        if (aprStr.trim() === "" && liability.apr != null) {
+          clearFields.push("apr_bps");
+        }
+        if (
+          !isUnlinked &&
+          shortTermStr.trim() === "" &&
+          (liability.short_term_minor != null || liability.original_short_term_minor != null)
+        ) {
+          clearFields.push("short_term_minor");
+        }
         const req: LiabilityUpdateRequest = {
           liability_id: liability.liability_id,
           idempotency_key: idempotencyKeyRef.current,
@@ -269,7 +287,7 @@ export function LiabilityFormDialog({
           link_status: linkStatus,
           currency,
           note: note.trim(),
-          ...(accountId ? { account_id: accountId } : {}),
+          ...(accountId ? { account_id: accountId } : liability.account_id ? { account_id: "" } : {}),
           ...(!isUnlinked
             ? {
                 ...(v.principalMinor != null ? { principal_minor: v.principalMinor } : {}),
@@ -282,6 +300,7 @@ export function LiabilityFormDialog({
           ...(v.annualRateBps != null ? { annual_rate_bps: v.annualRateBps } : {}),
           ...(v.aprBps != null ? { apr_bps: v.aprBps } : {}),
           ...(v.dueOn ? { due_on: v.dueOn } : liability.due_on ? { clear_due_on: true } : {}),
+          ...(clearFields.length > 0 ? { clear_fields: clearFields } : {}),
         };
         const res = await BalanceSheet.updateLiability(req);
         const msg = `已更新负债「${res.liability.name}」`;

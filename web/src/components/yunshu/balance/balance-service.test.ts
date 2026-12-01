@@ -113,6 +113,59 @@ describe("balance-service", () => {
     expect(filterNetWorthSeriesByWindow(SAMPLE_SERIES, "ALL").length).toBe(4);
   });
 
+  test("slices net worth series by calendar month range when multiple check-ins occur in the same month", () => {
+    const mkPoint = (d: string, nwMinor: number): NetWorthPoint => ({
+      ...SAMPLE_SERIES[0]!,
+      d,
+      nw_minor: nwMinor,
+    });
+    const denseSeries: NetWorthPoint[] = [
+      mkPoint("2025-01-31", 100000),
+      mkPoint("2025-06-30", 150000),
+      mkPoint("2025-07-31", 160000),
+      mkPoint("2025-11-30", 200000),
+      mkPoint("2025-12-10", 210000),
+      mkPoint("2025-12-31", 220000),
+      mkPoint("2026-01-05", 225000),
+      mkPoint("2026-01-15", 230000),
+      mkPoint("2026-01-31", 235000),
+    ];
+
+    // 3M relative to 2026-01 -> 2025-11, 2025-12, 2026-01 (all 6 points in those 3 calendar months)
+    expect(filterNetWorthSeriesByWindow(denseSeries, "3M").map((p) => p.d)).toEqual([
+      "2025-11-30",
+      "2025-12-10",
+      "2025-12-31",
+      "2026-01-05",
+      "2026-01-15",
+      "2026-01-31",
+    ]);
+
+    // 6M relative to 2026-01 -> 2025-08..2026-01 (excludes 2025-07 and earlier)
+    expect(filterNetWorthSeriesByWindow(denseSeries, "6M").map((p) => p.d)).toEqual([
+      "2025-11-30",
+      "2025-12-10",
+      "2025-12-31",
+      "2026-01-05",
+      "2026-01-15",
+      "2026-01-31",
+    ]);
+
+    // 1Y relative to 2026-01 -> 2025-02..2026-01 (excludes 2025-01-31)
+    expect(filterNetWorthSeriesByWindow(denseSeries, "1Y").map((p) => p.d)).toEqual([
+      "2025-06-30",
+      "2025-07-31",
+      "2025-11-30",
+      "2025-12-10",
+      "2025-12-31",
+      "2026-01-05",
+      "2026-01-15",
+      "2026-01-31",
+    ]);
+
+    expect(filterNetWorthSeriesByWindow(denseSeries, "ALL").length).toBe(denseSeries.length);
+  });
+
   test("applies excludeSelfUse and excludeLocked basis using exact integer subtraction", () => {
     const noSelfUse = applyNetWorthBasis(SAMPLE_SERIES, {
       excludeSelfUse: true,

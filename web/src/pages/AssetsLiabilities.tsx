@@ -50,6 +50,7 @@ import {
   ASSET_CLASS_LABEL,
   AssetFormDialog,
   LIABILITY_TYPE_LABEL,
+  LINK_STATUS_LABEL,
   LiabilityFormDialog,
   VALUATION_SOURCE_LABEL,
   deriveWealthBridgeFallback,
@@ -145,11 +146,19 @@ function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
   );
 }
 
+function isLiabilityFxMissing(l: Liability): boolean {
+  return (
+    l.link_status !== "unlinked" &&
+    Boolean(l.fx_missing || (l.currency && l.currency !== "CNY" && l.balance_minor == null))
+  );
+}
+
 function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
   const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
   const brandMatch = recognizeBrand(l.name);
   const unlinked = l.link_status === "unlinked";
   const isForeign = Boolean(l.currency && l.currency !== "CNY");
+  const fxMissing = isLiabilityFxMissing(l);
   const apr = l.apr == null ? (l.type === "credit_card" ? "免息" : "实际年化 —") : `实际年化 ${percent(l.apr, 2)}`;
 
   return (
@@ -177,6 +186,11 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
                 <Plug className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 未接入
               </span>
+            ) : fxMissing ? (
+              <Badge variant="outline" className="shrink-0 border-warning/50 whitespace-nowrap text-warning">
+                <TriangleAlert className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                缺少汇率快照
+              </Badge>
             ) : (
               <MoneyCell minor={l.balance_minor} className="shrink-0 text-sm font-medium" />
             )}
@@ -241,12 +255,16 @@ export default function AssetsLiabilitiesPage() {
   const asOfDate = s.meta.as_of.slice(0, 10);
 
   const gauge = (key: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio") =>
-    s.health.map((h) => ({
-      label: h.label,
-      date: h.key === "now" ? undefined : h.d,
-      value: pick(h.metrics, key).value,
-      tier: pick(h.metrics, key).tier as Tier,
-    }));
+    s.health.map((h) => {
+      const ind = pick(h.metrics, key);
+      const tier: Tier = ind.tier === "green" || ind.tier === "yellow" || ind.tier === "red" ? ind.tier : "yellow";
+      return {
+        label: h.label,
+        date: h.key === "now" ? undefined : h.d,
+        value: ind.value,
+        tier,
+      };
+    });
 
   const handleWriteSuccess = (msg: string) => {
     setFeedback(msg);
@@ -279,10 +297,16 @@ export default function AssetsLiabilitiesPage() {
               <dd className="num text-right">{formatRate(asset.currency ?? "CNY", "CNY", asset.fx_rate_num, asset.fx_rate_den)}</dd>
             </>
           )}
+          {isForeign && asset.original_cost_minor != null && (
+            <>
+              <dt className="text-muted-foreground">原币投入成本 ({asset.currency})</dt>
+              <dd className="num text-right">{money(asset.original_cost_minor, asset.currency)}</dd>
+            </>
+          )}
           {asset.cost_minor != null && (
             <>
-              <dt className="text-muted-foreground">投入成本</dt>
-              <dd className="num text-right">{money(asset.cost_minor, asset.currency || "CNY")}</dd>
+              <dt className="text-muted-foreground">{isForeign ? "折算投入成本 (CNY)" : "投入成本"}</dt>
+              <dd className="num text-right">{money(asset.cost_minor, "CNY")}</dd>
             </>
           )}
           <dt className="text-muted-foreground">估值来源</dt>
@@ -343,21 +367,37 @@ export default function AssetsLiabilitiesPage() {
 
   const openLiabilityDetail = (liab: Liability) => {
     const isForeign = Boolean(liab.currency && liab.currency !== "CNY");
+    const fxMissing = isLiabilityFxMissing(liab);
     setDrill({
       title: `负债明细 · ${liab.name}`,
       subtitle: LIABILITY_TYPE_LABEL[liab.type] ?? liab.type,
       body: (
         <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
           <dt className="text-muted-foreground">接入状态</dt>
-          <dd className="text-right font-medium">{liab.link_status === "unlinked" ? "未接入（不知道 ≠ 0）" : "已接入"}</dd>
+          <dd className="text-right font-medium">{LINK_STATUS_LABEL[liab.link_status] ?? liab.link_status}</dd>
           <dt className="text-muted-foreground">当前余额 (CNY)</dt>
           <dd className="num text-right font-medium">
-            {liab.link_status === "unlinked" ? "未接入" : money(liab.balance_minor)}
+            {liab.link_status === "unlinked" ? (
+              "未接入"
+            ) : fxMissing ? (
+              <Badge variant="outline" className="border-warning/50 whitespace-nowrap text-warning">
+                <TriangleAlert className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                缺少汇率快照
+              </Badge>
+            ) : (
+              money(liab.balance_minor)
+            )}
           </dd>
           {isForeign && liab.link_status !== "unlinked" && liab.original_balance_minor != null && (
             <>
               <dt className="text-muted-foreground">原币余额 ({liab.currency})</dt>
               <dd className="num text-right">{money(liab.original_balance_minor, liab.currency)}</dd>
+            </>
+          )}
+          {isForeign && liab.link_status !== "unlinked" && liab.fx_rate_num && liab.fx_rate_den && (
+            <>
+              <dt className="text-muted-foreground">折算汇率快照</dt>
+              <dd className="num text-right">{formatRate(liab.currency ?? "CNY", "CNY", liab.fx_rate_num, liab.fx_rate_den)}</dd>
             </>
           )}
           <dt className="text-muted-foreground">实际年化</dt>
@@ -623,7 +663,7 @@ export default function AssetsLiabilitiesPage() {
             <NetWorthBridgeChart bridge={bridge} />
           </Section>
 
-          {s.health.length > 0 && (
+          {s.health.some((h) => h.metrics.worst !== "unavailable") && (
             <Section
               size={cardSize}
               title={s.health.length >= 3 ? "健康指标 · 现在 / 买车后 / 买房后" : "健康指标 · 当前状态"}
@@ -872,8 +912,15 @@ export default function AssetsLiabilitiesPage() {
                             未接入
                           </span>
                         ) : (
-                          <span className="flex flex-col items-end">
-                            <MoneyCell minor={l.balance_minor} />
+                          <span className="flex flex-col items-end gap-0.5">
+                            {isLiabilityFxMissing(l) ? (
+                              <Badge variant="outline" className="w-fit border-warning/50 whitespace-nowrap text-warning">
+                                <TriangleAlert className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                                缺少汇率快照
+                              </Badge>
+                            ) : (
+                              <MoneyCell minor={l.balance_minor} />
+                            )}
                             {isForeign && l.original_balance_minor != null && (
                               <span className="num text-[11px] text-muted-foreground">
                                 {money(l.original_balance_minor, l.currency)}

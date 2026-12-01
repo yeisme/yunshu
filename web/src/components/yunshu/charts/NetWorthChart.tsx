@@ -9,8 +9,10 @@ import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EvidenceGallery, listEntityEvidence } from "@/components/yunshu/evidence";
 import {
   applyNetWorthBasis,
+  filterNetWorthSeriesByWindow,
   type NetWorthWindowMode,
 } from "@/components/yunshu/balance";
+import { parseYearMonthIndex } from "@/components/yunshu/balance/balance-service";
 import {
   ChartEmptyState,
   ChartFocusBar,
@@ -94,13 +96,44 @@ export function NetWorthChart({
     [points, excludeSelfUse, excludeLocked],
   );
 
-  const spanCount =
-    windowMode === "3M" ? 3 : windowMode === "6M" ? 6 : windowMode === "1Y" ? 12 : basisPoints.length;
-  const maxOffset = Math.max(0, basisPoints.length - spanCount);
-  const clampedOffset = Math.min(endOffset, maxOffset);
-  const endIdx = Math.max(0, basisPoints.length - clampedOffset);
-  const startIdx = Math.max(0, endIdx - spanCount);
-  const visiblePoints = basisPoints.slice(startIdx, endIdx);
+  const { visiblePoints, maxOffset, clampedOffset } = useMemo(() => {
+    if (windowMode === "ALL" || basisPoints.length === 0) {
+      return { visiblePoints: basisPoints, maxOffset: 0, clampedOffset: 0 };
+    }
+    const defaultWindowed = filterNetWorthSeriesByWindow(basisPoints, windowMode);
+    if (defaultWindowed.length === basisPoints.length) {
+      return { visiblePoints: defaultWindowed, maxOffset: 0, clampedOffset: 0 };
+    }
+    const span = windowMode === "3M" ? 3 : windowMode === "6M" ? 6 : 12;
+    const uniqueMonths: number[] = [];
+    for (const p of basisPoints) {
+      const m = parseYearMonthIndex(p.d);
+      if (m != null && !uniqueMonths.includes(m)) uniqueMonths.push(m);
+    }
+    uniqueMonths.sort((a, b) => a - b);
+    if (uniqueMonths.length <= 1) {
+      return { visiblePoints: defaultWindowed, maxOffset: 0, clampedOffset: 0 };
+    }
+    const firstMonth = uniqueMonths[0]!;
+    let stopIdx = 0;
+    for (let i = 0; i < uniqueMonths.length; i++) {
+      if (uniqueMonths[i]! - (span - 1) <= firstMonth) {
+        stopIdx = i;
+      }
+    }
+    const nextMaxOffset = Math.max(0, uniqueMonths.length - 1 - stopIdx);
+    const nextClamped = Math.min(endOffset, nextMaxOffset);
+    const anchorMonth = uniqueMonths[uniqueMonths.length - 1 - nextClamped]!;
+    const eligible = basisPoints.filter((p) => {
+      const m = parseYearMonthIndex(p.d);
+      return m == null || m <= anchorMonth;
+    });
+    return {
+      visiblePoints: filterNetWorthSeriesByWindow(eligible, windowMode),
+      maxOffset: nextMaxOffset,
+      clampedOffset: nextClamped,
+    };
+  }, [basisPoints, windowMode, endOffset]);
 
   const rows = visiblePoints.map((p) => ({
     d: p.d.slice(2, 7).replace("-", "/"),
@@ -194,12 +227,92 @@ export function NetWorthChart({
     buildPayload: (idx) => {
       const pt = visiblePoints[idx];
       if (!pt) return null;
-      const globalIdx = startIdx + idx;
-      return buildPayload(pt, globalIdx);
+      const globalIdx = basisPoints.indexOf(pt);
+      return buildPayload(pt, globalIdx >= 0 ? globalIdx : idx);
     },
     insideButton,
     ariaLabel: "净值曲线",
   });
+
+  const renderCheckinMarkers = (pts: readonly NetWorthPoint[]) => {
+    const withCheckins = pts.filter((p) => (p.checkin_ids?.length ?? 0) > 0);
+    if (withCheckins.length === 0) return null;
+    return (
+      <div
+        className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2 text-xs"
+        data-testid="networth-checkin-markers"
+      >
+        <span className="inline-flex items-center gap-1 text-muted-foreground">
+          <Camera className="size-3.5" aria-hidden="true" />
+          估值盘点节点：
+        </span>
+        {withCheckins.map((pt) => (
+          <button
+            key={pt.d}
+            type="button"
+            onClick={() => void inspectCheckinPoint(pt)}
+            data-testid={`networth-checkin-marker-${pt.d}`}
+            className="num inline-flex min-h-11 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
+          >
+            <span>{pt.d}</span>
+            <span className="text-muted-foreground">({pt.checkin_ids?.length ?? 0}笔)</span>
+          </button>
+        ))}
+      </div>
+    );
+  };
+
+  const checkinProofSheet = (
+    <ChartDetailSheet
+      open={checkinInspectPoint != null}
+      onClose={() => setCheckinInspectPoint(null)}
+      title={`净值盘点快照 · ${checkinInspectPoint?.d ?? ""}`}
+      subtitle="估值快照构成与关联盘点凭据"
+      evidence={
+        checkinInspectPoint ? (
+          <p className="text-xs text-muted-foreground">
+            BalanceSheet.Snapshot · checkin_ids={(checkinInspectPoint.checkin_ids ?? []).join(", ")}
+          </p>
+        ) : undefined
+      }
+    >
+      {checkinInspectPoint && (
+        <div className="flex flex-col gap-4">
+          <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
+            <dt className="text-muted-foreground">净值</dt>
+            <dd className="num text-right font-semibold">{money(checkinInspectPoint.nw_minor, "CNY", { whole: true })}</dd>
+            <dt className="text-muted-foreground">资产合计</dt>
+            <dd className="num text-right text-positive">{money(checkinInspectPoint.assets_minor, "CNY", { whole: true })}</dd>
+            <dt className="text-muted-foreground">负债合计</dt>
+            <dd className="num text-right text-negative">{money(-checkinInspectPoint.liabilities_minor, "CNY", { whole: true })}</dd>
+          </dl>
+          <div className="flex flex-col gap-2.5 border-t border-border pt-3">
+            <h3 className="text-sm font-medium text-foreground">
+              关联盘点凭据（{(checkinInspectPoint.checkin_ids ?? []).length} 笔）
+            </h3>
+            {loadingCheckinProof ? (
+              <p className="text-xs text-muted-foreground">正在加载关联截图凭证…</p>
+            ) : (
+              (checkinInspectPoint.checkin_ids ?? []).map((cid) => {
+                const items = checkinAttachments[cid] ?? [];
+                return (
+                  <div key={cid} className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
+                    <span className="font-mono text-xs text-muted-foreground">盘点编号：{cid}</span>
+                    <EvidenceGallery
+                      items={items}
+                      dataset={dataset}
+                      compact
+                      emptyText="该次盘点暂未附带截图凭据"
+                    />
+                  </div>
+                );
+              })
+            )}
+          </div>
+        </div>
+      )}
+    </ChartDetailSheet>
+  );
 
   if (points.length === 0) {
     return (
@@ -260,7 +373,9 @@ export function NetWorthChart({
           summaryText={`只有 ${points.length} 个估值点，少于 3 个点暂不拉伸为空图。补充更多月末估值后再显示曲线。`}
           onSelect={(idx, pl) => drill.triggerAt(idx, pl)}
         />
+        {renderCheckinMarkers(basisPoints)}
         {drill.sheetElement}
+        {checkinProofSheet}
       </div>
     );
   }
@@ -270,7 +385,6 @@ export function NetWorthChart({
   const scale = computeNiceScale(minLiab, maxAssets, { tickCount: 5, includeZero: true });
   const xInterval = computeTickInterval(rows.length, width, 48, 68);
   const flaggedRows = rows.filter((r) => r.flags.length > 0);
-  const checkinPoints = visiblePoints.filter((p) => (p.checkin_ids?.length ?? 0) > 0);
   const activeRow = rows[drill.activeIndex];
 
   const layerColor = {
@@ -549,29 +663,7 @@ export function NetWorthChart({
       </ChartContainer>
 
       {/* 盘点事件节点标记条：可直接点击查阅对应估值盘点明细与截图凭证 */}
-      {checkinPoints.length > 0 && (
-        <div
-          className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border/70 bg-muted/20 px-2.5 py-2 text-xs"
-          data-testid="networth-checkin-markers"
-        >
-          <span className="inline-flex items-center gap-1 text-muted-foreground">
-            <Camera className="size-3.5" aria-hidden="true" />
-            估值盘点节点：
-          </span>
-          {checkinPoints.map((pt) => (
-            <button
-              key={pt.d}
-              type="button"
-              onClick={() => void inspectCheckinPoint(pt)}
-              data-testid={`networth-checkin-marker-${pt.d}`}
-              className="num inline-flex min-h-11 items-center gap-1 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:border-primary/50 hover:text-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:min-h-7"
-            >
-              <span>{pt.d}</span>
-              <span className="text-muted-foreground">({pt.checkin_ids?.length ?? 0}笔)</span>
-            </button>
-          ))}
-        </div>
-      )}
+      {renderCheckinMarkers(visiblePoints)}
 
       {drill.activePayload && (
         <ChartFocusBar
@@ -588,55 +680,7 @@ export function NetWorthChart({
       {drill.sheetElement}
 
       {/* 含盘点事件点的凭证与详情抽屉 */}
-      <ChartDetailSheet
-        open={checkinInspectPoint != null}
-        onClose={() => setCheckinInspectPoint(null)}
-        title={`净值盘点快照 · ${checkinInspectPoint?.d ?? ""}`}
-        subtitle="估值快照构成与关联盘点凭据"
-        evidence={
-          checkinInspectPoint ? (
-            <p className="text-xs text-muted-foreground">
-              BalanceSheet.Snapshot · checkin_ids={(checkinInspectPoint.checkin_ids ?? []).join(", ")}
-            </p>
-          ) : undefined
-        }
-      >
-        {checkinInspectPoint && (
-          <div className="flex flex-col gap-4">
-            <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-              <dt className="text-muted-foreground">净值</dt>
-              <dd className="num text-right font-semibold">{money(checkinInspectPoint.nw_minor, "CNY", { whole: true })}</dd>
-              <dt className="text-muted-foreground">资产合计</dt>
-              <dd className="num text-right text-positive">{money(checkinInspectPoint.assets_minor, "CNY", { whole: true })}</dd>
-              <dt className="text-muted-foreground">负债合计</dt>
-              <dd className="num text-right text-negative">{money(-checkinInspectPoint.liabilities_minor, "CNY", { whole: true })}</dd>
-            </dl>
-            <div className="flex flex-col gap-2.5 border-t border-border pt-3">
-              <h3 className="text-sm font-medium text-foreground">
-                关联盘点凭据（{(checkinInspectPoint.checkin_ids ?? []).length} 笔）
-              </h3>
-              {loadingCheckinProof ? (
-                <p className="text-xs text-muted-foreground">正在加载关联截图凭证…</p>
-              ) : (
-                (checkinInspectPoint.checkin_ids ?? []).map((cid) => {
-                  const items = checkinAttachments[cid] ?? [];
-                  return (
-                    <div key={cid} className="flex flex-col gap-2 rounded-lg border border-border bg-muted/20 p-2.5">
-                      <span className="font-mono text-xs text-muted-foreground">盘点编号：{cid}</span>
-                      <EvidenceGallery
-                        items={items}
-                        dataset={dataset}
-                        compact
-                        emptyText="该次盘点暂未附带截图凭据"
-                      />
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        )}
-      </ChartDetailSheet>
+      {checkinProofSheet}
     </div>
   );
 }
