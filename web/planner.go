@@ -1,10 +1,9 @@
 package main
 
 import (
-	"context"
-	"database/sql"
 	_ "embed"
 
+	"yunshu/internal/app"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
 )
@@ -51,29 +50,64 @@ func shockPlanningService() *planning.Service {
 	return planningService
 }
 
+// Snapshot returns the active dataset's balance sheet (demo vector or real SQLite + FX).
 func (BalanceSheet) Snapshot() (planning.BalanceSheetScreen, error) {
-	return planningService.Snapshot()
+	logCall("BalanceSheet.Snapshot")
+	return shared.BalanceSheetSnapshot(planningService)
 }
 
-// RecordValuation updates one asset's latest valuation in memory and (when SQLite has that asset) persists it.
+// RecordValuation updates one asset's latest valuation (in memory for demo; persisted with history + audit for real).
 func (BalanceSheet) RecordValuation(assetID string, marketValueMinor int64, valuationAt string, source string) (planning.AssetValuation, error) {
-	updated, err := planningService.RecordValuation(assetID, marketValueMinor, valuationAt, source)
-	if err != nil {
-		return planning.AssetValuation{}, err
-	}
-	mu.RLock()
-	s := appStore
-	mu.RUnlock()
-	if s != nil {
-		_ = s.WithTx(context.Background(), func(tx *sql.Tx) error {
-			_, err := tx.ExecContext(context.Background(),
-				`UPDATE assets SET market_value_minor=?, valuation_status='observed', valuation_at=? WHERE asset_id=?`,
-				marketValueMinor, updated.ValuationAt, assetID,
-			)
-			return err
-		})
-	}
-	return updated, nil
+	logCall("BalanceSheet.RecordValuation")
+	return shared.RecordBalanceSheetValuation(planningService, assetID, marketValueMinor, valuationAt, source)
+}
+
+// RecordValuationCheckin records a valuation check-in with optional note and returns the updated asset and valuation ID.
+func (BalanceSheet) RecordValuationCheckin(req app.ValuationCheckinRequest) (app.ValuationCheckinResult, error) {
+	logCall("BalanceSheet.RecordValuationCheckin")
+	return shared.RecordValuationCheckin(req)
+}
+
+// CreateAsset creates a persisted asset (auto-resolving a default account if account_id is omitted).
+func (BalanceSheet) CreateAsset(req app.AssetCreateRequest) (app.AssetWriteResult, error) {
+	logCall("BalanceSheet.CreateAsset")
+	return shared.CreateAsset(req)
+}
+
+// UpdateAsset updates an active persisted asset.
+func (BalanceSheet) UpdateAsset(req app.AssetUpdateRequest) (app.AssetWriteResult, error) {
+	logCall("BalanceSheet.UpdateAsset")
+	return shared.UpdateAsset(req)
+}
+
+// ArchiveAsset soft-archives an active asset by setting archived_at.
+func (BalanceSheet) ArchiveAsset(assetID string) (app.AssetWriteResult, error) {
+	logCall("BalanceSheet.ArchiveAsset")
+	return shared.ArchiveAsset(assetID)
+}
+
+// CreateLiability creates a persisted liability row.
+func (BalanceSheet) CreateLiability(req app.LiabilityCreateRequest) (app.LiabilityWriteResult, error) {
+	logCall("BalanceSheet.CreateLiability")
+	return shared.CreateLiability(req)
+}
+
+// UpdateLiability updates an active persisted liability row.
+func (BalanceSheet) UpdateLiability(req app.LiabilityUpdateRequest) (app.LiabilityWriteResult, error) {
+	logCall("BalanceSheet.UpdateLiability")
+	return shared.UpdateLiability(req)
+}
+
+// ArchiveLiability soft-archives an active liability by setting archived_at.
+func (BalanceSheet) ArchiveLiability(liabilityID string) (app.LiabilityWriteResult, error) {
+	logCall("BalanceSheet.ArchiveLiability")
+	return shared.ArchiveLiability(liabilityID)
+}
+
+// ListValuationHistory lists immutable asset_valuation_history entries (filtered by assetID when non-empty).
+func (BalanceSheet) ListValuationHistory(assetID string) ([]app.ValuationHistoryItem, error) {
+	logCall("BalanceSheet.ListValuationHistory")
+	return shared.ListValuationHistory(assetID)
 }
 
 func (envelopePlanner) Goals() model.Envelope[planning.GoalsPayload] {
@@ -86,5 +120,5 @@ func (envelopePlanner) Coordinate(in planning.CoordinateInput) model.Envelope[pl
 	return planningService.CoordinateEnvelope(in)
 }
 func (envelopeBalanceSheet) Snapshot() model.Envelope[planning.BalancePayload] {
-	return planningService.SnapshotEnvelope()
+	return shared.BalanceSheetSnapshotEnvelope(planningService)
 }

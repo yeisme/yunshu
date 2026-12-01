@@ -46,7 +46,15 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed {
+		v12Installed, err := hasV12Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		v13Installed, err := hasV13Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -65,6 +73,12 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV11(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV12(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV13(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -160,7 +174,13 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV10(ctx, tx); err != nil {
 			return err
 		}
-		err = installV11(ctx, tx)
+		if err = installV11(ctx, tx); err != nil {
+			return err
+		}
+		if err = installV12(ctx, tx); err != nil {
+			return err
+		}
+		err = installV13(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -189,6 +209,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV10(ctx, tx)
 	case 10:
 		err = installV11(ctx, tx)
+	case 11:
+		err = installV12(ctx, tx)
+	case 12:
+		err = installV13(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -267,6 +291,132 @@ var v11Objects = createdObjectNames(schemaV11 + "\n" + migrationV11)
 
 func hasV11Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, v11Objects)
+}
+
+func installV12(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV12+"\n"+migrationV12)
+	return err
+}
+
+var v12Objects = createdObjectNames(schemaV12 + "\n" + migrationV12)
+
+func hasV12Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v12Objects)
+}
+
+var (
+	v13AssetColumns = []string{
+		"name", "liquidity", "cost_minor", "valuation_source",
+		"stale_after_days", "goal_id", "auto_inflow_minor", "note", "archived_at",
+	}
+	v13LiabilityColumns = []string{
+		"name", "short_term_minor", "annual_rate_bps", "apr_bps", "note", "archived_at",
+	}
+)
+
+var v13Objects = createdObjectNames(schemaV13 + "\n" + migrationV13)
+
+func installV13(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, schemaV13); err != nil {
+		return err
+	}
+	cols := map[string]map[string]bool{}
+	for _, tbl := range []string{"assets", "liabilities"} {
+		c, err := tableColumns(ctx, tx, tbl)
+		if err != nil {
+			return err
+		}
+		cols[tbl] = c
+	}
+	for _, rawStmt := range strings.Split(migrationV13, ";") {
+		stmt := stripSQLComments(rawStmt)
+		if stmt == "" {
+			continue
+		}
+		fields := strings.Fields(stmt)
+		if len(fields) >= 6 &&
+			strings.EqualFold(fields[0], "ALTER") &&
+			strings.EqualFold(fields[1], "TABLE") &&
+			strings.EqualFold(fields[3], "ADD") &&
+			strings.EqualFold(fields[4], "COLUMN") {
+			tbl := strings.ToLower(fields[2])
+			col := strings.ToLower(fields[5])
+			if cols[tbl][col] {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+			if cols[tbl] != nil {
+				cols[tbl][col] = true
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasV13Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	ok, err := hasAllSQLiteObjects(ctx, tx, v13Objects)
+	if err != nil || !ok {
+		return ok, err
+	}
+	assetCols, err := tableColumns(ctx, tx, "assets")
+	if err != nil {
+		return false, err
+	}
+	for _, col := range v13AssetColumns {
+		if !assetCols[col] {
+			return false, nil
+		}
+	}
+	liabCols, err := tableColumns(ctx, tx, "liabilities")
+	if err != nil {
+		return false, err
+	}
+	for _, col := range v13LiabilityColumns {
+		if !liabCols[col] {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(`+table+`)`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	cols := make(map[string]bool)
+	for rows.Next() {
+		var cid, notnull, pk int
+		var name, typ string
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &typ, &notnull, &dflt, &pk); err != nil {
+			return nil, err
+		}
+		cols[strings.ToLower(name)] = true
+	}
+	return cols, rows.Err()
+}
+
+func stripSQLComments(raw string) string {
+	var b strings.Builder
+	for _, line := range strings.Split(raw, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if trimmed == "" || strings.HasPrefix(trimmed, "--") {
+			continue
+		}
+		if b.Len() > 0 {
+			b.WriteByte('\n')
+		}
+		b.WriteString(trimmed)
+	}
+	return strings.TrimSpace(b.String())
 }
 
 func hasAllSQLiteObjects(ctx context.Context, tx *sql.Tx, names []string) (bool, error) {

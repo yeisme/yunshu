@@ -201,8 +201,8 @@ func TestWALCheckpointAndRestoreSidecarCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if journal, sync := walPragmas(t, st); !strings.EqualFold(journal, "delete") || sync != 2 {
-		t.Fatalf("production default journal_mode=%s synchronous=%d, want delete/2", journal, sync)
+	if journal, sync := walPragmas(t, st); !strings.EqualFold(journal, "wal") || sync != 2 {
+		t.Fatalf("production default journal_mode=%s synchronous=%d, want wal/2", journal, sync)
 	}
 
 	// A second raw handle switches the file to WAL and stays open, so SQLite

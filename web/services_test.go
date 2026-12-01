@@ -67,6 +67,9 @@ func TestDemoIsComparable(t *testing.T) {
 }
 
 func TestSimulateReproducesPlanVectors(t *testing.T) {
+	installTestStore(t, testStore(t))
+	useDataset(t, "demo")
+	defer useDataset(t, "real")
 	for _, c := range []struct {
 		goal      string
 		pace      int64

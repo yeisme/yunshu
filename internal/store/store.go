@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	_ "embed"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/url"
 	"os"
@@ -22,7 +23,19 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 11
+const schemaVersion = 13
+
+//go:embed schema_v13.sql
+var schemaV13 string
+
+//go:embed migration_v13.sql
+var migrationV13 string
+
+//go:embed schema_v12.sql
+var schemaV12 string
+
+//go:embed migration_v12.sql
+var migrationV12 string
 
 //go:embed schema_v11.sql
 var schemaV11 string
@@ -84,6 +97,7 @@ type Store struct {
 	mu              sync.Mutex
 	now             func() time.Time
 	backupRetention int
+	closed          bool
 }
 
 // UserDBPath deliberately uses the legacy web app name for both executables.
@@ -116,7 +130,7 @@ func OpenStore(path string) (*Store, error) {
 		if err != nil {
 			return nil, err
 		}
-		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate")
+		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_txlock=immediate")
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -164,7 +178,61 @@ func OpenMaintenance(path string) (*Store, error) {
 	return &Store{db: db, path: path, now: time.Now}, nil
 }
 
-func (s *Store) Close() error { return s.db.Close() }
+// checkpointTruncate flushes committed WAL frames back into the main database file
+// and truncates the -wal sidecar. Callers must hold s.mu.
+func (s *Store) checkpointTruncate(ctx context.Context) error {
+	if s == nil || s.db == nil || s.path == ":memory:" {
+		return nil
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	// Shorten busy_timeout temporarily so an active external reader/writer does
+	// not stall Close/Backup/Restore for the full 5s timeout; restore in defer.
+	_, _ = s.db.ExecContext(ctx, `PRAGMA busy_timeout(25)`)
+	defer func() {
+		_, _ = s.db.ExecContext(context.Background(), `PRAGMA busy_timeout(5000)`)
+	}()
+
+	const maxAttempts = 5
+	for attempt := 1; attempt <= maxAttempts; attempt++ {
+		var busy, logFrames, checkpointed int
+		if err := s.db.QueryRowContext(ctx, `PRAGMA wal_checkpoint(TRUNCATE)`).Scan(&busy, &logFrames, &checkpointed); err != nil {
+			if errors.Is(err, sql.ErrConnDone) || strings.Contains(err.Error(), "database is closed") {
+				return nil
+			}
+			return err
+		}
+		if busy == 0 {
+			return nil
+		}
+		if attempt < maxAttempts {
+			timer := time.NewTimer(time.Duration(attempt) * 15 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return ctx.Err()
+			case <-timer.C:
+			}
+		}
+	}
+	return nil
+}
+
+func (s *Store) Close() error {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.db == nil || s.closed {
+		return nil
+	}
+	s.closed = true
+	chkErr := s.checkpointTruncate(context.Background())
+	closeErr := s.db.Close()
+	return errors.Join(chkErr, closeErr)
+}
 func (s *Store) Migrate(ctx context.Context) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -177,7 +245,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if done {
 			// Do not touch retained recovery points on a no-op startup.
 			if upgraded && s.path != ":memory:" {
-				if err := pruneBackups(s.migrationBackupDir(), s.retention()); err != nil && !os.IsNotExist(err) {
+				if err := pruneBackups(s.migrationBackupDir(), max(s.retention(), schemaVersion)); err != nil && !os.IsNotExist(err) {
 					return fmt.Errorf("schema is current; migration backup rotation failed: %w", err)
 				}
 			}

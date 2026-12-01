@@ -166,19 +166,24 @@ type SimulateResult struct {
 }
 
 type AssetValuation struct {
-	AssetID          string  `json:"asset_id"`
-	Name             string  `json:"name"`
-	AssetClass       string  `json:"asset_class"` // cash|fixed_income|equity|mixed|locked|self_use
-	Liquidity        string  `json:"liquidity"`
-	MarketValueMinor int64   `json:"market_value_minor"`
-	CostMinor        *int64  `json:"cost_minor"`
-	ValuationSource  string  `json:"valuation_source"`
-	ValuationAt      *string `json:"valuation_at"`
-	StaleAfterDays   *int    `json:"stale_after_days"`
-	StaleDays        *int    `json:"stale_days"`
-	ValuationStatus  string  `json:"valuation_status"` // observed|stale|unavailable|pending
-	GoalID           *string `json:"goal_id"`
-	AutoInflowMinor  *int64  `json:"auto_inflow_minor"`
+	AssetID            string  `json:"asset_id"`
+	Name               string  `json:"name"`
+	AssetClass         string  `json:"asset_class"` // cash|fixed_income|equity|mixed|locked|self_use
+	Liquidity          string  `json:"liquidity"`
+	MarketValueMinor   int64   `json:"market_value_minor"`
+	CostMinor          *int64  `json:"cost_minor"`
+	ValuationSource    string  `json:"valuation_source"`
+	ValuationAt        *string `json:"valuation_at"`
+	StaleAfterDays     *int    `json:"stale_after_days"`
+	StaleDays          *int    `json:"stale_days"`
+	ValuationStatus    string  `json:"valuation_status"` // observed|stale|unavailable|pending
+	GoalID             *string `json:"goal_id"`
+	AutoInflowMinor    *int64  `json:"auto_inflow_minor"`
+	Currency           string  `json:"currency,omitempty"`
+	OriginalValueMinor *int64  `json:"original_value_minor,omitempty"`
+	FXRateNum          *int64  `json:"fx_rate_num,omitempty"`
+	FXRateDen          *int64  `json:"fx_rate_den,omitempty"`
+	Note               string  `json:"note,omitempty"`
 }
 
 type Installment struct {
@@ -189,20 +194,24 @@ type Installment struct {
 }
 
 type Liability struct {
-	LiabilityID    string       `json:"liability_id"`
-	Name           string       `json:"name"`
-	Type           string       `json:"type"`        // mortgage|auto_loan|credit_card|consumer_loan|bnpl|other
-	LinkStatus     string       `json:"link_status"` // linked|manual|unlinked (unlinked balance is null, not 0)
-	BalanceMinor   *int64       `json:"balance_minor"`
-	BilledMinor    *int64       `json:"billed_minor"`
-	UnbilledMinor  *int64       `json:"unbilled_minor"`
-	UnbilledKnown  bool         `json:"unbilled_known"`
-	ShortTermMinor *int64       `json:"short_term_minor"`
-	AnnualRate     *float64     `json:"annual_rate"`
-	Apr            *float64     `json:"apr"`
-	Installment    *Installment `json:"installment"`
-	DueOn          *string      `json:"due_on"`
-	Note           string       `json:"note"`
+	LiabilityID          string       `json:"liability_id"`
+	Name                 string       `json:"name"`
+	Type                 string       `json:"type"`        // mortgage|auto_loan|credit_card|consumer_loan|bnpl|other
+	LinkStatus           string       `json:"link_status"` // linked|manual|unlinked (unlinked balance is null, not 0)
+	BalanceMinor         *int64       `json:"balance_minor"`
+	BilledMinor          *int64       `json:"billed_minor"`
+	UnbilledMinor        *int64       `json:"unbilled_minor"`
+	UnbilledKnown        bool         `json:"unbilled_known"`
+	ShortTermMinor       *int64       `json:"short_term_minor"`
+	AnnualRate           *float64     `json:"annual_rate"`
+	Apr                  *float64     `json:"apr"`
+	Installment          *Installment `json:"installment"`
+	DueOn                *string      `json:"due_on"`
+	Note                 string       `json:"note"`
+	Currency             string       `json:"currency,omitempty"`
+	OriginalBalanceMinor *int64       `json:"original_balance_minor,omitempty"`
+	FXRateNum            *int64       `json:"fx_rate_num,omitempty"`
+	FXRateDen            *int64       `json:"fx_rate_den,omitempty"`
 }
 
 type NetWorthPoint struct {
@@ -216,6 +225,7 @@ type NetWorthPoint struct {
 	LockedMinor      int64    `json:"locked_minor"`
 	SelfUseMinor     int64    `json:"self_use_minor"`
 	Flags            []string `json:"flags"`
+	CheckinIDs       []string `json:"checkin_ids,omitempty"`
 }
 
 type NetWorthChange struct {
@@ -232,16 +242,48 @@ type HealthPoint struct {
 	Metrics HealthMetrics `json:"metrics"`
 }
 
+type CurrencyExposureItem struct {
+	Currency            string   `json:"currency"`
+	AssetCount          int      `json:"asset_count"`
+	LiabilityCount      int      `json:"liability_count"`
+	OriginalAssetsMinor int64    `json:"original_assets_minor"`
+	OriginalLiabMinor   int64    `json:"original_liabilities_minor"`
+	CnyAssetsMinor      int64    `json:"cny_assets_minor"`
+	CnyLiabilitiesMinor int64    `json:"cny_liabilities_minor"`
+	CnyNetMinor         int64    `json:"cny_net_minor"`
+	FXRateNum           *int64   `json:"fx_rate_num,omitempty"`
+	FXRateDen           *int64   `json:"fx_rate_den,omitempty"`
+	FXSnapshotID        *string  `json:"fx_snapshot_id,omitempty"`
+	FXStale             bool     `json:"fx_stale,omitempty"`
+	FXMissing           bool     `json:"fx_missing,omitempty"`
+	ShareRatio          *float64 `json:"share_ratio,omitempty"`
+}
+
+type WealthBridge struct {
+	StartDate             string `json:"start_date,omitempty"`
+	EndDate               string `json:"end_date,omitempty"`
+	OpeningMinor          int64  `json:"opening_minor"`
+	SavingsMinor          int64  `json:"savings_minor"`
+	MarketDeltaMinor      int64  `json:"market_delta_minor"`
+	DepreciationMinor     int64  `json:"depreciation_minor"`
+	LiabilitiesDeltaMinor int64  `json:"liabilities_delta_minor"`
+	ClosingMinor          int64  `json:"closing_minor"`
+	DeltaMinor            int64  `json:"delta_minor"`
+	BasisNote             string `json:"basis_note,omitempty"`
+}
+
 type BalanceSheetScreen struct {
-	Meta            model.Meta       `json:"meta"`
-	AssumptionSetID string           `json:"assumption_set_id"`
-	DataNote        string           `json:"data_note"`
-	Thresholds      Thresholds       `json:"thresholds"`
-	Assets          []AssetValuation `json:"assets"`
-	Liabilities     []Liability      `json:"liabilities"`
-	NetWorthSeries  []NetWorthPoint  `json:"net_worth_series"`
-	NetWorthChange  NetWorthChange   `json:"net_worth_change"`
-	Health          []HealthPoint    `json:"health"`
+	Meta             model.Meta             `json:"meta"`
+	AssumptionSetID  string                 `json:"assumption_set_id"`
+	DataNote         string                 `json:"data_note"`
+	Thresholds       Thresholds             `json:"thresholds"`
+	Assets           []AssetValuation       `json:"assets"`
+	Liabilities      []Liability            `json:"liabilities"`
+	NetWorthSeries   []NetWorthPoint        `json:"net_worth_series"`
+	NetWorthChange   NetWorthChange         `json:"net_worth_change"`
+	Health           []HealthPoint          `json:"health"`
+	CurrencyExposure []CurrencyExposureItem `json:"currency_exposure,omitempty"`
+	WealthBridge     *WealthBridge          `json:"wealth_bridge,omitempty"`
 }
 
 // planFixture mirrors mock/plan.json.

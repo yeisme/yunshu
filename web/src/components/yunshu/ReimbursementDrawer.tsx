@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowRightLeft, Plus, ReceiptText, Send, ShieldCheck, XCircle } from "lucide-react";
+import { ArrowRightLeft, ChevronDown, Paperclip, Plus, ReceiptText, Send, ShieldCheck, XCircle } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -11,8 +11,19 @@ import {
 } from "@/components/ui/sheet";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
+import {
+  EvidenceGallery,
+  EvidencePasteDropzone,
+  listEntityEvidence,
+} from "@/components/yunshu/evidence";
 import { claimStatusBadge, claimStatusLabel, formatReimbursementError, settlementPercentInt } from "@/lib/reimbursement";
-import { Reimbursements, type EntryRow, type EnvelopeReimbursementBasisResult, type ListReimbursementClaimsPayload } from "@/mygo";
+import {
+  Reimbursements,
+  type AttachmentItem,
+  type EntryRow,
+  type EnvelopeReimbursementBasisResult,
+  type ListReimbursementClaimsPayload,
+} from "@/mygo";
 
 export interface ReimbursementDrawerProps {
   open: boolean;
@@ -31,6 +42,9 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
   const [feedback, setFeedback] = useState<{ tone: "success" | "error"; text: string } | null>(null);
   const [newTitle, setNewTitle] = useState("");
   const [newCounterparty, setNewCounterparty] = useState("");
+  const [expandedEvidenceClaimId, setExpandedEvidenceClaimId] = useState<string | null>(null);
+  const [claimEvidence, setClaimEvidence] = useState<Record<string, AttachmentItem[]>>({});
+  const dataset = isDemo ? "demo" : "real";
 
   const loadData = useCallback(async () => {
     setBusy(true);
@@ -41,6 +55,15 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
       ]);
       setClaimsPayload(claims);
       setBasisEnvelope(summary);
+      if (claims?.items?.length) {
+        const entries = await Promise.all(
+          claims.items.map(async (claim) => {
+            const items = await listEntityEvidence("reimbursement", claim.claim_id, dataset).catch(() => []);
+            return [claim.claim_id, items] as const;
+          }),
+        );
+        setClaimEvidence(Object.fromEntries(entries));
+      }
     } catch (err) {
       setFeedback({ tone: "error", text: formatReimbursementError(err) });
     } finally {
@@ -318,6 +341,65 @@ export function ReimbursementDrawer({ open, onOpenChange, entries, isDemo, perio
                         )}
                       </div>
                     )}
+
+                    <div className="flex flex-col gap-2 pt-1">
+                      <button
+                        type="button"
+                        aria-expanded={expandedEvidenceClaimId === claim.claim_id}
+                        data-testid={`reimb-evidence-toggle-${claim.claim_id}`}
+                        onClick={() =>
+                          setExpandedEvidenceClaimId((cur) => (cur === claim.claim_id ? null : claim.claim_id))
+                        }
+                        className="inline-flex w-fit items-center gap-1.5 rounded-md py-1 text-xs text-muted-foreground transition-colors hover:text-foreground max-md:min-h-9"
+                      >
+                        <ChevronDown
+                          className={
+                            expandedEvidenceClaimId === claim.claim_id
+                              ? "size-3.5 rotate-180 transition-transform"
+                              : "size-3.5 transition-transform"
+                          }
+                          aria-hidden="true"
+                        />
+                        <Paperclip className="size-3.5" aria-hidden="true" />
+                        <span>发票与回款凭证（{(claimEvidence[claim.claim_id] ?? []).length}）</span>
+                      </button>
+
+                      {expandedEvidenceClaimId === claim.claim_id && (
+                        <div
+                          data-testid={`reimb-evidence-panel-${claim.claim_id}`}
+                          className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-2.5"
+                        >
+                          <EvidenceGallery
+                            items={claimEvidence[claim.claim_id] ?? []}
+                            dataset={dataset}
+                            compact
+                            emptyText="暂无发票或回款凭证，可粘贴或上传"
+                            onRemoved={(removed) =>
+                              setClaimEvidence((prev) => ({
+                                ...prev,
+                                [claim.claim_id]: (prev[claim.claim_id] ?? []).filter(
+                                  (item) => item.link_id !== removed.link_id,
+                                ),
+                              }))
+                            }
+                          />
+                          <EvidencePasteDropzone
+                            entityType="reimbursement"
+                            entityID={claim.claim_id}
+                            dataset={dataset}
+                            defaultRole="invoice"
+                            roles={["invoice", "payment_proof", "receipt", "other"]}
+                            compact
+                            onAttached={(item) =>
+                              setClaimEvidence((prev) => ({
+                                ...prev,
+                                [claim.claim_id]: [...(prev[claim.claim_id] ?? []), item],
+                              }))
+                            }
+                          />
+                        </div>
+                      )}
+                    </div>
                   </div>
                 );
               })

@@ -116,7 +116,11 @@ function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElemen
  * - 数据：演示模式、导出账本、本地备份与恢复
  * - 高级：归类规则与覆盖、口径六条、确认历史（全部默认收起，按需展开）
  */
-export default function SettingsPage() {
+export interface SettingsPageProps {
+  onOpenLedgerForAccount?: (accountId: string, accountName: string) => void;
+}
+
+export default function SettingsPage({ onOpenLedgerForAccount }: SettingsPageProps = {}) {
   const [activeTab, setActiveTab] = useState<SettingsTab>("general");
   const { info } = useWorkspace();
   const restoreSwitchFocus = useRef(false);
@@ -130,15 +134,22 @@ export default function SettingsPage() {
       onFocus={(event) => { restoreSwitchFocus.current = event.target.id === "demo-dataset-switch"; }}
       onBlur={(event) => { if (event.relatedTarget) restoreSwitchFocus.current = false; }}
     >
-      <SettingsContent key={info?.dataset} activeTab={activeTab} setActiveTab={setActiveTab} switchRef={switchRef} />
+      <SettingsContent
+        key={info?.dataset}
+        activeTab={activeTab}
+        setActiveTab={setActiveTab}
+        switchRef={switchRef}
+        onOpenLedgerForAccount={onOpenLedgerForAccount}
+      />
     </div>
   );
 }
 
-function SettingsContent({ activeTab, setActiveTab, switchRef }: {
+function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAccount }: {
   activeTab: SettingsTab;
   setActiveTab: (tab: SettingsTab) => void;
   switchRef: (node: HTMLButtonElement | null) => void;
+  onOpenLedgerForAccount?: (accountId: string, accountName: string) => void;
 }) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
@@ -538,8 +549,8 @@ function SettingsContent({ activeTab, setActiveTab, switchRef }: {
             <AppearanceSection onAnnounce={setLiveAnnouncement} />
           </div>
 
-          {/* 常用 · 3：账户管理（新增 / 编辑 / 停用） */}
-          <AccountsSection onAnnounce={setLiveAnnouncement} />
+          {/* 常用 · 3：账户管理（新增 / 编辑 / 停用 + 消费分析下钻） */}
+          <AccountsSection onAnnounce={setLiveAnnouncement} onSelectAccount={onOpenLedgerForAccount} />
 
           {/* 常用 · 4：汇率快照（多币种折算参考） */}
           <FxSnapshotsSection asOf={asOf} onAnnounce={setLiveAnnouncement} />

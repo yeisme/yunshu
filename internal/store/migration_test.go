@@ -569,6 +569,184 @@ func TestMigrateV10ToV11InstallsSettlementTableAndIndexPlan(t *testing.T) {
 	assertFKClean(t, s.db)
 }
 
+func assertV12Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v12Objects) != 6 {
+		t.Fatalf("parsed %d v12 objects %v, want 6", len(v12Objects), v12Objects)
+	}
+	for _, name := range v12Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v12 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+}
+
+func assertV13Objects(t *testing.T, s *Store) {
+	t.Helper()
+	if len(v13Objects) != 8 {
+		t.Fatalf("parsed %d v13 objects %v, want 8", len(v13Objects), v13Objects)
+	}
+	for _, name := range v13Objects {
+		var n int
+		if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name=?`, name).Scan(&n); err != nil || n != 1 {
+			t.Fatalf("v13 object %s: count=%d err=%v", name, n, err)
+		}
+	}
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ok, err := hasV13Schema(context.Background(), tx)
+	if err != nil || !ok {
+		t.Fatalf("hasV13Schema=%v err=%v", ok, err)
+	}
+}
+
+func assertV13HistoryPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	plan := queryPlan(t, db, `
+		SELECT valuation_id FROM asset_valuation_history
+		WHERE asset_id = ?
+		ORDER BY valuation_at DESC, recorded_at DESC`,
+		"ast_test1",
+	)
+	if !planHas(plan, "idx_asset_valuation_history_asset") {
+		t.Fatalf("v13 asset_valuation_history plan = %q, want idx_asset_valuation_history_asset", plan)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV13(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV10Objects(t, s)
+	assertV11Objects(t, s)
+	assertV12Objects(t, s)
+	assertV13Objects(t, s)
+	assertV13HistoryPlan(t, s.db)
+}
+
+func TestMigrateV12ToV13InstallsBalanceSheetSchemaAndTriggers(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v12 (v1->2->...->12 = 11 steps).
+	for range 11 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 12 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='asset_valuation_history'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v13 migration changed ledger rows")
+	}
+	assertV13Objects(t, s)
+	assertV13HistoryPlan(t, s.db)
+	assertFKClean(t, s.db)
+
+	// Verify append-only triggers on asset_valuation_history.
+	execSQL(t, s.db, `INSERT INTO assets(asset_id,asset_type,account_id,asset_class,market_value_minor,currency,valuation_status,valuation_at,name) VALUES('ast_test1','cash','acct_v1','cash',10000,'CNY','observed','2026-11-21','测试活期')`)
+	execSQL(t, s.db, `INSERT INTO asset_valuation_history(valuation_id,asset_id,market_value_minor,currency,cny_equivalent_minor,valuation_at,valuation_source,note,recorded_at) VALUES('val_test1','ast_test1',10000,'CNY',10000,'2026-11-21','manual_checkin','首次','2026-11-21T15:00:00+08:00')`)
+	if _, err := s.db.Exec(`UPDATE asset_valuation_history SET market_value_minor=20000 WHERE valuation_id='val_test1'`); err == nil || !strings.Contains(err.Error(), "asset_valuation_history is append-only") {
+		t.Fatalf("expected append-only update abort, got %v", err)
+	}
+	if _, err := s.db.Exec(`DELETE FROM asset_valuation_history WHERE valuation_id='val_test1'`); err == nil || !strings.Contains(err.Error(), "asset_valuation_history is append-only") {
+		t.Fatalf("expected append-only delete abort, got %v", err)
+	}
+}
+
+func assertV12VaultPlan(t *testing.T, db *sql.DB) {
+	t.Helper()
+	plan := queryPlan(t, db, `
+		SELECT link_id FROM attachment_link
+		WHERE entity_type = ? AND entity_id = ? AND removed_at IS NULL`,
+		"entry", "led_v1",
+	)
+	if !planHas(plan, "idx_attachment_link_entity") {
+		t.Fatalf("v12 attachment_link plan = %q, want idx_attachment_link_entity", plan)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV12(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV10Objects(t, s)
+	assertV11Objects(t, s)
+	assertV12Objects(t, s)
+	assertV12VaultPlan(t, s.db)
+}
+
+func TestMigrateV11ToV12InstallsVaultTablesAndTriggers(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v11 (v1->2->3->4->5->6->7->8->9->10->11 = 10 steps).
+	for range 10 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 11 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name IN ('attachment_blob','attachment_link','entity_memo')`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v12 migration changed ledger rows")
+	}
+	assertV12Objects(t, s)
+	assertV12VaultPlan(t, s.db)
+	assertFKClean(t, s.db)
+
+	// Verify append-only BEFORE DELETE trigger on attachment_link.
+	execSQL(t, s.db, `INSERT INTO attachment_blob(blob_id,sha256,mime_type,ext,byte_size,exif_stripped,rel_path,created_at) VALUES('blb_test1','001122','image/jpeg','jpg',123,1,'sha256/00/001122.jpg','2026-11-21T15:00:00+08:00')`)
+	execSQL(t, s.db, `INSERT INTO attachment_link(link_id,blob_id,entity_type,entity_id,role,created_at) VALUES('att_test1','blb_test1','entry','led_v1','receipt','2026-11-21T15:00:00+08:00')`)
+	if _, err := s.db.Exec(`DELETE FROM attachment_link WHERE link_id='att_test1'`); err == nil || !strings.Contains(err.Error(), "attachment link is append-only; set removed_at") {
+		t.Fatalf("expected append-only delete abort, got %v", err)
+	}
+}
+
 func TestEnsureWorkflowSchemaRunsNoDDLOnV7(t *testing.T) {
 	ctx := context.Background()
 	s := testStore(t)
