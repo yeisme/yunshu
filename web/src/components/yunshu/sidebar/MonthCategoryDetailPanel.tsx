@@ -633,7 +633,6 @@ export function MonthCategoryDetailPanel({
             <span className="text-[11px] font-medium text-muted-foreground">核心构成（前 {Math.min(4, detail.categories.length)} 类）</span>
             <ul className="flex flex-col gap-1">
               {detail.categories.slice(0, 4).map((cat) => {
-                const tokens = resolveCategoryTokens(cat.categoryId, cat.iconKey);
                 const isActive = hoveredCategoryId === cat.categoryId;
                 return (
                   <li key={cat.categoryId}>
@@ -648,11 +647,7 @@ export function MonthCategoryDetailPanel({
                       )}
                     >
                       <span className="flex min-w-0 items-center gap-1.5">
-                        <span
-                          className="size-2 shrink-0 rounded-full"
-                          style={{ backgroundColor: tokens.color }}
-                          aria-hidden="true"
-                        />
+                        <CategoryIconBadge categoryId={cat.categoryId} iconKey={cat.iconKey} size="xs" />
                         <span className="truncate font-medium text-foreground">{cat.name}</span>
                       </span>
                       <span className="num shrink-0 text-[11px]">{percent(cat.share, 0)}</span>
