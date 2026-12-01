@@ -77,6 +77,31 @@ func TestCompleteDailyReport(t *testing.T) {
 		t.Fatal(code)
 	}
 }
+
+func TestCompleteHelpAndUnknownFlagAreStable(t *testing.T) {
+	if code, out, _ := completeTestRun(t, "report", "monthly-review", "--help"); code != cli.ExitOK || !strings.Contains(out, "monthly-review") {
+		t.Fatalf("help code=%d out=%q", code, out)
+	}
+	if code, _, errOut := completeTestRun(t, "report", "monthly-review", "--limit", "1"); code != cli.ExitInvalidInput || !strings.Contains(errOut, app.CodeInvalidArgument) {
+		t.Fatalf("unknown flag code=%d err=%q", code, errOut)
+	}
+	if code, _, errOut := completeTestRun(t, "investment", "positions", "--as-of", "2026-11-25"); code != cli.ExitOK || strings.Contains(errOut, app.CodeStorageUnavailable) {
+		t.Fatalf("valid flag code=%d err=%q", code, errOut)
+	}
+}
+
+func TestCompleteFXRecordAndReportingCurrency(t *testing.T) {
+	db := filepath.Join(t.TempDir(), "fx.db")
+	if code, out, errOut := completeTestRunDB(t, db, "fx", "record", "--base", "USD", "--quote", "CNY", "--rate-num", "725", "--rate-den", "100", "--rate-ref", "test", "--yes", "--json"); code != cli.ExitOK || errOut != "" {
+		t.Fatalf("fx record code=%d out=%s err=%s", code, out, errOut)
+	}
+	if code, out, errOut := completeTestRunDB(t, db, "fx", "list", "--base", "USD", "--quote", "CNY", "--json"); code != cli.ExitOK || !strings.Contains(out, "USD") || errOut != "" {
+		t.Fatalf("fx list code=%d out=%s err=%s", code, out, errOut)
+	}
+	if code, out, errOut := completeTestRunDB(t, db, "report", "monthly-review", "--reporting-currency", "CNY", "--json"); code != cli.ExitOK || out == "" || errOut != "" {
+		t.Fatalf("report code=%d out=%s err=%s", code, out, errOut)
+	}
+}
 func TestCompleteReportExportMissing(t *testing.T) {
 	if code, _, _ := completeTestRun(t, "report", "export", "rpt_missing", "--format", "json"); code != cli.ExitInvalidInput {
 		t.Fatal(code)

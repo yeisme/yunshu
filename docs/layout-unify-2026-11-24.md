@@ -1,7 +1,7 @@
 # 全站 UI 与布局交互统一收口报告（T-yunshu-v65-unify-layout）
 
 - 日期：2026-11-24
-- 仓库：`/Users/yeshugen/workspace/yunshu`（基线 `9a9f70c`）
+- 仓库：`<repo-root>`（基线 `9a9f70c`）
 - 规范文档：`spec/LAYOUT-SYSTEM-V1.md`
 - 审计脚本：`web/tools/layout-audit.mjs`、`web/tools/a11y-audit.mjs`
 - 截图目录：`docs/shots-v54/`（13 张真浏览器 CDP 截图）

@@ -83,7 +83,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 			backupArgs = append([]string{group}, backupArgs...)
 		}
 		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, opts.Stdout, opts.Stderr)
-	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts":
+	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx":
 		r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 		if r.stdout == nil {
 			r.stdout = os.Stdout
@@ -126,6 +126,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   amortization preview|apply
   investment positions|reconcile
   report daily-check|monthly-review|subscriptions|anomalies|export
+  fx list|record
   audit list|show|verify|diagnostics
   backup create|list|verify|restore
   conflicts list|accept <conflict-id> --confirm <token> --expected-revision <revision>
@@ -246,6 +247,8 @@ func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
 		return r.cmdReport(ctx, args[1:])
 	case "conflicts":
 		return r.cmdConflicts(ctx, args[1:])
+	case "fx":
+		return r.cmdFX(ctx, args[1:])
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知命令"))
 	}
@@ -266,6 +269,10 @@ func (r *completeRunner) usage(group string) {
 	}
 	if group == "investment" {
 		fmt.Fprintln(r.stdout, "用法: yunshu investment positions [--as-of]|reconcile <statement> --dry-run")
+		return
+	}
+	if group == "fx" {
+		fmt.Fprintln(r.stdout, "用法: yunshu fx list [--base USD] [--quote CNY]|record --base <cur> --quote <cur> --rate-num <n> --rate-den <d> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]")
 		return
 	}
 	fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
@@ -309,7 +316,12 @@ func reorderComplete(args []string, bools map[string]bool) []string {
 		if strings.HasPrefix(a, "-") && a != "-" {
 			flags = append(flags, a)
 			n := strings.TrimLeft(a, "-")
-			if !strings.Contains(n, "=") && !bools[n] && i+1 < len(args) {
+			name := n
+			if cut := strings.IndexByte(name, '='); cut >= 0 {
+				name = name[:cut]
+			}
+			isBool := bools[name] || name == "help" || name == "h" || name == "json"
+			if !strings.Contains(n, "=") && !isBool && i+1 < len(args) {
 				i++
 				flags = append(flags, args[i])
 			}
@@ -320,7 +332,35 @@ func reorderComplete(args []string, bools map[string]bool) []string {
 	return append(flags, pos...)
 }
 
+func hasCompleteHelp(args []string) bool {
+	for _, arg := range args {
+		if arg == "-h" || arg == "--help" {
+			return true
+		}
+	}
+	return false
+}
+
+func (r *completeRunner) parseCompleteFlags(fs *flag.FlagSet, args []string, bools map[string]bool, usage func()) (bool, int) {
+	if hasCompleteHelp(args) {
+		usage()
+		return true, cli.ExitOK
+	}
+	if err := fs.Parse(reorderComplete(args, bools)); err != nil {
+		if errors.Is(err, flag.ErrHelp) {
+			usage()
+			return true, cli.ExitOK
+		}
+		return true, r.fail(app.NewError(app.CodeInvalidArgument, false, err.Error()))
+	}
+	return false, 0
+}
+
 func (r *completeRunner) cmdSubscription(ctx context.Context, args []string) int {
+	if hasCompleteHelp(args) {
+		r.usage("subscription")
+		return cli.ExitOK
+	}
 	switch args[0] {
 	case "list":
 		return r.subscriptionList(ctx, args[1:])
@@ -346,8 +386,8 @@ func (r *completeRunner) subscriptionList(ctx context.Context, args []string) in
 	fs.StringVar(&merchant, "merchant", "", "merchant")
 	fs.StringVar(&cursor, "cursor", "", "cursor")
 	fs.IntVar(&size, "page-size", 50, "page size")
-	if err := fs.Parse(reorderComplete(args, nil)); err != nil {
-		return r.fail(err)
+	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("subscription") }); handled {
+		return code
 	}
 	a, closeFn, err := r.open()
 	if err != nil {
@@ -403,8 +443,8 @@ func (r *completeRunner) subscriptionChange(ctx context.Context, args []string) 
 	fs.BoolVar(&pending, "pending-end", false, "pending end")
 	fs.BoolVar(&dry, "dry-run", false, "dry run")
 	fs.BoolVar(&yes, "yes", false, "write")
-	if err := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true, "pending-end": true})); err != nil {
-		return r.fail(err)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{"dry-run": true, "yes": true, "pending-end": true}, func() { r.usage("subscription") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 || strings.TrimSpace(op) == "" {
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "change 需要 id 和 --operation"))
@@ -463,8 +503,8 @@ func (r *completeRunner) subscriptionConfirm(ctx context.Context, args []string)
 	var rev int
 	fs.StringVar(&token, "confirm", "", "token")
 	fs.IntVar(&rev, "revision", 0, "expected revision")
-	if err := fs.Parse(reorderComplete(args, map[string]bool{})); err != nil {
-		return r.fail(err)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{}, func() { r.usage("subscription") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 || token == "" {
 		return r.fail(app.NewError(app.CodePermissionDenied, false, "confirm-change 需要 --confirm <token>"))
@@ -497,6 +537,10 @@ func (r *completeRunner) subscriptionConfirm(ctx context.Context, args []string)
 }
 
 func (r *completeRunner) cmdAnomaly(ctx context.Context, args []string) int {
+	if hasCompleteHelp(args) {
+		r.usage("anomaly")
+		return cli.ExitOK
+	}
 	switch args[0] {
 	case "list":
 		return r.anomalyList(ctx, args[1:])
@@ -523,8 +567,8 @@ func (r *completeRunner) anomalyList(ctx context.Context, args []string) int {
 	fs.StringVar(&since, "since", "", "since")
 	fs.StringVar(&cursor, "cursor", "", "cursor")
 	fs.IntVar(&size, "page-size", 50, "size")
-	if err := fs.Parse(reorderComplete(args, nil)); err != nil {
-		return r.fail(err)
+	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("anomaly") }); handled {
+		return code
 	}
 	a, c, e := r.open()
 	if e != nil {
@@ -594,8 +638,8 @@ func (r *completeRunner) anomalyTriage(ctx context.Context, args []string) int {
 	fs.StringVar(&idem, "idempotency-key", "", "key")
 	fs.BoolVar(&dry, "dry-run", false, "dry")
 	fs.BoolVar(&yes, "yes", false, "write")
-	if e := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true})); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{"dry-run": true, "yes": true}, func() { r.usage("anomaly") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 || disp == "" {
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "triage 需要 id 和 --disposition"))
@@ -638,8 +682,8 @@ func (r *completeRunner) anomalyConfirm(ctx context.Context, args []string) int 
 	var rev int
 	fs.StringVar(&token, "confirm", "", "token")
 	fs.IntVar(&rev, "revision", 0, "revision")
-	if e := fs.Parse(reorderComplete(args, map[string]bool{})); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{}, func() { r.usage("anomaly") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 || token == "" {
 		return r.fail(app.NewError(app.CodePermissionDenied, false, "confirm 需要 --confirm <token>"))
@@ -672,6 +716,10 @@ func (r *completeRunner) anomalyConfirm(ctx context.Context, args []string) int 
 }
 
 func (r *completeRunner) cmdAmortization(ctx context.Context, args []string) int {
+	if hasCompleteHelp(args) {
+		r.usage("amortization")
+		return cli.ExitOK
+	}
 	switch args[0] {
 	case "preview":
 		return r.amortizationPreview(ctx, args[1:])
@@ -690,8 +738,8 @@ func (r *completeRunner) amortizationPreview(ctx context.Context, args []string)
 	fs.StringVar(&to, "to", "", "to")
 	fs.StringVar(&method, "method", "straight_line", "method")
 	fs.StringVar(&currency, "currency", "CNY", "currency")
-	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("amortization") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 || from == "" || to == "" {
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "preview 需要 entry-id、--from、--to"))
@@ -725,8 +773,8 @@ func (r *completeRunner) amortizationApply(ctx context.Context, args []string) i
 	fs.BoolVar(&yes, "yes", false, "write")
 	var key string
 	fs.StringVar(&key, "idempotency-key", "", "key")
-	if e := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true})); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{"dry-run": true, "yes": true}, func() { r.usage("amortization") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 {
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "apply 需要 preview-hash"))
@@ -776,6 +824,10 @@ func (r *completeRunner) amortizationApply(ctx context.Context, args []string) i
 }
 
 func (r *completeRunner) cmdInvestment(ctx context.Context, args []string) int {
+	if hasCompleteHelp(args) {
+		r.usage("investment")
+		return cli.ExitOK
+	}
 	switch args[0] {
 	case "positions":
 		return r.investmentPositions(ctx, args[1:])
@@ -794,8 +846,8 @@ func (r *completeRunner) investmentPositions(ctx context.Context, args []string)
 	fs.StringVar(&asof, "as-of", "", "as of")
 	fs.StringVar(&symbol, "symbol", "", "symbol")
 	fs.BoolVar(&lots, "include-lots", false, "lots")
-	if e := fs.Parse(reorderComplete(args, map[string]bool{"include-lots": true})); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{"include-lots": true}, func() { r.usage("investment") }); handled {
+		return code
 	}
 	a, c, e := r.open()
 	if e != nil {
@@ -825,8 +877,8 @@ func (r *completeRunner) investmentReconcile(ctx context.Context, args []string)
 	fs.StringVar(&key, "idempotency-key", "", "key")
 	fs.BoolVar(&dry, "dry-run", false, "dry")
 	fs.BoolVar(&yes, "yes", false, "write")
-	if e := fs.Parse(reorderComplete(args, map[string]bool{"dry-run": true, "yes": true})); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, map[string]bool{"dry-run": true, "yes": true}, func() { r.usage("investment") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 {
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "reconcile 需要 statement"))
@@ -873,6 +925,10 @@ func (r *completeRunner) investmentReconcile(ctx context.Context, args []string)
 }
 
 func (r *completeRunner) cmdReport(ctx context.Context, args []string) int {
+	if hasCompleteHelp(args) {
+		r.usage("report")
+		return cli.ExitOK
+	}
 	switch args[0] {
 	case "daily-check":
 		return r.generateReport(ctx, "daily_check", args[1:])
@@ -892,18 +948,19 @@ func (r *completeRunner) cmdReport(ctx context.Context, args []string) int {
 func (r *completeRunner) generateReport(ctx context.Context, typ string, args []string) int {
 	fs := flag.NewFlagSet("report", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
-	var period, format string
+	var period, format, reportingCurrency string
 	fs.StringVar(&period, "period", "", "period")
 	fs.StringVar(&format, "format", "json", "format")
-	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
-		return r.fail(e)
+	fs.StringVar(&reportingCurrency, "reporting-currency", "", "reporting currency")
+	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("report") }); handled {
+		return code
 	}
 	a, c, e := r.open()
 	if e != nil {
 		return r.fail(e)
 	}
 	defer c()
-	snap, e := a.GenerateReport(ctx, app.ReportQuery{Report: typ, Period: period, Format: format})
+	snap, e := a.GenerateReport(ctx, app.ReportQuery{Report: typ, Period: period, Format: format, ReportingCurrency: reportingCurrency})
 	if e != nil {
 		return r.fail(e)
 	}
@@ -922,8 +979,8 @@ func (r *completeRunner) exportReport(ctx context.Context, args []string) int {
 	fs.SetOutput(io.Discard)
 	var format string
 	fs.StringVar(&format, "format", "json", "format")
-	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("report") }); handled {
+		return code
 	}
 	if fs.NArg() != 1 {
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "export 需要 report-id"))
@@ -998,6 +1055,10 @@ func formatReport(s app.ReportSnapshot, format string) (string, error) {
 }
 
 func (r *completeRunner) cmdAudit(ctx context.Context, args []string) int {
+	if hasCompleteHelp(args) {
+		fmt.Fprintln(r.stdout, "用法: yunshu audit list|show <audit-id>|verify|diagnostics")
+		return cli.ExitOK
+	}
 	switch args[0] {
 	case "list":
 		return r.auditList(ctx, args[1:])
@@ -1020,8 +1081,10 @@ func (r *completeRunner) auditList(ctx context.Context, args []string) int {
 	fs.StringVar(&action, "action", "", "action")
 	fs.StringVar(&resource, "resource-id", "", "resource")
 	fs.IntVar(&size, "page-size", 50, "size")
-	if e := fs.Parse(reorderComplete(args, nil)); e != nil {
-		return r.fail(e)
+	if handled, code := r.parseCompleteFlags(fs, args, nil, func() {
+		fmt.Fprintln(r.stdout, "用法: yunshu audit list [--actor] [--action] [--resource-id] [--page-size]")
+	}); handled {
+		return code
 	}
 	a, c, e := r.open()
 	if e != nil {

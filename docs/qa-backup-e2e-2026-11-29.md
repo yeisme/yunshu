@@ -2,16 +2,16 @@
 
 - **任务 ID**: `T-yunshu-qa-backup-e2e`
 - **日期**: `2026-11-29`
-- **Worktree / 分支**: `/Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-backup-e2e` (`wt/qa-backup-e2e`)
+- **Worktree / 分支**: `<worktree-root>/wt-qa-backup-e2e` (`wt/qa-backup-e2e`)
 - **基线提交**: `c3f1b62` (`Merge wt/fe-claude-craft`)
-- **写域声明**: 严格仅修改/新增 [`web/tools/m4-interaction-audit.mjs`](file:///Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-backup-e2e/web/tools/m4-interaction-audit.mjs) 与 [`docs/qa-backup-e2e-2026-11-29.md`](file:///Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-backup-e2e/docs/qa-backup-e2e-2026-11-29.md)，未改动 `web/src/` 及其他任何受追踪路径（`.gate/pr.json` 由 `tools/gate/pr-open.sh --local` 生成）。
+- **写域声明**: 严格仅修改/新增 [`web/tools/m4-interaction-audit.mjs`](../web/tools/m4-interaction-audit.mjs) 与 [`docs/qa-backup-e2e-2026-11-29.md`](qa-backup-e2e-2026-11-29.md)，未改动 `web/src/` 及其他任何受追踪路径（`.gate/pr.json` 由 `tools/gate/pr-open.sh --local` 生成）。
 
 ---
 
 ## 1. 新增覆盖范围摘要
 
 ### 1.1 `m4-interaction-audit.mjs` 新增用例 8（设置页备份与恢复 UX）
-在 [`web/tools/m4-interaction-audit.mjs`](file:///Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-backup-e2e/web/tools/m4-interaction-audit.mjs) 中新增 **用例 8：设置页备份与恢复 UX**（原运行时控制台与异常检查顺延为 **用例 9**，头部注释与总断言计数同步更新为 `9/9`）：
+在 [`web/tools/m4-interaction-audit.mjs`](../web/tools/m4-interaction-audit.mjs) 中新增 **用例 8：设置页备份与恢复 UX**（原运行时控制台与异常检查顺延为 **用例 9**，头部注释与总断言计数同步更新为 `9/9`）：
 
 1. **导航与「数据」分页就绪**：导航至 `/#/settings`，等待 `[data-testid="settings-tablist"]` 与 `[data-testid="settings-tab-data"]`，点击切换至「数据」分页并等待 `[data-testid="settings-panel-data"]`、`[data-testid="backup-list"]`、`[data-testid="backup-backend-status"]`、`[data-testid="backup-now-btn"]`、`[data-testid="backup-integrity-btn"]` 与 `[data-testid^="restore-backup-"]` 全部就绪且无 `aria-busy="true"`。
 2. **只读演示保护与废弃文案清除断言**：
@@ -25,7 +25,7 @@
 
 ## 2. 完整验证命令与实测输出
 
-执行目录：`/Users/yeshugen/.herdr/worktrees/yunshu/wt-qa-backup-e2e/web`
+执行目录：`<worktree-root>/wt-qa-backup-e2e/web`
 
 ### 2.1 前端构建与 M4 交互 E2E 审计（浅色 & 深色：`bun run build:web && node tools/m4-interaction-audit.mjs && node tools/m4-interaction-audit.mjs --dark`）— 退出码 `0`
 

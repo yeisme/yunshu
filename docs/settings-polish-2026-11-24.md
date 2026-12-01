@@ -22,7 +22,7 @@
 
 ## 二、外观控件设计与 T1 主题引擎协同
 
-位于 [PolicySection.tsx](file:///Users/yeshugen/workspace/yunshu/web/src/components/yunshu/settings/PolicySection.tsx) 的 `AppearanceSection` 改为**左标签、右控件**的水平键值行布局（非竖排卡片）：
+位于 [PolicySection.tsx](../web/src/components/yunshu/settings/PolicySection.tsx) 的 `AppearanceSection` 改为**左标签、右控件**的水平键值行布局（非竖排卡片）：
 
 1. **主题模式（可视化界面缩略块）**：
    - 提供「跟随系统 / 浅色 / 深色」三个 `role="radio"` 可视化缩略预览，每块绘制微型侧栏、顶栏、KPI 格与柱状图剪影；「跟随系统」采用左右 50/50 浅深分屏 + 居中 `1px` 发丝线。
@@ -40,7 +40,7 @@
 
 ## 三、顶部「设置概览」条
 
-位于 [Settings.tsx](file:///Users/yeshugen/workspace/yunshu/web/src/pages/Settings.tsx) 页顶的 `<nav aria-label="当前设置概览">` 在 `1100px` 与 `1440px` 下均以单行 5 格发丝线平铺：
+位于 [Settings.tsx](../web/src/pages/Settings.tsx) 页顶的 `<nav aria-label="当前设置概览">` 在 `1100px` 与 `1440px` 下均以单行 5 格发丝线平铺：
 
 | 概览格 | 实时展示 | 点击跳转与焦点落点 |
 |---|---|---|
@@ -69,12 +69,12 @@
 
 | 截图 | 视口与状态 | 验证要点 |
 |---|---|---|
-| [settings-overview.png](file:///Users/yeshugen/workspace/yunshu/docs/shots-v53b/settings-overview.png) | 1440×900 · 浅色 · 常用 | 单行 5 格概览条、三区 Tab、外观三项控件与数据来源摘要（2 条异常项直达）同屏呈现，左边缘严格对齐 |
-| [settings-appearance.png](file:///Users/yeshugen/workspace/yunshu/docs/shots-v53b/settings-appearance.png) | 1440×900 · 深色 + 绿强调色 + 紧凑密度 | 实测深色切换、绿强调色联动（缩略预览、勾选、Tab 下划线、顶栏圆点同步变绿）、紧凑密度生效及「恢复默认」出现；深色宿主下浅色预览块保持真实亮色 |
-| [settings-data.png](file:///Users/yeshugen/workspace/yunshu/docs/shots-v53b/settings-data.png) | 1440×900 · 浅色 · 数据 | 经点击概览条「上次备份」跳转进入；导出账本与备份恢复去外框后以 1px 发丝线自然衔接 |
-| [settings-advanced-collapsed.png](file:///Users/yeshugen/workspace/yunshu/docs/shots-v53b/settings-advanced-collapsed.png) | 1440×900 · 浅色 · 高级（默认折叠） | 归类规则、`口径六条 · 点此展开`、确认历史三项均默认收起，单屏 `900px` 无冗余滚动、摘要信息完整 |
-| [settings-advanced-expanded.png](file:///Users/yeshugen/workspace/yunshu/docs/shots-v53b/settings-advanced-expanded.png) | 1440×900 · 浅色 · 高级（口径展开） | 展开后呈 `01–06` 紧凑 6 行发丝线列表（非 6 张卡片），`aria-live` 播报「已展开全部 6 条口径说明」 |
-| [settings-1100.png](file:///Users/yeshugen/workspace/yunshu/docs/shots-v53b/settings-1100.png) | 1100×800 · 浅色 · 窄屏 | `scrollWidth=1100 === clientWidth=1100` 零横向溢出，5 格概览条单行无截断，缩略块比例稳定 |
+| [settings-overview.png](shots-v53b/settings-overview.png) | 1440×900 · 浅色 · 常用 | 单行 5 格概览条、三区 Tab、外观三项控件与数据来源摘要（2 条异常项直达）同屏呈现，左边缘严格对齐 |
+| [settings-appearance.png](shots-v53b/settings-appearance.png) | 1440×900 · 深色 + 绿强调色 + 紧凑密度 | 实测深色切换、绿强调色联动（缩略预览、勾选、Tab 下划线、顶栏圆点同步变绿）、紧凑密度生效及「恢复默认」出现；深色宿主下浅色预览块保持真实亮色 |
+| [settings-data.png](shots-v53b/settings-data.png) | 1440×900 · 浅色 · 数据 | 经点击概览条「上次备份」跳转进入；导出账本与备份恢复去外框后以 1px 发丝线自然衔接 |
+| [settings-advanced-collapsed.png](shots-v53b/settings-advanced-collapsed.png) | 1440×900 · 浅色 · 高级（默认折叠） | 归类规则、`口径六条 · 点此展开`、确认历史三项均默认收起，单屏 `900px` 无冗余滚动、摘要信息完整 |
+| [settings-advanced-expanded.png](shots-v53b/settings-advanced-expanded.png) | 1440×900 · 浅色 · 高级（口径展开） | 展开后呈 `01–06` 紧凑 6 行发丝线列表（非 6 张卡片），`aria-live` 播报「已展开全部 6 条口径说明」 |
+| [settings-1100.png](shots-v53b/settings-1100.png) | 1100×800 · 浅色 · 窄屏 | `scrollWidth=1100 === clientWidth=1100` 零横向溢出，5 格概览条单行无截断，缩略块比例稳定 |
 
 ### 自动化门禁结果
 - `bun run typecheck && bun run build:web`：`BUILD_OK`（零 TypeScript / Vite 错误）。

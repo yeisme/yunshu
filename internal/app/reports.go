@@ -53,6 +53,15 @@ func (a *App) GenerateReport(ctx context.Context, q ReportQuery) (ReportSnapshot
 		}
 	}
 
+	reportingCurrency := strings.TrimSpace(q.ReportingCurrency)
+	if reportingCurrency != "" {
+		var err error
+		reportingCurrency, err = validateSupportedCurrency("reporting_currency", reportingCurrency)
+		if err != nil {
+			return ReportSnapshot{}, err
+		}
+	}
+
 	// Keep the report kind and period in the opaque id so a later CLI process can
 	// rehydrate an export request without persisting sensitive report contents.
 	snap := ReportSnapshot{
@@ -70,11 +79,11 @@ func (a *App) GenerateReport(ctx context.Context, q ReportQuery) (ReportSnapshot
 
 	switch reportType {
 	case "daily_check":
-		if err := a.buildDailyCheckReport(ctx, &snap, q.IncludeSensitive); err != nil {
+		if err := a.buildDailyCheckReport(ctx, &snap, q.IncludeSensitive, reportingCurrency); err != nil {
 			return ReportSnapshot{}, MapError(err)
 		}
 	case "monthly_review":
-		if err := a.buildMonthlyReviewReport(ctx, &snap, q.IncludeSensitive); err != nil {
+		if err := a.buildMonthlyReviewReport(ctx, &snap, q.IncludeSensitive, reportingCurrency); err != nil {
 			return ReportSnapshot{}, MapError(err)
 		}
 	case "subscription":

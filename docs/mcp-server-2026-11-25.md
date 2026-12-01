@@ -128,17 +128,17 @@
 
 ```text
 $ export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH
-$ cd /Users/yeshugen/workspace/yunshu-s7-sync-client/internal && CGO_ENABLED=0 go vet ./app/... && CGO_ENABLED=0 go test -count=1 ./app/... ./cli/...
+$ cd <worktree-root>/yunshu-s7-sync-client/internal && CGO_ENABLED=0 go vet ./app/... && CGO_ENABLED=0 go test -count=1 ./app/... ./cli/...
 ok  	yunshu/internal/app	1.522s
 ok  	yunshu/internal/cli	1.047s
 
-$ cd /Users/yeshugen/workspace/yunshu-s7-sync-client/cmd/yunshu-mcp && go build ./... && go test ./... 2>&1 | tail -3 && echo MCP_OK
+$ cd <worktree-root>/yunshu-s7-sync-client/cmd/yunshu-mcp && go build ./... && go test ./... 2>&1 | tail -3 && echo MCP_OK
 ok  	yunshu/cmd/yunshu-mcp	1.713s
 MCP_OK
 
-$ cd /Users/yeshugen/workspace/yunshu-s7-sync-client && grep -q internal/app cmd/yunshu-mcp/*.go && echo USES_APP_LAYER
+$ cd <worktree-root>/yunshu-s7-sync-client && grep -q internal/app cmd/yunshu-mcp/*.go && echo USES_APP_LAYER
 USES_APP_LAYER
 
-$ cd /Users/yeshugen/workspace/yunshu-s7-sync-client && ! grep -qE 'ledger\.(confirm|reverse)' cmd/yunshu-mcp/*.go && echo NO_C_LEVEL
+$ cd <worktree-root>/yunshu-s7-sync-client && ! grep -qE 'ledger\.(confirm|reverse)' cmd/yunshu-mcp/*.go && echo NO_C_LEVEL
 NO_C_LEVEL
 ```

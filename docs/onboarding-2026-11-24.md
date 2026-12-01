@@ -23,10 +23,10 @@
 
 - **无障碍规范**：唯一 `<h1>`（`App.tsx` 顶栏），`TodayOnboarding` 使用 `<h2>` 与步骤 `<h3>`，`h1 → h2 → h3` 零跳级；所有装饰 Lucide 图标均标 `aria-hidden="true"`；进度区与对比区使用 `aria-live="polite"`；深浅色步骤圆徽均走 `--state-positive`/`--positive-bg` 与 `--state-info-text`/`--info-bg` 语义变量（避免深色亮绿底配白字低对比度）；零渐变、零发光、零 emoji、零裸 `outline-none`。
 - **真机截图清单（`docs/shots-v52d/`）**：
-  1. [`onboarding-empty-real.png`](file:///Users/yeshugen/workspace/yunshu/docs/shots-v52d/onboarding-empty-real.png)：`?dataset=real#/today`（1440×900 浅色），真实空库引导卡 + 诚实 `—` KPI 占位。
-  2. [`onboarding-steps.png`](file:///Users/yeshugen/workspace/yunshu/docs/shots-v52d/onboarding-steps.png)：1100×820 窄屏下的三步引导卡片特写，三步按钮排版清晰无折叠碰撞。
-  3. [`onboarding-demo-hint.png`](file:///Users/yeshugen/workspace/yunshu/docs/shots-v52d/onboarding-demo-hint.png)：`?dataset=real#/today` 深色模式（聚焦「先用演示数据看看」焦点环与「演示数据非真实」对照说明）。
-  4. [`onboarding-progress.png`](file:///Users/yeshugen/workspace/yunshu/docs/shots-v52d/onboarding-progress.png)：CSV 导入待确认阶段（`confirmed_count=0`, `pending=18`），显示「第 1 步完成 · 还剩 2 步」与「去确认待处理（18 笔）」。
+  1. [`onboarding-empty-real.png`](shots-v52d/onboarding-empty-real.png)：`?dataset=real#/today`（1440×900 浅色），真实空库引导卡 + 诚实 `—` KPI 占位。
+  2. [`onboarding-steps.png`](shots-v52d/onboarding-steps.png)：1100×820 窄屏下的三步引导卡片特写，三步按钮排版清晰无折叠碰撞。
+  3. [`onboarding-demo-hint.png`](shots-v52d/onboarding-demo-hint.png)：`?dataset=real#/today` 深色模式（聚焦「先用演示数据看看」焦点环与「演示数据非真实」对照说明）。
+  4. [`onboarding-progress.png`](shots-v52d/onboarding-progress.png)：CSV 导入待确认阶段（`confirmed_count=0`, `pending=18`），显示「第 1 步完成 · 还剩 2 步」与「去确认待处理（18 笔）」。
 
 ---
 

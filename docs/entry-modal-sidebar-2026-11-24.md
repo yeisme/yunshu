@@ -1,7 +1,7 @@
 # 记一笔弹窗交互与右侧边栏美化及分析能力报告（T-yunshu-v68-modal-sidebar-lab）
 
 - 日期：2026-11-24
-- 仓库：`/Users/yeshugen/workspace/yunshu`（基线 `1cecde9`）
+- 仓库：`<repo-root>`（基线 `1cecde9`）
 - 规范对齐：`spec/UI-BEAUTY-V1.md`、`spec/LAYOUT-SYSTEM-V1.md`
 - 截图目录：`docs/shots-v56/`（10 张真浏览器 2× DPR CDP 截图）
 

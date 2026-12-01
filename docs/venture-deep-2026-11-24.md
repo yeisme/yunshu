@@ -33,13 +33,13 @@
 ### 1. Typecheck / Build / 约束核对
 
 ```text
-$ export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH; cd /Users/yeshugen/workspace/yunshu/web && bun run typecheck && bun run build:web >/tmp/v53a1.log 2>&1 && echo BUILD_OK
+$ export PATH=/opt/homebrew/bin:$HOME/.bun/bin:$PATH; cd <repo-root>/web && bun run typecheck && bun run build:web >/tmp/v53a1.log 2>&1 && echo BUILD_OK
 BUILD_OK
 
-$ cd /Users/yeshugen/workspace/yunshu && grep -rqE 'download|Blob' web/src/components/yunshu/VentureDetailSheet.tsx && echo EXPORT_IMPL
+$ cd <repo-root> && grep -rqE 'download|Blob' web/src/components/yunshu/VentureDetailSheet.tsx && echo EXPORT_IMPL
 EXPORT_IMPL
 
-$ cd /Users/yeshugen/workspace/yunshu && test $(ls docs/shots-v51/venture-*.png 2>/dev/null | wc -l) -ge 4 && echo SHOTS_4PLUS
+$ cd <repo-root> && test $(ls docs/shots-v51/venture-*.png 2>/dev/null | wc -l) -ge 4 && echo SHOTS_4PLUS
 SHOTS_4PLUS
 ```
 

@@ -5,9 +5,9 @@
 
 ## 1. `W4-4`：消除 `internal/app/app.go` 最后一处 `time.Now`
 
-- **MCP 显式注入时钟**（[`cmd/yunshu-mcp/main.go`](file:///Users/yeshugen/workspace/yunshu/cmd/yunshu-mcp/main.go)）：两处 `app.New(...)` 调用（临时确认令牌签发与常驻 MCP Server 实例化）均改为显式传入 `app.WithClock(time.Now)`。
-- **去除 `app.New` 隐式墙钟回退**（[`internal/app/app.go`](file:///Users/yeshugen/workspace/yunshu/internal/app/app.go)）：移除 `New` 中的 `clock: time.Now,`；`now()` 在未注入时钟时显式 panic，保证无时钟读路径（如 `app.New(nil).GetEntry`、`cmd/yunshu-mcp/c_level_test.go` 的只读审计查询）仍可安全执行，而任何依赖业务时钟的写操作在未传 `app.WithClock` 时立刻暴露问题（[`internal/app/app_test.go`](file:///Users/yeshugen/workspace/yunshu/internal/app/app_test.go) 新增 `TestAppRequiresExplicitClockOnClockDependentCalls`）。
-- **清理门禁白名单**（[`tools/gate/contracts/go-source/timezone.go`](file:///Users/yeshugen/workspace/yunshu/tools/gate/contracts/go-source/timezone.go)）：删除失效的 `{"internal/app/app.go", "New", "clock:       time.Now,"}` 豁免项，满足 `contracts/timezone` 对未命中白名单条目的零容忍校验。
+- **MCP 显式注入时钟**（[`cmd/yunshu-mcp/main.go`](../cmd/yunshu-mcp/main.go)）：两处 `app.New(...)` 调用（临时确认令牌签发与常驻 MCP Server 实例化）均改为显式传入 `app.WithClock(time.Now)`。
+- **去除 `app.New` 隐式墙钟回退**（[`internal/app/app.go`](../internal/app/app.go)）：移除 `New` 中的 `clock: time.Now,`；`now()` 在未注入时钟时显式 panic，保证无时钟读路径（如 `app.New(nil).GetEntry`、`cmd/yunshu-mcp/c_level_test.go` 的只读审计查询）仍可安全执行，而任何依赖业务时钟的写操作在未传 `app.WithClock` 时立刻暴露问题（[`internal/app/app_test.go`](../internal/app/app_test.go) 新增 `TestAppRequiresExplicitClockOnClockDependentCalls`）。
+- **清理门禁白名单**（[`tools/gate/contracts/go-source/timezone.go`](../tools/gate/contracts/go-source/timezone.go)）：删除失效的 `{"internal/app/app.go", "New", "clock:       time.Now,"}` 豁免项，满足 `contracts/timezone` 对未命中白名单条目的零容忍校验。
 
 ## 2. `W4-9` + `D8`：机械拆分对比与 `gofmt`
 

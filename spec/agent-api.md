@@ -62,6 +62,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - amortization preview <entry-id> --from <date> --to <date>、apply <preview-hash> --dry-run
 - investment positions [--as-of]、reconcile <statement> --dry-run
 - report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
+- fx list [--base <currency>] [--quote <currency>]、record --base <currency> --quote <currency> --rate-num <n> --rate-den <n> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]
 - audit list、show <audit-id>、verify <audit-id>、diagnostics
 - backup create|list|verify|restore
 - backups list (alias) | verify (alias) | restore (alias)

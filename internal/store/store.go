@@ -218,6 +218,8 @@ func nullable(v *string) any {
 
 const entryColumns = `entry_id,occurred_at,business_date,amount_minor,currency,direction,account_id,category_id,merchant_name,note,status,pending_reason,confirmed_at,excluded_reason,dedupe_key,import_batch_id,lineage_id,external_ref,source_id,match_fingerprint,occurred_at_epoch_ms`
 
+const entrySelectColumns = `e.entry_id,e.occurred_at,e.business_date,e.amount_minor,e.currency,e.direction,e.account_id,e.category_id,e.merchant_name,e.note,e.status,e.pending_reason,e.confirmed_at,e.excluded_reason,e.dedupe_key,e.import_batch_id,e.lineage_id,e.external_ref,e.source_id,e.match_fingerprint,e.occurred_at_epoch_ms`
+
 // normalizeEntry derives the business date server-side; a client cannot override it.
 func normalizeEntry(e model.LedgerEntry) (model.LedgerEntry, error) {
 	t, err := time.Parse(time.RFC3339, e.OccurredAt)
@@ -311,9 +313,9 @@ type queryer interface {
 }
 
 func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
-	query := `SELECT ` + entryColumns + ` FROM ledger_entries ORDER BY occurred_at_epoch_ms,entry_id`
+	query := `SELECT ` + entrySelectColumns + `,m.revision,m.source_refs FROM ledger_entries e LEFT JOIN ledger_entry_metadata m ON m.entry_id=e.entry_id ORDER BY e.occurred_at_epoch_ms,e.entry_id`
 	if normalized {
-		query = normalizedEntriesSQL
+		query = `SELECT entry.*,m.revision,m.source_refs FROM (` + normalizedEntriesSQL + `) entry LEFT JOIN ledger_entry_metadata m ON m.entry_id=entry.entry_id ORDER BY entry.occurred_at_epoch_ms,entry.entry_id`
 	}
 	rows, err := q.Query(query)
 	if err != nil {
@@ -324,7 +326,16 @@ func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
 	for rows.Next() {
 		var e model.LedgerEntry
 		var a, b, c, d, f, g, h, i sql.NullString
-		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i, &e.SourceID, &e.MatchFingerprint, &e.OccurredAtEpochMS); err != nil {
+		var revision sql.NullInt64
+		var sourceRefs sql.NullString
+		if err := rows.Scan(&e.EntryID, &e.OccurredAt, &e.BusinessDate, &e.AmountMinor, &e.Currency, &e.Direction, &e.AccountID, &a, &b, &c, &e.Status, &d, &f, &g, &e.DedupeKey, &h, &e.LineageID, &i, &e.SourceID, &e.MatchFingerprint, &e.OccurredAtEpochMS, &revision, &sourceRefs); err != nil {
+			return nil, err
+		}
+		if !revision.Valid || !sourceRefs.Valid {
+			return nil, fmt.Errorf("ledger entry %s missing metadata", e.EntryID)
+		}
+		e.Revision = int(revision.Int64)
+		if err := json.Unmarshal([]byte(sourceRefs.String), &e.SourceRefs); err != nil {
 			return nil, err
 		}
 		for _, p := range []struct {
@@ -341,16 +352,6 @@ func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
-	}
-	rows.Close()
-	for i := range out {
-		var raw string
-		if err := q.QueryRow(`SELECT revision,source_refs FROM ledger_entry_metadata WHERE entry_id=?`, out[i].EntryID).Scan(&out[i].Revision, &raw); err != nil {
-			return nil, err
-		}
-		if err := json.Unmarshal([]byte(raw), &out[i].SourceRefs); err != nil {
-			return nil, err
-		}
 	}
 	return out, nil
 }

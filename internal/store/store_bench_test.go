@@ -26,6 +26,65 @@ var benchAsOf = time.Date(2026, 11, 29, 9, 0, 0, 0, model.Shanghai)
 
 func benchClock() time.Time { return benchAsOf }
 
+func BenchmarkStoreDatasetLoad5000(b *testing.B) {
+	b.ReportAllocs()
+	s, err := store.OpenStore(filepath.Join(b.TempDir(), "dataset-5000.db"))
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.Cleanup(func() { _ = s.Close() })
+
+	entries := make([]model.LedgerEntry, 5000)
+	for i := range entries {
+		occurredAt := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).Add(time.Duration(i) * time.Minute)
+		confirmedAt := occurredAt.Format(time.RFC3339)
+		importBatchID := fmt.Sprintf("batch_store_%04d", i)
+		entries[i] = model.LedgerEntry{
+			EntryID:       fmt.Sprintf("led_store_%04d", i),
+			OccurredAt:    occurredAt.Format(time.RFC3339),
+			AmountMinor:   int64(100 + i),
+			Currency:      "CNY",
+			Direction:     "expense",
+			AccountID:     "acct_store_bench",
+			MerchantName:  ptr("store benchmark"),
+			Status:        "confirmed",
+			ConfirmedAt:   &confirmedAt,
+			DedupeKey:     fmt.Sprintf("dedupe_store_%04d", i),
+			ImportBatchID: &importBatchID,
+			LineageID:     fmt.Sprintf("lin_store_%04d", i),
+			SourceRefs:    []string{"src_store_bench"},
+			Revision:      (i % 5) + 1,
+		}
+	}
+	if err := s.Seed(model.LedgerSeed{
+		At:      benchAsOf,
+		Entries: entries,
+		Accounts: map[string]model.Account{
+			"acct_store_bench": {AccountID: "acct_store_bench", Name: "Store benchmark", AccountType: "bank", Currency: "CNY", Status: "active", SourceID: ptr("src_store_bench")},
+		},
+		Sources: []model.Source{{SourceID: "src_store_bench", Name: "Store benchmark", SourceType: "manual", Status: "active"}},
+	}); err != nil {
+		b.Fatal(err)
+	}
+
+	b.Run("Dataset", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := s.Dataset(benchAsOf); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	b.Run("Entries", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			if _, err := s.Entries(); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}
+
 // BenchmarkSQLiteV7 measures the schema v7 hot paths on a 50,000-entry ledger
 // with 50,000 audit events. The v6 file is the v7 file without the two v7
 // ledger indexes, i.e. the v6 ledger index set over identical rows. legacy-*

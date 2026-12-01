@@ -29,10 +29,11 @@ const (
 
 // ReportQuery configures App.GenerateReport (spec/agent-api.md §3).
 type ReportQuery struct {
-	Report           string `json:"report"`                      // daily_check|monthly_review|subscription|anomaly|investment
-	Period           string `json:"period,omitempty"`            // YYYY-MM-DD (daily_check) or YYYY-MM (others)
-	Format           string `json:"format,omitempty"`            // json|markdown|csv
-	IncludeSensitive bool   `json:"include_sensitive,omitempty"` // default false
+	Report            string `json:"report"`                      // daily_check|monthly_review|subscription|anomaly|investment
+	Period            string `json:"period,omitempty"`            // YYYY-MM-DD (daily_check) or YYYY-MM (others)
+	Format            string `json:"format,omitempty"`            // json|markdown|csv
+	IncludeSensitive  bool   `json:"include_sensitive,omitempty"` // default false
+	ReportingCurrency string `json:"reporting_currency,omitempty"`
 }
 
 // ReportCategoryTotal aggregates confirmed net spend for a category in int64 minor units.

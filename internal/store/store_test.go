@@ -73,6 +73,50 @@ func TestStoreMigrationIsIdempotent(t *testing.T) {
 	}
 }
 
+func TestEntriesJoinFetchesMetadataAndRejectsMissingMetadata(t *testing.T) {
+	s := testStore(t)
+	seed := ledger.HistoricalSample().SeedData()
+	if err := s.Seed(seed); err != nil {
+		t.Fatal(err)
+	}
+	want := make(map[string]model.LedgerEntry, len(seed.Entries))
+	for _, entry := range seed.Entries {
+		want[entry.EntryID] = entry
+	}
+	entries, err := s.Entries()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != len(want) {
+		t.Fatalf("entries=%d, want %d", len(entries), len(want))
+	}
+	for _, entry := range entries {
+		expected, ok := want[entry.EntryID]
+		if !ok {
+			t.Fatalf("unexpected entry %q", entry.EntryID)
+		}
+		if entry.Revision != expected.Revision || !reflect.DeepEqual(entry.SourceRefs, expected.SourceRefs) {
+			t.Fatalf("metadata for %s = revision %d refs %v, want revision %d refs %v", entry.EntryID, entry.Revision, entry.SourceRefs, expected.Revision, expected.SourceRefs)
+		}
+	}
+	dataset, err := s.Dataset(testAsOf)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range dataset.SeedData().Entries {
+		expected := want[entry.EntryID]
+		if entry.Revision != expected.Revision || !reflect.DeepEqual(entry.SourceRefs, expected.SourceRefs) {
+			t.Fatalf("dataset metadata for %s = revision %d refs %v, want revision %d refs %v", entry.EntryID, entry.Revision, entry.SourceRefs, expected.Revision, expected.SourceRefs)
+		}
+	}
+	if _, err := s.db.Exec(`DELETE FROM ledger_entry_metadata WHERE entry_id=?`, entries[0].EntryID); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Entries(); err == nil {
+		t.Fatal("Entries silently accepted an entry without metadata")
+	}
+}
+
 func TestStoreReopenPersistsData(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "persist.db")
 	s, err := OpenStore(path)

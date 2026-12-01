@@ -1,7 +1,7 @@
 # 分类多维图表分析与分类管理设计报告（T-yunshu-v69-category-analysis）
 
 - 日期：2026-11-25
-- 仓库与分支：`/Users/yeshugen/workspace/yunshu-s3-crud`（`wt/s3-crud`，基线 `2cbe04c`）
+- 仓库与分支：`<worktree-root>/yunshu-s3-crud`（`wt/s3-crud`，基线 `2cbe04c`）
 - 规范对齐：`spec/UI-BEAUTY-V1.md`、`spec/LAYOUT-SYSTEM-V1.md`
 - 允许路径范围：`internal/app`、`web/src`、`docs/shots-v57`、`docs/category-analysis-2026-11-25.md`
 - 截图目录：`docs/shots-v57/`（12 张真浏览器 2× DPR CDP 截图）
@@ -90,7 +90,7 @@
 
 ### 1. Go 后端静态检查与单元测试
 ```text
-$ cd /Users/yeshugen/workspace/yunshu-s3-crud/internal && CGO_ENABLED=0 go vet ./app/... && CGO_ENABLED=0 go test -v ./app/...
+$ cd <worktree-root>/yunshu-s3-crud/internal && CGO_ENABLED=0 go vet ./app/... && CGO_ENABLED=0 go test -v ./app/...
 PASS
 ok  	yunshu/internal/app	(23 tests passed, 0 failed)
 ```
@@ -98,7 +98,7 @@ ok  	yunshu/internal/app	(23 tests passed, 0 failed)
 
 ### 2. Bun 前端单测、类型检查与产物构建
 ```text
-$ cd /Users/yeshugen/workspace/yunshu-s3-crud/web && bun test src/lib/derive/category-analytics.test.ts src/lib/today-zero.test.ts
+$ cd <worktree-root>/yunshu-s3-crud/web && bun test src/lib/derive/category-analytics.test.ts src/lib/today-zero.test.ts
  7 pass
  0 fail
  43 expect() calls
