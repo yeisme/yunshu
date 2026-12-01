@@ -1,13 +1,25 @@
 import { describe, expect, test } from "bun:test";
 import {
   buildAccountSearchItems,
+  buildAssetSearchItems,
   buildCategorySearchItems,
   buildCommandSearchItems,
+  buildEntrySearchItems,
+  buildGoalSearchItems,
+  buildLiabilitySearchItems,
   parseSearchPredicates,
+  SEARCH_SCOPES,
   searchGroupedItems,
   type SearchItem,
 } from "./search";
-import type { AccountSnapshot, EntryRow } from "@/mygo";
+import type {
+  AccountSnapshot,
+  AssetValuation,
+  EntityAttachmentSummary,
+  EntryRow,
+  Goal,
+  Liability,
+} from "@/mygo";
 import type { ManagedCategory } from "@/lib/categories";
 
 function makeEntry(overrides: Partial<EntryRow>): EntryRow {
@@ -202,5 +214,268 @@ describe("prefix syntax & new entity indexers (@account, #category, $fx, >comman
     const numPred = parseSearchPredicates(">500");
     expect(numPred.scopePrefix).toBe(undefined);
     expect(numPred.minMinor).toBe(50000);
+  });
+
+  test("includes action:paste-quick-entry command with ⌘⇧V", () => {
+    const cmdGroups = searchGroupedItems(allItems, ">截图");
+    const pasteCmd = cmdGroups.flatMap((g) => g.items).find((x) => x.id === "action:paste-quick-entry");
+    expect(Boolean(pasteCmd)).toBe(true);
+    expect(pasteCmd!.title).toBe("粘贴截图快记");
+    expect(pasteCmd!.shortcut).toBe("⌘⇧V");
+  });
+});
+
+describe("Wave 13B: assets, liabilities, attachment summaries & ! flag filters", () => {
+  const assets: AssetValuation[] = [
+    {
+      asset_id: "ast_cash_cmb",
+      name: "招行朝朝宝",
+      asset_class: "cash",
+      liquidity: "T+0",
+      market_value_minor: 5200000,
+      cost_minor: 5000000,
+      valuation_source: "statement",
+      valuation_at: "2026-11-28",
+      stale_after_days: 30,
+      stale_days: 2,
+      valuation_status: "fresh",
+      goal_id: null,
+      auto_inflow_minor: null,
+      currency: "CNY",
+    },
+    {
+      asset_id: "ast_usd_eq",
+      name: "美股指数 ETF",
+      asset_class: "equity",
+      liquidity: "T+1",
+      market_value_minor: 14400000,
+      cost_minor: 12000000,
+      valuation_source: "market",
+      valuation_at: "2026-10-01",
+      stale_after_days: 30,
+      stale_days: 58,
+      valuation_status: "stale",
+      goal_id: null,
+      auto_inflow_minor: null,
+      currency: "USD",
+      original_value_minor: 2000000,
+    },
+  ];
+
+  const liabilities: Liability[] = [
+    {
+      liability_id: "liab_mortgage",
+      name: "工行公积金房贷",
+      type: "mortgage",
+      link_status: "manual",
+      balance_minor: 85000000,
+      billed_minor: null,
+      unbilled_minor: null,
+      unbilled_known: true,
+      short_term_minor: 4800000,
+      annual_rate: 0.0285,
+      apr: 0.0285,
+      installment: null,
+      due_on: "2026-12-10",
+      note: "每月10号扣款",
+      currency: "CNY",
+    },
+    {
+      liability_id: "liab_unlinked_card",
+      name: "某信用卡",
+      type: "credit_card",
+      link_status: "unlinked",
+      balance_minor: null,
+      billed_minor: null,
+      unbilled_minor: null,
+      unbilled_known: false,
+      short_term_minor: null,
+      annual_rate: null,
+      apr: null,
+      installment: null,
+      due_on: null,
+      note: "",
+      currency: "CNY",
+    },
+  ];
+
+  const entries: EntryRow[] = [
+    makeEntry({
+      entry_id: "ent_pending_ev",
+      merchant_name: "盒马鲜生",
+      amount_minor: 12800,
+      status: "pending",
+      currency: "CNY",
+    }),
+    makeEntry({
+      entry_id: "ent_usd_unsettled",
+      merchant_name: "Cursor",
+      amount_minor: 2000,
+      status: "confirmed",
+      currency: "USD",
+    }),
+    makeEntry({
+      entry_id: "ent_usd_settled",
+      merchant_name: "Apple Store",
+      amount_minor: 9900,
+      status: "confirmed",
+      currency: "USD",
+      settlement_currency: "CNY",
+      settlement_amount_minor: 71800,
+    }),
+  ];
+
+  const goals: Goal[] = [
+    {
+      goal_id: "goal_kyoto",
+      name: "京都秋枫旅行",
+      short_name: "秋游",
+      kind: "goal",
+      category: "travel",
+      currency: "CNY",
+      priority_rank: 1,
+      target_date: "2027-10-01",
+      funds_needed_by: "2027-09-01",
+      lead_reason: "预算 2 万",
+      date_flexibility: "flexible",
+      max_delay_months: 0,
+      target_amount_minor: 2000000,
+      price_minor: null,
+      down_ratio: null,
+      extra_costs: [],
+      loan_plan: [],
+      pace: { v_minor: 100000, source: "manual" },
+      progress: {
+        saved_minor: 500000,
+        paid_minor: 0,
+        total_minor: 2000000,
+        need_minor: 1500000,
+        remain_minor: 1500000,
+        pct: 25,
+        auto_inflow_minor: 0,
+      },
+      required_monthly: { n: 10, pmt_minor: 150000, pmt_r2_minor: 150000 },
+      projected_date: "2027-09-01",
+      late_months: null,
+      required_return: null,
+      urgency: null,
+      feasibility: {
+        tier: "feasible",
+        label: "可行",
+        reasons: [],
+        levers: [],
+        capacity_done: null,
+        buy_date: null,
+        avg_ratio: null,
+        required_return_capacity: null,
+        bucket: "active",
+      },
+      post_purchase_health: null,
+    },
+  ];
+
+  const entrySummaries: Record<string, EntityAttachmentSummary> = {
+    ent_pending_ev: {
+      entity_id: "ent_pending_ev",
+      count: 2,
+      first_link_id: "lnk_e1",
+      first_thumb_link_id: "lnk_e1",
+      has_image: true,
+    },
+  };
+  const assetSummaries: Record<string, EntityAttachmentSummary> = {
+    ast_cash_cmb: {
+      entity_id: "ast_cash_cmb",
+      count: 1,
+      first_link_id: "lnk_a1",
+      first_thumb_link_id: "lnk_a1",
+      has_image: true,
+    },
+  };
+  const goalSummaries: Record<string, EntityAttachmentSummary> = {
+    goal_kyoto: {
+      entity_id: "goal_kyoto",
+      count: 1,
+      first_link_id: "lnk_g1",
+      first_thumb_link_id: "lnk_g1",
+      has_image: true,
+    },
+  };
+
+  const indexedItems: SearchItem[] = [
+    ...buildAssetSearchItems(assets, assetSummaries),
+    ...buildLiabilitySearchItems(liabilities),
+    ...buildEntrySearchItems(entries, entrySummaries),
+    ...buildGoalSearchItems(goals, goalSummaries),
+  ];
+
+  test("registers ! flag scope in SEARCH_SCOPES", () => {
+    expect(SEARCH_SCOPES.some((s) => s.id === "flag" && s.prefix === "!")).toBe(true);
+  });
+
+  test("builds asset and liability items routed to /balance with attachment summaries", () => {
+    const assetItem = indexedItems.find((x) => x.id === "asset:ast_cash_cmb");
+    expect(Boolean(assetItem)).toBe(true);
+    expect(assetItem!.kind).toBe("asset");
+    expect(assetItem!.route).toBe("/balance");
+    expect(assetItem!.attachmentCount).toBe(1);
+    expect(assetItem!.firstThumbLinkId).toBe("lnk_a1");
+
+    const liabItem = indexedItems.find((x) => x.id === "liability:liab_mortgage");
+    expect(Boolean(liabItem)).toBe(true);
+    expect(liabItem!.kind).toBe("liability");
+    expect(liabItem!.route).toBe("/balance");
+    expect(liabItem!.statusLabel).toBe("房贷");
+
+    const byName = searchGroupedItems(indexedItems, "公积金房贷");
+    expect(byName.some((g) => g.kind === "liability" && g.items[0]!.id === "liability:liab_mortgage")).toBe(true);
+
+    const staleAsset = indexedItems.find((x) => x.id === "asset:ast_usd_eq");
+    expect(staleAsset!.statusLabel).toBe("估值过期");
+    const unlinkedLiab = indexedItems.find((x) => x.id === "liability:liab_unlinked_card");
+    expect(unlinkedLiab!.statusLabel).toBe("未接入");
+  });
+
+  test("parses and filters !pending / !待确认", () => {
+    const p1 = parseSearchPredicates("!pending");
+    expect(p1.scopePrefix).toBe("flag");
+    expect(p1.statusFilter).toBe("pending");
+    expect(parseSearchPredicates("!待确认").statusFilter).toBe("pending");
+
+    const groups = searchGroupedItems(indexedItems, "!pending");
+    const ids = groups.flatMap((g) => g.items.map((x) => x.id));
+    expect(ids).toEqual(["entry:ent_pending_ev"]);
+  });
+
+  test("parses and filters !evidence / !凭证 / !has:evidence across entity types", () => {
+    for (const q of ["!evidence", "!凭证", "!has:evidence"]) {
+      const pred = parseSearchPredicates(q);
+      expect(pred.scopePrefix).toBe("flag");
+      expect(pred.hasEvidenceOnly).toBe(true);
+    }
+
+    const ids = searchGroupedItems(indexedItems, "!evidence")
+      .flatMap((g) => g.items.map((x) => x.id))
+      .sort();
+    expect(ids).toEqual(["asset:ast_cash_cmb", "entry:ent_pending_ev", "goal:goal_kyoto"]);
+    expect(ids.includes("entry:ent_usd_unsettled")).toBe(false);
+    expect(ids.includes("liability:liab_mortgage")).toBe(false);
+  });
+
+  test("parses and filters !unsettled / !待结算 excluding settled FX and non-entry USD assets", () => {
+    expect(parseSearchPredicates("!unsettled").unsettledOnly).toBe(true);
+    expect(parseSearchPredicates("!待结算").unsettledOnly).toBe(true);
+
+    const ids = searchGroupedItems(indexedItems, "!unsettled").flatMap((g) =>
+      g.items.map((x) => x.id),
+    );
+    expect(ids).toEqual(["entry:ent_usd_unsettled"]);
+    expect(ids.includes("entry:ent_usd_settled")).toBe(false);
+    expect(ids.includes("asset:ast_usd_eq")).toBe(false);
+  });
+
+  test("handles unknown !flag token negatively without returning false positives", () => {
+    const groups = searchGroupedItems(indexedItems, "!nonexistentflag");
+    expect(groups).toEqual([]);
   });
 });
