@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"yunshu/internal/desktop"
 	"yunshu/internal/importsvc"
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
@@ -143,5 +144,12 @@ func (w Workspace) SetDataset(key string) (WorkspaceInfo, error) {
 	mu.Lock()
 	current = key
 	mu.Unlock()
+	if s != nil {
+		// Persisting is best effort: a read-only data directory must not stop
+		// the in-memory switch the user just asked for.
+		if err := desktop.SaveDatasetPreference(s.Path(), key); err != nil {
+			slog.Warn("save dataset preference", slog.String("dataset", key), slog.Any("error", err))
+		}
+	}
 	return w.Info()
 }
