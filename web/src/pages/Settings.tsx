@@ -4,13 +4,18 @@ import {
   Archive,
   ChevronDown,
   ChevronRight,
+  Coins,
   Database,
+  FileDown,
+  Palette,
   RefreshCw,
   SlidersHorizontal,
   Tags,
+  Wallet,
 } from "lucide-react";
 import { Ledger, BalanceSheet, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { useTheme } from "@/lib/theme";
 import {
   deriveRules,
@@ -187,6 +192,32 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
 
   const rows = entries.data?.rows ?? [];
   const derivedRules = useMemo(() => deriveRules(rows), [rows]);
+
+  const settingsAnchors = useMemo<readonly PageAnchorItem[]>(() => {
+    if (today.loading && !today.data) return [];
+    if (activeTab === "general") {
+      return [
+        { id: "settings-sync-anchor", label: "同步诊断", icon: RefreshCw },
+        { id: "settings-appearance-anchor", label: "外观偏好", icon: Palette },
+        { id: "settings-accounts-anchor", label: "账户管理", icon: Wallet },
+        { id: "settings-fx-anchor", label: "汇率快照", icon: Coins },
+        { id: "settings-sources", label: "数据来源", icon: Database },
+      ];
+    }
+    if (activeTab === "data") {
+      return [
+        { id: "settings-export", label: "账本导出", icon: FileDown },
+        { id: "settings-backup", label: "备份档案", icon: Archive },
+      ];
+    }
+    return [
+      { id: "settings-rules", label: "归类规则", icon: Tags },
+      { id: "settings-policy-anchor", label: "口径六条", icon: SlidersHorizontal },
+      { id: "settings-history", label: "确认历史", icon: Database },
+      { id: "settings-diagnostics-anchor", label: "同步诊断", icon: AlertTriangle },
+    ];
+  }, [activeTab, today.loading, today.data]);
+  usePageAnchors(settingsAnchors, `settings-${activeTab}`);
 
   const refresh = () => {
     today.reload();
@@ -542,21 +573,27 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
           className="flex flex-col divide-y divide-border"
         >
           {/* 常用 · 1：同步（登录 / 注册 / 忘记密码与多设备状态） */}
-          <SyncSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
+          <div id="settings-sync-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+            <SyncSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
+          </div>
 
           {/* 常用 · 2：外观 */}
-          <div className="pt-6">
+          <div id="settings-appearance-anchor" className="scroll-mt-28 pt-6 max-md:scroll-mt-24">
             <AppearanceSection onAnnounce={setLiveAnnouncement} />
           </div>
 
           {/* 常用 · 3：账户管理（新增 / 编辑 / 停用 + 消费分析下钻） */}
-          <AccountsSection onAnnounce={setLiveAnnouncement} onSelectAccount={onOpenLedgerForAccount} />
+          <div id="settings-accounts-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+            <AccountsSection onAnnounce={setLiveAnnouncement} onSelectAccount={onOpenLedgerForAccount} />
+          </div>
 
           {/* 常用 · 4：汇率快照（多币种折算参考） */}
-          <FxSnapshotsSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
+          <div id="settings-fx-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+            <FxSnapshotsSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
+          </div>
 
           {/* 常用 · 5：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
-          <section id="settings-sources" className="pt-6" data-testid="settings-sources-summary">
+          <section id="settings-sources" className="scroll-mt-28 pt-6 max-md:scroll-mt-24" data-testid="settings-sources-summary">
             <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
               <div className="flex flex-col gap-0.5">
                 <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
@@ -748,7 +785,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
           className="flex flex-col divide-y divide-border"
         >
           <DemoDatasetSetting switchRef={switchRef} />
-          <div id="settings-export" className={cn("py-6", FLAT_SECTION_CLS)} data-testid="settings-data-export">
+          <div id="settings-export" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-export">
             {entries.error ? (
               <EmptyState
                 variant="sync_failed"
@@ -770,7 +807,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
             )}
           </div>
 
-          <div id="settings-backup" className={cn("pt-6", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
+          <div id="settings-backup" className={cn("scroll-mt-28 pt-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
             <BackupSection
               dataset={info?.dataset}
               backups={backups}
@@ -798,7 +835,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
 
           <div className="divide-y divide-border border-t border-border">
             {/* 高级 · 1：归类规则与覆盖（默认折叠） */}
-            <section id="settings-rules" className="py-2" data-testid="advanced-rules-section">
+            <section id="settings-rules" className="scroll-mt-28 py-2 max-md:scroll-mt-24" data-testid="advanced-rules-section">
               <h2 className="m-0">
                 <button
                   type="button"
@@ -869,13 +906,15 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
             </section>
 
             {/* 高级 · 2：口径六条（默认折叠，展开为紧凑列表） */}
-            <PolicySection d={d} asOf={asOf} />
+            <div id="settings-policy-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+              <PolicySection d={d} asOf={asOf} />
+            </div>
 
             {/* 高级 · 3：确认历史（沿用 HistorySection 默认折叠态并去外框融入） */}
             <div
               id="settings-history"
               data-testid="advanced-history-section"
-              className={cn("py-4", FLAT_SECTION_CLS, "[&_.ring-card]:ring-background")}
+              className={cn("scroll-mt-28 py-4 max-md:scroll-mt-24", FLAT_SECTION_CLS, "[&_.ring-card]:ring-background")}
             >
               {entries.error ? (
                 <EmptyState
@@ -897,7 +936,9 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
             </div>
 
             {/* 高级 · 4：运行日志与脱敏诊断导出（默认折叠） */}
-            <DiagnosticsSection onAnnounce={setLiveAnnouncement} />
+            <div id="settings-diagnostics-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+              <DiagnosticsSection onAnnounce={setLiveAnnouncement} />
+            </div>
           </div>
 
           {/* 快捷入口提示：数据区备份 */}

@@ -38,6 +38,7 @@ import {
   type ReviewPayload,
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
 import { money, moneyCompact, mmdd, timeHM } from "@/lib/format";
@@ -1062,7 +1063,7 @@ function RecentEntries({
   onSelect: (row: EntryRow) => void;
 }) {
   return (
-    <section className="pt-4" data-testid="today-recent">
+    <section id="today-recent" className="scroll-mt-28 pt-4 max-md:scroll-mt-24" data-testid="today-recent">
       <div className="mb-2.5 flex items-center justify-between gap-3">
         <div>
           <h2 className="text-base font-semibold">最近账目</h2>
@@ -1375,6 +1376,20 @@ export default function TodayPage() {
     [brief.data],
   );
 
+  const todayAnchors = useMemo<readonly PageAnchorItem[]>(
+    () =>
+      !today.loading && !onboarding.visible
+        ? [
+            { id: "today-overview", label: "今日总览", icon: Wallet },
+            { id: "today-trend", label: "消费趋势", icon: TrendingUp },
+            { id: "today-todo", label: "分类与待办", icon: ListChecks },
+            { id: "today-recent", label: "最近流水", icon: Clock3 },
+          ]
+        : [],
+    [today.loading, onboarding.visible],
+  );
+  usePageAnchors(todayAnchors, "today");
+
   if (today.loading && !today.data) {
     return (
       <div className="grid gap-4" aria-busy="true">
@@ -1451,9 +1466,12 @@ export default function TodayPage() {
       )}
       <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
         <div className="today-main min-w-0">
-          <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
+          <div id="today-overview" className="scroll-mt-28 max-md:scroll-mt-24">
+            <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
+          </div>
           <section
-            className="today-block border-b border-border"
+            id="today-trend"
+            className="today-block scroll-mt-28 border-b border-border max-md:scroll-mt-24"
             data-testid="today-sparkline"
             aria-describedby={state !== "complete" ? "today-coverage-summary" : undefined}
           >
@@ -1480,7 +1498,7 @@ export default function TodayPage() {
           <RecentEntries rows={recentRows} state={state} onSelect={openEntryDetail} />
         </div>
         {/* 分栏内边距与竖向发丝线由 .today-main / .today-side（style.css，非 layer）统一给出，此处不再叠同名工具类 */}
-        <aside className="today-side !gap-0 min-w-0 divide-y divide-border">
+        <aside id="today-todo" className="today-side !gap-0 min-w-0 scroll-mt-28 divide-y divide-border max-md:scroll-mt-24">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
           <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
           <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} asOf={asOf} onSelect={openEntryDetail} />

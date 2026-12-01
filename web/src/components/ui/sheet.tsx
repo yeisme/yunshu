@@ -58,6 +58,10 @@ function SheetContent({
   children,
   side = "right",
   size = "md",
+  customWidthPx = null,
+  floating = false,
+  floatingOffset,
+  style,
   showCloseButton = true,
   preventOutsideClose = false,
   onPointerDownOutside,
@@ -66,9 +70,32 @@ function SheetContent({
 }: React.ComponentProps<typeof SheetPrimitive.Content> & {
   side?: "top" | "right" | "bottom" | "left"
   size?: OverlayWidthTier
+  customWidthPx?: number | null
+  floating?: boolean
+  floatingOffset?: { x: number; y: number }
   showCloseButton?: boolean
   preventOutsideClose?: boolean
 }) {
+  const isFloating = Boolean(floating && side === "right")
+  const hasCustomWidth = !isFloating && side === "right" && customWidthPx != null
+
+  const resolvedStyle: React.CSSProperties | undefined = isFloating
+    ? {
+        width: customWidthPx ?? 760,
+        maxWidth: "calc(100vw - 32px)",
+        left: "50%",
+        top: "50%",
+        transform: `translate(calc(-50% + ${floatingOffset?.x ?? 0}px), calc(-50% + ${floatingOffset?.y ?? 0}px))`,
+        ...style,
+      }
+    : hasCustomWidth
+      ? {
+          width: customWidthPx ?? undefined,
+          maxWidth: "calc(100vw - 32px)",
+          ...style,
+        }
+      : style
+
   return (
     <SheetPortal>
       <SheetOverlay />
@@ -76,6 +103,8 @@ function SheetContent({
         data-slot="sheet-content"
         data-side={side}
         data-overlay-size={size}
+        data-floating={isFloating ? "true" : undefined}
+        style={resolvedStyle}
         onPointerDownOutside={(event) => {
           if (preventOutsideClose) event.preventDefault()
           onPointerDownOutside?.(event)
@@ -85,19 +114,33 @@ function SheetContent({
           onInteractOutside?.(event)
         }}
         className={cn(
-          "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding pt-[env(safe-area-inset-top)] pb-[env(safe-area-inset-bottom)] data-[side=left]:pl-[env(safe-area-inset-left)] data-[side=right]:pr-[env(safe-area-inset-right)] text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
-          SHEET_WIDTH[size],
+          isFloating
+            ? "ys-floating-inspector fixed z-50 flex max-h-[84vh] flex-col overflow-hidden rounded-2xl border bg-popover/95 text-sm text-popover-foreground shadow-2xl backdrop-blur-xl transition-opacity duration-150 ease-in-out data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            : cn(
+                "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding pb-[env(safe-area-inset-bottom)] data-[side=left]:pt-[env(safe-area-inset-top)] data-[side=left]:pl-[env(safe-area-inset-left)] data-[side=right]:pt-[env(safe-area-inset-top)] data-[side=right]:pr-[env(safe-area-inset-right)] data-[side=top]:pt-[env(safe-area-inset-top)] text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[88svh] data-[side=bottom]:overflow-hidden data-[side=bottom]:rounded-t-2xl data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
+                !hasCustomWidth && SHEET_WIDTH[size],
+              ),
           className
         )}
         {...props}
       >
+        {!isFloating && side === "bottom" && (
+          <div className="flex shrink-0 justify-center pt-2.5 pb-1" aria-hidden="true">
+            <div className="h-1 w-10 rounded-full bg-muted-foreground/30" />
+          </div>
+        )}
         {children}
         {showCloseButton && (
           <SheetPrimitive.Close data-slot="sheet-close" asChild>
-            {/* absolute 定位相对内边距框外沿，不随安全区 padding 下移，所以关闭钮自己加上安全区 */}
+            {/* absolute 定位相对内边距框外沿，底抽屉与悬浮窗贴顶内边距而不额外加顶部安全区 */}
             <Button
               variant="ghost"
-              className="absolute top-[calc(1rem+env(safe-area-inset-top))] right-[calc(1rem+env(safe-area-inset-right))]"
+              className={cn(
+                "absolute right-[calc(1rem+env(safe-area-inset-right))]",
+                isFloating || side === "bottom"
+                  ? "top-4"
+                  : "top-[calc(1rem+env(safe-area-inset-top))]",
+              )}
               size="icon-sm"
               aria-label="关闭抽屉"
             >

@@ -19,6 +19,7 @@ import {
 import { cn } from "@/lib/utils";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { YunshuIcon, type YunshuIconTone } from "@/components/yunshu/YunshuIcon";
 import { pickResponsiveIndices } from "@/components/yunshu/charts/shared";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { mmdd, money, moneyCompact, moneyLabel, percent } from "@/lib/format";
@@ -44,6 +45,7 @@ export interface SidebarMetricItem {
   value: string;
   sublabel?: string;
   icon?: LucideIcon;
+  iconTone?: YunshuIconTone;
   tone?: SidebarMetricTone;
   sublabelTone?: SidebarMetricTone;
 }
@@ -63,6 +65,15 @@ const METRIC_TONE_CLASS: Record<SidebarMetricTone, string> = {
   muted: "text-muted-foreground",
 };
 
+function resolveMetricIconTone(tone?: SidebarMetricTone, explicit?: YunshuIconTone): YunshuIconTone {
+  if (explicit) return explicit;
+  if (tone === "positive") return "positive";
+  if (tone === "negative") return "negative";
+  if (tone === "warning") return "warning";
+  if (tone === "info") return "info";
+  return "neutral";
+}
+
 /** 侧边栏三列发丝线指标条（严格使用 11px 标签 + 16px 主值，零嵌套 Card）。 */
 export function SidebarMetricStrip({ items, className, ariaLabel = "核心指标摘要" }: SidebarMetricStripProps) {
   if (items.length === 0) return null;
@@ -81,10 +92,11 @@ export function SidebarMetricStrip({ items, className, ariaLabel = "核心指标
     >
       {items.map((item, idx) => {
         const Icon = item.icon;
+        const iconTone = resolveMetricIconTone(item.tone, item.iconTone);
         return (
           <div key={item.id ?? `${item.label}-${idx}`} className="flex min-w-0 flex-col gap-1 px-3 py-2.5">
-            <span className="flex items-center gap-1 text-[11px] leading-4 text-muted-foreground">
-              {Icon && <Icon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />}
+            <span className="flex items-center gap-1.5 text-[11px] leading-4 text-muted-foreground">
+              {Icon && <YunshuIcon icon={Icon} size="xs" plate="tinted" tone={iconTone} decorative />}
               {/* 窄屏三格各只有 ~100px：标签与注脚允许折行（平衡换行），不再截成「平均每 19 天 1 …」 */}
               <span className="truncate max-md:whitespace-normal max-md:text-balance">{item.label}</span>
             </span>
@@ -135,26 +147,22 @@ const SIGNAL_ICONS: Record<EntrySignalIcon, LucideIcon> = {
   check: CheckCircle2,
 };
 
-const SIGNAL_STYLES: Record<EntrySignalTone, { box: string; badge: string }> = {
+const SIGNAL_STYLES: Record<EntrySignalTone, { box: string }> = {
   warning: {
     box: "border-warning/30 bg-[var(--state-warning-bg)]",
-    badge: "border-warning/25 bg-card text-warning",
   },
   positive: {
     box: "border-positive/25 bg-positive-bg",
-    badge: "border-positive/25 bg-card text-positive",
   },
   info: {
     box: "border-info/25 bg-info-bg",
-    badge: "border-info/25 bg-card text-info-text",
   },
   neutral: {
     box: "border-border bg-muted/20",
-    badge: "border-border bg-card text-muted-foreground",
   },
 };
 
-/** 紧凑的事实核对信号列表：图标徽章 + 标题 + 精确数值说明。 */
+/** 紧凑的事实核对信号列表：Soft Duotone 图标徽章 + 标题 + 精确数值说明。 */
 export function SidebarSignalList({ signals, className }: SidebarSignalListProps) {
   if (signals.length === 0) return null;
 
@@ -168,14 +176,14 @@ export function SidebarSignalList({ signals, className }: SidebarSignalListProps
             key={signal.id}
             className={cn("flex items-start gap-2.5 rounded-lg border px-3 py-2.5", style.box)}
           >
-            <span
-              className={cn(
-                "mt-0.5 flex size-6 shrink-0 items-center justify-center rounded-md border",
-                style.badge,
-              )}
-            >
-              <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            </span>
+            <YunshuIcon
+              icon={Icon}
+              size="sm"
+              plate="tinted"
+              tone={signal.tone}
+              decorative
+              className="mt-0.5"
+            />
             <div className="flex min-w-0 flex-1 flex-col gap-0.5">
               <span className="text-xs leading-4 font-medium text-foreground">{signal.title}</span>
               <span className="text-[11px] leading-4 text-muted-foreground">{signal.detail}</span>
@@ -218,7 +226,7 @@ export function MerchantTrendChart({
       <div className={cn("rounded-lg border border-border bg-muted/20 p-3.5", className)}>
         <div className="flex items-center justify-between gap-2">
           <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-            <Activity className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            <YunshuIcon icon={Activity} size="xs" plate="tinted" tone="accent" decorative />
             <span>{title}</span>
           </h3>
           <span className="text-[11px] text-muted-foreground">单笔基准</span>
@@ -317,7 +325,7 @@ export function MerchantTrendChart({
     <div className={cn("rounded-lg border border-border bg-muted/20 p-3.5", className)}>
       <div className="mb-2 flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <Activity className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <YunshuIcon icon={Activity} size="xs" plate="tinted" tone="accent" decorative />
           <span>{title}</span>
         </h3>
         <span className="num text-[11px] text-muted-foreground">
@@ -473,7 +481,7 @@ export function CategorySharePanel({
     <div className={cn("rounded-lg border border-border bg-muted/20 p-3.5", className)}>
       <div className="flex items-center justify-between gap-2">
         <h3 className="flex min-w-0 items-center gap-1.5 text-xs font-medium text-foreground">
-          <PieChart className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <YunshuIcon icon={PieChart} size="xs" plate="tinted" tone="accent" decorative />
           <span className="shrink-0">本月分类占比</span>
           <span className="truncate text-[11px] font-normal text-muted-foreground">· {category.name}</span>
         </h3>
@@ -645,7 +653,7 @@ export function DayCategoryDistribution({
     <div className={cn("rounded-lg border border-border bg-muted/20 p-3.5", className)}>
       <div className="mb-2.5 flex items-center justify-between gap-2">
         <h3 className="flex items-center gap-1.5 text-xs font-medium text-foreground">
-          <Layers className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+          <YunshuIcon icon={Layers} size="xs" plate="tinted" tone="accent" decorative />
           <span>当日分类构成</span>
         </h3>
         {basisLabel ? <span className="text-[11px] text-muted-foreground">{basisLabel}</span> : null}
@@ -661,8 +669,8 @@ export function DayCategoryDistribution({
             return (
               <li key={item.categoryId ?? `uncat-${idx}`} className="flex flex-col gap-1.5">
                 <div className="flex items-center justify-between gap-2 text-xs">
-                  <span className="flex min-w-0 items-center gap-1.5">
-                    <CategoryIconBadge categoryId={item.categoryId} size="xs" />
+                  <span className="flex min-w-0 items-center gap-2">
+                    <CategoryIconBadge categoryId={item.categoryId} size="sm" />
                     <span className="truncate font-medium text-foreground">{item.categoryName}</span>
                     <span className="num shrink-0 text-[11px] text-muted-foreground">{item.count} 笔</span>
                   </span>

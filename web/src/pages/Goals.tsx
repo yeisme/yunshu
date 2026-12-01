@@ -36,6 +36,8 @@ import {
 import { useGo, useWorkspace } from "@/lib/go";
 import { ICONS } from "@/lib/icons";
 import { daysBetween, money, percent } from "@/lib/format";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
+import { EVENT_OPEN_CREATE_GOAL } from "@/components/yunshu/FloatingQuickDock";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
@@ -230,6 +232,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
 
   return (
     <Section
+      anchorId="goals-coordinate"
       title="多目标统筹"
       icon={Layers}
       description="按优先级规划每月结余的去向；试着调整顺位、启停某项计划，或改变月结余，看看买房、买车与远行各自何时水到渠成。"
@@ -715,6 +718,16 @@ export default function GoalsPage() {
   const [liveMsg, setLiveMsg] = useState("");
   const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
 
+  useEffect(() => {
+    const onOpenCreate = () => {
+      setFormMode("create");
+      setEditingGoal(null);
+      setFormOpen(true);
+    };
+    window.addEventListener(EVENT_OPEN_CREATE_GOAL, onOpenCreate);
+    return () => window.removeEventListener(EVENT_OPEN_CREATE_GOAL, onOpenCreate);
+  }, []);
+
   const isReal = info?.dataset === "real";
 
   const persistedById = useMemo(
@@ -737,6 +750,37 @@ export default function GoalsPage() {
     }
     return out;
   }, [plannerGoals, persistedById, persisted.items]);
+
+  const hasGoalAnchorsData = Boolean(
+    goals.data && !(isReal && goals.data.goals.length === 0 && goals.data.achieved.length === 0),
+  );
+  const hasActivePlannerGoals = useMemo(
+    () =>
+      (goals.data?.goals ?? []).some((g) => {
+        if (isReal) return !isGoalArchivedStatus(g.status || "active");
+        const ov = persistedById.get(g.goal_id);
+        return !ov || !isGoalArchivedStatus(ov.status);
+      }),
+    [goals.data?.goals, isReal, persistedById],
+  );
+  const hasArchivedGoals = useMemo(
+    () => allSnapshots.some((g) => isGoalArchivedStatus(g.status)),
+    [allSnapshots],
+  );
+
+  const goalAnchors = useMemo<readonly PageAnchorItem[]>(() => {
+    if (!hasGoalAnchorsData) return [];
+    const list: PageAnchorItem[] = [{ id: "goals-surplus", label: "结余基线", icon: Coins }];
+    if (hasActivePlannerGoals) {
+      list.push({ id: "goals-coordinate", label: "多目标统筹", icon: Layers });
+      list.push({ id: "goals-active", label: "进行中", icon: Target });
+    }
+    if (hasArchivedGoals) {
+      list.push({ id: "goals-achieved", label: "已达成", icon: Trophy });
+    }
+    return list;
+  }, [hasGoalAnchorsData, hasActivePlannerGoals, hasArchivedGoals]);
+  usePageAnchors(goalAnchors, "goals");
 
   if (goals.loading && !goals.data) {
     return (
@@ -890,7 +934,7 @@ export default function GoalsPage() {
       ) : (
         <>
           {/* 结余摘要条：上边界复用工具行发丝线，只画底线 */}
-          <section className="flex flex-wrap items-end justify-between gap-4 border-b border-border pb-4" data-testid="goals-surplus-strip">
+          <section id="goals-surplus" className="flex scroll-mt-28 flex-wrap items-end justify-between gap-4 border-b border-border pb-4 max-md:scroll-mt-24" data-testid="goals-surplus-strip">
             <div className="flex flex-col gap-1.5">
               <div className="flex flex-wrap items-center gap-2">
                 <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
@@ -1066,7 +1110,7 @@ export default function GoalsPage() {
                 </Section>
               </div>
 
-              <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="goals-grid">
+              <div id="goals-active" className="scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card max-md:scroll-mt-24" data-testid="goals-grid">
                 <div className="-mr-px -mb-px grid lg:grid-cols-2 2xl:grid-cols-3">
                   {activePlannerGoals.map((g) => {
                     const snap = plannerGoalToSnapshot(g, persistedById.get(g.goal_id));
@@ -1101,7 +1145,7 @@ export default function GoalsPage() {
 
       {/* 已归档目标保留区（状态变更，记录保留） */}
       {archivedPersistedGoals.length > 0 && (
-        <section className="flex flex-col gap-2 border-t border-border pt-4" data-testid="goals-archived-section">
+        <section id="goals-achieved" className="flex scroll-mt-28 flex-col gap-2 border-t border-border pt-4 max-md:scroll-mt-24" data-testid="goals-archived-section">
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
               <Archive className="size-4" strokeWidth={1.75} aria-hidden="true" />

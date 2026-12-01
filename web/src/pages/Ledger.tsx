@@ -27,6 +27,7 @@ import { useSessionImportedEntries } from "@/lib/import-preview";
 import { money, mmdd } from "@/lib/format";
 import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
 import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
 import {
@@ -489,6 +490,19 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     () => pending.filter((r) => selectedPendingIds.includes(r.entry_id)),
     [pending, selectedPendingIds],
   );
+
+  const ledgerAnchors = useMemo<readonly PageAnchorItem[]>(() => {
+    if (rows.loading && !rows.data) return [];
+    return [
+      ...(visiblePending.length > 0
+        ? [{ id: "ledger-pending-section", label: "待确认", icon: ClockAlert }]
+        : []),
+      { id: "ledger-overview", label: "收支概览", icon: Wallet },
+      { id: "ledger-trends", label: "趋势与商户", icon: ChartColumnBig },
+      { id: "ledger-all-entries", label: "全部流水", icon: ReceiptText },
+    ];
+  }, [rows.loading, rows.data, visiblePending.length]);
+  usePageAnchors(ledgerAnchors, "ledger");
 
   const reloadLedger = () => {
     rows.reload();
@@ -1141,7 +1155,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         id="ledger-pending-section"
         ref={pendingSectionRef}
         tabIndex={-1}
-        className="flex flex-col gap-2 rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2"
+        className="flex scroll-mt-28 flex-col gap-2 rounded-xl focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 max-md:scroll-mt-24"
       >
         {deferredTriage && (
           <div
@@ -1182,6 +1196,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         />
       </div>
 
+      <div id="ledger-overview" className="scroll-mt-28 max-md:scroll-mt-24">
       <KpiStrip columns={3} data-testid="ledger-kpi-grid">
         <KpiCell
           className="border-b sm:col-span-2 xl:col-span-1 xl:border-r xl:border-b-0"
@@ -1219,8 +1234,9 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           footnote="重复、排除或作废；保留审计记录，不物理删除"
         />
       </KpiStrip>
+      </div>
 
-      <div className="grid gap-4 xl:grid-cols-5">
+      <div id="ledger-trends" className="grid scroll-mt-28 gap-4 xl:grid-cols-5 max-md:scroll-mt-24">
         {/* xl 两卡等高：每日图卡的内容区 flex-1 + 图表 fill，跟随右侧 Top 8 卡拉伸，不在图下留空 */}
         <Section
           className={cn("xl:col-span-3", PHONE_CARD)}
@@ -1333,6 +1349,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
       </div>
 
       <Section
+        anchorId="ledger-all-entries"
         className={PHONE_CARD}
         title="全部流水"
         icon={ReceiptText}
