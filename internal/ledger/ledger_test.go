@@ -5,6 +5,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"yunshu/internal/model"
 )
@@ -119,5 +120,78 @@ func TestBudgetZeroDisposable(t *testing.T) {
 	}
 	if _, err := json.Marshal(d.todayEnvelope()); err != nil {
 		t.Fatalf("Today envelope must encode: %v", err)
+	}
+}
+
+func TestDatasetEffectiveCNYMinorSettledVsUnsettled(t *testing.T) {
+	asOf := time.Date(2026, 11, 25, 18, 0, 0, 0, model.Shanghai)
+	covStart := "2026-06-01"
+	covEnd := "2026-11-25"
+	sources := []model.Source{{
+		SourceID:      "src_card",
+		Name:          "外币卡",
+		SourceType:    "manual",
+		CoverageStart: &covStart,
+		CoverageEnd:   &covEnd,
+		Status:        "active",
+	}}
+	accounts := map[string]model.Account{
+		"acct_usd": {AccountID: "acct_usd", Name: "USD Card", AccountType: "card", Currency: "USD", Status: "active"},
+		"acct_cny": {AccountID: "acct_cny", Name: "CNY Card", AccountType: "card", Currency: "CNY", Status: "active"},
+	}
+	cnyCur := "CNY"
+	settledAmt := int64(71824)
+	catCloud := "cat_cloud"
+	occ1 := time.Date(2026, 11, 10, 10, 0, 0, 0, model.Shanghai)
+	occ2 := time.Date(2026, 11, 12, 10, 0, 0, 0, model.Shanghai)
+
+	settledEntries := []model.LedgerEntry{
+		{
+			EntryID: "led_cny_1", OccurredAt: occ1.Format(time.RFC3339), BusinessDate: "2026-11-10",
+			OccurredAtEpochMS: occ1.UnixMilli(), AmountMinor: 10000, Currency: "CNY",
+			Direction: "expense", AccountID: "acct_cny", CategoryID: &catCloud, Status: "confirmed", SourceRefs: []string{"src_card"}, Revision: 1,
+		},
+		{
+			EntryID: "led_usd_settled", OccurredAt: occ2.Format(time.RFC3339), BusinessDate: "2026-11-12",
+			OccurredAtEpochMS: occ2.UnixMilli(), AmountMinor: 9900, Currency: "USD",
+			Direction: "expense", AccountID: "acct_usd", CategoryID: &catCloud, Status: "confirmed", SourceRefs: []string{"src_card"}, Revision: 1,
+			SettlementCurrency: &cnyCur, SettlementAmountMinor: &settledAmt,
+		},
+	}
+
+	ds, err := NewSnapshot(asOf, settledEntries, sources, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	today := ds.ContractToday()
+	if today.State != model.StateComplete || today.Data == nil || today.Data.Mtd.TotalMinor == nil || *today.Data.Mtd.TotalMinor != 81824 {
+		t.Fatalf("ContractToday settled foreign = %+v, want 81824", today)
+	}
+	mtd := ds.ContractMonthSpend()
+	if mtd.State != model.StateComplete || mtd.Data == nil || mtd.Data.TotalMinor == nil || *mtd.Data.TotalMinor != 81824 {
+		t.Fatalf("ContractMonthSpend settled foreign = %+v, want 81824", mtd)
+	}
+	cats := ds.ContractCategories()
+	if cats.State != model.StateComplete || len(*cats.Data) == 0 || (*cats.Data)[0].AmountMinor != 81824 {
+		t.Fatalf("ContractCategories settled foreign = %+v, want 81824", cats)
+	}
+	trend := ds.ContractMonthlyTrend()
+	if trend.State != model.StateComplete || (*trend.Data)[len(*trend.Data)-1].TotalMinor == nil || *(*trend.Data)[len(*trend.Data)-1].TotalMinor != 81824 {
+		t.Fatalf("ContractMonthlyTrend settled foreign = %+v, want 81824", trend)
+	}
+
+	// Unsettled USD entry must STILL fail closed with YUNSHU_CURRENCY_MIXED.
+	unsettled := append(settledEntries, model.LedgerEntry{
+		EntryID: "led_usd_unsettled", OccurredAt: occ2.Format(time.RFC3339), BusinessDate: "2026-11-12",
+		OccurredAtEpochMS: occ2.UnixMilli(), AmountMinor: 1500, Currency: "USD",
+		Direction: "expense", AccountID: "acct_usd", Status: "confirmed", SourceRefs: []string{"src_card"}, Revision: 1,
+	})
+	dsMixed, err := NewSnapshot(asOf, unsettled, sources, accounts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mixedToday := dsMixed.ContractToday()
+	if mixedToday.State != model.StateError || mixedToday.Error == nil || mixedToday.Error.Code != model.CodeCurrencyMixed {
+		t.Fatalf("unsettled foreign ContractToday = %+v, want YUNSHU_CURRENCY_MIXED", mixedToday)
 	}
 }

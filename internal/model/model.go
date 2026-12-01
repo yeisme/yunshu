@@ -50,6 +50,16 @@ type LedgerEntry struct {
 	OccurredAtEpochMS int64    `json:"-"`
 	Revision          int      `json:"revision"`
 	SourceRefs        []string `json:"source_refs"`
+	// Active per-entry settlement (schema v11, spec/money-and-currency.md §4.2). Read-only
+	// projection; the original AmountMinor/Currency above are never rewritten.
+	SettlementCurrency    *string `json:"settlement_currency,omitempty"`
+	SettlementAmountMinor *int64  `json:"settlement_amount_minor,omitempty"`
+	SettlementMode        *string `json:"settlement_mode,omitempty"` // actual_billed|fx_snapshot
+	SettlementDate        *string `json:"settlement_date,omitempty"`
+	EffectiveRateNum      *int64  `json:"effective_rate_num,omitempty"`
+	EffectiveRateDen      *int64  `json:"effective_rate_den,omitempty"`
+	FXSnapshotID          *string `json:"fx_snapshot_id,omitempty"`
+	SettlementRateRef     *string `json:"settlement_rate_ref,omitempty"`
 }
 
 // Account is domain-model §3.
@@ -179,6 +189,33 @@ type EntryRow struct {
 	PendingReason  *string `json:"pending_reason"`
 	SourceRefCount int     `json:"source_ref_count"`
 	Revision       int     `json:"revision"`
+	// Active per-entry settlement (read-only, omitted when the entry is unsettled).
+	SettlementCurrency    *string `json:"settlement_currency,omitempty"`
+	SettlementAmountMinor *int64  `json:"settlement_amount_minor,omitempty"`
+	SettlementMode        *string `json:"settlement_mode,omitempty"`
+	SettlementDate        *string `json:"settlement_date,omitempty"`
+	EffectiveRateNum      *int64  `json:"effective_rate_num,omitempty"`
+	EffectiveRateDen      *int64  `json:"effective_rate_den,omitempty"`
+	FXSnapshotID          *string `json:"fx_snapshot_id,omitempty"`
+	SettlementRateRef     *string `json:"settlement_rate_ref,omitempty"`
+}
+
+// EffectiveCNYMinor returns the entry's amount in CNY minor units when it is knowable without a
+// new FX conversion: a CNY entry is itself, a foreign entry with an active CNY settlement uses
+// the settled amount. ok=false means an unsettled foreign entry (stays YUNSHU_CURRENCY_MIXED).
+func (e *LedgerEntry) EffectiveCNYMinor() (int64, bool) {
+	return EffectiveMinorIn("CNY", e.Currency, e.AmountMinor, e.SettlementCurrency, e.SettlementAmountMinor)
+}
+
+// EffectiveMinorIn generalizes the rule to any target currency (e.g. a reimbursement claim currency).
+func EffectiveMinorIn(target, currency string, amountMinor int64, settlementCurrency *string, settlementAmountMinor *int64) (int64, bool) {
+	if currency == target {
+		return amountMinor, true
+	}
+	if settlementCurrency != nil && *settlementCurrency == target && settlementAmountMinor != nil {
+		return *settlementAmountMinor, true
+	}
+	return 0, false
 }
 
 // SourceCoverage is aggregation §9.

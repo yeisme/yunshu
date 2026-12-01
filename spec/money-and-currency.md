@@ -62,6 +62,38 @@ target_minor = round_half_away_from_zero( source_minor * rate_num * 10^e_quote /
 
 中间结果或最终 target_minor 超出有符号 int64 范围时返回 YUNSHU_AMOUNT_OVERFLOW。
 
+### 4.2 逐笔结算（Per-Entry Settlement，v11）
+
+外币账目的原始金额（`ledger_entries.amount_minor` + `currency`）永远不可变；银行/发卡行实际扣款金额或人工确认的汇率换算结果作为**独立的追加记录**存入 `entry_settlement`，不改写原账目行。
+
+| 字段 | 约束 |
+|---|---|
+| settlement_id | `stl_<id>` 主键，不可变 |
+| entry_id | 外键 → `ledger_entries.entry_id` |
+| settlement_currency | ISO 4217 三字母（通常为 CNY），可与原币种不同 |
+| settlement_amount_minor | INTEGER，`>= 0`，按 settlement_currency 的 e 取最小单位 |
+| settlement_mode | `actual_billed`（账单实扣金额，原样记录）或 `fx_snapshot`（按已确认快照换算，`fx_snapshot_id` 必填） |
+| settlement_date | `YYYY-MM-DD`，结算所依据的业务日（Asia/Shanghai） |
+| fx_snapshot_id | 可空外键 → `fx_rate_snapshot`；`fx_snapshot` 模式必填，`actual_billed` 模式可空 |
+| effective_rate_num / effective_rate_den | 均 `> 0`；有效汇率 = `target_minor·10^e_src / (source_minor·10^e_tgt)`，用 `big.Int` 做 GCD 约分（禁止 float64），约分后超出 int64 返回 YUNSHU_AMOUNT_OVERFLOW |
+| rate_ref / source_ref | 汇率或账单来源引用（如卡账单号、快照 rate_ref） |
+| audit_id | 外键 → `audit_events`，每次写入必有审计事件 |
+| created_at / superseded_at / superseded_by | 追加时间；被替换时一次性写入 superseded_at 与 superseded_by |
+
+规则：
+
+- **actual_billed**：以账单实扣金额为准，不重新取整；`effective_rate_*` 由原始金额与实扣金额反推（如 USD 99.00 → CNY 718.24 = 17956/2475）。
+- **fx_snapshot**：`settlement_amount_minor = ConvertMinor(原始金额, 快照 rate_num, rate_den)`（§4.1 舍入规则），`effective_rate_*` 等于快照汇率约分。
+- **只追加**：禁止 DELETE；UPDATE 仅允许把 `superseded_at` / `superseded_by` 由 NULL 一次性置值。更正以新增记录并替换旧记录完成，历史记录与审计链完整保留。
+- 同一账目同一 `settlement_currency` 至多一条 active（`superseded_at IS NULL`）结算；应用层在写入新结算时替换该账目所有现行结算，保证每笔账目最多一条现行结算。
+- **有效 CNY 金额**：`currency = CNY` → `amount_minor`；否则若现行结算币种为 CNY → `settlement_amount_minor`；否则为“未结算外币”，仍遵守 §4 首条（单币种聚合返回 YUNSHU_CURRENCY_MIXED，禁止隐式折算）。已结算为 CNY 的外币账目在 Today / 月度支出 / 分类 / 趋势 / 月度复盘 / 报销基数中按 CNY 计入。
+
+### 4.3 按业务日取历史汇率（Per-Entry Business-Date Lookup）
+
+- `LookupSnapshotForDate(base, quote, business_date)`：取 `rate_timestamp <= business_date 当日结束（Asia/Shanghai 23:59:59.999999999）` 的最新已确认 (base, quote) 快照；无快照 → null（`fx_missing`）；`end_of_business_date - rate_timestamp > stale_after_seconds` → 过期，返回快照但标记 `fx_stale`，不得用于换算。
+- `FXConversionInput.business_date` 可选；提供时该笔使用**自己业务日**的快照（如 2026-11-05 与 2026-11-27 的两笔 USD 各用当日汇率），缺省时沿用请求级 `conversion_as_of`（完全向后兼容）。
+- 仍禁止倒数与三角换算；FX.ConvertCurrentMonth 对每笔外币账目传入其 business_date。
+
 ## 5. 金额边界矩阵
 
 | 条件 | 必须行为 |

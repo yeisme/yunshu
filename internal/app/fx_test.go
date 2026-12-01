@@ -184,3 +184,88 @@ func TestListFXSnapshotsFiltersAndRejectsInvalidCurrency(t *testing.T) {
 		t.Fatalf("invalid currency error = %v", err)
 	}
 }
+
+func TestLookupSnapshotForDateAndPerEntryBusinessDateConversion(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := context.Background()
+
+	// Day 1: 2026-11-05 rate 7.10 (stale after 3 days = 259200s -> expires 2026-11-08).
+	rNov5, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{
+		IdempotencyKey:    "fx-nov5",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           710,
+		RateDen:           100,
+		RateRef:           "boc:2026-11-05",
+		RateTimestamp:     "2026-11-05T10:00:00+08:00",
+		StaleAfterSeconds: 259200,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Day 2: 2026-11-27 rate 7.25 (fresh for 2026-11-27).
+	rNov27, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{
+		IdempotencyKey:    "fx-nov27",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           725,
+		RateDen:           100,
+		RateRef:           "boc:2026-11-27",
+		RateTimestamp:     "2026-11-27T10:00:00+08:00",
+		StaleAfterSeconds: 86400,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// LookupSnapshotForDate on 2026-11-05 picks rNov5 (ignores future 2026-11-27 snapshot).
+	got5, err := a.LookupSnapshotForDate(ctx, "USD", "CNY", "2026-11-05")
+	if err != nil || got5 == nil || got5.SnapshotID != rNov5.SnapshotID {
+		t.Fatalf("LookupSnapshotForDate(2026-11-05) = %+v err=%v", got5, err)
+	}
+	// LookupSnapshotForDate on 2026-11-27 picks rNov27.
+	got27, err := a.LookupSnapshotForDate(ctx, "USD", "CNY", "2026-11-27")
+	if err != nil || got27 == nil || got27.SnapshotID != rNov27.SnapshotID {
+		t.Fatalf("LookupSnapshotForDate(2026-11-27) = %+v err=%v", got27, err)
+	}
+	// LookupSnapshotForDate on 2026-11-04 (before any rate) -> nil, nil; LookupDateRate reports fx_missing.
+	got4, err := a.LookupSnapshotForDate(ctx, "USD", "CNY", "2026-11-04")
+	if err != nil || got4 != nil {
+		t.Fatalf("LookupSnapshotForDate(2026-11-04) = %+v err=%v, want nil", got4, err)
+	}
+	dr4, err := a.LookupDateRate(ctx, "USD", "CNY", "2026-11-04")
+	if err != nil || dr4.Found || dr4.Stale || dr4.Warning == nil || *dr4.Warning != "fx_missing:USD/CNY" {
+		t.Fatalf("LookupDateRate(2026-11-04) = %+v err=%v", dr4, err)
+	}
+	// LookupSnapshotForDate on 2026-11-15 (rNov5 is stale by 10d > 3d) -> nil, nil; LookupDateRate reports fx_stale.
+	got15, err := a.LookupSnapshotForDate(ctx, "USD", "CNY", "2026-11-15")
+	if err != nil || got15 != nil {
+		t.Fatalf("LookupSnapshotForDate(2026-11-15) = %+v err=%v, want nil (stale)", got15, err)
+	}
+	dr15, err := a.LookupDateRate(ctx, "USD", "CNY", "2026-11-15")
+	if err != nil || !dr15.Found || !dr15.Stale || dr15.Snapshot == nil || dr15.Snapshot.SnapshotID != rNov5.SnapshotID {
+		t.Fatalf("LookupDateRate(2026-11-15) = %+v err=%v", dr15, err)
+	}
+
+	// ConvertAmounts with per-item BusinessDate: $100 on 2026-11-05 (¥710.00) + $100 on 2026-11-27 (¥725.00) = ¥1435.00.
+	report, err := a.ConvertAmounts(ctx, app.FXConvertRequest{
+		AsOf:              "2026-11-30T12:00:00+08:00",
+		ConversionAsOf:    "2026-11-30T12:00:00+08:00",
+		ReportingCurrency: "CNY",
+		Items: []model.FXConversionInput{
+			{Ref: "e_nov5", AmountMinor: 10000, Currency: "USD", BusinessDate: "2026-11-05"},
+			{Ref: "e_nov27", AmountMinor: 10000, Currency: "USD", BusinessDate: "2026-11-27"},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if report.State != model.StateComplete || report.TotalMinor == nil || *report.TotalMinor != 143500 {
+		t.Fatalf("per-date ConvertAmounts = %+v, want 143500", report)
+	}
+	if *report.Items[0].TargetMinor != 71000 || *report.Items[0].SnapshotID != rNov5.SnapshotID ||
+		*report.Items[1].TargetMinor != 72500 || *report.Items[1].SnapshotID != rNov27.SnapshotID {
+		t.Fatalf("per-date ConvertAmounts items = %+v", report.Items)
+	}
+}

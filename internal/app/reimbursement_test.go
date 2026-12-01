@@ -316,3 +316,74 @@ func TestReimbursementLifecycleBasisRefluxAndInvariants(t *testing.T) {
 		t.Fatalf("unexpected reflux basis figures: %+v", refluxEnv.Data)
 	}
 }
+
+func TestReimbursementBasisSupportsSettledForeignEntriesAndRejectsUnsettled(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := context.Background()
+
+	// 1. Settled USD expense ($99.00 -> ¥718.24) is treated as CNY in ComputeReimbursementBasis.
+	usdSettled, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "reimb-usd-settled",
+		OccurredAt:     "2026-11-24T10:00:00+08:00",
+		AmountMinor:    9900,
+		Currency:       "USD",
+		Direction:      "expense",
+		Settlement: &app.EntrySettlementInput{
+			SettlementMode:        "actual_billed",
+			SettlementCurrency:    "CNY",
+			SettlementAmountMinor: 71824,
+			SettlementDate:        "2026-11-24",
+			RateRef:               strPtr("cmb-visa"),
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmEntries(ctx, []string{usdSettled.EntryID}, app.WriteRequest{IdempotencyKey: "reimb-usd-settled-cfm"}); err != nil {
+		t.Fatal(err)
+	}
+
+	// Can also attach settled USD entry to a CNY claim without needing a separate fx_snapshot_id.
+	c, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{
+		IdempotencyKey: "reimb-cny-claim-for-usd",
+		Title:          "出差美元报销",
+		Currency:       "CNY",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.AddReimbursementItem(ctx, c.ClaimID, app.ReimbursementItemAddRequest{
+		IdempotencyKey:   "reimb-add-settled-usd",
+		ExpectedRevision: c.Revision,
+		EntryID:          usdSettled.EntryID,
+		ClaimedMinor:     71824,
+	}); err != nil {
+		t.Fatalf("AddReimbursementItem for settled USD failed: %v", err)
+	}
+
+	basis, err := a.ComputeReimbursementBasis(ctx, app.ReimbursementBasisQuery{Period: "2026-11", Basis: "net_of_reimbursement"})
+	if err != nil {
+		t.Fatalf("ComputeReimbursementBasis failed with settled USD: %v", err)
+	}
+	if basis.Data == nil || *basis.Data.GrossSpendMinor != 71824 || *basis.Data.ReimbursableMinor != 71824 || *basis.Data.NetPersonalSpendMinor != 0 {
+		t.Fatalf("unexpected settled USD basis: %+v", basis.Data)
+	}
+
+	// 2. Adding an unsettled USD entry STILL preserves YUNSHU_CURRENCY_MIXED.
+	usdUnsettled, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "reimb-usd-unsettled",
+		OccurredAt:     "2026-11-24T10:15:00+08:00",
+		AmountMinor:    1500,
+		Currency:       "USD",
+		Direction:      "expense",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmEntries(ctx, []string{usdUnsettled.EntryID}, app.WriteRequest{IdempotencyKey: "reimb-usd-unsettled-cfm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ComputeReimbursementBasis(ctx, app.ReimbursementBasisQuery{Period: "2026-11", Basis: "gross"}); app.ErrorCode(err) != app.CodeCurrencyMixed {
+		t.Fatalf("expected YUNSHU_CURRENCY_MIXED for unsettled USD, got %v", err)
+	}
+}

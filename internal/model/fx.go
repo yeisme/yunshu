@@ -102,6 +102,38 @@ func ConvertMinor(sourceMinor int64, baseCurrency, quoteCurrency string, rateNum
 	return quo.Int64(), nil
 }
 
+// ComputeEffectiveRational derives the exact effective rate (quote main units per 1 base main
+// unit) implied by a source amount and the amount actually settled:
+//
+//	rate = (targetMinor / 10^e_target) / (sourceMinor / 10^e_source)
+//	     = targetMinor * 10^e_source / (sourceMinor * 10^e_target)
+//
+// The fraction is reduced by GCD with big.Int (no float64). Both amounts must be positive so the
+// result satisfies the rate_num > 0 && rate_den > 0 contract; a reduced numerator or denominator
+// above int64 returns CodeAmountOverflow.
+func ComputeEffectiveRational(sourceMinor int64, sourceCurrency string, targetMinor int64, targetCurrency string) (rateNum, rateDen int64, err error) {
+	sourceExp, ok := CurrencyExponent(sourceCurrency)
+	if !ok {
+		return 0, 0, &FXError{Code: CodeInvalidArgument, Message: fmt.Sprintf("不支持或格式错误的源币种 %q", sourceCurrency)}
+	}
+	targetExp, ok := CurrencyExponent(targetCurrency)
+	if !ok {
+		return 0, 0, &FXError{Code: CodeInvalidArgument, Message: fmt.Sprintf("不支持或格式错误的目标币种 %q", targetCurrency)}
+	}
+	if sourceMinor <= 0 || targetMinor <= 0 {
+		return 0, 0, &FXError{Code: CodeInvalidArgument, Message: "有效汇率要求原始金额与结算金额均为正整数"}
+	}
+	num := new(big.Int).Mul(big.NewInt(targetMinor), pow10Big(sourceExp))
+	den := new(big.Int).Mul(big.NewInt(sourceMinor), pow10Big(targetExp))
+	g := new(big.Int).GCD(nil, nil, num, den)
+	num.Quo(num, g)
+	den.Quo(den, g)
+	if !num.IsInt64() || !den.IsInt64() {
+		return 0, 0, &FXError{Code: CodeAmountOverflow, Message: fmt.Sprintf("有效汇率超出 int64 范围 (%s -> %s)", sourceCurrency, targetCurrency)}
+	}
+	return num.Int64(), den.Int64(), nil
+}
+
 // FXRateSnapshot is an immutable, human-confirmed exchange rate snapshot
 // conforming to spec/money-and-currency.md §4 & §12.
 type FXRateSnapshot struct {
@@ -125,6 +157,9 @@ type FXConversionInput struct {
 	Ref         string `json:"ref,omitempty"`
 	AmountMinor int64  `json:"amount_minor"`
 	Currency    string `json:"currency"`
+	// BusinessDate (YYYY-MM-DD, Asia/Shanghai) optionally pins this item to the confirmed
+	// snapshot in force at the end of that day. Empty falls back to conversion_as_of.
+	BusinessDate string `json:"business_date,omitempty"`
 }
 
 // FXConversionItem holds either a converted integer minor amount or nil with
@@ -152,4 +187,34 @@ type FXConversionReport struct {
 	Items             []FXConversionItem `json:"items"`
 	Refs              []string           `json:"refs"`
 	Warnings          []string           `json:"warnings"`
+}
+
+// FXDateRateResult describes a per-business-date FX lookup without implicit
+// inversion or triangulation (spec/money-and-currency.md §4.3).
+type FXDateRateResult struct {
+	Found        bool            `json:"found"`
+	Stale        bool            `json:"stale"`
+	Warning      *string         `json:"warning,omitempty"`
+	BusinessDate string          `json:"business_date"`
+	Snapshot     *FXRateSnapshot `json:"snapshot,omitempty"`
+}
+
+// EntrySettlement is an immutable per-entry settlement record (schema v11,
+// spec/money-and-currency.md §4.2). Updates only mark superseded_at / superseded_by.
+type EntrySettlement struct {
+	SettlementID          string  `json:"settlement_id"`
+	EntryID               string  `json:"entry_id"`
+	SettlementCurrency    string  `json:"settlement_currency"`
+	SettlementAmountMinor int64   `json:"settlement_amount_minor"`
+	SettlementMode        string  `json:"settlement_mode"` // actual_billed|fx_snapshot
+	SettlementDate        string  `json:"settlement_date"`
+	FXSnapshotID          *string `json:"fx_snapshot_id,omitempty"`
+	EffectiveRateNum      int64   `json:"effective_rate_num"`
+	EffectiveRateDen      int64   `json:"effective_rate_den"`
+	RateRef               *string `json:"rate_ref,omitempty"`
+	SourceRef             *string `json:"source_ref,omitempty"`
+	AuditID               string  `json:"audit_id"`
+	CreatedAt             string  `json:"created_at"`
+	SupersededAt          *string `json:"superseded_at,omitempty"`
+	SupersededBy          *string `json:"superseded_by,omitempty"`
 }

@@ -51,6 +51,9 @@ type WriteRequest struct {
 	Status        string  `json:"status,omitempty"`         // RecordEntry rejects anything other than "" or "pending"
 	PendingReason string  `json:"pending_reason,omitempty"` // defaults to missing_evidence on RecordEntry
 	ExternalRef   *string `json:"external_ref,omitempty"`
+
+	// Optional per-entry settlement recorded atomically with the new entry (RecordEntry only).
+	Settlement *EntrySettlementInput `json:"settlement,omitempty"`
 }
 
 // EntrySnapshot is the authoritative persisted state of a ledger entry plus
@@ -80,6 +83,22 @@ type EntrySnapshot struct {
 	Revision       int      `json:"revision"`
 	SourceRefs     []string `json:"source_refs"`
 	UpdatedAt      *string  `json:"updated_at"`
+	// Active per-entry settlement (schema v11). Populated only by report/window loaders; the
+	// original AmountMinor/Currency stay immutable and omitted-when-unsettled keeps hashes stable.
+	SettlementCurrency    *string `json:"settlement_currency,omitempty"`
+	SettlementAmountMinor *int64  `json:"settlement_amount_minor,omitempty"`
+	SettlementMode        *string `json:"settlement_mode,omitempty"`
+	SettlementDate        *string `json:"settlement_date,omitempty"`
+	EffectiveRateNum      *int64  `json:"effective_rate_num,omitempty"`
+	EffectiveRateDen      *int64  `json:"effective_rate_den,omitempty"`
+	FXSnapshotID          *string `json:"fx_snapshot_id,omitempty"`
+	SettlementRateRef     *string `json:"settlement_rate_ref,omitempty"`
+}
+
+// EffectiveMinorIn returns the entry amount expressed in target currency when knowable without a
+// new FX conversion (same currency, or an active settlement in target). See model.EffectiveMinorIn.
+func (s EntrySnapshot) EffectiveMinorIn(target string) (int64, bool) {
+	return model.EffectiveMinorIn(target, s.Currency, s.AmountMinor, s.SettlementCurrency, s.SettlementAmountMinor)
 }
 
 // WriteResult is the durable receipt returned by RecordEntry, EditEntry,
@@ -296,15 +315,23 @@ func loadEntrySnapshot(ctx context.Context, tx *sql.Tx, entryID string) (EntrySn
 	var s EntrySnapshot
 	var cat, merchant, note, pendingReason, confirmedAt, excludedReason, importBatch, externalRef sql.NullString
 	var voidedAt, voidReason, updatedAt sql.NullString
+	var sCur, sMode, sDate, sSnap, sRef sql.NullString
+	var sAmount, sNum, sDen sql.NullInt64
 	var refsRaw string
 	err := tx.QueryRowContext(ctx, `
 		SELECT e.entry_id, e.occurred_at, e.business_date, e.amount_minor, e.currency, e.direction,
 		       e.account_id, e.category_id, e.merchant_name, e.note, e.status,
 		       e.pending_reason, e.confirmed_at, e.excluded_reason,
 		       e.dedupe_key, e.import_batch_id, e.lineage_id, e.external_ref, e.source_id,
-		       m.revision, m.source_refs, m.voided_at, m.void_reason, m.updated_at
+		       m.revision, m.source_refs, m.voided_at, m.void_reason, m.updated_at,
+		       s.settlement_currency, s.settlement_amount_minor, s.settlement_mode, s.settlement_date,
+		       s.effective_rate_num, s.effective_rate_den, s.fx_snapshot_id, s.rate_ref
 		FROM ledger_entries e
 		JOIN ledger_entry_metadata m USING(entry_id)
+		LEFT JOIN entry_settlement s ON s.settlement_id = (
+			SELECT x.settlement_id FROM entry_settlement x
+			WHERE x.entry_id = e.entry_id AND x.superseded_at IS NULL
+			ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)
 		WHERE e.entry_id = ?`, entryID,
 	).Scan(
 		&s.EntryID, &s.OccurredAt, &s.BusinessDate, &s.AmountMinor, &s.Currency, &s.Direction,
@@ -312,6 +339,7 @@ func loadEntrySnapshot(ctx context.Context, tx *sql.Tx, entryID string) (EntrySn
 		&pendingReason, &confirmedAt, &excludedReason,
 		&s.DedupeKey, &importBatch, &s.LineageID, &externalRef, &s.SourceID,
 		&s.Revision, &refsRaw, &voidedAt, &voidReason, &updatedAt,
+		&sCur, &sAmount, &sMode, &sDate, &sNum, &sDen, &sSnap, &sRef,
 	)
 	if errors.Is(err, sql.ErrNoRows) {
 		return EntrySnapshot{}, NewError(CodeNotFound, false, fmt.Sprintf("找不到账目 %s", entryID)).WithDetail("entry_id", entryID)
@@ -319,23 +347,25 @@ func loadEntrySnapshot(ctx context.Context, tx *sql.Tx, entryID string) (EntrySn
 	if err != nil {
 		return EntrySnapshot{}, err
 	}
-	assignNull := func(dst **string, ns sql.NullString) {
-		if ns.Valid {
-			v := ns.String
-			*dst = &v
-		}
-	}
-	assignNull(&s.CategoryID, cat)
-	assignNull(&s.MerchantName, merchant)
-	assignNull(&s.Note, note)
-	assignNull(&s.PendingReason, pendingReason)
-	assignNull(&s.ConfirmedAt, confirmedAt)
-	assignNull(&s.ExcludedReason, excludedReason)
-	assignNull(&s.ImportBatchID, importBatch)
-	assignNull(&s.ExternalRef, externalRef)
-	assignNull(&s.VoidedAt, voidedAt)
-	assignNull(&s.VoidReason, voidReason)
-	assignNull(&s.UpdatedAt, updatedAt)
+	assignNullStr(&s.CategoryID, cat)
+	assignNullStr(&s.MerchantName, merchant)
+	assignNullStr(&s.Note, note)
+	assignNullStr(&s.PendingReason, pendingReason)
+	assignNullStr(&s.ConfirmedAt, confirmedAt)
+	assignNullStr(&s.ExcludedReason, excludedReason)
+	assignNullStr(&s.ImportBatchID, importBatch)
+	assignNullStr(&s.ExternalRef, externalRef)
+	assignNullStr(&s.VoidedAt, voidedAt)
+	assignNullStr(&s.VoidReason, voidReason)
+	assignNullStr(&s.UpdatedAt, updatedAt)
+	assignNullStr(&s.SettlementCurrency, sCur)
+	assignNullStr(&s.SettlementMode, sMode)
+	assignNullStr(&s.SettlementDate, sDate)
+	assignNullStr(&s.FXSnapshotID, sSnap)
+	assignNullStr(&s.SettlementRateRef, sRef)
+	assignNullInt(&s.SettlementAmountMinor, sAmount)
+	assignNullInt(&s.EffectiveRateNum, sNum)
+	assignNullInt(&s.EffectiveRateDen, sDen)
 	if err := json.Unmarshal([]byte(refsRaw), &s.SourceRefs); err != nil {
 		return EntrySnapshot{}, err
 	}
@@ -428,6 +458,15 @@ func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, e
 		accountID = a.config.DefaultAccountID
 	}
 
+	var normSettlement *EntrySettlementInput
+	if req.Settlement != nil {
+		ns, err := normalizeEntrySettlementInput(*req.Settlement, a.config.DefaultCurrency)
+		if err != nil {
+			return WriteResult{}, err
+		}
+		normSettlement = &ns
+	}
+
 	// Pre-validate occurred_at if explicitly provided, while hashing the canonical
 	// request prior to clock-defaulting so identical retries across ticks replay cleanly.
 	now := a.now().In(model.Shanghai)
@@ -437,23 +476,24 @@ func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, e
 	}
 
 	inputHash := HashSnapshot(struct {
-		Action        string   `json:"action"`
-		ActorType     string   `json:"actor_type"`
-		ActorID       string   `json:"actor_id"`
-		Entrypoint    string   `json:"entrypoint"`
-		OccurredAt    string   `json:"occurred_at"`
-		AmountMinor   int64    `json:"amount_minor"`
-		Currency      string   `json:"currency"`
-		Direction     string   `json:"direction"`
-		IsRefund      bool     `json:"is_refund"`
-		AccountID     string   `json:"account_id"`
-		CategoryID    *string  `json:"category_id"`
-		MerchantName  *string  `json:"merchant_name"`
-		Note          *string  `json:"note"`
-		PendingReason string   `json:"pending_reason"`
-		ExternalRef   *string  `json:"external_ref"`
-		Reason        string   `json:"reason"`
-		EvidenceRefs  []string `json:"evidence_refs"`
+		Action        string                `json:"action"`
+		ActorType     string                `json:"actor_type"`
+		ActorID       string                `json:"actor_id"`
+		Entrypoint    string                `json:"entrypoint"`
+		OccurredAt    string                `json:"occurred_at"`
+		AmountMinor   int64                 `json:"amount_minor"`
+		Currency      string                `json:"currency"`
+		Direction     string                `json:"direction"`
+		IsRefund      bool                  `json:"is_refund"`
+		AccountID     string                `json:"account_id"`
+		CategoryID    *string               `json:"category_id"`
+		MerchantName  *string               `json:"merchant_name"`
+		Note          *string               `json:"note"`
+		PendingReason string                `json:"pending_reason"`
+		ExternalRef   *string               `json:"external_ref"`
+		Reason        string                `json:"reason"`
+		EvidenceRefs  []string              `json:"evidence_refs"`
+		Settlement    *EntrySettlementInput `json:"settlement,omitempty"`
 	}{
 		Action:        ActionEntryRecord,
 		ActorType:     actor.Type,
@@ -472,6 +512,7 @@ func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, e
 		ExternalRef:   extRef,
 		Reason:        strings.TrimSpace(req.Reason),
 		EvidenceRefs:  req.EvidenceRefs,
+		Settlement:    normSettlement,
 	})
 
 	var result WriteResult
@@ -678,6 +719,27 @@ func (a *App) RecordEntry(ctx context.Context, req WriteRequest) (WriteResult, e
 		changeID, changeSeq, err := appendChangelog(ctx, tx, "ledger_entry", entryID, "create", 1, changePayload, auditEntry.AuditID, key, actor, nowStr)
 		if err != nil {
 			return err
+		}
+
+		// Optional atomic per-entry settlement inside the same transaction.
+		if normSettlement != nil {
+			stlRes, err := a.applyEntrySettlementTx(
+				ctx, tx, actor, key+"#settlement", key, nowStr,
+				entryID, currency, req.AmountMinor, businessDate, snap.Status, lineageID,
+				*normSettlement, strings.TrimSpace(req.Reason), req.EvidenceRefs,
+			)
+			if err != nil {
+				return err
+			}
+			stl := stlRes.Settlement
+			snap.SettlementCurrency = &stl.SettlementCurrency
+			snap.SettlementAmountMinor = &stl.SettlementAmountMinor
+			snap.SettlementMode = &stl.SettlementMode
+			snap.SettlementDate = &stl.SettlementDate
+			snap.EffectiveRateNum = &stl.EffectiveRateNum
+			snap.EffectiveRateDen = &stl.EffectiveRateDen
+			snap.FXSnapshotID = stl.FXSnapshotID
+			snap.SettlementRateRef = stl.RateRef
 		}
 
 		result = WriteResult{

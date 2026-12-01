@@ -115,3 +115,60 @@ func TestConvertMinorOverflowAndValidation(t *testing.T) {
 		})
 	}
 }
+
+func TestComputeEffectiveRationalAndEffectiveCNYMinor(t *testing.T) {
+	// $99.00 USD -> ¥718.24 CNY => 71824 / 9900 = 17956 / 2475 (exact GCD reduction).
+	num, den, err := ComputeEffectiveRational(9900, "USD", 71824, "CNY")
+	if err != nil {
+		t.Fatalf("ComputeEffectiveRational error: %v", err)
+	}
+	if num != 17956 || den != 2475 {
+		t.Fatalf("ComputeEffectiveRational(9900 USD -> 71824 CNY) = %d/%d, want 17956/2475", num, den)
+	}
+
+	// Cross-exponent: 1000 JPY (exp 0) -> 50.00 CNY (5000 fen, exp 2) => 5000*1 / (1000*100) = 1/20 (0.05 CNY/JPY).
+	num, den, err = ComputeEffectiveRational(1000, "JPY", 5000, "CNY")
+	if err != nil {
+		t.Fatalf("ComputeEffectiveRational JPY->CNY error: %v", err)
+	}
+	if num != 1 || den != 20 {
+		t.Fatalf("ComputeEffectiveRational(1000 JPY -> 5000 CNY) = %d/%d, want 1/20", num, den)
+	}
+
+	// Asymmetric 3 -> 0: 1.000 KWD (1000 fils) -> 500 JPY => 500*1000 / 1000*1 = 500/1.
+	num, den, err = ComputeEffectiveRational(1000, "KWD", 500, "JPY")
+	if err != nil || num != 500 || den != 1 {
+		t.Fatalf("ComputeEffectiveRational KWD->JPY = (%d, %d, %v), want (500, 1, nil)", num, den, err)
+	}
+
+	// Overflow check (large prime multiplier across exponent difference 3->0).
+	_, _, err = ComputeEffectiveRational(1, "KWD", math.MaxInt64, "JPY")
+	assertFXErrorCode(t, err, CodeAmountOverflow)
+
+	// Invalid inputs.
+	_, _, err = ComputeEffectiveRational(0, "USD", 100, "CNY")
+	assertFXErrorCode(t, err, CodeInvalidArgument)
+	_, _, err = ComputeEffectiveRational(100, "USD", -1, "CNY")
+	assertFXErrorCode(t, err, CodeInvalidArgument)
+	_, _, err = ComputeEffectiveRational(100, "BAD", 100, "CNY")
+	assertFXErrorCode(t, err, CodeInvalidArgument)
+
+	// EffectiveCNYMinor rules.
+	cnyCur := "CNY"
+	cnyAmt := int64(71824)
+	eurCur := "EUR"
+	eurAmt := int64(9000)
+
+	if v, ok := (&LedgerEntry{Currency: "CNY", AmountMinor: 1234}).EffectiveCNYMinor(); !ok || v != 1234 {
+		t.Fatalf("CNY entry EffectiveCNYMinor = (%d, %v)", v, ok)
+	}
+	if v, ok := (&LedgerEntry{Currency: "USD", AmountMinor: 9900, SettlementCurrency: &cnyCur, SettlementAmountMinor: &cnyAmt}).EffectiveCNYMinor(); !ok || v != 71824 {
+		t.Fatalf("settled USD entry EffectiveCNYMinor = (%d, %v)", v, ok)
+	}
+	if _, ok := (&LedgerEntry{Currency: "USD", AmountMinor: 9900}).EffectiveCNYMinor(); ok {
+		t.Fatal("unsettled USD entry must not have EffectiveCNYMinor")
+	}
+	if _, ok := (&LedgerEntry{Currency: "USD", AmountMinor: 9900, SettlementCurrency: &eurCur, SettlementAmountMinor: &eurAmt}).EffectiveCNYMinor(); ok {
+		t.Fatal("EUR-settled USD entry must not be treated as CNY")
+	}
+}
