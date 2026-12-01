@@ -463,9 +463,24 @@ export default function App() {
   const conflicts = useSyncConflicts();
   const unreadConflicts = conflicts.unreadCount;
   const [reviewMounted, setReviewMounted] = useState(false);
+  const [pendingLedgerAccountId, setPendingLedgerAccountId] = useState<string | undefined>(undefined);
   useEffect(() => {
     if (conflicts.reviewOpen) setReviewMounted(true);
   }, [conflicts.reviewOpen]);
+
+  const openLedgerForAccount = useCallback(
+    (accountId: string, _accountName?: string) => {
+      if (!accountId) return;
+      setPendingLedgerAccountId(accountId);
+      window.scrollTo({ top: 0, behavior: "auto" });
+      go("ledger");
+    },
+    [go],
+  );
+
+  const consumePendingLedgerAccount = useCallback(() => {
+    setPendingLedgerAccountId(undefined);
+  }, []);
 
   const navigateSettingsSection = useCallback(
     (sectionId?: string) => {
@@ -771,7 +786,12 @@ export default function App() {
             <AppErrorBoundary key={`eb:${info.dataset}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("today")}>
               <Suspense key={info.dataset} fallback={<Skeleton className="h-96 w-full" />}>
                 {route === "today" && <TodayPage />}
-                {route === "ledger" && <LedgerPage />}
+                {route === "ledger" && (
+                  <LedgerPage
+                    initialAccountId={pendingLedgerAccountId}
+                    onConsumeInitialAccount={consumePendingLedgerAccount}
+                  />
+                )}
                 {route === "categories" && <CategoriesPage />}
                 {route === "goals" && <GoalsPage />}
                 {route === "ventures" && <VenturesPage />}
@@ -784,7 +804,7 @@ export default function App() {
           {route === "settings" && (
             <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("today")}>
               <Suspense fallback={<Skeleton className="h-96 w-full" />}>
-                <SettingsPage />
+                <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />
               </Suspense>
             </AppErrorBoundary>
           )}

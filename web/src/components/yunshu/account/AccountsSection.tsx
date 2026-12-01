@@ -14,7 +14,9 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
+import { AccountAnalyticsCharts } from "@/components/yunshu/charts/AccountAnalyticsCharts";
 import { recognizeBrand } from "@/lib/brands";
+import { deriveAccountAnalytics, formatShareBps } from "@/lib/derive/account-analytics";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { ACCOUNT_STATUS_LABEL, accountTypeLabel, useAccounts } from "./account-service";
@@ -33,13 +35,14 @@ const TYPE_SEGMENT_CLS: Record<string, string> = {
 
 export interface AccountsSectionProps {
   onAnnounce?: (msg: string) => void;
+  onSelectAccount?: (accountId: string, accountName: string) => void;
 }
 
 /**
  * 设置页「账户管理」区块：1px 发丝线列表布局（无卡片墙、无嵌套卡片），
  * 提供「新建账户」与行内键盘可达操作菜单（编辑账户 / 停用账户）。
  */
-export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
+export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSectionProps) {
   const { info, version } = useWorkspace();
   const { items, loading, error, reload } = useAccounts(info?.dataset, version);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
@@ -54,37 +57,16 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
   const archivedCount = items.filter((a) => a.status === "archived").length;
   const visible = filter === "all" ? items : items.filter((a) => a.status === filter);
 
-  const summary = useMemo(() => {
-    const active = items.filter((a) => a.status === "active");
-    const byCurrency = new Map<string, number>();
-    const byType = new Map<string, number>();
-    for (const a of active) {
-      byCurrency.set(a.currency, (byCurrency.get(a.currency) ?? 0) + 1);
-      byType.set(a.account_type, (byType.get(a.account_type) ?? 0) + 1);
-    }
-    const currencies = [...byCurrency.entries()].sort((a, b) => b[1] - a[1]);
-    const types = [...byType.entries()].sort((a, b) => b[1] - a[1]);
-    return { totalActive: active.length, currencies, types };
-  }, [items]);
-
-  const spendStats = useMemo(() => {
-    const rows = entries.data?.rows ?? [];
-    const perAccount = new Map<string, { minor: number; count: number; currency: string }>();
-    let totalMatchedMinor = 0;
-    for (const r of rows) {
-      if (r.status !== "confirmed" || r.direction !== "expense") continue;
-      const acct = items.find(
-        (a) => r.account_name === a.name || resolveAccountIdFromName(r.account_name) === a.account_id,
-      );
-      if (!acct) continue;
-      const prev = perAccount.get(acct.account_id) ?? { minor: 0, count: 0, currency: acct.currency };
-      prev.minor += r.amount_minor;
-      prev.count += 1;
-      perAccount.set(acct.account_id, prev);
-      totalMatchedMinor += r.amount_minor;
-    }
-    return { perAccount, totalMatchedMinor };
-  }, [entries.data?.rows, items]);
+  const analytics = useMemo(
+    () =>
+      deriveAccountAnalytics({
+        accounts: items,
+        rows: entries.data?.rows ?? [],
+        asOf: entries.data?.meta.as_of,
+        resolveAccountId: resolveAccountIdFromName,
+      }),
+    [items, entries.data?.rows, entries.data?.meta.as_of],
+  );
 
   const announce = (msg: string) => {
     setFeedback(msg);
@@ -136,7 +118,7 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
       </div>
 
       {/* 币种与账户类型结构条 */}
-      {summary.totalActive > 0 && (
+      {analytics.structure.activeCount > 0 && (
         <div
           data-testid="accounts-summary-bar"
           className="mb-3 flex flex-col gap-2 rounded-lg border border-border bg-muted/20 px-3.5 py-2.5 text-xs"
@@ -144,32 +126,37 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex flex-wrap items-center gap-1.5">
               <span className="text-muted-foreground">启用构成</span>
-              {summary.types.map(([type, count]) => (
-                <span key={type} className="inline-flex items-center gap-1 text-foreground">
-                  <span className={cn("size-2 rounded-full", TYPE_SEGMENT_CLS[type] ?? "bg-muted-foreground")} aria-hidden="true" />
-                  <span>{accountTypeLabel(type)}</span>
-                  <span className="num text-muted-foreground">{count}</span>
+              {analytics.structure.byType.map((b) => (
+                <span key={b.account_type} className="inline-flex items-center gap-1 text-foreground">
+                  <span className={cn("size-2 rounded-full", TYPE_SEGMENT_CLS[b.account_type] ?? "bg-muted-foreground")} aria-hidden="true" />
+                  <span>{accountTypeLabel(b.account_type)}</span>
+                  <span className="num text-muted-foreground">{b.count}</span>
                 </span>
               ))}
             </div>
             <div className="flex flex-wrap items-center gap-1">
-              {summary.currencies.map(([cur, count]) => (
-                <Badge key={cur} variant="outline" className="num h-5 px-1.5 font-mono text-[11px] font-normal">
-                  {cur} · {count}
+              {analytics.structure.byCurrency.map((b) => (
+                <Badge key={b.currency} variant="outline" className="num h-5 px-1.5 font-mono text-[11px] font-normal">
+                  {b.currency} · {b.count}
                 </Badge>
               ))}
             </div>
           </div>
           <div className="flex h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-            {summary.types.map(([type, count]) => (
+            {analytics.structure.byType.map((b) => (
               <div
-                key={type}
-                className={cn("h-full", TYPE_SEGMENT_CLS[type] ?? "bg-muted-foreground")}
-                style={{ width: `${Math.max(4, Math.round((count / summary.totalActive) * 100))}%` }}
+                key={b.account_type}
+                className={cn("h-full", TYPE_SEGMENT_CLS[b.account_type] ?? "bg-muted-foreground")}
+                style={{ width: `${Math.max(4, Number((BigInt(b.shareBps) + 50n) / 100n))}%` }}
               />
             ))}
           </div>
         </div>
+      )}
+
+      {/* 账户消费占比与近 6 个月趋势图表 */}
+      {!(loading && items.length === 0) && !error && (
+        <AccountAnalyticsCharts analytics={analytics} onSelectAccount={onSelectAccount} />
       )}
 
       {/* 紧凑状态过滤条 */}
@@ -283,20 +270,25 @@ export function AccountsSection({ onAnnounce }: AccountsSectionProps) {
 
                 <div className="flex shrink-0 items-center gap-3">
                   {(() => {
-                    const st = spendStats.perAccount.get(acct.account_id);
-                    if (!st || spendStats.totalMatchedMinor <= 0) return null;
-                    const pct = Math.max(1, Math.round((st.minor / spendStats.totalMatchedMinor) * 100));
+                    const st = analytics.perAccountMap[acct.account_id];
+                    if (!st || (st.settledCnyMinor <= 0 && st.unsettledForeignCount <= 0)) return null;
+                    const pctWidth = st.settledCnyMinor > 0 ? Math.max(2, Number((BigInt(st.shareBps) + 50n) / 100n)) : 0;
                     return (
                       <div
-                        className="hidden w-28 flex-col items-end gap-1 sm:flex"
+                        className="hidden w-32 flex-col items-end gap-1 sm:flex"
                         data-testid={`account-spend-share-${acct.account_id}`}
                       >
                         <div className="flex items-baseline gap-1.5 text-[11px]">
-                          <span className="num font-medium text-foreground">{money(st.minor, st.currency, { whole: true })}</span>
-                          <span className="num text-muted-foreground">{pct}%</span>
+                          <span className="num font-medium text-foreground">{money(st.settledCnyMinor, "CNY", { whole: true })}</span>
+                          <span className="num text-muted-foreground">{formatShareBps(st.shareBps)}</span>
                         </div>
+                        {st.unsettledForeignCount > 0 && (
+                          <span className="num text-[11px] text-warning">
+                            +{st.unsettledForeignCount} 笔外币未结算
+                          </span>
+                        )}
                         <div className="h-1 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                          <div className="h-full rounded-full bg-primary" style={{ width: `${pct}%` }} />
+                          <div className="h-full rounded-full bg-primary" style={{ width: `${pctWidth}%` }} />
                         </div>
                       </div>
                     );
