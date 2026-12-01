@@ -27,16 +27,17 @@ const DefaultBackupRetention = 10
 var BackupAppVersion = "0.1.0"
 
 type Manifest struct {
-	SchemaVersion int                `json:"schema_version"`
-	CreatedAt     time.Time          `json:"created_at"`
-	SHA256        string             `json:"sha256"`
-	Bytes         int64              `json:"bytes"`
-	RowCounts     map[string]int64   `json:"row_counts"`
-	AppVersion    string             `json:"app_version"`
-	File          string             `json:"file"`
-	Path          string             `json:"-"`
-	Migration     *MigrationManifest `json:"migration,omitempty"`
-	AuditHeadHash string             `json:"audit_head_hash,omitempty"`
+	SchemaVersion    int                `json:"schema_version"`
+	CreatedAt        time.Time          `json:"created_at"`
+	SHA256           string             `json:"sha256"`
+	Bytes            int64              `json:"bytes"`
+	RowCounts        map[string]int64   `json:"row_counts"`
+	AppVersion       string             `json:"app_version"`
+	File             string             `json:"file"`
+	Path             string             `json:"-"`
+	Migration        *MigrationManifest `json:"migration,omitempty"`
+	AuditHeadHash    string             `json:"audit_head_hash,omitempty"`
+	AttachmentHashes map[string]string  `json:"attachment_hashes,omitempty"`
 }
 
 type MigrationManifest struct {

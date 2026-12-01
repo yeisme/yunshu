@@ -22,7 +22,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 11
+const schemaVersion = 12
+
+//go:embed schema_v12.sql
+var schemaV12 string
+
+//go:embed migration_v12.sql
+var migrationV12 string
 
 //go:embed schema_v11.sql
 var schemaV11 string
@@ -177,7 +183,7 @@ func (s *Store) Migrate(ctx context.Context) error {
 		if done {
 			// Do not touch retained recovery points on a no-op startup.
 			if upgraded && s.path != ":memory:" {
-				if err := pruneBackups(s.migrationBackupDir(), s.retention()); err != nil && !os.IsNotExist(err) {
+				if err := pruneBackups(s.migrationBackupDir(), max(s.retention(), schemaVersion)); err != nil && !os.IsNotExist(err) {
 					return fmt.Errorf("schema is current; migration backup rotation failed: %w", err)
 				}
 			}
