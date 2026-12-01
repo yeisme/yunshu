@@ -1,6 +1,11 @@
-import type { NetWorthPoint } from "@/mygo";
+import { useMemo, useState } from "react";
+import { TriangleAlert } from "lucide-react";
+import type { AssetValuation, CurrencyExposureItem, Liability, NetWorthPoint } from "@/mygo";
+import { Badge } from "@/components/ui/badge";
 import { money, percent } from "@/lib/format";
+import { formatRate } from "@/lib/fx";
 import { cn } from "@/lib/utils";
+import { deriveCurrencyExposureFallback } from "@/components/yunshu/balance";
 import {
   ChartEmptyState,
   ChartHoverTooltip,
@@ -35,15 +40,23 @@ const CLASSES: { key: keyof NetWorthPoint; label: string; note: string }[] = [
   { key: "self_use_minor", label: "自用", note: "按摊销余额" },
 ];
 
-/** 资产构成：现在（粗条）vs 12 个月前（细条），右侧写变化额与占比变化。只吃 Go 给的净值序列首尾两点。 */
+type CompareTab = "class" | "currency";
+
+/** 资产构成：支持「按资产类别（现在 vs 12 个月前）」与「按币种敞口（原币、折算人民币与汇率快照）」切换。 */
 export function AllocationCompare({
   series,
+  currencyExposure,
+  assets = [],
+  liabilities = [],
   unit = "元",
   highlightedClass = null,
   onHoverClass,
   onPointSelect,
 }: {
   series: NetWorthPoint[];
+  currencyExposure?: CurrencyExposureItem[];
+  assets?: AssetValuation[];
+  liabilities?: Liability[];
   unit?: string;
   highlightedClass?: keyof NetWorthPoint | null;
   onHoverClass?: (key: keyof NetWorthPoint | null) => void;
@@ -52,6 +65,7 @@ export function AllocationCompare({
   const theme = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [tab, setTab] = useState<CompareTab>("class");
 
   const first = series[0];
   const last = series[series.length - 1];
@@ -67,6 +81,13 @@ export function AllocationCompare({
       : [];
 
   const nonZero = vals.filter((v) => v.now > 0 || v.then > 0);
+
+  const exposureList = useMemo(() => {
+    if (currencyExposure && currencyExposure.length > 0) {
+      return currencyExposure;
+    }
+    return deriveCurrencyExposureFallback(assets, liabilities);
+  }, [currencyExposure, assets, liabilities]);
 
   const buildPayload = (v: AllocationCompareItem): ChartDrilldownPayload<AllocationCompareItem> => ({
     chartId: "allocation-compare",
@@ -92,6 +113,41 @@ export function AllocationCompare({
     raw: v,
   });
 
+  const buildCurrencyPayload = (item: CurrencyExposureItem): ChartDrilldownPayload<CurrencyExposureItem> => {
+    const rateLabel =
+      item.currency === "CNY"
+        ? "本位币 1:1"
+        : item.fx_rate_num && item.fx_rate_den
+          ? formatRate(item.currency, "CNY", item.fx_rate_num, item.fx_rate_den)
+          : "缺少汇率快照";
+    return {
+      chartId: "currency-exposure",
+      title: `币种敞口 · ${item.currency}`,
+      time: "当前快照",
+      value: item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true }),
+      rawValue: item.fx_missing ? null : item.cny_assets_minor,
+      unit: "CNY",
+      source: item.fx_snapshot_id ? `FX Snapshot ${item.fx_snapshot_id}` : "BalanceSheet.Snapshot · currency_exposure",
+      status: item.fx_missing ? "unavailable" : item.fx_stale ? "partial" : "observed",
+      statusLabel: item.fx_missing ? "缺少汇率快照" : item.fx_stale ? "汇率快照已过期" : "汇率有效",
+      note: `${item.asset_count} 项资产 · ${item.liability_count} 项负债 · ${rateLabel}`,
+      breakdown: [
+        { label: `原币资产 (${item.currency})`, value: money(item.original_assets_minor, item.currency) },
+        { label: "折算人民币资产", value: item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true }) },
+        { label: `原币负债 (${item.currency})`, value: money(item.original_liabilities_minor, item.currency), tone: "muted" },
+        { label: "折算人民币负债", value: money(item.cny_liabilities_minor, "CNY", { whole: true }), tone: "negative" },
+        {
+          label: "净敞口 (CNY)",
+          value: money(item.cny_net_minor, "CNY", { whole: true, sign: true }),
+          tone: item.cny_net_minor >= 0 ? "positive" : "negative",
+        },
+        { label: "资产占比", value: item.share_ratio != null ? percent(item.share_ratio, 1) : "—" },
+      ],
+      formula: "balance-currency-exposure-v1",
+      raw: item,
+    };
+  };
+
   const drill = useChartDrilldown<AllocationCompareItem>(vals.length, {
     onPointSelect,
     buildPayload: (idx) => {
@@ -101,9 +157,149 @@ export function AllocationCompare({
     insideButton,
   });
 
+  const currencyDrill = useChartDrilldown<CurrencyExposureItem>(exposureList.length, {
+    buildPayload: (idx) => {
+      const item = exposureList[idx];
+      return item ? buildCurrencyPayload(item) : null;
+    },
+    insideButton,
+  });
+
+  const tabBar = (
+    <div className="flex items-center justify-between gap-2">
+      <div
+        className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5"
+        role="tablist"
+        aria-label="资产构成分析维度"
+      >
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "class"}
+          onClick={() => setTab("class")}
+          data-testid="allocation-tab-class"
+          className={cn(
+            "min-h-11 rounded-sm px-2.5 text-xs font-medium transition-colors sm:min-h-7 sm:text-[11px]",
+            tab === "class"
+              ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          按资产类别
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={tab === "currency"}
+          onClick={() => setTab("currency")}
+          data-testid="allocation-tab-currency"
+          className={cn(
+            "min-h-11 rounded-sm px-2.5 text-xs font-medium transition-colors sm:min-h-7 sm:text-[11px]",
+            tab === "currency"
+              ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
+              : "text-muted-foreground hover:text-foreground",
+          )}
+        >
+          按币种敞口
+        </button>
+      </div>
+      {exposureList.length > 1 && (
+        <span className="num text-[11px] text-muted-foreground">{exposureList.length} 种币种</span>
+      )}
+    </div>
+  );
+
+  if (tab === "currency") {
+    const maxCnyAssets = Math.max(100, ...exposureList.map((e) => Math.max(0, e.cny_assets_minor)));
+    return (
+      <div ref={wrapRef} className="flex flex-col gap-3" data-testid="currency-exposure-panel">
+        {tabBar}
+        {exposureList.length === 0 ? (
+          <ChartEmptyState
+            variant="unavailable"
+            reason="暂无币种敞口数据"
+            detail="录入资产或负债后，展示多币种原币余额与人民币折算占比。"
+          />
+        ) : (
+          <>
+            <ChartUnitBar unit="CNY / 原币" right={<span>点击币种查看敞口与汇率快照</span>} />
+            <ul className="flex flex-col gap-2">
+              {exposureList.map((item, idx) => {
+                const barPct = item.fx_missing
+                  ? 0
+                  : Math.max(item.cny_assets_minor > 0 ? 3 : 0, (item.cny_assets_minor / maxCnyAssets) * 100);
+                const rateText =
+                  item.currency === "CNY"
+                    ? "基准币种"
+                    : item.fx_rate_num && item.fx_rate_den
+                      ? formatRate(item.currency, "CNY", item.fx_rate_num, item.fx_rate_den)
+                      : "暂无汇率快照";
+
+                return (
+                  <li key={item.currency}>
+                    <button
+                      type="button"
+                      onClick={() => currencyDrill.triggerAt(idx, buildCurrencyPayload(item))}
+                      data-testid={`currency-exposure-row-${item.currency}`}
+                      className="grid min-h-[44px] w-full grid-cols-[minmax(0,1fr)_auto] items-center gap-2.5 rounded-lg border border-border/80 bg-card px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                    >
+                      <div className="flex min-w-0 flex-col gap-1">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="font-mono text-sm font-semibold text-foreground">{item.currency}</span>
+                          <span className="text-[11px] text-muted-foreground">
+                            {item.asset_count} 资产{item.liability_count > 0 ? ` · ${item.liability_count} 负债` : ""}
+                          </span>
+                          {item.fx_missing && (
+                            <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                              <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
+                              缺汇率快照
+                            </Badge>
+                          )}
+                          {!item.fx_missing && item.fx_stale && (
+                            <Badge variant="outline" className="h-5 border-warning/50 px-1.5 text-[11px] text-warning">
+                              <TriangleAlert className="mr-0.5 size-3" aria-hidden="true" />
+                              汇率已过期
+                            </Badge>
+                          )}
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                          <div
+                            className="h-full rounded-full"
+                            style={{
+                              width: `${barPct}%`,
+                              backgroundColor: item.fx_stale ? theme.warningSafe : theme.series3Safe,
+                            }}
+                          />
+                        </div>
+                        <span className="num text-[11px] text-muted-foreground">
+                          原币资产 {money(item.original_assets_minor, item.currency)} · {rateText}
+                        </span>
+                      </div>
+
+                      <div className="flex shrink-0 flex-col items-end gap-0.5">
+                        <span className="num text-sm font-semibold text-foreground">
+                          {item.fx_missing ? "待折算" : money(item.cny_assets_minor, "CNY", { whole: true })}
+                        </span>
+                        <span className="num text-[11px] text-muted-foreground">
+                          {item.share_ratio != null ? `占比 ${percent(item.share_ratio, 1)}` : "未纳入合计"}
+                        </span>
+                      </div>
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          </>
+        )}
+        {currencyDrill.sheetElement}
+      </div>
+    );
+  }
+
   if (!first || !last || nonZero.length === 0) {
     return (
-      <div ref={wrapRef}>
+      <div ref={wrapRef} className="flex flex-col gap-3">
+        {tabBar}
         <ChartEmptyState
           variant="unavailable"
           reason="暂无资产构成估值快照"
@@ -122,7 +318,8 @@ export function AllocationCompare({
       payload: buildPayload(v),
     }));
     return (
-      <div ref={wrapRef}>
+      <div ref={wrapRef} className="flex flex-col gap-3">
+        {tabBar}
         <ChartSparseSummary
           items={summaryItems}
           ariaLabel="资产构成稀疏摘要"
@@ -145,6 +342,7 @@ export function AllocationCompare({
 
   return (
     <div ref={wrapRef} className="flex flex-col gap-3">
+      {tabBar}
       <ChartUnitBar unit={unit} right={<span>点击类别行查看 12 月变化</span>} />
       <ul className="flex flex-col gap-2">
         {vals.map((v, idx) => (
@@ -162,7 +360,6 @@ export function AllocationCompare({
                   "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                   highlightedClass === v.key && "bg-muted/60 ring-1 ring-primary/40",
                   compact ? "grid-cols-[4.5rem_1fr_auto]" : "grid-cols-[5.5rem_1fr_auto]",
-                  // 窄屏（< md）：类别 | 金额与变化 两列，条形用 order 挪到第二行并通栏
                   "max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-2",
                 )}
               >
