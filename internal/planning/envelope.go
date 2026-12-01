@@ -1,6 +1,7 @@
 package planning
 
 import (
+	"strings"
 	"time"
 
 	"yunshu/internal/ledger"
@@ -21,14 +22,16 @@ type GoalsPayload struct {
 }
 
 type BalancePayload struct {
-	AssumptionSetID string           `json:"assumption_set_id"`
-	DataNote        string           `json:"data_note"`
-	Thresholds      Thresholds       `json:"thresholds"`
-	Assets          []AssetValuation `json:"assets"`
-	Liabilities     []Liability      `json:"liabilities"`
-	NetWorthSeries  []NetWorthPoint  `json:"net_worth_series"`
-	NetWorthChange  NetWorthChange   `json:"net_worth_change"`
-	Health          []HealthPoint    `json:"health"`
+	AssumptionSetID  string                 `json:"assumption_set_id"`
+	DataNote         string                 `json:"data_note"`
+	Thresholds       Thresholds             `json:"thresholds"`
+	Assets           []AssetValuation       `json:"assets"`
+	Liabilities      []Liability            `json:"liabilities"`
+	NetWorthSeries   []NetWorthPoint        `json:"net_worth_series"`
+	NetWorthChange   NetWorthChange         `json:"net_worth_change"`
+	Health           []HealthPoint          `json:"health"`
+	CurrencyExposure []CurrencyExposureItem `json:"currency_exposure,omitempty"`
+	WealthBridge     *WealthBridge          `json:"wealth_bridge,omitempty"`
 }
 
 func (s *Service) GoalsEnvelope() model.Envelope[GoalsPayload] {
@@ -44,7 +47,50 @@ func (s *Service) SnapshotEnvelope() model.Envelope[BalancePayload] {
 	if err != nil {
 		return ledger.ReadError[BalancePayload](time.Now(), "plan; dataset=demo", balanceFormula, err)
 	}
-	return planEnvelope(screen.Meta, balanceFormula, BalancePayload{screen.AssumptionSetID, screen.DataNote, screen.Thresholds, screen.Assets, screen.Liabilities, screen.NetWorthSeries, screen.NetWorthChange, screen.Health})
+	return BalanceSheetEnvelope(screen)
+}
+
+// BalanceSheetEnvelope wraps any BalanceSheetScreen (demo or real) into the standard Envelope.
+func BalanceSheetEnvelope(screen BalanceSheetScreen) model.Envelope[BalancePayload] {
+	data := BalancePayload{
+		AssumptionSetID:  screen.AssumptionSetID,
+		DataNote:         screen.DataNote,
+		Thresholds:       screen.Thresholds,
+		Assets:           screen.Assets,
+		Liabilities:      screen.Liabilities,
+		NetWorthSeries:   screen.NetWorthSeries,
+		NetWorthChange:   screen.NetWorthChange,
+		Health:           screen.Health,
+		CurrencyExposure: screen.CurrencyExposure,
+		WealthBridge:     screen.WealthBridge,
+	}
+	if strings.Contains(screen.Meta.DataScope, "dataset=real") {
+		state := screen.Meta.CoverageState
+		if state == "" {
+			state = model.StateComplete
+		}
+		refs := screen.Meta.SourceRefs
+		if refs == nil {
+			refs = []string{}
+		}
+		warnings := screen.Meta.Warnings
+		if warnings == nil {
+			warnings = []string{}
+		}
+		return model.Envelope[BalancePayload]{
+			RequestID: screen.Meta.RequestID,
+			State:     state,
+			Data:      &data,
+			AsOf:      screen.Meta.AsOf,
+			Timezone:  screen.Meta.Timezone,
+			DataScope: screen.Meta.DataScope,
+			Coverage:  model.Coverage{MissingRanges: []model.DateRange{}, Sources: []model.CoverageSource{}},
+			Formula:   balanceFormula,
+			Refs:      refs,
+			Warnings:  warnings,
+		}
+	}
+	return planEnvelope(screen.Meta, balanceFormula, data)
 }
 
 func (s *Service) SimulateEnvelope(goalID string, paceMinor int64, annualRate float64) model.Envelope[SimulateResult] {

@@ -68,6 +68,57 @@ export interface AchievedGoal {
   note: string;
 }
 
+export interface AssetCreateRequest {
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  name: string;
+  asset_type?: string;
+  account_id?: string;
+  asset_class: string;
+  liquidity?: string;
+  market_value_minor: number;
+  cost_minor?: number;
+  currency?: string;
+  valuation_source?: string;
+  valuation_at?: string;
+  stale_after_days?: number;
+  goal_id?: string;
+  auto_inflow_minor?: number;
+  quantity_decimal?: string;
+  note?: string;
+}
+
+export interface AssetUpdateRequest {
+  asset_id: string;
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  name?: string;
+  asset_type?: string;
+  account_id?: string;
+  asset_class?: string;
+  liquidity?: string;
+  market_value_minor?: number;
+  cost_minor?: number;
+  currency?: string;
+  valuation_source?: string;
+  valuation_at?: string;
+  stale_after_days?: number;
+  clear_stale_days?: boolean;
+  goal_id?: string;
+  clear_goal_id?: boolean;
+  auto_inflow_minor?: number;
+  clear_auto_inflow?: boolean;
+  clear_fields?: string[];
+  quantity_decimal?: string;
+  note?: string;
+}
+
 export interface AssetValuation {
   asset_id: string;
   name: string;
@@ -82,6 +133,19 @@ export interface AssetValuation {
   valuation_status: string;
   goal_id: string | null;
   auto_inflow_minor: number | null;
+  currency?: string;
+  original_value_minor?: number;
+  fx_rate_num?: number;
+  fx_rate_den?: number;
+  note?: string;
+}
+
+export interface AssetWriteResult {
+  asset: AssetValuation;
+  valuation_id?: string;
+  audit_id: string;
+  change_id: string;
+  idempotent_replay?: boolean;
 }
 
 export interface AttachRequest {
@@ -199,6 +263,8 @@ export interface BalancePayload {
   net_worth_series: NetWorthPoint[];
   net_worth_change: NetWorthChange;
   health: HealthPoint[];
+  currency_exposure?: CurrencyExposureItem[];
+  wealth_bridge?: WealthBridge;
 }
 
 export interface BalanceSheetScreen {
@@ -211,6 +277,8 @@ export interface BalanceSheetScreen {
   net_worth_series: NetWorthPoint[];
   net_worth_change: NetWorthChange;
   health: HealthPoint[];
+  currency_exposure?: CurrencyExposureItem[];
+  wealth_bridge?: WealthBridge;
 }
 
 export interface Budget {
@@ -572,6 +640,23 @@ export interface CreateVentureInput {
   status: string;
   revenue_target_minor: number | null;
   notes: string | null;
+}
+
+export interface CurrencyExposureItem {
+  currency: string;
+  asset_count: number;
+  liability_count: number;
+  original_assets_minor: number;
+  original_liabilities_minor: number;
+  cny_assets_minor: number;
+  cny_liabilities_minor: number;
+  cny_net_minor: number;
+  fx_rate_num?: number;
+  fx_rate_den?: number;
+  fx_snapshot_id?: string;
+  fx_stale?: boolean;
+  fx_missing?: boolean;
+  share_ratio?: number;
 }
 
 export interface Cuttable {
@@ -1427,6 +1512,71 @@ export interface Liability {
   installment: Installment | null;
   due_on: string | null;
   note: string;
+  currency?: string;
+  original_balance_minor?: number;
+  fx_rate_num?: number;
+  fx_rate_den?: number;
+}
+
+export interface LiabilityCreateRequest {
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  name: string;
+  type: string;
+  link_status?: string;
+  account_id?: string;
+  balance_minor?: number;
+  principal_minor?: number;
+  billed_minor?: number;
+  unbilled_minor?: number;
+  unbilled_known?: boolean;
+  short_term_minor?: number;
+  annual_rate_bps?: number;
+  apr_bps?: number;
+  annual_rate?: number;
+  apr?: number;
+  installment?: Installment;
+  currency?: string;
+  due_on?: string;
+  note?: string;
+}
+
+export interface LiabilityUpdateRequest {
+  liability_id: string;
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  name?: string;
+  type?: string;
+  link_status?: string;
+  account_id?: string;
+  balance_minor?: number;
+  principal_minor?: number;
+  billed_minor?: number;
+  unbilled_minor?: number;
+  unbilled_known?: boolean;
+  short_term_minor?: number;
+  annual_rate_bps?: number;
+  apr_bps?: number;
+  annual_rate?: number;
+  apr?: number;
+  installment?: Installment;
+  currency?: string;
+  due_on?: string;
+  clear_due_on?: boolean;
+  note?: string;
+}
+
+export interface LiabilityWriteResult {
+  liability: Liability;
+  audit_id: string;
+  change_id: string;
+  idempotent_replay?: boolean;
 }
 
 export interface LinkSubjectInput {
@@ -1594,6 +1744,7 @@ export interface NetWorthPoint {
   locked_minor: number;
   self_use_minor: number;
   flags: string[];
+  checkin_ids?: string[];
 }
 
 export interface Pace {
@@ -2094,6 +2245,40 @@ export interface UpdateVentureInput {
   notes: string | null;
 }
 
+export interface ValuationCheckinRequest {
+  asset_id: string;
+  market_value_minor: number;
+  valuation_at?: string;
+  valuation_source?: string;
+  note?: string;
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+}
+
+export interface ValuationCheckinResult {
+  asset: AssetValuation;
+  valuation_id: string;
+  audit_id?: string;
+  idempotent_replay?: boolean;
+}
+
+export interface ValuationHistoryItem {
+  valuation_id: string;
+  asset_id: string;
+  market_value_minor: number;
+  currency: string;
+  cny_equivalent_minor?: number;
+  fx_rate_num?: number;
+  fx_rate_den?: number;
+  valuation_at: string;
+  valuation_source: string;
+  note: string;
+  recorded_at: string;
+}
+
 export interface VentureLinkItem {
   link_id: string;
   subject_kind: string;
@@ -2293,6 +2478,19 @@ export interface VentureWriteResult {
   occurred_at: string;
   idempotent_replay: boolean;
   venture: VentureSnapshot;
+}
+
+export interface WealthBridge {
+  start_date?: string;
+  end_date?: string;
+  opening_minor: number;
+  savings_minor: number;
+  market_delta_minor: number;
+  depreciation_minor: number;
+  liabilities_delta_minor: number;
+  closing_minor: number;
+  delta_minor: number;
+  basis_note?: string;
 }
 
 export interface WeekPoint {
@@ -2646,9 +2844,26 @@ export const Planner = {
 } as const;
 
 export const BalanceSheet = {
-  /** RecordValuation updates one asset's latest valuation in memory and (when SQLite has that asset) persists it. */
+  /** ArchiveAsset soft-archives an active asset by setting archived_at. */
+  archiveAsset: bind<[string], AssetWriteResult>("BalanceSheet.ArchiveAsset", (assetID: string) => [assetID]),
+  /** ArchiveLiability soft-archives an active liability by setting archived_at. */
+  archiveLiability: bind<[string], LiabilityWriteResult>("BalanceSheet.ArchiveLiability", (liabilityID: string) => [liabilityID]),
+  /** CreateAsset creates a persisted asset (auto-resolving a default account if account_id is omitted). */
+  createAsset: bind<[AssetCreateRequest], AssetWriteResult>("BalanceSheet.CreateAsset", (req: AssetCreateRequest) => [req]),
+  /** CreateLiability creates a persisted liability row. */
+  createLiability: bind<[LiabilityCreateRequest], LiabilityWriteResult>("BalanceSheet.CreateLiability", (req: LiabilityCreateRequest) => [req]),
+  /** ListValuationHistory lists immutable asset_valuation_history entries (filtered by assetID when non-empty). */
+  listValuationHistory: bind<[string], ValuationHistoryItem[]>("BalanceSheet.ListValuationHistory", (assetID: string) => [assetID]),
+  /** RecordValuation updates one asset's latest valuation (in memory for demo; persisted with history + audit for real). */
   recordValuation: bind<[string, number, string, string], AssetValuation>("BalanceSheet.RecordValuation", (assetID: string, marketValueMinor: number, valuationAt: string, source: string) => [assetID, marketValueMinor, valuationAt, source]),
+  /** RecordValuationCheckin records a valuation check-in with optional note and returns the updated asset and valuation ID. */
+  recordValuationCheckin: bind<[ValuationCheckinRequest], ValuationCheckinResult>("BalanceSheet.RecordValuationCheckin", (req: ValuationCheckinRequest) => [req]),
+  /** Snapshot returns the active dataset's balance sheet (demo vector or real SQLite + FX). */
   snapshot: bind<[], BalanceSheetScreen>("BalanceSheet.Snapshot", () => []),
+  /** UpdateAsset updates an active persisted asset. */
+  updateAsset: bind<[AssetUpdateRequest], AssetWriteResult>("BalanceSheet.UpdateAsset", (req: AssetUpdateRequest) => [req]),
+  /** UpdateLiability updates an active persisted liability row. */
+  updateLiability: bind<[LiabilityUpdateRequest], LiabilityWriteResult>("BalanceSheet.UpdateLiability", (req: LiabilityUpdateRequest) => [req]),
 } as const;
 
 /** Workspace switches between persisted real data and the isolated, generated demo. */

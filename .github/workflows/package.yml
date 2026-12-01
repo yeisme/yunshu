@@ -51,11 +51,12 @@ jobs:
           artifact_dir="$RUNNER_TEMP/yunshu-macos"
           mkdir -p "$artifact_dir"
           dmg_name=$(basename "${dmgs[0]}")
-          ditto -c -k --keepParent "$bundle" "$artifact_dir/云枢.app.zip"
+          zip_name="${dmg_name%.dmg}.app.zip"
+          ditto -c -k --keepParent "$bundle" "$artifact_dir/$zip_name"
           cp "${dmgs[0]}" "$artifact_dir/$dmg_name"
           (
             cd "$artifact_dir"
-            shasum -a 256 "云枢.app.zip" "$dmg_name" > SHA256SUMS.txt
+            shasum -a 256 "$zip_name" "$dmg_name" > SHA256SUMS.txt
             shasum -a 256 -c SHA256SUMS.txt
           )
       - uses: actions/upload-artifact@v7

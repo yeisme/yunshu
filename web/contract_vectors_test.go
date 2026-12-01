@@ -30,6 +30,10 @@ func TestContractVectors(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	trend := (envelopeLedger{}).MonthlyTrend()
+	if _, err := (Workspace{}).SetDataset("demo"); err != nil {
+		t.Fatal(err)
+	}
 	sheet, err := (BalanceSheet{}).Snapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -51,9 +55,11 @@ func TestContractVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	_, negativePaceErr := (Planner{}).Simulate("goal_trip", -1, 0)
-	trend := (envelopeLedger{}).MonthlyTrend()
 	goals := (envelopePlanner{}).Goals()
 	balance := (envelopeBalanceSheet{}).Snapshot()
+	if _, err := (Workspace{}).SetDataset("real"); err != nil {
+		t.Fatal(err)
+	}
 	staleAsset := false
 	for _, asset := range balance.Data.Assets {
 		if asset.AssetID == "ast_a7" && asset.ValuationStatus == "stale" {
