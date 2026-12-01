@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { AlertCircle, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
+import { AlertCircle, ArrowRightLeft, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { FxSnapshotDialog } from "@/components/yunshu/FxSnapshotDialog";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
@@ -22,6 +23,7 @@ import {
 import { TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
+  FX,
   Ledger,
   LedgerEnvelope,
   Planner,
@@ -29,6 +31,7 @@ import {
   type Coverage,
   type DailyPoint,
   type EntryRow,
+  type EnvelopeFXConversionReport,
   type EnvelopeLedgerTodayPayload,
   type LedgerTodayPayload,
   type ReviewPayload,
@@ -37,6 +40,7 @@ import { useGo, useWorkspace } from "@/lib/go";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
 import { money, moneyCompact, mmdd, timeHM } from "@/lib/format";
+import { extractMissingCurrencyPairs, formatFxWarning, isTodayCurrencyMixed } from "@/lib/fx";
 import { deriveTodayOnboarding } from "@/lib/onboarding";
 import { formatDailyAmount, formatKpiAmount, isBusinessDateCovered } from "@/lib/today-zero";
 import { paceVerdict, pendingSummary, type PaceTone, type PaceVerdict } from "@/lib/today-pace";
@@ -125,6 +129,189 @@ function CoverageSummaryBanner({
         导入账单
       </Button>
     </div>
+  );
+}
+
+/** 多币种账本触发 YUNSHU_CURRENCY_MIXED 时的折算卡片：不隐式折算原表，显式调用 FX.convertCurrentMonth("CNY") 展示折算结果与缺失汇率指引。 */
+function MultiCurrencyTodayCard({
+  envelope,
+  loading,
+  error,
+  onRetry,
+  onOpenRecordDialog,
+}: {
+  envelope: EnvelopeFXConversionReport | null;
+  loading: boolean;
+  error: Error | null;
+  onRetry: () => void;
+  onOpenRecordDialog: (baseCurrency?: string, quoteCurrency?: string) => void;
+}) {
+  const report = envelope?.data ?? null;
+  const missingPairs = useMemo(() => extractMissingCurrencyPairs(report), [report]);
+  const primaryMissing = missingPairs[0];
+  const reportingCurrency = report?.reporting_currency || "CNY";
+  const statusLabel =
+    report?.state === "complete"
+      ? "已全部折算"
+      : report?.state === "partial"
+        ? "部分未折算"
+        : report?.state === "error"
+          ? "待补充汇率"
+          : "多币种折算";
+
+  return (
+    <section
+      id="today-coverage-summary"
+      aria-label="本月多币种参考折算"
+      data-testid="today-fx-conversion-card"
+      className="flex flex-col gap-3 rounded-xl border border-border bg-muted/20 p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="inline-flex items-center gap-1.5 text-sm font-semibold text-foreground">
+              <ArrowRightLeft className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+              本月账目含多种币种 · 已切换为参考折算视图
+            </span>
+            {report && (
+              <span
+                className={cn(
+                  "inline-flex items-center rounded-full border px-2 py-0.5 text-[11px] font-medium",
+                  report.state === "complete"
+                    ? "border-positive/35 bg-positive-bg text-positive"
+                    : "border-warning/40 bg-warning-bg text-warning",
+                )}
+              >
+                {statusLabel}
+              </span>
+            )}
+          </div>
+          <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+            原账目币种与原始金额保持不变；以下仅按已确认汇率快照折算为 {reportingCurrency} 展示。
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="max-md:h-10"
+            onClick={onRetry}
+            data-testid="today-fx-retry-btn"
+          >
+            <RefreshCw className="size-3.5" aria-hidden="true" />
+            刷新折算
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            className="max-md:h-10"
+            onClick={() => onOpenRecordDialog(primaryMissing?.baseCurrency ?? "USD", primaryMissing?.quoteCurrency ?? reportingCurrency)}
+            data-testid="today-fx-record-btn"
+          >
+            <Plus className="size-3.5" aria-hidden="true" />
+            {primaryMissing ? `补充 ${primaryMissing.baseCurrency}→${primaryMissing.quoteCurrency} 汇率` : "录入汇率快照"}
+          </Button>
+        </div>
+      </div>
+
+      {loading && !report ? (
+        <div className="flex flex-col gap-2" aria-busy="true">
+          <Skeleton className="h-9 w-48" />
+          <Skeleton className="h-14 w-full" />
+        </div>
+      ) : error ? (
+        <div role="alert" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative">
+          <span>{formatUserError(error, "执行多币种汇率折算").inlineText}</span>
+        </div>
+      ) : report ? (
+        <>
+          <div className="flex flex-wrap items-baseline justify-between gap-3 border-y border-border py-3">
+            <div>
+              <p className="text-xs text-muted-foreground">
+                {report.total_minor != null
+                  ? `本月已确认净支出（折算为 ${reportingCurrency}）`
+                  : `本月折算总额暂不合计（存在未折算外币）`}
+              </p>
+              <p className="num mt-1 text-2xl font-semibold tracking-tight text-foreground" data-testid="today-fx-total">
+                {report.total_minor != null ? (
+                  <MoneyCell minor={report.total_minor} currency={reportingCurrency} />
+                ) : (
+                  "—"
+                )}
+              </p>
+            </div>
+            <div className="num text-right text-xs text-muted-foreground">
+              <p>
+                已折算 {report.converted_count} 笔
+                {report.unconverted_count > 0 ? ` · 未折算 ${report.unconverted_count} 笔` : ""}
+              </p>
+              <p className="mt-0.5">
+                折算基准 {mmdd(report.conversion_as_of)} {timeHM(report.conversion_as_of)}
+              </p>
+            </div>
+          </div>
+
+          {report.warnings.length > 0 && (
+            <ul className="flex flex-col gap-1.5 rounded-lg border border-warning/35 bg-warning-bg px-3 py-2 text-xs text-warning" data-testid="today-fx-warnings">
+              {report.warnings.map((w) => (
+                <li key={w} className="flex items-start gap-1.5">
+                  <AlertCircle className="mt-0.5 size-3.5 shrink-0" aria-hidden="true" />
+                  <span>{formatFxWarning(w)}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+
+          {report.items.length > 0 && (
+            <div className="max-h-52 overflow-y-auto rounded-lg border border-border bg-background/60">
+              <ul className="divide-y divide-border text-xs" data-testid="today-fx-items">
+                {report.items.map((item, idx) => (
+                  <li key={`${item.ref ?? "fx"}-${idx}`} className="flex flex-wrap items-center justify-between gap-2 px-3 py-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <span className="num font-medium text-foreground">
+                          <MoneyCell minor={item.source_minor} currency={item.source_currency} />
+                        </span>
+                        <span className="text-muted-foreground">→</span>
+                        {item.converted && item.target_minor != null ? (
+                          <span className="num font-medium text-foreground">
+                            <MoneyCell minor={item.target_minor} currency={item.target_currency} />
+                          </span>
+                        ) : (
+                          <span className="text-warning">
+                            {item.warning ? formatFxWarning(item.warning) : "未折算"}
+                          </span>
+                        )}
+                      </div>
+                      {(item.ref || item.snapshot_id || item.rate_ref) && (
+                        <p className="num mt-0.5 truncate text-[11px] text-muted-foreground">
+                          {[item.ref, item.rate_ref, item.snapshot_id].filter(Boolean).join(" · ")}
+                        </p>
+                      )}
+                    </div>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground">
+            <span className="num truncate">
+              {report.refs.length > 0 ? `引用快照：${report.refs.join(" · ")}` : "尚未引用外部汇率快照"}
+            </span>
+            <a
+              href="#/settings"
+              className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              前往设置管理快照
+              <ChevronRight className="size-3" aria-hidden="true" />
+            </a>
+          </div>
+        </>
+      ) : null}
+    </section>
   );
 }
 
@@ -935,6 +1122,12 @@ export default function TodayPage() {
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const brief = useGo(() => Workspace.personalBrief().catch(() => null), [version]);
   const [createOpen, setCreateOpen] = useState(false);
+  const [fxDialogOpen, setFxDialogOpen] = useState(false);
+  const [fxDialogPair, setFxDialogPair] = useState<{ base: string; quote: string }>({ base: "USD", quote: "CNY" });
+  const [fxReloadTick, setFxReloadTick] = useState(0);
+  const [fxReport, setFxReport] = useState<EnvelopeFXConversionReport | null>(null);
+  const [fxLoading, setFxLoading] = useState(false);
+  const [fxError, setFxError] = useState<Error | null>(null);
 
   useEffect(() => {
     if (sessionStorage.getItem("yunshu.openCreate") === "1") {
@@ -981,10 +1174,38 @@ export default function TodayPage() {
   const screen = today.data;
   const data = screen?.data ?? null;
   const state = stateFrom(screen, today.error);
+  const isCurrencyMixed = isTodayCurrencyMixed(screen, today.error);
   const asOf = screen?.as_of;
   const missingRanges = screen?.coverage.missing_ranges ?? [];
   const error = screen?.error?.message ?? today.error?.message ?? null;
   const coverage = screen?.coverage ?? { covered_days: 0, missing_ranges: [], sources: [] };
+
+  useEffect(() => {
+    if (!isCurrencyMixed) {
+      setFxReport(null);
+      setFxError(null);
+      setFxLoading(false);
+      return;
+    }
+    let alive = true;
+    setFxLoading(true);
+    setFxError(null);
+    FX.convertCurrentMonth("CNY").then(
+      (env) => {
+        if (!alive) return;
+        setFxReport(env);
+        setFxLoading(false);
+      },
+      (err: unknown) => {
+        if (!alive) return;
+        setFxError(err instanceof Error ? err : new Error(String(err)));
+        setFxLoading(false);
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [isCurrencyMixed, version, fxReloadTick]);
   const reducedMotion = usePrefersReducedMotion();
   const allEntries = useMergedEntryRows(entries.data?.rows ?? [], info?.dataset);
   const previewCreated = usePreviewCreatedEntries(info?.dataset);
@@ -1155,6 +1376,20 @@ export default function TodayPage() {
             entries.reload();
           }}
         />
+      ) : isCurrencyMixed ? (
+        <MultiCurrencyTodayCard
+          envelope={fxReport}
+          loading={fxLoading}
+          error={fxError}
+          onRetry={() => {
+            today.reload();
+            setFxReloadTick((n) => n + 1);
+          }}
+          onOpenRecordDialog={(base = "USD", quote = "CNY") => {
+            setFxDialogPair({ base, quote });
+            setFxDialogOpen(true);
+          }}
+        />
       ) : (
         <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
       )}
@@ -1275,6 +1510,18 @@ export default function TodayPage() {
       >
         {detail?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
       </ChartDetailSheet>
+      <FxSnapshotDialog
+        open={fxDialogOpen}
+        onClose={() => setFxDialogOpen(false)}
+        initialBaseCurrency={fxDialogPair.base}
+        initialQuoteCurrency={fxDialogPair.quote}
+        onSuccess={(_res, summary) => {
+          setCreateFeedback(summary);
+          today.reload();
+          entries.reload();
+          setFxReloadTick((n) => n + 1);
+        }}
+      />
     </div>
   );
 }
