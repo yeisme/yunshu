@@ -1,12 +1,24 @@
 import { useSyncExternalStore } from "react";
 import {
+  FX,
   Ledger,
+  type AccountSnapshot,
   type EntryRow,
+  type EntrySettlement,
+  type EntrySettlementInput,
+  type EntrySettlementWriteRequest,
+  type EntrySettlementWriteResult,
   type EntrySnapshot,
+  type FXRateSnapshot,
   type WriteRequest,
   type WriteResult,
 } from "@/mygo";
 import { isPreview } from "@/lib/mygo-preview";
+import {
+  computeEffectiveRational,
+  convertMinorBigInt,
+  formatMinorDecimal,
+} from "@/lib/fx";
 import { ICONS } from "@/lib/icons";
 import {
   resolveManagedCategoryName,
@@ -87,8 +99,15 @@ export function resolveAccountIdFromName(accountName: string): string {
   return KNOWN_ACCOUNTS_BY_NAME[trimmed] ?? "";
 }
 
-export function resolveAccountNameFromId(accountId: string, options: AccountOption[]): string {
-  if (!accountId) return "手工记账账户 (CNY)";
+export function resolveAccountNameFromId(
+  accountId: string,
+  options: AccountOption[],
+  accounts?: AccountSnapshot[],
+  currency = "CNY",
+): string {
+  if (!accountId) return `手工记账账户 (${(currency || "CNY").toUpperCase()})`;
+  const fromAccounts = accounts?.find((a) => a.account_id === accountId)?.name;
+  if (fromAccounts) return fromAccounts;
   return options.find((o) => o.id === accountId)?.name ?? accountId;
 }
 
@@ -197,15 +216,10 @@ export function formatMinorPlain(minor: number): string {
   return `${yuanInt.toString()}.${fen.toString().padStart(2, "0")}`;
 }
 
-/** 整数分 → 适合输入框显示的千分位元字符串（纯 BigInt 整数运算，无浮点）。 */
-export function formatMinorForInput(minor: number): string {
+/** 整数最小单位 → 适合输入框显示的千分位字符串（纯 BigInt 整数运算，无浮点）。 */
+export function formatMinorForInput(minor: number, currency = "CNY"): string {
   const safe = Number.isFinite(minor) ? Math.trunc(minor) : 0;
-  const bi = BigInt(safe);
-  const abs = bi < 0n ? -bi : bi;
-  const yuanInt = abs / 100n;
-  const fen = abs % 100n;
-  const intFormatted = yuanInt.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
-  return `${intFormatted}.${fen.toString().padStart(2, "0")}`;
+  return formatMinorDecimal(safe, currency, true);
 }
 
 /** 输入时即时千分位格式化（保留用户输入中的小数点与尾部数字，不破坏正常输入）。 */
@@ -227,7 +241,9 @@ export function formatYuanTyping(raw: string): string {
 }
 
 /** 生成 16–200 可见 ASCII 字符的幂等键（符合 spec/BACKEND-V18.md §4.3）。 */
-export function generateIdempotencyKey(action: "create" | "edit" | "void" | "confirm" | "batch_cat" | "batch_void"): string {
+export function generateIdempotencyKey(
+  action: "create" | "edit" | "void" | "confirm" | "batch_cat" | "batch_void" | "settle",
+): string {
   const ts = Date.now().toString(36);
   let rand = "";
   if (typeof crypto !== "undefined" && typeof crypto.getRandomValues === "function") {
@@ -344,6 +360,7 @@ interface PreviewBucket {
   created: EntryRow[];
   overrides: Record<string, EntryRow>;
   meta: Record<string, EntryNoteMeta>;
+  settlements: Record<string, EntrySettlement[]>;
   idempotency: Record<string, { fingerprint: string; result: unknown }>;
   auditSeq: number;
   lastEventHash: string;
@@ -354,6 +371,7 @@ function emptyBucket(): PreviewBucket {
     created: [],
     overrides: {},
     meta: {},
+    settlements: {},
     idempotency: {},
     auditSeq: 0,
     lastEventHash: "",
@@ -464,6 +482,14 @@ function buildSnapshot(row: EntryRow, meta: EntryNoteMeta | undefined, nowIso: s
     revision: row.revision,
     source_refs: [sourceId],
     updated_at: nowIso,
+    ...(row.settlement_currency ? { settlement_currency: row.settlement_currency } : {}),
+    ...(row.settlement_amount_minor != null ? { settlement_amount_minor: row.settlement_amount_minor } : {}),
+    ...(row.settlement_mode ? { settlement_mode: row.settlement_mode } : {}),
+    ...(row.settlement_date ? { settlement_date: row.settlement_date } : {}),
+    ...(row.effective_rate_num != null ? { effective_rate_num: row.effective_rate_num } : {}),
+    ...(row.effective_rate_den != null ? { effective_rate_den: row.effective_rate_den } : {}),
+    ...(row.fx_snapshot_id ? { fx_snapshot_id: row.fx_snapshot_id } : {}),
+    ...(row.settlement_rate_ref ? { settlement_rate_ref: row.settlement_rate_ref } : {}),
   };
 }
 
@@ -508,8 +534,158 @@ function nextPreviewWriteResult(
 export interface WriteCallContext {
   dataset: string | undefined;
   accountOptions?: AccountOption[];
+  accounts?: AccountSnapshot[];
   currentRow?: EntryRow;
   allRows?: EntryRow[];
+}
+
+async function applyPreviewSettlementToBucket(
+  bucket: PreviewBucket,
+  dataset: string | undefined,
+  entryId: string,
+  entryAmountMinor: number,
+  entryCurrency: string,
+  entryBusinessDate: string,
+  input: EntrySettlementInput,
+  nowIso: string,
+): Promise<{ settlement: EntrySettlement; snapshot?: FXRateSnapshot; rowFields: Partial<EntryRow> }> {
+  const mode = (input.settlement_mode || "").trim().toLowerCase();
+  if (mode !== "actual_billed" && mode !== "fx_snapshot") {
+    throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 settlement_mode "${input.settlement_mode}"`);
+  }
+  const settlementCurrency = (input.settlement_currency || "CNY").trim().toUpperCase() || "CNY";
+  const settlementDate = (input.settlement_date || "").trim() || entryBusinessDate;
+  const lookupDate = (input.business_date || "").trim() || settlementDate;
+  const settlementId = `stl_ui_${Date.now().toString(36)}_${(bucket.auditSeq + 1).toString(36)}`;
+  const auditId = `aud_stl_${(bucket.auditSeq + 1).toString().padStart(4, "0")}`;
+
+  let settledAmount = 0;
+  let effNum = 1;
+  let effDen = 1;
+  let fxSnapshotId: string | undefined;
+  let rateRef = input.rate_ref?.trim() || undefined;
+  let createdSnap: FXRateSnapshot | undefined;
+
+  if (mode === "actual_billed") {
+    const amt = Number(input.settlement_amount_minor);
+    if (!Number.isSafeInteger(amt) || amt <= 0) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: actual_billed 模式必须提供正整数 settlement_amount_minor");
+    }
+    const rat = computeEffectiveRational(entryAmountMinor, entryCurrency, amt, settlementCurrency);
+    if (!rat) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: 无法计算有效汇率");
+    }
+    settledAmount = amt;
+    effNum = rat.rateNum;
+    effDen = rat.rateDen;
+    rateRef = rateRef ?? "银行入账实付";
+  } else {
+    if (entryCurrency === settlementCurrency) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: fx_snapshot 模式要求结算币种与原账目币种不同");
+    }
+    let snapMatch: FXRateSnapshot | undefined;
+    if (input.fx_snapshot_id) {
+      const list = await FX.listSnapshots(entryCurrency, settlementCurrency);
+      snapMatch = list.find((s) => s.snapshot_id === input.fx_snapshot_id);
+      if (!snapMatch) {
+        const dr = await FX.lookupDateRate(entryCurrency, settlementCurrency, lookupDate);
+        if (dr.snapshot?.snapshot_id === input.fx_snapshot_id) {
+          snapMatch = dr.snapshot;
+        }
+      }
+      if (!snapMatch) {
+        throw new Error(`YUNSHU_NOT_FOUND: 找不到汇率快照 ${input.fx_snapshot_id}`);
+      }
+    } else if (input.rate_num && input.rate_den) {
+      if (!Number.isSafeInteger(input.rate_num) || !Number.isSafeInteger(input.rate_den) || input.rate_num <= 0 || input.rate_den <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: rate_num 与 rate_den 必须同为正整数");
+      }
+      if (!rateRef) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 内联汇率快照必须提供 rate_ref");
+      }
+      if (dataset === "real") {
+        const fxRes = await FX.recordSnapshot({
+          idempotency_key: generateIdempotencyKey("settle"),
+          base_currency: entryCurrency,
+          quote_currency: settlementCurrency,
+          rate_num: input.rate_num,
+          rate_den: input.rate_den,
+          rate_ref: rateRef,
+          rate_timestamp: input.rate_timestamp?.trim() || `${lookupDate}T12:00:00+08:00`,
+          stale_after_seconds: input.stale_after_seconds && input.stale_after_seconds > 0 ? input.stale_after_seconds : 86400,
+        });
+        snapMatch = fxRes.snapshot;
+        createdSnap = fxRes.snapshot;
+      } else {
+        snapMatch = {
+          snapshot_id: `fx_ui_${Date.now().toString(36)}`,
+          base_currency: entryCurrency,
+          quote_currency: settlementCurrency,
+          rate_num: input.rate_num,
+          rate_den: input.rate_den,
+          rate_ref: rateRef,
+          rate_timestamp: input.rate_timestamp?.trim() || `${lookupDate}T12:00:00+08:00`,
+          stale_after_seconds: input.stale_after_seconds && input.stale_after_seconds > 0 ? input.stale_after_seconds : 86400,
+          rounding_mode: "half_away_from_zero",
+          confirmed_by: "preview-user",
+          audit_id: auditId,
+          created_at: nowIso,
+        };
+        createdSnap = snapMatch;
+      }
+    } else {
+      const dr = await FX.lookupDateRate(entryCurrency, settlementCurrency, lookupDate);
+      if (!dr.found || dr.stale || !dr.snapshot) {
+        throw new Error(`YUNSHU_NOT_FOUND: ${dr.warning ?? `fx_missing:${entryCurrency}/${settlementCurrency}`}`);
+      }
+      snapMatch = dr.snapshot;
+    }
+
+    const converted = convertMinorBigInt(entryAmountMinor, entryCurrency, settlementCurrency, snapMatch.rate_num, snapMatch.rate_den);
+    if (converted == null || converted <= 0) {
+      throw new Error("YUNSHU_AMOUNT_OVERFLOW: 折算金额无效或溢出");
+    }
+    settledAmount = converted;
+    effNum = snapMatch.rate_num;
+    effDen = snapMatch.rate_den;
+    fxSnapshotId = snapMatch.snapshot_id;
+    rateRef = rateRef ?? snapMatch.rate_ref;
+  }
+
+  const prevList = bucket.settlements[entryId] ?? [];
+  const supersededList = prevList.map((item) =>
+    item.settlement_currency === settlementCurrency && !item.superseded_at
+      ? { ...item, superseded_at: nowIso, superseded_by: settlementId }
+      : item,
+  );
+  const settlement: EntrySettlement = {
+    settlement_id: settlementId,
+    entry_id: entryId,
+    settlement_currency: settlementCurrency,
+    settlement_amount_minor: settledAmount,
+    settlement_mode: mode,
+    settlement_date: settlementDate,
+    ...(fxSnapshotId ? { fx_snapshot_id: fxSnapshotId } : {}),
+    effective_rate_num: effNum,
+    effective_rate_den: effDen,
+    ...(rateRef ? { rate_ref: rateRef } : {}),
+    ...(input.source_ref ? { source_ref: input.source_ref } : {}),
+    audit_id: auditId,
+    created_at: nowIso,
+  };
+  bucket.settlements[entryId] = [settlement, ...supersededList];
+
+  const rowFields: Partial<EntryRow> = {
+    settlement_currency: settlement.settlement_currency,
+    settlement_amount_minor: settlement.settlement_amount_minor,
+    settlement_mode: settlement.settlement_mode,
+    settlement_date: settlement.settlement_date,
+    effective_rate_num: settlement.effective_rate_num,
+    effective_rate_den: settlement.effective_rate_den,
+    ...(settlement.fx_snapshot_id ? { fx_snapshot_id: settlement.fx_snapshot_id } : {}),
+    ...(settlement.rate_ref ? { settlement_rate_ref: settlement.rate_ref } : {}),
+  };
+  return { settlement, ...(createdSnap ? { snapshot: createdSnap } : {}), rowFields };
 }
 
 export async function createEntry(req: WriteRequest, ctx: WriteCallContext): Promise<WriteResult> {
@@ -540,8 +716,24 @@ export async function createEntry(req: WriteRequest, ctx: WriteCallContext): Pro
   const occurredAt = req.occurred_at && req.occurred_at.includes("T") ? req.occurred_at : `${businessDate}T12:00:00+08:00`;
   const entryId = `led_ui_${Date.now().toString(36)}_${(bucket.auditSeq + 1).toString(36)}`;
   const direction = req.direction || (req.is_refund ? "refund" : "expense");
-  const accountName = resolveAccountNameFromId(req.account_id ?? "", ctx.accountOptions ?? []);
+  const currency = (req.currency || "CNY").toUpperCase();
+  const accountName = resolveAccountNameFromId(req.account_id ?? "", ctx.accountOptions ?? [], ctx.accounts, currency);
   const categoryId = req.category_id && req.category_id.trim() ? req.category_id.trim() : null;
+
+  let settlementRowFields: Partial<EntryRow> = {};
+  if (req.settlement) {
+    const applied = await applyPreviewSettlementToBucket(
+      bucket,
+      ctx.dataset,
+      entryId,
+      req.amount_minor,
+      currency,
+      businessDate,
+      req.settlement,
+      nowIso,
+    );
+    settlementRowFields = applied.rowFields;
+  }
 
   const newRow: EntryRow = {
     entry_id: entryId,
@@ -552,12 +744,13 @@ export async function createEntry(req: WriteRequest, ctx: WriteCallContext): Pro
     category_name: categoryNameById(categoryId),
     account_name: accountName,
     amount_minor: req.amount_minor,
-    currency: (req.currency || "CNY").toUpperCase(),
+    currency,
     direction,
     status: "pending",
     pending_reason: req.pending_reason || "missing_evidence",
     source_ref_count: 1 + (req.evidence_refs?.length ?? 0),
     revision: 1,
+    ...settlementRowFields,
   };
 
   const meta: EntryNoteMeta = {
@@ -623,7 +816,7 @@ export async function updateEntry(entryId: string, req: WriteRequest, ctx: Write
     : baseRow.occurred_at;
   const nextAccountName =
     req.account_id !== undefined && req.account_id !== ""
-      ? resolveAccountNameFromId(req.account_id, ctx.accountOptions ?? [])
+      ? resolveAccountNameFromId(req.account_id, ctx.accountOptions ?? [], ctx.accounts)
       : baseRow.account_name;
 
   const updatedRow: EntryRow = {
@@ -773,4 +966,91 @@ export async function confirmEntries(
   bucket.idempotency[`confirm:${key}`] = { fingerprint: fp, result: results };
   emitPreviewChange();
   return results;
+}
+
+export async function listEntrySettlements(
+  entryId: string,
+  dataset: string | undefined,
+): Promise<EntrySettlement[]> {
+  if (!isPreview()) {
+    return Ledger.listEntrySettlements(entryId);
+  }
+  const bucket = previewBuckets[toDatasetKey(dataset)];
+  const local = bucket.settlements[entryId];
+  if (local && local.length > 0) {
+    return local.map((item) => ({ ...item }));
+  }
+  return Ledger.listEntrySettlements(entryId).catch(() => []);
+}
+
+export async function recordEntrySettlement(
+  entryId: string,
+  req: EntrySettlementWriteRequest,
+  ctx: WriteCallContext,
+): Promise<EntrySettlementWriteResult> {
+  if (!isPreview()) {
+    return Ledger.recordEntrySettlement(entryId, req);
+  }
+  if (toDatasetKey(ctx.dataset) === "demo") {
+    throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再录入人民币结算");
+  }
+  const bucket = previewBuckets[toDatasetKey(ctx.dataset)];
+  const key = (req.idempotency_key || "").trim();
+  if (!key) throw new Error("YUNSHU_INVALID_ARGUMENT: 写操作必须提供 idempotency_key");
+
+  const fp = simpleHexHash(JSON.stringify({ op: "settle", entryId, req: { ...req, idempotency_key: "" } }));
+  const hit = bucket.idempotency[`settle:${key}`];
+  if (hit) {
+    if (hit.fingerprint !== fp) {
+      throw new Error("YUNSHU_IDEMPOTENCY_CONFLICT: 相同 idempotency_key 已被用于另一笔不同请求");
+    }
+    return { ...(hit.result as EntrySettlementWriteResult), idempotent_replay: true };
+  }
+
+  const baseRow =
+    bucket.overrides[entryId] ??
+    bucket.created.find((r) => r.entry_id === entryId) ??
+    ctx.allRows?.find((r) => r.entry_id === entryId) ??
+    ctx.currentRow;
+  if (!baseRow) throw new Error(`YUNSHU_NOT_FOUND: 找不到账目 ${entryId}`);
+  if (baseRow.status === "voided") throw new Error("YUNSHU_INVALID_ARGUMENT: 已作废账目不能登记结算");
+
+  const nowIso = new Date().toISOString();
+  const prevMeta = bucket.meta[entryId] ?? { note: null, voided_at: null, void_reason: null };
+  const beforeSnap = buildSnapshot(baseRow, prevMeta, nowIso);
+  const applied = await applyPreviewSettlementToBucket(
+    bucket,
+    ctx.dataset,
+    entryId,
+    baseRow.amount_minor,
+    baseRow.currency,
+    baseRow.business_date,
+    req,
+    nowIso,
+  );
+  const updatedRow: EntryRow = {
+    ...baseRow,
+    ...applied.rowFields,
+  };
+  bucket.overrides[entryId] = updatedRow;
+  const afterSnap = buildSnapshot(updatedRow, prevMeta, nowIso);
+  const writeRes = nextPreviewWriteResult(bucket, "entry.settlement_record", beforeSnap, afterSnap, nowIso);
+  const result: EntrySettlementWriteResult = {
+    settlement_id: applied.settlement.settlement_id,
+    entry_id: entryId,
+    audit_id: writeRes.audit_id,
+    before_hash: writeRes.before_hash,
+    after_hash: writeRes.after_hash,
+    prev_event_hash: writeRes.prev_event_hash,
+    event_hash: writeRes.event_hash,
+    change_id: writeRes.change_id,
+    change_seq: writeRes.change_seq,
+    occurred_at: nowIso,
+    idempotent_replay: false,
+    settlement: applied.settlement,
+    ...(applied.snapshot ? { snapshot: applied.snapshot } : {}),
+  };
+  bucket.idempotency[`settle:${key}`] = { fingerprint: fp, result };
+  emitPreviewChange();
+  return result;
 }

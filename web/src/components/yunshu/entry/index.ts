@@ -1,6 +1,7 @@
 export { EntryFormDialog, type EntryFormDialogProps } from "./EntryFormDialog";
 export { EntryFormSheet, type EntryFormSheetProps } from "./EntryFormSheet";
 export { EntryDetailDrawer, type EntryDetailDrawerProps } from "./EntryDetailDrawer";
+export { EntrySettlementDialog, type EntrySettlementDialogProps } from "./EntrySettlementDialog";
 export { EntryVoidDialog, type EntryVoidDialogProps } from "./EntryVoidDialog";
 export { EntryLedgerTable, type EntryLedgerTableProps } from "./EntryLedgerTable";
 export { PendingBatchBar, type PendingBatchBarProps } from "./PendingBatchBar";
@@ -17,8 +18,10 @@ export {
   formatYuanTyping,
   generateIdempotencyKey,
   getPreviewEntryMeta,
+  listEntrySettlements,
   parseEntryApiError,
   parseYuanToMinor,
+  recordEntrySettlement,
   todayInShanghai,
   updateEntry,
   useMergedEntryRows,
