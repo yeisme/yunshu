@@ -827,3 +827,90 @@ func TestEnsureWorkflowSchemaAfterInPlaceRestoreOfV6Backup(t *testing.T) {
 	assertV7Objects(t, s)
 	t.Log("RESTORE_V6_IN_PLACE_OK probe_fallback_tables=5 remigrated=7")
 }
+
+func assertV14Objects(t *testing.T, s *Store) {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='planning_baseline'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("v14 planning_baseline: count=%d err=%v", n, err)
+	}
+}
+
+func TestMigrateFreshDatabaseInstallsV14(t *testing.T) {
+	s := testStore(t)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("schema_version=%d err=%v, want %d", v, err, schemaVersion)
+	}
+	assertV7Objects(t, s)
+	assertV8Objects(t, s)
+	assertV9Objects(t, s)
+	assertV10Objects(t, s)
+	assertV11Objects(t, s)
+	assertV12Objects(t, s)
+	assertV13Objects(t, s)
+	assertV14Objects(t, s)
+}
+
+func TestMigrateV13ToV14InstallsPlanningBaselineAndChecks(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v13 (v1->2->...->13 = 12 steps).
+	for range 12 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 13 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='planning_baseline'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v14 migration changed ledger rows")
+	}
+	assertV14Objects(t, s)
+	assertFKClean(t, s.db)
+
+	// Verify planning_baseline CHECK constraints.
+	if _, err := s.db.Exec(`INSERT INTO planning_baseline(baseline_id,monthly_income_minor,monthly_expense_minor,monthly_debt_service_minor,currency,note,updated_at) VALUES('other',100,0,0,'CNY','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected baseline_id != 'default' CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO planning_baseline(baseline_id,monthly_income_minor,monthly_expense_minor,monthly_debt_service_minor,currency,note,updated_at) VALUES('default',-1,0,0,'CNY','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected negative monthly_income_minor CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO planning_baseline(baseline_id,monthly_income_minor,monthly_expense_minor,monthly_debt_service_minor,currency,note,updated_at) VALUES('default',100,-1,0,'CNY','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected negative monthly_expense_minor CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO planning_baseline(baseline_id,monthly_income_minor,monthly_expense_minor,monthly_debt_service_minor,currency,note,updated_at) VALUES('default',100,0,-1,'CNY','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected negative monthly_debt_service_minor CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO planning_baseline(baseline_id,monthly_income_minor,monthly_expense_minor,monthly_debt_service_minor,currency,note,updated_at) VALUES('default',100,0,0,'CN','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected invalid currency length CHECK failure")
+	}
+	execSQL(t, s.db, `INSERT INTO planning_baseline(baseline_id,monthly_income_minor,monthly_expense_minor,monthly_debt_service_minor,currency,note,updated_at) VALUES('default',2000000,800000,100000,'CNY','ok','2026-11-21T15:00:00+08:00')`)
+	checkCount(t, s, `SELECT count(*) FROM planning_baseline WHERE baseline_id='default' AND monthly_income_minor=2000000`, 1)
+
+	// Verify Entry AttachmentCount ignores removed links.
+	execSQL(t, s.db, `INSERT INTO attachment_blob(blob_id,sha256,mime_type,ext,byte_size,exif_stripped,rel_path,created_at) VALUES('blb_att_cnt1','00112233','image/jpeg','jpg',123,1,'sha256/00/00112233.jpg','2026-11-21T15:00:00+08:00')`)
+	execSQL(t, s.db, `INSERT INTO attachment_blob(blob_id,sha256,mime_type,ext,byte_size,exif_stripped,rel_path,created_at) VALUES('blb_att_cnt2','00112244','image/jpeg','jpg',123,1,'sha256/00/00112244.jpg','2026-11-21T15:00:00+08:00')`)
+	execSQL(t, s.db, `INSERT INTO attachment_link(link_id,blob_id,entity_type,entity_id,role,created_at,removed_at) VALUES('att_cnt1','blb_att_cnt1','entry','led_v1','receipt','2026-11-21T15:00:00+08:00',NULL)`)
+	execSQL(t, s.db, `INSERT INTO attachment_link(link_id,blob_id,entity_type,entity_id,role,created_at,removed_at) VALUES('att_cnt2','blb_att_cnt2','entry','led_v1','receipt','2026-11-21T15:00:00+08:00','2026-11-21T16:00:00+08:00')`)
+	entries, err := s.Entries()
+	if err != nil || len(entries) != 1 || entries[0].AttachmentCount != 1 {
+		t.Fatalf("entries attachment_count=%+v err=%v", entries, err)
+	}
+}

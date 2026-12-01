@@ -3,15 +3,19 @@ import {
   ArrowRight,
   Briefcase,
   Compass,
+  CreditCard,
   Database,
   Eye,
   FileUp,
   History,
+  ImagePlus,
   Keyboard,
   Landmark,
   Palette,
+  Paperclip,
   Plus,
   Repeat,
+  Scale,
   SlidersHorizontal,
   Tag,
   Target,
@@ -19,17 +23,36 @@ import {
 } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
+  Attachments,
+  BalanceSheet,
   Goals,
   Importer,
   Ledger,
   Planner,
   Ventures as VenturesApi,
+  type AssetValuation,
+  type EntityAttachmentSummary,
   type EntityMemo,
   type EntryRow,
   type Goal,
   type GoalSnapshot,
+  type Liability,
   type QuickCaptureDraft,
 } from "@/mygo";
+import {
+  ASSET_CLASS_LABEL,
+  LIABILITY_TYPE_LABEL,
+  LINK_STATUS_LABEL,
+  VALUATION_SOURCE_LABEL,
+} from "@/components/yunshu/balance/balance-service";
+import {
+  loadGoalVision,
+  readCachedRealGoalVision,
+  rehydrateRealGoalVision,
+  resolveGoalCover,
+  subscribeGoalVision,
+  type GoalVision,
+} from "@/lib/goal-vision-presets";
 import { goalStatusLabel } from "@/components/yunshu/goal";
 import { money } from "@/lib/format";
 import { searchEntityMemos } from "@/components/yunshu/evidence";
@@ -61,13 +84,17 @@ import {
   EVENT_OPEN_QUICK_ENTRY,
   EVENT_OPEN_SHORTCUTS,
   EVENT_TOGGLE_PRIVACY,
+  readClipboardImageFile,
+  triggerPasteQuickEntry,
 } from "@/lib/shortcuts";
 import {
   buildAccountSearchItems,
+  buildAssetSearchItems,
   buildCategorySearchItems,
   buildCommandSearchItems,
   buildEntrySearchItems,
   buildGoalSearchItems,
+  buildLiabilitySearchItems,
   buildPageSearchItems,
   buildSubscriptionSearchItems,
   buildVentureSearchItems,
@@ -96,7 +123,12 @@ const TONE_CLS: Record<NonNullable<SearchItem["statusTone"]>, string> = {
 };
 
 function ItemGlyph({ item }: { item: SearchItem }) {
-  if (item.kind === "entry" || item.kind === "subscription" || item.kind === "account") {
+  if (
+    item.kind === "entry" ||
+    item.kind === "subscription" ||
+    item.kind === "account" ||
+    ((item.kind === "asset" || item.kind === "liability") && item.merchantName)
+  ) {
     return <BrandIcon merchant={item.merchantName} categoryId={item.categoryId} size="sm" decorative />;
   }
   const Icon =
@@ -104,11 +136,15 @@ function ItemGlyph({ item }: { item: SearchItem }) {
       ? Briefcase
       : item.kind === "goal"
         ? Target
-        : item.kind === "category"
-          ? Tag
-          : item.kind === "command"
-            ? Terminal
-            : Compass;
+        : item.kind === "asset"
+          ? Scale
+          : item.kind === "liability"
+            ? CreditCard
+            : item.kind === "category"
+              ? Tag
+              : item.kind === "command"
+                ? Terminal
+                : Compass;
   return (
     <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
       <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -124,15 +160,19 @@ function RecentGlyph({ kind }: { kind: SearchCategory }) {
         ? Repeat
         : kind === "goal"
           ? Target
-          : kind === "account"
-            ? Landmark
-            : kind === "category"
-              ? Tag
-              : kind === "command"
-                ? Terminal
-                : kind === "page"
-                  ? Compass
-                  : History;
+          : kind === "asset"
+            ? Scale
+            : kind === "liability"
+              ? CreditCard
+              : kind === "account"
+                ? Landmark
+                : kind === "category"
+                  ? Tag
+                  : kind === "command"
+                    ? Terminal
+                    : kind === "page"
+                      ? Compass
+                      : History;
   return (
     <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
       <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -152,11 +192,12 @@ interface QuickActionSpec {
   subtitle: string;
   shortcut?: string;
   keywords: string;
-  icon: "entry" | "import" | "privacy" | "shortcuts" | "diagnostics" | "dataset" | "accounts" | "theme" | "fx" | "switcher";
+  icon: "entry" | "paste" | "import" | "privacy" | "shortcuts" | "diagnostics" | "dataset" | "accounts" | "theme" | "fx" | "switcher";
 }
 
 const CORE_QUICK_ACTION_IDS = new Set([
   "action:quick-entry",
+  "action:paste-quick-entry",
   "action:import-csv",
   "action:privacy-mask",
   "action:shortcuts",
@@ -165,6 +206,7 @@ const CORE_QUICK_ACTION_IDS = new Set([
 
 function iconForAction(id: string): QuickActionSpec["icon"] {
   if (id === "action:quick-entry") return "entry";
+  if (id === "action:paste-quick-entry") return "paste";
   if (id === "action:import-csv") return "import";
   if (id === "action:privacy-mask") return "privacy";
   if (id === "action:shortcuts") return "shortcuts";
@@ -190,23 +232,25 @@ function QuickActionGlyph({ kind }: { kind: QuickActionSpec["icon"] }) {
   const Icon =
     kind === "entry"
       ? Plus
-      : kind === "import"
-        ? FileUp
-        : kind === "privacy"
-          ? Eye
-          : kind === "shortcuts"
-            ? Keyboard
-            : kind === "dataset"
-              ? Database
-              : kind === "accounts"
-                ? Landmark
-                : kind === "theme"
-                  ? Palette
-                  : kind === "fx"
-                    ? SlidersHorizontal
-                    : kind === "switcher"
-                      ? Compass
-                      : Terminal;
+      : kind === "paste"
+        ? ImagePlus
+        : kind === "import"
+          ? FileUp
+          : kind === "privacy"
+            ? Eye
+            : kind === "shortcuts"
+              ? Keyboard
+              : kind === "dataset"
+                ? Database
+                : kind === "accounts"
+                  ? Landmark
+                  : kind === "theme"
+                    ? Palette
+                    : kind === "fx"
+                      ? SlidersHorizontal
+                      : kind === "switcher"
+                        ? Compass
+                        : Terminal;
   return (
     <span className="grid size-6 shrink-0 place-items-center rounded-md bg-muted text-muted-foreground">
       <Icon className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
@@ -236,7 +280,10 @@ function memoEntityRoute(memo: EntityMemo): { route: string; label: string; sett
   }
 }
 
-function buildRealGoalSearchItems(snapshots: readonly GoalSnapshot[]): SearchItem[] {
+function buildRealGoalSearchItems(
+  snapshots: readonly GoalSnapshot[],
+  summaries?: Record<string, EntityAttachmentSummary>,
+): SearchItem[] {
   if (snapshots.length === 0) return [];
   const adapted: Goal[] = snapshots.map((g) => {
     const tier: Goal["feasibility"]["tier"] =
@@ -298,7 +345,7 @@ function buildRealGoalSearchItems(snapshots: readonly GoalSnapshot[]): SearchIte
     };
   });
   const byId = new Map(snapshots.map((s) => [`goal:${s.goal_id}`, s]));
-  return buildGoalSearchItems(adapted).map((item) => {
+  return buildGoalSearchItems(adapted, summaries).map((item) => {
     const snap = byId.get(item.id);
     if (!snap) return item;
     const cur = snap.currency || "CNY";
@@ -314,7 +361,82 @@ function buildRealGoalSearchItems(snapshots: readonly GoalSnapshot[]): SearchIte
   });
 }
 
-function SearchPreviewPanel({ item, memo }: { item: SearchItem | null; memo?: EntityMemo | null }) {
+function goalIdFromSearchItem(item: SearchItem | null): string {
+  if (!item || item.kind !== "goal") return "";
+  if (item.goal?.goal_id) return item.goal.goal_id;
+  if (item.id.startsWith("goal:")) return item.id.slice(5);
+  if (item.id.startsWith("memo:goal:")) return item.id.slice(10);
+  return "";
+}
+
+function SearchPreviewPanel({
+  item,
+  memo,
+  dataset,
+  thumbCache,
+}: {
+  item: SearchItem | null;
+  memo?: EntityMemo | null;
+  dataset: string;
+  thumbCache: Map<string, string>;
+}) {
+  const thumbLinkId = item?.firstThumbLinkId ?? null;
+  const [thumbUrl, setThumbUrl] = useState<string | null>(() =>
+    thumbLinkId ? thumbCache.get(`${dataset}:${thumbLinkId}`) ?? null : null,
+  );
+
+  const goalId = goalIdFromSearchItem(item);
+  const isReal = dataset === "real";
+  const [goalVision, setGoalVision] = useState<GoalVision>(() =>
+    goalId ? (isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId)) : {},
+  );
+
+  useEffect(() => {
+    if (!thumbLinkId) {
+      setThumbUrl(null);
+      return;
+    }
+    const cacheKey = `${dataset}:${thumbLinkId}`;
+    const cached = thumbCache.get(cacheKey);
+    if (cached) {
+      setThumbUrl(cached);
+      return;
+    }
+    let cancelled = false;
+    setThumbUrl(null);
+    Attachments.readDataURL(thumbLinkId, true)
+      .then((res) => {
+        if (cancelled || !res?.data_url) return;
+        thumbCache.set(cacheKey, res.data_url);
+        setThumbUrl(res.data_url);
+      })
+      .catch(() => {
+        if (!cancelled) setThumbUrl(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [thumbLinkId, dataset, thumbCache]);
+
+  useEffect(() => {
+    if (!goalId) {
+      setGoalVision({});
+      return;
+    }
+    const readVision = () =>
+      isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId);
+    setGoalVision(readVision());
+    const unsub = subscribeGoalVision((ds, id) => {
+      if (ds === (dataset || "default") && id === goalId) {
+        setGoalVision(readVision());
+      }
+    });
+    if (isReal) {
+      void rehydrateRealGoalVision(goalId);
+    }
+    return unsub;
+  }, [goalId, dataset, isReal]);
+
   if (!item) {
     return (
       <div
@@ -324,16 +446,30 @@ function SearchPreviewPanel({ item, memo }: { item: SearchItem | null; memo?: En
         <div className="flex flex-col gap-2">
           <span className="text-[11px] font-medium text-muted-foreground">实时预览</span>
           <p className="text-xs leading-relaxed text-muted-foreground">
-            使用方向键或悬停选择账目、账户、分类或命令，可在此预览详细字段。
+            使用方向键或悬停选择账目、账户、资产、目标或命令，可在此预览详细字段与凭证缩略图。
           </p>
         </div>
         <div className="flex flex-col gap-1 border-t border-border/70 pt-2.5 text-[11px] text-muted-foreground">
           <span>前缀语法：</span>
-          <span>@ 账户 · # 分类 · $ 外币 · &gt; 命令</span>
+          <span>@ 账户 · # 分类 · $ 外币 · ! 凭证 · &gt; 命令</span>
         </div>
       </div>
     );
   }
+
+  const attachmentCount = item.attachmentCount ?? 0;
+  const goalCover =
+    item.kind === "goal" && !thumbLinkId
+      ? resolveGoalCover(goalVision, {
+          name: item.goal?.name ?? item.title,
+          category: item.goal?.category,
+          goalId,
+        })
+      : null;
+  const visionStory =
+    item.kind === "goal"
+      ? (goalVision.motto || (memo?.entity_type === "goal" ? memo.vision_story : "") || "").trim()
+      : "";
 
   const rows: Array<{ label: string; value: string }> = [];
   if (memo) {
@@ -349,6 +485,25 @@ function SearchPreviewPanel({ item, memo }: { item: SearchItem | null; memo?: En
     rows.push({ label: "分类", value: item.entry.category_name || "未归类" });
     rows.push({ label: "账户", value: item.entry.account_name || "—" });
     rows.push({ label: "币种", value: item.entry.currency || "CNY" });
+  } else if (item.kind === "asset" && item.asset) {
+    rows.push({ label: "资产大类", value: ASSET_CLASS_LABEL[item.asset.asset_class] ?? item.asset.asset_class });
+    rows.push({ label: "流动性", value: item.asset.liquidity || "—" });
+    rows.push({ label: "估值来源", value: VALUATION_SOURCE_LABEL[item.asset.valuation_source] ?? item.asset.valuation_source });
+    rows.push({ label: "币种", value: item.asset.currency || "CNY" });
+  } else if (item.kind === "liability" && item.liability) {
+    rows.push({ label: "负债类型", value: LIABILITY_TYPE_LABEL[item.liability.type] ?? item.liability.type });
+    rows.push({ label: "接入状态", value: LINK_STATUS_LABEL[item.liability.link_status] ?? item.liability.link_status });
+    if (item.liability.due_on) rows.push({ label: "还款日", value: item.liability.due_on });
+    rows.push({ label: "币种", value: item.liability.currency || "CNY" });
+  } else if (item.kind === "goal" && item.goal) {
+    rows.push({ label: "到位日", value: item.goal.funds_needed_by });
+    if (item.goal.target_amount_minor != null && item.goal.target_amount_minor > 0) {
+      rows.push({
+        label: "目标总额",
+        value: money(item.goal.target_amount_minor, item.goal.currency || "CNY", { whole: true }),
+      });
+    }
+    rows.push({ label: "状态", value: item.statusLabel ?? "进行中" });
   } else if (item.kind === "account" && item.account) {
     rows.push({ label: "机构", value: item.account.institution || "未填写" });
     rows.push({ label: "类型", value: accountTypeLabel(item.account.account_type) });
@@ -369,18 +524,63 @@ function SearchPreviewPanel({ item, memo }: { item: SearchItem | null; memo?: En
   return (
     <div
       data-testid="search-preview-panel"
-      className="hidden w-60 shrink-0 flex-col justify-between border-l border-border/80 bg-muted/20 p-3.5 md:flex"
+      className="hidden max-h-[min(54vh,23rem)] w-60 shrink-0 flex-col justify-between gap-2 overflow-y-auto border-l border-border/80 bg-muted/20 p-3.5 md:flex"
     >
-      <div className="flex flex-col gap-3">
+      <div className="flex flex-col gap-2.5">
         <div className="flex items-start justify-between gap-2">
           <ItemGlyph item={item} />
-          <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">
-            {SEARCH_CATEGORY_LABEL[item.kind]}
-          </Badge>
+          <div className="flex flex-wrap items-center justify-end gap-1">
+            {attachmentCount > 0 && (
+              <Badge
+                variant="secondary"
+                data-testid="search-preview-attachment-badge"
+                className="h-5 gap-1 px-1.5 text-[11px] font-normal"
+              >
+                <Paperclip className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                含 {attachmentCount} 份凭证
+              </Badge>
+            )}
+            <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">
+              {SEARCH_CATEGORY_LABEL[item.kind]}
+            </Badge>
+          </div>
         </div>
+
+        {thumbLinkId ? (
+          <div className="aspect-[16/10] w-full overflow-hidden rounded-lg border border-border/70 bg-muted">
+            {thumbUrl ? (
+              <img
+                src={thumbUrl}
+                alt={`${item.title} 凭证缩略图`}
+                className="size-full object-cover"
+                data-testid="search-preview-thumb"
+              />
+            ) : (
+              <Skeleton className="size-full" />
+            )}
+          </div>
+        ) : goalCover ? (
+          <div className="aspect-[16/10] w-full overflow-hidden rounded-lg border border-border/70 bg-muted">
+            <img
+              src={goalCover.src}
+              alt={goalCover.alt}
+              className="size-full object-cover"
+              data-testid="search-preview-goal-cover"
+            />
+          </div>
+        ) : null}
+
         <div className="flex flex-col gap-1">
           <h3 className="line-clamp-2 text-sm font-semibold text-foreground">{item.title}</h3>
           <p className="line-clamp-3 text-xs text-muted-foreground">{item.subtitle}</p>
+          {visionStory && (
+            <p
+              className="line-clamp-2 text-[11px] leading-relaxed text-muted-foreground italic"
+              data-testid="search-preview-vision-story"
+            >
+              「{visionStory}」
+            </p>
+          )}
         </div>
         {(item.amountText || item.statusLabel) && (
           <div className="flex items-baseline justify-between gap-2 border-y border-border/70 py-2">
@@ -413,8 +613,8 @@ const DEBOUNCE_MS = 150;
 
 /**
  * 全局命令面板（⌘K / Ctrl+K）：
- * - 索引账目、账户、分类、命令、事业、订阅、目标、页面跳转八类对象
- * - 支持 Scope 过滤胶囊与前缀语法（@账户 / #分类 / $外币金额 / >命令）
+ * - 索引账目、账户、分类、资产、负债、命令、事业、订阅、目标、页面跳转十类对象
+ * - 支持 Scope 过滤胶囊与前缀语法（@账户 / #分类 / $外币金额 / !状态凭证 / >命令）
  * - 桌面端右侧实时微预览面板（md+）
  */
 export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSearchPaletteProps) {
@@ -433,6 +633,14 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loadingData, setLoadingData] = useState(false);
   const [entries, setEntries] = useState<EntryRow[]>([]);
+  const [assets, setAssets] = useState<AssetValuation[]>([]);
+  const [liabilities, setLiabilities] = useState<Liability[]>([]);
+  const [attachmentSummaries, setAttachmentSummaries] = useState<{
+    entry: Record<string, EntityAttachmentSummary>;
+    goal: Record<string, EntityAttachmentSummary>;
+    asset: Record<string, EntityAttachmentSummary>;
+    liability: Record<string, EntityAttachmentSummary>;
+  }>({ entry: {}, goal: {}, asset: {}, liability: {} });
   const [goals, setGoals] = useState<Goal[]>([]);
   const [realGoals, setRealGoals] = useState<GoalSnapshot[]>([]);
   const [realVentures, setRealVentures] = useState<VenturePnl[]>([]);
@@ -444,6 +652,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
   const [memoMatches, setMemoMatches] = useState<EntityMemo[]>([]);
+  const thumbCacheRef = useRef<Map<string, string>>(new Map());
 
   useEffect(() => {
     const raw = debouncedQuery.trim();
@@ -553,9 +762,21 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     setLoadingData(true);
 
     const loadAll = async () => {
-      const [entriesRes, todayRes, goalsRes, realGoalsRes, realVentureRes] = await Promise.all([
+      const [
+        entriesRes,
+        todayRes,
+        balanceRes,
+        goalsRes,
+        realGoalsRes,
+        realVentureRes,
+        entrySummaries,
+        goalSummaries,
+        assetSummaries,
+        liabilitySummaries,
+      ] = await Promise.all([
         Ledger.entries("", "", "all", 0).catch(() => null),
         Ledger.today().catch(() => null),
+        BalanceSheet.snapshot().catch(() => null),
         dataset === "real" ? Promise.resolve(null) : Planner.goals().catch(() => null),
         dataset === "real" ? Goals.listGoals({ status: "all", limit: 200 }).catch(() => null) : Promise.resolve(null),
         dataset === "real"
@@ -564,6 +785,10 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               VenturesApi.venturePnLAll("2000-01-01", info?.as_of.slice(0, 10) ?? "2026-11-30").catch(() => null),
             ])
           : Promise.resolve(null),
+        dataset === "real" ? Attachments.listEntitySummaries("entry").catch(() => ({})) : Promise.resolve({}),
+        dataset === "real" ? Attachments.listEntitySummaries("goal").catch(() => ({})) : Promise.resolve({}),
+        dataset === "real" ? Attachments.listEntitySummaries("asset").catch(() => ({})) : Promise.resolve({}),
+        dataset === "real" ? Attachments.listEntitySummaries("liability").catch(() => ({})) : Promise.resolve({}),
       ]);
       if (!alive) return;
 
@@ -580,6 +805,14 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
           .sort()[0] ?? null;
 
       setEntries(nextEntries);
+      setAssets(balanceRes?.assets ?? []);
+      setLiabilities(balanceRes?.liabilities ?? []);
+      setAttachmentSummaries({
+        entry: entrySummaries,
+        goal: goalSummaries,
+        asset: assetSummaries,
+        liability: liabilitySummaries,
+      });
       setAsOf(nextAsOf);
       setEarliest(nextEarliest);
       setGoals(goalsRes?.goals ?? []);
@@ -644,13 +877,15 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     };
   }, [open, dataset, version, info?.as_of]);
 
-  // 构造统一搜索索引（含账户、分类、命令、账目、事业、订阅、目标、页面）
+  // 构造统一搜索索引（含账户、分类、资产、负债、命令、账目、事业、订阅、目标、页面）
   const allItems = useMemo<SearchItem[]>(() => {
     const commandItems = buildCommandSearchItems();
     const accountItems = buildAccountSearchItems(accounts);
     const categoryItems = buildCategorySearchItems(managedCategories);
+    const assetItems = buildAssetSearchItems(assets, attachmentSummaries.asset);
+    const liabilityItems = buildLiabilitySearchItems(liabilities, attachmentSummaries.liability);
     const pageItems = buildPageSearchItems();
-    const entryItems = buildEntrySearchItems(entries);
+    const entryItems = buildEntrySearchItems(entries, attachmentSummaries.entry);
     const ventureItems = buildVentureSearchItems(
       isDemo ? deriveAllVenturesOverview(demoVentures.ventures, demoVentures.links).items : realVentures,
     );
@@ -658,19 +893,23 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ? deriveSubscriptions(entries, { asOf, earliest, profiles: isDemo ? DEMO_PROFILES : [] }).subs
       : [];
     const subItems = buildSubscriptionSearchItems(derivedSubs);
-    const goalItems = isDemo ? buildGoalSearchItems(goals) : buildRealGoalSearchItems(realGoals);
+    const goalItems = isDemo
+      ? buildGoalSearchItems(goals, attachmentSummaries.goal)
+      : buildRealGoalSearchItems(realGoals, attachmentSummaries.goal);
 
     return [
       ...commandItems,
       ...accountItems,
       ...categoryItems,
+      ...assetItems,
+      ...liabilityItems,
       ...pageItems,
       ...ventureItems,
       ...goalItems,
       ...subItems,
       ...entryItems,
     ];
-  }, [accounts, managedCategories, entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals, realGoals]);
+  }, [accounts, managedCategories, assets, liabilities, attachmentSummaries, entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals, realGoals]);
 
   const itemById = useMemo(() => new Map(allItems.map((it) => [it.id, it])), [allItems]);
   const pageItems = useMemo(() => allItems.filter((it) => it.kind === "page"), [allItems]);
@@ -685,6 +924,8 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const memoEntries = useMemo(() => {
     const entryMap = new Map(entries.map((e) => [e.entry_id, e]));
     const accountMap = new Map(accounts.map((a) => [a.account_id, a]));
+    const assetMap = new Map(assets.map((a) => [a.asset_id, a]));
+    const liabilityMap = new Map(liabilities.map((l) => [l.liability_id, l]));
     const goalNameMap = new Map<string, string>(
       isDemo
         ? goals.map((g) => [g.goal_id, g.name])
@@ -696,8 +937,20 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
           ? entryMap.get(memo.entity_id)
           : undefined;
       const linkedAccount = memo.entity_type === "account" ? accountMap.get(memo.entity_id) : undefined;
+      const linkedAsset = memo.entity_type === "asset" ? assetMap.get(memo.entity_id) : undefined;
+      const linkedLiability = memo.entity_type === "liability" ? liabilityMap.get(memo.entity_id) : undefined;
       const linkedGoalName = memo.entity_type === "goal" ? goalNameMap.get(memo.entity_id) : undefined;
       const meta = memoEntityRoute(memo);
+      const summary =
+        memo.entity_type === "entry" || memo.entity_type === "ledger_entry"
+          ? attachmentSummaries.entry[memo.entity_id]
+          : memo.entity_type === "goal"
+            ? attachmentSummaries.goal[memo.entity_id]
+            : memo.entity_type === "asset"
+              ? attachmentSummaries.asset[memo.entity_id]
+              : memo.entity_type === "liability"
+                ? attachmentSummaries.liability[memo.entity_id]
+                : undefined;
       const tagSummary = memo.tags.map((t) => `#${t}`).join(" ");
       const detailParts = [
         tagSummary || null,
@@ -714,14 +967,20 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
             ? "goal"
             : memo.entity_type === "account"
               ? "account"
-              : memo.entity_type === "venture"
-                ? "venture"
-                : memo.entity_type === "subscription"
-                  ? "subscription"
-                  : "entry",
+              : memo.entity_type === "asset"
+                ? "asset"
+                : memo.entity_type === "liability"
+                  ? "liability"
+                  : memo.entity_type === "venture"
+                    ? "venture"
+                    : memo.entity_type === "subscription"
+                      ? "subscription"
+                      : "entry",
         title:
           linkedEntry?.merchant_name?.trim() ||
           linkedAccount?.name ||
+          linkedAsset?.name ||
+          linkedLiability?.name ||
           linkedGoalName ||
           (memo.order_no ? `订单 ${memo.order_no}` : `${meta.label}备注`),
         subtitle: detailParts.join(" · ") || `${meta.label} · ${memo.entity_id}`,
@@ -730,14 +989,18 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         settingsAnchor: meta.settingsAnchor,
         merchantName: linkedEntry?.merchant_name ?? linkedAccount?.name,
         categoryId: linkedEntry?.category_id,
+        attachmentCount: summary?.count ?? linkedEntry?.attachment_count ?? 0,
+        firstThumbLinkId: summary?.first_thumb_link_id || null,
         entry: linkedEntry,
         account: linkedAccount,
+        asset: linkedAsset,
+        liability: linkedLiability,
         statusLabel: `${meta.label}备注`,
         statusTone: "info",
       };
       return { item, memo };
     });
-  }, [memoMatches, entries, accounts, isDemo, goals, realGoals]);
+  }, [memoMatches, entries, accounts, assets, liabilities, attachmentSummaries, isDemo, goals, realGoals]);
 
   const memoByItemId = useMemo(
     () => new Map(memoEntries.map((m) => [m.item.id, m.memo])),
@@ -806,6 +1069,13 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
         const cur = location.hash.replace(/^#/, "");
         if (cur !== "/today" && cur !== "/ledger") navigateTo("/ledger");
+        return;
+      }
+      if (actionId === "action:paste-quick-entry") {
+        const isOnLedger = location.hash.replace(/^#\/?/, "") === "ledger";
+        void readClipboardImageFile().then((pastedFile) => {
+          triggerPasteQuickEntry(pastedFile, isOnLedger, () => navigateTo("/ledger"));
+        });
         return;
       }
       if (actionId === "action:import-csv") {
@@ -990,7 +1260,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               data-testid="search-scope-pills"
               role="group"
               aria-label="检索作用域"
-              className="flex items-center gap-1 overflow-x-auto border-b border-border/70 px-2.5 py-1.5"
+              className="flex flex-wrap items-center gap-1 border-b border-border/70 px-2.5 py-1.5"
             >
               {SEARCH_SCOPES.map((s) => {
                 const active = effectiveScope === s.id;
@@ -1276,7 +1546,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                         {debouncedQuery.trim() ? `没有匹配「${debouncedQuery.trim()}」` : "该作用域下暂无条目"}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        试试商户名、&gt;500、待确认、@招行、#餐饮、$USD 或 &gt;切换。
+                        试试商户名、&gt;500、!pending、!凭证、@招行、#餐饮、$USD 或 &gt;切换。
                       </p>
                     </div>
                     <div className="flex flex-wrap justify-center gap-1.5" role="group" aria-label="推荐搜索词">
@@ -1300,7 +1570,12 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 )}
               </CommandList>
 
-              <SearchPreviewPanel item={previewItem} memo={previewMemo} />
+              <SearchPreviewPanel
+                item={previewItem}
+                memo={previewMemo}
+                dataset={dataset}
+                thumbCache={thumbCacheRef.current}
+              />
             </div>
 
             <div className="flex items-center justify-between gap-2 border-t border-border/80 bg-muted/30 px-3 py-2 text-[11px] text-muted-foreground">

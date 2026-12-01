@@ -392,6 +392,12 @@ func (Attachments) List(entityType, entityID string) ([]app.AttachmentItem, erro
 	return shared.ListAttachments(entityType, entityID)
 }
 
+// ListEntitySummaries returns grouped active attachment summaries keyed by entity_id for entityType.
+func (Attachments) ListEntitySummaries(entityType string) (map[string]store.EntityAttachmentSummary, error) {
+	logCall("Attachments.ListEntitySummaries")
+	return shared.ListEntityAttachmentSummaries(entityType)
+}
+
 // ReadDataURL returns a data URL for an active attachment link (or its thumbnail when thumb=true).
 func (Attachments) ReadDataURL(linkID string, thumb bool) (app.AttachmentDataURL, error) {
 	logCall("Attachments.ReadDataURL")

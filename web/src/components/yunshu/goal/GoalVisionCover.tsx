@@ -19,9 +19,13 @@ import {
   Upload,
   X,
 } from "lucide-react";
+import { Attachments, type AttachmentItem } from "@/mygo";
+import { fileToBase64 } from "@/components/yunshu/evidence/evidence-service";
 import {
   GOAL_VISION_ACCEPT,
+  GOAL_VISION_DATA_URL_MAX,
   GOAL_VISION_GALLERY_MAX,
+  GOAL_VISION_INPUT_MAX_BYTES,
   GOAL_VISION_MOTTO_MAX,
   GOAL_VISION_PRESETS,
   GoalVisionError,
@@ -30,6 +34,7 @@ import {
   clearRealGoalCoverPhoto,
   compressImageToDataUrl,
   extractImageFile,
+  fitWithin,
   loadGoalVision,
   readCachedRealGoalVision,
   rehydrateRealGoalVision,
@@ -45,6 +50,70 @@ import {
   type GoalVisionPhoto,
   type GoalVisionPresetId,
 } from "@/lib/goal-vision-presets";
+
+const HEIC_VISION_EXT_RE = /\.(heic|heif)$/i;
+const HEIC_VISION_MIMES = new Set(["image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence"]);
+export const GOAL_VISION_PICKER_ACCEPT = `${GOAL_VISION_ACCEPT},.heic,.heif,image/heic,image/heif`;
+
+function resolveVisionHeicMime(file: { type?: string | null; name?: string | null }): string | null {
+  const mime = (file.type ?? "").split(";")[0]?.trim().toLowerCase() ?? "";
+  if (HEIC_VISION_MIMES.has(mime)) {
+    return mime === "image/heif" || mime === "image/heif-sequence" ? "image/heif" : "image/heic";
+  }
+  const name = (file.name ?? "").trim();
+  if (HEIC_VISION_EXT_RE.test(name)) {
+    return /\.heif$/i.test(name) ? "image/heif" : "image/heic";
+  }
+  return null;
+}
+
+async function compressVisionFileToDataUrl(
+  file: File,
+  opts: { maxEdge: number; quality: number },
+): Promise<string> {
+  if (!resolveVisionHeicMime(file)) {
+    return compressImageToDataUrl(file, opts);
+  }
+  if (file.size <= 0) {
+    throw new GoalVisionError("invalid_image", "图片内容为空，无法读取");
+  }
+  if (file.size > GOAL_VISION_INPUT_MAX_BYTES) {
+    throw new GoalVisionError("too_large", "图片超过 25 MB，换一张小一点的吧");
+  }
+  let bitmap: ImageBitmap | null = null;
+  try {
+    bitmap = await createImageBitmap(file);
+  } catch {
+    throw new GoalVisionError(
+      "decode_failed",
+      "当前环境无法直接预览该 HEIC 照片，请转存 JPG/PNG 后重试（macOS 真实账本支持自动转码为无 EXIF 的 JPEG）",
+    );
+  }
+  try {
+    const attempt = (maxEdge: number, quality: number) => {
+      const size = fitWithin(bitmap!.width, bitmap!.height, maxEdge);
+      const canvas = document.createElement("canvas");
+      canvas.width = size.width;
+      canvas.height = size.height;
+      const ctx = canvas.getContext("2d");
+      if (!ctx) throw new GoalVisionError("decode_failed", "浏览器无法处理这张图片");
+      ctx.imageSmoothingQuality = "high";
+      ctx.drawImage(bitmap!, 0, 0, size.width, size.height);
+      const webp = canvas.toDataURL("image/webp", quality);
+      return webp.startsWith("data:image/webp") ? webp : canvas.toDataURL("image/jpeg", quality);
+    };
+    let url = attempt(opts.maxEdge, opts.quality);
+    if (url.length > GOAL_VISION_DATA_URL_MAX) {
+      url = attempt(Math.round(opts.maxEdge * 0.7), Math.max(0.6, opts.quality - 0.15));
+    }
+    if (url.length > GOAL_VISION_DATA_URL_MAX) {
+      throw new GoalVisionError("too_large", "压缩后仍然太大，换一张小一点的吧");
+    }
+    return url;
+  } finally {
+    bitmap.close();
+  }
+}
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -285,10 +354,55 @@ function GoalVisionDialog({
       setBusy(true);
       setErrorMsg(null);
       try {
-        const dataUrl = await compressImageToDataUrl(file, {
-          maxEdge: target === "cover" ? 1600 : 1280,
-          quality: 0.82,
-        });
+        const heicMime = resolveVisionHeicMime(file);
+        let dataUrl: string | null = null;
+        try {
+          dataUrl = await compressVisionFileToDataUrl(file, {
+            maxEdge: target === "cover" ? 1600 : 1280,
+            quality: 0.82,
+          });
+        } catch (decodeErr) {
+          if (heicMime && isReal && file.size > 0 && file.size <= 20 * 1024 * 1024) {
+            const base64 = await fileToBase64(file);
+            if (target === "cover") {
+              const created = await Attachments.attach({
+                entity_type: "goal",
+                entity_id: goalId,
+                role: "vision_cover",
+                orig_filename: file.name || `goal-cover-${goalId}.heic`,
+                mime_type: heicMime,
+                data_base64: base64,
+              });
+              const atts = await Attachments.list("goal", goalId).catch(() => [] as AttachmentItem[]);
+              for (const att of atts) {
+                if (!att.removed_at && att.role === "vision_cover" && att.link_id !== created.link_id) {
+                  await Attachments.remove(att.link_id).catch(() => undefined);
+                }
+              }
+              await syncRealGoalMemoFields(goalId, { coverPresetId: null }).catch(() => undefined);
+            } else {
+              const existing = await Attachments.list("goal", goalId).catch(() => [] as AttachmentItem[]);
+              const galleryCount = existing.filter((a) => !a.removed_at && a.role === "vision_gallery").length;
+              if (galleryCount >= GOAL_VISION_GALLERY_MAX) {
+                throw new GoalVisionError("gallery_full", `灵感图集最多 ${GOAL_VISION_GALLERY_MAX} 张，先移除一张再添加`);
+              }
+              await Attachments.attach({
+                entity_type: "goal",
+                entity_id: goalId,
+                role: "vision_gallery",
+                caption: galleryNote.trim() || undefined,
+                sort_order: galleryCount,
+                orig_filename: file.name || `goal-gallery-${Date.now()}.heic`,
+                mime_type: heicMime,
+                data_base64: base64,
+              });
+              setGalleryNote("");
+            }
+            await rehydrateRealGoalVision(goalId);
+            return;
+          }
+          throw decodeErr;
+        }
         if (isReal) {
           if (target === "cover") {
             await saveRealGoalCoverPhoto(goalId, dataUrl);
@@ -330,9 +444,12 @@ function GoalVisionDialog({
   const handleDrop = (e: DragEvent<HTMLDivElement>) => {
     e.preventDefault();
     setDragging(false);
-    const file = extractImageFile(e.dataTransfer);
+    const file =
+      extractImageFile(e.dataTransfer) ??
+      Array.from(e.dataTransfer?.files ?? []).find((f) => Boolean(resolveVisionHeicMime(f))) ??
+      null;
     if (!file) {
-      setErrorMsg("请拖入 PNG、JPG 或 WebP 图片");
+      setErrorMsg("请拖入 PNG、JPG、WebP 或 HEIC/HEIF 图片");
       return;
     }
     void ingestFile(file, pasteTarget);
@@ -533,7 +650,7 @@ function GoalVisionDialog({
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="flex items-center gap-2 text-xs font-medium text-foreground">
                   <Upload className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  <span>直接按 ⌘V 粘贴截图，或拖入 / 选择本地照片（PNG · JPG · WebP）</span>
+                  <span>直接按 ⌘V 粘贴截图，或拖入 / 选择本地照片（PNG · JPG · WebP · HEIC/HEIF，macOS 自动转为无 EXIF 的 JPEG）</span>
                 </div>
                 <div className="flex items-center gap-1 rounded-md border border-border bg-background p-0.5 text-xs">
                   <button
@@ -573,7 +690,7 @@ function GoalVisionDialog({
                 <input
                   ref={coverFileRef}
                   type="file"
-                  accept={GOAL_VISION_ACCEPT}
+                  accept={GOAL_VISION_PICKER_ACCEPT}
                   className="sr-only"
                   data-testid="goal-vision-cover-file"
                   onChange={(e) => {
@@ -585,7 +702,7 @@ function GoalVisionDialog({
                 <input
                   ref={galleryFileRef}
                   type="file"
-                  accept={GOAL_VISION_ACCEPT}
+                  accept={GOAL_VISION_PICKER_ACCEPT}
                   className="sr-only"
                   data-testid="goal-vision-gallery-file"
                   onChange={(e) => {
@@ -779,7 +896,7 @@ export function GoalVisionFormField({
     setBusy(true);
     setErrMsg(null);
     try {
-      const dataUrl = await compressImageToDataUrl(file, { maxEdge: 1600, quality: 0.82 });
+      const dataUrl = await compressVisionFileToDataUrl(file, { maxEdge: 1600, quality: 0.82 });
       onChange({ ...value, customCoverDataUrl: dataUrl, coverPresetId: undefined });
     } catch (err) {
       setErrMsg(formatVisionError(err));
@@ -803,12 +920,12 @@ export function GoalVisionFormField({
       data-testid="goal-form-vision-section"
     >
       <div className="flex items-center justify-between gap-2">
-        <span className="text-xs font-medium text-foreground">愿景封面与一句话宣言（可选）</span>
+        <span className="text-xs font-medium text-foreground">愿景封面与一句话宣言（支持 HEIC，macOS 自动转码）</span>
         <div className="flex items-center gap-1.5">
           <input
             ref={fileRef}
             type="file"
-            accept={GOAL_VISION_ACCEPT}
+            accept={GOAL_VISION_PICKER_ACCEPT}
             disabled={disabled || busy}
             className="sr-only"
             onChange={(e) => {

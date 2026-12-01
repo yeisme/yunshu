@@ -17,6 +17,12 @@ import { useAuth } from "@/lib/auth-context";
 import { mmdd, timeHM } from "@/lib/format";
 import { useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
+import {
+  EVENT_KEYMAP_MODE_CHANGED,
+  KEYMAP_MODE_STORAGE_KEY,
+  readKeymapMode,
+  type KeymapMode,
+} from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
 export const DEFAULT_ACCOUNT_STORAGE_KEY = "yunshu.default_account_id";
@@ -76,15 +82,30 @@ export function WorkspaceAccountMenu({
   const [switching, setSwitching] = useState(false);
   const [loggingOut, setLoggingOut] = useState(false);
   const [defaultAccountId, setDefaultAccountId] = useState<string>(() => readDefaultAccountId());
+  const [keymapMode, setKeymapMode] = useState<KeymapMode>(() => readKeymapMode());
 
   useEffect(() => {
+    const onKeymapChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ mode?: KeymapMode }>).detail;
+      if (detail?.mode === "vim" || detail?.mode === "standard") {
+        setKeymapMode(detail.mode);
+      } else {
+        setKeymapMode(readKeymapMode());
+      }
+    };
     const onStorage = (e: StorageEvent) => {
       if (e.key === DEFAULT_ACCOUNT_STORAGE_KEY) {
         setDefaultAccountId(e.newValue ?? "");
+      } else if (e.key === KEYMAP_MODE_STORAGE_KEY) {
+        setKeymapMode(readKeymapMode());
       }
     };
+    window.addEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
     window.addEventListener("storage", onStorage);
-    return () => window.removeEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
+      window.removeEventListener("storage", onStorage);
+    };
   }, []);
 
   const isDemo = info?.dataset === "demo";
@@ -350,7 +371,20 @@ export function WorkspaceAccountMenu({
                 className="ys-btn-tactile flex min-h-9 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Keyboard className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                <span>快捷键</span>
+                <span className="inline-flex items-center gap-1">
+                  <span>快捷键</span>
+                  <span
+                    data-testid="workspace-keymap-mode-tag"
+                    className={cn(
+                      "rounded px-1 py-px text-[10px] leading-none font-medium",
+                      keymapMode === "vim"
+                        ? "bg-primary/12 text-primary"
+                        : "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {keymapMode === "vim" ? "Vim" : "标准"}
+                  </span>
+                </span>
               </button>
             </div>
           </div>

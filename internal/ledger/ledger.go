@@ -351,7 +351,7 @@ func (d *Dataset) row(i int) model.EntryRow {
 		SourceRefCount: len(e.SourceRefs), Revision: e.Revision,
 		SettlementCurrency: e.SettlementCurrency, SettlementAmountMinor: e.SettlementAmountMinor, SettlementMode: e.SettlementMode,
 		SettlementDate: e.SettlementDate, EffectiveRateNum: e.EffectiveRateNum, EffectiveRateDen: e.EffectiveRateDen,
-		FXSnapshotID: e.FXSnapshotID, SettlementRateRef: e.SettlementRateRef}
+		FXSnapshotID: e.FXSnapshotID, SettlementRateRef: e.SettlementRateRef, AttachmentCount: e.AttachmentCount}
 }
 
 // Entries lists ledger rows (ui-contract §3), newest first. status: all|pending|confirmed|excluded;

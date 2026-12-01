@@ -141,3 +141,57 @@ func TestDesktopAttachmentsAndArchiveBundle(t *testing.T) {
 		t.Fatalf("attachment not restored: %+v err=%v", duAfter, err)
 	}
 }
+
+func TestDesktopListEntityAttachmentSummaries(t *testing.T) {
+	st := openTestStore(t)
+	svc, rt, _ := newTestService(t, st)
+
+	// Demo mode returns empty map.
+	rt.setDataset(DatasetDemo)
+	demoRes, err := svc.ListEntityAttachmentSummaries("goal")
+	if err != nil || demoRes == nil || len(demoRes) != 0 {
+		t.Fatalf("demo ListEntityAttachmentSummaries = %+v err=%v", demoRes, err)
+	}
+
+	rt.setDataset(DatasetReal)
+	if _, err := svc.ListEntityAttachmentSummaries("bad_entity"); app.ErrorCode(err) != model.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for invalid entityType, got %v", err)
+	}
+
+	pngDataURL := makeDesktopTestPNGDataURL(t)
+	pdfDataURL := "data:application/pdf;base64," + base64.StdEncoding.EncodeToString([]byte("%PDF-1.7\n%%EOF\n"))
+
+	if _, err := svc.AttachAttachment(app.AttachRequest{
+		EntityType: "goal", EntityID: "goal_d_1", Role: "vision_gallery", SortOrder: 0, DataBase64: pngDataURL,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	cover, err := svc.AttachAttachment(app.AttachRequest{
+		EntityType: "goal", EntityID: "goal_d_1", Role: "vision_cover", SortOrder: 5, DataBase64: pngDataURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pdfOnly, err := svc.AttachAttachment(app.AttachRequest{
+		EntityType: "entry", EntityID: "led_d_pdf", Role: "invoice", DataBase64: pdfDataURL,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	goalSummaries, err := svc.ListEntityAttachmentSummaries("goal")
+	if err != nil {
+		t.Fatalf("ListEntityAttachmentSummaries(goal): %v", err)
+	}
+	if got := goalSummaries["goal_d_1"]; got.Count != 2 || got.FirstLinkID != cover.LinkID || got.FirstThumbLinkID != cover.LinkID || !got.HasImage {
+		t.Fatalf("unexpected goal summary: %+v (cover=%s)", got, cover.LinkID)
+	}
+
+	entrySummaries, err := svc.ListEntityAttachmentSummaries("entry")
+	if err != nil {
+		t.Fatalf("ListEntityAttachmentSummaries(entry): %v", err)
+	}
+	if got := entrySummaries["led_d_pdf"]; got.Count != 1 || got.FirstLinkID != pdfOnly.LinkID || got.FirstThumbLinkID != "" || got.HasImage {
+		t.Fatalf("unexpected PDF-only entry summary: %+v", got)
+	}
+}

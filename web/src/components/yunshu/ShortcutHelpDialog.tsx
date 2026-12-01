@@ -4,9 +4,14 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
+  EVENT_KEYMAP_MODE_CHANGED,
   filterShortcutGroups,
+  getShortcutGroups,
   GO_TO_SEQUENCES,
-  SHORTCUT_GROUPS,
+  KEYMAP_MODE_STORAGE_KEY,
+  readKeymapMode,
+  writeKeymapMode,
+  type KeymapMode,
 } from "@/lib/shortcuts";
 import { cn } from "@/lib/utils";
 
@@ -24,12 +29,44 @@ export function ShortcutHelpDialog({
   pendingChord,
 }: ShortcutHelpDialogProps) {
   const [query, setQuery] = useState("");
+  const [keymapMode, setKeymapMode] = useState<KeymapMode>(() => readKeymapMode());
 
   useEffect(() => {
     if (!open) setQuery("");
+    else setKeymapMode(readKeymapMode());
   }, [open]);
 
-  const filteredGroups = useMemo(() => filterShortcutGroups(SHORTCUT_GROUPS, query), [query]);
+  useEffect(() => {
+    const onKeymapChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ mode?: KeymapMode }>).detail;
+      if (detail?.mode === "vim" || detail?.mode === "standard") {
+        setKeymapMode(detail.mode);
+      } else {
+        setKeymapMode(readKeymapMode());
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEYMAP_MODE_STORAGE_KEY) {
+        setKeymapMode(readKeymapMode());
+      }
+    };
+    window.addEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  const handleModeChange = (next: KeymapMode) => {
+    setKeymapMode(writeKeymapMode(next));
+  };
+
+  const shortcutGroups = useMemo(() => getShortcutGroups(keymapMode), [keymapMode]);
+  const filteredGroups = useMemo(
+    () => filterShortcutGroups(shortcutGroups, query),
+    [shortcutGroups, query],
+  );
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -40,13 +77,52 @@ export function ShortcutHelpDialog({
               <Keyboard className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
               键盘快捷键参考
             </DialogTitle>
-            <Badge
-              variant="outline"
-              data-testid="shortcut-keymap-mode"
-              className="num h-5 px-2 text-[11px] font-normal text-muted-foreground"
-            >
-              {pendingChord ? `和弦等待中：${pendingChord} → …` : "键位模式：全局 + g 和弦 (900ms)"}
-            </Badge>
+            <div className="flex flex-wrap items-center gap-2">
+              <div
+                role="radiogroup"
+                aria-label="键位模式切换"
+                data-testid="shortcut-keymap-toggle"
+                className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
+              >
+                {(
+                  [
+                    { value: "standard", label: "标准模式" },
+                    { value: "vim", label: "Vim 增强" },
+                  ] as const
+                ).map((opt) => {
+                  const active = keymapMode === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      role="radio"
+                      aria-checked={active}
+                      data-testid={`shortcut-keymap-mode-${opt.value}`}
+                      onClick={() => handleModeChange(opt.value)}
+                      className={cn(
+                        "rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <Badge
+                variant="outline"
+                data-testid="shortcut-keymap-mode"
+                className="num h-5 px-2 text-[11px] font-normal text-muted-foreground"
+              >
+                {pendingChord
+                  ? `和弦等待中：${pendingChord} → …`
+                  : keymapMode === "vim"
+                    ? "键位模式：Vim 增强 + g 和弦"
+                    : "键位模式：标准 + g 和弦 (900ms)"}
+              </Badge>
+            </div>
           </div>
           <DialogDescription className="text-xs">
             在任意非输入焦点位置使用快捷键；macOS 使用 ⌘，Windows / Linux 使用 Ctrl。

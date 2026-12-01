@@ -4,6 +4,90 @@ export const EVENT_TOGGLE_PRIVACY = "yunshu:toggle-privacy";
 export const EVENT_OPEN_SHORTCUTS = "yunshu:open-shortcuts";
 export const EVENT_OPEN_ACCOUNT_SWITCHER = "yunshu:open-account-switcher";
 export const EVENT_OPEN_APPEARANCE = "yunshu:open-appearance";
+export const EVENT_KEYMAP_MODE_CHANGED = "yunshu:keymap-mode-changed";
+
+export const KEYMAP_MODE_STORAGE_KEY = "yunshu:keymap-mode";
+export type KeymapMode = "standard" | "vim";
+
+export function readKeymapMode(storage?: Pick<Storage, "getItem">): KeymapMode {
+  try {
+    const target =
+      storage ??
+      (typeof globalThis !== "undefined"
+        ? (globalThis as { localStorage?: Pick<Storage, "getItem"> }).localStorage
+        : undefined);
+    if (!target) return "standard";
+    return target.getItem(KEYMAP_MODE_STORAGE_KEY) === "vim" ? "vim" : "standard";
+  } catch {
+    return "standard";
+  }
+}
+
+export function writeKeymapMode(
+  mode: KeymapMode,
+  storage?: Pick<Storage, "setItem">,
+): KeymapMode {
+  const normalized: KeymapMode = mode === "vim" ? "vim" : "standard";
+  try {
+    const target =
+      storage ??
+      (typeof globalThis !== "undefined"
+        ? (globalThis as { localStorage?: Pick<Storage, "setItem"> }).localStorage
+        : undefined);
+    target?.setItem(KEYMAP_MODE_STORAGE_KEY, normalized);
+  } catch {
+    // 隐私模式静默忽略
+  }
+  if (typeof window !== "undefined" && typeof window.dispatchEvent === "function") {
+    window.dispatchEvent(
+      new CustomEvent(EVENT_KEYMAP_MODE_CHANGED, { detail: { mode: normalized } }),
+    );
+  }
+  return normalized;
+}
+
+export async function readClipboardImageFile(): Promise<File | null> {
+  if (typeof navigator === "undefined" || typeof navigator.clipboard?.read !== "function") {
+    return null;
+  }
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imageType = item.types.find((t) => t.startsWith("image/"));
+      if (!imageType) continue;
+      const blob = await item.getType(imageType);
+      const ext = imageType.split("/")[1]?.split(";")[0]?.replace(/[^a-z0-9]/gi, "") || "png";
+      return new File([blob], `clipboard-${Date.now()}.${ext}`, { type: imageType });
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+export function triggerPasteQuickEntry(
+  pastedFile: File | null,
+  isOnLedger: boolean,
+  navigateToLedger: () => void,
+): void {
+  if (isOnLedger) {
+    window.dispatchEvent(
+      new CustomEvent(EVENT_OPEN_QUICK_ENTRY, {
+        detail: { pastedFile, focusEvidence: true },
+      }),
+    );
+    return;
+  }
+  (window as unknown as { __yunshuPendingPasteFile?: File | null }).__yunshuPendingPasteFile =
+    pastedFile;
+  try {
+    sessionStorage.setItem("yunshu.openCreate", "1");
+    sessionStorage.setItem("yunshu.openCreateFocusEvidence", "1");
+  } catch {
+    // 隐私模式静默忽略
+  }
+  navigateToLedger();
+}
 
 export const GO_TO_CHORD_TIMEOUT_MS = 900;
 
@@ -62,7 +146,7 @@ export interface ShortcutGroup {
   items: ShortcutItem[];
 }
 
-export const SHORTCUT_GROUPS: ShortcutGroup[] = [
+const BASE_SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "全局导航与 Go-To 和弦",
     items: [
@@ -79,6 +163,7 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
       { keys: ["⌘⇧", "D"], label: "切换真实账本 / 演示沙盒" },
       { keys: ["⌘⇧", "A"], label: "打开工作区与账户切换器" },
       { keys: ["⌘", "N"], label: "新建记账" },
+      { keys: ["⌘⇧", "V"], label: "粘贴截图并快记一笔", note: "读取剪贴板图片并直接定位到凭证区" },
       { keys: ["⌘", "I"], label: "导入 CSV 账单", note: "也支持任意页面拖放文件" },
       { keys: ["⌘⇧", "P"], label: "开启 / 关闭隐私遮罩" },
       { keys: ["⌘⇧", "L"], label: "切换浅色 / 深色 / 跟随系统" },
@@ -104,6 +189,30 @@ export const SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
 ];
+
+const VIM_SHORTCUT_GROUP: ShortcutGroup = {
+  title: "Vim 增强模式",
+  routes: ["ledger"],
+  items: [
+    { keys: ["/"], label: "打开全局搜索与命令面板", note: "非输入焦点且无弹窗时可用" },
+    {
+      keys: ["j", "k"],
+      label: "账本全表移动焦点行",
+      note: "支持在账本全部流水表格上下移动焦点行",
+      routes: ["ledger"],
+    },
+  ],
+};
+
+export const SHORTCUT_GROUPS: ShortcutGroup[] = BASE_SHORTCUT_GROUPS;
+
+export function getShortcutGroups(mode: KeymapMode = "standard"): ShortcutGroup[] {
+  const groups = BASE_SHORTCUT_GROUPS.map((g) => ({ ...g, items: [...g.items] }));
+  if (mode === "vim") {
+    groups.push({ ...VIM_SHORTCUT_GROUP, items: [...VIM_SHORTCUT_GROUP.items] });
+  }
+  return groups;
+}
 
 export function filterShortcutGroups(groups: readonly ShortcutGroup[], rawQuery: string): ShortcutGroup[] {
   const q = rawQuery.trim().toLowerCase();
