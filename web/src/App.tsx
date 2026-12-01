@@ -24,10 +24,13 @@ import { Popover } from "radix-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
+import { FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
 import { ShortcutHelpDialog } from "@/components/yunshu/ShortcutHelpDialog";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
+import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
 import {
   ACCENT_PRESETS,
   DENSITY_OPTIONS,
@@ -471,9 +474,38 @@ export default function App() {
   const unreadConflicts = conflicts.unreadCount;
   const [reviewMounted, setReviewMounted] = useState(false);
   const [pendingLedgerAccountId, setPendingLedgerAccountId] = useState<string | undefined>(undefined);
+  const [scrollState, setScrollState] = useState({ scrollY: 0, scrollProgress: 0 });
   useEffect(() => {
     if (conflicts.reviewOpen) setReviewMounted(true);
   }, [conflicts.reviewOpen]);
+
+  useEffect(() => {
+    let rafId = 0;
+    const measure = () => {
+      rafId = 0;
+      const doc = document.documentElement;
+      const y = window.scrollY;
+      const maxScroll = Math.max(0, doc.scrollHeight - window.innerHeight);
+      const progress = maxScroll > 0 ? Math.max(0, Math.min(1, y / maxScroll)) : 0;
+      setScrollState((prev) =>
+        prev.scrollY === y && Math.abs(prev.scrollProgress - progress) < 0.002
+          ? prev
+          : { scrollY: y, scrollProgress: progress },
+      );
+    };
+    const onScroll = () => {
+      if (!rafId) rafId = window.requestAnimationFrame(measure);
+    };
+    measure();
+    window.addEventListener("scroll", onScroll, { passive: true });
+    window.addEventListener("resize", onScroll, { passive: true });
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      window.removeEventListener("scroll", onScroll);
+      window.removeEventListener("resize", onScroll);
+    };
+  }, [route]);
+  const scrolled = scrollState.scrollY > 48;
 
   const openLedgerForAccount = useCallback(
     (accountId: string, _accountName?: string) => {
@@ -714,6 +746,7 @@ export default function App() {
 
   return (
     <PrivacyProvider>
+    <PageAnchorProvider>
     <div className="yunshu-shell flex min-h-svh bg-background">
       <ThemeStatusLive />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
@@ -750,10 +783,16 @@ export default function App() {
                     route === n.route && "bg-foreground/[0.07] font-medium text-foreground hover:bg-foreground/[0.07]",
                   )}
                 >
-                  <n.icon
-                    className={cn("size-4 shrink-0", route === n.route ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground")}
-                    strokeWidth={route === n.route ? 1.75 : 1.5}
-                    aria-hidden="true"
+                  <YunshuIcon
+                    icon={n.icon}
+                    size="sm"
+                    plate={route === n.route ? "tinted" : "plain"}
+                    tone={route === n.route ? "accent" : "neutral"}
+                    decorative
+                    className={cn(
+                      "transition-colors",
+                      route !== n.route && "group-hover/nav:text-foreground",
+                    )}
                   />
                   {n.label}
                   {n.route === "settings" && unreadConflicts > 0 && (
@@ -806,7 +845,20 @@ export default function App() {
       <div className="flex min-w-0 flex-1 flex-col">
         {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
             桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
-        <header className="yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-10 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6">
+        <header
+          className={cn(
+            "yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-20 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            scrolled && "ys-topbar-scrolled",
+          )}
+        >
+          <div
+            aria-hidden="true"
+            className="ys-scroll-progress"
+            style={{
+              transform: `scaleX(${scrollState.scrollProgress})`,
+              opacity: scrollState.scrollProgress > 0.005 ? 1 : 0,
+            }}
+          />
           {/* 窄屏与桌面共用同一个可见 h1：窄屏 16px（行内导航标题，360px 下四字标题也不截断）、桌面 20px，均在六档字号内；下接单行口径 */}
           <div className="flex min-w-0 flex-1 flex-col">
             <h1 className="truncate text-base leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
@@ -819,6 +871,7 @@ export default function App() {
             <AppearanceMenu open={appearanceOpen} onOpenChange={setAppearanceOpen} />
           </div>
         </header>
+        <PageAnchorBar />
         <main
           id="main"
           tabIndex={-1}
@@ -939,6 +992,13 @@ export default function App() {
           <span className="text-muted-foreground">→ 等待目标键 (t/l/c/s/g/b/v/r/,)</span>
         </div>
       )}
+      <FloatingQuickDock
+        route={route}
+        scrollY={scrollState.scrollY}
+        scrollProgress={scrollState.scrollProgress}
+        onNavigate={go}
+        onOpenSearch={() => setSearchOpen(true)}
+      />
       <GlobalDropImportOverlay />
       {reviewMounted && (
         <Suspense fallback={null}>
@@ -946,6 +1006,7 @@ export default function App() {
         </Suspense>
       )}
     </div>
+    </PageAnchorProvider>
     </PrivacyProvider>
   );
 }

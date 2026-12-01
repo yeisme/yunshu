@@ -112,27 +112,27 @@
     --border: oklch(0.922 0 0);
     --input: oklch(0.922 0 0);
     --ring: var(--accent-user, #0a84ff);
-    --chart-1: #2563eb;
-    --chart-2: #0d9488;
-    --chart-3: #d97706;
-    --chart-4: #4f46e5;
-    --chart-5: #0284c7;
-    /* 分类语义色板（浅色态：图标描边与图表条满足 >= 3.2:1 对卡片底，淡底用于图标底板） */
-    --cat-1: #2563eb;
+    --chart-1: #1d4ed8;
+    --chart-2: #0f766e;
+    --chart-3: #b45309;
+    --chart-4: #4338ca;
+    --chart-5: #0369a1;
+    /* 分类语义色板（浅色态：Soft Duotone Squircle 图标底板与图表条均满足 >= 4.8:1 WCAG AA 对比度） */
+    --cat-1: #1d4ed8;
     --cat-1-bg: #eff6ff;
-    --cat-2: #0d9488;
+    --cat-2: #0f766e;
     --cat-2-bg: #f0fdfa;
-    --cat-3: #d97706;
+    --cat-3: #b45309;
     --cat-3-bg: #fffbeb;
-    --cat-4: #4f46e5;
+    --cat-4: #4338ca;
     --cat-4-bg: #eef2ff;
-    --cat-5: #dc2626;
-    --cat-5-bg: #fef2f2;
-    --cat-6: #0284c7;
+    --cat-5: #be123c;
+    --cat-5-bg: #fff1f2;
+    --cat-6: #0369a1;
     --cat-6-bg: #f0f9ff;
-    --cat-7: #4d7c0f;
+    --cat-7: #3f6212;
     --cat-7-bg: #f7fee7;
-    --cat-8: #7c3aed;
+    --cat-8: #6d28d9;
     --cat-8-bg: #f5f3ff;
     --radius: 0.625rem;
     --sidebar: oklch(0.982 0.002 85);
@@ -255,23 +255,23 @@
     --chart-3: #fbbf24;
     --chart-4: #a5b4fc;
     --chart-5: #38bdf8;
-    /* 分类语义色板（深色态：低饱和柔和底板 + 清晰亮色描边，拒绝刺眼高饱和色块） */
+    /* 分类语义色板（深色态：低饱和柔和底板 + 清晰亮色描边，拒绝刺眼高饱和色块，对比度 >= 5.9:1） */
     --cat-1: #60a5fa;
-    --cat-1-bg: #172554;
+    --cat-1-bg: #162447;
     --cat-2: #2dd4bf;
-    --cat-2-bg: #13312e;
+    --cat-2-bg: #122e2b;
     --cat-3: #fbbf24;
-    --cat-3-bg: #392c14;
+    --cat-3-bg: #332610;
     --cat-4: #a5b4fc;
-    --cat-4-bg: #23214a;
+    --cat-4-bg: #211f42;
     --cat-5: #fb7185;
-    --cat-5-bg: #3b1c26;
+    --cat-5-bg: #361822;
     --cat-6: #38bdf8;
-    --cat-6-bg: #0f2c3f;
+    --cat-6-bg: #0e293b;
     --cat-7: #a3e635;
-    --cat-7-bg: #223214;
+    --cat-7-bg: #1e2e12;
     --cat-8: #c4b5fd;
-    --cat-8-bg: #2b1f47;
+    --cat-8-bg: #271c40;
     --sidebar: oklch(0.205 0 0);
     --sidebar-foreground: oklch(0.985 0 0);
     --sidebar-primary: var(--accent-user, #409cff);
@@ -486,7 +486,99 @@ html[data-density="compact"] {
 .yunshu-shell,
 .yunshu-sidebar,
 .yunshu-topbar {
-  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease;
+  transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
+}
+
+/* Wave 14A: 滚动感知毛玻璃顶栏 + 顶部 2px 阅读进度发丝线 */
+.ys-topbar-scrolled {
+  background-color: color-mix(in oklab, var(--background) 82%, transparent);
+  backdrop-filter: blur(16px) saturate(1.45);
+  -webkit-backdrop-filter: blur(16px) saturate(1.45);
+  box-shadow:
+    0 1px 0 color-mix(in oklab, var(--border) 80%, transparent),
+    0 6px 20px -10px color-mix(in oklab, var(--foreground) 10%, transparent);
+}
+.dark .ys-topbar-scrolled {
+  background-color: color-mix(in oklab, var(--background) 84%, transparent);
+  box-shadow:
+    0 1px 0 oklch(1 0 0 / 10%),
+    0 8px 24px -10px oklch(0 0 0 / 45%);
+}
+.ys-scroll-progress {
+  position: absolute;
+  top: 0;
+  right: 0;
+  left: 0;
+  height: 2px;
+  transform-origin: left center;
+  background-color: var(--primary);
+  pointer-events: none;
+  transition: opacity var(--m-in) var(--m-ease);
+}
+
+/* Wave 14A: Soft Duotone Squircle 图标底板家族（YunshuIcon / CategoryIconBadge 共用） */
+[data-ys-icon][data-tone="accent"] { --ys-plate-color: var(--primary); }
+[data-ys-icon][data-tone="neutral"] { --ys-plate-color: var(--state-neutral); }
+[data-ys-icon][data-tone="positive"] { --ys-plate-color: var(--state-positive); }
+[data-ys-icon][data-tone="warning"] { --ys-plate-color: var(--state-warning); }
+[data-ys-icon][data-tone="negative"] { --ys-plate-color: var(--state-negative); }
+[data-ys-icon][data-tone="info"] { --ys-plate-color: var(--state-info-text); }
+
+.ys-icon-plate {
+  background-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 13%, var(--card));
+  border: 1px solid color-mix(in oklab, var(--ys-plate-color, var(--primary)) 24%, transparent);
+  color: var(--ys-plate-color, var(--primary));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 58%, transparent);
+}
+.dark .ys-icon-plate {
+  background-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 16%, var(--card));
+  border-color: color-mix(in oklab, var(--ys-plate-color, var(--primary)) 28%, transparent);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 10%);
+}
+.ys-icon-plate-glass {
+  background-color: color-mix(in oklab, var(--card) 74%, transparent);
+  backdrop-filter: blur(10px) saturate(1.3);
+  -webkit-backdrop-filter: blur(10px) saturate(1.3);
+  border: 1px solid color-mix(in oklab, var(--ys-plate-color, var(--foreground)) 18%, transparent);
+  color: var(--ys-plate-color, var(--foreground));
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--card) 58%, transparent);
+}
+.dark .ys-icon-plate-glass {
+  background-color: color-mix(in oklab, var(--card) 78%, transparent);
+  border-color: oklch(1 0 0 / 14%);
+  box-shadow: inset 0 1px 0 oklch(1 0 0 / 10%);
+}
+.ys-icon-plate-plain {
+  color: var(--ys-plate-color, var(--state-neutral));
+}
+
+/* Wave 14A/14B 共用：毛玻璃悬浮检视面板 / 快捷底座 */
+.ys-floating-inspector {
+  background-color: color-mix(in oklab, var(--popover) 90%, transparent);
+  backdrop-filter: blur(16px) saturate(1.4);
+  -webkit-backdrop-filter: blur(16px) saturate(1.4);
+  border: 1px solid color-mix(in oklab, var(--border) 85%, transparent);
+  box-shadow:
+    inset 0 1px 0 color-mix(in oklab, var(--card) 65%, transparent),
+    0 12px 32px -8px color-mix(in oklab, var(--foreground) 14%, transparent),
+    0 2px 6px -1px color-mix(in oklab, var(--foreground) 6%, transparent);
+}
+.dark .ys-floating-inspector {
+  background-color: color-mix(in oklab, var(--popover) 92%, transparent);
+  border-color: oklch(1 0 0 / 12%);
+  box-shadow:
+    inset 0 1px 0 oklch(1 0 0 / 10%),
+    0 16px 36px -8px oklch(0 0 0 / 60%),
+    0 2px 8px -1px oklch(0 0 0 / 35%);
+}
+
+/* 隐藏横向滚动条（锚点跳转条 / 移动端横向条） */
+.no-scrollbar {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
 }
 
 /* 深色卡片 1px 顶部内嵌高光（严格维持画布 / 卡片双层级，不叠三层阴影） */
@@ -653,11 +745,15 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
 }
 @media (prefers-reduced-transparency: reduce) {
   header.backdrop-blur,
+  .ys-topbar-scrolled,
+  .ys-icon-plate-glass,
+  .ys-floating-inspector,
   [data-slot="sheet-overlay"],
   [data-slot="dialog-overlay"],
   [data-slot="appearance-popover"],
   [data-slot="theme-toast"] {
     backdrop-filter: none;
+    -webkit-backdrop-filter: none;
     background-color: var(--popover);
   }
 }
