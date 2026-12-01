@@ -9,8 +9,9 @@ import type {
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
-import { ChartEmptyState, ChartUnitBar } from "@/components/yunshu/charts/shared";
+import { ChartEmptyState, ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { phoneCellAmount } from "./chart-math";
 import { HeatScaleLegend, heatCellStyle } from "./primitives";
 
@@ -31,7 +32,7 @@ export function CategoryWeekdayHeatmap({
   onSelectCategory: (categoryId: string) => void;
 }) {
   const { rows, weekdayLabels, weekdayTotals } = suite.weekdayHeatmap;
-  const [hovered, setHovered] = useState<{ catName: string; cell: WeekdayHeatmapCell } | null>(null);
+  const [hovered, setHovered] = useState<{ catId: string; iconKey: string; catName: string; cell: WeekdayHeatmapCell } | null>(null);
   // 默认按行内分布着色，避免房租等单项大类把餐饮/交通的周内规律全压成淡色
   const [normMode, setNormMode] = useState<HeatmapNormMode>("row");
   const isMobile = useIsMobile();
@@ -58,12 +59,19 @@ export function CategoryWeekdayHeatmap({
           className="flex-1 max-md:basis-full"
           unit="元 / 格"
           right={
-            <span className="num">
-              {hovered
-                ? `${hovered.catName} · ${hovered.cell.weekdayLabel}：${money(hovered.cell.amountMinor, suite.currency)}（${hovered.cell.count} 笔 · 占该类 ${percent(hovered.cell.rowRatio, 0)}）`
-                : normMode === "row"
-                  ? "每行按自身峰值着色 · 识别周内习惯"
-                  : "按全矩阵峰值着色 · 对比绝对金额"}
+            <span className="num inline-flex items-center gap-1.5">
+              {hovered ? (
+                <>
+                  <CategoryIconBadge categoryId={hovered.catId} iconKey={hovered.iconKey} size="xs" />
+                  <span>
+                    {hovered.catName} · {hovered.cell.weekdayLabel}：{money(hovered.cell.amountMinor, suite.currency)}（{hovered.cell.count} 笔 · 占该类 {percent(hovered.cell.rowRatio, 0)}）
+                  </span>
+                </>
+              ) : normMode === "row" ? (
+                "每行按自身峰值着色 · 识别周内习惯"
+              ) : (
+                "按全矩阵峰值着色 · 对比绝对金额"
+              )}
             </span>
           }
         />
@@ -113,7 +121,7 @@ export function CategoryWeekdayHeatmap({
                     <button
                       type="button"
                       onClick={() => onSelectCategory(row.categoryId)}
-                      className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-9 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
+                      className="flex h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:h-10 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
                       aria-label={`查看「${row.name}」分类详情`}
                     >
                       {!isMobile && <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" />}
@@ -130,25 +138,42 @@ export function CategoryWeekdayHeatmap({
                     return (
                       <td key={cell.weekdayIndex} className="p-0.5 text-center max-md:p-px">
                         {cell.amountMinor > 0 ? (
-                          <button
-                            type="button"
-                            onMouseEnter={() => setHovered({ catName: row.name, cell })}
-                            onMouseLeave={() => setHovered(null)}
-                            onFocus={() => setHovered({ catName: row.name, cell })}
-                            onBlur={() => setHovered(null)}
-                            onClick={() => onSelectCell(row, cell)}
-                            style={heatCellStyle(activeLevel)}
-                            aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
-                            className={cn(
-                              "num flex min-h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 max-md:rounded max-md:px-0",
-                              activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
-                            )}
+                          <ChartHoverTooltip
+                            content={
+                              <div className="flex min-w-44 flex-col gap-1">
+                                <ChartTooltipRow
+                                  categoryId={row.categoryId}
+                                  iconKey={row.iconKey}
+                                  label={`${row.name} · ${cell.weekdayLabel}`}
+                                  value={money(cell.amountMinor, suite.currency)}
+                                />
+                                <ChartTooltipRow
+                                  label="笔数 / 占该类"
+                                  value={`${cell.count} 笔 · ${percent(cell.rowRatio, 0)}`}
+                                />
+                              </div>
+                            }
                           >
-                            {cellAmount(cell.amountMinor, isMobile)}
-                          </button>
+                            <button
+                              type="button"
+                              onMouseEnter={() => setHovered({ catId: row.categoryId, iconKey: row.iconKey, catName: row.name, cell })}
+                              onMouseLeave={() => setHovered(null)}
+                              onFocus={() => setHovered({ catId: row.categoryId, iconKey: row.iconKey, catName: row.name, cell })}
+                              onBlur={() => setHovered(null)}
+                              onClick={() => onSelectCell(row, cell)}
+                              style={heatCellStyle(activeLevel)}
+                              aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
+                              className={cn(
+                                "num flex h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 max-md:rounded max-md:px-0",
+                                activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
+                              )}
+                            >
+                              {cellAmount(cell.amountMinor, isMobile)}
+                            </button>
+                          </ChartHoverTooltip>
                         ) : (
                           <span
-                            className="flex min-h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60 max-md:rounded"
+                            className="flex h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60 max-md:rounded"
                             style={heatCellStyle(0)}
                             aria-label={`${row.name} ${cell.weekdayLabel}，无消费`}
                           >
@@ -230,8 +255,9 @@ export function WeekdayCellDrillList({
             <button
               type="button"
               onClick={() => onSelectEntry(entry)}
-              className="flex min-h-11 w-full items-center justify-between gap-2 px-3 py-2 text-left transition-colors hover:bg-muted/50"
+              className="flex min-h-11 w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50"
             >
+              <BrandIcon merchant={entry.merchant_name} categoryId={entry.category_id} size="sm" decorative />
               <div className="min-w-0 flex-1">
                 <p className="truncate text-sm font-medium text-foreground">{entry.merchant_name ?? "未知商户"}</p>
                 <p className="num text-xs text-muted-foreground">

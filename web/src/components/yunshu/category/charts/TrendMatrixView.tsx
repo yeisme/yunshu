@@ -7,7 +7,7 @@ import {
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
-import { ChartUnitBar, GAP_PATTERN, GapLegendSwatch } from "@/components/yunshu/charts/shared";
+import { ChartHoverTooltip, ChartTooltipRow, ChartUnitBar, GAP_PATTERN, GapLegendSwatch } from "@/components/yunshu/charts/shared";
 import { deltaTone, sparklineSegments } from "./chart-math";
 import { DELTA_TEXT_CLASS, heatCellStyle } from "./primitives";
 
@@ -73,7 +73,7 @@ export function TrendMatrixView({
                   <button
                     type="button"
                     onClick={() => onSelectMonth?.(m)}
-                    className="min-h-6 rounded px-1 transition-colors hover:bg-muted hover:text-foreground max-md:min-h-8 max-md:min-w-8"
+                    className="h-6 rounded px-1 transition-colors hover:bg-muted hover:text-foreground max-md:h-8 max-md:min-w-8"
                     aria-label={`查看 ${m.month} 分类构成`}
                   >
                     {m.label.replace("月", "")}
@@ -112,9 +112,9 @@ export function TrendMatrixView({
                     <button
                       type="button"
                       onClick={() => onSelectCategory?.(row.categoryId)}
-                      className="flex min-h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:min-h-9 max-md:max-w-20"
+                      className="flex h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:h-9"
                     >
-                      <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" className="max-md:hidden" />
+                      <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" />
                       <span className="truncate font-medium text-foreground">{row.name}</span>
                     </button>
                   </th>
@@ -135,20 +135,40 @@ export function TrendMatrixView({
                     }
                     const amt = pt.amountMinor ?? 0;
                     const level = ratioToHeatLevel(amt, rowMax);
+                    const peakRatio = rowMax > 0 ? amt / rowMax : 0;
                     return (
                       <td key={pt.month} className="p-0.5 text-center">
-                        <button
-                          type="button"
-                          onClick={() => monthObj && onSelectMonth?.(monthObj)}
-                          style={heatCellStyle(level)}
-                          aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
-                          className={cn(
-                            "num flex min-h-8 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85 max-md:min-h-9 max-md:min-w-10",
-                            level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
-                          )}
+                        <ChartHoverTooltip
+                          content={
+                            <div className="flex min-w-40 flex-col gap-1">
+                              <ChartTooltipRow
+                                categoryId={row.categoryId}
+                                iconKey={row.iconKey}
+                                label={`${row.name} · ${pt.month}`}
+                                value={amt > 0 ? money(amt, suite.currency) : "无消费"}
+                              />
+                              {amt > 0 && (
+                                <ChartTooltipRow
+                                  label="占该类月峰"
+                                  value={percent(peakRatio, 0)}
+                                />
+                              )}
+                            </div>
+                          }
                         >
-                          {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() => monthObj && onSelectMonth?.(monthObj)}
+                            style={heatCellStyle(level)}
+                            aria-label={`${row.name} ${pt.month}，${amt > 0 ? money(amt, suite.currency) : "无消费"}`}
+                            className={cn(
+                              "num flex h-9 w-full items-center justify-center rounded px-1 text-[11px] font-medium transition-opacity hover:opacity-85 max-md:min-w-10",
+                              level >= 4 ? "text-primary-foreground" : amt > 0 ? "text-foreground" : "text-muted-foreground/60",
+                            )}
+                          >
+                            {amt > 0 ? moneyCompact(amt).replace(/^¥/, "") : "—"}
+                          </button>
+                        </ChartHoverTooltip>
                       </td>
                     );
                   })}

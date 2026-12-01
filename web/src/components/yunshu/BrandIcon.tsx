@@ -5,11 +5,13 @@ import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
 
 const SIZE = {
-  xs: "size-5 rounded",
-  sm: "size-6 rounded-md",
-  md: "size-8 rounded-lg",
-  lg: "size-10 rounded-xl",
+  xs: "size-5 rounded-[6px]",
+  sm: "size-6 rounded-[8px]",
+  md: "size-8 rounded-[10px]",
+  lg: "size-10 rounded-[13px]",
 } as const;
+
+const PLATE_RING = "ring-1 ring-inset ring-foreground/[0.08]";
 
 const GLYPH = {
   xs: "size-3",
@@ -98,7 +100,7 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
       <span
         data-brand-tier="glyph"
         data-brand-registered="true"
-        className={cn("grid shrink-0 place-items-center", SIZE[size], className)}
+        className={cn("grid shrink-0 place-items-center", SIZE[size], PLATE_RING, className)}
         style={{ background: brandSurfaceBg(resolution.brand.hex, dark, "glyph") }}
         title={resolution.title}
         {...a11yProps}
@@ -113,7 +115,7 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
       <span
         data-brand-tier="initial"
         data-brand-registered="true"
-        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], INITIAL_TEXT[size], className)}
+        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], PLATE_RING, INITIAL_TEXT[size], className)}
         style={{ background: brandSurfaceBg(resolution.brand.hex, dark, "initial") }}
         title={resolution.title}
         {...a11yProps}
@@ -130,7 +132,7 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
       <span
         data-brand-tier="initial"
         data-brand-fallback="true"
-        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], INITIAL_TEXT[size], className)}
+        className={cn("grid shrink-0 place-items-center font-semibold text-on-accent", SIZE[size], PLATE_RING, INITIAL_TEXT[size], className)}
         style={{ background: swatch }}
         title={resolution.title}
         {...a11yProps}
@@ -143,11 +145,11 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
   return (
     <span
       data-brand-tier="category"
-      className={cn("grid shrink-0 place-items-center bg-muted text-muted-foreground", SIZE[size], className)}
+      className={cn("grid shrink-0 place-items-center bg-muted text-muted-foreground", SIZE[size], PLATE_RING, className)}
       title={resolution.title}
       {...a11yProps}
     >
-      <resolution.icon className={GLYPH[size]} strokeWidth={1.5} aria-hidden="true" focusable="false" />
+      <resolution.icon className={GLYPH[size]} strokeWidth={1.85} aria-hidden="true" focusable="false" />
     </span>
   );
 }

@@ -2,7 +2,7 @@ import type { CategoryAnalyticsSuite } from "@/lib/derive/category-analytics";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ChartEmptyState, ChartUnitBar } from "@/components/yunshu/charts/shared";
+import { ChartEmptyState, ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
 import { DELTA_FILL, DELTA_TEXT_CLASS } from "./primitives";
 
@@ -78,47 +78,64 @@ export function StructureDeltaView({
           const isUp = item.deltaMinor > 0;
           const pct = Math.max(4, Math.min(100, (Math.abs(item.deltaMinor) / maxAbsDelta) * 100));
           const tone = deltaTone(item.deltaMinor, suite.direction);
-          const barStyle = { width: `${pct}%`, backgroundColor: DELTA_FILL[tone] };
+          const fillToken = DELTA_FILL[tone];
+          const barStyle = { width: `${pct}%`, backgroundColor: fillToken };
 
           return (
             <li key={item.categoryId}>
-              <button
-                type="button"
-                onClick={() => onSelectCategory(item.categoryId)}
-                className="grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
-                aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
+              <ChartHoverTooltip
+                content={
+                  <div className="flex min-w-44 flex-col gap-1">
+                    <ChartTooltipRow
+                      categoryId={item.categoryId}
+                      iconKey={item.iconKey}
+                      label={item.name}
+                      value={`${isUp ? "+" : "−"}${money(Math.abs(item.deltaMinor), suite.currency)}`}
+                      valueClassName={DELTA_TEXT_CLASS[tone]}
+                    />
+                    <ChartTooltipRow label="上期" value={money(item.prevMinor, suite.currency)} />
+                    <ChartTooltipRow label="本期" value={money(item.currentMinor, suite.currency)} />
+                  </div>
+                }
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
-                  <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
-                </span>
+                <button
+                  type="button"
+                  onClick={() => onSelectCategory(item.categoryId)}
+                  className="grid min-h-11 w-full grid-cols-[minmax(0,6.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
+                  aria-label={`${item.name}，较上期${isUp ? "增加" : "减少"} ${money(Math.abs(item.deltaMinor), suite.currency)}，点击查看分类分析`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
+                    <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                  </span>
 
-                {/* 居中零轴左右发散条（窄屏：order-3 + 跨两列 = 第二行整宽，上期/本期标签不再被挤成两行） */}
-                <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
-                  <span className="grid h-2.5 w-full grid-cols-2 items-center" aria-hidden="true">
-                    <span className="flex h-full justify-end border-r border-border pr-0.5">
-                      {!isUp && <span className="block h-full rounded-l-sm" style={barStyle} />}
+                  {/* 居中零轴左右发散条（窄屏：order-3 + 跨两列 = 第二行整宽，上期/本期标签不再被挤成两行） */}
+                  <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
+                    <span className="grid h-2.5 w-full grid-cols-2 items-center" aria-hidden="true">
+                      <span className="flex h-full justify-end border-r border-border pr-0.5">
+                        {!isUp && <span className="block h-full rounded-l-full" style={barStyle} />}
+                      </span>
+                      <span className="flex h-full justify-start pl-0.5">
+                        {isUp && <span className="block h-full rounded-r-full" style={barStyle} />}
+                      </span>
                     </span>
-                    <span className="flex h-full justify-start pl-0.5">
-                      {isUp && <span className="block h-full rounded-r-sm" style={barStyle} />}
+                    <span className="num flex items-center justify-between text-[11px] text-muted-foreground">
+                      <span>上期 {moneyCompact(item.prevMinor)}</span>
+                      <span>本期 {moneyCompact(item.currentMinor)}</span>
                     </span>
                   </span>
-                  <span className="num flex items-center justify-between text-[11px] text-muted-foreground">
-                    <span>上期 {moneyCompact(item.prevMinor)}</span>
-                    <span>本期 {moneyCompact(item.currentMinor)}</span>
-                  </span>
-                </span>
 
-                <span className="flex min-w-24 flex-col items-end max-md:order-2">
-                  <span className={cn("num text-sm font-medium", DELTA_TEXT_CLASS[tone])}>
-                    {isUp ? "+" : "−"}
-                    {money(Math.abs(item.deltaMinor), suite.currency)}
+                  <span className="flex min-w-24 flex-col items-end max-md:order-2">
+                    <span className={cn("num text-sm font-medium", DELTA_TEXT_CLASS[tone])}>
+                      {isUp ? "+" : "−"}
+                      {money(Math.abs(item.deltaMinor), suite.currency)}
+                    </span>
+                    <span className="num text-[11px] text-muted-foreground">
+                      {item.deltaRatio != null ? percent(item.deltaRatio, 1, true) : "新增发生"}
+                    </span>
                   </span>
-                  <span className="num text-[11px] text-muted-foreground">
-                    {item.deltaRatio != null ? percent(item.deltaRatio, 1, true) : "新增发生"}
-                  </span>
-                </span>
-              </button>
+                </button>
+              </ChartHoverTooltip>
             </li>
           );
         })}

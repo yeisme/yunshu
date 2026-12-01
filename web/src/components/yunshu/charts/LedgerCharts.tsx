@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { CheckCircle2, Clock } from "lucide-react";
 import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -7,10 +8,13 @@ import { money, moneyCompact, mmdd } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
+  ChartBarGradientDef,
   ChartEmptyState,
   ChartFocusBar,
-  ChartInteractiveLegend,
+  ChartHoverTooltip,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
@@ -18,11 +22,14 @@ import {
   GAP_PATTERN,
   GapLegendSwatch,
   GapPatternDef,
+  InteractiveChartLegend,
+  MobileChartReadoutBar,
   resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
   useInsideButton,
+  useInteractiveSeries,
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
@@ -37,6 +44,8 @@ const DAY_STATE_LABEL: Record<LedgerDay["state"], string> = {
   no_record: "无记录（来源已覆盖）",
   gap: "缺口（来源未覆盖）",
 };
+
+const LEDGER_SERIES_KEYS = ["confirmed", "pending"] as const;
 
 /** 近 30 天每日：已确认实心、待确认琥珀描边叠在上面（不计入）；缺口日画斜线底；虚线是覆盖日的日均。 */
 export function LedgerDailyChart({
@@ -60,18 +69,13 @@ export function LedgerDailyChart({
   onPointSelect?: ChartPointSelectHandler<LedgerDay>;
 }) {
   const t = useAccessibleChartTheme();
+  const isMobile = useIsMobile();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
-  const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
-  const toggleSeries = (key: string) =>
-    setHiddenSeries((prev) => {
-      const next = new Set(prev);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  const showConfirmed = !hiddenSeries.has("confirmed");
-  const showPending = !hiddenSeries.has("pending");
+  const series = useInteractiveSeries(LEDGER_SERIES_KEYS);
+  const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
+  const showConfirmed = !series.isMuted("confirmed");
+  const showPending = !series.isMuted("pending");
 
   const activeDays = days.filter((d) => d.state === "observed" || d.pending_minor > 0);
   const allGap = days.length === 0 || days.every((d) => d.state === "gap");
@@ -160,6 +164,7 @@ export function LedgerDailyChart({
 
   const xInterval = computeTickInterval(data.length, width, 46, 68);
   const activeDayLabel = data[drill.activeIndex]?.label;
+  const touchedDay = isMobile && touchedIdx != null ? days[touchedIdx] ?? null : null;
 
   return (
     <div
@@ -171,13 +176,17 @@ export function LedgerDailyChart({
         fill && "flex-1",
       )}
     >
-      <ChartInteractiveLegend
+      <InteractiveChartLegend
         items={[
-          { key: "confirmed", label: "已确认", color: "var(--series-1)" },
-          { key: "pending", label: "待确认（不计入）", color: "var(--state-warning)" },
+          { key: "confirmed", label: "已确认", color: "var(--series-1)", icon: CheckCircle2 },
+          { key: "pending", label: "待确认（不计入）", color: "var(--state-warning)", icon: Clock },
         ]}
-        hiddenKeys={hiddenSeries}
-        onToggle={toggleSeries}
+        muted={series.muted}
+        hoveredKey={series.hoveredKey}
+        onHover={series.setHoveredKey}
+        onToggleMute={series.toggleMute}
+        onIsolate={series.isolate}
+        onReset={series.reset}
       />
       <ChartUnitBar
         unit={unit}
@@ -190,6 +199,26 @@ export function LedgerDailyChart({
           ) : undefined
         }
       />
+      {isMobile && (
+        <MobileChartReadoutBar
+          activeItem={
+            touchedDay
+              ? {
+                  title: mmdd(touchedDay.date),
+                  value: touchedDay.state === "gap" ? "缺口" : money(touchedDay.confirmed_minor),
+                  subtitle:
+                    touchedDay.state === "gap"
+                      ? "来源未覆盖，不补 0"
+                      : `${touchedDay.count} 笔已确认${touchedDay.pending_minor > 0 ? ` · 待确认 ${money(touchedDay.pending_minor)}` : ""}`,
+                  icon: CheckCircle2,
+                  color: touchedDay.state === "gap" ? "var(--state-warning)" : "var(--series-1)",
+                }
+              : null
+          }
+          onInspect={() => touchedIdx != null && drill.triggerAt(touchedIdx)}
+          onDismiss={() => setTouchedIdx(null)}
+        />
+      )}
       <ChartContainer
         config={config}
         className={cn("aspect-auto w-full", fill && "flex-1")}
@@ -203,11 +232,21 @@ export function LedgerDailyChart({
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
             const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 62, rightPadPx: 16 });
-            if (idx != null) drill.triggerAt(idx);
+            if (idx == null) return;
+            if (isMobile) {
+              if (touchedIdx === idx) {
+                drill.triggerAt(idx);
+              } else {
+                setTouchedIdx(idx);
+              }
+              return;
+            }
+            drill.triggerAt(idx);
           }}
         >
           <defs>
             <GapPatternDef id="hatch-ledger" />
+            <ChartBarGradientDef id="ledger-confirmed-grad" color={t.series1Safe} topOpacity={0.96} bottomOpacity={0.68} />
           </defs>
           <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
           <XAxis xAxisId="d" dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={18} tickMargin={8} />
@@ -221,18 +260,43 @@ export function LedgerDailyChart({
             tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
           />
           <ChartTooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.6 }}
+            cursor={{ fill: "var(--muted)", fillOpacity: 0.45 }}
             content={({ active, payload }) => {
               const d = active && payload?.[0] ? (payload[0].payload as LedgerDay) : null;
               if (!d) return null;
               return (
-                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="mb-1 font-medium">
-                    {mmdd(d.date)} · {d.state === "gap" ? "缺口（来源没覆盖）" : d.state === "no_record" ? "无记录（来源已覆盖）" : `${d.count} 笔已确认`}
-                  </div>
-                  {d.state === "observed" && <div className="num">已确认 {money(d.confirmed_minor)}</div>}
-                  {d.pending_minor > 0 && <div className="num text-warning">待确认 {money(d.pending_minor)}（不计入）</div>}
-                </div>
+                <ChartTooltipCard
+                  title={mmdd(d.date)}
+                  value={d.state === "gap" ? "缺口" : d.state === "no_record" ? "无记录" : money(d.confirmed_minor)}
+                  subtitle={
+                    d.state === "gap"
+                      ? "来源未覆盖，不补 0"
+                      : d.state === "no_record"
+                        ? "来源已覆盖，当日无消费"
+                        : `${d.count} 笔已确认`
+                  }
+                  icon={CheckCircle2}
+                >
+                  {d.state === "observed" && showConfirmed && (
+                    <ChartTooltipRow
+                      icon={CheckCircle2}
+                      label="已确认支出"
+                      value={money(d.confirmed_minor)}
+                      color={t.series1Safe}
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "confirmed"}
+                    />
+                  )}
+                  {d.pending_minor > 0 && showPending && (
+                    <ChartTooltipRow
+                      icon={Clock}
+                      label="待确认"
+                      badge="不计入"
+                      value={money(d.pending_minor)}
+                      color={t.warningSafe}
+                      dimmed={series.hoveredKey != null && series.hoveredKey !== "pending"}
+                    />
+                  )}
+                </ChartTooltipCard>
               );
             }}
           />
@@ -251,7 +315,7 @@ export function LedgerDailyChart({
                   y={p.y}
                   width={Math.max(2, p.width)}
                   height={p.height}
-                  rx={2}
+                  rx={4}
                   fill="url(#hatch-ledger)"
                   stroke={t.warningSafe}
                   strokeOpacity={0.72}
@@ -261,7 +325,16 @@ export function LedgerDailyChart({
             }}
           />
           {showConfirmed && (
-            <Bar xAxisId="d" dataKey="confirmed" stackId="s" fill={t.series1Safe} maxBarSize={18} isAnimationActive={false} />
+            <Bar
+              xAxisId="d"
+              dataKey="confirmed"
+              stackId="s"
+              fill="url(#ledger-confirmed-grad)"
+              fillOpacity={series.getOpacity("confirmed")}
+              radius={[5, 5, 0, 0]}
+              maxBarSize={18}
+              isAnimationActive={false}
+            />
           )}
           {showPending && (
             <Bar
@@ -270,8 +343,9 @@ export function LedgerDailyChart({
               stackId="s"
               fill="transparent"
               stroke={t.warningSafe}
+              strokeOpacity={series.getOpacity("pending")}
               strokeDasharray="3 2"
-              radius={[3, 3, 0, 0]}
+              radius={[5, 5, 0, 0]}
               maxBarSize={18}
               isAnimationActive={false}
             />
@@ -390,6 +464,7 @@ export function MerchantCompareBars({
       label: `${r.count} 笔`,
       valueText: money(r.now_minor),
       note: r.merchant,
+      merchant: r.merchant,
       payload: buildPayload(r),
     }));
     return (
@@ -453,38 +528,55 @@ export function MerchantCompareBars({
           }
           return (
             <li key={r.merchant}>
-              <button
-                type="button"
-                className={cn(
-                  "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  compact ? "grid-cols-[minmax(0,6.5rem)_1fr_auto]" : "grid-cols-[minmax(0,8rem)_1fr_auto]",
-                )}
-                onClick={() => drill.triggerAt(idx, buildPayload(r))}
-                aria-label={`${r.merchant}，本期 ${money(r.now_minor)}${r.prev_minor != null ? `，上期 ${money(r.prev_minor)}` : ""}，查看明细`}
+              <ChartHoverTooltip
+                content={
+                  <div className="flex min-w-44 flex-col gap-1">
+                    <ChartTooltipRow
+                      merchant={r.merchant}
+                      label={r.merchant}
+                      value={money(r.now_minor)}
+                      badge={`${r.count} 笔`}
+                    />
+                    <ChartTooltipRow
+                      label="前 30 天"
+                      value={r.prev_minor == null ? "上期无覆盖" : money(r.prev_minor)}
+                    />
+                  </div>
+                }
               >
-                <span className="flex min-w-0 items-center gap-2">
-                  <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
-                  <span className="truncate text-sm">{r.merchant}</span>
-                </span>
-                <CompareBarPair
-                  nowMinor={r.now_minor}
-                  prevMinor={r.prev_minor}
-                  maxMinor={maxScaledMinor}
-                  nowColor={t.series1Safe}
-                  prevColor={t.series2Safe}
-                />
-                <span className="flex min-w-22 flex-col items-end">
-                  <span className="num text-sm font-medium">{money(r.now_minor)}</span>
-                  <span
-                    className={cn(
-                      "num text-xs",
-                      delta == null ? "text-muted-foreground" : delta > 0 ? "text-negative" : delta < 0 ? "text-positive" : "text-muted-foreground",
-                    )}
-                  >
-                    {delta == null ? (prevCovered ? "—" : "上期无覆盖") : delta === 0 ? "持平" : `${delta > 0 ? "多" : "少"} ${money(Math.abs(delta))}`}
+                <button
+                  type="button"
+                  className={cn(
+                    "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    compact ? "grid-cols-[minmax(0,6.5rem)_1fr_auto]" : "grid-cols-[minmax(0,8rem)_1fr_auto]",
+                  )}
+                  onClick={() => drill.triggerAt(idx, buildPayload(r))}
+                  aria-label={`${r.merchant}，本期 ${money(r.now_minor)}${r.prev_minor != null ? `，上期 ${money(r.prev_minor)}` : ""}，查看明细`}
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <BrandIcon merchant={r.merchant} categoryId={r.category_id} size="sm" />
+                    <span className="truncate text-sm">{r.merchant}</span>
                   </span>
-                </span>
-              </button>
+                  <CompareBarPair
+                    nowMinor={r.now_minor}
+                    prevMinor={r.prev_minor}
+                    maxMinor={maxScaledMinor}
+                    nowColor={t.series1Safe}
+                    prevColor={t.series2Safe}
+                  />
+                  <span className="flex min-w-22 flex-col items-end">
+                    <span className="num text-sm font-medium">{money(r.now_minor)}</span>
+                    <span
+                      className={cn(
+                        "num text-xs",
+                        delta == null ? "text-muted-foreground" : delta > 0 ? "text-negative" : delta < 0 ? "text-positive" : "text-muted-foreground",
+                      )}
+                    >
+                      {delta == null ? (prevCovered ? "—" : "上期无覆盖") : delta === 0 ? "持平" : `${delta > 0 ? "多" : "少"} ${money(Math.abs(delta))}`}
+                    </span>
+                  </span>
+                </button>
+              </ChartHoverTooltip>
             </li>
           );
         })}
@@ -546,7 +638,13 @@ function CompareBarPair({
       aria-hidden="true"
     >
       <span className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
-        <span className="block h-full rounded-full" style={{ width: `${Math.max(1.5, pct(nowMinor))}%`, backgroundColor: nowColor }} />
+        <span
+          className="block h-full rounded-full transition-[width] duration-200"
+          style={{
+            width: `${Math.max(1.5, pct(nowMinor))}%`,
+            backgroundColor: nowColor,
+          }}
+        />
       </span>
       {prevMinor != null && (
         <span className="h-1 w-full overflow-hidden rounded-full bg-muted">

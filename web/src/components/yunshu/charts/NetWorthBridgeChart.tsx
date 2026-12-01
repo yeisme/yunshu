@@ -1,12 +1,16 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
+import { Scale } from "lucide-react";
 import type { WealthBridge } from "@/mygo";
 import { money } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
+  ChartBarGradientDef,
   ChartEmptyState,
   ChartUnitBar,
   computeNiceScale,
   formatChartMoneyAxis,
+  MobileChartReadoutBar,
   useChartDrilldown,
   useContainerWidth,
   useInsideButton,
@@ -150,8 +154,10 @@ export function NetWorthBridgeChart({
   unit?: string;
   onPointSelect?: ChartPointSelectHandler<WealthBridgeStep>;
 }) {
+  const isMobile = useIsMobile();
   const [wrapRef, containerWidth] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
 
   const steps = useMemo(() => (bridge ? buildWealthBridgeSteps(bridge) : []), [bridge]);
 
@@ -226,6 +232,7 @@ export function NetWorthBridgeChart({
 
   const yOf = (minor: number) => padTop + ((domMax - minor) / span) * plotHeight;
   const zeroY = yOf(0);
+  const touchedStep = isMobile && touchedIdx != null ? steps[touchedIdx] ?? null : null;
 
   return (
     <div
@@ -260,6 +267,24 @@ export function NetWorthBridgeChart({
         right={<span>{bridge.basis_note || "期初 + 储蓄 + 市值 − 折旧 − 负债增量 = 期末"}</span>}
       />
 
+      {isMobile && (
+        <MobileChartReadoutBar
+          activeItem={
+            touchedStep
+              ? {
+                  title: touchedStep.label,
+                  value: money(touchedStep.impactMinor, "CNY", { whole: true, sign: !touchedStep.isTotal }),
+                  subtitle: touchedStep.note,
+                  icon: Scale,
+                  color: STEP_FILL_VAR[touchedStep.tone],
+                }
+              : null
+          }
+          onInspect={() => touchedIdx != null && drill.triggerAt(touchedIdx)}
+          onDismiss={() => setTouchedIdx(null)}
+        />
+      )}
+
       <figure data-slot="chart" className="m-0 w-full overflow-hidden" aria-label="净值归因瀑布图">
         <svg
           width="100%"
@@ -267,6 +292,17 @@ export function NetWorthBridgeChart({
           className="block overflow-visible"
           aria-hidden="true"
         >
+          <defs>
+            {(Object.keys(STEP_FILL_VAR) as Array<WealthBridgeStep["tone"]>).map((tone) => (
+              <ChartBarGradientDef
+                key={tone}
+                id={`bridge-grad-${tone}`}
+                color={STEP_FILL_VAR[tone]}
+                topOpacity={0.95}
+                bottomOpacity={0.68}
+              />
+            ))}
+          </defs>
           {/* 水平网格线与 Y 轴刻度 */}
           {scale.ticks.map((tickYuan) => {
             const tickMinor = tickYuan * 100;
@@ -343,13 +379,20 @@ export function NetWorthBridgeChart({
                   y={topY}
                   width={barW}
                   height={barH}
-                  rx={4}
-                  fill={STEP_FILL_VAR[step.tone]}
-                  fillOpacity={step.isTotal ? 0.92 : 0.85}
+                  rx={5}
+                  fill={`url(#bridge-grad-${step.tone})`}
+                  fillOpacity={step.isTotal ? 0.96 : 0.9}
                   stroke={isActive ? "var(--foreground)" : "none"}
                   strokeWidth={isActive ? 1.5 : 0}
                   className="cursor-pointer"
-                  onClick={() => drill.triggerAt(idx)}
+                  onClick={() => {
+                    if (isMobile) {
+                      if (touchedIdx === idx) drill.triggerAt(idx);
+                      else setTouchedIdx(idx);
+                    } else {
+                      drill.triggerAt(idx);
+                    }
+                  }}
                 />
                 <text
                   x={cx}

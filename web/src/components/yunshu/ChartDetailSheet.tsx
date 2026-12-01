@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -9,7 +9,12 @@ import {
   ChevronRight,
   Database,
   Info,
+  Maximize2,
+  Minimize2,
+  PanelRight,
+  PictureInPicture2,
   ShieldCheck,
+  type LucideIcon,
 } from "lucide-react";
 import {
   Sheet,
@@ -21,12 +26,133 @@ import {
   type OverlayWidthTier,
 } from "@/components/ui/sheet";
 import { Button } from "@/components/ui/button";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
+import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
+import { resolveCategoryTokens } from "@/lib/category-palette";
+import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
+
+export type InspectorMode = "docked" | "floating";
+
+export interface InspectorPrefs {
+  mode: InspectorMode;
+  widthPx: number | null;
+}
+
+export const INSPECTOR_MIN_WIDTH = 400;
+export const INSPECTOR_MAX_WIDTH = 920;
+export const INSPECTOR_WIDE_WIDTH = 680;
+export const INSPECTOR_FLOATING_DEFAULT_WIDTH = 760;
+
+const STORAGE_MODE_KEY = "yunshu.inspector.mode";
+const STORAGE_WIDTH_KEY = "yunshu.inspector.widthPx";
+const EVENT_INSPECTOR_PREFS = "yunshu:inspector-prefs";
+
+type StorageLike = Pick<Storage, "getItem" | "setItem" | "removeItem">;
+
+function resolveStorage(storage?: StorageLike | null): StorageLike | null {
+  if (storage !== undefined) return storage;
+  if (typeof window === "undefined") return null;
+  try {
+    return window.localStorage;
+  } catch {
+    return null;
+  }
+}
+
+function notifyPrefsChanged() {
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(EVENT_INSPECTOR_PREFS));
+  }
+}
+
+/** 将侧边栏宽度限制在 [400, 920] 像素区间。 */
+export function clampInspectorWidth(px: number): number {
+  if (!Number.isFinite(px)) return INSPECTOR_MIN_WIDTH;
+  return Math.max(INSPECTOR_MIN_WIDTH, Math.min(INSPECTOR_MAX_WIDTH, Math.round(px)));
+}
+
+/** 读取持久化的检视器模式与宽度偏好，空存储默认 { mode: "docked", widthPx: null }。 */
+export function readInspectorPrefs(storage?: Pick<Storage, "getItem"> | null): InspectorPrefs {
+  const store =
+    storage !== undefined
+      ? storage
+      : typeof window !== "undefined"
+        ? (() => {
+            try {
+              return window.localStorage;
+            } catch {
+              return null;
+            }
+          })()
+        : null;
+  if (!store) return { mode: "docked", widthPx: null };
+  try {
+    const rawMode = store.getItem(STORAGE_MODE_KEY);
+    const mode: InspectorMode = rawMode === "floating" ? "floating" : "docked";
+    const rawWidth = store.getItem(STORAGE_WIDTH_KEY);
+    if (rawWidth == null || rawWidth.trim() === "") {
+      return { mode, widthPx: null };
+    }
+    const parsed = Number(rawWidth);
+    const widthPx = Number.isFinite(parsed) && parsed > 0 ? clampInspectorWidth(parsed) : null;
+    return { mode, widthPx };
+  } catch {
+    return { mode: "docked", widthPx: null };
+  }
+}
+
+/** 持久化自定义宽度（传 null 恢复默认宽度）。 */
+export function writeInspectorWidth(
+  px: number | null,
+  storage?: Pick<Storage, "setItem" | "removeItem"> | null,
+): number | null {
+  const store = storage !== undefined ? storage : resolveStorage();
+  if (px == null || !Number.isFinite(px)) {
+    try {
+      store?.removeItem(STORAGE_WIDTH_KEY);
+    } catch {
+      // 隐私模式静默忽略
+    }
+    notifyPrefsChanged();
+    return null;
+  }
+  const clamped = clampInspectorWidth(px);
+  try {
+    store?.setItem(STORAGE_WIDTH_KEY, String(clamped));
+  } catch {
+    // 隐私模式静默忽略
+  }
+  notifyPrefsChanged();
+  return clamped;
+}
+
+/** 持久化检视器停靠/悬浮模式。 */
+export function writeInspectorMode(
+  mode: InspectorMode,
+  storage?: Pick<Storage, "setItem"> | null,
+): InspectorMode {
+  const next: InspectorMode = mode === "floating" ? "floating" : "docked";
+  const store = storage !== undefined ? storage : resolveStorage();
+  try {
+    store?.setItem(STORAGE_MODE_KEY, next);
+  } catch {
+    // 隐私模式静默忽略
+  }
+  notifyPrefsChanged();
+  return next;
+}
 
 export interface ChartDrilldownBreakdownItem {
   label: string;
   value: string;
   tone?: "default" | "positive" | "negative" | "warning" | "muted";
+  categoryId?: string;
+  merchant?: string;
+  icon?: LucideIcon;
+  deltaLabel?: string;
+  deltaTone?: "positive" | "negative" | "warning" | "muted";
 }
 
 export type ChartPointStatus =
@@ -124,6 +250,19 @@ const BREAKDOWN_TONE: Record<NonNullable<ChartDrilldownBreakdownItem["tone"]>, s
   muted: "text-muted-foreground",
 };
 
+const DELTA_PILL_TONE: Record<NonNullable<ChartDrilldownBreakdownItem["deltaTone"]>, string> = {
+  positive: "border-positive/25 bg-positive-bg text-positive",
+  negative: "border-negative/25 bg-negative-bg text-negative",
+  warning: "border-warning/30 bg-warning-bg text-warning",
+  muted: "border-border bg-muted/60 text-muted-foreground",
+};
+
+const DEFAULT_TIER_WIDTH: Record<OverlayWidthTier, number> = {
+  sm: 384,
+  md: 448,
+  lg: 640,
+};
+
 function parseComparableMagnitude(raw: string): number | null {
   const cleaned = raw.replace(/[¥￥,\s%]/g, "").replace(/^[+−-]/, "");
   const m = cleaned.match(/^\d+(?:\.\d+)?/);
@@ -132,7 +271,7 @@ function parseComparableMagnitude(raw: string): number | null {
   return Number.isFinite(n) && n > 0 ? n : null;
 }
 
-/** Shared right-side drilldown surface for chart and summary interactions. */
+/** Shared right-side / floating / mobile-bottom drilldown surface for chart and summary interactions. */
 export function ChartDetailSheet({
   open,
   onClose,
@@ -151,14 +290,28 @@ export function ChartDetailSheet({
   actions,
   className,
 }: ChartDetailSheetProps) {
+  const isMobile = useIsMobile();
   const openerRef = useRef<HTMLElement | null>(null);
+  const contentRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
   const [evidenceOpen, setEvidenceOpen] = useState(false);
+  const [prefs, setPrefs] = useState<InspectorPrefs>(() => readInspectorPrefs());
+  const [resizing, setResizing] = useState(false);
+  const [floatingOffset, setFloatingOffset] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [draggingFloating, setDraggingFloating] = useState(false);
+
+  useEffect(() => {
+    const syncPrefs = () => setPrefs(readInspectorPrefs());
+    window.addEventListener(EVENT_INSPECTOR_PREFS, syncPrefs);
+    return () => window.removeEventListener(EVENT_INSPECTOR_PREFS, syncPrefs);
+  }, []);
 
   useEffect(() => {
     if (open && !wasOpenRef.current) {
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       setEvidenceOpen(false);
+      setPrefs(readInspectorPrefs());
+      setFloatingOffset({ x: 0, y: 0 });
     }
     wasOpenRef.current = open;
   }, [open]);
@@ -187,6 +340,93 @@ export function ChartDetailSheet({
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [open, navigation]);
+
+  const isFloating = !isMobile && prefs.mode === "floating";
+  const sheetSide = isMobile ? "bottom" : "right";
+  const activeCustomWidthPx = isMobile ? null : prefs.widthPx;
+  const isWideOrCustom = prefs.widthPx != null;
+
+  const handleToggleWidth = () => {
+    if (isWideOrCustom) {
+      const next = writeInspectorWidth(null);
+      setPrefs((prev) => ({ ...prev, widthPx: next }));
+    } else {
+      const next = writeInspectorWidth(INSPECTOR_WIDE_WIDTH);
+      setPrefs((prev) => ({ ...prev, widthPx: next }));
+    }
+  };
+
+  const handleToggleMode = () => {
+    const nextMode: InspectorMode = prefs.mode === "floating" ? "docked" : "floating";
+    writeInspectorMode(nextMode);
+    setPrefs((prev) => ({ ...prev, mode: nextMode }));
+    setFloatingOffset({ x: 0, y: 0 });
+  };
+
+  const handleResetWidth = () => {
+    const next = writeInspectorWidth(null);
+    setPrefs((prev) => ({ ...prev, widthPx: next }));
+  };
+
+  const handleResizePointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (isMobile || isFloating) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const measuredWidth = contentRef.current?.getBoundingClientRect().width;
+    const startWidth = measuredWidth && measuredWidth > 0 ? measuredWidth : (prefs.widthPx ?? DEFAULT_TIER_WIDTH[size]);
+    let latestWidth = clampInspectorWidth(startWidth);
+    setResizing(true);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const deltaX = startX - moveEvent.clientX;
+      latestWidth = clampInspectorWidth(startWidth + deltaX);
+      setPrefs((prev) => ({ ...prev, widthPx: latestWidth }));
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      setResizing(false);
+      writeInspectorWidth(latestWidth);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  };
+
+  const handleFloatingHeaderPointerDown = (e: ReactPointerEvent<HTMLDivElement>) => {
+    if (!isFloating || e.button !== 0) return;
+    const target = e.target as HTMLElement | null;
+    if (target?.closest("button, a, input, select, textarea, [role='button']")) return;
+    e.preventDefault();
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origin = floatingOffset;
+    const vw = typeof window !== "undefined" ? window.innerWidth : 1440;
+    const vh = typeof window !== "undefined" ? window.innerHeight : 900;
+    const maxDx = Math.max(120, Math.floor(vw / 2 - 120));
+    const maxDy = Math.max(80, Math.floor(vh / 2 - 100));
+    setDraggingFloating(true);
+
+    const onPointerMove = (moveEvent: PointerEvent) => {
+      const nextX = Math.max(-maxDx, Math.min(maxDx, origin.x + (moveEvent.clientX - startX)));
+      const nextY = Math.max(-maxDy, Math.min(maxDy, origin.y + (moveEvent.clientY - startY)));
+      setFloatingOffset({ x: nextX, y: nextY });
+    };
+
+    const onPointerUp = () => {
+      window.removeEventListener("pointermove", onPointerMove);
+      window.removeEventListener("pointerup", onPointerUp);
+      window.removeEventListener("pointercancel", onPointerUp);
+      setDraggingFloating(false);
+    };
+
+    window.addEventListener("pointermove", onPointerMove);
+    window.addEventListener("pointerup", onPointerUp);
+    window.addEventListener("pointercancel", onPointerUp);
+  };
 
   const resolvedTitle = title || payload?.title || "数据明细";
   const resolvedSubtitle =
@@ -268,10 +508,42 @@ export function ChartDetailSheet({
             {payload.breakdown.map((item, idx) => {
               const mag = breakdownMagnitudes[idx];
               const pct = showBreakdownBars && mag != null ? Math.min(100, Math.round((mag / breakdownTotal) * 100)) : null;
+              const barColor = item.categoryId
+                ? resolveCategoryTokens(item.categoryId).color
+                : idx === 0
+                  ? "var(--series-accent)"
+                  : "var(--series-3)";
+              const iconTone =
+                item.tone === "positive"
+                  ? "positive"
+                  : item.tone === "negative"
+                    ? "negative"
+                    : item.tone === "warning"
+                      ? "warning"
+                      : "neutral";
               return (
                 <li key={`${item.label}-${idx}`} className="flex flex-col gap-1.5 px-3.5 py-2.5">
-                  <div className="flex items-center justify-between gap-3">
-                    <span className="min-w-0 truncate text-muted-foreground">{item.label}</span>
+                  <div className="flex items-center justify-between gap-2.5">
+                    <span className="flex min-w-0 items-center gap-2">
+                      {item.categoryId ? (
+                        <CategoryIconBadge categoryId={item.categoryId} size="sm" />
+                      ) : item.merchant ? (
+                        <BrandIcon merchant={item.merchant} size="sm" decorative />
+                      ) : item.icon ? (
+                        <YunshuIcon icon={item.icon} size="sm" tone={iconTone} decorative />
+                      ) : null}
+                      <span className="min-w-0 truncate text-muted-foreground">{item.label}</span>
+                      {item.deltaLabel ? (
+                        <span
+                          className={cn(
+                            "num shrink-0 rounded-full border px-1.5 py-0 text-[11px] font-medium",
+                            DELTA_PILL_TONE[item.deltaTone ?? "muted"],
+                          )}
+                        >
+                          {item.deltaLabel}
+                        </span>
+                      ) : null}
+                    </span>
                     <span
                       className={cn(
                         "num shrink-0 font-medium",
@@ -282,12 +554,12 @@ export function ChartDetailSheet({
                     </span>
                   </div>
                   {pct != null && (
-                    <div className="h-1.5 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                    <div className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
                       <div
-                        className="h-full rounded-full"
+                        className="h-full rounded-full transition-[width] duration-200"
                         style={{
                           width: `${Math.max(4, pct)}%`,
-                          backgroundColor: idx === 0 ? "var(--series-accent)" : "var(--series-3)",
+                          backgroundColor: barColor,
                         }}
                       />
                     </div>
@@ -337,10 +609,14 @@ export function ChartDetailSheet({
       }}
     >
       <SheetContent
-        side="right"
+        ref={contentRef}
+        side={sheetSide}
         size={size}
+        customWidthPx={activeCustomWidthPx}
+        floating={isFloating}
+        floatingOffset={floatingOffset}
         preventOutsideClose={!dismissible}
-        className={cn("gap-0", className)}
+        className={cn("gap-0", resizing && "transition-none", className)}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const target = openerRef.current;
@@ -351,41 +627,107 @@ export function ChartDetailSheet({
           }, 0);
         }}
       >
-        <SheetHeader className="shrink-0 border-b border-border p-6 pr-12 max-md:p-4 max-md:pr-12">
+        {/* 桌面贴靠模式左侧 6px 拖拽调节条（400–920px，双击恢复默认宽度） */}
+        {!isMobile && !isFloating && (
+          <div
+            role="separator"
+            aria-orientation="vertical"
+            aria-label="拖拽调整侧边栏宽度，双击恢复默认"
+            data-testid="sheet-resize-handle"
+            onDoubleClick={handleResetWidth}
+            onPointerDown={handleResizePointerDown}
+            className={cn(
+              "group/resize absolute inset-y-0 left-0 z-20 flex w-1.5 cursor-col-resize touch-none items-center justify-center transition-colors hover:bg-primary/20",
+              resizing && "bg-primary/30",
+            )}
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "h-12 w-0.5 rounded-full bg-border transition-colors group-hover/resize:bg-primary",
+                resizing && "bg-primary",
+              )}
+            />
+          </div>
+        )}
+
+        <SheetHeader
+          onPointerDown={handleFloatingHeaderPointerDown}
+          className={cn(
+            "shrink-0 border-b border-border p-6 pr-12 max-md:p-4 max-md:pr-12",
+            isFloating && (draggingFloating ? "cursor-grabbing select-none" : "cursor-grab select-none"),
+          )}
+        >
           <div className="flex items-start gap-3">
             {headerLeading && <div className="shrink-0">{headerLeading}</div>}
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <SheetTitle className="truncate text-base font-semibold">{resolvedTitle}</SheetTitle>
-                {navigation && navigation.total > 1 && (
-                  <div className="flex shrink-0 items-center gap-1" role="group" aria-label="相邻数据点切换">
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="outline"
-                      disabled={navigation.index <= 0}
-                      onClick={navigation.onPrev}
-                      aria-label={navigation.prevLabel ?? "上一项"}
-                      data-testid="sheet-nav-prev"
-                    >
-                      <ChevronLeft className="size-3.5" aria-hidden="true" />
-                    </Button>
-                    <span className="num px-1 text-[11px] text-muted-foreground">
-                      {navigation.index + 1}/{navigation.total}
-                    </span>
-                    <Button
-                      type="button"
-                      size="icon-sm"
-                      variant="outline"
-                      disabled={navigation.index >= navigation.total - 1}
-                      onClick={navigation.onNext}
-                      aria-label={navigation.nextLabel ?? "下一项"}
-                      data-testid="sheet-nav-next"
-                    >
-                      <ChevronRight className="size-3.5" aria-hidden="true" />
-                    </Button>
-                  </div>
-                )}
+                <div className="flex shrink-0 items-center gap-1">
+                  {navigation && navigation.total > 1 && (
+                    <div className="flex shrink-0 items-center gap-1" role="group" aria-label="相邻数据点切换">
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="outline"
+                        disabled={navigation.index <= 0}
+                        onClick={navigation.onPrev}
+                        aria-label={navigation.prevLabel ?? "上一项"}
+                        data-testid="sheet-nav-prev"
+                      >
+                        <ChevronLeft className="size-3.5" aria-hidden="true" />
+                      </Button>
+                      <span className="num px-1 text-[11px] text-muted-foreground">
+                        {navigation.index + 1}/{navigation.total}
+                      </span>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="outline"
+                        disabled={navigation.index >= navigation.total - 1}
+                        onClick={navigation.onNext}
+                        aria-label={navigation.nextLabel ?? "下一项"}
+                        data-testid="sheet-nav-next"
+                      >
+                        <ChevronRight className="size-3.5" aria-hidden="true" />
+                      </Button>
+                    </div>
+                  )}
+                  {!isMobile && (
+                    <div className="flex shrink-0 items-center gap-1" role="group" aria-label="检视面板视图控制">
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={handleToggleWidth}
+                        aria-label={isWideOrCustom ? "恢复默认宽度" : "切换为加宽视图 (680px)"}
+                        title={isWideOrCustom ? "恢复默认宽度" : "加宽视图 (680px)"}
+                        data-testid="sheet-toggle-width"
+                      >
+                        {isWideOrCustom ? (
+                          <Minimize2 className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <Maximize2 className="size-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="icon-sm"
+                        variant="ghost"
+                        onClick={handleToggleMode}
+                        aria-label={isFloating ? "贴靠右侧边栏" : "弹出为浮窗"}
+                        title={isFloating ? "贴靠右侧边栏" : "弹出为浮窗"}
+                        data-testid="sheet-toggle-mode"
+                      >
+                        {isFloating ? (
+                          <PanelRight className="size-3.5" aria-hidden="true" />
+                        ) : (
+                          <PictureInPicture2 className="size-3.5" aria-hidden="true" />
+                        )}
+                      </Button>
+                    </div>
+                  )}
+                </div>
               </div>
               {resolvedSubtitle ? (
                 <SheetDescription className="text-xs leading-5">{resolvedSubtitle}</SheetDescription>
@@ -393,7 +735,7 @@ export function ChartDetailSheet({
             </div>
           </div>
         </SheetHeader>
-        <div className="flex-1 overflow-y-auto">
+        <div className="min-h-0 flex-1 overflow-y-auto">
           {/* 窄屏抽屉满宽：内边距与页面主区一致收到 16px，把宽度留给图表与指标 */}
           <section className="p-6 max-md:p-4" aria-label="明细与分析">
             {children ?? genericBody}

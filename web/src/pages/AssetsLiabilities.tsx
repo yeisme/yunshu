@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useMemo, useState, type ReactNode } from "react";
 import {
   ArrowRightLeft,
   Building2,
@@ -28,7 +28,9 @@ import { recognizeBrand } from "@/lib/brands";
 import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
 import { formatRate } from "@/lib/fx";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { useIsMobile } from "@/lib/use-mobile";
+import { EVENT_OPEN_CREATE_ASSET } from "@/components/yunshu/FloatingQuickDock";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -234,6 +236,30 @@ export default function AssetsLiabilitiesPage() {
   const [assetDialog, setAssetDialog] = useState<{ mode: "create" | "edit"; asset?: AssetValuation | null } | null>(null);
   const [liabilityDialog, setLiabilityDialog] = useState<{ mode: "create" | "edit"; liability?: Liability | null } | null>(null);
   const [feedback, setFeedback] = useState("");
+
+  useEffect(() => {
+    const onOpenCreate = () => {
+      setAssetDialog({ mode: "create" });
+    };
+    window.addEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
+    return () => window.removeEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
+  }, []);
+
+  const hasBalanceContent = Boolean(
+    sheet.data && !(realMode && sheet.data.assets.length === 0 && sheet.data.liabilities.length === 0),
+  );
+  const balanceAnchors = useMemo<readonly PageAnchorItem[]>(() => {
+    if (!hasBalanceContent) return [];
+    const list: PageAnchorItem[] = [];
+    if (sheet.data?.health[0]?.metrics) {
+      list.push({ id: "balance-overview", label: "净值概览", icon: Landmark });
+    }
+    list.push({ id: "balance-trend", label: "净值走势", icon: ChartLine });
+    list.push({ id: "balance-attribution", label: "结构归因", icon: ArrowRightLeft });
+    list.push({ id: "balance-holdings", label: "资产与负债", icon: Wallet });
+    return list;
+  }, [hasBalanceContent, sheet.data?.health]);
+  usePageAnchors(balanceAnchors, "balance");
 
   if (sheet.loading && !sheet.data) {
     return (
@@ -499,6 +525,7 @@ export default function AssetsLiabilitiesPage() {
       ) : (
         <>
           {now && (
+            <div id="balance-overview" className="scroll-mt-28 max-md:scroll-mt-24">
             <KpiStrip columns={4} data-testid="balance-kpi-strip">
               <KpiCell
                 className="border-b sm:border-r xl:border-b-0"
@@ -565,10 +592,12 @@ export default function AssetsLiabilitiesPage() {
                 footnote="按当前顺序估算，不含收益与市值变动"
               />
             </KpiStrip>
+            </div>
           )}
 
           <div className="grid gap-4 xl:grid-cols-3">
             <Section
+              anchorId="balance-trend"
               size={cardSize}
               className="xl:col-span-2"
               title="净值曲线"
@@ -655,6 +684,7 @@ export default function AssetsLiabilitiesPage() {
           </div>
 
           <Section
+            anchorId="balance-attribution"
             size={cardSize}
             title="净值变动归因 · 财富桥"
             icon={ArrowRightLeft}
@@ -680,7 +710,7 @@ export default function AssetsLiabilitiesPage() {
         </>
       )}
 
-      <div className="grid gap-4 xl:grid-cols-2">
+      <div id="balance-holdings" className="grid scroll-mt-28 gap-4 xl:grid-cols-2 max-md:scroll-mt-24">
         <Section
           size={cardSize}
           title={`资产 · ${s.assets.length} 项`}
