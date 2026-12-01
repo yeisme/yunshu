@@ -118,6 +118,15 @@ type AttachmentData struct {
 	Bytes        []byte `json:"-"`
 }
 
+// EntityAttachmentSummary summarizes active attachments for one entity in a single grouped query.
+type EntityAttachmentSummary struct {
+	EntityID         string `json:"entity_id"`
+	Count            int    `json:"count"`
+	FirstLinkID      string `json:"first_link_id,omitempty"`
+	FirstThumbLinkID string `json:"first_thumb_link_id,omitempty"`
+	HasImage         bool   `json:"has_image"`
+}
+
 // EntityMemoInput carries fields for UpsertEntityMemo.
 type EntityMemoInput struct {
 	EntityType    string     `json:"entity_type"`
@@ -251,6 +260,70 @@ func normalizeDeclaredMime(raw string) string {
 	return base
 }
 
+func isHEIFBrand(brand string) bool {
+	switch brand {
+	case "heic", "heix", "hevc", "hevx", "mif1", "msf1", "heim", "heis":
+		return true
+	default:
+		return false
+	}
+}
+
+func isHEIFBytes(raw []byte) bool {
+	if len(raw) < 12 || string(raw[4:8]) != "ftyp" {
+		return false
+	}
+	boxSize := binary.BigEndian.Uint32(raw[0:4])
+	if boxSize < 12 {
+		return false
+	}
+	if isHEIFBrand(string(raw[8:12])) {
+		return true
+	}
+	limit := min(len(raw), 128)
+	if uint64(boxSize) < uint64(limit) {
+		limit = int(boxSize)
+	}
+	for off := 16; off+4 <= limit; off += 4 {
+		if isHEIFBrand(string(raw[off : off+4])) {
+			return true
+		}
+	}
+	return false
+}
+
+func sanitizeJPEGBytes(raw []byte) (sanitizedBlob, error) {
+	cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+	if err != nil {
+		return sanitizedBlob{}, fmt.Errorf("%w: invalid JPEG image: %v", ErrAttachmentInvalid, err)
+	}
+	if err := validateImageDimensions(cfg.Width, cfg.Height); err != nil {
+		return sanitizedBlob{}, err
+	}
+	img, err := jpeg.Decode(bytes.NewReader(raw))
+	if err != nil {
+		return sanitizedBlob{}, fmt.Errorf("%w: decode JPEG: %v", ErrAttachmentInvalid, err)
+	}
+	var cleanBuf bytes.Buffer
+	if err := jpeg.Encode(&cleanBuf, img, &jpeg.Options{Quality: 90}); err != nil {
+		return sanitizedBlob{}, fmt.Errorf("re-encode JPEG: %w", err)
+	}
+	thumb, err := buildJPEGThumbnail(img, maxThumbEdge)
+	if err != nil {
+		return sanitizedBlob{}, fmt.Errorf("build JPEG thumbnail: %w", err)
+	}
+	w, h := img.Bounds().Dx(), img.Bounds().Dy()
+	return sanitizedBlob{
+		Bytes:        cleanBuf.Bytes(),
+		ThumbBytes:   thumb,
+		MimeType:     "image/jpeg",
+		Ext:          "jpg",
+		Width:        &w,
+		Height:       &h,
+		ExifStripped: true,
+	}, nil
+}
+
 func sanitizeAttachmentBytes(raw []byte, declaredMime string) (sanitizedBlob, error) {
 	if len(raw) == 0 {
 		return sanitizedBlob{}, fmt.Errorf("%w: attachment payload is empty", ErrAttachmentInvalid)
@@ -260,36 +333,30 @@ func sanitizeAttachmentBytes(raw []byte, declaredMime string) (sanitizedBlob, er
 	}
 
 	var out sanitizedBlob
+	mimeChecked := false
 	switch {
 	case len(raw) >= 3 && raw[0] == 0xFF && raw[1] == 0xD8 && raw[2] == 0xFF:
-		cfg, err := jpeg.DecodeConfig(bytes.NewReader(raw))
+		var err error
+		out, err = sanitizeJPEGBytes(raw)
 		if err != nil {
-			return sanitizedBlob{}, fmt.Errorf("%w: invalid JPEG image: %v", ErrAttachmentInvalid, err)
-		}
-		if err := validateImageDimensions(cfg.Width, cfg.Height); err != nil {
 			return sanitizedBlob{}, err
 		}
-		img, err := jpeg.Decode(bytes.NewReader(raw))
+
+	case isHEIFBytes(raw):
+		mime := normalizeDeclaredMime(declaredMime)
+		switch mime {
+		case "", "image/heic", "image/heif", "image/heic-sequence", "image/heif-sequence", "image/jpeg":
+		default:
+			return sanitizedBlob{}, fmt.Errorf("%w: mime_type %q does not match detected HEIF/HEIC image", ErrAttachmentInvalid, mime)
+		}
+		mimeChecked = true
+		jpegRaw, err := transcodeHEICToJPEG(raw)
 		if err != nil {
-			return sanitizedBlob{}, fmt.Errorf("%w: decode JPEG: %v", ErrAttachmentInvalid, err)
+			return sanitizedBlob{}, err
 		}
-		var cleanBuf bytes.Buffer
-		if err := jpeg.Encode(&cleanBuf, img, &jpeg.Options{Quality: 90}); err != nil {
-			return sanitizedBlob{}, fmt.Errorf("re-encode JPEG: %w", err)
-		}
-		thumb, err := buildJPEGThumbnail(img, maxThumbEdge)
+		out, err = sanitizeJPEGBytes(jpegRaw)
 		if err != nil {
-			return sanitizedBlob{}, fmt.Errorf("build JPEG thumbnail: %w", err)
-		}
-		w, h := img.Bounds().Dx(), img.Bounds().Dy()
-		out = sanitizedBlob{
-			Bytes:        cleanBuf.Bytes(),
-			ThumbBytes:   thumb,
-			MimeType:     "image/jpeg",
-			Ext:          "jpg",
-			Width:        &w,
-			Height:       &h,
-			ExifStripped: true,
+			return sanitizedBlob{}, err
 		}
 
 	case bytes.HasPrefix(raw, []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}):
@@ -346,11 +413,13 @@ func sanitizeAttachmentBytes(raw []byte, declaredMime string) (sanitizedBlob, er
 		}
 
 	default:
-		return sanitizedBlob{}, fmt.Errorf("%w: unsupported file format (allowed: JPEG, PNG, WebP, PDF)", ErrAttachmentInvalid)
+		return sanitizedBlob{}, fmt.Errorf("%w: unsupported file format (allowed: JPEG, PNG, WebP, HEIC, PDF)", ErrAttachmentInvalid)
 	}
 
-	if mime := normalizeDeclaredMime(declaredMime); mime != "" && mime != out.MimeType {
-		return sanitizedBlob{}, fmt.Errorf("%w: mime_type %q does not match detected %q", ErrAttachmentInvalid, mime, out.MimeType)
+	if !mimeChecked {
+		if mime := normalizeDeclaredMime(declaredMime); mime != "" && mime != out.MimeType {
+			return sanitizedBlob{}, fmt.Errorf("%w: mime_type %q does not match detected %q", ErrAttachmentInvalid, mime, out.MimeType)
+		}
 	}
 	if len(out.Bytes) == 0 || len(out.Bytes) > MaxAttachmentBytes {
 		return sanitizedBlob{}, fmt.Errorf("%w: sanitized attachment exceeds 20 MiB limit (%d bytes)", ErrAttachmentInvalid, len(out.Bytes))
@@ -997,6 +1066,79 @@ func (s *Store) ListAttachments(ctx context.Context, entityType, entityID string
 	})
 	if err != nil {
 		return nil, err
+	}
+	return out, nil
+}
+
+// ListEntityAttachmentSummaries aggregates active attachment counts and preview link IDs
+// keyed by entity_id in a single grouped SQL query (zero N+1).
+func (s *Store) ListEntityAttachmentSummaries(ctx context.Context, entityType string) (map[string]EntityAttachmentSummary, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if s == nil {
+		return nil, fmt.Errorf("%w: store is not initialized", ErrAttachmentInvalid)
+	}
+	et := strings.TrimSpace(entityType)
+	if !isValidAttachmentEntityType(et) {
+		return nil, fmt.Errorf("%w: unsupported attachment entity_type %q", ErrAttachmentInvalid, entityType)
+	}
+
+	out := map[string]EntityAttachmentSummary{}
+	firstImageByEntity := map[string]string{}
+	err := s.WithReadTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT l.entity_id, l.link_id, b.mime_type, b.thumb_rel_path
+			FROM attachment_link l
+			JOIN attachment_blob b ON b.blob_id = l.blob_id
+			WHERE l.entity_type = ? AND l.removed_at IS NULL
+			ORDER BY l.entity_id ASC,
+			         CASE WHEN l.entity_type = 'goal' AND l.role = 'vision_cover' THEN 0 ELSE 1 END ASC,
+			         l.sort_order ASC,
+			         l.created_at ASC,
+			         l.link_id ASC`,
+			et,
+		)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var entityID, linkID, mimeType, thumbRelPath string
+			if err := rows.Scan(&entityID, &linkID, &mimeType, &thumbRelPath); err != nil {
+				return err
+			}
+			summary := out[entityID]
+			if summary.EntityID == "" {
+				summary.EntityID = entityID
+			}
+			summary.Count++
+			if summary.FirstLinkID == "" {
+				summary.FirstLinkID = linkID
+			}
+			if strings.HasPrefix(mimeType, "image/") {
+				summary.HasImage = true
+				if firstImageByEntity[entityID] == "" {
+					firstImageByEntity[entityID] = linkID
+				}
+			}
+			if summary.FirstThumbLinkID == "" && thumbRelPath != "" {
+				summary.FirstThumbLinkID = linkID
+			}
+			out[entityID] = summary
+		}
+		return rows.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	for entityID, summary := range out {
+		if summary.FirstThumbLinkID == "" {
+			if imgLinkID := firstImageByEntity[entityID]; imgLinkID != "" {
+				summary.FirstThumbLinkID = imgLinkID
+				out[entityID] = summary
+			}
+		}
 	}
 	return out, nil
 }

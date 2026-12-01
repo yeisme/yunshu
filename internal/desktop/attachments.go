@@ -100,6 +100,32 @@ func (s *Service) ListAttachments(entityType, entityID string) ([]app.Attachment
 	return a.ListAttachments(context.Background(), entityType, entityID)
 }
 
+// ListEntityAttachmentSummaries returns grouped active attachment summaries keyed by entity_id
+// for entityType, or an empty map in demo mode.
+func (s *Service) ListEntityAttachmentSummaries(entityType string) (map[string]store.EntityAttachmentSummary, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return map[string]store.EntityAttachmentSummary{}, nil
+	}
+	st, err := s.rt.Store()
+	if err != nil {
+		return nil, app.NewError(model.CodeStorageUnavailable, true, err.Error())
+	}
+	if st == nil {
+		return nil, errStoreNotReady()
+	}
+	summaries, err := st.ListEntityAttachmentSummaries(context.Background(), entityType)
+	if err != nil {
+		if errors.Is(err, store.ErrAttachmentInvalid) {
+			return nil, app.NewError(model.CodeInvalidArgument, false, err.Error())
+		}
+		return nil, app.MapError(err)
+	}
+	if summaries == nil {
+		return map[string]store.EntityAttachmentSummary{}, nil
+	}
+	return summaries, nil
+}
+
 // ReadAttachmentDataURL returns a data URL for an active attachment link (or its thumbnail).
 func (s *Service) ReadAttachmentDataURL(linkID string, thumb bool) (app.AttachmentDataURL, error) {
 	if s.rt.Dataset() == DatasetDemo {

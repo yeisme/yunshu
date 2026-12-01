@@ -515,3 +515,115 @@ func TestEntityMemoUpsertGetSearchAndAudit(t *testing.T) {
 		t.Fatalf("expected valuation memo entity_type rejection, got %v", err)
 	}
 }
+
+func TestListEntityAttachmentSummaries(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+
+	// Invalid entityType rejected.
+	if _, err := s.ListEntityAttachmentSummaries(ctx, "invalid_type"); !errors.Is(err, ErrAttachmentInvalid) {
+		t.Fatalf("expected ErrAttachmentInvalid for invalid entityType, got %v", err)
+	}
+
+	// Empty store returns empty map.
+	empty, err := s.ListEntityAttachmentSummaries(ctx, "entry")
+	if err != nil || len(empty) != 0 {
+		t.Fatalf("expected empty summary map, got %+v err=%v", empty, err)
+	}
+
+	pdfRaw := []byte("%PDF-1.7\n1 0 obj\n<<>>\nendobj\n%%EOF\n")
+	jpgRaw := makeTestJPEGWithEXIF(t, 320, 240, "SUMMARY_TEST")
+	pngRaw := makeTestPNGWithText(t, 200, 200, "SUMMARY_PNG")
+	webpRaw := makeTestWebPWithEXIF(120, 120, "E", "X")
+
+	// Entry 1: PDF (sort 0) + JPEG (sort 1) + removed PNG.
+	e1PDF, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "entry", EntityID: "led_sum_1", Role: "invoice", SortOrder: 0, Data: pdfRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e1JPG, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "entry", EntityID: "led_sum_1", Role: "receipt", SortOrder: 1, Data: jpgRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	e1Removed, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "entry", EntityID: "led_sum_1", Role: "other", SortOrder: 2, Data: pngRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveAttachmentLink(ctx, e1Removed.LinkID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Entry 2: PDF-only -> HasImage == false, FirstThumbLinkID == "".
+	e2PDF, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "entry", EntityID: "led_sum_2", Role: "invoice", Data: pdfRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Entry 3: WebP-only (no thumb_rel_path, image/* mime) -> HasImage == true, FirstThumbLinkID == e3WebP.LinkID.
+	e3WebP, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "entry", EntityID: "led_sum_3", Role: "other", Data: webpRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Entry 4: single attachment removed -> excluded from summaries.
+	e4Removed, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "entry", EntityID: "led_sum_4", Role: "receipt", Data: jpgRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.RemoveAttachmentLink(ctx, e4Removed.LinkID); err != nil {
+		t.Fatal(err)
+	}
+
+	entrySummaries, err := s.ListEntityAttachmentSummaries(ctx, "entry")
+	if err != nil {
+		t.Fatalf("ListEntityAttachmentSummaries(entry): %v", err)
+	}
+	if len(entrySummaries) != 3 {
+		t.Fatalf("expected 3 active entry summaries, got %d: %+v", len(entrySummaries), entrySummaries)
+	}
+	if got := entrySummaries["led_sum_1"]; got.EntityID != "led_sum_1" || got.Count != 2 || got.FirstLinkID != e1PDF.LinkID || got.FirstThumbLinkID != e1JPG.LinkID || !got.HasImage {
+		t.Fatalf("unexpected led_sum_1 summary: %+v", got)
+	}
+	if got := entrySummaries["led_sum_2"]; got.EntityID != "led_sum_2" || got.Count != 1 || got.FirstLinkID != e2PDF.LinkID || got.FirstThumbLinkID != "" || got.HasImage {
+		t.Fatalf("unexpected led_sum_2 summary: %+v", got)
+	}
+	if got := entrySummaries["led_sum_3"]; got.EntityID != "led_sum_3" || got.Count != 1 || got.FirstLinkID != e3WebP.LinkID || got.FirstThumbLinkID != e3WebP.LinkID || !got.HasImage {
+		t.Fatalf("unexpected led_sum_3 summary: %+v", got)
+	}
+	if _, ok := entrySummaries["led_sum_4"]; ok {
+		t.Fatalf("expected fully removed led_sum_4 to be absent")
+	}
+
+	// Goal: vision_cover beats vision_gallery even with higher sort_order.
+	_, err = s.AttachFile(ctx, AttachFileInput{
+		EntityType: "goal", EntityID: "goal_sum_1", Role: "vision_gallery", SortOrder: 0, Data: pngRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cover, err := s.AttachFile(ctx, AttachFileInput{
+		EntityType: "goal", EntityID: "goal_sum_1", Role: "vision_cover", SortOrder: 99, Data: jpgRaw,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	goalSummaries, err := s.ListEntityAttachmentSummaries(ctx, "goal")
+	if err != nil {
+		t.Fatalf("ListEntityAttachmentSummaries(goal): %v", err)
+	}
+	if got := goalSummaries["goal_sum_1"]; got.Count != 2 || got.FirstLinkID != cover.LinkID || got.FirstThumbLinkID != cover.LinkID || !got.HasImage {
+		t.Fatalf("expected goal vision_cover preference, got %+v (cover=%s)", got, cover.LinkID)
+	}
+}
