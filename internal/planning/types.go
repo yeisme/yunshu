@@ -108,6 +108,9 @@ type Goal struct {
 	Urgency            *float64        `json:"urgency"`
 	Feasibility        Feasibility     `json:"feasibility"`
 	PostPurchaseHealth *HealthMetrics  `json:"post_purchase_health"`
+	Status             string          `json:"status,omitempty"`
+	Revision           int             `json:"revision,omitempty"`
+	FXMissing          bool            `json:"fx_missing,omitempty"`
 }
 
 type AchievedGoal struct {
@@ -120,12 +123,15 @@ type AchievedGoal struct {
 }
 
 type Profile struct {
-	IncomeMinor      int64  `json:"income_minor"`
-	ExpenseMinor     int64  `json:"expense_minor"`
-	DebtServiceMinor int64  `json:"debt_service_minor"`
-	SurplusMinor     int64  `json:"surplus_minor"`
-	IncomeBasis      string `json:"income_basis"`
-	ExpenseBasis     string `json:"expense_basis"`
+	IncomeMinor       int64  `json:"income_minor"`
+	ExpenseMinor      int64  `json:"expense_minor"`
+	DebtServiceMinor  int64  `json:"debt_service_minor"`
+	SurplusMinor      int64  `json:"surplus_minor"`
+	IncomeBasis       string `json:"income_basis"`
+	ExpenseBasis      string `json:"expense_basis"`
+	BaselineSource    string `json:"baseline_source,omitempty"`
+	HasManualBaseline bool   `json:"has_manual_baseline,omitempty"`
+	BaselineNote      string `json:"baseline_note,omitempty"`
 }
 
 type Threshold struct {

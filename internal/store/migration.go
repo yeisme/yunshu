@@ -54,7 +54,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed {
+		v14Installed, err := hasV14Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -79,6 +83,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV13(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV14(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -180,7 +187,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV12(ctx, tx); err != nil {
 			return err
 		}
-		err = installV13(ctx, tx)
+		if err = installV13(ctx, tx); err != nil {
+			return err
+		}
+		err = installV14(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -213,6 +223,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV12(ctx, tx)
 	case 12:
 		err = installV13(ctx, tx)
+	case 13:
+		err = installV14(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -383,6 +395,15 @@ func hasV13Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+func installV14(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV14+"\n"+migrationV14)
+	return err
+}
+
+func hasV14Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, []string{"planning_baseline"})
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {

@@ -31,9 +31,7 @@ func TestContractVectors(t *testing.T) {
 		t.Fatal(err)
 	}
 	trend := (envelopeLedger{}).MonthlyTrend()
-	if _, err := (Workspace{}).SetDataset("demo"); err != nil {
-		t.Fatal(err)
-	}
+	useDataset(t, "demo")
 	sheet, err := (BalanceSheet{}).Snapshot()
 	if err != nil {
 		t.Fatal(err)
@@ -57,9 +55,7 @@ func TestContractVectors(t *testing.T) {
 	_, negativePaceErr := (Planner{}).Simulate("goal_trip", -1, 0)
 	goals := (envelopePlanner{}).Goals()
 	balance := (envelopeBalanceSheet{}).Snapshot()
-	if _, err := (Workspace{}).SetDataset("real"); err != nil {
-		t.Fatal(err)
-	}
+	useDataset(t, "real")
 	staleAsset := false
 	for _, asset := range balance.Data.Assets {
 		if asset.AssetID == "ast_a7" && asset.ValuationStatus == "stale" {
@@ -189,8 +185,19 @@ func TestContractVectors(t *testing.T) {
 func allQueriesHaveEnvelopeMetadata(t *testing.T) bool {
 	t.Helper()
 	l, p := envelopeLedger{}, envelopePlanner{}
+	realGoals := p.Goals()
+	if realGoals.DataScope != "plan; dataset=real" {
+		return false
+	}
 	results := []any{l.Today(), l.MonthSpend(), l.Compare(), l.DailyExpense(), l.WeeklyExpense(), l.MonthlyTrend(), l.CategoryBreakdown(), l.PendingQueue(), l.Entries("", "", "all", 10),
-		p.Goals(), p.Simulate("goal_house", 900000, 0), (envelopeBalanceSheet{}).Snapshot(), (envelopeWorkspace{}).Info()}
+		realGoals, (envelopeBalanceSheet{}).Snapshot(), (envelopeWorkspace{}).Info()}
+	useDataset(t, "demo")
+	defer useDataset(t, "real")
+	demoGoals := p.Goals()
+	if demoGoals.DataScope != "plan; dataset=demo" {
+		return false
+	}
+	results = append(results, demoGoals, p.Simulate("goal_house", 900000, 0))
 	seen := map[string]bool{}
 	for _, result := range results {
 		raw, err := json.Marshal(result)

@@ -15,11 +15,12 @@ import (
 // which reproduces the acceptance vectors in design/plan-v10-goals.md §11 (V1–V16).
 // Simulate (G3/G4/G5) is computed here in Go, so the goals page's slider calls real Go code.
 
-// Service evaluates the existing demo snapshot, not a live planning repository.
+// Service evaluates the demo planning snapshot or a live SQLite planning projection.
 type Service struct {
 	mu                   sync.RWMutex
 	plan                 planFixture
 	err                  error
+	live                 bool
 	shockLiveUnavailable bool
 }
 
@@ -33,12 +34,87 @@ func NewDemo(snapshot []byte) *Service {
 	return s
 }
 
+// NewLive constructs a planning Service backed by persisted real SQLite facts.
+func NewLive(asOf string, profile Profile, goals []Goal, achieved []AchievedGoal, assets []AssetValuation, dataNote string) *Service {
+	s := &Service{live: true}
+	if _, err := time.Parse(time.RFC3339Nano, asOf); err != nil {
+		s.err = fmt.Errorf("invalid planning as_of: %w", err)
+		return s
+	}
+	if goals == nil {
+		goals = []Goal{}
+	}
+	if achieved == nil {
+		achieved = []AchievedGoal{}
+	}
+	if assets == nil {
+		assets = []AssetValuation{}
+	}
+	s.plan = planFixture{
+		AsOf:            asOf,
+		AssumptionSetID: "asm_real_sqlite",
+		DataNote:        dataNote,
+		Profile:         profile,
+		Goals:           goals,
+		Achieved:        achieved,
+		Assets:          assets,
+		Liabilities:     []Liability{},
+		NetWorthSeries:  []NetWorthPoint{},
+		Health:          []HealthPoint{},
+	}
+	return s
+}
+
 func planMeta(id string, asOf string) model.Meta {
 	return model.Meta{
 		RequestID: model.NewRequestID(), AsOf: asOf, Timezone: "Asia/Shanghai", DataScope: "plan",
 		CoverageState: "partial", FormulaID: id, FormulaVersion: "v10.1",
 		SourceRefs: []string{"design/visual-v10/src/engine-data.js"},
 		Warnings:   []string{"演示数据：目标与资产负债来自 v10 规划引擎的验收向量，不是你的真实账户"},
+	}
+}
+
+func (s *Service) meta(id string, asOf string) model.Meta {
+	if !s.live {
+		return planMeta(id, asOf)
+	}
+	refs := make([]string, 0, len(s.plan.Goals)+len(s.plan.Assets))
+	for _, g := range s.plan.Goals {
+		refs = append(refs, g.GoalID)
+	}
+	for _, a := range s.plan.Assets {
+		refs = append(refs, a.AssetID)
+	}
+	warnings := []string{}
+	hasFXMissing := false
+	for _, g := range s.plan.Goals {
+		if g.FXMissing {
+			hasFXMissing = true
+			break
+		}
+	}
+	if hasFXMissing {
+		warnings = append(warnings, "部分关联外币资产缺少有效汇率快照，未计入目标已存金额")
+	}
+	if s.plan.Profile.BaselineSource == "insufficient_data" && len(s.plan.Goals) > 0 {
+		warnings = append(warnings, "缺少足够的收入记录或手动基线，暂无法分配月度储蓄额度")
+	}
+	coverageState := model.StateComplete
+	if len(s.plan.Goals) == 0 && len(s.plan.Achieved) == 0 {
+		coverageState = model.StateEmpty
+	} else if len(warnings) > 0 {
+		coverageState = model.StatePartial
+	}
+	return model.Meta{
+		RequestID:      model.NewRequestID(),
+		AsOf:           asOf,
+		Timezone:       "Asia/Shanghai",
+		DataScope:      "plan; dataset=real",
+		CoverageState:  coverageState,
+		FormulaID:      id,
+		FormulaVersion: "v14.0",
+		SourceRefs:     refs,
+		Warnings:       warnings,
 	}
 }
 
@@ -49,7 +125,7 @@ func (s *Service) Goals() (GoalsScreen, error) {
 		return GoalsScreen{}, s.err
 	}
 	p := &s.plan
-	return GoalsScreen{Meta: planMeta("plan.goals", p.AsOf), AssumptionSetID: p.AssumptionSetID, DataNote: p.DataNote,
+	return GoalsScreen{Meta: s.meta("plan.goals", p.AsOf), AssumptionSetID: p.AssumptionSetID, DataNote: p.DataNote,
 		Profile: p.Profile, Goals: p.Goals, Achieved: p.Achieved}, nil
 }
 
@@ -88,20 +164,7 @@ func (s *Service) Simulate(goalID string, paceMinor int64, annualRate float64) (
 	res := SimulateResult{GoalID: goalID, PaceMinor: paceMinor, AnnualRate: annualRate, N: n, FormulaID: "plan.g4_g5"}
 	i := math.Pow(1+annualRate, 1.0/12) - 1 // G4/G5: planning return, annual → monthly (compound equivalent)
 	// G4 required monthly, rounded up to whole yuan.
-	if n > 0 {
-		gap := float64(pr.NeedMinor - pr.PaidMinor)
-		var pmt float64
-		if i == 0 {
-			pmt = (gap - float64(pr.SavedMinor) - float64(pr.AutoInflowMinor)*float64(n)) / float64(n)
-		} else {
-			f := math.Pow(1+i, float64(n))
-			a := (f - 1) / i
-			pmt = (gap - float64(pr.SavedMinor)*f - float64(pr.AutoInflowMinor)*a) / a
-		}
-		if pmt > 0 {
-			res.RequiredMonthlyMinor = int64(math.Ceil(pmt/100)) * 100
-		}
-	}
+	res.RequiredMonthlyMinor = requiredMonthlyForRate(n, pr.NeedMinor, pr.PaidMinor, pr.SavedMinor, pr.AutoInflowMinor, annualRate)
 	// G5 projected date: bal_k = bal_{k-1}·(1+i) + pace + auto, first d_k with bal_k ≥ need − paid.
 	target := float64(pr.NeedMinor - pr.PaidMinor)
 	bal := float64(pr.SavedMinor)
@@ -123,6 +186,43 @@ func (s *Service) Simulate(goalID string, paceMinor int64, annualRate float64) (
 		res.Never = res.ProjectedDate == nil
 	}
 	return res, nil
+}
+
+// RequiredMonthlyG4 computes G3 contribution count and G4 required monthly savings
+// at 0% and 2% annual return, rounded up to whole yuan (100 minor units).
+func RequiredMonthlyG4(asOf, needBy time.Time, needMinor, paidMinor, savedMinor, autoInflowMinor int64) RequiredMonthly {
+	dates := contributionDates(asOf, 720)
+	n := 0
+	for _, d := range dates {
+		if !d.After(needBy) {
+			n++
+		}
+	}
+	return RequiredMonthly{
+		N:          n,
+		PmtMinor:   requiredMonthlyForRate(n, needMinor, paidMinor, savedMinor, autoInflowMinor, 0),
+		PmtR2Minor: requiredMonthlyForRate(n, needMinor, paidMinor, savedMinor, autoInflowMinor, 0.02),
+	}
+}
+
+func requiredMonthlyForRate(n int, needMinor, paidMinor, savedMinor, autoInflowMinor int64, annualRate float64) int64 {
+	if n <= 0 {
+		return 0
+	}
+	i := math.Pow(1+annualRate, 1.0/12) - 1
+	gap := float64(needMinor - paidMinor)
+	var pmt float64
+	if i == 0 {
+		pmt = (gap - float64(savedMinor) - float64(autoInflowMinor)*float64(n)) / float64(n)
+	} else {
+		f := math.Pow(1+i, float64(n))
+		a := (f - 1) / i
+		pmt = (gap - float64(savedMinor)*f - float64(autoInflowMinor)*a) / a
+	}
+	if pmt > 0 {
+		return int64(math.Ceil(pmt/100)) * 100
+	}
+	return 0
 }
 
 // contributionDates is G3: the 10th of every month after as_of.
