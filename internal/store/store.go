@@ -23,7 +23,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 13
+const schemaVersion = 14
+
+//go:embed schema_v14.sql
+var schemaV14 string
+
+//go:embed migration_v14.sql
+var migrationV14 string
 
 //go:embed schema_v13.sql
 var schemaV13 string
@@ -480,6 +486,35 @@ func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
+	}
+	if len(out) > 0 {
+		var hasAttachmentLink int
+		err := q.QueryRow(`SELECT 1 FROM sqlite_master WHERE type='table' AND name='attachment_link'`).Scan(&hasAttachmentLink)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return nil, err
+		}
+		if err == nil {
+			cRows, err := q.Query(`SELECT entity_id, COUNT(*) FROM attachment_link WHERE entity_type = 'entry' AND removed_at IS NULL GROUP BY entity_id`)
+			if err != nil {
+				return nil, err
+			}
+			defer cRows.Close()
+			counts := make(map[string]int)
+			for cRows.Next() {
+				var id string
+				var cnt int
+				if err := cRows.Scan(&id, &cnt); err != nil {
+					return nil, err
+				}
+				counts[id] = cnt
+			}
+			if err := cRows.Err(); err != nil {
+				return nil, err
+			}
+			for idx := range out {
+				out[idx].AttachmentCount = counts[out[idx].EntryID]
+			}
+		}
 	}
 	return out, nil
 }

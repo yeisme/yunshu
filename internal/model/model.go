@@ -60,6 +60,7 @@ type LedgerEntry struct {
 	EffectiveRateDen      *int64  `json:"effective_rate_den,omitempty"`
 	FXSnapshotID          *string `json:"fx_snapshot_id,omitempty"`
 	SettlementRateRef     *string `json:"settlement_rate_ref,omitempty"`
+	AttachmentCount       int     `json:"attachment_count,omitempty"`
 }
 
 // Account is domain-model §3.
@@ -198,6 +199,7 @@ type EntryRow struct {
 	EffectiveRateDen      *int64  `json:"effective_rate_den,omitempty"`
 	FXSnapshotID          *string `json:"fx_snapshot_id,omitempty"`
 	SettlementRateRef     *string `json:"settlement_rate_ref,omitempty"`
+	AttachmentCount       int     `json:"attachment_count,omitempty"`
 }
 
 // EffectiveCNYMinor returns the entry's amount in CNY minor units when it is knowable without a

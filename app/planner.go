@@ -18,12 +18,35 @@ type BalanceSheet struct{}
 type envelopePlanner struct{}
 type envelopeBalanceSheet struct{}
 
-func (Planner) Goals() (planning.GoalsScreen, error) { return planningService.Goals() }
+func (Planner) Goals() (planning.GoalsScreen, error) {
+	logCall("Planner.Goals")
+	return shared.GoalsScreen(planningService)
+}
 func (Planner) Simulate(goalID string, paceMinor int64, annualRate float64) (planning.SimulateResult, error) {
-	return planningService.Simulate(goalID, paceMinor, annualRate)
+	logCall("Planner.Simulate")
+	return shared.SimulateGoal(planningService, goalID, paceMinor, annualRate)
 }
 func (Planner) Coordinate(in planning.CoordinateInput) (planning.CoordinateResult, error) {
-	return planningService.Coordinate(in)
+	logCall("Planner.Coordinate")
+	return shared.CoordinateGoals(planningService, in)
+}
+
+// GetPlanningBaseline returns the optional manual monthly cashflow baseline for real goals planning.
+func (Planner) GetPlanningBaseline() (app.PlanningBaseline, error) {
+	logCall("Planner.GetPlanningBaseline")
+	return shared.GetPlanningBaseline()
+}
+
+// SavePlanningBaseline persists the manual monthly cashflow baseline in real mode.
+func (Planner) SavePlanningBaseline(req app.SavePlanningBaselineRequest) (app.PlanningBaseline, error) {
+	logCall("Planner.SavePlanningBaseline")
+	return shared.SavePlanningBaseline(req)
+}
+
+// ClearPlanningBaseline clears the manual monthly cashflow baseline in real mode.
+func (Planner) ClearPlanningBaseline() error {
+	logCall("Planner.ClearPlanningBaseline")
+	return shared.ClearPlanningBaseline()
 }
 
 // ForecastCashflow computes Safe-to-Spend and the 30/90-day cashflow forecast from persisted facts.
@@ -111,13 +134,13 @@ func (BalanceSheet) ListValuationHistory(assetID string) ([]app.ValuationHistory
 }
 
 func (envelopePlanner) Goals() model.Envelope[planning.GoalsPayload] {
-	return planningService.GoalsEnvelope()
+	return shared.GoalsEnvelope(planningService)
 }
 func (envelopePlanner) Simulate(goalID string, paceMinor int64, annualRate float64) model.Envelope[planning.SimulateResult] {
-	return planningService.SimulateEnvelope(goalID, paceMinor, annualRate)
+	return shared.SimulateEnvelope(planningService, goalID, paceMinor, annualRate)
 }
 func (envelopePlanner) Coordinate(in planning.CoordinateInput) model.Envelope[planning.CoordinateResult] {
-	return planningService.CoordinateEnvelope(in)
+	return shared.CoordinateEnvelope(planningService, in)
 }
 func (envelopeBalanceSheet) Snapshot() model.Envelope[planning.BalancePayload] {
 	return shared.BalanceSheetSnapshotEnvelope(planningService)
