@@ -253,3 +253,73 @@ func TestGenerateReportsEmptyPartialAndCurrencyMixed(t *testing.T) {
 		t.Fatalf("investment report mismatch: %+v err=%v", invRep, err)
 	}
 }
+
+func TestGenerateMonthlyReportReportingCurrencyUsesFXSnapshot(t *testing.T) {
+	ctx := context.Background()
+	newUSDEntry := func(t *testing.T, a *app.App, key string) app.WriteResult {
+		t.Helper()
+		entry, err := a.RecordEntry(ctx, app.WriteRequest{IdempotencyKey: key, OccurredAt: "2026-11-24T09:00:00+08:00", AmountMinor: 200, Currency: "USD", MerchantName: strp("海外服务"), CategoryID: strp("cat_cloud")})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := a.ConfirmEntries(ctx, []string{entry.EntryID}, app.WriteRequest{IdempotencyKey: key + "-confirm"}); err != nil {
+			t.Fatal(err)
+		}
+		return entry
+	}
+
+	t.Run("fresh snapshot", func(t *testing.T) {
+		a, _ := openTestApp(t)
+		entry := newUSDEntry(t, a, "report-fx-fresh")
+		snapshot, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{IdempotencyKey: "report-fx-snapshot", BaseCurrency: "USD", QuoteCurrency: "CNY", RateNum: 725, RateDen: 100, RateRef: "test-rate", RateTimestamp: "2026-11-24T09:30:00+08:00", StaleAfterSeconds: 86400})
+		if err != nil {
+			t.Fatal(err)
+		}
+		report, err := a.GenerateReport(ctx, app.ReportQuery{Report: "monthly_review", Period: "2026-11", ReportingCurrency: "CNY"})
+		if err != nil || report.Status != model.StateComplete || report.ConfirmedExpense == nil || *report.ConfirmedExpense != 1450 {
+			t.Fatalf("report=%+v err=%v", report, err)
+		}
+		if !containsReportRef(report.Refs, snapshot.SnapshotID) || !containsReportRef(report.Refs, entry.EntryID) {
+			t.Fatalf("report refs=%v", report.Refs)
+		}
+	})
+
+	t.Run("missing snapshot", func(t *testing.T) {
+		a, _ := openTestApp(t)
+		newUSDEntry(t, a, "report-fx-missing")
+		report, err := a.GenerateReport(ctx, app.ReportQuery{Report: "monthly_review", Period: "2026-11", ReportingCurrency: "CNY"})
+		if err != nil || report.Status != model.StatePartial || !containsReportRef(report.Warnings, "fx_missing:USD/CNY") {
+			t.Fatalf("report=%+v err=%v", report, err)
+		}
+	})
+
+	t.Run("stale snapshot", func(t *testing.T) {
+		a, _ := openTestApp(t)
+		newUSDEntry(t, a, "report-fx-stale")
+		if _, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{IdempotencyKey: "report-fx-stale-snapshot", BaseCurrency: "USD", QuoteCurrency: "CNY", RateNum: 725, RateDen: 100, RateRef: "stale-rate", RateTimestamp: "2026-11-24T00:00:00+08:00", StaleAfterSeconds: 60}); err != nil {
+			t.Fatal(err)
+		}
+		report, err := a.GenerateReport(ctx, app.ReportQuery{Report: "monthly_review", Period: "2026-11", ReportingCurrency: "CNY"})
+		if err != nil || report.Status != model.StatePartial || len(report.Warnings) == 0 || !containsReportWarningPrefix(report.Warnings, "fx_stale:") {
+			t.Fatalf("report=%+v err=%v", report, err)
+		}
+	})
+}
+
+func containsReportRef(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
+}
+
+func containsReportWarningPrefix(values []string, prefix string) bool {
+	for _, value := range values {
+		if len(value) >= len(prefix) && value[:len(prefix)] == prefix {
+			return true
+		}
+	}
+	return false
+}

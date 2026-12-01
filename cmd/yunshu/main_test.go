@@ -102,3 +102,26 @@ func TestBinaryBadAmountReturnsExitCode2(t *testing.T) {
 		}
 	}
 }
+
+func TestBinaryCompleteHelpAndUnknownFlag(t *testing.T) {
+	bin := buildTestBinary(t)
+	dbPath := filepath.Join(t.TempDir(), "complete.db")
+	run := func(args ...string) (int, string) {
+		cmd := exec.Command(bin, append([]string{"--db", dbPath}, args...)...)
+		out, err := cmd.CombinedOutput()
+		if err == nil {
+			return 0, string(out)
+		}
+		if exitErr, ok := err.(*exec.ExitError); ok {
+			return exitErr.ExitCode(), string(out)
+		}
+		t.Fatalf("run %v: %v", args, err)
+		return -1, string(out)
+	}
+	if code, out := run("report", "monthly-review", "--help"); code != 0 || !strings.Contains(out, "monthly-review") {
+		t.Fatalf("help code=%d out=%q", code, out)
+	}
+	if code, out := run("report", "monthly-review", "--as-of", "2026-11-25"); code != 2 || !strings.Contains(out, "YUNSHU_INVALID_ARGUMENT") {
+		t.Fatalf("unknown flag code=%d out=%q", code, out)
+	}
+}
