@@ -1,6 +1,8 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronLeft, ChevronRight } from "lucide-react";
+import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { Tooltip } from "radix-ui";
+import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import {
   ChartDetailSheet,
   type ChartDrilldownPayload,
@@ -431,6 +433,10 @@ export interface SparseSummaryItem<T = unknown> {
   label: string;
   valueText: string;
   note?: string;
+  categoryId?: string | null;
+  iconKey?: string | null;
+  merchant?: string | null;
+  icon?: LucideIcon;
   payload: ChartDrilldownPayload<T>;
 }
 
@@ -451,11 +457,23 @@ export function ChartSparseSummary<T>({
     <figure className="m-0 flex flex-col gap-2" aria-label={ariaLabel} data-sparse-tier="too_sparse">
       <div className="grid gap-2 sm:grid-cols-2">
         {items.map((item, idx) => {
+          const ItemIcon = item.icon;
           const inner = (
             <>
-              <div className="flex items-baseline justify-between gap-2">
-                <span className="num text-sm font-semibold text-foreground">{item.valueText}</span>
-                <span className="num text-xs text-muted-foreground">{item.label}</span>
+              <div className="flex items-center justify-between gap-2">
+                <span className="flex min-w-0 items-center gap-1.5">
+                  {item.categoryId != null ? (
+                    <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="xs" />
+                  ) : item.merchant ? (
+                    <BrandIcon merchant={item.merchant} size="xs" decorative />
+                  ) : ItemIcon ? (
+                    <span className="grid size-5 shrink-0 place-items-center rounded-[6px] border border-border/60 bg-muted/50 text-muted-foreground" aria-hidden="true">
+                      <ItemIcon className="size-3" strokeWidth={1.85} />
+                    </span>
+                  ) : null}
+                  <span className="num truncate text-sm font-semibold text-foreground">{item.valueText}</span>
+                </span>
+                <span className="num shrink-0 text-xs text-muted-foreground">{item.label}</span>
               </div>
               {item.note ? <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.note}</p> : null}
             </>
@@ -646,7 +664,469 @@ export function useChartDrilldown<T>(
   };
 }
 
-// ---- 6. 交互图例、键盘焦点栏与 Radix Tooltip ----
+// ---- 6. 交互图例、键盘焦点栏、玻璃浮层提示、渐变与触屏读数条 ----
+
+export interface ChartTooltipCardProps {
+  title: ReactNode;
+  value?: ReactNode;
+  subtitle?: ReactNode;
+  categoryId?: string | null;
+  iconKey?: string | null;
+  merchant?: string | null;
+  icon?: LucideIcon;
+  children?: ReactNode;
+  className?: string;
+}
+
+/** 统一玻璃质感图表 Tooltip 容器 */
+export function ChartTooltipCard({
+  title,
+  value,
+  subtitle,
+  categoryId,
+  iconKey,
+  merchant,
+  icon: Icon,
+  children,
+  className,
+}: ChartTooltipCardProps) {
+  return (
+    <div
+      className={cn(
+        "min-w-44 rounded-xl border border-border/80 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
+        className,
+      )}
+    >
+      <div className="flex items-center justify-between gap-4 font-medium whitespace-nowrap text-foreground">
+        <span className="flex min-w-0 items-center gap-1.5">
+          {categoryId !== undefined && categoryId !== null ? (
+            <CategoryIconBadge categoryId={categoryId} iconKey={iconKey} size="xs" />
+          ) : merchant ? (
+            <BrandIcon merchant={merchant} size="xs" decorative />
+          ) : Icon ? (
+            <span
+              className="grid size-5 shrink-0 place-items-center rounded-[6px] border border-border/60 bg-muted/50 text-muted-foreground"
+              aria-hidden="true"
+            >
+              <Icon className="size-3" strokeWidth={1.85} />
+            </span>
+          ) : null}
+          <span className="truncate">{title}</span>
+        </span>
+        {value != null && <span className="num shrink-0 font-semibold">{value}</span>}
+      </div>
+      {subtitle != null && <div className="mt-0.5 text-[11px] text-muted-foreground">{subtitle}</div>}
+      {children != null && (
+        <div className="mt-1.5 flex flex-col gap-1 border-t border-border/70 pt-1.5">{children}</div>
+      )}
+    </div>
+  );
+}
+
+export interface ChartTooltipRowProps {
+  label: ReactNode;
+  value: ReactNode;
+  color?: string;
+  swatch?: "square" | "dot";
+  categoryId?: string | null;
+  iconKey?: string | null;
+  merchant?: string | null;
+  icon?: LucideIcon;
+  badge?: string;
+  valueClassName?: string;
+  dimmed?: boolean;
+}
+
+/** 统一图标增强 Tooltip 明细行（优先渲染 CategoryIconBadge / BrandIcon / Lucide 图标，其次色点）。 */
+export function ChartTooltipRow({
+  label,
+  value,
+  color,
+  swatch = "square",
+  categoryId,
+  iconKey,
+  merchant,
+  icon: Icon,
+  badge,
+  valueClassName,
+  dimmed = false,
+}: ChartTooltipRowProps) {
+  return (
+    <div className={cn("num flex items-center justify-between gap-4 whitespace-nowrap", dimmed && "opacity-55")}>
+      <span className="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+        {categoryId !== undefined && categoryId !== null ? (
+          <CategoryIconBadge categoryId={categoryId} iconKey={iconKey} size="xs" />
+        ) : merchant ? (
+          <BrandIcon merchant={merchant} size="xs" decorative />
+        ) : Icon ? (
+          <span
+            className="grid size-5 shrink-0 place-items-center rounded-[6px] border border-border/60 bg-muted/50 text-muted-foreground"
+            style={color ? { color } : undefined}
+            aria-hidden="true"
+          >
+            <Icon className="size-3" strokeWidth={1.85} />
+          </span>
+        ) : color ? (
+          <span
+            className={cn("size-2 shrink-0", swatch === "dot" ? "rounded-full" : "rounded-[2px]")}
+            style={{ backgroundColor: color }}
+            aria-hidden="true"
+          />
+        ) : null}
+        <span className="truncate">{label}</span>
+        {badge && (
+          <span className="shrink-0 rounded bg-muted px-1 py-0 text-[11px] font-normal text-muted-foreground">
+            {badge}
+          </span>
+        )}
+      </span>
+      <span className={cn("shrink-0 font-medium text-foreground", valueClassName)}>{value}</span>
+    </div>
+  );
+}
+
+/** SVG 柱状柔和渐变定义（支持纵向或横向条形）。 */
+export function ChartBarGradientDef({
+  id,
+  color,
+  topOpacity = 0.96,
+  bottomOpacity = 0.66,
+  direction = "vertical",
+}: {
+  id: string;
+  color: string;
+  topOpacity?: number;
+  bottomOpacity?: number;
+  direction?: "vertical" | "horizontal";
+}) {
+  const isHoriz = direction === "horizontal";
+  return (
+    <linearGradient id={id} x1="0" y1="0" x2={isHoriz ? "1" : "0"} y2={isHoriz ? "0" : "1"}>
+      <stop offset="0%" stopColor={color} stopOpacity={isHoriz ? bottomOpacity : topOpacity} />
+      <stop offset="100%" stopColor={color} stopOpacity={isHoriz ? topOpacity : bottomOpacity} />
+    </linearGradient>
+  );
+}
+
+/** SVG 面积图柔和渐变定义（顶部微透光到底部淡出）。 */
+export function ChartAreaGradientDef({
+  id,
+  color,
+  topOpacity = 0.28,
+  bottomOpacity = 0.02,
+}: {
+  id: string;
+  color: string;
+  topOpacity?: number;
+  bottomOpacity?: number;
+}) {
+  return (
+    <linearGradient id={id} x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stopColor={color} stopOpacity={topOpacity} />
+      <stop offset="100%" stopColor={color} stopOpacity={bottomOpacity} />
+    </linearGradient>
+  );
+}
+
+/**
+ * 切换某个系列的静默隐藏状态；若会导致所有系列均被隐藏，则自动清空以恢复全部显示。
+ */
+export function toggleSeriesMute(
+  muted: ReadonlySet<string>,
+  key: string,
+  allKeys: readonly string[],
+): Set<string> {
+  if (allKeys.length === 0) return new Set();
+  const next = new Set<string>();
+  for (const k of allKeys) {
+    if (muted.has(k)) next.add(k);
+  }
+  if (next.has(key)) {
+    next.delete(key);
+    return next;
+  }
+  if (!allKeys.includes(key)) {
+    return next;
+  }
+  next.add(key);
+  if (allKeys.every((k) => next.has(k))) {
+    return new Set();
+  }
+  return next;
+}
+
+/**
+ * 独显（Isolate）切换：双击或 Alt+点击某系列时仅保留该系列；若已独显该系列则恢复全部。
+ */
+export function toggleSeriesIsolate(
+  muted: ReadonlySet<string>,
+  key: string,
+  allKeys: readonly string[],
+): Set<string> {
+  if (allKeys.length <= 1 || !allKeys.includes(key)) return new Set();
+  const alreadyIsolated = !muted.has(key) && allKeys.every((k) => k === key || muted.has(k));
+  if (alreadyIsolated) {
+    return new Set();
+  }
+  return new Set(allKeys.filter((k) => k !== key));
+}
+
+/**
+ * 计算系列不透明度：被静默返回 0；有悬停焦点且非当前系列返回 0.22；其余返回 1。
+ */
+export function computeSeriesOpacity(
+  key: string,
+  hoveredKey: string | null,
+  muted: ReadonlySet<string>,
+): number {
+  if (muted.has(key)) return 0;
+  if (hoveredKey != null && hoveredKey !== key) return 0.22;
+  return 1;
+}
+
+/** 管理图表系列悬停交叉高亮、单击隐藏与双击/Alt+点击独显状态。 */
+export function useInteractiveSeries(allKeys: readonly string[]) {
+  const [rawMuted, setRawMuted] = useState<Set<string>>(() => new Set());
+  const [hoveredKey, setHoveredKey] = useState<string | null>(null);
+
+  const muted = useMemo(() => {
+    if (rawMuted.size === 0 || allKeys.length === 0) return new Set<string>();
+    const valid = new Set<string>();
+    for (const k of allKeys) {
+      if (rawMuted.has(k)) valid.add(k);
+    }
+    return valid.size >= allKeys.length ? new Set<string>() : valid;
+  }, [rawMuted, allKeys]);
+
+  const toggleMute = (key: string) => {
+    setRawMuted((prev) => toggleSeriesMute(prev, key, allKeys));
+  };
+
+  const isolate = (key: string) => {
+    setRawMuted((prev) => toggleSeriesIsolate(prev, key, allKeys));
+  };
+
+  const reset = () => {
+    setRawMuted(new Set());
+    setHoveredKey(null);
+  };
+
+  const isMuted = (key: string) => muted.has(key);
+  const getOpacity = (key: string) => computeSeriesOpacity(key, hoveredKey, muted);
+
+  return {
+    muted,
+    hoveredKey,
+    setHoveredKey,
+    toggleMute,
+    isolate,
+    reset,
+    isMuted,
+    getOpacity,
+    hasMuted: muted.size > 0,
+  };
+}
+
+export interface InteractiveLegendItem {
+  key: string;
+  label: string;
+  color: string;
+  categoryId?: string | null;
+  iconKey?: string | null;
+  merchant?: string | null;
+  icon?: LucideIcon;
+  dashed?: boolean;
+  meta?: string;
+}
+
+/** 支持图标徽章、悬停交叉高亮、静默切换与独显重置的交互式图表图例。 */
+export function InteractiveChartLegend({
+  items,
+  muted,
+  hoveredKey,
+  onHover,
+  onToggleMute,
+  onIsolate,
+  onReset,
+  className,
+}: {
+  items: readonly InteractiveLegendItem[];
+  muted: ReadonlySet<string>;
+  hoveredKey: string | null;
+  onHover?: (key: string | null) => void;
+  onToggleMute: (key: string) => void;
+  onIsolate?: (key: string) => void;
+  onReset?: () => void;
+  className?: string;
+}) {
+  const hasMuted = items.some((item) => muted.has(item.key));
+
+  return (
+    <div
+      className={cn("flex flex-wrap items-center gap-1.5", className)}
+      role="group"
+      aria-label="图表系列交互图例（点击隐藏或显示，双击或 Alt+点击独显）"
+    >
+      {items.map((item) => {
+        const isMuted = muted.has(item.key);
+        const isHovered = hoveredKey === item.key;
+        const isDimmed = hoveredKey != null && hoveredKey !== item.key && !isMuted;
+        const Icon = item.icon;
+        const hasBadge = (item.categoryId !== undefined && item.categoryId !== null) || Boolean(item.merchant);
+
+        return (
+          <button
+            key={item.key}
+            type="button"
+            aria-pressed={!isMuted}
+            onMouseEnter={() => onHover?.(item.key)}
+            onMouseLeave={() => onHover?.(null)}
+            onFocus={() => onHover?.(item.key)}
+            onBlur={() => onHover?.(null)}
+            onClick={(e) => {
+              if (e.altKey && onIsolate) {
+                onIsolate(item.key);
+              } else {
+                onToggleMute(item.key);
+              }
+            }}
+            onDoubleClick={() => onIsolate?.(item.key)}
+            className={cn(
+              "inline-flex h-6 items-center gap-1.5 rounded-full border text-xs font-medium transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8",
+              hasBadge ? "pr-2 pl-0.5 max-md:pr-2.5 max-md:pl-1" : "px-2 max-md:px-2.5",
+              isMuted
+                ? "border-border/60 bg-muted/30 text-muted-foreground line-through opacity-55 hover:opacity-85"
+                : isHovered
+                  ? "border-primary/50 bg-primary/10 text-foreground shadow-xs"
+                  : "border-border bg-card text-foreground hover:bg-muted/50",
+              isDimmed && "opacity-50",
+            )}
+          >
+            {item.categoryId !== undefined && item.categoryId !== null ? (
+              <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="xs" />
+            ) : item.merchant ? (
+              <BrandIcon merchant={item.merchant} size="xs" decorative />
+            ) : Icon ? (
+              <Icon className="size-3 shrink-0" style={{ color: item.color }} aria-hidden="true" />
+            ) : item.dashed ? (
+              <span
+                className="inline-block h-0.5 w-3 border-t-2 border-dashed"
+                style={{ borderColor: item.color }}
+                aria-hidden="true"
+              />
+            ) : (
+              <span
+                className="inline-block size-2 shrink-0 rounded-full"
+                style={{ backgroundColor: item.color }}
+                aria-hidden="true"
+              />
+            )}
+            <span className="truncate">{item.label}</span>
+            {item.meta && !isMuted && <span className="num text-[11px] text-muted-foreground">{item.meta}</span>}
+          </button>
+        );
+      })}
+      {hasMuted && onReset && (
+        <button
+          type="button"
+          onClick={onReset}
+          className="inline-flex h-6 items-center rounded-full border border-border/80 bg-muted/40 px-2 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8 max-md:px-2.5"
+        >
+          重置筛选
+        </button>
+      )}
+    </div>
+  );
+}
+
+export interface MobileChartReadoutItem {
+  title: string;
+  value: string;
+  subtitle?: string;
+  categoryId?: string | null;
+  iconKey?: string | null;
+  merchant?: string | null;
+  icon?: LucideIcon;
+  color?: string;
+}
+
+/** 移动端固定于图上方的触屏读数条，避免手指按压遮挡悬浮 Tooltip 并提供快捷「详情」下钻。 */
+export function MobileChartReadoutBar({
+  activeItem,
+  onInspect,
+  onDismiss,
+  className,
+}: {
+  activeItem: MobileChartReadoutItem | null;
+  onInspect?: () => void;
+  onDismiss?: () => void;
+  className?: string;
+}) {
+  if (!activeItem) return null;
+  const Icon = activeItem.icon;
+
+  return (
+    <div
+      data-testid="mobile-chart-readout-bar"
+      className={cn(
+        "flex items-center justify-between gap-2 rounded-lg border border-border/70 bg-muted/35 px-3 py-1.5 text-xs md:hidden",
+        className,
+      )}
+    >
+      <div className="flex min-w-0 items-center gap-2">
+        {activeItem.categoryId !== undefined && activeItem.categoryId !== null ? (
+          <CategoryIconBadge categoryId={activeItem.categoryId} iconKey={activeItem.iconKey} size="xs" />
+        ) : activeItem.merchant ? (
+          <BrandIcon merchant={activeItem.merchant} size="xs" decorative />
+        ) : Icon ? (
+          <span
+            className="grid size-5 shrink-0 place-items-center rounded-[6px] border border-border/60 bg-background/80 text-muted-foreground"
+            style={activeItem.color ? { color: activeItem.color } : undefined}
+            aria-hidden="true"
+          >
+            <Icon className="size-3" strokeWidth={1.85} />
+          </span>
+        ) : activeItem.color ? (
+          <span
+            className="size-2.5 shrink-0 rounded-full"
+            style={{ backgroundColor: activeItem.color }}
+            aria-hidden="true"
+          />
+        ) : null}
+        <div className="min-w-0">
+          <div className="flex items-baseline gap-1.5">
+            <span className="truncate font-medium text-foreground">{activeItem.title}</span>
+            <span className="num shrink-0 font-semibold text-foreground">{activeItem.value}</span>
+          </div>
+          {activeItem.subtitle && (
+            <div className="num truncate text-[11px] text-muted-foreground">{activeItem.subtitle}</div>
+          )}
+        </div>
+      </div>
+      <div className="flex shrink-0 items-center gap-1.5">
+        {onInspect && (
+          <button
+            type="button"
+            onClick={onInspect}
+            className="inline-flex h-6 items-center rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8"
+          >
+            详情
+          </button>
+        )}
+        {onDismiss && (
+          <button
+            type="button"
+            onClick={onDismiss}
+            aria-label="收起读数条"
+            className="inline-flex h-6 items-center rounded-md px-1.5 text-[11px] text-muted-foreground transition-colors hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8"
+          >
+            收起
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
 
 export interface LegendSeriesItem {
   key: string;
@@ -679,7 +1159,7 @@ export function ChartInteractiveLegend({
             aria-pressed={!hidden}
             onClick={() => onToggle(item.key)}
             className={cn(
-              "inline-flex min-h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+              "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-8",
               hidden
                 ? "border-border/60 bg-muted/30 text-muted-foreground line-through opacity-65 hover:opacity-90"
                 : "border-border bg-card text-foreground hover:bg-muted/50",
@@ -748,7 +1228,7 @@ export function ChartFocusBar({
               disabled={index <= 0}
               onClick={onPrev}
               aria-label="上一个数据点"
-              className="grid size-6 place-items-center rounded border border-border bg-card text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+              className="grid size-6 place-items-center rounded border border-border bg-card text-foreground transition-colors hover:bg-muted disabled:opacity-40 max-md:size-8"
             >
               <ChevronLeft className="size-3.5" aria-hidden="true" />
             </button>
@@ -757,7 +1237,7 @@ export function ChartFocusBar({
               disabled={index >= total - 1}
               onClick={onNext}
               aria-label="下一个数据点"
-              className="grid size-6 place-items-center rounded border border-border bg-card text-foreground transition-colors hover:bg-muted disabled:opacity-40"
+              className="grid size-6 place-items-center rounded border border-border bg-card text-foreground transition-colors hover:bg-muted disabled:opacity-40 max-md:size-8"
             >
               <ChevronRight className="size-3.5" aria-hidden="true" />
             </button>
@@ -767,7 +1247,7 @@ export function ChartFocusBar({
           <button
             type="button"
             onClick={onInspect}
-            className="h-6 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted"
+            className="h-6 rounded border border-border bg-card px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted max-md:h-8"
           >
             明细
           </button>
@@ -793,10 +1273,10 @@ export function ChartHoverTooltip({
           <Tooltip.Content
             side="top"
             sideOffset={6}
-            className="z-50 max-w-64 rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs text-popover-foreground shadow-sm"
+            className="z-50 max-w-72 rounded-xl border border-border/80 bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md"
           >
             {content}
-            <Tooltip.Arrow className="fill-popover" />
+            <Tooltip.Arrow className="fill-popover/95" />
           </Tooltip.Content>
         </Tooltip.Portal>
       </Tooltip.Root>

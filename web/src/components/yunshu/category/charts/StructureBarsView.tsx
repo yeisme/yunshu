@@ -8,7 +8,7 @@ import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ChartUnitBar } from "@/components/yunshu/charts/shared";
+import { ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
 import { DELTA_TEXT_CLASS } from "./primitives";
 
@@ -103,7 +103,7 @@ export function StructureBarsView({
                   data-testid={`bars-sort-${opt.key}`}
                   onClick={() => onSortChange(opt.key)}
                   className={cn(
-                    "min-h-6 rounded-sm px-1.5 text-[11px] font-medium transition-colors max-md:min-h-8 max-md:px-2.5",
+                    "h-6 rounded-sm px-1.5 text-[11px] font-medium transition-colors max-md:h-8 max-md:px-2.5",
                     active
                       ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                       : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -134,60 +134,84 @@ export function StructureBarsView({
 
           return (
             <li key={item.categoryId}>
-              <button
-                type="button"
-                data-testid={`category-bar-row-${item.categoryId}`}
-                onClick={() => onSelectCategory(item.categoryId)}
-                aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
-                className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
-              >
-                <span className="flex min-w-0 items-center gap-2">
-                  <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
-                  <span className="flex min-w-0 flex-col">
-                    <span className="flex items-center gap-1.5">
-                      <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
-                        {item.name}
-                      </span>
-                      {isAccent && (
-                        <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
-                          主项
-                        </span>
-                      )}
-                    </span>
-                    <span className="num text-[11px] text-muted-foreground">
-                      {item.entryCount} 笔
-                      {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
-                    </span>
-                  </span>
-                </span>
-
-                {/* 窄屏：数值（金额 / 较上期）留在第一行右侧，进度条挪到第二行整宽（order-3 + 跨两列），条形才读得出差距 */}
-                <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
-                  <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
-                    <span className="block h-full rounded-full" style={{ width: `${barPct}%`, backgroundColor: barColor }} />
-                  </span>
-                  <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
-                    <span>
-                      占 {percent(item.share, 1)}
-                      {item.monthlyBudgetMinor != null && (
-                        <span className={cn("ml-1.5", budgetOver ? "font-medium text-negative" : budgetNear ? "text-warning" : "")}>
-                          · 本月限 {percent(item.budgetUsageRatio, 0)}
-                        </span>
-                      )}
-                    </span>
-                    {item.avgTicketMinor != null && (
-                      <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
+              <ChartHoverTooltip
+                content={
+                  <div className="flex min-w-44 flex-col gap-1">
+                    <ChartTooltipRow
+                      categoryId={item.categoryId}
+                      iconKey={item.iconKey}
+                      label={item.name}
+                      value={money(item.amountMinor, suite.currency)}
+                      badge={isAccent ? "增量最高" : undefined}
+                    />
+                    <ChartTooltipRow
+                      label="占比 / 笔数"
+                      value={`${percent(item.share, 1)} · ${item.entryCount} 笔`}
+                    />
+                    {item.deltaMinor != null && (
+                      <ChartTooltipRow label="较上期" value={deltaText} />
                     )}
+                  </div>
+                }
+              >
+                <button
+                  type="button"
+                  data-testid={`category-bar-row-${item.categoryId}`}
+                  onClick={() => onSelectCategory(item.categoryId)}
+                  aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
+                  className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
+                >
+                  <span className="flex min-w-0 items-center gap-2">
+                    <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />
+                    <span className="flex min-w-0 flex-col">
+                      <span className="flex items-center gap-1.5">
+                        <span className={cn("truncate text-sm font-medium", isUncat ? "text-warning" : "text-foreground")}>
+                          {item.name}
+                        </span>
+                        {isAccent && (
+                          <span className="hidden shrink-0 rounded border border-border bg-muted/60 px-1 py-0 text-[11px] leading-4 text-muted-foreground sm:inline">
+                            主项
+                          </span>
+                        )}
+                      </span>
+                      <span className="num text-[11px] text-muted-foreground">
+                        {item.entryCount} 笔
+                        {item.pendingCount > 0 ? ` · +${item.pendingCount} 待确认` : ""}
+                      </span>
+                    </span>
                   </span>
-                </span>
 
-                <span className="flex min-w-24 flex-col items-end max-md:order-2">
-                  <span className="num text-sm font-medium text-foreground">{money(item.amountMinor, suite.currency)}</span>
-                  <span className={cn("num text-[11px]", DELTA_TEXT_CLASS[deltaTone(item.deltaMinor, suite.direction)])}>
-                    {deltaText}
+                  {/* 窄屏：数值（金额 / 较上期）留在第一行右侧，进度条挪到第二行整宽（order-3 + 跨两列），条形才读得出差距 */}
+                  <span className="flex flex-col gap-1 max-md:order-3 max-md:col-span-2">
+                    <span className="h-2 w-full overflow-hidden rounded-full bg-muted" aria-hidden="true">
+                      <span
+                        className="block h-full rounded-full transition-[width] duration-200"
+                        style={{ width: `${barPct}%`, backgroundColor: barColor }}
+                      />
+                    </span>
+                    <span className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                      <span>
+                        占 {percent(item.share, 1)}
+                        {item.monthlyBudgetMinor != null && (
+                          <span className={cn("ml-1.5", budgetOver ? "font-medium text-negative" : budgetNear ? "text-warning" : "")}>
+                            · 本月限 {percent(item.budgetUsageRatio, 0)}
+                          </span>
+                        )}
+                      </span>
+                      {item.avgTicketMinor != null && (
+                        <span className="hidden sm:inline">均 {moneyCompact(item.avgTicketMinor)}/笔</span>
+                      )}
+                    </span>
                   </span>
-                </span>
-              </button>
+
+                  <span className="flex min-w-24 flex-col items-end max-md:order-2">
+                    <span className="num text-sm font-medium text-foreground">{money(item.amountMinor, suite.currency)}</span>
+                    <span className={cn("num text-[11px]", DELTA_TEXT_CLASS[deltaTone(item.deltaMinor, suite.direction)])}>
+                      {deltaText}
+                    </span>
+                  </span>
+                </button>
+              </ChartHoverTooltip>
             </li>
           );
         })}

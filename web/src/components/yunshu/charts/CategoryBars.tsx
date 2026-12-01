@@ -1,13 +1,19 @@
+import { useState } from "react";
 import { Bar, BarChart, CartesianGrid, Cell, LabelList, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { CategoryShare } from "@/mygo";
 import { money, moneyLabel, percent } from "@/lib/format";
+import { useIsMobile } from "@/lib/use-mobile";
 import {
+  ChartBarGradientDef,
   ChartEmptyState,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   formatChartMoneyAxis,
+  MobileChartReadoutBar,
   resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
@@ -31,8 +37,10 @@ export function CategoryBars({
   onPointSelect?: ChartPointSelectHandler<CategoryShare>;
 }) {
   const theme = useAccessibleChartTheme();
+  const isMobile = useIsMobile();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
 
   const sorted = [
     ...rows.filter((r) => r.category_id === "uncategorized" && r.amount_minor > 0),
@@ -96,6 +104,7 @@ export function CategoryBars({
       label: `${r.name} · ${percent(r.share, 0)}`,
       valueText: money(r.amount_minor),
       note: `${r.entry_count} 笔`,
+      categoryId: r.category_id,
       payload: buildPayload(r),
     }));
     return (
@@ -115,6 +124,18 @@ export function CategoryBars({
   const maxYuan = Math.max(100, ...data.map((d) => d.yuan));
   const scale = computeNiceScale(0, maxYuan, { tickCount: 4, includeZero: true });
   const rightMargin = width > 0 && width < 440 ? 96 : 128;
+  const touchedItem = isMobile && touchedIdx != null ? data[touchedIdx] ?? null : null;
+  const handleSelectIdx = (idx: number) => {
+    if (isMobile) {
+      if (touchedIdx === idx) {
+        drill.triggerAt(idx);
+      } else {
+        setTouchedIdx(idx);
+      }
+      return;
+    }
+    drill.triggerAt(idx);
+  };
 
   return (
     <div
@@ -124,19 +145,40 @@ export function CategoryBars({
       className="flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
       <ChartUnitBar unit={unit} right={<span>点击或 ↑↓ + Enter 查看分类明细</span>} />
+      {isMobile && (
+        <MobileChartReadoutBar
+          activeItem={
+            touchedItem
+              ? {
+                  title: touchedItem.name,
+                  value: money(touchedItem.amount_minor),
+                  subtitle: `占比 ${percent(touchedItem.share, 1)} · ${touchedItem.entry_count} 笔`,
+                  categoryId: touchedItem.category_id,
+                }
+              : null
+          }
+          onInspect={() => touchedIdx != null && drill.triggerAt(touchedIdx)}
+          onDismiss={() => setTouchedIdx(null)}
+        />
+      )}
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height: Math.max(140, data.length * 34 + 24) }}>
         <BarChart
           data={data}
           layout="vertical"
           accessibilityLayer={false}
           margin={{ top: 4, right: rightMargin, left: 0, bottom: 4 }}
-          barSize={10}
+          barSize={12}
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
             const idx = resolveRechartsClickIndex(state, data, "name");
-            if (idx != null) drill.triggerAt(idx);
+            if (idx != null) handleSelectIdx(idx);
           }}
         >
+          <defs>
+            <ChartBarGradientDef id="cat-bar-warn" color={theme.warningSafe} direction="horizontal" topOpacity={0.96} bottomOpacity={0.7} />
+            <ChartBarGradientDef id="cat-bar-accent" color={theme.accentSafe} direction="horizontal" topOpacity={0.96} bottomOpacity={0.7} />
+            <ChartBarGradientDef id="cat-bar-base" color={theme.series2Safe} direction="horizontal" topOpacity={0.94} bottomOpacity={0.68} />
+          </defs>
           <CartesianGrid horizontal={false} stroke={theme.grid} strokeDasharray="3 3" />
           <XAxis
             type="number"
@@ -149,34 +191,36 @@ export function CategoryBars({
           <YAxis type="category" dataKey="name" tickLine={false} axisLine={false} width={58} />
           <ReferenceLine x={0} stroke={theme.grid} />
           <ChartTooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.6 }}
+            cursor={{ fill: "var(--muted)", fillOpacity: 0.45 }}
             content={({ active, payload }) => {
               const r = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
               if (!r) return null;
               return (
-                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="font-medium">
-                    {r.name} · {r.entry_count} 笔
-                  </div>
-                  <div className="num">
-                    {money(r.amount_minor)}（{percent(r.share)}）
-                  </div>
-                  <div className="num text-muted-foreground">
-                    {r.delta_minor == null ? "上月无对照" : `比上月同期 ${money(r.delta_minor, "CNY", { sign: true })}`}
-                  </div>
-                </div>
+                <ChartTooltipCard
+                  title={r.name}
+                  value={money(r.amount_minor)}
+                  categoryId={r.category_id}
+                  subtitle={`${r.entry_count} 笔 · 占总支出 ${percent(r.share)}`}
+                >
+                  <ChartTooltipRow
+                    categoryId={r.category_id}
+                    label="较上月同期"
+                    value={r.delta_minor == null ? "上月无对照" : money(r.delta_minor, "CNY", { sign: true })}
+                    badge={r.category_id === topUp ? "增量最高" : undefined}
+                  />
+                </ChartTooltipCard>
               );
             }}
           />
           <Bar
             dataKey="yuan"
-            radius={4}
+            radius={[0, 6, 6, 0]}
             isAnimationActive={false}
             cursor="pointer"
             onClick={(item, idx, e) => {
               e?.stopPropagation?.();
               const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-              drill.triggerAt(targetIdx);
+              handleSelectIdx(targetIdx);
             }}
           >
             {data.map((r) => (
@@ -184,10 +228,10 @@ export function CategoryBars({
                 key={r.category_id}
                 fill={
                   r.category_id === "uncategorized"
-                    ? theme.warningSafe
+                    ? "url(#cat-bar-warn)"
                     : r.category_id === topUp
-                      ? theme.accentSafe
-                      : theme.series2Safe
+                      ? "url(#cat-bar-accent)"
+                      : "url(#cat-bar-base)"
                 }
               />
             ))}
