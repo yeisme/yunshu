@@ -1,5 +1,17 @@
-import type { AccountSnapshot, EntryRow, Goal } from "@/mygo";
+import type {
+  AccountSnapshot,
+  AssetValuation,
+  EntityAttachmentSummary,
+  EntryRow,
+  Goal,
+  Liability,
+} from "@/mygo";
 import { accountTypeLabel } from "@/components/yunshu/account/account-service";
+import {
+  ASSET_CLASS_LABEL,
+  LIABILITY_TYPE_LABEL,
+  VALUATION_SOURCE_LABEL,
+} from "@/components/yunshu/balance/balance-service";
 import { recognizeBrand } from "@/lib/brands";
 import type { ManagedCategory } from "@/lib/categories";
 import { cadenceText, type Subscription } from "@/lib/derive/subscriptions";
@@ -14,19 +26,22 @@ export type SearchCategory =
   | "command"
   | "account"
   | "category"
+  | "asset"
+  | "liability"
   | "entry"
   | "venture"
   | "subscription"
   | "goal"
   | "page";
 
-export type SearchScope = "all" | "account" | "category" | "fx_amount" | "command" | "entry";
+export type SearchScope = "all" | "account" | "category" | "fx_amount" | "flag" | "command" | "entry";
 
 export const SEARCH_SCOPES: readonly { id: SearchScope; label: string; prefix?: string }[] = [
   { id: "all", label: "全部" },
   { id: "account", label: "@ 账户", prefix: "@" },
   { id: "category", label: "# 分类", prefix: "#" },
   { id: "fx_amount", label: "$ 外币/金额", prefix: "$" },
+  { id: "flag", label: "! 状态/凭证", prefix: "!" },
   { id: "command", label: "> 命令", prefix: ">" },
   { id: "entry", label: "账目" },
 ] as const;
@@ -35,6 +50,8 @@ export const SEARCH_CATEGORY_LABEL: Record<SearchCategory, string> = {
   command: "命令",
   account: "账户",
   category: "分类",
+  asset: "资产",
+  liability: "负债",
   entry: "账目",
   venture: "事业",
   subscription: "订阅",
@@ -57,9 +74,14 @@ export interface SearchItem {
   route: string;
   merchantName?: string | null;
   categoryId?: string | null;
+  attachmentCount?: number;
+  firstThumbLinkId?: string | null;
   entry?: EntryRow;
   account?: AccountSnapshot;
   managedCategory?: ManagedCategory;
+  asset?: AssetValuation;
+  liability?: Liability;
+  goal?: Goal;
   commandId?: string;
   shortcut?: string;
   settingsAnchor?: string;
@@ -159,6 +181,13 @@ export const SEARCH_COMMANDS: CommandSearchSpec[] = [
     keywords: "新建 记一笔 记账 create entry new",
   },
   {
+    id: "action:paste-quick-entry",
+    title: "粘贴截图快记",
+    subtitle: "读取剪贴板图片打开记一笔并定位至凭证区",
+    shortcut: "⌘⇧V",
+    keywords: "粘贴 截图 快记 图片 凭证 记一笔 paste screenshot quick entry",
+  },
+  {
     id: "action:import-csv",
     title: "导入 CSV 账单",
     subtitle: "支持微信、支付宝、招商银行账单自动识别",
@@ -191,7 +220,8 @@ export const SEARCH_COMMANDS: CommandSearchSpec[] = [
 export const SEARCH_SUGGESTIONS: string[] = [
   "星巴克",
   ">500",
-  "待确认",
+  "!pending",
+  "!凭证",
   "@招行",
   "#餐饮",
   ">切换",
@@ -314,11 +344,170 @@ export function buildCategorySearchItems(categories: readonly ManagedCategory[])
   });
 }
 
-export function buildEntrySearchItems(rows: EntryRow[]): SearchItem[] {
+export function buildAssetSearchItems(
+  assets: readonly AssetValuation[],
+  summaries?: Record<string, EntityAttachmentSummary>,
+): SearchItem[] {
+  return assets.map((a) => {
+    const classLabel = ASSET_CLASS_LABEL[a.asset_class] ?? a.asset_class;
+    const sourceLabel = VALUATION_SOURCE_LABEL[a.valuation_source] ?? a.valuation_source;
+    const currency = (a.currency || "CNY").trim().toUpperCase();
+    const isForeign = currency !== "CNY";
+    const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
+    const isStale = a.valuation_status === "stale";
+    const summary = summaries?.[a.asset_id];
+    const attachmentCount = summary?.count ?? 0;
+    const firstThumbLinkId = summary?.first_thumb_link_id || null;
+    const brandMatch = recognizeBrand(a.name);
+    const brandTokens = brandMatch.brand
+      ? [brandMatch.brand.key, brandMatch.brand.name, ...brandMatch.brand.aliases]
+      : [];
+
+    const amountText = isFxUnavailable
+      ? a.original_value_minor != null
+        ? money(a.original_value_minor, currency, { whole: true })
+        : "待折算"
+      : money(a.market_value_minor, "CNY", { whole: true });
+
+    const statusLabel = isFxUnavailable ? "缺汇率" : isStale ? "估值过期" : classLabel;
+    const statusTone: SearchItem["statusTone"] =
+      isFxUnavailable || isStale ? "warning" : "info";
+
+    const subtitleParts = [
+      classLabel,
+      a.liquidity || null,
+      a.valuation_at ? a.valuation_at.slice(0, 10) : null,
+      a.note || null,
+    ].filter(Boolean);
+
+    return {
+      id: `asset:${a.asset_id}`,
+      kind: "asset",
+      title: a.name,
+      subtitle: subtitleParts.join(" · "),
+      keywords: [
+        a.name,
+        a.asset_id,
+        a.asset_class,
+        classLabel,
+        a.liquidity,
+        a.valuation_source,
+        sourceLabel,
+        currency,
+        a.note ?? "",
+        statusLabel,
+        amountSearchTokens(a.market_value_minor),
+        amountSearchTokens(a.original_value_minor),
+        ...brandTokens,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+      amountText,
+      amountMinor: isFxUnavailable && a.original_value_minor != null ? a.original_value_minor : a.market_value_minor,
+      currency,
+      statusLabel,
+      statusTone,
+      route: "/balance",
+      merchantName: brandMatch.brand ? a.name : undefined,
+      attachmentCount,
+      firstThumbLinkId,
+      asset: a,
+    };
+  });
+}
+
+export function buildLiabilitySearchItems(
+  liabilities: readonly Liability[],
+  summaries?: Record<string, EntityAttachmentSummary>,
+): SearchItem[] {
+  return liabilities.map((l) => {
+    const typeLabel = LIABILITY_TYPE_LABEL[l.type] ?? l.type;
+    const currency = (l.currency || "CNY").trim().toUpperCase();
+    const isForeign = currency !== "CNY";
+    const unlinked = l.link_status === "unlinked";
+    const fxMissing =
+      !unlinked && Boolean(l.fx_missing || (isForeign && l.balance_minor == null));
+    const summary = summaries?.[l.liability_id];
+    const attachmentCount = summary?.count ?? 0;
+    const firstThumbLinkId = summary?.first_thumb_link_id || null;
+    const brandMatch = recognizeBrand(l.name);
+    const brandTokens = brandMatch.brand
+      ? [brandMatch.brand.key, brandMatch.brand.name, ...brandMatch.brand.aliases]
+      : [];
+
+    const amountText = unlinked
+      ? "未接入"
+      : fxMissing
+        ? l.original_balance_minor != null
+          ? money(l.original_balance_minor, currency, { whole: true })
+          : "待折算"
+        : l.balance_minor != null
+          ? money(l.balance_minor, "CNY", { whole: true })
+          : "—";
+
+    const statusLabel = unlinked
+      ? "未接入"
+      : fxMissing
+        ? "缺汇率"
+        : !l.unbilled_known
+          ? "不含未出账"
+          : typeLabel;
+    const statusTone: SearchItem["statusTone"] =
+      unlinked || fxMissing || !l.unbilled_known ? "warning" : "neutral";
+
+    const subtitleParts = [
+      typeLabel,
+      l.due_on ? `还款日 ${l.due_on}` : null,
+      l.note || null,
+    ].filter(Boolean);
+
+    return {
+      id: `liability:${l.liability_id}`,
+      kind: "liability",
+      title: l.name,
+      subtitle: subtitleParts.join(" · "),
+      keywords: [
+        l.name,
+        l.liability_id,
+        l.type,
+        typeLabel,
+        currency,
+        l.due_on ?? "",
+        l.note ?? "",
+        statusLabel,
+        amountSearchTokens(l.balance_minor),
+        amountSearchTokens(l.original_balance_minor),
+        ...brandTokens,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase(),
+      amountText,
+      amountMinor: l.balance_minor ?? l.original_balance_minor ?? null,
+      currency,
+      statusLabel,
+      statusTone,
+      route: "/balance",
+      merchantName: brandMatch.brand ? l.name : undefined,
+      attachmentCount,
+      firstThumbLinkId,
+      liability: l,
+    };
+  });
+}
+
+export function buildEntrySearchItems(
+  rows: EntryRow[],
+  summaries?: Record<string, EntityAttachmentSummary>,
+): SearchItem[] {
   return rows.map((r) => {
     const merchant = r.merchant_name?.trim() || "未知商户";
     const reasonText = r.pending_reason ? PENDING_REASON[r.pending_reason] ?? r.pending_reason : "";
     const statusText = ENTRY_STATUS_LABEL[r.status] ?? r.status;
+    const summary = summaries?.[r.entry_id];
+    const attachmentCount = summary?.count ?? r.attachment_count ?? 0;
+    const firstThumbLinkId = summary?.first_thumb_link_id || null;
     const formattedAmt = money(
       r.direction === "expense" ? -r.amount_minor : r.amount_minor,
       r.currency,
@@ -361,6 +550,8 @@ export function buildEntrySearchItems(rows: EntryRow[]): SearchItem[] {
       route: "/ledger",
       merchantName: r.merchant_name,
       categoryId: r.category_id,
+      attachmentCount,
+      firstThumbLinkId,
       entry: r,
       sortDate: r.occurred_at || r.business_date,
     };
@@ -454,9 +645,15 @@ export function buildSubscriptionSearchItems(subs: Subscription[]): SearchItem[]
   });
 }
 
-export function buildGoalSearchItems(goals: Goal[]): SearchItem[] {
+export function buildGoalSearchItems(
+  goals: Goal[],
+  summaries?: Record<string, EntityAttachmentSummary>,
+): SearchItem[] {
   return goals.map((g) => {
     const needMonthly = money(g.required_monthly.pmt_minor, "CNY", { whole: true });
+    const summary = summaries?.[g.goal_id];
+    const attachmentCount = summary?.count ?? 0;
+    const firstThumbLinkId = summary?.first_thumb_link_id || null;
     const tierTone: SearchItem["statusTone"] =
       g.feasibility.tier === "comfortable" || g.feasibility.tier === "feasible"
         ? "positive"
@@ -489,6 +686,9 @@ export function buildGoalSearchItems(goals: Goal[]): SearchItem[] {
       statusLabel: g.feasibility.label,
       statusTone: tierTone,
       route: "/goals",
+      attachmentCount,
+      firstThumbLinkId,
+      goal: g,
     };
   });
 }
@@ -505,6 +705,8 @@ export interface SearchPredicates {
   maxMinor?: number;
   maxExclusive?: boolean;
   statusFilter?: "pending" | "confirmed" | "excluded";
+  hasEvidenceOnly?: boolean;
+  unsettledOnly?: boolean;
   monthPrefix?: string;
   scopePrefix?: SearchScope;
   foreignOnly?: boolean;
@@ -516,8 +718,9 @@ export interface SearchPredicates {
  * 解析高级检索谓词与作用域前缀：
  * - 金额门槛：`>500`、`>=500`、`<100`、`<=100`（单位：元，转为整数分）
  * - 账目状态：`pending`/`待确认`、`confirmed`/`已确认`、`excluded`/`已排除`
+ * - 状态/凭证过滤：`!pending`/`!待确认`、`!evidence`/`!凭证`/`!has:evidence`、`!unsettled`/`!待结算`
  * - 年月前缀：`YYYY-MM`（如 `2026-11`）
- * - 作用域前缀：`@账户`、`#分类`、`$外币/币种/金额`、`>命令`（不与 `>500` 冲突）
+ * - 作用域前缀：`@账户`、`#分类`、`$外币/币种/金额`、`!状态/凭证`、`>命令`（不与 `>500` 冲突）
  */
 export function parseSearchPredicates(rawQuery: string): SearchPredicates {
   const trimmed = rawQuery.trim();
@@ -580,6 +783,26 @@ export function parseSearchPredicates(rawQuery: string): SearchPredicates {
       continue;
     }
 
+    if (token.startsWith("!")) {
+      res.scopePrefix = "flag";
+      const rest = token.slice(1).trim().toLowerCase();
+      if (!rest) continue;
+      if (rest === "pending" || rest === "待确认") {
+        res.statusFilter = "pending";
+      } else if (rest === "evidence" || rest === "凭证" || rest === "has:evidence") {
+        res.hasEvidenceOnly = true;
+      } else if (rest === "unsettled" || rest === "待结算") {
+        res.unsettledOnly = true;
+      } else if (rest === "confirmed" || rest === "已确认") {
+        res.statusFilter = "confirmed";
+      } else if (rest === "excluded" || rest === "已排除") {
+        res.statusFilter = "excluded";
+      } else {
+        res.textTerms.push(rest);
+      }
+      continue;
+    }
+
     if (lower === "pending" || token === "待确认") {
       res.statusFilter = "pending";
       continue;
@@ -603,11 +826,35 @@ export function parseSearchPredicates(rawQuery: string): SearchPredicates {
   return res;
 }
 
+function isEntryUnsettled(entry: EntryRow): boolean {
+  const srcCur = (entry.currency || "CNY").trim().toUpperCase();
+  if (srcCur === "CNY") return false;
+  const hasSettlementAmount =
+    entry.settlement_amount_minor != null &&
+    Number.isSafeInteger(entry.settlement_amount_minor) &&
+    entry.settlement_amount_minor > 0;
+  const stlCur = (entry.settlement_currency ?? "").trim().toUpperCase();
+  if (hasSettlementAmount && (!stlCur || stlCur === "CNY")) {
+    return false;
+  }
+  return true;
+}
+
 function matchesScope(item: SearchItem, scope: SearchScope, pred: SearchPredicates): boolean {
   if (scope === "account") return item.kind === "account";
   if (scope === "category") return item.kind === "category";
   if (scope === "command") return item.kind === "command";
   if (scope === "entry") return item.kind === "entry";
+  if (scope === "flag") {
+    if (pred.statusFilter || pred.hasEvidenceOnly || pred.unsettledOnly) {
+      return true;
+    }
+    return (
+      (item.attachmentCount ?? 0) > 0 ||
+      (item.kind === "entry" &&
+        Boolean(item.entry && (item.entry.status === "pending" || isEntryUnsettled(item.entry))))
+    );
+  }
   if (scope === "fx_amount") {
     if (pred.currencyFilter) {
       return (item.currency ?? "").toUpperCase() === pred.currencyFilter;
@@ -635,6 +882,12 @@ function matchesPredicates(item: SearchItem, pred: SearchPredicates, activeScope
   if (pred.statusFilter) {
     if (item.kind !== "entry" || !item.entry) return false;
     if (item.entry.status !== pred.statusFilter) return false;
+  }
+  if (pred.hasEvidenceOnly && !((item.attachmentCount ?? 0) > 0)) {
+    return false;
+  }
+  if (pred.unsettledOnly) {
+    if (item.kind !== "entry" || !item.entry || !isEntryUnsettled(item.entry)) return false;
   }
   if (pred.monthPrefix) {
     if (item.kind === "entry" && item.entry) {
@@ -680,12 +933,14 @@ function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: Search
     total += termScore;
   }
 
-  // 同分下轻微偏好命令/页面/账户/分类/事业/订阅/目标
+  // 同分下轻微偏好命令/页面/账户/分类/资产/负债/事业/订阅/目标
   const kindBoost: Record<SearchCategory, number> = {
     command: 8,
     account: 7,
     category: 7,
     page: 6,
+    asset: 5,
+    liability: 5,
     venture: 5,
     goal: 4,
     subscription: 3,
@@ -702,6 +957,8 @@ const DEFAULT_GROUP_ORDER: SearchCategory[] = [
   "command",
   "account",
   "category",
+  "asset",
+  "liability",
   "entry",
   "venture",
   "subscription",
@@ -721,6 +978,8 @@ export function searchGroupedItems(
     pred.minMinor != null ||
     pred.maxMinor != null ||
     pred.statusFilter != null ||
+    pred.hasEvidenceOnly === true ||
+    pred.unsettledOnly === true ||
     pred.monthPrefix != null ||
     pred.foreignOnly === true ||
     pred.currencyFilter != null ||

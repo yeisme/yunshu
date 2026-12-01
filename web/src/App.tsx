@@ -37,6 +37,7 @@ import {
 } from "@/lib/theme";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
 import {
+  EVENT_KEYMAP_MODE_CHANGED,
   EVENT_OPEN_ACCOUNT_SWITCHER,
   EVENT_OPEN_APPEARANCE,
   EVENT_OPEN_IMPORT,
@@ -44,7 +45,12 @@ import {
   EVENT_OPEN_SHORTCUTS,
   GO_TO_CHORD_TIMEOUT_MS,
   isEditableTarget,
+  KEYMAP_MODE_STORAGE_KEY,
+  readClipboardImageFile,
+  readKeymapMode,
   resolveGoToChordRoute,
+  triggerPasteQuickEntry,
+  type KeymapMode,
 } from "@/lib/shortcuts";
 import { useWorkspace } from "@/lib/go";
 import { useAuth } from "@/lib/auth-context";
@@ -456,6 +462,7 @@ export default function App() {
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
+  const [keymapMode, setKeymapMode] = useState<KeymapMode>(() => readKeymapMode());
   const [pendingChord, setPendingChord] = useState<string | null>(null);
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<number | null>(null);
@@ -545,7 +552,30 @@ export default function App() {
     return () => mq.removeEventListener("change", onChange);
   }, []);
 
-  // 全局快捷键：⌘1–9、g + 键 Go-To 和弦、⌘⇧D 切数据集、⌘⇧A 账户切换器、⌘N 记一笔、⌘I 导入 CSV、? 快捷键指南
+  // 同步 Vim / 标准键位模式
+  useEffect(() => {
+    const onKeymapChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ mode?: KeymapMode }>).detail;
+      if (detail?.mode === "vim" || detail?.mode === "standard") {
+        setKeymapMode(detail.mode);
+      } else {
+        setKeymapMode(readKeymapMode());
+      }
+    };
+    const onStorage = (e: StorageEvent) => {
+      if (e.key === KEYMAP_MODE_STORAGE_KEY) {
+        setKeymapMode(readKeymapMode());
+      }
+    };
+    window.addEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
+    window.addEventListener("storage", onStorage);
+    return () => {
+      window.removeEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
+      window.removeEventListener("storage", onStorage);
+    };
+  }, []);
+
+  // 全局快捷键：⌘1–9、g + 键 Go-To 和弦、⌘⇧D 切数据集、⌘⇧A 账户切换器、⌘⇧V 粘贴截图快记、⌘N 记一笔、⌘I 导入 CSV、? 快捷键指南、Vim `/` 开搜索
   useEffect(() => {
     const clearChord = () => {
       if (chordTimerRef.current != null) {
@@ -572,6 +602,14 @@ export default function App() {
           e.preventDefault();
           clearChord();
           setAccountMenuOpen((v) => !v);
+          return;
+        }
+        if (lower === "v") {
+          e.preventDefault();
+          clearChord();
+          void readClipboardImageFile().then((pastedFile) => {
+            triggerPasteQuickEntry(pastedFile, route === "ledger", () => go("ledger"));
+          });
           return;
         }
       }
@@ -616,11 +654,17 @@ export default function App() {
         return;
       }
 
-      // 两键 Go-To 和弦（仅在非输入焦点且无打开模态框时生效）
+      // 两键 Go-To 和弦与 Vim `/` 全局搜索（仅在非输入焦点且无打开模态框时生效）
       if (!e.metaKey && !e.ctrlKey && !e.altKey && !editable) {
         const hasOpenDialog = Boolean(document.querySelector('[role="dialog"][data-state="open"]'));
         if (hasOpenDialog) {
           if (pendingChordRef.current) clearChord();
+          return;
+        }
+        if (keymapMode === "vim" && e.key === "/") {
+          e.preventDefault();
+          clearChord();
+          setSearchOpen(true);
           return;
         }
         if (pendingChordRef.current === "g") {
@@ -658,7 +702,7 @@ export default function App() {
       window.removeEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
       window.removeEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     };
-  }, [go, route, info?.dataset, setDataset]);
+  }, [go, route, info?.dataset, setDataset, keymapMode]);
 
   useEffect(() => {
     return () => {
