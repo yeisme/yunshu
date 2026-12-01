@@ -1,4 +1,4 @@
-import { useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
 import {
   flexRender,
   getCoreRowModel,
@@ -28,6 +28,7 @@ import {
   Hash,
   Layers,
   List,
+  Paperclip,
   PenLine,
   Plus,
   Search,
@@ -188,29 +189,47 @@ interface PhoneRowProps {
 function PhoneEntryRow({
   row,
   tabIndex,
+  focused = false,
   onFocus,
   onKeyDown,
   onOpen,
-}: PhoneRowProps & { onOpen: () => void }) {
+}: PhoneRowProps & { focused?: boolean; onOpen: () => void }) {
   const r = row.original;
   const voided = r.status === "voided";
+  const attachmentCount = r.attachment_count ?? 0;
   return (
     <li>
       <button
         type="button"
         data-row
         data-entry-id={r.entry_id}
+        data-vim-focused={focused ? "true" : undefined}
         data-testid={`entry-card-${r.entry_id}`}
         tabIndex={tabIndex}
         onFocus={onFocus}
         onClick={onOpen}
         onKeyDown={onKeyDown}
-        className="flex min-h-14 w-full min-w-0 items-center gap-3 px-[var(--card-spacing,1rem)] py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
+        className={cn(
+          "flex min-h-14 w-full min-w-0 items-center gap-3 px-[var(--card-spacing,1rem)] py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset",
+          focused && "bg-muted/65 ring-1 ring-inset ring-ring",
+        )}
       >
         <BrandIcon merchant={r.merchant_name} categoryId={r.category_id} size="md" decorative />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-          <span className={cn("truncate text-sm font-medium", voided && "text-muted-foreground line-through")}>
-            {r.merchant_name ?? "未知商户"}
+          <span className="flex min-w-0 items-center gap-1.5">
+            <span className={cn("truncate text-sm font-medium", voided && "text-muted-foreground line-through")}>
+              {r.merchant_name ?? "未知商户"}
+            </span>
+            {attachmentCount > 0 && (
+              <span
+                aria-label={`包含 ${attachmentCount} 份凭证`}
+                data-testid={`entry-mobile-attachment-badge-${r.entry_id}`}
+                className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1 py-0.5 text-[11px] leading-none text-muted-foreground"
+              >
+                <Paperclip className="size-2.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span>{attachmentCount}</span>
+              </span>
+            )}
           </span>
           <span className="num text-xs leading-4 text-muted-foreground">
             {mmdd(r.business_date)} {timeHM(r.occurred_at)} ·{" "}
@@ -261,6 +280,10 @@ function PhoneGroupRow({ row, tabIndex, onFocus, onKeyDown }: PhoneRowProps) {
 export interface EntryLedgerTableProps {
   rows: EntryRow[];
   pageSize?: number;
+  /** Vim 键盘漫游当前聚焦的账目 ID（标准模式保持 null/undefined，不额外高亮） */
+  focusedEntryId?: string | null;
+  /** 当前表格实际可见的账目叶子行变化时回调，供页级 Vim j/k 导航对齐排序与筛选 */
+  onVisibleRowsChange?: (visibleRows: EntryRow[]) => void;
   onEdit: (row: EntryRow) => void;
   onVoid: (row: EntryRow) => void;
   onMutated?: (result: WriteResult, summaryText: string) => void;
@@ -277,6 +300,8 @@ export interface EntryLedgerTableProps {
 export function EntryLedgerTable({
   rows,
   pageSize = 50,
+  focusedEntryId = null,
+  onVisibleRowsChange,
   onEdit,
   onVoid,
   onMutated,
@@ -318,15 +343,34 @@ export function EntryLedgerTable({
       {
         accessorKey: "merchant_name",
         header: "商户",
-        cell: (c) => (
-          <span className="flex min-w-0 items-center gap-2.5">
-            <BrandIcon merchant={c.row.original.merchant_name} categoryId={c.row.original.category_id} size="sm" />
-            <span className={cn("truncate font-medium", c.row.original.status === "voided" && "text-muted-foreground line-through")}>
-              {c.row.original.merchant_name ?? "未知商户"}
+        cell: (c) => {
+          const r = c.row.original;
+          const attachmentCount = r.attachment_count ?? 0;
+          return (
+            <span className="flex min-w-0 items-center gap-2.5">
+              <BrandIcon merchant={r.merchant_name} categoryId={r.category_id} size="sm" />
+              <span className={cn("truncate font-medium", r.status === "voided" && "text-muted-foreground line-through")}>
+                {r.merchant_name ?? "未知商户"}
+              </span>
+              {attachmentCount > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    setSelected(r.entry_id);
+                  }}
+                  aria-label={`包含 ${attachmentCount} 份凭证`}
+                  data-testid={`entry-attachment-badge-${r.entry_id}`}
+                  className="num inline-flex shrink-0 items-center gap-0.5 rounded border border-border/70 bg-muted/40 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground transition-colors hover:border-border hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <Paperclip className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                  <span>{attachmentCount}</span>
+                </button>
+              )}
+              <VentureEntryTags entryId={r.entry_id} />
             </span>
-            <VentureEntryTags entryId={c.row.original.entry_id} />
-          </span>
-        ),
+          );
+        },
         aggregatedCell: () => null,
       },
       {
@@ -454,6 +498,34 @@ export function EntryLedgerTable({
   const visible = grouping.length || showAll ? all : all.slice(0, isMobile ? limit : pageSize);
   const detail = selected ? (rows.find((r) => r.entry_id === selected) ?? null) : null;
   const active = Math.min(cursor, Math.max(0, visible.length - 1));
+
+  const visibleLeafRows = useMemo(
+    () => visible.filter((row) => !row.getIsGrouped()).map((row) => row.original),
+    [visible],
+  );
+  const visibleLeafKey = useMemo(
+    () => visibleLeafRows.map((r) => r.entry_id).join("\0"),
+    [visibleLeafRows],
+  );
+  const lastReportedKeyRef = useRef<string | null>(null);
+  const onVisibleRowsChangeRef = useRef(onVisibleRowsChange);
+  onVisibleRowsChangeRef.current = onVisibleRowsChange;
+
+  useEffect(() => {
+    if (lastReportedKeyRef.current === visibleLeafKey) return;
+    lastReportedKeyRef.current = visibleLeafKey;
+    onVisibleRowsChangeRef.current?.(visibleLeafRows);
+  }, [visibleLeafKey, visibleLeafRows]);
+
+  useEffect(() => {
+    if (!focusedEntryId) return;
+    const container = isMobile ? listRef.current : bodyRef.current;
+    if (!container) return;
+    const target = Array.from(container.querySelectorAll<HTMLElement>("[data-entry-id]")).find(
+      (node) => node.dataset.entryId === focusedEntryId,
+    );
+    target?.scrollIntoView({ block: "nearest" });
+  }, [focusedEntryId, isMobile]);
 
   const focusRow = (i: number) => {
     const next = Math.max(0, Math.min(visible.length - 1, i));
@@ -657,6 +729,7 @@ export function EntryLedgerTable({
               <PhoneEntryRow
                 key={row.id}
                 row={row}
+                focused={focusedEntryId != null && focusedEntryId === row.original.entry_id}
                 tabIndex={i === active ? 0 : -1}
                 onFocus={() => setCursor(i)}
                 onKeyDown={(e) => onRowKey(e, i)}
@@ -708,6 +781,7 @@ export function EntryLedgerTable({
           <TableBody ref={bodyRef}>
             {visible.map((row, i) => {
               const grouped = row.getIsGrouped();
+              const isVimFocused = !grouped && focusedEntryId != null && focusedEntryId === row.original.entry_id;
               const open = () => {
                 if (grouped) return row.toggleExpanded();
                 setSelected(row.original.entry_id);
@@ -717,6 +791,7 @@ export function EntryLedgerTable({
                   key={row.id}
                   data-row
                   data-entry-id={!grouped ? row.original.entry_id : undefined}
+                  data-vim-focused={isVimFocused ? "true" : undefined}
                   tabIndex={i === active ? 0 : -1}
                   onFocus={() => setCursor(i)}
                   onClick={open}
@@ -724,7 +799,11 @@ export function EntryLedgerTable({
                   aria-selected={!grouped && selected === row.original.entry_id}
                   data-state={!grouped && selected === row.original.entry_id ? "selected" : undefined}
                   // 键盘游标与悬停同一层浅底；选中行在首格内侧多一条 2px 强调色竖线（抽屉打开时仍能定位是哪一行）
-                  className="group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]"
+                  className={cn(
+                    "group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
+                    isVimFocused &&
+                      "bg-muted/65 outline-1 -outline-offset-1 outline-ring/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
+                  )}
                 >
                   {row.getVisibleCells().map((cell) => {
                     const right = (cell.column.columnDef.meta as { align?: string } | undefined)?.align === "right";
