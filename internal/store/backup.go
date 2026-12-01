@@ -24,7 +24,7 @@ const DefaultBackupRetention = 10
 
 // BackupAppVersion defaults to the current app version; packagers can override
 // it with -ldflags '-X yunshu/internal/store.BackupAppVersion=...'.
-var BackupAppVersion = "0.1.0"
+var BackupAppVersion = "0.3.0"
 
 type Manifest struct {
 	SchemaVersion    int                `json:"schema_version"`
@@ -72,6 +72,9 @@ func (s *Store) retention() int {
 func (s *Store) Backup(dir string) (Manifest, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if err := s.checkpointTruncate(context.Background()); err != nil {
+		return Manifest{}, err
+	}
 	return s.backup(context.Background(), s.db, dir, s.retention(), nil)
 }
 

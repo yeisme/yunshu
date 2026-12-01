@@ -69,6 +69,10 @@ func (s *Store) ExportArchiveBundle(ctx context.Context, destDir string) (Manife
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	if err := s.checkpointTruncate(ctx); err != nil {
+		return Manifest{}, err
+	}
+
 	stage, err := os.MkdirTemp(absDest, ".pending-archive-")
 	if err != nil {
 		return Manifest{}, err

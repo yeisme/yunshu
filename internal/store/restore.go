@@ -30,6 +30,9 @@ func (s *Store) Restore(backupPath string) error {
 		return err
 	}
 	defer cleanup()
+	if err = s.checkpointTruncate(context.Background()); err != nil {
+		return err
+	}
 	checkpoint, err := s.backup(context.Background(), s.db, s.path+".pre-restore", 0, nil)
 	if err != nil {
 		return fmt.Errorf("pre-restore snapshot (current database not replaced): %w", err)
