@@ -13,7 +13,7 @@ func TestLedgerRolloutSameSQLiteSnapshot(t *testing.T) {
 		{"empty", model.StateEmpty, ""},
 		{"covered_zero", model.StateComplete, ""},
 		{"partial", model.StatePartial, "CNY"},
-		{"mixed_currency", model.StateError, "USD"},
+		{"mixed_currency", model.StateError, "CHF"},
 		{"read_error", model.StateError, ""},
 	} {
 		t.Run(scenario.name, func(t *testing.T) {

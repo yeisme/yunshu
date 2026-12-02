@@ -18,6 +18,7 @@ type Dataset struct {
 	incomeMinor             *int64 // monthly take-home income basis for the budget gauge; nil = unknown
 	debtServiceMinor        int64
 	incomeBasis             string
+	fxFallback              map[string]model.FXRateRational // optional base_currency -> CNY fallback rates
 }
 
 func strp(s string) *string { return &s }
@@ -270,6 +271,21 @@ func NewSnapshot(asOf time.Time, es []model.LedgerEntry, ss []model.Source, as m
 
 func (d *Dataset) Key() string     { return d.key }
 func (d *Dataset) AsOf() time.Time { return d.asOf }
+
+// SetFXFallbackRates configures optional base_currency -> CNY fallback rates
+// (confirmed FX snapshots or enabled default fixed rates) used only for
+// foreign entries without an active CNY settlement.
+func (d *Dataset) SetFXFallbackRates(rates map[string]model.FXRateRational) {
+	if len(rates) == 0 {
+		d.fxFallback = nil
+		return
+	}
+	cp := make(map[string]model.FXRateRational, len(rates))
+	for k, v := range rates {
+		cp[k] = v
+	}
+	d.fxFallback = cp
+}
 func (d *Dataset) Info() model.DatasetInfo {
 	return model.DatasetInfo{Key: d.key, Label: d.label, Description: d.description, EntryCount: len(d.entries)}
 }

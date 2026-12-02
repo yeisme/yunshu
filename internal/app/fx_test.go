@@ -229,14 +229,23 @@ func TestLookupSnapshotForDateAndPerEntryBusinessDateConversion(t *testing.T) {
 	if err != nil || got27 == nil || got27.SnapshotID != rNov27.SnapshotID {
 		t.Fatalf("LookupSnapshotForDate(2026-11-27) = %+v err=%v", got27, err)
 	}
-	// LookupSnapshotForDate on 2026-11-04 (before any rate) -> nil, nil; LookupDateRate reports fx_missing.
+	// LookupSnapshotForDate on 2026-11-04 (before any snapshot) falls back to enabled default USD=7.20.
 	got4, err := a.LookupSnapshotForDate(ctx, "USD", "CNY", "2026-11-04")
-	if err != nil || got4 != nil {
-		t.Fatalf("LookupSnapshotForDate(2026-11-04) = %+v err=%v, want nil", got4, err)
+	if err != nil || got4 == nil || got4.RateNum != 720 || got4.RateDen != 100 {
+		t.Fatalf("LookupSnapshotForDate(2026-11-04) = %+v err=%v, want default 720/100", got4, err)
 	}
 	dr4, err := a.LookupDateRate(ctx, "USD", "CNY", "2026-11-04")
-	if err != nil || dr4.Found || dr4.Stale || dr4.Warning == nil || *dr4.Warning != "fx_missing:USD/CNY" {
+	if err != nil || !dr4.Found || dr4.Stale || !dr4.IsDefault || dr4.Snapshot == nil || dr4.Snapshot.RateNum != 720 {
 		t.Fatalf("LookupDateRate(2026-11-04) = %+v err=%v", dr4, err)
+	}
+	// Unconfigured currency CHF (no snapshot, no default rate) -> nil, nil; LookupDateRate reports fx_missing.
+	gotCHF, err := a.LookupSnapshotForDate(ctx, "CHF", "CNY", "2026-11-04")
+	if err != nil || gotCHF != nil {
+		t.Fatalf("LookupSnapshotForDate(CHF) = %+v err=%v, want nil", gotCHF, err)
+	}
+	drCHF, err := a.LookupDateRate(ctx, "CHF", "CNY", "2026-11-04")
+	if err != nil || drCHF.Found || drCHF.Stale || drCHF.Warning == nil || *drCHF.Warning != "fx_missing:CHF/CNY" {
+		t.Fatalf("LookupDateRate(CHF) = %+v err=%v", drCHF, err)
 	}
 	// LookupSnapshotForDate on 2026-11-15 (rNov5 is stale by 10d > 3d) -> nil, nil; LookupDateRate reports fx_stale.
 	got15, err := a.LookupSnapshotForDate(ctx, "USD", "CNY", "2026-11-15")
@@ -267,5 +276,81 @@ func TestLookupSnapshotForDateAndPerEntryBusinessDateConversion(t *testing.T) {
 	if *report.Items[0].TargetMinor != 71000 || *report.Items[0].SnapshotID != rNov5.SnapshotID ||
 		*report.Items[1].TargetMinor != 72500 || *report.Items[1].SnapshotID != rNov27.SnapshotID {
 		t.Fatalf("per-date ConvertAmounts items = %+v", report.Items)
+	}
+}
+
+func TestDefaultFXRatesCRUDConversionAndAuditChain(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := context.Background()
+
+	// 1. Seeded 8 default rates exist out of the box.
+	rates, err := a.ListDefaultFXRates(ctx)
+	if err != nil || len(rates) != 8 {
+		t.Fatalf("ListDefaultFXRates = len %d err=%v, want 8", len(rates), err)
+	}
+
+	// 2. ConvertAmounts with UseDefaultRates converts $99 USD -> ¥712.80 (71280 minor) via 720/100.
+	rep1, err := a.ConvertAmounts(ctx, app.FXConvertRequest{
+		AsOf:              "2026-11-24T10:00:00+08:00",
+		ConversionAsOf:    "2026-11-24T10:00:00+08:00",
+		ReportingCurrency: "CNY",
+		UseDefaultRates:   true,
+		Items:             []model.FXConversionInput{{Ref: "google-one", AmountMinor: 9900, Currency: "USD"}},
+	})
+	if err != nil || rep1.State != model.StateComplete || rep1.TotalMinor == nil || *rep1.TotalMinor != 71280 || !rep1.Items[0].IsDefault {
+		t.Fatalf("default ConvertAmounts = %+v err=%v, want 71280", rep1, err)
+	}
+
+	// 3. Upsert USD -> 730/100 immediately yields ¥722.70 (72270 minor).
+	updated, err := a.UpsertDefaultFXRate(ctx, app.FXDefaultRateUpsertRequest{
+		BaseCurrency: "USD",
+		RateNum:      730,
+		RateDen:      100,
+	})
+	if err != nil || updated.RateNum != 730 || updated.RateDen != 100 || !updated.Enabled {
+		t.Fatalf("UpsertDefaultFXRate = %+v err=%v", updated, err)
+	}
+	rep2, err := a.ConvertAmounts(ctx, app.FXConvertRequest{
+		AsOf:              "2026-11-24T10:00:00+08:00",
+		ConversionAsOf:    "2026-11-24T10:00:00+08:00",
+		ReportingCurrency: "CNY",
+		UseDefaultRates:   true,
+		Items:             []model.FXConversionInput{{Ref: "google-one", AmountMinor: 9900, Currency: "USD"}},
+	})
+	if err != nil || rep2.State != model.StateComplete || rep2.TotalMinor == nil || *rep2.TotalMinor != 72270 {
+		t.Fatalf("updated ConvertAmounts = %+v err=%v, want 72270", rep2, err)
+	}
+
+	// 4. Disable USD -> falls back to fx_missing:USD/CNY.
+	disabled, err := a.SetDefaultFXRateEnabled(ctx, "USD", false)
+	if err != nil || disabled.Enabled {
+		t.Fatalf("SetDefaultFXRateEnabled(false) = %+v err=%v", disabled, err)
+	}
+	rep3, err := a.ConvertAmounts(ctx, app.FXConvertRequest{
+		AsOf:              "2026-11-24T10:00:00+08:00",
+		ConversionAsOf:    "2026-11-24T10:00:00+08:00",
+		ReportingCurrency: "CNY",
+		UseDefaultRates:   true,
+		Items:             []model.FXConversionInput{{Ref: "google-one", AmountMinor: 9900, Currency: "USD"}},
+	})
+	if err != nil || rep3.State != model.StateError || rep3.UnconvertedCount != 1 {
+		t.Fatalf("disabled ConvertAmounts = %+v err=%v, want error/unconverted", rep3, err)
+	}
+
+	// 5. Validation guards: CNY rejected, non-positive ratio rejected, unknown currency toggle -> CodeNotFound.
+	if _, err := a.UpsertDefaultFXRate(ctx, app.FXDefaultRateUpsertRequest{BaseCurrency: "CNY", RateNum: 100, RateDen: 100}); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for CNY, got %v", err)
+	}
+	if _, err := a.UpsertDefaultFXRate(ctx, app.FXDefaultRateUpsertRequest{BaseCurrency: "USD", RateNum: 0, RateDen: 100}); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for rate_num=0, got %v", err)
+	}
+	if _, err := a.SetDefaultFXRateEnabled(ctx, "CHF", false); app.ErrorCode(err) != app.CodeNotFound {
+		t.Fatalf("expected CodeNotFound for unconfigured CHF toggle, got %v", err)
+	}
+
+	// 6. Audit chain remains completely valid after upsert & toggle events.
+	chain, err := a.VerifyAuditChain(ctx)
+	if err != nil || !chain.Valid || chain.Count != 2 {
+		t.Fatalf("audit chain after default FX ops = %+v err=%v", chain, err)
 	}
 }

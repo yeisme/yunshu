@@ -1003,3 +1003,70 @@ func TestMigrateV14ToV15InstallsAppearanceAndCardNetwork(t *testing.T) {
 	execSQL(t, s.db, `INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_1','account','acct_v1','preset','bank:cmb','midnight','2026-11-21T15:00:00+08:00')`)
 	checkCount(t, s, `SELECT count(*) FROM entity_appearance WHERE appearance_id='apr_1' AND icon_value='bank:cmb'`, 1)
 }
+
+func assertV16Objects(t *testing.T, s *Store) {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE type='table' AND name='fx_default_rates'`).Scan(&n); err != nil || n != 1 {
+		t.Fatalf("v16 fx_default_rates: count=%d err=%v", n, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM fx_default_rates`, 8)
+}
+
+func TestMigrateV15ToV16InstallsDefaultFXRatesAndBackup(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v15 (v1->2->...->15 = 14 steps).
+	for range 14 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 15 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='fx_default_rates'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v16 migration changed ledger rows")
+	}
+	assertV16Objects(t, s)
+	assertFKClean(t, s.db)
+
+	// Verify automatic pre-upgrade v15 backup was created and passes Verify().
+	v15Backups := migrationFiles(t, s, 15)
+	if len(v15Backups) != 1 {
+		t.Fatalf("v15 backups=%v, want 1", v15Backups)
+	}
+	if err := Verify(v15Backups[0]); err != nil {
+		t.Fatalf("verify v15 backup: %v", err)
+	}
+
+	// Verify fx_default_rates CHECK constraints.
+	if _, err := s.db.Exec(`INSERT INTO fx_default_rates(base_currency,quote_currency,rate_num,rate_den,enabled,updated_at) VALUES('CNY','CNY',100,100,1,'2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected CNY base_currency CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO fx_default_rates(base_currency,quote_currency,rate_num,rate_den,enabled,updated_at) VALUES('usd','CNY',720,100,1,'2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected lowercase base_currency CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO fx_default_rates(base_currency,quote_currency,rate_num,rate_den,enabled,updated_at) VALUES('CHF','CNY',0,100,1,'2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected non-positive rate_num CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO fx_default_rates(base_currency,quote_currency,rate_num,rate_den,enabled,updated_at) VALUES('CHF','USD',100,100,1,'2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected non-CNY quote_currency CHECK failure")
+	}
+}

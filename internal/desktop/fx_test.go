@@ -159,3 +159,55 @@ func TestDesktopLookupDateRateSettlementAndPerDateConversion(t *testing.T) {
 		t.Fatalf("ConvertCurrentMonth = %+v err=%v, want 86174", env, err)
 	}
 }
+
+func TestDesktopDefaultFXRatesDemoAndReal(t *testing.T) {
+	demoSvc := New(&fakeRuntime{dataset: DatasetDemo, clock: func() time.Time { return testAsOf }})
+	demoRates, err := demoSvc.ListDefaultFXRates()
+	if err != nil || len(demoRates) != 8 {
+		t.Fatalf("demo ListDefaultFXRates = len %d err=%v", len(demoRates), err)
+	}
+	if _, err := demoSvc.UpsertDefaultFXRate(app.FXDefaultRateUpsertRequest{BaseCurrency: "USD", RateNum: 730, RateDen: 100}); app.ErrorCode(err) != app.CodePermissionDenied {
+		t.Fatalf("demo UpsertDefaultFXRate err=%v, want permission denied", err)
+	}
+	if _, err := demoSvc.SetDefaultFXRateEnabled("USD", false); app.ErrorCode(err) != app.CodePermissionDenied {
+		t.Fatalf("demo SetDefaultFXRateEnabled err=%v, want permission denied", err)
+	}
+
+	st := openTestStore(t)
+	svc, rt, _ := newTestService(t, st)
+	a, err := svc.WriteApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err := a.RecordEntry(context.Background(), app.WriteRequest{
+		IdempotencyKey: "desk-def-usd-99",
+		OccurredAt:     rt.Clock()().Format(time.RFC3339),
+		AmountMinor:    9900,
+		Currency:       "USD",
+		Direction:      "expense",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmEntries(context.Background(), []string{entry.EntryID}, app.WriteRequest{IdempotencyKey: "desk-def-usd-99-cfm"}); err != nil {
+		t.Fatal(err)
+	}
+	env1, err := svc.ConvertCurrentMonth("CNY")
+	if err != nil || env1.State != model.StateComplete || env1.Data == nil || env1.Data.TotalMinor == nil || *env1.Data.TotalMinor != 71280 {
+		t.Fatalf("ConvertCurrentMonth default USD=7.20 = %+v err=%v, want 71280", env1, err)
+	}
+	if _, err := svc.UpsertDefaultFXRate(app.FXDefaultRateUpsertRequest{BaseCurrency: "USD", RateNum: 730, RateDen: 100}); err != nil {
+		t.Fatalf("UpsertDefaultFXRate: %v", err)
+	}
+	env2, err := svc.ConvertCurrentMonth("CNY")
+	if err != nil || env2.State != model.StateComplete || env2.Data == nil || env2.Data.TotalMinor == nil || *env2.Data.TotalMinor != 72270 {
+		t.Fatalf("ConvertCurrentMonth updated USD=7.30 = %+v err=%v, want 72270", env2, err)
+	}
+	if _, err := svc.SetDefaultFXRateEnabled("USD", false); err != nil {
+		t.Fatalf("SetDefaultFXRateEnabled(false): %v", err)
+	}
+	env3, err := svc.ConvertCurrentMonth("CNY")
+	if err != nil || env3.State != model.StateError {
+		t.Fatalf("ConvertCurrentMonth disabled USD = %+v err=%v, want StateError", env3, err)
+	}
+}

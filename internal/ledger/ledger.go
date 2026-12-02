@@ -32,10 +32,24 @@ func signedMinor(e *model.LedgerEntry, amount int64) int64 {
 	return 0
 }
 
-// effectiveCNYMinor is the RFC-6 rule: CNY entries are themselves; a foreign entry with an
-// active CNY settlement counts as its settled CNY amount; an unsettled foreign entry is not
-// CNY-comparable (callers keep YUNSHU_CURRENCY_MIXED).
-func effectiveCNYMinor(e *model.LedgerEntry) (int64, bool) { return e.EffectiveCNYMinor() }
+// effectiveCNYMinor applies priority:
+//  1. CNY entry or active CNY settlement_amount_minor,
+//  2. Configured CNY fallback rate (latest confirmed FX snapshot or enabled default fixed rate).
+//
+// An unsettled foreign entry without any fallback rate returns ok=false (callers keep YUNSHU_CURRENCY_MIXED).
+func (d *Dataset) effectiveCNYMinor(e *model.LedgerEntry) (int64, bool) {
+	if amt, ok := e.EffectiveCNYMinor(); ok {
+		return amt, true
+	}
+	if d != nil && len(d.fxFallback) > 0 {
+		if r, ok := d.fxFallback[e.Currency]; ok && r.RateNum > 0 && r.RateDen > 0 {
+			if conv, err := model.ConvertMinor(e.AmountMinor, e.Currency, "CNY", r.RateNum, r.RateDen); err == nil {
+				return conv, true
+			}
+		}
+	}
+	return 0, false
+}
 
 // The canonical filter uses Beijing business_date and occurred_at_epoch_ms.
 // The nanosecond checks preserve exact boundaries within the same millisecond.
@@ -60,13 +74,13 @@ func (d *Dataset) visitConfirmed(from, to time.Time, visit func(*model.LedgerEnt
 }
 
 func (d *Dataset) hasNonCNY(from, to time.Time) (found bool) {
-	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool { _, ok := effectiveCNYMinor(e); found = !ok; return !found })
+	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool { _, ok := d.effectiveCNYMinor(e); found = !ok; return !found })
 	return found
 }
 
 func (d *Dataset) Sum(from, to time.Time, pred func(*model.LedgerEntry) bool) (total int64, n int, ids []string) {
 	d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool {
-		if amt, ok := effectiveCNYMinor(e); ok && (pred == nil || pred(e)) {
+		if amt, ok := d.effectiveCNYMinor(e); ok && (pred == nil || pred(e)) {
 			total += signedMinor(e, amt)
 			n++
 			ids = append(ids, e.EntryID)

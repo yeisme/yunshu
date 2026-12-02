@@ -13,7 +13,24 @@ import (
 )
 
 // ActionFXSnapshotRecord audits human confirmation of an immutable FX rate snapshot.
-const ActionFXSnapshotRecord = "fx.snapshot_record"
+const (
+	ActionFXSnapshotRecord    = "fx.snapshot_record"
+	ActionFXDefaultRateUpsert = "fx.default_rate.upsert"
+	ActionFXDefaultRateToggle = "fx.default_rate.toggle"
+)
+
+// FXDefaultRateUpsertRequest configures a default fixed FX rate to CNY.
+type FXDefaultRateUpsertRequest struct {
+	IdempotencyKey string `json:"idempotency_key,omitempty"`
+	ActorType      string `json:"actor_type,omitempty"`
+	ActorID        string `json:"actor_id,omitempty"`
+	Entrypoint     string `json:"entrypoint,omitempty"`
+	TraceID        string `json:"trace_id,omitempty"`
+	BaseCurrency   string `json:"base_currency"`
+	RateNum        int64  `json:"rate_num"`
+	RateDen        int64  `json:"rate_den"`
+	Enabled        *bool  `json:"enabled,omitempty"`
+}
 
 // FXSnapshotWriteRequest records a validated, immutable FX snapshot with audit & changelog.
 type FXSnapshotWriteRequest struct {
@@ -53,6 +70,7 @@ type FXConvertRequest struct {
 	AsOf              string                    `json:"as_of,omitempty"`
 	ConversionAsOf    string                    `json:"conversion_as_of,omitempty"`
 	ReportingCurrency string                    `json:"reporting_currency,omitempty"`
+	UseDefaultRates   bool                      `json:"use_default_rates,omitempty"`
 	Items             []model.FXConversionInput `json:"items"`
 }
 
@@ -304,6 +322,19 @@ func (a *App) LookupDateRate(ctx context.Context, baseCurrency, quoteCurrency, b
 			return err
 		}
 		if snap == nil {
+			if quote == "CNY" {
+				def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, base)
+				if err != nil {
+					return err
+				}
+				if def != nil {
+					out.Found = true
+					out.Stale = false
+					out.IsDefault = true
+					out.Snapshot = defaultRateAsSnapshot(*def)
+					return nil
+				}
+			}
 			w := "fx_missing:" + base + "/" + quote
 			out.Warning = &w
 			return nil
@@ -426,6 +457,8 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 			cutoff time.Time
 		}
 		cache := map[fxLookupKey]fxLookupVal{}
+		defaultCache := map[string]*model.FXDefaultRate{}
+		defaultLoaded := map[string]bool{}
 
 		for _, in := range req.Items {
 			srcCurrency, err := validateSupportedCurrency("items.currency", in.Currency)
@@ -479,6 +512,43 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 			snap := cachedVal.snap
 
 			if snap == nil {
+				if req.UseDefaultRates && reportingCurrency == "CNY" {
+					if !defaultLoaded[srcCurrency] {
+						def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, srcCurrency)
+						if err != nil {
+							return err
+						}
+						defaultCache[srcCurrency] = def
+						defaultLoaded[srcCurrency] = true
+					}
+					if def := defaultCache[srcCurrency]; def != nil {
+						convertedVal, err := model.ConvertMinor(in.AmountMinor, srcCurrency, reportingCurrency, def.RateNum, def.RateDen)
+						if err != nil {
+							var fxErr *model.FXError
+							if errors.As(err, &fxErr) {
+								return NewError(fxErr.Code, false, fxErr.Message)
+							}
+							return err
+						}
+						nextSum, err := checkedAddInt64(runningSum, convertedVal)
+						if err != nil {
+							return err
+						}
+						runningSum = nextSum
+						snapID := "fx_default_" + srcCurrency
+						rateRef := "default_fixed:" + srcCurrency + "/CNY"
+						item.TargetMinor = &convertedVal
+						item.SnapshotID = &snapID
+						item.RateRef = &rateRef
+						item.Converted = true
+						item.IsDefault = true
+						report.ConvertedCount++
+						appendUnique(&report.Refs, seenRefs, snapID)
+						appendUnique(&report.Refs, seenRefs, "rate_ref:"+rateRef)
+						report.Items = append(report.Items, item)
+						continue
+					}
+				}
 				w := "fx_missing:" + srcCurrency + "/" + reportingCurrency
 				item.Warning = &w
 				item.Converted = false
@@ -601,4 +671,200 @@ func convertSingleCurrencyOnly(items []model.FXConversionInput, convStr string) 
 		Refs:              []string{},
 		Warnings:          []string{},
 	}, nil
+}
+
+func defaultRateAsSnapshot(def model.FXDefaultRate) *model.FXRateSnapshot {
+	return &model.FXRateSnapshot{
+		SnapshotID:    "fx_default_" + def.BaseCurrency,
+		BaseCurrency:  def.BaseCurrency,
+		QuoteCurrency: "CNY",
+		RateNum:       def.RateNum,
+		RateDen:       def.RateDen,
+		RateRef:       "default_fixed:" + def.BaseCurrency + "/CNY",
+		RateTimestamp: def.UpdatedAt,
+		RoundingMode:  "half_away_from_zero",
+		ConfirmedBy:   "default_fixed",
+		CreatedAt:     def.UpdatedAt,
+	}
+}
+
+// ListDefaultFXRates returns all configurable default fixed FX rates to CNY.
+func (a *App) ListDefaultFXRates(ctx context.Context) ([]model.FXDefaultRate, error) {
+	if err := a.requireStore(); err != nil {
+		return []model.FXDefaultRate{}, err
+	}
+	var rates []model.FXDefaultRate
+	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		rates, err = store.ListDefaultFXRatesTx(ctx, tx)
+		return err
+	})
+	if err != nil {
+		return []model.FXDefaultRate{}, MapError(err)
+	}
+	if rates == nil {
+		rates = []model.FXDefaultRate{}
+	}
+	return rates, nil
+}
+
+// UpsertDefaultFXRate creates or updates a default fixed FX rate to CNY and writes
+// an immutable fx.default_rate.upsert audit event + changelog entry.
+func (a *App) UpsertDefaultFXRate(ctx context.Context, req FXDefaultRateUpsertRequest) (model.FXDefaultRate, error) {
+	if err := a.requireStore(); err != nil {
+		return model.FXDefaultRate{}, err
+	}
+	baseCurrency, err := validateSupportedCurrency("base_currency", req.BaseCurrency)
+	if err != nil {
+		return model.FXDefaultRate{}, err
+	}
+	if baseCurrency == "CNY" {
+		return model.FXDefaultRate{}, NewError(CodeInvalidArgument, false, "base_currency 不能为 CNY").WithDetail("field", "base_currency")
+	}
+	if req.RateNum <= 0 || req.RateDen <= 0 {
+		return model.FXDefaultRate{}, NewError(CodeInvalidArgument, false, "rate_num 与 rate_den 必须为正整数").WithDetail("field", "rate_num")
+	}
+	entrypointForValidation := req.Entrypoint
+	if strings.TrimSpace(entrypointForValidation) == "desktop" {
+		entrypointForValidation = "native"
+	}
+	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, entrypointForValidation, req.TraceID)
+	if err != nil {
+		return model.FXDefaultRate{}, err
+	}
+	key := defaultIdempotencyKey("fx-default-upsert-"+baseCurrency, req.IdempotencyKey)
+	enabled := true
+	if req.Enabled != nil {
+		enabled = *req.Enabled
+	}
+	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
+
+	var saved model.FXDefaultRate
+	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		before, err := store.GetDefaultFXRateTx(ctx, tx, baseCurrency)
+		if err != nil {
+			return err
+		}
+		var beforeHash string
+		if before != nil {
+			beforeHash = HashSnapshot(*before)
+		}
+
+		rate := model.FXDefaultRate{
+			BaseCurrency:  baseCurrency,
+			QuoteCurrency: "CNY",
+			RateNum:       req.RateNum,
+			RateDen:       req.RateDen,
+			Enabled:       enabled,
+			UpdatedAt:     nowStr,
+		}
+		saved, err = store.UpsertDefaultFXRateTx(ctx, tx, rate)
+		if err != nil {
+			return err
+		}
+
+		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+			TraceID:        actor.TraceID,
+			ActorID:        actor.ID,
+			ActorType:      actor.Type,
+			Entrypoint:     actor.Entrypoint,
+			Action:         ActionFXDefaultRateUpsert,
+			PermissionUsed: "C",
+			ResourceRefs:   []string{"fx_default_rate:" + baseCurrency},
+			IdempotencyKey: key,
+			BeforeHash:     beforeHash,
+			AfterHash:      HashSnapshot(saved),
+			OccurredAt:     nowStr,
+		})
+		if err != nil {
+			return err
+		}
+
+		rev, prevUpdatedAt, err := entityRevisionAndUpdated(ctx, tx, "fx_default_rate", baseCurrency)
+		if err != nil {
+			return err
+		}
+		op := "create"
+		nextRev := 1
+		if prevUpdatedAt != nil || before != nil {
+			op = "update"
+			nextRev = rev + 1
+		}
+		payload := struct {
+			Before *model.FXDefaultRate `json:"before,omitempty"`
+			After  model.FXDefaultRate  `json:"after"`
+		}{Before: before, After: saved}
+		_, _, err = appendChangelog(ctx, tx, "fx_default_rate", baseCurrency, op, nextRev, payload, auditEntry.AuditID, key, actor, nowStr)
+		return err
+	})
+	if err != nil {
+		return model.FXDefaultRate{}, MapError(err)
+	}
+	return saved, nil
+}
+
+// SetDefaultFXRateEnabled enables or disables an existing default fixed FX rate
+// and writes an immutable fx.default_rate.toggle audit event + changelog entry.
+func (a *App) SetDefaultFXRateEnabled(ctx context.Context, baseCurrency string, enabled bool) (model.FXDefaultRate, error) {
+	if err := a.requireStore(); err != nil {
+		return model.FXDefaultRate{}, err
+	}
+	base, err := validateSupportedCurrency("base_currency", baseCurrency)
+	if err != nil {
+		return model.FXDefaultRate{}, err
+	}
+	if base == "CNY" {
+		return model.FXDefaultRate{}, NewError(CodeInvalidArgument, false, "base_currency 不能为 CNY").WithDetail("field", "base_currency")
+	}
+	actor, err := a.resolveActorFields("user", "local-user", "native", "")
+	if err != nil {
+		return model.FXDefaultRate{}, err
+	}
+	key := defaultIdempotencyKey("fx-default-toggle-"+base, "")
+	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
+
+	var saved model.FXDefaultRate
+	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		before, err := store.GetDefaultFXRateTx(ctx, tx, base)
+		if err != nil {
+			return err
+		}
+		if before == nil {
+			return NewError(CodeNotFound, false, fmt.Sprintf("找不到币种 %s 的预设固定汇率", base)).WithDetail("base_currency", base)
+		}
+		saved, err = store.SetDefaultFXRateEnabledTx(ctx, tx, base, enabled, nowStr)
+		if err != nil {
+			return err
+		}
+		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+			TraceID:        actor.TraceID,
+			ActorID:        actor.ID,
+			ActorType:      actor.Type,
+			Entrypoint:     actor.Entrypoint,
+			Action:         ActionFXDefaultRateToggle,
+			PermissionUsed: "C",
+			ResourceRefs:   []string{"fx_default_rate:" + base},
+			IdempotencyKey: key,
+			BeforeHash:     HashSnapshot(*before),
+			AfterHash:      HashSnapshot(saved),
+			OccurredAt:     nowStr,
+		})
+		if err != nil {
+			return err
+		}
+		rev, _, err := entityRevisionAndUpdated(ctx, tx, "fx_default_rate", base)
+		if err != nil {
+			return err
+		}
+		payload := struct {
+			Before model.FXDefaultRate `json:"before"`
+			After  model.FXDefaultRate `json:"after"`
+		}{Before: *before, After: saved}
+		_, _, err = appendChangelog(ctx, tx, "fx_default_rate", base, "update", rev+1, payload, auditEntry.AuditID, key, actor, nowStr)
+		return err
+	})
+	if err != nil {
+		return model.FXDefaultRate{}, MapError(err)
+	}
+	return saved, nil
 }
