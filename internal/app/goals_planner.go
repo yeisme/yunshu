@@ -335,6 +335,143 @@ func (a *App) BuildGoalsScreen(ctx context.Context) (planning.GoalsScreen, error
 	return svc.Goals()
 }
 
+type goalPlannerRow struct {
+	GoalID            string
+	Name              string
+	Currency          string
+	TargetDate        string
+	FundsNeededBy     string
+	FundsNeededReason *string
+	TargetAmountMinor *int64
+	PriorityRank      int
+	Status            string
+	Revision          int
+	UpdatedAt         *string
+}
+
+func loadGoalPlannerRowsTx(ctx context.Context, tx *sql.Tx) ([]goalPlannerRow, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT goal_id, name, currency, target_date, funds_needed_by, funds_needed_reason,
+		       target_amount_minor, priority_rank, status
+		FROM goals
+		WHERE status != 'cancelled'
+		ORDER BY priority_rank ASC, rowid ASC`,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	var goalRows []goalPlannerRow
+	for rows.Next() {
+		var g goalPlannerRow
+		var reason sql.NullString
+		var targetAmt sql.NullInt64
+		if err := rows.Scan(
+			&g.GoalID, &g.Name, &g.Currency, &g.TargetDate, &g.FundsNeededBy, &reason,
+			&targetAmt, &g.PriorityRank, &g.Status,
+		); err != nil {
+			return nil, err
+		}
+		if reason.Valid {
+			v := reason.String
+			g.FundsNeededReason = &v
+		}
+		if targetAmt.Valid {
+			v := targetAmt.Int64
+			g.TargetAmountMinor = &v
+		}
+		goalRows = append(goalRows, g)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return goalRows, nil
+}
+
+func buildFXConverter(fxCache map[string]*model.FXRateSnapshot) func(int64, string, string) (int64, bool) {
+	return func(amount int64, fromCur, toCur string) (int64, bool) {
+		if fromCur == toCur || fromCur == "" || toCur == "" {
+			return amount, true
+		}
+		snap := fxCache[fromCur+"->"+toCur]
+		if snap == nil {
+			return 0, false
+		}
+		converted, err := model.ConvertMinor(amount, fromCur, toCur, snap.RateNum, snap.RateDen)
+		if err != nil {
+			return 0, false
+		}
+		return converted, true
+	}
+}
+
+func buildPlanningProfile(
+	manualBaseline PlanningBaseline,
+	hasManualBaseline bool,
+	obsIncomeMinor, obsExpenseMinor int64,
+	obsIncomeMonths, obsExpenseMonths int,
+	liabRows []store.LiabilityRow,
+	convertFX func(int64, string, string) (int64, bool),
+) (planning.Profile, string) {
+	baselineCurrency := "CNY"
+	if hasManualBaseline && manualBaseline.MonthlyIncomeMinor != nil {
+		if manualBaseline.Currency != "" {
+			baselineCurrency = manualBaseline.Currency
+		}
+		var expMinor, debtMinor int64
+		if manualBaseline.MonthlyExpenseMinor != nil {
+			expMinor = *manualBaseline.MonthlyExpenseMinor
+		}
+		if manualBaseline.MonthlyDebtServiceMinor != nil {
+			debtMinor = *manualBaseline.MonthlyDebtServiceMinor
+		}
+		expenseBasis := "未填写月支出基线，按 0 计"
+		if manualBaseline.MonthlyExpenseMinor != nil {
+			expenseBasis = "手动设置月支出基线"
+		}
+		return planning.Profile{
+			IncomeMinor:       *manualBaseline.MonthlyIncomeMinor,
+			ExpenseMinor:      expMinor,
+			DebtServiceMinor:  debtMinor,
+			SurplusMinor:      *manualBaseline.MonthlyIncomeMinor - expMinor - debtMinor,
+			IncomeBasis:       "手动设置月收入基线",
+			ExpenseBasis:      expenseBasis,
+			BaselineSource:    "manual",
+			HasManualBaseline: true,
+			BaselineNote:      manualBaseline.Note,
+		}, baselineCurrency
+	}
+
+	debtServiceMinor := computeObservedDebtServiceCNY(liabRows, convertFX)
+	expenseBasis := "近 6 个月无已确认支出记录"
+	if obsExpenseMonths > 0 {
+		expenseBasis = fmt.Sprintf("近 %d 个月已确认净支出均值", obsExpenseMonths)
+	}
+	if obsIncomeMinor <= 0 {
+		return planning.Profile{
+			IncomeMinor:       0,
+			ExpenseMinor:      obsExpenseMinor,
+			DebtServiceMinor:  debtServiceMinor,
+			SurplusMinor:      0,
+			IncomeBasis:       "近 6 个月无已确认收入记录，暂无法估算月结余",
+			ExpenseBasis:      expenseBasis,
+			BaselineSource:    "insufficient_data",
+			HasManualBaseline: false,
+		}, baselineCurrency
+	}
+	return planning.Profile{
+		IncomeMinor:       obsIncomeMinor,
+		ExpenseMinor:      obsExpenseMinor,
+		DebtServiceMinor:  debtServiceMinor,
+		SurplusMinor:      obsIncomeMinor - obsExpenseMinor - debtServiceMinor,
+		IncomeBasis:       fmt.Sprintf("近 %d 个月已确认收入均值", obsIncomeMonths),
+		ExpenseBasis:      expenseBasis,
+		BaselineSource:    "observed",
+		HasManualBaseline: false,
+	}, baselineCurrency
+}
+
 // BuildLivePlanningService builds a live *planning.Service from persisted SQLite
 // goals, linked active assets, active liabilities, planning_baseline, and confirmed ledger entries.
 func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, error) {
@@ -346,21 +483,7 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 	endOfDay := time.Date(asOf.Year(), asOf.Month(), asOf.Day(), 23, 59, 59, 999999999, model.Shanghai)
 	cutoffMS := endOfDay.UnixMilli()
 
-	type goalRow struct {
-		GoalID            string
-		Name              string
-		Currency          string
-		TargetDate        string
-		FundsNeededBy     string
-		FundsNeededReason *string
-		TargetAmountMinor *int64
-		PriorityRank      int
-		Status            string
-		Revision          int
-		UpdatedAt         *string
-	}
-
-	var goalRows []goalRow
+	var goalRows []goalPlannerRow
 	var assetRows []store.AssetRow
 	var liabRows []store.LiabilityRow
 	var manualBaseline PlanningBaseline
@@ -370,42 +493,11 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 	fxCache := make(map[string]*model.FXRateSnapshot)
 
 	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `
-			SELECT goal_id, name, currency, target_date, funds_needed_by, funds_needed_reason,
-			       target_amount_minor, priority_rank, status
-			FROM goals
-			WHERE status != 'cancelled'
-			ORDER BY priority_rank ASC, rowid ASC`,
-		)
+		var err error
+		goalRows, err = loadGoalPlannerRowsTx(ctx, tx)
 		if err != nil {
 			return err
 		}
-		for rows.Next() {
-			var g goalRow
-			var reason sql.NullString
-			var targetAmt sql.NullInt64
-			if err := rows.Scan(
-				&g.GoalID, &g.Name, &g.Currency, &g.TargetDate, &g.FundsNeededBy, &reason,
-				&targetAmt, &g.PriorityRank, &g.Status,
-			); err != nil {
-				rows.Close()
-				return err
-			}
-			if reason.Valid {
-				v := reason.String
-				g.FundsNeededReason = &v
-			}
-			if targetAmt.Valid {
-				v := targetAmt.Int64
-				g.TargetAmountMinor = &v
-			}
-			goalRows = append(goalRows, g)
-		}
-		if err := rows.Err(); err != nil {
-			rows.Close()
-			return err
-		}
-		rows.Close()
 
 		for i := range goalRows {
 			rev, updatedAt, err := entityRevisionAndUpdated(ctx, tx, "goal", goalRows[i].GoalID)
@@ -472,81 +564,10 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 		return nil, MapError(err)
 	}
 
-	convertFX := func(amount int64, fromCur, toCur string) (int64, bool) {
-		if fromCur == toCur || fromCur == "" || toCur == "" {
-			return amount, true
-		}
-		snap := fxCache[fromCur+"->"+toCur]
-		if snap == nil {
-			return 0, false
-		}
-		converted, err := model.ConvertMinor(amount, fromCur, toCur, snap.RateNum, snap.RateDen)
-		if err != nil {
-			return 0, false
-		}
-		return converted, true
-	}
-
-	// Build Profile (manual planning_baseline takes precedence over observed 6-month ledger + liabilities).
-	var profile planning.Profile
-	baselineCurrency := "CNY"
-	if hasManualBaseline && manualBaseline.MonthlyIncomeMinor != nil {
-		baselineCurrency = manualBaseline.Currency
-		if baselineCurrency == "" {
-			baselineCurrency = "CNY"
-		}
-		var expMinor, debtMinor int64
-		if manualBaseline.MonthlyExpenseMinor != nil {
-			expMinor = *manualBaseline.MonthlyExpenseMinor
-		}
-		if manualBaseline.MonthlyDebtServiceMinor != nil {
-			debtMinor = *manualBaseline.MonthlyDebtServiceMinor
-		}
-		expenseBasis := "未填写月支出基线，按 0 计"
-		if manualBaseline.MonthlyExpenseMinor != nil {
-			expenseBasis = "手动设置月支出基线"
-		}
-		profile = planning.Profile{
-			IncomeMinor:       *manualBaseline.MonthlyIncomeMinor,
-			ExpenseMinor:      expMinor,
-			DebtServiceMinor:  debtMinor,
-			SurplusMinor:      *manualBaseline.MonthlyIncomeMinor - expMinor - debtMinor,
-			IncomeBasis:       "手动设置月收入基线",
-			ExpenseBasis:      expenseBasis,
-			BaselineSource:    "manual",
-			HasManualBaseline: true,
-			BaselineNote:      manualBaseline.Note,
-		}
-	} else {
-		debtServiceMinor := computeObservedDebtServiceCNY(liabRows, convertFX)
-		expenseBasis := "近 6 个月无已确认支出记录"
-		if obsExpenseMonths > 0 {
-			expenseBasis = fmt.Sprintf("近 %d 个月已确认净支出均值", obsExpenseMonths)
-		}
-		if obsIncomeMinor <= 0 {
-			profile = planning.Profile{
-				IncomeMinor:       0,
-				ExpenseMinor:      obsExpenseMinor,
-				DebtServiceMinor:  debtServiceMinor,
-				SurplusMinor:      0,
-				IncomeBasis:       "近 6 个月无已确认收入记录，暂无法估算月结余",
-				ExpenseBasis:      expenseBasis,
-				BaselineSource:    "insufficient_data",
-				HasManualBaseline: false,
-			}
-		} else {
-			profile = planning.Profile{
-				IncomeMinor:       obsIncomeMinor,
-				ExpenseMinor:      obsExpenseMinor,
-				DebtServiceMinor:  debtServiceMinor,
-				SurplusMinor:      obsIncomeMinor - obsExpenseMinor - debtServiceMinor,
-				IncomeBasis:       fmt.Sprintf("近 %d 个月已确认收入均值", obsIncomeMonths),
-				ExpenseBasis:      expenseBasis,
-				BaselineSource:    "observed",
-				HasManualBaseline: false,
-			}
-		}
-	}
+	convertFX := buildFXConverter(fxCache)
+	profile, baselineCurrency := buildPlanningProfile(
+		manualBaseline, hasManualBaseline, obsIncomeMinor, obsExpenseMinor, obsIncomeMonths, obsExpenseMonths, liabRows, convertFX,
+	)
 
 	// Group active assets by goal_id and also project into []planning.AssetValuation for Coordinate liquidMinor.
 	assetsByGoal := make(map[string][]store.AssetRow)

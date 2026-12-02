@@ -2,9 +2,13 @@ package desktop
 
 import (
 	"context"
+	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 
 	"yunshu/internal/app"
+	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
 )
@@ -151,5 +155,96 @@ func TestDesktopGoalsPlannerDemoIsolationAndRealBaselineLifecycle(t *testing.T) 
 	}
 	if baselineEvents != 2 {
 		t.Fatalf("expected 2 baseline audit events, got %d", baselineEvents)
+	}
+}
+
+func TestDesktopShockRunwayDemoIsolationAndRealSQLite(t *testing.T) {
+	st := openTestStore(t)
+	svc, rt, _ := newTestService(t, st)
+	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "mock", "plan.json"))
+	if err != nil {
+		t.Fatalf("read plan.json: %v", err)
+	}
+	demoSvc := planning.NewDemo(raw)
+
+	// Demo mode delegates directly to demoSvc.
+	rt.setDataset(DatasetDemo)
+	demoRes, err := svc.ShockRunway(demoSvc, planning.ShockInput{})
+	if err != nil || demoRes.LiquidMinor != 6630000 {
+		t.Fatalf("demo ShockRunway = %+v err=%v", demoRes, err)
+	}
+	demoEnv := svc.ShockRunwayEnvelope(demoSvc, planning.ShockInput{})
+	if demoEnv.DataScope != "plan; dataset=demo; currency=CNY" || demoEnv.Data == nil {
+		t.Fatalf("demo ShockRunwayEnvelope = %+v", demoEnv)
+	}
+
+	// Real mode starts empty (never leaks demo data).
+	rt.setDataset(DatasetReal)
+	emptyEnv := svc.ShockRunwayEnvelope(demoSvc, planning.ShockInput{IncomeStopMonths: 6})
+	if emptyEnv.State != model.StateEmpty || emptyEnv.DataScope != "plan; dataset=real; currency=CNY" || emptyEnv.Data == nil {
+		t.Fatalf("real empty ShockRunwayEnvelope = %+v", emptyEnv)
+	}
+	if emptyEnv.Data.LiquidMinor != 0 || emptyEnv.Data.RunwayMonthsJSON != nil {
+		t.Fatalf("expected zero liquid / nil runway on empty real DB, got %+v", emptyEnv.Data)
+	}
+
+	// Negative validation on invalid ShockInput.
+	if _, err := svc.ShockRunway(demoSvc, planning.ShockInput{IncomeStopMonths: -1}); !errors.Is(err, ledger.ErrInvalidArgument) {
+		t.Fatalf("invalid IncomeStopMonths err = %v, want ErrInvalidArgument", err)
+	}
+	badEnv := svc.ShockRunwayEnvelope(demoSvc, planning.ShockInput{OneOffMinor: -10})
+	if badEnv.State != model.StateError || badEnv.Error == nil || badEnv.Error.Code != model.CodeInvalidArgument {
+		t.Fatalf("invalid OneOffMinor envelope = %+v", badEnv)
+	}
+
+	// Populate cash asset, baseline, and goal in real SQLite.
+	a, err := svc.WriteApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	if _, err := a.CreateAsset(ctx, app.AssetCreateRequest{
+		IdempotencyKey:   "desk-shock-cash",
+		Name:             "活期现金",
+		AssetClass:       "cash",
+		MarketValueMinor: 1200000,
+		Currency:         "CNY",
+	}); err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
+	inc := int64(500000)
+	exp := int64(700000)
+	debt := int64(200000)
+	if _, err := svc.SavePlanningBaseline(app.SavePlanningBaselineRequest{
+		IdempotencyKey:          "desk-shock-base",
+		MonthlyIncomeMinor:      &inc,
+		MonthlyExpenseMinor:     &exp,
+		MonthlyDebtServiceMinor: &debt,
+	}); err != nil {
+		t.Fatalf("SavePlanningBaseline: %v", err)
+	}
+	if _, err := a.CreateGoal(ctx, app.GoalWriteRequest{
+		IdempotencyKey: "desk-shock-goal",
+		Name:           "桌面备选目标",
+		TargetDate:     "2027-08-01",
+	}); err != nil {
+		t.Fatalf("CreateGoal: %v", err)
+	}
+
+	realRes, err := svc.ShockRunway(nil, planning.ShockInput{IncomeStopMonths: 0})
+	if err != nil {
+		t.Fatalf("real ShockRunway: %v", err)
+	}
+	// Liquid = 1,200,000; Outflow = 700,000 + 200,000 = 900,000; Income = 500,000 => gap = 400,000 => runway = 3.0 months.
+	if realRes.LiquidMinor != 1200000 || realRes.MonthlyGapMinor != 400000 || realRes.RunwayMonthsJSON == nil || *realRes.RunwayMonthsJSON != 3.0 {
+		t.Fatalf("real ShockRunway = %+v, want liquid=1200000 gap=400000 runway=3.0", realRes)
+	}
+	if len(realRes.DeferrableGoals) != 1 || realRes.DeferrableGoals[0] != "桌面备选目标" {
+		t.Fatalf("expected deferrable goal, got %+v", realRes.DeferrableGoals)
+	}
+
+	realEnv := svc.ShockRunwayEnvelope(nil, planning.ShockInput{IncomeStopMonths: 6})
+	if realEnv.Error != nil || realEnv.DataScope != "plan; dataset=real; currency=CNY" || realEnv.Data == nil {
+		t.Fatalf("real ShockRunwayEnvelope = %+v", realEnv)
 	}
 }
