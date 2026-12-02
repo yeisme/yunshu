@@ -197,14 +197,15 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 
 // Server serves MCP JSON-RPC 2.0 requests over stdio backed by internal/app.
 type Server struct {
-	app               *app.App
-	policy            Policy
-	clock             func() time.Time
-	store             *store.Store
-	dbPath            string
-	backupDir         string
-	backupMu          sync.Mutex
-	backupIdempotency map[string]backupCreateResult
+	app                *app.App
+	policy             Policy
+	clock              func() time.Time
+	store              *store.Store
+	dbPath             string
+	backupDir          string
+	backupMu           sync.Mutex
+	backupIdempotency  map[string]backupCreateResult
+	archiveIdempotency map[string]archiveExportResult
 
 	mu                sync.Mutex
 	negotiatedVersion string
@@ -245,13 +246,14 @@ func NewServerWithOptions(a *app.App, policy Policy, clock func() time.Time, opt
 		clock = func() time.Time { return time.Now().In(model.Shanghai) }
 	}
 	return &Server{
-		app:               a,
-		policy:            policy,
-		clock:             clock,
-		store:             opts.Store,
-		dbPath:            opts.DBPath,
-		backupDir:         opts.BackupDir,
-		backupIdempotency: map[string]backupCreateResult{},
+		app:                a,
+		policy:             policy,
+		clock:              clock,
+		store:              opts.Store,
+		dbPath:             opts.DBPath,
+		backupDir:          opts.BackupDir,
+		backupIdempotency:  map[string]backupCreateResult{},
+		archiveIdempotency: map[string]archiveExportResult{},
 	}, nil
 }
 
