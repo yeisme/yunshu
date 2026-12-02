@@ -889,6 +889,7 @@ export async function installPreviewRuntime(): Promise<void> {
       output_count: validOut,
       unit_cost_minor: validOut > 0 ? Math.round(costMinor / validOut) : null,
       unit_revenue_minor: validOut > 0 ? Math.round(revenueMinor / validOut) : null,
+      estimated_fx_count: 0,
       links: items,
       assumptions: validOut > 0 ? [] : ["未记录产出数，无法计算单期成本"],
     };

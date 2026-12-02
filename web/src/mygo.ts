@@ -2544,6 +2544,27 @@ export interface VaultStatus {
   read_only: boolean;
 }
 
+export interface VentureLifetimeSummary {
+  venture_id: string;
+  name: string;
+  kind: string;
+  status: string;
+  started_on: string;
+  total_revenue_minor: number;
+  total_cost_minor: number;
+  total_net_minor: number;
+  current_month_revenue_minor: number;
+  prev_month_revenue_minor: number;
+  avg_monthly_revenue_minor: number;
+  best_month: string;
+  best_month_revenue_minor: number;
+  share_bp: number;
+  margin_bp: number;
+  revenue_target_minor: number | null;
+  target_progress_bp: number;
+  paid_back: boolean;
+}
+
 export interface VentureLinkItem {
   link_id: string;
   subject_kind: string;
@@ -2615,6 +2636,17 @@ export interface VentureLinkWriteResult {
   venture: VentureSnapshot;
 }
 
+export interface VentureMonthSlice {
+  venture_id: string;
+  name: string;
+  kind: string;
+  revenue_minor: number;
+  cost_minor: number;
+  net_minor: number;
+  output_count: number;
+  unit_label: string;
+}
+
 export interface VentureMonthlyOutput {
   venture_id: string;
   month: string;
@@ -2655,6 +2687,7 @@ export interface VenturePnL {
   output_count: number;
   unit_cost_minor: number | null;
   unit_revenue_minor: number | null;
+  estimated_fx_count: number;
   links: VentureLinkItem[];
   assumptions: string[];
 }
@@ -2669,6 +2702,31 @@ export interface VenturePnLSummary {
   paid_back_count: number;
   venture_count: number;
   items: VenturePnL[];
+}
+
+export interface VenturePortfolioAnalytics {
+  anchor_month: string;
+  months: number;
+  grand_total_revenue_minor: number;
+  grand_total_cost_minor: number;
+  grand_total_net_minor: number;
+  current_month_revenue_minor: number;
+  prev_month_revenue_minor: number;
+  best_month: string;
+  best_month_revenue_minor: number;
+  estimated_fx_count: number;
+  monthly_series: VenturePortfolioMonth[];
+  venture_totals: VentureLifetimeSummary[];
+}
+
+export interface VenturePortfolioMonth {
+  month: string;
+  total_revenue_minor: number;
+  total_cost_minor: number;
+  total_net_minor: number;
+  cumulative_revenue_minor: number;
+  cumulative_net_minor: number;
+  by_venture: VentureMonthSlice[];
 }
 
 export interface VentureRecord {
@@ -2870,6 +2928,8 @@ export const Ventures = {
   venturePnLOf: bind<[string, string, string], VenturePnL>("Ventures.VenturePnLOf", (ventureID: string, from: string, to: string) => [ventureID, from, to]),
   /** VenturePnLOfWithOutput computes P&L for one venture with a manually recorded output count. */
   venturePnLOfWithOutput: bind<[string, string, string, number], VenturePnL>("Ventures.VenturePnLOfWithOutput", (ventureID: string, from: string, to: string, outputCount: number) => [ventureID, from, to, outputCount]),
+  /** VenturePortfolioAnalytics returns portfolio-wide multi-month and lifetime analytics across all ventures. */
+  venturePortfolioAnalytics: bind<[number, string], VenturePortfolioAnalytics>("Ventures.VenturePortfolioAnalytics", (months: number, anchorMonth: string) => [months, anchorMonth]),
 } as const;
 
 /**
