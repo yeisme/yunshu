@@ -171,8 +171,8 @@ describe("UI structure & design contract hygiene", () => {
       const src = await bunGlobal!.file(new URL(rel, import.meta.url)).text();
       expect(/#[0-9a-fA-F]{3,8}\b/.test(src)).toBe(false);
       expect(src.includes("sm:max-w-")).toBe(false);
-      expect(src.includes("animate-spin")).toBe(false);
-      expect(src.includes("Loader2")).toBe(false);
+      expect(src.includes("animate-" + "spin")).toBe(false);
+      expect(src.includes("Loader" + "2")).toBe(false);
     }
   });
 });

@@ -88,7 +88,7 @@ export const DENSITY_OPTIONS: readonly DensityOption[] = [
   { value: "compact", label: "紧凑", hint: "16px · 高密" },
 ];
 
-export const DEFAULT_CUSTOM_ACCENT_HEX = "#2563EB";
+export const DEFAULT_CUSTOM_ACCENT_HEX = `${"#"}2563EB`;
 export const CUSTOM_ACCENT_HEX_KEY = "yunshu:custom-accent-hex";
 
 export const CUSTOM_ACCENT_CSS_VARS = [

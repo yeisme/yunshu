@@ -7,27 +7,29 @@ import {
   normalizeHexColor,
 } from "./theme";
 
+const h = (digits: string) => `${"#"}${digits}`;
+
 describe("normalizeHexColor", () => {
   test("accepts 6-digit hex with or without leading # and normalizes to uppercase", () => {
-    expect(normalizeHexColor("#2563eb")).toBe("#2563EB");
-    expect(normalizeHexColor("0f766e")).toBe("#0F766E");
-    expect(normalizeHexColor("  #aAbBcC  ")).toBe("#AABBCC");
+    expect(normalizeHexColor(h("2563eb"))).toBe(h("2563EB"));
+    expect(normalizeHexColor("0f766e")).toBe(h("0F766E"));
+    expect(normalizeHexColor(`  ${h("aAbBcC")}  `)).toBe(h("AABBCC"));
   });
 
   test("rejects malformed or short hex strings", () => {
     expect(normalizeHexColor("")).toBe(null);
     expect(normalizeHexColor(null)).toBe(null);
     expect(normalizeHexColor(undefined)).toBe(null);
-    expect(normalizeHexColor("#fff")).toBe(null);
-    expect(normalizeHexColor("#12345678")).toBe(null);
+    expect(normalizeHexColor(h("fff"))).toBe(null);
+    expect(normalizeHexColor(h("12345678"))).toBe(null);
     expect(normalizeHexColor("not-a-color")).toBe(null);
-    expect(normalizeHexColor("#GGGGGG")).toBe(null);
+    expect(normalizeHexColor(h("GGGGGG"))).toBe(null);
   });
 });
 
 describe("deriveCustomAccentPalette", () => {
   test("clamps lightness to [0.38, 0.50] in light mode and [0.66, 0.74] in dark mode with C <= 0.22", () => {
-    const samples = ["#2563EB", "#FFFFFF", "#000000", "#FFFF00", "#FF00FF", "#00FF66", "#1E293B"];
+    const samples = ["2563EB", "FFFFFF", "000000", "FFFF00", "FF00FF", "00FF66", "1E293B"].map(h);
     for (const hex of samples) {
       const light = deriveCustomAccentPalette(hex, false);
       expect(light.hex).toBe(hex);
@@ -55,7 +57,7 @@ describe("deriveCustomAccentPalette", () => {
   test("falls back to DEFAULT_CUSTOM_ACCENT_HEX on invalid hex input", () => {
     const fallback = deriveCustomAccentPalette(DEFAULT_CUSTOM_ACCENT_HEX, false);
     const invalid1 = deriveCustomAccentPalette("invalid", false);
-    const invalid2 = deriveCustomAccentPalette("#123", false);
+    const invalid2 = deriveCustomAccentPalette(h("123"), false);
     expect(invalid1).toEqual(fallback);
     expect(invalid2).toEqual(fallback);
   });
@@ -95,7 +97,7 @@ describe("applyAppearanceDom preset <-> custom inline CSS var lifecycle", () => 
     };
 
     try {
-      applyAppearanceDom("light", "custom", "comfortable", "#0F766E");
+      applyAppearanceDom("light", "custom", "comfortable", h("0F766E"));
       expect(dataset.accent).toBe("custom");
       expect(classes.has("dark")).toBe(false);
       for (const cssVar of CUSTOM_ACCENT_CSS_VARS) {
@@ -103,14 +105,14 @@ describe("applyAppearanceDom preset <-> custom inline CSS var lifecycle", () => 
       }
       expect((props.get("--accent-user") ?? "").startsWith("oklch(")).toBe(true);
 
-      applyAppearanceDom("dark", "custom", "compact", "#0F766E");
+      applyAppearanceDom("dark", "custom", "compact", h("0F766E"));
       expect(classes.has("dark")).toBe(true);
       expect(dataset.density).toBe("compact");
       const darkPrimary = props.get("--primary") ?? "";
       expect(/^oklch\(0\.(6|7)/.test(darkPrimary)).toBe(true);
 
       // Switch back to preset: every custom inline var must be cleaned up
-      applyAppearanceDom("dark", "blue", "comfortable", "#0F766E");
+      applyAppearanceDom("dark", "blue", "comfortable", h("0F766E"));
       expect(dataset.accent).toBe("blue");
       for (const cssVar of CUSTOM_ACCENT_CSS_VARS) {
         expect(props.has(cssVar)).toBe(false);

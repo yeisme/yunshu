@@ -735,7 +735,7 @@ export function AppearanceSection({
                   placeholder="#RRGGBB"
                   aria-label="自定义强调色 HEX 色值"
                   data-testid="settings-custom-hex-input"
-                  className="num h-8 w-24 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring"
+                  className="num h-8 w-24 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
                 />
                 <button
                   type="button"
