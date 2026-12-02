@@ -94,10 +94,11 @@ func parseAmountMinor(raw string) (int64, error) {
 		sign = s[:1]
 		s = s[1:]
 	}
-	if strings.HasPrefix(s, "¥") {
-		s = strings.TrimSpace(strings.TrimPrefix(s, "¥"))
-	} else if strings.HasPrefix(s, "￥") {
-		s = strings.TrimSpace(strings.TrimPrefix(s, "￥"))
+	for _, sym := range []string{"¥", "￥", "$", "€", "£"} {
+		if strings.HasPrefix(s, sym) {
+			s = strings.TrimSpace(strings.TrimPrefix(s, sym))
+			break
+		}
 	}
 	if sign != "" && (strings.HasPrefix(s, "+") || strings.HasPrefix(s, "-")) {
 		return 0, fmt.Errorf("multiple amount signs %q", raw)
@@ -159,7 +160,17 @@ func parseCSVTime(raw string) (time.Time, error) {
 	if t, err := time.Parse(time.RFC3339, strings.TrimSpace(raw)); err == nil {
 		return t, nil
 	}
-	for _, layout := range []string{"2006-01-02", "2006/01/02", "2006-01-02 15:04:05", "2006/01/02 15:04:05"} {
+	for _, layout := range []string{
+		"2006-01-02",
+		"2006/01/02",
+		"2006-01-02 15:04:05",
+		"2006/01/02 15:04:05",
+		"2006-01-02 15:04",
+		"2006/01/02 15:04",
+		"01/02/2006",
+		"02-01-2006",
+		"02-01-2006 15:04:05",
+	} {
 		if t, err := time.ParseInLocation(layout, strings.TrimSpace(raw), model.Shanghai); err == nil {
 			return t, nil
 		}
@@ -213,15 +224,15 @@ func resolveMapping(headers []string, mapping ImportMapping) (ImportMapping, err
 // not a direction and fails the row rather than being guessed.
 func normalizeCSVDirection(raw string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(norm.NFKC.String(raw))) {
-	case "":
+	case "", "adjustment":
 		return "", true
-	case "expense", "支出", "消费":
+	case "expense", "支出", "消费", "purchase", "debit", "out", "fee", "stripe_fee":
 		return "expense", true
-	case "income", "收入", "入账":
+	case "income", "收入", "入账", "in", "charge", "deposit":
 		return "income", true
-	case "refund", "退款":
+	case "refund", "退款", "credit":
 		return "refund", true
-	case "transfer", "转账", "不计收支", "中性交易", "/":
+	case "transfer", "转账", "不计收支", "中性交易", "/", "payment", "payout":
 		return "transfer", true
 	}
 	return "", false

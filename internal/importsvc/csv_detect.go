@@ -1,9 +1,11 @@
 package importsvc
 
 import (
+	"bytes"
 	"encoding/csv"
 	"fmt"
 	"math"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -11,9 +13,9 @@ import (
 	"golang.org/x/text/unicode/norm"
 )
 
-// CSVDetectionResult describes a detected domestic bill/bank CSV format and cleaned payload.
+// CSVDetectionResult describes a detected domestic or international bill/bank CSV format and cleaned payload.
 type CSVDetectionResult struct {
-	Template         string        `json:"template"` // wechat|alipay|cmb|icbc|ccb|boc|generic
+	Template         string        `json:"template"` // wechat|alipay|cmb|icbc|ccb|boc|apple_card|wise|stripe|generic
 	Label            string        `json:"label"`
 	Confidence       float64       `json:"confidence"`
 	HeaderRowIndex   int           `json:"header_row_index"`
@@ -109,7 +111,228 @@ func hasBankDescCol(cols []string) bool {
 	return hasAnyCol(cols, "摘要", "交易对方", "对方户名", "对方账户", "对方账号", "交易场所", "交易描述", "商户")
 }
 
-// DetectCSVFormat inspects raw CSV text (with optional preamble metadata rows like WeChat/Alipay/CMB/ICBC/CCB/BOC)
+func hasExactColFold(cols []string, candidates ...string) bool {
+	for _, c := range cols {
+		lc := strings.ToLower(strings.TrimSpace(norm.NFKC.String(c)))
+		for _, cand := range candidates {
+			if lc == strings.ToLower(cand) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func hasAnyColFold(cols []string, candidates ...string) bool {
+	for _, c := range cols {
+		lc := strings.ToLower(strings.TrimSpace(norm.NFKC.String(c)))
+		for _, cand := range candidates {
+			lcand := strings.ToLower(cand)
+			if lc == lcand || strings.Contains(lc, lcand) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var amountHeaderCurrencyRe = regexp.MustCompile(`(?i)\bamount\s*\(([a-z]{3})\)`)
+
+func detectAppleCardCurrency(cols []string) string {
+	for _, c := range cols {
+		if m := amountHeaderCurrencyRe.FindStringSubmatch(norm.NFKC.String(c)); len(m) == 2 {
+			return strings.ToUpper(m[1])
+		}
+	}
+	return "USD"
+}
+
+func isWeChatHeader(cols []string) bool {
+	if hasExactCol(cols, "交易分类", "收/付款方式", "商品说明", "交易订单号") {
+		return false
+	}
+	return hasExactCol(cols, "交易时间") &&
+		hasExactCol(cols, "交易对方") &&
+		(hasExactCol(cols, "金额(元)", "支付方式") || (hasExactCol(cols, "金额") && hasExactCol(cols, "收/支") && hasExactCol(cols, "当前状态", "商品", "交易单号")))
+}
+
+func isAlipayHeader(cols []string) bool {
+	return hasExactCol(cols, "交易时间") &&
+		hasExactCol(cols, "交易分类") &&
+		hasExactCol(cols, "交易对方") &&
+		(hasExactCol(cols, "金额", "金额(元)", "收/付款方式", "商品说明", "交易订单号"))
+}
+
+func isAppleCardHeader(cols []string) bool {
+	return hasExactColFold(cols, "Transaction Date") &&
+		hasExactColFold(cols, "Type") &&
+		(hasAnyColFold(cols, "Amount (") || hasExactColFold(cols, "Amount")) &&
+		(hasExactColFold(cols, "Merchant") || hasExactColFold(cols, "Description")) &&
+		(hasExactColFold(cols, "Clearing Date", "Category") || hasAnyColFold(cols, "Amount ("))
+}
+
+func isStripeHeader(cols []string) bool {
+	hasID := hasExactColFold(cols, "id", "Balance Transaction ID")
+	hasCreated := hasExactColFold(cols, "Created (UTC)", "Created date (UTC)", "Created")
+	hasAmount := hasExactColFold(cols, "Amount", "Gross")
+	hasCurrency := hasExactColFold(cols, "Currency")
+	hasContext := hasExactColFold(cols, "Description", "Type", "Fee", "Net", "Customer Email")
+	return hasID && hasCreated && hasAmount && hasCurrency && hasContext
+}
+
+func isWiseHeader(cols []string) bool {
+	if isStripeHeader(cols) {
+		return false
+	}
+	hasID := hasExactColFold(cols, "TransferWise ID") || (hasExactColFold(cols, "ID") && hasExactColFold(cols, "Date", "Created on", "Finished on"))
+	hasAmount := hasExactColFold(cols, "Amount", "Target amount (after fees)", "Source amount (after fees)")
+	hasCurrency := hasExactColFold(cols, "Currency", "Target currency", "Source currency")
+	hasContext := hasExactColFold(cols, "Description", "Merchant", "Payee Name", "Payer Name", "Payment Reference", "Target name")
+	return hasID && hasAmount && hasCurrency && hasContext
+}
+
+func detectWeChatMapping(cols []string) ImportMapping {
+	used := map[string]bool{}
+	return ImportMapping{
+		Date:        pickHeaderCol(cols, used, nil, "交易时间"),
+		Merchant:    pickHeaderCol(cols, used, nil, "交易对方"),
+		Amount:      pickHeaderCol(cols, used, nil, "金额(元)", "金额"),
+		Direction:   pickHeaderCol(cols, used, nil, "收/支"),
+		Account:     pickHeaderCol(cols, used, nil, "支付方式"),
+		Note:        pickHeaderCol(cols, used, nil, "商品", "备注"),
+		ExternalRef: pickHeaderCol(cols, used, nil, "交易单号", "商户单号"),
+	}
+}
+
+func detectAlipayMapping(cols []string) ImportMapping {
+	used := map[string]bool{}
+	return ImportMapping{
+		Date:        pickHeaderCol(cols, used, nil, "交易时间"),
+		Merchant:    pickHeaderCol(cols, used, nil, "交易对方"),
+		Amount:      pickHeaderCol(cols, used, nil, "金额", "金额(元)"),
+		Direction:   pickHeaderCol(cols, used, nil, "收/支"),
+		Account:     pickHeaderCol(cols, used, nil, "收/付款方式"),
+		Note:        pickHeaderCol(cols, used, nil, "商品说明", "备注"),
+		ExternalRef: pickHeaderCol(cols, used, nil, "交易订单号", "商家订单号"),
+	}
+}
+
+func detectAppleCardMapping(cols []string, hasCurrencyCol bool) ImportMapping {
+	used := map[string]bool{}
+	m := ImportMapping{
+		Date:      pickHeaderCol(cols, used, nil, "Transaction Date"),
+		Merchant:  pickHeaderCol(cols, used, nil, "Merchant", "Description"),
+		Amount:    pickHeaderCol(cols, used, nil, "Amount (USD)", "Amount (", "Amount"),
+		Direction: pickHeaderCol(cols, used, nil, "Type"),
+	}
+	if hasCurrencyCol {
+		m.Currency = pickHeaderCol(cols, used, nil, "Currency")
+	} else {
+		m.Currency = "Currency"
+	}
+	m.Note = pickHeaderCol(cols, used, nil, "Description", "Category")
+	return m
+}
+
+func detectWiseMapping(cols []string) ImportMapping {
+	used := map[string]bool{}
+	return ImportMapping{
+		Date:        pickHeaderCol(cols, used, nil, "Date", "Created on", "Finished on"),
+		Amount:      pickHeaderCol(cols, used, []string{"balance", "fee"}, "Amount", "Target amount (after fees)", "Source amount (after fees)"),
+		Currency:    pickHeaderCol(cols, used, []string{"fee"}, "Currency", "Target currency", "Source currency"),
+		Merchant:    pickHeaderCol(cols, used, []string{"card", "balance"}, "Merchant", "Payee Name", "Payer Name", "Target name", "Description"),
+		Direction:   pickHeaderCol(cols, used, nil, "Direction"),
+		Account:     pickHeaderCol(cols, used, []string{"balance"}, "Card Last Four Digits", "Account"),
+		ExternalRef: pickHeaderCol(cols, used, nil, "TransferWise ID", "ID"),
+		Note:        pickHeaderCol(cols, used, nil, "Note", "Payment Reference", "Description"),
+	}
+}
+
+func detectStripeMapping(cols []string) ImportMapping {
+	used := map[string]bool{}
+	return ImportMapping{
+		Date:        pickHeaderCol(cols, used, nil, "Created (UTC)", "Created date (UTC)", "Created"),
+		Amount:      pickHeaderCol(cols, used, []string{"fee", "net", "refunded"}, "Amount", "Gross"),
+		Currency:    pickHeaderCol(cols, used, nil, "Currency"),
+		Merchant:    pickHeaderCol(cols, used, nil, "Description", "Customer Description", "Customer Email", "Statement Descriptor", "Type"),
+		Direction:   pickHeaderCol(cols, used, nil, "Type", "Direction"),
+		Status:      pickHeaderCol(cols, used, nil, "Status"),
+		ExternalRef: pickHeaderCol(cols, used, nil, "Balance Transaction ID", "id"),
+		Note:        pickHeaderCol(cols, used, nil, "Description", "Note"),
+	}
+}
+
+func normalizeInternationalCSVRows(cleaned, template string, cols []string, mapping ImportMapping) string {
+	r := csv.NewReader(strings.NewReader(cleaned))
+	r.FieldsPerRecord = -1
+	records, err := r.ReadAll()
+	if err != nil || len(records) == 0 {
+		return cleaned
+	}
+	headers := make([]string, len(records[0]))
+	colIndex := map[string]int{}
+	for idx, h := range records[0] {
+		normH := strings.TrimSpace(norm.NFKC.String(h))
+		headers[idx] = normH
+		if _, exists := colIndex[normH]; !exists {
+			colIndex[normH] = idx
+		}
+	}
+
+	appendCurrency := ""
+	if template == "apple_card" {
+		if _, exists := colIndex["Currency"]; !exists && !hasExactColFold(cols, "Currency") {
+			appendCurrency = detectAppleCardCurrency(cols)
+			headers = append(headers, "Currency")
+		}
+	}
+
+	var out bytes.Buffer
+	w := csv.NewWriter(&out)
+	_ = w.Write(headers)
+
+	merchantIdx, hasMerchant := colIndex[mapping.Merchant]
+	descIdx, hasDesc := colIndex["Description"]
+	payeeIdx, hasPayee := colIndex["Payee Name"]
+	typeIdx, hasType := colIndex["Type"]
+
+	for _, row := range records[1:] {
+		nonEmpty := false
+		for _, cell := range row {
+			if strings.TrimSpace(cell) != "" {
+				nonEmpty = true
+				break
+			}
+		}
+		if !nonEmpty {
+			continue
+		}
+		normRow := make([]string, len(records[0]))
+		copy(normRow, row)
+		if hasMerchant && strings.TrimSpace(normRow[merchantIdx]) == "" {
+			switch {
+			case template == "wise" && hasDesc && strings.TrimSpace(normRow[descIdx]) != "":
+				normRow[merchantIdx] = strings.TrimSpace(normRow[descIdx])
+			case template == "wise" && hasPayee && strings.TrimSpace(normRow[payeeIdx]) != "":
+				normRow[merchantIdx] = strings.TrimSpace(normRow[payeeIdx])
+			case template == "stripe" && hasType && strings.TrimSpace(normRow[typeIdx]) != "":
+				normRow[merchantIdx] = strings.TrimSpace(normRow[typeIdx])
+			}
+		}
+		if appendCurrency != "" {
+			normRow = append(normRow, appendCurrency)
+		}
+		_ = w.Write(normRow)
+	}
+	w.Flush()
+	if w.Error() != nil {
+		return cleaned
+	}
+	return strings.TrimSuffix(out.String(), "\n")
+}
+
+// DetectCSVFormat inspects raw CSV text (with optional preamble metadata rows like WeChat/Alipay/CMB/ICBC/CCB/BOC
+// as well as international templates like Apple Card, Wise, Stripe)
 // and returns the detected template, suggested column mapping, and header-aligned CSV.
 func DetectCSVFormat(content string) CSVDetectionResult {
 	normalized := strings.ReplaceAll(strings.TrimPrefix(content, "\ufeff"), "\r\n", "\n")
@@ -122,6 +345,7 @@ func DetectCSVFormat(content string) CSVDetectionResult {
 	confidence := 0.5
 	mapping := ImportMapping{}
 	preambleHint := ""
+	var matchedCols []string
 
 	for idx, rawLine := range lines {
 		if idx > 40 {
@@ -140,34 +364,36 @@ func DetectCSVFormat(content string) CSVDetectionResult {
 		}
 
 		switch {
-		case strings.Contains(line, "交易时间") && strings.Contains(line, "交易对方") && (strings.Contains(line, "金额(元)") || strings.Contains(line, "支付方式")):
+		case isWeChatHeader(cols):
 			headerIdx = idx
 			template = "wechat"
 			label = "微信支付账单"
 			confidence = 0.98
-			mapping = ImportMapping{
-				Date:        "交易时间",
-				Merchant:    "交易对方",
-				Amount:      "金额(元)",
-				Direction:   "收/支",
-				Account:     "支付方式",
-				Note:        "商品",
-				ExternalRef: "交易单号",
-			}
-		case strings.Contains(line, "交易时间") && strings.Contains(line, "交易分类") && strings.Contains(line, "交易对方"):
+			mapping = detectWeChatMapping(cols)
+		case isAlipayHeader(cols):
 			headerIdx = idx
 			template = "alipay"
 			label = "支付宝交易流水"
 			confidence = 0.98
-			mapping = ImportMapping{
-				Date:        "交易时间",
-				Merchant:    "交易对方",
-				Amount:      "金额",
-				Direction:   "收/支",
-				Account:     "收/付款方式",
-				Note:        "商品说明",
-				ExternalRef: "交易订单号",
-			}
+			mapping = detectAlipayMapping(cols)
+		case isAppleCardHeader(cols):
+			headerIdx = idx
+			template = "apple_card"
+			label = "Apple Card 账单 CSV"
+			confidence = 0.97
+			mapping = detectAppleCardMapping(cols, hasExactColFold(cols, "Currency"))
+		case isStripeHeader(cols):
+			headerIdx = idx
+			template = "stripe"
+			label = "Stripe 收支明细 CSV"
+			confidence = 0.97
+			mapping = detectStripeMapping(cols)
+		case isWiseHeader(cols):
+			headerIdx = idx
+			template = "wise"
+			label = "Wise 多币种账单 CSV"
+			confidence = 0.97
+			mapping = detectWiseMapping(cols)
 		case hasBankDateCol(cols) &&
 			((hasAnyCol(cols, "交易场所") && hasAnyCol(cols, "摘要") && (hasAnyCol(cols, "交易金额", "记账金额", "对方户名"))) ||
 				(hasAnyCol(cols, "交易金额(收入)", "记账金额(收入)") && hasAnyCol(cols, "交易金额(支出)", "记账金额(支出)")) ||
@@ -209,6 +435,7 @@ func DetectCSVFormat(content string) CSVDetectionResult {
 			mapping = inferMappingFromHeaders(cols)
 		}
 		if headerIdx >= 0 {
+			matchedCols = cols
 			break
 		}
 	}
@@ -222,6 +449,7 @@ func DetectCSVFormat(content string) CSVDetectionResult {
 			}
 			if cols := parseCSVHeaderCols(line); len(cols) >= 2 {
 				headerIdx = idx
+				matchedCols = cols
 				mapping = inferMappingFromHeaders(cols)
 			}
 			break
@@ -232,6 +460,9 @@ func DetectCSVFormat(content string) CSVDetectionResult {
 	}
 
 	cleaned := strings.Join(lines[headerIdx:], "\n")
+	if template == "apple_card" || template == "wise" || template == "stripe" {
+		cleaned = normalizeInternationalCSVRows(cleaned, template, matchedCols, mapping)
+	}
 	return CSVDetectionResult{
 		Template:         template,
 		Label:            label,
@@ -289,7 +520,7 @@ func inferMappingFromHeaders(cols []string) ImportMapping {
 	)
 	m.Merchant = pickHeaderCol(cols, used, []string{"卡号", "余额"},
 		"交易对方", "对方账户名称", "对方账号与户名", "对方户名", "商户名称/城市", "商户名称", "商户", "merchant",
-		"交易描述", "交易场所", "交易摘要", "业务摘要", "摘要", "描述",
+		"交易描述", "交易场所", "交易摘要", "业务摘要", "摘要", "描述", "description",
 	)
 	m.Direction = pickHeaderCol(cols, used, nil,
 		"收/支", "借/贷", "借贷标志", "方向", "direction", "交易类型", "类型",
@@ -308,7 +539,7 @@ func inferMappingFromHeaders(cols []string) ImportMapping {
 	)
 	m.Note = pickHeaderCol(cols, used, nil,
 		"商品说明", "商品", "交易地点/附言", "附言", "备注", "说明",
-		"交易渠道/场所", "交易场所", "交易摘要", "业务摘要", "摘要", "note",
+		"交易渠道/场所", "交易场所", "交易摘要", "业务摘要", "摘要", "description", "note",
 	)
 	return m
 }
