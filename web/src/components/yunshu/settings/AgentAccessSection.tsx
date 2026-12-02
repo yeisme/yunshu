@@ -1023,7 +1023,7 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
 
       {/* Owner 主密码二次确认弹窗 */}
       <Dialog open={confirmAction != null} onOpenChange={(open) => { if (!open) closeConfirm(); }}>
-        <DialogContent className="sm:max-w-md" data-testid="agent-passphrase-confirm-dialog">
+        <DialogContent size="md" data-testid="agent-passphrase-confirm-dialog">
           <DialogHeader>
             <DialogTitle className="flex items-center gap-2 text-base font-semibold">
               {confirmAction?.destructive ? (

@@ -389,7 +389,8 @@ export function AgentKeyDialog({
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent
-        className="max-h-[88vh] overflow-y-auto sm:max-w-2xl"
+        size="lg"
+        className="max-h-[88vh] overflow-y-auto"
         data-testid="agent-key-dialog"
       >
         {issued ? (

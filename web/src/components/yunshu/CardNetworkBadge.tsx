@@ -40,6 +40,7 @@ export function CardNetworkBadge({
           <span
             key={badge.key}
             title={badge.label}
+            data-brand-registered="true"
             className={cn(
               "inline-flex items-center gap-1 rounded-[5px] ring-1 ring-inset",
               isCard
@@ -58,6 +59,7 @@ export function CardNetworkBadge({
               <path d={badge.icon.path} />
             </svg>
             <span
+              data-brand-registered="true"
               className={cn(
                 "leading-none whitespace-nowrap",
                 isCard ? "text-[11px] font-semibold tracking-tight" : "text-[11px]",
