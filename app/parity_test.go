@@ -190,7 +190,7 @@ func TestNativeWebTodayParity(t *testing.T) {
 		// A data-level error is returned by both real bindings after opening the
 		// same SQLite file; a corrupt file would exit before Web binds anything.
 		path := filepath.Join(root, "mixed.csv")
-		if err := os.WriteFile(path, []byte("date,merchant,amount,currency,status\n2026-11-19,foreign,1.00,USD,confirmed\n"), 0600); err != nil {
+		if err := os.WriteFile(path, []byte("date,merchant,amount,currency,status\n2026-11-19,foreign,1.00,CHF,confirmed\n"), 0600); err != nil {
 			t.Fatal(err)
 		}
 		preview, err := local.previewCSVFile(path)

@@ -194,4 +194,14 @@ func TestDatasetEffectiveCNYMinorSettledVsUnsettled(t *testing.T) {
 	if mixedToday.State != model.StateError || mixedToday.Error == nil || mixedToday.Error.Code != model.CodeCurrencyMixed {
 		t.Fatalf("unsettled foreign ContractToday = %+v, want YUNSHU_CURRENCY_MIXED", mixedToday)
 	}
+
+	// Configuring USD fallback rate (720/100) converts the $15.00 unsettled entry to ¥108.00 (10800),
+	// while settled USD still keeps its exact settlement amount (71824): 10000 + 71824 + 10800 = 92624.
+	dsMixed.SetFXFallbackRates(map[string]model.FXRateRational{
+		"USD": {RateNum: 720, RateDen: 100},
+	})
+	fallbackToday := dsMixed.ContractToday()
+	if fallbackToday.State != model.StateComplete || fallbackToday.Data == nil || fallbackToday.Data.Mtd.TotalMinor == nil || *fallbackToday.Data.Mtd.TotalMinor != 92624 {
+		t.Fatalf("fallback ContractToday = %+v, want 92624", fallbackToday)
+	}
 }

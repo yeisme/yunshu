@@ -61,6 +61,7 @@ func (a *App) BuildLiveShockService(ctx context.Context) (*planning.Service, err
 	var obsIncomeMinor, obsExpenseMinor int64
 	var obsIncomeMonths, obsExpenseMonths int
 	fxCache := make(map[string]*model.FXRateSnapshot)
+	defaultFXCache := make(map[string]*model.FXDefaultRate)
 
 	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -107,6 +108,13 @@ func (a *App) BuildLiveShockService(ctx context.Context) (*planning.Service, err
 				return err
 			}
 			fxCache[pair[0]+"->"+pair[1]] = snap
+			if snap == nil && pair[1] == "CNY" {
+				def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, pair[0])
+				if err != nil {
+					return err
+				}
+				defaultFXCache[pair[0]] = def
+			}
 		}
 		return nil
 	})
@@ -114,7 +122,7 @@ func (a *App) BuildLiveShockService(ctx context.Context) (*planning.Service, err
 		return nil, MapError(err)
 	}
 
-	convertFX := buildFXConverter(fxCache)
+	convertFX := buildFXConverterWithDefaults(fxCache, defaultFXCache)
 	profile, baselineCurrency := buildPlanningProfile(
 		manualBaseline, hasManualBaseline, obsIncomeMinor, obsExpenseMinor, obsIncomeMonths, obsExpenseMonths, liabRows, convertFX,
 	)
@@ -147,47 +155,37 @@ func (a *App) BuildLiveShockService(ctx context.Context) (*planning.Service, err
 	}
 
 	normalizedEntries := make([]model.LedgerEntry, 0, len(lookbackEntries))
-	fxOnlyMonths := map[string]struct{}{}
-	var fxOnlyNetExpense int64
+	var fxDefaultEntries int
 	var fxMissingEntries int
 
 	for _, e := range lookbackEntries {
 		cnyAmt, ok := model.EffectiveMinorIn("CNY", e.Currency, e.AmountMinor, e.SettlementCurrency, e.SettlementAmountMinor)
-		usedFXSnapshot := false
 		if !ok {
-			cnyAmt, ok = convertFX(e.AmountMinor, e.Currency, "CNY")
-			usedFXSnapshot = ok
+			if snap := fxCache[e.Currency+"->CNY"]; snap != nil {
+				if conv, err := model.ConvertMinor(e.AmountMinor, e.Currency, "CNY", snap.RateNum, snap.RateDen); err == nil {
+					cnyAmt, ok = conv, true
+				}
+			} else if def := defaultFXCache[e.Currency]; def != nil {
+				if conv, err := model.ConvertMinor(e.AmountMinor, e.Currency, "CNY", def.RateNum, def.RateDen); err == nil {
+					cnyAmt, ok = conv, true
+					fxDefaultEntries++
+				}
+			}
 		}
 		if !ok {
 			fxMissingEntries++
 			continue
-		}
-		if usedFXSnapshot {
-			if len(e.BusinessDate) >= 7 {
-				fxOnlyMonths[e.BusinessDate[:7]] = struct{}{}
-			}
-			switch e.Direction {
-			case "expense":
-				fxOnlyNetExpense += cnyAmt
-			case "refund":
-				fxOnlyNetExpense -= cnyAmt
-			}
 		}
 		normalized := e
 		normalized.Currency = "CNY"
 		normalized.AmountMinor = cnyAmt
 		normalizedEntries = append(normalizedEntries, normalized)
 	}
+	if fxDefaultEntries > 0 {
+		addWarning(fmt.Sprintf("含 %d 笔外币消费按预设固定汇率折算", fxDefaultEntries))
+	}
 	if fxMissingEntries > 0 {
 		addWarning(fmt.Sprintf("近 6 个月有 %d 笔非人民币支出缺少汇率快照或人民币结算金额，未计入分类月均支出", fxMissingEntries))
-	}
-
-	if !hasManualBaseline && len(fxOnlyMonths) > 0 && fxOnlyNetExpense > 0 {
-		denom := max(obsExpenseMonths, len(fxOnlyMonths))
-		profile.ExpenseMinor += max(int64(0), fxOnlyNetExpense/int64(denom))
-		if obsExpenseMonths == 0 {
-			profile.ExpenseBasis = fmt.Sprintf("近 %d 个月已确认净支出均值（含汇率折算）", len(fxOnlyMonths))
-		}
 	}
 
 	var liquidMinor int64

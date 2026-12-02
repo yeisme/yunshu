@@ -139,6 +139,57 @@ func (s *Service) RecordFXSnapshot(req app.FXSnapshotWriteRequest) (app.FXSnapsh
 	return Command(s, (*app.App).RecordFXSnapshot, req)
 }
 
+func demoDefaultFXRates(asOf time.Time) []model.FXDefaultRate {
+	ts := asOf.In(model.Shanghai).Format(time.RFC3339)
+	return []model.FXDefaultRate{
+		{BaseCurrency: "AUD", QuoteCurrency: "CNY", RateNum: 470, RateDen: 100, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "CAD", QuoteCurrency: "CNY", RateNum: 520, RateDen: 100, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "EUR", QuoteCurrency: "CNY", RateNum: 780, RateDen: 100, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "GBP", QuoteCurrency: "CNY", RateNum: 910, RateDen: 100, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "HKD", QuoteCurrency: "CNY", RateNum: 92, RateDen: 100, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "JPY", QuoteCurrency: "CNY", RateNum: 48, RateDen: 1000, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "SGD", QuoteCurrency: "CNY", RateNum: 535, RateDen: 100, Enabled: true, UpdatedAt: ts},
+		{BaseCurrency: "USD", QuoteCurrency: "CNY", RateNum: 720, RateDen: 100, Enabled: true, UpdatedAt: ts},
+	}
+}
+
+// ListDefaultFXRates returns all configurable default fixed FX rates to CNY.
+func (s *Service) ListDefaultFXRates() ([]model.FXDefaultRate, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return demoDefaultFXRates(s.now()), nil
+	}
+	a, err := s.ReadApp()
+	if err != nil {
+		return []model.FXDefaultRate{}, err
+	}
+	return a.ListDefaultFXRates(context.Background())
+}
+
+// UpsertDefaultFXRate creates or updates a default fixed FX rate to CNY in the real dataset.
+func (s *Service) UpsertDefaultFXRate(req app.FXDefaultRateUpsertRequest) (model.FXDefaultRate, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return model.FXDefaultRate{}, app.NewError(app.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再修改预设固定汇率")
+	}
+	if strings.TrimSpace(req.Entrypoint) == "" {
+		req.Entrypoint = "desktop"
+	}
+	if strings.TrimSpace(req.ActorType) == "" {
+		req.ActorType = "user"
+	}
+	if strings.TrimSpace(req.ActorID) == "" {
+		req.ActorID = "desktop-user"
+	}
+	return Command(s, (*app.App).UpsertDefaultFXRate, req)
+}
+
+// SetDefaultFXRateEnabled toggles an existing default fixed FX rate in the real dataset.
+func (s *Service) SetDefaultFXRateEnabled(baseCurrency string, enabled bool) (model.FXDefaultRate, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return model.FXDefaultRate{}, app.NewError(app.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再修改预设固定汇率")
+	}
+	return CommandOn(s, (*app.App).SetDefaultFXRateEnabled, baseCurrency, enabled)
+}
+
 // ConvertCurrentMonth converts confirmed expense and refund entries in the
 // active dataset using the injected desktop clock as both query and conversion cutoff.
 func (s *Service) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[model.FXConversionReport], error) {
@@ -232,6 +283,7 @@ func (s *Service) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[
 		AsOf:              asOf.Format(time.RFC3339Nano),
 		ConversionAsOf:    asOf.Format(time.RFC3339Nano),
 		ReportingCurrency: reportingCurrency,
+		UseDefaultRates:   true,
 		Items:             items,
 	})
 	if err != nil {

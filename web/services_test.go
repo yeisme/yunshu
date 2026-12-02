@@ -139,7 +139,7 @@ func TestRealGoalsPlannerEndToEndAndNegativeCases(t *testing.T) {
 		t.Fatalf("negative expense SavePlanningBaseline err = %v", err)
 	}
 
-	// 3. Goal + linked USD asset without FX sets fx_missing=true.
+	// 3. Goal + linked USD asset uses default fixed USD=7.20 when enabled, and sets fx_missing=true when disabled.
 	target := int64(1500000)
 	g, err := (Goals{}).CreateGoal(app.GoalWriteRequest{
 		IdempotencyKey:    "web-real-goal-1",
@@ -159,6 +159,13 @@ func TestRealGoalsPlannerEndToEndAndNegativeCases(t *testing.T) {
 		GoalID:           &g.GoalID,
 	}); err != nil {
 		t.Fatalf("BalanceSheet.CreateAsset USD: %v", err)
+	}
+	defaultFX, err := (Planner{}).Goals()
+	if err != nil || len(defaultFX.Goals) != 1 || defaultFX.Goals[0].FXMissing || defaultFX.Goals[0].Progress.SavedMinor != 360000 {
+		t.Fatalf("expected default USD=7.20 SavedMinor=360000 FXMissing=false, got %+v err=%v", defaultFX, err)
+	}
+	if _, err := (FX{}).SetDefaultRateEnabled("USD", false); err != nil {
+		t.Fatalf("FX.SetDefaultRateEnabled(USD, false): %v", err)
 	}
 	missingFX, err := (Planner{}).Goals()
 	if err != nil || len(missingFX.Goals) != 1 || !missingFX.Goals[0].FXMissing {

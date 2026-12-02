@@ -162,6 +162,22 @@ type FXConversionInput struct {
 	BusinessDate string `json:"business_date,omitempty"`
 }
 
+// FXDefaultRate is a configurable default fixed exchange rate to CNY (schema v16).
+type FXDefaultRate struct {
+	BaseCurrency  string `json:"base_currency"`
+	QuoteCurrency string `json:"quote_currency"`
+	RateNum       int64  `json:"rate_num"`
+	RateDen       int64  `json:"rate_den"`
+	Enabled       bool   `json:"enabled"`
+	UpdatedAt     string `json:"updated_at"`
+}
+
+// FXRateRational is an exact integer ratio (RateNum / RateDen) for currency conversion.
+type FXRateRational struct {
+	RateNum int64 `json:"rate_num"`
+	RateDen int64 `json:"rate_den"`
+}
+
 // FXConversionItem holds either a converted integer minor amount or nil with
 // diagnostic warning when a snapshot is missing or stale.
 type FXConversionItem struct {
@@ -174,6 +190,7 @@ type FXConversionItem struct {
 	RateRef        *string `json:"rate_ref,omitempty"`
 	Warning        *string `json:"warning,omitempty"`
 	Converted      bool    `json:"converted"`
+	IsDefault      bool    `json:"is_default,omitempty"`
 }
 
 // FXConversionReport summarizes explicit reporting-currency conversion status.
@@ -194,6 +211,7 @@ type FXConversionReport struct {
 type FXDateRateResult struct {
 	Found        bool            `json:"found"`
 	Stale        bool            `json:"stale"`
+	IsDefault    bool            `json:"is_default,omitempty"`
 	Warning      *string         `json:"warning,omitempty"`
 	BusinessDate string          `json:"business_date"`
 	Snapshot     *FXRateSnapshot `json:"snapshot,omitempty"`

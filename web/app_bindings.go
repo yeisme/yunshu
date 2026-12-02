@@ -376,6 +376,24 @@ func (FX) ConvertCurrentMonth(reportingCurrency string) (model.Envelope[model.FX
 	return shared.ConvertCurrentMonth(reportingCurrency)
 }
 
+// ListDefaultRates lists all configurable default fixed FX rates to CNY.
+func (FX) ListDefaultRates() ([]model.FXDefaultRate, error) {
+	logCall("FX.ListDefaultRates")
+	return shared.ListDefaultFXRates()
+}
+
+// UpsertDefaultRate creates or updates a default fixed FX rate to CNY in the real dataset.
+func (FX) UpsertDefaultRate(req app.FXDefaultRateUpsertRequest) (model.FXDefaultRate, error) {
+	logCall("FX.UpsertDefaultRate")
+	return shared.UpsertDefaultFXRate(req)
+}
+
+// SetDefaultRateEnabled toggles an existing default fixed FX rate in the real dataset.
+func (FX) SetDefaultRateEnabled(baseCurrency string, enabled bool) (model.FXDefaultRate, error) {
+	logCall("FX.SetDefaultRateEnabled")
+	return shared.SetDefaultFXRateEnabled(baseCurrency, enabled)
+}
+
 // ---- Evidence Vault & Entity Memo bindings (v12 / v0.3.0 Phase B) ----
 
 // Attachments exposes content-addressed attachment vault and structured entity memo bindings.
