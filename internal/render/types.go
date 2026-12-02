@@ -2,7 +2,7 @@ package render
 
 import "errors"
 
-// RenderView identifies one of the 7 built-in Editorial Studio financial chart views.
+// RenderView identifies one of the 8 built-in Editorial Studio financial chart views.
 type RenderView string
 
 const (
@@ -13,6 +13,7 @@ const (
 	ViewShockRunway           RenderView = "shock_runway"
 	ViewGoalsProgress         RenderView = "goals_progress"
 	ViewSubscriptionsCalendar RenderView = "subscriptions_calendar"
+	ViewVenturesOverview      RenderView = "ventures_overview"
 )
 
 const (
@@ -48,7 +49,7 @@ type ViewSpec struct {
 	SupportsAccountFilter bool       `json:"supports_account_filter"`
 }
 
-// ListViews returns metadata for all 7 built-in financial views in canonical order.
+// ListViews returns metadata for all 8 built-in financial views in canonical order.
 func ListViews() []ViewSpec {
 	return []ViewSpec{
 		{
@@ -113,6 +114,15 @@ func ListViews() []ViewSpec {
 			SupportsPeriod:        false,
 			SupportsMonths:        false,
 			SupportsAccountFilter: true,
+		},
+		{
+			View:                  ViewVenturesOverview,
+			Title:                 "事业收入与经营总览",
+			Subtitle:              "Ventures Revenue, Monthly Trend & Net Ranking",
+			Description:           "全部事业总收入/本月事业收入/累计净收益 KPI + 近 N 月事业收入柱状图 + 各事业累计收入与净收益排行",
+			SupportsPeriod:        true,
+			SupportsMonths:        true,
+			SupportsAccountFilter: false,
 		},
 	}
 }

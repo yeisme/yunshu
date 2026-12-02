@@ -14,6 +14,7 @@ import (
 	"yunshu/internal/app"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
+	"yunshu/internal/store"
 )
 
 // Option configures a render Service.
@@ -28,9 +29,19 @@ func WithClock(clock func() time.Time) Option {
 	}
 }
 
+// WithStore provides the underlying SQLite store for direct read-only planning queries (e.g. ventures_overview).
+func WithStore(st *store.Store) Option {
+	return func(s *Service) {
+		if st != nil {
+			s.store = st
+		}
+	}
+}
+
 // Service renders read-only Editorial Studio financial charts directly from *app.App.
 type Service struct {
 	app   *app.App
+	store *store.Store
 	clock func() time.Time
 }
 
@@ -63,7 +74,7 @@ func (s *Service) now(ctx context.Context) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: clock is required (pass render.WithClock or configure app clock)", ErrInvalidRenderRequest)
 }
 
-// Render builds and renders one of the 7 financial views as SVG or @2x PNG.
+// Render builds and renders one of the 8 financial views as SVG or @2x PNG.
 func (s *Service) Render(ctx context.Context, req RenderRequest) (RenderResult, error) {
 	if s == nil || s.app == nil {
 		return RenderResult{}, fmt.Errorf("%w: app service is nil", ErrInvalidRenderRequest)
@@ -150,6 +161,15 @@ func (s *Service) Render(ctx context.Context, req RenderRequest) (RenderResult, 
 			return RenderResult{}, err
 		}
 		svgBytes, height = renderSubscriptionsCalendarSVG(data, norm.Width, palette)
+		metrics, dataScope, warnings = sum, data.DataScope, data.Warnings
+
+	case ViewVenturesOverview:
+		title = "事业收入与经营总览"
+		data, sum, err := s.buildVenturesOverview(ctx, norm, asOfStr)
+		if err != nil {
+			return RenderResult{}, err
+		}
+		svgBytes, height = renderVenturesOverviewSVG(data, norm.Width, palette)
 		metrics, dataScope, warnings = sum, data.DataScope, data.Warnings
 
 	default:
@@ -1328,5 +1348,226 @@ func assetClassLabel(cls string) string {
 		return "自用资产"
 	default:
 		return cls
+	}
+}
+
+func (s *Service) buildVenturesOverview(ctx context.Context, req RenderRequest, asOfStr string) (venturesOverviewData, map[string]any, error) {
+	monthFrom, monthTo, endMonthStart, err := periodBounds(req.Period)
+	if err != nil {
+		return venturesOverviewData{}, nil, err
+	}
+
+	currency := "CNY"
+	emptyResult := func(warnings []string) (venturesOverviewData, map[string]any) {
+		dataScope := fmt.Sprintf("view=ventures_overview; period=%s; months=%d; ventures=0; currency=%s%s", req.Period, req.Months, currency, scopeSuffix(nil, req.RedactSensitive))
+		data := venturesOverviewData{
+			Period:    req.Period,
+			Currency:  currency,
+			AsOf:      asOfStr,
+			DataScope: dataScope,
+			Warnings:  warnings,
+			Months:    req.Months,
+			HasData:   false,
+		}
+		metrics := map[string]any{
+			"period":                 req.Period,
+			"months":                 req.Months,
+			"currency":               currency,
+			"venture_count":          0,
+			"active_count":           0,
+			"paid_back_count":        0,
+			"lifetime_revenue_minor": int64(0),
+			"lifetime_cost_minor":    int64(0),
+			"lifetime_net_minor":     int64(0),
+			"month_revenue_minor":    int64(0),
+			"month_cost_minor":       int64(0),
+			"month_net_minor":        int64(0),
+		}
+		return data, metrics
+	}
+
+	if s.store == nil {
+		listed, err := s.app.ListVentures(ctx, app.ListVenturesQuery{Status: "all", Limit: 200})
+		if err != nil {
+			return venturesOverviewData{}, nil, err
+		}
+		if len(listed.Items) == 0 {
+			data, metrics := emptyResult(nil)
+			return data, metrics, nil
+		}
+		return venturesOverviewData{}, nil, fmt.Errorf("%w: store is required for ventures_overview (pass render.WithStore)", ErrInvalidRenderRequest)
+	}
+
+	vs := planning.NewVentureService(s.store)
+	ventures, err := vs.ListVentures()
+	if err != nil {
+		return venturesOverviewData{}, nil, err
+	}
+	if len(ventures) == 0 {
+		data, metrics := emptyResult(nil)
+		return data, metrics, nil
+	}
+
+	lifetimeFrom := monthFrom
+	activeCount := 0
+	for _, v := range ventures {
+		if v.StartedOn != "" && v.StartedOn < lifetimeFrom {
+			lifetimeFrom = v.StartedOn
+		}
+		if v.Status == "active" {
+			activeCount++
+		}
+	}
+	if lifetimeFrom > monthTo {
+		lifetimeFrom = monthTo
+	}
+
+	lifetimeSummary, err := vs.VenturePnLAll(lifetimeFrom, monthTo)
+	if err != nil {
+		return venturesOverviewData{}, nil, err
+	}
+	monthSummary, err := vs.VenturePnLAll(monthFrom, monthTo)
+	if err != nil {
+		return venturesOverviewData{}, nil, err
+	}
+	if lifetimeSummary.Currency != "" {
+		currency = lifetimeSummary.Currency
+	}
+
+	firstMonthStart := endMonthStart.AddDate(0, -(req.Months - 1), 0)
+	monthlySeries := make([]ventureMonthBar, req.Months)
+	monthIndex := make(map[string]int, req.Months)
+	for i := 0; i < req.Months; i++ {
+		mk := firstMonthStart.AddDate(0, i, 0).Format("2006-01")
+		monthlySeries[i] = ventureMonthBar{Month: mk}
+		monthIndex[mk] = i
+	}
+
+	for _, v := range ventures {
+		pts, err := vs.VentureMonthlyPnL(v.VentureID, req.Months, req.Period)
+		if err != nil {
+			return venturesOverviewData{}, nil, err
+		}
+		for _, pt := range pts {
+			if idx, ok := monthIndex[pt.Month]; ok {
+				monthlySeries[idx].RevenueMinor += pt.RevenueMinor
+				monthlySeries[idx].CostMinor += pt.CostMinor
+				monthlySeries[idx].NetMinor += pt.NetMinor
+			}
+		}
+	}
+
+	// Sort ventures by lifetime RevenueMinor desc, NetMinor desc, Name asc.
+	sortedItems := append([]planning.VenturePnL(nil), lifetimeSummary.Items...)
+	sort.Slice(sortedItems, func(i, j int) bool {
+		if sortedItems[i].RevenueMinor != sortedItems[j].RevenueMinor {
+			return sortedItems[i].RevenueMinor > sortedItems[j].RevenueMinor
+		}
+		if sortedItems[i].NetMinor != sortedItems[j].NetMinor {
+			return sortedItems[i].NetMinor > sortedItems[j].NetMinor
+		}
+		return sortedItems[i].VentureName < sortedItems[j].VentureName
+	})
+
+	var maxRevMinor int64
+	for _, item := range sortedItems {
+		if item.RevenueMinor > maxRevMinor {
+			maxRevMinor = item.RevenueMinor
+		}
+	}
+
+	rows := make([]ventureRankRow, 0, len(sortedItems))
+	for idx, item := range sortedItems {
+		name := item.VentureName
+		if req.RedactSensitive {
+			name = fmt.Sprintf("事业 #%d", idx+1)
+		}
+		var barRatio float64
+		if maxRevMinor > 0 && item.RevenueMinor > 0 {
+			barRatio = float64(item.RevenueMinor) / float64(maxRevMinor)
+		}
+		rows = append(rows, ventureRankRow{
+			Name:               name,
+			Kind:               item.Kind,
+			KindLabel:          ventureKindLabel(item.Kind),
+			Status:             item.Status,
+			StatusLabel:        ventureStatusLabel(item.Status),
+			RevenueMinor:       item.RevenueMinor,
+			CostMinor:          item.CostMinor,
+			NetMinor:           item.NetMinor,
+			PaybackBp:          item.PaybackBp,
+			RevenueTargetMinor: item.RevenueTargetMinor,
+			TargetProgressBp:   item.TargetProgressBp,
+			BarRatio:           barRatio,
+		})
+	}
+
+	var warnings []string
+	if len(rows) > 8 {
+		warnings = append(warnings, fmt.Sprintf("共 %d 项事业，排行仅展示前 8 项", len(rows)))
+	}
+
+	dataScope := fmt.Sprintf("view=ventures_overview; period=%s; months=%d; ventures=%d; currency=%s%s",
+		req.Period, req.Months, len(ventures), currency, scopeSuffix(nil, req.RedactSensitive))
+	data := venturesOverviewData{
+		Period:               req.Period,
+		Currency:             currency,
+		AsOf:                 asOfStr,
+		DataScope:            dataScope,
+		Warnings:             warnings,
+		Months:               req.Months,
+		HasData:              true,
+		VentureCount:         len(ventures),
+		ActiveCount:          activeCount,
+		PaidBackCount:        lifetimeSummary.PaidBackCount,
+		LifetimeRevenueMinor: lifetimeSummary.TotalRevenue,
+		LifetimeCostMinor:    lifetimeSummary.TotalCost,
+		LifetimeNetMinor:     lifetimeSummary.TotalNet,
+		MonthRevenueMinor:    monthSummary.TotalRevenue,
+		MonthCostMinor:       monthSummary.TotalCost,
+		MonthNetMinor:        monthSummary.TotalNet,
+		MonthlySeries:        monthlySeries,
+		Ventures:             rows,
+	}
+	metrics := map[string]any{
+		"period":                 req.Period,
+		"months":                 req.Months,
+		"currency":               currency,
+		"venture_count":          len(ventures),
+		"active_count":           activeCount,
+		"paid_back_count":        lifetimeSummary.PaidBackCount,
+		"lifetime_revenue_minor": lifetimeSummary.TotalRevenue,
+		"lifetime_cost_minor":    lifetimeSummary.TotalCost,
+		"lifetime_net_minor":     lifetimeSummary.TotalNet,
+		"month_revenue_minor":    monthSummary.TotalRevenue,
+		"month_cost_minor":       monthSummary.TotalCost,
+		"month_net_minor":        monthSummary.TotalNet,
+	}
+	return data, metrics, nil
+}
+
+func ventureKindLabel(kind string) string {
+	switch kind {
+	case "content":
+		return "内容创作"
+	case "service":
+		return "专业服务"
+	case "product":
+		return "独立产品"
+	default:
+		return "其他事业"
+	}
+}
+
+func ventureStatusLabel(status string) string {
+	switch status {
+	case "active":
+		return "进行中"
+	case "paused":
+		return "已暂停"
+	case "ended":
+		return "已结束"
+	default:
+		return status
 	}
 }
