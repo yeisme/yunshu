@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/model"
@@ -455,4 +456,51 @@ func (Appearance) Upsert(req app.EntityAppearanceUpsertRequest) (app.EntityAppea
 func (Appearance) CacheIconURL(req app.CacheIconURLRequest) (app.CacheIconURLResult, error) {
 	logCall("Appearance.CacheIconURL")
 	return shared.CacheIconURL(req)
+}
+
+// ---- Encrypted Agent Auth & Key Governance bindings (v0.7.0) ----
+
+// AgentAuth exposes encrypted agent vault governance, fine-grained MCP/CLI keys, and Kill Switch controls.
+type AgentAuth struct{}
+
+// Status returns read-only status of the encrypted agent vault, global policy, and active keys (never plaintext).
+func (AgentAuth) Status() (agentauth.VaultStatus, error) {
+	logCall("AgentAuth.Status")
+	return shared.AgentAuthStatus()
+}
+
+// InitializeVault initializes the Argon2id + AES-256-GCM encrypted agent vault with an owner passphrase.
+func (AgentAuth) InitializeVault(req desktop.InitializeAgentVaultRequest) (agentauth.VaultStatus, error) {
+	logCall("AgentAuth.InitializeVault")
+	return shared.InitializeAgentVault(req)
+}
+
+// UpdatePolicy updates require_mcp_key, require_cli_key, and global kill_switch under owner passphrase.
+func (AgentAuth) UpdatePolicy(req desktop.UpdateAgentPolicyRequest) (agentauth.AgentAccessPolicy, error) {
+	logCall("AgentAuth.UpdatePolicy")
+	return shared.UpdateAgentPolicy(req)
+}
+
+// CreateKey issues a new fine-grained MCP/CLI key and returns the plaintext once.
+func (AgentAuth) CreateKey(req desktop.CreateAgentKeyRequest) (agentauth.IssuedKeyResult, error) {
+	logCall("AgentAuth.CreateKey")
+	return shared.CreateAgentKey(req)
+}
+
+// SetKeyEnabled pauses or resumes an issued agent key.
+func (AgentAuth) SetKeyEnabled(req desktop.SetAgentKeyEnabledRequest) (agentauth.AgentKeySummary, error) {
+	logCall("AgentAuth.SetKeyEnabled")
+	return shared.SetAgentKeyEnabled(req)
+}
+
+// RotateKey rotates an issued agent key and returns the new plaintext once.
+func (AgentAuth) RotateKey(req desktop.RotateAgentKeyRequest) (agentauth.IssuedKeyResult, error) {
+	logCall("AgentAuth.RotateKey")
+	return shared.RotateAgentKey(req)
+}
+
+// RevokeKey permanently revokes an issued agent key.
+func (AgentAuth) RevokeKey(req desktop.RevokeAgentKeyRequest) (agentauth.AgentKeySummary, error) {
+	logCall("AgentAuth.RevokeKey")
+	return shared.RevokeAgentKey(req)
 }

@@ -72,6 +72,8 @@ func main() {
 	mygo.Bind(Reimbursements{})
 	mygo.Bind(FX{})
 	mygo.Bind(Attachments{})
+	mygo.Bind(Appearance{})
+	mygo.Bind(AgentAuth{})
 	if envelopeBindingEnabled() {
 		mygo.BindAs("LedgerEnvelope", envelopeLedger{})
 		mygo.BindAs("PlannerEnvelope", envelopePlanner{})
