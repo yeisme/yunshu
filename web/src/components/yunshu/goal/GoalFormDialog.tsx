@@ -53,6 +53,15 @@ import {
   type GoalStatusValue,
 } from "./goal-service";
 import { GoalVisionFormField } from "./GoalVisionCover";
+import { EntityIconPicker } from "@/components/yunshu/EntityIconPicker";
+import {
+  appearanceToDraft,
+  DEFAULT_APPEARANCE_DRAFT,
+  getAppearance,
+  getCachedAppearance,
+  upsertAppearance,
+  type AppearanceDraft,
+} from "@/lib/appearance-service";
 import {
   isEmptyGoalVision,
   loadGoalVision,
@@ -172,6 +181,8 @@ export function GoalFormDialog({
   const [busy, setBusy] = useState(false);
   const [draftVision, setDraftVision] = useState<GoalVision>({});
   const [baselineVision, setBaselineVision] = useState<GoalVision>({});
+  const [appearance, setAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
+  const [baselineAppearance, setBaselineAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
   const [baseline, setBaseline] = useState<FormBaseline>({
     name: "",
     amountInput: "",
@@ -232,6 +243,17 @@ export function GoalFormDialog({
           info?.dataset === "real" ? readCachedRealGoalVision(goal.goal_id) : loadGoalVision(info?.dataset, goal.goal_id);
         setDraftVision(loadedVision);
         setBaselineVision(loadedVision);
+        const cachedApp = appearanceToDraft(getCachedAppearance("goal", goal.goal_id));
+        setAppearance(cachedApp);
+        setBaselineAppearance(cachedApp);
+        void getAppearance("goal", goal.goal_id)
+          .then((loaded) => {
+            if (!loaded) return;
+            const draft = appearanceToDraft(loaded);
+            setAppearance(draft);
+            setBaselineAppearance(draft);
+          })
+          .catch(() => {});
         if (info?.dataset === "real") {
           let active = true;
           void rehydrateRealGoalVision(goal.goal_id).then((hydrated) => {
@@ -268,6 +290,8 @@ export function GoalFormDialog({
         setBaseline(snap);
         setDraftVision({});
         setBaselineVision({});
+        setAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
+        setBaselineAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
       }
       setTimeout(() => nameInputRef.current?.focus(), 40);
     }
@@ -289,6 +313,11 @@ export function GoalFormDialog({
     normalizedDraftVision.customCoverDataUrl !== normalizedBaseVision.customCoverDataUrl ||
     normalizedDraftVision.motto !== normalizedBaseVision.motto;
 
+  const appearanceDirty =
+    appearance.icon_mode !== baselineAppearance.icon_mode ||
+    appearance.icon_value !== baselineAppearance.icon_value ||
+    appearance.card_style !== baselineAppearance.card_style;
+
   const isDirty =
     name !== baseline.name ||
     amountInput !== baseline.amountInput ||
@@ -299,7 +328,8 @@ export function GoalFormDialog({
     priorityInput !== baseline.priorityInput ||
     status !== baseline.status ||
     reason !== baseline.reason ||
-    visionDirty;
+    visionDirty ||
+    appearanceDirty;
 
   const diffs = useMemo<DiffRow[]>(() => {
     if (!isEdit || !goal) return [];
@@ -402,7 +432,7 @@ export function GoalFormDialog({
       errors.currency = "请选择有效的 3 位币种代码";
     }
 
-    if (isEdit && goal && diffs.length === 0 && !visionDirty && Object.keys(errors).length === 0) {
+    if (isEdit && goal && diffs.length === 0 && !visionDirty && !appearanceDirty && Object.keys(errors).length === 0) {
       errors.general = "尚未修改任何字段，请调整至少一项后再保存";
     }
 
@@ -458,6 +488,15 @@ export function GoalFormDialog({
         if (!isEmptyGoalVision(normalizedDraftVision)) {
           await persistGoalVision(info?.dataset, res.goal.goal_id, normalizedDraftVision);
         }
+        if (appearance.icon_mode !== "auto" || appearance.icon_value) {
+          await upsertAppearance({
+            entity_type: "goal",
+            entity_id: res.goal.goal_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
+        }
         const amtLabel = res.goal.target_amount_minor != null ? money(res.goal.target_amount_minor, res.goal.currency) : "金额未知（—）";
         onSuccess(
           res,
@@ -465,9 +504,20 @@ export function GoalFormDialog({
         );
         onClose();
       } else if (goal) {
-        if (diffs.length === 0 && visionDirty) {
-          await persistGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
-          onVisionUpdated?.(`已更新目标「${goal.name}」的愿景封面与宣言`);
+        if (diffs.length === 0 && (visionDirty || appearanceDirty)) {
+          if (visionDirty) {
+            await persistGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
+          }
+          if (appearanceDirty) {
+            await upsertAppearance({
+              entity_type: "goal",
+              entity_id: goal.goal_id,
+              icon_mode: appearance.icon_mode,
+              icon_value: appearance.icon_value,
+              card_style: appearance.card_style,
+            });
+          }
+          onVisionUpdated?.(`已更新目标「${goal.name}」的愿景封面与图标外观`);
           onClose();
           return;
         }
@@ -499,6 +549,15 @@ export function GoalFormDialog({
         });
         if (visionDirty) {
           await persistGoalVision(info?.dataset, goal.goal_id, normalizedDraftVision);
+        }
+        if (appearanceDirty) {
+          await upsertAppearance({
+            entity_type: "goal",
+            entity_id: goal.goal_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
         }
         onSuccess(
           res,
@@ -893,6 +952,22 @@ export function GoalFormDialog({
               onChange={(next) => {
                 visionTouchedRef.current = true;
                 setDraftVision(next);
+                if (fieldErrors.general) {
+                  setFieldErrors((p) => ({ ...p, general: undefined }));
+                }
+              }}
+            />
+
+            <EntityIconPicker
+              entityType="goal"
+              entityId={goal?.goal_id}
+              value={appearance}
+              previewName={name}
+              fallbackIcon={Target}
+              collapsible
+              disabled={busy}
+              onChange={(next) => {
+                setAppearance(next);
                 if (fieldErrors.general) {
                   setFieldErrors((p) => ({ ...p, general: undefined }));
                 }
