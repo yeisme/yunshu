@@ -57,7 +57,7 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
       <input
         ref={inputRef}
         type="file"
-        accept=".csv,text/csv"
+        accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
         tabIndex={-1}
         aria-hidden="true"
         className="sr-only"
@@ -69,7 +69,7 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
         type="button"
         disabled={busy}
         data-testid="import-dropzone"
-        aria-label="拖入或点击选择 CSV 账单文件，按回车或空格键打开文件选择"
+        aria-label="拖入或点击选择 CSV 或微信 Excel (.xlsx) 账单文件，按回车或空格键打开文件选择"
         onClick={openPicker}
         onDragEnter={handleDragOver}
         onDragOver={handleDragOver}
@@ -93,16 +93,20 @@ export function ImportStepFile({ busy, onSelectFile, onUseSampleCsv }: ImportSte
 
         <div className="flex flex-col gap-1">
           <span className="text-sm font-semibold text-foreground">
-            {dragging ? "松开以读取 CSV 文件" : isMobile ? "点按选择 CSV 账单文件" : "拖入 CSV 账单文件，或按 Enter / 点击选择"}
+            {dragging
+              ? "松开以读取账单文件"
+              : isMobile
+                ? "点按选择 CSV 或 Excel 账单文件"
+                : "拖入 CSV 或微信 Excel (.xlsx) 账单，或按 Enter / 点击选择"}
           </span>
           <span className="num text-xs text-muted-foreground">
-            支持 UTF-8 / BOM 纯文本 .csv，单文件上限 {Math.round(MAX_CSV_BYTES / (1024 * 1024))} MiB
+            支持微信(.csv/.xlsx)、支付宝、招行/工行/建行/中行、Apple Card、Wise、Stripe；单文件上限 {Math.round(MAX_CSV_BYTES / (1024 * 1024))} MiB
           </span>
         </div>
 
         <span className="inline-flex h-8 items-center gap-1.5 rounded-md bg-primary px-3 text-xs font-medium text-primary-foreground max-md:h-10 max-md:px-4">
           <Upload className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          选择 CSV 文件
+          选择 CSV / Excel 文件
         </span>
       </button>
 

@@ -22,15 +22,21 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import {
+  detectCsvTemplateLocal,
   executeImportCommit,
   executeImportPreview,
+  fileToRawBase64,
   formatImporterError,
   guessImportMapping,
+  isSpreadsheetXlsxFile,
+  MAX_XLSX_BYTES,
   SAMPLE_IMPORT_CSV,
   summarizePreviewCounts,
   validateCsvFile,
   validateCsvText,
   validateMappingSelection,
+  validateXlsxFile,
+  type CsvFileValidation,
   type ParsedCsvTable,
 } from "@/lib/import-preview";
 import { ImportStepFile } from "@/components/yunshu/import/ImportStepFile";
@@ -57,8 +63,107 @@ export interface ImportWizardDialogProps {
   onGoToPending?: (result: ImportResult | null) => void;
 }
 
+export function mergeDetectedMapping(
+  headers: string[],
+  guessed: ImportMapping,
+  detected: CSVDetectionResult | null,
+): ImportMapping {
+  const nextMapping: ImportMapping = { ...guessed };
+  if (!detected || detected.template === "generic") {
+    return nextMapping;
+  }
+  const headerSet = new Set(headers);
+  const used = new Set<string>();
+  const fromDetected: Partial<ImportMapping> = {};
+  for (const [k, v] of Object.entries(detected.suggested_mapping)) {
+    if (typeof v === "string" && v && headerSet.has(v) && !used.has(v)) {
+      fromDetected[k as keyof ImportMapping] = v;
+      used.add(v);
+    }
+  }
+  for (const k of Object.keys(nextMapping) as Array<keyof ImportMapping>) {
+    if (fromDetected[k]) {
+      nextMapping[k] = fromDetected[k]!;
+    } else if (nextMapping[k] && used.has(nextMapping[k])) {
+      nextMapping[k] = "";
+    } else if (nextMapping[k]) {
+      used.add(nextMapping[k]);
+    }
+  }
+  return nextMapping;
+}
+
+export type SpreadsheetImportResolution =
+  | {
+      ok: true;
+      detection: CSVDetectionResult | null;
+      validation: Extract<CsvFileValidation, { ok: true }>;
+      mapping: ImportMapping;
+    }
+  | {
+      ok: false;
+      error: string;
+    };
+
+export async function resolveSpreadsheetImportInput(input: {
+  fileName: string;
+  fileSize: number;
+  rawText?: string;
+  spreadsheetBase64?: string;
+}): Promise<SpreadsheetImportResolution> {
+  const isXlsx = isSpreadsheetXlsxFile(input.fileName) || Boolean(input.spreadsheetBase64);
+  if (isXlsx) {
+    const xlsxCheck = validateXlsxFile({
+      name: input.fileName,
+      size: input.fileSize,
+    });
+    if (!xlsxCheck.ok) {
+      return { ok: false, error: xlsxCheck.error };
+    }
+    if (input.fileSize > MAX_XLSX_BYTES) {
+      return { ok: false, error: "文件超过 16 MiB 上限，请拆分后分批导入。" };
+    }
+    if (!input.spreadsheetBase64) {
+      return { ok: false, error: "未能读取 .xlsx 工作簿内容，请重新选择文件。" };
+    }
+    try {
+      const detected = await Importer.detectBase64Spreadsheet(
+        input.fileName,
+        input.spreadsheetBase64,
+      );
+      const check = validateCsvText(detected.cleaned_csv, input.fileName);
+      if (!check.ok) {
+        return { ok: false, error: check.error };
+      }
+      return {
+        ok: true,
+        detection: detected,
+        validation: check,
+        mapping: mergeDetectedMapping(check.table.headers, check.guessedMapping, detected),
+      };
+    } catch (e) {
+      return { ok: false, error: formatImporterError(e) };
+    }
+  }
+
+  const rawText = input.rawText ?? "";
+  const detected = await Importer.detectCSV(rawText).catch(() => detectCsvTemplateLocal(rawText));
+  const cleanedText = detected?.cleaned_csv || rawText;
+  const check = validateCsvText(cleanedText, input.fileName);
+  if (!check.ok) {
+    return { ok: false, error: check.error };
+  }
+  return {
+    ok: true,
+    detection: detected,
+    validation: check,
+    mapping: mergeDetectedMapping(check.table.headers, check.guessedMapping, detected),
+  };
+}
+
 /**
- * 四步 CSV 导入向导（选文件 → 列映射 → 预览 → 提交结果）：
+ * 四步账单导入向导（选文件 → 列映射 → 预览 → 提交结果）：
+ * - 支持 .csv（微信/支付宝/招行/工行/建行/中行/Apple Card/Wise/Stripe）及微信 .xlsx 工作簿
  * - 全程使用 Radix Dialog（聚焦管理、Esc 关闭、焦点回收）
  * - 全部导入账目强制进 pending，不会直接计入合计
  * - 失败行与重复跳过明细全程可见，绝不静默丢弃
@@ -110,7 +215,7 @@ export function ImportWizardDialog({
 
   useEffect(() => {
     if (!open) return;
-    setLiveMessage("已打开 CSV 导入向导，第 1 步：选择或拖放 CSV 文件");
+    setLiveMessage("已打开账单导入向导，第 1 步：选择或拖放 CSV / Excel (.xlsx) 文件");
   }, [open]);
 
   const handleClose = () => {
@@ -119,73 +224,90 @@ export function ImportWizardDialog({
     onClose();
   };
 
-  const applyValidationResult = useCallback(
-    (name: string, sizeBytes: number, res: Awaited<ReturnType<typeof validateCsvFile>>) => {
+  const applyResolution = useCallback(
+    (name: string, sizeBytes: number, res: SpreadsheetImportResolution) => {
       if (!res.ok) {
+        setDetection(null);
         setError(res.error);
         setLiveMessage(`文件校验未通过：${res.error}`);
         return;
       }
+      setDetection(res.detection);
       setError("");
       setFileName(name);
       setFileSizeBytes(sizeBytes);
-      setCsvText(res.text);
-      setTable(res.table);
-      setMapping(res.guessedMapping);
+      setCsvText(res.validation.text);
+      setTable(res.validation.table);
+      setMapping(res.mapping);
       setPreview(null);
       setPairSuggestions([]);
       setResult(null);
       setStep(2);
-      setLiveMessage(`已读取「${name}」，共 ${res.table.rows.length} 条数据行，进入第 2 步：列映射`);
+      setLiveMessage(
+        `已读取「${name}」，共 ${res.validation.table.rows.length} 条数据行，进入第 2 步：列映射`,
+      );
     },
     [],
   );
 
   const processCsvTextWithDetection = useCallback(
     async (name: string, sizeBytes: number, rawText: string) => {
-      const detected = await Importer.detectCSV(rawText).catch(() => null);
-      const cleanedText = detected?.cleaned_csv || rawText;
-      const check = validateCsvText(cleanedText, name);
-      if (!check.ok) {
-        setDetection(null);
-        applyValidationResult(name, sizeBytes, check);
-        return;
-      }
-      const nextMapping: ImportMapping = { ...check.guessedMapping };
-      if (detected && detected.template !== "generic") {
-        const headerSet = new Set(check.table.headers);
-        for (const [k, v] of Object.entries(detected.suggested_mapping)) {
-          if (typeof v === "string" && v && headerSet.has(v)) {
-            nextMapping[k as keyof ImportMapping] = v;
-          }
-        }
-      }
-      setDetection(detected);
-      applyValidationResult(name, sizeBytes, { ...check, guessedMapping: nextMapping });
+      const res = await resolveSpreadsheetImportInput({
+        fileName: name,
+        fileSize: sizeBytes,
+        rawText,
+      });
+      applyResolution(name, sizeBytes, res);
     },
-    [applyValidationResult],
+    [applyResolution],
   );
 
   useEffect(() => {
     if (!open || !initialDroppedFile) return;
-    void processCsvTextWithDetection(
-      initialDroppedFile.fileName,
-      initialDroppedFile.fileSize,
-      initialDroppedFile.content,
-    ).finally(() => {
-      onConsumedDroppedFile?.();
-    });
-  }, [open, initialDroppedFile, processCsvTextWithDetection, onConsumedDroppedFile]);
+    setBusy(true);
+    void resolveSpreadsheetImportInput({
+      fileName: initialDroppedFile.fileName,
+      fileSize: initialDroppedFile.fileSize,
+      rawText: initialDroppedFile.content,
+      spreadsheetBase64: initialDroppedFile.spreadsheetBase64,
+    })
+      .then((res) => {
+        applyResolution(initialDroppedFile.fileName, initialDroppedFile.fileSize, res);
+      })
+      .finally(() => {
+        setBusy(false);
+        onConsumedDroppedFile?.();
+      });
+  }, [open, initialDroppedFile, applyResolution, onConsumedDroppedFile]);
 
   const handleSelectFile = async (candidate: File | null) => {
     if (!candidate) return;
     setError("");
     setBusy(true);
     try {
+      if (isSpreadsheetXlsxFile(candidate)) {
+        const xlsxCheck = validateXlsxFile(candidate);
+        if (!xlsxCheck.ok) {
+          setDetection(null);
+          setError(xlsxCheck.error);
+          setLiveMessage(`文件校验未通过：${xlsxCheck.error}`);
+          return;
+        }
+        const spreadsheetBase64 = await fileToRawBase64(candidate);
+        const res = await resolveSpreadsheetImportInput({
+          fileName: candidate.name,
+          fileSize: candidate.size,
+          spreadsheetBase64,
+        });
+        applyResolution(candidate.name, candidate.size, res);
+        return;
+      }
+
       const check = await validateCsvFile(candidate);
       if (!check.ok) {
         setDetection(null);
-        applyValidationResult(candidate.name, candidate.size, check);
+        setError(check.error);
+        setLiveMessage(`文件校验未通过：${check.error}`);
         return;
       }
       await processCsvTextWithDetection(candidate.name, candidate.size, check.text);
@@ -279,7 +401,7 @@ export function ImportWizardDialog({
         </div>
 
         <DialogHeader className="shrink-0 border-b px-5 py-4 pr-12 max-md:px-4 max-md:py-3 max-md:pr-12">
-          <DialogTitle className="text-base font-semibold">导入 CSV 账单</DialogTitle>
+          <DialogTitle className="text-base font-semibold">导入 CSV / Excel 账单</DialogTitle>
           <DialogDescription className="text-xs">
             <span className="max-md:hidden">四步核对流程：选文件 → 列映射 → 预览 → 提交结果。</span>
             导入的账全部进入待确认队列，不会直接计入合计。
