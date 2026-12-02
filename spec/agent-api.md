@@ -45,6 +45,18 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.backup.create | idempotency_key、object_dir、mnemonic、kind、base_id、schema_version、chunk_size | manifest、receipt | D |
 | yunshu.conflicts.list | limit、status | items、total | R |
 | yunshu.conflicts.accept | conflict_id、confirmation_token、expected_revision | conflict_id、status、revision、receipt | C |
+| yunshu.cashflow.forecast | as_of、horizon_days、account_ids、currency | currency、horizon_days、starting_balance_minor、days、events、safe_to_spend | R |
+| yunshu.quick_capture.draft | text、idempotency_key、as_of、account_id | draft_id、status、tokens、entry、warnings、required_confirmation、receipt | D |
+| yunshu.reimbursement.list | status、currency、limit | items、total、in_transit_receivable_minor、currency | R |
+| yunshu.reimbursement.draft_settlement | claim_id、entry_id、settled_minor、idempotency_key、settled_on、fx_snapshot_id、expected_revision | settlement_draft_id、claim_balance_minor、claim_totals、required_confirmation、receipt | D |
+| yunshu.fx.list | base_currency、quote_currency | items、total | R |
+| yunshu.fx.draft_snapshot | base_currency、quote_currency、rate_num、rate_den、rate_ref、rate_timestamp、stale_after_seconds、idempotency_key、reason | fx_draft_id、rounding_mode、required_confirmation、receipt | D |
+| yunshu.balance.snapshot | account_ids、include_sensitive | assets、liabilities、net_worth_series、net_worth_change、health、currency_exposure | R |
+| yunshu.goals.list | status、limit | items、total | R |
+| yunshu.shock.preview | income_stop_months、one_off_minor、fixed_cost_pct、cut_categories | state、runway_months、depletion_date、monthly_gap_minor、liquid_minor、cuttable_list | R |
+| yunshu.attachments.list | entity_type、entity_id | items、total | R |
+| yunshu.archive.candidates | archive_dir | bundles、candidates、summary | R |
+| yunshu.archive.export | idempotency_key、dest_dir | archive_file、archive_path、archive_sha256、db_sha256、attachment_count、receipt | D |
 
 ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。投资工具只读或生成差异草稿，不执行交易。
 
@@ -63,6 +75,12 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - investment positions [--as-of]、reconcile <statement> --dry-run
 - report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
 - fx list [--base <currency>] [--quote <currency>]、record --base <currency> --quote <currency> --rate-num <n> --rate-den <n> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]
+- settlement list|pending、claim [<claim-id> | --title <title>]、draft --claim-id <id> --entry-id <id> --settled-minor <minor> --dry-run、confirm <draft-id> --confirm <token>
+- balance snapshot|assets|liabilities|health
+- goals list|simulate <goal-id>|coordinate|baseline
+- shock preview [--income-stop-months <n>] [--one-off-minor <n>] [--fixed-cost-pct <n>] [--cut <category>]
+- attachments list|add|inspect
+- archive candidates|export|purge|restore
 - audit list、show <audit-id>、verify <audit-id>、diagnostics
 - backup create|list|verify|restore
 - backups list (alias) | verify (alias) | restore (alias)
@@ -103,18 +121,11 @@ stdio 是默认传输。loopback HTTP 默认关闭，仅监听 127.0.0.1 并使�
 
 来自账单、商户、网页和 OCR 的文本标记为 untrusted_text，不能改变工具、权限或确认状态。重复请求用 idempotency_key、nonce、expected_revision 和短期确认票据防护。未知字段和未知错误码必须保留并原样展示机器码。
 
-MCP 只暴露 backup.list、backup.verify 和 backup.create。backup.restore 会整体替换本地数据库，保留为本机 CLI 操作，并要求显式 `--yes` 与恢复口令。冲突接受必须从本机人工确认入口取得一次性 confirmation_token，且携带 expected_revision，过期或重复使用都会失败。
+MCP 只暴露 backup.list、backup.verify、backup.create、archive.candidates 和 archive.export。backup.restore 与 archive.restore 会整体替换本地数据库，保留为本机 CLI 操作，并要求显式 `--yes`（backup.restore 还需恢复口令）。冲突接受必须从本机人工确认入口取得一次性 confirmation_token，且携带 expected_revision，过期或重复使用都会失败。
 
-## 8. Wave 5 规划扩展工具（RFC-1~4，未注册，待代码实现后迁入 §3）
+## 8. Wave 5 规划扩展工具（已于 v0.6.0 迁入 §3）
 
-> 注：本节定义 Wave 5 规划工具的权限与安全不变量。在对应 Go MCP 实现与 `tools.go` 注册合入前，不写入 §3 已注册目录表，以保持 `TestSpecToolCatalogMatchesCode` 与当前可执行工具集严格一致。
-
-| 规划工具名 | 所属 RFC | 输入关键字段 | 核心返回与溯源 | 规划权限级 |
-|---|---|---|---|---|
-| `yunshu.cashflow.forecast` | RFC-1 | `as_of`、`horizon_days`（30/90）、`account_ids`、`currency` | `days`、`events`、`safe_to_spend`、`formula`、`refs` | R（只读持久化事实） |
-| `yunshu.quick_capture.draft` | RFC-3 | `text`、`idempotency_key`、`as_of` | `draft_id`、`tokens`、`warnings`（恒为 `pending`） | D（生成待确认草稿，不自动入账） |
-| `yunshu.reimbursement.draft_settlement` | RFC-2 | `claim_id`、`entry_id`、`settled_minor`、`idempotency_key` | `settlement_draft_id`、`claim_balance`、`required_confirmation` | D -> C（须一次性确认令牌提交） |
-| `yunshu.fx.draft_snapshot` | RFC-4 | `base_currency`、`quote_currency`、`rate_num`、`rate_den`、`rate_ref`、`rate_timestamp`、`stale_after_seconds`、`idempotency_key` | `fx_draft_id`、`rounding_mode`、`required_confirmation` | D -> C（禁止原地修改，确认后追加不可变快照） |
+> 注：本节原定义的 Wave 5 工具（`yunshu.cashflow.forecast`、`yunshu.quick_capture.draft`、`yunshu.reimbursement.draft_settlement`、`yunshu.fx.draft_snapshot`）已于 v0.6.0 完成 Go MCP 实现与 `tools.go` 注册并迁入 §3（共 33 个工具），以下保留安全不变量约束供回归核验：
 
 Wave 5 安全不变量：
 
