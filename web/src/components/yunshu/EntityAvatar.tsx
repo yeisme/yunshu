@@ -37,6 +37,7 @@ import {
   type EntityAppearanceType,
 } from "@/lib/appearance-service";
 import { BRANDS, recognizeBrand, type BrandKey } from "@/lib/brands";
+import { DAILY_SCENE_TONE_STYLES, getDailySceneByKey } from "@/lib/daily-scene-icons";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { cn } from "@/lib/utils";
 
@@ -259,6 +260,31 @@ export function EntityAvatar({
   }
 
   if (mode === "preset" && iconValue) {
+    if (iconValue.startsWith("scene:")) {
+      const key = iconValue.slice("scene:".length);
+      const scene = getDailySceneByKey(key);
+      if (scene) {
+        const tone = DAILY_SCENE_TONE_STYLES[scene.tone];
+        const SceneIcon = scene.icon;
+        return (
+          <span
+            data-avatar-mode="scene"
+            data-daily-scene={scene.key}
+            data-brand-registered="true"
+            className={cn(
+              "grid shrink-0 place-items-center ring-1 ring-inset ring-foreground/[0.08]",
+              SIZE_CLS[size],
+              className,
+            )}
+            style={{ background: tone.bg, color: tone.fg }}
+            title={scene.label}
+            {...(decorative ? { "aria-hidden": true } : { role: "img", "aria-label": scene.label })}
+          >
+            <SceneIcon className={ICON_CLS[size]} strokeWidth={1.85} aria-hidden="true" focusable="false" />
+          </span>
+        );
+      }
+    }
     if (iconValue.startsWith("lucide:")) {
       const key = iconValue.slice("lucide:".length);
       const preset = SCENE_ICON_MAP[key];

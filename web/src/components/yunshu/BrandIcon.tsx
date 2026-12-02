@@ -1,5 +1,6 @@
 import type { SimpleIcon } from "simple-icons";
 import { brandContrastColor, brandSurfaceBg, recognizeBrand, type BrandMatch } from "@/lib/brands";
+import { DAILY_SCENE_TONE_STYLES, matchDailyScene } from "@/lib/daily-scene-icons";
 import { resolveIcon, type IconSemantic } from "@/lib/icon-semantics";
 import { useTheme } from "@/lib/theme";
 import { cn } from "@/lib/utils";
@@ -81,7 +82,7 @@ function Glyph({ icon, color, className }: { icon: SimpleIcon; color: string; cl
 
 /**
  * 品牌图标通过单一语义 registry 解析：
- * 1) 已收录品牌 SVG → 2) 已收录无图品牌首字母 → 3) 未知非空商户确定性首字母 + 稳定色板 → 4) 分类 Lucide 图标。
+ * 1) 已收录品牌 SVG → 2) 已收录无图品牌首字母 → 3) 日常场景语义图标（燃气/水电/食堂/停车等）→ 4) 未知非空商户确定性首字母 + 稳定色板 → 5) 分类 Lucide 图标。
  */
 export function BrandIcon({ merchant, categoryId, size = "md", match, decorative = false, className }: BrandIconProps) {
   const { resolved } = useTheme();
@@ -121,6 +122,29 @@ export function BrandIcon({ merchant, categoryId, size = "md", match, decorative
         {...a11yProps}
       >
         <span aria-hidden="true">{resolution.initial}</span>
+      </span>
+    );
+  }
+
+  const dailyScene = matchDailyScene(merchant);
+  if (dailyScene) {
+    const tone = DAILY_SCENE_TONE_STYLES[dailyScene.tone];
+    const SceneIcon = dailyScene.icon;
+    const sceneTitle = merchant ? `${dailyScene.label}：${merchant}` : dailyScene.label;
+    const sceneA11yProps = decorative
+      ? { "aria-hidden": true as const }
+      : { role: "img" as const, "aria-label": dailyScene.label };
+    return (
+      <span
+        data-brand-tier="scene"
+        data-daily-scene={dailyScene.key}
+        data-brand-registered="true"
+        className={cn("grid shrink-0 place-items-center", SIZE[size], PLATE_RING, className)}
+        style={{ background: tone.bg, color: tone.fg }}
+        title={sceneTitle}
+        {...sceneA11yProps}
+      >
+        <SceneIcon className={GLYPH[size]} strokeWidth={1.85} aria-hidden="true" focusable="false" />
       </span>
     );
   }

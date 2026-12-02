@@ -104,7 +104,9 @@ export const BRAND_SEMANTIC_KEYS = BRAND_LIST.map((brand) => "brand." + brand.ke
 /** Static acceptance vectors kept beside the registry so both surfaces can be checked together. */
 export const ICON_SEMANTIC_TEST_CASES = [
   { name: "baidu glyph", semantic: "brand.baidu", context: { merchant: "百度网盘会员", categoryId: "cat_subscription" }, tier: "glyph" },
-  { name: "tencent cloud initial", semantic: "brand.tencent-cloud", context: { merchant: "腾讯云", categoryId: "cat_cloud" }, tier: "initial" },
+  { name: "tencent cloud glyph", semantic: "brand.tencent-cloud", context: { merchant: "腾讯云", categoryId: "cat_cloud" }, tier: "glyph" },
+  { name: "google one glyph", semantic: "brand.google-one", context: { merchant: "Google One", categoryId: "cat_cloud" }, tier: "glyph" },
+  { name: "dedao initial", semantic: "brand.dedao", context: { merchant: "得到App", categoryId: "cat_subscription" }, tier: "initial" },
   { name: "unknown merchant category", semantic: "brand.unknown", context: { merchant: "未登记商户", categoryId: "cat_food" }, tier: "category" },
 ] as const;
 
