@@ -142,7 +142,7 @@ func TestNormalizeDualReadAndFallback(t *testing.T) {
 	}
 	execSQL(t, s.db, `UPDATE account SET name='规范账户', institution=NULL WHERE account_id='acct_cloud';
  UPDATE source SET name='规范来源',last_success_at=NULL WHERE source_id='src_cloud';
- INSERT INTO ledger_accounts VALUES('acct_late_legacy','仅旧账户','other',NULL,'CNY','active',NULL);
+ INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES('acct_late_legacy','仅旧账户','other',NULL,'CNY','active',NULL);
  DELETE FROM account WHERE account_id='acct_late_legacy';
  DROP TRIGGER expand_source_insert;
  INSERT INTO ledger_sources VALUES('src_late_legacy','仅旧表','manual',NULL,NULL,NULL,'never_succeeded');`)

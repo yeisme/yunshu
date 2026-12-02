@@ -58,7 +58,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed {
+		v15Installed, err := hasV15Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -86,6 +90,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV14(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV15(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -190,7 +197,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV13(ctx, tx); err != nil {
 			return err
 		}
-		err = installV14(ctx, tx)
+		if err = installV14(ctx, tx); err != nil {
+			return err
+		}
+		err = installV15(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -225,6 +235,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV13(ctx, tx)
 	case 13:
 		err = installV14(ctx, tx)
+	case 14:
+		err = installV15(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -404,6 +416,68 @@ func installV14(ctx context.Context, tx *sql.Tx) error {
 
 func hasV14Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, []string{"planning_baseline"})
+}
+
+var v15Objects = createdObjectNames(schemaV15 + "\n" + migrationV15)
+
+func installV15(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, schemaV15); err != nil {
+		return err
+	}
+	cols := map[string]map[string]bool{}
+	for _, tbl := range []string{"account", "ledger_accounts"} {
+		c, err := tableColumns(ctx, tx, tbl)
+		if err != nil {
+			return err
+		}
+		cols[tbl] = c
+	}
+	for _, rawStmt := range strings.Split(migrationV15, ";") {
+		stmt := stripSQLComments(rawStmt)
+		if stmt == "" {
+			continue
+		}
+		fields := strings.Fields(stmt)
+		if len(fields) >= 6 &&
+			strings.EqualFold(fields[0], "ALTER") &&
+			strings.EqualFold(fields[1], "TABLE") &&
+			strings.EqualFold(fields[3], "ADD") &&
+			strings.EqualFold(fields[4], "COLUMN") {
+			tbl := strings.ToLower(fields[2])
+			col := strings.ToLower(fields[5])
+			if cols[tbl][col] {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+			if cols[tbl] != nil {
+				cols[tbl][col] = true
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasV15Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	ok, err := hasAllSQLiteObjects(ctx, tx, v15Objects)
+	if err != nil || !ok {
+		return ok, err
+	}
+	for _, tbl := range []string{"account", "ledger_accounts"} {
+		c, err := tableColumns(ctx, tx, tbl)
+		if err != nil {
+			return false, err
+		}
+		if !c["card_network"] {
+			return false, nil
+		}
+	}
+	return true, nil
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {

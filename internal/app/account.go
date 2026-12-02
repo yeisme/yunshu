@@ -34,13 +34,15 @@ type AccountWriteRequest struct {
 	AccountType string  `json:"account_type,omitempty"` // bank|card|wallet|cash|service|investment|other
 	Institution *string `json:"institution,omitempty"`
 	Currency    string  `json:"currency,omitempty"`
-	Last4       *string `json:"last4,omitempty"`     // 4 ASCII digits when provided
-	SourceID    *string `json:"source_id,omitempty"` // FK -> source(source_id)
-	OpenedOn    *string `json:"opened_on,omitempty"` // YYYY-MM-DD
-	ClosedOn    *string `json:"closed_on,omitempty"` // YYYY-MM-DD; >= opened_on when both set
+	Last4       *string `json:"last4,omitempty"`        // 4 ASCII digits when provided
+	CardNetwork *string `json:"card_network,omitempty"` // ""|unionpay|visa|mastercard|amex|jcb|discover|unionpay_visa|unionpay_mastercard|unionpay_jcb|unionpay_amex
+	SourceID    *string `json:"source_id,omitempty"`    // FK -> source(source_id)
+	OpenedOn    *string `json:"opened_on,omitempty"`    // YYYY-MM-DD
+	ClosedOn    *string `json:"closed_on,omitempty"`    // YYYY-MM-DD; >= opened_on when both set
 
 	ClearInstitution bool `json:"clear_institution,omitempty"`
 	ClearLast4       bool `json:"clear_last4,omitempty"`
+	ClearCardNetwork bool `json:"clear_card_network,omitempty"`
 	ClearSourceID    bool `json:"clear_source_id,omitempty"`
 	ClearOpenedOn    bool `json:"clear_opened_on,omitempty"`
 	ClearClosedOn    bool `json:"clear_closed_on,omitempty"`
@@ -55,6 +57,7 @@ type AccountSnapshot struct {
 	Institution *string `json:"institution"`
 	Currency    string  `json:"currency"`
 	Last4       *string `json:"last4"`
+	CardNetwork *string `json:"card_network"`
 	Status      string  `json:"status"`
 	SourceID    *string `json:"source_id"`
 	OpenedOn    *string `json:"opened_on"`
@@ -123,14 +126,46 @@ func validateLast4(p *string) (*string, error) {
 	return &s, nil
 }
 
+func validCardNetwork(n string) bool {
+	switch n {
+	case "", "unionpay", "visa", "mastercard", "amex", "jcb", "discover",
+		"unionpay_visa", "unionpay_mastercard", "unionpay_jcb", "unionpay_amex":
+		return true
+	default:
+		return false
+	}
+}
+
+func validateCardNetwork(p *string) (*string, error) {
+	v := trimOptionalString(p)
+	if v == nil {
+		return nil, nil
+	}
+	s := strings.ToLower(*v)
+	if !validCardNetwork(s) {
+		return nil, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的卡组织 card_network: %q", *p)).WithDetail("field", "card_network")
+	}
+	if s == "" {
+		return nil, nil
+	}
+	return &s, nil
+}
+
+func cardNetworkDBValue(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
 func loadAccountSnapshot(ctx context.Context, tx *sql.Tx, accountID string) (AccountSnapshot, error) {
 	var a AccountSnapshot
-	var inst, last4, src, opened, closed sql.NullString
+	var inst, last4, cardNetwork, src, opened, closed sql.NullString
 	err := tx.QueryRowContext(ctx, `
-		SELECT account_id, name, account_type, institution, currency, last4, status, source_id, opened_on, closed_on
+		SELECT account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on
 		FROM account
 		WHERE account_id = ?`, accountID,
-	).Scan(&a.AccountID, &a.Name, &a.AccountType, &inst, &a.Currency, &last4, &a.Status, &src, &opened, &closed)
+	).Scan(&a.AccountID, &a.Name, &a.AccountType, &inst, &a.Currency, &last4, &cardNetwork, &a.Status, &src, &opened, &closed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AccountSnapshot{}, NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", accountID)).WithDetail("account_id", accountID)
 	}
@@ -144,6 +179,10 @@ func loadAccountSnapshot(ctx context.Context, tx *sql.Tx, accountID string) (Acc
 	if last4.Valid {
 		s := last4.String
 		a.Last4 = &s
+	}
+	if cardNetwork.Valid && cardNetwork.String != "" {
+		s := cardNetwork.String
+		a.CardNetwork = &s
 	}
 	if src.Valid {
 		s := src.String
@@ -168,17 +207,18 @@ func loadAccountSnapshot(ctx context.Context, tx *sql.Tx, accountID string) (Acc
 
 func syncLegacyAccountRow(ctx context.Context, tx *sql.Tx, snap AccountSnapshot) error {
 	_, err := tx.ExecContext(ctx, `
-		INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
+		INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id, card_network)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT(account_id) DO UPDATE SET
 			name = excluded.name,
 			account_type = excluded.account_type,
 			institution = excluded.institution,
 			currency = excluded.currency,
 			status = excluded.status,
-			source_id = excluded.source_id`,
+			source_id = excluded.source_id,
+			card_network = excluded.card_network`,
 		snap.AccountID, snap.Name, snap.AccountType, nullableStr(snap.Institution),
-		snap.Currency, snap.Status, nullableStr(snap.SourceID),
+		snap.Currency, snap.Status, nullableStr(snap.SourceID), cardNetworkDBValue(snap.CardNetwork),
 	)
 	return err
 }
@@ -218,6 +258,10 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 	if err != nil {
 		return AccountWriteResult{}, err
 	}
+	cardNetwork, err := validateCardNetwork(req.CardNetwork)
+	if err != nil {
+		return AccountWriteResult{}, err
+	}
 	sourceID := trimOptionalString(req.SourceID)
 	openedOn, err := parseOptionalDateOnly("opened_on", req.OpenedOn)
 	if err != nil {
@@ -242,6 +286,7 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 		Institution  *string  `json:"institution"`
 		Currency     string   `json:"currency"`
 		Last4        *string  `json:"last4"`
+		CardNetwork  *string  `json:"card_network"`
 		SourceID     *string  `json:"source_id"`
 		OpenedOn     *string  `json:"opened_on"`
 		ClosedOn     *string  `json:"closed_on"`
@@ -257,6 +302,7 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 		Institution:  institution,
 		Currency:     currency,
 		Last4:        last4,
+		CardNetwork:  cardNetwork,
 		SourceID:     sourceID,
 		OpenedOn:     openedOn,
 		ClosedOn:     closedOn,
@@ -300,6 +346,7 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 			Institution: institution,
 			Currency:    currency,
 			Last4:       last4,
+			CardNetwork: cardNetwork,
 			Status:      "active",
 			SourceID:    sourceID,
 			OpenedOn:    openedOn,
@@ -312,10 +359,10 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 		//    (expand_account_insert uses ON CONFLICT(account_id) DO NOTHING so v3 fields stay intact).
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO account(
-				account_id, name, account_type, institution, currency, last4, status, source_id, opened_on, closed_on
-			) VALUES (?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+				account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
 			snap.AccountID, snap.Name, snap.AccountType, nullableStr(snap.Institution),
-			snap.Currency, nullableStr(snap.Last4), nullableStr(snap.SourceID),
+			snap.Currency, nullableStr(snap.Last4), cardNetworkDBValue(snap.CardNetwork), nullableStr(snap.SourceID),
 			nullableStr(snap.OpenedOn), nullableStr(snap.ClosedOn),
 		); err != nil {
 			return err
@@ -417,6 +464,10 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 	if err != nil {
 		return AccountWriteResult{}, err
 	}
+	cardNetwork, err := validateCardNetwork(req.CardNetwork)
+	if err != nil {
+		return AccountWriteResult{}, err
+	}
 	openedOn, err := parseOptionalDateOnly("opened_on", req.OpenedOn)
 	if err != nil {
 		return AccountWriteResult{}, err
@@ -429,6 +480,7 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 	hasMutation := name != "" || acctType != "" || currency != "" ||
 		req.Institution != nil || req.ClearInstitution ||
 		req.Last4 != nil || req.ClearLast4 ||
+		req.CardNetwork != nil || req.ClearCardNetwork ||
 		req.SourceID != nil || req.ClearSourceID ||
 		req.OpenedOn != nil || req.ClearOpenedOn ||
 		req.ClosedOn != nil || req.ClearClosedOn
@@ -449,11 +501,13 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		Institution      *string  `json:"institution"`
 		Currency         string   `json:"currency"`
 		Last4            *string  `json:"last4"`
+		CardNetwork      *string  `json:"card_network"`
 		SourceID         *string  `json:"source_id"`
 		OpenedOn         *string  `json:"opened_on"`
 		ClosedOn         *string  `json:"closed_on"`
 		ClearInstitution bool     `json:"clear_institution"`
 		ClearLast4       bool     `json:"clear_last4"`
+		ClearCardNetwork bool     `json:"clear_card_network"`
 		ClearSourceID    bool     `json:"clear_source_id"`
 		ClearOpenedOn    bool     `json:"clear_opened_on"`
 		ClearClosedOn    bool     `json:"clear_closed_on"`
@@ -471,11 +525,13 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		Institution:      trimOptionalString(req.Institution),
 		Currency:         currency,
 		Last4:            last4,
+		CardNetwork:      cardNetwork,
 		SourceID:         trimOptionalString(req.SourceID),
 		OpenedOn:         openedOn,
 		ClosedOn:         closedOn,
 		ClearInstitution: req.ClearInstitution,
 		ClearLast4:       req.ClearLast4,
+		ClearCardNetwork: req.ClearCardNetwork,
 		ClearSourceID:    req.ClearSourceID,
 		ClearOpenedOn:    req.ClearOpenedOn,
 		ClearClosedOn:    req.ClearClosedOn,
@@ -537,6 +593,11 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		} else if req.Last4 != nil {
 			after.Last4 = last4
 		}
+		if req.ClearCardNetwork {
+			after.CardNetwork = nil
+		} else if req.CardNetwork != nil {
+			after.CardNetwork = cardNetwork
+		}
 		if req.ClearSourceID {
 			after.SourceID = nil
 		} else if req.SourceID != nil {
@@ -579,11 +640,11 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		// 1. Business write (canonical `account` + mirror `ledger_accounts`).
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE account
-			SET name = ?, account_type = ?, institution = ?, currency = ?, last4 = ?,
+			SET name = ?, account_type = ?, institution = ?, currency = ?, last4 = ?, card_network = ?,
 			    source_id = ?, opened_on = ?, closed_on = ?
 			WHERE account_id = ?`,
 			after.Name, after.AccountType, nullableStr(after.Institution), after.Currency,
-			nullableStr(after.Last4), nullableStr(after.SourceID), nullableStr(after.OpenedOn),
+			nullableStr(after.Last4), cardNetworkDBValue(after.CardNetwork), nullableStr(after.SourceID), nullableStr(after.OpenedOn),
 			nullableStr(after.ClosedOn), accountID,
 		); err != nil {
 			return err
@@ -876,7 +937,7 @@ func (a *App) ListAccounts(ctx context.Context, q ListAccountsQuery) (ListAccoun
 		}
 		queryArgs := append(append([]any{}, args...), limit)
 		rows, err := tx.QueryContext(ctx, `
-			SELECT account_id, name, account_type, institution, currency, last4, status, source_id, opened_on, closed_on
+			SELECT account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on
 			FROM account`+whereClause+`
 			ORDER BY status ASC, name ASC, account_id ASC
 			LIMIT ?`, queryArgs...,
@@ -887,8 +948,8 @@ func (a *App) ListAccounts(ctx context.Context, q ListAccountsQuery) (ListAccoun
 		defer rows.Close()
 		for rows.Next() {
 			var acc AccountSnapshot
-			var inst, last4, src, opened, closed sql.NullString
-			if err := rows.Scan(&acc.AccountID, &acc.Name, &acc.AccountType, &inst, &acc.Currency, &last4, &acc.Status, &src, &opened, &closed); err != nil {
+			var inst, last4, cardNetwork, src, opened, closed sql.NullString
+			if err := rows.Scan(&acc.AccountID, &acc.Name, &acc.AccountType, &inst, &acc.Currency, &last4, &cardNetwork, &acc.Status, &src, &opened, &closed); err != nil {
 				return err
 			}
 			if inst.Valid {
@@ -898,6 +959,10 @@ func (a *App) ListAccounts(ctx context.Context, q ListAccountsQuery) (ListAccoun
 			if last4.Valid {
 				s := last4.String
 				acc.Last4 = &s
+			}
+			if cardNetwork.Valid && cardNetwork.String != "" {
+				s := cardNetwork.String
+				acc.CardNetwork = &s
 			}
 			if src.Valid {
 				s := src.String

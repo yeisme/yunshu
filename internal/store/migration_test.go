@@ -914,3 +914,92 @@ func TestMigrateV13ToV14InstallsPlanningBaselineAndChecks(t *testing.T) {
 		t.Fatalf("entries attachment_count=%+v err=%v", entries, err)
 	}
 }
+
+func assertV15Objects(t *testing.T, s *Store) {
+	t.Helper()
+	var n int
+	if err := s.db.QueryRow(`SELECT count(*) FROM sqlite_schema WHERE name IN ('entity_appearance','idx_entity_appearance_type_id')`).Scan(&n); err != nil || n != 2 {
+		t.Fatalf("v15 objects: count=%d err=%v", n, err)
+	}
+	tx, err := s.db.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	for _, tbl := range []string{"account", "ledger_accounts"} {
+		cols, err := tableColumns(context.Background(), tx, tbl)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !cols["card_network"] {
+			t.Fatalf("table %s missing card_network column", tbl)
+		}
+	}
+}
+
+func TestMigrateV14ToV15InstallsAppearanceAndCardNetwork(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v14 (v1->2->...->14 = 13 steps).
+	for range 13 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 14 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='entity_appearance'`, 0)
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v15 migration changed ledger rows")
+	}
+	assertV15Objects(t, s)
+	assertFKClean(t, s.db)
+
+	// Verify automatic pre-upgrade v14 backup was created and passes Verify().
+	v14Backups := migrationFiles(t, s, 14)
+	if len(v14Backups) != 1 {
+		t.Fatalf("v14 backups=%v, want 1", v14Backups)
+	}
+	if err := Verify(v14Backups[0]); err != nil {
+		t.Fatalf("verify v14 backup: %v", err)
+	}
+
+	// Verify card_network CHECK constraints on both account and ledger_accounts.
+	if _, err := s.db.Exec(`UPDATE account SET card_network='invalid_net' WHERE account_id='acct_v1'`); err == nil {
+		t.Fatal("expected invalid account.card_network CHECK failure")
+	}
+	if _, err := s.db.Exec(`UPDATE ledger_accounts SET card_network='invalid_net' WHERE account_id='acct_v1'`); err == nil {
+		t.Fatal("expected invalid ledger_accounts.card_network CHECK failure")
+	}
+	execSQL(t, s.db, `UPDATE account SET card_network='unionpay_visa' WHERE account_id='acct_v1'`)
+	execSQL(t, s.db, `UPDATE ledger_accounts SET card_network='unionpay_visa' WHERE account_id='acct_v1'`)
+
+	// Verify entity_appearance CHECK constraints.
+	if _, err := s.db.Exec(`INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('bad_id','account','acct_v1','auto','','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected appearance_id GLOB CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_1','bad_type','acct_v1','auto','','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected entity_type CHECK failure")
+	}
+	if _, err := s.db.Exec(`INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_1','account','acct_v1','bad_mode','','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected icon_mode CHECK failure")
+	}
+	execSQL(t, s.db, `INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_1','account','acct_v1','preset','bank:cmb','midnight','2026-11-21T15:00:00+08:00')`)
+	checkCount(t, s, `SELECT count(*) FROM entity_appearance WHERE appearance_id='apr_1' AND icon_value='bank:cmb'`, 1)
+}

@@ -23,7 +23,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 14
+const schemaVersion = 15
+
+//go:embed schema_v15.sql
+var schemaV15 string
+
+//go:embed migration_v15.sql
+var migrationV15 string
 
 //go:embed schema_v14.sql
 var schemaV14 string
@@ -636,7 +642,7 @@ func (s *Store) Seed(d model.LedgerSeed) error {
 	}
 	defer tx.Rollback()
 	for _, a := range d.Accounts {
-		if _, err = tx.Exec(`INSERT INTO ledger_accounts VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, a.AccountID, a.Name, a.AccountType, nullable(a.Institution), a.Currency, a.Status, nullable(a.SourceID)); err != nil {
+		if _, err = tx.Exec(`INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, a.AccountID, a.Name, a.AccountType, nullable(a.Institution), a.Currency, a.Status, nullable(a.SourceID)); err != nil {
 			return err
 		}
 	}

@@ -513,7 +513,7 @@ func commitCSV(tx *sql.Tx, jobID string, p ImportPreview, now string) (ImportRes
 		// sharing an account. The stable ID also gives unnamed accounts a
 		// deterministic, unique display label without guessing an institution.
 		accountName := csvAccountName(e.AccountID)
-		if _, err = tx.Exec(`INSERT INTO ledger_accounts VALUES(?,?,'other',NULL,?,'active',?) ON CONFLICT(account_id) DO NOTHING`, e.AccountID, accountName, e.Currency, p.SourceID); err != nil {
+		if _, err = tx.Exec(`INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES(?,?,'other',NULL,?,'active',?) ON CONFLICT(account_id) DO NOTHING`, e.AccountID, accountName, e.Currency, p.SourceID); err != nil {
 			return ImportResult{}, err
 		}
 		var candidate bool
