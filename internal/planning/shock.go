@@ -90,7 +90,7 @@ func (s *Service) ShockRunwayEnvelope(in ShockInput) model.Envelope[ShockResult]
 		at = time.Now()
 	}
 	scope := "plan; dataset=demo; currency=CNY"
-	if s.shockLiveUnavailable {
+	if s.live || s.shockLiveUnavailable {
 		scope = "plan; dataset=real; currency=CNY"
 	}
 	result, err := s.ShockRunway(in)
@@ -116,6 +116,22 @@ func ForLiveShock(asOf time.Time) *Service {
 	return &Service{plan: planFixture{AsOf: asOf.In(model.Shanghai).Format(time.RFC3339)}, shockLiveUnavailable: true}
 }
 
+// NewLiveShock constructs a live planning Service for real-dataset ShockRunway
+// evaluation from persisted SQLite facts.
+func NewLiveShock(asOf time.Time, data LiveShockInput) *Service {
+	copied := data
+	copied.Entries = append([]model.LedgerEntry{}, data.Entries...)
+	copied.Sources = append([]model.Source{}, data.Sources...)
+	copied.DeferrableGoals = append([]string{}, data.DeferrableGoals...)
+	copied.Warnings = append([]string{}, data.Warnings...)
+	return &Service{
+		live:                 true,
+		plan:                 planFixture{AsOf: asOf.In(model.Shanghai).Format(time.RFC3339)},
+		shockLive:            &copied,
+		shockLiveUnavailable: false,
+	}
+}
+
 func calculateShock(in ShockInput, b shockBaseline) (ShockResult, error) {
 	out := ShockResult{State: model.StateComplete, LiquidMinor: b.liquid, Coverage: b.coverage,
 		Assumptions: b.assumptions, Warnings: b.warnings, CuttableList: []Cuttable{}, DeferrableGoals: []string{}}
@@ -125,11 +141,13 @@ func calculateShock(in ShockInput, b shockBaseline) (ShockResult, error) {
 	if b.unavailable != "" {
 		return emptyShock(out, b.unavailable), nil
 	}
-	if b.liquid <= 0 {
-		return emptyShock(out, "没有可用的流动资产数据，无法计算 runway"), nil
-	}
-	if b.rigid <= 0 {
-		return emptyShock(out, "没有可用的刚性月支出数据，无法计算 runway"), nil
+	if !b.live {
+		if b.liquid <= 0 {
+			return emptyShock(out, "没有可用的流动资产数据，无法计算 runway"), nil
+		}
+		if b.rigid <= 0 {
+			return emptyShock(out, "没有可用的刚性月支出数据，无法计算 runway"), nil
+		}
 	}
 	// Whole minor units, rounded to nearest cent; split before multiplying.
 	pct := int64(in.FixedCostPct)
@@ -152,7 +170,9 @@ func calculateShock(in ShockInput, b shockBaseline) (ShockResult, error) {
 	runway := shockMonths(out.LiquidMinor, normalNet, out.RigidMonthlyMinor, in.IncomeStopMonths)
 	setShockDepletion(&out, b.asOf, runway)
 	out.CuttableList = shockCuts(b.cuts, in, out, normalNet, runway)
-	out.DeferrableGoals = b.goals
+	if b.goals != nil {
+		out.DeferrableGoals = b.goals
+	}
 	return out, nil
 }
 
@@ -169,7 +189,7 @@ func shockMonths(liquid, normalNet, rigid int64, months int) float64 {
 		return 0
 	}
 	n := int64(months)
-	if n > 0 && liquid/rigid < n {
+	if n > 0 && rigid > 0 && liquid/rigid < n {
 		return float64(liquid) / float64(rigid)
 	}
 	remaining := liquid - n*rigid // product is bounded by liquid above
@@ -213,7 +233,8 @@ func shockDate(asOf time.Time, months float64) string {
 }
 
 func shockCuts(cuts []Cuttable, in ShockInput, out ShockResult, normalNet int64, runway float64) []Cuttable {
-	list := append([]Cuttable{}, cuts...)
+	list := make([]Cuttable, len(cuts))
+	copy(list, cuts)
 	for i := range list {
 		cut := &list[i]
 		cut.Selected = slices.Contains(in.CutCategories, cut.Category)

@@ -21,6 +21,7 @@ type Service struct {
 	plan                 planFixture
 	err                  error
 	live                 bool
+	shockLive            *LiveShockInput
 	shockLiveUnavailable bool
 }
 
