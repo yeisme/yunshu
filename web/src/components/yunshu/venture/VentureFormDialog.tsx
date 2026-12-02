@@ -9,7 +9,15 @@ import {
 } from "react";
 import { Briefcase, Clock, PenLine } from "lucide-react";
 import type { VentureWriteRequest, VentureWriteResult } from "@/mygo";
+import {
+  appearanceToDraft,
+  DEFAULT_APPEARANCE_DRAFT,
+  getCachedAppearance,
+  upsertAppearance,
+  type AppearanceDraft,
+} from "@/lib/appearance-service";
 import { money } from "@/lib/format";
+import { ICONS } from "@/lib/icons";
 import {
   VENTURE_KIND_LABEL,
   VENTURE_STATUS_META,
@@ -17,6 +25,7 @@ import {
   type VentureKind,
   type VentureStatus,
 } from "@/lib/ventures";
+import { EntityIconPicker } from "@/components/yunshu/EntityIconPicker";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -126,6 +135,8 @@ export function VentureFormDialog({
   const [outputUnit, setOutputUnit] = useState("");
   const [notes, setNotes] = useState("");
   const [reason, setReason] = useState("");
+  const [appearance, setAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
+  const [baselineAppearance, setBaselineAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
   const [fieldErrors, setFieldErrors] = useState<FieldErrors>({});
   const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
   const [busy, setBusy] = useState(false);
@@ -176,6 +187,9 @@ export function VentureFormDialog({
         setNotes(snap.notes);
         setReason("");
         setBaseline(snap);
+        const existingApp = appearanceToDraft(getCachedAppearance("venture", venture.venture_id));
+        setAppearance(existingApp);
+        setBaselineAppearance(existingApp);
       } else {
         const defaultStart = todayInShanghai();
         const snap: FormBaseline = {
@@ -197,6 +211,8 @@ export function VentureFormDialog({
         setNotes(snap.notes);
         setReason("");
         setBaseline(snap);
+        setAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
+        setBaselineAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
       }
       setTimeout(() => nameInputRef.current?.focus(), 40);
     }
@@ -208,6 +224,10 @@ export function VentureFormDialog({
     [targetInput],
   );
 
+  const appearanceDirty =
+    appearance.icon_mode !== baselineAppearance.icon_mode ||
+    appearance.icon_value !== baselineAppearance.icon_value;
+
   const isDirty =
     name !== baseline.name ||
     kind !== baseline.kind ||
@@ -216,7 +236,8 @@ export function VentureFormDialog({
     targetInput !== baseline.targetInput ||
     outputUnit !== baseline.outputUnit ||
     notes !== baseline.notes ||
-    reason !== baseline.reason;
+    reason !== baseline.reason ||
+    appearanceDirty;
 
   const diffs = useMemo<DiffRow[]>(() => {
     if (!isEdit || !venture) return [];
@@ -274,7 +295,7 @@ export function VentureFormDialog({
       errors.revenueTarget = targetCheck.error;
     }
 
-    if (isEdit && venture && diffs.length === 0 && Object.keys(errors).length === 0) {
+    if (isEdit && venture && diffs.length === 0 && !appearanceDirty && Object.keys(errors).length === 0) {
       errors.general = "尚未修改任何字段，请调整至少一项后再保存";
     }
 
@@ -324,12 +345,60 @@ export function VentureFormDialog({
           ...(trimmedReason ? { reason: trimmedReason } : {}),
         };
         const res = await createVentureRecord(req, { isReal, outputUnit: trimmedUnit });
+        if (appearance.icon_mode !== "auto" || appearance.icon_value) {
+          await upsertAppearance({
+            entity_type: "venture",
+            entity_id: res.venture_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          }).catch(() => {});
+        }
         await onSuccess(
           res,
           `已创建事业「${res.venture.name}」（${VENTURE_KIND_LABEL[kind]} · 审计 ${res.audit_id}）`,
         );
         onClose();
       } else if (venture) {
+        if (appearanceDirty) {
+          await upsertAppearance({
+            entity_type: "venture",
+            entity_id: venture.venture_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
+        }
+        if (diffs.length === 0 && appearanceDirty) {
+          const syntheticRes: VentureWriteResult = {
+            venture_id: venture.venture_id,
+            status: venture.status,
+            revision: venture.revision ?? 1,
+            audit_id: "appearance",
+            after_hash: "",
+            event_hash: "",
+            change_id: "",
+            change_seq: 0,
+            occurred_at: new Date().toISOString(),
+            idempotent_replay: false,
+            venture: {
+              venture_id: venture.venture_id,
+              name: venture.name,
+              kind: venture.kind,
+              started_on: venture.started_on,
+              ended_on: venture.ended_on,
+              status: venture.status,
+              revenue_target_minor: venture.revenue_target_minor,
+              notes: venture.notes,
+              created_at: venture.created_at,
+              revision: venture.revision ?? 1,
+              updated_at: new Date().toISOString(),
+            },
+          };
+          await onSuccess(syntheticRes, `已更新事业「${venture.name}」的自定义图标`);
+          onClose();
+          return;
+        }
         const req: VentureWriteRequest = {
           idempotency_key: idempotencyKeyRef.current,
           expected_revision: venture.revision ?? 1,
@@ -659,6 +728,21 @@ export function VentureFormDialog({
                 />
               </div>
             </div>
+
+            {/* 自定义图标（可折叠） */}
+            <EntityIconPicker
+              entityType="venture"
+              entityId={venture?.venture_id}
+              value={appearance}
+              onChange={(next) => {
+                setAppearance(next);
+                if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
+              }}
+              previewName={name}
+              fallbackIcon={ICONS.venture[kind] ?? Briefcase}
+              collapsible
+              disabled={busy}
+            />
 
             {/* 备注 */}
             <div className="flex flex-col gap-1.5">
