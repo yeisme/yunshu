@@ -107,13 +107,13 @@ func (r *completeRunner) renderView(ctx context.Context, view string, args []str
 		}
 	}
 
-	a, closeFn, err := r.open()
+	a, st, closeFn, err := r.openWithStore()
 	if err != nil {
 		return r.fail(err)
 	}
 	defer closeFn()
 
-	svc := render.NewService(a, render.WithClock(r.clock))
+	svc := render.NewService(a, render.WithClock(r.clock), render.WithStore(st))
 	res, err := svc.Render(ctx, render.RenderRequest{
 		View:            view,
 		Period:          period,

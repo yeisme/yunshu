@@ -27,7 +27,7 @@ func v07RenderTools() []registeredTool {
 		{
 			def: ToolDefinition{
 				Name:        toolRenderViews,
-				Description: "List all 7 built-in read-only Editorial Studio financial chart views supported by yunshu.render.chart. [permission_level=R; human_confirmation=false]",
+				Description: "List all 8 built-in read-only Editorial Studio financial chart views supported by yunshu.render.chart. [permission_level=R; human_confirmation=false]",
 				InputSchema: objectSchema(map[string]any{}),
 				Annotations: ToolAnnotations{
 					Title:             "List Financial Chart Views (Read-Only)",
@@ -56,6 +56,7 @@ func v07RenderTools() []registeredTool {
 							string(render.ViewShockRunway),
 							string(render.ViewGoalsProgress),
 							string(render.ViewSubscriptionsCalendar),
+							string(render.ViewVenturesOverview),
 						},
 					},
 					"period":        map[string]any{"type": "string", "description": "Optional YYYY-MM target period (defaults to current month)"},
@@ -181,7 +182,7 @@ func handleRenderChart(ctx context.Context, s *Server, rawArgs json.RawMessage) 
 		return s.errorToolResult(asOf, scopePrefix, formula, err)
 	}
 
-	svc := render.NewService(s.app, render.WithClock(s.clock))
+	svc := render.NewService(s.app, render.WithClock(s.clock), render.WithStore(s.store))
 	res, err := svc.Render(ctx, render.RenderRequest{
 		View:            args.View,
 		Period:          args.Period,

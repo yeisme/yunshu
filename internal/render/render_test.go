@@ -43,7 +43,7 @@ func openRenderTestEnv(t *testing.T) (*app.App, *render.Service) {
 			DefaultActorID:    "user_render_test",
 		}),
 	)
-	svc := render.NewService(a, render.WithClock(func() time.Time { return testClock }))
+	svc := render.NewService(a, render.WithClock(func() time.Time { return testClock }), render.WithStore(s))
 	return a, svc
 }
 
@@ -98,7 +98,7 @@ func seedRichFixture(t *testing.T, a *app.App) fixtureIDs {
 		t.Fatalf("CreateCategory rent: %v", err)
 	}
 
-	recordAndConfirm := func(key, occurredAt, dir string, amt int64, acctID string, catID *string, merch string, confirm bool) {
+	recordAndConfirm := func(key, occurredAt, dir string, amt int64, acctID string, catID *string, merch string, confirm bool) string {
 		w, err := a.RecordEntry(ctx, app.WriteRequest{
 			IdempotencyKey: key,
 			OccurredAt:     occurredAt,
@@ -119,6 +119,7 @@ func seedRichFixture(t *testing.T, a *app.App) fixtureIDs {
 				t.Fatalf("ConfirmEntries %s: %v", key, err)
 			}
 		}
+		return w.EntryID
 	}
 
 	// Current month 2026-11 entries
@@ -241,6 +242,60 @@ func seedRichFixture(t *testing.T, a *app.App) fixtureIDs {
 		t.Fatalf("CreateSubscription 3: %v", err)
 	}
 
+	// Ventures + linked revenue/cost entries for ventures_overview
+	vn1, err := a.CreateVenture(ctx, app.VentureWriteRequest{
+		IdempotencyKey:     "vn-seed-1",
+		Name:               "独立播客与专栏",
+		Kind:               "content",
+		StartedOn:          "2026-07-01",
+		Status:             "active",
+		RevenueTargetMinor: int64p(5000000),
+		Notes:              strp("核心副业收入渠道"),
+	})
+	if err != nil {
+		t.Fatalf("CreateVenture 1: %v", err)
+	}
+	vn2, err := a.CreateVenture(ctx, app.VentureWriteRequest{
+		IdempotencyKey: "vn-seed-2",
+		Name:           "AI 工具独立开发",
+		Kind:           "product",
+		StartedOn:      "2026-07-01",
+		Status:         "active",
+		Notes:          strp("早期研发投入期"),
+	})
+	if err != nil {
+		t.Fatalf("CreateVenture 2: %v", err)
+	}
+	fullBp := 10000
+	vn1RevNov := recordAndConfirm("e-vn1-rev-nov", "2026-11-18T10:00:00+08:00", "income", 920000, bankRes.AccountID, nil, "专栏订阅分成", true)
+	vn1RevJul := recordAndConfirm("e-vn1-rev-jul", "2026-07-18T10:00:00+08:00", "income", 680000, bankRes.AccountID, nil, "播客广告赞助", true)
+	vn1CostNov := recordAndConfirm("e-vn1-cost-nov", "2026-11-19T10:00:00+08:00", "expense", 150000, bankRes.AccountID, &foodRes.CategoryID, "音频剪辑外包", true)
+	vn2RevNov := recordAndConfirm("e-vn2-rev-nov", "2026-11-21T10:00:00+08:00", "income", 240000, bankRes.AccountID, nil, "SaaS 会员收款", true)
+	vn2CostJul := recordAndConfirm("e-vn2-cost-jul", "2026-07-22T10:00:00+08:00", "expense", 360000, bankRes.AccountID, &foodRes.CategoryID, "云服务器与 API", true)
+
+	linkEntry := func(vID string, rev *int, key, entryID, role string) {
+		res, err := a.LinkVentureSubject(ctx, vID, app.VentureLinkRequest{
+			IdempotencyKey:   key,
+			ExpectedRevision: *rev,
+			SubjectKind:      "entry",
+			SubjectID:        entryID,
+			Role:             role,
+			ShareBp:          &fullBp,
+		})
+		if err != nil {
+			t.Fatalf("LinkVentureSubject %s: %v", key, err)
+		}
+		*rev = res.Revision
+	}
+	vn1Rev := vn1.Revision
+	linkEntry(vn1.VentureID, &vn1Rev, "vl-1", vn1RevNov, "revenue")
+	linkEntry(vn1.VentureID, &vn1Rev, "vl-2", vn1RevJul, "revenue")
+	linkEntry(vn1.VentureID, &vn1Rev, "vl-3", vn1CostNov, "cost")
+
+	vn2Rev := vn2.Revision
+	linkEntry(vn2.VentureID, &vn2Rev, "vl-4", vn2RevNov, "revenue")
+	linkEntry(vn2.VentureID, &vn2Rev, "vl-5", vn2CostJul, "cost")
+
 	return fixtureIDs{
 		bankAcctID: bankRes.AccountID,
 		cardAcctID: cardRes.AccountID,
@@ -267,8 +322,8 @@ func assertValidSVG(t *testing.T, svg []byte) {
 
 func TestListViewsMetadata(t *testing.T) {
 	views := render.ListViews()
-	if len(views) != 7 {
-		t.Fatalf("expected 7 views, got %d", len(views))
+	if len(views) != 8 {
+		t.Fatalf("expected 8 views, got %d", len(views))
 	}
 	seen := map[render.RenderView]bool{}
 	for _, v := range views {
@@ -279,6 +334,12 @@ func TestListViewsMetadata(t *testing.T) {
 			t.Fatalf("duplicate view spec: %s", v.View)
 		}
 		seen[v.View] = true
+		if v.View == render.ViewVenturesOverview && v.Title != "事业收入与经营总览" {
+			t.Fatalf("unexpected ventures_overview title: %q", v.Title)
+		}
+	}
+	if !seen[render.ViewVenturesOverview] {
+		t.Fatalf("expected %s in ListViews()", render.ViewVenturesOverview)
 	}
 }
 
@@ -412,6 +473,26 @@ func TestXMLInjectionSafetyAndRedaction(t *testing.T) {
 	if !strings.Contains(string(redactedBS.Data), "••••") {
 		t.Fatalf("expected •••• last4 mask in redacted balance_sheet")
 	}
+
+	// 5. Redacted ventures_overview masks venture names to 事业 #1, 事业 #2
+	redactedVn, err := svc.Render(ctx, render.RenderRequest{
+		View:            string(render.ViewVenturesOverview),
+		Period:          "2026-11",
+		Months:          6,
+		Format:          render.FormatSVG,
+		RedactSensitive: true,
+	})
+	if err != nil {
+		t.Fatalf("Render redacted ventures_overview: %v", err)
+	}
+	assertValidSVG(t, redactedVn.Data)
+	vnStr := string(redactedVn.Data)
+	if strings.Contains(vnStr, "独立播客与专栏") || strings.Contains(vnStr, "AI 工具独立开发") {
+		t.Fatalf("sensitive venture name leaked under RedactSensitive=true")
+	}
+	if !strings.Contains(vnStr, "事业 #1") || !strings.Contains(vnStr, "事业 #2") {
+		t.Fatalf("expected 事业 #1 and 事业 #2 masks in redacted ventures_overview")
+	}
 }
 
 func TestCashflowMissingMonthsBreakAndAccountFilter(t *testing.T) {
@@ -485,7 +566,7 @@ func TestDarwinSVGRasterToPNG(t *testing.T) {
 	seedRichFixture(t, a)
 
 	pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
-	for _, view := range []render.RenderView{render.ViewMonthlyOverview, render.ViewCategoryBreakdown} {
+	for _, view := range []render.RenderView{render.ViewMonthlyOverview, render.ViewCategoryBreakdown, render.ViewVenturesOverview} {
 		res, err := svc.Render(ctx, render.RenderRequest{
 			View:   string(view),
 			Period: "2026-11",
@@ -505,5 +586,69 @@ func TestDarwinSVGRasterToPNG(t *testing.T) {
 		if !bytes.HasPrefix(res.Data, pngMagic) {
 			t.Fatalf("invalid PNG magic header for %s", view)
 		}
+	}
+}
+
+func TestVenturesOverviewMetricsAndEmptyState(t *testing.T) {
+	ctx := context.Background()
+	a, svc := openRenderTestEnv(t)
+	seedRichFixture(t, a)
+
+	res, err := svc.Render(ctx, render.RenderRequest{
+		View:   string(render.ViewVenturesOverview),
+		Period: "2026-11",
+		Months: 6,
+		Format: render.FormatSVG,
+		Theme:  render.ThemeLight,
+		Width:  1080,
+	})
+	if err != nil {
+		t.Fatalf("Render ventures_overview: %v", err)
+	}
+	assertValidSVG(t, res.Data)
+	svgStr := string(res.Data)
+	for _, want := range []string{"事业收入与经营总览", "全部事业总收入", "本月事业收入", "累计净收益", "独立播客与专栏", "AI 工具独立开发"} {
+		if !strings.Contains(svgStr, want) {
+			t.Fatalf("expected SVG to contain %q", want)
+		}
+	}
+	if got := res.SummaryMetrics["venture_count"]; got != 2 {
+		t.Fatalf("expected venture_count=2, got %v", got)
+	}
+	if got := res.SummaryMetrics["paid_back_count"]; got != 1 {
+		t.Fatalf("expected paid_back_count=1, got %v", got)
+	}
+	if got := res.SummaryMetrics["lifetime_revenue_minor"]; got != int64(1840000) {
+		t.Fatalf("expected lifetime_revenue_minor=1840000, got %v", got)
+	}
+	if got := res.SummaryMetrics["month_revenue_minor"]; got != int64(1160000) {
+		t.Fatalf("expected month_revenue_minor=1160000, got %v", got)
+	}
+	if got := res.SummaryMetrics["lifetime_cost_minor"]; got != int64(510000) {
+		t.Fatalf("expected lifetime_cost_minor=510000, got %v", got)
+	}
+	if got := res.SummaryMetrics["lifetime_net_minor"]; got != int64(1330000) {
+		t.Fatalf("expected lifetime_net_minor=1330000, got %v", got)
+	}
+
+	// Empty state when 0 ventures exist
+	_, svcEmpty := openRenderTestEnv(t)
+	emptyRes, err := svcEmpty.Render(ctx, render.RenderRequest{
+		View:   string(render.ViewVenturesOverview),
+		Period: "2026-11",
+		Months: 6,
+		Format: render.FormatSVG,
+		Theme:  render.ThemeDark,
+		Width:  1080,
+	})
+	if err != nil {
+		t.Fatalf("Render empty ventures_overview: %v", err)
+	}
+	assertValidSVG(t, emptyRes.Data)
+	if !strings.Contains(string(emptyRes.Data), "暂无事业记录") {
+		t.Fatalf("expected honest empty state 暂无事业记录 in empty ventures_overview SVG")
+	}
+	if got := emptyRes.SummaryMetrics["venture_count"]; got != 0 {
+		t.Fatalf("expected venture_count=0 on empty store, got %v", got)
 	}
 }
