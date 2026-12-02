@@ -113,31 +113,91 @@ func main() {
 		}
 	}
 	// Agent sessions must authenticate through the registry. Owner sessions are
-	// retained for the local human/confirmation CLI path.
-	if strings.EqualFold(strings.TrimSpace(role), "agent") && strings.TrimSpace(tokenEnv) == "" {
-		tokenEnv = "YUNSHU_MCP_TOKEN"
-	}
+	// retained for the local human/confirmation CLI path unless v2 vault enforces MCP keys.
+	if !issueConfirmToken {
+		requireAuth := strings.EqualFold(strings.TrimSpace(role), "agent") || strings.TrimSpace(tokenEnv) != ""
+		rawToken := ""
+		if strings.TrimSpace(tokenEnv) != "" {
+			rawToken = os.Getenv(strings.TrimSpace(tokenEnv))
+		} else if v := os.Getenv("YUNSHU_MCP_TOKEN"); strings.TrimSpace(v) != "" {
+			rawToken = v
+		} else if v := os.Getenv("YUNSHU_AGENT_KEY"); strings.TrimSpace(v) != "" {
+			rawToken = v
+		}
 
-	if strings.TrimSpace(tokenEnv) != "" {
-		rec, authErr := authenticateAgentToken(os.Getenv(strings.TrimSpace(tokenEnv)))
+		allowedLevels, err := parseScopes(scopes)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", err)
+			os.Exit(2)
+		}
+
+		basePolicy := Policy{
+			Role:          strings.ToLower(strings.TrimSpace(role)),
+			AllowedLevels: allowedLevels,
+			ResourceScope: ResourceScope{
+				AccountIDs:      parseCSVList(allowedAccounts),
+				SubscriptionIDs: parseCSVList(allowedSubscriptions),
+				AnomalyIDs:      parseCSVList(allowedAnomalies),
+			},
+			TransportMode:  strings.ToLower(strings.TrimSpace(transportMode)),
+			AllowSensitive: allowSensitive,
+			ActorID:        strings.TrimSpace(actorID),
+		}
+
+		policy, _, authErr := resolveMCPPolicy("", basePolicy, rawToken, requireAuth, time.Now().UTC())
 		if authErr != nil {
 			fmt.Fprintf(os.Stderr, "yunshu-mcp: authentication failed: %v\n", authErr)
 			os.Exit(3)
 		}
-		if err := validateTokenRecord(rec); err != nil {
-			fmt.Fprintf(os.Stderr, "yunshu-mcp: authentication failed: %v\n", err)
-			os.Exit(3)
+		if err := policy.Validate(); err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", err)
+			os.Exit(2)
 		}
-		role = "agent"
-		actorID = rec.Name
-		levels := tokenScopes(rec.Scopes)
-		ordered := make([]string, 0, len(levels))
-		for _, level := range []string{"R", "D", "C"} {
-			if levels[level] {
-				ordered = append(ordered, level)
+
+		st, err := store.OpenStore(dbPath)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: open store: %v\n", err)
+			os.Exit(1)
+		}
+		defer st.Close()
+
+		var mcpStderr io.Writer
+		parsedLevel := slog.LevelWarn
+		if strings.TrimSpace(logLevel) != "" {
+			lvl, lvlErr := obs.ParseLevel(logLevel)
+			if lvlErr != nil {
+				fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", lvlErr)
+				os.Exit(2)
 			}
+			parsedLevel = lvl
+			mcpStderr = os.Stderr
 		}
-		scopes = strings.Join(ordered, ",")
+		if mgr, logErr := obs.NewManager(obs.Config{
+			Level:  parsedLevel,
+			Stderr: mcpStderr,
+		}); logErr == nil {
+			obs.SetDefault(mgr)
+			defer mgr.Close()
+		}
+
+		a := app.New(st, app.WithClock(time.Now), app.WithLogger(obs.Default().Logger("mcp")), app.WithConfig(app.Config{
+			DefaultCurrency:   "CNY",
+			DefaultEntrypoint: "mcp",
+			DefaultActorType:  "agent",
+			DefaultActorID:    policy.ActorID,
+		}))
+
+		srv, err := NewServerWithOptions(a, policy, nil, ServerOptions{Store: st, DBPath: dbPath, BackupDir: backupDir})
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: init server: %v\n", err)
+			os.Exit(2)
+		}
+
+		if err := srv.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintf(os.Stderr, "yunshu-mcp: stdio error: %v\n", err)
+			os.Exit(1)
+		}
+		return
 	}
 
 	if issueConfirmToken {
@@ -180,72 +240,5 @@ func main() {
 			os.Exit(1)
 		}
 		return
-	}
-
-	allowedLevels, err := parseScopes(scopes)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", err)
-		os.Exit(2)
-	}
-
-	policy := Policy{
-		Role:          strings.ToLower(strings.TrimSpace(role)),
-		AllowedLevels: allowedLevels,
-		ResourceScope: ResourceScope{
-			AccountIDs:      parseCSVList(allowedAccounts),
-			SubscriptionIDs: parseCSVList(allowedSubscriptions),
-			AnomalyIDs:      parseCSVList(allowedAnomalies),
-		},
-		TransportMode:  strings.ToLower(strings.TrimSpace(transportMode)),
-		AllowSensitive: allowSensitive,
-		ActorID:        strings.TrimSpace(actorID),
-	}
-	if err := policy.Validate(); err != nil {
-		fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", err)
-		os.Exit(2)
-	}
-
-	st, err := store.OpenStore(dbPath)
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "yunshu-mcp: open store: %v\n", err)
-		os.Exit(1)
-	}
-	defer st.Close()
-
-	var mcpStderr io.Writer
-	parsedLevel := slog.LevelWarn
-	if strings.TrimSpace(logLevel) != "" {
-		lvl, lvlErr := obs.ParseLevel(logLevel)
-		if lvlErr != nil {
-			fmt.Fprintf(os.Stderr, "yunshu-mcp: %v\n", lvlErr)
-			os.Exit(2)
-		}
-		parsedLevel = lvl
-		mcpStderr = os.Stderr
-	}
-	if mgr, logErr := obs.NewManager(obs.Config{
-		Level:  parsedLevel,
-		Stderr: mcpStderr,
-	}); logErr == nil {
-		obs.SetDefault(mgr)
-		defer mgr.Close()
-	}
-
-	a := app.New(st, app.WithClock(time.Now), app.WithLogger(obs.Default().Logger("mcp")), app.WithConfig(app.Config{
-		DefaultCurrency:   "CNY",
-		DefaultEntrypoint: "mcp",
-		DefaultActorType:  "agent",
-		DefaultActorID:    policy.ActorID,
-	}))
-
-	srv, err := NewServerWithOptions(a, policy, nil, ServerOptions{Store: st, DBPath: dbPath, BackupDir: backupDir})
-	if err != nil {
-		fmt.Fprintf(os.Stderr, "yunshu-mcp: init server: %v\n", err)
-		os.Exit(2)
-	}
-
-	if err := srv.ServeStdio(context.Background(), os.Stdin, os.Stdout); err != nil {
-		fmt.Fprintf(os.Stderr, "yunshu-mcp: stdio error: %v\n", err)
-		os.Exit(1)
 	}
 }

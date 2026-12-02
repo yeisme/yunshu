@@ -775,7 +775,7 @@ func TestInvestmentsPositionsReadOnlyAndReconcileDraftNoTrade(t *testing.T) {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_sources VALUES('src_broker','券商导入','manual','2026-11-25T08:00:00+08:00','2026-11-01','2026-11-25','active')`); err != nil {
 			return err
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_accounts VALUES('acct_inv_1','证券账户','investment','华泰','CNY','active','src_broker')`); err != nil {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES('acct_inv_1','证券账户','investment','华泰','CNY','active','src_broker')`); err != nil {
 			return err
 		}
 		_, err := tx.ExecContext(ctx, `INSERT INTO assets(asset_id,asset_type,account_id,asset_class,quantity_decimal,market_value_minor,currency,valuation_status,valuation_at,valuation_source_id) VALUES

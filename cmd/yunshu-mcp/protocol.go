@@ -19,7 +19,7 @@ import (
 
 const (
 	serverName    = "yunshu-mcp"
-	serverVersion = "0.6.0"
+	serverVersion = "0.7.0"
 
 	// Latest MCP protocol version advertised by this server.
 	latestProtocolVersion = "2025-06-18"
@@ -95,7 +95,13 @@ type Policy struct {
 	ResourceScope  ResourceScope   // optional account / subscription / anomaly resource boundaries
 	TransportMode  string          // "local_stdio" (default) | "loopback" | "remote"
 	AllowSensitive bool            // default false: redacts notes & sensitive details
+	AllowRender    *bool           // nil or true allows yunshu.render.chart; explicit false denies it
 	ActorID        string          // server-asserted agent identity for audit trail
+}
+
+// RenderAllowed reports whether chart rendering tools (yunshu.render.chart) are permitted.
+func (p Policy) RenderAllowed() bool {
+	return p.AllowRender == nil || *p.AllowRender
 }
 
 // DefaultLocalPolicy returns the standard local stdio policy:
@@ -182,6 +188,9 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 	}
 	if len(p.AllowedTools) > 0 && !p.AllowedTools[name] {
 		return false, fmt.Sprintf("当前会话 token scope 未授权工具 %s", name)
+	}
+	if name == toolRenderChart && !p.RenderAllowed() {
+		return false, fmt.Sprintf("当前会话未授权图表渲染工具 %s (allow_render=false)", name)
 	}
 
 	// 3. Action risk & transport dimension.
@@ -324,8 +333,10 @@ type toolCallParams struct {
 }
 
 type contentBlock struct {
-	Type string `json:"type"`
-	Text string `json:"text"`
+	Type     string `json:"type"` // "text" | "image"
+	Text     string `json:"text,omitempty"`
+	Data     string `json:"data,omitempty"`     // base64 image bytes
+	MimeType string `json:"mimeType,omitempty"` // "image/png"
 }
 
 type callToolResult struct {
@@ -555,14 +566,22 @@ func (s *Server) handleToolsCall(ctx context.Context, req rpcRequest) *rpcRespon
 }
 
 func (s *Server) packEnvelopeResult(env any, isError bool) callToolResult {
+	return s.packEnvelopeWithBlocks(env, isError)
+}
+
+func (s *Server) packEnvelopeWithBlocks(env any, isError bool, extraBlocks ...contentBlock) callToolResult {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)
 	enc.SetEscapeHTML(false)
 	_ = enc.Encode(env)
 	text := strings.TrimRight(buf.String(), "\n")
 
+	blocks := make([]contentBlock, 0, 1+len(extraBlocks))
+	blocks = append(blocks, contentBlock{Type: "text", Text: text})
+	blocks = append(blocks, extraBlocks...)
+
 	res := callToolResult{
-		Content: []contentBlock{{Type: "text", Text: text}},
+		Content: blocks,
 		IsError: isError,
 	}
 	if s.supportsStructuredContent() {
