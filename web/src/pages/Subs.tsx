@@ -647,7 +647,7 @@ export default function SubsPage() {
         <EmptyState
           variant="no_data"
           title="还没有订阅 · 手工新建或导入账单自动识别"
-          description="连续两期相邻扣费后云枢会自动识别周期，也可直接手工录入订阅并绑定扣费账户。"
+          description="连续两期扣费后会自动识别周期，也可以手动添加订阅。"
           actionLabel="新建订阅"
           onAction={openCreate}
         />
@@ -787,7 +787,7 @@ export default function SubsPage() {
     <div className="grid gap-4" data-testid="subs-page">
       {/* 页顶操作条：新增订阅入口 + 审计口径说明 */}
       <PageToolbar
-        lead="跟踪周期订阅、下次扣费日与绑定账户；暂停与退订均为状态变更，历史扣费与审计记录完整保留。"
+        lead="统一管理周期订阅与下次扣费提醒，暂停或退订后仍保留历史扣费记录。"
         actions={
           <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="subs-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -1008,7 +1008,7 @@ export default function SubsPage() {
           <ToggleGroupItem value="unknown" disabled={!count("unknown")}><CircleHelp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />周期未知 <span className="num text-xs">{count("unknown")}</span></ToggleGroupItem>
         </ToggleGroup>
         {rows.length === 0 ? (
-          <EmptyState variant="zero" layout="compact" title="没有符合条件的订阅 · 切换筛选条件查看" description="换个筛选；订阅要至少两期相邻扣费才认得出周期。" />
+          <EmptyState variant="zero" layout="compact" title="没有符合条件的订阅 · 切换筛选条件查看" description="试试调整筛选条件；连续两期扣费后会自动识别周期。" />
         ) : viewMode === "calendar" ? (
           <SubscriptionCalendarView
             subs={rows}

@@ -145,7 +145,7 @@ func TestAppBuildLiveShockServiceEmptyPopulatedFXAndReadOnly(t *testing.T) {
 	// Record confirmed entries in [2026-05-01, 2026-11-01):
 	// - 2026-09-15 & 2026-10-15: cat_housing 300,000 CNY each => avg 300,000/mo
 	// - 2026-10-18: cat_shopping 200 USD (FX 7.0 -> 1,400 CNY = 140,000 minor across 2 months -> 70,000/mo)
-	// - 2026-10-20: cat_shopping 500 EUR (no FX snapshot -> skipped with warning)
+	// - 2026-10-20: cat_shopping 500 CHF (no FX snapshot and no default rate -> skipped with warning)
 	rec1, err := a.RecordEntry(ctx, app.WriteRequest{
 		IdempotencyKey: "shock-ent-1",
 		OccurredAt:     "2026-09-15T10:00:00+08:00",
@@ -185,11 +185,11 @@ func TestAppBuildLiveShockServiceEmptyPopulatedFXAndReadOnly(t *testing.T) {
 	rec4, err := a.RecordEntry(ctx, app.WriteRequest{
 		IdempotencyKey: "shock-ent-4",
 		OccurredAt:     "2026-10-20T10:00:00+08:00",
-		AmountMinor:    50000, // 500 EUR (missing FX)
-		Currency:       "EUR",
+		AmountMinor:    50000, // 500 CHF (missing FX & no default rate)
+		Currency:       "CHF",
 		Direction:      "expense",
 		CategoryID:     strp("cat_shopping"),
-		MerchantName:   strp("Shop EU"),
+		MerchantName:   strp("Shop CH"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -245,5 +245,95 @@ func TestAppBuildLiveShockServiceEmptyPopulatedFXAndReadOnly(t *testing.T) {
 	a1, c1, e1 := countBefore()
 	if a0 != a1 || c0 != c1 || e0 != e1 {
 		t.Fatalf("read-only Shock violated: before=(%d,%d,%d) after=(%d,%d,%d)", a0, c0, e0, a1, c1, e1)
+	}
+}
+
+func TestShockRunwayDefaultFXFallbackUpdateAndDisable(t *testing.T) {
+	ctx := context.Background()
+	a, _ := openTestApp(t)
+
+	// Liquid cash: 100,000 CNY = 10,000,000 minor.
+	if _, err := a.CreateAsset(ctx, app.AssetCreateRequest{
+		IdempotencyKey:   "shock-def-cash",
+		Name:             "活期现金",
+		AssetClass:       "cash",
+		MarketValueMinor: 10000000,
+		Currency:         "CNY",
+	}); err != nil {
+		t.Fatalf("CreateAsset: %v", err)
+	}
+
+	// Confirmed Google One $99.00 USD subscription in 2026-10 (no FX snapshot, no settlement).
+	rec, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "shock-def-google-one",
+		OccurredAt:     "2026-10-15T10:00:00+08:00",
+		AmountMinor:    9900, // $99.00 USD
+		Currency:       "USD",
+		Direction:      "expense",
+		CategoryID:     strp("cat_subscription"),
+		MerchantName:   strp("Google One"),
+	})
+	if err != nil {
+		t.Fatalf("RecordEntry: %v", err)
+	}
+	if _, err := a.ConfirmEntries(ctx, []string{rec.EntryID}, app.WriteRequest{
+		IdempotencyKey: "shock-def-confirm",
+	}); err != nil {
+		t.Fatalf("ConfirmEntries: %v", err)
+	}
+
+	// 1. Default seeded USD=720/100 -> $99.00 converts to ¥712.80 (71280 minor) across 1 month.
+	svc1, err := a.BuildLiveShockService(ctx)
+	if err != nil {
+		t.Fatalf("BuildLiveShockService default: %v", err)
+	}
+	res1, err := svc1.ShockRunway(planning.ShockInput{IncomeStopMonths: 6})
+	if err != nil {
+		t.Fatalf("ShockRunway default: %v", err)
+	}
+	if len(res1.CuttableList) != 1 || res1.CuttableList[0].Category != "cat_subscription" || res1.CuttableList[0].MonthlyMinor != 71280 {
+		t.Fatalf("expected cat_subscription MonthlyMinor=71280 via default USD=7.20, got %+v", res1.CuttableList)
+	}
+	if !slices.ContainsFunc(res1.Warnings, func(w string) bool { return strings.Contains(w, "含 1 笔外币消费按预设固定汇率折算") }) {
+		t.Fatalf("expected default-FX note in warnings, got %+v", res1.Warnings)
+	}
+
+	// 2. Update USD default rate to 730/100 -> immediately yields ¥722.70 (72270 minor).
+	if _, err := a.UpsertDefaultFXRate(ctx, app.FXDefaultRateUpsertRequest{
+		BaseCurrency: "USD",
+		RateNum:      730,
+		RateDen:      100,
+	}); err != nil {
+		t.Fatalf("UpsertDefaultFXRate: %v", err)
+	}
+	svc2, err := a.BuildLiveShockService(ctx)
+	if err != nil {
+		t.Fatalf("BuildLiveShockService updated: %v", err)
+	}
+	res2, err := svc2.ShockRunway(planning.ShockInput{IncomeStopMonths: 6})
+	if err != nil {
+		t.Fatalf("ShockRunway updated: %v", err)
+	}
+	if len(res2.CuttableList) != 1 || res2.CuttableList[0].MonthlyMinor != 72270 {
+		t.Fatalf("expected cat_subscription MonthlyMinor=72270 via updated USD=7.30, got %+v", res2.CuttableList)
+	}
+
+	// 3. Disable USD default rate -> falls back to uncounted with missing-FX warning.
+	if _, err := a.SetDefaultFXRateEnabled(ctx, "USD", false); err != nil {
+		t.Fatalf("SetDefaultFXRateEnabled(false): %v", err)
+	}
+	svc3, err := a.BuildLiveShockService(ctx)
+	if err != nil {
+		t.Fatalf("BuildLiveShockService disabled: %v", err)
+	}
+	res3, err := svc3.ShockRunway(planning.ShockInput{IncomeStopMonths: 6})
+	if err != nil {
+		t.Fatalf("ShockRunway disabled: %v", err)
+	}
+	if len(res3.CuttableList) != 0 {
+		t.Fatalf("expected empty CuttableList when USD default disabled, got %+v", res3.CuttableList)
+	}
+	if !slices.ContainsFunc(res3.Warnings, func(w string) bool { return strings.Contains(w, "缺少汇率快照") }) {
+		t.Fatalf("expected missing-FX warning when USD default disabled, got %+v", res3.Warnings)
 	}
 }

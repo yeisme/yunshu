@@ -390,19 +390,34 @@ func loadGoalPlannerRowsTx(ctx context.Context, tx *sql.Tx) ([]goalPlannerRow, e
 }
 
 func buildFXConverter(fxCache map[string]*model.FXRateSnapshot) func(int64, string, string) (int64, bool) {
+	return buildFXConverterWithDefaults(fxCache, nil)
+}
+
+func buildFXConverterWithDefaults(
+	fxCache map[string]*model.FXRateSnapshot,
+	defaultCache map[string]*model.FXDefaultRate,
+) func(int64, string, string) (int64, bool) {
 	return func(amount int64, fromCur, toCur string) (int64, bool) {
 		if fromCur == toCur || fromCur == "" || toCur == "" {
 			return amount, true
 		}
-		snap := fxCache[fromCur+"->"+toCur]
-		if snap == nil {
+		if snap := fxCache[fromCur+"->"+toCur]; snap != nil {
+			converted, err := model.ConvertMinor(amount, fromCur, toCur, snap.RateNum, snap.RateDen)
+			if err == nil {
+				return converted, true
+			}
 			return 0, false
 		}
-		converted, err := model.ConvertMinor(amount, fromCur, toCur, snap.RateNum, snap.RateDen)
-		if err != nil {
-			return 0, false
+		if toCur == "CNY" && defaultCache != nil {
+			if def := defaultCache[fromCur]; def != nil && def.Enabled {
+				converted, err := model.ConvertMinor(amount, fromCur, toCur, def.RateNum, def.RateDen)
+				if err == nil {
+					return converted, true
+				}
+				return 0, false
+			}
 		}
-		return converted, true
+		return 0, false
 	}
 }
 
@@ -491,6 +506,7 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 	var obsIncomeMinor, obsExpenseMinor int64
 	var obsIncomeMonths, obsExpenseMonths int
 	fxCache := make(map[string]*model.FXRateSnapshot)
+	defaultFXCache := make(map[string]*model.FXDefaultRate)
 
 	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
@@ -557,6 +573,13 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 				return err
 			}
 			fxCache[pair[0]+"->"+pair[1]] = snap
+			if snap == nil && pair[1] == "CNY" {
+				def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, pair[0])
+				if err != nil {
+					return err
+				}
+				defaultFXCache[pair[0]] = def
+			}
 		}
 		return nil
 	})
@@ -564,7 +587,7 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 		return nil, MapError(err)
 	}
 
-	convertFX := buildFXConverter(fxCache)
+	convertFX := buildFXConverterWithDefaults(fxCache, defaultFXCache)
 	profile, baselineCurrency := buildPlanningProfile(
 		manualBaseline, hasManualBaseline, obsIncomeMinor, obsExpenseMinor, obsIncomeMonths, obsExpenseMonths, liabRows, convertFX,
 	)
@@ -585,6 +608,12 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 				if v, ok := convertFX(*ast.MarketValueMinor, ast.Currency, "CNY"); ok {
 					cnyPtr = &v
 					num, den := snap.RateNum, snap.RateDen
+					fxNum, fxDen = &num, &den
+				}
+			} else if def := defaultFXCache[ast.Currency]; def != nil && def.Enabled {
+				if v, ok := convertFX(*ast.MarketValueMinor, ast.Currency, "CNY"); ok {
+					cnyPtr = &v
+					num, den := def.RateNum, def.RateDen
 					fxNum, fxDen = &num, &den
 				}
 			}
@@ -786,6 +815,7 @@ func (a *App) BuildLivePlanningService(ctx context.Context) (*planning.Service, 
 func loadObservedPlanningCashflowTx(ctx context.Context, tx *sql.Tx, asOf time.Time) (incomeMinor, expenseMinor int64, incomeMonths, expenseMonths int, err error) {
 	sh := asOf.In(model.Shanghai)
 	endDate := sh.Format(time.DateOnly)
+	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
 	startMonth := time.Date(sh.Year(), sh.Month(), 1, 0, 0, 0, 0, model.Shanghai).AddDate(0, -5, 0).Format(time.DateOnly)
 
 	rows, err := tx.QueryContext(ctx, `
@@ -802,10 +832,16 @@ func loadObservedPlanningCashflowTx(ctx context.Context, tx *sql.Tx, asOf time.T
 	}
 	defer rows.Close()
 
-	incMonths := map[string]struct{}{}
-	expMonths := map[string]struct{}{}
-	var totalIncome, totalExpense int64
-
+	type rawCashflowRow struct {
+		bdate string
+		dir   string
+		cur   string
+		amt   int64
+		sCur  *string
+		sAmt  *int64
+	}
+	var collected []rawCashflowRow
+	needFX := map[string]struct{}{}
 	for rows.Next() {
 		var bdate, dir, cur string
 		var amt int64
@@ -824,15 +860,50 @@ func loadObservedPlanningCashflowTx(ctx context.Context, tx *sql.Tx, asOf time.T
 			v := sAmt.Int64
 			sAmtPtr = &v
 		}
-		cnyAmt, ok := model.EffectiveMinorIn("CNY", cur, amt, sCurPtr, sAmtPtr)
+		if _, ok := model.EffectiveMinorIn("CNY", cur, amt, sCurPtr, sAmtPtr); !ok && cur != "" {
+			needFX[cur] = struct{}{}
+		}
+		collected = append(collected, rawCashflowRow{bdate: bdate, dir: dir, cur: cur, amt: amt, sCur: sCurPtr, sAmt: sAmtPtr})
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, 0, 0, err
+	}
+
+	snapCache := make(map[string]*model.FXRateSnapshot, len(needFX))
+	defCache := make(map[string]*model.FXDefaultRate, len(needFX))
+	for cur := range needFX {
+		snap, err := store.FindLatestFXSnapshotTx(ctx, tx, cur, "CNY", endOfDayMS)
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		snapCache[cur+"->CNY"] = snap
+		if snap == nil {
+			def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, cur)
+			if err != nil {
+				return 0, 0, 0, 0, err
+			}
+			defCache[cur] = def
+		}
+	}
+	convertFX := buildFXConverterWithDefaults(snapCache, defCache)
+
+	incMonths := map[string]struct{}{}
+	expMonths := map[string]struct{}{}
+	var totalIncome, totalExpense int64
+
+	for _, r := range collected {
+		cnyAmt, ok := model.EffectiveMinorIn("CNY", r.cur, r.amt, r.sCur, r.sAmt)
+		if !ok {
+			cnyAmt, ok = convertFX(r.amt, r.cur, "CNY")
+		}
 		if !ok {
 			continue
 		}
-		monthKey := bdate
+		monthKey := r.bdate
 		if len(monthKey) >= 7 {
 			monthKey = monthKey[:7]
 		}
-		switch dir {
+		switch r.dir {
 		case "income":
 			totalIncome += cnyAmt
 			incMonths[monthKey] = struct{}{}
@@ -843,9 +914,6 @@ func loadObservedPlanningCashflowTx(ctx context.Context, tx *sql.Tx, asOf time.T
 			totalExpense -= cnyAmt
 			expMonths[monthKey] = struct{}{}
 		}
-	}
-	if err := rows.Err(); err != nil {
-		return 0, 0, 0, 0, err
 	}
 	incomeMonths = len(incMonths)
 	expenseMonths = len(expMonths)

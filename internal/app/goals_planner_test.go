@@ -88,7 +88,9 @@ func TestAppGoalsPlannerEmptyObservedManualFXAndAudit(t *testing.T) {
 		t.Fatalf("ArchiveGoal achieved: %v", err)
 	}
 
-	// 4. Link CNY asset and USD asset (without FX snapshot yet) to g1 -> fx_missing=true!
+	// 4. Link CNY asset and USD asset (without FX snapshot yet):
+	//    - With default USD=7.20 enabled, SavedMinor = 200,000 + 72,000 = 272,000 and FXMissing=false.
+	//    - After disabling USD default rate, FXMissing=true and CNY-only SavedMinor=200,000.
 	if _, err := a.CreateAsset(ctx, app.AssetCreateRequest{
 		IdempotencyKey:   "gp-ast-cny",
 		Name:             "活期储蓄",
@@ -109,6 +111,18 @@ func TestAppGoalsPlannerEmptyObservedManualFXAndAudit(t *testing.T) {
 		GoalID:           &g1.GoalID,
 	}); err != nil {
 		t.Fatalf("CreateAsset USD: %v", err)
+	}
+
+	defaultFXScreen, err := a.BuildGoalsScreen(ctx)
+	if err != nil {
+		t.Fatalf("BuildGoalsScreen default FX: %v", err)
+	}
+	if defaultFXScreen.Goals[0].FXMissing || defaultFXScreen.Goals[0].Progress.SavedMinor != 272000 {
+		t.Fatalf("expected default USD=7.20 SavedMinor=272000 FXMissing=false, got %+v", defaultFXScreen.Goals[0])
+	}
+
+	if _, err := a.SetDefaultFXRateEnabled(ctx, "USD", false); err != nil {
+		t.Fatalf("disable USD default rate: %v", err)
 	}
 
 	missingFXScreen, err := a.BuildGoalsScreen(ctx)

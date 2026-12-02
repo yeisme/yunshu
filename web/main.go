@@ -86,18 +86,22 @@ func main() {
 	mygo.Bind(newImporter(appStore))
 	mygo.Bind(AgentWriteService{})
 	mygo.Bind(Sync{})
+	mygo.Bind(SyncHub{})
+	shared.MaybeAutoStartSyncHub()
 	mygo.Bind(Audit{})
 	mygo.Bind(Diagnostics{})
 	mygo.BindAs("Store", StoreService{})
 
 	mygo.App.WhenReady(func() {
 		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:           "云枢",
-			Width:           1280,
-			Height:          840,
-			MinWidth:        400,
-			MinHeight:       560,
-			BackgroundColor: "light-dark(#ffffff, #252525)", // --background in src/style.css
+			Title:                "云枢",
+			Width:                1280,
+			Height:               840,
+			MinWidth:             400,
+			MinHeight:            560,
+			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
+			BackgroundColor:      "light-dark(#fcfbfa, #17171a)", // --background in src/style.css
 			// Opens where the user left it last time.
 			StateKey: "main",
 			// The frontend: devUrl during `mygo dev`, frontendDist embedded by `mygo build` otherwise.

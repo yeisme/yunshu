@@ -1251,6 +1251,7 @@ export interface FXConversionItem {
   rate_ref?: string;
   warning?: string;
   converted: boolean;
+  is_default?: boolean;
 }
 
 export interface FXConversionReport {
@@ -1268,9 +1269,31 @@ export interface FXConversionReport {
 export interface FXDateRateResult {
   found: boolean;
   stale: boolean;
+  is_default?: boolean;
   warning?: string;
   business_date: string;
   snapshot?: FXRateSnapshot;
+}
+
+export interface FXDefaultRate {
+  base_currency: string;
+  quote_currency: string;
+  rate_num: number;
+  rate_den: number;
+  enabled: boolean;
+  updated_at: string;
+}
+
+export interface FXDefaultRateUpsertRequest {
+  idempotency_key?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  base_currency: string;
+  rate_num: number;
+  rate_den: number;
+  enabled?: boolean;
 }
 
 export interface FXRateSnapshot {
@@ -1475,6 +1498,21 @@ export interface HealthPoint {
   label: string;
   d: string;
   metrics: HealthMetrics;
+}
+
+export interface HubStatus {
+  running: boolean;
+  listen_addr: string;
+  bound_addr: string;
+  hub_db_path: string;
+  auto_start: boolean;
+  reachable_urls: string[];
+  device_count: number;
+  user_count: number;
+  push_count: number;
+  pull_count: number;
+  started_at: string;
+  last_error?: string;
 }
 
 export interface ImportDraft {
@@ -3007,12 +3045,18 @@ export const Reimbursements = {
 export const FX = {
   /** ConvertCurrentMonth converts confirmed current-month expenses and refunds. */
   convertCurrentMonth: bind<[string], EnvelopeFXConversionReport>("FX.ConvertCurrentMonth", (reportingCurrency: string) => [reportingCurrency]),
+  /** ListDefaultRates lists all configurable default fixed FX rates to CNY. */
+  listDefaultRates: bind<[], FXDefaultRate[]>("FX.ListDefaultRates", () => []),
   /** ListSnapshots lists confirmed FX snapshots, optionally filtered by base and quote currency. */
   listSnapshots: bind<[string, string], FXRateSnapshot[]>("FX.ListSnapshots", (baseCurrency: string, quoteCurrency: string) => [baseCurrency, quoteCurrency]),
   /** LookupDateRate resolves the latest confirmed snapshot for a pair on or before businessDate. */
   lookupDateRate: bind<[string, string, string], FXDateRateResult>("FX.LookupDateRate", (baseCurrency: string, quoteCurrency: string, businessDate: string) => [baseCurrency, quoteCurrency, businessDate]),
   /** RecordSnapshot appends a confirmed immutable FX snapshot in the real dataset. */
   recordSnapshot: bind<[FXSnapshotWriteRequest], FXSnapshotWriteResult>("FX.RecordSnapshot", (req: FXSnapshotWriteRequest) => [req]),
+  /** SetDefaultRateEnabled toggles an existing default fixed FX rate in the real dataset. */
+  setDefaultRateEnabled: bind<[string, boolean], FXDefaultRate>("FX.SetDefaultRateEnabled", (baseCurrency: string, enabled: boolean) => [baseCurrency, enabled]),
+  /** UpsertDefaultRate creates or updates a default fixed FX rate to CNY in the real dataset. */
+  upsertDefaultRate: bind<[FXDefaultRateUpsertRequest], FXDefaultRate>("FX.UpsertDefaultRate", (req: FXDefaultRateUpsertRequest) => [req]),
 } as const;
 
 /** Attachments exposes content-addressed attachment vault and structured entity memo bindings. */
@@ -3216,6 +3260,18 @@ export const Sync = {
    * cursor sequence, pending changelog count, and conflict count.
    */
   status: bind<[], Status>("Sync.Status", () => []),
+} as const;
+
+/** SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls. */
+export const SyncHub = {
+  /** SetAutoStart persists whether the embedded LAN Sync Hub should automatically start on app launch. */
+  setAutoStart: bind<[boolean, string], HubStatus>("SyncHub.SetAutoStart", (enabled: boolean, addr: string) => [enabled, addr]),
+  /** Start starts the embedded E2E-encrypted LAN Sync Hub on addr (default 0.0.0.0:8787). */
+  start: bind<[string], HubStatus>("SyncHub.Start", (addr: string) => [addr]),
+  /** Status returns the current running state, reachable LAN/Tailscale URLs, and counters of the embedded Sync Hub. */
+  status: bind<[], HubStatus>("SyncHub.Status", () => []),
+  /** Stop gracefully stops the embedded LAN Sync Hub. */
+  stop: bind<[], HubStatus>("SyncHub.Stop", () => []),
 } as const;
 
 /**

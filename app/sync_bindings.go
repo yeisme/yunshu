@@ -2,6 +2,7 @@ package main
 
 import (
 	"yunshu/internal/syncclient"
+	"yunshu/internal/synchub"
 )
 
 // setSyncClient installs an explicit sync client (primarily for integration tests).
@@ -29,4 +30,31 @@ func (Sync) PushPull() (syncclient.PushPullResult, error) {
 func (Sync) Conflicts() ([]syncclient.ConflictRecord, error) {
 	logCall("Sync.Conflicts")
 	return shared.SyncConflicts()
+}
+
+// SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls.
+type SyncHub struct{}
+
+// Status returns the current running state, reachable LAN/Tailscale URLs, and counters of the embedded Sync Hub.
+func (SyncHub) Status() (synchub.HubStatus, error) {
+	logCall("SyncHub.Status")
+	return shared.SyncHubStatus()
+}
+
+// Start starts the embedded E2E-encrypted LAN Sync Hub on addr (default 0.0.0.0:8787).
+func (SyncHub) Start(addr string) (synchub.HubStatus, error) {
+	logCall("SyncHub.Start")
+	return shared.StartSyncHub(addr)
+}
+
+// Stop gracefully stops the embedded LAN Sync Hub.
+func (SyncHub) Stop() (synchub.HubStatus, error) {
+	logCall("SyncHub.Stop")
+	return shared.StopSyncHub()
+}
+
+// SetAutoStart persists whether the embedded LAN Sync Hub should automatically start on app launch.
+func (SyncHub) SetAutoStart(enabled bool, addr string) (synchub.HubStatus, error) {
+	logCall("SyncHub.SetAutoStart")
+	return shared.SetSyncHubAutoStart(enabled, addr)
 }

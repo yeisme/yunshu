@@ -284,8 +284,16 @@ func resolveFXForDateTx(ctx context.Context, tx *sql.Tx, currency, dateStr strin
 		return nil, nil, nil, false, parseErr
 	}
 	found, isStale, err := lookupSnapshotAtCutoffTx(ctx, tx, currency, "CNY", endOfDay)
-	if err != nil || found == nil {
-		return nil, nil, found, isStale, err
+	if err != nil {
+		return nil, nil, nil, false, err
+	}
+	if found == nil {
+		def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, currency)
+		if err != nil || def == nil {
+			return nil, nil, nil, false, err
+		}
+		num, den := def.RateNum, def.RateDen
+		return &num, &den, defaultRateAsSnapshot(*def), false, nil
 	}
 	if isStale {
 		return nil, nil, found, true, nil
@@ -1900,6 +1908,7 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 		AsOf:              asOf.Format(time.RFC3339Nano),
 		ConversionAsOf:    asOf.Format(time.RFC3339Nano),
 		ReportingCurrency: "CNY",
+		UseDefaultRates:   true,
 		Items:             fxItems,
 	})
 	if err != nil {

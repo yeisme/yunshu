@@ -1,0 +1,391 @@
+package synchub_test
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"yunshu/internal/app"
+	"yunshu/internal/model"
+	"yunshu/internal/store"
+	"yunshu/internal/syncclient"
+	"yunshu/internal/synchub"
+)
+
+func fixedClock() func() time.Time {
+	t := time.Date(2026, 4, 15, 10, 30, 0, 0, model.Shanghai)
+	return func() time.Time { return t }
+}
+
+func TestManagerLifecycleAndAutoStart(t *testing.T) {
+	cfgDir := t.TempDir()
+	mgr := synchub.NewManager(cfgDir, fixedClock())
+
+	// Initially stopped
+	st := mgr.Status()
+	if st.Running {
+		t.Fatalf("expected stopped initially, got running")
+	}
+	if st.ListenAddr != synchub.DefaultListenAddr {
+		t.Fatalf("ListenAddr = %q, want %q", st.ListenAddr, synchub.DefaultListenAddr)
+	}
+	if st.ReachableURLs == nil || len(st.ReachableURLs) != 0 {
+		t.Fatalf("expected empty non-nil ReachableURLs when stopped, got %#v", st.ReachableURLs)
+	}
+
+	// Start on ephemeral loopback port
+	st, err := mgr.Start("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = mgr.Stop() }()
+
+	if !st.Running {
+		t.Fatalf("expected Running=true after Start")
+	}
+	if st.BoundAddr == "" || !strings.HasPrefix(st.BoundAddr, "127.0.0.1:") {
+		t.Fatalf("unexpected BoundAddr: %q", st.BoundAddr)
+	}
+	if len(st.ReachableURLs) == 0 {
+		t.Fatalf("expected non-empty ReachableURLs, got %#v", st.ReachableURLs)
+	}
+	if st.StartedAt == "" {
+		t.Fatalf("expected StartedAt to be populated")
+	}
+
+	// Verify /healthz returns exact JSON contract
+	baseURL := st.ReachableURLs[0]
+	resp, err := http.Get(baseURL + "/healthz")
+	if err != nil {
+		t.Fatalf("GET /healthz: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("GET /healthz status = %d, want 200", resp.StatusCode)
+	}
+	var health map[string]string
+	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
+		t.Fatalf("decode /healthz: %v", err)
+	}
+	if health["status"] != "ok" || health["service"] != synchub.HubServiceName || health["version"] != synchub.HubVersion {
+		t.Fatalf("unexpected /healthz body: %#v", health)
+	}
+
+	// Persist auto-start and verify reload + MaybeAutoStart
+	st, err = mgr.SetAutoStart(true, "127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("SetAutoStart: %v", err)
+	}
+	if !st.AutoStart {
+		t.Fatalf("expected AutoStart=true")
+	}
+	if err := mgr.Stop(); err != nil {
+		t.Fatalf("Stop: %v", err)
+	}
+	if mgr.Status().Running {
+		t.Fatalf("expected Running=false after Stop")
+	}
+
+	// New Manager reads persisted sync_hub.json and starts via MaybeAutoStart
+	mgr2 := synchub.NewManager(cfgDir, fixedClock())
+	if !mgr2.Status().AutoStart {
+		t.Fatalf("expected reloaded Manager to have AutoStart=true")
+	}
+	st2, err := mgr2.MaybeAutoStart()
+	if err != nil {
+		t.Fatalf("MaybeAutoStart: %v", err)
+	}
+	defer func() { _ = mgr2.Stop() }()
+	if !st2.Running || len(st2.ReachableURLs) == 0 {
+		t.Fatalf("expected MaybeAutoStart to start hub: %+v", st2)
+	}
+}
+
+func TestEnumerateReachableURLsWildcard(t *testing.T) {
+	urls := synchub.EnumerateReachableURLs("0.0.0.0:8787")
+	if len(urls) == 0 || urls[0] != "http://127.0.0.1:8787" {
+		t.Fatalf("expected first URL to be http://127.0.0.1:8787, got %#v", urls)
+	}
+}
+
+func TestTwoClientE2ESyncAndZeroPlaintextLeakage(t *testing.T) {
+	ctx := context.Background()
+	hubDir := t.TempDir()
+	clk := fixedClock()
+
+	mgr := synchub.NewManager(hubDir, clk)
+	st, err := mgr.Start("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Start hub: %v", err)
+	}
+	defer func() { _ = mgr.Stop() }()
+	hubURL := st.ReachableURLs[0]
+
+	// Open two independent local SQLite stores for Device A and Device B
+	storeA, err := store.OpenStore(filepath.Join(t.TempDir(), "client_a.db"))
+	if err != nil {
+		t.Fatalf("open storeA: %v", err)
+	}
+	defer storeA.Close()
+
+	storeB, err := store.OpenStore(filepath.Join(t.TempDir(), "client_b.db"))
+	if err != nil {
+		t.Fatalf("open storeB: %v", err)
+	}
+	defer storeB.Close()
+
+	// Fast KDF params for unit test speed (still real Argon2id + AES-256-GCM E2E encryption)
+	cliA, err := syncclient.New(storeA, syncclient.Config{
+		ServerURL:      hubURL,
+		DeviceName:     "MacBook Pro A",
+		DevicePlatform: "macos",
+		Keychain:       syncclient.NewMemoryKeychain(),
+		Clock:          clk,
+		KDFMemoryKiB:   8192,
+		KDFTime:        1,
+		KDFParallelism: 1,
+	})
+	if err != nil {
+		t.Fatalf("new cliA: %v", err)
+	}
+
+	cliB, err := syncclient.New(storeB, syncclient.Config{
+		ServerURL:      hubURL,
+		DeviceName:     "Windows Desktop B",
+		DevicePlatform: "windows",
+		Keychain:       syncclient.NewMemoryKeychain(),
+		Clock:          clk,
+		KDFMemoryKiB:   8192,
+		KDFTime:        1,
+		KDFParallelism: 1,
+	})
+	if err != nil {
+		t.Fatalf("new cliB: %v", err)
+	}
+
+	const (
+		email      = "alice@yunshu.local"
+		passphrase = "CorrectHorseBatteryStaple2026!"
+	)
+
+	// 1. Client A registers and logs in on the embedded Hub
+	authA, err := cliA.RegisterAndLogin(ctx, email, passphrase, "MacBook Pro A")
+	if err != nil {
+		t.Fatalf("cliA RegisterAndLogin: %v", err)
+	}
+	if !authA.E2EUnlocked || authA.UserID == "" || authA.DeviceID == "" {
+		t.Fatalf("unexpected authA: %+v", authA)
+	}
+
+	// 2. Client A creates a real ledger entry: "星巴克拿铁" ¥38.00 (3800 minor)
+	merchant := "星巴克拿铁"
+	note := "上午咖啡"
+	appA := app.New(storeA, app.WithClock(clk))
+	recRes, err := appA.RecordEntry(ctx, app.WriteRequest{
+		OccurredAt:     "2026-04-15T10:30:00+08:00",
+		Direction:      "expense",
+		AmountMinor:    3800,
+		Currency:       "CNY",
+		MerchantName:   &merchant,
+		Note:           &note,
+		IdempotencyKey: "e2e-starbucks-latte-001",
+	})
+	if err != nil {
+		t.Fatalf("appA RecordEntry: %v", err)
+	}
+	if recRes.Entry.EntryID == "" {
+		t.Fatalf("expected non-empty entry ID")
+	}
+
+	// 3. Client A pushes encrypted batch to Hub
+	pushA, err := cliA.PushPull(ctx)
+	if err != nil {
+		t.Fatalf("cliA PushPull: %v", err)
+	}
+	if pushA.PushedCount == 0 {
+		t.Fatalf("expected cliA to push at least 1 change, got %+v", pushA)
+	}
+
+	// 4. Client B logs in with the same account + passphrase and pulls from Hub
+	authB, err := cliB.Login(ctx, email, passphrase, "Windows Desktop B")
+	if err != nil {
+		t.Fatalf("cliB Login: %v", err)
+	}
+	if !authB.E2EUnlocked || authB.UserID != authA.UserID || authB.DeviceID == authA.DeviceID {
+		t.Fatalf("unexpected authB: %+v", authB)
+	}
+
+	pullB, err := cliB.PushPull(ctx)
+	if err != nil {
+		t.Fatalf("cliB PushPull: %v", err)
+	}
+	if pullB.PulledCount == 0 {
+		t.Fatalf("expected cliB to pull changes from hub, got %+v", pullB)
+	}
+
+	// 5. Verify Client B has the decrypted ledger entry ("星巴克拿铁", 3800 minor)
+	appB := app.New(storeB, app.WithClock(clk))
+	entriesB, err := appB.ListEntries(ctx, app.ListEntriesQuery{})
+	if err != nil {
+		t.Fatalf("appB ListEntries: %v", err)
+	}
+	found := false
+	for _, e := range entriesB.Items {
+		if e.MerchantName != nil && *e.MerchantName == "星巴克拿铁" && e.AmountMinor == 3800 {
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatalf("Client B missing synced entry 星巴克拿铁 3800; got %+v", entriesB.Items)
+	}
+
+	// 6. Verify Hub status counters
+	hubSt := mgr.Status()
+	if hubSt.UserCount != 1 {
+		t.Fatalf("UserCount = %d, want 1", hubSt.UserCount)
+	}
+	if hubSt.DeviceCount != 2 {
+		t.Fatalf("DeviceCount = %d, want 2", hubSt.DeviceCount)
+	}
+	if hubSt.PushCount < 1 || hubSt.PullCount < 2 {
+		t.Fatalf("expected PushCount >= 1 and PullCount >= 2, got push=%d pull=%d", hubSt.PushCount, hubSt.PullCount)
+	}
+
+	// 7. Stop Hub cleanly so SQLite checkpoints WAL, then verify ZERO plaintext leakage in sync-hub.db!
+	if err := mgr.Stop(); err != nil {
+		t.Fatalf("Stop hub: %v", err)
+	}
+	for _, suffix := range []string{"", "-wal", "-shm"} {
+		p := st.HubDBPath + suffix
+		raw, rErr := os.ReadFile(p)
+		if rErr != nil {
+			continue
+		}
+		if bytes.Contains(raw, []byte("星巴克拿铁")) {
+			t.Fatalf("SECURITY VIOLATION: plaintext '星巴克拿铁' leaked into %s", p)
+		}
+		if bytes.Contains(raw, []byte("上午咖啡")) {
+			t.Fatalf("SECURITY VIOLATION: plaintext '上午咖啡' leaked into %s", p)
+		}
+	}
+}
+
+func TestDeviceEndpointsAndRevocation(t *testing.T) {
+	hubDir := t.TempDir()
+	mgr := synchub.NewManager(hubDir, fixedClock())
+	st, err := mgr.Start("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	defer func() { _ = mgr.Stop() }()
+	baseURL := st.ReachableURLs[0]
+
+	doReq := func(method, path, bearer string, body any) (int, []byte) {
+		t.Helper()
+		var rdr io.Reader
+		if body != nil {
+			b, err := json.Marshal(body)
+			if err != nil {
+				t.Fatal(err)
+			}
+			rdr = bytes.NewReader(b)
+		}
+		req, err := http.NewRequest(method, baseURL+path, rdr)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if body != nil {
+			req.Header.Set("Content-Type", "application/json")
+		}
+		if bearer != "" {
+			req.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		out, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, out
+	}
+
+	// Register + Login
+	code, _ := doReq(http.MethodPost, "/v1/auth/register", "", map[string]any{
+		"email":            "bob@yunshu.local",
+		"password":         "StrongPassphrase2026!",
+		"wrapped_data_key": "opaque-wrapped-key",
+		"kdf_params":       map[string]any{"alg": "argon2id"},
+	})
+	if code != http.StatusCreated {
+		t.Fatalf("register status = %d, want 201", code)
+	}
+
+	code, body := doReq(http.MethodPost, "/v1/auth/login", "", map[string]any{
+		"email":           "bob@yunshu.local",
+		"password":        "StrongPassphrase2026!",
+		"device_name":     "Bob Mac",
+		"device_platform": "macos",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("login status = %d, want 200: %s", code, body)
+	}
+	var loginResp struct {
+		AccessToken  string `json:"access_token"`
+		RefreshToken string `json:"refresh_token"`
+		DeviceID     string `json:"device_id"`
+	}
+	if err := json.Unmarshal(body, &loginResp); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /v1/auth/me
+	code, body = doReq(http.MethodGet, "/v1/auth/me", loginResp.AccessToken, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), "bob@yunshu.local") {
+		t.Fatalf("GET /v1/auth/me = %d %s", code, body)
+	}
+
+	// GET /v1/sync/status (alias for /v1/sync/state)
+	code, _ = doReq(http.MethodGet, "/v1/sync/status", loginResp.AccessToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("GET /v1/sync/status = %d, want 200", code)
+	}
+
+	// POST /v1/devices/register
+	code, body = doReq(http.MethodPost, "/v1/devices/register", loginResp.AccessToken, map[string]any{
+		"device_name":     "Bob iPhone",
+		"device_platform": "ios",
+	})
+	if code != http.StatusOK {
+		t.Fatalf("POST /v1/devices/register = %d %s", code, body)
+	}
+	var devResp struct {
+		DeviceID string `json:"device_id"`
+	}
+	if err := json.Unmarshal(body, &devResp); err != nil {
+		t.Fatal(err)
+	}
+
+	// GET /v1/devices -> 2 devices
+	code, body = doReq(http.MethodGet, "/v1/devices", loginResp.AccessToken, nil)
+	if code != http.StatusOK || !strings.Contains(string(body), devResp.DeviceID) {
+		t.Fatalf("GET /v1/devices = %d %s", code, body)
+	}
+
+	// POST /v1/devices/{id}/revoke on the logged-in device invalidates its bearer token
+	code, body = doReq(http.MethodPost, "/v1/devices/"+loginResp.DeviceID+"/revoke", loginResp.AccessToken, nil)
+	if code != http.StatusOK {
+		t.Fatalf("revoke device = %d %s", code, body)
+	}
+	code, _ = doReq(http.MethodGet, "/v1/auth/me", loginResp.AccessToken, nil)
+	if code != http.StatusUnauthorized {
+		t.Fatalf("revoked device token should return 401, got %d", code)
+	}
+}

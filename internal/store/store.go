@@ -23,7 +23,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 15
+const schemaVersion = 16
+
+//go:embed schema_v16.sql
+var schemaV16 string
+
+//go:embed migration_v16.sql
+var migrationV16 string
 
 //go:embed schema_v15.sql
 var schemaV15 string
@@ -626,10 +632,21 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
+	sh := asOf.In(model.Shanghai)
+	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
+	fxRates, err := loadCNYFallbackRates(tx, endOfDayMS)
+	if err != nil {
+		return nil, err
+	}
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	return ledger.NewSnapshot(asOf, es, ss, as)
+	ds, err := ledger.NewSnapshot(asOf, es, ss, as)
+	if err != nil {
+		return nil, err
+	}
+	ds.SetFXFallbackRates(fxRates)
+	return ds, nil
 }
 
 // Seed is opt-in only (--seed-demo); the four historical bills are never a default dataset.

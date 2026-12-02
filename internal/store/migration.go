@@ -62,7 +62,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed {
+		v16Installed, err := hasV16Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -93,6 +97,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV15(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV16(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -200,7 +207,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV14(ctx, tx); err != nil {
 			return err
 		}
-		err = installV15(ctx, tx)
+		if err = installV15(ctx, tx); err != nil {
+			return err
+		}
+		err = installV16(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -237,6 +247,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV14(ctx, tx)
 	case 14:
 		err = installV15(ctx, tx)
+	case 15:
+		err = installV16(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -478,6 +490,17 @@ func hasV15Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 		}
 	}
 	return true, nil
+}
+
+var v16Objects = createdObjectNames(schemaV16 + "\n" + migrationV16)
+
+func installV16(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV16+"\n"+migrationV16)
+	return err
+}
+
+func hasV16Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v16Objects)
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {

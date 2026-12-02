@@ -105,7 +105,11 @@ func TestAppBalanceSheetCRUDFXAndAnalytics(t *testing.T) {
 		t.Fatalf("ListValuationHistory=%+v err=%v", hist, err)
 	}
 
-	// 5. Create an HKD asset WITHOUT an HKD/CNY FX snapshot to verify unconverted foreign assets are never coerced to CNY.
+	// 5. Disable HKD default fixed rate and create an HKD asset WITHOUT an HKD/CNY FX snapshot
+	// to verify unconverted foreign assets are never coerced to CNY.
+	if _, err := a.SetDefaultFXRateEnabled(ctx, "HKD", false); err != nil {
+		t.Fatalf("disable HKD default rate: %v", err)
+	}
 	hkdRes, err := a.CreateAsset(ctx, app.AssetCreateRequest{
 		Name:             "港股账户",
 		AssetClass:       "equity",
@@ -273,7 +277,10 @@ func TestBalanceSheetHardeningMultiCurrencyNullAssetClassUpdateLiabilityAndActor
 		t.Fatalf("USD asset cost conversion mismatch: %+v", usdAsset.Asset)
 	}
 
-	// Foreign asset WITHOUT FX (HKD): OriginalCostMinor kept, CostMinor == nil.
+	// Foreign asset WITHOUT FX (HKD with default fixed rate disabled): OriginalCostMinor kept, CostMinor == nil.
+	if _, err := a.SetDefaultFXRateEnabled(ctx, "HKD", false); err != nil {
+		t.Fatalf("disable HKD default rate: %v", err)
+	}
 	hkdCost := int64(50000)
 	hkdAsset, err := a.CreateAsset(ctx, app.AssetCreateRequest{
 		Name:             "港股持仓",

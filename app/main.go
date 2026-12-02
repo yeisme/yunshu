@@ -70,12 +70,23 @@ func main() {
 	mygo.BindAs("Importer", newImporter(sharedStore))
 	mygo.BindAs("AgentWriteService", AgentWriteService{})
 	mygo.BindAs("Sync", Sync{})
+	mygo.BindAs("SyncHub", SyncHub{})
+	shared.MaybeAutoStartSyncHub()
 	mygo.BindAs("Audit", Audit{})
 	mygo.BindAs("Diagnostics", Diagnostics{})
 	mygo.BindAs("Store", StoreService{})
 	mygo.App.WhenReady(func() {
 		shell.window = mygo.NewWindow(mygo.WindowOptions{
-			Title: "云枢", Width: 1280, Height: 840, MinWidth: 900, MinHeight: 600, StateKey: "main", Content: ui.View(shell.view),
+			Title:                "云枢",
+			Width:                1280,
+			Height:               840,
+			MinWidth:             900,
+			MinHeight:            600,
+			TitleBarStyle:        mygo.TitleBarHiddenInset,
+			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
+			BackgroundColor:      "light-dark(#fcfbfa, #17171a)",
+			StateKey:             "main",
+			Content:              ui.View(shell.view),
 		})
 		shell.host = pages.NewHost(shell.window)
 		if err := shell.host.Ensure(model.RouteToday); err != nil {

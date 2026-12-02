@@ -20,6 +20,7 @@ import {
   type EntityAppearanceType,
 } from "@/lib/appearance-service";
 import { BRAND_LIST } from "@/lib/brands";
+import { DAILY_SCENE_ICONS, DAILY_SCENE_TONE_STYLES } from "@/lib/daily-scene-icons";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EntityAvatar, SCENE_ICON_PRESETS } from "@/components/yunshu/EntityAvatar";
 import { Button } from "@/components/ui/button";
@@ -72,7 +73,11 @@ export function EntityIconPicker({
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [expanded, setExpanded] = useState(!collapsible || defaultOpen);
   const [presetQuery, setPresetQuery] = useState("");
-  const [presetTab, setPresetTab] = useState<"brands" | "scenes">("brands");
+  const [presetTab, setPresetTab] = useState<"brands" | "daily" | "scenes">(() => {
+    if (value.icon_mode === "preset" && value.icon_value.startsWith("scene:")) return "daily";
+    if (value.icon_mode === "preset" && value.icon_value.startsWith("lucide:")) return "scenes";
+    return "brands";
+  });
   const [urlBusy, setUrlBusy] = useState(false);
   const [uploadBusy, setUploadBusy] = useState(false);
   const [actionError, setActionError] = useState("");
@@ -108,6 +113,14 @@ export function EntityIconPicker({
     }
     return list.slice(0, 36);
   }, [presetQuery, preferredCategory, value.icon_mode, value.icon_value]);
+
+  const filteredDailyScenes = useMemo(() => {
+    const q = presetQuery.trim().toLowerCase();
+    if (!q) return DAILY_SCENE_ICONS;
+    return DAILY_SCENE_ICONS.filter((s) =>
+      [s.label, s.key, ...s.keywords].join(" ").toLowerCase().includes(q),
+    );
+  }, [presetQuery]);
 
   const filteredScenes = useMemo(() => {
     const q = presetQuery.trim().toLowerCase();
@@ -261,6 +274,7 @@ export function EntityIconPicker({
               <button
                 type="button"
                 disabled={disabled}
+                data-testid="entity-icon-preset-tab-brands"
                 onClick={() => setPresetTab("brands")}
                 className={cn(
                   "h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
@@ -272,13 +286,26 @@ export function EntityIconPicker({
               <button
                 type="button"
                 disabled={disabled}
+                data-testid="entity-icon-preset-tab-daily"
+                onClick={() => setPresetTab("daily")}
+                className={cn(
+                  "h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
+                  presetTab === "daily" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
+                )}
+              >
+                日常场景
+              </button>
+              <button
+                type="button"
+                disabled={disabled}
+                data-testid="entity-icon-preset-tab-scenes"
                 onClick={() => setPresetTab("scenes")}
                 className={cn(
                   "h-6 rounded-sm px-2 text-[11px] font-medium transition-colors",
                   presetTab === "scenes" ? "bg-background text-foreground shadow-xs" : "text-muted-foreground",
                 )}
               >
-                场景
+                通用
               </button>
             </div>
           </div>
@@ -318,7 +345,53 @@ export function EntityIconPicker({
               })}
               {filteredBrands.length === 0 && (
                 <p className="col-span-full py-4 text-center text-xs text-muted-foreground">
-                  没有匹配的品牌，可切换「场景」或使用「链接 / 本地上传」
+                  没有匹配的品牌，可切换「日常场景」或使用「链接 / 本地上传」
+                </p>
+              )}
+            </div>
+          ) : presetTab === "daily" ? (
+            <div
+              data-testid="entity-icon-preset-group-daily"
+              className="grid max-h-40 grid-cols-4 gap-1.5 overflow-y-auto rounded-lg border border-border p-2 sm:grid-cols-6"
+            >
+              {filteredDailyScenes.map((s) => {
+                const Icon = s.icon;
+                const tone = DAILY_SCENE_TONE_STYLES[s.tone];
+                const presetVal = `scene:${s.key}`;
+                const selected = value.icon_value === presetVal;
+                return (
+                  <button
+                    key={s.key}
+                    type="button"
+                    disabled={disabled}
+                    title={s.label}
+                    data-testid={`entity-icon-preset-daily-${s.key}`}
+                    onClick={() => onChange({ ...value, icon_mode: "preset", icon_value: presetVal })}
+                    className={cn(
+                      "relative flex h-10 flex-col items-center justify-center gap-0.5 rounded-lg border px-1 text-[11px] transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                      selected
+                        ? "border-primary bg-primary/10 text-foreground"
+                        : "border-transparent bg-muted/30 text-muted-foreground hover:bg-muted/70 hover:text-foreground",
+                    )}
+                  >
+                    <span
+                      data-brand-registered="true"
+                      className="grid size-5 shrink-0 place-items-center rounded-[6px] ring-1 ring-inset ring-foreground/[0.08]"
+                      style={{ background: tone.bg, color: tone.fg }}
+                      aria-hidden="true"
+                    >
+                      <Icon className="size-3" strokeWidth={1.85} aria-hidden="true" />
+                    </span>
+                    <span className="max-w-full truncate leading-none">{s.label}</span>
+                    {selected && (
+                      <Check className="absolute top-0.5 right-0.5 size-3 text-primary" aria-hidden="true" />
+                    )}
+                  </button>
+                );
+              })}
+              {filteredDailyScenes.length === 0 && (
+                <p className="col-span-full py-4 text-center text-xs text-muted-foreground">
+                  没有匹配的日常场景图标
                 </p>
               )}
             </div>
