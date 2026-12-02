@@ -1,18 +1,27 @@
-import { useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
 import {
+  Check,
   CheckCircle2,
   ChevronRight,
   Cloud,
   CloudOff,
+  Copy,
   Laptop,
+  Link2,
   LogOut,
+  Play,
+  Radio,
   RefreshCw,
   Server,
   ShieldCheck,
+  Square,
   WifiOff,
 } from "lucide-react";
+import { SyncHub, type HubStatus } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
+import { Switch } from "@/components/ui/switch";
+import { formatUserError } from "@/components/yunshu/EmptyState";
 import { mmdd, timeHM } from "@/lib/format";
 import {
   DEFAULT_LOOPBACK_SERVER_URL,
@@ -22,6 +31,289 @@ import { useAuth } from "@/lib/auth-context";
 import { formatRefreshRefLabel } from "@/lib/auth-vault";
 import { AuthDialog, type AuthDialogTab } from "./AuthDialog";
 import { SyncConflictsRow } from "./SyncConflictsRow";
+
+const DEFAULT_HUB_LISTEN_ADDR = "0.0.0.0:8787";
+
+export interface SyncHubHostCardProps {
+  onConnectLocal: (url: string) => void;
+  onAnnounce?: (message: string) => void;
+}
+
+/**
+ * 本机共享同步主机（多电脑共享）控制卡：
+ * - 支持启停内嵌 E2E 加密同步主机、配置监听地址与「随应用自动启动」
+ * - 运行中自动展示局域网 / Tailscale 可达地址、1 键复制与「本机连入此主机」、实时设备与推拉计数
+ */
+export function SyncHubHostCard({ onConnectLocal, onAnnounce }: SyncHubHostCardProps) {
+  const listenInputId = useId();
+  const [status, setStatus] = useState<HubStatus | null>(null);
+  const [listenAddr, setListenAddr] = useState(DEFAULT_HUB_LISTEN_ADDR);
+  const [loading, setLoading] = useState(true);
+  const [busyAction, setBusyAction] = useState<"start" | "stop" | "autostart" | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [copiedUrl, setCopiedUrl] = useState<string | null>(null);
+
+  const loadStatus = useCallback(async () => {
+    try {
+      const next = await SyncHub.status();
+      setStatus(next);
+      if (next.listen_addr) {
+        setListenAddr(next.listen_addr);
+      }
+      setError(null);
+    } catch (err) {
+      setError(formatUserError(err, "读取共享同步主机状态").description);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadStatus();
+  }, [loadStatus]);
+
+  const handleToggleRun = async () => {
+    if (busyAction) return;
+    const isRunning = Boolean(status?.running);
+    setBusyAction(isRunning ? "stop" : "start");
+    setError(null);
+    try {
+      if (isRunning) {
+        const next = await SyncHub.stop();
+        setStatus(next);
+        onAnnounce?.("本机共享同步主机已停止");
+      } else {
+        const targetAddr = listenAddr.trim() || DEFAULT_HUB_LISTEN_ADDR;
+        const next = await SyncHub.start(targetAddr);
+        setStatus(next);
+        if (next.listen_addr) setListenAddr(next.listen_addr);
+        onAnnounce?.(`本机共享同步主机已启动（${next.bound_addr || targetAddr}）`);
+      }
+    } catch (err) {
+      setError(formatUserError(err, isRunning ? "停止共享主机" : "启动共享主机").description);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleToggleAutoStart = async (enabled: boolean) => {
+    if (busyAction) return;
+    setBusyAction("autostart");
+    setError(null);
+    try {
+      const targetAddr = listenAddr.trim() || status?.listen_addr || DEFAULT_HUB_LISTEN_ADDR;
+      const next = await SyncHub.setAutoStart(enabled, targetAddr);
+      setStatus(next);
+      onAnnounce?.(enabled ? "已开启共享同步主机随应用自动启动" : "已关闭共享同步主机自动启动");
+    } catch (err) {
+      setError(formatUserError(err, "更新自动启动设置").description);
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleCopyUrl = async (url: string) => {
+    try {
+      await navigator.clipboard?.writeText(url);
+      setCopiedUrl(url);
+      onAnnounce?.(`已复制同步主机地址 ${url}`);
+      window.setTimeout(() => {
+        setCopiedUrl((prev) => (prev === url ? null : prev));
+      }, 1800);
+    } catch {
+      onAnnounce?.("复制失败，请手动选中地址复制");
+    }
+  };
+
+  const running = Boolean(status?.running);
+  const autoStart = Boolean(status?.auto_start);
+  const reachableUrls = status?.reachable_urls ?? [];
+
+  return (
+    <div
+      data-testid="synchub-host-card"
+      className="mt-4 rounded-xl border border-border bg-card p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <Radio className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            本机共享同步主机（多电脑共享）
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            在本机开启局域网 / Tailscale 加密同步中继，多台电脑无需外网云服务即可双向同步
+          </p>
+        </div>
+
+        <span
+          role="status"
+          data-testid="synchub-status-badge"
+          className={
+            running
+              ? "inline-flex h-6 items-center gap-1.5 rounded-full border border-positive/35 bg-positive-bg px-2.5 text-xs font-medium text-positive"
+              : "inline-flex h-6 items-center gap-1.5 rounded-full border border-border bg-muted px-2.5 text-xs font-medium text-muted-foreground"
+          }
+        >
+          <span
+            className={
+              running
+                ? "inline-block size-2 shrink-0 rounded-full bg-positive"
+                : "inline-block size-2 shrink-0 rounded-full bg-muted-foreground/50"
+            }
+            aria-hidden="true"
+          />
+          {running ? "运行中" : "未启动"}
+        </span>
+      </div>
+
+      {/* 监听地址与启停控制行 */}
+      <div className="flex flex-wrap items-center gap-2">
+        <label htmlFor={listenInputId} className="text-xs font-medium text-muted-foreground">
+          监听地址
+        </label>
+        <Input
+          id={listenInputId}
+          type="text"
+          value={listenAddr}
+          disabled={running || busyAction !== null || loading}
+          placeholder={DEFAULT_HUB_LISTEN_ADDR}
+          data-testid="synchub-listen-addr-input"
+          onChange={(e) => setListenAddr(e.target.value)}
+          className="h-8 w-44 font-mono text-xs"
+        />
+        <Button
+          type="button"
+          size="sm"
+          variant={running ? "outline" : "default"}
+          disabled={busyAction !== null || loading}
+          data-testid="synchub-toggle-run-btn"
+          onClick={() => void handleToggleRun()}
+        >
+          {running ? (
+            <>
+              <Square className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              {busyAction === "stop" ? "正在停止…" : "停止主机"}
+            </>
+          ) : (
+            <>
+              <Play className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              {busyAction === "start" ? "正在启动…" : "启动共享主机"}
+            </>
+          )}
+        </Button>
+
+        <div className="ml-auto flex items-center gap-2">
+          <label
+            htmlFor="synchub-autostart-switch"
+            className="text-xs text-muted-foreground"
+          >
+            随应用自动启动
+          </label>
+          <Switch
+            id="synchub-autostart-switch"
+            size="sm"
+            checked={autoStart}
+            disabled={busyAction !== null || loading}
+            data-testid="synchub-autostart-switch"
+            aria-label="随应用自动启动共享同步主机"
+            onCheckedChange={(checked) => void handleToggleAutoStart(checked)}
+          />
+        </div>
+      </div>
+
+      {(error || status?.last_error) && (
+        <div
+          role="alert"
+          data-testid="synchub-error"
+          className="mt-3 rounded-lg border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative"
+        >
+          {error ?? status?.last_error}
+        </div>
+      )}
+
+      {/* 运行中：局域网 / Tailscale 可达地址 + 实时计数 */}
+      {running && (
+        <div
+          data-testid="synchub-running-panel"
+          className="mt-3 flex flex-col gap-2.5 rounded-lg border border-border bg-muted/30 p-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-medium text-foreground">局域网 / Tailscale 可达地址</span>
+            <div
+              data-testid="synchub-counters"
+              className="num flex flex-wrap items-center gap-3 text-xs text-muted-foreground"
+            >
+              <span>已连设备 {status?.device_count ?? 0}</span>
+              <span>推送 {status?.push_count ?? 0}</span>
+              <span>拉取 {status?.pull_count ?? 0}</span>
+            </div>
+          </div>
+
+          {reachableUrls.length === 0 ? (
+            <p className="text-xs text-muted-foreground">
+              主机已监听 {status?.bound_addr || listenAddr}，暂未检测到局域网可达地址。
+            </p>
+          ) : (
+            <ul className="flex flex-col gap-1.5" data-testid="synchub-reachable-urls">
+              {reachableUrls.map((url, idx) => {
+                const isCopied = copiedUrl === url;
+                return (
+                  <li
+                    key={url}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-background px-2.5 py-1.5"
+                  >
+                    <span className="num min-w-0 flex-1 truncate font-mono text-xs text-foreground">
+                      {url}
+                    </span>
+                    <div className="flex shrink-0 items-center gap-1.5">
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="outline"
+                        data-testid={`synchub-copy-url-${idx}`}
+                        onClick={() => void handleCopyUrl(url)}
+                      >
+                        {isCopied ? (
+                          <>
+                            <Check className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                            已复制
+                          </>
+                        ) : (
+                          <>
+                            <Copy className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                            复制
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        type="button"
+                        size="xs"
+                        variant="secondary"
+                        data-testid={`synchub-connect-local-${idx}`}
+                        onClick={() => onConnectLocal(url)}
+                      >
+                        <Link2 className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                        本机连入此主机
+                      </Button>
+                    </div>
+                  </li>
+                );
+              })}
+            </ul>
+          )}
+        </div>
+      )}
+
+      {/* 紧凑 3 步连接指南 */}
+      <p
+        data-testid="synchub-guide"
+        className="mt-3 rounded-lg bg-muted/40 px-3 py-2 text-xs leading-5 text-muted-foreground"
+      >
+        其他电脑如何连接：① 在对方云枢「设置 → 云同步」填入上方地址 → ② 登录同一同步账号 → ③ 输入相同加密口令即可自动双向加密同步（全程端到端加密，主机仅存密文）。
+      </p>
+    </div>
+  );
+}
 
 export interface SyncSectionProps {
   asOf: string;
@@ -529,6 +821,24 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
           )}
         </div>
       </div>
+
+      <SyncHubHostCard
+        onConnectLocal={(url) => {
+          const err = validateServerBaseUrl(url);
+          if (err) {
+            setEndpointError(err);
+            return;
+          }
+          setEndpointError(null);
+          setEndpointDraft(url);
+          setServerBaseUrl(url);
+          setEndpointEditing(false);
+          const msg = `同步服务地址已连入本机主机 ${url}`;
+          setInlineFeedback({ tone: "positive", text: msg });
+          announce(msg);
+        }}
+        onAnnounce={announce}
+      />
 
       <AuthDialog
         open={dialogOpen}
