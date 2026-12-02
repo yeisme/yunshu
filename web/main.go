@@ -86,6 +86,8 @@ func main() {
 	mygo.Bind(newImporter(appStore))
 	mygo.Bind(AgentWriteService{})
 	mygo.Bind(Sync{})
+	mygo.Bind(SyncHub{})
+	shared.MaybeAutoStartSyncHub()
 	mygo.Bind(Audit{})
 	mygo.Bind(Diagnostics{})
 	mygo.BindAs("Store", StoreService{})

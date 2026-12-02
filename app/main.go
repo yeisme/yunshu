@@ -70,6 +70,8 @@ func main() {
 	mygo.BindAs("Importer", newImporter(sharedStore))
 	mygo.BindAs("AgentWriteService", AgentWriteService{})
 	mygo.BindAs("Sync", Sync{})
+	mygo.BindAs("SyncHub", SyncHub{})
+	shared.MaybeAutoStartSyncHub()
 	mygo.BindAs("Audit", Audit{})
 	mygo.BindAs("Diagnostics", Diagnostics{})
 	mygo.BindAs("Store", StoreService{})
