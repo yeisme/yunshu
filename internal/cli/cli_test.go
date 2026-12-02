@@ -471,8 +471,8 @@ func TestExitCodeMappingSpecSection4(t *testing.T) {
 }
 
 func TestVersionAlignedAndYUNSHUDBEnvPrecedence(t *testing.T) {
-	if cli.Version != "0.7.0" {
-		t.Fatalf("cli.Version = %q, want 0.7.0", cli.Version)
+	if cli.Version != "0.8.0" {
+		t.Fatalf("cli.Version = %q, want 0.8.0", cli.Version)
 	}
 
 	// DefaultDBPath honors YUNSHU_DB when set, and falls back when unset/blank.
@@ -520,7 +520,7 @@ func TestVersionAlignedAndYUNSHUDBEnvPrecedence(t *testing.T) {
 		t.Fatalf("expected --db file created at %s: %v", flagDB, err)
 	}
 
-	// 3. Version JSON reports 0.7.0.
+	// 3. Version JSON reports 0.8.0.
 	out.Reset()
 	errBuf.Reset()
 	code = cli.Run(context.Background(), []string{"version", "--json"}, cli.Options{
@@ -528,7 +528,7 @@ func TestVersionAlignedAndYUNSHUDBEnvPrecedence(t *testing.T) {
 		Stderr: &errBuf,
 		Clock:  func() time.Time { return fixedTime },
 	})
-	if code != cli.ExitOK || !strings.Contains(out.String(), `"version": "0.7.0"`) {
+	if code != cli.ExitOK || !strings.Contains(out.String(), `"version": "0.8.0"`) {
 		t.Fatalf("version --json = code=%d out=%s err=%s", code, out.String(), errBuf.String())
 	}
 }

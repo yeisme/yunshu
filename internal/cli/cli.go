@@ -25,7 +25,7 @@ import (
 )
 
 // Version is the yunshu CLI semantic version.
-const Version = "0.7.0"
+const Version = "0.8.0"
 
 // Fixed process exit codes from spec/agent-api.md §4.
 const (
