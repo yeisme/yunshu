@@ -427,3 +427,32 @@ func (Attachments) SearchMemos(query string) ([]app.EntityMemo, error) {
 	logCall("Attachments.SearchMemos")
 	return shared.SearchEntityMemos(query)
 }
+
+// ---- Entity Appearance & Icon Cache bindings (v15 / v0.7.0) ----
+
+// Appearance exposes entity visual appearance customization and offline icon URL vault caching.
+type Appearance struct{}
+
+// Get returns the appearance configuration for (entityType, entityID), or null when none exists.
+func (Appearance) Get(entityType, entityID string) (*app.EntityAppearance, error) {
+	logCall("Appearance.Get")
+	return shared.GetEntityAppearance(entityType, entityID)
+}
+
+// List returns persisted appearances filtered by entityType (empty returns all).
+func (Appearance) List(entityType string) ([]app.EntityAppearance, error) {
+	logCall("Appearance.List")
+	return shared.ListEntityAppearances(entityType)
+}
+
+// Upsert validates and persists visual appearance settings for an entity with audit logging.
+func (Appearance) Upsert(req app.EntityAppearanceUpsertRequest) (app.EntityAppearance, error) {
+	logCall("Appearance.Upsert")
+	return shared.UpsertEntityAppearance(req)
+}
+
+// CacheIconURL securely downloads an HTTPS icon image into the local attachment vault.
+func (Appearance) CacheIconURL(req app.CacheIconURLRequest) (app.CacheIconURLResult, error) {
+	logCall("Appearance.CacheIconURL")
+	return shared.CacheIconURL(req)
+}
