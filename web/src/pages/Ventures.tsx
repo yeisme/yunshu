@@ -20,10 +20,13 @@ import {
   type VentureMonthlyOutput,
   type VentureMonthlyPoint,
   type VenturePnL as GoVenturePnL,
+  type VenturePortfolioAnalytics,
   type VentureRecord,
   type VentureSnapshot,
 } from "@/mygo";
+import { useEntityAppearances } from "@/lib/appearance-service";
 import { useWorkspace } from "@/lib/go";
+import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
@@ -35,7 +38,13 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
+import {
+  formatMomDelta,
+  VentureAnalyticsCharts,
+  type VentureMonthsWindow,
+} from "@/components/yunshu/charts/VentureAnalyticsCharts";
 import { formatUserError } from "@/components/yunshu/EmptyState";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { PaybackProgressBar, VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
 import { VentureLinkDialog, type CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
@@ -44,6 +53,7 @@ import {
   updateVentureRecord,
   VentureArchiveDialog,
   VentureFormDialog,
+  VentureQuickRecordDialog,
   type VenturePreset,
 } from "@/components/yunshu/venture";
 import { generateDomainIdempotencyKey } from "@/components/yunshu/shared/form-utils";
@@ -52,6 +62,7 @@ import { ICONS } from "@/lib/icons";
 import { cn } from "@/lib/utils";
 import {
   deriveAllVenturesOverview,
+  deriveDemoVenturePortfolioAnalytics,
   formatShareBp,
   invalidateRealVenturesCache,
   monthDateRange,
@@ -226,10 +237,16 @@ export default function VenturesPage() {
   const asOfYmd = info?.as_of.slice(0, 10) ?? "2026-11-30";
   const asOfMonth = asOfYmd.slice(0, 7);
 
+  // 预加载事业实体自定义图标缓存
+  useEntityAppearances("venture", version);
+
   const demoStore = useVentures();
   const [realItems, setRealItems] = useState<VenturePnl[] | null>(null);
   const [realAllLinks, setRealAllLinks] = useState<CrossVentureLinkRef[]>([]);
   const [realOutputsByVenture, setRealOutputsByVenture] = useState<Record<string, Record<string, number | null>>>({});
+  const [realAnalytics, setRealAnalytics] = useState<VenturePortfolioAnalytics | null>(null);
+  const [analyticsMonths, setAnalyticsMonths] = useState<VentureMonthsWindow>(6);
+  const [analyticsLoading, setAnalyticsLoading] = useState(false);
   const [realLoading, setRealLoading] = useState(false);
   const [realError, setRealError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
@@ -240,7 +257,14 @@ export default function VenturesPage() {
   const [createPreset, setCreatePreset] = useState<VentureStarterPreset | null>(null);
   const [archivingVenture, setArchivingVenture] = useState<Venture | null>(null);
   const [linkingVenture, setLinkingVenture] = useState<Venture | null>(null);
+  const [quickRecordOpen, setQuickRecordOpen] = useState(false);
+  const [quickRecordVentureId, setQuickRecordVentureId] = useState<string | null>(null);
   const [liveStatus, setLiveStatus] = useState("");
+
+  const openQuickRecord = (ventureId: string | null = null) => {
+    setQuickRecordVentureId(ventureId);
+    setQuickRecordOpen(true);
+  };
 
   const openCreateDialog = (preset: VentureStarterPreset | null = null) => {
     setFormMode("create");
@@ -331,9 +355,25 @@ export default function VenturesPage() {
     }
   }, [asOfYmd, asOfMonth]);
 
+  const loadRealAnalytics = useCallback(async (monthsWin: VentureMonthsWindow) => {
+    setAnalyticsLoading(true);
+    try {
+      const res = await VenturesApi.venturePortfolioAnalytics(monthsWin, asOfMonth);
+      setRealAnalytics(res);
+    } catch {
+      setRealAnalytics(null);
+    } finally {
+      setAnalyticsLoading(false);
+    }
+  }, [asOfMonth]);
+
   useEffect(() => {
     if (isReal) void loadRealVentures();
   }, [isReal, version, loadRealVentures]);
+
+  useEffect(() => {
+    if (isReal) void loadRealAnalytics(analyticsMonths);
+  }, [isReal, version, analyticsMonths, loadRealAnalytics]);
 
   const demoOverview = useMemo(
     () => deriveAllVenturesOverview(demoStore.ventures, demoStore.links),
@@ -354,6 +394,101 @@ export default function VenturesPage() {
       investing_count: items.filter((i) => !i.paid_back && i.total_cost_minor > 0).length,
     };
   }, [isReal, realItems, demoOverview]);
+
+  const demoPortfolioAnalytics = useMemo(
+    () =>
+      deriveDemoVenturePortfolioAnalytics(analyticsMonths, asOfMonth, {
+        ventures: demoStore.ventures,
+        links: demoStore.links,
+      }),
+    [analyticsMonths, asOfMonth, demoStore.ventures, demoStore.links],
+  );
+
+  const portfolioAnalytics: VenturePortfolioAnalytics = useMemo(() => {
+    if (!isReal) return demoPortfolioAnalytics;
+    if (realAnalytics) return realAnalytics;
+    return {
+      anchor_month: asOfMonth,
+      months: analyticsMonths,
+      grand_total_revenue_minor: overview.total_revenue_minor,
+      grand_total_cost_minor: overview.total_cost_minor,
+      grand_total_net_minor: overview.total_net_minor,
+      current_month_revenue_minor: overview.items.reduce((s, i) => s + i.month_revenue_minor, 0),
+      prev_month_revenue_minor: 0,
+      best_month: "",
+      best_month_revenue_minor: 0,
+      estimated_fx_count: 0,
+      monthly_series: [],
+      venture_totals: overview.items.map((i) => ({
+        venture_id: i.venture.venture_id,
+        name: i.venture.name,
+        kind: i.venture.kind,
+        status: i.venture.status,
+        started_on: i.venture.started_on,
+        total_revenue_minor: i.total_revenue_minor,
+        total_cost_minor: i.total_cost_minor,
+        total_net_minor: i.total_net_minor,
+        current_month_revenue_minor: i.month_revenue_minor,
+        prev_month_revenue_minor: 0,
+        avg_monthly_revenue_minor: i.month_revenue_minor,
+        best_month: i.as_of_month,
+        best_month_revenue_minor: i.month_revenue_minor,
+        share_bp:
+          overview.total_revenue_minor > 0
+            ? Math.round((i.total_revenue_minor * 10000) / overview.total_revenue_minor)
+            : 0,
+        margin_bp:
+          i.total_revenue_minor > 0
+            ? Math.round((i.total_net_minor * 10000) / i.total_revenue_minor)
+            : 0,
+        revenue_target_minor: i.venture.revenue_target_minor,
+        target_progress_bp:
+          i.venture.revenue_target_minor && i.venture.revenue_target_minor > 0
+            ? Math.round((i.total_revenue_minor * 10000) / i.venture.revenue_target_minor)
+            : 0,
+        paid_back: i.paid_back,
+      })),
+    };
+  }, [isReal, demoPortfolioAnalytics, realAnalytics, asOfMonth, analyticsMonths, overview]);
+
+  const ventureAnchors = useMemo<PageAnchorItem[]>(
+    () =>
+      overview.items.length === 0
+        ? []
+        : [
+            { id: "ventures-kpi", label: "总览 KPI" },
+            { id: "ventures-monthly-trend", label: "月度收入趋势" },
+            { id: "ventures-totals", label: "各事业总收入" },
+            { id: "ventures-matrix", label: "月度收入矩阵" },
+            { id: "ventures-cards", label: "全部事业" },
+          ],
+    [overview.items.length],
+  );
+  usePageAnchors(ventureAnchors, "ventures");
+
+  const activeVentureCount = useMemo(
+    () => overview.items.filter((i) => i.venture.status === "active").length,
+    [overview.items],
+  );
+  const kpiMom = useMemo(
+    () =>
+      formatMomDelta(
+        portfolioAnalytics.current_month_revenue_minor,
+        portfolioAnalytics.prev_month_revenue_minor,
+      ),
+    [portfolioAnalytics.current_month_revenue_minor, portfolioAnalytics.prev_month_revenue_minor],
+  );
+  const overallMarginText = useMemo(() => {
+    if (portfolioAnalytics.grand_total_revenue_minor <= 0) return "—";
+    const pct = Math.round(
+      (portfolioAnalytics.grand_total_net_minor * 100) / portfolioAnalytics.grand_total_revenue_minor,
+    );
+    return `${pct}%`;
+  }, [portfolioAnalytics.grand_total_net_minor, portfolioAnalytics.grand_total_revenue_minor]);
+
+  const refreshAllReal = useCallback(async () => {
+    await Promise.all([loadRealVentures(), loadRealAnalytics(analyticsMonths)]);
+  }, [loadRealVentures, loadRealAnalytics, analyticsMonths]);
 
   const selectedPnl = useMemo(
     () => overview.items.find((item) => item.venture.venture_id === selectedId) ?? null,
@@ -422,16 +557,33 @@ export default function VenturesPage() {
     <div className="flex flex-col gap-4" data-testid="ventures-page">
       {/* 精简页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
       <PageToolbar
-        lead={
-          isReal
-            ? "读取本地 SQLite 事业与分摊记录（share_bp），独立核算投入与回报，不改动原有分类。"
-            : "把订阅、设备摊销与账目按显式比例（share_bp）挂到具体事业，独立核算投入与回报。"
-        }
+        lead="独立核算每个副业与项目的每月收入、累计总收入、成本与回本进度，不改动原有账本分类。"
         actions={
-          <Button type="button" size="sm" className="max-md:h-10" onClick={() => openCreateDialog(null)} data-testid="ventures-create-btn">
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            新建事业
-          </Button>
+          <div className="flex items-center gap-2">
+            {overview.items.length > 0 && (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="max-md:h-10"
+                onClick={() => openQuickRecord(null)}
+                data-testid="ventures-quick-record-btn"
+              >
+                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                记事业收入
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              className="max-md:h-10"
+              onClick={() => openCreateDialog(null)}
+              data-testid="ventures-create-btn"
+            >
+              <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+              新建事业
+            </Button>
+          </div>
         }
       />
 
@@ -463,54 +615,137 @@ export default function VenturesPage() {
         />
       ) : (
         <>
-          {/* 顶部汇总条：无外框发丝线结构，与今日/目标/设置页一致；上边界复用工具行发丝线，只画底线 */}
-          <section className="flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4" data-testid="ventures-summary-strip">
-            <div className="flex flex-col gap-1">
-              <span className="text-sm text-muted-foreground">全部事业合计净收益（累计）</span>
-              <span
-                className={cn(
-                  "num flex items-center gap-2 text-3xl leading-tight font-semibold tracking-tight",
-                  overview.total_net_minor >= 0 ? "text-positive" : "text-negative",
-                )}
-              >
-                {overview.total_net_minor >= 0 ? (
-                  <TrendingUp className="size-6 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
-                  <TrendingDown className="size-6 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                )}
-                {money(overview.total_net_minor, "CNY", { sign: true })}
+          {/* 顶部 4 卡 KPI 总览条 */}
+          <section
+            id="ventures-kpi"
+            data-testid="ventures-summary-strip"
+            className="scroll-mt-24 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
+          >
+            {/* 1. 全部事业总收入 */}
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
+              <span className="text-xs text-muted-foreground">全部事业总收入</span>
+              <span className="num text-3xl leading-tight font-semibold tracking-tight text-foreground">
+                {money(portfolioAnalytics.grand_total_revenue_minor)}
               </span>
-              <span className="num text-xs text-muted-foreground">
-                累计收入 +{money(overview.total_revenue_minor)} − 累计成本 {money(overview.total_cost_minor)}（按各条目 share_bp 折算）
+              <span className="num text-[11px] text-muted-foreground">
+                {portfolioAnalytics.estimated_fx_count > 0
+                  ? `含 ${portfolioAnalytics.estimated_fx_count} 笔外币按预设汇率折算`
+                  : `累计覆盖 ${overview.items.length} 个事业`}
               </span>
             </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="num inline-flex items-center gap-1.5 rounded-full bg-positive-bg px-3 py-1 text-xs font-medium text-positive">
-                <CircleCheck className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                {overview.paid_back_count} 个事业已回本
+
+            {/* 2. 本月事业收入（含较上月环比） */}
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">本月事业收入（{asOfMonth.slice(5)}月）</span>
+                {kpiMom && (
+                  <span
+                    className={cn(
+                      "num inline-flex items-center gap-0.5 rounded-full px-1.5 py-0.5 text-[11px] font-medium",
+                      kpiMom.tone === "positive" && "bg-positive-bg text-positive",
+                      kpiMom.tone === "negative" && "bg-negative-bg text-negative",
+                      kpiMom.tone === "neutral" && "bg-muted text-muted-foreground",
+                    )}
+                  >
+                    {kpiMom.tone === "positive" ? (
+                      <ArrowUpRight className="size-3" aria-hidden="true" />
+                    ) : kpiMom.tone === "negative" ? (
+                      <ArrowDownRight className="size-3" aria-hidden="true" />
+                    ) : null}
+                    {kpiMom.text}
+                  </span>
+                )}
+              </div>
+              <span className="num text-3xl leading-tight font-semibold tracking-tight text-positive">
+                +{money(portfolioAnalytics.current_month_revenue_minor)}
               </span>
-              <span className="num inline-flex items-center gap-1.5 rounded-full bg-muted px-3 py-1 text-xs font-medium text-foreground">
-                <Hourglass className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                {overview.investing_count} 个还在投入期
+              <span className="num text-[11px] text-muted-foreground">
+                上月收入 {money(portfolioAnalytics.prev_month_revenue_minor)}
               </span>
+            </div>
+
+            {/* 3. 累计净收益（含整体毛利率） */}
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">累计净收益</span>
+                <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  毛利率 {overallMarginText}
+                </span>
+              </div>
+              <span
+                className={cn(
+                  "num flex items-center gap-1.5 text-3xl leading-tight font-semibold tracking-tight",
+                  portfolioAnalytics.grand_total_net_minor >= 0 ? "text-positive" : "text-negative",
+                )}
+              >
+                {portfolioAnalytics.grand_total_net_minor >= 0 ? (
+                  <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                ) : (
+                  <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                )}
+                {money(portfolioAnalytics.grand_total_net_minor, "CNY", { sign: true })}
+              </span>
+              <span className="num text-[11px] text-muted-foreground">
+                累计成本 {money(portfolioAnalytics.grand_total_cost_minor)}
+              </span>
+            </div>
+
+            {/* 4. 已回本 / 进行中（含历史最高月） */}
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
+              <span className="text-xs text-muted-foreground">已回本 / 进行中</span>
+              <div className="num flex items-baseline gap-2">
+                <span className="text-3xl leading-tight font-semibold tracking-tight text-positive">
+                  {overview.paid_back_count}
+                </span>
+                <span className="text-sm text-muted-foreground">/ {activeVentureCount} 进行中</span>
+              </div>
+              <div className="num flex items-center justify-between gap-2 text-[11px] text-muted-foreground">
+                <span className="truncate">
+                  {portfolioAnalytics.best_month
+                    ? `峰值 ${portfolioAnalytics.best_month} · ${money(portfolioAnalytics.best_month_revenue_minor)}`
+                    : "暂无历史月度峰值"}
+                </span>
+                {overview.investing_count > 0 && (
+                  <span className="inline-flex shrink-0 items-center gap-1">
+                    <Hourglass className="size-3" aria-hidden="true" />
+                    {overview.investing_count} 投入期
+                  </span>
+                )}
+              </div>
             </div>
           </section>
 
-          {/* 事业总览网格：单容器 1px 发丝线分隔，消除同级卡片墙 */}
-          <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="ventures-grid">
-            <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
-              {overview.items.map((pnl) => (
-                <VentureCard
-                  key={pnl.venture.venture_id}
-                  pnl={pnl}
-                  onOpen={() => setSelectedId(pnl.venture.venture_id)}
-                  onEdit={() => openEditDialog(pnl.venture)}
-                  onLink={() => setLinkingVenture(pnl.venture)}
-                  onArchive={() => setArchivingVenture(pnl.venture)}
-                />
-              ))}
+          {/* 事业收入趋势 + 累计总收入与占比 + 月度收入明细矩阵 */}
+          <VentureAnalyticsCharts
+            analytics={portfolioAnalytics}
+            months={analyticsMonths}
+            onMonthsChange={setAnalyticsMonths}
+            onSelectVenture={(id) => setSelectedId(id)}
+            loading={analyticsLoading}
+          />
+
+          {/* 全部事业卡片总览网格 */}
+          <section id="ventures-cards" className="scroll-mt-24 flex flex-col gap-3">
+            <div className="flex items-center justify-between gap-2">
+              <h2 className="text-base font-semibold text-foreground">全部事业</h2>
+              <span className="num text-xs text-muted-foreground">共 {overview.items.length} 个事业</span>
             </div>
-          </div>
+            <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="ventures-grid">
+              <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
+                {overview.items.map((pnl) => (
+                  <VentureCard
+                    key={pnl.venture.venture_id}
+                    pnl={pnl}
+                    onOpen={() => setSelectedId(pnl.venture.venture_id)}
+                    onEdit={() => openEditDialog(pnl.venture)}
+                    onLink={() => setLinkingVenture(pnl.venture)}
+                    onQuickRecord={() => openQuickRecord(pnl.venture.venture_id)}
+                    onArchive={() => setArchivingVenture(pnl.venture)}
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
         </>
       )}
 
@@ -524,8 +759,27 @@ export default function VenturesPage() {
         onRecordOutput={isReal ? handleRealRecordOutput : undefined}
         onEditVenture={(v) => openEditDialog(v)}
         onArchiveVenture={(v) => setArchivingVenture(v)}
-        onRefresh={isReal ? loadRealVentures : undefined}
+        onRefresh={isReal ? refreshAllReal : undefined}
         onClose={() => setSelectedId(null)}
+      />
+
+      <VentureQuickRecordDialog
+        open={quickRecordOpen}
+        isReal={isReal}
+        ventures={overview.items.map((i) => i.venture)}
+        defaultVentureId={quickRecordVentureId}
+        defaultDate={asOfYmd}
+        onClose={() => {
+          setQuickRecordOpen(false);
+          setQuickRecordVentureId(null);
+        }}
+        onSuccess={async (summary) => {
+          setLiveStatus(summary);
+          if (isReal) {
+            invalidateRealVenturesCache();
+            await refreshAllReal();
+          }
+        }}
       />
 
       <VentureFormDialog
@@ -542,13 +796,13 @@ export default function VenturesPage() {
           setLiveStatus(summary);
           if (isReal) {
             invalidateRealVenturesCache();
-            await loadRealVentures();
+            await refreshAllReal();
           }
           if (formMode === "create") {
             setSelectedId(res.venture_id);
           }
         }}
-        onRefreshRequested={isReal ? () => void loadRealVentures() : undefined}
+        onRefreshRequested={isReal ? () => void refreshAllReal() : undefined}
       />
 
       <VentureArchiveDialog
@@ -560,10 +814,10 @@ export default function VenturesPage() {
           setLiveStatus(summary);
           if (isReal) {
             invalidateRealVenturesCache();
-            await loadRealVentures();
+            await refreshAllReal();
           }
         }}
-        onRefreshRequested={isReal ? () => void loadRealVentures() : undefined}
+        onRefreshRequested={isReal ? () => void refreshAllReal() : undefined}
       />
 
       {linkingVenture && (
@@ -579,11 +833,11 @@ export default function VenturesPage() {
           onSuccess={async () => {
             if (isReal) {
               invalidateRealVenturesCache();
-              await loadRealVentures();
+              await refreshAllReal();
             }
           }}
           onAnnounce={setLiveStatus}
-          onRefreshRequested={isReal ? () => void loadRealVentures() : undefined}
+          onRefreshRequested={isReal ? () => void refreshAllReal() : undefined}
         />
       )}
     </div>
@@ -681,17 +935,20 @@ function VentureCard({
   onOpen,
   onEdit,
   onLink,
+  onQuickRecord,
   onArchive,
 }: {
   pnl: VenturePnl;
   onOpen: () => void;
   onEdit: () => void;
   onLink: () => void;
+  onQuickRecord: () => void;
   onArchive: () => void;
 }) {
   const { venture } = pnl;
   const statusMeta = VENTURE_STATUS_META[venture.status];
   const isEnded = venture.status === "ended";
+  const KindIcon = ICONS.venture[venture.kind] ?? Briefcase;
   const costLinkCount = pnl.links.filter((l) => l.role !== "revenue").length;
   const shareSummary = pnl.cost_share_range
     ? pnl.cost_share_range.min_bp === pnl.cost_share_range.max_bp
@@ -709,12 +966,13 @@ function VentureCard({
           aria-label={`查看事业「${venture.name}」损益详情`}
           className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold"
         >
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted">
-            {(() => {
-              const KindIcon = ICONS.venture[venture.kind] ?? Briefcase;
-              return <KindIcon className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />;
-            })()}
-          </span>
+          <EntityAvatar
+            entityType="venture"
+            entityId={venture.venture_id}
+            fallbackQuery={venture.name}
+            fallbackIcon={KindIcon}
+            size="md"
+          />
           <span className="flex min-w-0 flex-col">
             <span className="truncate max-md:line-clamp-2 max-md:whitespace-normal">{venture.name}</span>
             <span className="text-xs font-normal text-muted-foreground">
@@ -758,6 +1016,13 @@ function VentureCard({
               </DropdownMenuItem>
               {!isEnded && (
                 <>
+                  <DropdownMenuItem
+                    data-testid={`venture-card-quick-record-${venture.venture_id}`}
+                    onSelect={onQuickRecord}
+                  >
+                    <Plus className="size-3.5" aria-hidden="true" />
+                    记事业收入 / 支出
+                  </DropdownMenuItem>
                   <DropdownMenuItem
                     data-testid={`venture-card-edit-${venture.venture_id}`}
                     onSelect={onEdit}
@@ -834,14 +1099,30 @@ function VentureCard({
           </div>
         </div>
 
-        {/* 分摊透明度 + 单位经济诚实性 */}
-        <div className="mt-auto flex w-full flex-col gap-1 border-t pt-3 text-xs text-muted-foreground">
+        {/* 分摊透明度 + 单位经济诚实性 + 快捷记收入 */}
+        <div className="mt-auto flex w-full flex-col gap-1.5 border-t pt-3 text-xs text-muted-foreground">
           <div className="flex items-center justify-between gap-2">
-            <span className="num">{shareSummary}</span>
-            <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
-              明细
-              <ChevronRight className="size-3.5" aria-hidden="true" />
-            </span>
+            <span className="num truncate">{shareSummary}</span>
+            <div className="flex shrink-0 items-center gap-1.5">
+              {!isEnded && (
+                <button
+                  type="button"
+                  data-testid={`venture-card-record-btn-${venture.venture_id}`}
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onQuickRecord();
+                  }}
+                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8"
+                >
+                  <Plus className="size-3" aria-hidden="true" />
+                  记收入
+                </button>
+              )}
+              <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
+                明细
+                <ChevronRight className="size-3.5" aria-hidden="true" />
+              </span>
+            </div>
           </div>
           <p className="num text-[11px]">
             {pnl.current_output_count != null && pnl.unit_cost_minor != null

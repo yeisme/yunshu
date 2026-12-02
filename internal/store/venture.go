@@ -46,23 +46,28 @@ type VentureLinkRecord struct {
 
 // VentureEntryFact holds the ledger_entries columns needed for Venture P&L.
 type VentureEntryFact struct {
-	EntryID      string
-	BusinessDate string
-	AmountMinor  int64
-	Currency     string
-	Direction    string
-	MerchantName *string
-	Note         *string
-	Status       string
+	EntryID               string
+	BusinessDate          string
+	AmountMinor           int64
+	Currency              string
+	Direction             string
+	MerchantName          *string
+	Note                  *string
+	Status                string
+	SettlementCurrency    *string
+	SettlementAmountMinor *int64
 }
 
 // VenturePnLFacts is a single-transaction snapshot of ventures, links, and referenced subjects.
 type VenturePnLFacts struct {
-	Ventures      []VentureRecord
-	LinksByID     map[string][]VentureLinkRecord
-	Entries       map[string]VentureEntryFact
-	Subscriptions map[string]model.Subscription
-	Assets        map[string]model.Asset
+	Ventures       []VentureRecord
+	LinksByID      map[string][]VentureLinkRecord
+	Entries        map[string]VentureEntryFact
+	Subscriptions  map[string]model.Subscription
+	Assets         map[string]model.Asset
+	FXSnapshots    map[string]model.FXRateSnapshot
+	DefaultFXRates map[string]model.FXDefaultRate
+	MonthlyOutputs map[string]map[string]VentureMonthlyOutput
 }
 
 func randomVentureID(prefix string) string {
@@ -549,11 +554,14 @@ func (s *Store) VenturePnLSnapshot(ventureID string) (VenturePnLFacts, error) {
 	defer tx.Rollback()
 
 	facts := VenturePnLFacts{
-		Ventures:      []VentureRecord{},
-		LinksByID:     map[string][]VentureLinkRecord{},
-		Entries:       map[string]VentureEntryFact{},
-		Subscriptions: map[string]model.Subscription{},
-		Assets:        map[string]model.Asset{},
+		Ventures:       []VentureRecord{},
+		LinksByID:      map[string][]VentureLinkRecord{},
+		Entries:        map[string]VentureEntryFact{},
+		Subscriptions:  map[string]model.Subscription{},
+		Assets:         map[string]model.Asset{},
+		FXSnapshots:    map[string]model.FXRateSnapshot{},
+		DefaultFXRates: map[string]model.FXDefaultRate{},
+		MonthlyOutputs: map[string]map[string]VentureMonthlyOutput{},
 	}
 
 	if ventureID != "" {
@@ -625,11 +633,19 @@ func (s *Store) VenturePnLSnapshot(ventureID string) (VenturePnLFacts, error) {
 
 	for id := range entryIDs {
 		var f VentureEntryFact
-		var merchant, note sql.NullString
+		var merchant, note, settleCur sql.NullString
+		var settleAmt sql.NullInt64
 		err := tx.QueryRow(
-			`SELECT entry_id,business_date,amount_minor,currency,direction,merchant_name,note,status FROM ledger_entries WHERE entry_id=?`,
+			`SELECT le.entry_id,le.business_date,le.amount_minor,le.currency,le.direction,le.merchant_name,le.note,le.status,
+			        es.settlement_currency,es.settlement_amount_minor
+			 FROM ledger_entries le
+			 LEFT JOIN entry_settlement es
+			   ON es.entry_id = le.entry_id
+			  AND es.superseded_at IS NULL
+			  AND es.settlement_currency = 'CNY'
+			 WHERE le.entry_id=?`,
 			id,
-		).Scan(&f.EntryID, &f.BusinessDate, &f.AmountMinor, &f.Currency, &f.Direction, &merchant, &note, &f.Status)
+		).Scan(&f.EntryID, &f.BusinessDate, &f.AmountMinor, &f.Currency, &f.Direction, &merchant, &note, &f.Status, &settleCur, &settleAmt)
 		if errors.Is(err, sql.ErrNoRows) {
 			continue
 		}
@@ -643,6 +659,14 @@ func (s *Store) VenturePnLSnapshot(ventureID string) (VenturePnLFacts, error) {
 		if note.Valid {
 			s := note.String
 			f.Note = &s
+		}
+		if settleCur.Valid {
+			s := settleCur.String
+			f.SettlementCurrency = &s
+		}
+		if settleAmt.Valid {
+			n := settleAmt.Int64
+			f.SettlementAmountMinor = &n
 		}
 		facts.Entries[id] = f
 	}
@@ -716,6 +740,98 @@ func (s *Store) VenturePnLSnapshot(ventureID string) (VenturePnLFacts, error) {
 		}
 		facts.Assets[id] = a
 	}
+
+	// Load latest confirmed FX snapshots (base -> CNY). Ordered oldest-first so newer snapshots overwrite older ones.
+	fxRows, err := tx.Query(`
+		SELECT snapshot_id, base_currency, quote_currency, rate_num, rate_den, rate_ref,
+		       rate_timestamp, rate_timestamp_epoch_ms, stale_after_seconds, rounding_mode,
+		       confirmed_by, audit_id, created_at
+		FROM fx_rate_snapshot
+		WHERE quote_currency = 'CNY'
+		ORDER BY rate_timestamp_epoch_ms ASC, rowid ASC`)
+	if err != nil {
+		return VenturePnLFacts{}, err
+	}
+	for fxRows.Next() {
+		var snap model.FXRateSnapshot
+		if err := fxRows.Scan(
+			&snap.SnapshotID, &snap.BaseCurrency, &snap.QuoteCurrency, &snap.RateNum, &snap.RateDen, &snap.RateRef,
+			&snap.RateTimestamp, &snap.RateTimestampEpochMS, &snap.StaleAfterSeconds, &snap.RoundingMode,
+			&snap.ConfirmedBy, &snap.AuditID, &snap.CreatedAt,
+		); err != nil {
+			fxRows.Close()
+			return VenturePnLFacts{}, err
+		}
+		facts.FXSnapshots[snap.BaseCurrency] = snap
+	}
+	if err := fxRows.Err(); err != nil {
+		fxRows.Close()
+		return VenturePnLFacts{}, err
+	}
+	fxRows.Close()
+
+	// Load enabled default fixed FX rates (base -> CNY).
+	defRows, err := tx.Query(`
+		SELECT base_currency, quote_currency, rate_num, rate_den, enabled, updated_at
+		FROM fx_default_rates
+		WHERE quote_currency = 'CNY' AND enabled = 1`)
+	if err != nil {
+		return VenturePnLFacts{}, err
+	}
+	for defRows.Next() {
+		var r model.FXDefaultRate
+		var enabledInt int
+		if err := defRows.Scan(&r.BaseCurrency, &r.QuoteCurrency, &r.RateNum, &r.RateDen, &enabledInt, &r.UpdatedAt); err != nil {
+			defRows.Close()
+			return VenturePnLFacts{}, err
+		}
+		r.Enabled = enabledInt != 0
+		facts.DefaultFXRates[r.BaseCurrency] = r
+	}
+	if err := defRows.Err(); err != nil {
+		defRows.Close()
+		return VenturePnLFacts{}, err
+	}
+	defRows.Close()
+
+	// Load monthly outputs inside the same read-only snapshot.
+	var outRows *sql.Rows
+	if ventureID != "" {
+		outRows, err = tx.Query(
+			`SELECT venture_id, month, output_count, unit_label, note, updated_at
+			 FROM venture_monthly_output WHERE venture_id=? ORDER BY month ASC`,
+			ventureID,
+		)
+	} else {
+		outRows, err = tx.Query(
+			`SELECT venture_id, month, output_count, unit_label, note, updated_at
+			 FROM venture_monthly_output ORDER BY venture_id ASC, month ASC`,
+		)
+	}
+	if err != nil {
+		return VenturePnLFacts{}, err
+	}
+	for outRows.Next() {
+		var o VentureMonthlyOutput
+		var note sql.NullString
+		if err := outRows.Scan(&o.VentureID, &o.Month, &o.OutputCount, &o.UnitLabel, &note, &o.UpdatedAt); err != nil {
+			outRows.Close()
+			return VenturePnLFacts{}, err
+		}
+		if note.Valid {
+			val := note.String
+			o.Note = &val
+		}
+		if facts.MonthlyOutputs[o.VentureID] == nil {
+			facts.MonthlyOutputs[o.VentureID] = map[string]VentureMonthlyOutput{}
+		}
+		facts.MonthlyOutputs[o.VentureID][o.Month] = o
+	}
+	if err := outRows.Err(); err != nil {
+		outRows.Close()
+		return VenturePnLFacts{}, err
+	}
+	outRows.Close()
 
 	return facts, tx.Commit()
 }

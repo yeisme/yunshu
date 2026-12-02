@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math/big"
+	"sort"
 	"time"
 
 	"yunshu/internal/model"
@@ -117,8 +118,70 @@ type VenturePnL struct {
 	OutputCount           int               `json:"output_count"`
 	UnitCostMinor         *int64            `json:"unit_cost_minor"`
 	UnitRevenueMinor      *int64            `json:"unit_revenue_minor"`
+	EstimatedFXCount      int               `json:"estimated_fx_count"`
 	Links                 []VentureLinkItem `json:"links"`
 	Assumptions           []string          `json:"assumptions"`
+}
+
+// VentureMonthSlice is one venture's contribution inside a portfolio month.
+type VentureMonthSlice struct {
+	VentureID    string `json:"venture_id"`
+	Name         string `json:"name"`
+	Kind         string `json:"kind"`
+	RevenueMinor int64  `json:"revenue_minor"`
+	CostMinor    int64  `json:"cost_minor"`
+	NetMinor     int64  `json:"net_minor"`
+	OutputCount  int    `json:"output_count"`
+	UnitLabel    string `json:"unit_label"`
+}
+
+// VenturePortfolioMonth aggregates all ventures for one calendar month (YYYY-MM).
+type VenturePortfolioMonth struct {
+	Month                  string              `json:"month"`
+	TotalRevenueMinor      int64               `json:"total_revenue_minor"`
+	TotalCostMinor         int64               `json:"total_cost_minor"`
+	TotalNetMinor          int64               `json:"total_net_minor"`
+	CumulativeRevenueMinor int64               `json:"cumulative_revenue_minor"`
+	CumulativeNetMinor     int64               `json:"cumulative_net_minor"`
+	ByVenture              []VentureMonthSlice `json:"by_venture"`
+}
+
+// VentureLifetimeSummary summarizes one venture's lifetime performance through anchorMonth.
+type VentureLifetimeSummary struct {
+	VentureID                string `json:"venture_id"`
+	Name                     string `json:"name"`
+	Kind                     string `json:"kind"`
+	Status                   string `json:"status"`
+	StartedOn                string `json:"started_on"`
+	TotalRevenueMinor        int64  `json:"total_revenue_minor"`
+	TotalCostMinor           int64  `json:"total_cost_minor"`
+	TotalNetMinor            int64  `json:"total_net_minor"`
+	CurrentMonthRevenueMinor int64  `json:"current_month_revenue_minor"`
+	PrevMonthRevenueMinor    int64  `json:"prev_month_revenue_minor"`
+	AvgMonthlyRevenueMinor   int64  `json:"avg_monthly_revenue_minor"`
+	BestMonth                string `json:"best_month"`
+	BestMonthRevenueMinor    int64  `json:"best_month_revenue_minor"`
+	ShareBp                  int    `json:"share_bp"`
+	MarginBp                 int    `json:"margin_bp"`
+	RevenueTargetMinor       *int64 `json:"revenue_target_minor"`
+	TargetProgressBp         int    `json:"target_progress_bp"`
+	PaidBack                 bool   `json:"paid_back"`
+}
+
+// VenturePortfolioAnalytics is the portfolio-wide multi-month and lifetime analytics report.
+type VenturePortfolioAnalytics struct {
+	AnchorMonth              string                   `json:"anchor_month"`
+	Months                   int                      `json:"months"`
+	GrandTotalRevenueMinor   int64                    `json:"grand_total_revenue_minor"`
+	GrandTotalCostMinor      int64                    `json:"grand_total_cost_minor"`
+	GrandTotalNetMinor       int64                    `json:"grand_total_net_minor"`
+	CurrentMonthRevenueMinor int64                    `json:"current_month_revenue_minor"`
+	PrevMonthRevenueMinor    int64                    `json:"prev_month_revenue_minor"`
+	BestMonth                string                   `json:"best_month"`
+	BestMonthRevenueMinor    int64                    `json:"best_month_revenue_minor"`
+	EstimatedFXCount         int                      `json:"estimated_fx_count"`
+	MonthlySeries            []VenturePortfolioMonth  `json:"monthly_series"`
+	VentureTotals            []VentureLifetimeSummary `json:"venture_totals"`
 }
 
 // VenturePnLSummary aggregates all ventures over [From, To].
@@ -410,10 +473,16 @@ func computeVenturePnL(v store.VentureRecord, facts store.VenturePnLFacts, fromD
 			if e.BusinessDate < fromStr || e.BusinessDate > toStr {
 				continue
 			}
-			if err := checkCurrency(e.Currency); err != nil {
+			amountCNY, effCur, estFX, fxNote, err := convertVentureAmountToCNY(
+				e.AmountMinor, e.Currency, e.SettlementCurrency, e.SettlementAmountMinor, facts,
+			)
+			if err != nil {
 				return VenturePnL{}, err
 			}
-			alloc, err := applyShareBp(e.AmountMinor, link.ShareBp)
+			if err := checkCurrency(effCur); err != nil {
+				return VenturePnL{}, err
+			}
+			alloc, err := applyShareBp(amountCNY, link.ShareBp)
 			if err != nil {
 				return VenturePnL{}, err
 			}
@@ -429,7 +498,7 @@ func computeVenturePnL(v store.VentureRecord, facts store.VenturePnLFacts, fromD
 				Role:              link.Role,
 				ShareBp:           link.ShareBp,
 				Attribution:       link.Attribution,
-				SourceAmountMinor: e.AmountMinor,
+				SourceAmountMinor: amountCNY,
 				AllocatedMinor:    alloc,
 				Contribution:      "ignored",
 				Note:              link.Note,
@@ -469,6 +538,15 @@ func computeVenturePnL(v store.VentureRecord, facts store.VenturePnLFacts, fromD
 				item.Disclosure = "内部转账不计入事业损益"
 				res.Assumptions = append(res.Assumptions, fmt.Sprintf("账目 %s 为转账，未计入损益", e.EntryID))
 			}
+			if item.Contribution != "ignored" {
+				if estFX {
+					res.EstimatedFXCount++
+				}
+				if fxNote != "" {
+					item.Disclosure = item.Disclosure + "（" + fxNote + "）"
+					res.Assumptions = append(res.Assumptions, fmt.Sprintf("账目 %s（%s）%s", e.EntryID, label, fxNote))
+				}
+			}
 			if link.ShareBp < BasisPointsFull && item.Contribution != "ignored" {
 				res.Assumptions = append(res.Assumptions, fmt.Sprintf("账目 %s（%s）%s", e.EntryID, label, item.Disclosure))
 			}
@@ -500,19 +578,29 @@ func computeVenturePnL(v store.VentureRecord, facts store.VenturePnLFacts, fromD
 				res.Assumptions = append(res.Assumptions, fmt.Sprintf("订阅 %s（%s）周期为 %s，无法按期间折算", sub.SubscriptionID, sub.MerchantName, sub.BillingPeriod))
 				continue
 			}
-			if err := checkCurrency(sub.Currency); err != nil {
-				return VenturePnL{}, err
-			}
-			sourceAmt, err := mulRatFloor(*sub.PriceMinor, factor)
+			priceCNY, effCur, estFX, fxNote, err := convertVentureAmountToCNY(*sub.PriceMinor, sub.Currency, nil, nil, facts)
 			if err != nil {
 				return VenturePnL{}, err
 			}
-			allocAmt, err := mulRatShareFloor(*sub.PriceMinor, factor, link.ShareBp)
+			if err := checkCurrency(effCur); err != nil {
+				return VenturePnL{}, err
+			}
+			sourceAmt, err := mulRatFloor(priceCNY, factor)
 			if err != nil {
 				return VenturePnL{}, err
+			}
+			allocAmt, err := mulRatShareFloor(priceCNY, factor, link.ShareBp)
+			if err != nil {
+				return VenturePnL{}, err
+			}
+			if estFX {
+				res.EstimatedFXCount++
 			}
 			res.SubscriptionCostMinor += allocAmt
 			disclosure := fmt.Sprintf("按 %s 计入事业成本（周期 %s 折算）", pct, sub.BillingPeriod)
+			if fxNote != "" {
+				disclosure = disclosure + "（" + fxNote + "）"
+			}
 			res.Links = append(res.Links, VentureLinkItem{
 				LinkID:            link.LinkID,
 				SubjectKind:       link.SubjectKind,
@@ -552,21 +640,31 @@ func computeVenturePnL(v store.VentureRecord, facts store.VenturePnLFacts, fromD
 				}
 				continue
 			}
-			if err := checkCurrency(asset.Currency); err != nil {
+			mvCNY, effCur, estFX, fxNote, err := convertVentureAmountToCNY(*asset.MarketValueMinor, asset.Currency, nil, nil, facts)
+			if err != nil {
+				return VenturePnL{}, err
+			}
+			if err := checkCurrency(effCur); err != nil {
 				return VenturePnL{}, err
 			}
 			months := calendarMonthFraction(aFrom, aTo)
 			amortFactor := new(big.Rat).Quo(months, big.NewRat(DefaultAssetAmortizationMonths, 1))
-			sourceAmt, err := mulRatFloor(*asset.MarketValueMinor, amortFactor)
+			sourceAmt, err := mulRatFloor(mvCNY, amortFactor)
 			if err != nil {
 				return VenturePnL{}, err
 			}
-			allocAmt, err := mulRatShareFloor(*asset.MarketValueMinor, amortFactor, link.ShareBp)
+			allocAmt, err := mulRatShareFloor(mvCNY, amortFactor, link.ShareBp)
 			if err != nil {
 				return VenturePnL{}, err
+			}
+			if estFX {
+				res.EstimatedFXCount++
 			}
 			res.AssetAmortMinor += allocAmt
 			disclosure := fmt.Sprintf("按默认 %d 个月直线摊销并按 %s 计入事业成本", DefaultAssetAmortizationMonths, pct)
+			if fxNote != "" {
+				disclosure = disclosure + "（" + fxNote + "）"
+			}
 			res.Links = append(res.Links, VentureLinkItem{
 				LinkID:            link.LinkID,
 				SubjectKind:       link.SubjectKind,
@@ -819,5 +917,277 @@ func (vs *VentureService) VentureMonthlyPnL(ventureID string, months int, anchor
 			CostPerOutputMinor: pnl.UnitCostMinor,
 		})
 	}
+	return out, nil
+}
+
+// convertVentureAmountToCNY resolves a non-CNY amount into CNY using the deterministic priority chain:
+//  1. Confirmed per-entry CNY settlement (entry_settlement.settlement_amount_minor)
+//  2. Latest confirmed FX snapshot (fx_rate_snapshot base -> CNY)
+//  3. Enabled default fixed FX rate (fx_default_rates base -> CNY), marking estimated=true
+//
+// When no conversion path exists, the original amount and currency are returned untouched so
+// mixed-currency validation still fails honestly.
+func convertVentureAmountToCNY(
+	amountMinor int64,
+	currency string,
+	settleCurrency *string,
+	settleAmountMinor *int64,
+	facts store.VenturePnLFacts,
+) (int64, string, bool, string, error) {
+	if currency == "" || currency == "CNY" {
+		return amountMinor, "CNY", false, "", nil
+	}
+	if settleCurrency != nil && *settleCurrency == "CNY" && settleAmountMinor != nil {
+		return *settleAmountMinor, "CNY", false, fmt.Sprintf("按实际结算折算为 CNY（原币种 %s）", currency), nil
+	}
+	if snap, ok := facts.FXSnapshots[currency]; ok {
+		cny, err := model.ConvertMinor(amountMinor, currency, "CNY", snap.RateNum, snap.RateDen)
+		if err != nil {
+			return 0, "", false, "", err
+		}
+		return cny, "CNY", false, fmt.Sprintf("按已确认汇率快照 %s（%s->CNY）折算", snap.SnapshotID, currency), nil
+	}
+	if def, ok := facts.DefaultFXRates[currency]; ok && def.Enabled {
+		cny, err := model.ConvertMinor(amountMinor, currency, "CNY", def.RateNum, def.RateDen)
+		if err != nil {
+			return 0, "", false, "", err
+		}
+		return cny, "CNY", true, fmt.Sprintf("按默认固定汇率 %s->CNY (%d/%d) 估算折算", currency, def.RateNum, def.RateDen), nil
+	}
+	return amountMinor, currency, false, "", nil
+}
+
+// VenturePortfolioAnalytics computes portfolio-wide trailing monthly breakdown and per-venture
+// lifetime summaries from a single read-only SQLite snapshot.
+func (vs *VentureService) VenturePortfolioAnalytics(months int, anchorMonth string) (VenturePortfolioAnalytics, error) {
+	if err := vs.ensureStore(); err != nil {
+		return VenturePortfolioAnalytics{}, err
+	}
+	if months < 1 {
+		months = 6
+	}
+	if months > 24 {
+		months = 24
+	}
+	anchor, err := time.Parse("2006-01", anchorMonth)
+	if err != nil {
+		return VenturePortfolioAnalytics{}, fmt.Errorf("%w: invalid anchor_month %q", ErrVentureInvalid, anchorMonth)
+	}
+	anchorStart := time.Date(anchor.Year(), anchor.Month(), 1, 0, 0, 0, 0, time.UTC)
+	anchorEnd := anchorStart.AddDate(0, 1, -1)
+	prevStart := anchorStart.AddDate(0, -1, 0)
+	prevEnd := prevStart.AddDate(0, 1, -1)
+	curYM := anchorStart.Format("2006-01")
+	prevYM := prevStart.Format("2006-01")
+
+	facts, err := vs.store.VenturePnLSnapshot("")
+	if err != nil {
+		return VenturePortfolioAnalytics{}, err
+	}
+
+	out := VenturePortfolioAnalytics{
+		AnchorMonth:   curYM,
+		Months:        months,
+		MonthlySeries: make([]VenturePortfolioMonth, 0, months),
+		VentureTotals: make([]VentureLifetimeSummary, 0, len(facts.Ventures)),
+	}
+
+	ventureCurRev := make(map[string]int64, len(facts.Ventures))
+	venturePrevRev := make(map[string]int64, len(facts.Ventures))
+	ventureBestMonth := make(map[string]string, len(facts.Ventures))
+	ventureBestRev := make(map[string]int64, len(facts.Ventures))
+
+	var cumRev, cumNet int64
+	for i := months - 1; i >= 0; i-- {
+		mStart := anchorStart.AddDate(0, -i, 0)
+		mEnd := mStart.AddDate(0, 1, -1)
+		ym := mStart.Format("2006-01")
+
+		byVenture := make([]VentureMonthSlice, 0, len(facts.Ventures))
+		var mRev, mCost, mNet int64
+
+		for _, v := range facts.Ventures {
+			var recOut store.VentureMonthlyOutput
+			if byMonth := facts.MonthlyOutputs[v.VentureID]; byMonth != nil {
+				recOut = byMonth[ym]
+			}
+			pnl, err := computeVenturePnL(v, facts, mStart, mEnd, recOut.OutputCount)
+			if err != nil {
+				return VenturePortfolioAnalytics{}, err
+			}
+			byVenture = append(byVenture, VentureMonthSlice{
+				VentureID:    v.VentureID,
+				Name:         v.Name,
+				Kind:         v.Kind,
+				RevenueMinor: pnl.RevenueMinor,
+				CostMinor:    pnl.CostMinor,
+				NetMinor:     pnl.NetMinor,
+				OutputCount:  recOut.OutputCount,
+				UnitLabel:    recOut.UnitLabel,
+			})
+			mRev += pnl.RevenueMinor
+			mCost += pnl.CostMinor
+			mNet += pnl.NetMinor
+
+			if ym == curYM {
+				ventureCurRev[v.VentureID] = pnl.RevenueMinor
+			}
+			if ym == prevYM {
+				venturePrevRev[v.VentureID] = pnl.RevenueMinor
+			}
+			if pnl.RevenueMinor > 0 && (ventureBestMonth[v.VentureID] == "" || pnl.RevenueMinor > ventureBestRev[v.VentureID]) {
+				ventureBestMonth[v.VentureID] = ym
+				ventureBestRev[v.VentureID] = pnl.RevenueMinor
+			}
+		}
+
+		cumRev += mRev
+		cumNet += mNet
+
+		if ym == curYM {
+			out.CurrentMonthRevenueMinor = mRev
+		}
+		if ym == prevYM {
+			out.PrevMonthRevenueMinor = mRev
+		}
+		if mRev > 0 && (out.BestMonth == "" || mRev > out.BestMonthRevenueMinor) {
+			out.BestMonth = ym
+			out.BestMonthRevenueMinor = mRev
+		}
+
+		out.MonthlySeries = append(out.MonthlySeries, VenturePortfolioMonth{
+			Month:                  ym,
+			TotalRevenueMinor:      mRev,
+			TotalCostMinor:         mCost,
+			TotalNetMinor:          mNet,
+			CumulativeRevenueMinor: cumRev,
+			CumulativeNetMinor:     cumNet,
+			ByVenture:              byVenture,
+		})
+	}
+
+	// When months == 1, prevYM was not part of MonthlySeries; compute it directly for MoM accuracy.
+	if months == 1 {
+		for _, v := range facts.Ventures {
+			pnl, err := computeVenturePnL(v, facts, prevStart, prevEnd, 0)
+			if err != nil {
+				return VenturePortfolioAnalytics{}, err
+			}
+			venturePrevRev[v.VentureID] = pnl.RevenueMinor
+			out.PrevMonthRevenueMinor += pnl.RevenueMinor
+		}
+	}
+
+	// Compute lifetime totals per venture from min(started_on, earliest linked entry date) through anchorEnd.
+	for _, v := range facts.Ventures {
+		startedOn, err := time.Parse(time.DateOnly, v.StartedOn)
+		if err != nil {
+			return VenturePortfolioAnalytics{}, fmt.Errorf("%w: invalid started_on %q", ErrVentureInvalid, v.StartedOn)
+		}
+		lifeStart := startedOn
+		for _, lk := range facts.LinksByID[v.VentureID] {
+			if lk.SubjectKind != "entry" {
+				continue
+			}
+			e, ok := facts.Entries[lk.SubjectID]
+			if !ok || e.Status != "confirmed" {
+				continue
+			}
+			if ed, err := time.Parse(time.DateOnly, e.BusinessDate); err == nil && ed.Before(lifeStart) {
+				lifeStart = ed
+			}
+		}
+
+		var totalRev, totalCost, totalNet int64
+		if !lifeStart.After(anchorEnd) {
+			lifePnL, err := computeVenturePnL(v, facts, lifeStart, anchorEnd, 0)
+			if err != nil {
+				return VenturePortfolioAnalytics{}, err
+			}
+			totalRev = lifePnL.RevenueMinor
+			totalCost = lifePnL.CostMinor
+			totalNet = lifePnL.NetMinor
+			out.EstimatedFXCount += lifePnL.EstimatedFXCount
+		}
+
+		activeMonths := (anchorStart.Year()-lifeStart.Year())*12 + int(anchorStart.Month()-lifeStart.Month()) + 1
+		if activeMonths < 1 {
+			activeMonths = 1
+		}
+		avgMonthlyRev := totalRev / int64(activeMonths)
+
+		marginBp := 0
+		if totalRev > 0 {
+			mbp, err := ratioBp(totalNet, totalRev)
+			if err != nil {
+				return VenturePortfolioAnalytics{}, err
+			}
+			marginBp = int(mbp)
+		}
+
+		targetProgressBp := 0
+		if v.RevenueTargetMinor != nil && *v.RevenueTargetMinor > 0 {
+			tbp, err := ratioBp(totalRev, *v.RevenueTargetMinor)
+			if err != nil {
+				return VenturePortfolioAnalytics{}, err
+			}
+			targetProgressBp = int(tbp)
+		}
+
+		paidBack := totalCost > 0 && totalRev >= totalCost
+
+		out.GrandTotalRevenueMinor += totalRev
+		out.GrandTotalCostMinor += totalCost
+		out.GrandTotalNetMinor += totalNet
+
+		out.VentureTotals = append(out.VentureTotals, VentureLifetimeSummary{
+			VentureID:                v.VentureID,
+			Name:                     v.Name,
+			Kind:                     v.Kind,
+			Status:                   v.Status,
+			StartedOn:                v.StartedOn,
+			TotalRevenueMinor:        totalRev,
+			TotalCostMinor:           totalCost,
+			TotalNetMinor:            totalNet,
+			CurrentMonthRevenueMinor: ventureCurRev[v.VentureID],
+			PrevMonthRevenueMinor:    venturePrevRev[v.VentureID],
+			AvgMonthlyRevenueMinor:   avgMonthlyRev,
+			BestMonth:                ventureBestMonth[v.VentureID],
+			BestMonthRevenueMinor:    ventureBestRev[v.VentureID],
+			MarginBp:                 marginBp,
+			RevenueTargetMinor:       v.RevenueTargetMinor,
+			TargetProgressBp:         targetProgressBp,
+			PaidBack:                 paidBack,
+		})
+	}
+
+	if out.GrandTotalRevenueMinor > 0 {
+		for i := range out.VentureTotals {
+			if out.VentureTotals[i].TotalRevenueMinor <= 0 {
+				continue
+			}
+			sbp, err := ratioBp(out.VentureTotals[i].TotalRevenueMinor, out.GrandTotalRevenueMinor)
+			if err != nil {
+				return VenturePortfolioAnalytics{}, err
+			}
+			if sbp < 0 {
+				sbp = 0
+			} else if sbp > BasisPointsFull {
+				sbp = BasisPointsFull
+			}
+			out.VentureTotals[i].ShareBp = int(sbp)
+		}
+	}
+
+	sort.Slice(out.VentureTotals, func(i, j int) bool {
+		if out.VentureTotals[i].TotalRevenueMinor != out.VentureTotals[j].TotalRevenueMinor {
+			return out.VentureTotals[i].TotalRevenueMinor > out.VentureTotals[j].TotalRevenueMinor
+		}
+		if out.VentureTotals[i].Name != out.VentureTotals[j].Name {
+			return out.VentureTotals[i].Name < out.VentureTotals[j].Name
+		}
+		return out.VentureTotals[i].VentureID < out.VentureTotals[j].VentureID
+	})
+
 	return out, nil
 }

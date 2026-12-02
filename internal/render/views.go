@@ -1049,3 +1049,227 @@ func accountTypeLabel(t string) string {
 		return "其他账户"
 	}
 }
+
+type ventureMonthBar struct {
+	Month        string
+	RevenueMinor int64
+	CostMinor    int64
+	NetMinor     int64
+}
+
+type ventureRankRow struct {
+	Name               string
+	Kind               string
+	KindLabel          string
+	Status             string
+	StatusLabel        string
+	RevenueMinor       int64
+	CostMinor          int64
+	NetMinor           int64
+	PaybackBp          *int64
+	RevenueTargetMinor *int64
+	TargetProgressBp   *int64
+	BarRatio           float64
+}
+
+type venturesOverviewData struct {
+	Period               string
+	Currency             string
+	AsOf                 string
+	DataScope            string
+	Warnings             []string
+	Months               int
+	HasData              bool
+	VentureCount         int
+	ActiveCount          int
+	PaidBackCount        int
+	LifetimeRevenueMinor int64
+	LifetimeCostMinor    int64
+	LifetimeNetMinor     int64
+	MonthRevenueMinor    int64
+	MonthCostMinor       int64
+	MonthNetMinor        int64
+	MonthlySeries        []ventureMonthBar
+	Ventures             []ventureRankRow
+}
+
+func renderVenturesOverviewSVG(d venturesOverviewData, width int, p Palette) ([]byte, int) {
+	pad := 40.0
+	innerW := float64(width) - pad*2
+	footerH := 56
+	if len(d.Warnings) > 0 {
+		footerH = 74
+	}
+
+	if !d.HasData {
+		height := 420 + footerH
+		c := newSVGCanvas(width, height, p)
+		y := c.header("事业收入与经营总览", "全部事业累计收入、月度趋势与净收益排行", d.Period, d.AsOf)
+		c.emptyStateCard(pad, y, innerW, 240, "暂无事业记录", "创建内容、服务或产品事业并关联收支后，此处将展示累计收入与经营排行。")
+		c.footer(y+264, d.DataScope, d.Warnings)
+		return c.finish(), height
+	}
+
+	chartCardH := 284.0
+	visibleVentures := min(len(d.Ventures), 8)
+	rowH := 64.0
+	rankCardH := 58.0 + float64(max(1, visibleVentures))*rowH + 14.0
+	height := int(136+112+18+chartCardH+18+rankCardH+24) + footerH
+	c := newSVGCanvas(width, height, p)
+	y := c.header(
+		"事业收入与经营总览",
+		fmt.Sprintf("共 %d 项事业（%d 项活跃）· 全部事业收入、近 %d 月趋势与净收益排行", d.VentureCount, d.ActiveCount, d.Months),
+		d.Period,
+		d.AsOf,
+	)
+
+	// Top 3 KPI cards
+	gap := 16.0
+	kpiW := (innerW - gap*2) / 3.0
+	kpiH := 112.0
+	c.kpiCard(
+		pad, y, kpiW, kpiH,
+		"全部事业总收入",
+		formatMinor(d.LifetimeRevenueMinor, d.Currency),
+		fmt.Sprintf("累计成本 %s · 共 %d 项事业", formatCompactMinor(d.LifetimeCostMinor, d.Currency), d.VentureCount),
+		p.Emerald,
+	)
+	c.kpiCard(
+		pad+kpiW+gap, y, kpiW, kpiH,
+		"本月事业收入",
+		formatMinor(d.MonthRevenueMinor, d.Currency),
+		fmt.Sprintf("%s 净收益 %s", d.Period, formatSignedMinor(d.MonthNetMinor, d.Currency)),
+		p.Cobalt,
+	)
+	netAccent := p.Emerald
+	if d.LifetimeNetMinor < 0 {
+		netAccent = p.Rose
+	}
+	c.kpiCard(
+		pad+(kpiW+gap)*2, y, kpiW, kpiH,
+		"累计净收益",
+		formatSignedMinor(d.LifetimeNetMinor, d.Currency),
+		fmt.Sprintf("已回本 %d / %d 项事业", d.PaidBackCount, d.VentureCount),
+		netAccent,
+	)
+
+	// Middle Card: Trailing N-month total venture revenue bar chart
+	cy := y + kpiH + 18
+	c.card(pad, cy, innerW, chartCardH)
+	c.text(pad+22, cy+34, fmt.Sprintf("近 %d 月事业总收入趋势", d.Months), 15.5, "700", p.Ink, "start", false)
+	rangeLabel := d.Period
+	if len(d.MonthlySeries) > 0 {
+		rangeLabel = fmt.Sprintf("%s ~ %s", d.MonthlySeries[0].Month, d.MonthlySeries[len(d.MonthlySeries)-1].Month)
+	}
+	c.text(pad+innerW-22, cy+34, rangeLabel, 12, "500", p.Muted, "end", true)
+
+	plotX := pad + 82
+	plotY := cy + 62
+	plotW := innerW - 108
+	plotH := 174.0
+
+	var maxRev int64 = 10000 // minimum ¥100 scale
+	for _, pt := range d.MonthlySeries {
+		if pt.RevenueMinor > maxRev {
+			maxRev = pt.RevenueMinor
+		}
+	}
+	maxRev = maxRev + maxRev/5 // 20% headroom for numeric bar labels
+
+	for i := 0; i <= 3; i++ {
+		frac := float64(i) / 3.0
+		gv := int64(math.Round(frac * float64(maxRev)))
+		gy := plotY + plotH - frac*plotH
+		c.line(plotX, gy, plotX+plotW, gy, p.GridLine, 1, "3,3")
+		c.text(plotX-10, gy+4, formatCompactMinor(gv, d.Currency), 11, "500", p.Muted, "end", true)
+	}
+	baseY := plotY + plotH
+	c.line(plotX, baseY, plotX+plotW, baseY, p.Border, 1.5, "")
+
+	n := len(d.MonthlySeries)
+	slotW := plotW / float64(max(1, n))
+	barW := math.Min(42.0, slotW*0.48)
+	if barW < 14 {
+		barW = 14
+	}
+	for i, pt := range d.MonthlySeries {
+		centerX := plotX + slotW*(float64(i)+0.5)
+		monthLabel := pt.Month
+		if len(monthLabel) == 7 {
+			monthLabel = monthLabel[2:] // YY-MM
+		}
+		c.text(centerX, baseY+22, monthLabel, 11.5, "600", p.Muted, "middle", true)
+
+		if pt.RevenueMinor > 0 {
+			ratio := float64(pt.RevenueMinor) / float64(maxRev)
+			barH := ratio * plotH
+			if barH < 4 {
+				barH = 4
+			}
+			barTop := baseY - barH
+			barColor := p.Emerald
+			if i == n-1 {
+				barColor = p.Cobalt
+			}
+			c.rect(centerX-barW/2, barTop, barW, barH, 4, barColor, "", 0)
+			c.text(centerX, barTop-7, formatCompactMinor(pt.RevenueMinor, d.Currency), 11, "600", p.InkSecondary, "middle", true)
+		} else {
+			c.rect(centerX-barW/2, baseY-3, barW, 3, 1.5, p.Track, "", 0)
+			c.text(centerX, baseY-9, formatCompactMinor(0, d.Currency), 10.5, "500", p.Muted, "middle", true)
+		}
+	}
+
+	// Bottom Card: Per-venture lifetime revenue & net ranking bars
+	ryCard := cy + chartCardH + 18
+	c.card(pad, ryCard, innerW, rankCardH)
+	c.text(pad+22, ryCard+34, "各事业累计收入与净收益排行", 15.5, "700", p.Ink, "start", false)
+	c.text(pad+innerW-22, ryCard+34, "按累计总收入排序", 12, "500", p.Muted, "end", false)
+
+	ry := ryCard + 56
+	for idx, v := range d.Ventures {
+		if idx >= 8 {
+			break
+		}
+		if idx > 0 {
+			c.line(pad+22, ry-6, pad+innerW-22, ry-6, p.GridLine, 1, "")
+		}
+
+		leftTitle := fmt.Sprintf("#%d  %s", idx+1, truncateRunes(v.Name, 18))
+		c.text(pad+22, ry+17, leftTitle, 14, "700", p.Ink, "start", false)
+
+		meta := v.KindLabel + " · " + v.StatusLabel
+		if v.PaybackBp != nil {
+			meta += fmt.Sprintf(" · 回本 %.0f%%", float64(*v.PaybackBp)/100.0)
+		}
+		c.text(pad+22, ry+34, meta, 11.5, "400", p.Muted, "start", true)
+
+		netText := "净收益 " + formatSignedMinor(v.NetMinor, d.Currency)
+		netColor := p.Emerald
+		if v.NetMinor < 0 {
+			netColor = p.Rose
+		} else if v.NetMinor == 0 {
+			netColor = p.Muted
+		}
+		c.text(pad+innerW-22, ry+17, "累计收入 "+formatMinor(v.RevenueMinor, d.Currency), 13.5, "700", p.Ink, "end", true)
+		c.text(pad+innerW-22, ry+34, netText, 11.5, "600", netColor, "end", true)
+
+		// Ranking bar
+		barX := pad + 22
+		barW := innerW - 44
+		barY := ry + 44
+		c.rect(barX, barY, barW, 8, 4, p.Track, "", 0)
+		fillRatio := math.Max(0, math.Min(1, v.BarRatio))
+		fillW := barW * fillRatio
+		if fillW > 0 && fillW < 6 {
+			fillW = 6
+		}
+		if fillW > 0 {
+			c.rect(barX, barY, fillW, 8, 4, p.SeriesPalette[idx%len(p.SeriesPalette)], "", 0)
+		}
+
+		ry += rowH
+	}
+
+	c.footer(ryCard+rankCardH+22, d.DataScope, d.Warnings)
+	return c.finish(), height
+}

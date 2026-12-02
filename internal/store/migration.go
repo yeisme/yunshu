@@ -66,7 +66,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed {
+		v17Installed, err := hasV17Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -100,6 +104,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV16(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV17(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -210,7 +217,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV15(ctx, tx); err != nil {
 			return err
 		}
-		err = installV16(ctx, tx)
+		if err = installV16(ctx, tx); err != nil {
+			return err
+		}
+		err = installV17(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -249,6 +259,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV15(ctx, tx)
 	case 15:
 		err = installV16(ctx, tx)
+	case 16:
+		err = installV17(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -501,6 +513,38 @@ func installV16(ctx context.Context, tx *sql.Tx) error {
 
 func hasV16Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, v16Objects)
+}
+
+func installV17(ctx context.Context, tx *sql.Tx) error {
+	installed, err := hasV17Schema(ctx, tx)
+	if err != nil {
+		return err
+	}
+	if installed {
+		return nil
+	}
+	var hasTable bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entity_appearance')`).Scan(&hasTable); err != nil {
+		return err
+	}
+	if !hasTable {
+		_, err := tx.ExecContext(ctx, schemaV17)
+		return err
+	}
+	_, err = tx.ExecContext(ctx, migrationV17)
+	return err
+}
+
+func hasV17Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	ok, err := hasAllSQLiteObjects(ctx, tx, []string{"entity_appearance", "idx_entity_appearance_type_id"})
+	if err != nil || !ok {
+		return ok, err
+	}
+	var ddl sql.NullString
+	if err := tx.QueryRowContext(ctx, `SELECT sql FROM sqlite_schema WHERE type='table' AND name='entity_appearance'`).Scan(&ddl); err != nil {
+		return false, err
+	}
+	return ddl.Valid && strings.Contains(ddl.String, "'venture'"), nil
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {

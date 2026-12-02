@@ -1,6 +1,10 @@
 export { VentureFormDialog, type VentureFormDialogProps, type VenturePreset } from "./VentureFormDialog";
 export { VentureArchiveDialog, type VentureArchiveDialogProps } from "./VentureArchiveDialog";
 export {
+  VentureQuickRecordDialog,
+  type VentureQuickRecordDialogProps,
+} from "./VentureQuickRecordDialog";
+export {
   VENTURE_KIND_OPTIONS,
   archiveVentureRecord,
   createVentureRecord,

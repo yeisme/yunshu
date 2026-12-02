@@ -149,3 +149,12 @@ func (Ventures) ListMonthlyOutputs(ventureID string) ([]planning.VentureMonthlyO
 	}
 	return svc.ListMonthlyOutputs(ventureID)
 }
+
+// VenturePortfolioAnalytics returns portfolio-wide multi-month and lifetime analytics across all ventures.
+func (Ventures) VenturePortfolioAnalytics(months int, anchorMonth string) (planning.VenturePortfolioAnalytics, error) {
+	svc, err := ventureService()
+	if err != nil {
+		return planning.VenturePortfolioAnalytics{}, err
+	}
+	return svc.VenturePortfolioAnalytics(months, anchorMonth)
+}

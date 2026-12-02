@@ -3,8 +3,12 @@ import {
   Ventures as VenturesApi,
   type AssetValuation,
   type EntryRow,
+  type VentureLifetimeSummary,
   type VentureLinkRecord,
+  type VentureMonthSlice,
   type VenturePnL as GoVenturePnL,
+  type VenturePortfolioAnalytics,
+  type VenturePortfolioMonth,
   type VentureRecord,
 } from "@/mygo";
 import type { Subscription } from "@/lib/derive/subscriptions";
@@ -987,6 +991,208 @@ export function deriveAllVenturesOverview(ventures: Venture[], links: VentureLin
   const paid_back_count = items.filter((i) => i.paid_back).length;
   const investing_count = items.filter((i) => !i.paid_back && i.total_cost_minor > 0).length;
   return { items, total_revenue_minor, total_cost_minor, total_net_minor, paid_back_count, investing_count };
+}
+
+/**
+ * 派生演示模式下的跨事业组合月度与累计总收入分析（与 Go Ventures.VenturePortfolioAnalytics 结构一致）。
+ * 可直接传 `(months, anchorMonth)` 读取当前演示 store，也可通过 `overrideData` 传入自定义事业与分摊列表。
+ */
+export function deriveDemoVenturePortfolioAnalytics(
+  months = 6,
+  anchorMonth = DEMO_AS_OF_MONTH,
+  overrideData?: { ventures: Venture[]; links: VentureLink[] },
+): VenturePortfolioAnalytics {
+  const count = Math.max(1, Math.min(24, Math.floor(months) || 6));
+  const ventures = overrideData?.ventures ?? state.ventures;
+  const links = overrideData?.links ?? state.links;
+
+  const anchorBase = `${anchorMonth}-01`;
+  const prevMonth = addMonths(anchorBase, -1, 1).slice(0, 7);
+  const trailMonths: string[] = [];
+  for (let i = count - 1; i >= 0; i--) {
+    trailMonths.push(addMonths(anchorBase, -i, 1).slice(0, 7));
+  }
+
+  // 为每个事业计算全生命周期各月收支（包含 anchorMonth 及之前所有有记录的月份）
+  const perVentureMonthly = new Map<
+    string,
+    Map<string, { revenue_minor: number; cost_minor: number; output_count: number }>
+  >();
+
+  for (const v of ventures) {
+    const startMonth = v.started_on.slice(0, 7);
+    const vLinks = links.filter((l) => l.venture_id === v.venture_id);
+    const mMap = new Map<string, { revenue_minor: number; cost_minor: number; output_count: number }>();
+    for (const [m, out] of Object.entries(v.monthly_outputs ?? {})) {
+      if (m <= anchorMonth) {
+        mMap.set(m, { revenue_minor: 0, cost_minor: 0, output_count: out != null && out > 0 ? out : 0 });
+      }
+    }
+    for (const link of vLinks) {
+      if (isEntryMirrorOfSubscription(link, vLinks)) continue;
+      const alloc = allocatedMinor(link.amount_minor, link.share_bp);
+      const activeMonths =
+        link.recurring_months && link.recurring_months.length > 0
+          ? link.recurring_months.filter((m) => m >= startMonth && m <= anchorMonth)
+          : [link.business_date.slice(0, 7)].filter((m) => m <= anchorMonth);
+      const isRev = linkActsAsRevenue(link);
+      for (const m of activeMonths) {
+        let cell = mMap.get(m);
+        if (!cell) {
+          const out = v.monthly_outputs?.[m];
+          cell = { revenue_minor: 0, cost_minor: 0, output_count: out != null && out > 0 ? out : 0 };
+          mMap.set(m, cell);
+        }
+        if (isRev) cell.revenue_minor += alloc;
+        else cell.cost_minor += alloc;
+      }
+    }
+    perVentureMonthly.set(v.venture_id, mMap);
+  }
+
+  // 汇总每个事业的全生命周期数据
+  let grandRev = 0;
+  let grandCost = 0;
+  let currentMonthRev = 0;
+  let prevMonthRev = 0;
+  const allMonthRevTotals = new Map<string, number>();
+
+  const rawTotals = ventures.map((v) => {
+    const mMap = perVentureMonthly.get(v.venture_id) ?? new Map();
+    let vRev = 0;
+    let vCost = 0;
+    let vBestMonth = "";
+    let vBestRev = 0;
+    for (const [m, cell] of mMap.entries()) {
+      vRev += cell.revenue_minor;
+      vCost += cell.cost_minor;
+      allMonthRevTotals.set(m, (allMonthRevTotals.get(m) ?? 0) + cell.revenue_minor);
+      if (cell.revenue_minor > vBestRev || (cell.revenue_minor === vBestRev && cell.revenue_minor > 0 && m > vBestMonth)) {
+        vBestRev = cell.revenue_minor;
+        vBestMonth = m;
+      }
+    }
+    const curRev = mMap.get(anchorMonth)?.revenue_minor ?? 0;
+    const prvRev = mMap.get(prevMonth)?.revenue_minor ?? 0;
+    grandRev += vRev;
+    grandCost += vCost;
+    currentMonthRev += curRev;
+    prevMonthRev += prvRev;
+
+    // 活跃月数：从 started_on 所在月到 anchorMonth（含），至少 1 个月
+    const startY = Number(v.started_on.slice(0, 4)) || 2026;
+    const startM = Number(v.started_on.slice(5, 7)) || 1;
+    const endY = Number(anchorMonth.slice(0, 4)) || 2026;
+    const endM = Number(anchorMonth.slice(5, 7)) || 11;
+    const activeMonthSpan = Math.max(1, (endY - startY) * 12 + (endM - startM) + 1);
+
+    return {
+      venture: v,
+      vRev,
+      vCost,
+      vNet: vRev - vCost,
+      curRev,
+      prvRev,
+      avgMonthlyRev: Math.round(vRev / activeMonthSpan),
+      vBestMonth,
+      vBestRev,
+    };
+  });
+
+  let bestMonth = "";
+  let bestMonthRev = 0;
+  for (const [m, rev] of allMonthRevTotals.entries()) {
+    if (rev > bestMonthRev || (rev === bestMonthRev && rev > 0 && m > bestMonth)) {
+      bestMonthRev = rev;
+      bestMonth = m;
+    }
+  }
+
+  const venture_totals: VentureLifetimeSummary[] = rawTotals
+    .map((item) => {
+      const shareBp = grandRev > 0 ? Math.round((item.vRev * 10000) / grandRev) : 0;
+      const marginBp = item.vRev > 0 ? Math.round(((item.vRev - item.vCost) * 10000) / item.vRev) : 0;
+      const target = item.venture.revenue_target_minor;
+      const targetProgressBp = target != null && target > 0 ? Math.round((item.vRev * 10000) / target) : 0;
+      return {
+        venture_id: item.venture.venture_id,
+        name: item.venture.name,
+        kind: item.venture.kind,
+        status: item.venture.status,
+        started_on: item.venture.started_on,
+        total_revenue_minor: item.vRev,
+        total_cost_minor: item.vCost,
+        total_net_minor: item.vNet,
+        current_month_revenue_minor: item.curRev,
+        prev_month_revenue_minor: item.prvRev,
+        avg_monthly_revenue_minor: item.avgMonthlyRev,
+        best_month: item.vBestMonth,
+        best_month_revenue_minor: item.vBestRev,
+        share_bp: shareBp,
+        margin_bp: marginBp,
+        revenue_target_minor: target,
+        target_progress_bp: targetProgressBp,
+        paid_back: item.vCost > 0 && item.vRev >= item.vCost,
+      };
+    })
+    .sort((a, b) => {
+      if (b.total_revenue_minor !== a.total_revenue_minor) return b.total_revenue_minor - a.total_revenue_minor;
+      if (b.total_net_minor !== a.total_net_minor) return b.total_net_minor - a.total_net_minor;
+      return a.name.localeCompare(b.name, "zh-CN");
+    });
+
+  // 构建 trailing monthly_series（含窗口内累计收入与累计净收益）
+  let cumRev = 0;
+  let cumNet = 0;
+  const monthly_series: VenturePortfolioMonth[] = trailMonths.map((m) => {
+    let mRev = 0;
+    let mCost = 0;
+    const by_venture: VentureMonthSlice[] = ventures.map((v) => {
+      const cell = perVentureMonthly.get(v.venture_id)?.get(m);
+      const rev = cell?.revenue_minor ?? 0;
+      const cost = cell?.cost_minor ?? 0;
+      const out = cell?.output_count ?? 0;
+      mRev += rev;
+      mCost += cost;
+      return {
+        venture_id: v.venture_id,
+        name: v.name,
+        kind: v.kind,
+        revenue_minor: rev,
+        cost_minor: cost,
+        net_minor: rev - cost,
+        output_count: out,
+        unit_label: v.output_unit ?? "期",
+      };
+    });
+    const mNet = mRev - mCost;
+    cumRev += mRev;
+    cumNet += mNet;
+    return {
+      month: m,
+      total_revenue_minor: mRev,
+      total_cost_minor: mCost,
+      total_net_minor: mNet,
+      cumulative_revenue_minor: cumRev,
+      cumulative_net_minor: cumNet,
+      by_venture,
+    };
+  });
+
+  return {
+    anchor_month: anchorMonth,
+    months: count,
+    grand_total_revenue_minor: grandRev,
+    grand_total_cost_minor: grandCost,
+    grand_total_net_minor: grandRev - grandCost,
+    current_month_revenue_minor: currentMonthRev,
+    prev_month_revenue_minor: prevMonthRev,
+    best_month: bestMonth,
+    best_month_revenue_minor: bestMonthRev,
+    estimated_fx_count: 0,
+    monthly_series,
+    venture_totals,
+  };
 }
 
 /** 校验 Σ share_bp ≤ 10000（spec/venture-pnl.md §6.5）：不允许同一笔合计超过 100% */
