@@ -15,7 +15,7 @@ func rejectsSQL(t *testing.T, db *sql.DB, q string, args ...any) {
 func TestV2EntityConstraints(t *testing.T) {
 	db := testStore(t).db
 	execSQL(t, db, `INSERT INTO ledger_sources VALUES('s','fixture','csv',NULL,NULL,NULL,'active');
- INSERT INTO ledger_accounts VALUES('acct_fixture','fixture','cash',NULL,'CNY','active','s')`)
+ INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES('acct_fixture','fixture','cash',NULL,'CNY','active','s')`)
 	t.Run("goals", func(t *testing.T) {
 		const q = `INSERT INTO goals(goal_id,name,currency,target_date,funds_needed_by,priority_rank,status) VALUES(?,'fixture','CNY','2027-01-01','2026-12-01',3,?)`
 		for _, status := range []string{"draft", "paused", "achieved", "converted", "cancelled", "active"} {

@@ -12,8 +12,9 @@ import {
   CommandList,
   CommandSeparator,
 } from "@/components/ui/command";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
-import { recognizeBrand } from "@/lib/brands";
+import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
+import { useEntityAppearances } from "@/lib/appearance-service";
 import { useWorkspace } from "@/lib/go";
 import { cn } from "@/lib/utils";
 import { AccountFormDialog } from "./AccountFormDialog";
@@ -56,21 +57,15 @@ function accountBrandQuery(acct: AccountSnapshot): string {
 }
 
 function AccountAvatar({ acct, size = "xs" }: { acct: AccountSnapshot; size?: "xs" | "sm" }) {
-  const q = accountBrandQuery(acct);
-  const m = recognizeBrand(q);
-  if (m.brand) {
-    return <BrandIcon merchant={q} match={m} size={size} decorative />;
-  }
   return (
-    <span
-      className={cn(
-        "grid shrink-0 place-items-center bg-muted text-muted-foreground",
-        size === "xs" ? "size-5 rounded" : "size-6 rounded-md",
-      )}
-      aria-hidden="true"
-    >
-      <Landmark className={size === "xs" ? "size-3" : "size-3.5"} strokeWidth={1.75} aria-hidden="true" />
-    </span>
+    <EntityAvatar
+      entityType="account"
+      entityId={acct.account_id}
+      fallbackQuery={accountBrandQuery(acct)}
+      fallbackIcon={Landmark}
+      size={size}
+      decorative
+    />
   );
 }
 
@@ -101,6 +96,7 @@ export function AccountSelect({
 }: AccountSelectProps) {
   const { info, version } = useWorkspace();
   const { items: fetchedAccounts, reload } = useAccounts(info?.dataset, version);
+  useEntityAppearances("account", version);
   const allAccounts = providedAccounts ?? fetchedAccounts;
 
   const [open, setOpen] = useState(false);
@@ -234,6 +230,7 @@ export function AccountSelect({
                       )}
                     </div>
                     <div className="flex shrink-0 items-center gap-1">
+                      <CardNetworkBadge network={acct.card_network} variant="compact" />
                       <Badge variant="outline" className="num h-5 px-1.5 font-mono text-[11px] font-normal">
                         {acct.currency}
                       </Badge>

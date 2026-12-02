@@ -11,6 +11,9 @@ import (
 	"os/user"
 	"path/filepath"
 	"strings"
+	"time"
+
+	"yunshu/internal/agentauth"
 )
 
 type agentTokenRecord struct {
@@ -91,4 +94,86 @@ func validateTokenRecord(rec agentTokenRecord) error {
 		return fmt.Errorf("agent token %s has no usable scopes", rec.TokenID)
 	}
 	return nil
+}
+
+// resolveMCPPolicy enforces agentauth v2 encrypted vault policy gates (KillSwitch,
+// RequireMCPKey, Ed25519 index signature, channel, Scopes, AllowedTools, AccountIDs,
+// AllowSensitive, AllowRender) while preserving legacy agent_tokens.json fallback
+// when the v2 vault is not initialized.
+func resolveMCPPolicy(vaultDir string, base Policy, rawToken string, requireAuth bool, now time.Time) (Policy, *agentauth.AuthenticateResult, error) {
+	st, stErr := agentauth.Status(vaultDir, now)
+	v2Present := stErr == nil && (st.VaultInitialized || !st.IndexValid)
+
+	if v2Present {
+		res, err := agentauth.Authenticate(vaultDir, rawToken, agentauth.ChannelMCP, now)
+		if err != nil {
+			return Policy{}, nil, err
+		}
+		if res.Authenticated {
+			return applyAgentAuthToPolicy(base, res), &res, nil
+		}
+		return base, &res, nil
+	}
+
+	// Legacy fallback when v2 vault is not initialized.
+	if !requireAuth && strings.TrimSpace(rawToken) == "" {
+		return base, nil, nil
+	}
+	res, err := agentauth.Authenticate(vaultDir, rawToken, agentauth.ChannelMCP, now)
+	if err != nil {
+		return Policy{}, nil, err
+	}
+	if !res.Authenticated || res.Key == nil {
+		return Policy{}, nil, agentauth.ErrAuthRequired
+	}
+	return applyAgentAuthToPolicy(base, res), &res, nil
+}
+
+func applyAgentAuthToPolicy(base Policy, res agentauth.AuthenticateResult) Policy {
+	out := base
+	out.Role = "agent"
+	if res.Key != nil {
+		if name := strings.TrimSpace(res.Key.Name); name != "" {
+			out.ActorID = name
+		} else if id := strings.TrimSpace(res.Key.KeyID); id != "" {
+			out.ActorID = id
+		}
+	}
+	if len(res.EffectiveScopes) > 0 {
+		out.AllowedLevels = tokenScopes(res.EffectiveScopes)
+	}
+	if len(res.AllowedTools) > 0 {
+		tools := make(map[string]bool, len(res.AllowedTools))
+		for _, t := range res.AllowedTools {
+			if v := strings.TrimSpace(t); v != "" {
+				tools[v] = true
+			}
+		}
+		if len(tools) > 0 {
+			out.AllowedTools = tools
+		}
+	}
+	if len(res.AccountIDs) > 0 {
+		if len(out.ResourceScope.AccountIDs) == 0 {
+			out.ResourceScope.AccountIDs = append([]string(nil), res.AccountIDs...)
+		} else {
+			allowed := map[string]bool{}
+			for _, id := range res.AccountIDs {
+				allowed[id] = true
+			}
+			var intersected []string
+			for _, id := range out.ResourceScope.AccountIDs {
+				if allowed[id] {
+					intersected = append(intersected, id)
+				}
+			}
+			out.ResourceScope.AccountIDs = intersected
+		}
+	}
+	if !res.Legacy {
+		out.AllowSensitive = res.AllowSensitive
+		allowRender := res.AllowRender
+		out.AllowRender = &allowRender
+	}
+	return out
 }

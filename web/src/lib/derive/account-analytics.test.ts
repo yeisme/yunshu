@@ -14,6 +14,7 @@ function mkAccount(
   return {
     account_type: "bank",
     institution: "招商银行",
+    card_network: null,
     currency: "CNY",
     last4: null,
     status: "active",

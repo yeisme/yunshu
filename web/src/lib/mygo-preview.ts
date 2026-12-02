@@ -4,6 +4,8 @@
 import { isMyGo } from "mygo-runtime";
 import { Workspace } from "@/mygo";
 import type {
+  AgentAccessPolicy,
+  AgentKeySummary,
   AssetCreateRequest,
   AssetUpdateRequest,
   AssetValuation,
@@ -15,7 +17,19 @@ import type {
   AttachmentDataURL,
   AttachmentItem,
   BalanceSheetScreen,
+  CacheIconURLRequest,
+  CacheIconURLResult,
+  CreateAgentKeyRequest,
   CurrencyExposureItem,
+  EntityAppearance,
+  EntityAppearanceUpsertRequest,
+  InitializeAgentVaultRequest,
+  IssuedKeyResult,
+  RevokeAgentKeyRequest,
+  RotateAgentKeyRequest,
+  SetAgentKeyEnabledRequest,
+  UpdateAgentPolicyRequest,
+  VaultStatus,
   Liability,
   LiabilityCreateRequest,
   LiabilityUpdateRequest,
@@ -258,6 +272,65 @@ export async function installPreviewRuntime(): Promise<void> {
     real: new Map(),
     demo: new Map(),
   };
+  const appearanceState: Record<Dataset, Map<string, EntityAppearance>> = {
+    real: new Map(),
+    demo: new Map(),
+  };
+  const agentAuthState: {
+    initialized: boolean;
+    passphrase: string;
+    policy: AgentAccessPolicy;
+    keys: AgentKeySummary[];
+    auditEvents: AuditEntry[];
+    seq: number;
+  } = {
+    initialized: false,
+    passphrase: "",
+    policy: {
+      vault_initialized: false,
+      require_mcp_key: true,
+      require_cli_key: false,
+      kill_switch: false,
+    },
+    keys: [],
+    auditEvents: [],
+    seq: 0,
+  };
+  const recordPreviewAgentAudit = (action: string, resourceRef: string) => {
+    const idx = ++agentAuthState.seq;
+    const nowIso = new Date().toISOString();
+    agentAuthState.auditEvents.unshift({
+      audit_id: `aud_agent_prev_${String(idx).padStart(4, "0")}`,
+      trace_id: `trace_agent_prev_${idx}`,
+      actor_id: "local-owner",
+      actor_type: "user",
+      entrypoint: "webview",
+      action,
+      permission_used: "C",
+      resource_refs: [resourceRef],
+      evidence_refs: [],
+      event_hash: `sha256:agent_chain_${idx}`,
+      occurred_at: nowIso,
+    });
+  };
+  const makePreviewKeyToken = (channel: string): { plaintext: string; prefix: string } => {
+    const ch = channel.trim().toLowerCase();
+    const basePrefix = ch === "cli" ? "ys_cli_" : ch === "both" ? "ys_agt_" : "ys_mcp_";
+    const rnd = `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 14)}${Math.random().toString(36).slice(2, 14)}`.slice(0, 28);
+    const plaintext = `${basePrefix}${rnd}`;
+    return { plaintext, prefix: `${plaintext.slice(0, basePrefix.length + 6)}…` };
+  };
+  const buildPreviewVaultStatus = (): VaultStatus => ({
+    vault_dir: "/preview/.yunshu/agent-vault",
+    vault_initialized: agentAuthState.initialized,
+    policy: { ...agentAuthState.policy, vault_initialized: agentAuthState.initialized },
+    verify_pub_b64: agentAuthState.initialized ? "preview-ed25519-pub-v2" : undefined,
+    keys: agentAuthState.keys.map((k) => ({ ...k })),
+    active_key_count: agentAuthState.keys.filter((k) => k.status === "active").length,
+    legacy_token_count: 0,
+    index_valid: true,
+    read_only: false,
+  });
 
   const baseDemoBs = structuredClone(snap["BalanceSheet.Snapshot"] as BalanceSheetScreen);
   const emptyRealBs: BalanceSheetScreen = {
@@ -1359,23 +1432,26 @@ export async function installPreviewRuntime(): Promise<void> {
       const q = (query ?? {}) as AuditListQuery;
       const entriesPage = snap[dataset]["Ledger.Entries"] as EntriesPage | undefined;
       const sampleRows = (entriesPage?.rows ?? []).slice(0, 12);
-      const demoEvents: AuditEntry[] = sampleRows.map((r, idx) => ({
-        audit_id: `aud_prev_${String(sampleRows.length - idx).padStart(4, "0")}`,
-        trace_id: `trace_prev_${r.entry_id}`,
-        actor_id: "local-user",
-        actor_type: "user",
-        entrypoint: idx % 4 === 1 ? "import" : "webview",
-        action: r.status === "confirmed" ? "entry.confirm" : r.status === "excluded" ? "entry.void" : "entry.record",
-        permission_used: r.status === "confirmed" ? "C" : "D",
-        resource_refs: [r.entry_id],
-        evidence_refs: r.source_ref_count > 0 ? [`src_${r.entry_id.slice(-6)}`] : [],
-        expected_revision: Math.max(1, r.revision),
-        before_hash: `sha256:prev_${r.entry_id.slice(-8)}`,
-        after_hash: `sha256:next_${r.entry_id.slice(-8)}`,
-        prev_event_hash: idx === sampleRows.length - 1 ? "" : `sha256:chain_${idx + 1}`,
-        event_hash: `sha256:chain_${idx}`,
-        occurred_at: r.occurred_at,
-      }));
+      const demoEvents: AuditEntry[] = [
+        ...agentAuthState.auditEvents,
+        ...sampleRows.map((r, idx) => ({
+          audit_id: `aud_prev_${String(sampleRows.length - idx).padStart(4, "0")}`,
+          trace_id: `trace_prev_${r.entry_id}`,
+          actor_id: "local-user",
+          actor_type: "user",
+          entrypoint: idx % 4 === 1 ? "import" : "webview",
+          action: r.status === "confirmed" ? "entry.confirm" : r.status === "excluded" ? "entry.void" : "entry.record",
+          permission_used: r.status === "confirmed" ? "C" : "D",
+          resource_refs: [r.entry_id],
+          evidence_refs: r.source_ref_count > 0 ? [`src_${r.entry_id.slice(-6)}`] : [],
+          expected_revision: Math.max(1, r.revision),
+          before_hash: `sha256:prev_${r.entry_id.slice(-8)}`,
+          after_hash: `sha256:next_${r.entry_id.slice(-8)}`,
+          prev_event_hash: idx === sampleRows.length - 1 ? "" : `sha256:chain_${idx + 1}`,
+          event_hash: `sha256:chain_${idx}`,
+          occurred_at: r.occurred_at,
+        })),
+      ];
       const ep = (q.entrypoint ?? "").trim().toLowerCase();
       const ap = (q.action_prefix ?? "").trim().toLowerCase();
       const kw = (q.keyword ?? "").trim().toLowerCase();
@@ -3130,6 +3206,192 @@ export async function installPreviewRuntime(): Promise<void> {
         warnings,
         error: null,
       };
+    },
+    "Appearance.Get": ([entityType, entityID]): EntityAppearance | null => {
+      const et = String(entityType ?? "").trim();
+      const eid = String(entityID ?? "").trim();
+      if (!et || !eid) return null;
+      return appearanceState[dataset].get(`${et}:${eid}`) ?? null;
+    },
+    "Appearance.List": ([entityType]): EntityAppearance[] => {
+      const et = String(entityType ?? "").trim();
+      const items = Array.from(appearanceState[dataset].values());
+      if (!et) return items;
+      return items.filter((item) => item.entity_type === et);
+    },
+    "Appearance.Upsert": ([rawReq]): EntityAppearance => {
+      const req = (rawReq ?? {}) as EntityAppearanceUpsertRequest;
+      const et = String(req.entity_type ?? "").trim();
+      const eid = String(req.entity_id ?? "").trim();
+      if (!et || !eid) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: entity_type 和 entity_id 不能为空");
+      }
+      const key = `${et}:${eid}`;
+      const existing = appearanceState[dataset].get(key);
+      const next: EntityAppearance = {
+        appearance_id: existing?.appearance_id ?? `apr_prev_${++previewSeq}`,
+        entity_type: et,
+        entity_id: eid,
+        icon_mode: String(req.icon_mode ?? "brand").trim() || "brand",
+        icon_value: String(req.icon_value ?? "").trim(),
+        card_style: String(req.card_style ?? "default").trim() || "default",
+        updated_at: new Date().toISOString(),
+        audit_id: `aud_apr_prev_${++previewSeq}`,
+      };
+      appearanceState[dataset].set(key, next);
+      return next;
+    },
+    "Appearance.CacheIconURL": ([rawReq]): CacheIconURLResult => {
+      const req = (rawReq ?? {}) as CacheIconURLRequest;
+      const rawUrl = String(req.url ?? "").trim();
+      if (!/^https:\/\/.+/i.test(rawUrl)) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 仅支持 https:// 开头的图标链接");
+      }
+      const seq = ++previewSeq;
+      const svg = encodeURIComponent(
+        `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><rect width="64" height="64" rx="14" fill="currentColor" opacity="0.12"/><text x="32" y="39" font-size="24" text-anchor="middle" fill="currentColor">Y</text></svg>`,
+      );
+      return {
+        blob_id: `blob_icon_prev_${seq}`,
+        link_id: `lnk_icon_prev_${seq}`,
+        data_url: `data:image/svg+xml;utf8,${svg}`,
+        mime_type: "image/svg+xml",
+      };
+    },
+    "AgentAuth.Status": (): VaultStatus => buildPreviewVaultStatus(),
+    "AgentAuth.InitializeVault": ([rawReq]): VaultStatus => {
+      const req = (rawReq ?? {}) as InitializeAgentVaultRequest;
+      if (agentAuthState.initialized) {
+        throw new Error("YUNSHU_CONFLICT: 密钥保险箱已初始化");
+      }
+      const pass = String(req.passphrase ?? "");
+      if (pass.length < 8) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 主密码长度至少为 8 位");
+      }
+      agentAuthState.initialized = true;
+      agentAuthState.passphrase = pass;
+      agentAuthState.policy = {
+        vault_initialized: true,
+        require_mcp_key: Boolean(req.require_mcp_key),
+        require_cli_key: Boolean(req.require_cli_key),
+        kill_switch: Boolean(req.kill_switch),
+        updated_at: new Date().toISOString(),
+      };
+      recordPreviewAgentAudit("agent_auth.init", "agent_vault");
+      return buildPreviewVaultStatus();
+    },
+    "AgentAuth.UpdatePolicy": ([rawReq]): AgentAccessPolicy => {
+      const req = (rawReq ?? {}) as UpdateAgentPolicyRequest;
+      if (!agentAuthState.initialized) {
+        throw new Error("YUNSHU_FAILED_PRECONDITION: 请先初始化密钥保险箱");
+      }
+      if (String(req.passphrase ?? "") !== agentAuthState.passphrase) {
+        throw new Error("YUNSHU_AUTH_FAILED: 主密码校验失败");
+      }
+      agentAuthState.policy = {
+        vault_initialized: true,
+        require_mcp_key: Boolean(req.require_mcp_key),
+        require_cli_key: Boolean(req.require_cli_key),
+        kill_switch: Boolean(req.kill_switch),
+        updated_at: new Date().toISOString(),
+      };
+      recordPreviewAgentAudit("agent_auth.policy", "agent_vault");
+      return { ...agentAuthState.policy };
+    },
+    "AgentAuth.CreateKey": ([rawReq]): IssuedKeyResult => {
+      const req = (rawReq ?? {}) as CreateAgentKeyRequest;
+      if (!agentAuthState.initialized) {
+        throw new Error("YUNSHU_FAILED_PRECONDITION: 请先初始化密钥保险箱");
+      }
+      if (String(req.passphrase ?? "") !== agentAuthState.passphrase) {
+        throw new Error("YUNSHU_AUTH_FAILED: 主密码校验失败");
+      }
+      const name = String(req.name ?? "").trim();
+      if (!name) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: Key 名称不能为空");
+      }
+      const channel = (String(req.channel ?? "mcp").trim().toLowerCase() || "mcp") as "mcp" | "cli" | "both";
+      const scopes = Array.isArray(req.scopes) && req.scopes.length > 0 ? [...req.scopes] : ["R"];
+      const { plaintext, prefix } = makePreviewKeyToken(channel);
+      const keyId = `agk_prev_${++agentAuthState.seq}`;
+      const summary: AgentKeySummary = {
+        key_id: keyId,
+        name,
+        key_prefix: prefix,
+        channel,
+        scopes,
+        allowed_tools: req.allowed_tools && req.allowed_tools.length > 0 ? [...req.allowed_tools] : undefined,
+        allowed_commands: req.allowed_commands && req.allowed_commands.length > 0 ? [...req.allowed_commands] : undefined,
+        account_ids: req.account_ids && req.account_ids.length > 0 ? [...req.account_ids] : undefined,
+        allow_sensitive: Boolean(req.allow_sensitive),
+        allow_render: Boolean(req.allow_render),
+        enabled: true,
+        status: "active",
+        created_at: new Date().toISOString(),
+        expires_at: req.expires_at ? String(req.expires_at) : undefined,
+        use_count: 0,
+      };
+      agentAuthState.keys.unshift(summary);
+      recordPreviewAgentAudit("agent_auth.key.create", `agent_key:${keyId}`);
+      return { key: { ...summary }, plaintext_key: plaintext };
+    },
+    "AgentAuth.SetKeyEnabled": ([rawReq]): AgentKeySummary => {
+      const req = (rawReq ?? {}) as SetAgentKeyEnabledRequest;
+      if (!agentAuthState.initialized) {
+        throw new Error("YUNSHU_FAILED_PRECONDITION: 请先初始化密钥保险箱");
+      }
+      if (String(req.passphrase ?? "") !== agentAuthState.passphrase) {
+        throw new Error("YUNSHU_AUTH_FAILED: 主密码校验失败");
+      }
+      const found = agentAuthState.keys.find((k) => k.key_id === req.key_id);
+      if (!found) {
+        throw new Error("YUNSHU_NOT_FOUND: 未找到指定 Agent Key");
+      }
+      if (found.status === "revoked") {
+        throw new Error("YUNSHU_CONFLICT: 已吊销的 Key 无法重新启用");
+      }
+      found.enabled = Boolean(req.enabled);
+      found.status = found.enabled ? "active" : "paused";
+      recordPreviewAgentAudit("agent_auth.key.toggle", `agent_key:${found.key_id}`);
+      return { ...found };
+    },
+    "AgentAuth.RotateKey": ([rawReq]): IssuedKeyResult => {
+      const req = (rawReq ?? {}) as RotateAgentKeyRequest;
+      if (!agentAuthState.initialized) {
+        throw new Error("YUNSHU_FAILED_PRECONDITION: 请先初始化密钥保险箱");
+      }
+      if (String(req.passphrase ?? "") !== agentAuthState.passphrase) {
+        throw new Error("YUNSHU_AUTH_FAILED: 主密码校验失败");
+      }
+      const found = agentAuthState.keys.find((k) => k.key_id === req.key_id);
+      if (!found) {
+        throw new Error("YUNSHU_NOT_FOUND: 未找到指定 Agent Key");
+      }
+      if (found.status === "revoked") {
+        throw new Error("YUNSHU_CONFLICT: 已吊销的 Key 无法轮换");
+      }
+      const { plaintext, prefix } = makePreviewKeyToken(found.channel);
+      found.key_prefix = prefix;
+      recordPreviewAgentAudit("agent_auth.key.rotate", `agent_key:${found.key_id}`);
+      return { key: { ...found }, plaintext_key: plaintext };
+    },
+    "AgentAuth.RevokeKey": ([rawReq]): AgentKeySummary => {
+      const req = (rawReq ?? {}) as RevokeAgentKeyRequest;
+      if (!agentAuthState.initialized) {
+        throw new Error("YUNSHU_FAILED_PRECONDITION: 请先初始化密钥保险箱");
+      }
+      if (String(req.passphrase ?? "") !== agentAuthState.passphrase) {
+        throw new Error("YUNSHU_AUTH_FAILED: 主密码校验失败");
+      }
+      const found = agentAuthState.keys.find((k) => k.key_id === req.key_id);
+      if (!found) {
+        throw new Error("YUNSHU_NOT_FOUND: 未找到指定 Agent Key");
+      }
+      found.enabled = false;
+      found.status = "revoked";
+      found.revoked_at = new Date().toISOString();
+      recordPreviewAgentAudit("agent_auth.key.revoke", `agent_key:${found.key_id}`);
+      return { ...found };
     },
   };
   const callWith = (method: string, args: unknown[]) =>

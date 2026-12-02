@@ -19,6 +19,7 @@ import {
   Receipt,
   Repeat,
   Rows3,
+  Sparkles,
   TrendingUp,
 } from "lucide-react";
 import { Ledger, type SubscriptionSnapshot } from "@/mygo";
@@ -50,7 +51,23 @@ import { Section } from "@/components/yunshu/Section";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogFooter,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
+import { EntityIconPicker } from "@/components/yunshu/EntityIconPicker";
+import {
+  appearanceToDraft,
+  getCachedAppearance,
+  upsertAppearance,
+  useEntityAppearances,
+  type AppearanceDraft,
+} from "@/lib/appearance-service";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
@@ -240,6 +257,7 @@ function SubListRow({
   asOf,
   onOpen,
   onEdit,
+  onCustomizeIcon,
   onPause,
   onCancel,
 }: {
@@ -247,6 +265,7 @@ function SubListRow({
   asOf: string;
   onOpen: () => void;
   onEdit: () => void;
+  onCustomizeIcon: () => void;
   onPause: () => void;
   onCancel: () => void;
 }) {
@@ -262,7 +281,14 @@ function SubListRow({
         className="flex min-h-14 min-w-0 flex-1 flex-col gap-1.5 rounded-lg py-3 text-left transition-colors active:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
       >
         <span className="flex w-full items-start gap-3">
-          <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="md" decorative />
+          <EntityAvatar
+            entityType="subscription"
+            entityId={s.subscription_id}
+            fallbackQuery={s.merchant_name}
+            categoryId={s.category_id}
+            size="md"
+            decorative
+          />
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
               <span className={cn("min-w-0 truncate text-sm font-medium", isEnded && "text-muted-foreground line-through")}>{s.merchant_name}</span>
@@ -304,6 +330,10 @@ function SubListRow({
             <DropdownMenuItem className="min-h-11" data-testid={`sub-card-edit-${s.subscription_id}`} onSelect={onEdit}>
               <PenLine className="size-3.5" aria-hidden="true" />
               编辑订阅
+            </DropdownMenuItem>
+            <DropdownMenuItem className="min-h-11" data-testid={`sub-card-icon-${s.subscription_id}`} onSelect={onCustomizeIcon}>
+              <Sparkles className="size-3.5" aria-hidden="true" />
+              自定义图标
             </DropdownMenuItem>
             {canPause && (
               <DropdownMenuItem className="min-h-11" data-testid={`sub-card-pause-${s.subscription_id}`} onSelect={onPause}>
@@ -386,6 +416,7 @@ function SubDetail({
   asOf,
   chargeLabel,
   onEdit,
+  onCustomizeIcon,
   onPause,
   onCancel,
 }: {
@@ -393,6 +424,7 @@ function SubDetail({
   asOf: string;
   chargeLabel: string;
   onEdit: () => void;
+  onCustomizeIcon: () => void;
   onPause: () => void;
   onCancel: () => void;
 }) {
@@ -405,7 +437,14 @@ function SubDetail({
         {/* 窄屏：名称整行在上，编辑 / 暂停 / 退订换到下一行并等分、放大到 36px 高，拇指好点 */}
         <div className="flex items-start justify-between gap-2 max-md:flex-wrap">
           <div className="flex min-w-0 items-center gap-3 max-md:basis-full">
-            <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="lg" />
+            <EntityAvatar
+              entityType="subscription"
+              entityId={s.subscription_id}
+              fallbackQuery={s.merchant_name}
+              categoryId={s.category_id}
+              size="lg"
+              decorative={false}
+            />
             <div className="flex min-w-0 flex-col">
               <span className="truncate text-base font-semibold">{s.merchant_name}</span>
               <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? "套餐未知（不猜）"} · {cadenceText(s)}</span>
@@ -413,6 +452,10 @@ function SubDetail({
           </div>
           {!isEnded && (
             <div className="flex shrink-0 items-center gap-1 max-md:w-full max-md:gap-2">
+              <Button type="button" size="xs" variant="outline" className="max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onCustomizeIcon}>
+                <Sparkles className="size-3" aria-hidden="true" />
+                图标
+              </Button>
               <Button type="button" size="xs" variant="outline" className="max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onEdit}>
                 <PenLine className="size-3" aria-hidden="true" />
                 编辑
@@ -456,6 +499,7 @@ export default function SubsPage() {
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const today = useGo(() => Ledger.today(), [version]);
   const persisted = useSubscriptionSnapshots(info?.dataset, version);
+  useEntityAppearances("subscription", version);
   // 窄屏（< md）把生命周期清单从表格换成触屏列表；只渲染其中一套 DOM
   const isMobile = useIsMobile();
 
@@ -470,6 +514,9 @@ export default function SubsPage() {
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
   const [editingSub, setEditingSub] = useState<SubscriptionSnapshot | null>(null);
   const [actionDialog, setActionDialog] = useState<{ action: "pause" | "cancel"; sub: SubscriptionSnapshot } | null>(null);
+  const [iconTarget, setIconTarget] = useState<Subscription | null>(null);
+  const [iconDraft, setIconDraft] = useState<AppearanceDraft>({ icon_mode: "auto", icon_value: "", card_style: "auto" });
+  const [iconSaving, setIconSaving] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
 
   useEffect(() => {
@@ -537,6 +584,29 @@ export default function SubsPage() {
   const openAction = (sub: Subscription, action: "pause" | "cancel") => {
     const snap = toSnapshotFromSub(sub, snapshotById.get(sub.subscription_id));
     setActionDialog({ action, sub: snap });
+  };
+
+  const openCustomizeIcon = (sub: Subscription) => {
+    setIconTarget(sub);
+    setIconDraft(appearanceToDraft(getCachedAppearance("subscription", sub.subscription_id)));
+  };
+
+  const saveCustomIcon = async () => {
+    if (!iconTarget || iconSaving) return;
+    setIconSaving(true);
+    try {
+      await upsertAppearance({
+        entity_type: "subscription",
+        entity_id: iconTarget.subscription_id,
+        icon_mode: iconDraft.icon_mode,
+        icon_value: iconDraft.icon_value,
+        card_style: iconDraft.card_style,
+      });
+      setLiveMsg(`已更新订阅「${iconTarget.merchant_name}」的图标外观`);
+      setIconTarget(null);
+    } finally {
+      setIconSaving(false);
+    }
   };
 
   const handleRefreshAll = () => {
@@ -829,7 +899,14 @@ export default function SubsPage() {
                       onClick={() => openSubDrill(s)}
                       className="today-entry-row flex min-h-10 w-full items-center gap-2 px-1.5 py-1 text-left"
                     >
-                      <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
+                      <EntityAvatar
+                        entityType="subscription"
+                        entityId={s.subscription_id}
+                        fallbackQuery={s.merchant_name}
+                        categoryId={s.category_id}
+                        size="sm"
+                        decorative
+                      />
                       <div className="flex min-w-0 flex-1 flex-col">
                         <span className="flex items-center gap-1.5 text-xs font-medium leading-4">
                           <span className="num truncate">{s.merchant_name} · {mmdd(f.date)}</span>
@@ -966,6 +1043,7 @@ export default function SubsPage() {
             asOf={asOf}
             chargeLabel={chargeLabel}
             onEdit={() => openEdit(sel)}
+            onCustomizeIcon={() => openCustomizeIcon(sel)}
             onPause={() => openAction(sel, "pause")}
             onCancel={() => openAction(sel, "cancel")}
           />
@@ -1023,6 +1101,7 @@ export default function SubsPage() {
                   asOf={asOf}
                   onOpen={() => openSubDrill(s, { select: false })}
                   onEdit={() => openEdit(s)}
+                  onCustomizeIcon={() => openCustomizeIcon(s)}
                   onPause={() => openAction(s, "pause")}
                   onCancel={() => openAction(s, "cancel")}
                 />
@@ -1067,7 +1146,14 @@ export default function SubsPage() {
                     >
                       <TableCell>
                         <span className="flex min-w-0 items-center gap-2.5">
-                          <BrandIcon merchant={s.merchant_name} categoryId={s.category_id} size="sm" />
+                          <EntityAvatar
+                        entityType="subscription"
+                        entityId={s.subscription_id}
+                        fallbackQuery={s.merchant_name}
+                        categoryId={s.category_id}
+                        size="sm"
+                        decorative
+                      />
                           <span className="flex min-w-0 flex-col gap-0.5">
                             <span className="flex flex-wrap items-center gap-1.5">
                               <span className={cn("truncate font-medium", isEnded && "text-muted-foreground line-through")}>
@@ -1122,6 +1208,13 @@ export default function SubsPage() {
                               >
                                 <PenLine className="size-3.5" aria-hidden="true" />
                                 编辑订阅
+                              </DropdownMenuItem>
+                              <DropdownMenuItem
+                                data-testid={`sub-row-icon-${s.subscription_id}`}
+                                onSelect={() => openCustomizeIcon(s)}
+                              >
+                                <Sparkles className="size-3.5" aria-hidden="true" />
+                                自定义图标
                               </DropdownMenuItem>
                               {canPause && (
                                 <DropdownMenuItem
@@ -1181,6 +1274,51 @@ export default function SubsPage() {
         }}
         onRefreshRequested={handleRefreshAll}
       />
+
+      <Dialog open={iconTarget != null} onOpenChange={(open) => !open && !iconSaving && setIconTarget(null)}>
+        <DialogContent size="md" data-testid="sub-icon-dialog">
+          <DialogHeader>
+            <DialogTitle className="flex items-center gap-2 text-base font-semibold">
+              <Sparkles className="size-4 text-muted-foreground" aria-hidden="true" />
+              自定义订阅图标 · {iconTarget?.merchant_name ?? ""}
+            </DialogTitle>
+            <DialogDescription className="text-xs">
+              支持自动识别、内置订阅品牌库、HTTPS 外链（可一键缓存离线）、本地上传或留空极简模式。
+            </DialogDescription>
+          </DialogHeader>
+          {iconTarget && (
+            <EntityIconPicker
+              entityType="subscription"
+              entityId={iconTarget.subscription_id}
+              value={iconDraft}
+              previewName={iconTarget.merchant_name}
+              preferredCategory="subscription"
+              disabled={iconSaving}
+              onChange={setIconDraft}
+            />
+          )}
+          <DialogFooter className="pt-1">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              disabled={iconSaving}
+              onClick={() => setIconTarget(null)}
+            >
+              取消
+            </Button>
+            <Button
+              type="button"
+              size="sm"
+              disabled={iconSaving}
+              data-testid="sub-icon-save-btn"
+              onClick={() => void saveCustomIcon()}
+            >
+              {iconSaving ? "正在保存…" : "保存图标"}
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

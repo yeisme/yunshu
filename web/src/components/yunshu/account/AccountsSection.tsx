@@ -11,11 +11,12 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import { AccountAnalyticsCharts } from "@/components/yunshu/charts/AccountAnalyticsCharts";
-import { recognizeBrand } from "@/lib/brands";
+import { useEntityAppearances } from "@/lib/appearance-service";
 import { deriveAccountAnalytics, formatShareBps } from "@/lib/derive/account-analytics";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -45,6 +46,7 @@ export interface AccountsSectionProps {
 export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSectionProps) {
   const { info, version } = useWorkspace();
   const { items, loading, error, reload } = useAccounts(info?.dataset, version);
+  useEntityAppearances("account", version);
   const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const [filter, setFilter] = useState<"all" | "active" | "archived">("all");
   const [formOpen, setFormOpen] = useState(false);
@@ -218,7 +220,6 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
           {visible.map((acct) => {
             const isArchived = acct.status === "archived";
             const brandQuery = acct.institution ? `${acct.institution} ${acct.name}` : acct.name;
-            const brandMatch = recognizeBrand(brandQuery);
             return (
               <li
                 key={acct.account_id}
@@ -229,13 +230,14 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
                 )}
               >
                 <div className="flex min-w-0 items-center gap-3">
-                  {brandMatch.brand ? (
-                    <BrandIcon merchant={brandQuery} match={brandMatch} size="md" decorative />
-                  ) : (
-                    <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-                      <Landmark className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                    </span>
-                  )}
+                  <EntityAvatar
+                    entityType="account"
+                    entityId={acct.account_id}
+                    fallbackQuery={brandQuery}
+                    fallbackIcon={Landmark}
+                    size="md"
+                    decorative
+                  />
                   <div className="flex min-w-0 flex-col gap-0.5">
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className={cn("truncate text-sm font-medium text-foreground", isArchived && "line-through text-muted-foreground")}>
@@ -244,6 +246,7 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
                       <Badge variant="outline" className="h-5 px-1.5 text-[11px] font-normal">
                         {accountTypeLabel(acct.account_type)}
                       </Badge>
+                      <CardNetworkBadge network={acct.card_network} variant="compact" />
                       <Badge
                         variant="outline"
                         className={cn(

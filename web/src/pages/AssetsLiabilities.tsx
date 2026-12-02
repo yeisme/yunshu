@@ -24,7 +24,7 @@ import {
   type NetWorthPoint,
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
-import { recognizeBrand } from "@/lib/brands";
+import { useEntityAppearances } from "@/lib/appearance-service";
 import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
 import { formatRate } from "@/lib/fx";
@@ -35,7 +35,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { HealthGauge, type Tier } from "@/components/yunshu/HealthGauge";
@@ -85,20 +85,20 @@ const ROW_BTN =
 
 function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
   const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
-  const brandMatch = recognizeBrand(a.name);
   const isForeign = Boolean(a.currency && a.currency !== "CNY");
   const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
 
   return (
     <li>
       <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`asset-row-${a.asset_id}`}>
-        {brandMatch.brand ? (
-          <BrandIcon merchant={a.name} match={brandMatch} size="md" decorative />
-        ) : (
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-            <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </span>
-        )}
+        <EntityAvatar
+          entityType="asset"
+          entityId={a.asset_id}
+          fallbackQuery={a.name}
+          fallbackIcon={Icon}
+          size="md"
+          decorative
+        />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -157,7 +157,6 @@ function isLiabilityFxMissing(l: Liability): boolean {
 
 function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
   const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
-  const brandMatch = recognizeBrand(l.name);
   const unlinked = l.link_status === "unlinked";
   const isForeign = Boolean(l.currency && l.currency !== "CNY");
   const fxMissing = isLiabilityFxMissing(l);
@@ -166,13 +165,14 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
   return (
     <li>
       <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`liability-row-${l.liability_id}`}>
-        {brandMatch.brand ? (
-          <BrandIcon merchant={l.name} match={brandMatch} size="md" decorative />
-        ) : (
-          <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-muted text-muted-foreground">
-            <LiabilityIcon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </span>
-        )}
+        <EntityAvatar
+          entityType="liability"
+          entityId={l.liability_id}
+          fallbackQuery={l.name}
+          fallbackIcon={LiabilityIcon}
+          size="md"
+          decorative
+        />
         <span className="flex min-w-0 flex-1 flex-col gap-0.5">
           <span className="flex items-baseline justify-between gap-3">
             <span className="flex min-w-0 items-center gap-1.5">
@@ -220,6 +220,8 @@ export default function AssetsLiabilitiesPage() {
   const dataset = info?.dataset;
   const realMode = isRealBalanceDataset(dataset);
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+  useEntityAppearances("asset", version);
+  useEntityAppearances("liability", version);
   const isMobile = useIsMobile();
   const cardSize = isMobile ? "sm" : "default";
 
@@ -772,7 +774,6 @@ export default function AssetsLiabilitiesPage() {
               <TableBody>
                 {s.assets.map((a) => {
                   const Icon = ASSET_ICON[a.asset_class] ?? ICONS.asset.cash;
-                  const brandMatch = recognizeBrand(a.name);
                   const isForeign = Boolean(a.currency && a.currency !== "CNY");
                   const isFxUnavailable = isForeign && a.valuation_status === "unavailable";
                   return (
@@ -790,13 +791,15 @@ export default function AssetsLiabilitiesPage() {
                     >
                       <TableCell className="max-w-48 font-medium whitespace-normal">
                         <div className="flex items-start gap-2">
-                          {brandMatch.brand ? (
-                            <BrandIcon merchant={a.name} match={brandMatch} size="xs" decorative className="mt-0.5" />
-                          ) : (
-                            <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-muted text-muted-foreground">
-                              <Icon className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                            </span>
-                          )}
+                          <EntityAvatar
+                            entityType="asset"
+                            entityId={a.asset_id}
+                            fallbackQuery={a.name}
+                            fallbackIcon={Icon}
+                            size="xs"
+                            decorative
+                            className="mt-0.5"
+                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{a.name}</span>
@@ -894,7 +897,6 @@ export default function AssetsLiabilitiesPage() {
               <TableBody>
                 {s.liabilities.map((l) => {
                   const LiabilityIcon = LIAB_ICON[l.type] ?? ICONS.liability.other;
-                  const brandMatch = recognizeBrand(l.name);
                   const isForeign = Boolean(l.currency && l.currency !== "CNY");
                   return (
                     <TableRow
@@ -911,13 +913,15 @@ export default function AssetsLiabilitiesPage() {
                     >
                       <TableCell className="max-w-48 font-medium whitespace-normal">
                         <div className="flex items-start gap-2">
-                          {brandMatch.brand ? (
-                            <BrandIcon merchant={l.name} match={brandMatch} size="xs" decorative className="mt-0.5" />
-                          ) : (
-                            <span className="mt-0.5 grid size-5 shrink-0 place-items-center rounded bg-muted text-muted-foreground">
-                              <LiabilityIcon className="size-3" strokeWidth={1.75} aria-hidden="true" />
-                            </span>
-                          )}
+                          <EntityAvatar
+                            entityType="liability"
+                            entityId={l.liability_id}
+                            fallbackQuery={l.name}
+                            fallbackIcon={LiabilityIcon}
+                            size="xs"
+                            decorative
+                            className="mt-0.5"
+                          />
                           <div className="min-w-0">
                             <div className="flex flex-wrap items-center gap-1.5">
                               <span>{l.name}</span>

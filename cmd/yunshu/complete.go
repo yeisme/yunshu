@@ -65,16 +65,37 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	if err != nil {
 		return cli.Run(ctx, args, opts)
 	}
+	out := opts.Stdout
+	if out == nil {
+		out = os.Stdout
+	}
+	errOut := opts.Stderr
+	if errOut == nil {
+		errOut = os.Stderr
+	}
 	if len(remaining) == 0 || remaining[0] == "--help" || remaining[0] == "help" {
-		out := opts.Stdout
-		if out == nil {
-			out = os.Stdout
-		}
 		fmt.Fprintln(out, rootUsage)
 		return cli.ExitOK
 	}
 	group := remaining[0]
+	if group == "auth" {
+		return runAuthCommand(ctx, remaining[1:], out, errOut)
+	}
+	now := time.Now().UTC()
+	if opts.Clock != nil {
+		now = opts.Clock().UTC()
+	}
+	authCode, authRes := enforceCLIAgentAuth(remaining, jsonOut, out, errOut, now)
+	if authCode != cli.ExitOK {
+		return authCode
+	}
 	switch group {
+	case "render":
+		r := &completeRunner{stdout: out, stderr: errOut, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
+		if r.clock == nil {
+			r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
+		}
+		return r.cmdRender(ctx, remaining[1:], authRes)
 	case "backup", "backups", "verify", "restore":
 		backupArgs := remaining[1:]
 		if group == "backups" {
@@ -82,16 +103,10 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		} else if group == "verify" || group == "restore" {
 			backupArgs = append([]string{group}, backupArgs...)
 		}
-		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, opts.Stdout, opts.Stderr)
+		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, out, errOut)
 	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx",
 		"settlement", "balance", "goals", "shock", "attachments", "archive":
-		r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
-		if r.stdout == nil {
-			r.stdout = os.Stdout
-		}
-		if r.stderr == nil {
-			r.stderr = os.Stderr
-		}
+		r := &completeRunner{stdout: out, stderr: errOut, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 		if r.clock == nil {
 			r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
 		}
@@ -100,13 +115,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		// audit list/show/verify/diagnostics are implemented here. Keep unknown/legacy audit
 		// forms available through the existing adapter.
 		if len(remaining) > 1 && (remaining[1] == "list" || remaining[1] == "show" || remaining[1] == "verify" || remaining[1] == "diagnostics") {
-			r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
-			if r.stdout == nil {
-				r.stdout = os.Stdout
-			}
-			if r.stderr == nil {
-				r.stderr = os.Stderr
-			}
+			r := &completeRunner{stdout: out, stderr: errOut, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 			if r.clock == nil {
 				r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
 			}
@@ -119,7 +128,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 const rootUsage = `yunshu — 云枢本地财务 CLI
 
 命令树:
-  auth status|pair|revoke|scopes
+  auth init|status|pair|pause|resume|rotate|revoke|policy|scopes|export-config
   import statement <file> --format auto|csv|ofx|pdf --dry-run
   ledger list|add|edit|void|confirm
   subscription list|inspect|change|confirm-change
@@ -127,6 +136,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   amortization preview|apply
   investment positions|reconcile
   report daily-check|monthly-review|subscriptions|anomalies|export
+  render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
   fx list|record
   settlement list|pending|claim|draft|confirm
   balance snapshot|assets|liabilities|health
@@ -327,6 +337,8 @@ func (r *completeRunner) usage(group string) {
 		fmt.Fprintln(r.stdout, "用法: yunshu attachments list --entity-type <type> --entity-id <id>|add --entity-type <type> --entity-id <id> --role <role> --file <path> [--dry-run] [--yes]|inspect <link-id> [--thumb]")
 	case "archive":
 		fmt.Fprintln(r.stdout, "用法: yunshu archive candidates [--dir <dir>]|export [--dir <dir>] [--dry-run]|purge [--dir <dir>] [--keep N] [--dry-run] [--yes]|restore --file <archive.ysarchive.zip> --yes")
+	case "render":
+		fmt.Fprintln(r.stdout, "用法: yunshu render list [--json]|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact] [--json]")
 	default:
 		fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
 	}

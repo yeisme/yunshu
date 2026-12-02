@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/model"
@@ -426,4 +427,80 @@ func (Attachments) UpsertMemo(req app.EntityMemoUpsertRequest) (app.EntityMemo, 
 func (Attachments) SearchMemos(query string) ([]app.EntityMemo, error) {
 	logCall("Attachments.SearchMemos")
 	return shared.SearchEntityMemos(query)
+}
+
+// ---- Entity Appearance & Icon Cache bindings (v15 / v0.7.0) ----
+
+// Appearance exposes entity visual appearance customization and offline icon URL vault caching.
+type Appearance struct{}
+
+// Get returns the appearance configuration for (entityType, entityID), or null when none exists.
+func (Appearance) Get(entityType, entityID string) (*app.EntityAppearance, error) {
+	logCall("Appearance.Get")
+	return shared.GetEntityAppearance(entityType, entityID)
+}
+
+// List returns persisted appearances filtered by entityType (empty returns all).
+func (Appearance) List(entityType string) ([]app.EntityAppearance, error) {
+	logCall("Appearance.List")
+	return shared.ListEntityAppearances(entityType)
+}
+
+// Upsert validates and persists visual appearance settings for an entity with audit logging.
+func (Appearance) Upsert(req app.EntityAppearanceUpsertRequest) (app.EntityAppearance, error) {
+	logCall("Appearance.Upsert")
+	return shared.UpsertEntityAppearance(req)
+}
+
+// CacheIconURL securely downloads an HTTPS icon image into the local attachment vault.
+func (Appearance) CacheIconURL(req app.CacheIconURLRequest) (app.CacheIconURLResult, error) {
+	logCall("Appearance.CacheIconURL")
+	return shared.CacheIconURL(req)
+}
+
+// ---- Encrypted Agent Auth & Key Governance bindings (v0.7.0) ----
+
+// AgentAuth exposes encrypted agent vault governance, fine-grained MCP/CLI keys, and Kill Switch controls.
+type AgentAuth struct{}
+
+// Status returns read-only status of the encrypted agent vault, global policy, and active keys (never plaintext).
+func (AgentAuth) Status() (agentauth.VaultStatus, error) {
+	logCall("AgentAuth.Status")
+	return shared.AgentAuthStatus()
+}
+
+// InitializeVault initializes the Argon2id + AES-256-GCM encrypted agent vault with an owner passphrase.
+func (AgentAuth) InitializeVault(req desktop.InitializeAgentVaultRequest) (agentauth.VaultStatus, error) {
+	logCall("AgentAuth.InitializeVault")
+	return shared.InitializeAgentVault(req)
+}
+
+// UpdatePolicy updates require_mcp_key, require_cli_key, and global kill_switch under owner passphrase.
+func (AgentAuth) UpdatePolicy(req desktop.UpdateAgentPolicyRequest) (agentauth.AgentAccessPolicy, error) {
+	logCall("AgentAuth.UpdatePolicy")
+	return shared.UpdateAgentPolicy(req)
+}
+
+// CreateKey issues a new fine-grained MCP/CLI key and returns the plaintext once.
+func (AgentAuth) CreateKey(req desktop.CreateAgentKeyRequest) (agentauth.IssuedKeyResult, error) {
+	logCall("AgentAuth.CreateKey")
+	return shared.CreateAgentKey(req)
+}
+
+// SetKeyEnabled pauses or resumes an issued agent key.
+func (AgentAuth) SetKeyEnabled(req desktop.SetAgentKeyEnabledRequest) (agentauth.AgentKeySummary, error) {
+	logCall("AgentAuth.SetKeyEnabled")
+	return shared.SetAgentKeyEnabled(req)
+}
+
+// RotateKey rotates an issued agent key and returns the new plaintext once.
+func (AgentAuth) RotateKey(req desktop.RotateAgentKeyRequest) (agentauth.IssuedKeyResult, error) {
+	logCall("AgentAuth.RotateKey")
+	return shared.RotateAgentKey(req)
+}
+
+// RevokeKey permanently revokes an issued agent key.
+func (AgentAuth) RevokeKey(req desktop.RevokeAgentKeyRequest) (agentauth.AgentKeySummary, error) {
+	logCall("AgentAuth.RevokeKey")
+	return shared.RevokeAgentKey(req)
 }

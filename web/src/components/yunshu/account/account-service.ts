@@ -64,6 +64,7 @@ const DEMO_SEED_ACCOUNTS: AccountSnapshot[] = [
     name: "招商银行储蓄卡",
     account_type: "bank",
     institution: "招商银行",
+    card_network: "unionpay",
     currency: "CNY",
     last4: "6218",
     status: "active",
@@ -78,6 +79,7 @@ const DEMO_SEED_ACCOUNTS: AccountSnapshot[] = [
     name: "招商银行信用卡",
     account_type: "card",
     institution: "招商银行",
+    card_network: "visa",
     currency: "CNY",
     last4: "4091",
     status: "active",
@@ -92,6 +94,7 @@ const DEMO_SEED_ACCOUNTS: AccountSnapshot[] = [
     name: "支付宝",
     account_type: "wallet",
     institution: "蚂蚁集团",
+    card_network: null,
     currency: "CNY",
     last4: null,
     status: "active",
@@ -106,6 +109,7 @@ const DEMO_SEED_ACCOUNTS: AccountSnapshot[] = [
     name: "微信支付",
     account_type: "wallet",
     institution: "财付通",
+    card_network: null,
     currency: "CNY",
     last4: null,
     status: "active",
@@ -120,6 +124,7 @@ const DEMO_SEED_ACCOUNTS: AccountSnapshot[] = [
     name: "腾讯云账户",
     account_type: "service",
     institution: "腾讯云",
+    card_network: null,
     currency: "CNY",
     last4: null,
     status: "active",
@@ -134,6 +139,7 @@ const DEMO_SEED_ACCOUNTS: AccountSnapshot[] = [
     name: "手工记账账户 (CNY)",
     account_type: "cash",
     institution: null,
+    card_network: null,
     currency: "CNY",
     last4: null,
     status: "active",
@@ -276,6 +282,7 @@ export async function createAccount(
     name,
     account_type: accountType,
     institution: req.institution?.trim() || null,
+    card_network: req.card_network?.trim() || null,
     currency,
     last4,
     status: "active",
@@ -342,12 +349,19 @@ export async function updateAccount(
     throw new Error("YUNSHU_INVALID_ARGUMENT: 停用日期不能早于开户日期");
   }
 
+  const nextCardNetwork = req.clear_card_network
+    ? null
+    : req.card_network !== undefined
+      ? req.card_network.trim() || null
+      : before.card_network;
+
   const nowIso = new Date().toISOString();
   const after: AccountSnapshot = {
     ...before,
     name: nextName,
     account_type: req.account_type?.trim() || before.account_type,
     institution: req.clear_institution ? null : req.institution !== undefined ? (req.institution.trim() || null) : before.institution,
+    card_network: nextCardNetwork,
     currency: req.currency?.trim().toUpperCase() || before.currency,
     last4: nextLast4,
     opened_on: nextOpened,

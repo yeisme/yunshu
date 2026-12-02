@@ -57,6 +57,8 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.attachments.list | entity_type、entity_id | items、total | R |
 | yunshu.archive.candidates | archive_dir | bundles、candidates、summary | R |
 | yunshu.archive.export | idempotency_key、dest_dir | archive_file、archive_path、archive_sha256、db_sha256、attachment_count、receipt | D |
+| yunshu.render.views | 无 | views、total | R |
+| yunshu.render.chart | view、period、months、format、theme、width、out_path、include_image、account_ids | view、title、format、mime_type、theme、width、height、bytes、sha256、out_path、image_included、summary_metrics（PNG 时附带原生 MCP image content block） | R |
 
 ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。投资工具只读或生成差异草稿，不执行交易。
 
@@ -66,7 +68,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 
 命令树：
 
-- auth status、pair --name <agent>、revoke --id <token-id>、scopes list
+- auth init|status|pair|pause|resume|rotate|revoke|policy|scopes|export-config
 - import statement <file> --format auto|csv|ofx|pdf --dry-run
 - ledger list、draft <json>、confirm <draft-id> --confirm <token>、reverse <entry-id> --dry-run
 - subscription list、inspect <id>、change <id> --operation <op> --dry-run、confirm-change <draft-id> --confirm <token>
@@ -74,6 +76,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - amortization preview <entry-id> --from <date> --to <date>、apply <preview-hash> --dry-run
 - investment positions [--as-of]、reconcile <statement> --dry-run
 - report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
+- render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
 - fx list [--base <currency>] [--quote <currency>]、record --base <currency> --quote <currency> --rate-num <n> --rate-den <n> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]
 - settlement list|pending、claim [<claim-id> | --title <title>]、draft --claim-id <id> --entry-id <id> --settled-minor <minor> --dry-run、confirm <draft-id> --confirm <token>
 - balance snapshot|assets|liabilities|health

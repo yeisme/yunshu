@@ -6,7 +6,7 @@ export default defineConfig({
   // 得到 yun-shu-0.2.0-arm64.dmg；写死 yunshu，与 bundle id、Go 模块名一致。
   slug: "yunshu",
   identifier: "app.yunshu.desktop",
-  version: "0.6.0",
+  version: "0.7.0",
   copyright: "2026 叶树根",
   // mygo dev 加载 devUrl；mygo build 跑 buildCommand 并把 frontendDist 嵌进应用。
   devUrl: "http://localhost:5173",

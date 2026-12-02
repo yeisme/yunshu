@@ -32,6 +32,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AccountSelect } from "@/components/yunshu/account";
+import { EntityIconPicker } from "@/components/yunshu/EntityIconPicker";
+import {
+  appearanceToDraft,
+  DEFAULT_APPEARANCE_DRAFT,
+  getAppearance,
+  getCachedAppearance,
+  upsertAppearance,
+  type AppearanceDraft,
+} from "@/lib/appearance-service";
 import {
   generateDomainIdempotencyKey,
   isValidYmd,
@@ -103,6 +112,8 @@ export function LiabilityFormDialog({
   const [aprStr, setAprStr] = useState("");
   const [dueOn, setDueOn] = useState("");
   const [note, setNote] = useState("");
+  const [appearance, setAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
+  const [appearanceTouched, setAppearanceTouched] = useState(false);
 
   const [fieldErrors, setFieldErrors] = useState<LiabilityFieldErrors>({});
   const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
@@ -153,6 +164,14 @@ export function LiabilityFormDialog({
         setAprStr(formatRatioToPercentInput(liability.apr));
         setDueOn(liability.due_on ?? "");
         setNote(liability.note ?? "");
+        const cachedApp = appearanceToDraft(getCachedAppearance("liability", liability.liability_id));
+        setAppearance(cachedApp);
+        setAppearanceTouched(false);
+        void getAppearance("liability", liability.liability_id)
+          .then((loaded) => {
+            if (loaded) setAppearance(appearanceToDraft(loaded));
+          })
+          .catch(() => {});
       } else {
         setName("");
         setLiabilityType("credit_card");
@@ -168,6 +187,8 @@ export function LiabilityFormDialog({
         setAprStr("");
         setDueOn("");
         setNote("");
+        setAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
+        setAppearanceTouched(false);
       }
       setTimeout(() => nameInputRef.current?.focus(), 40);
     }
@@ -303,6 +324,15 @@ export function LiabilityFormDialog({
           ...(clearFields.length > 0 ? { clear_fields: clearFields } : {}),
         };
         const res = await BalanceSheet.updateLiability(req);
+        if (appearanceTouched) {
+          await upsertAppearance({
+            entity_type: "liability",
+            entity_id: res.liability.liability_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
+        }
         const msg = `已更新负债「${res.liability.name}」`;
         setLiveStatus(msg);
         onSuccess(msg);
@@ -330,6 +360,15 @@ export function LiabilityFormDialog({
           ...(v.dueOn ? { due_on: v.dueOn } : {}),
         };
         const res = await BalanceSheet.createLiability(req);
+        if (appearanceTouched && (appearance.icon_mode !== "auto" || appearance.icon_value)) {
+          await upsertAppearance({
+            entity_type: "liability",
+            entity_id: res.liability.liability_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
+        }
         const msg = `已新建负债「${res.liability.name}」`;
         setLiveStatus(msg);
         onSuccess(msg);
@@ -798,6 +837,22 @@ export function LiabilityFormDialog({
                 )}
               </div>
             </div>
+
+            {/* 自定义负债图标 */}
+            <EntityIconPicker
+              entityType="liability"
+              entityId={liability?.liability_id}
+              value={appearance}
+              previewName={name}
+              fallbackIcon={Building2}
+              preferredCategory="finance"
+              collapsible
+              disabled={busy || writeBlocked}
+              onChange={(next) => {
+                setAppearance(next);
+                setAppearanceTouched(true);
+              }}
+            />
 
             {/* 备注 */}
             <div className="flex flex-col gap-1">

@@ -11,6 +11,7 @@ export interface AccountSnapshot {
   institution: string | null;
   currency: string;
   last4: string | null;
+  card_network: string | null;
   status: string;
   source_id: string | null;
   opened_on: string | null;
@@ -33,11 +34,13 @@ export interface AccountWriteRequest {
   institution?: string;
   currency?: string;
   last4?: string;
+  card_network?: string;
   source_id?: string;
   opened_on?: string;
   closed_on?: string;
   clear_institution?: boolean;
   clear_last4?: boolean;
+  clear_card_network?: boolean;
   clear_source_id?: boolean;
   clear_opened_on?: boolean;
   clear_closed_on?: boolean;
@@ -66,6 +69,34 @@ export interface AchievedGoal {
   achieved_at: string;
   converted_asset_id: string;
   note: string;
+}
+
+export interface AgentAccessPolicy {
+  vault_initialized: boolean;
+  require_mcp_key: boolean;
+  require_cli_key: boolean;
+  kill_switch: boolean;
+  updated_at?: string;
+}
+
+export interface AgentKeySummary {
+  key_id: string;
+  name: string;
+  key_prefix: string;
+  channel: string;
+  scopes: string[];
+  allowed_tools?: string[];
+  allowed_commands?: string[];
+  account_ids?: string[];
+  allow_sensitive: boolean;
+  allow_render: boolean;
+  enabled: boolean;
+  status: string;
+  created_at: string;
+  expires_at?: string;
+  last_used_at?: string;
+  use_count: number;
+  revoked_at?: string;
 }
 
 export interface AssetCreateRequest {
@@ -303,6 +334,23 @@ export interface CSVDetectionResult {
   skipped_lines: number;
   suggested_mapping: ImportMapping;
   cleaned_csv: string;
+}
+
+export interface CacheIconURLRequest {
+  url: string;
+  entity_type?: string;
+  entity_id?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+}
+
+export interface CacheIconURLResult {
+  blob_id: string;
+  link_id: string;
+  data_url: string;
+  mime_type: string;
 }
 
 export interface CashflowDay {
@@ -635,6 +683,19 @@ export interface CoverageSource {
   last_success_at: string | null;
 }
 
+export interface CreateAgentKeyRequest {
+  passphrase: string;
+  name: string;
+  channel: string;
+  scopes: string[];
+  allowed_tools?: string[];
+  allowed_commands?: string[];
+  account_ids?: string[];
+  allow_sensitive: boolean;
+  allow_render: boolean;
+  expires_at?: string;
+}
+
 export interface CreateVentureInput {
   name: string;
   kind: string;
@@ -713,6 +774,29 @@ export interface DiagnosticsStatus {
   ring_count: number;
   platform: string;
   go_version: string;
+}
+
+export interface EntityAppearance {
+  appearance_id: string;
+  entity_type: string;
+  entity_id: string;
+  icon_mode: string;
+  icon_value: string;
+  card_style: string;
+  updated_at: string;
+  audit_id?: string;
+}
+
+export interface EntityAppearanceUpsertRequest {
+  entity_type: string;
+  entity_id: string;
+  icon_mode: string;
+  icon_value?: string;
+  card_style?: string;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
 }
 
 export interface EntityAttachmentSummary {
@@ -1450,11 +1534,23 @@ export interface Indicator {
   tier: string;
 }
 
+export interface InitializeAgentVaultRequest {
+  passphrase: string;
+  require_mcp_key: boolean;
+  require_cli_key: boolean;
+  kill_switch: boolean;
+}
+
 export interface Installment {
   what: string;
   original_minor: number;
   term_months: number;
   fee_rate_monthly: number;
+}
+
+export interface IssuedKeyResult {
+  key: AgentKeySummary;
+  plaintext_key: string;
 }
 
 export interface LedgerEntriesPayload {
@@ -2055,6 +2151,16 @@ export interface ReviewPayload {
   items: EntryRow[];
 }
 
+export interface RevokeAgentKeyRequest {
+  passphrase: string;
+  key_id: string;
+}
+
+export interface RotateAgentKeyRequest {
+  passphrase: string;
+  key_id: string;
+}
+
 export interface SafeToSpend {
   state: string;
   amount_minor: number | null;
@@ -2075,6 +2181,12 @@ export interface SavePlanningBaselineRequest {
   monthly_debt_service_minor: number | null;
   currency?: string;
   note?: string;
+}
+
+export interface SetAgentKeyEnabledRequest {
+  passphrase: string;
+  key_id: string;
+  enabled: boolean;
 }
 
 export interface ShockInput {
@@ -2329,6 +2441,13 @@ export interface TodayScreen {
   data: TodayData;
 }
 
+export interface UpdateAgentPolicyRequest {
+  passphrase: string;
+  require_mcp_key: boolean;
+  require_cli_key: boolean;
+  kill_switch: boolean;
+}
+
 export interface UpdateVentureInput {
   venture_id: string;
   name: string;
@@ -2372,6 +2491,19 @@ export interface ValuationHistoryItem {
   valuation_source: string;
   note: string;
   recorded_at: string;
+}
+
+export interface VaultStatus {
+  vault_dir: string;
+  vault_initialized: boolean;
+  policy: AgentAccessPolicy;
+  verify_pub_b64?: string;
+  keys: AgentKeySummary[];
+  active_key_count: number;
+  legacy_token_count: number;
+  index_valid: boolean;
+  tamper_error?: string;
+  read_only: boolean;
 }
 
 export interface VentureLinkItem {
@@ -2901,6 +3033,36 @@ export const Attachments = {
   searchMemos: bind<[string], EntityMemo[]>("Attachments.SearchMemos", (query: string) => [query]),
   /** UpsertMemo creates or updates structured tags, metadata, and markdown notes for an entity. */
   upsertMemo: bind<[EntityMemoUpsertRequest], EntityMemo>("Attachments.UpsertMemo", (req: EntityMemoUpsertRequest) => [req]),
+} as const;
+
+/** Appearance exposes entity visual appearance customization and offline icon URL vault caching. */
+export const Appearance = {
+  /** CacheIconURL securely downloads an HTTPS icon image into the local attachment vault. */
+  cacheIconURL: bind<[CacheIconURLRequest], CacheIconURLResult>("Appearance.CacheIconURL", (req: CacheIconURLRequest) => [req]),
+  /** Get returns the appearance configuration for (entityType, entityID), or null when none exists. */
+  get: bind<[string, string], EntityAppearance | null>("Appearance.Get", (entityType: string, entityID: string) => [entityType, entityID]),
+  /** List returns persisted appearances filtered by entityType (empty returns all). */
+  list: bind<[string], EntityAppearance[]>("Appearance.List", (entityType: string) => [entityType]),
+  /** Upsert validates and persists visual appearance settings for an entity with audit logging. */
+  upsert: bind<[EntityAppearanceUpsertRequest], EntityAppearance>("Appearance.Upsert", (req: EntityAppearanceUpsertRequest) => [req]),
+} as const;
+
+/** AgentAuth exposes encrypted agent vault governance, fine-grained MCP/CLI keys, and Kill Switch controls. */
+export const AgentAuth = {
+  /** CreateKey issues a new fine-grained MCP/CLI key and returns the plaintext once. */
+  createKey: bind<[CreateAgentKeyRequest], IssuedKeyResult>("AgentAuth.CreateKey", (req: CreateAgentKeyRequest) => [req]),
+  /** InitializeVault initializes the Argon2id + AES-256-GCM encrypted agent vault with an owner passphrase. */
+  initializeVault: bind<[InitializeAgentVaultRequest], VaultStatus>("AgentAuth.InitializeVault", (req: InitializeAgentVaultRequest) => [req]),
+  /** RevokeKey permanently revokes an issued agent key. */
+  revokeKey: bind<[RevokeAgentKeyRequest], AgentKeySummary>("AgentAuth.RevokeKey", (req: RevokeAgentKeyRequest) => [req]),
+  /** RotateKey rotates an issued agent key and returns the new plaintext once. */
+  rotateKey: bind<[RotateAgentKeyRequest], IssuedKeyResult>("AgentAuth.RotateKey", (req: RotateAgentKeyRequest) => [req]),
+  /** SetKeyEnabled pauses or resumes an issued agent key. */
+  setKeyEnabled: bind<[SetAgentKeyEnabledRequest], AgentKeySummary>("AgentAuth.SetKeyEnabled", (req: SetAgentKeyEnabledRequest) => [req]),
+  /** Status returns read-only status of the encrypted agent vault, global policy, and active keys (never plaintext). */
+  status: bind<[], VaultStatus>("AgentAuth.Status", () => []),
+  /** UpdatePolicy updates require_mcp_key, require_cli_key, and global kill_switch under owner passphrase. */
+  updatePolicy: bind<[UpdateAgentPolicyRequest], AgentAccessPolicy>("AgentAuth.UpdatePolicy", (req: UpdateAgentPolicyRequest) => [req]),
 } as const;
 
 export const LedgerEnvelope = {
