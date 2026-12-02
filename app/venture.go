@@ -3,8 +3,13 @@ package main
 import (
 	"fmt"
 
+	"github.com/egoist/mygo"
 	"yunshu/internal/planning"
 )
+
+func init() {
+	mygo.Bind(Ventures{})
+}
 
 // Ventures exposes Venture P&L CRUD, subject linking, and P&L calculations to the frontend.
 type Ventures struct{}
@@ -143,4 +148,13 @@ func (Ventures) ListMonthlyOutputs(ventureID string) ([]planning.VentureMonthlyO
 		return nil, err
 	}
 	return svc.ListMonthlyOutputs(ventureID)
+}
+
+// VenturePortfolioAnalytics returns portfolio-wide multi-month and lifetime analytics across all ventures.
+func (Ventures) VenturePortfolioAnalytics(months int, anchorMonth string) (planning.VenturePortfolioAnalytics, error) {
+	svc, err := ventureService()
+	if err != nil {
+		return planning.VenturePortfolioAnalytics{}, err
+	}
+	return svc.VenturePortfolioAnalytics(months, anchorMonth)
 }

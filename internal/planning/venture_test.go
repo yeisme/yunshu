@@ -638,11 +638,12 @@ func TestVentureAssetAmortizationAndMultiVentureSplit(t *testing.T) {
 	t.Logf("ASSET_AMORT_OK A=%d B=%d post_36m=%d", pnlA.AssetAmortMinor, pnlB.AssetAmortMinor, expired.AssetAmortMinor)
 }
 
-// 10. CRUD（Create/List/Update/Archive/Unlink）+ 多币种诚实拒算
+// 10. CRUD（Create/List/Update/Archive/Unlink）+ 外币默认固定汇率折算 + 无汇率多币种诚实拒算
 func TestVentureCRUDAndMixedCurrencyHonesty(t *testing.T) {
 	_, svc := newVentureFixture(t, []entrySpec{
 		{id: "led_cny", date: "2026-11-05", amount: 10000, currency: "CNY", direction: "expense", merchant: "国内云服务"},
 		{id: "led_usd", date: "2026-11-06", amount: 2000, currency: "USD", direction: "expense", merchant: "Overseas SaaS"},
+		{id: "led_chf", date: "2026-11-07", amount: 1500, currency: "CHF", direction: "expense", merchant: "Swiss Tool"},
 	})
 
 	v, err := svc.CreateVenture(CreateVentureInput{
@@ -672,15 +673,31 @@ func TestVentureCRUDAndMixedCurrencyHonesty(t *testing.T) {
 	if _, err := svc.LinkSubject(v.VentureID, "entry", "led_usd", "cost", 10000); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.VenturePnLOf(v.VentureID, "2026-11-01", "2026-11-30"); !errors.Is(err, ErrVentureCurrencyMixed) {
-		t.Fatalf("expected ErrVentureCurrencyMixed, got %v", err)
+	// USD automatically converts via seeded default 720/100 rate: 2000 * 720 / 100 = 14400.
+	pnlWithUSD, err := svc.VenturePnLOf(v.VentureID, "2026-11-01", "2026-11-30")
+	if err != nil {
+		t.Fatalf("VenturePnLOf with default USD FX failed: %v", err)
+	}
+	if pnlWithUSD.Currency != "CNY" || pnlWithUSD.CostMinor != 24400 || pnlWithUSD.EstimatedFXCount != 1 {
+		t.Fatalf("unexpected USD-converted pnl: %+v", pnlWithUSD)
 	}
 
+	// CHF has no settlement, no confirmed snapshot, and no default rate -> mixed currency rejected honestly.
+	if _, err := svc.LinkSubject(v.VentureID, "entry", "led_chf", "cost", 10000); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.VenturePnLOf(v.VentureID, "2026-11-01", "2026-11-30"); !errors.Is(err, ErrVentureCurrencyMixed) {
+		t.Fatalf("expected ErrVentureCurrencyMixed for CHF, got %v", err)
+	}
+
+	if err := svc.UnlinkSubject(v.VentureID, "entry", "led_chf"); err != nil {
+		t.Fatalf("UnlinkSubject chf: %v", err)
+	}
 	if err := svc.UnlinkSubject(v.VentureID, "entry", "led_usd"); err != nil {
-		t.Fatalf("UnlinkSubject: %v", err)
+		t.Fatalf("UnlinkSubject usd: %v", err)
 	}
 	pnl, err := svc.VenturePnLOf(v.VentureID, "2026-11-01", "2026-11-30")
-	if err != nil || pnl.CostMinor != 10000 {
+	if err != nil || pnl.CostMinor != 10000 || pnl.EstimatedFXCount != 0 {
 		t.Fatalf("after unlink pnl=%+v err=%v", pnl, err)
 	}
 
@@ -732,5 +749,130 @@ func TestVentureMonthlyPnLAndOutputPersistence(t *testing.T) {
 	}
 	if series[2].OutputCount != 3 || series[2].CostPerOutputMinor == nil || *series[2].CostPerOutputMinor != 5000 {
 		t.Fatalf("unexpected Nov unit cost: %+v", series[2])
+	}
+}
+
+func TestVenturePortfolioAnalytics(t *testing.T) {
+	// 1. Empty DB returns non-nil slices and zero totals.
+	_, emptySvc := newVentureFixture(t, nil)
+	emptyAnalytics, err := emptySvc.VenturePortfolioAnalytics(3, "2026-11")
+	if err != nil {
+		t.Fatalf("empty VenturePortfolioAnalytics: %v", err)
+	}
+	if emptyAnalytics.AnchorMonth != "2026-11" || emptyAnalytics.Months != 3 ||
+		len(emptyAnalytics.MonthlySeries) != 3 || emptyAnalytics.VentureTotals == nil || len(emptyAnalytics.VentureTotals) != 0 ||
+		emptyAnalytics.BestMonth != "" || emptyAnalytics.GrandTotalRevenueMinor != 0 {
+		t.Fatalf("unexpected empty analytics: %+v", emptyAnalytics)
+	}
+	for _, m := range emptyAnalytics.MonthlySeries {
+		if m.ByVenture == nil || len(m.ByVenture) != 0 {
+			t.Fatalf("expected non-nil empty ByVenture for month %s", m.Month)
+		}
+	}
+	if _, err := emptySvc.VenturePortfolioAnalytics(3, "bad-month"); !errors.Is(err, ErrVentureInvalid) {
+		t.Fatalf("expected ErrVentureInvalid for bad anchor_month, got %v", err)
+	}
+
+	// 2. Multi-venture analytics with USD income auto-converted via default 720/100 rate,
+	//    pre-window lifetime revenue, stacked monthly sums, best month, and revenue share_bp.
+	_, svc := newVentureFixture(t, []entrySpec{
+		// Pre-window entry (2026-08) for Venture A: 50000 CNY revenue (tests lifetime > trailing 3 months!)
+		{id: "led_a_aug", date: "2026-08-15", amount: 50000, currency: "CNY", direction: "income", merchant: "早期赞助"},
+		// 2026-09: Venture A cost 10000
+		{id: "led_a_sep_c", date: "2026-09-10", amount: 10000, currency: "CNY", direction: "expense", merchant: "剪辑外包"},
+		// 2026-10: Venture A rev 80000, Venture B USD rev $100 (= 10000 cents * 720/100 = 72000 CNY minor)
+		{id: "led_a_oct_r", date: "2026-10-12", amount: 80000, currency: "CNY", direction: "income", merchant: "商单10月"},
+		{id: "led_b_oct_usd", date: "2026-10-20", amount: 10000, currency: "USD", direction: "income", merchant: "Stripe SaaS"},
+		{id: "led_b_oct_c", date: "2026-10-22", amount: 22000, currency: "CNY", direction: "expense", merchant: "服务器"},
+		// 2026-11: Venture A rev 70000, cost 20000; Venture B rev 28000
+		{id: "led_a_nov_r", date: "2026-11-08", amount: 70000, currency: "CNY", direction: "income", merchant: "商单11月"},
+		{id: "led_a_nov_c", date: "2026-11-12", amount: 20000, currency: "CNY", direction: "expense", merchant: "素材版权"},
+		{id: "led_b_nov_r", date: "2026-11-18", amount: 28000, currency: "CNY", direction: "income", merchant: "国内订阅"},
+	})
+
+	va, err := svc.CreateVenture(CreateVentureInput{
+		Name:               "视频频道",
+		Kind:               "content",
+		StartedOn:          "2026-09-01", // led_a_aug is earlier -> lifetime must start from 2026-08-15!
+		RevenueTargetMinor: i64Ptr(400000),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	vb, err := svc.CreateVenture(CreateVentureInput{
+		Name:      "独立SaaS",
+		Kind:      "product",
+		StartedOn: "2026-10-01",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	for _, lk := range []struct{ vid, id, role string }{
+		{va.VentureID, "led_a_aug", "revenue"},
+		{va.VentureID, "led_a_sep_c", "cost"},
+		{va.VentureID, "led_a_oct_r", "revenue"},
+		{va.VentureID, "led_a_nov_r", "revenue"},
+		{va.VentureID, "led_a_nov_c", "cost"},
+		{vb.VentureID, "led_b_oct_usd", "revenue"},
+		{vb.VentureID, "led_b_oct_c", "cost"},
+		{vb.VentureID, "led_b_nov_r", "revenue"},
+	} {
+		if _, err := svc.LinkSubject(lk.vid, "entry", lk.id, lk.role, 10000); err != nil {
+			t.Fatalf("LinkSubject(%s): %v", lk.id, err)
+		}
+	}
+
+	got, err := svc.VenturePortfolioAnalytics(3, "2026-11")
+	if err != nil {
+		t.Fatalf("VenturePortfolioAnalytics: %v", err)
+	}
+
+	// Lifetime Venture A: rev = 50000 + 80000 + 70000 = 200000; cost = 10000 + 20000 = 30000; net = 170000
+	// Lifetime Venture B: rev = 72000 (USD) + 28000 = 100000; cost = 22000; net = 78000
+	// Grand totals: rev = 300000, cost = 52000, net = 248000
+	if got.GrandTotalRevenueMinor != 300000 || got.GrandTotalCostMinor != 52000 || got.GrandTotalNetMinor != 248000 {
+		t.Fatalf("unexpected grand totals: %+v", got)
+	}
+	if got.EstimatedFXCount != 1 {
+		t.Fatalf("EstimatedFXCount=%d, want 1", got.EstimatedFXCount)
+	}
+	// Monthly stacked sums (2026-09, 2026-10, 2026-11):
+	// 2026-09: rev=0, cost=10000, net=-10000, cumRev=0, cumNet=-10000
+	// 2026-10: rev=80000+72000=152000, cost=22000, net=130000, cumRev=152000, cumNet=120000
+	// 2026-11: rev=70000+28000=98000, cost=20000, net=78000, cumRev=250000, cumNet=198000
+	if got.CurrentMonthRevenueMinor != 98000 || got.PrevMonthRevenueMinor != 152000 {
+		t.Fatalf("cur/prev month rev = %d / %d, want 98000 / 152000", got.CurrentMonthRevenueMinor, got.PrevMonthRevenueMinor)
+	}
+	if got.BestMonth != "2026-10" || got.BestMonthRevenueMinor != 152000 {
+		t.Fatalf("best month = %s (%d), want 2026-10 (152000)", got.BestMonth, got.BestMonthRevenueMinor)
+	}
+	if len(got.MonthlySeries) != 3 {
+		t.Fatalf("MonthlySeries len=%d, want 3", len(got.MonthlySeries))
+	}
+	mOct := got.MonthlySeries[1]
+	if mOct.Month != "2026-10" || mOct.TotalRevenueMinor != 152000 || mOct.TotalCostMinor != 22000 || mOct.TotalNetMinor != 130000 || mOct.CumulativeRevenueMinor != 152000 || mOct.CumulativeNetMinor != 120000 {
+		t.Fatalf("unexpected Oct portfolio month: %+v", mOct)
+	}
+	mNov := got.MonthlySeries[2]
+	if mNov.Month != "2026-11" || mNov.TotalRevenueMinor != 98000 || mNov.CumulativeRevenueMinor != 250000 || mNov.CumulativeNetMinor != 198000 {
+		t.Fatalf("unexpected Nov portfolio month: %+v", mNov)
+	}
+
+	// VentureTotals sorted by TotalRevenueMinor desc: Venture A (200000, 6666 bp) then Venture B (100000, 3333 bp)
+	if len(got.VentureTotals) != 2 {
+		t.Fatalf("VentureTotals len=%d, want 2", len(got.VentureTotals))
+	}
+	ta, tb := got.VentureTotals[0], got.VentureTotals[1]
+	if ta.VentureID != va.VentureID || ta.TotalRevenueMinor != 200000 || ta.ShareBp != 6666 || ta.MarginBp != 8500 || ta.TargetProgressBp != 5000 || !ta.PaidBack || ta.BestMonth != "2026-10" || ta.BestMonthRevenueMinor != 80000 {
+		t.Fatalf("unexpected Venture A lifetime summary: %+v", ta)
+	}
+	if tb.VentureID != vb.VentureID || tb.TotalRevenueMinor != 100000 || tb.ShareBp != 3333 || tb.MarginBp != 7800 || !tb.PaidBack || tb.BestMonth != "2026-10" || tb.BestMonthRevenueMinor != 72000 {
+		t.Fatalf("unexpected Venture B lifetime summary: %+v", tb)
+	}
+	// Active months for Venture A: Aug..Nov = 4 months -> 200000 / 4 = 50000.
+	// Active months for Venture B: Oct..Nov = 2 months -> 100000 / 2 = 50000.
+	if ta.AvgMonthlyRevenueMinor != 50000 || tb.AvgMonthlyRevenueMinor != 50000 {
+		t.Fatalf("unexpected avg monthly rev: A=%d B=%d", ta.AvgMonthlyRevenueMinor, tb.AvgMonthlyRevenueMinor)
 	}
 }

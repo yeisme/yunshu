@@ -1070,3 +1070,74 @@ func TestMigrateV15ToV16InstallsDefaultFXRatesAndBackup(t *testing.T) {
 		t.Fatal("expected non-CNY quote_currency CHECK failure")
 	}
 }
+
+func assertV17Objects(t *testing.T, s *Store) {
+	t.Helper()
+	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback()
+	ok, err := hasV17Schema(context.Background(), tx)
+	if err != nil || !ok {
+		t.Fatalf("hasV17Schema=%v err=%v", ok, err)
+	}
+}
+
+func TestMigrateV16ToV17PreservesEntityAppearanceAndAllowsVenture(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	// Step up to v16 (v1->2->...->16 = 15 steps).
+	for range 15 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("unexpected migrateOne step: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 16 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	// Seed an existing v16 entity_appearance row and confirm 'venture' is rejected at v16.
+	execSQL(t, s.db, `INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_v16_keep','account','acct_v1','preset','bank:cmb','midnight','2026-11-21T15:00:00+08:00')`)
+	if _, err := s.db.Exec(`INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_v16_vn','venture','vn_1','preset','briefcase','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected v16 entity_appearance to reject 'venture' before migration")
+	}
+	before := fingerprint(t, s)
+
+	for range 2 {
+		if err := s.Migrate(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var count, version int
+	if err = s.db.QueryRow(`SELECT count(*),max(version) FROM schema_version`).Scan(&count, &version); err != nil || count != schemaVersion || version != schemaVersion {
+		t.Fatalf("version history=%d/%d: %v", count, version, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("v17 migration changed ledger rows")
+	}
+	assertV17Objects(t, s)
+	assertFKClean(t, s.db)
+
+	// Verify automatic pre-upgrade v16 backup was created and passes Verify().
+	v16Backups := migrationFiles(t, s, 16)
+	if len(v16Backups) != 1 {
+		t.Fatalf("v16 backups=%v, want 1", v16Backups)
+	}
+	if err := Verify(v16Backups[0]); err != nil {
+		t.Fatalf("verify v16 backup: %v", err)
+	}
+
+	// Verify pre-existing v16 row was preserved verbatim.
+	checkCount(t, s, `SELECT count(*) FROM entity_appearance WHERE appearance_id='apr_v16_keep' AND entity_type='account' AND entity_id='acct_v1' AND icon_value='bank:cmb' AND card_style='midnight'`, 1)
+
+	// Verify 'venture' entity_type is now allowed while unknown types remain rejected.
+	execSQL(t, s.db, `INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_v17_vn','venture','vn_alpha','preset','spark','aurora','2026-11-21T15:00:00+08:00')`)
+	checkCount(t, s, `SELECT count(*) FROM entity_appearance WHERE appearance_id='apr_v17_vn' AND entity_type='venture' AND entity_id='vn_alpha'`, 1)
+	if _, err := s.db.Exec(`INSERT INTO entity_appearance(appearance_id,entity_type,entity_id,icon_mode,icon_value,card_style,updated_at) VALUES('apr_v17_bad','invalid_kind','x','auto','','','2026-11-21T15:00:00+08:00')`); err == nil {
+		t.Fatal("expected invalid entity_type CHECK failure after v17 migration")
+	}
+}
