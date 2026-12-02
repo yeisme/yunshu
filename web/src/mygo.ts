@@ -293,9 +293,9 @@ export interface Budget {
   unavailable_cause: string;
 }
 
-/** CSVDetectionResult describes a detected domestic bill/bank CSV format and cleaned payload. */
+/** CSVDetectionResult describes a detected domestic or international bill/bank CSV format and cleaned payload. */
 export interface CSVDetectionResult {
-  /** wechat|alipay|cmb|icbc|ccb|boc|generic */
+  /** wechat|alipay|cmb|icbc|ccb|boc|apple_card|wise|stripe|generic */
   template: string;
   label: string;
   confidence: number;
@@ -1861,6 +1861,35 @@ export interface QuickCaptureToken {
   end: number;
 }
 
+/** ReceiptOCRFieldConfidence reports per-field extraction confidence in [0, 1]. */
+export interface ReceiptOCRFieldConfidence {
+  total_confidence: number;
+  currency: number;
+  merchant_name: number;
+  occurred_date: number;
+}
+
+/**
+ * ReceiptOCRResult is the draft-only receipt OCR extraction result.
+ * Money values strictly use *int64 minor units; zero floats are used for money.
+ */
+export interface ReceiptOCRResult {
+  supported: boolean;
+  /** "apple-vision" | "unsupported" */
+  engine: string;
+  raw_text: string;
+  lines: string[];
+  amount_minor: number | null;
+  /** "CNY"|"USD"|"EUR"|"GBP"|"HKD"|"JPY"|"" */
+  currency: string;
+  merchant_name: string;
+  /** YYYY-MM-DD or "" */
+  occurred_date: string;
+  confidence: number;
+  field_confidence?: ReceiptOCRFieldConfidence;
+  warnings: string[];
+}
+
 export interface ReimbursementBasisQuery {
   period?: string;
   basis?: string;
@@ -2965,6 +2994,11 @@ export const Importer = {
   configureMapping: bind<[ImportMapping], void>("Importer.ConfigureMapping", (mapping: ImportMapping) => [mapping]),
   /** ConfigureSource identifies an upstream source across exports in this importer session. */
   configureSource: bind<[string], void>("Importer.ConfigureSource", (sourceID: string) => [sourceID]),
+  /**
+   * DetectBase64Spreadsheet decodes a base64-encoded .xlsx or .csv file, converts .xlsx to CSV if needed,
+   * and detects the bill/bank template and suggested column mapping.
+   */
+  detectBase64Spreadsheet: bind<[string, string], CSVDetectionResult>("Importer.DetectBase64Spreadsheet", (name: string, base64Data: string) => [name, base64Data]),
   /** DetectCSV inspects CSV content for known domestic templates (WeChat/Alipay/CMB/ICBC/CCB/BOC). */
   detectCSV: bind<[string], CSVDetectionResult>("Importer.DetectCSV", (content: string) => [content]),
   /**
@@ -2973,12 +3007,21 @@ export const Importer = {
    * categories when bound to a real SQLite store. Zero network/LLM calls.
    */
   parseQuickCapture: bind<[string, string], QuickCaptureDraft>("Importer.ParseQuickCapture", (text: string, asOf: string) => [text, asOf]),
+  /** ParseXLSXToCSVBase64 decodes a base64-encoded .xlsx workbook (or Data URL) and converts its first sheet to UTF-8 CSV. */
+  parseXLSXToCSVBase64: bind<[string], string>("Importer.ParseXLSXToCSVBase64", (base64Data: string) => [base64Data]),
   previewCSV: bind<[string], ImportPreview>("Importer.PreviewCSV", (pathOrContent: string) => [pathOrContent]),
   /**
    * PreviewCSVAs records whether a human or scheduler initiated the capture.
    * Both paths still produce a frozen preview before any commit can occur.
    */
   previewCSVAs: bind<[string, string], ImportPreview>("Importer.PreviewCSVAs", (pathOrContent: string, actorType: string) => [pathOrContent, actorType]),
+  /**
+   * RecognizeReceiptBase64 decodes a base64-encoded image or data URL (<= 20MB), writes it to a
+   * temporary file, runs local Apple Vision OCR, removes the temp file, and returns draft-only fields.
+   */
+  recognizeReceiptBase64: bind<[string], ReceiptOCRResult>("Importer.RecognizeReceiptBase64", (dataURLOrBase64: string) => [dataURLOrBase64]),
+  /** RecognizeReceiptFile runs pure-local Apple Vision text recognition on an image file on disk. */
+  recognizeReceiptFile: bind<[string], ReceiptOCRResult>("Importer.RecognizeReceiptFile", (path: string) => [path]),
   /** SuggestPairs detects potential internal transfer and refund pairs in a preview draft list. */
   suggestPairs: bind<[ImportDraft[]], ImportPairSuggestion[]>("Importer.SuggestPairs", (drafts: ImportDraft[]) => [drafts]),
 } as const;
