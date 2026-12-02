@@ -14,7 +14,8 @@ export type EntityAppearanceType =
   | "asset"
   | "liability"
   | "goal"
-  | "category";
+  | "category"
+  | "venture";
 
 export type AppearanceIconMode = "auto" | "preset" | "url" | "attachment" | "none";
 

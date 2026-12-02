@@ -52,6 +52,7 @@ import { Slider } from "@/components/ui/slider";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { VenturePnlChart } from "@/components/yunshu/charts/VenturePnlChart";
 import {
@@ -383,6 +384,17 @@ export function VentureDetailSheet({
         }}
         size="lg"
         title={pnl?.venture.name ?? ""}
+        headerLeading={
+          pnl ? (
+            <EntityAvatar
+              entityType="venture"
+              entityId={pnl.venture.venture_id}
+              fallbackQuery={pnl.venture.name}
+              fallbackIcon={ICONS.venture[pnl.venture.kind]}
+              size="md"
+            />
+          ) : undefined
+        }
         subtitle={
           pnl
             ? `${VENTURE_KIND_LABEL[pnl.venture.kind]} · 始于 ${pnl.venture.started_on}${isRealMode ? " · 本地账本" : " · 演示数据"}`

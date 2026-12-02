@@ -109,11 +109,15 @@ import type {
   StoreVerifyResult,
   TodayScreen,
   UpdateVentureInput,
+  VentureLifetimeSummary,
   VentureLinkItem,
   VentureLinkRecord,
+  VentureMonthSlice,
   VentureMonthlyOutput,
   VentureMonthlyPoint,
   VenturePnL,
+  VenturePortfolioAnalytics,
+  VenturePortfolioMonth,
   VentureRecord,
   WorkspaceInfo,
   WriteRequest,
@@ -2161,6 +2165,151 @@ export async function installPreviewRuntime(): Promise<void> {
         });
       }
       return series;
+    },
+    "Ventures.VenturePortfolioAnalytics": ([monthsRaw, anchorMonthRaw]): VenturePortfolioAnalytics => {
+      const count = Math.max(1, Math.min(24, Number(monthsRaw) || 6));
+      const anchor = String(anchorMonthRaw || "2026-11");
+      const [ay, am] = anchor.split("-").map(Number);
+      const records = ventureState[dataset].records;
+
+      const trailMonths: string[] = [];
+      for (let i = count - 1; i >= 0; i--) {
+        const dt = new Date(Date.UTC(ay || 2026, (am || 11) - 1 - i, 1));
+        trailMonths.push(`${dt.getUTCFullYear()}-${String(dt.getUTCMonth() + 1).padStart(2, "0")}`);
+      }
+      const prevDt = new Date(Date.UTC(ay || 2026, (am || 11) - 2, 1));
+      const prevMonth = `${prevDt.getUTCFullYear()}-${String(prevDt.getUTCMonth() + 1).padStart(2, "0")}`;
+
+      const monthBounds = (ym: string) => {
+        const y = Number(ym.slice(0, 4)) || 2026;
+        const m = Number(ym.slice(5, 7)) || 1;
+        const lastDay = new Date(Date.UTC(y, m, 0)).getUTCDate();
+        return { from: `${ym}-01`, to: `${ym}-${String(lastDay).padStart(2, "0")}` };
+      };
+      const anchorBounds = monthBounds(anchor);
+      const prevBounds = monthBounds(prevMonth);
+
+      let grandRev = 0;
+      let grandCost = 0;
+      let curMonthRev = 0;
+      let prvMonthRev = 0;
+      let estimatedFxCount = 0;
+      const monthRevTotals = new Map<string, number>();
+
+      let cumRev = 0;
+      let cumNet = 0;
+      const monthly_series: VenturePortfolioMonth[] = trailMonths.map((m) => {
+        const { from, to } = monthBounds(m);
+        let mRev = 0;
+        let mCost = 0;
+        const by_venture: VentureMonthSlice[] = records.map((v) => {
+          const outputs = ventureState[dataset].outputs[v.venture_id] ?? [];
+          const outRec = outputs.find((o) => o.month === m);
+          const outCount = outRec?.output_count ?? 0;
+          const p = computePreviewVenturePnL(v, from, to, outCount);
+          mRev += p.revenue_minor;
+          mCost += p.cost_minor;
+          return {
+            venture_id: v.venture_id,
+            name: v.name,
+            kind: v.kind,
+            revenue_minor: p.revenue_minor,
+            cost_minor: p.cost_minor,
+            net_minor: p.net_minor,
+            output_count: outCount,
+            unit_label: outRec?.unit_label ?? "期",
+          };
+        });
+        monthRevTotals.set(m, mRev);
+        const mNet = mRev - mCost;
+        cumRev += mRev;
+        cumNet += mNet;
+        return {
+          month: m,
+          total_revenue_minor: mRev,
+          total_cost_minor: mCost,
+          total_net_minor: mNet,
+          cumulative_revenue_minor: cumRev,
+          cumulative_net_minor: cumNet,
+          by_venture,
+        };
+      });
+
+      const lifetimeRaw = records.map((v) => {
+        const life = computePreviewVenturePnL(v, "2000-01-01", anchorBounds.to, 0);
+        const cur = computePreviewVenturePnL(v, anchorBounds.from, anchorBounds.to, 0);
+        const prv = computePreviewVenturePnL(v, prevBounds.from, prevBounds.to, 0);
+        grandRev += life.revenue_minor;
+        grandCost += life.cost_minor;
+        curMonthRev += cur.revenue_minor;
+        prvMonthRev += prv.revenue_minor;
+        estimatedFxCount += life.estimated_fx_count ?? 0;
+
+        let bestM = "";
+        let bestRev = 0;
+        for (const pt of monthly_series) {
+          const slice = pt.by_venture.find((s) => s.venture_id === v.venture_id);
+          const r = slice?.revenue_minor ?? 0;
+          if (r > bestRev || (r === bestRev && r > 0 && pt.month > bestM)) {
+            bestRev = r;
+            bestM = pt.month;
+          }
+        }
+        const sy = Number(v.started_on.slice(0, 4)) || 2026;
+        const sm = Number(v.started_on.slice(5, 7)) || 1;
+        const span = Math.max(1, ((ay || 2026) - sy) * 12 + ((am || 11) - sm) + 1);
+        return { v, life, cur, prv, bestM, bestRev, avgMonthly: Math.round(life.revenue_minor / span) };
+      });
+
+      let bestMonth = "";
+      let bestMonthRev = 0;
+      for (const [m, rev] of monthRevTotals.entries()) {
+        if (rev > bestMonthRev || (rev === bestMonthRev && rev > 0 && m > bestMonth)) {
+          bestMonthRev = rev;
+          bestMonth = m;
+        }
+      }
+
+      const venture_totals: VentureLifetimeSummary[] = lifetimeRaw
+        .map(({ v, life, cur, prv, bestM, bestRev, avgMonthly }) => ({
+          venture_id: v.venture_id,
+          name: v.name,
+          kind: v.kind,
+          status: v.status,
+          started_on: v.started_on,
+          total_revenue_minor: life.revenue_minor,
+          total_cost_minor: life.cost_minor,
+          total_net_minor: life.net_minor,
+          current_month_revenue_minor: cur.revenue_minor,
+          prev_month_revenue_minor: prv.revenue_minor,
+          avg_monthly_revenue_minor: avgMonthly,
+          best_month: bestM,
+          best_month_revenue_minor: bestRev,
+          share_bp: grandRev > 0 ? Math.round((life.revenue_minor * 10000) / grandRev) : 0,
+          margin_bp: life.revenue_minor > 0 ? Math.round((life.net_minor * 10000) / life.revenue_minor) : 0,
+          revenue_target_minor: v.revenue_target_minor,
+          target_progress_bp:
+            v.revenue_target_minor && v.revenue_target_minor > 0
+              ? Math.round((life.revenue_minor * 10000) / v.revenue_target_minor)
+              : 0,
+          paid_back: life.cost_minor > 0 && life.revenue_minor >= life.cost_minor,
+        }))
+        .sort((a, b) => b.total_revenue_minor - a.total_revenue_minor || a.name.localeCompare(b.name, "zh-CN"));
+
+      return {
+        anchor_month: anchor,
+        months: count,
+        grand_total_revenue_minor: grandRev,
+        grand_total_cost_minor: grandCost,
+        grand_total_net_minor: grandRev - grandCost,
+        current_month_revenue_minor: curMonthRev,
+        prev_month_revenue_minor: prvMonthRev,
+        best_month: bestMonth,
+        best_month_revenue_minor: bestMonthRev,
+        estimated_fx_count: estimatedFxCount,
+        monthly_series,
+        venture_totals,
+      };
     },
     "Rules.ListRules": ([rawQuery]) => {
       const q = (rawQuery ?? {}) as ListClassificationRulesQuery;
