@@ -67,12 +67,15 @@ import type {
   FXConversionItem,
   FXConversionReport,
   FXDateRateResult,
+  FXDefaultRate,
+  FXDefaultRateUpsertRequest,
   FXRateSnapshot,
   FXSnapshotWriteRequest,
   FXSnapshotWriteResult,
   Goal,
   GoalSnapshot,
   GoalsScreen,
+  HubStatus,
   ImportDraft,
   ImportPairSuggestion,
   LinkSubjectInput,
@@ -236,6 +239,43 @@ export async function installPreviewRuntime(): Promise<void> {
         created_at: demoAsOf,
       },
     ],
+  };
+  const createSeedDefaultFxRates = (): FXDefaultRate[] => [
+    { base_currency: "USD", quote_currency: "CNY", rate_num: 720, rate_den: 100, enabled: true, updated_at: demoAsOf },
+    { base_currency: "HKD", quote_currency: "CNY", rate_num: 92, rate_den: 100, enabled: true, updated_at: demoAsOf },
+    { base_currency: "EUR", quote_currency: "CNY", rate_num: 780, rate_den: 100, enabled: true, updated_at: demoAsOf },
+    { base_currency: "GBP", quote_currency: "CNY", rate_num: 910, rate_den: 100, enabled: true, updated_at: demoAsOf },
+    { base_currency: "JPY", quote_currency: "CNY", rate_num: 48, rate_den: 1000, enabled: true, updated_at: demoAsOf },
+    { base_currency: "SGD", quote_currency: "CNY", rate_num: 535, rate_den: 100, enabled: true, updated_at: demoAsOf },
+    { base_currency: "AUD", quote_currency: "CNY", rate_num: 470, rate_den: 100, enabled: true, updated_at: demoAsOf },
+    { base_currency: "CAD", quote_currency: "CNY", rate_num: 520, rate_den: 100, enabled: true, updated_at: demoAsOf },
+  ];
+  const defaultFxRateState: Record<Dataset, FXDefaultRate[]> = {
+    real: createSeedDefaultFxRates(),
+    demo: createSeedDefaultFxRates(),
+  };
+  const syncHubState: HubStatus = {
+    running: false,
+    listen_addr: "0.0.0.0:8787",
+    bound_addr: "",
+    hub_db_path: "/preview/.yunshu/synchub.db",
+    auto_start: false,
+    reachable_urls: [],
+    device_count: 0,
+    user_count: 0,
+    push_count: 0,
+    pull_count: 0,
+    started_at: "",
+  };
+  const cloneSyncHubStatus = (): HubStatus => ({
+    ...syncHubState,
+    reachable_urls: [...syncHubState.reachable_urls],
+  });
+  const buildPreviewHubUrls = (addr: string): string[] => {
+    const trimmed = addr.trim() || "0.0.0.0:8787";
+    const lastColon = trimmed.lastIndexOf(":");
+    const port = lastColon >= 0 ? trimmed.slice(lastColon + 1).trim() || "8787" : "8787";
+    return [`http://127.0.0.1:${port}`];
   };
   const ventureState: Record<
     Dataset,
@@ -1069,6 +1109,35 @@ export async function installPreviewRuntime(): Promise<void> {
         ? { configured: false, authenticated: false, e2e_unlocked: false, server_url: "", user_id: "", email: "", device_id: "", device_name: "", cursor_seq: 0, server_seq: 0, pending_changes: 0, conflict_count: 0, last_synced_at: null, token_custody: "keychain" }
         : syncConflictsPreview["Sync.Status"],
     "Sync.Conflicts": () => (dataset === "demo" ? [] : syncConflictsPreview["Sync.Conflicts"]),
+    "SyncHub.Status": (): HubStatus => cloneSyncHubStatus(),
+    "SyncHub.Start": ([rawAddr]): HubStatus => {
+      const addr = String(rawAddr ?? "").trim() || syncHubState.listen_addr || "0.0.0.0:8787";
+      syncHubState.running = true;
+      syncHubState.listen_addr = addr;
+      syncHubState.bound_addr = addr;
+      syncHubState.reachable_urls = buildPreviewHubUrls(addr);
+      syncHubState.started_at = new Date().toISOString();
+      syncHubState.device_count = Math.max(syncHubState.device_count, 1);
+      syncHubState.user_count = Math.max(syncHubState.user_count, 1);
+      syncHubState.last_error = undefined;
+      return cloneSyncHubStatus();
+    },
+    "SyncHub.Stop": (): HubStatus => {
+      syncHubState.running = false;
+      syncHubState.bound_addr = "";
+      syncHubState.reachable_urls = [];
+      syncHubState.started_at = "";
+      syncHubState.last_error = undefined;
+      return cloneSyncHubStatus();
+    },
+    "SyncHub.SetAutoStart": ([rawEnabled, rawAddr]): HubStatus => {
+      syncHubState.auto_start = Boolean(rawEnabled);
+      const addr = String(rawAddr ?? "").trim();
+      if (addr) {
+        syncHubState.listen_addr = addr;
+      }
+      return cloneSyncHubStatus();
+    },
     "Ledger.Today": () => snap[dataset]["Ledger.Today"],
     "LedgerEnvelope.Today": todayEnvelope,
     "Ledger.Entries": () => {
@@ -3007,6 +3076,50 @@ export async function installPreviewRuntime(): Promise<void> {
       void rawId;
       void (rawReq as ReimbursementSettlementRequest);
       throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，切换到真实数据后可登记结清");
+    },
+    "FX.ListDefaultRates": (): FXDefaultRate[] =>
+      defaultFxRateState[dataset].map((item) => ({ ...item })),
+    "FX.UpsertDefaultRate": ([rawReq]): FXDefaultRate => {
+      const req = (rawReq ?? {}) as FXDefaultRateUpsertRequest;
+      const base = String(req.base_currency ?? "").trim().toUpperCase();
+      if (!isValidFxCurrency(base) || base === "CNY") {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: base_currency 必须为非 CNY 的有效 ISO 4217 币种 "${req.base_currency ?? ""}"`);
+      }
+      if (!Number.isSafeInteger(req.rate_num) || !Number.isSafeInteger(req.rate_den) || req.rate_num <= 0 || req.rate_den <= 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: rate_num 与 rate_den 必须为正整数");
+      }
+      const nowIso = new Date().toISOString();
+      const list = defaultFxRateState[dataset];
+      const idx = list.findIndex((item) => item.base_currency === base);
+      const next: FXDefaultRate = {
+        base_currency: base,
+        quote_currency: "CNY",
+        rate_num: req.rate_num,
+        rate_den: req.rate_den,
+        enabled: req.enabled ?? (idx >= 0 ? list[idx]!.enabled : true),
+        updated_at: nowIso,
+      };
+      if (idx >= 0) {
+        list[idx] = next;
+      } else {
+        list.push(next);
+      }
+      return { ...next };
+    },
+    "FX.SetDefaultRateEnabled": ([rawBase, rawEnabled]): FXDefaultRate => {
+      const base = String(rawBase ?? "").trim().toUpperCase();
+      const list = defaultFxRateState[dataset];
+      const idx = list.findIndex((item) => item.base_currency === base);
+      if (idx < 0) {
+        throw new Error(`YUNSHU_NOT_FOUND: 未找到币种 "${base}" 的默认固定汇率`);
+      }
+      const updated: FXDefaultRate = {
+        ...list[idx]!,
+        enabled: Boolean(rawEnabled),
+        updated_at: new Date().toISOString(),
+      };
+      list[idx] = updated;
+      return { ...updated };
     },
     "FX.ListSnapshots": ([rawBase, rawQuote]): FXRateSnapshot[] => {
       const base = String(rawBase ?? "").trim().toUpperCase();
