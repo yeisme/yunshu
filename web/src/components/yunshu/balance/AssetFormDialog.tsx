@@ -35,6 +35,15 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { AccountSelect } from "@/components/yunshu/account";
+import { EntityIconPicker } from "@/components/yunshu/EntityIconPicker";
+import {
+  appearanceToDraft,
+  DEFAULT_APPEARANCE_DRAFT,
+  getAppearance,
+  getCachedAppearance,
+  upsertAppearance,
+  type AppearanceDraft,
+} from "@/lib/appearance-service";
 import {
   generateDomainIdempotencyKey,
   parseDomainApiError,
@@ -120,6 +129,8 @@ export function AssetFormDialog({
   const [accountId, setAccountId] = useState("");
   const [goalId, setGoalId] = useState("");
   const [note, setNote] = useState("");
+  const [appearance, setAppearance] = useState<AppearanceDraft>({ ...DEFAULT_APPEARANCE_DRAFT });
+  const [appearanceTouched, setAppearanceTouched] = useState(false);
 
   const [fieldErrors, setFieldErrors] = useState<AssetFieldErrors>({});
   const [apiError, setApiError] = useState<ParsedDomainError | null>(null);
@@ -165,6 +176,14 @@ export function AssetFormDialog({
         setAccountId(asset.account_id ?? "");
         setGoalId(asset.goal_id ?? "");
         setNote(asset.note ?? "");
+        const cachedApp = appearanceToDraft(getCachedAppearance("asset", asset.asset_id));
+        setAppearance(cachedApp);
+        setAppearanceTouched(false);
+        void getAppearance("asset", asset.asset_id)
+          .then((loaded) => {
+            if (loaded) setAppearance(appearanceToDraft(loaded));
+          })
+          .catch(() => {});
       } else {
         setName("");
         setAssetClass("cash");
@@ -180,6 +199,8 @@ export function AssetFormDialog({
         setAccountId("");
         setGoalId("");
         setNote("");
+        setAppearance({ ...DEFAULT_APPEARANCE_DRAFT });
+        setAppearanceTouched(false);
       }
       setTimeout(() => nameInputRef.current?.focus(), 40);
     }
@@ -294,6 +315,15 @@ export function AssetFormDialog({
           ...(clearFields.length > 0 ? { clear_fields: clearFields } : {}),
         };
         const res = await BalanceSheet.updateAsset(req);
+        if (appearanceTouched) {
+          await upsertAppearance({
+            entity_type: "asset",
+            entity_id: res.asset.asset_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
+        }
         const msg = `已更新资产「${res.asset.name}」`;
         setLiveStatus(msg);
         onSuccess(msg);
@@ -316,6 +346,15 @@ export function AssetFormDialog({
           ...(goalId ? { goal_id: goalId } : {}),
         };
         const res = await BalanceSheet.createAsset(req);
+        if (appearanceTouched && (appearance.icon_mode !== "auto" || appearance.icon_value)) {
+          await upsertAppearance({
+            entity_type: "asset",
+            entity_id: res.asset.asset_id,
+            icon_mode: appearance.icon_mode,
+            icon_value: appearance.icon_value,
+            card_style: appearance.card_style,
+          });
+        }
         const msg = `已新建资产「${res.asset.name}」`;
         setLiveStatus(msg);
         onSuccess(msg);
@@ -762,6 +801,22 @@ export function AssetFormDialog({
                 </Select>
               </div>
             </div>
+
+            {/* 自定义资产图标 */}
+            <EntityIconPicker
+              entityType="asset"
+              entityId={asset?.asset_id}
+              value={appearance}
+              previewName={name}
+              fallbackIcon={Landmark}
+              preferredCategory="finance"
+              collapsible
+              disabled={busy || writeBlocked}
+              onChange={(next) => {
+                setAppearance(next);
+                setAppearanceTouched(true);
+              }}
+            />
 
             {/* 备注 */}
             <div className="flex flex-col gap-1">

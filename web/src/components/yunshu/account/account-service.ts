@@ -349,12 +349,19 @@ export async function updateAccount(
     throw new Error("YUNSHU_INVALID_ARGUMENT: 停用日期不能早于开户日期");
   }
 
+  const nextCardNetwork = req.clear_card_network
+    ? null
+    : req.card_network !== undefined
+      ? req.card_network.trim() || null
+      : before.card_network;
+
   const nowIso = new Date().toISOString();
   const after: AccountSnapshot = {
     ...before,
     name: nextName,
     account_type: req.account_type?.trim() || before.account_type,
     institution: req.clear_institution ? null : req.institution !== undefined ? (req.institution.trim() || null) : before.institution,
+    card_network: nextCardNetwork,
     currency: req.currency?.trim().toUpperCase() || before.currency,
     last4: nextLast4,
     opened_on: nextOpened,
