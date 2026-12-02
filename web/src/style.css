@@ -489,6 +489,25 @@ html[data-density="compact"] {
   transition: background-color 160ms ease, color 160ms ease, border-color 160ms ease, box-shadow 160ms ease;
 }
 
+/* Frameless macOS TitleBar 拖拽区与红绿灯安全区（桌面端注入 --mygo-titlebar-*，浏览器预览保持 0px 不影响既有像素） */
+.app-titlebar-drag {
+  --app-region: drag;
+  -webkit-app-region: drag;
+}
+.app-titlebar-no-drag,
+.app-titlebar-drag button,
+.app-titlebar-drag a,
+.app-titlebar-drag input,
+.app-titlebar-drag select,
+.app-titlebar-drag textarea,
+.app-titlebar-drag [role="button"] {
+  --app-region: no-drag;
+  -webkit-app-region: no-drag;
+}
+.yunshu-sidebar {
+  padding-top: max(1rem, env(safe-area-inset-top), calc(var(--mygo-titlebar-inset-top, 0px) + 12px), var(--mygo-titlebar-height, 0px));
+}
+
 /* Wave 14A: 滚动感知毛玻璃顶栏 + 顶部 2px 阅读进度发丝线 */
 .ys-topbar-scrolled {
   background-color: color-mix(in oklab, var(--background) 82%, transparent);

@@ -1,4 +1,4 @@
-import { useState, type KeyboardEvent } from "react";
+import { useEffect, useState, type KeyboardEvent } from "react";
 import {
   Check,
   ChevronDown,
@@ -16,7 +16,13 @@ import {
   Timer,
 } from "lucide-react";
 import type { TodayData } from "@/mygo";
-import { ACCENT_PRESETS, useTheme, type ThemeChoice } from "@/lib/theme";
+import {
+  ACCENT_PRESETS,
+  DEFAULT_CUSTOM_ACCENT_HEX,
+  normalizeHexColor,
+  useTheme,
+  type ThemeChoice,
+} from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
@@ -62,9 +68,10 @@ interface ExtendedThemeShape {
   choice: ThemeChoice;
   resolved: "light" | "dark";
   setChoice: (c: ThemeChoice) => void;
-  // TODO(T1): 与 theme.tsx 扩展字段保持 duck-typing 兼容，未提供时安全降级为 disabled
   accent?: string;
   setAccent?: (accent: string) => void;
+  customAccentHex?: string;
+  setCustomAccentHex?: (hex: string) => void;
   density?: string;
   setDensity?: (density: string) => void;
   resetAppearance?: () => void;
@@ -77,6 +84,8 @@ export interface ResolvedExtendedTheme {
   accent: string;
   accentOption: AccentOption;
   setAccent: ((accent: string) => void) | null;
+  customAccentHex: string;
+  setCustomAccentHex: ((hex: string) => void) | null;
   density: DensityChoice;
   densityLabel: string;
   setDensity: ((density: DensityChoice) => void) | null;
@@ -86,6 +95,9 @@ export interface ResolvedExtendedTheme {
 export function resolveAccentOption(raw: string | undefined): AccentOption {
   if (!raw) return DEFAULT_ACCENT;
   const norm = raw.trim().toLowerCase();
+  if (norm === "custom") {
+    return { key: "custom", label: "自定义", token: "var(--accent-user)" };
+  }
   return (
     ACCENT_OPTIONS.find((opt) => opt.key === norm || opt.aliases?.includes(norm)) ??
     DEFAULT_ACCENT
@@ -93,13 +105,20 @@ export function resolveAccentOption(raw: string | undefined): AccentOption {
 }
 
 /**
- * 兼容读取 useTheme()：T1 暴露强调色 / 密度 / 重置方法时直接联动生效；
- * 若在未合入 T1 的分支独立运行，则安全降级为 disabled 占位。
+ * 兼容读取 useTheme()：联动主题、强调色（含自定义 OKLCH）、密度与重置。
  */
 export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExtendedTheme {
   const ext = raw as unknown as ExtendedThemeShape;
   const accentOption = resolveAccentOption(typeof ext.accent === "string" ? ext.accent : undefined);
   const setAccent = typeof ext.setAccent === "function" ? (a: string) => ext.setAccent?.(a) : null;
+  const customAccentHex =
+    typeof ext.customAccentHex === "string"
+      ? (normalizeHexColor(ext.customAccentHex) ?? DEFAULT_CUSTOM_ACCENT_HEX)
+      : DEFAULT_CUSTOM_ACCENT_HEX;
+  const setCustomAccentHex =
+    typeof ext.setCustomAccentHex === "function"
+      ? (hex: string) => ext.setCustomAccentHex?.(hex)
+      : null;
   const density: DensityChoice = ext.density === "compact" ? "compact" : "comfortable";
   const setDensity =
     typeof ext.setDensity === "function" ? (d: DensityChoice) => ext.setDensity?.(d) : null;
@@ -114,6 +133,8 @@ export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExt
     accent: accentOption.key,
     accentOption,
     setAccent,
+    customAccentHex,
+    setCustomAccentHex,
     density,
     densityLabel,
     setDensity,
@@ -391,12 +412,24 @@ export function AppearanceSection({
     accent,
     accentOption,
     setAccent,
+    customAccentHex,
+    setCustomAccentHex,
     density,
     densityLabel,
     setDensity,
     resetAppearance,
   } = readExtendedTheme(rawTheme);
   const [localLiveMessage, setLocalLiveMessage] = useState("");
+  const [hexDraft, setHexDraft] = useState(customAccentHex);
+
+  useEffect(() => {
+    setHexDraft(customAccentHex);
+  }, [customAccentHex]);
+
+  const validDraftHex = normalizeHexColor(hexDraft);
+  const previewHex = validDraftHex ?? customAccentHex;
+  const accentDisplayLabel =
+    accent === "custom" ? `自定义 ${customAccentHex}` : accentOption.label;
 
   const announce = (msg: string) => {
     if (onAnnounce) onAnnounce(msg);
@@ -494,7 +527,7 @@ export function AppearanceSection({
         </div>
         <div className="flex items-center gap-3">
           <span className="num text-xs text-muted-foreground" data-testid="appearance-live-badge">
-            {themeModeSummary} · {accentOption.label} · {densityLabel}
+            {themeModeSummary} · {accentDisplayLabel} · {densityLabel}
           </span>
           {isCustomized && resetAppearance && (
             <button
@@ -596,51 +629,145 @@ export function AppearanceSection({
             </span>
           </div>
 
-          <div className="flex flex-wrap items-center gap-3">
-            {/* TODO(T1): 当 theme.tsx 提供 accent / setAccent 时自动启用强调色切换 */}
-            <div
-              role="radiogroup"
-              aria-labelledby="settings-accent-label"
-              aria-disabled={!setAccent || undefined}
-              className="flex flex-wrap items-center gap-1.5"
-              data-testid="accent-swatch-group"
-            >
-              {ACCENT_OPTIONS.map((opt, idx) => {
-                const selected = accent === opt.key;
-                return (
-                  <button
-                    key={opt.key}
-                    type="button"
-                    role="radio"
-                    aria-checked={selected}
-                    aria-label={`强调色：${opt.label}${selected ? "（当前选中）" : ""}${!setAccent ? "（暂未开放）" : ""}`}
-                    disabled={!setAccent}
-                    data-testid={`settings-accent-option-${opt.key}`}
-                    onClick={() => handleAccentSelect(opt)}
-                    onKeyDown={(e) => handleAccentKeyDown(e, idx)}
-                    className={cn(
-                      "grid size-9 place-items-center rounded-full border transition-colors",
-                      selected ? "border-ring bg-muted/40" : "border-transparent hover:bg-muted/50",
-                      !setAccent && "cursor-not-allowed opacity-70",
-                    )}
-                  >
-                    <span
-                      className="grid size-6 place-items-center rounded-full border border-border/60"
-                      style={{ backgroundColor: opt.token }}
-                      aria-hidden="true"
-                    >
-                      {selected && (
-                        <Check className="size-3.5 text-primary-foreground" strokeWidth={2.5} aria-hidden="true" />
+          <div className="flex flex-col gap-3">
+            <div className="flex flex-wrap items-center gap-3">
+              <div
+                role="radiogroup"
+                aria-labelledby="settings-accent-label"
+                aria-disabled={!setAccent || undefined}
+                className="flex flex-wrap items-center gap-1.5"
+                data-testid="accent-swatch-group"
+              >
+                {ACCENT_OPTIONS.map((opt, idx) => {
+                  const selected = accent === opt.key;
+                  return (
+                    <button
+                      key={opt.key}
+                      type="button"
+                      role="radio"
+                      aria-checked={selected}
+                      aria-label={`强调色：${opt.label}${selected ? "（当前选中）" : ""}${!setAccent ? "（暂未开放）" : ""}`}
+                      disabled={!setAccent}
+                      data-testid={`settings-accent-option-${opt.key}`}
+                      onClick={() => handleAccentSelect(opt)}
+                      onKeyDown={(e) => handleAccentKeyDown(e, idx)}
+                      className={cn(
+                        "grid size-9 place-items-center rounded-full border transition-colors",
+                        selected ? "border-ring bg-muted/40" : "border-transparent hover:bg-muted/50",
+                        !setAccent && "cursor-not-allowed opacity-70",
                       )}
-                    </span>
-                  </button>
-                );
-              })}
+                    >
+                      <span
+                        className="grid size-6 place-items-center rounded-full border border-border/60"
+                        style={{ backgroundColor: opt.token }}
+                        aria-hidden="true"
+                      >
+                        {selected && (
+                          <Check className="size-3.5 text-primary-foreground" strokeWidth={2.5} aria-hidden="true" />
+                        )}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+              <span className="text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">{accentDisplayLabel}</span>
+                {!setAccent && " · 暂未接入"}
+              </span>
             </div>
-            <span className="text-xs text-muted-foreground">
-              <span className="font-medium text-foreground">{accentOption.label}</span>
-              {!setAccent && " · 暂未接入"}
-            </span>
+
+            {setCustomAccentHex && (
+              <div
+                className="flex max-w-[468px] flex-wrap items-center gap-2 rounded-lg border border-border bg-muted/25 px-3 py-2"
+                data-testid="settings-custom-accent-row"
+              >
+                <label
+                  htmlFor="settings-custom-hex"
+                  className="text-xs font-medium text-foreground"
+                >
+                  自定义颜色
+                </label>
+                <label
+                  className={cn(
+                    "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-border bg-background transition-colors hover:bg-muted",
+                    accent === "custom" && "ring-2 ring-ring ring-offset-1 ring-offset-background",
+                  )}
+                  title="打开系统取色器"
+                >
+                  <span
+                    data-brand-registered="true"
+                    className="size-5 rounded-full border border-border/60"
+                    style={{ backgroundColor: previewHex }}
+                    aria-hidden="true"
+                  />
+                  <input
+                    type="color"
+                    aria-label="选择自定义强调色"
+                    data-testid="settings-custom-color-picker"
+                    value={previewHex}
+                    onChange={(e) => {
+                      const next = normalizeHexColor(e.target.value);
+                      if (next) {
+                        setHexDraft(next);
+                        setCustomAccentHex(next);
+                        announce(`已应用自定义强调色 ${next}`);
+                      }
+                    }}
+                    className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                  />
+                </label>
+                <input
+                  id="settings-custom-hex"
+                  type="text"
+                  inputMode="text"
+                  spellCheck={false}
+                  maxLength={7}
+                  value={hexDraft}
+                  onChange={(e) => setHexDraft(e.target.value.toUpperCase())}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" && validDraftHex) {
+                      e.preventDefault();
+                      setCustomAccentHex(validDraftHex);
+                      setHexDraft(validDraftHex);
+                      announce(`已应用自定义强调色 ${validDraftHex}`);
+                    }
+                  }}
+                  placeholder="#RRGGBB"
+                  aria-label="自定义强调色 HEX 色值"
+                  data-testid="settings-custom-hex-input"
+                  className="num h-8 w-24 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring"
+                />
+                <button
+                  type="button"
+                  disabled={!validDraftHex}
+                  onClick={() => {
+                    if (!validDraftHex) return;
+                    setCustomAccentHex(validDraftHex);
+                    setHexDraft(validDraftHex);
+                    announce(`已应用自定义强调色 ${validDraftHex}`);
+                  }}
+                  data-testid="settings-custom-apply"
+                  className="inline-flex h-8 items-center justify-center rounded-md border border-border bg-background px-2.5 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                >
+                  应用
+                </button>
+                {accent === "custom" && setAccent && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setHexDraft(DEFAULT_CUSTOM_ACCENT_HEX);
+                      setAccent("blue");
+                      announce("已重置为系统蓝");
+                    }}
+                    data-testid="settings-custom-reset"
+                    className="inline-flex h-8 items-center gap-1 rounded-md px-2 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                  >
+                    <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    重置
+                  </button>
+                )}
+              </div>
+            )}
           </div>
         </div>
 

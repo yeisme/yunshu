@@ -7,6 +7,7 @@ import {
   SHOCK_PAGE_ANCHORS,
   ShockRunwayView,
   buildShockPageAnchors,
+  dedupeCoverageSources,
   isRealShockScope,
   isShockPopulatedState,
   type ShockRunwayViewProps,
@@ -194,12 +195,37 @@ describe("ShockRunway helpers", () => {
     expect(isShockPopulatedState(makeRealEmptyEnvelope())).toBe(false);
     expect(isShockPopulatedState(null)).toBe(false);
   });
+
+  test("dedupeCoverageSources collapses repeated display names cleanly into ×N labels", () => {
+    const grouped = dedupeCoverageSources([
+      { source_id: "src_1", name: "手工记账" },
+      { source_id: "src_2", name: "手工记账" },
+      { source_id: "src_3", name: "招商银行储蓄卡" },
+      { source_id: "src_4", name: "手工记账" },
+      { source_id: "src_5", name: "手工记账" },
+      { source_id: "src_6", name: "手工记账" },
+    ]);
+    expect(grouped).toEqual([
+      { key: "src_1", name: "手工记账", count: 5, label: "手工记账 ×5" },
+      { key: "src_3", name: "招商银行储蓄卡", count: 1, label: "招商银行储蓄卡" },
+    ]);
+  });
 });
 
 describe("ShockRunwayView rendering", () => {
-  test("populated real-mode payload renders live SQLite banner, warnings, KPI, and all section anchors with scroll-mt-24", () => {
+  test("populated real-mode payload renders clean real-ledger banner, deduplicated sources, warnings, KPI, and zero jargon", () => {
+    const env = makeRealPopulatedEnvelope();
+    env.data!.coverage.sources = [
+      { source_id: "src_m1", name: "手工记账", status: "active", coverage_start: null, coverage_end: null, last_success_at: null },
+      { source_id: "src_m2", name: "手工记账", status: "active", coverage_start: null, coverage_end: null, last_success_at: null },
+      { source_id: "src_m3", name: "手工记账", status: "active", coverage_start: null, coverage_end: null, last_success_at: null },
+      { source_id: "src_m4", name: "手工记账", status: "active", coverage_start: null, coverage_end: null, last_success_at: null },
+      { source_id: "src_m5", name: "手工记账", status: "active", coverage_start: null, coverage_end: null, last_success_at: null },
+      { source_id: "src_bank_01", name: "招商银行储蓄卡", status: "active", coverage_start: "2026-07-01", coverage_end: "2026-11-30", last_success_at: "2026-12-01T09:00:00+08:00" },
+      { source_id: "src_balance_01", name: "真实资产负债表", status: "active", coverage_start: null, coverage_end: null, last_success_at: "2026-12-01T09:00:00+08:00" },
+    ];
     const html = renderShock({
-      env: makeRealPopulatedEnvelope(),
+      env,
       loading: false,
       err: null,
       workspaceDataset: "real",
@@ -215,7 +241,16 @@ describe("ShockRunwayView rendering", () => {
     expect(html.includes("scroll-mt-24")).toBe(true);
 
     expect(html.includes('data-testid="shock-real-banner"')).toBe(true);
-    expect(html.includes("真实 SQLite 数据源")).toBe(true);
+    expect(html.includes("实时账本测算")).toBe(true);
+    expect(html.includes("基于当前账本实时推演，不会修改任何记录")).toBe(true);
+    // Zero engineering jargon on the main card
+    expect(html.includes("SQLite")).toBe(false);
+    expect(html.includes("只读持久化")).toBe(false);
+    expect(html.includes("只读不持久化")).toBe(false);
+    expect(html.includes("plan-shock-v1")).toBe(false);
+    // Duplicate source names collapse into a single ×5 chip
+    expect(html.includes("手工记账 ×5")).toBe(true);
+    expect((html.match(/手工记账/g) ?? []).length).toBe(1);
     expect(html.includes("真实账户流动资产 · 负债月供 · 收支基线 / 近 6 个月净支出")).toBe(true);
     expect(html.includes("招商银行储蓄卡")).toBe(true);
     expect(html.includes("真实资产负债表")).toBe(true);

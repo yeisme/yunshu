@@ -33,8 +33,10 @@ import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
 import {
   ACCENT_PRESETS,
+  DEFAULT_CUSTOM_ACCENT_HEX,
   DENSITY_OPTIONS,
   THEME_OPTIONS,
+  normalizeHexColor,
   useTheme,
   type ThemeChoice,
 } from "@/lib/theme";
@@ -152,7 +154,7 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
-/** 顶栏外观控制中心：统一承载深浅色、8 预设强调色、两档密度与 ⌘⇧L 快捷键说明。 */
+/** 顶栏外观控制中心：统一承载深浅色、8 预设强调色 + 自定义 OKLCH 颜色、两档密度与 ⌘⇧L 快捷键说明。 */
 function AppearanceMenu({
   open: controlledOpen,
   onOpenChange,
@@ -160,23 +162,55 @@ function AppearanceMenu({
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
 }) {
-  const { choice, resolved, setChoice, accent, setAccent, density, setDensity, resetAppearance } = useTheme();
+  const {
+    choice,
+    resolved,
+    setChoice,
+    accent,
+    setAccent,
+    customAccentHex,
+    setCustomAccentHex,
+    density,
+    setDensity,
+    resetAppearance,
+  } = useTheme();
   const [internalOpen, setInternalOpen] = useState(false);
+  const [hexDraft, setHexDraft] = useState(customAccentHex);
   const open = controlledOpen ?? internalOpen;
   const setOpen = (next: boolean) => {
     setInternalOpen(next);
     onOpenChange?.(next);
   };
 
+  useEffect(() => {
+    setHexDraft(customAccentHex);
+  }, [customAccentHex]);
+
   const ModeIcon = themeIconFor(choice);
   const choiceLabel = THEME_OPTIONS.find((o) => o.value === choice)?.label ?? "跟随系统";
-  const accentLabel = ACCENT_PRESETS.find((p) => p.id === accent)?.label ?? "系统蓝";
+  const accentLabel =
+    accent === "custom"
+      ? `自定义 ${customAccentHex}`
+      : (ACCENT_PRESETS.find((p) => p.id === accent)?.label ?? "系统蓝");
   const densityLabel = DENSITY_OPTIONS.find((d) => d.value === density)?.label ?? "舒适";
   const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable";
 
   const themeValues = THEME_OPTIONS.map((o) => o.value);
   const accentValues = ACCENT_PRESETS.map((p) => p.id);
   const densityValues = DENSITY_OPTIONS.map((d) => d.value);
+  const validDraftHex = normalizeHexColor(hexDraft);
+  const previewHex = validDraftHex ?? customAccentHex;
+
+  const applyCustomHex = () => {
+    if (!validDraftHex) return;
+    setCustomAccentHex(validDraftHex);
+    setHexDraft(validDraftHex);
+  };
+
+  const resetCustomHex = () => {
+    setHexDraft(DEFAULT_CUSTOM_ACCENT_HEX);
+    setAccent("blue");
+  };
 
   return (
     <Popover.Root open={open} onOpenChange={setOpen}>
@@ -286,7 +320,9 @@ function AppearanceMenu({
                       aria-label={`强调色：${preset.label}`}
                       data-testid={`appearance-accent-${preset.id}`}
                       onClick={() => setAccent(preset.id)}
-                      onKeyDown={(e) => handleRadioGroupKeyDown(e, accentValues, accent, setAccent)}
+                      onKeyDown={(e) =>
+                        handleRadioGroupKeyDown(e, accentValues, accent === "custom" ? "blue" : accent, setAccent)
+                      }
                       className="grid size-9 place-items-center rounded-lg transition-colors hover:bg-muted"
                     >
                       <span
@@ -304,6 +340,87 @@ function AppearanceMenu({
                     </button>
                   );
                 })}
+              </div>
+              {/* 自定义颜色行：原生取色器 + HEX 输入 + 应用/重置 */}
+              <div
+                className="mt-1 flex flex-col gap-1.5 rounded-lg border border-border/80 bg-muted/30 p-2"
+                data-testid="appearance-custom-accent-row"
+              >
+                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
+                  <label htmlFor="appearance-custom-hex" className="font-medium text-foreground">
+                    自定义颜色
+                  </label>
+                  <span>{accent === "custom" ? "已启用" : "OKLCH 自动校正对比度"}</span>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <label
+                    className={cn(
+                      "relative grid size-8 shrink-0 cursor-pointer place-items-center rounded-md border border-border bg-background transition-colors hover:bg-muted",
+                      accent === "custom" && "ring-2 ring-ring ring-offset-1 ring-offset-popover",
+                    )}
+                    title="打开系统取色器"
+                  >
+                    <span
+                      data-brand-registered="true"
+                      className="size-5 rounded-full border border-border/60"
+                      style={{ backgroundColor: previewHex }}
+                      aria-hidden="true"
+                    />
+                    <input
+                      type="color"
+                      aria-label="选择自定义强调色"
+                      data-testid="appearance-custom-color-picker"
+                      value={previewHex}
+                      onChange={(e) => {
+                        const next = normalizeHexColor(e.target.value);
+                        if (next) {
+                          setHexDraft(next);
+                          setCustomAccentHex(next);
+                        }
+                      }}
+                      className="absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                    />
+                  </label>
+                  <input
+                    id="appearance-custom-hex"
+                    type="text"
+                    inputMode="text"
+                    spellCheck={false}
+                    maxLength={7}
+                    value={hexDraft}
+                    onChange={(e) => setHexDraft(e.target.value.toUpperCase())}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        applyCustomHex();
+                      }
+                    }}
+                    placeholder="#RRGGBB"
+                    aria-label="自定义强调色 HEX 色值"
+                    data-testid="appearance-custom-hex-input"
+                    className="num h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring"
+                  />
+                  <button
+                    type="button"
+                    disabled={!validDraftHex}
+                    onClick={applyCustomHex}
+                    data-testid="appearance-custom-apply"
+                    className="inline-flex h-8 shrink-0 items-center justify-center rounded-md border border-border bg-background px-2 text-xs font-medium text-foreground transition-colors hover:bg-muted disabled:cursor-not-allowed disabled:opacity-50"
+                  >
+                    应用
+                  </button>
+                  {accent === "custom" && (
+                    <button
+                      type="button"
+                      onClick={resetCustomHex}
+                      aria-label="重置自定义强调色为系统蓝"
+                      data-testid="appearance-custom-reset"
+                      className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+                    >
+                      <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  )}
+                </div>
               </div>
             </div>
 
@@ -763,7 +880,7 @@ export default function App() {
       {/* 矮视口（横屏手机 844×390、很矮的窗口，高 ≤ 640px）里侧栏内容（约 577px）比视口高：只在这时变成可滚动容器，
           能滚到底部导航与状态。常规桌面高度不加 overflow，免得滚动容器改变合成层、扰动 1440/1100 的像素。 */}
       <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
-        <div className="mb-5 flex items-center gap-2 px-2">
+        <div className="app-titlebar-drag mb-5 flex items-center gap-2 px-2">
           <YunshuMark size="sm" />
           <span className="font-semibold">云枢</span>
         </div>
@@ -847,7 +964,7 @@ export default function App() {
             桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
         <header
           className={cn(
-            "yunshu-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-20 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            "yunshu-topbar app-titlebar-drag sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-20 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
             scrolled && "ys-topbar-scrolled",
           )}
         >
@@ -864,7 +981,7 @@ export default function App() {
             <h1 className="truncate text-base leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
             <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
           </div>
-          <div className="ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
+          <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
             <DemoDataBanner />
             <PrivacyToggleButton />
             <SearchTriggerButton onClick={() => setSearchOpen(true)} />
