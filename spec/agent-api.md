@@ -88,6 +88,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - backup create|list|verify|restore
 - backups list (alias) | verify (alias) | restore (alias)
 - conflicts list、accept <conflict-id> --confirm <token> --expected-revision <revision>
+- serve [--addr 0.0.0.0:8787] [--hub-dir <dir>] [--json]
 - today
 - version
 
