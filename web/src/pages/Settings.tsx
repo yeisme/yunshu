@@ -9,6 +9,7 @@ import {
   FileDown,
   Palette,
   RefreshCw,
+  Shield,
   SlidersHorizontal,
   Tags,
   Wallet,
@@ -34,6 +35,7 @@ import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
+import { AgentAccessSection } from "@/components/yunshu/settings/AgentAccessSection";
 import {
   AppearanceSection,
   PolicySection,
@@ -52,7 +54,7 @@ type SettingsTab = "general" | "data" | "advanced";
 const SETTINGS_TABS: readonly { id: SettingsTab; label: string; hint: string }[] = [
   { id: "general", label: "常用", hint: "云端同步账号、外观与数据来源" },
   { id: "data", label: "数据", hint: "演示模式、账本导出、本地快照备份与恢复" },
-  { id: "advanced", label: "高级", hint: "归类规则、口径六条与确认历史" },
+  { id: "advanced", label: "高级", hint: "Agent 授权与密钥安全、归类规则、口径六条与确认历史" },
 ] as const;
 
 const SOURCE_GROUPS = {
@@ -211,6 +213,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
       ];
     }
     return [
+      { id: "settings-agent-auth-anchor", label: "Agent 授权", icon: Shield },
       { id: "settings-rules", label: "归类规则", icon: Tags },
       { id: "settings-policy-anchor", label: "口径六条", icon: SlidersHorizontal },
       { id: "settings-history", label: "确认历史", icon: Database },
@@ -834,6 +837,11 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
           </p>
 
           <div className="divide-y divide-border border-t border-border">
+            {/* 高级 · 0：Agent 授权与密钥安全控制台 */}
+            <div id="settings-agent-auth-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+              <AgentAccessSection onAnnounce={setLiveAnnouncement} />
+            </div>
+
             {/* 高级 · 1：归类规则与覆盖（默认折叠） */}
             <section id="settings-rules" className="scroll-mt-28 py-2 max-md:scroll-mt-24" data-testid="advanced-rules-section">
               <h2 className="m-0">
