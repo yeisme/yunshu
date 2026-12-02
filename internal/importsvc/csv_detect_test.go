@@ -1,10 +1,14 @@
 package importsvc
 
 import (
+	"path/filepath"
 	"strings"
 	"testing"
 
+	_ "modernc.org/sqlite"
+
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 )
 
 func TestDetectCSVFormatWeChatAlipayCMB(t *testing.T) {
@@ -188,4 +192,110 @@ func TestDetectPairSuggestions(t *testing.T) {
 	if pairs[0].Kind != "internal_transfer" || pairs[1].Kind != "refund_pair" {
 		t.Fatalf("unexpected pair kinds: %+v", pairs)
 	}
+}
+
+func TestDetectCSVFormatInternationalTemplatesAndMultiCurrencyPreview(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "yunshu.db")
+	s, err := store.OpenStore(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = s.Close() })
+
+	t.Run("apple_card", func(t *testing.T) {
+		raw := "\ufeffTransaction Date,Clearing Date,Description,Merchant,Category,Type,Amount (USD)\n" +
+			"11/28/2026,11/29/2026,APPLE STORE #R001,Apple,Shopping,Purchase,99.00\n" +
+			"11/27/2026,11/28/2026,REFUND APPLE,Apple,Shopping,Credit,-15.00\n" +
+			"11/26/2026,11/27/2026,ACH DEPOSIT INTERNET TRANSFER,Apple Card,Payment,Payment,-500.00\n"
+		det := DetectCSVFormat(raw)
+		if det.Template != "apple_card" || det.Label != "Apple Card 账单 CSV" {
+			t.Fatalf("apple_card detect mismatch: %+v", det)
+		}
+		if det.SuggestedMapping.Currency != "Currency" || det.SuggestedMapping.Amount != "Amount (USD)" || det.SuggestedMapping.Direction != "Type" {
+			t.Fatalf("apple_card mapping mismatch: %+v", det.SuggestedMapping)
+		}
+		imp := NewImporter(s)
+		imp.ConfigureMapping(det.SuggestedMapping)
+		p, err := imp.PreviewCSV(det.CleanedCSV)
+		if err != nil {
+			t.Fatalf("apple_card PreviewCSV: %v", err)
+		}
+		if len(p.Drafts) != 3 || len(p.Failures) != 0 {
+			t.Fatalf("apple_card drafts=%d failures=%+v", len(p.Drafts), p.Failures)
+		}
+		if p.Drafts[0].Entry.Currency != "USD" || p.Drafts[0].Entry.AmountMinor != 9900 || p.Drafts[0].Entry.Direction != "expense" {
+			t.Fatalf("apple_card row0 mismatch: %+v", p.Drafts[0].Entry)
+		}
+		if p.Drafts[1].Entry.Currency != "USD" || p.Drafts[1].Entry.AmountMinor != 1500 || p.Drafts[1].Entry.Direction != "refund" {
+			t.Fatalf("apple_card row1 mismatch: %+v", p.Drafts[1].Entry)
+		}
+		if p.Drafts[2].Entry.Currency != "USD" || p.Drafts[2].Entry.AmountMinor != 50000 || p.Drafts[2].Entry.Direction != "transfer" {
+			t.Fatalf("apple_card row2 mismatch: %+v", p.Drafts[2].Entry)
+		}
+	})
+
+	t.Run("wise", func(t *testing.T) {
+		raw := "TransferWise ID,Date,Amount,Currency,Description,Payment Reference,Merchant\n" +
+			"TRANSFER-101,28-11-2026,-12.50,EUR,Blue Bottle Berlin,,Blue Bottle\n" +
+			"TRANSFER-102,2026-11-27,+100.00,GBP,Client Retainer,INV-2026,\n"
+		det := DetectCSVFormat(raw)
+		if det.Template != "wise" || det.Label != "Wise 多币种账单 CSV" {
+			t.Fatalf("wise detect mismatch: %+v", det)
+		}
+		if det.SuggestedMapping.Currency != "Currency" || det.SuggestedMapping.ExternalRef != "TransferWise ID" {
+			t.Fatalf("wise mapping mismatch: %+v", det.SuggestedMapping)
+		}
+		imp := NewImporter(s)
+		imp.ConfigureMapping(det.SuggestedMapping)
+		p, err := imp.PreviewCSV(det.CleanedCSV)
+		if err != nil {
+			t.Fatalf("wise PreviewCSV: %v", err)
+		}
+		if len(p.Drafts) != 2 || len(p.Failures) != 0 {
+			t.Fatalf("wise drafts=%d failures=%+v", len(p.Drafts), p.Failures)
+		}
+		if p.Drafts[0].Entry.Currency != "EUR" || p.Drafts[0].Entry.AmountMinor != 1250 {
+			t.Fatalf("wise row0 mismatch: %+v", p.Drafts[0].Entry)
+		}
+		if p.Drafts[1].Entry.Currency != "GBP" || p.Drafts[1].Entry.AmountMinor != 10000 || *p.Drafts[1].Entry.MerchantName != "Client Retainer" {
+			t.Fatalf("wise row1 mismatch: %+v", p.Drafts[1].Entry)
+		}
+	})
+
+	t.Run("stripe", func(t *testing.T) {
+		raw := "id,Type,Created (UTC),Amount,Fee,Net,Currency,Description\n" +
+			"txn_001,charge,2026-11-28 14:30,49.00,1.72,47.28,usd,Pro Plan Monthly\n" +
+			"txn_002,payout,2026-11-29 08:00,200.00,0.00,200.00,eur,\n"
+		det := DetectCSVFormat(raw)
+		if det.Template != "stripe" || det.Label != "Stripe 收支明细 CSV" {
+			t.Fatalf("stripe detect mismatch: %+v", det)
+		}
+		if det.SuggestedMapping.Date != "Created (UTC)" || det.SuggestedMapping.ExternalRef != "id" {
+			t.Fatalf("stripe mapping mismatch: %+v", det.SuggestedMapping)
+		}
+		imp := NewImporter(s)
+		imp.ConfigureMapping(det.SuggestedMapping)
+		p, err := imp.PreviewCSV(det.CleanedCSV)
+		if err != nil {
+			t.Fatalf("stripe PreviewCSV: %v", err)
+		}
+		if len(p.Drafts) != 2 || len(p.Failures) != 0 {
+			t.Fatalf("stripe drafts=%d failures=%+v", len(p.Drafts), p.Failures)
+		}
+		if p.Drafts[0].Entry.Currency != "USD" || p.Drafts[0].Entry.AmountMinor != 4900 || p.Drafts[0].Entry.Direction != "income" {
+			t.Fatalf("stripe row0 mismatch: %+v", p.Drafts[0].Entry)
+		}
+		if p.Drafts[1].Entry.Currency != "EUR" || p.Drafts[1].Entry.AmountMinor != 20000 || p.Drafts[1].Entry.Direction != "transfer" {
+			t.Fatalf("stripe row1 mismatch: %+v", p.Drafts[1].Entry)
+		}
+	})
+
+	t.Run("wechat 2025/2026 fullwidth parens header alias", func(t *testing.T) {
+		raw := "微信支付账单明细\n交易时间,交易类型,交易对方,商品,收/支,金额（元）,支付方式,当前状态,交易单号\n" +
+			"2026-11-28 12:00:00,商户消费,瑞幸咖啡,拿铁,支出,19.00,零钱,支付成功,wx_fw_001\n"
+		det := DetectCSVFormat(raw)
+		if det.Template != "wechat" || det.SuggestedMapping.Amount != "金额(元)" {
+			t.Fatalf("wechat fullwidth alias mismatch: %+v", det)
+		}
+	})
 }

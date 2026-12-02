@@ -118,6 +118,7 @@ export interface DroppedCsvPayload {
   fileName: string;
   fileSize: number;
   content: string;
+  spreadsheetBase64?: string;
 }
 
 let pendingDroppedCsv: DroppedCsvPayload | null = null;

@@ -83,7 +83,8 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 			backupArgs = append([]string{group}, backupArgs...)
 		}
 		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, opts.Stdout, opts.Stderr)
-	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx":
+	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx",
+		"settlement", "balance", "goals", "shock", "attachments", "archive":
 		r := &completeRunner{stdout: opts.Stdout, stderr: opts.Stderr, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
 		if r.stdout == nil {
 			r.stdout = os.Stdout
@@ -127,6 +128,12 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   investment positions|reconcile
   report daily-check|monthly-review|subscriptions|anomalies|export
   fx list|record
+  settlement list|pending|claim|draft|confirm
+  balance snapshot|assets|liabilities|health
+  goals list|simulate|coordinate|baseline
+  shock preview
+  attachments list|add|inspect
+  archive candidates|export|purge|restore
   audit list|show|verify|diagnostics
   backup create|list|verify|restore
   conflicts list|accept <conflict-id> --confirm <token> --expected-revision <revision>
@@ -249,33 +256,80 @@ func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
 		return r.cmdConflicts(ctx, args[1:])
 	case "fx":
 		return r.cmdFX(ctx, args[1:])
+	case "settlement":
+		return r.cmdSettlement(ctx, args[1:])
+	case "balance":
+		return r.cmdBalance(ctx, args[1:])
+	case "goals":
+		return r.cmdGoals(ctx, args[1:])
+	case "shock":
+		return r.cmdShock(ctx, args[1:])
+	case "attachments":
+		return r.cmdAttachments(ctx, args[1:])
+	case "archive":
+		return r.cmdArchive(ctx, args[1:])
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知命令"))
 	}
 }
 
+func (r *completeRunner) openWithStore() (*app.App, *store.Store, func() error, error) {
+	p := r.dbPath
+	if p == "" {
+		var err error
+		p, err = cli.DefaultDBPath()
+		if err != nil {
+			return nil, nil, nil, err
+		}
+	}
+	st, err := store.OpenStore(p)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	cfg := r.config
+	if cfg.DefaultCurrency == "" {
+		cfg.DefaultCurrency = "CNY"
+	}
+	if cfg.DefaultEntrypoint == "" {
+		cfg.DefaultEntrypoint = "cli"
+	}
+	if cfg.DefaultActorType == "" {
+		cfg.DefaultActorType = "user"
+	}
+	if cfg.DefaultActorID == "" {
+		cfg.DefaultActorID = "cli-user"
+	}
+	a := app.New(st, app.WithClock(r.clock), app.WithConfig(cfg), app.WithLogger(obs.Default().Logger("cli")))
+	return a, st, st.Close, nil
+}
+
 func (r *completeRunner) usage(group string) {
-	if group == "subscription" {
+	switch group {
+	case "subscription":
 		fmt.Fprintln(r.stdout, "用法: yunshu subscription list|inspect <id>|change <id> --operation <op> --dry-run|confirm-change <draft-id> --confirm <token>")
-		return
-	}
-	if group == "anomaly" {
+	case "anomaly":
 		fmt.Fprintln(r.stdout, "用法: yunshu anomaly list|show <id>|triage <id> --disposition <op> --dry-run|confirm <draft-id> --confirm <token>")
-		return
-	}
-	if group == "amortization" {
+	case "amortization":
 		fmt.Fprintln(r.stdout, "用法: yunshu amortization preview <entry-id> --from <date> --to <date>|apply <preview-hash> --dry-run")
-		return
-	}
-	if group == "investment" {
+	case "investment":
 		fmt.Fprintln(r.stdout, "用法: yunshu investment positions [--as-of]|reconcile <statement> --dry-run")
-		return
-	}
-	if group == "fx" {
+	case "fx":
 		fmt.Fprintln(r.stdout, "用法: yunshu fx list [--base USD] [--quote CNY]|record --base <cur> --quote <cur> --rate-num <n> --rate-den <d> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]")
-		return
+	case "settlement":
+		fmt.Fprintln(r.stdout, "用法: yunshu settlement list|pending|claim [<id> | --title <t> --dry-run --yes]|draft --claim-id <id> --entry-id <id> --settled-minor <minor> [--dry-run] [--yes]|confirm <draft-id> --confirm <token>")
+	case "balance":
+		fmt.Fprintln(r.stdout, "用法: yunshu balance snapshot|assets|liabilities|health")
+	case "goals":
+		fmt.Fprintln(r.stdout, "用法: yunshu goals list [--status S]|simulate <goal-id> [--pace-minor N] [--annual-rate F]|coordinate [--income-minor N] [--outflow-minor N]|baseline [get|set --income-minor N --yes|clear --yes]")
+	case "shock":
+		fmt.Fprintln(r.stdout, "用法: yunshu shock preview [--income-stop-months N] [--one-off-minor N] [--fixed-cost-pct N] [--cut cat]")
+	case "attachments":
+		fmt.Fprintln(r.stdout, "用法: yunshu attachments list --entity-type <type> --entity-id <id>|add --entity-type <type> --entity-id <id> --role <role> --file <path> [--dry-run] [--yes]|inspect <link-id> [--thumb]")
+	case "archive":
+		fmt.Fprintln(r.stdout, "用法: yunshu archive candidates [--dir <dir>]|export [--dir <dir>] [--dry-run]|purge [--dir <dir>] [--keep N] [--dry-run] [--yes]|restore --file <archive.ysarchive.zip> --yes")
+	default:
+		fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
 	}
-	fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
 }
 
 func (r *completeRunner) fail(err error) int {

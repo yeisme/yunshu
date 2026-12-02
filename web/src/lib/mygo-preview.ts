@@ -37,7 +37,6 @@ import type {
   CashflowEvent,
   CoordinateInput,
   CreateVentureInput,
-  CSVDetectionResult,
   DiagnosticsStatus,
   EntityMemo,
   EntityMemoUpsertRequest,
@@ -74,6 +73,7 @@ import type {
   PendingQueue,
   PersonalBrief,
   QuickCaptureDraft,
+  ReceiptOCRResult,
   ReimbursementBasisQuery,
   ReimbursementClaimCreateRequest,
   ReimbursementClaimSnapshot,
@@ -105,6 +105,7 @@ import type {
 import { previewCoordinateEnvelope } from "./coordinate-preview";
 import { previewShockEnvelope } from "./shock-preview";
 import { computeEffectiveRational, convertMinorBigInt, isValidFxCurrency } from "./fx";
+import { detectCsvTemplateLocal } from "./import-preview";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
 import syncConflictsPreview from "./sync-conflicts-preview.json";
@@ -1484,138 +1485,36 @@ export async function installPreviewRuntime(): Promise<void> {
       };
       return brief;
     },
-    "Importer.DetectCSV": ([rawContent]) => {
-      const text = String(rawContent ?? "").replace(/^\uFEFF/, "");
-      const lines = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n").split("\n");
-      const emptyMap = {
-        date: "",
-        amount: "",
-        merchant: "",
-        note: "",
+    "Importer.DetectCSV": ([rawContent]) => detectCsvTemplateLocal(String(rawContent ?? "")),
+    "Importer.DetectBase64Spreadsheet": ([rawName, rawBase64]) => {
+      const name = String(rawName ?? "").trim();
+      const b64 = String(rawBase64 ?? "").trim();
+      if (!b64) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: base64 数据不能为空");
+      }
+      throw new Error(
+        `YUNSHU_UNSUPPORTED: 浏览器预览模式暂不可解析原生 .xlsx 表格${name ? `（${name}）` : ""}，请在 macOS 桌面端「云枢.app」使用离线 Excel 导入，或先导出为 .csv。`,
+      );
+    },
+    "Importer.ParseXLSXToCSVBase64": () => {
+      throw new Error(
+        "YUNSHU_UNSUPPORTED: 浏览器预览模式暂不可解析原生 .xlsx 工作簿，请在 macOS 桌面端「云枢.app」中使用，或先导出为 .csv。",
+      );
+    },
+    "Importer.RecognizeReceiptBase64": () => {
+      const res: ReceiptOCRResult = {
+        supported: false,
+        engine: "unsupported",
+        raw_text: "",
+        lines: [],
+        amount_minor: null,
         currency: "",
-        direction: "",
-        status: "",
-        account: "",
-        external_ref: "",
-      };
-      let headerIdx = -1;
-      let template = "generic";
-      let label = "通用 CSV 账单";
-      let confidence = 0.4;
-      let preambleHint = "";
-      for (let i = 0; i < Math.min(lines.length, 40); i++) {
-        const line = (lines[i] ?? "").trim();
-        if (!line) continue;
-        const lower = line.normalize("NFKC").toLowerCase();
-        if (!preambleHint) {
-          if (lower.includes("中国工商银行") || lower.includes("工商银行") || lower.includes("icbc")) preambleHint = "icbc";
-          else if (lower.includes("中国建设银行") || lower.includes("建设银行") || lower.includes("龙卡") || lower.includes("ccb")) preambleHint = "ccb";
-          else if (lower.includes("招商银行") || lower.includes("一卡通") || lower.includes("cmb")) preambleHint = "cmb";
-          else if (lower.includes("中国银行") || lower.includes("长城信用卡") || /\bboc\b/.test(lower)) preambleHint = "boc";
-        }
-        const cols = line.split(",").map((c) => c.normalize("NFKC").trim().replace(/^"|"$/g, ""));
-        if (cols.length < 3) continue;
-        const hasDate = cols.some((c) => ["交易日期", "交易时间", "记账日期", "记账日", "交易日"].some((k) => c.includes(k)));
-        const hasAmt = cols.some((c) => !c.includes("余额") && (c.includes("金额") || c.includes("支出") || c.includes("收入")));
-        const hasDesc = cols.some((c) => ["摘要", "交易对方", "对方户名", "对方账户", "对方账号", "交易场所", "交易描述", "商户"].some((k) => c.includes(k)));
-        if (line.includes("交易时间") && line.includes("交易对方") && (line.includes("金额(元)") || line.includes("支付方式"))) {
-          headerIdx = i;
-          template = "wechat";
-          label = "微信支付账单";
-          confidence = 0.98;
-          break;
-        }
-        if (line.includes("交易时间") && line.includes("交易分类") && line.includes("交易对方")) {
-          headerIdx = i;
-          template = "alipay";
-          label = "支付宝交易流水";
-          confidence = 0.98;
-          break;
-        }
-        if (hasDate && (
-          (cols.some((c) => c.includes("交易场所")) && cols.some((c) => c.includes("摘要"))) ||
-          (cols.some((c) => c.includes("交易金额(收入)") || c.includes("记账金额(收入)")) && cols.some((c) => c.includes("交易金额(支出)") || c.includes("记账金额(支出)"))) ||
-          (preambleHint === "icbc" && hasAmt && hasDesc)
-        )) {
-          headerIdx = i;
-          template = "icbc";
-          label = "中国工商银行账单";
-          confidence = 0.96;
-          break;
-        }
-        if (hasDate && (
-          cols.some((c) => c.includes("交易地点/附言") || c.includes("对方账号与户名")) ||
-          (cols.includes("币别") && cols.includes("钞汇") && hasAmt) ||
-          (preambleHint === "ccb" && hasAmt && hasDesc)
-        )) {
-          headerIdx = i;
-          template = "ccb";
-          label = "中国建设银行账单";
-          confidence = 0.96;
-          break;
-        }
-        if (hasDate && (
-          cols.some((c) => c.includes("业务摘要") || c.includes("对方账户名称") || c.includes("交易渠道/场所")) ||
-          (cols.includes("收入金额") && cols.includes("支出金额") && cols.includes("余额")) ||
-          (preambleHint === "boc" && hasAmt && hasDesc)
-        )) {
-          headerIdx = i;
-          template = "boc";
-          label = "中国银行账单";
-          confidence = 0.96;
-          break;
-        }
-        if (((line.includes("记账日期") || line.includes("交易日") || line.includes("记账日")) && (line.includes("交易摘要") || line.includes("交易描述"))) || (preambleHint === "cmb" && hasDate && hasAmt && hasDesc)) {
-          headerIdx = i;
-          template = "cmb";
-          label = "招商银行账单";
-          confidence = 0.95;
-          break;
-        }
-      }
-      if (headerIdx < 0) {
-        headerIdx = lines.findIndex((l) => l.trim().includes(","));
-        if (headerIdx < 0) headerIdx = 0;
-      }
-      const headerLine = lines[headerIdx] ?? "";
-      const cols = headerLine.split(",").map((c) => c.normalize("NFKC").trim().replace(/^"|"$/g, ""));
-      const usedCols = new Set<string>();
-      const pick = (exclude: string[], ...aliases: string[]) => {
-        for (const a of aliases) {
-          const exact = cols.find((c) => c && !usedCols.has(c) && !exclude.some((ex) => c.includes(ex)) && c.toLowerCase() === a.toLowerCase());
-          if (exact) {
-            usedCols.add(exact);
-            return exact;
-          }
-          const partial = cols.find((c) => c && !usedCols.has(c) && !exclude.some((ex) => c.includes(ex)) && c.toLowerCase().includes(a.toLowerCase()));
-          if (partial) {
-            usedCols.add(partial);
-            return partial;
-          }
-        }
-        return "";
-      };
-      const suggested_mapping = {
-        ...emptyMap,
-        date: pick([], "交易日期", "交易时间", "交易日", "记账日期", "记账日", "日期", "date", "时间"),
-        amount: pick(["余额", "收入"], "金额(元)", "人民币金额", "交易金额(支出)", "记账金额(支出)", "交易金额", "记账金额", "支出金额", "金额", "amount", "支出"),
-        merchant: pick(["卡号", "余额"], "交易对方", "对方账户名称", "对方账号与户名", "对方户名", "商户名称", "商户", "merchant", "交易描述", "交易场所", "交易摘要", "业务摘要", "摘要"),
-        direction: pick([], "收/支", "借/贷", "方向", "direction", "交易类型"),
-        currency: pick([], "交易币种", "记账币种", "币种", "币别", "currency"),
-        account: pick(["余额", "对方"], "支付方式", "收/付款方式", "卡号末四位", "卡号后四位", "交易卡号", "账户", "卡号", "account"),
-        external_ref: pick([], "交易单号", "交易订单号", "交易流水号", "流水号", "external_ref"),
-        status: pick([], "当前状态", "交易状态", "状态", "status"),
-        note: pick([], "商品说明", "商品", "交易地点/附言", "附言", "备注", "说明", "交易渠道/场所", "交易场所", "交易摘要", "业务摘要", "摘要", "note"),
-      };
-      const cleaned_csv = lines.slice(headerIdx).join("\n");
-      const res: CSVDetectionResult = {
-        template,
-        label,
-        confidence,
-        header_row_index: headerIdx,
-        skipped_lines: headerIdx,
-        suggested_mapping,
-        cleaned_csv,
+        merchant_name: "",
+        occurred_date: "",
+        confidence: 0,
+        warnings: [
+          "浏览器预览模式暂不可调用本机 Apple Vision OCR，请在 macOS 桌面端「云枢.app」使用离线票据识别。",
+        ],
       };
       return res;
     },

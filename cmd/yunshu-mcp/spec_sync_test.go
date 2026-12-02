@@ -46,13 +46,16 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 	if _, ok := got["yunshu.backup.restore"]; ok {
 		t.Fatal("backup.restore must remain CLI-only")
 	}
+	if _, ok := got["yunshu.archive.restore"]; ok {
+		t.Fatal("archive.restore must remain CLI-only")
+	}
 
 	var names []string
 	for name := range got {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	if len(names) != 21 {
-		t.Fatalf("expected 21 MCP tools after surface extension, got %d (%v)", len(names), names)
+	if len(names) != 33 {
+		t.Fatalf("expected 33 MCP tools after v0.6 parity extension, got %d (%v)", len(names), names)
 	}
 }

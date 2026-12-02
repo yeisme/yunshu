@@ -56,21 +56,12 @@ func (Planner) ForecastCashflow(horizonDays int) model.Envelope[planning.Cashflo
 
 // PreviewShockRunway is read-only and follows the selected workspace dataset.
 func (Planner) PreviewShockRunway(in planning.ShockInput) (planning.ShockResult, error) {
-	return shockPlanningService().ShockRunway(in)
+	logCall("Planner.PreviewShockRunway")
+	return shared.ShockRunway(planningService, in)
 }
 
 func (envelopePlanner) PreviewShockRunway(in planning.ShockInput) model.Envelope[planning.ShockResult] {
-	return shockPlanningService().ShockRunwayEnvelope(in)
-}
-
-func shockPlanningService() *planning.Service {
-	mu.RLock()
-	key, clock := current, realClock
-	mu.RUnlock()
-	if key == "real" {
-		return planning.ForLiveShock(clock())
-	}
-	return planningService
+	return shared.ShockRunwayEnvelope(planningService, in)
 }
 
 // Snapshot returns the active dataset's balance sheet (demo vector or real SQLite + FX).

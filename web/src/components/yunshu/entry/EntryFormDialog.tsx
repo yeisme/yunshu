@@ -24,16 +24,19 @@ import {
   ReceiptText,
   RefreshCw,
   RotateCcw,
+  ScanText,
   ShieldAlert,
   X,
   type LucideIcon,
 } from "lucide-react";
 import {
   FX,
+  Importer,
   type AttachmentItem,
   type EntryRow,
   type EntrySettlementInput,
   type FXDateRateResult,
+  type ReceiptOCRResult,
   type WriteRequest,
   type WriteResult,
 } from "@/mygo";
@@ -89,6 +92,7 @@ import {
   listEntityEvidence,
   memoToDraft,
   normalizeEntityMemoInput,
+  normalizeMimeType,
   upsertEntityMemo,
   validateEvidenceFile,
   type EntityMemoDraft,
@@ -241,6 +245,147 @@ function offsetYmd(baseYmd: string, deltaDays: number): string {
   return `${yy}-${mm}-${dd}`;
 }
 
+export interface ReceiptOcrFormState {
+  amountInput: string;
+  currency: string;
+  currencyManualOverride: boolean;
+  merchant: string;
+  businessDate: string;
+  dateManuallyEdited: boolean;
+  defaultUntouchedDate: string;
+}
+
+export type ReceiptOcrFieldLabel = "币种" | "金额" | "商户" | "日期";
+
+export interface ReceiptOcrPrefillPatch {
+  nextCurrency?: string;
+  nextAmountInput?: string;
+  nextMerchant?: string;
+  nextBusinessDate?: string;
+  filledFields: ReceiptOcrFieldLabel[];
+  skippedFields: ReceiptOcrFieldLabel[];
+}
+
+/** 仅允许对 PNG / JPEG / WebP / HEIC 等图片凭证触发离线 OCR（跳过 PDF）。 */
+export function isOcrRecognizableImage(
+  item: Pick<QueuedEvidenceFile, "mimeType" | "file">,
+): boolean {
+  if (item.mimeType === "application/pdf") return false;
+  if (item.mimeType.startsWith("image/")) return true;
+  return /\.(png|jpe?g|webp|heic|heif)$/i.test(item.file.name || "");
+}
+
+/** 将本地凭证图片转换为 Data URL，供离线 Apple Vision OCR 使用（不出本机）。 */
+export async function receiptFileToDataUrl(file: File): Promise<string> {
+  const base64 = await fileToBase64(file);
+  const mime = normalizeMimeType(file.type, file.name) || file.type || "image/png";
+  return `data:${mime};base64,${base64}`;
+}
+
+/** 纯整数 BigInt 格式化收据识别到的最小单位金额（兼容 JPY 零小数与 CNY/USD 两位小数）。 */
+export function formatReceiptMinorForInput(amountMinor: number, currency = "CNY"): string {
+  if (!Number.isSafeInteger(amountMinor) || amountMinor <= 0) return "";
+  const upper = currency.trim().toUpperCase() || "CNY";
+  const exp = currencyExponent(upper) ?? 2;
+  const bi = BigInt(amountMinor);
+  if (exp === 0) {
+    return bi.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+  const base = 10n ** BigInt(exp);
+  const intPart = bi / base;
+  const fracPart = (bi % base).toString().padStart(exp, "0");
+  const intFormatted = intPart.toString().replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  return `${intFormatted}.${fracPart}`;
+}
+
+/**
+ * 严格「仅填空白」预填规则：
+ * - 绝不覆盖用户已输入或手动修改的金额、币种、商户、业务日期
+ * - 绝不自动提交或跳过待确认队列
+ */
+export function applyReceiptOcrBlankOnly(
+  current: ReceiptOcrFormState,
+  ocr: ReceiptOCRResult,
+): ReceiptOcrPrefillPatch {
+  const filledFields: ReceiptOcrFieldLabel[] = [];
+  const skippedFields: ReceiptOcrFieldLabel[] = [];
+  if (!ocr.supported) {
+    return { filledFields, skippedFields };
+  }
+
+  let nextCurrency: string | undefined;
+  const ocrCur = (ocr.currency ?? "").trim().toUpperCase();
+  const isSupportedCur =
+    ocrCur !== "" && ENTRY_CURRENCY_OPTIONS.some((opt) => opt.code === ocrCur);
+  if (isSupportedCur) {
+    if (!current.currencyManualOverride) {
+      if (ocrCur !== current.currency) {
+        nextCurrency = ocrCur;
+        filledFields.push("币种");
+      }
+    } else if (ocrCur !== current.currency) {
+      skippedFields.push("币种");
+    }
+  }
+
+  let nextAmountInput: string | undefined;
+  if (
+    ocr.amount_minor != null &&
+    Number.isSafeInteger(ocr.amount_minor) &&
+    ocr.amount_minor > 0
+  ) {
+    if (!current.amountInput.trim()) {
+      const amountCurrency = isSupportedCur ? ocrCur : (nextCurrency ?? current.currency);
+      const formatted = formatReceiptMinorForInput(ocr.amount_minor, amountCurrency);
+      if (formatted) {
+        nextAmountInput = formatted;
+        filledFields.push("金额");
+      }
+    } else {
+      skippedFields.push("金额");
+    }
+  }
+
+  let nextMerchant: string | undefined;
+  const ocrMerchant = (ocr.merchant_name ?? "").trim();
+  if (ocrMerchant) {
+    if (!current.merchant.trim()) {
+      nextMerchant = ocrMerchant;
+      filledFields.push("商户");
+    } else {
+      skippedFields.push("商户");
+    }
+  }
+
+  let nextBusinessDate: string | undefined;
+  const ocrDate = (ocr.occurred_date ?? "").trim();
+  if (ocrDate && isValidYmd(ocrDate)) {
+    const canFillDate =
+      !current.businessDate.trim() ||
+      !current.dateManuallyEdited ||
+      (current.defaultUntouchedDate !== "" &&
+        !current.dateManuallyEdited &&
+        current.businessDate === current.defaultUntouchedDate);
+    if (canFillDate) {
+      if (ocrDate !== current.businessDate) {
+        nextBusinessDate = ocrDate;
+        filledFields.push("日期");
+      }
+    } else if (ocrDate !== current.businessDate) {
+      skippedFields.push("日期");
+    }
+  }
+
+  return {
+    nextCurrency,
+    nextAmountInput,
+    nextMerchant,
+    nextBusinessDate,
+    filledFields,
+    skippedFields,
+  };
+}
+
 /**
  * 记一笔 / 编辑账目居中弹窗（严格遵循 LAYOUT-SYSTEM-V1：size="lg" 640px）。
  * - 纯整数分提交，零浮点运算
@@ -294,6 +439,7 @@ export function EntryFormDialog({
   const [amountInput, setAmountInput] = useState("");
   const [currency, setCurrency] = useState("CNY");
   const [currencyManualOverride, setCurrencyManualOverride] = useState(false);
+  const [dateManuallyEdited, setDateManuallyEdited] = useState(false);
   const [direction, setDirection] = useState<EntryDirection>("expense");
   const [businessDate, setBusinessDate] = useState(() => todayInShanghai());
   const [merchant, setMerchant] = useState("");
@@ -307,6 +453,17 @@ export function EntryFormDialog({
   const [evidenceAutoHighlight, setEvidenceAutoHighlight] = useState(false);
   const [initialEvidenceError, setInitialEvidenceError] = useState<string | null>(null);
   const [queuedFiles, setQueuedFiles] = useState<QueuedEvidenceFile[]>([]);
+  const [ocrAutoEnabled, setOcrAutoEnabled] = useState(true);
+  const [ocrDismissed, setOcrDismissed] = useState(false);
+  const [ocrBusy, setOcrBusy] = useState(false);
+  const [ocrResult, setOcrResult] = useState<ReceiptOCRResult | null>(null);
+  const [ocrError, setOcrError] = useState<string | null>(null);
+  const [ocrSummaryNote, setOcrSummaryNote] = useState("");
+  const defaultUntouchedDateRef = useRef<string>(todayYmd);
+  const ocrRequestSeqRef = useRef(0);
+  const ocrProcessedTempIdsRef = useRef<Set<string>>(new Set());
+  const isOpenRef = useRef(open);
+  isOpenRef.current = open;
   const [editAttachments, setEditAttachments] = useState<AttachmentItem[]>([]);
   const [memoDraft, setMemoDraft] = useState<EntityMemoDraft>(() => ({ ...EMPTY_MEMO_DRAFT, tags: [] }));
   const [memoBaseline, setMemoBaseline] = useState<EntityMemoDraft>(() => ({ ...EMPTY_MEMO_DRAFT, tags: [] }));
@@ -369,6 +526,131 @@ export function EntryFormDialog({
     });
   };
 
+  const resetOcrState = () => {
+    ocrRequestSeqRef.current += 1;
+    ocrProcessedTempIdsRef.current.clear();
+    setOcrBusy(false);
+    setOcrResult(null);
+    setOcrError(null);
+    setOcrSummaryNote("");
+    setOcrDismissed(false);
+  };
+
+  const latestOcrContextRef = useRef({
+    formState: {
+      amountInput,
+      currency,
+      currencyManualOverride,
+      merchant,
+      businessDate,
+      dateManuallyEdited,
+      defaultUntouchedDate: defaultUntouchedDateRef.current,
+    } satisfies ReceiptOcrFormState,
+    allAccounts,
+    resolvedAccountId: accountValue.trim(),
+    categoryManuallyPicked,
+    eligibleCategoriesCount: 0,
+    merchantCategoryMap,
+  });
+  latestOcrContextRef.current = {
+    formState: {
+      amountInput,
+      currency,
+      currencyManualOverride,
+      merchant,
+      businessDate,
+      dateManuallyEdited,
+      defaultUntouchedDate: defaultUntouchedDateRef.current,
+    },
+    allAccounts,
+    resolvedAccountId: accountValue.trim(),
+    categoryManuallyPicked,
+    eligibleCategoriesCount: activeCategories.filter((c) => categoryCompatibleWithDirection(c.kind, direction)).length,
+    merchantCategoryMap,
+  };
+
+  const runReceiptOcr = async (target: QueuedEvidenceFile) => {
+    if (isEdit || !isOcrRecognizableImage(target)) return;
+    ocrProcessedTempIdsRef.current.add(target.tempId);
+    const seq = ++ocrRequestSeqRef.current;
+    setOcrDismissed(false);
+    setOcrBusy(true);
+    setOcrError(null);
+    setOcrSummaryNote("");
+    try {
+      const dataUrl = await receiptFileToDataUrl(target.file);
+      const res = await Importer.recognizeReceiptBase64(dataUrl);
+      if (seq !== ocrRequestSeqRef.current || !isOpenRef.current) return;
+      setOcrResult(res);
+      if (!res.supported) {
+        setOcrSummaryNote("");
+        return;
+      }
+
+      const live = latestOcrContextRef.current;
+      const patch = applyReceiptOcrBlankOnly(live.formState, res);
+
+      if (patch.nextCurrency) {
+        setCurrency(patch.nextCurrency);
+        if (live.resolvedAccountId) {
+          const curAcct = live.allAccounts.find((a) => a.account_id === live.resolvedAccountId);
+          if (curAcct && curAcct.currency.toUpperCase() !== patch.nextCurrency) {
+            setAccountValue("");
+            setAccountSwitchHint(
+              `已自动切换为 ${patch.nextCurrency} 默认手工账户（原账户币种为 ${curAcct.currency}）`,
+            );
+          }
+        }
+      }
+      if (patch.nextAmountInput) {
+        setAmountInput(patch.nextAmountInput);
+        setFieldErrors((prev) => ({ ...prev, amount: undefined, general: undefined }));
+      }
+      if (patch.nextMerchant) {
+        setMerchant(patch.nextMerchant);
+        setFieldErrors((prev) => ({ ...prev, merchant: undefined, general: undefined }));
+        if (!live.categoryManuallyPicked && live.eligibleCategoriesCount > 0) {
+          const suggested = live.merchantCategoryMap.get(patch.nextMerchant);
+          if (suggested) {
+            setCategoryValue(suggested);
+            setCategoryAutoSuggested(true);
+          }
+        }
+      }
+      if (patch.nextBusinessDate) {
+        setBusinessDate(patch.nextBusinessDate);
+        setFieldErrors((prev) => ({ ...prev, businessDate: undefined, general: undefined }));
+      }
+      if (patch.filledFields.length > 0) {
+        resetIdempotency();
+      }
+
+      if (patch.filledFields.length > 0 && patch.skippedFields.length > 0) {
+        setOcrSummaryNote(
+          `已填入空白字段：${patch.filledFields.join("、")}（保留已填：${patch.skippedFields.join("、")}）`,
+        );
+      } else if (patch.filledFields.length > 0) {
+        setOcrSummaryNote(`已填入空白字段：${patch.filledFields.join("、")}`);
+      } else if (patch.skippedFields.length > 0) {
+        setOcrSummaryNote(`已有手工内容未覆盖（${patch.skippedFields.join("、")}）`);
+      } else {
+        setOcrSummaryNote("未提取到可填充的空白字段，可继续手动录入");
+      }
+    } catch (err) {
+      if (seq !== ocrRequestSeqRef.current || !isOpenRef.current) return;
+      setOcrResult(null);
+      setOcrError(
+        err instanceof Error && err.message
+          ? err.message.replace(/^YUNSHU_[A-Z_]+:\s*/, "")
+          : "本地识别失败，请手动核对录入",
+      );
+    } finally {
+      if (seq === ocrRequestSeqRef.current) {
+        setOcrBusy(false);
+      }
+    }
+  };
+
   const enqueueInitialFile = (file: File) => {
     if (consumedInitialFileRef.current === file) return;
     consumedInitialFileRef.current = file;
@@ -397,6 +679,7 @@ export function EntryFormDialog({
   useEffect(() => {
     if (!open && wasOpenRef.current) {
       clearQueuedFiles();
+      resetOcrState();
       setEvidenceAutoHighlight(false);
       setInitialEvidenceError(null);
       consumedInitialFileRef.current = null;
@@ -415,6 +698,7 @@ export function EntryFormDialog({
       setEvidenceAutoHighlight(false);
       setInitialEvidenceError(null);
       clearQueuedFiles();
+      resetOcrState();
       setEditAttachments([]);
       setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
       setMemoBaseline({ ...EMPTY_MEMO_DRAFT, tags: [] });
@@ -441,6 +725,8 @@ export function EntryFormDialog({
         setAmountInput(nextAmount);
         setCurrency(entryCur);
         setCurrencyManualOverride(true);
+        setDateManuallyEdited(true);
+        defaultUntouchedDateRef.current = "";
         setDirection(nextDir);
         setBusinessDate(nextDate);
         setMerchant(nextMerchant);
@@ -474,8 +760,8 @@ export function EntryFormDialog({
           settlementRateRefInput: "",
         });
       } else {
-        const prefillDate =
-          initialDate && isValidYmd(initialDate.trim()) ? initialDate.trim() : todayInShanghai();
+        const hasInitialDate = Boolean(initialDate && isValidYmd(initialDate.trim()));
+        const prefillDate = hasInitialDate ? initialDate!.trim() : todayInShanghai();
         const prefillMerchant = initialMerchant?.trim() ?? "";
         let prefillCat = UNCATEGORIZED_VALUE;
         let picked = false;
@@ -508,6 +794,8 @@ export function EntryFormDialog({
         setAmountInput("");
         setCurrency(initialCur);
         setCurrencyManualOverride(false);
+        setDateManuallyEdited(hasInitialDate);
+        defaultUntouchedDateRef.current = hasInitialDate ? "" : prefillDate;
         setDirection("expense");
         setBusinessDate(prefillDate);
         setMerchant(prefillMerchant);
@@ -589,6 +877,16 @@ export function EntryFormDialog({
       }, 40);
     }
   }, [open, mode, initialPastedFile, autoFocusEvidence, queuedFiles.length]);
+
+  // 新建模式下，新粘贴/附加的收据图片自动触发一次纯本地 Apple Vision 识别（可关闭自动识别）
+  useEffect(() => {
+    if (!open || isEdit || !ocrAutoEnabled || ocrDismissed) return;
+    const nextImage = queuedFiles.find(
+      (q) => isOcrRecognizableImage(q) && !ocrProcessedTempIdsRef.current.has(q.tempId),
+    );
+    if (!nextImage) return;
+    void runReceiptOcr(nextImage);
+  }, [open, isEdit, ocrAutoEnabled, ocrDismissed, queuedFiles]);
 
   // 编辑模式加载已有凭证与结构化备注
   useEffect(() => {
@@ -1161,6 +1459,9 @@ export function EntryFormDialog({
           setNote("");
           setSourceNote("");
           clearQueuedFiles();
+          resetOcrState();
+          setDateManuallyEdited(false);
+          defaultUntouchedDateRef.current = businessDate;
           setEvidenceAutoHighlight(false);
           setInitialEvidenceError(null);
           setMemoDraft({ ...EMPTY_MEMO_DRAFT, tags: [] });
@@ -1195,6 +1496,9 @@ export function EntryFormDialog({
           setTimeout(() => amountInputRef.current?.focus(), 20);
         } else {
           clearQueuedFiles();
+          resetOcrState();
+          setDateManuallyEdited(false);
+          defaultUntouchedDateRef.current = businessDate;
           setEvidenceAutoHighlight(false);
           setInitialEvidenceError(null);
           onClose();
@@ -1630,6 +1934,7 @@ export function EntryFormDialog({
                         disabled={busy}
                         onClick={() => {
                           setBusinessDate(todayYmd);
+                          setDateManuallyEdited(true);
                           resetIdempotency();
                           if (fieldErrors.businessDate) {
                             setFieldErrors((prev) => ({ ...prev, businessDate: undefined }));
@@ -1649,6 +1954,7 @@ export function EntryFormDialog({
                         disabled={busy}
                         onClick={() => {
                           setBusinessDate(yesterdayYmd);
+                          setDateManuallyEdited(true);
                           resetIdempotency();
                           if (fieldErrors.businessDate) {
                             setFieldErrors((prev) => ({ ...prev, businessDate: undefined }));
@@ -1679,6 +1985,7 @@ export function EntryFormDialog({
                   className={cn("num h-9 text-sm max-md:h-11", fieldErrors.businessDate && "border-negative")}
                   onChange={(e) => {
                     setBusinessDate(e.target.value);
+                    setDateManuallyEdited(true);
                     resetIdempotency();
                     if (fieldErrors.businessDate || fieldErrors.general) {
                       setFieldErrors((prev) => ({ ...prev, businessDate: undefined, general: undefined }));
@@ -2319,7 +2626,11 @@ export function EntryFormDialog({
                                   setQueuedFiles((prev) => {
                                     const target = prev.find((x) => x.tempId === q.tempId);
                                     if (target?.previewUrl) URL.revokeObjectURL(target.previewUrl);
-                                    return prev.filter((x) => x.tempId !== q.tempId);
+                                    const remaining = prev.filter((x) => x.tempId !== q.tempId);
+                                    if (!remaining.some(isOcrRecognizableImage)) {
+                                      resetOcrState();
+                                    }
+                                    return remaining;
                                   })
                                 }
                               >
@@ -2328,6 +2639,147 @@ export function EntryFormDialog({
                             </li>
                           ))}
                         </ul>
+                      )}
+
+                      {queuedFiles.some(isOcrRecognizableImage) && (
+                        <div
+                          data-testid="entry-ocr-panel"
+                          className="flex flex-col gap-2 rounded-lg border border-border bg-card p-2.5 text-xs"
+                        >
+                          <div className="flex flex-wrap items-center justify-between gap-2">
+                            <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground">
+                              <ScanText
+                                className={cn("size-3.5 shrink-0 text-info-text", ocrBusy && "animate-pulse")}
+                                aria-hidden="true"
+                              />
+                              <span>纯本地 Apple Vision 识别 · 仅填充空白字段</span>
+                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <Button
+                                type="button"
+                                size="xs"
+                                variant="ghost"
+                                disabled={busy}
+                                data-testid="entry-ocr-auto-toggle"
+                                onClick={() => setOcrAutoEnabled((v) => !v)}
+                                className="text-[11px] text-muted-foreground"
+                              >
+                                {ocrAutoEnabled ? "自动识别：开" : "自动识别：关"}
+                              </Button>
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                disabled={busy || ocrBusy}
+                                aria-busy={ocrBusy}
+                                data-testid="entry-ocr-run-btn"
+                                className="max-md:h-10"
+                                onClick={() => {
+                                  const images = queuedFiles.filter(isOcrRecognizableImage);
+                                  const latestImage = images[images.length - 1];
+                                  if (latestImage) void runReceiptOcr(latestImage);
+                                }}
+                              >
+                                <ScanText
+                                  className={cn("size-3.5", ocrBusy && "animate-pulse")}
+                                  aria-hidden="true"
+                                />
+                                <span>{ocrBusy ? "本地识别中…" : "本地 Vision 识别"}</span>
+                              </Button>
+                            </div>
+                          </div>
+
+                          <div aria-live="polite" aria-atomic="true">
+                            {ocrBusy && (
+                              <p
+                                data-testid="entry-ocr-banner"
+                                className="rounded-md border border-info/35 bg-info-bg px-2.5 py-1.5 text-xs text-info-text animate-pulse"
+                              >
+                                正在调用本机 Apple Vision 离线识别票据（不出本机），可继续手动填写上方字段…
+                              </p>
+                            )}
+
+                            {!ocrBusy && ocrError && !ocrDismissed && (
+                              <div
+                                role="status"
+                                data-testid="entry-ocr-banner"
+                                className="flex items-start justify-between gap-2 rounded-md border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-xs text-warning"
+                              >
+                                <span className="leading-relaxed">{ocrError}</span>
+                                <Button
+                                  type="button"
+                                  size="icon-xs"
+                                  variant="ghost"
+                                  aria-label="收起识别提示"
+                                  onClick={() => setOcrDismissed(true)}
+                                >
+                                  <X className="size-3" aria-hidden="true" />
+                                </Button>
+                              </div>
+                            )}
+
+                            {!ocrBusy && !ocrError && ocrResult && !ocrDismissed && (
+                              <div
+                                role="status"
+                                data-testid="entry-ocr-banner"
+                                className={cn(
+                                  "flex flex-col gap-1 rounded-md border px-2.5 py-2 text-xs",
+                                  ocrResult.supported
+                                    ? "border-border bg-muted/35 text-foreground"
+                                    : "border-warning/40 bg-warning-bg text-foreground",
+                                )}
+                              >
+                                <div className="flex items-start justify-between gap-2">
+                                  <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                                    {ocrResult.supported ? (
+                                      <>
+                                        <span className="num truncate font-medium text-foreground">
+                                          {[
+                                            ocrResult.merchant_name || null,
+                                            ocrResult.amount_minor != null && ocrResult.amount_minor > 0
+                                              ? formatCurrencyAmount(
+                                                  ocrResult.amount_minor,
+                                                  ocrResult.currency || currency,
+                                                  { symbol: true },
+                                                )
+                                              : null,
+                                            ocrResult.occurred_date || null,
+                                          ]
+                                            .filter(Boolean)
+                                            .join(" · ") || "已完成离线文本识别"}
+                                        </span>
+                                        {ocrSummaryNote && (
+                                          <span className="text-[11px] text-muted-foreground">
+                                            {ocrSummaryNote}
+                                          </span>
+                                        )}
+                                      </>
+                                    ) : (
+                                      <span className="leading-relaxed text-warning">
+                                        {ocrResult.warnings[0] ||
+                                          "当前环境暂不支持本机 Apple Vision OCR，请手动录入。"}
+                                      </span>
+                                    )}
+                                    {ocrResult.supported && ocrResult.warnings.length > 0 && (
+                                      <span className="text-[11px] text-warning">
+                                        {ocrResult.warnings.join("；")}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <Button
+                                    type="button"
+                                    size="icon-xs"
+                                    variant="ghost"
+                                    aria-label="收起识别结果"
+                                    onClick={() => setOcrDismissed(true)}
+                                  >
+                                    <X className="size-3" aria-hidden="true" />
+                                  </Button>
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </div>
                       )}
                     </>
                   )}

@@ -19,6 +19,14 @@ func (s *Service) livePlanner() (*planning.Service, error) {
 	return a.BuildLivePlanningService(context.Background())
 }
 
+func (s *Service) liveShockPlanner() (*planning.Service, error) {
+	a, err := s.ReadApp()
+	if err != nil {
+		return nil, err
+	}
+	return a.BuildLiveShockService(context.Background())
+}
+
 // GoalsScreen returns either the demo goals snapshot or the live SQLite-backed goals projection.
 func (s *Service) GoalsScreen(demoSvc *planning.Service) (planning.GoalsScreen, error) {
 	if s.rt.Dataset() != DatasetReal {
@@ -89,6 +97,30 @@ func (s *Service) CoordinateEnvelope(demoSvc *planning.Service, in planning.Coor
 		return ledger.ReadError[planning.CoordinateResult](s.now().In(model.Shanghai), "plan; dataset=real", "plan-coordinate-v1", err)
 	}
 	return svc.CoordinateEnvelope(in)
+}
+
+// ShockRunway runs read-only shock runway stress testing against the active dataset.
+func (s *Service) ShockRunway(demoSvc *planning.Service, in planning.ShockInput) (planning.ShockResult, error) {
+	if s.rt.Dataset() != DatasetReal {
+		return demoSvc.ShockRunway(in)
+	}
+	svc, err := s.liveShockPlanner()
+	if err != nil {
+		return planning.ShockResult{}, err
+	}
+	return svc.ShockRunway(in)
+}
+
+// ShockRunwayEnvelope wraps ShockRunway into the standard model.Envelope.
+func (s *Service) ShockRunwayEnvelope(demoSvc *planning.Service, in planning.ShockInput) model.Envelope[planning.ShockResult] {
+	if s.rt.Dataset() != DatasetReal {
+		return demoSvc.ShockRunwayEnvelope(in)
+	}
+	svc, err := s.liveShockPlanner()
+	if err != nil {
+		return ledger.ReadError[planning.ShockResult](s.now().In(model.Shanghai), "plan; dataset=real; currency=CNY", "plan-shock-v1", err)
+	}
+	return svc.ShockRunwayEnvelope(in)
 }
 
 // GetPlanningBaseline returns the persisted manual planning baseline (or empty baseline in demo mode).
