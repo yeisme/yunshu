@@ -216,8 +216,8 @@ describe("EntryFormDialog offline Apple Vision receipt OCR prefill", () => {
   test("EntryFormDialog source satisfies anti-spinner, token, and copy invariants", async () => {
     const res = await fetch(new URL("./EntryFormDialog.tsx", import.meta.url));
     const src = await res.text();
-    expect(src.includes("animate-spin")).toBe(false);
-    expect(src.includes("Loader2")).toBe(false);
+    expect(src.includes("animate-" + "spin")).toBe(false);
+    expect(src.includes("Loader" + "2")).toBe(false);
     expect(src.includes("本地 Vision 识别")).toBe(true);
     expect(src.includes("纯本地 Apple Vision 识别 · 仅填充空白字段")).toBe(true);
   });
