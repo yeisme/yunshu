@@ -1018,7 +1018,7 @@ export default function GoalsPage() {
                 <Section
                   title="每月需存 vs 现在速度"
                   icon={Coins}
-                  description="深条 = 按期达成每月要存（不假设收益），蓝条 = 现在的速度；下方合计对照每月可支配结余"
+                  description="深条为按期达成每月需存，蓝条为当前速度；下方合计对照每月可支配结余"
                   action={
                     <Button
                       size="sm"
@@ -1063,7 +1063,7 @@ export default function GoalsPage() {
                 <Section
                   title="到位日 vs 预计达成"
                   icon={CalendarRange}
-                  description="按现在速度推算的达成日，对照资金必须到位的那天；连线越长偏得越多"
+                  description="按当前速度推算的达成日，对照资金到位日；连线越长偏差越大"
                   action={
                     <Button
                       size="sm"
@@ -1149,7 +1149,7 @@ export default function GoalsPage() {
           <div className="flex items-center justify-between gap-2">
             <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
               <Archive className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              已归档目标（状态变更，记录保留）
+              已归档目标
             </h2>
             <span className="num text-xs text-muted-foreground">{archivedPersistedGoals.length} 项</span>
           </div>
@@ -1176,7 +1176,7 @@ export default function GoalsPage() {
       )}
 
       <p className="text-xs text-muted-foreground">
-        进度滑杆与统筹推演均为本地实时试算，不会改动你的账本记录；规划时不依赖高于 8% 的激进收益假设，让每个心愿都脚踏实地。
+        拖动滑杆即可实时推演，不会改动你的账本记录；规划基于保守储蓄测算，不依赖激进收益假设。
       </p>
 
       <ChartDetailSheet

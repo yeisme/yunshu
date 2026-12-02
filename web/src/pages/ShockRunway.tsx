@@ -88,6 +88,32 @@ export function isRealShockScope(
   return workspaceDataset === "real";
 }
 
+export interface GroupedCoverageSource {
+  key: string;
+  name: string;
+  count: number;
+  label: string;
+}
+
+export function dedupeCoverageSources(
+  sources: readonly { source_id: string; name: string }[],
+): GroupedCoverageSource[] {
+  const map = new Map<string, { key: string; name: string; count: number }>();
+  for (const s of sources) {
+    const name = s.name.trim() || s.source_id;
+    const existing = map.get(name);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      map.set(name, { key: s.source_id || name, name, count: 1 });
+    }
+  }
+  return Array.from(map.values()).map((item) => ({
+    ...item,
+    label: item.count > 1 ? `${item.name} ×${item.count}` : item.name,
+  }));
+}
+
 export function isShockPopulatedState(env: EnvelopeShockResult | null | undefined): boolean {
   const res = env?.data ?? null;
   if (!res) return false;
@@ -348,7 +374,7 @@ export function ShockRunwayView({
       ),
       actions: (
         <div className="flex w-full items-center justify-between gap-2">
-          <span className="text-xs text-muted-foreground">只读试算，不修改账本与目标</span>
+          <span className="text-xs text-muted-foreground">仅作推演预览，不会修改账本与目标</span>
           <Button size="sm" variant="outline" className="max-md:h-10" onClick={() => setDrill(null)}>
             关闭
           </Button>
@@ -542,7 +568,7 @@ export function ShockRunwayView({
             <div className="flex flex-wrap items-center gap-2">
               <Badge variant="outline" className="border-info/40 bg-background text-[11px] font-medium text-info-text">
                 <Database className="size-3" strokeWidth={1.75} aria-hidden />
-                真实 SQLite 数据源
+                实时账本测算
               </Badge>
               <span className="font-medium text-foreground">
                 真实账户流动资产 · 负债月供 · 收支基线 / 近 6 个月净支出
@@ -568,9 +594,9 @@ export function ShockRunwayView({
           {res.coverage.sources.length > 0 && (
             <div className="flex flex-wrap items-center gap-1.5 text-muted-foreground" data-testid="shock-real-sources">
               <span>接入来源：</span>
-              {res.coverage.sources.map((s) => (
-                <Badge key={s.source_id} variant="outline" className="bg-background text-[11px] font-normal text-foreground">
-                  {s.name}
+              {dedupeCoverageSources(res.coverage.sources).map((s) => (
+                <Badge key={s.key} variant="outline" className="bg-background text-[11px] font-normal text-foreground">
+                  {s.label}
                 </Badge>
               ))}
             </div>
@@ -649,7 +675,7 @@ export function ShockRunwayView({
                 ? `若不补充资金，预计 ${res.depletion_date} 现金流见底`
                 : (res.depletion_note ?? "24 个月内不会见底")
             }
-            footnote={`锚定基准日 ${env?.as_of.slice(0, 10) ?? "—"} · Asia/Shanghai`}
+            footnote={`基准日 ${env?.as_of.slice(0, 10) ?? "—"} · 北京时间`}
           />
 
           <KpiCell
@@ -707,7 +733,7 @@ export function ShockRunwayView({
           className="xl:col-span-2 scroll-mt-24"
           title="三项压力参数"
           icon={SlidersHorizontal}
-          description={isRealMode ? "基于真实账户与账本基线实时试算（plan-shock-v1），只读不持久化" : "实时调用后端只读试算（plan-shock-v1），不持久化"}
+          description={isRealMode ? "基于当前账本实时推演，不会修改任何记录" : "基于当前快照实时推演，不会修改任何记录"}
           contentClassName="flex flex-col gap-4"
         >
           {/* 滑杆 1：收入中断 0–12 月 */}
@@ -805,7 +831,7 @@ export function ShockRunwayView({
           className="xl:col-span-3 scroll-mt-24"
           title="未来 24 个月可动用资产走势"
           icon={ShieldAlert}
-          description="依据后端 runway 与刚性月支出绘制；收入恢复后若不再净消耗则保守持平，不假设额外结余或投资收益"
+          description="按当前流动资产与刚性月支出推演；收入恢复后若不再净消耗则保守持平，不假设额外结余或投资收益"
           action={
             <div className="flex flex-wrap items-center gap-1.5">
               {lockedBaseline ? (
@@ -918,7 +944,7 @@ export function ShockRunwayView({
         <Section
           title="可削减支出清单"
           icon={Scissors}
-          description="按近 6 个完整月已确认均值估算，勾选后重新向后端试算；中断期已停止非刚性支出，勾选主要改善恢复后现金流"
+          description="按近 6 个完整月已确认支出估算，勾选后实时重算；主要改善收入恢复后的月度现金流"
           action={
             <span className="num text-xs text-muted-foreground">
               已选 <strong className="font-medium text-foreground">{selectedCutItems.length}</strong>/{res.cuttable_list.length} · 省{" "}
@@ -957,7 +983,7 @@ export function ShockRunwayView({
           <Section
             title="可推迟目标"
             icon={Target}
-            description="仅列出未设死线（date_flexibility ≠ fixed）且允许延后的目标，可在冲击期暂缓储蓄"
+            description="仅列出未设固定截止日且允许延后的目标，可在冲击期暂缓储蓄"
             action={
               <Button size="sm" variant="ghost" className="max-md:h-10" onClick={() => onNavigate("/goals")}>
                 去目标页

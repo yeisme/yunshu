@@ -1243,7 +1243,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           contentClassName="flex flex-1 flex-col"
           title={`近 ${dailyWindowDays} 天每日`}
           icon={ChartColumnBig}
-          description="实心 = 已确认；琥珀虚框 = 待确认（不计入）；斜线 = 来源没覆盖；虚线 = 覆盖日的日均（对照）"
+          description="实心为已确认，虚框为待确认（不计入合计），斜线表示当日暂无来源记录，虚线为日均参考"
           action={
             <div className="inline-flex items-center gap-0.5 rounded-md bg-muted p-0.5" role="group" aria-label="每日柱图时间窗口">
               {([14, 30, 90] as const).map((d) => (
@@ -1283,8 +1283,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           icon={Store}
           description={
             merchants.prevCovered
-              ? `粗条 = 近 30 天，细条 = ${mmdd(merchants.prevStart)} 至 ${mmdd(merchants.prevEnd)}；只算已确认`
-              : "前 30 天来源没覆盖完整，只画本期，不比较"
+              ? `粗条为近 30 天，细条为 ${mmdd(merchants.prevStart)} 至 ${mmdd(merchants.prevEnd)}，仅统计已确认`
+              : "前 30 天记录不完整，仅展示本期支出"
           }
         >
           <MerchantCompareBars
@@ -1355,10 +1355,10 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         icon={ReceiptText}
         description={
           isMobile
-            ? "点按一笔看详情与审计版本；编辑、作废、确认入账都在详情底部"
+            ? "轻点任意一笔查看详情，可在底部编辑、作废或确认入账"
             : keymapMode === "vim"
-              ? "悬停或键盘 Tab 至行尾可编辑或作废账目；Vim 模式支持 j/k 移动行、Enter 看详情、e 编辑"
-              : "悬停或键盘 Tab 至行尾可编辑或作废账目；↑↓ 在行间移动，Enter 看详情与审计版本"
+              ? "悬停或键盘 Tab 至行尾可编辑或作废；Vim 模式支持 j/k 移动、Enter 查看详情、e 编辑"
+              : "悬停或键盘 Tab 至行尾可编辑或作废；↑↓ 切换行，Enter 查看详情"
         }
         action={
           <Button
@@ -1771,7 +1771,7 @@ function PendingQueue({
       className={PHONE_CARD}
       title={`待确认队列（${rows.length} 笔）`}
       icon={ClockAlert}
-      description={`合计 ${money(total)}，不计入本月与近 30 天统计 · 勾选可批量操作，桌面支持 j/k/Enter/e/c/x 键盘分拣`}
+      description={`合计 ${money(total)}，确认后才计入本月统计 · 勾选可批量处理，支持 j/k/Enter/e/c/x 快捷分拣`}
       action={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40 max-md:min-h-10">
