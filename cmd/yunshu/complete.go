@@ -81,6 +81,9 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	if group == "auth" {
 		return runAuthCommand(ctx, remaining[1:], out, errOut)
 	}
+	if group == "serve" {
+		return runServeCommand(ctx, remaining[1:], jsonOut, opts.Clock, out, errOut)
+	}
 	now := time.Now().UTC()
 	if opts.Clock != nil {
 		now = opts.Clock().UTC()
@@ -147,6 +150,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   audit list|show|verify|diagnostics
   backup create|list|verify|restore
   conflicts list|accept <conflict-id> --confirm <token> --expected-revision <revision>
+  serve [--addr 0.0.0.0:8787] [--hub-dir <dir>] [--json]
   backups list (alias) | verify (alias) | restore (alias)
   today
   version
