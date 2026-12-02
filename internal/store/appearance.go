@@ -75,7 +75,7 @@ type CacheIconURLResult struct {
 
 func isValidAppearanceEntityType(entityType string) bool {
 	switch entityType {
-	case "account", "subscription", "asset", "liability", "goal", "category":
+	case "account", "subscription", "asset", "liability", "goal", "category", "venture":
 		return true
 	default:
 		return false

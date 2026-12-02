@@ -153,6 +153,29 @@ func TestEntityAppearanceCRUDAndValidation(t *testing.T) {
 		}
 	}
 
+	// Venture entity_type support (Schema v17).
+	vnApp, err := s.UpsertEntityAppearance(ctx, EntityAppearanceInput{
+		EntityType: "venture",
+		EntityID:   "vn_demo_1",
+		IconMode:   "preset",
+		IconValue:  "rocket",
+		CardStyle:  "emerald",
+	})
+	if err != nil {
+		t.Fatalf("upsert venture appearance: %v", err)
+	}
+	if vnApp.EntityType != "venture" || vnApp.EntityID != "vn_demo_1" || vnApp.IconValue != "rocket" {
+		t.Fatalf("unexpected venture appearance: %+v", vnApp)
+	}
+	gotVn, err := s.GetEntityAppearance(ctx, "venture", "vn_demo_1")
+	if err != nil || gotVn == nil || gotVn.AppearanceID != vnApp.AppearanceID {
+		t.Fatalf("get venture appearance = (%+v, %v)", gotVn, err)
+	}
+	onlyVentures, err := s.ListEntityAppearances(ctx, "venture")
+	if err != nil || len(onlyVentures) != 1 || onlyVentures[0].EntityID != "vn_demo_1" {
+		t.Fatalf("list venture appearances = (%+v, %v)", onlyVentures, err)
+	}
+
 	// Preset key validation.
 	for _, badPreset := range []string{"", "../etc", "UPPER_CASE", strings.Repeat("a", 65), "bad key"} {
 		if _, err := s.UpsertEntityAppearance(ctx, EntityAppearanceInput{
