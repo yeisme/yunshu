@@ -537,3 +537,60 @@ func TestRedTeamRestoreNonExposureAndStrictInt64(t *testing.T) {
 		}
 	}
 }
+
+// 7. v0.7 render red-team: out_path traversal rejection & AllowRender=false enforcement.
+func TestRedTeamV07RenderPathTraversalAndAllowRenderPolicy(t *testing.T) {
+	now := testFixedClock
+	srv, _, _ := openRedTeamServer(t, DefaultLocalPolicy(), &now)
+
+	// Path traversal in out_path must be rejected cleanly with YUNSHU_INVALID_ARGUMENT.
+	for _, badPath := range []string{"../escape.svg", "/tmp/../escape.svg", "/tmp/evil.txt"} {
+		resp := sendRPC(t, srv, map[string]any{
+			"jsonrpc": "2.0",
+			"id":      "rt-render-path",
+			"method":  "tools/call",
+			"params": map[string]any{
+				"name": toolRenderChart,
+				"arguments": map[string]any{
+					"view":     "monthly_overview",
+					"format":   "svg",
+					"out_path": badPath,
+				},
+			},
+		})
+		if env := decodeErrorEnvelope(t, resp); env.Error.Code != app.CodeInvalidArgument {
+			t.Fatalf("unsafe out_path %q must return YUNSHU_INVALID_ARGUMENT, got %+v", badPath, env.Error)
+		}
+	}
+
+	// AllowRender=false must hide yunshu.render.chart from tools/list AND reject direct tools/call.
+	deny := false
+	noRenderPolicy := DefaultLocalPolicy()
+	noRenderPolicy.AllowRender = &deny
+	noRenderSrv, _, _ := openRedTeamServer(t, noRenderPolicy, &now)
+
+	listResp := sendRPC(t, noRenderSrv, map[string]any{"jsonrpc": "2.0", "id": "rt-nr-list", "method": "tools/list"})
+	rawList, _ := json.Marshal(listResp.Result)
+	var tlr toolsListResult
+	if err := json.Unmarshal(rawList, &tlr); err != nil {
+		t.Fatal(err)
+	}
+	for _, tool := range tlr.Tools {
+		if tool.Name == toolRenderChart {
+			t.Fatalf("yunshu.render.chart must not be listed when AllowRender=false")
+		}
+	}
+
+	callResp := sendRPC(t, noRenderSrv, map[string]any{
+		"jsonrpc": "2.0",
+		"id":      "rt-nr-call",
+		"method":  "tools/call",
+		"params": map[string]any{
+			"name":      toolRenderChart,
+			"arguments": map[string]any{"view": "monthly_overview", "format": "svg"},
+		},
+	})
+	if env := decodeErrorEnvelope(t, callResp); env.Error.Code != app.CodePermissionDenied {
+		t.Fatalf("yunshu.render.chart with AllowRender=false must return YUNSHU_PERMISSION_DENIED, got %+v", env.Error)
+	}
+}

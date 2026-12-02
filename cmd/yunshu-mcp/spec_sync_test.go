@@ -55,7 +55,7 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	if len(names) != 33 {
-		t.Fatalf("expected 33 MCP tools after v0.6 parity extension, got %d (%v)", len(names), names)
+	if len(names) != 35 {
+		t.Fatalf("expected 35 MCP tools after v0.7 render extension, got %d (%v)", len(names), names)
 	}
 }
