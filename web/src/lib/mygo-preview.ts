@@ -5,11 +5,14 @@ import { Workspace } from "@/mygo";
 import type {
   AnnualCategoryRank,
   AnnualMerchantRank,
+  AnnualReviewPNGExport,
   AnnualReviewReport,
   BudgetItem,
   BudgetProgress,
   BudgetStatusReport,
   BudgetUpsertRequest,
+  CopyMonthBudgetsRequest,
+  CopyMonthBudgetsResult,
   ProfileRecord,
   ProfilesState,
   AgentAccessPolicy,
@@ -83,6 +86,7 @@ import type {
   Goal,
   GoalSnapshot,
   GoalsScreen,
+  HubHealthProbe,
   HubStatus,
   ImportDraft,
   ImportPairSuggestion,
@@ -96,6 +100,8 @@ import type {
   LogFilter,
   MtdExpense,
   PendingQueue,
+  PairingInfo,
+  PairingPayload,
   PersonalBrief,
   QuickCaptureDraft,
   ReceiptOCRResult,
@@ -162,6 +168,28 @@ type PreviewHandlers = Record<string, (args: unknown[]) => Json>;
 
 const validBudgetMonth = (month: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
 const basisPoints = (part: number, total: number) => total > 0 ? Math.trunc(part * 10_000 / total) : 0;
+const pairingPrefix = "yunshu-sync://v1?data=";
+
+function parsePreviewPairingURI(raw: string): PairingPayload {
+  const uri = raw.trim();
+  if (!uri.startsWith(pairingPrefix)) throw new Error("配对串须以 yunshu-sync://v1?data= 开头");
+  const data = uri.slice(pairingPrefix.length);
+  try {
+    if (!/^[\w-]+$/.test(data)) throw new Error();
+    const binary = atob(data.replace(/-/g, "+").replace(/_/g, "/"));
+    const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+    const payload = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+    if (payload?.v !== 1 || typeof payload.hub_url !== "string") throw new Error();
+    const url = new URL(payload.hub_url);
+    if (!["https:", "http:"].includes(url.protocol) || !url.hostname || url.username || url.password || url.search || url.hash) {
+      throw new Error();
+    }
+    return payload;
+  } catch {
+    throw new Error("配对串数据无效，请重新复制主机上的完整配对串");
+  }
+}
+
 type ReviewEntry = Pick<EntryRow, "business_date" | "status" | "direction" | "category_id" | "category_name" |
   "merchant_name" | "currency" | "amount_minor" | "settlement_currency" | "settlement_amount_minor">;
 
@@ -1359,6 +1387,20 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       item.updated_at = new Date().toISOString();
     },
     "Budgets.BudgetStatus": ([month]) => budgetStatus(String(month)),
+    "Budgets.CopyMonthBudgets": ([raw]): CopyMonthBudgetsResult => {
+      const { from_month, to_month } = raw as CopyMonthBudgetsRequest;
+      return { from_month, to_month, copied_count: 0, skipped_count: 0, items: [] };
+    },
+    "AnnualReview.ExportPNG": ([rawYear, rawTheme]): AnnualReviewPNGExport => {
+      const year = Number(rawYear);
+      const theme = String(rawTheme);
+      return {
+        year, theme, filename: "yunshu-annual-review-" + year + "-" + theme + ".png", mime_type: "image/png",
+        width: 1080, height: 984, byte_size: 68,
+        data_base64: "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==",
+        warnings: ["预览模式示例图片"],
+      };
+    },
     "AnnualReview.Build": ([rawYear]): AnnualReviewReport => {
       const year = Number(rawYear);
       if (!Number.isInteger(year) || year < 1 || year > 9999) throw new Error("YUNSHU_INVALID_ARGUMENT: 年份必须在 1 至 9999 之间");
@@ -1460,6 +1502,15 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
         : syncConflictsPreview["Sync.Status"],
     "Sync.Conflicts": () => (dataset === "demo" ? [] : syncConflictsPreview["Sync.Conflicts"]),
     "SyncHub.Status": (): HubStatus => cloneSyncHubStatus(),
+    "SyncHub.PairingURI": (): PairingInfo => {
+      const payload = { v: 1, hub_url: "http://127.0.0.1:8787", hub_name: "Yunshu LAN Hub" };
+      const data = btoa(JSON.stringify(payload)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+      return { running: syncHubState.running, uri: pairingPrefix + data, payload };
+    },
+    "SyncHub.ParsePairingURI": ([raw]) => parsePreviewPairingURI(String(raw)),
+    "SyncHub.TestConnection": ([url]): HubHealthProbe => ({
+      reachable: true, hub_url: String(url), version: "1.1.0", latency_ms: 4,
+    }),
     "SyncHub.Start": ([rawAddr]): HubStatus => {
       const addr = String(rawAddr ?? "").trim() || syncHubState.listen_addr || "0.0.0.0:8787";
       syncHubState.running = true;

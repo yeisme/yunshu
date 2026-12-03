@@ -23,6 +23,7 @@ import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import { mmdd, timeHM } from "@/lib/format";
+import { useGo } from "@/lib/go";
 import {
   DEFAULT_LOOPBACK_SERVER_URL,
   validateServerBaseUrl,
@@ -33,6 +34,52 @@ import { AuthDialog, type AuthDialogTab } from "./AuthDialog";
 import { SyncConflictsRow } from "./SyncConflictsRow";
 
 const DEFAULT_HUB_LISTEN_ADDR = "0.0.0.0:8787";
+
+function HostPairingRow({ onCopy }: { onCopy: (uri: string) => void }) {
+  const { data, error, reload } = useGo(SyncHub.pairingURI, []);
+  const uri = data?.running ? data.uri : "";
+  return (
+    <div className="grid gap-1.5">
+      <div className="flex flex-wrap items-center gap-2">
+        <Input readOnly aria-label="本机局域网配对串" value={uri} placeholder="局域网配对串"
+          className="h-8 min-w-0 flex-1 font-mono text-xs" />
+        <Button type="button" size="xs" variant="outline" disabled={!uri} onClick={() => onCopy(uri)}>复制配对串</Button>
+      </div>
+      {error && <div role="alert" className="flex items-center gap-2 text-xs text-negative">读取配对串失败
+        <Button type="button" size="xs" variant="outline" onClick={reload}>重试</Button>
+      </div>}
+      <p className="text-xs text-muted-foreground">配对串仅含局域网地址，不含端到端加密口令</p>
+    </div>
+  );
+}
+
+function ConnectionTest({ serverUrl }: { serverUrl: string }) {
+  const [testing, setTesting] = useState(false);
+  const [message, setMessage] = useState("");
+  const test = async () => {
+    const invalid = validateServerBaseUrl(serverUrl);
+    if (invalid) {
+      setMessage(invalid);
+      return;
+    }
+    setTesting(true);
+    setMessage("");
+    try {
+      const res = await SyncHub.testConnection(serverUrl);
+      setMessage(res.reachable ? `连通正常 · 延迟 ${res.latency_ms}ms` : res.error || "无法连接同步主机");
+    } catch {
+      setMessage("连接测试失败，请检查同步服务地址后重试。");
+    } finally {
+      setTesting(false);
+    }
+  };
+  return <>
+    <Button type="button" size="xs" variant="outline" disabled={testing || !serverUrl} onClick={() => void test()}>
+      {testing ? "正在测试…" : "测试连通性"}
+    </Button>
+    <span role="status" className="break-words text-xs text-muted-foreground">{message}</span>
+  </>;
+}
 
 export interface SyncHubHostCardProps {
   onConnectLocal: (url: string) => void;
@@ -112,16 +159,16 @@ export function SyncHubHostCard({ onConnectLocal, onAnnounce }: SyncHubHostCardP
     }
   };
 
-  const handleCopyUrl = async (url: string) => {
+  const handleCopyUrl = async (url: string, pairing = false) => {
     try {
-      await navigator.clipboard?.writeText(url);
+      await navigator.clipboard.writeText(url);
       setCopiedUrl(url);
-      onAnnounce?.(`已复制同步主机地址 ${url}`);
+      onAnnounce?.(pairing ? "已复制配对串" : `已复制同步主机地址 ${url}`);
       window.setTimeout(() => {
         setCopiedUrl((prev) => (prev === url ? null : prev));
       }, 1800);
     } catch {
-      onAnnounce?.("复制失败，请手动选中地址复制");
+      onAnnounce?.(pairing ? "复制失败，请手动选中配对串复制" : "复制失败，请手动选中地址复制");
     }
   };
 
@@ -213,6 +260,7 @@ export function SyncHubHostCard({ onConnectLocal, onAnnounce }: SyncHubHostCardP
             id="synchub-autostart-switch"
             size="sm"
             checked={autoStart}
+            className="min-h-6"
             disabled={busyAction !== null || loading}
             data-testid="synchub-autostart-switch"
             aria-label="随应用自动启动共享同步主机"
@@ -301,6 +349,7 @@ export function SyncHubHostCard({ onConnectLocal, onAnnounce }: SyncHubHostCardP
               })}
             </ul>
           )}
+          <HostPairingRow onCopy={(uri) => void handleCopyUrl(uri, true)} />
         </div>
       )}
 
@@ -360,6 +409,7 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
   } = useAuth();
   const endpointInputId = useId();
   const endpointErrId = useId();
+  const pairingInputId = useId();
 
   const [dialogOpen, setDialogOpen] = useState(false);
   const [dialogTab, setDialogTab] = useState<AuthDialogTab>("login");
@@ -375,6 +425,10 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
   const [endpointEditing, setEndpointEditing] = useState(false);
   const [endpointDraft, setEndpointDraft] = useState(serverBaseUrl);
   const [endpointError, setEndpointError] = useState<string | null>(null);
+  const [pairingDraft, setPairingDraft] = useState("");
+  const [parsing, setParsing] = useState(false);
+  const [pairingMessage, setPairingMessage] = useState("");
+  const serverUrl = (endpointEditing ? endpointDraft : serverBaseUrl).trim();
 
   // 进入离线降级态时立即清除旧的“已登录”瞬态提示，避免与降级横幅矛盾
   useEffect(() => {
@@ -445,6 +499,22 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
     const label = endpointDraft.trim() || "同源代理（/v1/auth/*）";
     setInlineFeedback({ tone: "neutral", text: `同步服务地址已更新为 ${label}` });
     announce(`同步服务地址已更新为 ${label}`);
+  };
+
+  const handleParsePairingURI = async () => {
+    setParsing(true);
+    setPairingMessage("");
+    try {
+      const { hub_url } = await SyncHub.parsePairingURI(pairingDraft.trim());
+      setEndpointDraft(hub_url);
+      setEndpointEditing(true);
+      setEndpointError(null);
+      setPairingMessage("已填入同步服务地址，保存后生效。");
+    } catch {
+      setPairingMessage("无法识别配对串，请从主机重新复制完整配对串。");
+    } finally {
+      setParsing(false);
+    }
   };
 
   const platformLabel = session.devicePlatform
@@ -805,20 +875,33 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
                 <button
                   type="button"
                   onClick={() => setEndpointDraft(DEFAULT_LOOPBACK_SERVER_URL)}
-                  className="rounded-sm text-info-text hover:underline max-md:min-h-9 max-md:px-1.5"
+                  className="min-h-6 rounded-sm text-info-text hover:underline max-md:min-h-9 max-md:px-1.5"
                 >
                   填入 {DEFAULT_LOOPBACK_SERVER_URL}
                 </button>
                 <button
                   type="button"
                   onClick={() => setEndpointDraft("")}
-                  className="rounded-sm text-info-text hover:underline max-md:min-h-9 max-md:px-1.5"
+                  className="min-h-6 rounded-sm text-info-text hover:underline max-md:min-h-9 max-md:px-1.5"
                 >
                   恢复同源代理
                 </button>
               </div>
             </form>
           )}
+        </div>
+        <div className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-baseline sm:gap-6">
+          <label htmlFor={pairingInputId} className="text-sm font-medium">局域网配对串快速接入</label>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            <Input id={pairingInputId} value={pairingDraft} readOnly={parsing} placeholder="yunshu-sync://v1?data=…"
+              onChange={e => { setPairingDraft(e.target.value); setPairingMessage(""); }}
+              className="h-8 min-w-0 flex-auto basis-44 font-mono text-xs" />
+            <Button type="button" size="xs" variant="outline" disabled={parsing || !pairingDraft.trim()} onClick={() => void handleParsePairingURI()}>
+              识别并填入
+            </Button>
+            <ConnectionTest key={serverUrl} serverUrl={serverUrl} />
+            {pairingMessage && <p role="status" className="basis-full text-xs text-muted-foreground">{pairingMessage}</p>}
+          </div>
         </div>
       </div>
 
