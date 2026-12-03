@@ -74,6 +74,23 @@ func main() {
 	mygo.Bind(Attachments{})
 	mygo.Bind(Appearance{})
 	mygo.Bind(AgentAuth{})
+	mygo.Bind(Profiles{})
+	mygo.Bind(Budgets{})
+	mygo.Bind(AnnualReview{})
+	shared.SetProfileStoreSwitcher(func(dbPath string) (*Store, error) {
+		next, err := OpenStore(dbPath)
+		if err != nil {
+			return nil, err
+		}
+		mu.RLock()
+		old := appStore
+		mu.RUnlock()
+		setAppStore(next)
+		if old != nil && old != next {
+			_ = old.Close()
+		}
+		return next, nil
+	})
 	if envelopeBindingEnabled() {
 		mygo.BindAs("LedgerEnvelope", envelopeLedger{})
 		mygo.BindAs("PlannerEnvelope", envelopePlanner{})

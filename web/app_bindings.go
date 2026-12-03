@@ -545,3 +545,11 @@ func (Budgets) BudgetStatus(month string) (app.BudgetStatusReport, error) {
 	logCall("Budgets.BudgetStatus")
 	return shared.BudgetStatus(month)
 }
+
+// AnnualReview exposes annual financial review aggregation and Markdown export.
+type AnnualReview struct{}
+
+func (AnnualReview) Build(year int) (app.AnnualReviewReport, error) {
+	logCall("AnnualReview.Build")
+	return shared.AnnualReview(year)
+}
