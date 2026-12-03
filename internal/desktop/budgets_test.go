@@ -42,3 +42,21 @@ func TestBudgetServiceSeparatesDemoAndReal(t *testing.T) {
 		t.Fatalf("real list: %+v %v", list, err)
 	}
 }
+
+func TestCopyMonthBudgetsService(t *testing.T) {
+	svc, rt, _ := newTestService(t, openTestStore(t))
+	req := app.CopyMonthBudgetsRequest{FromMonth: "2026-11", ToMonth: "2026-12"}
+	source, err := svc.UpsertBudget(app.BudgetUpsertRequest{Scope: "overall", Month: req.FromMonth, LimitMinor: 36000})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.setDataset(DatasetDemo)
+	if _, err := svc.CopyMonthBudgets(req); app.ErrorCode(err) != app.CodePermissionDenied {
+		t.Fatalf("demo copy: %v", err)
+	}
+	rt.setDataset(DatasetReal)
+	result, err := svc.CopyMonthBudgets(req)
+	if err != nil || result.CopiedCount != 1 || result.SkippedCount != 0 || len(result.Items) != 1 || result.Items[0].LimitMinor != source.LimitMinor || result.Items[0].Month != req.ToMonth {
+		t.Fatalf("real copy: %+v %v", result, err)
+	}
+}

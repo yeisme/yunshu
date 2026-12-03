@@ -16,6 +16,9 @@ func (r *completeRunner) cmdBudget(ctx context.Context, args []string) int {
 	fs.SetOutput(io.Discard)
 	var req app.BudgetUpsertRequest
 	var month string
+	var fromMonth string
+	var toMonth string
+	var overwrite bool
 	switch sub {
 	case "list":
 	case "status":
@@ -26,6 +29,10 @@ func (r *completeRunner) cmdBudget(ctx context.Context, args []string) int {
 		fs.StringVar(&req.Month, "month", "default", "default|YYYY-MM")
 		fs.Int64Var(&req.LimitMinor, "limit-minor", 0, "预算上限（分）")
 		fs.IntVar(&req.WarnPct, "warn-pct", 80, "预警百分比（1 到 100）")
+	case "copy":
+		fs.StringVar(&fromMonth, "from", "", "YYYY-MM")
+		fs.StringVar(&toMonth, "to", "", "YYYY-MM")
+		fs.BoolVar(&overwrite, "overwrite", false, "覆盖目标月份已有预算")
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 budget 子命令"))
 	}
@@ -68,6 +75,19 @@ func (r *completeRunner) cmdBudget(ctx context.Context, args []string) int {
 			return r.emit(saved, "budget.set", saved.BudgetID)
 		}
 		r.printBudget(saved)
+	case "copy":
+		result, err := a.CopyMonthBudgets(ctx, app.CopyMonthBudgetsRequest{
+			FromMonth: fromMonth,
+			ToMonth:   toMonth,
+			Overwrite: overwrite,
+		})
+		if err != nil {
+			return r.fail(err)
+		}
+		if r.json {
+			return r.emit(result, "budget.copy")
+		}
+		fmt.Fprintf(r.stdout, "已从 %s 复制 %d 项预算至 %s（跳过 %d 项）\n", result.FromMonth, result.CopiedCount, result.ToMonth, result.SkippedCount)
 	case "status":
 		report, err := a.BudgetStatus(ctx, month)
 		if err != nil {

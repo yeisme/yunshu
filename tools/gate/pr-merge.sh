@@ -180,6 +180,13 @@ function verifyClean(dir, label) {
   if (markers.some(existsSync)) throw new Error(`${label}工作区有未结束的 Git 操作 ${dir}。请先用 git status 查看并完成或中止该操作。`);
 }
 
+function installReceivingDependencies(dir) {
+  const result = run('bun', ['install', '--frozen-lockfile'], { cwd: join(dir, 'web'), stdio: 'inherit' });
+  if (result.status !== 0) {
+    throw new Error('接收分支的前端依赖安装失败。请在接收 worktree 的 web/ 运行 bun install --frozen-lockfile，再重试 pr-merge.sh。');
+  }
+}
+
 function main() {
   const { positionals, values } = parseArgs({ allowPositionals: true, options: { allowed: { type: 'string' } } });
   if (positionals.length !== 1) throw new Error(usage);
@@ -202,6 +209,7 @@ function main() {
     throw new Error('门禁运行期间分支提交发生变化。请核对 git log 后重跑，以验证新的预合并树。');
   }
 
+  installReceivingDependencies(process.cwd());
   git(['-c', 'rerere.enabled=false', 'merge', '--no-ff', '--no-commit', '-s', 'ort', '-m',
     `Merge ${target.ref.slice('refs/heads/'.length)}`, target.head],
     '接收分支合并准备失败。请运行 git status，若已进入合并状态请先 git merge --abort，再处理冲突并重跑。');

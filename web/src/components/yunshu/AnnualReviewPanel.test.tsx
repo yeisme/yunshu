@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { call } from "mygo-runtime";
-import { AnnualReview, Budgets, Ledger, Profiles, Workspace, type ProfileRecord } from "@/mygo";
+import { AnnualReview, Budgets, Ledger, Profiles, SyncHub, Workspace, type ProfileRecord } from "@/mygo";
 import { installPreviewRuntime } from "@/lib/mygo-preview";
 import { money } from "@/lib/format";
 import { ThemeProvider } from "@/lib/theme";
-import { AnnualReviewContent, AnnualReviewPanel, downloadAnnualReview } from "./AnnualReviewPanel";
+import { AnnualReviewContent, AnnualReviewPanel, downloadAnnualReview, exportAnnualReviewPNG } from "./AnnualReviewPanel";
 
 const globals = globalThis as Record<string, unknown>;
 function restore(key: string, original: unknown) {
@@ -119,6 +119,30 @@ describe("v1 browser preview through the generated bindings", () => {
     await rejected(AnnualReview.build(0), "YUNSHU_INVALID_ARGUMENT");
   }));
 
+  test("copying a month in preview leaves the budget list intact", () => withPreview(async () => {
+    const before = await Budgets.listBudgets();
+    const months = { from_month: "2026-10", to_month: "2026-11" };
+    expect(await Budgets.copyMonthBudgets({ ...months, overwrite: true })).toEqual({
+      ...months, copied_count: 0, skipped_count: 0, items: [],
+    });
+    expect(await Budgets.listBudgets()).toEqual(before);
+  }));
+
+  test("hub pairing round-trips and rejects invalid input through the preview bindings", () => withPreview(async () => {
+    expect((await SyncHub.pairingURI()).running).toBe(false);
+    await SyncHub.start("0.0.0.0:8787");
+    const { running, uri, payload } = await SyncHub.pairingURI();
+    expect(running).toBe(true);
+    expect(payload).toEqual({ v: 1, hub_url: "http://127.0.0.1:8787", hub_name: "Yunshu LAN Hub" });
+    expect(await SyncHub.parsePairingURI(uri)).toEqual(payload);
+    expect(await SyncHub.testConnection(payload.hub_url)).toEqual({
+      reachable: true, hub_url: payload.hub_url, version: "1.1.0", latency_ms: 4,
+    });
+    for (const raw of ["https://example.com", "yunshu-sync://v1?data=!", "yunshu-sync://v1?data=e30"]) {
+      await rejected(SyncHub.parsePairingURI(raw), "配对串");
+    }
+  }));
+
   test("a real preview report includes only its year's confirmed income and net expenses", () => withPreview(async () => {
     await Workspace.setDataset("real");
     const entry = { occurred_at: "2025-02-02", category_id: "cat_food", merchant_name: "店铺", status: "confirmed" };
@@ -146,6 +170,7 @@ describe("AnnualReviewPanel", () => {
     globals.window = { matchMedia: () => ({ matches: false }) };
     try {
       const body = renderToStaticMarkup(<ThemeProvider><AnnualReviewContent report={report} /></ThemeProvider>);
+      expect(/<button\b[^>]*>(?:<svg\b[^]*?<\/svg>)?导出长图 PNG<\/button>/.test(body)).toBe(true);
       for (const text of ["全年总收入", "全年总支出", "全年净结余", "储蓄率", "年终净资产", "预设汇率", "月度收支趋势",
         "Top 10 消费分类占比", "Top 10 品牌商户排行", "全年事业收支", "年度已达成目标", "复制 Markdown 年报", "下载 .md 年报",
         money(report.net_savings_minor), report.top_merchants[0]!.merchant, report.achieved_goals[0]!]) expect(body.includes(text)).toBe(true);
@@ -173,6 +198,57 @@ describe("AnnualReviewPanel", () => {
       expect(await blob.text()).toBe(report.markdown);
     } finally {
       restore("document", original);
+    }
+  });
+
+  test("PNG export uses the selected year and theme and downloads the exact decoded bytes", () => withPreview(async () => {
+    const originalDocument = globals.document;
+    let theme = "light";
+    let download: Promise<Response> | undefined;
+    let attached = false;
+    const link = { href: "", download: "", click() {
+      expect(attached).toBe(true);
+      download = fetch(this.href);
+    }, remove() { attached = false; } };
+    globals.document = {
+      documentElement: { classList: { contains: (name: string) => name === theme } },
+      createElement: () => link, body: { appendChild: () => { attached = true; } },
+    };
+    try {
+      for (theme of ["light", "dark"]) {
+        const res = await exportAnnualReviewPNG(2025);
+        expect(link.download).toBe(`yunshu-annual-review-2025-${theme}.png`);
+        expect(attached).toBe(false);
+        const blob = await (await download)!.blob();
+        expect(blob.type).toBe("image/png");
+        const bytes = new Uint8Array(await blob.arrayBuffer());
+        expect(bytes).toEqual(Uint8Array.from(atob(res.data_base64), c => c.charCodeAt(0)));
+        expect(Array.from(bytes.slice(0, 8))).toEqual([137, 80, 78, 71, 13, 10, 26, 10]);
+        expect([res.width, res.height, res.byte_size]).toEqual([1080, 984, 68]);
+        expect(res.warnings).toEqual(["预览模式示例图片"]);
+      }
+    } finally {
+      restore("document", originalDocument);
+    }
+  }));
+
+  test("invalid base64 and non-PNG responses fail before creating a download", async () => {
+    const { document, mygo } = globals;
+    let created = false;
+    globals.document = {
+      documentElement: { classList: { contains: () => false } },
+      createElement: () => { created = true; },
+    };
+    try {
+      for (const data_base64 of ["!", btoa("invalid image")]) {
+        globals.mygo = { callWith: async () => ({ data_base64 }) };
+        const failed = await exportAnnualReviewPNG(2026).then(() => false, () => true);
+        expect(failed).toBe(true);
+        expect(created).toBe(false);
+      }
+    } finally {
+      restore("document", document);
+      restore("mygo", mygo);
     }
   });
 

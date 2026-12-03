@@ -19,7 +19,7 @@ const (
 	// HubServiceName is reported by GET /healthz.
 	HubServiceName = "yunshu-hub"
 	// HubVersion is reported by GET /healthz.
-	HubVersion = "1.0.0"
+	HubVersion = "1.1.0"
 
 	maxRequestBodyBytes = 4 << 20 // 4 MiB
 	accessTokenTTL      = 15 * time.Minute

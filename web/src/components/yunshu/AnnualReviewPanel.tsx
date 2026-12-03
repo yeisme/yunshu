@@ -18,12 +18,12 @@ const series = [
 const seriesKeys = series.map(s => s.key);
 const card = "min-w-0 rounded-lg border border-border bg-card p-4";
 
-export function downloadAnnualReview(report: Pick<AnnualReviewReport, "year" | "markdown">) {
+function downloadBlob(blob: Blob, filename: string) {
   const link = document.createElement("a");
-  const url = URL.createObjectURL(new Blob([report.markdown], { type: "text/markdown;charset=utf-8" }));
+  const url = URL.createObjectURL(blob);
   try {
     link.href = url;
-    link.download = `yunshu-annual-review-${report.year}.md`;
+    link.download = filename;
     link.hidden = true;
     document.body.appendChild(link);
     link.click();
@@ -31,6 +31,20 @@ export function downloadAnnualReview(report: Pick<AnnualReviewReport, "year" | "
     link.remove();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
   }
+}
+
+export function downloadAnnualReview(report: Pick<AnnualReviewReport, "year" | "markdown">) {
+  downloadBlob(new Blob([report.markdown], { type: "text/markdown;charset=utf-8" }), `yunshu-annual-review-${report.year}.md`);
+}
+
+export async function exportAnnualReviewPNG(selectedYear: number) {
+  const theme = document.documentElement.classList.contains("dark") ? "dark" : "light";
+  const res = await AnnualReview.exportPNG(selectedYear, theme);
+  const binary = atob(res.data_base64);
+  if (!binary.startsWith("\x89PNG\r\n\x1a\n")) throw new Error("导出结果缺少 PNG 文件头");
+  const bytes = Uint8Array.from(binary, char => char.charCodeAt(0));
+  downloadBlob(new Blob([bytes], { type: res.mime_type || "image/png" }), res.filename);
+  return res;
 }
 
 function MonthlyChart({ months }: { months: AnnualMonthPoint[] }) {
@@ -68,6 +82,7 @@ function MonthlyChart({ months }: { months: AnnualMonthPoint[] }) {
 
 export function AnnualReviewContent({ report }: { report: AnnualReviewReport }) {
   const [notice, setNotice] = useState("");
+  const [exportingPng, setExportingPng] = useState(false);
   const date = report.as_of.slice(0, 10);
   const kpis = [
     { label: "全年总收入", amount: report.total_income_minor, note: `${report.active_months} 个月有已确认收支` },
@@ -90,6 +105,18 @@ export function AnnualReviewContent({ report }: { report: AnnualReviewReport }) 
       setNotice(`已开始下载 ${report.year} 年报`);
     } catch {
       setNotice("下载失败，请重试或复制年报。");
+    }
+  };
+  const handleExportPNG = async () => {
+    setExportingPng(true);
+    setNotice("正在导出 PNG…");
+    try {
+      const res = await exportAnnualReviewPNG(report.year);
+      setNotice(`已导出 ${res.filename}（${res.width}×${res.height}）`);
+    } catch {
+      setNotice("PNG 导出失败，请重试。");
+    } finally {
+      setExportingPng(false);
     }
   };
   const venture = report.ventures;
@@ -153,6 +180,9 @@ export function AnnualReviewContent({ report }: { report: AnnualReviewReport }) 
       <div className="flex flex-wrap items-center gap-2">
         <Button type="button" variant="outline" onClick={copy}><Copy aria-hidden="true" />复制 Markdown 年报</Button>
         <Button type="button" onClick={download}><Download aria-hidden="true" />下载 .md 年报</Button>
+        <Button type="button" size="sm" variant="outline" disabled={exportingPng || !report} onClick={() => void handleExportPNG()}>
+          <Download aria-hidden="true" />导出长图 PNG
+        </Button>
         <span role="status" className="text-xs text-muted-foreground">{notice}</span>
       </div>
     </div>
