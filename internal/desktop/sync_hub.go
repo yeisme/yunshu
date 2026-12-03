@@ -1,11 +1,16 @@
 package desktop
 
 import (
+	"context"
+	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"time"
 
+	"yunshu/internal/app"
 	"yunshu/internal/synchub"
 )
 
@@ -57,6 +62,59 @@ func (s *Service) syncHubManager() *synchub.Manager {
 // counters of the embedded pure-Go E2E Encrypted LAN Sync Hub.
 func (s *Service) SyncHubStatus() (synchub.HubStatus, error) {
 	return s.syncHubManager().Status(), nil
+}
+
+func pairingHubURL(st synchub.HubStatus) (string, error) {
+	// For wildcard listeners EnumerateReachableURLs lists loopback first,
+	// followed by LAN addresses in preference order. A specific bind has one URL.
+	if len(st.ReachableURLs) > 1 {
+		return st.ReachableURLs[1], nil
+	}
+	if len(st.ReachableURLs) == 1 {
+		return st.ReachableURLs[0], nil
+	}
+	_, port, err := net.SplitHostPort(st.ListenAddr)
+	if err != nil || port == "" {
+		return "", fmt.Errorf("sync hub listen address %q must include a port", st.ListenAddr)
+	}
+	return "http://" + net.JoinHostPort("127.0.0.1", port), nil
+}
+
+// SyncHubPairingURI returns public pairing metadata for the embedded hub.
+func (s *Service) SyncHubPairingURI() (synchub.PairingInfo, error) {
+	st, err := s.SyncHubStatus()
+	if err != nil {
+		return synchub.PairingInfo{}, err
+	}
+	primaryURL, err := pairingHubURL(st)
+	if err != nil {
+		return synchub.PairingInfo{}, err
+	}
+	payload := synchub.PairingPayload{
+		Version:  1,
+		HubURL:   primaryURL,
+		HubName:  "Yunshu LAN Hub",
+		IssuedAt: s.now().Format(time.RFC3339),
+	}
+	uri, err := synchub.EncodePairingURI(payload)
+	if err != nil {
+		return synchub.PairingInfo{}, err
+	}
+	return synchub.PairingInfo{Running: st.Running, URI: uri, Payload: payload}, nil
+}
+
+// ParseSyncPairingURI validates a scanned or pasted hub pairing URI.
+func (s *Service) ParseSyncPairingURI(raw string) (synchub.PairingPayload, error) {
+	payload, err := synchub.DecodePairingURI(raw)
+	if err != nil {
+		return synchub.PairingPayload{}, app.NewError(app.CodeInvalidArgument, false, err.Error())
+	}
+	return payload, nil
+}
+
+// TestSyncHubConnection reports the result of probing the hub's health endpoint.
+func (s *Service) TestSyncHubConnection(hubURL string) (synchub.HubHealthProbe, error) {
+	return synchub.ProbeHubHealth(context.Background(), hubURL), nil
 }
 
 // StartSyncHub starts the embedded E2E Encrypted LAN Sync Hub on addr
