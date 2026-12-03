@@ -43,7 +43,7 @@ bash tools/gate/setup-hooks.sh
 1. **现跑完整门禁。** 以接收分支和目标提交生成预合并树，在隔离 worktree 安装锁定依赖后运行完整门禁。门禁红时输出失败段和复查命令。每次都获取本次运行的结果。
 2. **有交付文档。** 预合并差异至少新增或更新一个 `docs/` 下的 `.md`，只删除文档无法满足交付要求。
 3. **写域内。** 检查任务新增提交涉及的路径和实际预合并差异，包括重命名两端。先查目标 worktree、再查接收 worktree，读取与目标分支和提交 SHA 相符的 `.gate/pr.json` 中的 `allowed_paths`。缺少匹配的记录或字段时，必须显式传 `--allowed`。不带尾部 `/` 的条目匹配单个文件，带 `/` 的条目匹配目录及其后代。调度侧按任务授权核对写域。
-4. **工作区干净。** 目标分支有登记的 worktree 时检查该工作区，同时检查接收 worktree。未提交或未跟踪文件、未结束的合并或变基都会拦截。让对应 worktree 的所有者先提交或运行 `git stash push -u`，确认状态后重试。
+4. **工作区干净。** 目标分支有登记的 worktree 时检查该工作区，同时检查接收 worktree。未提交或未跟踪文件、未结束的合并或变基都会拦截。让对应 worktree 的所有者先提交或运行 `git stash push -u`，确认状态后重试。通过检查后，入口在接收 worktree 的 `web/` 执行 `bun install --frozen-lockfile`，让最终提交 hook 使用与门禁相同的锁定依赖。
 
 ## `--no-verify`
 
@@ -194,4 +194,16 @@ gate OK (100242 ms)
 pr-merge: 拒绝合并。目标分支工作区有未提交改动 /private/var/folders/n3/8phlrwsx4zb6cr5jwh823nj00000gn/T/yunshu-prflow-proof.OQGuTJMn/dirty。请在该 worktree 先 git stash push -u 或提交改动，再重试。
 ?? docs/prflow-uncommitted.md
 exit=1
+```
+
+本次交付分支在调度侧同步合入后重新建立，后续验证仍以 `pr-open.sh` 和 `pr-merge.sh` 为唯一入口。
+
+同步后的最终合并正例在带有依赖安装修复的接收入口上重跑。预合并门禁四段通过，接收 worktree 安装锁定依赖后，pre-commit 快速门禁通过，生成合并提交 `3c85f7177497ca3ab6bc754fdb9783fca0671c4b`。
+
+```text
+$ ./tools/gate/pr-merge.sh wt/prflow --allowed docs/,tools/gate/pr-merge.sh
+gate OK (172187 ms)
+bun install v1.4.5 (a7733435c)
+382 packages installed [382.00ms]
+pr-merge: 合并完成 3c85f7177497ca3ab6bc754fdb9783fca0671c4b
 ```
