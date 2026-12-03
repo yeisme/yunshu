@@ -2,7 +2,7 @@ package render
 
 import "errors"
 
-// RenderView identifies one of the 8 built-in Editorial Studio financial chart views.
+// RenderView identifies a built-in Editorial Studio financial chart view.
 type RenderView string
 
 const (
@@ -14,6 +14,8 @@ const (
 	ViewGoalsProgress         RenderView = "goals_progress"
 	ViewSubscriptionsCalendar RenderView = "subscriptions_calendar"
 	ViewVenturesOverview      RenderView = "ventures_overview"
+	ViewBudgetHealth          RenderView = "budget_health"
+	ViewAnnualReview          RenderView = "annual_review"
 )
 
 const (
@@ -49,7 +51,7 @@ type ViewSpec struct {
 	SupportsAccountFilter bool       `json:"supports_account_filter"`
 }
 
-// ListViews returns metadata for all 8 built-in financial views in canonical order.
+// ListViews returns the built-in financial views in canonical order.
 func ListViews() []ViewSpec {
 	return []ViewSpec{
 		{
@@ -124,13 +126,15 @@ func ListViews() []ViewSpec {
 			SupportsMonths:        true,
 			SupportsAccountFilter: false,
 		},
+		{View: ViewBudgetHealth, Title: "月度预算健康度", Subtitle: "Monthly Category Budgets", Description: "月度总预算与分类预算的已用金额、剩余额度和预警", SupportsPeriod: true},
+		{View: ViewAnnualReview, Title: "年度财务年鉴", Subtitle: "Annual Financial Review", Description: "全年收支、月度趋势、支出分类与事业收入", SupportsPeriod: true},
 	}
 }
 
 // RenderRequest configures a single read-only chart render call.
 type RenderRequest struct {
 	View            string   `json:"view"`
-	Period          string   `json:"period,omitempty"`           // YYYY-MM, optional default current month
+	Period          string   `json:"period,omitempty"`           // YYYY-MM (annual_review also accepts YYYY), defaults to current period
 	Months          int      `json:"months,omitempty"`           // 3..12, default 6
 	Format          string   `json:"format,omitempty"`           // "png" | "svg", default "png"
 	Theme           string   `json:"theme,omitempty"`            // "light" | "dark", default "light"
