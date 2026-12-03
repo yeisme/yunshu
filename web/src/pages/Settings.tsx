@@ -211,8 +211,8 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
     if (activeTab === "data") {
       return [
         { id: "settings-export", label: "账本导出", icon: FileDown },
-        { id: "settings-annual-review-anchor", label: "年度财务年鉴", icon: BookOpen },
         { id: "settings-backup", label: "备份档案", icon: Archive },
+        { id: "settings-annual-review-anchor", label: "年度财务年鉴", icon: BookOpen },
       ];
     }
     return [
@@ -813,10 +813,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
             )}
           </div>
 
-          <div id="settings-annual-review-anchor" className={cn("min-w-0 scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)}>
-            <AnnualReviewPanel version={version} />
-          </div>
-          <div id="settings-backup" className={cn("scroll-mt-28 pt-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
+          <div id="settings-backup" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
             <BackupSection
               dataset={info?.dataset}
               backups={backups}
@@ -825,6 +822,9 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
                 void refreshWorkspace();
               }}
             />
+          </div>
+          <div id="settings-annual-review-anchor" className={cn("min-w-0 scroll-mt-28 pt-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)}>
+            <AnnualReviewPanel version={version} />
           </div>
         </div>
       )}

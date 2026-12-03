@@ -599,7 +599,7 @@ export function CategoryManagementPanel({
               <button
                 type="button"
                 onClick={() => onCreateFromPreset(availablePresets[0]!)}
-                className="font-medium text-warning hover:underline"
+                className="inline-flex min-h-6 items-center font-medium text-warning hover:underline"
               >
                 一键预填新建「{availablePresets[0].name}」→
               </button>
