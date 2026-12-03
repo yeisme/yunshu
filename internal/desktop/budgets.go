@@ -21,6 +21,10 @@ func (s *Service) UpsertBudget(req app.BudgetUpsertRequest) (app.BudgetItem, err
 	return Command(s, (*app.App).UpsertBudget, req)
 }
 
+func (s *Service) CopyMonthBudgets(req app.CopyMonthBudgetsRequest) (app.CopyMonthBudgetsResult, error) {
+	return Command(s, (*app.App).CopyMonthBudgets, req)
+}
+
 func (s *Service) DisableBudget(budgetID string) error {
 	a, err := s.WriteApp()
 	if err != nil {

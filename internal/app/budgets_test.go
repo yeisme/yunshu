@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"math"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -240,5 +241,121 @@ func TestBudgetAuditDetectsTamperingLiveAndInArchive(t *testing.T) {
 	}
 	if _, err := store.VerifyArchiveBundle(ctx, archive.Path); err == nil || !strings.Contains(err.Error(), "audit_chain_broken") {
 		t.Fatalf("archive payload tamper: %v", err)
+	}
+}
+
+func TestCopyMonthBudgetsPrecedenceAndSkip(t *testing.T) {
+	a, s := openTestApp(t)
+	ctx := t.Context()
+	const from, to = "2026-12", "2027-01"
+	off := false
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "default", LimitMinor: 1000})
+	overall := saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: from, LimitMinor: math.MaxInt64, WarnPct: 97})
+	food := saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: "cat_food", Month: "default", LimitMinor: 2300, WarnPct: 65})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: "cat_food", Month: from, LimitMinor: 500, Enabled: &off})
+	disabledTarget := saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: "cat_food", Month: to, LimitMinor: 1, Enabled: &off})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: "cat_health", Month: from, LimitMinor: 99})
+	skipped := saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: "cat_health", Month: to, LimitMinor: 75})
+
+	req := app.CopyMonthBudgetsRequest{FromMonth: from, ToMonth: to}
+	result, err := a.CopyMonthBudgets(ctx, req)
+	if err != nil || result.FromMonth != from || result.ToMonth != to || result.CopiedCount != 2 || result.SkippedCount != 1 || len(result.Items) != 2 {
+		t.Fatalf("copy: %+v %v", result, err)
+	}
+	for i, src := range []app.BudgetItem{overall, food} {
+		got := result.Items[i]
+		if got.Scope != src.Scope || got.CategoryID != src.CategoryID || got.LimitMinor != src.LimitMinor || got.WarnPct != src.WarnPct || got.Month != to || !got.Enabled || got.BudgetID == src.BudgetID {
+			t.Fatalf("source %+v copied as %+v", src, got)
+		}
+	}
+	if result.Items[1].BudgetID != disabledTarget.BudgetID {
+		t.Fatalf("re-enabled target: %+v", result.Items[1])
+	}
+	rows, err := a.ListBudgets(ctx)
+	if err != nil || !slices.Contains(rows, skipped) || !slices.Contains(rows, result.Items[0]) || !slices.Contains(rows, result.Items[1]) {
+		t.Fatalf("persisted budgets: %+v %v", rows, err)
+	}
+	retry, err := a.CopyMonthBudgets(ctx, req)
+	if err != nil || retry.CopiedCount != 0 || retry.SkippedCount != 3 || retry.Items == nil || len(retry.Items) != 0 {
+		t.Fatalf("second copy: %+v %v", retry, err)
+	}
+	if got := countQuery(t, s, `SELECT count(*) FROM audit_events WHERE action='budget.upsert'`); got != 9 {
+		t.Fatalf("expected 7 setup and 2 copy events, got %d", got)
+	}
+}
+
+func TestCopyMonthBudgetsOverwriteAudit(t *testing.T) {
+	a, s := openTestApp(t)
+	ctx := t.Context()
+	source := saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "2026-11", LimitMinor: 12345, WarnPct: 89})
+	target := saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "2026-10", LimitMinor: 1500, WarnPct: 60})
+	result, err := a.CopyMonthBudgets(ctx, app.CopyMonthBudgetsRequest{FromMonth: source.Month, ToMonth: target.Month, Overwrite: true})
+	if err != nil || result.CopiedCount != 1 || result.SkippedCount != 0 || len(result.Items) != 1 {
+		t.Fatalf("overwrite: %+v %v", result, err)
+	}
+	want := target
+	want.LimitMinor, want.WarnPct = source.LimitMinor, source.WarnPct
+	if result.Items[0] != want {
+		t.Fatalf("overwritten target: %+v, want %+v", result.Items[0], want)
+	}
+	events, err := a.ListAuditEvents(ctx, 0)
+	if err != nil || len(events) != 3 || events[2].Action != "budget.upsert" || events[2].BeforeHash != app.HashSnapshot(target) || events[2].AfterHash != app.HashSnapshot(want) {
+		t.Fatalf("overwrite audit: %+v %v", events, err)
+	}
+	if got := countQuery(t, s, `SELECT count(*) FROM changelog WHERE entity_type='budget' AND entity_id=? AND revision=2 AND audit_id=?`, target.BudgetID, events[2].AuditID); got != 1 {
+		t.Fatalf("expected one audited target revision, got %d", got)
+	}
+}
+
+func TestCopyMonthBudgetsValidationAndEmptySource(t *testing.T) {
+	a, s := openTestApp(t)
+	ctx := t.Context()
+	const from, to = "2026-01", "2026-12"
+	off := false
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "default", LimitMinor: 55, Enabled: &off})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: to, LimitMinor: 999})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "2026-02", LimitMinor: 77})
+	for _, invalid := range []string{"", "default", "2026-13", "2026-00", "2026-1"} {
+		for _, req := range []app.CopyMonthBudgetsRequest{{FromMonth: invalid, ToMonth: to}, {FromMonth: from, ToMonth: invalid}} {
+			if _, err := a.CopyMonthBudgets(ctx, req); app.ErrorCode(err) != app.CodeInvalidArgument {
+				t.Fatalf("invalid months %+v: %v", req, err)
+			}
+		}
+	}
+	if _, err := a.CopyMonthBudgets(ctx, app.CopyMonthBudgetsRequest{FromMonth: from, ToMonth: from}); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("identical months: %v", err)
+	}
+	result, err := a.CopyMonthBudgets(ctx, app.CopyMonthBudgetsRequest{FromMonth: from, ToMonth: to, Overwrite: true})
+	if err != nil || result.FromMonth != from || result.ToMonth != to || result.CopiedCount != 0 || result.SkippedCount != 0 || result.Items == nil || len(result.Items) != 0 {
+		t.Fatalf("empty source: %+v %v", result, err)
+	}
+	if got := countQuery(t, s, `SELECT count(*) FROM audit_events WHERE action='budget.upsert'`); got != 3 {
+		t.Fatalf("expected only setup events, got %d", got)
+	}
+}
+
+func TestCopyMonthBudgetsRollsBackOnSecondAuditFailure(t *testing.T) {
+	a, s := openTestApp(t)
+	ctx := t.Context()
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "default", LimitMinor: 9000})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: "cat_food", Month: "default", LimitMinor: 3000})
+	calls := 0
+	failing := app.New(s, app.WithClock(func() time.Time { return fixedClock }), app.WithAuditWriter(app.AuditWriterFunc(func(ctx context.Context, tx *sql.Tx, rec app.AuditRecord) (app.AuditEntry, error) {
+		calls++
+		if calls == 2 {
+			return app.AuditEntry{}, app.ErrAuditWriteFailed
+		}
+		return app.SQLAuditWriter{}.Append(ctx, tx, rec)
+	})))
+	result, err := failing.CopyMonthBudgets(ctx, app.CopyMonthBudgetsRequest{FromMonth: "2026-11", ToMonth: "2026-12"})
+	if calls != 2 || app.ErrorCode(err) != app.CodeAuditWriteFailed || result.CopiedCount != 0 || len(result.Items) != 0 {
+		t.Fatalf("failed copy: %+v %v (%d audit writes)", result, err, calls)
+	}
+	if got := countQuery(t, s, `SELECT count(*) FROM category_budgets WHERE month='2026-12'`); got != 0 {
+		t.Fatalf("partial copy left %d target rows", got)
+	}
+	chain, err := a.VerifyAuditChain(ctx)
+	if err != nil || !chain.Valid || chain.Count != 2 || countQuery(t, s, `SELECT count(*) FROM changelog WHERE entity_type='budget'`) != 2 {
+		t.Fatalf("expected only setup history after rollback: %+v %v", chain, err)
 	}
 }
