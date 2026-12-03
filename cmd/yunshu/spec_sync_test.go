@@ -49,7 +49,7 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 	if strings.Join(specGroups, ",") != strings.Join(codeGroups, ",") {
 		t.Fatalf("spec/code CLI command groups differ: spec=%v code=%v", specGroups, codeGroups)
 	}
-	for _, required := range []string{"backup", "conflicts", "settlement", "balance", "goals", "shock", "attachments", "archive", "render"} {
+	for _, required := range []string{"backup", "conflicts", "settlement", "balance", "goals", "shock", "attachments", "archive", "render", "profile", "budget", "annual"} {
 		found := false
 		for _, group := range codeGroups {
 			if group == required {

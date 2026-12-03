@@ -237,8 +237,8 @@ func TestV07RenderCLIListSVGAndPNG(t *testing.T) {
 		Views []map[string]any `json:"views"`
 		Total int              `json:"total"`
 	}]
-	if err := json.Unmarshal([]byte(out), &listEnv); err != nil || listEnv.Data == nil || listEnv.Data.Total != 8 {
-		t.Fatalf("expected 8 views from render list, got err=%v out=%s", err, out)
+	if err := json.Unmarshal([]byte(out), &listEnv); err != nil || listEnv.Data == nil || listEnv.Data.Total != 10 {
+		t.Fatalf("expected 10 views from render list, got err=%v out=%s", err, out)
 	}
 
 	// 2. render monthly_overview --format svg --out <path> --json

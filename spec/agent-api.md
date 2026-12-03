@@ -59,12 +59,19 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.archive.export | idempotency_key、dest_dir | archive_file、archive_path、archive_sha256、db_sha256、attachment_count、receipt | D |
 | yunshu.render.views | 无 | views、total | R |
 | yunshu.render.chart | view、period、months、format、theme、width、out_path、include_image、account_ids | view、title、format、mime_type、theme、width、height、bytes、sha256、out_path、image_included、summary_metrics（PNG 时附带原生 MCP image content block） | R |
+| yunshu.budget.list | 无 | items、total（含停用预算，limit_minor 为人民币分） | R |
+| yunshu.budget.status | month（可选，YYYY-MM，默认本月） | month、overall、categories、exceeded_count、warning_count、days_in_month、days_elapsed、days_remaining、estimated_fx_count | R |
+| yunshu.annual.review | year（可选，1 至 9999 的整数，默认本年） | year、as_of、total_income_minor、total_expense_minor、net_savings_minor、savings_rate_bp、net_worth_minor、active_months、estimated_fx_count、monthly_series、top_categories、top_merchants、achieved_goals、ventures、markdown | R |
+
+预算与年鉴按 Asia/Shanghai 取当前月或年，读取完整账本。限定账户的会话不能调用这三个工具。MCP 将自定义分类、商户、目标、事业名称以及含目标名称的 Markdown 标记为 untrusted_text。allow_sensitive=false 时商户名统一显示为 [redacted]，仍保留各排名的金额和笔数。
+
+render.views 列出 10 个视图。budget_health 按月渲染预算进度，annual_review 的 period 接受 YYYY 或 YYYY-MM。
 
 ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。投资工具只读或生成差异草稿，不执行交易。
 
 ## 4. CLI
 
-命令名为 yunshu。默认人类可读，--json 返回与 MCP 相同结构。写操作先 --dry-run，实际提交必须 --confirm <token>。
+命令名为 yunshu。默认人类可读，--json 返回与 MCP 相同结构。账目写入默认预览，提交使用 --yes，C 级确认使用 --confirm <token>。
 
 命令树：
 
@@ -76,6 +83,9 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - amortization preview <entry-id> --from <date> --to <date>、apply <preview-hash> --dry-run
 - investment positions [--as-of]、reconcile <statement> --dry-run
 - report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
+- profile list|create --name <name> [--icon <icon>]|switch <profile-id>
+- budget list|set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80]|status [--month YYYY-MM]
+- annual review [--year YYYY] [--format json|markdown]
 - render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
 - fx list [--base <currency>] [--quote <currency>]、record --base <currency> --quote <currency> --rate-num <n> --rate-den <n> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]
 - settlement list|pending、claim [<claim-id> | --title <title>]、draft --claim-id <id> --entry-id <id> --settled-minor <minor> --dry-run、confirm <draft-id> --confirm <token>
@@ -91,6 +101,10 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - serve [--addr 0.0.0.0:8787] [--hub-dir <dir>] [--json]
 - today
 - version
+
+profile create、profile switch、budget set 直接保存。CLI 与桌面端共享同一份账本清单。新建账本后，使用 profile switch 选中它。后续 CLI 账本命令使用选中的数据库，显式 --db 或 YUNSHU_DB 优先。backup restore 仍需指定 --db。MCP 会话绑定启动时打开的数据库，可用 --db 指定账本。
+
+budget set 的月默认值为 default（每月通用），warn-pct 默认为 80。annual review 默认输出 Markdown，--format json 或 --json 输出报告 Envelope。--format markdown 与 --json 一起使用时，正文位于 data.markdown。
 
 退出码固定：0 成功，2 输入/解析错误且未落库，3 权限或确认拒绝，4 审计链断裂，5 冲突需重新预览，6 可重试的超时或处理中。远程 profile 必须显式指定，不从帮助输出秘密。
 
