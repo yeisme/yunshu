@@ -56,6 +56,17 @@ func runServeCommand(ctx context.Context, args []string, globalJSON bool, clock 
 		}
 		return cli.ExitInvalidInput
 	}
+	primaryURL := ""
+	if len(st.ReachableURLs) > 1 {
+		primaryURL = st.ReachableURLs[1]
+	} else if len(st.ReachableURLs) == 1 {
+		primaryURL = st.ReachableURLs[0]
+	}
+	pairingURI, pairingErr := synchub.EncodePairingURI(synchub.PairingPayload{
+		Version: 1,
+		HubURL:  primaryURL,
+		HubName: "Yunshu LAN Hub",
+	})
 
 	if *jsonFlag {
 		_ = json.NewEncoder(stdout).Encode(st)
@@ -65,6 +76,9 @@ func runServeCommand(ctx context.Context, args []string, globalJSON bool, clock 
 		fmt.Fprintln(stdout, "局域网可访问地址:")
 		for _, u := range st.ReachableURLs {
 			fmt.Fprintf(stdout, "  - %s\n", u)
+		}
+		if pairingErr == nil {
+			fmt.Fprintf(stdout, "Pairing URI: %s\n", pairingURI)
 		}
 		fmt.Fprintln(stdout, "按 Ctrl+C 停止服务。")
 	}

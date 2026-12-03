@@ -84,7 +84,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - investment positions [--as-of]、reconcile <statement> --dry-run
 - report daily-check、monthly-review、subscriptions、anomalies、export <report-id> --format markdown|csv|json
 - profile list|create --name <name> [--icon <icon>]|switch <profile-id>
-- budget list|set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80]|status [--month YYYY-MM]
+- budget list|set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80]|status [--month YYYY-MM]|copy --from YYYY-MM --to YYYY-MM [--overwrite]
 - annual review [--year YYYY] [--format json|markdown]
 - render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
 - fx list [--base <currency>] [--quote <currency>]、record --base <currency> --quote <currency> --rate-num <n> --rate-den <n> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]
