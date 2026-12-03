@@ -33,6 +33,20 @@ type BudgetUpsertRequest struct {
 	Enabled    *bool  `json:"enabled,omitempty"`
 }
 
+type CopyMonthBudgetsRequest struct {
+	FromMonth string `json:"from_month"`
+	ToMonth   string `json:"to_month"`
+	Overwrite bool   `json:"overwrite"`
+}
+
+type CopyMonthBudgetsResult struct {
+	FromMonth    string       `json:"from_month"`
+	ToMonth      string       `json:"to_month"`
+	CopiedCount  int          `json:"copied_count"`
+	SkippedCount int          `json:"skipped_count"`
+	Items        []BudgetItem `json:"items"`
+}
+
 type BudgetProgress struct {
 	BudgetID            string `json:"budget_id"`
 	Scope               string `json:"scope"`
@@ -74,21 +88,11 @@ func (a *App) ListBudgets(ctx context.Context) ([]BudgetItem, error) {
 	if err := a.requireStore(); err != nil {
 		return []BudgetItem{}, err
 	}
-	items := []BudgetItem{}
+	var items []BudgetItem
 	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, `SELECT `+budgetColumns+` FROM category_budgets ORDER BY scope DESC, category_id, month`)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			b, err := scanBudget(rows)
-			if err != nil {
-				return err
-			}
-			items = append(items, b)
-		}
-		return rows.Err()
+		var err error
+		items, err = listBudgetsTx(ctx, tx)
+		return err
 	})
 	if err != nil {
 		return []BudgetItem{}, MapError(err)
@@ -96,10 +100,27 @@ func (a *App) ListBudgets(ctx context.Context) ([]BudgetItem, error) {
 	return items, nil
 }
 
-func parseBudgetMonth(month string) (time.Time, error) {
+func listBudgetsTx(ctx context.Context, tx *sql.Tx) ([]BudgetItem, error) {
+	rows, err := tx.QueryContext(ctx, `SELECT `+budgetColumns+` FROM category_budgets ORDER BY scope DESC, category_id, month`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	items := []BudgetItem{}
+	for rows.Next() {
+		b, err := scanBudget(rows)
+		if err != nil {
+			return nil, err
+		}
+		items = append(items, b)
+	}
+	return items, rows.Err()
+}
+
+func parseBudgetMonth(month, field string) (time.Time, error) {
 	start, err := time.ParseInLocation("2006-01", month, model.Shanghai)
 	if err != nil {
-		return time.Time{}, NewError(CodeInvalidArgument, false, "月份必须为 YYYY-MM").WithDetail("field", "month")
+		return time.Time{}, NewError(CodeInvalidArgument, false, "月份必须为 YYYY-MM").WithDetail("field", field)
 	}
 	return start, nil
 }
@@ -115,7 +136,7 @@ func (a *App) UpsertBudget(ctx context.Context, req BudgetUpsertRequest) (Budget
 		return BudgetItem{}, NewError(CodeInvalidArgument, false, "分类预算需要分类 ID，总预算的分类 ID 必须为空")
 	}
 	if req.Month != "default" {
-		if _, err := parseBudgetMonth(req.Month); err != nil {
+		if _, err := parseBudgetMonth(req.Month, "month"); err != nil {
 			return BudgetItem{}, err
 		}
 	}
@@ -130,45 +151,115 @@ func (a *App) UpsertBudget(ctx context.Context, req BudgetUpsertRequest) (Budget
 	}
 	var saved BudgetItem
 	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if req.Scope == "category" {
-			var exists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id=?)`, req.CategoryID).Scan(&exists); err != nil {
-				return err
-			}
-			if !exists {
-				return NewError(CodeNotFound, false, "找不到指定分类").WithDetail("category_id", req.CategoryID)
-			}
-		}
-		before, err := scanBudget(tx.QueryRowContext(ctx, `SELECT `+budgetColumns+` FROM category_budgets WHERE scope=? AND category_id=? AND month=?`, req.Scope, req.CategoryID, req.Month))
-		if err != nil && !errors.Is(err, sql.ErrNoRows) {
-			return err
-		}
-		saved = before
-		if saved.BudgetID == "" {
-			saved.BudgetID = "bdg_" + model.NewRequestID()
-			saved.Enabled = true
-		}
-		if req.Enabled != nil {
-			saved.Enabled = *req.Enabled
-		}
-		saved.Scope, saved.CategoryID, saved.Month = req.Scope, req.CategoryID, req.Month
-		saved.LimitMinor, saved.WarnPct = req.LimitMinor, req.WarnPct
-		saved.UpdatedAt = a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-		_, err = tx.ExecContext(ctx, `
-			INSERT INTO category_budgets (`+budgetColumns+`) VALUES(?,?,?,?,?,?,?,?)
-			ON CONFLICT(scope, category_id, month) DO UPDATE SET
-				limit_minor=excluded.limit_minor, warn_pct=excluded.warn_pct,
-				enabled=excluded.enabled, updated_at=excluded.updated_at`,
-			saved.BudgetID, saved.Scope, saved.CategoryID, saved.Month, saved.LimitMinor, saved.WarnPct, saved.Enabled, saved.UpdatedAt)
-		if err != nil {
-			return err
-		}
-		return a.recordBudgetChange(ctx, tx, "budget.upsert", before, saved)
+		var err error
+		saved, err = a.upsertBudgetTx(ctx, tx, req)
+		return err
 	})
 	if err != nil {
 		return BudgetItem{}, MapError(err)
 	}
 	return saved, nil
+}
+
+func (a *App) upsertBudgetTx(ctx context.Context, tx *sql.Tx, req BudgetUpsertRequest) (BudgetItem, error) {
+	if req.Scope == "category" {
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id=?)`, req.CategoryID).Scan(&exists); err != nil {
+			return BudgetItem{}, err
+		}
+		if !exists {
+			return BudgetItem{}, NewError(CodeNotFound, false, "找不到指定分类").WithDetail("category_id", req.CategoryID)
+		}
+	}
+	before, err := scanBudget(tx.QueryRowContext(ctx, `SELECT `+budgetColumns+` FROM category_budgets WHERE scope=? AND category_id=? AND month=?`, req.Scope, req.CategoryID, req.Month))
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return BudgetItem{}, err
+	}
+	saved := before
+	if saved.BudgetID == "" {
+		saved.BudgetID = "bdg_" + model.NewRequestID()
+		saved.Enabled = true
+	}
+	if req.Enabled != nil {
+		saved.Enabled = *req.Enabled
+	}
+	saved.Scope, saved.CategoryID, saved.Month = req.Scope, req.CategoryID, req.Month
+	saved.LimitMinor, saved.WarnPct = req.LimitMinor, req.WarnPct
+	saved.UpdatedAt = a.now().In(model.Shanghai).Format(time.RFC3339Nano)
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO category_budgets (`+budgetColumns+`) VALUES(?,?,?,?,?,?,?,?)
+		ON CONFLICT(scope, category_id, month) DO UPDATE SET
+			limit_minor=excluded.limit_minor, warn_pct=excluded.warn_pct,
+			enabled=excluded.enabled, updated_at=excluded.updated_at`,
+		saved.BudgetID, saved.Scope, saved.CategoryID, saved.Month, saved.LimitMinor, saved.WarnPct, saved.Enabled, saved.UpdatedAt)
+	if err != nil {
+		return BudgetItem{}, err
+	}
+	if err := a.recordBudgetChange(ctx, tx, "budget.upsert", before, saved); err != nil {
+		return BudgetItem{}, err
+	}
+	return saved, nil
+}
+
+// CopyMonthBudgets copies the enabled source settings and records each change in one transaction.
+func (a *App) CopyMonthBudgets(ctx context.Context, req CopyMonthBudgetsRequest) (CopyMonthBudgetsResult, error) {
+	if _, err := parseBudgetMonth(req.FromMonth, "from_month"); err != nil {
+		return CopyMonthBudgetsResult{}, err
+	}
+	if _, err := parseBudgetMonth(req.ToMonth, "to_month"); err != nil {
+		return CopyMonthBudgetsResult{}, err
+	}
+	if req.FromMonth == req.ToMonth {
+		return CopyMonthBudgetsResult{}, NewError(CodeInvalidArgument, false, "目标月份须与来源月份不同").WithDetail("field", "to_month")
+	}
+	if err := a.requireStore(); err != nil {
+		return CopyMonthBudgetsResult{}, err
+	}
+
+	result := CopyMonthBudgetsResult{FromMonth: req.FromMonth, ToMonth: req.ToMonth, Items: []BudgetItem{}}
+	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		items, err := listBudgetsTx(ctx, tx)
+		if err != nil {
+			return err
+		}
+		type key struct{ scope, categoryID string }
+		sourceOverrides := make(map[key]bool)
+		targets := make(map[key]bool)
+		for _, b := range items {
+			k := key{b.Scope, b.CategoryID}
+			switch b.Month {
+			case req.FromMonth:
+				sourceOverrides[k] = b.Enabled
+			case req.ToMonth:
+				targets[k] = b.Enabled
+			}
+		}
+		for _, b := range items {
+			k := key{b.Scope, b.CategoryID}
+			useDefault := b.Month == "default" && !sourceOverrides[k]
+			if !b.Enabled || (b.Month != req.FromMonth && !useDefault) {
+				continue
+			}
+			if targets[k] && !req.Overwrite {
+				result.SkippedCount++
+				continue
+			}
+			saved, err := a.upsertBudgetTx(ctx, tx, BudgetUpsertRequest{
+				Scope: b.Scope, CategoryID: b.CategoryID, Month: req.ToMonth,
+				LimitMinor: b.LimitMinor, WarnPct: b.WarnPct, Enabled: &b.Enabled,
+			})
+			if err != nil {
+				return err
+			}
+			result.Items = append(result.Items, saved)
+		}
+		return nil
+	})
+	if err != nil {
+		return CopyMonthBudgetsResult{}, MapError(err)
+	}
+	result.CopiedCount = len(result.Items)
+	return result, nil
 }
 
 // DeleteBudget disables the budget in place, preserving its identity and audit history.
@@ -230,7 +321,7 @@ func (a *App) recordBudgetChange(ctx context.Context, tx *sql.Tx, action string,
 // current Shanghai business day counts toward days elapsed.
 func NewBudgetStatusReport(month string, asOf time.Time) (BudgetStatusReport, error) {
 	report := BudgetStatusReport{Month: month, Categories: []BudgetProgress{}}
-	start, err := parseBudgetMonth(month)
+	start, err := parseBudgetMonth(month, "month")
 	if err != nil {
 		return report, err
 	}
