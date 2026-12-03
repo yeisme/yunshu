@@ -1,9 +1,17 @@
 // 浏览器预览垫片：只在「不是 MyGo 窗口」时安装（bun run dev:web、截图）。
-// 应用里每个调用都走 window.mygo → Go；这里回放的是同一批 Go 服务真实跑出的响应（go run . snapshot），
-// 不是手写数据。界面会在顶栏标「浏览器预览」。
+// 回放 Go 快照，并在当前浏览器会话内模拟账本写入与年报。界面在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
 import { Workspace } from "@/mygo";
 import type {
+  AnnualCategoryRank,
+  AnnualMerchantRank,
+  AnnualReviewReport,
+  BudgetItem,
+  BudgetProgress,
+  BudgetStatusReport,
+  BudgetUpsertRequest,
+  ProfileRecord,
+  ProfilesState,
   AgentAccessPolicy,
   AgentKeySummary,
   AssetCreateRequest,
@@ -124,6 +132,9 @@ import type {
   WriteResult,
 } from "@/mygo";
 import { previewCoordinateEnvelope } from "./coordinate-preview";
+import { money, percent } from "./format";
+import { getManagedCategoryById } from "./categories";
+import { deriveDemoVenturePortfolioAnalytics } from "./ventures";
 import { previewShockEnvelope } from "./shock-preview";
 import { computeEffectiveRational, convertMinorBigInt, isValidFxCurrency } from "./fx";
 import { detectCsvTemplateLocal } from "./import-preview";
@@ -146,6 +157,96 @@ interface Snapshot {
 
 export const isPreview = () => (globalThis as { mygo?: { preview?: boolean } }).mygo?.preview === true;
 
+type Dataset = "real" | "demo";
+type PreviewHandlers = Record<string, (args: unknown[]) => Json>;
+
+const validBudgetMonth = (month: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
+const basisPoints = (part: number, total: number) => total > 0 ? Math.trunc(part * 10_000 / total) : 0;
+type ReviewEntry = Pick<EntryRow, "business_date" | "status" | "direction" | "category_id" | "category_name" |
+  "merchant_name" | "currency" | "amount_minor" | "settlement_currency" | "settlement_amount_minor">;
+
+function reviewMarkdown(r: AnnualReviewReport, demo: boolean): string {
+  const rate = r.total_income_minor > 0 ? percent(r.savings_rate_bp / 10_000, 2) : "无收入基数";
+  const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
+  return [
+    `# ${r.year} 年度财务年鉴`, "",
+    demo ? "数据来源：浏览器演示账本。" : "数据来源：当前账本。",
+    `本年度有 ${r.active_months} 个月记录了已确认收支，退款已冲抵支出。`, "",
+    "| 全年总收入 | 全年总支出 | 全年净结余 | 储蓄率 |", "| ---: | ---: | ---: | ---: |",
+    `| ${money(r.total_income_minor)} | ${money(r.total_expense_minor)} | ${money(r.net_savings_minor)} | ${rate} |`, "",
+    "## 月度收支", "", "| 月份 | 收入 | 支出 | 净结余 |", "| --- | ---: | ---: | ---: |",
+    ...r.monthly_series.map(m => `| ${m.month} | ${money(m.income_minor)} | ${money(m.expense_minor)} | ${money(m.net_minor)} |`), "",
+    "## 消费分类 Top 10", "", "| 分类 | 支出 | 占比 |", "| --- | ---: | ---: |",
+    ...r.top_categories.map(c => `| ${cell(c.category_name)} | ${money(c.expense_minor)} | ${percent(c.share_bp / 10_000)} |`), "",
+    "## 品牌商户 Top 10", "", "| 商户 | 支出 | 笔数 |", "| --- | ---: | ---: |",
+    ...r.top_merchants.map(m => `| ${cell(m.merchant)} | ${money(m.expense_minor)} | ${m.entry_count} |`), "",
+    "## 事业与资产", "",
+    `全年事业总收入 ${money(r.ventures.total_revenue_minor)}，成本 ${money(r.ventures.total_cost_minor)}，净收益 ${money(r.ventures.total_net_minor)}。`,
+    `净资产 ${money(r.net_worth_minor)}（截至 ${r.as_of.slice(0, 10)}）。`,
+    ...(r.estimated_fx_count ? [`其中 ${r.estimated_fx_count} 笔外币流水按预设汇率估算。`] : []), "",
+    "## 年度已达成目标", "", ...(r.achieved_goals.length ? r.achieved_goals.map(g => `- ${g}`) : ["暂无达成记录。"]), "",
+  ].join("\n");
+}
+
+function previewProfiles(asOf: string) {
+  const state: ProfilesState = {
+    active_profile_id: "default",
+    profiles: [{ profile_id: "default", name: "默认个人账本", icon: "", is_default: true,
+      db_path: "/preview/yunshu.db", created_at: asOf, archived_at: "" }],
+  };
+  const available = (id: unknown) => {
+    const profile = state.profiles.find(p => p.profile_id === id && !p.archived_at);
+    if (!profile) throw new Error("YUNSHU_NOT_FOUND: 账本不存在或已归档");
+    return profile;
+  };
+  const nameFor = (raw: unknown, exceptID?: string) => {
+    const name = String(raw ?? "").trim();
+    if (!name || Array.from(name).length > 60) throw new Error("YUNSHU_INVALID_ARGUMENT: 账本名称须为 1 到 60 个字符");
+    if (state.profiles.some(p => !p.archived_at && p.profile_id !== exceptID && p.name.toLowerCase() === name.toLowerCase())) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: 账本名称已被使用");
+    }
+    return name;
+  };
+  const bound = {
+    "Profiles.ListProfiles": () => state,
+    "Profiles.CreateProfile": ([rawName, icon]): ProfileRecord => {
+      const name = nameFor(rawName);
+      const id = `prf_${state.profiles.length.toString(16)}`;
+      const profile = { profile_id: id, name, icon: String(icon ?? ""), is_default: false,
+        db_path: `/preview/profiles/${id}/yunshu.db`, created_at: new Date().toISOString(), archived_at: "" };
+      state.profiles.push(profile);
+      return profile;
+    },
+    "Profiles.RenameProfile": ([id, rawName, icon]) => {
+      const profile = available(id);
+      profile.name = nameFor(rawName, profile.profile_id);
+      profile.icon = String(icon ?? "");
+      return profile;
+    },
+    "Profiles.SwitchProfile": ([id]) => {
+      const profile = available(id);
+      state.active_profile_id = profile.profile_id;
+      return profile;
+    },
+    "Profiles.ArchiveProfile": ([id]) => {
+      const profile = available(id);
+      if (profile.is_default || id === state.active_profile_id) throw new Error("YUNSHU_FAILED_PRECONDITION: 无法归档默认或当前账本");
+      profile.archived_at = new Date().toISOString();
+      return profile;
+    },
+  } satisfies PreviewHandlers;
+  // Support both the generated desktop method names and the short preview RPCs.
+  const handlers: PreviewHandlers = {
+    ...bound,
+    "Profiles.List": bound["Profiles.ListProfiles"],
+    "Profiles.Create": bound["Profiles.CreateProfile"],
+    "Profiles.Rename": bound["Profiles.RenameProfile"],
+    "Profiles.Switch": bound["Profiles.SwitchProfile"],
+    "Profiles.Archive": bound["Profiles.ArchiveProfile"],
+  };
+  return { state, handlers };
+}
+
 export async function installPreviewRuntime(): Promise<void> {
   const params = new URLSearchParams(location.search);
   if (isMyGo()) {
@@ -156,14 +257,61 @@ export async function installPreviewRuntime(): Promise<void> {
     return;
   }
   const snap = (await import("./go-snapshot.json")).default as unknown as Snapshot;
-  type Dataset = "real" | "demo";
+  const profiles = previewProfiles((snap.demo["Workspace.Info"] as WorkspaceInfo).as_of);
+  const primary = createPreviewHandlers(params, structuredClone(snap), "demo");
+  const ledgers = new Map<string, PreviewHandlers>([["default", primary]]);
+  let dataset: Dataset = "demo";
+  const dispatch = (method: string, args: unknown[]) => {
+    if (profiles.handlers[method]) return profiles.handlers[method](args);
+    if (method === "Workspace.SetDataset") {
+      const info = primary[method]!(args) as WorkspaceInfo;
+      dataset = info.dataset as Dataset;
+      return info;
+    }
+    // Demo samples and shell services are shared. Real ledgers have independent stores.
+    let handlers = primary;
+    if (dataset === "real" && !/^(Workspace|Diagnostics|SyncHub)\./.test(method)) {
+      const id = profiles.state.active_profile_id;
+      if (!ledgers.has(id)) ledgers.set(id, createPreviewHandlers(params, structuredClone(snap), "real"));
+      handlers = ledgers.get(id)!;
+    }
+    if (!handlers[method]) throw new Error(`preview: ${method} was not recorded`);
+    return handlers[method](args);
+  };
+  const callWith = (method: string, args: unknown[]) =>
+    new Promise((resolve, reject) => {
+      setTimeout(() => {
+        try {
+          resolve(structuredClone(dispatch(method, args)));
+        } catch (e) {
+          reject(e);
+        }
+      }, 80);
+    });
+  const noop = () => () => {};
+  Object.assign(globalThis, {
+    mygo: {
+      preview: true,
+      callWith,
+      call: (method: string, ...args: unknown[]) => callWith(method, args),
+      on: noop,
+      once: noop,
+      platform: "browser",
+      locale: "zh-CN",
+      dir: "ltr",
+      windowActive: true,
+    },
+  });
+}
+
+function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialDataset: Dataset): PreviewHandlers {
   const visualKey = params.get("visual");
   const visual = visualKey === "partial_no_data"
     ? partialNoDataSnapshot
     : visualKey && visualKey in visualSnapshots
       ? visualSnapshots[visualKey as keyof typeof visualSnapshots]
       : null;
-  let dataset: Dataset = "demo";
+  let dataset = initialDataset;
   const visualInfo = visual ? { dataset: "visual", datasets: [{ key: "visual", label: visualKey === "empty" ? "空库" : visualKey === "partial" || visualKey === "partial_no_data" ? "有缺口" : visualKey === "error" ? "错误" : "有数据", description: "来自真实 Go envelope 的截图状态", entry_count: visual.data?.recent_entries?.length ?? 0 }], as_of: visual.as_of, timezone: visual.timezone, go_version: "go1.27.4", platform: "darwin/arm64" } : null;
   const todayEnvelope = (): Json => {
     if (visualKey === "currency_mixed") {
@@ -1100,7 +1248,204 @@ export async function installPreviewRuntime(): Promise<void> {
     return { settlement, ...(createdSnapshot ? { snapshot: createdSnapshot } : {}) };
   };
 
-  const handlers: Record<string, (args: unknown[]) => Json> = {
+  // Replay the snapshot's twelve seasonal months for each showcase year. Live entries
+  // keep their actual dates. Both reports price and aggregate the same cash flows.
+  const demoYear = Number(demoAsOf.slice(0, 4));
+  const demoScale = (year: number) => 1 - (demoYear - year) * 0.05;
+  const isDemoYear = (year: number) => dataset === "demo" && year >= demoYear - 2 && year <= demoYear;
+  const reportRows = (period: string) => {
+    const year = Number(period.slice(0, 4));
+    const rows: ReviewEntry[] = [...previewCreatedEntries[dataset]];
+    if (isDemoYear(year)) {
+      const sample = (snap.demo["Ledger.Entries"] as EntriesPage).rows;
+      for (const r of sample) {
+        rows.push({ ...r, business_date: period.slice(0, 4) + r.business_date.slice(4),
+          amount_minor: Math.round(r.amount_minor * demoScale(year)) });
+      }
+      // A quarterly USD software subscription exercises the preset exchange-rate disclosure.
+      for (const month of ["03", "06", "09", "12"]) {
+        rows.push({ business_date: `${year}-${month}-01`, category_id: "cat_software",
+          category_name: "软件", merchant_name: "Adobe", status: "confirmed", direction: "expense", currency: "USD", amount_minor: 2999 });
+      }
+    } else if (dataset === "real") {
+      rows.push(...((snap.real["Ledger.Entries"] as EntriesPage).rows ?? []));
+    }
+    return rows.filter(r => r.status === "confirmed" && r.business_date.startsWith(period) && ["expense", "refund", "income"].includes(r.direction));
+  };
+  const priceRow = (r: ReviewEntry) => {
+    if (r.currency === "CNY") return { minor: r.amount_minor, estimated: false };
+    if (r.settlement_currency === "CNY" && r.settlement_amount_minor != null) return { minor: r.settlement_amount_minor, estimated: false };
+    const snapshot = lookupDateRateFor(dataset, r.currency, "CNY", r.business_date).snapshot;
+    const rate = snapshot ?? defaultFxRateState[dataset].find(f => f.enabled && f.base_currency === r.currency);
+    if (!rate) throw new Error(`YUNSHU_CURRENCY_MIXED: ${r.currency} 流水缺少人民币折算汇率`);
+    const minor = convertMinorBigInt(r.amount_minor, r.currency, "CNY", rate.rate_num, rate.rate_den);
+    if (minor == null) throw new Error("YUNSHU_AMOUNT_OVERFLOW: 折算金额超出范围");
+    return { minor, estimated: !snapshot };
+  };
+  const seededBudget = (category: string, limit: number): BudgetItem => ({
+    budget_id: `bdg_demo_${category || "overall"}`, category_id: category, scope: category ? "category" : "overall",
+    limit_minor: limit, warn_pct: 80, enabled: true, month: "default", updated_at: demoAsOf,
+  });
+  const budgets: Record<Dataset, BudgetItem[]> = {
+    demo: [seededBudget("", 900_000), seededBudget("cat_food", 38_000), seededBudget("cat_shopping", 110_000)], real: [],
+  };
+  const categoryName = (id: string) => getManagedCategoryById(id, dataset)?.name ?? PREVIEW_CATEGORY_NAMES[id];
+  const budgetStatus = (month: string): BudgetStatusReport => {
+    if (!validBudgetMonth(month)) throw new Error("YUNSHU_INVALID_ARGUMENT: 月份必须为 YYYY-MM");
+    const today = new Intl.DateTimeFormat("sv-SE", { timeZone: "Asia/Shanghai" }).format(new Date());
+    const endOfMonth = new Date(`${month}-01T00:00:00Z`);
+    endOfMonth.setUTCMonth(endOfMonth.getUTCMonth() + 1, 0);
+    const days = endOfMonth.getUTCDate();
+    const elapsed = month === today.slice(0, 7) ? Number(today.slice(8)) : month < today ? days : 0;
+    const report: BudgetStatusReport = { month, days_in_month: days, days_elapsed: elapsed, days_remaining: days - elapsed,
+      estimated_fx_count: 0, overall: null, categories: [], exceeded_count: 0, warning_count: 0 };
+    const spent = new Map<string, number>();
+    let total = 0;
+    for (const row of reportRows(month)) {
+      if (row.direction === "income") continue;
+      const { minor, estimated } = priceRow(row);
+      const amount = row.direction === "refund" ? -minor : minor;
+      total += amount;
+      const id = row.category_id ?? "uncategorized";
+      spent.set(id, (spent.get(id) ?? 0) + amount);
+      if (estimated) report.estimated_fx_count++;
+    }
+    const effective = new Map<string, BudgetItem>();
+    for (const b of budgets[dataset]) {
+      if (b.month === month || (b.month === "default" && !effective.has(b.category_id))) effective.set(b.category_id, b);
+    }
+    for (const b of effective.values()) {
+      if (!b.enabled) continue;
+      const amount = b.scope === "overall" ? total : spent.get(b.category_id) ?? 0;
+      const remaining = b.limit_minor - amount;
+      const usage = basisPoints(amount, b.limit_minor);
+      const status = amount > b.limit_minor ? "exceeded" : usage >= b.warn_pct * 100 ? "warning" : "ok";
+      const item: BudgetProgress = { ...b, month, category_name: categoryName(b.category_id) ?? b.category_id,
+        spent_minor: amount, remaining_minor: remaining, daily_remaining_minor: Math.trunc(Math.max(0, remaining) / Math.max(1, days - elapsed)),
+        usage_bp: usage, status };
+      if (b.scope === "overall") report.overall = item;
+      else report.categories.push(item);
+      if (status === "warning") report.warning_count++;
+      if (status === "exceeded") report.exceeded_count++;
+    }
+    report.categories.sort((a, b) => a.category_id.localeCompare(b.category_id));
+    return report;
+  };
+
+  const handlers: PreviewHandlers = {
+    "Budgets.ListBudgets": () => [...budgets[dataset]].sort((a, b) =>
+      b.scope.localeCompare(a.scope) || a.category_id.localeCompare(b.category_id) || a.month.localeCompare(b.month)),
+    "Budgets.UpsertBudget": ([raw]): BudgetItem => {
+      const req = raw as BudgetUpsertRequest;
+      const { scope, category_id: id, month, limit_minor: limit } = req;
+      const warn = req.warn_pct === 0 ? 80 : req.warn_pct;
+      if (!((scope === "overall" && id === "") || (scope === "category" && id)) ||
+        (month !== "default" && !validBudgetMonth(month)) || !Number.isSafeInteger(limit) || limit <= 0 ||
+        !Number.isInteger(warn) || warn < 1 || warn > 100) throw new Error("YUNSHU_INVALID_ARGUMENT: 请检查预算范围、月份、限额和提醒阈值");
+      if (id && !categoryName(id)) throw new Error("YUNSHU_NOT_FOUND: 找不到指定分类");
+      const list = budgets[dataset];
+      const existing = list.find(b => b.scope === scope && b.category_id === id && b.month === month);
+      const item = { scope, category_id: id, month, limit_minor: limit, warn_pct: warn,
+        budget_id: existing?.budget_id ?? `bdg_prev_${++previewSeq}`, enabled: req.enabled ?? existing?.enabled ?? true,
+        updated_at: new Date().toISOString() };
+      if (existing) Object.assign(existing, item);
+      else list.push(item);
+      return item;
+    },
+    "Budgets.DisableBudget": ([id]) => {
+      const item = budgets[dataset].find(b => b.budget_id === id);
+      if (!item) throw new Error("YUNSHU_NOT_FOUND: 找不到指定预算");
+      item.enabled = false;
+      item.updated_at = new Date().toISOString();
+    },
+    "Budgets.BudgetStatus": ([month]) => budgetStatus(String(month)),
+    "AnnualReview.Build": ([rawYear]): AnnualReviewReport => {
+      const year = Number(rawYear);
+      if (!Number.isInteger(year) || year < 1 || year > 9999) throw new Error("YUNSHU_INVALID_ARGUMENT: 年份必须在 1 至 9999 之间");
+      const yyyy = String(year).padStart(4, "0");
+      const demo = isDemoYear(year);
+      const sheet = balanceState[dataset].screen;
+      const r: AnnualReviewReport = {
+        year, as_of: demo ? `${yyyy}-12-31T23:59:59+08:00` : sheet.meta.as_of,
+        total_income_minor: 0, total_expense_minor: 0, net_savings_minor: 0, savings_rate_bp: 0,
+        active_months: 0, estimated_fx_count: 0,
+        net_worth_minor: sheet.health.find(h => h.key === "now")?.metrics.net_worth_minor ?? 0,
+        achieved_goals: [], top_categories: [], top_merchants: [], markdown: "",
+        monthly_series: Array.from({ length: 12 }, (_, i) => ({ month: `${yyyy}-${String(i + 1).padStart(2, "0")}`,
+          income_minor: 0, expense_minor: 0, net_minor: 0, savings_rate_bp: 0 })),
+        ventures: { venture_count: 0, total_revenue_minor: 0, total_cost_minor: 0, total_net_minor: 0,
+          top_venture_name: "", top_venture_revenue_minor: 0 },
+      };
+      const categories = new Map<string, AnnualCategoryRank>();
+      const merchants = new Map<string, AnnualMerchantRank>();
+      const activeMonths = new Set<string>();
+      for (const row of reportRows(yyyy)) {
+        const month = r.monthly_series[Number(row.business_date.slice(5, 7)) - 1]!;
+        activeMonths.add(month.month);
+        const { minor, estimated } = priceRow(row);
+        if (estimated) r.estimated_fx_count++;
+        if (row.direction === "income") {
+          month.income_minor += minor;
+          continue;
+        }
+        const amount = row.direction === "refund" ? -minor : minor;
+        month.expense_minor += amount;
+        const id = row.category_id || "uncategorized";
+        const cat = categories.get(id) ?? { category_id: id, category_name: row.category_name, expense_minor: 0, share_bp: 0, entry_count: 0 };
+        cat.expense_minor += amount;
+        cat.entry_count++;
+        categories.set(id, cat);
+        const name = row.merchant_name?.trim();
+        if (name) {
+          const merchant = merchants.get(name) ?? { merchant: name, expense_minor: 0, entry_count: 0 };
+          merchant.expense_minor += amount;
+          merchant.entry_count++;
+          merchants.set(name, merchant);
+        }
+      }
+      for (const m of r.monthly_series) {
+        m.net_minor = m.income_minor - m.expense_minor;
+        m.savings_rate_bp = basisPoints(m.net_minor, m.income_minor);
+        r.total_income_minor += m.income_minor;
+        r.total_expense_minor += m.expense_minor;
+      }
+      r.active_months = activeMonths.size;
+      r.net_savings_minor = r.total_income_minor - r.total_expense_minor;
+      r.savings_rate_bp = basisPoints(r.net_savings_minor, r.total_income_minor);
+      r.top_categories = [...categories.values()].filter(c => c.expense_minor > 0)
+        .sort((a, b) => b.expense_minor - a.expense_minor || a.category_id.localeCompare(b.category_id)).slice(0, 10);
+      for (const cat of r.top_categories) cat.share_bp = basisPoints(cat.expense_minor, r.total_expense_minor);
+      r.top_merchants = [...merchants.values()].filter(m => m.expense_minor > 0)
+        .sort((a, b) => b.expense_minor - a.expense_minor || a.merchant.localeCompare(b.merchant)).slice(0, 10);
+
+      const ventureItems: Pick<VenturePnL, "venture_name" | "revenue_minor" | "cost_minor">[] =
+        ventureState[dataset].records.map(v => computePreviewVenturePnL(v, `${yyyy}-01-01`, `${yyyy}-12-31`));
+      if (demo) {
+        const scale = demoScale(year);
+        r.net_worth_minor = Math.round(r.net_worth_minor * scale);
+        r.achieved_goals = year === demoYear ? (snap["Planner.Goals"] as GoalsScreen).achieved.map(g => g.name)
+          : [year === demoYear - 1 ? "储足六个月应急金" : "攒下旅行基金"];
+        const example = deriveDemoVenturePortfolioAnalytics(12, `${demoYear}-12`);
+        for (const v of example.venture_totals) {
+          const months = example.monthly_series.flatMap(m => m.by_venture.filter(item => item.venture_id === v.venture_id));
+          const revenue = Math.round(months.reduce((sum, m) => sum + m.revenue_minor, 0) * scale);
+          const cost = Math.round(months.reduce((sum, m) => sum + m.cost_minor, 0) * scale);
+          ventureItems.push({ venture_name: v.name, revenue_minor: revenue, cost_minor: cost });
+        }
+      }
+      r.ventures.venture_count = ventureItems.length;
+      for (const v of ventureItems) {
+        r.ventures.total_revenue_minor += v.revenue_minor;
+        r.ventures.total_cost_minor += v.cost_minor;
+        if (v.revenue_minor > r.ventures.top_venture_revenue_minor) {
+          r.ventures.top_venture_revenue_minor = v.revenue_minor;
+          r.ventures.top_venture_name = v.venture_name;
+        }
+      }
+      r.ventures.total_net_minor = r.ventures.total_revenue_minor - r.ventures.total_cost_minor;
+      r.markdown = reviewMarkdown(r, dataset === "demo");
+      return r;
+    },
     "Workspace.Info": () => visualInfo ?? snap[dataset]["Workspace.Info"],
     "Workspace.SetDataset": ([key]) => {
       if (key !== "real" && key !== "demo") throw new Error(`unknown dataset "${String(key)}"`);
@@ -3657,30 +4002,5 @@ export async function installPreviewRuntime(): Promise<void> {
       return { ...found };
     },
   };
-  const callWith = (method: string, args: unknown[]) =>
-    new Promise((resolve, reject) => {
-      const h = handlers[method];
-      if (!h) return reject(new Error(`preview: ${method} was not recorded`));
-      setTimeout(() => {
-        try {
-          resolve(structuredClone(h(args)));
-        } catch (e) {
-          reject(e);
-        }
-      }, 80);
-    });
-  const noop = () => () => {};
-  Object.assign(globalThis, {
-    mygo: {
-      preview: true,
-      callWith,
-      call: (method: string, ...args: unknown[]) => callWith(method, args),
-      on: noop,
-      once: noop,
-      platform: "browser",
-      locale: "zh-CN",
-      dir: "ltr",
-      windowActive: true,
-    },
-  });
+  return handlers;
 }
