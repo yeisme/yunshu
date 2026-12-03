@@ -840,7 +840,7 @@ func isCanonicalHashedAuditAction(action string) bool {
 		"entry.", "category.", "rule.", "subscription.", "goal.", "venture.", "account.",
 		"anomaly.", "amortization.", "investment.", "confirmation.",
 		"attachment.", "entity_memo.", "balance.", "fx.", "reimbursement.",
-		"appearance.", "agent_auth.",
+		"appearance.", "agent_auth.", "budget.",
 	} {
 		if strings.HasPrefix(action, prefix) {
 			return true
