@@ -74,7 +74,7 @@ func (s *Service) now(ctx context.Context) (time.Time, error) {
 	return time.Time{}, fmt.Errorf("%w: clock is required (pass render.WithClock or configure app clock)", ErrInvalidRenderRequest)
 }
 
-// Render builds and renders one of the 8 financial views as SVG or @2x PNG.
+// Render builds the requested financial view as SVG or @2x PNG.
 func (s *Service) Render(ctx context.Context, req RenderRequest) (RenderResult, error) {
 	if s == nil || s.app == nil {
 		return RenderResult{}, fmt.Errorf("%w: app service is nil", ErrInvalidRenderRequest)
@@ -171,6 +171,36 @@ func (s *Service) Render(ctx context.Context, req RenderRequest) (RenderResult, 
 		}
 		svgBytes, height = renderVenturesOverviewSVG(data, norm.Width, palette)
 		metrics, dataScope, warnings = sum, data.DataScope, data.Warnings
+	case ViewBudgetHealth:
+		title = "月度预算健康度"
+		data, err := s.buildBudgetHealth(ctx, norm, asOf)
+		if err != nil {
+			return RenderResult{}, err
+		}
+		dataScope = "view=budget_health; period=" + norm.Period + scopeSuffix(nil, norm.RedactSensitive)
+		metrics, warnings = data.metrics(), data.warnings
+		svgBytes, height = renderBudgetHealthSVG(data, norm, palette, asOfStr, dataScope)
+	case ViewAnnualReview:
+		title = "年度财务年鉴"
+		year, err := time.Parse("2006", norm.Period)
+		if err != nil {
+			return RenderResult{}, err
+		}
+		report, err := s.app.BuildAnnualReview(ctx, year.Year())
+		if err != nil {
+			return RenderResult{}, err
+		}
+		dataScope = "view=annual_review; year=" + norm.Period + "; currency=CNY" + scopeSuffix(nil, norm.RedactSensitive)
+		if report.EstimatedFXCount > 0 {
+			warnings = append(warnings, fmt.Sprintf("%d 笔流水使用默认汇率估算", report.EstimatedFXCount))
+		}
+		svgBytes, height = renderAnnualReviewSVG(report, norm, palette, asOfStr, dataScope, warnings)
+		metrics = map[string]any{
+			"year": report.Year, "currency": "CNY", "active_months": report.ActiveMonths,
+			"total_income_minor": report.TotalIncomeMinor, "total_expense_minor": report.TotalExpenseMinor,
+			"net_savings_minor": report.NetSavingsMinor, "savings_rate_bp": report.SavingsRateBp,
+			"venture_revenue_minor": report.Ventures.TotalRevenueMinor, "estimated_fx_count": report.EstimatedFXCount,
+		}
 
 	default:
 		return RenderResult{}, fmt.Errorf("%w: unsupported view %q", ErrInvalidRenderRequest, req.View)
@@ -263,10 +293,21 @@ func normalizeRequest(req RenderRequest, asOf time.Time) (RenderRequest, error) 
 	out.Period = strings.TrimSpace(req.Period)
 	if out.Period == "" {
 		out.Period = asOf.Format("2006-01")
-	} else {
-		if _, err := time.ParseInLocation("2006-01", out.Period, model.Shanghai); err != nil {
-			return RenderRequest{}, fmt.Errorf("%w: period must be YYYY-MM, got %q", ErrInvalidRenderRequest, req.Period)
-		}
+	}
+	layout := "2006-01"
+	annual := RenderView(out.View) == ViewAnnualReview
+	if annual && len(out.Period) == 4 {
+		layout = "2006"
+	}
+	period, err := time.ParseInLocation(layout, out.Period, model.Shanghai)
+	if err != nil || (annual && period.Year() == 0) {
+		return RenderRequest{}, fmt.Errorf("%w: invalid period %q for %s", ErrInvalidRenderRequest, out.Period, out.View)
+	}
+	if annual {
+		out.Period = period.Format("2006")
+	}
+	if len(req.AccountIDs) > 0 && (annual || RenderView(out.View) == ViewBudgetHealth) {
+		return RenderRequest{}, fmt.Errorf("%w: %s requires the whole ledger", ErrInvalidRenderRequest, out.View)
 	}
 
 	if len(req.AccountIDs) > 0 {

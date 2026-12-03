@@ -19,7 +19,7 @@ import (
 
 const (
 	serverName    = "yunshu-mcp"
-	serverVersion = "0.9.0"
+	serverVersion = "1.0.0"
 
 	// Latest MCP protocol version advertised by this server.
 	latestProtocolVersion = "2025-06-18"
@@ -191,6 +191,11 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 	}
 	if name == toolRenderChart && !p.RenderAllowed() {
 		return false, fmt.Sprintf("当前会话未授权图表渲染工具 %s (allow_render=false)", name)
+	}
+
+	// These reports contain whole-ledger data and cannot filter by account.
+	if len(p.ResourceScope.AccountIDs) > 0 && (name == toolBudgetList || name == toolBudgetStatus || name == toolAnnualReview) {
+		return false, "此工具需要完整账本的访问权限"
 	}
 
 	// 3. Action risk & transport dimension.

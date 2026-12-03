@@ -291,7 +291,7 @@ var v1Registry = []registeredTool{
 }
 
 func allRegisteredTools() []registeredTool {
-	// Order strictly mirrors spec/agent-api.md §3 (35 tools total).
+	// Order strictly mirrors spec/agent-api.md §3 (38 tools total).
 	byName := map[string]registeredTool{}
 	for _, rt := range v1Registry {
 		byName[rt.def.Name] = rt
@@ -309,6 +309,9 @@ func allRegisteredTools() []registeredTool {
 		byName[rt.def.Name] = rt
 	}
 	for _, rt := range v07RenderTools() {
+		byName[rt.def.Name] = rt
+	}
+	for _, rt := range v10Tools() {
 		byName[rt.def.Name] = rt
 	}
 	order := []string{
@@ -347,6 +350,9 @@ func allRegisteredTools() []registeredTool {
 		toolArchiveExport,
 		toolRenderViews,
 		toolRenderChart,
+		toolBudgetList,
+		toolBudgetStatus,
+		toolAnnualReview,
 	}
 	out := make([]registeredTool, 0, len(order))
 	for _, name := range order {

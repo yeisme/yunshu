@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import {
   ChevronsUpDown,
   Cloud,
@@ -12,10 +12,14 @@ import {
   WifiOff,
 } from "lucide-react";
 import { Popover } from "radix-ui";
+import { Button } from "@/components/ui/button";
+import { ProfileManagerDialog, readProfiles } from "./ProfileManagerDialog";
+import { formatUserError } from "./EmptyState";
+import { Profiles } from "@/mygo";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { useAuth } from "@/lib/auth-context";
 import { mmdd, timeHM } from "@/lib/format";
-import { useWorkspace } from "@/lib/go";
+import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import {
   EVENT_KEYMAP_MODE_CHANGED,
@@ -68,7 +72,7 @@ export function WorkspaceAccountMenu({
   compact = false,
   "data-testid": testId,
 }: WorkspaceAccountMenuProps) {
-  const { info, version, setDataset } = useWorkspace();
+  const { info, version, setDataset, refresh } = useWorkspace();
   const { session: authSession, logout } = useAuth();
   const { items: accounts } = useAccounts(info?.dataset, version);
 
@@ -110,6 +114,38 @@ export function WorkspaceAccountMenu({
 
   const isDemo = info?.dataset === "demo";
   const preview = isPreview();
+  const [managing, setManaging] = useState(false);
+  const [profileBusy, setProfileBusy] = useState(false);
+  const [profileError, setProfileError] = useState("");
+  const triggerRef = useRef<HTMLButtonElement>(null);
+  const needsProfiles = open || managing;
+  const catalogue = useGo(() => needsProfiles ? readProfiles() : Promise.resolve(null), [needsProfiles, version]);
+  const available = catalogue.data?.profiles.filter((p) => !p.archived_at) ?? [];
+  const active = available.find((p) => p.profile_id === catalogue.data?.active_profile_id);
+  const error = profileError || (catalogue.error ? formatUserError(catalogue.error, "读取档案").title : "");
+  const runProfileAction = async (action: () => Promise<unknown>) => {
+    if (preview || profileBusy || catalogue.loading) return false;
+    setProfileBusy(true);
+    setProfileError("");
+    try {
+      await action();
+      return true;
+    } catch (cause) {
+      setProfileError(formatUserError(cause, "更新账本档案").inlineText);
+      return false;
+    } finally {
+      catalogue.reload();
+      setProfileBusy(false);
+    }
+  };
+  const switchProfile = (id: string) => void runProfileAction(async () => {
+    try {
+      await Profiles.switchProfile(id);
+    } finally {
+      // The shell may have switched even when closing the previous store failed.
+      await refresh();
+    }
+  });
   const defaultAccount = defaultAccountId
     ? accounts.find((a) => a.account_id === defaultAccountId) ?? null
     : null;
@@ -145,12 +181,13 @@ export function WorkspaceAccountMenu({
     <Popover.Root open={open} onOpenChange={setOpen}>
       <Popover.Trigger asChild>
         <button
+          ref={triggerRef}
           type="button"
           data-testid={testId ?? "sidebar-runtime-status"}
           aria-label={`工作区与账户切换：${isDemo ? "演示沙盒" : "真实账本"} · ${syncLabel}`}
           className={cn(
-            "ys-btn-tactile flex w-full flex-col gap-1 rounded-lg border border-border bg-card px-2.5 py-2 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
-            compact && "min-h-12",
+            "ys-btn-tactile flex h-10 w-full flex-col justify-center gap-1 rounded-lg border border-border bg-card px-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
+            compact && "max-md:min-h-12",
           )}
         >
           <div className="flex w-full items-center justify-between gap-1.5">
@@ -201,7 +238,8 @@ export function WorkspaceAccountMenu({
           collisionPadding={12}
           data-slot="workspace-account-popover"
           data-testid="workspace-account-popover"
-          className="z-50 w-72 rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-lg"
+          onCloseAutoFocus={(event) => { if (managing) event.preventDefault(); }}
+          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-lg"
         >
           <div className="flex flex-col gap-3">
             {/* 1. 数据集一键切换 */}
@@ -251,6 +289,20 @@ export function WorkspaceAccountMenu({
               </div>
             </div>
 
+            <section className="grid min-w-0 gap-1.5 border-t border-border pt-2.5" aria-label="本地账本档案">
+              <div className="flex items-baseline justify-between gap-2 text-xs">
+                <span className="shrink-0 font-medium text-muted-foreground">本地账本档案</span>
+                <span className="truncate font-medium">{active?.name ?? (catalogue.loading ? "读取中…" : preview ? "浏览器预览" : "—")}</span>
+              </div>
+              {available.length > 1 && <div className="grid max-h-32 gap-1 overflow-y-auto">
+                {available.map((p) => <Button key={p.profile_id} size="sm" variant={p === active ? "secondary" : "ghost"}
+                  className="justify-start" disabled={preview || profileBusy || catalogue.loading || p === active} aria-pressed={p === active}
+                  onClick={() => switchProfile(p.profile_id)}><span className="truncate">{p.name}</span></Button>)}
+              </div>}
+              {error && <p role="alert" className="text-xs text-negative">{error}</p>}
+              <Button size="sm" variant="outline" onClick={() => { setManaging(true); setOpen(false); }}>管理本地账本…</Button>
+            </section>
+
             {/* 2. 云同步身份 */}
             <div className="flex flex-col gap-1.5 border-t border-border pt-2.5">
               <span className="text-xs font-medium text-muted-foreground">云同步身份</span>
@@ -279,7 +331,7 @@ export function WorkspaceAccountMenu({
                         setOpen(false);
                         onNavigateSettings?.("settings-panel-general");
                       }}
-                      className="rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                      className="h-6 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       管理
                     </button>
@@ -288,7 +340,7 @@ export function WorkspaceAccountMenu({
                       disabled={loggingOut}
                       onClick={() => void handleLogout()}
                       aria-label="退出云同步登录"
-                      className="grid size-7 place-items-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                      className="grid size-8 place-items-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       <LogOut className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                     </button>
@@ -301,7 +353,7 @@ export function WorkspaceAccountMenu({
                       setOpen(false);
                       onNavigateSettings?.("settings-panel-general");
                     }}
-                    className="shrink-0 rounded-md border border-border bg-background px-2 py-1 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
+                    className="h-6 shrink-0 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:ring-2 focus-visible:ring-ring"
                   >
                     {authSession.status === "offline_degraded" ? "重连" : "登录同步"}
                   </button>
@@ -343,7 +395,7 @@ export function WorkspaceAccountMenu({
                   setOpen(false);
                   onNavigateSettings?.("settings-accounts");
                 }}
-                className="ys-btn-tactile flex min-h-9 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="ys-btn-tactile flex h-10 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Landmark className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>账户管理</span>
@@ -356,7 +408,7 @@ export function WorkspaceAccountMenu({
                   if (onOpenAppearance) onOpenAppearance();
                   else onNavigateSettings?.("settings-panel-general");
                 }}
-                className="ys-btn-tactile flex min-h-9 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="ys-btn-tactile flex h-10 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Palette className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span>外观设置</span>
@@ -368,7 +420,7 @@ export function WorkspaceAccountMenu({
                   setOpen(false);
                   onOpenShortcuts?.();
                 }}
-                className="ys-btn-tactile flex min-h-9 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 py-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
+                className="ys-btn-tactile flex h-10 flex-col items-center justify-center gap-1 rounded-lg border border-border bg-background px-1.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring"
               >
                 <Keyboard className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
                 <span className="inline-flex items-center gap-1">
@@ -376,7 +428,7 @@ export function WorkspaceAccountMenu({
                   <span
                     data-testid="workspace-keymap-mode-tag"
                     className={cn(
-                      "rounded px-1 py-px text-[10px] leading-none font-medium",
+                      "rounded px-1 py-px text-[11px] leading-none font-medium",
                       keymapMode === "vim"
                         ? "bg-primary/12 text-primary"
                         : "bg-muted text-muted-foreground",
@@ -390,6 +442,9 @@ export function WorkspaceAccountMenu({
           </div>
         </Popover.Content>
       </Popover.Portal>
+      {managing && <ProfileManagerDialog state={catalogue.data} loading={catalogue.loading} busy={profileBusy} error={error}
+        onClose={() => { setManaging(false); triggerRef.current?.focus(); }}
+        onRetry={() => { setProfileError(""); catalogue.reload(); }} onSwitch={switchProfile} run={runProfileAction} />}
     </Popover.Root>
   );
 }

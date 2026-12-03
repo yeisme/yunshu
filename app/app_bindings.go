@@ -522,3 +522,34 @@ func (AgentAuth) RevokeKey(req desktop.RevokeAgentKeyRequest) (agentauth.AgentKe
 	logCall("AgentAuth.RevokeKey")
 	return shared.RevokeAgentKey(req)
 }
+
+// Budgets exposes monthly and recurring CNY budgets for the active dataset.
+type Budgets struct{}
+
+func (Budgets) ListBudgets() ([]app.BudgetItem, error) {
+	logCall("Budgets.ListBudgets")
+	return shared.ListBudgets()
+}
+
+func (Budgets) UpsertBudget(req app.BudgetUpsertRequest) (app.BudgetItem, error) {
+	logCall("Budgets.UpsertBudget")
+	return shared.UpsertBudget(req)
+}
+
+func (Budgets) DisableBudget(budgetID string) error {
+	logCall("Budgets.DisableBudget")
+	return shared.DisableBudget(budgetID)
+}
+
+func (Budgets) BudgetStatus(month string) (app.BudgetStatusReport, error) {
+	logCall("Budgets.BudgetStatus")
+	return shared.BudgetStatus(month)
+}
+
+// AnnualReview exposes annual financial review aggregation and Markdown export.
+type AnnualReview struct{}
+
+func (AnnualReview) Build(year int) (app.AnnualReviewReport, error) {
+	logCall("AnnualReview.Build")
+	return shared.AnnualReview(year)
+}

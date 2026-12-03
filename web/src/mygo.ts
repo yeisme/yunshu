@@ -99,6 +99,55 @@ export interface AgentKeySummary {
   revoked_at?: string;
 }
 
+export interface AnnualCategoryRank {
+  category_id: string;
+  category_name: string;
+  expense_minor: number;
+  share_bp: number;
+  entry_count: number;
+}
+
+export interface AnnualMerchantRank {
+  merchant: string;
+  expense_minor: number;
+  entry_count: number;
+}
+
+export interface AnnualMonthPoint {
+  month: string;
+  income_minor: number;
+  expense_minor: number;
+  net_minor: number;
+  savings_rate_bp: number;
+}
+
+export interface AnnualReviewReport {
+  year: number;
+  as_of: string;
+  total_income_minor: number;
+  total_expense_minor: number;
+  net_savings_minor: number;
+  savings_rate_bp: number;
+  active_months: number;
+  estimated_fx_count: number;
+  net_worth_minor: number;
+  achieved_goals: string[];
+  monthly_series: AnnualMonthPoint[];
+  top_categories: AnnualCategoryRank[];
+  top_merchants: AnnualMerchantRank[];
+  ventures: AnnualVentureSummary;
+  markdown: string;
+}
+
+export interface AnnualVentureSummary {
+  venture_count: number;
+  total_revenue_minor: number;
+  total_cost_minor: number;
+  total_net_minor: number;
+  top_venture_name: string;
+  top_venture_revenue_minor: number;
+}
+
 export interface AssetCreateRequest {
   idempotency_key?: string;
   actor_type?: string;
@@ -322,6 +371,54 @@ export interface Budget {
   ratio: number | null;
   basis: string;
   unavailable_cause: string;
+}
+
+export interface BudgetItem {
+  budget_id: string;
+  scope: string;
+  category_id: string;
+  month: string;
+  limit_minor: number;
+  warn_pct: number;
+  enabled: boolean;
+  updated_at: string;
+}
+
+export interface BudgetProgress {
+  budget_id: string;
+  scope: string;
+  category_id: string;
+  category_name: string;
+  month: string;
+  limit_minor: number;
+  spent_minor: number;
+  remaining_minor: number;
+  daily_remaining_minor: number;
+  usage_bp: number;
+  warn_pct: number;
+  status: string;
+  enabled: boolean;
+}
+
+export interface BudgetStatusReport {
+  month: string;
+  days_in_month: number;
+  days_elapsed: number;
+  days_remaining: number;
+  estimated_fx_count: number;
+  overall: BudgetProgress | null;
+  categories: BudgetProgress[];
+  exceeded_count: number;
+  warning_count: number;
+}
+
+export interface BudgetUpsertRequest {
+  scope: string;
+  category_id: string;
+  month: string;
+  limit_minor: number;
+  warn_pct: number;
+  enabled?: boolean;
 }
 
 /** CSVDetectionResult describes a detected domestic or international bill/bank CSV format and cleaned payload. */
@@ -1961,6 +2058,21 @@ export interface Profile {
   baseline_note?: string;
 }
 
+export interface ProfileRecord {
+  profile_id: string;
+  name: string;
+  icon: string;
+  db_path: string;
+  is_default: boolean;
+  created_at: string;
+  archived_at: string;
+}
+
+export interface ProfilesState {
+  active_profile_id: string;
+  profiles: ProfileRecord[];
+}
+
 export interface PushPullResult {
   pushed_count: number;
   pulled_count: number;
@@ -3167,6 +3279,33 @@ export const AgentAuth = {
   status: bind<[], VaultStatus>("AgentAuth.Status", () => []),
   /** UpdatePolicy updates require_mcp_key, require_cli_key, and global kill_switch under owner passphrase. */
   updatePolicy: bind<[UpdateAgentPolicyRequest], AgentAccessPolicy>("AgentAuth.UpdatePolicy", (req: UpdateAgentPolicyRequest) => [req]),
+} as const;
+
+/** Profiles manages local SQLite ledgers for this desktop user. */
+export const Profiles = {
+  /** ArchiveProfile archives an inactive ledger and retains its files. */
+  archiveProfile: bind<[string], ProfileRecord>("Profiles.ArchiveProfile", (profileID: string) => [profileID]),
+  /** CreateProfile creates an empty ledger with its own attachment directory. */
+  createProfile: bind<[string, string], ProfileRecord>("Profiles.CreateProfile", (name: string, icon: string) => [name, icon]),
+  /** ListProfiles includes the active selection and archived ledgers. */
+  listProfiles: bind<[], ProfilesState>("Profiles.ListProfiles", () => []),
+  /** RenameProfile updates the ledger's display name and icon. */
+  renameProfile: bind<[string, string, string], ProfileRecord>("Profiles.RenameProfile", (profileID: string, name: string, icon: string) => [profileID, name, icon]),
+  /** SwitchProfile selects a ledger and binds its SQLite store to the shell. */
+  switchProfile: bind<[string], ProfileRecord>("Profiles.SwitchProfile", (profileID: string) => [profileID]),
+} as const;
+
+/** Budgets exposes monthly and recurring CNY budgets for the active dataset. */
+export const Budgets = {
+  budgetStatus: bind<[string], BudgetStatusReport>("Budgets.BudgetStatus", (month: string) => [month]),
+  disableBudget: bind<[string], void>("Budgets.DisableBudget", (budgetID: string) => [budgetID]),
+  listBudgets: bind<[], BudgetItem[]>("Budgets.ListBudgets", () => []),
+  upsertBudget: bind<[BudgetUpsertRequest], BudgetItem>("Budgets.UpsertBudget", (req: BudgetUpsertRequest) => [req]),
+} as const;
+
+/** AnnualReview exposes annual financial review aggregation and Markdown export. */
+export const AnnualReview = {
+  build: bind<[number], AnnualReviewReport>("AnnualReview.Build", (year: number) => [year]),
 } as const;
 
 export const LedgerEnvelope = {

@@ -45,6 +45,7 @@ import { Button } from "@/components/ui/button";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { Section } from "@/components/yunshu/Section";
+import { BudgetManagementSection } from "@/components/yunshu/budget/BudgetManagementSection";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { LoadError } from "@/components/yunshu/EmptyState";
@@ -101,11 +102,11 @@ export default function CategoriesPage() {
   const [activeTab, setActiveTab] = useState<CategoriesTab>(() => {
     const req = sessionStorage.getItem("yunshu.categoriesTab");
     if (req === "manage" || req === "rules" || req === "analytics") {
-      sessionStorage.removeItem("yunshu.categoriesTab");
       return req;
     }
     return "analytics";
   });
+  useEffect(() => { sessionStorage.removeItem("yunshu.categoriesTab"); }, []);
   const [rangeKey, setRangeKey] = useState<CategoryRangeKey>("6m");
   const [direction, setDirection] = useState<CategoryDirectionFilter>("expense");
   const [structureMode, setStructureMode] = useState<StructureViewMode>("bars");
@@ -158,7 +159,10 @@ export default function CategoriesPage() {
             { id: "cat-heatmap", label: "星期热力", icon: CalendarDays },
             { id: "cat-flow", label: "资金流向", icon: Layers },
           ]
-        : [],
+        : activeTab === "manage" ? [
+            { id: "cat-budgets", label: "月度预算", icon: Wallet },
+            { id: "cat-management", label: "分类管理", icon: Tags },
+          ] : [],
     [activeTab],
   );
   usePageAnchors(pageAnchors, `categories-${activeTab}`);
@@ -758,26 +762,30 @@ export default function CategoriesPage() {
           id="categories-panel-manage"
           aria-labelledby="categories-tab-manage"
           data-testid="categories-panel-manage"
+          className="grid min-w-0 gap-4"
         >
-          <CategoryManagementPanel
-            categories={categories}
-            auditLog={auditLog}
-            allRows={allRows}
-            asOfMonth={asOf.slice(0, 7)}
-            dataset={info?.dataset}
-            onCreateClick={() => openCreateCategory("expense")}
-            onCreateFromPreset={(preset) => openCreateFromPreset(preset)}
-            onEditClick={(cat) => setEditCatTarget(cat)}
-            onMergeClick={(cat) => setMergeCatTarget(cat)}
-            onArchiveClick={(cat) => setArchiveCatTarget(cat)}
-            onAnalyzeClick={(cid) => setDrillCategoryId(cid)}
-            onCreateEntryForCategory={(catId) => {
-              setCreateEntryCategoryId(catId);
-              setCreateEntryOpen(true);
-            }}
-            onActionSuccess={(_receipt, msg) => announce("success", msg)}
-            onActionError={(msg) => announce("error", msg)}
-          />
+          {info && <BudgetManagementSection key={version} month={asOf.slice(0, 7)} categories={categories} dataset={info.dataset} />}
+          <div id="cat-management" className="min-w-0 scroll-mt-28 max-md:scroll-mt-24">
+            <CategoryManagementPanel
+              categories={categories}
+              auditLog={auditLog}
+              allRows={allRows}
+              asOfMonth={asOf.slice(0, 7)}
+              dataset={info?.dataset}
+              onCreateClick={() => openCreateCategory("expense")}
+              onCreateFromPreset={(preset) => openCreateFromPreset(preset)}
+              onEditClick={(cat) => setEditCatTarget(cat)}
+              onMergeClick={(cat) => setMergeCatTarget(cat)}
+              onArchiveClick={(cat) => setArchiveCatTarget(cat)}
+              onAnalyzeClick={(cid) => setDrillCategoryId(cid)}
+              onCreateEntryForCategory={(catId) => {
+                setCreateEntryCategoryId(catId);
+                setCreateEntryOpen(true);
+              }}
+              onActionSuccess={(_receipt, msg) => announce("success", msg)}
+              onActionError={(msg) => announce("error", msg)}
+            />
+          </div>
         </div>
       )}
 

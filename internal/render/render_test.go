@@ -3,8 +3,10 @@ package render_test
 import (
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/xml"
 	"errors"
+	"image/png"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -23,6 +25,12 @@ func strp(s string) *string { return &s }
 func int64p(v int64) *int64 { return &v }
 
 func openRenderTestEnv(t *testing.T) (*app.App, *render.Service) {
+	t.Helper()
+	a, svc, _ := openRenderStoreEnv(t)
+	return a, svc
+}
+
+func openRenderStoreEnv(t *testing.T) (*app.App, *render.Service, *store.Store) {
 	t.Helper()
 	s, err := store.OpenStore(filepath.Join(t.TempDir(), "yunshu_render_test.db"))
 	if err != nil {
@@ -44,7 +52,7 @@ func openRenderTestEnv(t *testing.T) (*app.App, *render.Service) {
 		}),
 	)
 	svc := render.NewService(a, render.WithClock(func() time.Time { return testClock }), render.WithStore(s))
-	return a, svc
+	return a, svc, s
 }
 
 type fixtureIDs struct {
@@ -322,8 +330,11 @@ func assertValidSVG(t *testing.T, svg []byte) {
 
 func TestListViewsMetadata(t *testing.T) {
 	views := render.ListViews()
-	if len(views) != 8 {
-		t.Fatalf("expected 8 views, got %d", len(views))
+	if len(views) != 10 {
+		t.Fatalf("expected 10 views, got %d", len(views))
+	}
+	if views[8].View != render.ViewBudgetHealth || views[9].View != render.ViewAnnualReview {
+		t.Fatalf("unexpected view order: %+v", views[8:])
 	}
 	seen := map[render.RenderView]bool{}
 	for _, v := range views {
@@ -345,8 +356,9 @@ func TestListViewsMetadata(t *testing.T) {
 
 func TestAllViewsSVGPopulatedAndEmptyBothThemes(t *testing.T) {
 	ctx := context.Background()
-	aPop, svcPop := openRenderTestEnv(t)
-	seedRichFixture(t, aPop)
+	aPop, svcPop, st := openRenderStoreEnv(t)
+	ids := seedRichFixture(t, aPop)
+	seedBudgetFixture(t, st, ids.foodCatID)
 
 	_, svcEmpty := openRenderTestEnv(t)
 
@@ -549,6 +561,9 @@ func TestRenderValidationErrors(t *testing.T) {
 		{View: string(render.ViewCashflowTrend), Format: render.FormatSVG, Months: 2},
 		{View: string(render.ViewCashflowTrend), Format: render.FormatSVG, Months: 24},
 		{View: string(render.ViewMonthlyOverview), Format: render.FormatSVG, Period: "2026/11"},
+		{View: "annual_review", Format: "svg", Period: "2026-13"},
+		{View: "annual_review", Format: "svg", Period: "0000"},
+		{View: "budget_health", Format: "svg", Period: "2026"},
 	}
 	for _, req := range badReqs {
 		if _, err := svc.Render(ctx, req); !errors.Is(err, render.ErrInvalidRenderRequest) {
@@ -562,11 +577,12 @@ func TestDarwinSVGRasterToPNG(t *testing.T) {
 		t.Skip("darwin-only WKWebView PNG rasterization test")
 	}
 	ctx := context.Background()
-	a, svc := openRenderTestEnv(t)
-	seedRichFixture(t, a)
+	a, svc, st := openRenderStoreEnv(t)
+	ids := seedRichFixture(t, a)
+	seedBudgetFixture(t, st, ids.foodCatID)
 
 	pngMagic := []byte{0x89, 'P', 'N', 'G', '\r', '\n', 0x1a, '\n'}
-	for _, view := range []render.RenderView{render.ViewMonthlyOverview, render.ViewCategoryBreakdown, render.ViewVenturesOverview} {
+	for _, view := range []render.RenderView{render.ViewMonthlyOverview, render.ViewCategoryBreakdown, render.ViewVenturesOverview, render.ViewBudgetHealth, render.ViewAnnualReview} {
 		res, err := svc.Render(ctx, render.RenderRequest{
 			View:   string(view),
 			Period: "2026-11",
@@ -582,6 +598,10 @@ func TestDarwinSVGRasterToPNG(t *testing.T) {
 		}
 		if len(res.Data) <= 5000 {
 			t.Fatalf("expected PNG > 5000 bytes for %s, got %d", view, len(res.Data))
+		}
+		cfg, err := png.DecodeConfig(bytes.NewReader(res.Data))
+		if err != nil || cfg.Width != 2*res.Width || cfg.Height != 2*res.Height {
+			t.Fatalf("PNG %s got %dx%d, want %dx%d: %v", view, cfg.Width, cfg.Height, 2*res.Width, 2*res.Height, err)
 		}
 		if !bytes.HasPrefix(res.Data, pngMagic) {
 			t.Fatalf("invalid PNG magic header for %s", view)
@@ -650,5 +670,121 @@ func TestVenturesOverviewMetricsAndEmptyState(t *testing.T) {
 	}
 	if got := emptyRes.SummaryMetrics["venture_count"]; got != 0 {
 		t.Fatalf("expected venture_count=0 on empty store, got %v", got)
+	}
+}
+
+func seedBudgetFixture(t *testing.T, st *store.Store, categoryID string) {
+	t.Helper()
+	err := st.WithTx(context.Background(), func(tx *sql.Tx) error {
+		// Use the v18 DDL while this branch can still open a pre-v18 store.
+		if _, err := tx.Exec(`CREATE TABLE IF NOT EXISTS category_budgets (
+    budget_id   TEXT PRIMARY KEY NOT NULL CHECK (budget_id GLOB 'bdg_?*'),
+    scope       TEXT NOT NULL CHECK (scope IN ('overall', 'category')),
+    category_id TEXT NOT NULL DEFAULT '',
+    month       TEXT NOT NULL DEFAULT 'default',
+    limit_minor INTEGER NOT NULL CHECK (typeof(limit_minor) = 'integer' AND limit_minor > 0),
+    warn_pct    INTEGER NOT NULL DEFAULT 80 CHECK (warn_pct >= 1 AND warn_pct <= 100),
+    enabled     INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0, 1)),
+    updated_at  TEXT NOT NULL,
+    UNIQUE(scope, category_id, month)
+);`); err != nil {
+			return err
+		}
+		_, err := tx.Exec(`INSERT INTO category_budgets(budget_id,scope,category_id,month,limit_minor,warn_pct,enabled,updated_at) VALUES
+          ('bdg_overall','overall','','default',1000000,80,1,?1),
+          ('bdg_food','category',?2,'default',400000,80,1,?1),
+          ('bdg_food_nov','category',?2,'2026-11',200000,80,1,?1),
+          ('bdg_food_oct','category',?2,'2026-10',300000,80,0,?1)`, testClock.Format(time.RFC3339), categoryID)
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBudgetHealthPeriodAndSpending(t *testing.T) {
+	ctx := context.Background()
+	a, svc, st := openRenderStoreEnv(t)
+	ids := seedRichFixture(t, a)
+	req := render.RenderRequest{View: "budget_health", Period: "2026-11", Format: "svg"}
+	res, err := svc.Render(ctx, req)
+	if err != nil || res.SummaryMetrics["budget_count"] != 0 || !strings.Contains(string(res.Data), "尚未配置预算") {
+		t.Fatalf("unconfigured budget: %v, %v", res.SummaryMetrics, err)
+	}
+	seedBudgetFixture(t, st, ids.foodCatID)
+	for _, theme := range []string{"light", "dark"} {
+		req.Theme = theme
+		res, err = svc.Render(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if res.SummaryMetrics["over_budget_count"] != 1 || res.SummaryMetrics["budget_count"] != 2 || res.SummaryMetrics["warning_count"] != 1 {
+			t.Fatalf("budget metrics: %v", res.SummaryMetrics)
+		}
+		for _, want := range []string{"月度总预算", "接近上限", "已用 ¥8,605.00 / 预算 ¥10,000.00", "餐饮美食", "超支 ¥105.00", "已用 ¥2,105.00 / 预算 ¥2,000.00"} {
+			if !strings.Contains(string(res.Data), want) {
+				t.Errorf("budget missing %q", want)
+			}
+		}
+	}
+	req.RedactSensitive = true
+	res, err = svc.Render(ctx, req)
+	if err != nil || strings.Contains(string(res.Data), "餐饮美食") {
+		t.Fatalf("budget redaction failed, err=%v", err)
+	}
+	req.Period = "2026-10"
+	res, err = svc.Render(ctx, req)
+	if err != nil || res.SummaryMetrics["budget_count"] != 1 {
+		t.Fatalf("disabled month must shadow recurring category: %v, %v", res.SummaryMetrics, err)
+	}
+	req.Period = "2026-09"
+	res, err = svc.Render(ctx, req)
+	if err != nil || res.SummaryMetrics["budget_count"] != 2 || !strings.Contains(string(res.Data), "预算 ¥4,000.00") {
+		t.Fatalf("recurring budgets: %v, %v", res.SummaryMetrics, err)
+	}
+}
+
+func TestAnnualReviewPeriodsAndRedaction(t *testing.T) {
+	a, svc := openRenderTestEnv(t)
+	seedRichFixture(t, a)
+	req := render.RenderRequest{View: "annual_review", Format: "svg", Width: 600}
+	ctx := context.Background()
+	var first []byte
+	for _, period := range []string{"2026", "2026-02", ""} {
+		req.Period = period
+		res, err := svc.Render(ctx, req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if first == nil {
+			first = res.Data
+		} else if !bytes.Equal(res.Data, first) {
+			t.Fatal("year, month, and default produced different annual cards")
+		}
+		if res.SummaryMetrics["year"] != 2026 || res.SummaryMetrics["total_income_minor"] != int64(6740000) || res.SummaryMetrics["venture_revenue_minor"] != int64(1840000) {
+			t.Fatalf("annual metrics: %v", res.SummaryMetrics)
+		}
+		for _, want := range []string{"全年总收入", "全年总支出", "净结余", "储蓄率", "1月", "12月", "Top 5 支出分类占比", "事业总收入", "独立播客与专栏"} {
+			if !strings.Contains(string(res.Data), want) {
+				t.Errorf("annual card missing %q", want)
+			}
+		}
+	}
+	req.RedactSensitive = true
+	res, err := svc.Render(ctx, req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, secret := range []string{"独立播客与专栏", "居住房租", "星巴克", "8899"} {
+		if strings.Contains(string(res.Data), secret) {
+			t.Errorf("redacted annual card disclosed %q", secret)
+		}
+	}
+	for _, view := range []string{"annual_review", "budget_health"} {
+		req.View = view
+		req.AccountIDs = []string{"acct_test"}
+		if _, err := svc.Render(ctx, req); !errors.Is(err, render.ErrInvalidRenderRequest) {
+			t.Fatalf("account-scoped %s: %v", view, err)
+		}
 	}
 }

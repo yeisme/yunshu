@@ -61,7 +61,9 @@ final class SVGRasterDelegate: NSObject, WKNavigationDelegate {
             guard let self = self, !self.finished else { return }
             let cfg = WKSnapshotConfiguration()
             cfg.rect = CGRect(x: 0, y: 0, width: self.width, height: self.height)
-            cfg.snapshotWidth = NSNumber(value: self.width * 2)
+            // WebKit takes a width in points and applies the window's display scale.
+            let scale = webView.window?.backingScaleFactor ?? 1
+            cfg.snapshotWidth = NSNumber(value: CGFloat(self.width * 2) / scale)
             webView.takeSnapshot(with: cfg) { image, error in
                 if let error = error {
                     self.fail("takeSnapshot failed: \(error.localizedDescription)")

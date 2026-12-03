@@ -19,6 +19,7 @@ import (
 	"sync"
 	"time"
 
+	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/cli"
 	"yunshu/internal/model"
@@ -27,6 +28,7 @@ import (
 )
 
 type completeRunner struct {
+	auth    *agentauth.AuthenticateResult
 	stdout  io.Writer
 	stderr  io.Writer
 	clock   func() time.Time
@@ -84,20 +86,25 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	if group == "serve" {
 		return runServeCommand(ctx, remaining[1:], jsonOut, opts.Clock, out, errOut)
 	}
-	now := time.Now().UTC()
-	if opts.Clock != nil {
-		now = opts.Clock().UTC()
+	clock := opts.Clock
+	if clock == nil {
+		clock = time.Now
 	}
-	authCode, authRes := enforceCLIAgentAuth(remaining, jsonOut, out, errOut, now)
+	authCode, authRes := enforceCLIAgentAuth(remaining, jsonOut, out, errOut, clock().UTC())
 	if authCode != cli.ExitOK {
 		return authCode
 	}
+	r := &completeRunner{stdout: out, stderr: errOut, clock: clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory, auth: authRes}
+	// Resolve the profile once per invocation so all reads, cached previews and
+	// writes within the command use the same ledger, even during a switch.
+	if dbPath == "" && strings.TrimSpace(os.Getenv("YUNSHU_DB")) == "" && usesActiveProfile(remaining) {
+		r.dbPath, err = activeProfileDB(clock)
+		if err != nil {
+			return r.fail(err)
+		}
+	}
 	switch group {
 	case "render":
-		r := &completeRunner{stdout: out, stderr: errOut, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
-		if r.clock == nil {
-			r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
-		}
 		return r.cmdRender(ctx, remaining[1:], authRes)
 	case "backup", "backups", "verify", "restore":
 		backupArgs := remaining[1:]
@@ -106,24 +113,19 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		} else if group == "verify" || group == "restore" {
 			backupArgs = append([]string{group}, backupArgs...)
 		}
-		return runBackupCommand(ctx, backupArgs, dbPath, jsonOut, out, errOut)
+		return runBackupCommand(ctx, backupArgs, r.dbPath, jsonOut, out, errOut)
 	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx",
-		"settlement", "balance", "goals", "shock", "attachments", "archive":
-		r := &completeRunner{stdout: out, stderr: errOut, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
-		if r.clock == nil {
-			r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
-		}
+		"settlement", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual":
 		return r.dispatch(ctx, remaining)
 	case "audit":
 		// audit list/show/verify/diagnostics are implemented here. Keep unknown/legacy audit
 		// forms available through the existing adapter.
 		if len(remaining) > 1 && (remaining[1] == "list" || remaining[1] == "show" || remaining[1] == "verify" || remaining[1] == "diagnostics") {
-			r := &completeRunner{stdout: out, stderr: errOut, clock: opts.Clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory}
-			if r.clock == nil {
-				r.clock = func() time.Time { return time.Now().In(model.Shanghai) }
-			}
 			return r.cmdAudit(ctx, remaining[1:])
 		}
+	}
+	if dbPath == "" && r.dbPath != "" {
+		args = append(append([]string{}, args...), "--db", r.dbPath)
 	}
 	return cli.Run(ctx, args, opts)
 }
@@ -139,6 +141,9 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   amortization preview|apply
   investment positions|reconcile
   report daily-check|monthly-review|subscriptions|anomalies|export
+  profile list|create --name <name> [--icon <icon>]|switch <profile-id>
+  budget list|set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80]|status [--month YYYY-MM]
+  annual review [--year YYYY] [--format json|markdown]
   render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
   fx list|record
   settlement list|pending|claim|draft|confirm
@@ -155,7 +160,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   today
   version
 
-默认人类可读，--json 输出 Envelope。写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>。`
+默认人类可读，--json 输出 Envelope。profile create、profile switch 和 budget set 直接保存。账目写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>。`
 
 func completeGlobals(args []string) ([]string, string, bool, error) {
 	var out []string
@@ -256,6 +261,12 @@ func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
 		return cli.ExitOK
 	}
 	switch args[0] {
+	case "profile":
+		return r.cmdProfile(args[1:])
+	case "budget":
+		return r.cmdBudget(ctx, args[1:])
+	case "annual":
+		return r.cmdAnnual(ctx, args[1:])
 	case "subscription":
 		return r.cmdSubscription(ctx, args[1:])
 	case "anomaly":
@@ -319,6 +330,12 @@ func (r *completeRunner) openWithStore() (*app.App, *store.Store, func() error, 
 
 func (r *completeRunner) usage(group string) {
 	switch group {
+	case "profile":
+		fmt.Fprintln(r.stdout, "用法: yunshu profile list | create --name <name> [--icon <icon>] | switch <profile-id>")
+	case "budget":
+		fmt.Fprintln(r.stdout, "用法: yunshu budget list | set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80] | status [--month YYYY-MM]")
+	case "annual":
+		fmt.Fprintln(r.stdout, "用法: yunshu annual review [--year YYYY] [--format json|markdown]")
 	case "subscription":
 		fmt.Fprintln(r.stdout, "用法: yunshu subscription list|inspect <id>|change <id> --operation <op> --dry-run|confirm-change <draft-id> --confirm <token>")
 	case "anomaly":

@@ -2,6 +2,7 @@ import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactN
 import {
   AlertTriangle,
   Archive,
+  BookOpen,
   ChevronDown,
   ChevronRight,
   Coins,
@@ -42,6 +43,7 @@ import {
   readExtendedTheme,
 } from "@/components/yunshu/settings/PolicySection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
+import { AnnualReviewPanel } from "@/components/yunshu/AnnualReviewPanel";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { SyncSection } from "@/components/yunshu/settings/SyncSection";
 import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
@@ -210,6 +212,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
       return [
         { id: "settings-export", label: "账本导出", icon: FileDown },
         { id: "settings-backup", label: "备份档案", icon: Archive },
+        { id: "settings-annual-review-anchor", label: "年度财务年鉴", icon: BookOpen },
       ];
     }
     return [
@@ -810,7 +813,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
             )}
           </div>
 
-          <div id="settings-backup" className={cn("scroll-mt-28 pt-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
+          <div id="settings-backup" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
             <BackupSection
               dataset={info?.dataset}
               backups={backups}
@@ -819,6 +822,9 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
                 void refreshWorkspace();
               }}
             />
+          </div>
+          <div id="settings-annual-review-anchor" className={cn("min-w-0 scroll-mt-28 pt-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)}>
+            <AnnualReviewPanel version={version} />
           </div>
         </div>
       )}

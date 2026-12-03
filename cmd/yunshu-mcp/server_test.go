@@ -131,7 +131,7 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		t.Fatalf("ping error: %+v", pingResp.Error)
 	}
 
-	// 4. tools/list: full 16-tool spec §3 catalog, Draft 2020-12 schema, all annotations published.
+	// 4. tools/list: full spec §3 catalog, Draft 2020-12 schema, all annotations published.
 	listResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
 	if listResp.Error != nil {
 		t.Fatalf("tools/list error: %+v", listResp.Error)
@@ -178,6 +178,9 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		toolArchiveExport:              "D",
 		toolRenderViews:                "R",
 		toolRenderChart:                "R",
+		toolBudgetList:                 "R",
+		toolBudgetStatus:               "R",
+		toolAnnualReview:               "R",
 	}
 	if len(tlr.Tools) != len(wantTools) {
 		t.Fatalf("tools/list count = %d, want %d", len(tlr.Tools), len(wantTools))
@@ -192,6 +195,11 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		}
 		if tool.InputSchema["$schema"] != jsonSchemaDraft202012 {
 			t.Fatalf("tool %s schema must be Draft 2020-12, got %v", tool.Name, tool.InputSchema["$schema"])
+		}
+		if req, ok := tool.InputSchema["required"]; ok {
+			if _, ok := req.([]any); !ok {
+				t.Fatalf("tool %s schema required must be an array, got %v", tool.Name, req)
+			}
 		}
 		if tool.InputSchema["additionalProperties"] != false {
 			t.Fatalf("tool %s schema must disallow additionalProperties", tool.Name)
@@ -559,7 +567,7 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 		t.Fatalf("audit event metadata mismatch: %+v", envAud.Data.Events[0])
 	}
 
-	// Non-owner role ("agent") with R-only scope sees only the 19 non-owner R tools in tools/list
+	// Non-owner role ("agent") with R-only scope sees only the 22 non-owner R tools in tools/list
 	// and is denied audit.query, D-level, and C-level tools server-side.
 	agentSrv, _, _ := openTestServer(t, Policy{
 		Role:          "agent",
@@ -569,8 +577,8 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 	agentList := sendRPC(t, agentSrv, map[string]any{"jsonrpc": "2.0", "id": 411, "method": "tools/list"})
 	rawAgentList, _ := json.Marshal(agentList.Result)
 	var agentTLR toolsListResult
-	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 19 {
-		t.Fatalf("R-only agent tools/list should expose 19 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
+	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 22 {
+		t.Fatalf("R-only agent tools/list should expose 22 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
 	}
 	deniedAud := sendRPC(t, agentSrv, map[string]any{
 		"jsonrpc": "2.0",
