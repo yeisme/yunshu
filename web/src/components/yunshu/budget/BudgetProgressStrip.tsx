@@ -50,23 +50,27 @@ export function BudgetUsage({ progress }: { progress: BudgetProgress }) {
 
 export function BudgetProgressStrip({ report, onConfigure }: { report: BudgetStatusReport | null; onConfigure: () => void }) {
   const overall = report?.overall;
-  if (!overall) return (
+  const configure = (
     <Button variant="ghost" size="sm" className="w-fit max-w-full gap-1.5 text-muted-foreground" onClick={onConfigure}>
       <Wallet aria-hidden="true" />设置本月预算<ChevronRight aria-hidden="true" />
     </Button>
   );
+  if (!report || (!overall && !report.exceeded_count && !report.warning_count)) return configure;
   return (
     <section aria-label="本月预算" className="grid min-w-0 gap-2 rounded-lg border border-border bg-card px-4 py-3">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="flex items-center gap-2 text-sm font-semibold"><Wallet className="size-4" aria-hidden="true" />本月总预算</h2>
+      <header className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="flex items-center gap-2 text-sm font-semibold"><Wallet className="size-4" aria-hidden="true" />{overall ? "本月总预算" : "本月分类预算"}</h2>
+        <div className="flex flex-wrap items-center gap-1.5 text-xs">
+          {report.exceeded_count > 0 && <span className="rounded-full bg-negative-bg px-2 py-0.5 text-negative">超支 {report.exceeded_count} 项</span>}
+          {report.warning_count > 0 && <span className="rounded-full bg-warning-bg px-2 py-0.5 text-warning">预警 {report.warning_count} 项</span>}
+          {report.exceeded_count === 0 && report.warning_count === 0 && <span className="rounded-full bg-positive/10 px-2 py-0.5 text-positive">正常</span>}
+          {configure}
+        </div>
+      </header>
+      {overall && <>
         <span className="text-xs text-muted-foreground">剩余日均 <MoneyCell minor={overall.daily_remaining_minor} className="text-foreground" /></span>
-      </div>
-      <BudgetUsage progress={overall} />
-      <div className="flex flex-wrap gap-1.5 text-xs">
-        {report.exceeded_count > 0 && <span className="rounded-full bg-negative/10 px-2 py-0.5 text-negative">已超支 {report.exceeded_count} 项</span>}
-        {report.warning_count > 0 && <span className="rounded-full bg-warning/10 px-2 py-0.5 text-warning">接近上限 {report.warning_count} 项</span>}
-        {report.exceeded_count === 0 && report.warning_count === 0 && <span className="rounded-full bg-positive/10 px-2 py-0.5 text-positive">正常</span>}
-      </div>
+        <BudgetUsage progress={overall} />
+      </>}
     </section>
   );
 }
