@@ -28,14 +28,15 @@ import (
 )
 
 type completeRunner struct {
-	auth    *agentauth.AuthenticateResult
-	stdout  io.Writer
-	stderr  io.Writer
-	clock   func() time.Time
-	config  app.Config
-	dbPath  string
-	json    bool
-	factory func(string, func() time.Time) (*app.App, func() error, error)
+	auth     *agentauth.AuthenticateResult
+	stdout   io.Writer
+	stderr   io.Writer
+	clock    func() time.Time
+	config   app.Config
+	dbPath   string
+	proxyDir string
+	json     bool
+	factory  func(string, func() time.Time) (*app.App, func() error, error)
 }
 
 var completeCache = struct {
@@ -63,7 +64,7 @@ func (r *completeRunner) previewCacheKey(previewHash string) string {
 }
 
 func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
-	remaining, dbPath, jsonOut, err := completeGlobals(args)
+	remaining, dbPath, proxyDir, jsonOut, err := completeGlobals(args)
 	if err != nil {
 		return cli.Run(ctx, args, opts)
 	}
@@ -94,7 +95,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	if authCode != cli.ExitOK {
 		return authCode
 	}
-	r := &completeRunner{stdout: out, stderr: errOut, clock: clock, config: opts.AppConfig, dbPath: dbPath, json: jsonOut, factory: opts.AppFactory, auth: authRes}
+	r := &completeRunner{stdout: out, stderr: errOut, clock: clock, config: opts.AppConfig, dbPath: dbPath, proxyDir: proxyDir, json: jsonOut, factory: opts.AppFactory, auth: authRes}
 	// Resolve the profile once per invocation so all reads, cached previews and
 	// writes within the command use the same ledger, even during a switch.
 	if dbPath == "" && strings.TrimSpace(os.Getenv("YUNSHU_DB")) == "" && usesActiveProfile(remaining) {
@@ -115,7 +116,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		}
 		return runBackupCommand(ctx, backupArgs, r.dbPath, jsonOut, out, errOut)
 	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx",
-		"settlement", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual":
+		"settlement", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "tasks", "proxy":
 		return r.dispatch(ctx, remaining)
 	case "audit":
 		// audit list/show/verify/diagnostics are implemented here. Keep unknown/legacy audit
@@ -144,6 +145,8 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   profile list|create --name <name> [--icon <icon>]|switch <profile-id>
   budget list|set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80]|status [--month YYYY-MM]
   annual review [--year YYYY] [--format json|markdown]
+  tasks list|create|update|relink|archive|clear-completed|subtask <add|toggle|archive>
+  proxy status|save|delete|enable|disable|use|bypass|test
   render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
   fx list|record
   settlement list|pending|claim|draft|confirm
@@ -162,9 +165,9 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
 
 默认人类可读，--json 输出 Envelope。profile create、profile switch 和 budget set 直接保存。账目写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>。`
 
-func completeGlobals(args []string) ([]string, string, bool, error) {
+func completeGlobals(args []string) ([]string, string, string, bool, error) {
 	var out []string
-	var db string
+	var db, proxyDir string
 	jsonOut := false
 	for i := 0; i < len(args); i++ {
 		switch {
@@ -173,25 +176,33 @@ func completeGlobals(args []string) ([]string, string, bool, error) {
 		case strings.HasPrefix(args[i], "--json="):
 			v, err := strconvBool(strings.TrimPrefix(args[i], "--json="))
 			if err != nil {
-				return nil, "", false, err
+				return nil, "", "", false, err
 			}
 			jsonOut = v
 		case args[i] == "--db":
 			if i+1 >= len(args) {
-				return nil, "", false, errors.New("--db 缺少路径参数")
+				return nil, "", "", false, errors.New("--db 缺少路径参数")
 			}
 			i++
 			db = args[i]
 		case strings.HasPrefix(args[i], "--db="):
 			db = strings.TrimPrefix(args[i], "--db=")
+		case args[i] == "--proxy-dir":
+			if i+1 >= len(args) {
+				return nil, "", "", false, errors.New("--proxy-dir 缺少路径参数")
+			}
+			i++
+			proxyDir = args[i]
+		case strings.HasPrefix(args[i], "--proxy-dir="):
+			proxyDir = strings.TrimPrefix(args[i], "--proxy-dir=")
 		case args[i] == "--log-level":
 			if i+1 >= len(args) {
-				return nil, "", false, errors.New("--log-level 缺少级别参数")
+				return nil, "", "", false, errors.New("--log-level 缺少级别参数")
 			}
 			i++
 			lvl, err := obs.ParseLevel(args[i])
 			if err != nil {
-				return nil, "", false, err
+				return nil, "", "", false, err
 			}
 			if mgr, mErr := obs.NewManager(obs.Config{Level: lvl, Stderr: os.Stderr, Format: "text"}); mErr == nil {
 				obs.SetDefault(mgr)
@@ -199,7 +210,7 @@ func completeGlobals(args []string) ([]string, string, bool, error) {
 		case strings.HasPrefix(args[i], "--log-level="):
 			lvl, err := obs.ParseLevel(strings.TrimPrefix(args[i], "--log-level="))
 			if err != nil {
-				return nil, "", false, err
+				return nil, "", "", false, err
 			}
 			if mgr, mErr := obs.NewManager(obs.Config{Level: lvl, Stderr: os.Stderr, Format: "text"}); mErr == nil {
 				obs.SetDefault(mgr)
@@ -208,7 +219,7 @@ func completeGlobals(args []string) ([]string, string, bool, error) {
 			out = append(out, args[i])
 		}
 	}
-	return out, db, jsonOut, nil
+	return out, db, proxyDir, jsonOut, nil
 }
 
 func strconvBool(s string) (bool, error) {
@@ -293,6 +304,10 @@ func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
 		return r.cmdAttachments(ctx, args[1:])
 	case "archive":
 		return r.cmdArchive(ctx, args[1:])
+	case "tasks":
+		return r.cmdTasks(ctx, args[1:])
+	case "proxy":
+		return r.cmdProxy(ctx, args[1:])
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知命令"))
 	}
@@ -360,6 +375,10 @@ func (r *completeRunner) usage(group string) {
 		fmt.Fprintln(r.stdout, "用法: yunshu archive candidates [--dir <dir>]|export [--dir <dir>] [--dry-run]|purge [--dir <dir>] [--keep N] [--dry-run] [--yes]|restore --file <archive.ysarchive.zip> --yes")
 	case "render":
 		fmt.Fprintln(r.stdout, "用法: yunshu render list [--json]|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact] [--json]")
+	case "tasks":
+		fmt.Fprintln(r.stdout, "用法: yunshu tasks list [--subject-kind <kind>] [--subject-id <id>] [--include-done] [--status active|archived|all] | create --title <str> [--subject-kind <kind>] [--subject-id <id>] [--notes <str>] [--due-date YYYY-MM-DD] [--priority high|normal|low] [--starred] [--target-amount-minor <int64>] | update --task-id <id> [--title <str>] [--notes <str>] [--due-date YYYY-MM-DD] [--clear-due-date] [--priority high|normal|low] [--starred <bool>] [--done <bool>] [--target-amount-minor <int64>] [--clear-target] [--subject-kind <kind>] [--subject-id <id>] | relink --task-id <id> --subject-kind <kind> [--subject-id <id>] | archive --task-id <id> | clear-completed [--subject-kind <kind>] [--subject-id <id>] | subtask <add|toggle|archive> ...")
+	case "proxy":
+		fmt.Fprintln(r.stdout, "用法: yunshu proxy status|config | save [--id <id>] --name <str> --type direct|socks5|http|https [--host <host>] [--port <1..65535>] [--username <user>] [--password <pass>] [--clear-password] [--activate] | delete --id <id> | enable [--id <id>] | disable | use --id <id> | bypass [--bypass-private-lan <bool>] [--bypass-hosts <comma-list>] [--proxy-for-lan-hub <bool>] | test [--id <id>] [--type ... --host ... --port ... --username ... --password ...] [--target-url <url>]")
 	default:
 		fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
 	}

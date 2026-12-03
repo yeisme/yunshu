@@ -19,8 +19,10 @@ import {
   Receipt,
   Repeat,
   Rows3,
+  Search,
   Sparkles,
   TrendingUp,
+  X,
 } from "lucide-react";
 import { Ledger, type SubscriptionSnapshot } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
@@ -38,6 +40,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import {
@@ -75,6 +78,7 @@ import { SubscriptionCalendarView } from "@/components/yunshu/charts/Subscriptio
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { SubscriptionVentureSection, VentureSubscriptionTags } from "@/components/yunshu/VentureAttributionControl";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
+import { SvgStackedRatioBar, type SvgStackedSegment } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
 import { SubscriptionChargeCharts } from "@/components/yunshu/charts/SubscriptionChargeCharts";
 import {
   SubscriptionActionDialog,
@@ -84,11 +88,15 @@ import {
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
 import { EVENT_OPEN_CREATE_SUB } from "@/components/yunshu/FloatingQuickDock";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
+import { navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 
 type Kind = "subscription" | "bill" | "all";
 type Flag = "any" | "trial" | "after_cancel" | "price_up" | "manual" | "unknown";
+type CadenceFilter = "all" | "monthly" | "quarterly" | "yearly" | "weekly" | "half_yearly";
+type SubStatusFilter = "all" | "active" | "trial" | "cancelled_pending_end" | "stopped";
+type SubSortBy = "next_renewal" | "monthly" | "merchant";
 
 const PER_YEAR: Partial<Record<BillingPeriod, number>> = {
   weekly: 52,
@@ -505,6 +513,10 @@ export default function SubsPage() {
 
   const [kind, setKind] = useState<Kind>("subscription");
   const [flag, setFlag] = useState<Flag>("any");
+  const [cadenceFilter, setCadenceFilter] = useState<CadenceFilter>("all");
+  const [statusFilter, setStatusFilter] = useState<SubStatusFilter>("all");
+  const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState<SubSortBy>("next_renewal");
   const [viewMode, setViewMode] = useState<"gantt" | "calendar">("gantt");
   const [selected, setSelected] = useState<string | null>(null);
   const [remindersExpanded, setRemindersExpanded] = useState(false);
@@ -668,7 +680,87 @@ export default function SubsPage() {
 
   const chargeLabel = demo ? "演示扣费" : "真实扣费";
   const ofKind = mergedSubs.filter((s) => kind === "all" || s.kind === kind);
-  const rows = ofKind.filter((s) => hasFlag(s, flag));
+
+  const matchesCadence = (s: Subscription) =>
+    cadenceFilter === "all" || s.billing_period === cadenceFilter;
+  const matchesStatus = (s: Subscription) => {
+    if (statusFilter === "all") return true;
+    if (statusFilter === "active") return s.lifecycle_status === "active";
+    if (statusFilter === "trial") return s.lifecycle_status === "trial";
+    if (statusFilter === "cancelled_pending_end") return s.lifecycle_status === "cancelled_pending_end";
+    return s.lifecycle_status === "ended" || s.lifecycle_status === "suspected_stopped";
+  };
+
+  const rows = ofKind.filter((s) => hasFlag(s, flag) && matchesCadence(s) && matchesStatus(s));
+
+  const normalizedSearch = searchQuery.trim().toLowerCase();
+  const lifecycleRows = ofKind
+    .filter((s) => {
+      if (!matchesCadence(s) || !matchesStatus(s)) return false;
+      if (!normalizedSearch) return true;
+      const haystack = [s.merchant_name, s.plan_name ?? "", s.note ?? ""].join(" ").toLowerCase();
+      return haystack.includes(normalizedSearch);
+    })
+    .slice()
+    .sort((a, b) => {
+      if (sortBy === "monthly") {
+        return (b.monthly_minor ?? -1) - (a.monthly_minor ?? -1) || a.merchant_name.localeCompare(b.merchant_name, "zh-CN");
+      }
+      if (sortBy === "merchant") {
+        return a.merchant_name.localeCompare(b.merchant_name, "zh-CN");
+      }
+      const da = a.next_renewal_at ?? "9999-12-31";
+      const db = b.next_renewal_at ?? "9999-12-31";
+      if (da !== db) return da.localeCompare(db);
+      return (b.monthly_minor ?? -1) - (a.monthly_minor ?? -1);
+    });
+
+  // 按计费周期汇总月化基准支出（仅统计未停扣/未结束项目）
+  const activeRecurring = ofKind.filter(
+    (s) => s.lifecycle_status !== "ended" && s.lifecycle_status !== "suspected_stopped",
+  );
+  const cadenceBuckets: Array<{ id: Exclude<CadenceFilter, "all">; label: string; color: string; monthlyMinor: number; count: number }> = [
+    { id: "monthly", label: "月付", color: "var(--chart-1)", monthlyMinor: 0, count: 0 },
+    { id: "quarterly", label: "季付", color: "var(--chart-2)", monthlyMinor: 0, count: 0 },
+    { id: "yearly", label: "年付", color: "var(--chart-3)", monthlyMinor: 0, count: 0 },
+    { id: "weekly", label: "周付", color: "var(--chart-4)", monthlyMinor: 0, count: 0 },
+    { id: "half_yearly", label: "半年付", color: "var(--chart-5)", monthlyMinor: 0, count: 0 },
+  ];
+  let totalMonthlyNormalizedMinor = 0;
+  let totalAnnualizedNormalizedMinor = 0;
+  let excludedFromMonthlyCount = 0;
+  for (const s of activeRecurring) {
+    const bucket = cadenceBuckets.find((b) => b.id === s.billing_period);
+    const hasMonthly = s.monthly_minor != null && Number.isSafeInteger(s.monthly_minor);
+    if (!bucket || !hasMonthly) {
+      excludedFromMonthlyCount += 1;
+      continue;
+    }
+    const mMinor = s.monthly_minor!;
+    const aMinor = s.annualized_minor != null && Number.isSafeInteger(s.annualized_minor) ? s.annualized_minor : mMinor * 12;
+    totalMonthlyNormalizedMinor += mMinor;
+    totalAnnualizedNormalizedMinor += aMinor;
+    bucket.monthlyMinor += mMinor;
+    bucket.count += 1;
+  }
+  const cadenceSegments: SvgStackedSegment[] = cadenceBuckets
+    .filter((b) => b.monthlyMinor > 0)
+    .map((b) => ({
+      id: b.id,
+      label: `${b.label} (${b.count})`,
+      value: b.monthlyMinor,
+      displayValue: Number.isSafeInteger(b.monthlyMinor) ? `${money(b.monthlyMinor)}/月` : "—",
+      color: b.color,
+    }));
+
+  const statusChipCounts = {
+    all: ofKind.length,
+    active: ofKind.filter((s) => s.lifecycle_status === "active").length,
+    trial: ofKind.filter((s) => s.lifecycle_status === "trial").length,
+    cancelled_pending_end: ofKind.filter((s) => s.lifecycle_status === "cancelled_pending_end").length,
+    stopped: ofKind.filter((s) => s.lifecycle_status === "ended" || s.lifecycle_status === "suspected_stopped").length,
+  };
+
   const subsOnly = mergedSubs.filter((s) => s.kind === "subscription");
   const bills = mergedSubs.filter((s) => s.kind === "bill");
   const fc = forecastSummary(ofKind, asOf);
@@ -934,6 +1026,114 @@ export default function SubsPage() {
         </p>
       )}
 
+      {/* 周期与状态月化支出分布条（点击段或状态芯片联动筛选列表与时间轴） */}
+      <section
+        data-testid="subs-cadence-strip"
+        className="flex flex-col gap-3 rounded-xl border border-border bg-card p-4"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-col gap-0.5">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-sm font-semibold text-foreground">周期与状态支出结构</h2>
+              <span className="num text-xs text-muted-foreground">
+                有效月均{" "}
+                <strong className="font-semibold text-foreground">
+                  {Number.isSafeInteger(totalMonthlyNormalizedMinor) ? money(totalMonthlyNormalizedMinor) : "—"}
+                </strong>
+              </span>
+              <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-foreground">
+                年化预计{" "}
+                {Number.isSafeInteger(totalAnnualizedNormalizedMinor) ? money(totalAnnualizedNormalizedMinor) : "—"}
+              </span>
+              {excludedFromMonthlyCount > 0 && (
+                <span data-testid="subs-cadence-excluded-note" className="num text-xs text-muted-foreground">
+                  另 {excludedFromMonthlyCount} 项无固定周期未计入月均
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              点击周期色段或状态标签，可同步筛选下方生命周期视图与订阅清单。
+            </p>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {(cadenceFilter !== "all" || statusFilter !== "all") && (
+              <Button
+                type="button"
+                size="xs"
+                variant="ghost"
+                className="max-md:min-h-9"
+                data-testid="subs-clear-cadence-status-btn"
+                onClick={() => {
+                  setCadenceFilter("all");
+                  setStatusFilter("all");
+                  setSelected(null);
+                }}
+              >
+                重置周期/状态筛选
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="max-md:min-h-9"
+              data-testid="subs-open-timeline-btn"
+              onClick={() => navigateToPlanningTimeline()}
+            >
+              <CalendarRange className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              在时间轴查看
+            </Button>
+          </div>
+        </div>
+
+        <SvgStackedRatioBar
+          segments={cadenceSegments}
+          height={12}
+          ariaLabel="按计费周期归一化的月度订阅支出分布"
+          selectedId={cadenceFilter === "all" ? null : cadenceFilter}
+          onSelectSegment={(seg) => {
+            setCadenceFilter((cur) => (cur === seg.id ? "all" : (seg.id as CadenceFilter)));
+            setSelected(null);
+          }}
+        />
+
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label="按生命周期状态筛选">
+          {(
+            [
+              { value: "all", label: "全部状态", count: statusChipCounts.all },
+              { value: "active", label: "生效中", count: statusChipCounts.active },
+              { value: "trial", label: "试用中", count: statusChipCounts.trial },
+              { value: "cancelled_pending_end", label: "待到期退订", count: statusChipCounts.cancelled_pending_end },
+              { value: "stopped", label: "已暂停/已结束", count: statusChipCounts.stopped },
+            ] as const
+          ).map((chip) => {
+            const active = statusFilter === chip.value;
+            return (
+              <button
+                key={chip.value}
+                type="button"
+                aria-pressed={active}
+                data-testid={`subs-status-chip-${chip.value}`}
+                onClick={() => {
+                  setStatusFilter(chip.value);
+                  setSelected(null);
+                }}
+                className={cn(
+                  "inline-flex min-h-6 max-md:min-h-9 items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                  active
+                    ? "border-primary/40 bg-info-bg font-medium text-info-text"
+                    : "border-border bg-card text-muted-foreground hover:text-foreground",
+                )}
+              >
+                <span>{chip.label}</span>
+                <span className="num text-[11px] font-medium">{chip.count}</span>
+              </button>
+            );
+          })}
+        </div>
+      </section>
+
       <Section
         anchorId="subs-lifecycle"
         size="sm"
@@ -1008,7 +1208,22 @@ export default function SubsPage() {
           <ToggleGroupItem value="unknown" disabled={!count("unknown")}><CircleHelp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />周期未知 <span className="num text-xs">{count("unknown")}</span></ToggleGroupItem>
         </ToggleGroup>
         {rows.length === 0 ? (
-          <EmptyState variant="zero" layout="compact" title="没有符合条件的订阅 · 切换筛选条件查看" description="试试调整筛选条件；连续两期扣费后会自动识别周期。" />
+          <EmptyState
+            variant="zero"
+            layout="compact"
+            title="没有符合条件的订阅 · 切换筛选条件查看"
+            description="试试调整筛选条件；连续两期扣费后会自动识别周期。"
+            actionLabel={flag !== "any" || cadenceFilter !== "all" || statusFilter !== "all" ? "重置筛选" : undefined}
+            onAction={
+              flag !== "any" || cadenceFilter !== "all" || statusFilter !== "all"
+                ? () => {
+                    setFlag("any");
+                    setCadenceFilter("all");
+                    setStatusFilter("all");
+                  }
+                : undefined
+            }
+          />
         ) : viewMode === "calendar" ? (
           <SubscriptionCalendarView
             subs={rows}
@@ -1054,7 +1269,7 @@ export default function SubsPage() {
             <div className="flex flex-wrap gap-1.5">
               {irregular.map(({ merchant_name, count }) => (
                 <button key={merchant_name} type="button" onClick={() => openCreate(merchant_name)}
-                  className="inline-flex min-h-6 items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  className="inline-flex min-h-6 max-md:min-h-9 items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
                   {merchant_name}（{count} 笔）+ 设为订阅
                 </button>
               ))}
@@ -1091,18 +1306,103 @@ export default function SubsPage() {
         </section>
 
         <section id="subs-all" className="flex scroll-mt-28 flex-col gap-4 p-6 max-md:scroll-mt-24 max-md:p-4">
-          <div className="flex min-w-0 flex-col gap-1">
-            <h2 className="flex items-center gap-2 text-base font-semibold">
-              <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-              生命周期清单
-            </h2>
-            <p className="text-xs text-muted-foreground">
-              开始日取第一笔扣费，没有更早账单就写「最早记录」，不猜 · 月化只用已确认扣费序列算，只用于比较，不是合计 · {isMobile ? "点一行看扣费详情，右侧「⋯」可编辑、暂停或退订" : "点按或回车看扣费详情，右侧菜单可编辑、暂停或退订"}
-            </p>
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex min-w-0 flex-1 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-2">
+                <h2 className="flex items-center gap-2 text-base font-semibold">
+                  <ListChecks className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  生命周期清单
+                </h2>
+                <span className="num text-xs text-muted-foreground">
+                  {lifecycleRows.length === ofKind.length
+                    ? `共 ${ofKind.length} 项`
+                    : `显示 ${lifecycleRows.length} / ${ofKind.length} 项`}
+                </span>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                开始日取第一笔扣费，没有更早账单就写「最早记录」，不猜 · 月化只用已确认扣费序列算，只用于比较，不是合计 · {isMobile ? "点一行看扣费详情，右侧「⋯」可编辑、暂停或退订" : "点按或回车看扣费详情，右侧菜单可编辑、暂停或退订"}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 max-md:w-full" data-testid="subs-list-toolbar">
+              <div className="relative min-w-0 flex-1 sm:flex-initial">
+                <Search
+                  className="pointer-events-none absolute top-1/2 left-2.5 size-3.5 -translate-y-1/2 text-muted-foreground"
+                  aria-hidden="true"
+                />
+                <Input
+                  type="search"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="搜索商户或套餐…"
+                  aria-label="搜索订阅商户或套餐"
+                  data-testid="subs-search-input"
+                  className="h-8 w-full pr-8 pl-8 text-xs sm:w-48 max-md:h-10 max-md:text-base [&::-webkit-search-cancel-button]:hidden"
+                />
+                {searchQuery.trim().length > 0 && (
+                  <button
+                    type="button"
+                    aria-label="清空搜索"
+                    data-testid="subs-search-clear-btn"
+                    onClick={() => setSearchQuery("")}
+                    className="absolute top-1/2 right-1 grid h-7 w-7 -translate-y-1/2 place-items-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                  </button>
+                )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="订阅清单排序"
+                className="flex max-w-full flex-wrap items-center rounded-lg border border-border bg-muted/40 p-0.5"
+              >
+                {(
+                  [
+                    { value: "next_renewal", label: "下次扣费" },
+                    { value: "monthly", label: "月化金额" },
+                    { value: "merchant", label: "商户名" },
+                  ] as const
+                ).map((opt) => {
+                  const active = sortBy === opt.value;
+                  return (
+                    <button
+                      key={opt.value}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`subs-sort-${opt.value}`}
+                      onClick={() => setSortBy(opt.value)}
+                      className={cn(
+                        "inline-flex h-8 max-md:min-h-9 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "bg-background text-foreground shadow-xs"
+                          : "text-muted-foreground hover:text-foreground",
+                      )}
+                    >
+                      {opt.label}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
           </div>
-          {isMobile ? (
+
+          {lifecycleRows.length === 0 ? (
+            <EmptyState
+              variant="zero"
+              layout="compact"
+              title="没有匹配的订阅记录"
+              description="尝试清空搜索关键词，或重置周期与状态筛选。"
+              actionLabel="清空筛选"
+              onAction={() => {
+                setSearchQuery("");
+                setCadenceFilter("all");
+                setStatusFilter("all");
+              }}
+            />
+          ) : isMobile ? (
             <ul role="list" aria-label="生命周期清单" data-testid="subs-lifecycle-list" className="flex flex-col divide-y divide-border">
-              {ofKind.map((s) => (
+              {lifecycleRows.map((s) => (
                 <SubListRow
                   key={s.subscription_id}
                   s={s}
@@ -1130,7 +1430,7 @@ export default function SubsPage() {
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {ofKind.map((s) => {
+                {lifecycleRows.map((s) => {
                   const confirmed = s.charges.filter((c) => c.status === "confirmed");
                   const last = confirmed[confirmed.length - 1];
                   const six = confirmed.slice(-6).map((c) => c.amount_minor / 100);

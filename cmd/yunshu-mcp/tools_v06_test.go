@@ -233,7 +233,7 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. initialize + tools/list -> 33 R+D tools (5 C-level tools filtered out by R+D policy).
+	// 2. initialize + tools/list -> 47 R+D tools (5 C-level tools filtered out by R+D policy).
 	initResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0", "id": "init", "method": "initialize",
 		"params": map[string]any{"protocolVersion": "2025-06-18"},
@@ -244,8 +244,8 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 	listResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": "list", "method": "tools/list"})
 	rawList, _ := json.Marshal(listResp.Result)
 	var tlr toolsListResult
-	if err := json.Unmarshal(rawList, &tlr); err != nil || len(tlr.Tools) != 33 {
-		t.Fatalf("tools/list under R+D policy expected 33 tools, got %d (err=%v)", len(tlr.Tools), err)
+	if err := json.Unmarshal(rawList, &tlr); err != nil || len(tlr.Tools) != 47 {
+		t.Fatalf("tools/list under R+D policy expected 47 tools, got %d (err=%v)", len(tlr.Tools), err)
 	}
 
 	// 3. Call all 8 new R tools.

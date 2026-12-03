@@ -182,6 +182,18 @@ const BASE_SHORTCUT_GROUPS: ShortcutGroup[] = [
     ],
   },
   {
+    title: "目标时间轴待办（目标页）",
+    routes: ["goals"],
+    items: [
+      {
+        keys: ["⌘", "Z"],
+        label: "撤销最近完成的待办或子任务",
+        note: "5 秒内按完成顺序连续撤回（非输入框 / 弹窗焦点，支持 Ctrl+Z）",
+        routes: ["goals"],
+      },
+    ],
+  },
+  {
     title: "图表分析抽屉与浮层",
     routes: ["today", "ledger", "categories", "ventures", "balance", "shock", "subs"],
     items: [

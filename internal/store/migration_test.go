@@ -1158,8 +1158,8 @@ func TestMigrateV17ToV18BudgetsAndBackup(t *testing.T) {
 	}
 	before := fingerprint(t, s)
 	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='category_budgets'`, 0)
-	if err := s.Migrate(ctx); err != nil {
-		t.Fatal(err)
+	if done, err := s.migrateOne(ctx); err != nil || done {
+		t.Fatalf("v17->v18 migrateOne: done=%v err=%v", done, err)
 	}
 	if v, err := readSchemaVersion(s.db); err != nil || v != 18 {
 		t.Fatalf("migrated version=%d: %v", v, err)
@@ -1191,6 +1191,10 @@ func TestMigrateV17ToV18BudgetsAndBackup(t *testing.T) {
 	if err := s.Migrate(ctx); err != nil {
 		t.Fatal(err)
 	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("migrated to latest version=%d, want %d: %v", v, schemaVersion, err)
+	}
+	assertV19Objects(t, s)
 	checkCount(t, s, `SELECT count(*) FROM category_budgets WHERE budget_id='bdg_keep'`, 1)
 	// A current-version file missing the additive table is repaired on open.
 	execSQL(t, s.db, `DROP TABLE category_budgets`)

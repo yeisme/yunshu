@@ -30,7 +30,7 @@ export function buildBudgetRequest(draft: BudgetDraft): BudgetUpsertRequest {
     limit_minor: parsed.minor, warn_pct: warnPct, enabled: draft.enabled };
 }
 
-const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-sm focus-visible:ring-2 focus-visible:ring-ring";
+const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-base md:text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
 
 export function BudgetFormDialog({ item, month, categories, existing, readOnlyReason, onClose, onSaved }: {
   item?: BudgetItem;

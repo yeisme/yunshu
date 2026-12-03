@@ -24,9 +24,10 @@ import { Popover } from "radix-ui";
 import { Skeleton } from "@/components/ui/skeleton";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
-import { FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
+import { EVENT_OPEN_SYNC_PROXY, FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
 import { ShortcutHelpDialog } from "@/components/yunshu/ShortcutHelpDialog";
+import { SyncProxyStatusIndicator } from "@/components/yunshu/SyncProxyStatusIndicator";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
@@ -682,6 +683,13 @@ export default function App() {
     setMoreOpen(false);
     window.setTimeout(conflicts.openReview, 360);
   };
+
+  const openSyncProxySettings = useCallback(() => {
+    navigateSettingsSection("sync-proxy-panel");
+    if (route === "settings") {
+      window.dispatchEvent(new CustomEvent(EVENT_OPEN_SYNC_PROXY, { detail: { focus: "sync" } }));
+    }
+  }, [navigateSettingsSection, route]);
   const groups = [...new Set(NAV.map((n) => n.group))];
 
   // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏行为不变。
@@ -949,6 +957,11 @@ export default function App() {
               <span className="truncate">同步离线 · 本地只读</span>
             </button>
           )}
+          <SyncProxyStatusIndicator
+            variant="menu"
+            testId="sidebar-proxy-indicator"
+            onOpenSettings={openSyncProxySettings}
+          />
           <WorkspaceAccountMenu
             open={accountMenuOpen}
             onOpenChange={setAccountMenuOpen}
@@ -983,6 +996,7 @@ export default function App() {
           </div>
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
             <DemoDataBanner />
+            <SyncProxyStatusIndicator variant="topbar" onOpenSettings={openSyncProxySettings} />
             <PrivacyToggleButton />
             <SearchTriggerButton onClick={() => setSearchOpen(true)} />
             <AppearanceMenu open={appearanceOpen} onOpenChange={setAppearanceOpen} />
@@ -1063,6 +1077,15 @@ export default function App() {
           </button>
         )}
         <MobilePrivacyDrawerButton />
+        <SyncProxyStatusIndicator
+          variant="menu"
+          testId="mobile-proxy-indicator"
+          className="mt-2.5 min-h-11 rounded-lg px-3"
+          onOpenSettings={() => {
+            setMoreOpen(false);
+            openSyncProxySettings();
+          }}
+        />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
           <WorkspaceAccountMenu
             compact

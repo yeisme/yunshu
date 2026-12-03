@@ -59,7 +59,7 @@ export function CategoryWeekdayHeatmap({
           className="flex-1 max-md:basis-full"
           unit="元 / 格"
           right={
-            <span className="num inline-flex items-center gap-1.5">
+            <span aria-live="polite" className="num inline-flex items-center gap-1.5">
               {hovered ? (
                 <>
                   <CategoryIconBadge categoryId={hovered.catId} iconKey={hovered.iconKey} size="xs" />
@@ -121,7 +121,7 @@ export function CategoryWeekdayHeatmap({
                     <button
                       type="button"
                       onClick={() => onSelectCategory(row.categoryId)}
-                      className="flex h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:h-10 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
+                      className="flex h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-10 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
                       aria-label={`查看「${row.name}」分类详情`}
                     >
                       {!isMobile && <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" />}
@@ -151,6 +151,17 @@ export function CategoryWeekdayHeatmap({
                                   label="笔数 / 占该类"
                                   value={`${cell.count} 笔 · ${percent(cell.rowRatio, 0)}`}
                                 />
+                                {cell.count > 0 && (
+                                  <ChartTooltipRow
+                                    label="单笔均价"
+                                    value={money(
+                                      Number.isSafeInteger(Math.round(cell.amountMinor / cell.count))
+                                        ? Math.round(cell.amountMinor / cell.count)
+                                        : null,
+                                      suite.currency,
+                                    )}
+                                  />
+                                )}
                               </div>
                             }
                           >
@@ -164,7 +175,7 @@ export function CategoryWeekdayHeatmap({
                               style={heatCellStyle(activeLevel)}
                               aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
                               className={cn(
-                                "num flex h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 max-md:rounded max-md:px-0",
+                                "num flex h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:rounded max-md:px-0",
                                 activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
                               )}
                             >
@@ -255,7 +266,7 @@ export function WeekdayCellDrillList({
             <button
               type="button"
               onClick={() => onSelectEntry(entry)}
-              className="flex min-h-11 w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50"
+              className="flex min-h-11 w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <BrandIcon merchant={entry.merchant_name} categoryId={entry.category_id} size="sm" decorative />
               <div className="min-w-0 flex-1">

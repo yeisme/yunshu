@@ -237,6 +237,8 @@ export interface VentureDetailSheetProps {
   onEditVenture?: (venture: VenturePnl["venture"]) => void;
   /** 点击抽屉内「归档事业」或状态切换为已结束时触发二次确认弹窗 */
   onArchiveVenture?: (venture: VenturePnl["venture"]) => void;
+  /** 点击抽屉内「记支出 / 记收入」时打开快捷记账弹窗 */
+  onQuickRecord?: (ventureId: string, direction: "income" | "expense") => void;
   /** 真实挂账/改比例/取消挂载成功后刷新事业 P&L */
   onRefresh?: () => void | Promise<void>;
 }
@@ -253,6 +255,7 @@ export function VentureDetailSheet({
   onRecordOutput,
   onEditVenture,
   onArchiveVenture,
+  onQuickRecord,
   onRefresh,
 }: VentureDetailSheetProps) {
   const [activeTab, setActiveTab] = useState<"overview" | "report">("overview");
@@ -322,11 +325,6 @@ export function VentureDetailSheet({
   }, [pnl, allVentureLinks, workspaceSubs, workspaceEntries, workspaceAssets, isRealMode, asOfYmd]);
 
   const handlePanelAnnounce = (msg: string) => {
-    const matched = msg.match(/^已切换至 (\d{4}-\d{2}) 事业月报$/);
-    if (matched?.[1]) {
-      setReportMonth(matched[1]);
-      setExportedMd(false);
-    }
     setLiveMsg(msg);
   };
 
@@ -421,11 +419,37 @@ export function VentureDetailSheet({
         }
         actions={
           pnl ? (
-            <div className="flex w-full items-center justify-between gap-2">
-              <Button size="sm" className="max-md:h-10" onClick={() => setAttachOpen(true)} data-testid="open-venture-link-dialog-btn">
-                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                挂一笔账到事业
-              </Button>
+            <div className="flex w-full flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2">
+                {onQuickRecord && pnl.venture.status !== "ended" && (
+                  <>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="max-md:h-10 border-negative/30 text-negative hover:bg-negative-bg hover:text-negative"
+                      onClick={() => onQuickRecord(pnl.venture.venture_id, "expense")}
+                      data-testid="venture-sheet-record-expense-btn"
+                    >
+                      <ArrowDownRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      记支出
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      className="max-md:h-10 border-positive/30 text-positive hover:bg-positive-bg hover:text-positive"
+                      onClick={() => onQuickRecord(pnl.venture.venture_id, "income")}
+                      data-testid="venture-sheet-record-income-btn"
+                    >
+                      <ArrowUpRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      记收入
+                    </Button>
+                  </>
+                )}
+                <Button size="sm" className="max-md:h-10" onClick={() => setAttachOpen(true)} data-testid="open-venture-link-dialog-btn">
+                  <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  挂一笔账到事业
+                </Button>
+              </div>
               <Button
                 size="sm"
                 variant="outline"
@@ -534,7 +558,7 @@ export function VentureDetailSheet({
                 <section aria-label="核心损益指标" className="flex flex-col gap-4">
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex flex-col gap-1">
-                      <span className="text-xs text-muted-foreground">累计净收益（截至 {pnl.as_of_month}）</span>
+                      <span className="text-xs text-muted-foreground">累计净盈亏（截至 {pnl.as_of_month}）</span>
                       <div
                         className={cn(
                           "num flex items-center gap-1.5 text-3xl leading-none font-semibold tracking-tight",
@@ -625,22 +649,48 @@ export function VentureDetailSheet({
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-3 rounded-lg border p-3">
+                  <div className="grid grid-cols-1 gap-3 rounded-lg border p-3 sm:grid-cols-3" data-testid="venture-sheet-kpi-strip">
                     <div className="flex flex-col gap-0.5">
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
                         <ArrowUpRight className="size-3.5 text-positive" aria-hidden="true" />
-                        累计收入
+                        总收入
                       </span>
                       <span className="num text-base font-semibold text-positive">+{money(pnl.total_revenue_minor)}</span>
                       <span className="num text-[11px] text-muted-foreground">本月 +{money(pnl.month_revenue_minor)}</span>
                     </div>
-                    <div className="flex flex-col gap-0.5 border-l pl-3">
+                    <div className="flex flex-col gap-0.5 sm:border-l sm:pl-3 max-sm:border-t max-sm:pt-2.5">
                       <span className="flex items-center gap-1 text-xs text-muted-foreground">
                         <ArrowDownRight className="size-3.5 text-negative" aria-hidden="true" />
-                        累计成本（按 share_bp 折算）
+                        总支出（按 share_bp）
                       </span>
                       <span className="num text-base font-semibold text-negative">−{money(pnl.total_cost_minor)}</span>
                       <span className="num text-[11px] text-muted-foreground">本月 −{money(pnl.month_cost_minor)}</span>
+                    </div>
+                    <div className="flex flex-col gap-0.5 sm:border-l sm:pl-3 max-sm:border-t max-sm:pt-2.5">
+                      <span className="flex items-center gap-1 text-xs text-muted-foreground">
+                        {pnl.total_net_minor >= 0 ? (
+                          <TrendingUp className="size-3.5 text-positive" aria-hidden="true" />
+                        ) : (
+                          <TrendingDown className="size-3.5 text-negative" aria-hidden="true" />
+                        )}
+                        净盈亏
+                      </span>
+                      <span
+                        className={cn(
+                          "num text-base font-semibold",
+                          pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
+                        )}
+                      >
+                        {money(pnl.total_net_minor, "CNY", { sign: true })}
+                      </span>
+                      <span
+                        className={cn(
+                          "num text-[11px]",
+                          pnl.month_net_minor >= 0 ? "text-positive" : "text-negative",
+                        )}
+                      >
+                        本月 {money(pnl.month_net_minor, "CNY", { sign: true })}
+                      </span>
                     </div>
                   </div>
 
@@ -684,7 +734,7 @@ export function VentureDetailSheet({
                           value={outputDraft}
                           onChange={(e) => setOutputDraft(e.target.value)}
                           placeholder="留空或 0 表示未记录"
-                          className="h-7 w-36 text-xs max-md:h-10"
+                          className="h-7 w-36 text-xs max-md:h-10 max-md:text-base"
                           aria-label="本月产出数"
                         />
                         <span className="text-muted-foreground">{pnl.venture.output_unit ?? "期"}</span>
@@ -743,7 +793,13 @@ export function VentureDetailSheet({
                       </strong>
                     </span>
                   </div>
-                  <VenturePnlChart points={pnl.monthly} outputUnit={pnl.venture.output_unit} height={210} />
+                  <VenturePnlChart
+                    points={pnl.monthly}
+                    outputUnit={pnl.venture.output_unit}
+                    costBreakdown={pnl.cost_breakdown}
+                    paidBack={pnl.paid_back}
+                    height={210}
+                  />
                 </section>
 
                 {/* 三、成本构成（订阅 / 设备摊销 / 一次性）+ 收入来源 */}
@@ -945,6 +1001,10 @@ export function VentureDetailSheet({
                   pnl={pnl}
                   isRealMode={isRealMode}
                   realMonthlyOutputs={realMonthlyOutputs}
+                  onMonthChange={(m) => {
+                    setReportMonth(m);
+                    setExportedMd(false);
+                  }}
                   onRecordOutput={async (month, count) => {
                     if (onRecordOutput) {
                       await onRecordOutput(pnl.venture.venture_id, month, count);
@@ -1157,7 +1217,7 @@ function QuickUnattributedRow({
                 setErr(null);
               }}
               aria-invalid={err != null || !check.ok}
-              className="num h-6 w-14 px-1.5 text-right text-xs max-md:h-10 max-md:w-16"
+              className="num h-6 w-14 px-1.5 text-right text-xs max-md:h-10 max-md:w-16 max-md:text-base"
               aria-label={`「${candidate.label}」分摊比例百分比`}
             />
             <span className="text-muted-foreground">%</span>
@@ -1406,7 +1466,7 @@ function EditAttributionDialog({
                     aria-invalid={activeError != null}
                     aria-describedby={activeError ? errId : undefined}
                     data-testid="edit-share-input"
-                    className="num h-7 w-18 px-2 text-right text-xs max-sm:h-11 max-sm:w-20"
+                    className="num h-7 w-18 px-2 text-right text-xs max-sm:h-11 max-sm:w-20 max-md:text-base"
                   />
                   <span className="text-xs text-muted-foreground">%</span>
                 </div>
@@ -1481,7 +1541,7 @@ function EditAttributionDialog({
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "link_edit");
                 }}
                 placeholder="说明分摊依据，例如：60% 用于投稿与素材，40% 个人使用"
-                className="h-8 text-xs max-sm:h-11"
+                className="h-8 text-xs max-sm:h-11 max-md:text-base"
               />
             </div>
 

@@ -1,11 +1,17 @@
 package desktop
 
 import (
+	"io"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strconv"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"yunshu/internal/app"
+	"yunshu/internal/netproxy"
 	"yunshu/internal/synchub"
 )
 
@@ -119,5 +125,80 @@ func TestPairingHubURLPrefersPrimaryLANAddress(t *testing.T) {
 	got, err := pairingHubURL(synchub.HubStatus{ReachableURLs: urls})
 	if err != nil || got != urls[1] {
 		t.Fatalf("pairing URL = %q, %v; want %q", got, err, urls[1])
+	}
+}
+
+func TestSyncHubConnectionRespectsProxyForLANHub(t *testing.T) {
+	t.Setenv("YUNSHU_SYNC_HUB_DIR", t.TempDir())
+	svc, _, _ := newTestService(t, nil)
+	t.Cleanup(func() {
+		_, _ = svc.StopSyncHub()
+		svc.SetSyncHubManager(nil)
+	})
+
+	st, err := svc.StartSyncHub("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("StartSyncHub: %v", err)
+	}
+	hubURL := "http://" + st.BoundAddr
+
+	var proxyHits atomic.Int32
+	proxySrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		proxyHits.Add(1)
+		req, err := http.NewRequestWithContext(r.Context(), r.Method, r.URL.String(), r.Body)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		resp, err := http.DefaultTransport.RoundTrip(req)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadGateway)
+			return
+		}
+		defer resp.Body.Close()
+		w.WriteHeader(resp.StatusCode)
+		_, _ = io.Copy(w, resp.Body)
+	}))
+	defer proxySrv.Close()
+
+	pu, _ := url.Parse(proxySrv.URL)
+	pPort, _ := strconv.Atoi(pu.Port())
+	view, err := svc.SaveSyncProxyProfile(netproxy.SaveProxyProfileRequest{
+		Name:      "Hub Test Proxy",
+		Type:      netproxy.ProxyTypeHTTP,
+		Host:      pu.Hostname(),
+		Port:      pPort,
+		SetActive: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// ProxyForLANHub=false forces LAN hub probe direct even with BypassPrivateLAN=false.
+	if _, err := svc.UpdateSyncProxySettings(netproxy.UpdateProxySettingsRequest{
+		Enabled:          true,
+		ActiveProfileID:  view.Profiles[0].ID,
+		BypassPrivateLAN: false,
+		ProxyForLANHub:   false,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	probe, err := svc.TestSyncHubConnection(hubURL)
+	if err != nil || !probe.Reachable || proxyHits.Load() != 0 {
+		t.Fatalf("ProxyForLANHub=false probe = %+v, err=%v, hits=%d", probe, err, proxyHits.Load())
+	}
+
+	// ProxyForLANHub=true routes hub probe through proxy.
+	if _, err := svc.UpdateSyncProxySettings(netproxy.UpdateProxySettingsRequest{
+		Enabled:          true,
+		ActiveProfileID:  view.Profiles[0].ID,
+		BypassPrivateLAN: false,
+		ProxyForLANHub:   true,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	probe2, err := svc.TestSyncHubConnection(hubURL)
+	if err != nil || !probe2.Reachable || proxyHits.Load() != 1 {
+		t.Fatalf("ProxyForLANHub=true probe = %+v, err=%v, hits=%d", probe2, err, proxyHits.Load())
 	}
 }

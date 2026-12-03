@@ -23,7 +23,13 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 18
+const schemaVersion = 19
+
+//go:embed schema_v19.sql
+var schemaV19 string
+
+//go:embed migration_v19.sql
+var migrationV19 string
 
 //go:embed schema_v18.sql
 var schemaV18 string

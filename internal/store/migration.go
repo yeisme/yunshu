@@ -74,7 +74,11 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed {
+		v19Installed, err := hasV19Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -114,6 +118,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV18(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV19(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -230,7 +237,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV17(ctx, tx); err != nil {
 			return err
 		}
-		err = installV18(ctx, tx)
+		if err = installV18(ctx, tx); err != nil {
+			return err
+		}
+		err = installV19(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -273,6 +283,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV17(ctx, tx)
 	case 17:
 		err = installV18(ctx, tx)
+	case 18:
+		err = installV19(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -566,6 +578,17 @@ func installV18(ctx context.Context, tx *sql.Tx) error {
 
 func hasV18Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, []string{"category_budgets"})
+}
+
+var v19Objects = createdObjectNames(schemaV19 + "\n" + migrationV19)
+
+func installV19(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV19+"\n"+migrationV19)
+	return err
+}
+
+func hasV19Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v19Objects)
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {

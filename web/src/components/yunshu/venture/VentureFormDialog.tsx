@@ -544,7 +544,7 @@ export function VentureFormDialog({
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? nameErrId : undefined}
                 data-testid="venture-name-input"
-                className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.name && "border-negative")}
+                className={cn("h-9 max-sm:h-11 text-sm max-md:text-base", fieldErrors.name && "border-negative")}
                 onChange={(e) => {
                   setName(e.target.value);
                   resetIdempotency();
@@ -561,7 +561,7 @@ export function VentureFormDialog({
             </div>
 
             {/* 类型 + 开始日期 */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={kindId} className="text-xs font-medium text-foreground">
                   事业类型
@@ -601,7 +601,7 @@ export function VentureFormDialog({
                   aria-invalid={Boolean(fieldErrors.startedOn)}
                   aria-describedby={fieldErrors.startedOn ? startErrId : undefined}
                   data-testid="venture-started-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.startedOn && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-sm max-md:text-base", fieldErrors.startedOn && "border-negative")}
                   onChange={(e) => {
                     setStartedOn(e.target.value);
                     resetIdempotency();
@@ -644,7 +644,7 @@ export function VentureFormDialog({
                   aria-invalid={Boolean(fieldErrors.revenueTarget)}
                   aria-describedby={fieldErrors.revenueTarget ? targetErrId : undefined}
                   data-testid="venture-target-input"
-                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.revenueTarget && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right text-sm max-md:text-base", fieldErrors.revenueTarget && "border-negative")}
                   onChange={(e) => {
                     setTargetInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -690,7 +690,7 @@ export function VentureFormDialog({
             </div>
 
             {/* 产出单位（演示/本地辅助）+ 审计备注 */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={unitId} className="text-xs font-medium text-foreground">
                   产出单位（可选）
@@ -701,7 +701,7 @@ export function VentureFormDialog({
                   disabled={busy}
                   placeholder="期视频 / 个版本 / 篇专栏"
                   data-testid="venture-unit-input"
-                  className="h-9 max-sm:h-11 text-sm"
+                  className="h-9 max-sm:h-11 text-sm max-md:text-base"
                   onChange={(e) => {
                     setOutputUnit(e.target.value);
                     resetIdempotency();
@@ -720,7 +720,7 @@ export function VentureFormDialog({
                   disabled={busy}
                   placeholder="例如：上调年度目标收入"
                   data-testid="venture-reason-input"
-                  className="h-9 max-sm:h-11 text-sm"
+                  className="h-9 max-sm:h-11 text-sm max-md:text-base"
                   onChange={(e) => {
                     setReason(e.target.value);
                     resetIdempotency();
@@ -756,7 +756,7 @@ export function VentureFormDialog({
                 disabled={busy}
                 placeholder="记录定位、成本分摊原则或阶段目标"
                 data-testid="venture-notes-input"
-                className="text-sm"
+                className="text-sm max-md:text-base"
                 onChange={(e) => {
                   setNotes(e.target.value);
                   resetIdempotency();

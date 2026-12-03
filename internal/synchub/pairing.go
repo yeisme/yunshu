@@ -102,6 +102,12 @@ func DecodePairingURI(raw string) (PairingPayload, error) {
 
 // ProbeHubHealth checks the hub's /healthz endpoint and reads its optional version.
 func ProbeHubHealth(ctx context.Context, hubURL string) HubHealthProbe {
+	return ProbeHubHealthWithClient(ctx, hubURL, nil)
+}
+
+// ProbeHubHealthWithClient checks the hub's /healthz endpoint using client
+// (defaulting to a 3s direct HTTP client when client is nil).
+func ProbeHubHealthWithClient(ctx context.Context, hubURL string, client *http.Client) HubHealthProbe {
 	probe := HubHealthProbe{HubURL: strings.TrimRight(strings.TrimSpace(hubURL), "/")}
 	u, err := parseHubURL(probe.HubURL)
 	if err != nil {
@@ -113,8 +119,14 @@ func ProbeHubHealth(ctx context.Context, hubURL string) HubHealthProbe {
 		probe.Error = err.Error()
 		return probe
 	}
-	client := http.Client{Timeout: 3 * time.Second}
-	ctx, cancel := context.WithTimeout(req.Context(), client.Timeout)
+	if client == nil {
+		client = &http.Client{Timeout: 3 * time.Second}
+	}
+	timeout := client.Timeout
+	if timeout <= 0 {
+		timeout = 3 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), timeout)
 	defer cancel()
 	// Measure the request against its deadline, including when the caller
 	// supplied a shorter timeout.

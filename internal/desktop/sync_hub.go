@@ -114,7 +114,15 @@ func (s *Service) ParseSyncPairingURI(raw string) (synchub.PairingPayload, error
 
 // TestSyncHubConnection reports the result of probing the hub's health endpoint.
 func (s *Service) TestSyncHubConnection(hubURL string) (synchub.HubHealthProbe, error) {
-	return synchub.ProbeHubHealth(context.Background(), hubURL), nil
+	client, _, _, err := s.effectiveHTTPClient(3*time.Second, true)
+	if err != nil {
+		return synchub.HubHealthProbe{
+			Reachable: false,
+			HubURL:    strings.TrimRight(strings.TrimSpace(hubURL), "/"),
+			Error:     err.Error(),
+		}, nil
+	}
+	return synchub.ProbeHubHealthWithClient(context.Background(), hubURL, client), nil
 }
 
 // StartSyncHub starts the embedded E2E Encrypted LAN Sync Hub on addr

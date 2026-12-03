@@ -77,6 +77,7 @@ func main() {
 	mygo.Bind(Profiles{})
 	mygo.Bind(Budgets{})
 	mygo.Bind(AnnualReview{})
+	mygo.Bind(Tasks{})
 	shared.SetProfileStoreSwitcher(func(dbPath string) (*Store, error) {
 		next, err := OpenStore(dbPath)
 		if err != nil {
@@ -104,6 +105,7 @@ func main() {
 	mygo.Bind(AgentWriteService{})
 	mygo.Bind(Sync{})
 	mygo.Bind(SyncHub{})
+	mygo.Bind(SyncProxy{})
 	shared.MaybeAutoStartSyncHub()
 	mygo.Bind(Audit{})
 	mygo.Bind(Diagnostics{})

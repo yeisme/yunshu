@@ -8,7 +8,7 @@ import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { money, moneyCompact, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
-import { ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
+import { ChartEmptyState, ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
 import { DELTA_TEXT_CLASS } from "./primitives";
 
@@ -74,6 +74,16 @@ export function StructureBarsView({
     { key: "avg", label: "均价" },
   ];
 
+  if (ordered.length === 0) {
+    return (
+      <ChartEmptyState
+        variant="zero"
+        reason="当前区间暂无分类数据"
+        detail="有已确认分类流水后，这里展示分类构成排行。"
+      />
+    );
+  }
+
   return (
     <div className="flex flex-col gap-2.5" data-testid="category-bars-view">
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -103,7 +113,7 @@ export function StructureBarsView({
                   data-testid={`bars-sort-${opt.key}`}
                   onClick={() => onSortChange(opt.key)}
                   className={cn(
-                    "h-6 rounded-sm px-1.5 text-[11px] font-medium transition-colors max-md:h-8 max-md:px-2.5",
+                    "h-6 rounded-sm px-1.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
                     active
                       ? "bg-background text-foreground shadow-sm dark:bg-foreground/15"
                       : "text-muted-foreground hover:bg-foreground/5 hover:text-foreground",
@@ -148,6 +158,12 @@ export function StructureBarsView({
                       label="占比 / 笔数"
                       value={`${percent(item.share, 1)} · ${item.entryCount} 笔`}
                     />
+                    {item.avgTicketMinor != null && (
+                      <ChartTooltipRow label="单笔均价" value={money(item.avgTicketMinor, suite.currency)} />
+                    )}
+                    {item.monthlyBudgetMinor != null && (
+                      <ChartTooltipRow label="月度参考预算" value={percent(item.budgetUsageRatio, 0)} />
+                    )}
                     {item.deltaMinor != null && (
                       <ChartTooltipRow label="较上期" value={deltaText} />
                     )}
@@ -159,7 +175,7 @@ export function StructureBarsView({
                   data-testid={`category-bar-row-${item.categoryId}`}
                   onClick={() => onSelectCategory(item.categoryId)}
                   aria-label={`${item.name}，${money(item.amountMinor, suite.currency)}，占比 ${percent(item.share, 1)}，${item.entryCount} 笔，点击查看明细`}
-                  className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
+                  className="grid min-h-11 w-full grid-cols-[minmax(0,7.5rem)_1fr_auto] items-center gap-3 rounded-md px-2 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-1.5 max-md:py-2.5"
                 >
                   <span className="flex min-w-0 items-center gap-2">
                     <CategoryIconBadge categoryId={item.categoryId} iconKey={item.iconKey} size="sm" />

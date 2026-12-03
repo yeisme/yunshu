@@ -196,8 +196,10 @@ func renderCategoryBreakdownSVG(d categoryBreakdownData, width int, p Palette) (
 	for idx, cat := range d.Categories {
 		color := p.SeriesPalette[idx%len(p.SeriesPalette)]
 		c.circle(legX+6, legY+9, 5.5, color, "", 0)
-		c.text(legX+20, legY+13, truncateRunes(cat.Name, 16), 13.5, "600", p.Ink, "start", false)
-		c.text(legX+legW, legY+13, fmt.Sprintf("%s  ·  %s", formatMinor(cat.AmountMinor, d.Currency), formatPct(cat.Share)), 13, "600", p.InkSecondary, "end", true)
+		rightText := fmt.Sprintf("%s  ·  %s", formatMinor(cat.AmountMinor, d.Currency), formatPct(cat.Share))
+		availLabelW := (legW - 20) - estimateTextWidth(rightText, 13) - 14.0
+		c.text(legX+20, legY+13, truncateToWidth(cat.Name, availLabelW, 13.5), 13.5, "600", p.Ink, "start", false)
+		c.text(legX+legW, legY+13, rightText, 13, "600", p.InkSecondary, "end", true)
 		c.rect(legX+20, legY+22, legW-20, 6, 3, p.Track, "", 0)
 		fillW := (legW - 20) * cat.Share
 		if fillW > 0 && fillW < 5 {
@@ -224,7 +226,9 @@ func renderCategoryBreakdownSVG(d categoryBreakdownData, width int, p Palette) (
 			}
 			mx := pad + 22 + float64(idx)*(colW+gap)
 			c.rect(mx, my+52, colW, 76, 10, p.CardSubtle, p.Border, 1)
-			c.text(mx+14, my+76, fmt.Sprintf("#%d  %s", idx+1, truncateRunes(m.Name, 14)), 13.5, "700", p.Ink, "start", false)
+			prefix := fmt.Sprintf("#%d  ", idx+1)
+			availMerchW := (colW - 28) - estimateTextWidth(prefix, 13.5) - 4.0
+			c.text(mx+14, my+76, prefix+truncateToWidth(m.Name, availMerchW, 13.5), 13.5, "700", p.Ink, "start", false)
 			c.text(mx+14, my+102, formatMinor(m.AmountMinor, d.Currency), 17, "700", p.Rose, "start", true)
 			c.text(mx+colW-14, my+102, fmt.Sprintf("%d笔 · %s", m.EntryCount, formatPct(m.Share)), 11.5, "500", p.Muted, "end", true)
 		}
@@ -992,18 +996,6 @@ func renderSubscriptionsCalendarSVG(d subscriptionsCalendarData, width int, p Pa
 		if idx > 0 {
 			c.line(pad+22, ry-6, pad+innerW-22, ry-6, p.GridLine, 1, "")
 		}
-		title := truncateRunes(item.MerchantName, 20)
-		if item.PlanName != "" {
-			title += " · " + truncateRunes(item.PlanName, 14)
-		}
-		c.text(pad+22, ry+18, title, 14, "600", p.Ink, "start", false)
-
-		renewText := "续费日未知"
-		if item.NextRenewalDate != "" {
-			renewText = "下次续费 " + item.NextRenewalDate
-		}
-		c.text(pad+22, ry+38, renewText+"  ·  "+item.StatusLabel, 11.5, "400", p.Muted, "start", true)
-
 		// Period badge + price on right
 		priceText := "价格未知"
 		priceColor := p.Muted
@@ -1011,6 +1003,27 @@ func renderSubscriptionsCalendarSVG(d subscriptionsCalendarData, width int, p Pa
 			priceText = formatMinor(*item.PriceMinor, item.Currency)
 			priceColor = p.Ink
 		}
+		priceW := estimateTextWidth(priceText, 14.5)
+		rightColBeforeBadge := math.Max(123.0, priceW+14.0)
+		badgeRightX := pad + innerW - 22 - rightColBeforeBadge
+		badgeW := estimateTextWidth(item.PeriodLabel, 12) + 20
+		if badgeW < 48 {
+			badgeW = 48
+		}
+		availTitleW := (badgeRightX - badgeW - 14.0) - (pad + 22)
+
+		fullTitle := item.MerchantName
+		if item.PlanName != "" {
+			fullTitle += " · " + item.PlanName
+		}
+		c.text(pad+22, ry+18, truncateToWidth(fullTitle, availTitleW, 14), 14, "600", p.Ink, "start", false)
+
+		renewText := "续费日未知"
+		if item.NextRenewalDate != "" {
+			renewText = "下次续费 " + item.NextRenewalDate
+		}
+		c.text(pad+22, ry+38, truncateToWidth(renewText+"  ·  "+item.StatusLabel, availTitleW, 11.5), 11.5, "400", p.Muted, "start", true)
+
 		c.text(pad+innerW-22, ry+22, priceText, 14.5, "700", priceColor, "end", true)
 
 		badgeBg, badgeFg := p.CobaltSoft, p.Cobalt
@@ -1022,7 +1035,7 @@ func renderSubscriptionsCalendarSVG(d subscriptionsCalendarData, width int, p Pa
 		case "quarterly", "half_yearly":
 			badgeBg, badgeFg = p.EmeraldSoft, p.Emerald
 		}
-		c.badgeRight(pad+innerW-145, ry+10, item.PeriodLabel, badgeBg, badgeFg)
+		c.badgeRight(badgeRightX, ry+10, item.PeriodLabel, badgeBg, badgeFg)
 
 		ry += rowH
 	}
@@ -1234,23 +1247,50 @@ func renderVenturesOverviewSVG(d venturesOverviewData, width int, p Palette) ([]
 			c.line(pad+22, ry-6, pad+innerW-22, ry-6, p.GridLine, 1, "")
 		}
 
-		leftTitle := fmt.Sprintf("#%d  %s", idx+1, truncateRunes(v.Name, 18))
-		c.text(pad+22, ry+17, leftTitle, 14, "700", p.Ink, "start", false)
+		revText := "累计收入 " + formatMinor(v.RevenueMinor, d.Currency)
+		revW := estimateTextWidth(revText, 13.5)
 
-		meta := v.KindLabel + " · " + v.StatusLabel
-		if v.PaybackBp != nil {
-			meta += fmt.Sprintf(" · 回本 %.0f%%", float64(*v.PaybackBp)/100.0)
+		var targetChipLabel string
+		var targetChipW float64
+		if v.TargetProgressBp != nil {
+			targetChipLabel = fmt.Sprintf("目标 %.0f%%", float64(*v.TargetProgressBp)/100.0)
+			targetChipW = math.Max(44.0, estimateTextWidth(targetChipLabel, 11)+14.0)
 		}
-		c.text(pad+22, ry+34, meta, 11.5, "400", p.Muted, "start", true)
 
-		netText := "净收益 " + formatSignedMinor(v.NetMinor, d.Currency)
+		prefix := fmt.Sprintf("#%d  ", idx+1)
+		availTitleW := (innerW - 44) - revW - 14.0
+		if targetChipW > 0 {
+			availTitleW -= targetChipW + 8.0
+		}
+		leftTitle := prefix + truncateToWidth(v.Name, availTitleW-estimateTextWidth(prefix, 14), 14)
+		c.text(pad+22, ry+17, leftTitle, 14, "700", p.Ink, "start", false)
+		if targetChipLabel != "" {
+			chipBg, chipFg := p.CobaltSoft, p.Cobalt
+			if *v.TargetProgressBp >= 10000 {
+				chipBg, chipFg = p.EmeraldSoft, p.Emerald
+			}
+			chipX := pad + 22 + estimateTextWidth(leftTitle, 14) + 8.0
+			chipY := ry + 3
+			c.rect(chipX, chipY, targetChipW, 18, 9, chipBg, "", 0)
+			c.text(chipX+targetChipW/2, chipY+12.5, targetChipLabel, 11, "600", chipFg, "middle", true)
+		}
+
+		netText := "支出 " + formatCompactMinor(v.CostMinor, d.Currency) + " · 净收益 " + formatSignedMinor(v.NetMinor, d.Currency)
 		netColor := p.Emerald
 		if v.NetMinor < 0 {
 			netColor = p.Rose
 		} else if v.NetMinor == 0 {
 			netColor = p.Muted
 		}
-		c.text(pad+innerW-22, ry+17, "累计收入 "+formatMinor(v.RevenueMinor, d.Currency), 13.5, "700", p.Ink, "end", true)
+
+		meta := v.KindLabel + " · " + v.StatusLabel
+		if v.PaybackBp != nil {
+			meta += fmt.Sprintf(" · 回本 %.0f%%", float64(*v.PaybackBp)/100.0)
+		}
+		availMetaW := (innerW - 44) - estimateTextWidth(netText, 11.5) - 14.0
+		c.text(pad+22, ry+34, truncateToWidth(meta, availMetaW, 11.5), 11.5, "400", p.Muted, "start", true)
+
+		c.text(pad+innerW-22, ry+17, revText, 13.5, "700", p.Ink, "end", true)
 		c.text(pad+innerW-22, ry+34, netText, 11.5, "600", netColor, "end", true)
 
 		// Ranking bar

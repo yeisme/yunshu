@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"yunshu/internal/netproxy"
 	"yunshu/internal/store"
 )
 
@@ -32,6 +33,7 @@ import (
 // offline outbox durability, and field-level LWW conflict resolution for a local SQLite store.
 type Client struct {
 	store      *store.Store
+	httpMu     sync.RWMutex
 	httpClient *http.Client
 	custody    *TokenCustody
 	keys       *KeyRing
@@ -178,6 +180,47 @@ func (c *Client) SetServerURL(ctx context.Context, rawURL string) error {
 		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET server_url = ?, updated_at = ? WHERE profile_id = 'default'`, clean, c.nowRFC3339())
 		return err
 	})
+}
+
+func (c *Client) currentHTTPClient() *http.Client {
+	c.httpMu.RLock()
+	cli := c.httpClient
+	c.httpMu.RUnlock()
+	if cli == nil {
+		return &http.Client{Timeout: 15 * time.Second}
+	}
+	return cli
+}
+
+// SetHTTPClient replaces the underlying *http.Client used for sync requests.
+// Passing nil restores the default 15s direct client.
+func (c *Client) SetHTTPClient(cli *http.Client) {
+	if cli == nil {
+		cli = &http.Client{Timeout: 15 * time.Second}
+	}
+	c.httpMu.Lock()
+	c.httpClient = cli
+	c.httpMu.Unlock()
+}
+
+// ApplyProxyConfig configures the Client's HTTP transport from cfg in-place
+// while preserving the *Client pointer identity.
+func (c *Client) ApplyProxyConfig(cfg netproxy.ProxyConfig) error {
+	tr, err := netproxy.NewHTTPTransport(cfg, netproxy.TransportOptions{IsLANHub: false})
+	if err != nil {
+		return err
+	}
+	c.httpMu.Lock()
+	timeout := 15 * time.Second
+	if c.httpClient != nil && c.httpClient.Timeout > 0 {
+		timeout = c.httpClient.Timeout
+	}
+	c.httpClient = &http.Client{
+		Timeout:   timeout,
+		Transport: tr,
+	}
+	c.httpMu.Unlock()
+	return nil
 }
 
 // Custody exposes read-only token custody inspection (never returns raw secrets).

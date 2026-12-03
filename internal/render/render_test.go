@@ -627,7 +627,7 @@ func TestVenturesOverviewMetricsAndEmptyState(t *testing.T) {
 	}
 	assertValidSVG(t, res.Data)
 	svgStr := string(res.Data)
-	for _, want := range []string{"事业收入与经营总览", "全部事业总收入", "本月事业收入", "累计净收益", "独立播客与专栏", "AI 工具独立开发"} {
+	for _, want := range []string{"事业收入与经营总览", "全部事业总收入", "本月事业收入", "累计净收益", "独立播客与专栏", "AI 工具独立开发", "目标 32%", "支出 ¥1,500 · 净收益 +¥14,500.00"} {
 		if !strings.Contains(svgStr, want) {
 			t.Fatalf("expected SVG to contain %q", want)
 		}
@@ -785,6 +785,108 @@ func TestAnnualReviewPeriodsAndRedaction(t *testing.T) {
 		req.AccountIDs = []string{"acct_test"}
 		if _, err := svc.Render(ctx, req); !errors.Is(err, render.ErrInvalidRenderRequest) {
 			t.Fatalf("account-scoped %s: %v", view, err)
+		}
+	}
+}
+
+func TestNarrowWidthTruncationAndVentureTargetProgress(t *testing.T) {
+	ctx := context.Background()
+	a, svc := openRenderTestEnv(t)
+	ids := seedRichFixture(t, a)
+
+	longCatName := "超级无敌非常非常长的餐饮美食分类名称测试溢出保护"
+	longCat, err := a.CreateCategory(ctx, app.CategoryWriteRequest{
+		IdempotencyKey: "cat-long-narrow",
+		Name:           longCatName,
+		Kind:           "expense",
+	})
+	if err != nil {
+		t.Fatalf("CreateCategory long: %v", err)
+	}
+	w, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "e-long-cat-narrow",
+		OccurredAt:     "2026-11-15T12:00:00+08:00",
+		AmountMinor:    98000,
+		Currency:       "CNY",
+		Direction:      "expense",
+		AccountID:      ids.bankAcctID,
+		CategoryID:     &longCat.CategoryID,
+		MerchantName:   strp("超长商户名称测试防碰撞餐饮股份有限公司旗舰店"),
+	})
+	if err != nil {
+		t.Fatalf("RecordEntry long cat: %v", err)
+	}
+	if _, err := a.ConfirmEntries(ctx, []string{w.EntryID}, app.WriteRequest{IdempotencyKey: "e-long-cat-narrow-c"}); err != nil {
+		t.Fatalf("ConfirmEntries: %v", err)
+	}
+
+	longSubMerchant := "Adobe Creative Cloud 全套创意软件个人旗舰订阅"
+	longSubPlan := "年度自动续费家庭共享高级企业版方案"
+	if _, err := a.CreateSubscription(ctx, app.SubscriptionWriteRequest{
+		IdempotencyKey:  "sub-long-narrow",
+		AccountID:       &ids.cardAcctID,
+		MerchantName:    longSubMerchant,
+		PlanName:        &longSubPlan,
+		PriceMinor:      int64p(58800),
+		Currency:        "CNY",
+		BillingPeriod:   "yearly",
+		NextRenewalAt:   strp("2026-12-10T00:00:00+08:00"),
+		LifecycleStatus: "active",
+	}); err != nil {
+		t.Fatalf("CreateSubscription long: %v", err)
+	}
+
+	longVentureName := "独立开发者的全栈内容创作与产品出海变现长期事业线"
+	if _, err := a.CreateVenture(ctx, app.VentureWriteRequest{
+		IdempotencyKey:     "vn-long-narrow",
+		Name:               longVentureName,
+		Kind:               "product",
+		StartedOn:          "2026-07-01",
+		Status:             "active",
+		RevenueTargetMinor: int64p(1000000),
+	}); err != nil {
+		t.Fatalf("CreateVenture long: %v", err)
+	}
+
+	for _, view := range []render.RenderView{
+		render.ViewMonthlyOverview,
+		render.ViewCategoryBreakdown,
+		render.ViewSubscriptionsCalendar,
+		render.ViewVenturesOverview,
+	} {
+		res, err := svc.Render(ctx, render.RenderRequest{
+			View:   string(view),
+			Period: "2026-11",
+			Months: 6,
+			Format: render.FormatSVG,
+			Width:  render.MinWidth,
+		})
+		if err != nil {
+			t.Fatalf("Render narrow %s: %v", view, err)
+		}
+		assertValidSVG(t, res.Data)
+		svgStr := string(res.Data)
+		if !strings.Contains(svgStr, "…") {
+			t.Fatalf("expected narrow width %d %s SVG to truncate long labels with ellipsis", render.MinWidth, view)
+		}
+		switch view {
+		case render.ViewMonthlyOverview, render.ViewCategoryBreakdown:
+			if strings.Contains(svgStr, longCatName) {
+				t.Fatalf("%s at width %d should truncate long category name %q", view, render.MinWidth, longCatName)
+			}
+		case render.ViewSubscriptionsCalendar:
+			if strings.Contains(svgStr, longSubMerchant+" · "+longSubPlan) {
+				t.Fatalf("%s at width %d should truncate long subscription title", view, render.MinWidth)
+			}
+		case render.ViewVenturesOverview:
+			if strings.Contains(svgStr, longVentureName) {
+				t.Fatalf("%s at width %d should truncate long venture name", view, render.MinWidth)
+			}
+			for _, want := range []string{"目标 32%", "支出 ¥1,500 · 净收益 +¥14,500.00"} {
+				if !strings.Contains(svgStr, want) {
+					t.Fatalf("narrow ventures_overview missing %q", want)
+				}
+			}
 		}
 	}
 }

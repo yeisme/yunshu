@@ -4,6 +4,7 @@ import {
   ArrowDownRight,
   ArrowUpRight,
   Briefcase,
+  CalendarRange,
   ChevronRight,
   CircleCheck,
   Ellipsis,
@@ -43,7 +44,9 @@ import {
   VentureAnalyticsCharts,
   type VentureMonthsWindow,
 } from "@/components/yunshu/charts/VentureAnalyticsCharts";
-import { formatUserError } from "@/components/yunshu/EmptyState";
+import { SvgSparkline } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
+import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { PaybackProgressBar, VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
@@ -259,19 +262,46 @@ export default function VenturesPage() {
   const [linkingVenture, setLinkingVenture] = useState<Venture | null>(null);
   const [quickRecordOpen, setQuickRecordOpen] = useState(false);
   const [quickRecordVentureId, setQuickRecordVentureId] = useState<string | null>(null);
+  const [quickRecordDirection, setQuickRecordDirection] = useState<"income" | "expense">("income");
   const [liveStatus, setLiveStatus] = useState("");
+  const [statusFilter, setStatusFilter] = useState<"all" | VentureStatus>("all");
+  const [sortBy, setSortBy] = useState<"net" | "revenue" | "payback">("net");
 
-  const openQuickRecord = (ventureId: string | null = null) => {
-    setQuickRecordVentureId(ventureId);
-    setQuickRecordOpen(true);
-  };
+  const openQuickRecord = useCallback(
+    (ventureId: string | null = null, direction: "income" | "expense" = "income") => {
+      setQuickRecordVentureId(ventureId);
+      setQuickRecordDirection(direction);
+      setQuickRecordOpen(true);
+    },
+    [],
+  );
 
-  const openCreateDialog = (preset: VentureStarterPreset | null = null) => {
+  const openCreateDialog = useCallback((preset: VentureStarterPreset | null = null) => {
     setFormMode("create");
     setEditingVenture(null);
     setCreatePreset(preset);
     setFormOpen(true);
-  };
+  }, []);
+
+  useEffect(() => {
+    const handleOpenQuickRecord = (event: Event) => {
+      const detail = (
+        event as CustomEvent<{ direction?: "income" | "expense"; ventureId?: string } | undefined>
+      ).detail;
+      const dir = detail?.direction === "expense" ? "expense" : "income";
+      const vId = typeof detail?.ventureId === "string" && detail.ventureId ? detail.ventureId : null;
+      openQuickRecord(vId, dir);
+    };
+    const handleOpenCreateVenture = () => {
+      openCreateDialog(null);
+    };
+    window.addEventListener("yunshu:open-venture-quick-record", handleOpenQuickRecord);
+    window.addEventListener("yunshu:open-create-venture", handleOpenCreateVenture);
+    return () => {
+      window.removeEventListener("yunshu:open-venture-quick-record", handleOpenQuickRecord);
+      window.removeEventListener("yunshu:open-create-venture", handleOpenCreateVenture);
+    };
+  }, [openQuickRecord, openCreateDialog]);
 
   const openEditDialog = (venture: Venture) => {
     setFormMode("edit");
@@ -457,9 +487,9 @@ export default function VenturesPage() {
         ? []
         : [
             { id: "ventures-kpi", label: "总览 KPI" },
-            { id: "ventures-monthly-trend", label: "月度收入趋势" },
-            { id: "ventures-totals", label: "各事业总收入" },
-            { id: "ventures-matrix", label: "月度收入矩阵" },
+            { id: "ventures-monthly-trend", label: "月度收支趋势" },
+            { id: "ventures-totals", label: "各事业累计收支" },
+            { id: "ventures-matrix", label: "月度明细矩阵" },
             { id: "ventures-cards", label: "全部事业" },
           ],
     [overview.items.length],
@@ -470,6 +500,12 @@ export default function VenturesPage() {
     () => overview.items.filter((i) => i.venture.status === "active").length,
     [overview.items],
   );
+  const currentMonthCostMinor = useMemo(() => {
+    const lastPt = portfolioAnalytics.monthly_series[portfolioAnalytics.monthly_series.length - 1];
+    if (lastPt && lastPt.month === asOfMonth) return lastPt.total_cost_minor;
+    return overview.items.reduce((s, i) => s + i.month_cost_minor, 0);
+  }, [portfolioAnalytics.monthly_series, asOfMonth, overview.items]);
+  const currentMonthNetMinor = portfolioAnalytics.current_month_revenue_minor - currentMonthCostMinor;
   const kpiMom = useMemo(
     () =>
       formatMomDelta(
@@ -494,6 +530,34 @@ export default function VenturesPage() {
     () => overview.items.find((item) => item.venture.venture_id === selectedId) ?? null,
     [overview.items, selectedId],
   );
+
+  const statusCounts = useMemo(() => {
+    const counts = { all: overview.items.length, active: 0, paused: 0, ended: 0 };
+    for (const item of overview.items) {
+      if (item.venture.status === "active") counts.active += 1;
+      else if (item.venture.status === "paused") counts.paused += 1;
+      else if (item.venture.status === "ended") counts.ended += 1;
+    }
+    return counts;
+  }, [overview.items]);
+
+  const filteredSortedItems = useMemo(() => {
+    const base =
+      statusFilter === "all"
+        ? overview.items
+        : overview.items.filter((i) => i.venture.status === statusFilter);
+    return base.slice().sort((a, b) => {
+      if (sortBy === "revenue") {
+        return b.total_revenue_minor - a.total_revenue_minor || b.total_net_minor - a.total_net_minor;
+      }
+      if (sortBy === "payback") {
+        const ra = a.payback_ratio ?? -1;
+        const rb = b.payback_ratio ?? -1;
+        return rb - ra || b.total_net_minor - a.total_net_minor;
+      }
+      return b.total_net_minor - a.total_net_minor || b.total_revenue_minor - a.total_revenue_minor;
+    });
+  }, [overview.items, statusFilter, sortBy]);
 
   const allVentureLinksForValidation = useMemo<CrossVentureLinkRef[]>(() => {
     if (isReal) return realAllLinks;
@@ -557,21 +621,34 @@ export default function VenturesPage() {
     <div className="flex flex-col gap-4" data-testid="ventures-page">
       {/* 精简页顶工具条（唯一 h1 与演示胶囊收敛于 App 顶栏） */}
       <PageToolbar
-        lead="独立核算每个副业与项目的每月收入、累计总收入、成本与回本进度，不改动原有账本分类。"
+        lead="独立核算每个副业与项目的收入、支出、净盈亏与回本进度，不改动原有账本分类。"
         actions={
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {overview.items.length > 0 && (
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                className="max-md:h-10"
-                onClick={() => openQuickRecord(null)}
-                data-testid="ventures-quick-record-btn"
-              >
-                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                记事业收入
-              </Button>
+              <>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="max-md:h-10 border-negative/30 text-negative hover:bg-negative-bg hover:text-negative"
+                  onClick={() => openQuickRecord(null, "expense")}
+                  data-testid="ventures-quick-expense-btn"
+                >
+                  <ArrowDownRight className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  记支出
+                </Button>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="max-md:h-10"
+                  onClick={() => openQuickRecord(null, "income")}
+                  data-testid="ventures-quick-record-btn"
+                >
+                  <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                  记事业收支
+                </Button>
+              </>
             )}
             <Button
               type="button"
@@ -615,29 +692,16 @@ export default function VenturesPage() {
         />
       ) : (
         <>
-          {/* 顶部 4 卡 KPI 总览条 */}
+          {/* 顶部 4 卡 KPI 总览条：总收入 / 总支出 / 净盈亏 / 回本进度对称展示 */}
           <section
             id="ventures-kpi"
             data-testid="ventures-summary-strip"
             className="scroll-mt-24 grid gap-3 sm:grid-cols-2 lg:grid-cols-4"
           >
-            {/* 1. 全部事业总收入 */}
-            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
-              <span className="text-xs text-muted-foreground">全部事业总收入</span>
-              <span className="num text-3xl leading-tight font-semibold tracking-tight text-foreground">
-                {money(portfolioAnalytics.grand_total_revenue_minor)}
-              </span>
-              <span className="num text-[11px] text-muted-foreground">
-                {portfolioAnalytics.estimated_fx_count > 0
-                  ? `含 ${portfolioAnalytics.estimated_fx_count} 笔外币按预设汇率折算`
-                  : `累计覆盖 ${overview.items.length} 个事业`}
-              </span>
-            </div>
-
-            {/* 2. 本月事业收入（含较上月环比） */}
+            {/* 1. 总收入 */}
             <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">本月事业收入（{asOfMonth.slice(5)}月）</span>
+                <span className="text-xs text-muted-foreground">总收入（累计）</span>
                 {kpiMom && (
                   <span
                     className={cn(
@@ -657,17 +721,34 @@ export default function VenturesPage() {
                 )}
               </div>
               <span className="num text-3xl leading-tight font-semibold tracking-tight text-positive">
-                +{money(portfolioAnalytics.current_month_revenue_minor)}
+                +{money(portfolioAnalytics.grand_total_revenue_minor)}
               </span>
               <span className="num text-[11px] text-muted-foreground">
-                上月收入 {money(portfolioAnalytics.prev_month_revenue_minor)}
+                本月（{asOfMonth.slice(5)}月）+{money(portfolioAnalytics.current_month_revenue_minor)}
+                {portfolioAnalytics.estimated_fx_count > 0 ? ` · 含 ${portfolioAnalytics.estimated_fx_count} 笔折算` : ""}
               </span>
             </div>
 
-            {/* 3. 累计净收益（含整体毛利率） */}
+            {/* 2. 总支出 */}
             <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs text-muted-foreground">累计净收益</span>
+                <span className="text-xs text-muted-foreground">总支出（累计）</span>
+                <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
+                  按 share_bp
+                </span>
+              </div>
+              <span className="num text-3xl leading-tight font-semibold tracking-tight text-negative">
+                −{money(portfolioAnalytics.grand_total_cost_minor)}
+              </span>
+              <span className="num text-[11px] text-muted-foreground">
+                本月（{asOfMonth.slice(5)}月）支出 −{money(currentMonthCostMinor)}
+              </span>
+            </div>
+
+            {/* 3. 净盈亏 */}
+            <div className="flex flex-col justify-between gap-1.5 rounded-xl border border-border bg-card p-4">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs text-muted-foreground">净盈亏（累计）</span>
                 <span className="num rounded-full bg-muted px-2 py-0.5 text-[11px] font-medium text-muted-foreground">
                   毛利率 {overallMarginText}
                 </span>
@@ -685,8 +766,13 @@ export default function VenturesPage() {
                 )}
                 {money(portfolioAnalytics.grand_total_net_minor, "CNY", { sign: true })}
               </span>
-              <span className="num text-[11px] text-muted-foreground">
-                累计成本 {money(portfolioAnalytics.grand_total_cost_minor)}
+              <span
+                className={cn(
+                  "num text-[11px]",
+                  currentMonthNetMinor >= 0 ? "text-positive" : "text-negative",
+                )}
+              >
+                本月净盈亏 {money(currentMonthNetMinor, "CNY", { sign: true })}
               </span>
             </div>
 
@@ -703,7 +789,7 @@ export default function VenturesPage() {
                 <span className="truncate">
                   {portfolioAnalytics.best_month
                     ? `峰值 ${portfolioAnalytics.best_month} · ${money(portfolioAnalytics.best_month_revenue_minor)}`
-                    : "暂无历史月度峰值"}
+                    : `覆盖 ${overview.items.length} 个事业`}
                 </span>
                 {overview.investing_count > 0 && (
                   <span className="inline-flex shrink-0 items-center gap-1">
@@ -726,25 +812,128 @@ export default function VenturesPage() {
 
           {/* 全部事业卡片总览网格 */}
           <section id="ventures-cards" className="scroll-mt-24 flex flex-col gap-3">
-            <div className="flex items-center justify-between gap-2">
-              <h2 className="text-base font-semibold text-foreground">全部事业</h2>
-              <span className="num text-xs text-muted-foreground">共 {overview.items.length} 个事业</span>
-            </div>
-            <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="ventures-grid">
-              <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
-                {overview.items.map((pnl) => (
-                  <VentureCard
-                    key={pnl.venture.venture_id}
-                    pnl={pnl}
-                    onOpen={() => setSelectedId(pnl.venture.venture_id)}
-                    onEdit={() => openEditDialog(pnl.venture)}
-                    onLink={() => setLinkingVenture(pnl.venture)}
-                    onQuickRecord={() => openQuickRecord(pnl.venture.venture_id)}
-                    onArchive={() => setArchivingVenture(pnl.venture)}
-                  />
-                ))}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-baseline gap-2">
+                <h2 className="text-base font-semibold text-foreground">全部事业</h2>
+                <span className="num text-xs text-muted-foreground">
+                  {statusFilter === "all"
+                    ? `共 ${overview.items.length} 个事业`
+                    : `筛选出 ${filteredSortedItems.length} / ${overview.items.length} 个`}
+                </span>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2" data-testid="ventures-filter-toolbar">
+                {/* 状态筛选 */}
+                <div
+                  role="group"
+                  aria-label="按事业状态筛选"
+                  className="flex max-w-full flex-wrap items-center rounded-lg border border-border bg-muted/40 p-0.5"
+                >
+                  {(
+                    [
+                      { value: "all", label: "全部", count: statusCounts.all },
+                      { value: "active", label: "进行中", count: statusCounts.active },
+                      { value: "paused", label: "已暂停", count: statusCounts.paused },
+                      { value: "ended", label: "已归档", count: statusCounts.ended },
+                    ] as const
+                  ).map((opt) => {
+                    const active = statusFilter === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        data-testid={`ventures-filter-${opt.value}`}
+                        onClick={() => setStatusFilter(opt.value)}
+                        className={cn(
+                          "inline-flex h-8 max-md:min-h-9 items-center gap-1 rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          active
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        <span>{opt.label}</span>
+                        <span className="num text-[11px] text-muted-foreground">{opt.count}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 排序 */}
+                <div
+                  role="group"
+                  aria-label="事业排序方式"
+                  className="flex max-w-full flex-wrap items-center rounded-lg border border-border bg-muted/40 p-0.5"
+                >
+                  {(
+                    [
+                      { value: "net", label: "净收益" },
+                      { value: "revenue", label: "总收入" },
+                      { value: "payback", label: "回本进度" },
+                    ] as const
+                  ).map((opt) => {
+                    const active = sortBy === opt.value;
+                    return (
+                      <button
+                        key={opt.value}
+                        type="button"
+                        aria-pressed={active}
+                        data-testid={`ventures-sort-${opt.value}`}
+                        onClick={() => setSortBy(opt.value)}
+                        className={cn(
+                          "inline-flex h-8 max-md:min-h-9 items-center rounded-md px-2.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          active
+                            ? "bg-background text-foreground shadow-xs"
+                            : "text-muted-foreground hover:text-foreground",
+                        )}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* 跳转规划时间轴 */}
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  className="max-md:min-h-9"
+                  data-testid="ventures-open-timeline-btn"
+                  onClick={() => navigateToPlanningTimeline()}
+                >
+                  <CalendarRange className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                  在时间轴查看
+                </Button>
               </div>
             </div>
+
+            {filteredSortedItems.length === 0 ? (
+              <EmptyState
+                variant="zero"
+                layout="compact"
+                title="当前状态下暂无事业"
+                description="切换上方状态筛选或新建一个事业。"
+                actionLabel="显示全部事业"
+                onAction={() => setStatusFilter("all")}
+              />
+            ) : (
+              <div className="overflow-hidden rounded-xl border border-border bg-card" data-testid="ventures-grid">
+                <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
+                  {filteredSortedItems.map((pnl) => (
+                    <VentureCard
+                      key={pnl.venture.venture_id}
+                      pnl={pnl}
+                      onOpen={() => setSelectedId(pnl.venture.venture_id)}
+                      onEdit={() => openEditDialog(pnl.venture)}
+                      onLink={() => setLinkingVenture(pnl.venture)}
+                      onQuickRecord={(direction) => openQuickRecord(pnl.venture.venture_id, direction)}
+                      onArchive={() => setArchivingVenture(pnl.venture)}
+                    />
+                  ))}
+                </div>
+              </div>
+            )}
           </section>
         </>
       )}
@@ -759,6 +948,7 @@ export default function VenturesPage() {
         onRecordOutput={isReal ? handleRealRecordOutput : undefined}
         onEditVenture={(v) => openEditDialog(v)}
         onArchiveVenture={(v) => setArchivingVenture(v)}
+        onQuickRecord={(vId, direction) => openQuickRecord(vId, direction)}
         onRefresh={isReal ? refreshAllReal : undefined}
         onClose={() => setSelectedId(null)}
       />
@@ -769,6 +959,7 @@ export default function VenturesPage() {
         ventures={overview.items.map((i) => i.venture)}
         defaultVentureId={quickRecordVentureId}
         defaultDate={asOfYmd}
+        defaultDirection={quickRecordDirection}
         onClose={() => {
           setQuickRecordOpen(false);
           setQuickRecordVentureId(null);
@@ -942,7 +1133,7 @@ function VentureCard({
   onOpen: () => void;
   onEdit: () => void;
   onLink: () => void;
-  onQuickRecord: () => void;
+  onQuickRecord: (direction: "income" | "expense") => void;
   onArchive: () => void;
 }) {
   const { venture } = pnl;
@@ -955,6 +1146,9 @@ function VentureCard({
       ? `${costLinkCount} 项成本按 ${formatShareBp(pnl.cost_share_range.max_bp)} 计入`
       : `${costLinkCount} 项成本按 ${formatShareBp(pnl.cost_share_range.min_bp)}–${formatShareBp(pnl.cost_share_range.max_bp)} 计入`
     : "尚未挂载成本";
+  const recentMonthly = pnl.monthly.slice(-6);
+  const recentNetValues = recentMonthly.map((m) => m.net_minor);
+  const hasSparkline = recentMonthly.length >= 2;
 
   return (
     <article className="group flex h-full flex-col border-r border-b border-border transition-colors hover:bg-muted/40">
@@ -963,8 +1157,9 @@ function VentureCard({
           type="button"
           onClick={onOpen}
           data-testid={`venture-card-${venture.venture_id}`}
+          data-audit-trigger="venture-card"
           aria-label={`查看事业「${venture.name}」损益详情`}
-          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold"
+          className="flex min-w-0 flex-1 items-center gap-2.5 rounded-md text-left text-base font-semibold focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
         >
           <EntityAvatar
             entityType="venture"
@@ -1017,11 +1212,18 @@ function VentureCard({
               {!isEnded && (
                 <>
                   <DropdownMenuItem
-                    data-testid={`venture-card-quick-record-${venture.venture_id}`}
-                    onSelect={onQuickRecord}
+                    data-testid={`venture-card-quick-expense-${venture.venture_id}`}
+                    onSelect={() => onQuickRecord("expense")}
                   >
-                    <Plus className="size-3.5" aria-hidden="true" />
-                    记事业收入 / 支出
+                    <ArrowDownRight className="size-3.5 text-negative" aria-hidden="true" />
+                    记事业支出
+                  </DropdownMenuItem>
+                  <DropdownMenuItem
+                    data-testid={`venture-card-quick-record-${venture.venture_id}`}
+                    onSelect={() => onQuickRecord("income")}
+                  >
+                    <ArrowUpRight className="size-3.5 text-positive" aria-hidden="true" />
+                    记事业收入
                   </DropdownMenuItem>
                   <DropdownMenuItem
                     data-testid={`venture-card-edit-${venture.venture_id}`}
@@ -1053,26 +1255,47 @@ function VentureCard({
         </div>
       </div>
 
-      {/* 卡片主体区：点击同样打开详情抽屉 */}
+      {/* 卡片主体区：点击同样打开详情抽屉（不包含嵌套按钮） */}
       <div
         onClick={onOpen}
-        className="flex flex-1 cursor-pointer flex-col gap-4 p-4 pt-3"
+        className="flex flex-1 cursor-pointer flex-col gap-4 px-4 pt-3 pb-3"
       >
-        {/* 累计净收益（正绿负红 + 方向图标） */}
-        <div className="flex w-full flex-col gap-1">
-          <span className="text-xs text-muted-foreground">累计净收益</span>
-          <div
-            className={cn(
-              "num flex items-center gap-1.5 text-xl leading-none font-semibold tracking-tight",
-              pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
-            )}
-          >
-            {pnl.total_net_minor >= 0 ? (
-              <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+        {/* 累计净收益 + 近 6 月轨迹迷你图 */}
+        <div className="flex w-full items-end justify-between gap-3">
+          <div className="flex min-w-0 flex-col gap-1">
+            <span className="text-xs text-muted-foreground">累计净收益</span>
+            <div
+              className={cn(
+                "num flex items-center gap-1.5 text-xl leading-none font-semibold tracking-tight",
+                pnl.total_net_minor >= 0 ? "text-positive" : "text-negative",
+              )}
+            >
+              {pnl.total_net_minor >= 0 ? (
+                <TrendingUp className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              ) : (
+                <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              )}
+              {money(pnl.total_net_minor, "CNY", { sign: true })}
+            </div>
+          </div>
+
+          <div className="flex shrink-0 flex-col items-end gap-0.5">
+            {hasSparkline ? (
+              <>
+                <SvgSparkline
+                  decorative
+                  values={recentNetValues}
+                  color={pnl.total_net_minor >= 0 ? "var(--state-positive)" : "var(--state-negative)"}
+                  width={104}
+                  height={28}
+                  showZeroBaseline
+                  className="w-24"
+                />
+                <span className="num text-[11px] text-muted-foreground">近 {recentMonthly.length} 月净收益</span>
+              </>
             ) : (
-              <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+              <span className="text-[11px] text-muted-foreground">月度记录不足 2 期</span>
             )}
-            {money(pnl.total_net_minor, "CNY", { sign: true })}
           </div>
         </div>
 
@@ -1093,43 +1316,55 @@ function VentureCard({
           <div className="flex flex-col gap-0.5 border-l border-border pl-3">
             <span className="flex items-center gap-1 text-muted-foreground">
               <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
-              本月成本
+              本月支出
             </span>
             <span className="num text-sm font-semibold text-negative">−{money(pnl.month_cost_minor)}</span>
           </div>
         </div>
+      </div>
 
-        {/* 分摊透明度 + 单位经济诚实性 + 快捷记收入 */}
-        <div className="mt-auto flex w-full flex-col gap-1.5 border-t pt-3 text-xs text-muted-foreground">
-          <div className="flex items-center justify-between gap-2">
-            <span className="num truncate">{shareSummary}</span>
-            <div className="flex shrink-0 items-center gap-1.5">
-              {!isEnded && (
+      {/* 分摊透明度 + 单位经济诚实性 + 快捷记收支（独立于主体点击区，零嵌套交互元素） */}
+      <div className="mt-auto flex w-full flex-col gap-1.5 border-t px-4 pt-3 pb-4 text-xs text-muted-foreground">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="num truncate">{shareSummary}</span>
+          <div className="flex shrink-0 items-center gap-1.5">
+            {!isEnded && (
+              <>
+                <button
+                  type="button"
+                  data-testid={`venture-card-expense-btn-${venture.venture_id}`}
+                  onClick={() => onQuickRecord("expense")}
+                  className="inline-flex min-h-7 max-md:min-h-9 items-center gap-1 rounded-md border border-negative/30 bg-background px-2 text-[11px] font-medium text-negative transition-colors hover:bg-negative-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                >
+                  <ArrowDownRight className="size-3" aria-hidden="true" />
+                  记支出
+                </button>
                 <button
                   type="button"
                   data-testid={`venture-card-record-btn-${venture.venture_id}`}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    onQuickRecord();
-                  }}
-                  className="inline-flex h-6 items-center gap-1 rounded-md border border-border bg-background px-2 text-[11px] font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:h-8"
+                  onClick={() => onQuickRecord("income")}
+                  className="inline-flex min-h-7 max-md:min-h-9 items-center gap-1 rounded-md border border-positive/30 bg-background px-2 text-[11px] font-medium text-positive transition-colors hover:bg-positive-bg focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 >
-                  <Plus className="size-3" aria-hidden="true" />
+                  <ArrowUpRight className="size-3" aria-hidden="true" />
                   记收入
                 </button>
-              )}
-              <span className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground">
-                明细
-                <ChevronRight className="size-3.5" aria-hidden="true" />
-              </span>
-            </div>
+              </>
+            )}
+            <button
+              type="button"
+              onClick={onOpen}
+              className="inline-flex min-h-7 max-md:min-h-9 shrink-0 items-center gap-0.5 rounded-md px-1 font-medium text-foreground transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              明细
+              <ChevronRight className="size-3.5" aria-hidden="true" />
+            </button>
           </div>
-          <p className="num text-[11px]">
-            {pnl.current_output_count != null && pnl.unit_cost_minor != null
-              ? `本月 ${pnl.current_output_count} ${venture.output_unit ?? "期"} · 单期成本 ${money(pnl.unit_cost_minor)}`
-              : "未记录产出数，无法计算单期成本"}
-          </p>
         </div>
+        <p className="num text-[11px]">
+          {pnl.current_output_count != null && pnl.unit_cost_minor != null
+            ? `本月 ${pnl.current_output_count} ${venture.output_unit ?? "期"} · 单期成本 ${money(pnl.unit_cost_minor)}`
+            : "未记录产出数，无法计算单期成本"}
+        </p>
       </div>
     </article>
   );

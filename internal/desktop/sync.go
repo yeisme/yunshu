@@ -2,8 +2,10 @@ package desktop
 
 import (
 	"context"
+	"log/slog"
 	"sync"
 
+	"yunshu/internal/netproxy"
 	"yunshu/internal/store"
 	"yunshu/internal/syncclient"
 )
@@ -11,9 +13,10 @@ import (
 // syncCache holds the sync client for the bound store. A client installed
 // with SetSyncClient has a nil store and serves every store until replaced.
 type syncCache struct {
-	mu     sync.Mutex
-	client *syncclient.Client
-	store  *store.Store
+	mu           sync.Mutex
+	client       *syncclient.Client
+	store        *store.Store
+	proxyManaged bool
 }
 
 // SetSyncClient installs c as the sync client for every store until it is
@@ -24,7 +27,33 @@ func (s *Service) SetSyncClient(c *syncclient.Client) {
 	s.sync.mu.Lock()
 	s.sync.client = c
 	s.sync.store = nil
+	s.sync.proxyManaged = false
 	s.sync.mu.Unlock()
+}
+
+// applyProxyConfigToSyncClient hot-updates the cached *syncclient.Client's
+// HTTP transport in-place while preserving pointer identity.
+func (s *Service) applyProxyConfigToSyncClient(cfg netproxy.ProxyConfig) {
+	s.sync.mu.Lock()
+	cli := s.sync.client
+	managed := s.sync.proxyManaged
+	s.sync.mu.Unlock()
+	if cli == nil {
+		return
+	}
+	if managed || cfg.Enabled {
+		if err := cli.ApplyProxyConfig(cfg); err != nil {
+			s.logs().Logger("sync").Warn("sync_proxy_hot_update_failed",
+				slog.String("error", netproxy.SanitizeError(err, cfg.Profiles...)),
+			)
+			return
+		}
+		s.sync.mu.Lock()
+		if s.sync.client == cli {
+			s.sync.proxyManaged = true
+		}
+		s.sync.mu.Unlock()
+	}
 }
 
 // syncClient returns the cached client for the bound store, building one on
@@ -50,8 +79,16 @@ func (s *Service) syncClient(requireWritable bool) (*syncclient.Client, error) {
 	if err != nil {
 		return nil, err
 	}
+	if cfg, cfgErr := s.loadSyncProxyConfig(); cfgErr == nil {
+		if applyErr := cli.ApplyProxyConfig(cfg); applyErr != nil {
+			s.logs().Logger("sync").Warn("sync_proxy_apply_failed",
+				slog.String("error", netproxy.SanitizeError(applyErr, cfg.Profiles...)),
+			)
+		}
+	}
 	s.sync.client = cli
 	s.sync.store = st
+	s.sync.proxyManaged = true
 	return cli, nil
 }
 

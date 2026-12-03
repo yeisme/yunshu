@@ -172,7 +172,7 @@ export function VentureArchiveDialog({
                 aria-invalid={Boolean(dateError)}
                 aria-describedby={dateError ? endErrId : undefined}
                 data-testid="venture-archive-date-input"
-                className="num h-9 max-sm:h-11 text-sm"
+                className="num h-9 max-sm:h-11 text-sm max-md:text-base"
                 onChange={(e) => {
                   setEndedOn(e.target.value);
                   setDateError(null);
@@ -196,7 +196,7 @@ export function VentureArchiveDialog({
                 disabled={busy}
                 placeholder="例如：项目结项、转向其他方向"
                 data-testid="venture-archive-reason-input"
-                className="h-9 max-sm:h-11 text-sm"
+                className="h-9 max-sm:h-11 text-sm max-md:text-base"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("venture", "archive");

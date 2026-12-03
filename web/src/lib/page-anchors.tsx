@@ -118,6 +118,13 @@ export function usePageAnchors(anchors: readonly PageAnchorItem[], routeKey?: st
   }, [ctx, signature]);
 }
 
+export function resolveAnchorScrollBehavior(): ScrollBehavior {
+  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+    return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
+  }
+  return "smooth";
+}
+
 /**
  * 粘性分区目录跳转条：仅当当前路由注册 >= 2 个分区时渲染，保持已有无锚点页面布局零变动。
  */
@@ -181,7 +188,7 @@ export function PageAnchorBar() {
     setActiveId(id);
     const target = document.getElementById(id);
     if (target) {
-      target.scrollIntoView({ behavior: "smooth", block: "start" });
+      target.scrollIntoView({ behavior: resolveAnchorScrollBehavior(), block: "start" });
     }
   };
 

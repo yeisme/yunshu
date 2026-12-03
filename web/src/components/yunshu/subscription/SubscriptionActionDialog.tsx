@@ -196,7 +196,7 @@ export function SubscriptionActionDialog({
                       idempotencyKeyRef.current = generateDomainIdempotencyKey("sub", "cancel");
                     }}
                     className={cn(
-                      "rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+                      "rounded-lg border px-2.5 py-2 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11",
                       !pendingEnd
                         ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                         : "border-border bg-background text-muted-foreground hover:bg-muted/60",
@@ -216,7 +216,7 @@ export function SubscriptionActionDialog({
                       idempotencyKeyRef.current = generateDomainIdempotencyKey("sub", "cancel");
                     }}
                     className={cn(
-                      "rounded-lg border px-2.5 py-2 text-left text-xs transition-colors",
+                      "rounded-lg border px-2.5 py-2 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11",
                       pendingEnd
                         ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                         : "border-border bg-background text-muted-foreground hover:bg-muted/60",
@@ -239,7 +239,7 @@ export function SubscriptionActionDialog({
                 disabled={busy}
                 placeholder={isCancel ? "例如：已改用替代服务、涨价退订" : "例如：近期暂不使用，先暂停扣费"}
                 data-testid="sub-action-reason-input"
-                className="h-9 text-sm max-sm:h-11"
+                className="h-9 text-sm max-md:text-base max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("sub", action);

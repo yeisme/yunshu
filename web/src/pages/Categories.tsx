@@ -133,6 +133,19 @@ export default function CategoriesPage() {
     setCreateCatOpen(true);
   };
 
+  useEffect(() => {
+    const onOpenCreateCategory = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ kind?: CategoryKind }> | undefined)?.detail;
+      const nextKind: CategoryKind =
+        detail?.kind === "income" || detail?.kind === "expense" ? detail.kind : "expense";
+      setCreateCatPreset(null);
+      setCreateCatKind(nextKind);
+      setCreateCatOpen(true);
+    };
+    window.addEventListener("yunshu:open-create-category", onOpenCreateCategory);
+    return () => window.removeEventListener("yunshu:open-create-category", onOpenCreateCategory);
+  }, []);
+
   const openCreateFromPreset = (preset: CategoryQuickPreset) => {
     setCreateCatPreset(preset);
     setCreateCatKind(preset.kind);
@@ -345,7 +358,7 @@ export default function CategoriesPage() {
                 }}
                 onKeyDown={(e) => handleTabKeyDown(e, idx)}
                 className={cn(
-                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 text-sm transition-colors first:pl-0 max-md:-mb-px max-md:min-h-11",
+                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 text-sm transition-colors first:pl-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:-mb-px max-md:min-h-11",
                   active
                     ? "border-ring font-semibold text-foreground"
                     : "border-transparent font-medium text-muted-foreground hover:text-foreground",
@@ -458,6 +471,7 @@ export default function CategoriesPage() {
             type="button"
             size="xs"
             variant="ghost"
+            className="max-md:min-h-9 max-md:min-w-9"
             aria-label="关闭提示"
             onClick={() => setFeedback(null)}
           >
@@ -526,7 +540,7 @@ export default function CategoriesPage() {
                   <button
                     type="button"
                     onClick={() => setDrillCategoryId(topCategory.categoryId)}
-                    className="font-medium text-info-text hover:underline"
+                    className="rounded-sm font-medium text-info-text hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
                   >
                     均价 {topCategory.avgTicketMinor != null ? moneyCompact(topCategory.avgTicketMinor) : "—"} · 查看深度分析 →
                   </button>
@@ -555,7 +569,7 @@ export default function CategoriesPage() {
                   <button
                     type="button"
                     onClick={() => setActiveTab("rules")}
-                    className="font-medium text-warning hover:underline"
+                    className="rounded-sm font-medium text-warning hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
                   >
                     {suite.uncategorizedCount > 0
                       ? `去清理 ${suite.uncategorizedEntries.length} 笔未归类 →`
@@ -605,16 +619,16 @@ export default function CategoriesPage() {
                   onValueChange={(v) => v && setStructureMode(v as StructureViewMode)}
                   aria-label="切换分类构成视图"
                 >
-                  <ToggleGroupItem value="bars" className="px-2 text-xs" data-testid="struct-mode-bars">
+                  <ToggleGroupItem value="bars" className="px-2 text-xs max-md:h-9" data-testid="struct-mode-bars">
                     排行条
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="delta" className="px-2 text-xs" data-testid="struct-mode-delta">
+                  <ToggleGroupItem value="delta" className="px-2 text-xs max-md:h-9" data-testid="struct-mode-delta">
                     增减归因
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="treemap" className="px-2 text-xs" data-testid="struct-mode-treemap">
+                  <ToggleGroupItem value="treemap" className="px-2 text-xs max-md:h-9" data-testid="struct-mode-treemap">
                     树图
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="donut" className="px-2 text-xs" data-testid="struct-mode-donut">
+                  <ToggleGroupItem value="donut" className="px-2 text-xs max-md:h-9" data-testid="struct-mode-donut">
                     环形
                   </ToggleGroupItem>
                 </ToggleGroup>
@@ -656,16 +670,16 @@ export default function CategoriesPage() {
                   onValueChange={(v) => v && setTrendMode(v as TrendViewMode)}
                   aria-label="切换多月趋势视图"
                 >
-                  <ToggleGroupItem value="stacked" className="px-2 text-xs" data-testid="trend-mode-stacked">
+                  <ToggleGroupItem value="stacked" className="px-2 text-xs max-md:h-9" data-testid="trend-mode-stacked">
                     堆叠金额
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="share" className="px-2 text-xs" data-testid="trend-mode-share">
+                  <ToggleGroupItem value="share" className="px-2 text-xs max-md:h-9" data-testid="trend-mode-share">
                     占比漂移
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="compare" className="px-2 text-xs" data-testid="trend-mode-compare">
+                  <ToggleGroupItem value="compare" className="px-2 text-xs max-md:h-9" data-testid="trend-mode-compare">
                     多类折线
                   </ToggleGroupItem>
-                  <ToggleGroupItem value="matrix" className="px-2 text-xs" data-testid="trend-mode-matrix">
+                  <ToggleGroupItem value="matrix" className="px-2 text-xs max-md:h-9" data-testid="trend-mode-matrix">
                     月度矩阵
                   </ToggleGroupItem>
                 </ToggleGroup>

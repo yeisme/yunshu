@@ -1,4 +1,4 @@
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import {
@@ -43,6 +43,7 @@ export function CategoryParetoChart({
   const [wrapRef] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
   const isMobile = useIsMobile();
+  const [kbFocused, setKbFocused] = useState(false);
 
   const items = useMemo(() => suite.breakdown.filter((i) => i.amountMinor > 0).slice(0, 10), [suite.breakdown]);
 
@@ -125,11 +126,18 @@ export function CategoryParetoChart({
 
   const maxYuan = Math.max(100, ...data.map((d) => d.yuan));
   const yScale = computeNiceScale(0, maxYuan, { tickCount: 4, includeZero: true });
+  const kbItem = kbFocused ? data[drill.activeIndex] ?? null : null;
 
   return (
     <div
       ref={wrapRef}
       {...drill.containerProps}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) setKbFocused(true);
+      }}
+      onBlur={(e) => {
+        if (e.target === e.currentTarget) setKbFocused(false);
+      }}
       data-chart-interactive="true"
       data-testid="category-pareto-chart"
       className="flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -137,6 +145,17 @@ export function CategoryParetoChart({
       {/* 「80% 线」图例不放右上角：那里是累计曲线的 100% 终点和右轴「100%」刻度，三者挤在一起。
           图例挪到图下结论行（虚线样例 + 「前 N 类达到 80%」），右上角只留曲线与刻度。 */}
       <ChartUnitBar unit="左轴：元 / 右轴：累计%" />
+      {kbItem && (
+        <div
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs"
+        >
+          <span className="num font-medium text-foreground">
+            {kbItem.name}：{money(kbItem.amountMinor, suite.currency)} · 累计 {kbItem.cumPct.toFixed(1)}%
+          </span>
+          <span className="text-[11px] text-muted-foreground">左右键切换，回车查分类</span>
+        </div>
+      )}
 
       <ChartContainer config={paretoConfig} className="aspect-auto h-[250px] w-full max-md:h-[280px]">
         <ComposedChart
@@ -316,7 +335,7 @@ function ParetoHighlights({
             <button
               type="button"
               onClick={() => onSelectCategory(h.cat.categoryId)}
-              className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 max-md:min-h-11"
+              className="flex min-h-10 w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-11"
             >
               <span className="flex min-w-0 items-center gap-2">
                 <CategoryIconBadge categoryId={h.cat.categoryId} iconKey={h.cat.iconKey} size="xs" />

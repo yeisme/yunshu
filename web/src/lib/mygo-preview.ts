@@ -94,6 +94,7 @@ import type {
   ListClassificationRulesQuery,
   ListGoalsPayload,
   ListGoalsQuery,
+  ListPlanningTasksQuery,
   ListReimbursementClaimsPayload,
   ListReimbursementClaimsQuery,
   LogEntry,
@@ -103,6 +104,15 @@ import type {
   PairingInfo,
   PairingPayload,
   PersonalBrief,
+  PlanningSubtask,
+  PlanningSubtaskCreateRequest,
+  PlanningTask,
+  PlanningTaskCreateRequest,
+  PlanningTaskUpdateRequest,
+  ProxyConfigView,
+  ProxyProfileView,
+  ProxyTestResult,
+  ProxyType,
   QuickCaptureDraft,
   ReceiptOCRResult,
   ReimbursementBasisQuery,
@@ -113,6 +123,9 @@ import type {
   ReimbursementSettlementRequest,
   ReimbursementTransitionRequest,
   ReimbursementWriteResult,
+  RelayRequest,
+  RelayResponse,
+  SaveProxyProfileRequest,
   ShockInput,
   StoreArchiveListItem,
   StoreArchiveRestoreResult,
@@ -121,7 +134,9 @@ import type {
   StoreBackupRecord,
   StoreRestoreResult,
   StoreVerifyResult,
+  TestProxyRequest,
   TodayScreen,
+  UpdateProxySettingsRequest,
   UpdateVentureInput,
   VentureLifetimeSummary,
   VentureLinkItem,
@@ -298,7 +313,7 @@ export async function installPreviewRuntime(): Promise<void> {
     }
     // Demo samples and shell services are shared. Real ledgers have independent stores.
     let handlers = primary;
-    if (dataset === "real" && !/^(Workspace|Diagnostics|SyncHub)\./.test(method)) {
+    if (dataset === "real" && !/^(Workspace|Diagnostics|SyncHub|SyncProxy)\./.test(method)) {
       const id = profiles.state.active_profile_id;
       if (!ledgers.has(id)) ledgers.set(id, createPreviewHandlers(params, structuredClone(snap), "real"));
       handlers = ledgers.get(id)!;
@@ -456,6 +471,173 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     const lastColon = trimmed.lastIndexOf(":");
     const port = lastColon >= 0 ? trimmed.slice(lastColon + 1).trim() || "8787" : "8787";
     return [`http://127.0.0.1:${port}`];
+  };
+  interface PreviewProxyProfile extends ProxyProfileView {
+    password?: string;
+  }
+  const syncProxyState: {
+    enabled: boolean;
+    active_profile_id: string;
+    bypass_private_lan: boolean;
+    bypass_hosts: string[];
+    proxy_for_lan_hub: boolean;
+    profiles: PreviewProxyProfile[];
+    updated_at: string;
+  } = {
+    enabled: false,
+    active_profile_id: "",
+    bypass_private_lan: true,
+    bypass_hosts: [],
+    proxy_for_lan_hub: false,
+    profiles: [],
+    updated_at: "",
+  };
+  const toProxyProfileView = (p: PreviewProxyProfile): ProxyProfileView => ({
+    id: p.id,
+    name: p.name,
+    type: p.type,
+    host: p.host,
+    port: p.port,
+    ...(p.username ? { username: p.username } : {}),
+    has_password: Boolean(p.password),
+    created_at: p.created_at,
+    updated_at: p.updated_at,
+  });
+  const toProxyConfigView = (): ProxyConfigView => ({
+    enabled: syncProxyState.enabled,
+    active_profile_id: syncProxyState.active_profile_id,
+    bypass_private_lan: syncProxyState.bypass_private_lan,
+    bypass_hosts: [...syncProxyState.bypass_hosts],
+    proxy_for_lan_hub: syncProxyState.proxy_for_lan_hub,
+    profiles: syncProxyState.profiles.map(toProxyProfileView),
+    updated_at: syncProxyState.updated_at,
+  });
+  const formatProxySummary = (p: ProxyProfileView): string => {
+    if (p.type === "direct") return "direct";
+    if (!p.host || p.port <= 0) return p.type;
+    const host = p.host.includes(":") ? `[${p.host}]` : p.host;
+    return `${p.type}://${host}:${p.port}`;
+  };
+  const parseIPv4Int = (host: string): number | null => {
+    const parts = host.split(".");
+    if (parts.length !== 4) return null;
+    let out = 0;
+    for (const part of parts) {
+      if (!/^\d{1,3}$/.test(part)) return null;
+      const n = Number(part);
+      if (n < 0 || n > 255) return null;
+      out = (out * 256) + n;
+    }
+    return out >>> 0;
+  };
+  const isPrivateOrLanIPv4 = (ip: number): boolean => {
+    const b0 = (ip >>> 24) & 0xff;
+    const b1 = (ip >>> 16) & 0xff;
+    if (b0 === 0 || b0 === 10 || b0 === 127) return true;
+    if (b0 === 169 && b1 === 254) return true;
+    if (b0 === 172 && b1 >= 16 && b1 <= 31) return true;
+    if (b0 === 192 && b1 === 168) return true;
+    if (b0 === 100 && b1 >= 64 && b1 <= 127) return true;
+    return false;
+  };
+  const isPrivateOrLanIPv6 = (raw: string): boolean => {
+    const norm = raw.toLowerCase().split("%")[0] ?? "";
+    if (!norm.includes(":")) return false;
+    if (norm === "::1" || norm === "::") return true;
+    const head = norm.split(":")[0] ?? "";
+    if (/^fe[89ab][0-9a-f]?$/i.test(head)) return true;
+    if (/^f[cd][0-9a-f]{2}$/i.test(head)) return true;
+    return false;
+  };
+  const normalizePreviewProxyHost = (raw: string): string => {
+    let host = raw.trim();
+    if (!host) return "";
+    if (host.includes("://")) throw new Error("YUNSHU_INVALID_ARGUMENT: proxy host must not include a URL scheme");
+    if (/[\s]/.test(host)) throw new Error("YUNSHU_INVALID_ARGUMENT: proxy host must not contain whitespace");
+    if (/[/?#@\\]/.test(host)) throw new Error("YUNSHU_INVALID_ARGUMENT: proxy host must not contain path, query, fragment, or userinfo");
+    if (host.startsWith("[") && host.endsWith("]")) {
+      const inner = host.slice(1, -1);
+      if (!inner.includes(":")) throw new Error("YUNSHU_INVALID_ARGUMENT: invalid bracketed proxy host");
+      host = inner;
+    }
+    if (!host.includes("::") && parseIPv4Int(host) === null && host.includes(":")) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: proxy host must not include a port");
+    }
+    return host;
+  };
+  const normalizePreviewBypassHosts = (rawHosts: unknown): string[] => {
+    if (!Array.isArray(rawHosts) || rawHosts.length === 0) return [];
+    const out: string[] = [];
+    const seen = new Set<string>();
+    for (const item of rawHosts) {
+      const rule = String(item ?? "").trim();
+      if (!rule) continue;
+      if (rule.includes("://")) throw new Error(`YUNSHU_INVALID_ARGUMENT: bypass rule "${rule}" must not include a URL scheme`);
+      if (/[\s?#@\\]/.test(rule)) throw new Error(`YUNSHU_INVALID_ARGUMENT: bypass rule "${rule}" contains invalid characters`);
+      if (rule.includes("/")) {
+        const [cidrHost, prefixStr] = rule.split("/");
+        const prefix = Number(prefixStr);
+        if (!cidrHost || !/^\d+$/.test(prefixStr ?? "") || parseIPv4Int(cidrHost) === null || prefix < 0 || prefix > 32) {
+          if (!cidrHost?.includes(":") || !/^\d+$/.test(prefixStr ?? "") || prefix < 0 || prefix > 128) {
+            throw new Error(`YUNSHU_INVALID_ARGUMENT: invalid bypass CIDR "${rule}"`);
+          }
+        }
+      } else if (rule.startsWith("*.")) {
+        const suffix = rule.slice(2).trim();
+        if (!suffix || suffix.includes("*") || suffix.includes("/")) {
+          throw new Error(`YUNSHU_INVALID_ARGUMENT: invalid wildcard bypass rule "${rule}"`);
+        }
+      } else if (rule.includes("*")) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: wildcard bypass rule "${rule}" must use *.domain form`);
+      }
+      const canonical = rule.toLowerCase();
+      if (seen.has(canonical)) continue;
+      seen.add(canonical);
+      out.push(canonical);
+    }
+    return out;
+  };
+  const matchPreviewBypassHost = (rawHost: string, bypassHosts: string[], bypassPrivateLAN: boolean): boolean => {
+    let norm = rawHost.trim().toLowerCase();
+    if (norm.startsWith("[") && norm.endsWith("]")) norm = norm.slice(1, -1);
+    norm = norm.replace(/\.+$/, "");
+    if (!norm) return false;
+    const ipv4 = parseIPv4Int(norm);
+    const ipv6 = norm.includes(":") && isPrivateOrLanIPv6(norm);
+    if (bypassPrivateLAN) {
+      if (norm === "localhost" || norm.endsWith(".localhost") || norm.endsWith(".local") || norm.endsWith(".internal") || norm.endsWith(".lan")) {
+        return true;
+      }
+      if (ipv4 !== null && isPrivateOrLanIPv4(ipv4)) return true;
+      if (ipv6) return true;
+      if (ipv4 === null && !norm.includes(".") && !norm.includes(":")) return true;
+    }
+    for (const rawRule of bypassHosts) {
+      const rule = rawRule.trim().toLowerCase();
+      if (!rule) continue;
+      if (rule.includes("/") && ipv4 !== null) {
+        const [cidrHost, prefixStr] = rule.split("/");
+        const base = parseIPv4Int(cidrHost ?? "");
+        const prefix = Number(prefixStr);
+        if (base !== null && Number.isInteger(prefix) && prefix >= 0 && prefix <= 32) {
+          const mask = prefix === 0 ? 0 : (~0 << (32 - prefix)) >>> 0;
+          if ((ipv4 & mask) === (base & mask)) return true;
+        }
+        continue;
+      }
+      if (rule.startsWith("*.")) {
+        const suffix = rule.slice(2).replace(/\.+$/, "");
+        if (suffix && norm.endsWith(`.${suffix}`)) return true;
+        continue;
+      }
+      if (rule.startsWith(".")) {
+        const suffix = rule.slice(1).replace(/\.+$/, "");
+        if (suffix && norm.endsWith(`.${suffix}`)) return true;
+        continue;
+      }
+      if (norm === rule.replace(/\.+$/, "")) return true;
+    }
+    return false;
   };
   const ventureState: Record<
     Dataset,
@@ -1317,6 +1499,28 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
   const budgets: Record<Dataset, BudgetItem[]> = {
     demo: [seededBudget("", 900_000), seededBudget("cat_food", 38_000), seededBudget("cat_shopping", 110_000)], real: [],
   };
+  const planningTasks: Record<Dataset, PlanningTask[]> = { real: [], demo: [] };
+  const validTaskSubjectKinds = new Set(["goal", "venture", "subscription", "budget", "standalone"]);
+  const validTaskPriorities = new Set(["high", "normal", "low"]);
+  const parsePreviewDueDate = (raw?: string | null): string | null => {
+    if (raw == null) return null;
+    const trimmed = String(raw).trim();
+    if (!trimmed) return null;
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+      throw new Error(`YUNSHU_INVALID_ARGUMENT: due_date 日期格式无效（需 YYYY-MM-DD）: "${raw}"`);
+    }
+    const [y, m, d] = trimmed.split("-").map(Number);
+    const dt = new Date(Date.UTC(y!, m! - 1, d!));
+    if (dt.getUTCFullYear() !== y || dt.getUTCMonth() + 1 !== m || dt.getUTCDate() !== d) {
+      throw new Error(`YUNSHU_INVALID_ARGUMENT: due_date 日期格式无效（需 YYYY-MM-DD）: "${raw}"`);
+    }
+    return trimmed;
+  };
+  const requireRealTasksDataset = () => {
+    if (dataset === "demo") {
+      throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据模式为只读，请切换到真实数据后再执行写操作");
+    }
+  };
   const categoryName = (id: string) => getManagedCategoryById(id, dataset)?.name ?? PREVIEW_CATEGORY_NAMES[id];
   const budgetStatus = (month: string): BudgetStatusReport => {
     if (!validBudgetMonth(month)) throw new Error("YUNSHU_INVALID_ARGUMENT: 月份必须为 YYYY-MM");
@@ -1390,6 +1594,187 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     "Budgets.CopyMonthBudgets": ([raw]): CopyMonthBudgetsResult => {
       const { from_month, to_month } = raw as CopyMonthBudgetsRequest;
       return { from_month, to_month, copied_count: 0, skipped_count: 0, items: [] };
+    },
+    "Tasks.ListTasks": ([rawQuery]): PlanningTask[] => {
+      if (dataset === "demo") return [];
+      const q = (rawQuery ?? {}) as ListPlanningTasksQuery;
+      const kind = String(q.subject_kind ?? "").trim().toLowerCase();
+      if (kind && !validTaskSubjectKinds.has(kind)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 subject_kind: "${q.subject_kind}"`);
+      }
+      const sid = String(q.subject_id ?? "").trim();
+      const includeArchived = Boolean(q.include_archived);
+      return planningTasks[dataset]
+        .filter((t) => (includeArchived || t.status === "active") && (!kind || t.subject_kind === kind) && (!sid || t.subject_id === sid))
+        .map((t) => ({
+          ...t,
+          subtasks: t.subtasks.filter((s) => includeArchived || s.status === "active").map((s) => ({ ...s })),
+        }));
+    },
+    "Tasks.CreateTask": ([rawReq]): PlanningTask => {
+      requireRealTasksDataset();
+      const req = (rawReq ?? {}) as PlanningTaskCreateRequest;
+      const kind = String(req.subject_kind ?? "").trim().toLowerCase();
+      if (!validTaskSubjectKinds.has(kind)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 subject_kind: "${req.subject_kind}"`);
+      }
+      const title = String(req.title ?? "").trim();
+      if (!title || Array.from(title).length > 160) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 任务标题须为 1 到 160 个字符");
+      }
+      const priority = String(req.priority ?? "normal").trim().toLowerCase() || "normal";
+      if (!validTaskPriorities.has(priority)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 priority: "${req.priority}"`);
+      }
+      const dueDate = parsePreviewDueDate(req.due_date);
+      const target = req.target_amount_minor ?? null;
+      if (target != null && (!Number.isSafeInteger(target) || target < 0)) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 目标金额不能为负数");
+      }
+      const nowIso = new Date().toISOString();
+      const sid = String(req.subject_id ?? "").trim();
+      const maxOrder = planningTasks[dataset]
+        .filter((t) => t.status === "active" && t.subject_kind === kind && t.subject_id === sid)
+        .reduce((acc, t) => Math.max(acc, t.sort_order), -1);
+      const created: PlanningTask = {
+        task_id: `tsk_prev_${++previewSeq}`,
+        subject_kind: kind,
+        subject_id: sid,
+        title,
+        notes: String(req.notes ?? "").trim(),
+        due_date: dueDate,
+        priority,
+        starred: Boolean(req.starred),
+        done: false,
+        completed_at: null,
+        target_amount_minor: target,
+        status: "active",
+        sort_order: maxOrder + 1,
+        created_at: nowIso,
+        updated_at: nowIso,
+        subtasks: [],
+      };
+      planningTasks[dataset].push(created);
+      return created;
+    },
+    "Tasks.UpdateTask": ([rawTaskID, rawReq]): PlanningTask => {
+      requireRealTasksDataset();
+      const taskID = String(rawTaskID ?? "").trim();
+      const task = planningTasks[dataset].find((t) => t.task_id === taskID);
+      if (!task) throw new Error("YUNSHU_NOT_FOUND: 找不到指定任务");
+      if (task.status === "archived") throw new Error("YUNSHU_INVALID_ARGUMENT: 已归档的任务不可编辑");
+      const req = (rawReq ?? {}) as PlanningTaskUpdateRequest;
+      if (req.title != null) {
+        const title = String(req.title).trim();
+        if (!title || Array.from(title).length > 160) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: 任务标题须为 1 到 160 个字符");
+        }
+        task.title = title;
+      }
+      if (req.notes != null) task.notes = String(req.notes).trim();
+      if (req.clear_due_date) task.due_date = null;
+      else if (req.due_date != null) task.due_date = parsePreviewDueDate(req.due_date);
+      if (req.priority != null) {
+        const p = String(req.priority).trim().toLowerCase();
+        if (!validTaskPriorities.has(p)) throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 priority: "${req.priority}"`);
+        task.priority = p;
+      }
+      if (req.starred != null) task.starred = Boolean(req.starred);
+      const nowIso = new Date().toISOString();
+      if (req.done != null) {
+        if (req.done) {
+          if (!task.done || !task.completed_at) task.completed_at = nowIso;
+          task.done = true;
+        } else {
+          task.done = false;
+          task.completed_at = null;
+        }
+      }
+      if (req.clear_target) task.target_amount_minor = null;
+      else if (req.target_amount_minor != null) {
+        if (!Number.isSafeInteger(req.target_amount_minor) || req.target_amount_minor < 0) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: 目标金额不能为负数");
+        }
+        task.target_amount_minor = req.target_amount_minor;
+      }
+      task.updated_at = nowIso;
+      return { ...task, subtasks: task.subtasks.filter((s) => s.status === "active").map((s) => ({ ...s })) };
+    },
+    "Tasks.ArchiveTask": ([rawTaskID]) => {
+      requireRealTasksDataset();
+      const taskID = String(rawTaskID ?? "").trim();
+      const task = planningTasks[dataset].find((t) => t.task_id === taskID);
+      if (!task) throw new Error("YUNSHU_NOT_FOUND: 找不到指定任务");
+      task.status = "archived";
+      task.updated_at = new Date().toISOString();
+    },
+    "Tasks.ClearCompletedTasks": ([rawKind, rawSubjectID]): number => {
+      requireRealTasksDataset();
+      const kind = String(rawKind ?? "").trim().toLowerCase();
+      if (kind && !validTaskSubjectKinds.has(kind)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: 不支持的 subject_kind: "${rawKind}"`);
+      }
+      const sid = String(rawSubjectID ?? "").trim();
+      const nowIso = new Date().toISOString();
+      let count = 0;
+      for (const task of planningTasks[dataset]) {
+        if (task.status === "active" && task.done && (!kind || task.subject_kind === kind) && (!sid || task.subject_id === sid)) {
+          task.status = "archived";
+          task.updated_at = nowIso;
+          count++;
+        }
+      }
+      return count;
+    },
+    "Tasks.AddSubtask": ([rawTaskID, rawReq]): PlanningSubtask => {
+      requireRealTasksDataset();
+      const taskID = String(rawTaskID ?? "").trim();
+      const task = planningTasks[dataset].find((t) => t.task_id === taskID);
+      if (!task) throw new Error("YUNSHU_NOT_FOUND: 找不到指定任务");
+      if (task.status === "archived") throw new Error("YUNSHU_INVALID_ARGUMENT: 已归档的任务不能新增子任务");
+      const req = (rawReq ?? {}) as PlanningSubtaskCreateRequest;
+      const title = String(req.title ?? "").trim();
+      if (!title || Array.from(title).length > 160) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 子任务标题须为 1 到 160 个字符");
+      }
+      const nowIso = new Date().toISOString();
+      const maxOrder = task.subtasks.filter((s) => s.status === "active").reduce((acc, s) => Math.max(acc, s.sort_order), -1);
+      const sub: PlanningSubtask = {
+        subtask_id: `subt_prev_${++previewSeq}`,
+        task_id: task.task_id,
+        title,
+        done: false,
+        status: "active",
+        sort_order: maxOrder + 1,
+        created_at: nowIso,
+        updated_at: nowIso,
+      };
+      task.subtasks.push(sub);
+      return sub;
+    },
+    "Tasks.ToggleSubtask": ([rawTaskID, rawSubID]): PlanningSubtask => {
+      requireRealTasksDataset();
+      const taskID = String(rawTaskID ?? "").trim();
+      const subID = String(rawSubID ?? "").trim();
+      const task = planningTasks[dataset].find((t) => t.task_id === taskID);
+      if (!task) throw new Error("YUNSHU_NOT_FOUND: 找不到指定任务");
+      if (task.status === "archived") throw new Error("YUNSHU_INVALID_ARGUMENT: 已归档的任务不能切换子任务状态");
+      const sub = task.subtasks.find((s) => s.subtask_id === subID);
+      if (!sub) throw new Error("YUNSHU_NOT_FOUND: 找不到指定子任务");
+      if (sub.status === "archived") throw new Error("YUNSHU_INVALID_ARGUMENT: 已归档的子任务不可切换状态");
+      sub.done = !sub.done;
+      sub.updated_at = new Date().toISOString();
+      return { ...sub };
+    },
+    "Tasks.ArchiveSubtask": ([rawTaskID, rawSubID]) => {
+      requireRealTasksDataset();
+      const taskID = String(rawTaskID ?? "").trim();
+      const subID = String(rawSubID ?? "").trim();
+      const task = planningTasks[dataset].find((t) => t.task_id === taskID);
+      const sub = task?.subtasks.find((s) => s.subtask_id === subID);
+      if (!sub) throw new Error("YUNSHU_NOT_FOUND: 找不到指定子任务");
+      sub.status = "archived";
+      sub.updated_at = new Date().toISOString();
     },
     "AnnualReview.ExportPNG": ([rawYear, rawTheme]): AnnualReviewPNGExport => {
       const year = Number(rawYear);
@@ -1509,7 +1894,7 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     },
     "SyncHub.ParsePairingURI": ([raw]) => parsePreviewPairingURI(String(raw)),
     "SyncHub.TestConnection": ([url]): HubHealthProbe => ({
-      reachable: true, hub_url: String(url), version: "1.1.0", latency_ms: 4,
+      reachable: true, hub_url: String(url), version: "1.2.0", latency_ms: 4,
     }),
     "SyncHub.Start": ([rawAddr]): HubStatus => {
       const addr = String(rawAddr ?? "").trim() || syncHubState.listen_addr || "0.0.0.0:8787";
@@ -1538,6 +1923,230 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
         syncHubState.listen_addr = addr;
       }
       return cloneSyncHubStatus();
+    },
+    "SyncProxy.Config": (): ProxyConfigView => toProxyConfigView(),
+    "SyncProxy.UpdateSettings": ([rawReq]): ProxyConfigView => {
+      const req = (rawReq ?? {}) as UpdateProxySettingsRequest;
+      const activeID = String(req.active_profile_id ?? "").trim();
+      if (activeID && !syncProxyState.profiles.some((p) => p.id === activeID)) {
+        throw new Error("YUNSHU_NOT_FOUND: proxy profile not found");
+      }
+      const bypass = normalizePreviewBypassHosts(req.bypass_hosts);
+      syncProxyState.enabled = Boolean(req.enabled);
+      syncProxyState.active_profile_id = activeID;
+      syncProxyState.bypass_private_lan = Boolean(req.bypass_private_lan);
+      syncProxyState.bypass_hosts = bypass;
+      syncProxyState.proxy_for_lan_hub = Boolean(req.proxy_for_lan_hub);
+      syncProxyState.updated_at = new Date().toISOString();
+      return toProxyConfigView();
+    },
+    "SyncProxy.SaveProfile": ([rawReq]): ProxyConfigView => {
+      const req = (rawReq ?? {}) as SaveProxyProfileRequest;
+      const name = String(req.name ?? "").trim();
+      if (!name) throw new Error("YUNSHU_INVALID_ARGUMENT: proxy profile name is required");
+      if (Array.from(name).length > 64) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: proxy profile name exceeds 64 characters");
+      }
+      const type = String(req.type ?? "").trim().toLowerCase() as ProxyType;
+      if (!["direct", "socks5", "http", "https"].includes(type)) {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: unsupported proxy type "${type}"`);
+      }
+      const host = normalizePreviewProxyHost(String(req.host ?? ""));
+      const port = Number(req.port ?? 0);
+      if (type === "direct") {
+        if (!Number.isInteger(port) || port < 0 || port > 65535) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: proxy port must be between 1 and 65535");
+        }
+      } else {
+        if (!host) throw new Error("YUNSHU_INVALID_ARGUMENT: proxy host is required");
+        if (!Number.isInteger(port) || port < 1 || port > 65535) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: proxy port must be between 1 and 65535");
+        }
+      }
+      const nowIso = new Date().toISOString();
+      const reqID = String(req.id ?? "").trim();
+      const idx = reqID ? syncProxyState.profiles.findIndex((p) => p.id === reqID) : -1;
+      const existing = idx >= 0 ? syncProxyState.profiles[idx]! : null;
+      const id = existing?.id ?? (reqID || `px_prev_${++previewSeq}`);
+      let nextPassword = existing?.password ?? "";
+      if (req.clear_password) nextPassword = "";
+      else if (req.password) nextPassword = String(req.password);
+      const saved: PreviewProxyProfile = {
+        id,
+        name,
+        type,
+        host,
+        port,
+        username: String(req.username ?? "").trim() || undefined,
+        has_password: Boolean(nextPassword),
+        password: nextPassword,
+        created_at: existing?.created_at ?? nowIso,
+        updated_at: nowIso,
+      };
+      if (idx >= 0) {
+        syncProxyState.profiles[idx] = saved;
+      } else {
+        syncProxyState.profiles.push(saved);
+      }
+      if (req.set_active || !syncProxyState.active_profile_id) {
+        syncProxyState.active_profile_id = saved.id;
+      }
+      syncProxyState.updated_at = nowIso;
+      return toProxyConfigView();
+    },
+    "SyncProxy.DeleteProfile": ([rawID]): ProxyConfigView => {
+      const targetID = String(rawID ?? "").trim();
+      if (!targetID) throw new Error("YUNSHU_NOT_FOUND: proxy profile not found");
+      const idx = syncProxyState.profiles.findIndex((p) => p.id === targetID);
+      if (idx < 0) throw new Error("YUNSHU_NOT_FOUND: proxy profile not found");
+      syncProxyState.profiles.splice(idx, 1);
+      if (syncProxyState.active_profile_id === targetID) {
+        syncProxyState.active_profile_id = "";
+        syncProxyState.enabled = false;
+      }
+      syncProxyState.updated_at = new Date().toISOString();
+      return toProxyConfigView();
+    },
+    "SyncProxy.TestConnection": ([rawReq]): ProxyTestResult => {
+      const req = (rawReq ?? {}) as TestProxyRequest;
+      let enabled = syncProxyState.enabled;
+      let activeID = syncProxyState.active_profile_id;
+      const reqID = String(req.profile_id ?? "").trim();
+      if (reqID) {
+        if (!syncProxyState.profiles.some((p) => p.id === reqID)) {
+          throw new Error("YUNSHU_NOT_FOUND: proxy profile not found");
+        }
+        enabled = true;
+        activeID = reqID;
+      }
+      const active = syncProxyState.profiles.find((p) => p.id === activeID);
+      const targetURL = String(req.target_url ?? "").trim();
+      if (!targetURL) {
+        if (enabled && active) {
+          if (active.type === "direct") {
+            return {
+              ok: true,
+              route_decision: "direct",
+              target_host: "",
+              proxy_summary: "direct",
+              latency_ms: 4,
+            };
+          }
+          const portOffset = Number.isFinite(active.port) && active.port > 0 ? active.port % 17 : 0;
+          return {
+            ok: true,
+            route_decision: "proxy",
+            target_host: active.host,
+            proxy_summary: formatProxySummary(active),
+            latency_ms: 12 + portOffset,
+          };
+        }
+        return {
+          ok: false,
+          route_decision: "direct",
+          target_host: "",
+          latency_ms: 0,
+          error: "请配置同步服务器地址或输入测试目标 URL",
+        };
+      }
+      let parsed: URL;
+      try {
+        parsed = new URL(targetURL);
+      } catch {
+        return {
+          ok: false,
+          route_decision: "",
+          target_host: "",
+          latency_ms: 0,
+          error: "target URL must be a valid http:// or https:// URL",
+        };
+      }
+      if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+        return {
+          ok: false,
+          route_decision: "",
+          target_host: "",
+          latency_ms: 0,
+          error: "target URL must be a valid http:// or https:// URL",
+        };
+      }
+      const targetHost = parsed.hostname.replace(/^\[|\]$/g, "").toLowerCase();
+      if (req.for_lan_hub && !syncProxyState.proxy_for_lan_hub) {
+        return {
+          ok: true,
+          route_decision: "direct_bypass",
+          target_host: targetHost,
+          status_code: 200,
+          latency_ms: 4,
+        };
+      }
+      if (!enabled || !active || active.type === "direct") {
+        return {
+          ok: true,
+          route_decision: "direct",
+          target_host: targetHost,
+          ...(active ? { proxy_summary: formatProxySummary(active) } : {}),
+          status_code: 200,
+          latency_ms: 12,
+        };
+      }
+      const proxySummary = formatProxySummary(active);
+      if (matchPreviewBypassHost(parsed.hostname, syncProxyState.bypass_hosts, syncProxyState.bypass_private_lan)) {
+        return {
+          ok: true,
+          route_decision: "direct_bypass",
+          target_host: targetHost,
+          proxy_summary: proxySummary,
+          status_code: 200,
+          latency_ms: 4,
+        };
+      }
+      return {
+        ok: true,
+        route_decision: "proxy",
+        target_host: targetHost,
+        proxy_summary: proxySummary,
+        status_code: 200,
+        latency_ms: 28,
+      };
+    },
+    "SyncProxy.RelayAuthRequest": ([rawReq]): RelayResponse => {
+      const req = (rawReq ?? {}) as RelayRequest;
+      const method = String(req.method ?? "").trim().toUpperCase();
+      if (method !== "GET" && method !== "POST") {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: relay method "${req.method ?? ""}" is not allowed`);
+      }
+      const rawURL = String(req.url ?? "").trim();
+      if (!rawURL) throw new Error("YUNSHU_INVALID_ARGUMENT: relay URL is required");
+      let parsed: URL;
+      try {
+        parsed = new URL(rawURL);
+      } catch {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: invalid relay URL");
+      }
+      if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: relay URL scheme or hostname is not allowed");
+      }
+      if (parsed.username || parsed.password) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: relay URL must not embed credentials");
+      }
+      if (parsed.pathname.includes("..")) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: relay URL path must not contain traversal segments");
+      }
+      if (!parsed.pathname.startsWith("/v1/auth/") && parsed.pathname !== "/v1/sync/state") {
+        throw new Error(`YUNSHU_INVALID_ARGUMENT: relay URL path "${parsed.pathname}" is outside the allowlist`);
+      }
+      const bodyStr = String(req.body ?? "");
+      if (new TextEncoder().encode(bodyStr).length > 65536) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: relay request body exceeds 65536 bytes");
+      }
+      return {
+        status_code: 200,
+        content_type: "application/json",
+        body: parsed.pathname === "/v1/sync/state"
+          ? JSON.stringify({ server_seq: 0, preview: true })
+          : JSON.stringify({ ok: true, preview: true }),
+      };
     },
     "Ledger.Today": () => snap[dataset]["Ledger.Today"],
     "LedgerEnvelope.Today": todayEnvelope,

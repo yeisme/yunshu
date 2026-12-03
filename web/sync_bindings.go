@@ -1,6 +1,9 @@
 package main
 
 import (
+	"context"
+
+	"yunshu/internal/netproxy"
 	"yunshu/internal/syncclient"
 	"yunshu/internal/synchub"
 )
@@ -75,4 +78,44 @@ func (SyncHub) ParsePairingURI(raw string) (synchub.PairingPayload, error) {
 func (SyncHub) TestConnection(hubURL string) (synchub.HubHealthProbe, error) {
 	logCall("SyncHub.TestConnection")
 	return shared.TestSyncHubConnection(hubURL)
+}
+
+// SyncProxy exposes native proxy profile management, LAN bypass rules, connectivity probing,
+// and allowlisted auth/sync-state relay requests over the configured proxy transport.
+type SyncProxy struct{}
+
+// Config returns the sanitized native proxy configuration without plaintext passwords.
+func (SyncProxy) Config() (netproxy.ProxyConfigView, error) {
+	logCall("SyncProxy.Config")
+	return shared.GetSyncProxyConfig()
+}
+
+// UpdateSettings validates and persists global proxy routing settings and active profile selection.
+func (SyncProxy) UpdateSettings(req netproxy.UpdateProxySettingsRequest) (netproxy.ProxyConfigView, error) {
+	logCall("SyncProxy.UpdateSettings")
+	return shared.UpdateSyncProxySettings(req)
+}
+
+// SaveProfile creates or updates a proxy profile, persisting it atomically without leaking credentials.
+func (SyncProxy) SaveProfile(req netproxy.SaveProxyProfileRequest) (netproxy.ProxyConfigView, error) {
+	logCall("SyncProxy.SaveProfile")
+	return shared.SaveSyncProxyProfile(req)
+}
+
+// DeleteProfile removes a saved proxy profile by ID and updates any active transport.
+func (SyncProxy) DeleteProfile(id string) (netproxy.ProxyConfigView, error) {
+	logCall("SyncProxy.DeleteProfile")
+	return shared.DeleteSyncProxyProfile(id)
+}
+
+// TestConnection probes target reachability and reports route decision ("direct_bypass" | "proxy" | "direct") and latency.
+func (SyncProxy) TestConnection(req netproxy.TestProxyRequest) (netproxy.ProxyTestResult, error) {
+	logCall("SyncProxy.TestConnection")
+	return shared.TestSyncProxy(context.Background(), req)
+}
+
+// RelayAuthRequest executes an allowlisted GET/POST auth or sync-state HTTP request over the configured proxy transport.
+func (SyncProxy) RelayAuthRequest(req netproxy.RelayRequest) (netproxy.RelayResponse, error) {
+	logCall("SyncProxy.RelayAuthRequest")
+	return shared.RelayAuthRequest(req)
 }

@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
 import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { ForecastDay } from "@/lib/derive/subscriptions";
@@ -54,6 +55,7 @@ export function ForecastBars({
   const t = useAccessibleChartTheme();
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const populatedDays = days.filter((d) => d.items.length);
   const maxYuan = Math.max(
@@ -168,25 +170,63 @@ export function ForecastBars({
 
   const xInterval = computeTickInterval(data.length, width, 46, 68);
   const activeDayLabel = data[drill.activeIndex]?.label;
+  const focusedDayIdx = hoveredIdx ?? (drill.activeIndex >= 0 ? drill.activeIndex : null);
+  const focusedDay = focusedDayIdx != null ? days[focusedDayIdx] ?? null : null;
+  const focusedDayTotal = focusedDay
+    ? focusedDay.renewal + focusedDay.trial_convert + focusedDay.after_cancel + focusedDay.manual
+    : 0;
 
   return (
     <div
       ref={wrapRef}
       {...drill.containerProps}
       data-chart-interactive={insideButton ? undefined : "true"}
-      className={insideButton ? "flex flex-col gap-1.5" : "flex flex-col gap-1.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}
+      className={insideButton ? "flex flex-col gap-2" : "flex flex-col gap-2 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"}
       onClick={(e) => {
         // 若被外层 button（如 Subs.tsx）包裹，阻断点击冒泡避免外层始终硬编码打开第一个有数据的日子
         if (insideButton) e.stopPropagation();
       }}
+      onMouseLeave={() => setHoveredIdx(null)}
     >
       <ChartUnitBar unit={unit} right={<span>点击任意日期柱查看当日预计与往期对照</span>} />
+      {focusedDay && (focusedDay.items.length > 0 || focusedDay.prev_items.length > 0) && (
+        <div
+          role="status"
+          aria-live="polite"
+          data-testid="forecast-live-readout"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-1.5 text-xs"
+        >
+          <span className="num font-medium text-foreground">
+            {mmdd(focusedDay.date)} ·{" "}
+            {focusedDay.items.length > 0
+              ? focusedDay.items.map((it) => it.name).join("、")
+              : "当日无预计扣费"}
+          </span>
+          <span className="num text-muted-foreground">
+            预计{" "}
+            <strong className="font-semibold text-foreground">
+              {focusedDay.items.length > 0 && focusedDay.items.every((it) => it.amount_minor == null)
+                ? "金额不定"
+                : money(focusedDayTotal)}
+            </strong>{" "}
+            · 对照 {mmdd(focusedDay.prev_date)} 实扣 {money(focusedDay.prev_actual)}
+          </span>
+        </div>
+      )}
       <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
         <ComposedChart
           data={data}
           accessibilityLayer={false}
           margin={{ top: 12, right: 16, left: 4, bottom: 0 }}
           barCategoryGap="20%"
+          onMouseMove={(state) => {
+            const rawIdx = (state as { activeTooltipIndex?: unknown } | undefined)?.activeTooltipIndex;
+            const idx = typeof rawIdx === "number" ? rawIdx : Number(rawIdx);
+            if (Number.isInteger(idx) && idx >= 0 && idx < days.length) {
+              setHoveredIdx(idx);
+            }
+          }}
+          onMouseLeave={() => setHoveredIdx(null)}
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();
             const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 62, rightPadPx: 16 });

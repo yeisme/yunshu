@@ -563,3 +563,46 @@ func (AnnualReview) ExportPNG(year int, theme string) (desktop.AnnualReviewPNGEx
 	logCall("AnnualReview.ExportPNG")
 	return shared.ExportAnnualReviewPNG(year, theme)
 }
+
+// Tasks exposes cross-module planning tasks and subtasks for timeline progress tracking.
+type Tasks struct{}
+
+func (Tasks) ListTasks(q app.ListPlanningTasksQuery) ([]app.PlanningTask, error) {
+	logCall("Tasks.ListTasks")
+	return shared.ListTasks(q)
+}
+
+func (Tasks) CreateTask(req app.PlanningTaskCreateRequest) (app.PlanningTask, error) {
+	logCall("Tasks.CreateTask")
+	return shared.CreateTask(req)
+}
+
+func (Tasks) UpdateTask(taskID string, req app.PlanningTaskUpdateRequest) (app.PlanningTask, error) {
+	logCall("Tasks.UpdateTask")
+	return shared.UpdateTask(taskID, req)
+}
+
+func (Tasks) ArchiveTask(taskID string) error {
+	logCall("Tasks.ArchiveTask")
+	return shared.ArchiveTask(taskID)
+}
+
+func (Tasks) ClearCompletedTasks(subjectKind, subjectID string) (int, error) {
+	logCall("Tasks.ClearCompletedTasks")
+	return shared.ClearCompletedTasks(subjectKind, subjectID)
+}
+
+func (Tasks) AddSubtask(taskID string, req app.PlanningSubtaskCreateRequest) (app.PlanningSubtask, error) {
+	logCall("Tasks.AddSubtask")
+	return shared.AddSubtask(taskID, req)
+}
+
+func (Tasks) ToggleSubtask(taskID, subtaskID string) (app.PlanningSubtask, error) {
+	logCall("Tasks.ToggleSubtask")
+	return shared.ToggleSubtask(taskID, subtaskID)
+}
+
+func (Tasks) ArchiveSubtask(taskID, subtaskID string) error {
+	logCall("Tasks.ArchiveSubtask")
+	return shared.ArchiveSubtask(taskID, subtaskID)
+}

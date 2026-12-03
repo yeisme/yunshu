@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -162,6 +162,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
 }) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [openProxySignal, setOpenProxySignal] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [drill, setDrill] = useState<{
     title: string;
@@ -261,6 +262,33 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
       });
     });
   };
+
+  useEffect(() => {
+    const onOpenSyncProxy = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ focus?: "proxy" | "sync" }> | undefined)?.detail;
+      const focusMode = detail?.focus === "proxy" ? "proxy" : "sync";
+      setActiveTab("general");
+      setLiveAnnouncement(
+        focusMode === "proxy" ? "已定位到网络代理配置" : "已定位到同步与网络代理面板",
+      );
+      if (focusMode === "proxy") {
+        setOpenProxySignal((n) => n + 1);
+      }
+      requestAnimationFrame(() => {
+        requestAnimationFrame(() => {
+          const target =
+            document.getElementById("sync-proxy-panel") ??
+            document.getElementById("settings-sync");
+          target?.scrollIntoView({
+            behavior: prefersReducedMotion() ? "auto" : "smooth",
+            block: "start",
+          });
+        });
+      });
+    };
+    window.addEventListener("yunshu:open-sync-proxy", onOpenSyncProxy);
+    return () => window.removeEventListener("yunshu:open-sync-proxy", onOpenSyncProxy);
+  }, [setActiveTab]);
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
     let nextIdx = index;
@@ -580,7 +608,11 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
         >
           {/* 常用 · 1：同步（登录 / 注册 / 忘记密码与多设备状态） */}
           <div id="settings-sync-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-            <SyncSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
+            <SyncSection
+              asOf={asOf}
+              openProxySignal={openProxySignal}
+              onAnnounce={setLiveAnnouncement}
+            />
           </div>
 
           {/* 常用 · 2：外观 */}

@@ -1,23 +1,37 @@
-import { useCallback, useEffect, useId, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type FormEvent } from "react";
 import {
   Check,
   CheckCircle2,
+  ChevronDown,
   ChevronRight,
   Cloud,
   CloudOff,
   Copy,
+  Globe,
+  Info,
   Laptop,
   Link2,
+  Lock,
   LogOut,
   Play,
+  Plus,
   Radio,
   RefreshCw,
   Server,
   ShieldCheck,
   Square,
+  Trash2,
   WifiOff,
+  X,
 } from "lucide-react";
-import { SyncHub, type HubStatus } from "@/mygo";
+import {
+  SyncHub,
+  SyncProxy,
+  type HubStatus,
+  type ProxyConfigView,
+  type ProxyProfileView,
+  type ProxyTestResult,
+} from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -30,8 +44,11 @@ import {
 } from "@/lib/auth-client";
 import { useAuth } from "@/lib/auth-context";
 import { formatRefreshRefLabel } from "@/lib/auth-vault";
+import { cn } from "@/lib/utils";
+import { dispatchSyncProxyChanged } from "@/components/yunshu/SyncProxyStatusIndicator";
 import { AuthDialog, type AuthDialogTab } from "./AuthDialog";
 import { SyncConflictsRow } from "./SyncConflictsRow";
+import { SyncProxyDialog } from "./SyncProxyDialog";
 
 const DEFAULT_HUB_LISTEN_ADDR = "0.0.0.0:8787";
 
@@ -364,8 +381,898 @@ export function SyncHubHostCard({ onConnectLocal, onAnnounce }: SyncHubHostCardP
   );
 }
 
+export const DEFAULT_BYPASS_HOST_PRESETS: readonly string[] = [
+  "localhost",
+  "*.local",
+  "192.168.0.0/16",
+  "100.64.0.0/10",
+] as const;
+
+export function proxyTypeBadgeLabel(type: string): string {
+  const norm = type.trim().toLowerCase();
+  if (norm === "socks5") return "SOCKS5";
+  if (norm === "http") return "HTTP";
+  if (norm === "https") return "HTTPS";
+  if (norm === "direct") return "直连";
+  return type.toUpperCase();
+}
+
+export function formatProxyProfileEndpoint(profile: Pick<ProxyProfileView, "type" | "host" | "port">): string {
+  if (profile.type === "direct") return "直接连接（不经过代理）";
+  const host = profile.host.includes(":") ? `[${profile.host}]` : profile.host;
+  return `${host}:${profile.port}`;
+}
+
+export function proxyRouteDecisionMeta(decision: string, ok: boolean): {
+  label: string;
+  dotState: "ok" | "bypass" | "warn" | "error";
+  badgeClassName: string;
+} {
+  if (!ok) {
+    return {
+      label: decision === "direct_bypass" ? "直连绕过失败" : decision === "proxy" ? "代理连接失败" : "直连失败",
+      dotState: "error",
+      badgeClassName: "border-negative/35 bg-negative-bg text-negative",
+    };
+  }
+  if (decision === "direct_bypass") {
+    return {
+      label: "直连绕过 (内网)",
+      dotState: "bypass",
+      badgeClassName: "border-info/35 bg-info-bg text-info-text",
+    };
+  }
+  if (decision === "proxy") {
+    return {
+      label: "经代理连接",
+      dotState: "ok",
+      badgeClassName: "border-positive/35 bg-positive-bg text-positive",
+    };
+  }
+  return {
+    label: "直连",
+    dotState: "ok",
+    badgeClassName: "border-border bg-muted text-foreground",
+  };
+}
+
+export function normalizeBypassRuleInput(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+export type ProfilePingState =
+  | { status: "idle" }
+  | { status: "probing" }
+  | { status: "done"; result: ProxyTestResult }
+  | { status: "error"; message: string };
+
+export function formatProfilePingStatus(
+  profile: Pick<ProxyProfileView, "type">,
+  pingState?: ProfilePingState,
+): { text: string; tone: "ok" | "error" | "muted" } {
+  const proto = (profile.type || "socks5").trim().toLowerCase() || "socks5";
+  if (!pingState || pingState.status === "idle") {
+    return { text: `${proto}: 待探测`, tone: "muted" };
+  }
+  if (pingState.status === "probing") {
+    return { text: `${proto}: 测试中…`, tone: "muted" };
+  }
+  if (pingState.status === "error") {
+    const shortReason = pingState.message.trim().slice(0, 36);
+    return {
+      text: shortReason ? `${proto}: 不可达 · ${shortReason}` : `${proto}: 不可达`,
+      tone: "error",
+    };
+  }
+  const res = pingState.result;
+  if (res.ok) {
+    const ms = Math.max(0, Math.round(res.latency_ms));
+    if (proto === "direct") {
+      return { text: `direct: 直连可用 (ping: ${ms} 毫秒)`, tone: "ok" };
+    }
+    return { text: `${proto}: 已连接 (ping: ${ms} 毫秒)`, tone: "ok" };
+  }
+  const shortReason = (res.error ?? "").trim().slice(0, 36);
+  return {
+    text: shortReason ? `${proto}: 不可达 · ${shortReason}` : `${proto}: 不可达`,
+    tone: "error",
+  };
+}
+
+export interface SyncProxyPanelProps {
+  serverUrl?: string;
+  openProxySignal?: number;
+  onAnnounce?: (message: string) => void;
+}
+
+/**
+ * 类 Telegram 原生多配置代理面板（使用 div 容器避免 cardWalls）：
+ * - 支持 SOCKS5 / HTTP / HTTPS / 直连配置增删改与 1 键切换
+ * - 支持自动绕过局域网与 Tailscale 等内网地址、SyncHub 局域网协同代理开关与自定义 bypass_hosts
+ * - 支持真实代理连通性与延迟探测（区分「直连绕过 (内网)」「经代理连接」「直连」）
+ */
+export function SyncProxyPanel({
+  serverUrl = "",
+  openProxySignal = 0,
+  onAnnounce,
+}: SyncProxyPanelProps) {
+  const probeUrlInputId = useId();
+  const bypassInputId = useId();
+  const bypassLanSwitchId = useId();
+  const proxyHubSwitchId = useId();
+
+  const [config, setConfig] = useState<ProxyConfigView | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const [proxyDialogOpen, setProxyDialogOpen] = useState(false);
+  const [editingProfile, setEditingProfile] = useState<ProxyProfileView | null>(null);
+
+  const [probeUrlDraft, setProbeUrlDraft] = useState("");
+  const [testing, setTesting] = useState(false);
+  const [probeResult, setProbeResult] = useState<ProxyTestResult | null>(null);
+
+  const [lanRulesOpen, setLanRulesOpen] = useState(false);
+  const [bypassDraft, setBypassDraft] = useState("");
+
+  const [pingMap, setPingMap] = useState<Record<string, ProfilePingState>>({});
+  const pingMapRef = useRef<Record<string, ProfilePingState>>({});
+  const mountedRef = useRef(true);
+  const probeEpochRef = useRef(0);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const emitProxyChanged = useCallback(
+    (cfg: ProxyConfigView, map: Record<string, ProfilePingState> = pingMapRef.current) => {
+      const activePing = cfg.active_profile_id ? map[cfg.active_profile_id] : undefined;
+      const lastProbeOk =
+        activePing?.status === "done"
+          ? activePing.result.ok
+          : activePing?.status === "error"
+            ? false
+            : undefined;
+      const lastLatencyMs =
+        activePing?.status === "done" && activePing.result.ok
+          ? activePing.result.latency_ms
+          : null;
+      dispatchSyncProxyChanged({
+        config: cfg,
+        ...(lastProbeOk !== undefined ? { lastProbeOk, lastLatencyMs } : {}),
+      });
+    },
+    [],
+  );
+
+  const probeProfiles = useCallback(
+    async (cfg: ProxyConfigView) => {
+      const epoch = ++probeEpochRef.current;
+      if (cfg.profiles.length === 0) {
+        pingMapRef.current = {};
+        if (mountedRef.current) {
+          setPingMap({});
+        }
+        emitProxyChanged(cfg, {});
+        return;
+      }
+
+      const initial: Record<string, ProfilePingState> = {};
+      for (const p of cfg.profiles) {
+        initial[p.id] = { status: "probing" };
+      }
+      pingMapRef.current = initial;
+      if (mountedRef.current) {
+        setPingMap(initial);
+      }
+      emitProxyChanged(cfg, initial);
+
+      await Promise.allSettled(
+        cfg.profiles.map(async (profile) => {
+          try {
+            const res = await SyncProxy.testConnection({ profile_id: profile.id });
+            if (!mountedRef.current || probeEpochRef.current !== epoch) return;
+            const nextMap: Record<string, ProfilePingState> = {
+              ...pingMapRef.current,
+              [profile.id]: { status: "done", result: res },
+            };
+            pingMapRef.current = nextMap;
+            setPingMap(nextMap);
+            if (profile.id === cfg.active_profile_id) {
+              emitProxyChanged(cfg, nextMap);
+            }
+          } catch (err) {
+            if (!mountedRef.current || probeEpochRef.current !== epoch) return;
+            const message = formatUserError(err, "探测代理").description;
+            const nextMap: Record<string, ProfilePingState> = {
+              ...pingMapRef.current,
+              [profile.id]: { status: "error", message },
+            };
+            pingMapRef.current = nextMap;
+            setPingMap(nextMap);
+            if (profile.id === cfg.active_profile_id) {
+              emitProxyChanged(cfg, nextMap);
+            }
+          }
+        }),
+      );
+    },
+    [emitProxyChanged],
+  );
+
+  const loadConfig = useCallback(async () => {
+    try {
+      const next = await SyncProxy.config();
+      if (!mountedRef.current) return;
+      setConfig(next);
+      setError(null);
+      void probeProfiles(next);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      setError(formatUserError(err, "读取网络代理配置").description);
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [probeProfiles]);
+
+  useEffect(() => {
+    void loadConfig();
+  }, [loadConfig]);
+
+  const lastHandledSignalRef = useRef(0);
+  useEffect(() => {
+    if (openProxySignal <= 0 || loading) return;
+    if (openProxySignal === lastHandledSignalRef.current) return;
+    lastHandledSignalRef.current = openProxySignal;
+    const active =
+      config?.profiles.find((p) => p.id === config.active_profile_id) ?? null;
+    setEditingProfile(active);
+    setProxyDialogOpen(true);
+  }, [openProxySignal, loading, config]);
+
+  const applySettings = async (
+    patch: Partial<{
+      enabled: boolean;
+      active_profile_id: string;
+      bypass_private_lan: boolean;
+      bypass_hosts: string[];
+      proxy_for_lan_hub: boolean;
+    }>,
+    announceMsg: string,
+  ) => {
+    if (!config || busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await SyncProxy.updateSettings({
+        enabled: patch.enabled ?? config.enabled,
+        active_profile_id: patch.active_profile_id ?? config.active_profile_id,
+        bypass_private_lan: patch.bypass_private_lan ?? config.bypass_private_lan,
+        bypass_hosts: patch.bypass_hosts ?? config.bypass_hosts,
+        proxy_for_lan_hub: patch.proxy_for_lan_hub ?? config.proxy_for_lan_hub,
+      });
+      setConfig(next);
+      emitProxyChanged(next);
+      void probeProfiles(next);
+      onAnnounce?.(announceMsg);
+    } catch (err) {
+      setError(formatUserError(err, "更新代理设置").description);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleToggleEnabled = async (enabled: boolean) => {
+    if (!config) return;
+    if (enabled && !config.active_profile_id && config.profiles.length === 0) {
+      setEditingProfile(null);
+      setProxyDialogOpen(true);
+      onAnnounce?.("请先添加至少一个代理配置");
+      return;
+    }
+    const nextActiveId =
+      enabled && !config.active_profile_id && config.profiles.length > 0
+        ? config.profiles[0]!.id
+        : config.active_profile_id;
+    await applySettings(
+      { enabled, active_profile_id: nextActiveId },
+      enabled ? "已启用原生网络代理" : "已关闭网络代理，恢复直连",
+    );
+  };
+
+  const handleSelectProfile = async (profile: ProxyProfileView) => {
+    if (!config || busy) return;
+    await applySettings(
+      { enabled: true, active_profile_id: profile.id },
+      `已启用代理「${profile.name || formatProxyProfileEndpoint(profile)}」`,
+    );
+  };
+
+  const handleDeleteProfile = async (profile: ProxyProfileView) => {
+    if (busy) return;
+    setBusy(true);
+    setError(null);
+    try {
+      const next = await SyncProxy.deleteProfile(profile.id);
+      setConfig(next);
+      setProbeResult(null);
+      emitProxyChanged(next);
+      void probeProfiles(next);
+      onAnnounce?.(`已删除代理配置「${profile.name}」`);
+    } catch (err) {
+      setError(formatUserError(err, "删除代理配置").description);
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleTestConnection = async () => {
+    if (testing) return;
+    const rawTarget = probeUrlDraft.trim() || serverUrl.trim();
+    if (rawTarget) {
+      const invalid = validateServerBaseUrl(rawTarget);
+      if (invalid) {
+        setError(invalid);
+        return;
+      }
+    }
+    setTesting(true);
+    setError(null);
+    try {
+      const res = await SyncProxy.testConnection({
+        ...(config?.active_profile_id ? { profile_id: config.active_profile_id } : {}),
+        ...(rawTarget ? { target_url: rawTarget } : {}),
+      });
+      setProbeResult(res);
+      if (config) {
+        if (config.active_profile_id) {
+          const nextMap: Record<string, ProfilePingState> = {
+            ...pingMapRef.current,
+            [config.active_profile_id]: { status: "done", result: res },
+          };
+          pingMapRef.current = nextMap;
+          setPingMap(nextMap);
+          emitProxyChanged(config, nextMap);
+        }
+        void probeProfiles(config);
+      }
+      const meta = proxyRouteDecisionMeta(res.route_decision, res.ok);
+      onAnnounce?.(
+        res.ok
+          ? `代理测试成功：${meta.label} · ${res.latency_ms}ms`
+          : `代理测试未通过：${res.error || meta.label}`,
+      );
+    } catch (err) {
+      setError(formatUserError(err, "测试代理连通性").description);
+    } finally {
+      setTesting(false);
+    }
+  };
+
+  const handleAddBypassHost = async (rawRule: string) => {
+    if (!config) return;
+    const norm = normalizeBypassRuleInput(rawRule);
+    if (!norm) return;
+    if (config.bypass_hosts.includes(norm)) {
+      setBypassDraft("");
+      return;
+    }
+    await applySettings(
+      { bypass_hosts: [...config.bypass_hosts, norm] },
+      `已添加内网直连规则 ${norm}`,
+    );
+    setBypassDraft("");
+  };
+
+  const handleRemoveBypassHost = async (rule: string) => {
+    if (!config) return;
+    await applySettings(
+      { bypass_hosts: config.bypass_hosts.filter((item) => item !== rule) },
+      `已移除内网直连规则 ${rule}`,
+    );
+  };
+
+  const profiles = config?.profiles ?? [];
+  const enabled = Boolean(config?.enabled);
+  const activeProfile =
+    profiles.find((p) => p.id === config?.active_profile_id) ?? null;
+  const bypassLan = config?.bypass_private_lan ?? true;
+  const proxyForLanHub = config?.proxy_for_lan_hub ?? false;
+  const bypassHosts = config?.bypass_hosts ?? [];
+
+  const activePing = activeProfile ? pingMap[activeProfile.id] : undefined;
+  const activePingFailed =
+    activePing?.status === "error" || (activePing?.status === "done" && !activePing.result.ok);
+
+  const statusDotState: "ok" | "bypass" | "warn" | "error" | "idle" = !enabled
+    ? "idle"
+    : !activeProfile
+      ? "warn"
+      : activePingFailed
+        ? "error"
+        : activeProfile.type === "direct"
+          ? "bypass"
+          : "ok";
+
+  const statusLabel = !enabled
+    ? "代理关闭 · 直连"
+    : !activeProfile
+      ? "已启用 · 请选择节点"
+      : activeProfile.type === "direct"
+        ? "已启用 · 直连"
+        : activePing?.status === "done" && activePing.result.ok
+          ? `${activeProfile.name || formatProxyProfileEndpoint(activeProfile)} · ${activePing.result.latency_ms}ms`
+          : activePingFailed
+            ? `${activeProfile.name || formatProxyProfileEndpoint(activeProfile)} · 不可达`
+            : `已启用 · ${activeProfile.name || formatProxyProfileEndpoint(activeProfile)}`;
+
+  const probeMeta = probeResult
+    ? proxyRouteDecisionMeta(probeResult.route_decision, probeResult.ok)
+    : null;
+
+  return (
+    <div
+      id="sync-proxy-panel"
+      data-testid="sync-proxy-panel"
+      className="mt-4 scroll-mt-24 rounded-xl border border-border bg-card p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <Globe className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            网络代理
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            类 Telegram 原生代理偏好设置：同步引擎、账号鉴权与远程内网同步共用同一代理策略
+          </p>
+        </div>
+
+        <span
+          role="status"
+          data-testid="sync-proxy-status-badge"
+          className={cn(
+            "inline-flex h-6 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium",
+            statusDotState === "ok"
+              ? "border-positive/35 bg-positive-bg text-positive"
+              : statusDotState === "bypass"
+                ? "border-info/35 bg-info-bg text-info-text"
+                : statusDotState === "error"
+                  ? "border-negative/35 bg-negative-bg text-negative"
+                  : statusDotState === "warn"
+                    ? "border-warning/40 bg-warning-bg text-warning"
+                    : "border-border bg-muted text-muted-foreground",
+          )}
+        >
+          <span
+            className="ys-proxy-dot shrink-0"
+            data-state={statusDotState}
+            aria-hidden="true"
+          />
+          <span className="max-w-36 truncate">{statusLabel}</span>
+        </span>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          data-testid="sync-proxy-error"
+          className="mb-3 rounded-lg border border-negative/35 bg-negative-bg px-3 py-2 text-xs text-negative"
+        >
+          {error}
+        </div>
+      )}
+
+      {/* 顶部双开关主卡（Telegram macOS 代理偏好设置风格） */}
+      <div
+        data-testid="sync-proxy-master-card"
+        className="divide-y divide-border rounded-lg border border-border bg-background"
+      >
+        <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+          <label htmlFor="sync-proxy-enable-switch" className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs">
+            <span className="font-medium text-foreground">代理</span>
+            <span className="text-muted-foreground">
+              启用后，云同步与账号鉴权优先经由下方选中的代理节点连接
+            </span>
+          </label>
+          <Switch
+            id="sync-proxy-enable-switch"
+            size="sm"
+            checked={enabled}
+            disabled={loading || busy}
+            data-testid="sync-proxy-enable-switch"
+            aria-label="代理"
+            onCheckedChange={(checked) => void handleToggleEnabled(checked)}
+          />
+        </div>
+
+        <div className="flex items-center justify-between gap-3 px-3 py-2.5">
+          <label htmlFor={proxyHubSwitchId} className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs">
+            <span className="font-medium text-foreground">对局域网 / 内网同步启用代理</span>
+            <span className="text-muted-foreground">
+              开启后，SyncHub 与 10.x / 192.168.x 等远程内网连接也经由当前代理路由
+            </span>
+          </label>
+          <Switch
+            id={proxyHubSwitchId}
+            size="sm"
+            checked={proxyForLanHub}
+            disabled={loading || busy}
+            data-testid="sync-proxy-lan-hub-switch"
+            aria-label="对局域网 / 内网同步启用代理"
+            onCheckedChange={(checked) =>
+              void applySettings(
+                { proxy_for_lan_hub: checked },
+                checked ? "已开启对局域网 / 内网同步启用代理" : "已恢复局域网 / 内网同步直连",
+              )
+            }
+          />
+        </div>
+      </div>
+
+      {/* 代理节点配置列表 */}
+      <div className="mt-3 flex flex-col gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="text-xs font-medium text-muted-foreground">
+            代理服务器（{profiles.length}）
+          </span>
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={loading || busy}
+            data-testid="sync-proxy-add-btn"
+            onClick={() => {
+              setEditingProfile(null);
+              setProxyDialogOpen(true);
+            }}
+          >
+            <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            添加代理
+          </Button>
+        </div>
+
+        {profiles.length === 0 ? (
+          <p
+            data-testid="sync-proxy-empty"
+            className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground"
+          >
+            暂未添加代理配置；默认直连。可点击「添加代理」配置 SOCKS5 / HTTP / HTTPS 节点。
+          </p>
+        ) : (
+          <ul
+            data-testid="sync-proxy-profile-list"
+            className="divide-y divide-border rounded-lg border border-border bg-background"
+          >
+            {profiles.map((profile) => {
+              const isSelected = profile.id === config?.active_profile_id;
+              const isActiveSelected = enabled && isSelected;
+              const endpointText =
+                profile.type === "direct" ? "直接连接" : formatProxyProfileEndpoint(profile);
+              const trimmedName = profile.name.trim();
+              const showNameTag = Boolean(trimmedName) && trimmedName !== endpointText;
+              const pingStatus = formatProfilePingStatus(profile, pingMap[profile.id]);
+
+              return (
+                <li
+                  key={profile.id}
+                  data-testid={`sync-proxy-profile-${profile.id}`}
+                  className="flex items-center justify-between gap-2 px-3 py-2"
+                >
+                  <button
+                    type="button"
+                    disabled={busy}
+                    data-testid={`sync-proxy-select-${profile.id}`}
+                    aria-pressed={isActiveSelected}
+                    onClick={() => void handleSelectProfile(profile)}
+                    className="flex min-h-9 min-w-0 flex-1 items-center gap-2.5 rounded-md px-1 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "grid size-4 shrink-0 place-items-center rounded-full border",
+                        isActiveSelected
+                          ? "border-primary bg-primary text-primary-foreground"
+                          : isSelected
+                            ? "border-primary/45 bg-muted text-primary"
+                            : "border-border bg-background",
+                      )}
+                    >
+                      {isSelected && <Check className="size-2.5" strokeWidth={2.5} aria-hidden="true" />}
+                    </span>
+                    <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+                      <span className="flex flex-wrap items-center gap-1.5 text-xs font-semibold text-foreground">
+                        <span className="num truncate font-mono">{endpointText}</span>
+                        {showNameTag && (
+                          <span className="max-w-36 truncate rounded border border-border bg-muted/60 px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+                            {trimmedName}
+                          </span>
+                        )}
+                        {profile.has_password && (
+                          <span className="inline-flex items-center gap-1 rounded border border-border bg-muted/50 px-1.5 py-0.5 text-xs font-normal text-muted-foreground">
+                            <Lock className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                            凭据
+                          </span>
+                        )}
+                      </span>
+                      <span
+                        data-testid={`sync-proxy-ping-${profile.id}`}
+                        className={cn(
+                          "num truncate text-xs",
+                          pingStatus.tone === "ok"
+                            ? "text-positive"
+                            : pingStatus.tone === "error"
+                              ? "text-negative"
+                              : "text-muted-foreground",
+                        )}
+                      >
+                        {pingStatus.text}
+                      </span>
+                    </span>
+                  </button>
+
+                  <div className="flex shrink-0 items-center gap-1">
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={busy}
+                      data-testid={`sync-proxy-edit-${profile.id}`}
+                      aria-label={`编辑代理 ${profile.name}`}
+                      onClick={() => {
+                        setEditingProfile(profile);
+                        setProxyDialogOpen(true);
+                      }}
+                    >
+                      <Info className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </Button>
+                    <Button
+                      type="button"
+                      size="icon-xs"
+                      variant="ghost"
+                      disabled={busy}
+                      data-testid={`sync-proxy-delete-${profile.id}`}
+                      aria-label={`删除代理 ${profile.name}`}
+                      onClick={() => void handleDeleteProfile(profile)}
+                    >
+                      <Trash2 className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    </Button>
+                  </div>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </div>
+
+      {/* 连通性与延迟探测 */}
+      <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <label htmlFor={probeUrlInputId} className="sr-only">
+            代理连通性测试目标地址
+          </label>
+          <Input
+            id={probeUrlInputId}
+            type="url"
+            value={probeUrlDraft}
+            placeholder={
+              serverUrl
+                ? `测试目标（默认 ${serverUrl}）`
+                : "输入目标 URL（例如 http://192.168.1.10:8787 或 https://sync.example.com）"
+            }
+            data-testid="sync-proxy-probe-input"
+            className="h-8 min-w-0 flex-1 font-mono text-xs max-md:text-base"
+            onChange={(e) => setProbeUrlDraft(e.target.value)}
+          />
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={testing || loading}
+            aria-busy={testing}
+            data-testid="sync-proxy-test-btn"
+            onClick={() => void handleTestConnection()}
+          >
+            <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            {testing ? "正在测试…" : "测试连通性"}
+          </Button>
+        </div>
+
+        {probeResult && probeMeta && (
+          <div
+            role="status"
+            aria-live="polite"
+            data-testid="sync-proxy-test-result"
+            className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/30 px-3 py-2 text-xs"
+          >
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className="ys-proxy-dot shrink-0"
+                data-state={probeMeta.dotState}
+                aria-hidden="true"
+              />
+              <span
+                data-testid="sync-proxy-route-badge"
+                className={cn(
+                  "inline-flex h-6 items-center rounded-full border px-2 text-xs font-medium",
+                  probeMeta.badgeClassName,
+                )}
+              >
+                {probeMeta.label}
+              </span>
+              {probeResult.target_host && (
+                <span className="num font-mono text-foreground">{probeResult.target_host}</span>
+              )}
+              {probeResult.proxy_summary && (
+                <span className="num font-mono text-muted-foreground">
+                  经 {probeResult.proxy_summary}
+                </span>
+              )}
+            </div>
+            <div className="num flex flex-wrap items-center gap-2 text-muted-foreground">
+              <span>{probeResult.latency_ms}ms</span>
+              {probeResult.status_code ? <span>HTTP {probeResult.status_code}</span> : null}
+              {!probeResult.ok && probeResult.error && (
+                <span className="text-negative">{probeResult.error}</span>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* 可折叠：高级分流规则 */}
+      <div className="mt-3 border-t border-border pt-3">
+        <button
+          type="button"
+          aria-expanded={lanRulesOpen}
+          data-testid="sync-proxy-lan-toggle"
+          onClick={() => setLanRulesOpen((v) => !v)}
+          className="flex min-h-8 w-full items-center justify-between gap-2 rounded-md px-1 text-left text-xs font-medium text-foreground transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+        >
+          <span className="flex flex-wrap items-center gap-2">
+            <span>高级分流规则</span>
+            <span className="rounded-full border border-border bg-muted/60 px-2 py-0.5 text-xs font-normal text-muted-foreground">
+              {bypassLan ? "自动绕过内网" : "所有地址走代理"} · {bypassHosts.length} 条自定义
+            </span>
+          </span>
+          <ChevronDown
+            className={cn("size-4 shrink-0 text-muted-foreground transition-transform duration-150", lanRulesOpen && "rotate-180")}
+            strokeWidth={1.75}
+            aria-hidden="true"
+          />
+        </button>
+
+        {lanRulesOpen && (
+          <div
+            data-testid="sync-proxy-lan-panel"
+            className="mt-2.5 flex flex-col gap-3 rounded-lg border border-border bg-muted/25 p-3"
+          >
+            <div className="flex items-start justify-between gap-3">
+              <label htmlFor={bypassLanSwitchId} className="flex min-w-0 flex-1 flex-col gap-0.5 text-xs">
+                <span className="font-medium text-foreground">自动绕过局域网与内网地址</span>
+                <span className="text-muted-foreground">
+                  localhost、*.local、192.168.0.0/16、10.0.0.0/8、172.16.0.0/12 与 Tailscale (100.64.0.0/10) 直接连接
+                </span>
+              </label>
+              <Switch
+                id={bypassLanSwitchId}
+                size="sm"
+                checked={bypassLan}
+                disabled={busy}
+                data-testid="sync-proxy-bypass-lan-switch"
+                onCheckedChange={(checked) =>
+                  void applySettings(
+                    { bypass_private_lan: checked },
+                    checked ? "已开启局域网与内网自动直连绕过" : "已关闭局域网自动直连绕过",
+                  )
+                }
+              />
+            </div>
+
+            <div className="flex flex-col gap-2 border-t border-border pt-2.5">
+              <label htmlFor={bypassInputId} className="text-xs font-medium text-foreground">
+                自定义直连域名 / CIDR 列表（bypass_hosts）
+              </label>
+              <div className="flex flex-wrap items-center gap-2">
+                <Input
+                  id={bypassInputId}
+                  type="text"
+                  value={bypassDraft}
+                  placeholder="例如 *.corp.internal 或 192.168.88.0/24"
+                  data-testid="sync-proxy-bypass-input"
+                  className="h-8 min-w-0 flex-1 font-mono text-xs max-md:text-base"
+                  onChange={(e) => setBypassDraft(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      void handleAddBypassHost(bypassDraft);
+                    }
+                  }}
+                />
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={busy || !bypassDraft.trim()}
+                  data-testid="sync-proxy-bypass-add-btn"
+                  onClick={() => void handleAddBypassHost(bypassDraft)}
+                >
+                  添加规则
+                </Button>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {DEFAULT_BYPASS_HOST_PRESETS.filter((preset) => !bypassHosts.includes(preset)).map((preset) => (
+                  <Button
+                    key={preset}
+                    type="button"
+                    size="xs"
+                    variant="ghost"
+                    disabled={busy}
+                    onClick={() => void handleAddBypassHost(preset)}
+                    className="font-mono"
+                  >
+                    + {preset}
+                  </Button>
+                ))}
+              </div>
+
+              {bypassHosts.length > 0 && (
+                <ul className="flex flex-wrap gap-1.5" data-testid="sync-proxy-bypass-list">
+                  {bypassHosts.map((rule) => (
+                    <li
+                      key={rule}
+                      className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2.5 py-0.5 font-mono text-xs text-foreground"
+                    >
+                      <span>{rule}</span>
+                      <Button
+                        type="button"
+                        size="icon-xs"
+                        variant="ghost"
+                        disabled={busy}
+                        aria-label={`移除直连规则 ${rule}`}
+                        data-testid={`sync-proxy-bypass-remove-${rule}`}
+                        onClick={() => void handleRemoveBypassHost(rule)}
+                      >
+                        <X className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </div>
+          </div>
+        )}
+      </div>
+
+      <SyncProxyDialog
+        open={proxyDialogOpen}
+        editingProfile={editingProfile}
+        activeProfileId={config?.active_profile_id ?? ""}
+        onClose={() => {
+          setProxyDialogOpen(false);
+          setEditingProfile(null);
+        }}
+        onSaved={(nextConfig, message) => {
+          setConfig(nextConfig);
+          setProbeResult(null);
+          emitProxyChanged(nextConfig);
+          void probeProfiles(nextConfig);
+          onAnnounce?.(message);
+        }}
+      />
+    </div>
+  );
+}
+
 export interface SyncSectionProps {
   asOf: string;
+  openProxySignal?: number;
   onAnnounce?: (message: string) => void;
 }
 
@@ -398,7 +1305,7 @@ function formatSyncTimestamp(iso: string | null): string {
  * - 已登录：发丝线键值对展示邮箱、设备名、最后同步时间、令牌托管方式与登出 / 检查状态操作
  * - 断网降级：切换为本地只读同步提示并引导重新登录，绝不阻塞本机 SQLite 记账
  */
-export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
+export function SyncSection({ asOf, openProxySignal, onAnnounce }: SyncSectionProps) {
   const {
     session,
     serverBaseUrl,
@@ -920,6 +1827,12 @@ export function SyncSection({ asOf, onAnnounce }: SyncSectionProps) {
           setInlineFeedback({ tone: "positive", text: msg });
           announce(msg);
         }}
+        onAnnounce={announce}
+      />
+
+      <SyncProxyPanel
+        serverUrl={serverUrl}
+        openProxySignal={openProxySignal}
         onAnnounce={announce}
       />
 

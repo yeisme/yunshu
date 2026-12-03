@@ -452,7 +452,7 @@ export function PlanningBaselineDialog({
                   aria-invalid={Boolean(fieldErrors.income)}
                   aria-describedby={fieldErrors.income ? incomeErrId : undefined}
                   data-testid="planning-baseline-income-input"
-                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.income && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right md:text-sm max-md:text-base", fieldErrors.income && "border-negative")}
                   onChange={(e) => {
                     setIncomeInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -520,7 +520,7 @@ export function PlanningBaselineDialog({
                   aria-invalid={Boolean(fieldErrors.expense)}
                   aria-describedby={fieldErrors.expense ? expenseErrId : undefined}
                   data-testid="planning-baseline-expense-input"
-                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.expense && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right md:text-sm max-md:text-base", fieldErrors.expense && "border-negative")}
                   onChange={(e) => {
                     setExpenseInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -553,7 +553,7 @@ export function PlanningBaselineDialog({
                   aria-invalid={Boolean(fieldErrors.debtService)}
                   aria-describedby={fieldErrors.debtService ? debtErrId : undefined}
                   data-testid="planning-baseline-debt-input"
-                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.debtService && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right md:text-sm max-md:text-base", fieldErrors.debtService && "border-negative")}
                   onChange={(e) => {
                     setDebtInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -584,7 +584,7 @@ export function PlanningBaselineDialog({
                 disabled={busy || loadingBaseline}
                 placeholder="例如：税后固定薪资 + 房租与日常开支预算"
                 data-testid="planning-baseline-note-input"
-                className="h-9 max-sm:h-11 text-sm"
+                className="h-9 max-sm:h-11 md:text-sm max-md:text-base"
                 onChange={(e) => {
                   setNote(e.target.value);
                   resetIdempotency();

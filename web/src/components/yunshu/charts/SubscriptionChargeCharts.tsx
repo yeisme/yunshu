@@ -41,6 +41,7 @@ export function SubscriptionChargeCharts({ sub, asOf, chargeLabel }: { sub: Subs
   const theme = useAccessibleChartTheme();
   const trendTooltip = useChartTooltipInteraction();
   const cumulativeTooltip = useChartTooltipInteraction();
+  const [activeCharge, setActiveCharge] = useState<ChargePoint | null>(null);
   const { from, trend, cumulative, confirmedTotal, confirmedCount } = useMemo(() => subscriptionChargeHistory(sub, asOf), [sub, asOf]);
   const { currency } = sub;
   const unit = currency === "CNY" ? "元" : currency;
@@ -75,15 +76,27 @@ export function SubscriptionChargeCharts({ sub, asOf, chargeLabel }: { sub: Subs
         ) : (
           <>
             <ChartContainer config={{}} className={chartClass} style={{ height: 156 }} {...trendTooltip.events}>
-              <BarChart data={trend} margin={chartMargin} title="扣费金额趋势，按扣费顺序">
+              <BarChart
+                data={trend}
+                margin={chartMargin}
+                title="扣费金额趋势，按扣费顺序"
+                onMouseMove={(state) => {
+                  const rawIdx = (state as { activeTooltipIndex?: unknown } | undefined)?.activeTooltipIndex;
+                  const idx = typeof rawIdx === "number" ? rawIdx : Number(rawIdx);
+                  if (Number.isInteger(idx) && idx >= 0 && idx < trend.length) {
+                    setActiveCharge(trend[idx] ?? null);
+                  }
+                }}
+                onMouseLeave={() => setActiveCharge(null)}
+              >
                 <CartesianGrid vertical={false} stroke={theme.grid} />
-                <XAxis {...axis} dataKey="entry_id" height={25} tickMargin={7} minTickGap={16} interval="preserveStartEnd"
+                <XAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} dataKey="entry_id" height={25} tickMargin={7} minTickGap={16} interval="preserveStartEnd"
                   tickFormatter={(id: string) => mmdd(dates.get(id) ?? "")} />
-                <YAxis {...axis} width={57} tickCount={4} allowDecimals={false} tickFormatter={tickMoney} />
+                <YAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} width={57} tickCount={4} allowDecimals={false} tickFormatter={tickMoney} />
                 <ChartTooltip cursor={trendTooltip.enabled && { fill: "var(--muted)" }} content={({ active, payload }) => {
                   const point = trendTooltip.enabled && active ? payload?.[0]?.payload as ChargePoint | undefined : undefined;
                   return point && (
-                    <div className="rounded-md border border-border bg-popover px-2.5 py-2 text-xs shadow-sm">
+                    <div className="rounded-md border border-border bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-sm">
                       <p className="num">{point.date} · {chargeStatus(point)}</p>
                       <p className="num font-semibold">{money(point.amount_minor, currency)}</p>
                       {point.change && <p className="num mt-1">{changeText(point.change, currency)}</p>}
@@ -120,7 +133,15 @@ export function SubscriptionChargeCharts({ sub, asOf, chargeLabel }: { sub: Subs
                 <li className="flex items-center gap-1"><span className="text-positive" aria-hidden="true">▼</span>降价</li>
               )}
             </ul>
-            <p className="mt-1 text-xs text-muted-foreground">按扣费顺序排列，无记录日期不补值。</p>
+            <div role="status" aria-live="polite" className="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+              <span>{activeCharge ? `${activeCharge.date} · ${chargeStatus(activeCharge)}` : "按扣费顺序排列，无记录日期不补值。"}</span>
+              {activeCharge && (
+                <span className="num font-medium text-foreground">
+                  {money(activeCharge.amount_minor, currency)}
+                  {activeCharge.change ? `（${changeText(activeCharge.change, currency)}）` : ""}
+                </span>
+              )}
+            </div>
           </>
         )}
       </figure>
@@ -142,17 +163,17 @@ export function SubscriptionChargeCharts({ sub, asOf, chargeLabel }: { sub: Subs
           <ChartContainer config={{}} className={chartClass} style={{ height: 118 }} {...cumulativeTooltip.events}>
             <LineChart data={elapsed} margin={chartMargin} title="累计已确认扣费，按实际日期">
               <CartesianGrid vertical={false} stroke={theme.grid} />
-              <XAxis {...axis} dataKey="day" type="number" scale="linear" domain={["dataMin", "dataMax"]}
+              <XAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} dataKey="day" type="number" scale="linear" domain={["dataMin", "dataMax"]}
                 ticks={elapsed.map((point) => point.day)} height={24} tickMargin={6} minTickGap={14} interval="preserveStartEnd"
                 tickFormatter={(day: number) => {
                   const date = addDays(firstConfirmed, day);
                   return (elapsed.at(-1)?.day ?? 0) >= 365 ? date.slice(2) : mmdd(date);
                 }} />
-              <YAxis {...axis} width={57} tickCount={3} allowDecimals={false} tickFormatter={tickMoney} />
+              <YAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} width={57} tickCount={3} allowDecimals={false} tickFormatter={tickMoney} />
               <ChartTooltip cursor={cumulativeTooltip.enabled} content={({ active, payload }) => {
                 const point = cumulativeTooltip.enabled && active ? payload?.[0]?.payload as CumulativePoint | undefined : undefined;
                 return point && (
-                  <div className="rounded-md border border-border bg-popover px-2.5 py-2 text-xs shadow-sm">
+                  <div className="rounded-md border border-border bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-sm">
                     <p className="num">截至 {point.date} · 已确认</p>
                     <p className="num font-semibold">{money(point.total_minor, currency)}</p>
                   </div>

@@ -1907,6 +1907,12 @@ export interface ListGoalsQuery {
   limit?: number;
 }
 
+export interface ListPlanningTasksQuery {
+  subject_kind?: string;
+  subject_id?: string;
+  include_archived?: boolean;
+}
+
 export interface ListReimbursementClaimsPayload {
   items: ReimbursementClaimSnapshot[];
   total: number;
@@ -2094,6 +2100,65 @@ export interface PlanningBaseline {
   updated_at: string;
 }
 
+export interface PlanningSubtask {
+  subtask_id: string;
+  task_id: string;
+  title: string;
+  done: boolean;
+  status: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface PlanningSubtaskCreateRequest {
+  title: string;
+}
+
+export interface PlanningTask {
+  task_id: string;
+  subject_kind: string;
+  subject_id: string;
+  title: string;
+  notes: string;
+  due_date: string | null;
+  priority: string;
+  starred: boolean;
+  done: boolean;
+  completed_at: string | null;
+  target_amount_minor: number | null;
+  status: string;
+  sort_order: number;
+  created_at: string;
+  updated_at: string;
+  subtasks: PlanningSubtask[];
+}
+
+export interface PlanningTaskCreateRequest {
+  subject_kind: string;
+  subject_id?: string;
+  title: string;
+  notes?: string;
+  due_date?: string;
+  priority?: string;
+  starred?: boolean;
+  target_amount_minor?: number;
+}
+
+export interface PlanningTaskUpdateRequest {
+  subject_kind?: string;
+  subject_id?: string;
+  title?: string;
+  notes?: string;
+  due_date?: string;
+  clear_due_date?: boolean;
+  priority?: string;
+  starred?: boolean;
+  done?: boolean;
+  target_amount_minor?: number;
+  clear_target?: boolean;
+}
+
 export interface Profile {
   income_minor: number;
   expense_minor: number;
@@ -2120,6 +2185,40 @@ export interface ProfilesState {
   active_profile_id: string;
   profiles: ProfileRecord[];
 }
+
+export interface ProxyConfigView {
+  enabled: boolean;
+  active_profile_id: string;
+  bypass_private_lan: boolean;
+  bypass_hosts: string[];
+  proxy_for_lan_hub: boolean;
+  profiles: ProxyProfileView[];
+  updated_at: string;
+}
+
+export interface ProxyProfileView {
+  id: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username?: string;
+  has_password: boolean;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProxyTestResult {
+  ok: boolean;
+  route_decision: string;
+  target_host: string;
+  proxy_summary?: string;
+  status_code?: number;
+  latency_ms: number;
+  error?: string;
+}
+
+export type ProxyType = string;
 
 export interface PushPullResult {
   pushed_count: number;
@@ -2336,6 +2435,20 @@ export interface ReimbursementWriteResult {
   claim: ReimbursementClaimSnapshot;
 }
 
+export interface RelayRequest {
+  method: string;
+  url: string;
+  body?: string;
+  bearer_token?: string;
+}
+
+export interface RelayResponse {
+  status_code: number;
+  content_type?: string;
+  retry_after?: string;
+  body: string;
+}
+
 export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
@@ -2379,6 +2492,18 @@ export interface SavePlanningBaselineRequest {
   monthly_debt_service_minor: number | null;
   currency?: string;
   note?: string;
+}
+
+export interface SaveProxyProfileRequest {
+  id?: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  username?: string;
+  password?: string;
+  clear_password?: boolean;
+  set_active?: boolean;
 }
 
 export interface SetAgentKeyEnabledRequest {
@@ -2605,6 +2730,12 @@ export interface SubscriptionWriteResult {
   subscription: SubscriptionSnapshot;
 }
 
+export interface TestProxyRequest {
+  profile_id?: string;
+  target_url?: string;
+  for_lan_hub?: boolean;
+}
+
 export interface Threshold {
   green_below: number | null;
   red_from: number | null;
@@ -2644,6 +2775,14 @@ export interface UpdateAgentPolicyRequest {
   require_mcp_key: boolean;
   require_cli_key: boolean;
   kill_switch: boolean;
+}
+
+export interface UpdateProxySettingsRequest {
+  enabled: boolean;
+  active_profile_id: string;
+  bypass_private_lan: boolean;
+  bypass_hosts: string[];
+  proxy_for_lan_hub: boolean;
 }
 
 export interface UpdateVentureInput {
@@ -3358,6 +3497,18 @@ export const AnnualReview = {
   exportPNG: bind<[number, string], AnnualReviewPNGExport>("AnnualReview.ExportPNG", (year: number, theme: string) => [year, theme]),
 } as const;
 
+/** Tasks exposes cross-module planning tasks and subtasks for timeline progress tracking. */
+export const Tasks = {
+  addSubtask: bind<[string, PlanningSubtaskCreateRequest], PlanningSubtask>("Tasks.AddSubtask", (taskID: string, req: PlanningSubtaskCreateRequest) => [taskID, req]),
+  archiveSubtask: bind<[string, string], void>("Tasks.ArchiveSubtask", (taskID: string, subtaskID: string) => [taskID, subtaskID]),
+  archiveTask: bind<[string], void>("Tasks.ArchiveTask", (taskID: string) => [taskID]),
+  clearCompletedTasks: bind<[string, string], number>("Tasks.ClearCompletedTasks", (subjectKind: string, subjectID: string) => [subjectKind, subjectID]),
+  createTask: bind<[PlanningTaskCreateRequest], PlanningTask>("Tasks.CreateTask", (req: PlanningTaskCreateRequest) => [req]),
+  listTasks: bind<[ListPlanningTasksQuery], PlanningTask[]>("Tasks.ListTasks", (q: ListPlanningTasksQuery) => [q]),
+  toggleSubtask: bind<[string, string], PlanningSubtask>("Tasks.ToggleSubtask", (taskID: string, subtaskID: string) => [taskID, subtaskID]),
+  updateTask: bind<[string, PlanningTaskUpdateRequest], PlanningTask>("Tasks.UpdateTask", (taskID: string, req: PlanningTaskUpdateRequest) => [taskID, req]),
+} as const;
+
 export const LedgerEnvelope = {
   categoryBreakdown: bind<[], EnvelopeCategoryShare>("LedgerEnvelope.CategoryBreakdown", () => []),
   compare: bind<[], EnvelopeComparison>("LedgerEnvelope.Compare", () => []),
@@ -3527,6 +3678,25 @@ export const SyncHub = {
   stop: bind<[], HubStatus>("SyncHub.Stop", () => []),
   /** TestConnection probes a target Sync Hub URL's /healthz endpoint and reports reachability and latency. */
   testConnection: bind<[string], HubHealthProbe>("SyncHub.TestConnection", (hubURL: string) => [hubURL]),
+} as const;
+
+/**
+ * SyncProxy exposes native proxy profile management, LAN bypass rules, connectivity probing,
+ * and allowlisted auth/sync-state relay requests over the configured proxy transport.
+ */
+export const SyncProxy = {
+  /** Config returns the sanitized native proxy configuration without plaintext passwords. */
+  config: bind<[], ProxyConfigView>("SyncProxy.Config", () => []),
+  /** DeleteProfile removes a saved proxy profile by ID and updates any active transport. */
+  deleteProfile: bind<[string], ProxyConfigView>("SyncProxy.DeleteProfile", (id: string) => [id]),
+  /** RelayAuthRequest executes an allowlisted GET/POST auth or sync-state HTTP request over the configured proxy transport. */
+  relayAuthRequest: bind<[RelayRequest], RelayResponse>("SyncProxy.RelayAuthRequest", (req: RelayRequest) => [req]),
+  /** SaveProfile creates or updates a proxy profile, persisting it atomically without leaking credentials. */
+  saveProfile: bind<[SaveProxyProfileRequest], ProxyConfigView>("SyncProxy.SaveProfile", (req: SaveProxyProfileRequest) => [req]),
+  /** TestConnection probes target reachability and reports route decision ("direct_bypass" | "proxy" | "direct") and latency. */
+  testConnection: bind<[TestProxyRequest], ProxyTestResult>("SyncProxy.TestConnection", (req: TestProxyRequest) => [req]),
+  /** UpdateSettings validates and persists global proxy routing settings and active profile selection. */
+  updateSettings: bind<[UpdateProxySettingsRequest], ProxyConfigView>("SyncProxy.UpdateSettings", (req: UpdateProxySettingsRequest) => [req]),
 } as const;
 
 /**

@@ -213,7 +213,9 @@ func (c *svgCanvas) horizontalBarRow(x, y, w float64, label, rightText string, r
 	if ratio > 1 {
 		ratio = 1
 	}
-	c.text(x, y+14, truncateRunes(label, 24), 13.5, "600", c.p.Ink, "start", false)
+	rightW := estimateTextWidth(rightText, 13)
+	availLabelW := w - rightW - 16.0
+	c.text(x, y+14, truncateToWidth(label, availLabelW, 13.5), 13.5, "600", c.p.Ink, "start", false)
 	c.text(x+w, y+14, rightText, 13, "600", c.p.InkSecondary, "end", true)
 	trackY := y + 24
 	c.rect(x, trackY, w, 10, 5, c.p.Track, "", 0)
@@ -288,6 +290,38 @@ func truncateRunes(s string, maxRunes int) string {
 		return "…"
 	}
 	return string(runes[:maxRunes-1]) + "…"
+}
+
+// truncateToWidth trims s on rune boundaries so its estimated rendered width at fontSize fits within maxWidthPx.
+func truncateToWidth(s string, maxWidthPx, fontSize float64) string {
+	if maxWidthPx <= 0 || fontSize <= 0 {
+		return ""
+	}
+	if estimateTextWidth(s, fontSize) <= maxWidthPx {
+		return s
+	}
+	ellW := estimateTextWidth("…", fontSize)
+	if maxWidthPx <= ellW {
+		return "…"
+	}
+	limit := maxWidthPx - ellW
+	var used float64
+	var out []rune
+	for _, r := range s {
+		cw := fontSize * 0.62
+		if r > 0x7F {
+			cw = fontSize * 1.02
+		}
+		if used+cw > limit {
+			break
+		}
+		used += cw
+		out = append(out, r)
+	}
+	if len(out) == 0 {
+		return "…"
+	}
+	return string(out) + "…"
 }
 
 func currencySymbol(currency string) string {

@@ -62,8 +62,24 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.budget.list | 无 | items、total（含停用预算，limit_minor 为人民币分） | R |
 | yunshu.budget.status | month（可选，YYYY-MM，默认本月） | month、overall、categories、exceeded_count、warning_count、days_in_month、days_elapsed、days_remaining、estimated_fx_count | R |
 | yunshu.annual.review | year（可选，1 至 9999 的整数，默认本年） | year、as_of、total_income_minor、total_expense_minor、net_savings_minor、savings_rate_bp、net_worth_minor、active_months、estimated_fx_count、monthly_series、top_categories、top_merchants、achieved_goals、ventures、markdown | R |
+| yunshu.tasks.list | subject_kind、subject_id、include_done、status | items、total | R |
+| yunshu.tasks.create | title、subject_kind、subject_id、notes、due_date、priority、starred、target_amount_minor | task_id、subject_kind、subject_id、title、notes、due_date、priority、starred、done、target_amount_minor、status、subtasks | D |
+| yunshu.tasks.update | task_id、title、notes、due_date、clear_due_date、priority、starred、done、target_amount_minor、clear_target、subject_kind、subject_id | task_id、subject_kind、subject_id、title、notes、due_date、priority、starred、done、target_amount_minor、status、subtasks | D |
+| yunshu.tasks.relink | task_id、subject_kind、subject_id | task_id、subject_kind、subject_id、title、notes、due_date、priority、starred、done、target_amount_minor、status、subtasks | D |
+| yunshu.tasks.archive | task_id | task_id、status、subtasks | D |
+| yunshu.tasks.clear_completed | subject_kind、subject_id | archived_count | D |
+| yunshu.tasks.subtask_add | task_id、title | task_id、subtasks | D |
+| yunshu.tasks.subtask_toggle | task_id、subtask_id | task_id、subtasks | D |
+| yunshu.tasks.subtask_archive | task_id、subtask_id | task_id、subtasks | D |
+| yunshu.proxy.status | 无 | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub、profiles | R |
+| yunshu.proxy.save | id、name、type、host、port、username、password、clear_password、activate | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub、profiles | D |
+| yunshu.proxy.delete | profile_id | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub、profiles | D |
+| yunshu.proxy.settings | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub、profiles | D |
+| yunshu.proxy.test | profile_id、type、host、port、username、password、target_url、for_lan_hub | ok、route_decision、target_host、proxy_summary、status_code、latency_ms、error | D |
 
 预算与年鉴按 Asia/Shanghai 取当前月或年，读取完整账本。限定账户的会话不能调用这三个工具。MCP 将自定义分类、商户、目标、事业名称以及含目标名称的 Markdown 标记为 untrusted_text。allow_sensitive=false 时商户名统一显示为 [redacted]，仍保留各排名的金额和笔数。
+
+规划任务与子任务（`yunshu.tasks.*`）将任务标题 `title`、备注 `notes` 及子任务标题 `subtasks[].title` 标记为 `untrusted_text`。本机网络代理工具（`yunshu.proxy.*`）读写本机 `sync_proxy.json`（0600 权限，非账本 SQLite），限定账户会话（`AccountIDs` 非空）禁止调用；所有响应仅返回 `has_password` 布尔值，绝不返回明文密码，错误信息经 `SanitizeError` 脱敏，并将代理 `name`、`host`、`username` 与 `bypass_hosts` 标记为 `untrusted_text`。`yunshu.proxy.test` 因发起出站探测而固定为 `D` 级并禁用 HTTP 重定向（防 SSRF），只读 `R` 令牌不可触发出站请求。
 
 render.views 列出 10 个视图。budget_health 按月渲染预算进度，annual_review 的 period 接受 YYYY 或 YYYY-MM。
 
@@ -86,6 +102,8 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - profile list|create --name <name> [--icon <icon>]|switch <profile-id>
 - budget list|set --scope overall|category [--category <id>] [--month default|YYYY-MM] --limit-minor <int64> [--warn-pct 80]|status [--month YYYY-MM]|copy --from YYYY-MM --to YYYY-MM [--overwrite]
 - annual review [--year YYYY] [--format json|markdown]
+- tasks list|create|update|relink|archive|clear-completed|subtask <add|toggle|archive>
+- proxy status|save|delete|enable|disable|use|bypass|test
 - render list|<view> [--period YYYY-MM] [--months 6] [--format png|svg] [--theme light|dark] [--width 1080] [--out <path>] [--redact]
 - fx list [--base <currency>] [--quote <currency>]、record --base <currency> --quote <currency> --rate-num <n> --rate-den <n> --rate-ref <ref> [--rate-timestamp <rfc3339>] [--stale-after <sec>] [--dry-run] [--yes]
 - settlement list|pending、claim [<claim-id> | --title <title>]、draft --claim-id <id> --entry-id <id> --settled-minor <minor> --dry-run、confirm <draft-id> --confirm <token>
@@ -103,6 +121,8 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - version
 
 profile create、profile switch、budget set 直接保存。CLI 与桌面端共享同一份账本清单。新建账本后，使用 profile switch 选中它。后续 CLI 账本命令使用选中的数据库，显式 --db 或 YUNSHU_DB 优先。backup restore 仍需指定 --db。MCP 会话绑定启动时打开的数据库，可用 --db 指定账本。
+
+`proxy` 为机器级配置命令（`sync_proxy.json`），不绑定也不打开任何账本数据库（`usesActiveProfile=false`）；配置目录按 `--proxy-dir <dir>` > `YUNSHU_SYNC_HUB_DIR` > 用户配置目录下的 `Yunshu` 顺序解析。所有输出仅返回 `has_password` 掩码，错误信息经过凭据脱敏。
 
 budget set 的月默认值为 default（每月通用），warn-pct 默认为 80。annual review 默认输出 Markdown，--format json 或 --json 输出报告 Envelope。--format markdown 与 --json 一起使用时，正文位于 data.markdown。
 

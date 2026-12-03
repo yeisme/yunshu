@@ -241,6 +241,26 @@ export default function ShockRunwayPage() {
     }
   };
 
+  useEffect(() => {
+    const onOpenShockPreset = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ preset?: ShockPreset }> | undefined)?.detail;
+      const preset: ShockPreset =
+        detail?.preset === "severe" || detail?.preset === "zero" ? detail.preset : "stop6";
+      applyPreset(preset);
+      const reduced =
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      window.requestAnimationFrame(() => {
+        document.getElementById("shock-controls")?.scrollIntoView({
+          behavior: reduced ? "auto" : "smooth",
+          block: "start",
+        });
+      });
+    };
+    window.addEventListener("yunshu:open-shock-preset", onOpenShockPreset);
+    return () => window.removeEventListener("yunshu:open-shock-preset", onOpenShockPreset);
+  }, []);
+
   return (
     <ShockRunwayView
       env={env}

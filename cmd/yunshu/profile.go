@@ -17,7 +17,7 @@ import (
 
 func usesActiveProfile(command []string) bool {
 	switch command[0] {
-	case "profile", "version", "-h", "backups", "verify", "restore":
+	case "profile", "proxy", "version", "-h", "backups", "verify", "restore":
 		return false
 	case "backup":
 		// Backup restore must always receive its database target explicitly.

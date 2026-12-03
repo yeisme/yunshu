@@ -548,7 +548,7 @@ export function SubscriptionFormDialog({
                   aria-invalid={Boolean(fieldErrors.merchantName)}
                   aria-describedby={fieldErrors.merchantName ? merchantErrId : undefined}
                   data-testid="sub-merchant-input"
-                  className={cn("h-9 text-sm max-sm:h-11", fieldErrors.merchantName && "border-negative")}
+                  className={cn("h-9 text-sm max-md:text-base max-sm:h-11", fieldErrors.merchantName && "border-negative")}
                   onChange={(e) => {
                     setMerchantName(e.target.value);
                     resetIdempotency();
@@ -574,7 +574,7 @@ export function SubscriptionFormDialog({
                   disabled={busy}
                   placeholder="例如：200GB 家庭、标准版"
                   data-testid="sub-plan-input"
-                  className="h-9 text-sm max-sm:h-11"
+                  className="h-9 text-sm max-md:text-base max-sm:h-11"
                   onChange={(e) => {
                     setPlanName(e.target.value);
                     resetIdempotency();
@@ -610,7 +610,7 @@ export function SubscriptionFormDialog({
                   aria-invalid={Boolean(fieldErrors.price)}
                   aria-describedby={fieldErrors.price ? priceErrId : undefined}
                   data-testid="sub-price-input"
-                  className={cn("num h-9 text-right text-sm max-sm:h-11", fieldErrors.price && "border-negative")}
+                  className={cn("num h-9 text-right text-sm max-md:text-base max-sm:h-11", fieldErrors.price && "border-negative")}
                   onChange={(e) => {
                     setPriceInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -661,7 +661,7 @@ export function SubscriptionFormDialog({
             </div>
 
             {/* 计费周期 + 下次扣费日 */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={periodId} className="text-xs font-medium text-foreground">
                   计费周期<span className="text-negative" aria-hidden="true"> *</span>
@@ -702,7 +702,7 @@ export function SubscriptionFormDialog({
                   aria-invalid={Boolean(fieldErrors.nextRenewalAt)}
                   aria-describedby={fieldErrors.nextRenewalAt ? renewalErrId : undefined}
                   data-testid="sub-renewal-input"
-                  className={cn("num h-9 text-sm max-sm:h-11", fieldErrors.nextRenewalAt && "border-negative")}
+                  className={cn("num h-9 text-sm max-md:text-base max-sm:h-11", fieldErrors.nextRenewalAt && "border-negative")}
                   onChange={(e) => {
                     setNextRenewalAt(e.target.value);
                     resetIdempotency();
@@ -720,7 +720,7 @@ export function SubscriptionFormDialog({
             </div>
 
             {/* 扣费账户 + 状态 */}
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-2 gap-3 max-sm:grid-cols-1">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={acctId} className="text-xs font-medium text-foreground">
                   扣费账户（可选）
@@ -789,7 +789,7 @@ export function SubscriptionFormDialog({
                 disabled={busy}
                 placeholder={isEdit ? "例如：续费涨价同步调整金额" : "例如：年付自动续费，60% 归视频创作"}
                 data-testid="sub-reason-input"
-                className="h-9 text-sm max-sm:h-11"
+                className="h-9 text-sm max-md:text-base max-sm:h-11"
                 onChange={(e) => {
                   setReason(e.target.value);
                   resetIdempotency();

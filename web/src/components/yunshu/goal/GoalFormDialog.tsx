@@ -685,7 +685,7 @@ export function GoalFormDialog({
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? nameErrId : undefined}
                 data-testid="goal-name-input"
-                className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.name && "border-negative")}
+                className={cn("h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.name && "border-negative")}
                 onChange={(e) => {
                   setName(e.target.value);
                   resetIdempotency();
@@ -727,7 +727,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.targetAmount)}
                   aria-describedby={fieldErrors.targetAmount ? amtErrId : undefined}
                   data-testid="goal-amount-input"
-                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.targetAmount && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right md:text-sm max-md:text-base", fieldErrors.targetAmount && "border-negative")}
                   onChange={(e) => {
                     setAmountInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -792,7 +792,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.targetDate)}
                   aria-describedby={fieldErrors.targetDate ? targetErrId : undefined}
                   data-testid="goal-target-date-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.targetDate && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.targetDate && "border-negative")}
                   onChange={(e) => {
                     const next = e.target.value;
                     setTargetDate(next);
@@ -829,7 +829,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.fundsNeededBy)}
                   aria-describedby={fieldErrors.fundsNeededBy ? fundsErrId : undefined}
                   data-testid="goal-funds-date-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.fundsNeededBy && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.fundsNeededBy && "border-negative")}
                   onChange={(e) => {
                     setFundsNeededBy(e.target.value);
                     resetIdempotency();
@@ -865,7 +865,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.fundsNeededReason)}
                   aria-describedby={fieldErrors.fundsNeededReason ? fundsReasonErrId : undefined}
                   data-testid="goal-funds-reason-input"
-                  className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.fundsNeededReason && "border-negative")}
+                  className={cn("h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.fundsNeededReason && "border-negative")}
                   onChange={(e) => {
                     setFundsNeededReason(e.target.value);
                     resetIdempotency();
@@ -899,7 +899,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.priorityRank)}
                   aria-describedby={fieldErrors.priorityRank ? rankErrId : undefined}
                   data-testid="goal-priority-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.priorityRank && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.priorityRank && "border-negative")}
                   onChange={(e) => {
                     setPriorityInput(e.target.value);
                     resetIdempotency();
@@ -985,7 +985,7 @@ export function GoalFormDialog({
                 disabled={busy}
                 placeholder={isEdit ? "例如：结合收入变化顺延半年" : "例如：2027 年暑期家庭出行预算"}
                 data-testid="goal-reason-input"
-                className="h-9 max-sm:h-11 text-sm"
+                className="h-9 max-sm:h-11 md:text-sm max-md:text-base"
                 onChange={(e) => {
                   setReason(e.target.value);
                   resetIdempotency();

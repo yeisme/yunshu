@@ -62,6 +62,7 @@ export function CategoryQuadrantScatter({
 
   const [scaleChoice, setScaleChoice] = useState<ScatterScaleMode | null>(null);
   const [excludeTop, setExcludeTop] = useState(false);
+  const [kbFocused, setKbFocused] = useState(false);
 
   const topAvgPoint = useMemo(() => {
     if (allPoints.length < 4) return null;
@@ -208,10 +209,18 @@ export function CategoryQuadrantScatter({
     return t.categories[resolveCategoryColorIndex(p.categoryId, p.iconKey)] ?? t.accentSafe;
   };
 
+  const kbPoint = kbFocused ? points[drill.activeIndex] ?? null : null;
+
   return (
     <div
       ref={wrapRef}
       {...drill.containerProps}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) setKbFocused(true);
+      }}
+      onBlur={(e) => {
+        if (e.target === e.currentTarget) setKbFocused(false);
+      }}
       data-chart-interactive="true"
       data-testid="category-quadrant-scatter"
       className="flex flex-col gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -235,7 +244,7 @@ export function CategoryQuadrantScatter({
               data-testid="scatter-exclude-top"
               onClick={() => setExcludeTop((v) => !v)}
               className={cn(
-                "min-h-6 rounded-md border px-2 text-[11px] transition-colors max-md:min-h-9 max-md:px-2.5",
+                "min-h-6 rounded-md border px-2 text-[11px] transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
                 toggleChipClass(excludeTop),
               )}
             >
@@ -259,6 +268,18 @@ export function CategoryQuadrantScatter({
           </ToggleGroup>
         </div>
       </div>
+
+      {kbPoint && (
+        <div
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs"
+        >
+          <span className="num font-medium text-foreground">
+            {kbPoint.name}（{kbPoint.quadrantLabel}）：{kbPoint.entryCount} 笔 · 均 {money(kbPoint.avgTicketMinor, suite.currency)}
+          </span>
+          <span className="text-[11px] text-muted-foreground">左右键切换，回车查分类</span>
+        </div>
+      )}
 
       {/* 象限语义微标（4 角结构一目了然） */}
       <div className="relative">
@@ -374,7 +395,10 @@ export function CategoryQuadrantScatter({
             key={p.categoryId}
             type="button"
             onClick={() => onSelectCategory(p.categoryId)}
-            className="inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60 max-md:min-h-9 max-md:px-2.5"
+            className={cn(
+              "inline-flex min-h-7 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-[11px] text-foreground transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:px-2.5",
+              kbPoint?.categoryId === p.categoryId && "border-primary/50 bg-info-bg text-info-text",
+            )}
             aria-label={`${p.name}，${p.quadrantLabel}，点击查看明细`}
           >
             <span className="size-2 shrink-0 rounded-full" style={{ backgroundColor: resolveCategoryTokens(p.categoryId, p.iconKey).color }} aria-hidden="true" />

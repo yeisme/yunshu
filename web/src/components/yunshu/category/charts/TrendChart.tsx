@@ -144,6 +144,7 @@ export function CategoryMonthlyTrendChart({
   );
   const [hoveredCompareId, setHoveredCompareId] = useState<string | null>(null);
   const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
+  const [kbFocused, setKbFocused] = useState(false);
 
   const coveredMonths = useMemo(() => months.filter((m) => m.covered && (m.totalMinor ?? 0) > 0), [months]);
 
@@ -308,14 +309,33 @@ export function CategoryMonthlyTrendChart({
         }
     : null;
 
+  const kbMonth = kbFocused ? months[drill.activeIndex] ?? null : null;
+
   return (
     <div
       ref={wrapRef}
       {...drill.containerProps}
+      onFocus={(e) => {
+        if (e.target === e.currentTarget) setKbFocused(true);
+      }}
+      onBlur={(e) => {
+        if (e.target === e.currentTarget) setKbFocused(false);
+      }}
       data-chart-interactive="true"
       data-testid="category-monthly-trend"
       className="flex flex-col gap-2.5 rounded-md focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
     >
+      {kbMonth && (
+        <div
+          aria-live="polite"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-md border border-border bg-muted/40 px-2.5 py-1.5 text-xs"
+        >
+          <span className="num font-medium text-foreground">
+            {kbMonth.month}：{kbMonth.covered ? money(kbMonth.totalMinor, suite.currency) : "来源未覆盖（缺口）"}
+          </span>
+          <span className="text-[11px] text-muted-foreground">左右键切换月份，回车查构成</span>
+        </div>
+      )}
       <ChartUnitBar
         unit={mode === "share" ? "占比 %" : "元"}
         right={
@@ -647,7 +667,7 @@ function TrendCompareChips({
               onBlur={() => onHover?.(null)}
               onClick={() => onToggle(cid)}
               className={cn(
-                "inline-flex h-8 items-center gap-1.5 rounded-md border pr-2.5 pl-1.5 text-xs transition-all max-md:h-9 max-md:pr-2.5 max-md:pl-1.5",
+                "inline-flex h-8 items-center gap-1.5 rounded-md border pr-2.5 pl-1.5 text-xs transition-all focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9 max-md:pr-2.5 max-md:pl-1.5",
                 toggleChipClass(active),
                 dimmed && "opacity-50",
               )}
@@ -665,7 +685,7 @@ function TrendCompareChips({
           data-testid="trend-compare-exclude-top"
           onClick={onToggleExcludeTopOne}
           className={cn(
-            "h-8 shrink-0 rounded-md border px-2.5 text-xs transition-colors max-md:h-9",
+            "h-8 shrink-0 rounded-md border px-2.5 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:min-h-9",
             toggleChipClass(excludingTopOne),
           )}
         >

@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -19,7 +21,7 @@ import (
 
 const (
 	serverName    = "yunshu-mcp"
-	serverVersion = "1.1.0"
+	serverVersion = "1.2.0"
 
 	// Latest MCP protocol version advertised by this server.
 	latestProtocolVersion = "2025-06-18"
@@ -194,7 +196,8 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 	}
 
 	// These reports contain whole-ledger data and cannot filter by account.
-	if len(p.ResourceScope.AccountIDs) > 0 && (name == toolBudgetList || name == toolBudgetStatus || name == toolAnnualReview) {
+	// Machine-scoped proxy settings also do not belong to a single ledger account.
+	if len(p.ResourceScope.AccountIDs) > 0 && (name == toolBudgetList || name == toolBudgetStatus || name == toolAnnualReview || strings.HasPrefix(name, "yunshu.proxy.")) {
 		return false, "此工具需要完整账本的访问权限"
 	}
 
@@ -217,6 +220,7 @@ type Server struct {
 	store              *store.Store
 	dbPath             string
 	backupDir          string
+	proxyDir           string
 	backupMu           sync.Mutex
 	backupIdempotency  map[string]backupCreateResult
 	archiveIdempotency map[string]archiveExportResult
@@ -233,6 +237,7 @@ type ServerOptions struct {
 	Store     *store.Store
 	DBPath    string
 	BackupDir string
+	ProxyDir  string
 }
 
 // NewServer constructs an MCP Server reusing an *app.App instance.
@@ -266,6 +271,7 @@ func NewServerWithOptions(a *app.App, policy Policy, clock func() time.Time, opt
 		store:              opts.Store,
 		dbPath:             opts.DBPath,
 		backupDir:          opts.BackupDir,
+		proxyDir:           opts.ProxyDir,
 		backupIdempotency:  map[string]backupCreateResult{},
 		archiveIdempotency: map[string]archiveExportResult{},
 	}, nil
@@ -273,6 +279,20 @@ func NewServerWithOptions(a *app.App, policy Policy, clock func() time.Time, opt
 
 func (s *Server) now() time.Time {
 	return s.clock().In(model.Shanghai)
+}
+
+func (s *Server) resolveProxyDir() (string, error) {
+	if d := strings.TrimSpace(s.proxyDir); d != "" {
+		return d, nil
+	}
+	if env := strings.TrimSpace(os.Getenv("YUNSHU_SYNC_HUB_DIR")); env != "" {
+		return env, nil
+	}
+	cfgDir, err := os.UserConfigDir()
+	if err != nil || strings.TrimSpace(cfgDir) == "" {
+		return "", app.WrapError(app.CodeStorageUnavailable, true, "无法解析本机代理配置目录", err)
+	}
+	return filepath.Join(cfgDir, store.AppName), nil
 }
 
 func (s *Server) supportsStructuredContent() bool {

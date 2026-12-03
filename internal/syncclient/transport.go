@@ -59,7 +59,7 @@ func (c *Client) doJSON(ctx context.Context, method, path, bearer string, reqBod
 		req.Header.Set("Authorization", "Bearer "+bearer)
 	}
 
-	resp, err := c.httpClient.Do(req)
+	resp, err := c.currentHTTPClient().Do(req)
 	if err != nil {
 		return fmt.Errorf("sync http %s %s: %w", method, path, err)
 	}

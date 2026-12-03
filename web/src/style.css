@@ -851,3 +851,152 @@ html {
     background-color: var(--background);
   }
 }
+
+/* ============================================================================================
+   Vertical Center-Spine Timeline & Interactive SVG Transitions (M2)
+   ============================================================================================ */
+.ys-timeline-spine-halo {
+  background: linear-gradient(
+    to bottom,
+    color-mix(in oklab, var(--primary) 24%, transparent),
+    color-mix(in oklab, var(--primary) 8%, transparent) 65%,
+    transparent
+  );
+  filter: blur(2px);
+}
+
+.ys-timeline-spine {
+  background: linear-gradient(
+    to bottom,
+    var(--primary),
+    color-mix(in oklab, var(--primary) 36%, var(--border)) 65%,
+    var(--border)
+  );
+}
+
+.ys-timeline-arm-left {
+  height: 2px;
+  background: linear-gradient(
+    to right,
+    color-mix(in oklab, var(--primary) 50%, transparent),
+    var(--border)
+  );
+}
+
+.ys-timeline-arm-right {
+  height: 2px;
+  background: linear-gradient(
+    to right,
+    var(--border),
+    color-mix(in oklab, var(--primary) 50%, transparent)
+  );
+}
+
+@keyframes ys-timeline-pulse {
+  0%, 100% {
+    transform: scale(1);
+    opacity: 0.48;
+  }
+  50% {
+    transform: scale(1.65);
+    opacity: 0;
+  }
+}
+
+.ys-timeline-node-pulse {
+  animation: ys-timeline-pulse 2.4s var(--m-ease) infinite;
+}
+
+.ys-svg-transition {
+  transition:
+    stroke-dashoffset var(--m-panel) var(--m-ease),
+    stroke-dasharray var(--m-panel) var(--m-ease),
+    width var(--m-panel) var(--m-ease),
+    height var(--m-panel) var(--m-ease),
+    opacity var(--m-in) var(--m-ease),
+    transform var(--m-in) var(--m-ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ys-timeline-node-pulse {
+    animation: none !important;
+    opacity: 0.2 !important;
+    transform: none !important;
+  }
+  .ys-svg-transition {
+    transition: none !important;
+  }
+}
+
+/* ============================================================================================
+   M5: Dock, Undo Toast & Native Proxy Motion/Status Primitives
+   ============================================================================================ */
+@keyframes ys-dock-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px) scale(0.98);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0) scale(1);
+  }
+}
+
+@keyframes ys-toast-enter {
+  from {
+    opacity: 0;
+    transform: translateY(6px);
+  }
+  to {
+    opacity: 1;
+    transform: translateY(0);
+  }
+}
+
+.ys-dock-panel {
+  animation: ys-dock-enter var(--m-in) var(--m-ease-enter) both;
+  transition: transform var(--m-in) var(--m-ease), opacity var(--m-in) var(--m-ease);
+}
+
+.ys-toast-enter {
+  animation: ys-toast-enter var(--m-in) var(--m-ease-enter) both;
+  transition: transform var(--m-in) var(--m-ease), opacity var(--m-out) var(--m-ease);
+}
+
+.ys-undo-progress {
+  transform-origin: left center;
+  transition: transform linear;
+  will-change: transform;
+}
+
+.ys-proxy-dot {
+  display: inline-block;
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 9999px;
+  background-color: var(--muted-foreground);
+  transition: background-color var(--m-in) var(--m-ease), transform var(--m-in) var(--m-ease);
+}
+.ys-proxy-dot[data-state="ok"] {
+  background-color: var(--state-positive);
+}
+.ys-proxy-dot[data-state="bypass"] {
+  background-color: var(--state-info-text);
+}
+.ys-proxy-dot[data-state="warn"] {
+  background-color: var(--state-warning);
+}
+.ys-proxy-dot[data-state="error"] {
+  background-color: var(--state-negative);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .ys-dock-panel,
+  .ys-toast-enter,
+  .ys-undo-progress,
+  .ys-proxy-dot {
+    animation: none !important;
+    transition: none !important;
+    transform: none !important;
+  }
+}
