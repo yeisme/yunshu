@@ -11,6 +11,7 @@ import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { CashflowRunwayStrip } from "@/components/yunshu/CashflowRunwayStrip";
+import { BudgetProgressStrip, readBudgetStatus } from "@/components/yunshu/budget/BudgetProgressStrip";
 import { ChartFocusBar } from "@/components/yunshu/charts/shared";
 import { DayDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import {
@@ -249,7 +250,7 @@ function MultiCurrencyTodayCard({
                   ? `本月已确认净支出（折算为 ${reportingCurrency}）`
                   : `本月折算总额暂不合计（存在未折算外币）`}
               </p>
-              <p className="num mt-1 text-2xl font-semibold tracking-tight text-foreground" data-testid="today-fx-total">
+              <p className="num mt-1 text-xl font-semibold tracking-tight text-foreground" data-testid="today-fx-total">
                 {report.total_minor != null ? (
                   <MoneyCell minor={report.total_minor} currency={reportingCurrency} />
                 ) : (
@@ -912,7 +913,7 @@ function CoverageRing({
         <h2 className="text-base font-semibold">来源覆盖</h2>
         <a
           href="#/settings"
-          className="inline-flex min-h-7 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
+          className="inline-flex min-h-8 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
         >
           明细
           <ChevronRight className="size-3.5" aria-hidden />
@@ -1006,7 +1007,7 @@ function PendingQueuePanel({
         {!empty && pending && (
           <a
             href="#/ledger"
-            className="inline-flex min-h-7 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
+            className="inline-flex min-h-8 shrink-0 items-center gap-0.5 rounded-md px-1.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:px-2.5"
           >
             全部 {pending.count} 笔
             <ChevronRight className="size-3.5" aria-hidden />
@@ -1219,11 +1220,17 @@ export default function TodayPage() {
     setCreateOpen(true);
   };
 
-  const handleEntryMutated = (_res: unknown, summary: string) => {
-    setCreateFeedback(summary);
+  const month = (today.data?.as_of || info?.as_of)?.slice(0, 7);
+  const budget = useGo(() => month ? readBudgetStatus(month) : Promise.resolve(null), [version, month]);
+  const reloadLedger = () => {
     today.reload();
     entries.reload();
+    budget.reload();
     setFxReloadTick((n) => n + 1);
+  };
+  const handleEntryMutated = (_res: unknown, summary: string) => {
+    setCreateFeedback(summary);
+    reloadLedger();
   };
 
   const screen = today.data;
@@ -1406,6 +1413,13 @@ export default function TodayPage() {
         {createFeedback}
       </div>
       <TodayToolbar asOf={asOf} timezone={screen?.timezone} onCreateEntry={() => setCreateOpen(true)} />
+      {budget.error ? <div role="alert" className="flex items-center gap-2 text-xs text-muted-foreground">
+        {formatUserError(budget.error, "读取本月预算").title}<Button variant="outline" size="xs" onClick={budget.reload}>重试</Button>
+      </div> : month && !budget.loading && <BudgetProgressStrip report={budget.data} onConfigure={() => {
+        sessionStorage.setItem("yunshu.categoriesTab", "manage");
+        sessionStorage.setItem("yunshu.openBudget", "1");
+        location.hash = "/categories";
+      }} />}
       {!onboarding.visible && state !== "error" && state !== "empty" && briefNotes.length > 0 && (
         <div
           data-testid="today-personal-brief-strip"
@@ -1440,10 +1454,7 @@ export default function TodayPage() {
         <TodayOnboarding
           model={onboarding}
           onSwitchToDemo={() => setDataset("demo")}
-          onImported={() => {
-            today.reload();
-            entries.reload();
-          }}
+          onImported={reloadLedger}
         />
       ) : isCurrencyMixed ? (
         <MultiCurrencyTodayCard
@@ -1524,10 +1535,7 @@ export default function TodayPage() {
         onClose={() => setEditTarget(null)}
         existingRows={allEntries}
         onSuccess={handleEntryMutated}
-        onRefreshRequested={() => {
-          today.reload();
-          entries.reload();
-        }}
+        onRefreshRequested={reloadLedger}
       />
       <EntryVoidDialog
         open={voidTarget != null}
@@ -1535,10 +1543,7 @@ export default function TodayPage() {
         allRows={allEntries}
         onClose={() => setVoidTarget(null)}
         onVoided={handleEntryMutated}
-        onRefreshRequested={() => {
-          today.reload();
-          entries.reload();
-        }}
+        onRefreshRequested={reloadLedger}
       />
       <EntryDetailDrawer
         row={inspectTarget}
@@ -1591,9 +1596,7 @@ export default function TodayPage() {
         initialQuoteCurrency={fxDialogPair.quote}
         onSuccess={(_res, summary) => {
           setCreateFeedback(summary);
-          today.reload();
-          entries.reload();
-          setFxReloadTick((n) => n + 1);
+          reloadLedger();
         }}
       />
       <EntrySettlementDialog
@@ -1603,9 +1606,7 @@ export default function TodayPage() {
         onClose={() => setSettleTarget(null)}
         onSettled={(_res, summary) => {
           setCreateFeedback(summary);
-          today.reload();
-          entries.reload();
-          setFxReloadTick((n) => n + 1);
+          reloadLedger();
         }}
       />
     </div>
