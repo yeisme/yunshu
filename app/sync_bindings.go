@@ -58,3 +58,21 @@ func (SyncHub) SetAutoStart(enabled bool, addr string) (synchub.HubStatus, error
 	logCall("SyncHub.SetAutoStart")
 	return shared.SetSyncHubAutoStart(enabled, addr)
 }
+
+// PairingURI returns the shareable LAN pairing URI for connecting peer devices to this Sync Hub.
+func (SyncHub) PairingURI() (synchub.PairingInfo, error) {
+	logCall("SyncHub.PairingURI")
+	return shared.SyncHubPairingURI()
+}
+
+// ParsePairingURI validates and decodes a yunshu-sync://v1 pairing URI pasted on a client device.
+func (SyncHub) ParsePairingURI(raw string) (synchub.PairingPayload, error) {
+	logCall("SyncHub.ParsePairingURI")
+	return shared.ParseSyncPairingURI(raw)
+}
+
+// TestConnection probes a target Sync Hub URL's /healthz endpoint and reports reachability and latency.
+func (SyncHub) TestConnection(hubURL string) (synchub.HubHealthProbe, error) {
+	logCall("SyncHub.TestConnection")
+	return shared.TestSyncHubConnection(hubURL)
+}

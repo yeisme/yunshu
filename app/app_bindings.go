@@ -546,10 +546,20 @@ func (Budgets) BudgetStatus(month string) (app.BudgetStatusReport, error) {
 	return shared.BudgetStatus(month)
 }
 
+func (Budgets) CopyMonthBudgets(req app.CopyMonthBudgetsRequest) (app.CopyMonthBudgetsResult, error) {
+	logCall("Budgets.CopyMonthBudgets")
+	return shared.CopyMonthBudgets(req)
+}
+
 // AnnualReview exposes annual financial review aggregation and Markdown export.
 type AnnualReview struct{}
 
 func (AnnualReview) Build(year int) (app.AnnualReviewReport, error) {
 	logCall("AnnualReview.Build")
 	return shared.AnnualReview(year)
+}
+
+func (AnnualReview) ExportPNG(year int, theme string) (desktop.AnnualReviewPNGExport, error) {
+	logCall("AnnualReview.ExportPNG")
+	return shared.ExportAnnualReviewPNG(year, theme)
 }

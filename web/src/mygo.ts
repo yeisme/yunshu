@@ -121,6 +121,18 @@ export interface AnnualMonthPoint {
   savings_rate_bp: number;
 }
 
+export interface AnnualReviewPNGExport {
+  year: number;
+  theme: string;
+  filename: string;
+  mime_type: string;
+  width: number;
+  height: number;
+  byte_size: number;
+  data_base64: string;
+  warnings: string[];
+}
+
 export interface AnnualReviewReport {
   year: number;
   as_of: string;
@@ -763,6 +775,20 @@ export interface CoordinateResult {
   assumptions: string[];
   coverage: Coverage;
   as_of: string;
+}
+
+export interface CopyMonthBudgetsRequest {
+  from_month: string;
+  to_month: string;
+  overwrite: boolean;
+}
+
+export interface CopyMonthBudgetsResult {
+  from_month: string;
+  to_month: string;
+  copied_count: number;
+  skipped_count: number;
+  items: BudgetItem[];
 }
 
 export interface Coverage {
@@ -1597,6 +1623,14 @@ export interface HealthPoint {
   metrics: HealthMetrics;
 }
 
+export interface HubHealthProbe {
+  reachable: boolean;
+  hub_url: string;
+  version?: string;
+  latency_ms: number;
+  error?: string;
+}
+
 export interface HubStatus {
   running: boolean;
   listen_addr: string;
@@ -2001,6 +2035,20 @@ export interface NetWorthPoint {
 export interface Pace {
   v_minor: number;
   source: string;
+}
+
+export interface PairingInfo {
+  running: boolean;
+  uri: string;
+  payload: PairingPayload;
+}
+
+export interface PairingPayload {
+  v: number;
+  hub_url: string;
+  hub_name?: string;
+  fingerprint?: string;
+  issued_at?: string;
 }
 
 export interface PendingItem {
@@ -3298,6 +3346,7 @@ export const Profiles = {
 /** Budgets exposes monthly and recurring CNY budgets for the active dataset. */
 export const Budgets = {
   budgetStatus: bind<[string], BudgetStatusReport>("Budgets.BudgetStatus", (month: string) => [month]),
+  copyMonthBudgets: bind<[CopyMonthBudgetsRequest], CopyMonthBudgetsResult>("Budgets.CopyMonthBudgets", (req: CopyMonthBudgetsRequest) => [req]),
   disableBudget: bind<[string], void>("Budgets.DisableBudget", (budgetID: string) => [budgetID]),
   listBudgets: bind<[], BudgetItem[]>("Budgets.ListBudgets", () => []),
   upsertBudget: bind<[BudgetUpsertRequest], BudgetItem>("Budgets.UpsertBudget", (req: BudgetUpsertRequest) => [req]),
@@ -3306,6 +3355,7 @@ export const Budgets = {
 /** AnnualReview exposes annual financial review aggregation and Markdown export. */
 export const AnnualReview = {
   build: bind<[number], AnnualReviewReport>("AnnualReview.Build", (year: number) => [year]),
+  exportPNG: bind<[number, string], AnnualReviewPNGExport>("AnnualReview.ExportPNG", (year: number, theme: string) => [year, theme]),
 } as const;
 
 export const LedgerEnvelope = {
@@ -3463,6 +3513,10 @@ export const Sync = {
 
 /** SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls. */
 export const SyncHub = {
+  /** PairingURI returns the shareable LAN pairing URI for connecting peer devices to this Sync Hub. */
+  pairingURI: bind<[], PairingInfo>("SyncHub.PairingURI", () => []),
+  /** ParsePairingURI validates and decodes a yunshu-sync://v1 pairing URI pasted on a client device. */
+  parsePairingURI: bind<[string], PairingPayload>("SyncHub.ParsePairingURI", (raw: string) => [raw]),
   /** SetAutoStart persists whether the embedded LAN Sync Hub should automatically start on app launch. */
   setAutoStart: bind<[boolean, string], HubStatus>("SyncHub.SetAutoStart", (enabled: boolean, addr: string) => [enabled, addr]),
   /** Start starts the embedded E2E-encrypted LAN Sync Hub on addr (default 0.0.0.0:8787). */
@@ -3471,6 +3525,8 @@ export const SyncHub = {
   status: bind<[], HubStatus>("SyncHub.Status", () => []),
   /** Stop gracefully stops the embedded LAN Sync Hub. */
   stop: bind<[], HubStatus>("SyncHub.Stop", () => []),
+  /** TestConnection probes a target Sync Hub URL's /healthz endpoint and reports reachability and latency. */
+  testConnection: bind<[string], HubHealthProbe>("SyncHub.TestConnection", (hubURL: string) => [hubURL]),
 } as const;
 
 /**
