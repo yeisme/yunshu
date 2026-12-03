@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   Ban,
   BellRing,
@@ -513,21 +513,25 @@ export default function SubsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
   const [editingSub, setEditingSub] = useState<SubscriptionSnapshot | null>(null);
+  const pendingMerchant = useRef<string | null>(null);
   const [actionDialog, setActionDialog] = useState<{ action: "pause" | "cancel"; sub: SubscriptionSnapshot } | null>(null);
   const [iconTarget, setIconTarget] = useState<Subscription | null>(null);
   const [iconDraft, setIconDraft] = useState<AppearanceDraft>({ icon_mode: "auto", icon_value: "", card_style: "auto" });
   const [iconSaving, setIconSaving] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
 
+  const openCreate = useCallback((merchantName: string | null = null) => {
+    pendingMerchant.current = merchantName;
+    setFormMode("create");
+    setEditingSub(null);
+    setFormOpen(true);
+  }, []);
+
   useEffect(() => {
-    const onOpenCreate = () => {
-      setFormMode("create");
-      setEditingSub(null);
-      setFormOpen(true);
-    };
+    const onOpenCreate = () => openCreate();
     window.addEventListener(EVENT_OPEN_CREATE_SUB, onOpenCreate);
     return () => window.removeEventListener(EVENT_OPEN_CREATE_SUB, onOpenCreate);
-  }, []);
+  }, [openCreate]);
 
   const demo = info?.dataset === "demo";
   const asOf = entries.data?.meta.as_of.slice(0, 10) ?? info?.as_of.slice(0, 10) ?? "";
@@ -538,7 +542,7 @@ export default function SubsPage() {
   );
 
   // 将持久化 / 预览会话订阅快照与账本推导订阅合并
-  const { mergedSubs, snapshotById } = useMemo(() => {
+  const { mergedSubs, snapshotById, irregular } = useMemo(() => {
     const snapMap = new Map<string, SubscriptionSnapshot>();
     const snapByMerchant = new Map<string, SubscriptionSnapshot>();
     for (const snap of persisted.items) {
@@ -565,17 +569,13 @@ export default function SubsPage() {
     return {
       mergedSubs: [...extraManual, ...baseList],
       snapshotById: snapMap,
+      irregular: (derived?.irregular ?? []).filter((row) => !snapByMerchant.has(row.merchant_name.trim().toLowerCase())),
     };
-  }, [derived?.subs, persisted.items, asOf]);
-
-  const openCreate = () => {
-    setFormMode("create");
-    setEditingSub(null);
-    setFormOpen(true);
-  };
+  }, [derived, persisted.items, asOf]);
 
   const openEdit = (sub: Subscription) => {
     const snap = toSnapshotFromSub(sub, snapshotById.get(sub.subscription_id));
+    pendingMerchant.current = null;
     setFormMode("edit");
     setEditingSub(snap);
     setFormOpen(true);
@@ -649,7 +649,7 @@ export default function SubsPage() {
           title="还没有订阅 · 手工新建或导入账单自动识别"
           description="连续两期扣费后会自动识别周期，也可以手动添加订阅。"
           actionLabel="新建订阅"
-          onAction={openCreate}
+          onAction={() => openCreate()}
         />
         <SubscriptionFormDialog
           mode={formMode}
@@ -789,7 +789,7 @@ export default function SubsPage() {
       <PageToolbar
         lead="统一管理周期订阅与下次扣费提醒，暂停或退订后仍保留历史扣费记录。"
         actions={
-          <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="subs-create-btn">
+          <Button type="button" size="sm" className="max-md:h-10" onClick={() => openCreate()} data-testid="subs-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             新建订阅
           </Button>
@@ -1048,10 +1048,18 @@ export default function SubsPage() {
             onCancel={() => openAction(sel, "cancel")}
           />
         )}
-        {derived.irregular.length > 0 && (
-          <p className="text-xs text-muted-foreground">
-            另有 {derived.irregular.map((x) => `${x.merchant_name}（${x.count} 笔）`).join("、")}扣费不规律，没当订阅：像是零散购买。
-          </p>
+        {irregular.length > 0 && (
+          <div className="grid gap-1.5">
+            <p className="text-xs text-muted-foreground">以下商户扣费不规律，尚未计入订阅。</p>
+            <div className="flex flex-wrap gap-1.5">
+              {irregular.map(({ merchant_name, count }) => (
+                <button key={merchant_name} type="button" onClick={() => openCreate(merchant_name)}
+                  className="inline-flex min-h-6 items-center gap-1 rounded-full border border-border bg-muted/40 px-2.5 text-xs text-foreground hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                  {merchant_name}（{count} 笔）+ 设为订阅
+                </button>
+              ))}
+            </div>
+          </div>
         )}
       </Section>
 
@@ -1251,17 +1259,25 @@ export default function SubsPage() {
         {drill?.body ?? <p className="text-sm text-muted-foreground">无数据</p>}
       </ChartDetailSheet>
 
-      <SubscriptionFormDialog
-        mode={formMode}
-        open={formOpen}
-        subscription={editingSub}
-        onClose={() => setFormOpen(false)}
-        onSuccess={(_res, summary) => {
-          setLiveMsg(summary);
-          handleRefreshAll();
-        }}
-        onRefreshRequested={handleRefreshAll}
-      />
+      <div className="contents" onFocus={({ target }) => {
+        if (pendingMerchant.current === null || !(target instanceof HTMLInputElement) || target.dataset.testid !== "sub-merchant-input") return;
+        // The dialog owns this controlled field and focuses it when it opens.
+        target.setRangeText(pendingMerchant.current, 0, target.value.length, "end");
+        pendingMerchant.current = null;
+        target.dispatchEvent(new Event("input", { bubbles: true }));
+      }}>
+        <SubscriptionFormDialog
+          mode={formMode}
+          open={formOpen}
+          subscription={editingSub}
+          onClose={() => setFormOpen(false)}
+          onSuccess={(_res, summary) => {
+            setLiveMsg(summary);
+            handleRefreshAll();
+          }}
+          onRefreshRequested={handleRefreshAll}
+        />
+      </div>
 
       <SubscriptionActionDialog
         open={actionDialog != null}

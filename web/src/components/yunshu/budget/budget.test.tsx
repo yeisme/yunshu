@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type BudgetProgress, type BudgetStatusReport } from "@/mygo";
 import { buildBudgetRequest, type BudgetDraft } from "./BudgetFormDialog";
+import { previousMonth } from "./BudgetManagementSection";
 import { BudgetProgressStrip, BudgetUsage, budgetStatusStyle } from "./BudgetProgressStrip";
 
 const draft: BudgetDraft = { scope: "overall", category: "", month: "default", amount: "1,200.01", threshold: "80", enabled: true };
@@ -10,6 +11,15 @@ const overall: BudgetProgress = { budget_id: "overall", scope: "overall", catego
 const report: BudgetStatusReport = { month: "2026-12", overall, categories: [], exceeded_count: 1, warning_count: 2, days_remaining: 12, days_elapsed: 19, days_in_month: 31, estimated_fx_count: 0 };
 
 describe("budget settings", () => {
+  test("previousMonth handles January rollover and rejects invalid months", () => {
+    expect(previousMonth("2026-12")).toBe("2026-11");
+    expect(previousMonth("2026-01")).toBe("2025-12");
+    expect(previousMonth("0100-01")).toBe("0099-12");
+    for (const invalid of ["invalid", "2026-00", "2026-13", "2026-2", "0000-01", ""]) {
+      expect(previousMonth(invalid)).toBe("");
+    }
+  });
+
   test("sends exact integer fen, recurring or specific months, scope and enabled flag", () => {
     expect(buildBudgetRequest(draft)).toEqual({ scope: "overall", category_id: "", month: "default", limit_minor: 120001, warn_pct: 80, enabled: true });
     expect(buildBudgetRequest({ ...draft, scope: "category", category: "food", month: "2026-12", amount: "0.29", threshold: "50", enabled: false }))
@@ -35,15 +45,28 @@ describe("budget settings", () => {
     expect(["ok", "warning", "exceeded", "unknown"].map((status) => budgetStatusStyle(status).label)).toEqual(["正常", "接近上限", "已超支", "状态未知"]);
   });
 
-  test("server-rendered strip uses reported amounts and counts, clamping only the bar", () => {
+  test("server-rendered strip uses reported amounts, clamping only the bar", () => {
     const html = renderToStaticMarkup(<BudgetProgressStrip report={report} onConfigure={() => {}} />);
-    for (const value of ["¥125.01", "¥100.00", "剩余日均", "¥0.00", "已超支 1 项", "接近上限 2 项", 'aria-valuenow="100"', 'aria-valuetext="125.01%"']) expect(html.includes(value)).toBe(true);
+    for (const value of ["¥125.01", "¥100.00", "剩余日均", "¥0.00", 'aria-valuenow="100"', 'aria-valuetext="125.01%"']) expect(html.includes(value)).toBe(true);
     const refund = renderToStaticMarkup(<BudgetUsage progress={{ ...overall, spent_minor: -100, usage_bp: -100, status: "ok" }} />);
     expect(refund.includes('aria-valuenow="0"')).toBe(true);
     expect(refund.includes('aria-valuetext="-1%"')).toBe(true);
-    const empty = renderToStaticMarkup(<BudgetProgressStrip report={{ ...report, overall: null }} onConfigure={() => {}} />);
+    const empty = renderToStaticMarkup(<BudgetProgressStrip report={{ ...report, overall: null, warning_count: 0, exceeded_count: 0 }} onConfigure={() => {}} />);
     expect(empty.includes("设置本月预算")).toBe(true);
     expect(empty.includes("progressbar")).toBe(false);
+  });
+
+  test("strip header shows nonzero counts alongside the settings action, including category-only reports", () => {
+    for (const [exceeded_count, warning_count] of [[1, 2], [1, 0], [0, 2], [0, 0]] as const) {
+      const html = renderToStaticMarkup(<BudgetProgressStrip report={{ ...report, exceeded_count, warning_count,
+        overall: exceeded_count === 0 && warning_count > 0 ? null : overall }} onConfigure={() => {}} />);
+      const header = html.match(/<header\b[^>]*>([\s\S]*?)<\/header>/)?.[1] ?? "";
+      expect(header.includes("设置本月预算")).toBe(true);
+      expect(header.includes("超支 1 项")).toBe(exceeded_count > 0);
+      expect(header.includes("预警 2 项")).toBe(warning_count > 0);
+      expect(header.includes("正常")).toBe(exceeded_count === 0 && warning_count === 0);
+      expect(html.includes("0 项")).toBe(false);
+    }
   });
 
   test("budget surfaces use token colors, tiered dialogs and static loading states", async () => {
