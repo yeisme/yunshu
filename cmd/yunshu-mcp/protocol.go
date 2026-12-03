@@ -193,6 +193,11 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 		return false, fmt.Sprintf("当前会话未授权图表渲染工具 %s (allow_render=false)", name)
 	}
 
+	// These reports contain whole-ledger data and cannot filter by account.
+	if len(p.ResourceScope.AccountIDs) > 0 && (name == toolBudgetList || name == toolBudgetStatus || name == toolAnnualReview) {
+		return false, "此工具需要完整账本的访问权限"
+	}
+
 	// 3. Action risk & transport dimension.
 	if !transportAllowedLevel(p.TransportMode, level) {
 		return false, fmt.Sprintf("传输模式 %s 禁止执行 %s 级高风险工具 %s（仅允许 R 级只读）", p.TransportMode, level, name)

@@ -63,7 +63,7 @@ func TestMCPV07RenderViewsAndChartNativeImage(t *testing.T) {
 		t.Fatal("expected entry id")
 	}
 
-	// 1. yunshu.render.views returns all 8 views.
+	// 1. yunshu.render.views returns all 10 views.
 	viewsResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0",
 		"id":      "v07-views",
@@ -71,8 +71,8 @@ func TestMCPV07RenderViewsAndChartNativeImage(t *testing.T) {
 		"params":  map[string]any{"name": toolRenderViews, "arguments": map[string]any{}},
 	})
 	_, viewsEnv := decodeToolCallEnvelope[renderViewsData](t, viewsResp)
-	if viewsEnv.Error != nil || viewsEnv.Data == nil || viewsEnv.Data.Total != 8 || len(viewsEnv.Data.Views) != 8 {
-		t.Fatalf("expected 8 render views, got env=%+v", viewsEnv)
+	if viewsEnv.Error != nil || viewsEnv.Data == nil || viewsEnv.Data.Total != 10 || len(viewsEnv.Data.Views) != 10 {
+		t.Fatalf("expected 10 render views, got env=%+v", viewsEnv)
 	}
 
 	// 2. yunshu.render.chart SVG with AllowSensitive=false auto-redacts merchant name & writes safe out_path.

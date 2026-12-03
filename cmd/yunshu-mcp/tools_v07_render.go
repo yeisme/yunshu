@@ -23,11 +23,16 @@ const (
 )
 
 func v07RenderTools() []registeredTool {
+	views := render.ListViews()
+	viewNames := make([]string, 0, len(views))
+	for _, v := range views {
+		viewNames = append(viewNames, string(v.View))
+	}
 	return []registeredTool{
 		{
 			def: ToolDefinition{
 				Name:        toolRenderViews,
-				Description: "List all 8 built-in read-only Editorial Studio financial chart views supported by yunshu.render.chart. [permission_level=R; human_confirmation=false]",
+				Description: "List all 10 built-in read-only Editorial Studio financial chart views supported by yunshu.render.chart. [permission_level=R; human_confirmation=false]",
 				InputSchema: objectSchema(map[string]any{}),
 				Annotations: ToolAnnotations{
 					Title:             "List Financial Chart Views (Read-Only)",
@@ -48,18 +53,9 @@ func v07RenderTools() []registeredTool {
 				InputSchema: objectSchema(map[string]any{
 					"view": map[string]any{
 						"type": "string",
-						"enum": []string{
-							string(render.ViewMonthlyOverview),
-							string(render.ViewCategoryBreakdown),
-							string(render.ViewCashflowTrend),
-							string(render.ViewBalanceSheet),
-							string(render.ViewShockRunway),
-							string(render.ViewGoalsProgress),
-							string(render.ViewSubscriptionsCalendar),
-							string(render.ViewVenturesOverview),
-						},
+						"enum": viewNames,
 					},
-					"period":        map[string]any{"type": "string", "description": "Optional YYYY-MM target period (defaults to current month)"},
+					"period":        map[string]any{"type": "string", "description": "Optional YYYY-MM target period. annual_review also accepts YYYY. Defaults to the current period."},
 					"months":        map[string]any{"type": "integer", "minimum": render.MinMonths, "maximum": render.MaxMonths},
 					"format":        map[string]any{"type": "string", "enum": []string{render.FormatPNG, render.FormatSVG}},
 					"theme":         map[string]any{"type": "string", "enum": []string{render.ThemeLight, render.ThemeDark}},

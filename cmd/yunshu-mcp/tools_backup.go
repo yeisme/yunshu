@@ -176,7 +176,11 @@ func backupTools() []registeredTool {
 }
 
 func objectSchema(properties map[string]any, required ...string) map[string]any {
-	return map[string]any{"$schema": jsonSchemaDraft202012, "type": "object", "additionalProperties": false, "properties": properties, "required": required}
+	schema := map[string]any{"$schema": jsonSchemaDraft202012, "type": "object", "additionalProperties": false, "properties": properties}
+	if len(required) > 0 {
+		schema["required"] = required
+	}
+	return schema
 }
 
 func (s *Server) backupObjectDir(raw string) (string, error) {

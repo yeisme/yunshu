@@ -110,7 +110,8 @@ func resolveMCPPolicy(vaultDir string, base Policy, rawToken string, requireAuth
 			return Policy{}, nil, err
 		}
 		if res.Authenticated {
-			return applyAgentAuthToPolicy(base, res), &res, nil
+			policy, err := applyAgentAuthToPolicy(base, res)
+			return policy, &res, err
 		}
 		return base, &res, nil
 	}
@@ -126,10 +127,11 @@ func resolveMCPPolicy(vaultDir string, base Policy, rawToken string, requireAuth
 	if !res.Authenticated || res.Key == nil {
 		return Policy{}, nil, agentauth.ErrAuthRequired
 	}
-	return applyAgentAuthToPolicy(base, res), &res, nil
+	policy, err := applyAgentAuthToPolicy(base, res)
+	return policy, &res, err
 }
 
-func applyAgentAuthToPolicy(base Policy, res agentauth.AuthenticateResult) Policy {
+func applyAgentAuthToPolicy(base Policy, res agentauth.AuthenticateResult) (Policy, error) {
 	out := base
 	out.Role = "agent"
 	if res.Key != nil {
@@ -167,6 +169,10 @@ func applyAgentAuthToPolicy(base Policy, res agentauth.AuthenticateResult) Polic
 					intersected = append(intersected, id)
 				}
 			}
+			// An empty account list means unrestricted to the handlers.
+			if len(intersected) == 0 {
+				return Policy{}, errors.New("MCP session and agent key have no accounts in common")
+			}
 			out.ResourceScope.AccountIDs = intersected
 		}
 	}
@@ -175,5 +181,5 @@ func applyAgentAuthToPolicy(base Policy, res agentauth.AuthenticateResult) Polic
 		allowRender := res.AllowRender
 		out.AllowRender = &allowRender
 	}
-	return out
+	return out, nil
 }
