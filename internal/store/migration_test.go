@@ -1141,3 +1141,65 @@ func TestMigrateV16ToV17PreservesEntityAppearanceAndAllowsVenture(t *testing.T) 
 		t.Fatal("expected invalid entity_type CHECK failure after v17 migration")
 	}
 }
+func TestMigrateV17ToV18BudgetsAndBackup(t *testing.T) {
+	ctx := context.Background()
+	s, err := OpenMaintenance(legacyDB(t, "2026-10-31T19:12:00Z", false))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	for range 16 {
+		if done, err := s.migrateOne(ctx); err != nil || done {
+			t.Fatalf("upgrade to v17: done=%v err=%v", done, err)
+		}
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 17 {
+		t.Fatalf("starting version=%d: %v", v, err)
+	}
+	before := fingerprint(t, s)
+	checkCount(t, s, `SELECT count(*) FROM sqlite_schema WHERE name='category_budgets'`, 0)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if v, err := readSchemaVersion(s.db); err != nil || v != 18 {
+		t.Fatalf("migrated version=%d: %v", v, err)
+	}
+	if fingerprint(t, s) != before {
+		t.Fatal("ledger changed in v18 upgrade")
+	}
+	files := migrationFiles(t, s, 17)
+	if len(files) != 1 {
+		t.Fatalf("v17 backups: %v", files)
+	}
+	if err := Verify(files[0]); err != nil {
+		t.Fatal(err)
+	}
+	m, err := readManifest(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.SchemaVersion != 17 || m.Migration == nil || m.Migration.FromVersion != 17 || m.Migration.ToVersion != 18 || m.RowCounts["ledger_entries"] != 1 {
+		t.Fatalf("wrong recovery snapshot: %+v", m)
+	}
+	if _, ok := m.RowCounts["category_budgets"]; ok {
+		t.Fatal("recovery snapshot includes v18 objects")
+	}
+	execSQL(t, s.db, `INSERT INTO category_budgets(budget_id,scope,limit_minor,updated_at) VALUES('bdg_keep','overall',1,'test')`)
+	if err := s.WithTx(ctx, func(tx *sql.Tx) error { return installV18(ctx, tx) }); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM category_budgets WHERE budget_id='bdg_keep'`, 1)
+	// A current-version file missing the additive table is repaired on open.
+	execSQL(t, s.db, `DROP TABLE category_budgets`)
+	if err := s.Migrate(ctx); err != nil {
+		t.Fatal(err)
+	}
+	checkCount(t, s, `SELECT count(*) FROM category_budgets`, 0)
+	checkCount(t, s, `SELECT count(*) FROM schema_version WHERE version=18`, 1)
+	if len(migrationFiles(t, s, 17)) != 1 {
+		t.Fatal("repeat migration took another backup")
+	}
+}

@@ -1,0 +1,1 @@
+-- v17 -> v18 is additive. Existing ledgers start with an empty category_budgets table.
