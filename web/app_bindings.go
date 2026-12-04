@@ -523,6 +523,18 @@ func (AgentAuth) RevokeKey(req desktop.RevokeAgentKeyRequest) (agentauth.AgentKe
 	return shared.RevokeAgentKey(req)
 }
 
+// ListPendingConfirmations lists pending/expired MCP agent confirmation tokens for the desktop inbox.
+func (AgentAuth) ListPendingConfirmations() ([]app.PendingConfirmationItem, error) {
+	logCall("AgentAuth.ListPendingConfirmations")
+	return shared.ListPendingAgentConfirmations()
+}
+
+// RejectPendingConfirmation permanently rejects a pending agent confirmation token with audit trail.
+func (AgentAuth) RejectPendingConfirmation(tokenID, reason string) error {
+	logCall("AgentAuth.RejectPendingConfirmation")
+	return shared.RejectPendingAgentConfirmation(tokenID, reason)
+}
+
 // Budgets exposes monthly and recurring CNY budgets for the active dataset.
 type Budgets struct{}
 

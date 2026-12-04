@@ -2100,6 +2100,17 @@ export interface PairingQRCode {
   modules: boolean[][];
 }
 
+export interface PendingConfirmationItem {
+  token_id: string;
+  action: string;
+  target_id: string;
+  summary: string;
+  digest_sha256: string;
+  state: string;
+  created_at: string;
+  expires_at: string;
+}
+
 export interface PendingGroup {
   direction: string;
   currency: string;
@@ -2246,6 +2257,18 @@ export interface ProxyConfigView {
   proxy_for_lan_hub: boolean;
   profiles: ProxyProfileView[];
   updated_at: string;
+}
+
+export interface ProxyProfileProbeResult {
+  profile_id: string;
+  name: string;
+  type: ProxyType;
+  host: string;
+  port: number;
+  reachable: boolean;
+  status: string;
+  latency_ms: number;
+  error?: string;
 }
 
 export interface ProxyProfileView {
@@ -3512,6 +3535,10 @@ export const AgentAuth = {
   createKey: bind<[CreateAgentKeyRequest], IssuedKeyResult>("AgentAuth.CreateKey", (req: CreateAgentKeyRequest) => [req]),
   /** InitializeVault initializes the Argon2id + AES-256-GCM encrypted agent vault with an owner passphrase. */
   initializeVault: bind<[InitializeAgentVaultRequest], VaultStatus>("AgentAuth.InitializeVault", (req: InitializeAgentVaultRequest) => [req]),
+  /** ListPendingConfirmations lists pending/expired MCP agent confirmation tokens for the desktop inbox. */
+  listPendingConfirmations: bind<[], PendingConfirmationItem[]>("AgentAuth.ListPendingConfirmations", () => []),
+  /** RejectPendingConfirmation permanently rejects a pending agent confirmation token with audit trail. */
+  rejectPendingConfirmation: bind<[string, string], void>("AgentAuth.RejectPendingConfirmation", (tokenID: string, reason: string) => [tokenID, reason]),
   /** RevokeKey permanently revokes an issued agent key. */
   revokeKey: bind<[RevokeAgentKeyRequest], AgentKeySummary>("AgentAuth.RevokeKey", (req: RevokeAgentKeyRequest) => [req]),
   /** RotateKey rotates an issued agent key and returns the new plaintext once. */
@@ -3770,6 +3797,8 @@ export const SyncProxy = {
   config: bind<[], ProxyConfigView>("SyncProxy.Config", () => []),
   /** DeleteProfile removes a saved proxy profile by ID and updates any active transport. */
   deleteProfile: bind<[string], ProxyConfigView>("SyncProxy.DeleteProfile", (id: string) => [id]),
+  /** PingAllProfiles concurrently probes all configured proxy profiles and returns per-profile latency and status. */
+  pingAllProfiles: bind<[string], ProxyProfileProbeResult[]>("SyncProxy.PingAllProfiles", (targetURL: string) => [targetURL]),
   /** RelayAuthRequest executes an allowlisted GET/POST auth or sync-state HTTP request over the configured proxy transport. */
   relayAuthRequest: bind<[RelayRequest], RelayResponse>("SyncProxy.RelayAuthRequest", (req: RelayRequest) => [req]),
   /** SaveProfile creates or updates a proxy profile, persisting it atomically without leaking credentials. */

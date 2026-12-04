@@ -171,3 +171,9 @@ func (SyncProxy) RelayAuthRequest(req netproxy.RelayRequest) (netproxy.RelayResp
 	logCall("SyncProxy.RelayAuthRequest")
 	return shared.RelayAuthRequest(req)
 }
+
+// PingAllProfiles concurrently probes all configured proxy profiles and returns per-profile latency and status.
+func (SyncProxy) PingAllProfiles(targetURL string) ([]netproxy.ProxyProfileProbeResult, error) {
+	logCall("SyncProxy.PingAllProfiles")
+	return shared.PingAllProxyProfiles(targetURL)
+}
