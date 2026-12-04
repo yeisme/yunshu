@@ -15,8 +15,9 @@ import (
 )
 
 var (
-	syncHubRegistryMu sync.Mutex
-	syncHubRegistry   = map[*Service]*synchub.Manager{}
+	syncHubRegistryMu  sync.Mutex
+	syncHubRegistry    = map[*Service]*synchub.Manager{}
+	pairingControllers = map[*Service]*synchub.PairingController{}
 )
 
 // SetSyncHubManager installs mgr as the Sync Hub manager for s. Passing nil
@@ -24,6 +25,9 @@ var (
 func (s *Service) SetSyncHubManager(mgr *synchub.Manager) {
 	syncHubRegistryMu.Lock()
 	defer syncHubRegistryMu.Unlock()
+	if mgr == nil || mgr != syncHubRegistry[s] {
+		delete(pairingControllers, s)
+	}
 	if mgr == nil {
 		delete(syncHubRegistry, s)
 		return
@@ -50,12 +54,31 @@ func (s *Service) resolveSyncHubDir() string {
 func (s *Service) syncHubManager() *synchub.Manager {
 	syncHubRegistryMu.Lock()
 	defer syncHubRegistryMu.Unlock()
+	return s.syncHubManagerLocked()
+}
+
+func (s *Service) syncHubManagerLocked() *synchub.Manager {
 	if mgr, ok := syncHubRegistry[s]; ok && mgr != nil {
 		return mgr
 	}
 	mgr := synchub.NewManager(s.resolveSyncHubDir(), s.rt.Clock())
 	syncHubRegistry[s] = mgr
 	return mgr
+}
+
+func (s *Service) pairingControllerLocked() *synchub.PairingController {
+	controller := pairingControllers[s]
+	if controller == nil {
+		controller = synchub.NewPairingController(s.now)
+		pairingControllers[s] = controller
+	}
+	return controller
+}
+
+func (s *Service) pairingController() *synchub.PairingController {
+	syncHubRegistryMu.Lock()
+	defer syncHubRegistryMu.Unlock()
+	return s.pairingControllerLocked()
 }
 
 // SyncHubStatus returns the live runtime state, reachable LAN URLs, and usage
@@ -101,6 +124,38 @@ func (s *Service) SyncHubPairingURI() (synchub.PairingInfo, error) {
 		return synchub.PairingInfo{}, err
 	}
 	return synchub.PairingInfo{Running: st.Running, URI: uri, Payload: payload}, nil
+}
+
+func (s *Service) ScanLANHubs(req synchub.ScanLANRequest) (synchub.ScanLANResult, error) {
+	return synchub.ScanLANHubs(context.Background(), req, s.now)
+}
+
+func (s *Service) CreatePairingCode() (synchub.PairingCodeSession, error) {
+	// Take a matching manager and controller even if the service is reconfigured.
+	syncHubRegistryMu.Lock()
+	mgr, controller := s.syncHubManagerLocked(), s.pairingControllerLocked()
+	syncHubRegistryMu.Unlock()
+	hubURL, err := pairingHubURL(mgr.Status())
+	if err != nil {
+		return synchub.PairingCodeSession{}, err
+	}
+	return controller.CreateCode(hubURL, "")
+}
+
+func (s *Service) SubmitPairingCode(code, deviceName, clientIP string) (synchub.PendingPairingRequest, error) {
+	return s.pairingController().SubmitCode(code, deviceName, clientIP)
+}
+
+func (s *Service) ListPendingPairings() ([]synchub.PendingPairingRequest, error) {
+	return s.pairingController().ListPending(), nil
+}
+
+func (s *Service) ApprovePairing(requestID string) (synchub.PendingPairingRequest, error) {
+	return s.pairingController().Approve(requestID)
+}
+
+func (s *Service) RejectPairing(requestID string) (synchub.PendingPairingRequest, error) {
+	return s.pairingController().Reject(requestID)
 }
 
 // PairingQRCode represents a pure-Go offline QR matrix for a validated yunshu-sync://v1 pairing URI.
