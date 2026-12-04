@@ -13,6 +13,7 @@ export interface BudgetDraft {
   month: string;
   amount: string;
   threshold: string;
+  rolloverMode?: string;
   enabled: boolean;
 }
 
@@ -26,8 +27,10 @@ export function buildBudgetRequest(draft: BudgetDraft): BudgetUpsertRequest {
   if (draft.month !== "default" && !/^\d{4}-(0[1-9]|1[0-2])$/.test(draft.month)) throw new Error("请选择有效月份");
   const warnPct = Number(draft.threshold);
   if (!/^\d+$/.test(draft.threshold) || warnPct < 50 || warnPct > 100) throw new Error("提醒阈值须为 50 到 100 的整数");
+  const mode = draft.rolloverMode || "none";
+  if (mode !== "none" && mode !== "carry_surplus") throw new Error("请选择有效的结转策略");
   return { scope: draft.scope, category_id: draft.scope === "category" ? draft.category : "", month: draft.month,
-    currency: "CNY", rollover_mode: "none", limit_minor: parsed.minor, warn_pct: warnPct, enabled: draft.enabled };
+    currency: "CNY", rollover_mode: mode, limit_minor: parsed.minor, warn_pct: warnPct, enabled: draft.enabled };
 }
 
 const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-base md:text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
@@ -43,7 +46,7 @@ export function BudgetFormDialog({ item, month, categories, existing, readOnlyRe
 }) {
   const [draft, setDraft] = useState<BudgetDraft>({ scope: item?.scope ?? "overall", category: item?.category_id ?? "",
     month: item?.month ?? month, amount: item ? formatMinorDecimal(item.limit_minor, "CNY", false) : "",
-    threshold: String(item?.warn_pct ?? 80), enabled: item?.enabled ?? true });
+    threshold: String(item?.warn_pct ?? 80), rolloverMode: item?.rollover_mode ?? "none", enabled: item?.enabled ?? true });
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const update = (changes: Partial<BudgetDraft>) => { setDraft({ ...draft, ...changes }); setError(""); };
@@ -110,6 +113,12 @@ export function BudgetFormDialog({ item, month, categories, existing, readOnlyRe
                 <Input type="number" min={50} max={100} step={1} required className="num focus-visible:ring-2 focus-visible:ring-ring" value={draft.threshold} onChange={(e) => update({ threshold: e.target.value })} />
               </label>
             </div>
+            <label className="grid gap-1">结转策略
+              <select className={selectClass} value={draft.rolloverMode} onChange={(e) => update({ rolloverMode: e.target.value })}>
+                <option value="none">按月清零（不结转）</option>
+                <option value="carry_surplus">结余滚入下月</option>
+              </select>
+            </label>
             <label className="flex items-center gap-2"><input type="checkbox" className="size-4 accent-primary focus-visible:ring-2 focus-visible:ring-ring" checked={draft.enabled} onChange={(e) => update({ enabled: e.target.checked })} />启用预算</label>
           </fieldset>
           {error && <p role="alert" className="text-xs text-negative">{error}</p>}
