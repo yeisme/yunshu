@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { EmptyState } from "@/components/yunshu/EmptyState";
+import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { cn } from "@/lib/utils";
 import {
   buildConflictView,
@@ -41,7 +41,9 @@ export default function ConflictReviewSheet() {
   const directory = useMemo<DeviceDirectory>(() => ({ selfId: c.self.id, selfName: c.self.name }), [c.self.id, c.self.name]);
   const views = useMemo(() => c.records.map((r) => buildConflictView(r, directory, c.timeZone)), [c.records, directory, c.timeZone]);
   const isAccepted = (id: string) => Boolean(c.acks[id]);
-  const matches = (v: ConflictView, f: Filter) => f === "all" || (f === "unread" ? !isAccepted(v.id) : isAccepted(v.id));
+  const isOverridden = (v: ConflictView) => v.record.status === "overridden";
+  const isHandled = (v: ConflictView) => isAccepted(v.id) || isOverridden(v);
+  const matches = (v: ConflictView, f: Filter) => f === "all" || (f === "unread" ? !isHandled(v) : isHandled(v));
   const visible = views.filter((v) => pinned.has(v.id) || matches(v, filter));
   const acceptedCount = c.totalCount - c.unreadCount;
 
@@ -79,6 +81,7 @@ export default function ConflictReviewSheet() {
   };
 
   const toggleAccept = (v: ConflictView) => {
+    if (isOverridden(v)) return;
     setPinned((p) => new Set(p).add(v.id));
     if (isAccepted(v.id)) {
       c.markUnread(v.id);
@@ -90,7 +93,7 @@ export default function ConflictReviewSheet() {
   };
 
   const acceptAll = () => {
-    const ids = views.filter((v) => !isAccepted(v.id)).map((v) => v.id);
+    const ids = views.filter((v) => !isHandled(v)).map((v) => v.id);
     if (ids.length === 0) return;
     setPinned((p) => {
       const next = new Set(p);
@@ -101,6 +104,13 @@ export default function ConflictReviewSheet() {
     setLive(`已接受全部 ${ids.length} 条冲突的现状`);
     // 「全部接受」按钮随即消失：把焦点交给列表，键盘用户不掉到页面顶部
     requestAnimationFrame(() => listRef.current?.focus());
+  };
+
+  const handleOverrideField = async (v: ConflictView, field: string, side: Side) => {
+    setPinned((p) => new Set(p).add(v.id));
+    await c.overrideField(v.id, field, side);
+    const label = v.fields.find((f) => f.field === field)?.label ?? field;
+    setLive(`已将「${v.title}」的「${label}」覆盖为${side === "local" ? "本地" : "远端"}值`);
   };
 
   const checkedAt = c.lastCheckedAt ? formatInstant(c.lastCheckedAt, c.timeZone).time : null;
@@ -234,6 +244,7 @@ export default function ConflictReviewSheet() {
                 timeZone={c.timeZone}
                 onToggle={() => toggleExpanded(v.id)}
                 onToggleAccept={() => toggleAccept(v)}
+                onOverrideField={(field, side) => handleOverrideField(v, field, side)}
               />
             ))}
         </div>
@@ -245,7 +256,18 @@ export default function ConflictReviewSheet() {
   );
 }
 
-function StatusPill({ accepted }: { accepted: boolean }) {
+function StatusPill({ accepted, overridden }: { accepted: boolean; overridden: boolean }) {
+  if (overridden) {
+    return (
+      <span
+        data-testid="conflict-status-overridden"
+        className="inline-flex h-6 items-center gap-1 rounded-full border border-positive/35 bg-positive-bg px-2 text-[11px] font-medium whitespace-nowrap text-positive"
+      >
+        <Check className="size-3" strokeWidth={2} aria-hidden="true" />
+        已覆盖
+      </span>
+    );
+  }
   return accepted ? (
     <span className="inline-flex h-6 items-center gap-1 rounded-full border border-positive/35 bg-positive-bg px-2 text-[11px] font-medium whitespace-nowrap text-positive">
       <Check className="size-3" strokeWidth={2} aria-hidden="true" />
@@ -259,13 +281,14 @@ function StatusPill({ accepted }: { accepted: boolean }) {
   );
 }
 
-function ConflictCard({
+export function ConflictCard({
   view,
   acceptedAt,
   expanded,
   timeZone,
   onToggle,
   onToggleAccept,
+  onOverrideField,
 }: {
   view: ConflictView;
   acceptedAt: string | null;
@@ -273,19 +296,36 @@ function ConflictCard({
   timeZone: string;
   onToggle: () => void;
   onToggleAccept: () => void;
+  onOverrideField: (field: string, side: Side) => Promise<void>;
 }) {
   const bodyId = useId();
   const [detailsOpen, setDetailsOpen] = useState(false);
-  const accepted = acceptedAt != null;
+  const [overridingKey, setOverridingKey] = useState<string | null>(null);
+  const [overrideError, setOverrideError] = useState<string | null>(null);
+  const overridden = view.record.status === "overridden";
+  const accepted = !overridden && acceptedAt != null;
   const fieldCount = view.record.conflicting_fields.length;
   const meta = [view.subtitle, `${fieldCount} 个字段冲突`, `冲突于 ${view.createdShort}`].filter(Boolean).join(" · ");
+
+  const triggerOverride = async (field: string, side: Side) => {
+    if (overridingKey) return;
+    setOverridingKey(`${field}:${side}`);
+    setOverrideError(null);
+    try {
+      await onOverrideField(field, side);
+    } catch (err) {
+      setOverrideError(formatUserError(err, "覆盖冲突字段").description);
+    } finally {
+      setOverridingKey(null);
+    }
+  };
 
   return (
     <article
       data-testid={`conflict-card-${view.id}`}
-      data-state={accepted ? "accepted" : "unread"}
+      data-state={overridden ? "overridden" : accepted ? "accepted" : "unread"}
       data-expanded={expanded ? "true" : "false"}
-      className={cn("@container rounded-lg border bg-card", accepted ? "border-border" : "border-warning/40")}
+      className={cn("@container rounded-lg border bg-card", accepted || overridden ? "border-border" : "border-warning/40")}
     >
       <h3 className="m-0">
         <button
@@ -306,7 +346,7 @@ function ConflictCard({
             <span className="num text-xs leading-5 text-muted-foreground">{meta}</span>
           </span>
           <span className="flex shrink-0 items-center gap-2 pt-0.5">
-            <StatusPill accepted={accepted} />
+            <StatusPill accepted={accepted} overridden={overridden} />
             <ChevronDown
               className={cn("size-4 text-muted-foreground transition-transform duration-150", expanded && "rotate-180")}
               strokeWidth={1.75}
@@ -321,7 +361,20 @@ function ConflictCard({
           <p className="text-xs leading-5 text-foreground" data-testid="conflict-overwrite-sentence">
             {overwriteSentence(view)}
           </p>
-          <FieldCompareTable view={view} />
+          <FieldCompareTable
+            view={view}
+            overridingKey={overridingKey}
+            onOverride={(field, side) => void triggerOverride(field, side)}
+          />
+          {overrideError && (
+            <div
+              role="alert"
+              data-testid="conflict-override-error"
+              className="rounded-md border border-negative/35 bg-negative-bg px-3 py-2 text-xs text-negative"
+            >
+              {overrideError}
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2">
             <button
               type="button"
@@ -338,25 +391,37 @@ function ConflictCard({
               />
             </button>
             <div className="flex flex-wrap items-center gap-2">
-              {accepted && (
-                <span className="num text-xs text-muted-foreground" data-testid="conflict-accepted-at">
-                  已于 {formatInstant(acceptedAt, timeZone).short} 接受
-                </span>
-              )}
-              <Button
-                type="button"
-                size="sm"
-                variant={accepted ? "outline" : "default"}
-                onClick={onToggleAccept}
-                data-testid="conflict-accept-toggle"
-              >
-                {accepted ? (
-                  <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                ) : (
+              {overridden ? (
+                <span
+                  data-testid="conflict-overridden-note"
+                  className="inline-flex items-center gap-1 text-xs font-medium text-positive"
+                >
                   <Check className="size-3.5" strokeWidth={2} aria-hidden="true" />
-                )}
-                {accepted ? "标为未读" : "接受现状"}
-              </Button>
+                  已手动覆盖（修订 r{view.record.resolved_revision}）
+                </span>
+              ) : (
+                <>
+                  {accepted && acceptedAt && Number.isFinite(Date.parse(acceptedAt)) && (
+                    <span className="num text-xs text-muted-foreground" data-testid="conflict-accepted-at">
+                      已于 {formatInstant(acceptedAt, timeZone).short} 接受
+                    </span>
+                  )}
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant={accepted ? "outline" : "default"}
+                    onClick={onToggleAccept}
+                    data-testid="conflict-accept-toggle"
+                  >
+                    {accepted ? (
+                      <RotateCcw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                    ) : (
+                      <Check className="size-3.5" strokeWidth={2} aria-hidden="true" />
+                    )}
+                    {accepted ? "标为未读" : "接受现状"}
+                  </Button>
+                </>
+              )}
             </div>
           </div>
           {detailsOpen && <TechDetails view={view} timeZone={timeZone} />}
@@ -376,7 +441,15 @@ function DeviceHeader({ device }: { device: DeviceLabel }) {
 }
 
 /** 逐字段三方对比：容器 ≥ 32rem 四列表格；更窄时每个字段一块、三行「标签 | 值」，不横向溢出。 */
-function FieldCompareTable({ view }: { view: ConflictView }) {
+export function FieldCompareTable({
+  view,
+  overridingKey,
+  onOverride,
+}: {
+  view: ConflictView;
+  overridingKey: string | null;
+  onOverride: (field: string, side: Side) => void;
+}) {
   const [first, second] = view.order;
   const device = (s: Side) => (s === "local" ? view.local : view.remote);
   const outcomeOf = (s: Side, f: { winner: Side }): Outcome => (f.winner === s ? "kept" : "overwritten");
@@ -406,15 +479,51 @@ function FieldCompareTable({ view }: { view: ConflictView }) {
             {f.label}
           </span>
           <ValueCell side="base" label="共同基线" value={f.base} outcome="base" />
-          <ValueCell side={first} label={device(first).label} value={f[first]} outcome={outcomeOf(first, f)} />
-          <ValueCell side={second} label={device(second).label} value={f[second]} outcome={outcomeOf(second, f)} />
+          <ValueCell
+            side={first}
+            label={device(first).label}
+            value={f[first]}
+            outcome={outcomeOf(first, f)}
+            field={f.field}
+            overriding={overridingKey === `${f.field}:${first}`}
+            overrideBusy={overridingKey !== null}
+            onOverride={onOverride}
+          />
+          <ValueCell
+            side={second}
+            label={device(second).label}
+            value={f[second]}
+            outcome={outcomeOf(second, f)}
+            field={f.field}
+            overriding={overridingKey === `${f.field}:${second}`}
+            overrideBusy={overridingKey !== null}
+            onOverride={onOverride}
+          />
         </div>
       ))}
     </div>
   );
 }
 
-function ValueCell({ side, label, value, outcome }: { side: "base" | Side; label: string; value: FormattedValue; outcome: Outcome }) {
+function ValueCell({
+  side,
+  label,
+  value,
+  outcome,
+  field,
+  overriding = false,
+  overrideBusy = false,
+  onOverride,
+}: {
+  side: "base" | Side;
+  label: string;
+  value: FormattedValue;
+  outcome: Outcome;
+  field?: string;
+  overriding?: boolean;
+  overrideBusy?: boolean;
+  onOverride?: (field: string, side: Side) => void;
+}) {
   return (
     <div
       role="cell"
@@ -449,6 +558,20 @@ function ValueCell({ side, label, value, outcome }: { side: "base" | Side; label
             <TriangleAlert className="size-3" strokeWidth={1.75} aria-hidden="true" />
             被覆盖
           </span>
+        )}
+        {(side === "local" || side === "remote") && field && onOverride && (
+          <Button
+            type="button"
+            size="xs"
+            variant={outcome === "kept" ? "secondary" : "outline"}
+            disabled={outcome === "kept" || overrideBusy}
+            aria-busy={overriding}
+            data-testid={`conflict-override-${field}-${side}`}
+            onClick={() => onOverride(field, side)}
+            className="mt-1 w-fit"
+          >
+            {overriding ? "覆盖中…" : side === "local" ? "选用本地" : "选用远端"}
+          </Button>
         )}
       </span>
     </div>

@@ -307,6 +307,7 @@ func (s *Store) CreateClassificationRule(r ClassificationRuleRecord) (Classifica
 	); err != nil {
 		return ClassificationRuleRecord{}, err
 	}
+	s.bumpWriteEpochLocked()
 	return r, nil
 }
 
@@ -382,7 +383,11 @@ func (s *Store) UpdateClassificationRule(r ClassificationRuleRecord, expectedRev
 	if err != nil {
 		return ClassificationRuleRecord{}, err
 	}
-	return updated, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return ClassificationRuleRecord{}, err
+	}
+	s.bumpWriteEpochLocked()
+	return updated, nil
 }
 
 // IncrementClassificationRuleHits adds delta (>= 0) to confirmed_count and returns the updated rule.
@@ -434,5 +439,11 @@ func (s *Store) IncrementClassificationRuleHits(ruleID string, delta int) (Class
 	if err != nil {
 		return ClassificationRuleRecord{}, err
 	}
-	return rec, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return ClassificationRuleRecord{}, err
+	}
+	if delta > 0 {
+		s.bumpWriteEpochLocked()
+	}
+	return rec, nil
 }

@@ -31,6 +31,16 @@ describe("quick-capture", () => {
     expect(key).toBe("qc:2026-11-28:expense:3850:CNY:星巴克");
     const req = toCreateEntryRequest(draft);
     expect(req.status).toBe("pending");
+    const validReasons = [
+      "missing_evidence",
+      "amount_inferred",
+      "source_conflict",
+      "duplicate_candidate",
+      "invalid_mapping",
+    ];
+    expect(req.pending_reason).toBe("missing_evidence");
+    expect(validReasons.includes(req.pending_reason ?? "")).toBe(true);
+    expect(req.pending_reason === "quick_capture_unverified").toBe(false);
     expect(req.amount_minor).toBe(3850);
     expect(req.merchant_name).toBe("星巴克");
     expect(req.category_id).toBe("cat_food");

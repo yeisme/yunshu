@@ -616,6 +616,11 @@ func TestValidateRelayRequest(t *testing.T) {
 		{Method: "post", URL: "https://sync.example.com/v1/auth/login", Body: `{"email":"a@b.c"}`},
 		{Method: "GET", URL: "http://127.0.0.1:8787/v1/sync/state", BearerToken: "tok"},
 		{Method: "POST", URL: "https://sync.example.com/v1/auth/refresh"},
+		{Method: "GET", URL: "https://sync.example.com/v1/auth/sessions", BearerToken: "tok"},
+		{Method: "POST", URL: "https://sync.example.com/v1/auth/sessions/revoke", BearerToken: "tok"},
+		{Method: "GET", URL: "https://sync.example.com/v1/devices", BearerToken: "tok"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/dev_1/revoke", BearerToken: "tok"},
+		{Method: "post", URL: "http://127.0.0.1:8787/v1/devices/device-abc-123/revoke", Body: `{}`},
 	} {
 		if _, _, err := netproxy.ValidateRelayRequest(valid); err != nil {
 			t.Fatalf("ValidateRelayRequest(%+v) unexpected error: %v", valid, err)
@@ -625,6 +630,26 @@ func TestValidateRelayRequest(t *testing.T) {
 	oversized := strings.Repeat("x", netproxy.MaxRelayRequestBodyBytes+1)
 	for _, invalid := range []netproxy.RelayRequest{
 		{Method: "DELETE", URL: "https://sync.example.com/v1/auth/login"},
+		{Method: "DELETE", URL: "https://sync.example.com/v1/devices/dev_1"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices"},
+		{Method: "GET", URL: "https://sync.example.com/v1/devices/"},
+		{Method: "GET", URL: "https://sync.example.com/v1/devices/dev_1"},
+		{Method: "GET", URL: "https://sync.example.com/v1/devices/dev_1/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices//revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/./revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/../admin/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/a/b/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/a%2Fb/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/a%2fb/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/%2e%2e/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/dev%2e1/revoke"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/a%5Cb/revoke"},
+		{Method: "GET", URL: "https://sync.example.com/v1/devices?next=/v1/admin"},
+		{Method: "POST", URL: "https://sync.example.com/v1/devices/dev_1/revoke?admin=1"},
+		{Method: "GET", URL: "https://sync.example.com/v1/sync/pull"},
+		{Method: "GET", URL: "https://sync.example.com/v1/sync/state?redirect=1"},
+		{Method: "GET", URL: "https://sync.example.com/v1/sync/state#frag"},
 		{Method: "GET", URL: "file:///etc/passwd"},
 		{Method: "GET", URL: "ftp://sync.example.com/v1/sync/state"},
 		{Method: "GET", URL: "https://user:pass@sync.example.com/v1/sync/state"},

@@ -83,6 +83,28 @@ func investmentsWorkflowTools() []registeredTool {
 			},
 			handler: handleInvestmentsReconcileDraft,
 		},
+		{
+			def: ToolDefinition{
+				Name:        toolInvestmentsConfirmReconcile,
+				Description: "Confirm and apply a staged investment reconciliation diff draft by appending immutable asset_valuation_history rows and updating asset valuation snapshots after verifying holdings have not drifted. NEVER executes trades or mutates ledger entries. Requires single-use confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
+				InputSchema: objectSchema(map[string]any{
+					"draft_id":           map[string]any{"type": "string", "minLength": 1},
+					"confirmation_token": map[string]any{"type": "string", "minLength": 1, "description": "Single-use human-issued confirmation token"},
+					"expected_revision":  map[string]any{"type": "integer", "minimum": 1},
+					"reason":             map[string]any{"type": "string", "maxLength": 1024},
+				}, "draft_id", "confirmation_token", "expected_revision"),
+				Annotations: ToolAnnotations{
+					Title:             "Confirm Investment Reconcile",
+					ReadOnlyHint:      false,
+					DestructiveHint:   false,
+					IdempotentHint:    false,
+					OpenWorldHint:     false,
+					PermissionLevel:   "C",
+					HumanConfirmation: true,
+				},
+			},
+			handler: handleInvestmentsConfirmReconcile,
+		},
 	}
 }
 
@@ -244,5 +266,94 @@ func handleInvestmentsReconcileDraft(ctx context.Context, s *Server, rawArgs jso
 		},
 	}
 	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, []string{res.AccountID, res.DraftID, res.AuditID}, warnings)
+	return s.packEnvelopeResult(env, false)
+}
+
+// --- C-level: yunshu.investments.confirm_reconcile ---
+
+type investmentsConfirmReconcileArgs struct {
+	DraftID           string `json:"draft_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	ExpectedRevision  int    `json:"expected_revision"`
+	Reason            string `json:"reason,omitempty"`
+}
+
+type investmentsConfirmReconcileData struct {
+	DraftID               string                        `json:"draft_id"`
+	AccountID             string                        `json:"account_id"`
+	StatementRef          UntrustedText                 `json:"statement_ref"`
+	Differences           []app.InvestmentReconcileDiff `json:"differences"`
+	UpdatedAssetIDs       []string                      `json:"updated_asset_ids"`
+	ValuationIDs          []string                      `json:"valuation_ids"`
+	TradeExecutionAllowed bool                          `json:"trade_execution_allowed"`
+	Receipt               confirmReceipt                `json:"receipt"`
+}
+
+func handleInvestmentsConfirmReconcile(ctx context.Context, s *Server, rawArgs json.RawMessage) callToolResult {
+	asOf := s.now()
+	const scope = "investments.confirm_reconcile; permission=C; no_trade_execution=true"
+	const formula = "balance-v1"
+
+	if err := validateStrictInt64Keys(rawArgs, "expected_revision"); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	var args investmentsConfirmReconcileArgs
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	if strings.TrimSpace(args.ConfirmationToken) == "" {
+		info := app.BuildConfirmationEntryInfo(app.ActionConfirmInvestmentReconcile, args.DraftID, args.ExpectedRevision)
+		return s.errorToolResult(asOf, scope, formula, confirmationRequiredErr(info))
+	}
+
+	if len(s.policy.ResourceScope.AccountIDs) > 0 && strings.TrimSpace(args.DraftID) != "" {
+		if acctID, err := s.app.GetWorkflowDraftTarget(ctx, args.DraftID, "investment_reconcile"); err == nil {
+			if !s.policy.ResourceScope.AllowsAccount(acctID) {
+				return s.errorToolResult(asOf, scope, formula,
+					app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("当前会话资源范围不包含账户 %s", acctID)))
+			}
+		}
+	}
+
+	res, err := s.app.ConfirmInvestmentReconcile(ctx, app.ConfirmInvestmentReconcileRequest{
+		DraftID:           args.DraftID,
+		ConfirmationToken: args.ConfirmationToken,
+		ExpectedRevision:  args.ExpectedRevision,
+		Reason:            args.Reason,
+		ActorType:         "agent",
+		ActorID:           s.policy.ActorID,
+		Entrypoint:        "mcp",
+	})
+	if err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+
+	refs := make([]string, 0, 3+len(res.UpdatedAssetIDs)+len(res.ValuationIDs))
+	refs = append(refs, res.AccountID, res.DraftID, res.AuditID, res.TokenID)
+	refs = append(refs, res.UpdatedAssetIDs...)
+	refs = append(refs, res.ValuationIDs...)
+
+	data := investmentsConfirmReconcileData{
+		DraftID:               res.DraftID,
+		AccountID:             res.AccountID,
+		StatementRef:          markUntrusted("statement_ref", res.StatementRef),
+		Differences:           res.Differences,
+		UpdatedAssetIDs:       res.UpdatedAssetIDs,
+		ValuationIDs:          res.ValuationIDs,
+		TradeExecutionAllowed: false,
+		Receipt: confirmReceipt{
+			AuditID:       res.AuditID,
+			ChangeID:      res.ChangeID,
+			ChangeSeq:     res.ChangeSeq,
+			TokenID:       res.TokenID,
+			ConfirmedBy:   res.ConfirmedBy,
+			BeforeHash:    res.BeforeHash,
+			AfterHash:     res.AfterHash,
+			PrevEventHash: res.PrevEventHash,
+			EventHash:     res.EventHash,
+			OccurredAt:    res.OccurredAt,
+		},
+	}
+	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, refs, nil)
 	return s.packEnvelopeResult(env, false)
 }

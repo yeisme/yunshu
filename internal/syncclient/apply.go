@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -118,6 +119,76 @@ func loadCurrentEntitySnapshotTx(ctx context.Context, tx *sql.Tx, entityType, en
 		}
 		raw, err := json.Marshal(snap)
 		return raw, true, err
+	case "classification_rule":
+		snap, ok, err := loadClassificationRuleSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "budget", "category_budget":
+		snap, ok, err := loadBudgetSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "planning_task":
+		snap, ok, err := loadPlanningTaskSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "planning_subtask":
+		snap, ok, err := loadPlanningSubtaskSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "fx_default_rate":
+		snap, err := store.GetDefaultFXRateTx(ctx, tx, entityID)
+		if err != nil || snap == nil {
+			return nil, false, err
+		}
+		raw, err := json.Marshal(*snap)
+		return raw, true, err
+	case "fx_rate_snapshot":
+		snap, ok, err := loadFXRateSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "entity_appearance":
+		snap, ok, err := loadEntityAppearanceSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "account_balance_snapshot":
+		snap, ok, err := loadBalanceSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "recurring_cashflow":
+		snap, ok, err := loadRecurringCashflowSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
+	case "entity_memo":
+		snap, ok, err := loadEntityMemoSnapshotTx(ctx, tx, entityID)
+		if err != nil || !ok {
+			return nil, ok, err
+		}
+		raw, err := json.Marshal(snap)
+		return raw, true, err
 	default:
 		var baseJSON string
 		err := tx.QueryRowContext(ctx, `SELECT base_snapshot_json FROM sync_entity_state WHERE entity_type = ? AND entity_id = ?`, entityType, entityID).Scan(&baseJSON)
@@ -131,8 +202,38 @@ func loadCurrentEntitySnapshotTx(ctx context.Context, tx *sql.Tx, entityType, en
 	}
 }
 
+func isKnownSyncEntityType(entityType string) bool {
+	switch entityType {
+	case "ledger_entry", "subscription", "goal", "account", "venture", "category",
+		"classification_rule", "budget", "category_budget",
+		"planning_task", "planning_subtask",
+		"fx_default_rate", "fx_rate_snapshot",
+		"entity_appearance", "account_balance_snapshot", "recurring_cashflow", "entity_memo":
+		return true
+	default:
+		return false
+	}
+}
+
+func entityTopoOrder(entityType string) int {
+	switch entityType {
+	case "category":
+		return 0
+	case "account":
+		return 1
+	case "planning_task":
+		return 2
+	case "planning_subtask":
+		return 3
+	default:
+		return 4
+	}
+}
+
 // applyEntitySnapshotTx writes a decrypted or merged snapshot into the corresponding local SQLite
 // business tables with full FK & trigger safety, and appends an immutable hash-chained audit record.
+// The returned bool reports whether the entity was hydrated into business tables (false when
+// entity_type is unknown or a required parent FK dependency has not arrived yet).
 // When recordSyncedChangelog is true, it also inserts a changelog row (tagged in
 // sync_applied_changelog_seqs so Push never echoes it back) so changelog-derived entity revisions
 // remain exact for subsequent local app.App edits.
@@ -152,7 +253,7 @@ func applyEntitySnapshotTx(
 	deviceActorID string,
 	nowStr string,
 	recordSyncedChangelog bool,
-) (app.AuditEntry, error) {
+) (app.AuditEntry, bool, error) {
 	if targetRevision <= 0 {
 		targetRevision = 1
 	}
@@ -160,100 +261,26 @@ func applyEntitySnapshotTx(
 	if entityType == EntityTypeSyncConflict {
 		var conf ConflictRecord
 		if err := json.Unmarshal(snapshotJSON, &conf); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode sync_conflict %s: %w", entityID, err)
+			return app.AuditEntry{}, false, fmt.Errorf("decode sync_conflict %s: %w", entityID, err)
 		}
 		if conf.ConflictID == "" {
 			conf.ConflictID = entityID
 		}
 		if err := upsertConflictTx(ctx, tx, conf); err != nil {
-			return app.AuditEntry{}, err
+			return app.AuditEntry{}, false, err
 		}
-		return app.AuditEntry{}, nil
+		return app.AuditEntry{}, true, nil
 	}
 
 	beforeRaw, existed, err := loadCurrentEntitySnapshotTx(ctx, tx, entityType, entityID)
 	if err != nil {
-		return app.AuditEntry{}, err
+		return app.AuditEntry{}, false, err
 	}
 	beforeHash := ""
 	if existed {
 		beforeHash = app.HashSnapshot(json.RawMessage(beforeRaw))
 	}
 
-	var appliedSnapshot any
-	switch entityType {
-	case "ledger_entry":
-		var snap app.EntrySnapshot
-		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode ledger_entry %s: %w", entityID, err)
-		}
-		snap.EntryID = entityID
-		snap.Revision = int(targetRevision)
-		if err := applyLedgerEntryTx(ctx, tx, &snap, nowStr); err != nil {
-			return app.AuditEntry{}, err
-		}
-		appliedSnapshot = snap
-	case "subscription":
-		var snap app.SubscriptionSnapshot
-		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode subscription %s: %w", entityID, err)
-		}
-		snap.SubscriptionID = entityID
-		snap.Revision = int(targetRevision)
-		if err := applySubscriptionTx(ctx, tx, &snap, nowStr); err != nil {
-			return app.AuditEntry{}, err
-		}
-		appliedSnapshot = snap
-	case "goal":
-		var snap app.GoalSnapshot
-		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode goal %s: %w", entityID, err)
-		}
-		snap.GoalID = entityID
-		snap.Revision = int(targetRevision)
-		if err := applyGoalTx(ctx, tx, snap, nowStr); err != nil {
-			return app.AuditEntry{}, err
-		}
-		appliedSnapshot = snap
-	case "account":
-		var snap app.AccountSnapshot
-		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode account %s: %w", entityID, err)
-		}
-		snap.AccountID = entityID
-		snap.Revision = int(targetRevision)
-		if err := applyAccountTx(ctx, tx, snap, nowStr); err != nil {
-			return app.AuditEntry{}, err
-		}
-		appliedSnapshot = snap
-	case "venture":
-		var snap app.VentureSnapshot
-		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode venture %s: %w", entityID, err)
-		}
-		snap.VentureID = entityID
-		snap.Revision = int(targetRevision)
-		if err := applyVentureTx(ctx, tx, &snap, extraJSON, nowStr); err != nil {
-			return app.AuditEntry{}, err
-		}
-		appliedSnapshot = snap
-	case "category":
-		var snap app.CategorySnapshot
-		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
-			return app.AuditEntry{}, fmt.Errorf("decode category %s: %w", entityID, err)
-		}
-		snap.CategoryID = entityID
-		snap.Revision = int(targetRevision)
-		if err := applyCategoryTx(ctx, tx, snap); err != nil {
-			return app.AuditEntry{}, err
-		}
-		appliedSnapshot = snap
-	default:
-		// Unknown future entity type: keep snapshot in sync_entity_state without failing pull.
-		appliedSnapshot = json.RawMessage(snapshotJSON)
-	}
-
-	afterHash := app.HashSnapshot(appliedSnapshot)
 	if len(resourceRefs) == 0 {
 		resourceRefs = []string{entityID}
 	}
@@ -264,22 +291,288 @@ func applyEntitySnapshotTx(
 		deviceActorID = "sync-client"
 	}
 
-	var auditWriter app.SQLAuditWriter
-	auditEntry, err := auditWriter.Append(ctx, tx, app.AuditRecord{
-		ActorID:        deviceActorID,
-		ActorType:      "system",
-		Entrypoint:     "scheduler",
-		Action:         auditAction,
-		PermissionUsed: permissionUsed,
-		ResourceRefs:   resourceRefs,
-		EvidenceRefs:   evidenceRefs,
-		IdempotencyKey: auditIdemKey,
-		BeforeHash:     beforeHash,
-		AfterHash:      afterHash,
-		OccurredAt:     nowStr,
-	})
-	if err != nil {
-		return app.AuditEntry{}, err
+	appendAudit := func(appliedSnap any) (app.AuditEntry, error) {
+		afterHash := app.HashSnapshot(appliedSnap)
+		var auditWriter app.SQLAuditWriter
+		return auditWriter.Append(ctx, tx, app.AuditRecord{
+			ActorID:        deviceActorID,
+			ActorType:      "system",
+			Entrypoint:     "scheduler",
+			Action:         auditAction,
+			PermissionUsed: permissionUsed,
+			ResourceRefs:   resourceRefs,
+			EvidenceRefs:   evidenceRefs,
+			IdempotencyKey: auditIdemKey,
+			BeforeHash:     beforeHash,
+			AfterHash:      afterHash,
+			OccurredAt:     nowStr,
+		})
+	}
+
+	var appliedSnapshot any
+	var auditEntry app.AuditEntry
+	var auditWritten bool
+	hydrated := true
+
+	switch entityType {
+	case "ledger_entry":
+		var snap app.EntrySnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode ledger_entry %s: %w", entityID, err)
+		}
+		snap.EntryID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applyLedgerEntryTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "subscription":
+		var snap app.SubscriptionSnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode subscription %s: %w", entityID, err)
+		}
+		snap.SubscriptionID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applySubscriptionTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "goal":
+		var snap app.GoalSnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode goal %s: %w", entityID, err)
+		}
+		snap.GoalID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applyGoalTx(ctx, tx, snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "account":
+		var snap app.AccountSnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode account %s: %w", entityID, err)
+		}
+		snap.AccountID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applyAccountTx(ctx, tx, snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "venture":
+		var snap app.VentureSnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode venture %s: %w", entityID, err)
+		}
+		snap.VentureID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applyVentureTx(ctx, tx, &snap, extraJSON, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "category":
+		var snap app.CategorySnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode category %s: %w", entityID, err)
+		}
+		snap.CategoryID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applyCategoryTx(ctx, tx, snap); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "classification_rule":
+		var snap app.ClassificationRuleSnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode classification_rule %s: %w", entityID, err)
+		}
+		snap.RuleID = entityID
+		snap.Revision = int(targetRevision)
+		if strings.TrimSpace(snap.CategoryID) != "" {
+			var catExists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id = ?)`, snap.CategoryID).Scan(&catExists); err != nil {
+				return app.AuditEntry{}, false, err
+			}
+			if !catExists {
+				return app.AuditEntry{}, false, nil
+			}
+		}
+		if err := applyClassificationRuleTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "budget", "category_budget":
+		var snap app.BudgetItem
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode budget %s: %w", entityID, err)
+		}
+		snap.BudgetID = entityID
+		if snap.Scope == "category" && strings.TrimSpace(snap.CategoryID) != "" {
+			var catExists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id = ?)`, snap.CategoryID).Scan(&catExists); err != nil {
+				return app.AuditEntry{}, false, err
+			}
+			if !catExists {
+				return app.AuditEntry{}, false, nil
+			}
+		}
+		if err := applyBudgetTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "planning_task":
+		var snap app.PlanningTask
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode planning_task %s: %w", entityID, err)
+		}
+		snap.TaskID = entityID
+		if err := applyPlanningTaskTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "planning_subtask":
+		var snap app.PlanningSubtask
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode planning_subtask %s: %w", entityID, err)
+		}
+		snap.SubtaskID = entityID
+		var taskExists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM planning_tasks WHERE task_id = ?)`, snap.TaskID).Scan(&taskExists); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		if !taskExists {
+			return app.AuditEntry{}, false, nil
+		}
+		if err := applyPlanningSubtaskTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "fx_default_rate":
+		var snap model.FXDefaultRate
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode fx_default_rate %s: %w", entityID, err)
+		}
+		snap.BaseCurrency = entityID
+		if snap.QuoteCurrency == "" {
+			snap.QuoteCurrency = "CNY"
+		}
+		if strings.TrimSpace(snap.UpdatedAt) == "" {
+			snap.UpdatedAt = nowStr
+		}
+		saved, err := store.UpsertDefaultFXRateTx(ctx, tx, snap)
+		if err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = saved
+	case "fx_rate_snapshot":
+		var snap model.FXRateSnapshot
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode fx_rate_snapshot %s: %w", entityID, err)
+		}
+		snap.SnapshotID = entityID
+		if snap.RoundingMode == "" {
+			snap.RoundingMode = "half_away_from_zero"
+		}
+		if strings.TrimSpace(snap.ConfirmedBy) == "" {
+			snap.ConfirmedBy = deviceActorID
+		}
+		if strings.TrimSpace(snap.CreatedAt) == "" {
+			snap.CreatedAt = nowStr
+		}
+		rt, rtErr := parseTimestampFlexible(snap.RateTimestamp)
+		if rtErr != nil {
+			rt, _ = parseTimestampFlexible(nowStr)
+			snap.RateTimestamp = nowStr
+		}
+		snap.RateTimestampEpochMS = rt.UnixMilli()
+		auditEntry, err = appendAudit(snap)
+		if err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		auditWritten = true
+		snap.AuditID = auditEntry.AuditID
+		if err := applyFXRateSnapshotTx(ctx, tx, snap); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "entity_appearance":
+		var snap store.EntityAppearance
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode entity_appearance %s: %w", entityID, err)
+		}
+		if strings.TrimSpace(snap.AppearanceID) == "" {
+			snap.AppearanceID = entityID
+		}
+		if err := applyEntityAppearanceTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "account_balance_snapshot":
+		var snap store.BalanceSnapshotRecord
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode account_balance_snapshot %s: %w", entityID, err)
+		}
+		snap.SnapshotID = entityID
+		var acctExists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ledger_accounts WHERE account_id = ?)`, snap.AccountID).Scan(&acctExists); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		if !acctExists {
+			return app.AuditEntry{}, false, nil
+		}
+		if strings.TrimSpace(snap.CreatedAt) == "" {
+			snap.CreatedAt = nowStr
+		}
+		asOfTime, asOfErr := parseTimestampFlexible(snap.AsOf)
+		if asOfErr != nil {
+			asOfTime, _ = parseTimestampFlexible(nowStr)
+			snap.AsOf = nowStr
+		}
+		snap.AsOfEpochMS = asOfTime.UnixMilli()
+		auditEntry, err = appendAudit(snap)
+		if err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		auditWritten = true
+		snap.AuditID = auditEntry.AuditID
+		if err := applyBalanceSnapshotTx(ctx, tx, snap); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "recurring_cashflow":
+		var snap store.RecurringCashflowRecord
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode recurring_cashflow %s: %w", entityID, err)
+		}
+		snap.RecurringID = entityID
+		snap.Revision = int(targetRevision)
+		if err := applyRecurringCashflowTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	case "entity_memo":
+		var snap store.EntityMemo
+		if err := json.Unmarshal(snapshotJSON, &snap); err != nil {
+			return app.AuditEntry{}, false, fmt.Errorf("decode entity_memo %s: %w", entityID, err)
+		}
+		if strings.TrimSpace(snap.MemoID) == "" {
+			snap.MemoID = entityID
+		}
+		if err := applyEntityMemoTx(ctx, tx, &snap, nowStr); err != nil {
+			return app.AuditEntry{}, false, err
+		}
+		appliedSnapshot = snap
+	default:
+		// Unknown future entity type: keep snapshot in sync_entity_state with hydrated_at = NULL.
+		hydrated = false
+		appliedSnapshot = json.RawMessage(snapshotJSON)
+	}
+
+	if !auditWritten {
+		auditEntry, err = appendAudit(appliedSnapshot)
+		if err != nil {
+			return app.AuditEntry{}, false, err
+		}
 	}
 
 	if recordSyncedChangelog {
@@ -288,7 +581,7 @@ func applyEntitySnapshotTx(
 			After any `json:"after"`
 		}{After: appliedSnapshot})
 		if err != nil {
-			return app.AuditEntry{}, err
+			return app.AuditEntry{}, false, err
 		}
 		changeID := "chg_" + model.NewRequestID()
 		res, err := tx.ExecContext(ctx, `
@@ -300,18 +593,18 @@ func applyEntitySnapshotTx(
 			auditEntry.AuditID, auditIdemKey, deviceActorID, nowStr,
 		)
 		if err != nil {
-			return app.AuditEntry{}, fmt.Errorf("insert synced changelog: %w", err)
+			return app.AuditEntry{}, false, fmt.Errorf("insert synced changelog: %w", err)
 		}
 		localSeq, err := res.LastInsertId()
 		if err != nil {
-			return app.AuditEntry{}, err
+			return app.AuditEntry{}, false, err
 		}
 		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO sync_applied_changelog_seqs(local_seq) VALUES(?)`, localSeq); err != nil {
-			return app.AuditEntry{}, err
+			return app.AuditEntry{}, false, err
 		}
 	}
 
-	return auditEntry, nil
+	return auditEntry, hydrated, nil
 }
 
 func normalizeLocalChangelogOp(op string, existed bool) string {
@@ -1030,4 +1323,797 @@ func fromNullInt64(ni sql.NullInt64) *int64 {
 	}
 	v := ni.Int64
 	return &v
+}
+
+// ---- Batch 1 Entity Apply & Read Helpers + Deferred Rehydration ----
+
+func boolIntVal(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func applyClassificationRuleTx(ctx context.Context, tx *sql.Tx, snap *app.ClassificationRuleSnapshot, nowStr string) error {
+	if strings.TrimSpace(snap.CreatedBy) == "" {
+		snap.CreatedBy = "user"
+	}
+	if strings.TrimSpace(snap.CreatedAt) == "" {
+		snap.CreatedAt = nowStr
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	if snap.Revision <= 0 {
+		snap.Revision = 1
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO classification_rule(
+			rule_id, matcher_type, matcher_value, category_id, priority, enabled,
+			confirmed_count, created_by, revision, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(rule_id) DO UPDATE SET
+			matcher_type = excluded.matcher_type,
+			matcher_value = excluded.matcher_value,
+			category_id = excluded.category_id,
+			priority = excluded.priority,
+			enabled = excluded.enabled,
+			confirmed_count = excluded.confirmed_count,
+			created_by = excluded.created_by,
+			revision = excluded.revision,
+			updated_at = excluded.updated_at`,
+		snap.RuleID, snap.MatcherType, snap.MatcherValue, snap.CategoryID, snap.Priority,
+		boolIntVal(snap.Enabled), snap.ConfirmedCount, snap.CreatedBy, snap.Revision,
+		snap.CreatedAt, snap.UpdatedAt,
+	)
+	return err
+}
+
+func applyBudgetTx(ctx context.Context, tx *sql.Tx, snap *app.BudgetItem, nowStr string) error {
+	if snap.WarnPct <= 0 || snap.WarnPct > 100 {
+		snap.WarnPct = 80
+	}
+	if strings.TrimSpace(snap.Month) == "" {
+		snap.Month = "default"
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	var existingID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT budget_id FROM category_budgets
+		WHERE scope = ? AND category_id = ? AND month = ?`,
+		snap.Scope, snap.CategoryID, snap.Month,
+	).Scan(&existingID)
+	switch {
+	case err == nil:
+		_, err = tx.ExecContext(ctx, `
+			UPDATE category_budgets
+			SET budget_id = ?, limit_minor = ?, warn_pct = ?, enabled = ?, updated_at = ?
+			WHERE scope = ? AND category_id = ? AND month = ?`,
+			snap.BudgetID, snap.LimitMinor, snap.WarnPct, boolIntVal(snap.Enabled), snap.UpdatedAt,
+			snap.Scope, snap.CategoryID, snap.Month,
+		)
+		return err
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO category_budgets(
+				budget_id, scope, category_id, month, limit_minor, warn_pct, enabled, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(budget_id) DO UPDATE SET
+				scope = excluded.scope,
+				category_id = excluded.category_id,
+				month = excluded.month,
+				limit_minor = excluded.limit_minor,
+				warn_pct = excluded.warn_pct,
+				enabled = excluded.enabled,
+				updated_at = excluded.updated_at`,
+			snap.BudgetID, snap.Scope, snap.CategoryID, snap.Month, snap.LimitMinor,
+			snap.WarnPct, boolIntVal(snap.Enabled), snap.UpdatedAt,
+		)
+		return err
+	default:
+		return err
+	}
+}
+
+func applyPlanningTaskTx(ctx context.Context, tx *sql.Tx, snap *app.PlanningTask, nowStr string) error {
+	if strings.TrimSpace(snap.Priority) == "" {
+		snap.Priority = "normal"
+	}
+	if strings.TrimSpace(snap.Status) == "" {
+		snap.Status = "active"
+	}
+	if strings.TrimSpace(snap.CreatedAt) == "" {
+		snap.CreatedAt = nowStr
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	if snap.Done && (snap.CompletedAt == nil || strings.TrimSpace(*snap.CompletedAt) == "") {
+		t := snap.UpdatedAt
+		snap.CompletedAt = &t
+	} else if !snap.Done {
+		snap.CompletedAt = nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO planning_tasks(
+			task_id, subject_kind, subject_id, title, notes, due_date, priority,
+			starred, done, completed_at, target_amount_minor, status, sort_order,
+			created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(task_id) DO UPDATE SET
+			subject_kind = excluded.subject_kind,
+			subject_id = excluded.subject_id,
+			title = excluded.title,
+			notes = excluded.notes,
+			due_date = excluded.due_date,
+			priority = excluded.priority,
+			starred = excluded.starred,
+			done = excluded.done,
+			completed_at = excluded.completed_at,
+			target_amount_minor = excluded.target_amount_minor,
+			status = excluded.status,
+			sort_order = excluded.sort_order,
+			updated_at = excluded.updated_at`,
+		snap.TaskID, snap.SubjectKind, snap.SubjectID, snap.Title, snap.Notes,
+		nullableString(snap.DueDate), snap.Priority, boolIntVal(snap.Starred), boolIntVal(snap.Done),
+		nullableString(snap.CompletedAt), nullableInt64Ptr(snap.TargetAmountMinor),
+		snap.Status, snap.SortOrder, snap.CreatedAt, snap.UpdatedAt,
+	)
+	return err
+}
+
+func applyPlanningSubtaskTx(ctx context.Context, tx *sql.Tx, snap *app.PlanningSubtask, nowStr string) error {
+	if strings.TrimSpace(snap.Status) == "" {
+		snap.Status = "active"
+	}
+	if strings.TrimSpace(snap.CreatedAt) == "" {
+		snap.CreatedAt = nowStr
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO planning_subtasks(
+			subtask_id, task_id, title, done, status, sort_order, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(subtask_id) DO UPDATE SET
+			task_id = excluded.task_id,
+			title = excluded.title,
+			done = excluded.done,
+			status = excluded.status,
+			sort_order = excluded.sort_order,
+			updated_at = excluded.updated_at`,
+		snap.SubtaskID, snap.TaskID, snap.Title, boolIntVal(snap.Done), snap.Status,
+		snap.SortOrder, snap.CreatedAt, snap.UpdatedAt,
+	)
+	return err
+}
+
+func applyFXRateSnapshotTx(ctx context.Context, tx *sql.Tx, snap model.FXRateSnapshot) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM fx_rate_snapshot WHERE snapshot_id = ?)`, snap.SnapshotID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	return store.InsertFXSnapshotTx(ctx, tx, snap)
+}
+
+func applyEntityAppearanceTx(ctx context.Context, tx *sql.Tx, snap *store.EntityAppearance, nowStr string) error {
+	mode := strings.ToLower(strings.TrimSpace(snap.IconMode))
+	if mode == "" {
+		mode = "auto"
+	}
+	snap.IconMode = mode
+	if mode == "auto" || mode == "none" {
+		snap.IconValue = ""
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	var existingID string
+	err := tx.QueryRowContext(ctx, `
+		SELECT appearance_id FROM entity_appearance
+		WHERE entity_type = ? AND entity_id = ?`,
+		snap.EntityType, snap.EntityID,
+	).Scan(&existingID)
+	switch {
+	case err == nil:
+		_, err = tx.ExecContext(ctx, `
+			UPDATE entity_appearance
+			SET appearance_id = ?, icon_mode = ?, icon_value = ?, card_style = ?, updated_at = ?
+			WHERE entity_type = ? AND entity_id = ?`,
+			snap.AppearanceID, snap.IconMode, snap.IconValue, snap.CardStyle, snap.UpdatedAt,
+			snap.EntityType, snap.EntityID,
+		)
+		return err
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO entity_appearance(
+				appearance_id, entity_type, entity_id, icon_mode, icon_value, card_style, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(appearance_id) DO UPDATE SET
+				entity_type = excluded.entity_type,
+				entity_id = excluded.entity_id,
+				icon_mode = excluded.icon_mode,
+				icon_value = excluded.icon_value,
+				card_style = excluded.card_style,
+				updated_at = excluded.updated_at`,
+			snap.AppearanceID, snap.EntityType, snap.EntityID, snap.IconMode, snap.IconValue, snap.CardStyle, snap.UpdatedAt,
+		)
+		return err
+	default:
+		return err
+	}
+}
+
+func applyBalanceSnapshotTx(ctx context.Context, tx *sql.Tx, snap store.BalanceSnapshotRecord) error {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM account_balance_snapshot WHERE snapshot_id = ?)`, snap.SnapshotID).Scan(&exists); err != nil {
+		return err
+	}
+	if exists {
+		return nil
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO account_balance_snapshot(
+			snapshot_id, account_id, as_of, as_of_epoch_ms, balance_minor,
+			currency, source_ref, stale_after_seconds, audit_id, created_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		snap.SnapshotID, snap.AccountID, snap.AsOf, snap.AsOfEpochMS, snap.BalanceMinor,
+		snap.Currency, snap.SourceRef, snap.StaleAfterSeconds, snap.AuditID, snap.CreatedAt,
+	)
+	return err
+}
+
+func applyRecurringCashflowTx(ctx context.Context, tx *sql.Tx, snap *store.RecurringCashflowRecord, nowStr string) error {
+	if snap.Revision <= 0 {
+		snap.Revision = 1
+	}
+	if strings.TrimSpace(snap.CreatedAt) == "" {
+		snap.CreatedAt = nowStr
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	_, err := tx.ExecContext(ctx, `
+		INSERT INTO recurring_cashflow(
+			recurring_id, kind, label, amount_minor, currency, cadence,
+			anchor_date, end_date, status, source_ref, revision, created_at, updated_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT(recurring_id) DO UPDATE SET
+			kind = excluded.kind,
+			label = excluded.label,
+			amount_minor = excluded.amount_minor,
+			currency = excluded.currency,
+			cadence = excluded.cadence,
+			anchor_date = excluded.anchor_date,
+			end_date = excluded.end_date,
+			status = excluded.status,
+			source_ref = excluded.source_ref,
+			revision = excluded.revision,
+			updated_at = excluded.updated_at`,
+		snap.RecurringID, snap.Kind, snap.Label, snap.AmountMinor, snap.Currency, snap.Cadence,
+		snap.AnchorDate, nullableString(snap.EndDate), snap.Status, nullableString(snap.SourceRef),
+		snap.Revision, snap.CreatedAt, snap.UpdatedAt,
+	)
+	return err
+}
+
+func applyEntityMemoTx(ctx context.Context, tx *sql.Tx, snap *store.EntityMemo, nowStr string) error {
+	if snap.Tags == nil {
+		snap.Tags = []string{}
+	}
+	tagsBytes, err := json.Marshal(snap.Tags)
+	if err != nil {
+		return err
+	}
+	if strings.TrimSpace(snap.UpdatedAt) == "" {
+		snap.UpdatedAt = nowStr
+	}
+	var existingID string
+	err = tx.QueryRowContext(ctx, `
+		SELECT memo_id FROM entity_memo
+		WHERE entity_type = ? AND entity_id = ?`,
+		snap.EntityType, snap.EntityID,
+	).Scan(&existingID)
+	switch {
+	case err == nil:
+		_, err = tx.ExecContext(ctx, `
+			UPDATE entity_memo
+			SET memo_id = ?, tags_json = ?, order_no = ?, warranty_until = ?,
+			    companion = ?, location = ?, external_url = ?, vision_story = ?,
+			    memo_markdown = ?, updated_at = ?
+			WHERE entity_type = ? AND entity_id = ?`,
+			snap.MemoID, string(tagsBytes), snap.OrderNo, nullableString(snap.WarrantyUntil),
+			snap.Companion, snap.Location, snap.ExternalURL, snap.VisionStory,
+			snap.MemoMarkdown, snap.UpdatedAt,
+			snap.EntityType, snap.EntityID,
+		)
+		return err
+	case errors.Is(err, sql.ErrNoRows):
+		_, err = tx.ExecContext(ctx, `
+			INSERT INTO entity_memo(
+				memo_id, entity_type, entity_id, tags_json, order_no, warranty_until,
+				companion, location, external_url, vision_story, memo_markdown, updated_at
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+			ON CONFLICT(memo_id) DO UPDATE SET
+				entity_type = excluded.entity_type,
+				entity_id = excluded.entity_id,
+				tags_json = excluded.tags_json,
+				order_no = excluded.order_no,
+				warranty_until = excluded.warranty_until,
+				companion = excluded.companion,
+				location = excluded.location,
+				external_url = excluded.external_url,
+				vision_story = excluded.vision_story,
+				memo_markdown = excluded.memo_markdown,
+				updated_at = excluded.updated_at`,
+			snap.MemoID, snap.EntityType, snap.EntityID, string(tagsBytes), snap.OrderNo,
+			nullableString(snap.WarrantyUntil), snap.Companion, snap.Location, snap.ExternalURL,
+			snap.VisionStory, snap.MemoMarkdown, snap.UpdatedAt,
+		)
+		return err
+	default:
+		return err
+	}
+}
+
+type naturalKeyConflict struct {
+	EntityID     string
+	SnapshotJSON []byte
+	UpdatedAt    string
+	UnpushedSeqs []int64
+}
+
+func findNaturalKeyConflictTx(ctx context.Context, tx *sql.Tx, entityType, remoteEntityID string, remoteSnapshotJSON []byte, lastPushedSeq int64) (*naturalKeyConflict, error) {
+	var natID string
+	var natSnapJSON []byte
+	var natUpdatedAt string
+
+	switch entityType {
+	case "entity_appearance":
+		var snap store.EntityAppearance
+		if err := json.Unmarshal(remoteSnapshotJSON, &snap); err != nil {
+			return nil, nil
+		}
+		err := tx.QueryRowContext(ctx, `
+			SELECT appearance_id FROM entity_appearance
+			WHERE entity_type = ? AND entity_id = ?`,
+			snap.EntityType, snap.EntityID,
+		).Scan(&natID)
+		if errors.Is(err, sql.ErrNoRows) || natID == "" || natID == remoteEntityID {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		cur, ok, err := loadEntityAppearanceSnapshotTx(ctx, tx, natID)
+		if err != nil || !ok {
+			return nil, err
+		}
+		natUpdatedAt = cur.UpdatedAt
+		natSnapJSON, err = json.Marshal(cur)
+		if err != nil {
+			return nil, err
+		}
+	case "entity_memo":
+		var snap store.EntityMemo
+		if err := json.Unmarshal(remoteSnapshotJSON, &snap); err != nil {
+			return nil, nil
+		}
+		err := tx.QueryRowContext(ctx, `
+			SELECT memo_id FROM entity_memo
+			WHERE entity_type = ? AND entity_id = ?`,
+			snap.EntityType, snap.EntityID,
+		).Scan(&natID)
+		if errors.Is(err, sql.ErrNoRows) || natID == "" || natID == remoteEntityID {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		cur, ok, err := loadEntityMemoSnapshotTx(ctx, tx, natID)
+		if err != nil || !ok {
+			return nil, err
+		}
+		natUpdatedAt = cur.UpdatedAt
+		natSnapJSON, err = json.Marshal(cur)
+		if err != nil {
+			return nil, err
+		}
+	case "budget", "category_budget":
+		var snap app.BudgetItem
+		if err := json.Unmarshal(remoteSnapshotJSON, &snap); err != nil {
+			return nil, nil
+		}
+		if strings.TrimSpace(snap.Month) == "" {
+			snap.Month = "default"
+		}
+		err := tx.QueryRowContext(ctx, `
+			SELECT budget_id FROM category_budgets
+			WHERE scope = ? AND category_id = ? AND month = ?`,
+			snap.Scope, snap.CategoryID, snap.Month,
+		).Scan(&natID)
+		if errors.Is(err, sql.ErrNoRows) || natID == "" || natID == remoteEntityID {
+			return nil, nil
+		}
+		if err != nil {
+			return nil, err
+		}
+		cur, ok, err := loadBudgetSnapshotTx(ctx, tx, natID)
+		if err != nil || !ok {
+			return nil, err
+		}
+		natUpdatedAt = cur.UpdatedAt
+		natSnapJSON, err = json.Marshal(cur)
+		if err != nil {
+			return nil, err
+		}
+	default:
+		return nil, nil
+	}
+
+	rows, err := tx.QueryContext(ctx, `
+		SELECT seq FROM changelog
+		WHERE seq > ?
+		  AND seq NOT IN (SELECT local_seq FROM sync_applied_changelog_seqs)
+		  AND entity_type = ? AND entity_id = ?
+		ORDER BY seq ASC`, lastPushedSeq, entityType, natID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var unpushed []int64
+	for rows.Next() {
+		var seq int64
+		if err := rows.Scan(&seq); err != nil {
+			return nil, err
+		}
+		unpushed = append(unpushed, seq)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return &naturalKeyConflict{
+		EntityID:     natID,
+		SnapshotJSON: natSnapJSON,
+		UpdatedAt:    natUpdatedAt,
+		UnpushedSeqs: unpushed,
+	}, nil
+}
+
+func extractSnapshotUpdatedAt(raw []byte) string {
+	m, err := decodeJSONMap(raw)
+	if err != nil {
+		return ""
+	}
+	if u, ok := m["updated_at"].(string); ok {
+		return strings.TrimSpace(u)
+	}
+	return ""
+}
+
+// compareNaturalKeyLWW deterministically compares two concurrent natural-key
+// entities with distinct PKs: later business updated_at wins, tie-broken by
+// canonical entity_id order so every device converges to the identical PK & state.
+func compareNaturalKeyLWW(localTS, remoteTS, localID, remoteID string) bool {
+	lt, lerr := parseTimestampFlexible(localTS)
+	rt, rerr := parseTimestampFlexible(remoteTS)
+	if lerr == nil && rerr == nil {
+		if lt.After(rt) {
+			return true
+		}
+		if rt.After(lt) {
+			return false
+		}
+	} else if localTS != remoteTS {
+		return localTS > remoteTS
+	}
+	return localID >= remoteID
+}
+
+func loadClassificationRuleSnapshotTx(ctx context.Context, tx *sql.Tx, ruleID string) (app.ClassificationRuleSnapshot, bool, error) {
+	var r app.ClassificationRuleSnapshot
+	var enabled int
+	err := tx.QueryRowContext(ctx, `
+		SELECT cr.rule_id, cr.matcher_type, cr.matcher_value, cr.category_id,
+		       COALESCE(c.name, cr.category_id), COALESCE(c.kind, 'expense'),
+		       cr.priority, cr.enabled, cr.confirmed_count, cr.created_by, cr.revision, cr.created_at, cr.updated_at
+		FROM classification_rule cr
+		LEFT JOIN category c ON c.category_id = cr.category_id
+		WHERE cr.rule_id = ?`, ruleID,
+	).Scan(
+		&r.RuleID, &r.MatcherType, &r.MatcherValue, &r.CategoryID,
+		&r.CategoryName, &r.CategoryKind,
+		&r.Priority, &enabled, &r.ConfirmedCount, &r.CreatedBy, &r.Revision, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return app.ClassificationRuleSnapshot{}, false, nil
+	}
+	if err != nil {
+		return app.ClassificationRuleSnapshot{}, false, err
+	}
+	r.Enabled = enabled != 0
+	return r, true, nil
+}
+
+func loadBudgetSnapshotTx(ctx context.Context, tx *sql.Tx, budgetID string) (app.BudgetItem, bool, error) {
+	var b app.BudgetItem
+	var enabled int
+	err := tx.QueryRowContext(ctx, `
+		SELECT budget_id, scope, category_id, month, limit_minor, warn_pct, enabled, updated_at
+		FROM category_budgets WHERE budget_id = ?`, budgetID,
+	).Scan(&b.BudgetID, &b.Scope, &b.CategoryID, &b.Month, &b.LimitMinor, &b.WarnPct, &enabled, &b.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return app.BudgetItem{}, false, nil
+	}
+	if err != nil {
+		return app.BudgetItem{}, false, err
+	}
+	b.Enabled = enabled != 0
+	return b, true, nil
+}
+
+func loadPlanningTaskSnapshotTx(ctx context.Context, tx *sql.Tx, taskID string) (app.PlanningTask, bool, error) {
+	t, err := store.GetPlanningTaskTx(ctx, tx, taskID, true)
+	if errors.Is(err, store.ErrPlanningTaskNotFound) || errors.Is(err, sql.ErrNoRows) {
+		return app.PlanningTask{}, false, nil
+	}
+	if err != nil {
+		return app.PlanningTask{}, false, err
+	}
+	subs := make([]app.PlanningSubtask, len(t.Subtasks))
+	for i, s := range t.Subtasks {
+		subs[i] = app.PlanningSubtask{
+			SubtaskID: s.SubtaskID,
+			TaskID:    s.TaskID,
+			Title:     s.Title,
+			Done:      s.Done,
+			Status:    s.Status,
+			SortOrder: s.SortOrder,
+			CreatedAt: s.CreatedAt,
+			UpdatedAt: s.UpdatedAt,
+		}
+	}
+	return app.PlanningTask{
+		TaskID:            t.TaskID,
+		SubjectKind:       t.SubjectKind,
+		SubjectID:         t.SubjectID,
+		Title:             t.Title,
+		Notes:             t.Notes,
+		DueDate:           t.DueDate,
+		Priority:          t.Priority,
+		Starred:           t.Starred,
+		Done:              t.Done,
+		CompletedAt:       t.CompletedAt,
+		TargetAmountMinor: t.TargetAmountMinor,
+		Status:            t.Status,
+		SortOrder:         t.SortOrder,
+		CreatedAt:         t.CreatedAt,
+		UpdatedAt:         t.UpdatedAt,
+		Subtasks:          subs,
+	}, true, nil
+}
+
+func loadPlanningSubtaskSnapshotTx(ctx context.Context, tx *sql.Tx, subtaskID string) (app.PlanningSubtask, bool, error) {
+	var s app.PlanningSubtask
+	var done int
+	err := tx.QueryRowContext(ctx, `
+		SELECT subtask_id, task_id, title, done, status, sort_order, created_at, updated_at
+		FROM planning_subtasks WHERE subtask_id = ?`, subtaskID,
+	).Scan(&s.SubtaskID, &s.TaskID, &s.Title, &done, &s.Status, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return app.PlanningSubtask{}, false, nil
+	}
+	if err != nil {
+		return app.PlanningSubtask{}, false, err
+	}
+	s.Done = done != 0
+	return s, true, nil
+}
+
+func loadFXRateSnapshotTx(ctx context.Context, tx *sql.Tx, snapshotID string) (model.FXRateSnapshot, bool, error) {
+	var s model.FXRateSnapshot
+	err := tx.QueryRowContext(ctx, `
+		SELECT snapshot_id, base_currency, quote_currency, rate_num, rate_den,
+		       rate_ref, rate_timestamp, rate_timestamp_epoch_ms, stale_after_seconds,
+		       rounding_mode, confirmed_by, audit_id, created_at
+		FROM fx_rate_snapshot WHERE snapshot_id = ?`, snapshotID,
+	).Scan(
+		&s.SnapshotID, &s.BaseCurrency, &s.QuoteCurrency, &s.RateNum, &s.RateDen,
+		&s.RateRef, &s.RateTimestamp, &s.RateTimestampEpochMS, &s.StaleAfterSeconds,
+		&s.RoundingMode, &s.ConfirmedBy, &s.AuditID, &s.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return model.FXRateSnapshot{}, false, nil
+	}
+	if err != nil {
+		return model.FXRateSnapshot{}, false, err
+	}
+	return s, true, nil
+}
+
+func loadEntityAppearanceSnapshotTx(ctx context.Context, tx *sql.Tx, appearanceID string) (store.EntityAppearance, bool, error) {
+	var a store.EntityAppearance
+	err := tx.QueryRowContext(ctx, `
+		SELECT appearance_id, entity_type, entity_id, icon_mode, icon_value, card_style, updated_at
+		FROM entity_appearance WHERE appearance_id = ?`, appearanceID,
+	).Scan(&a.AppearanceID, &a.EntityType, &a.EntityID, &a.IconMode, &a.IconValue, &a.CardStyle, &a.UpdatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.EntityAppearance{}, false, nil
+	}
+	if err != nil {
+		return store.EntityAppearance{}, false, err
+	}
+	return a, true, nil
+}
+
+func loadBalanceSnapshotTx(ctx context.Context, tx *sql.Tx, snapshotID string) (store.BalanceSnapshotRecord, bool, error) {
+	var rec store.BalanceSnapshotRecord
+	err := tx.QueryRowContext(ctx, `
+		SELECT snapshot_id, account_id, as_of, as_of_epoch_ms, balance_minor,
+		       currency, source_ref, stale_after_seconds, audit_id, created_at
+		FROM account_balance_snapshot WHERE snapshot_id = ?`, snapshotID,
+	).Scan(
+		&rec.SnapshotID, &rec.AccountID, &rec.AsOf, &rec.AsOfEpochMS, &rec.BalanceMinor,
+		&rec.Currency, &rec.SourceRef, &rec.StaleAfterSeconds, &rec.AuditID, &rec.CreatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.BalanceSnapshotRecord{}, false, nil
+	}
+	if err != nil {
+		return store.BalanceSnapshotRecord{}, false, err
+	}
+	return rec, true, nil
+}
+
+func loadRecurringCashflowSnapshotTx(ctx context.Context, tx *sql.Tx, recurringID string) (store.RecurringCashflowRecord, bool, error) {
+	var r store.RecurringCashflowRecord
+	var endDate, sourceRef sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT recurring_id, kind, label, amount_minor, currency, cadence,
+		       anchor_date, end_date, status, source_ref, revision, created_at, updated_at
+		FROM recurring_cashflow WHERE recurring_id = ?`, recurringID,
+	).Scan(
+		&r.RecurringID, &r.Kind, &r.Label, &r.AmountMinor, &r.Currency, &r.Cadence,
+		&r.AnchorDate, &endDate, &r.Status, &sourceRef, &r.Revision, &r.CreatedAt, &r.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.RecurringCashflowRecord{}, false, nil
+	}
+	if err != nil {
+		return store.RecurringCashflowRecord{}, false, err
+	}
+	r.EndDate = fromNullStr(endDate)
+	r.SourceRef = fromNullStr(sourceRef)
+	return r, true, nil
+}
+
+func loadEntityMemoSnapshotTx(ctx context.Context, tx *sql.Tx, memoID string) (store.EntityMemo, bool, error) {
+	var m store.EntityMemo
+	var tagsJSON string
+	var warranty sql.NullString
+	err := tx.QueryRowContext(ctx, `
+		SELECT memo_id, entity_type, entity_id, tags_json, order_no, warranty_until,
+		       companion, location, external_url, vision_story, memo_markdown, updated_at
+		FROM entity_memo WHERE memo_id = ?`, memoID,
+	).Scan(
+		&m.MemoID, &m.EntityType, &m.EntityID, &tagsJSON,
+		&m.OrderNo, &warranty, &m.Companion, &m.Location,
+		&m.ExternalURL, &m.VisionStory, &m.MemoMarkdown, &m.UpdatedAt,
+	)
+	if errors.Is(err, sql.ErrNoRows) {
+		return store.EntityMemo{}, false, nil
+	}
+	if err != nil {
+		return store.EntityMemo{}, false, err
+	}
+	m.WarrantyUntil = fromNullStr(warranty)
+	_ = json.Unmarshal([]byte(tagsJSON), &m.Tags)
+	if m.Tags == nil {
+		m.Tags = []string{}
+	}
+	return m, true, nil
+}
+
+// RehydrateDeferredEntities replays any sync_entity_state rows whose hydrated_at
+// is NULL (e.g. entities pulled before an app upgrade or arriving before parent FKs)
+// in topological dependency order and stamps hydrated_at once written.
+func (c *Client) RehydrateDeferredEntities(ctx context.Context) (int, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.rehydrateDeferredLocked(ctx)
+}
+
+func (c *Client) rehydrateDeferredLocked(ctx context.Context) (int, error) {
+	type deferredEntity struct {
+		EntityType       string
+		EntityID         string
+		ServerRevision   int64
+		LastServerSeq    int64
+		BaseSnapshotJSON string
+	}
+	var items []deferredEntity
+	err := c.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, `
+			SELECT entity_type, entity_id, server_revision, last_server_seq, base_snapshot_json
+			FROM sync_entity_state
+			WHERE hydrated_at IS NULL
+			ORDER BY last_server_seq ASC, entity_type ASC, entity_id ASC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var it deferredEntity
+			if err := rows.Scan(&it.EntityType, &it.EntityID, &it.ServerRevision, &it.LastServerSeq, &it.BaseSnapshotJSON); err != nil {
+				return err
+			}
+			items = append(items, it)
+		}
+		return rows.Err()
+	})
+	if err != nil || len(items) == 0 {
+		return 0, err
+	}
+
+	sort.SliceStable(items, func(i, j int) bool {
+		oi := entityTopoOrder(items[i].EntityType)
+		oj := entityTopoOrder(items[j].EntityType)
+		if oi != oj {
+			return oi < oj
+		}
+		if items[i].LastServerSeq != items[j].LastServerSeq {
+			return items[i].LastServerSeq < items[j].LastServerSeq
+		}
+		if items[i].EntityType != items[j].EntityType {
+			return items[i].EntityType < items[j].EntityType
+		}
+		return items[i].EntityID < items[j].EntityID
+	})
+
+	nowStr := c.nowRFC3339()
+	rehydrated := 0
+	err = c.store.WithTx(ctx, func(tx *sql.Tx) error {
+		for _, it := range items {
+			if !isKnownSyncEntityType(it.EntityType) {
+				continue
+			}
+			idemKey := fmt.Sprintf("sync_rehydrate:%s:%s:%d", it.EntityType, it.EntityID, it.ServerRevision)
+			_, hydrated, err := applyEntitySnapshotTx(
+				ctx, tx,
+				it.EntityType, it.EntityID,
+				"", it.ServerRevision,
+				[]byte(it.BaseSnapshotJSON), nil,
+				ActionSyncPullApply, PermissionSyncPull,
+				[]string{it.EntityID}, []string{},
+				idemKey, c.deviceID, nowStr,
+				true,
+			)
+			if err != nil {
+				return err
+			}
+			if !hydrated {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, `
+				UPDATE sync_entity_state
+				SET hydrated_at = ?, last_updated_at = ?
+				WHERE entity_type = ? AND entity_id = ?`,
+				nowStr, nowStr, it.EntityType, it.EntityID,
+			); err != nil {
+				return err
+			}
+			rehydrated++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, err
+	}
+	return rehydrated, nil
 }

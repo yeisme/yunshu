@@ -351,3 +351,38 @@ func walBackupEntries(t *testing.T, snapshot string) int {
 	}
 	return n
 }
+
+// BenchmarkStoreDatasetCached compares cached vs uncached Store.Dataset(asOf)
+// latency on the 50,000-entry WAL fixture.
+func BenchmarkStoreDatasetCached(b *testing.B) {
+	dir := b.TempDir()
+	seed := filepath.Join(dir, "seed.db")
+	buildBenchFixture(b, seed)
+	path := walBenchCopy(b, seed, filepath.Join(dir, "cache.db"), "WAL")
+	st := walBenchOpen(b, path)
+
+	b.Run("uncached", func(b *testing.B) {
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			i++
+			// Varying asOf by 1ns per iteration forces a cache miss and full SQLite snapshot build.
+			if _, err := st.Dataset(benchAsOf.Add(time.Duration(i) * time.Nanosecond)); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("cached", func(b *testing.B) {
+		if _, err := st.Dataset(benchAsOf); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := st.Dataset(benchAsOf); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+}

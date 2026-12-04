@@ -3,6 +3,7 @@ package syncclient
 import (
 	"context"
 	"database/sql"
+	"strings"
 )
 
 // syncClientSchemaDDL installs local sync metadata tables idempotently.
@@ -35,6 +36,7 @@ CREATE TABLE IF NOT EXISTS sync_entity_state (
     last_server_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_server_seq >= 0),
     last_synced_local_seq INTEGER NOT NULL DEFAULT 0 CHECK (last_synced_local_seq >= 0),
     base_snapshot_json TEXT NOT NULL DEFAULT '{}' CHECK (json_valid(base_snapshot_json)),
+    hydrated_at TEXT,
     last_updated_at TEXT NOT NULL DEFAULT '',
     PRIMARY KEY (entity_type, entity_id)
 );
@@ -76,12 +78,51 @@ CREATE INDEX IF NOT EXISTS idx_sync_conflicts_created ON sync_conflicts(created_
 CREATE INDEX IF NOT EXISTS idx_sync_conflicts_entity ON sync_conflicts(entity_type, entity_id);
 `
 
-func ensureSyncSchemaTx(ctx context.Context, tx *sql.Tx, nowStr string) error {
+func normalizeProfileID(profileID string) string {
+	p := strings.TrimSpace(profileID)
+	if p == "" {
+		return "default"
+	}
+	return p
+}
+
+func ensureSyncSchemaTx(ctx context.Context, tx *sql.Tx, profileID, nowStr string) error {
 	if _, err := tx.ExecContext(ctx, syncClientSchemaDDL); err != nil {
 		return err
 	}
-	_, err := tx.ExecContext(ctx, `
+	hasHydratedAt, err := syncEntityStateHasColumnTx(ctx, tx, "hydrated_at")
+	if err != nil {
+		return err
+	}
+	if !hasHydratedAt {
+		if _, err := tx.ExecContext(ctx, `ALTER TABLE sync_entity_state ADD COLUMN hydrated_at TEXT`); err != nil {
+			return err
+		}
+	}
+	pid := normalizeProfileID(profileID)
+	_, err = tx.ExecContext(ctx, `
 		INSERT OR IGNORE INTO sync_state(profile_id, updated_at)
-		VALUES('default', ?)`, nowStr)
+		VALUES(?, ?)`, pid, nowStr)
 	return err
+}
+
+func syncEntityStateHasColumnTx(ctx context.Context, tx *sql.Tx, colName string) (bool, error) {
+	rows, err := tx.QueryContext(ctx, `PRAGMA table_info(sync_entity_state)`)
+	if err != nil {
+		return false, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, colType string
+		var notNull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &colType, &notNull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if name == colName {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
 }

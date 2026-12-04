@@ -116,7 +116,7 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 	if err := json.Unmarshal(rawInit, &ir); err != nil {
 		t.Fatalf("decode initializeResult: %v", err)
 	}
-	if ir.ProtocolVersion != "2025-06-18" || ir.ServerInfo.Name != serverName || ir.Capabilities.Tools == nil {
+	if ir.ProtocolVersion != "2025-06-18" || ir.ServerInfo.Name != serverName || ir.Capabilities.Tools == nil || ir.Capabilities.Resources == nil || ir.Capabilities.Prompts == nil {
 		t.Fatalf("unexpected initializeResult: %+v", ir)
 	}
 
@@ -143,58 +143,68 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 	}
 
 	wantTools := map[string]string{
-		toolLedgerQuery:                "R",
-		toolLedgerDraft:                "D",
-		toolLedgerConfirm:              "C",
-		toolLedgerReverse:              "C",
-		toolSubscriptionsList:          "R",
-		toolSubscriptionsDraftChange:   "D",
-		toolSubscriptionsConfirmChange: "C",
-		toolAnomaliesList:              "R",
-		toolAnomaliesTriageDraft:       "D",
-		toolAnomaliesConfirmTriage:     "C",
-		toolAmortizationPreview:        "R",
-		toolAmortizationDraftApply:     "D",
-		toolInvestmentsPositions:       "R",
-		toolInvestmentsReconcileDraft:  "D",
-		toolReportsGenerate:            "R",
-		toolAuditQuery:                 "R",
-		toolBackupList:                 "R",
-		toolBackupVerify:               "R",
-		toolBackupCreate:               "D",
-		toolConflictsList:              "R",
-		toolConflictsAccept:            "C",
-		toolCashflowForecast:           "R",
-		toolQuickCaptureDraft:          "D",
-		toolReimbursementList:          "R",
-		toolReimbursementDraftSettle:   "D",
-		toolFXList:                     "R",
-		toolFXDraftSnapshot:            "D",
-		toolBalanceSnapshot:            "R",
-		toolGoalsList:                  "R",
-		toolShockPreview:               "R",
-		toolAttachmentsList:            "R",
-		toolArchiveCandidates:          "R",
-		toolArchiveExport:              "D",
-		toolRenderViews:                "R",
-		toolRenderChart:                "R",
-		toolBudgetList:                 "R",
-		toolBudgetStatus:               "R",
-		toolAnnualReview:               "R",
-		toolTasksList:                  "R",
-		toolTasksCreate:                "D",
-		toolTasksUpdate:                "D",
-		toolTasksRelink:                "D",
-		toolTasksArchive:               "D",
-		toolTasksClearCompleted:        "D",
-		toolTasksSubtaskAdd:            "D",
-		toolTasksSubtaskToggle:         "D",
-		toolTasksSubtaskArchive:        "D",
-		toolProxyStatus:                "R",
-		toolProxySave:                  "D",
-		toolProxyDelete:                "D",
-		toolProxySettings:              "D",
-		toolProxyTest:                  "D",
+		toolLedgerQuery:                    "R",
+		toolLedgerDraft:                    "D",
+		toolLedgerConfirm:                  "C",
+		toolLedgerReverse:                  "C",
+		toolSubscriptionsList:              "R",
+		toolSubscriptionsDraftChange:       "D",
+		toolSubscriptionsConfirmChange:     "C",
+		toolAnomaliesList:                  "R",
+		toolAnomaliesTriageDraft:           "D",
+		toolAnomaliesConfirmTriage:         "C",
+		toolAmortizationPreview:            "R",
+		toolAmortizationDraftApply:         "D",
+		toolAmortizationConfirmApply:       "C",
+		toolInvestmentsPositions:           "R",
+		toolInvestmentsReconcileDraft:      "D",
+		toolInvestmentsConfirmReconcile:    "C",
+		toolReportsGenerate:                "R",
+		toolAuditQuery:                     "R",
+		toolBackupList:                     "R",
+		toolBackupVerify:                   "R",
+		toolBackupCreate:                   "D",
+		toolConflictsList:                  "R",
+		toolConflictsAccept:                "C",
+		toolCashflowForecast:               "R",
+		toolQuickCaptureDraft:              "D",
+		toolReimbursementList:              "R",
+		toolReimbursementDraftSettle:       "D",
+		toolReimbursementConfirmSettlement: "C",
+		toolFXList:                         "R",
+		toolFXDraftSnapshot:                "D",
+		toolFXConfirmSnapshot:              "C",
+		toolBalanceSnapshot:                "R",
+		toolGoalsList:                      "R",
+		toolGoalsSimulate:                  "R",
+		toolGoalsCoordinate:                "R",
+		toolShockPreview:                   "R",
+		toolAttachmentsList:                "R",
+		toolArchiveCandidates:              "R",
+		toolArchiveExport:                  "D",
+		toolRenderViews:                    "R",
+		toolRenderChart:                    "R",
+		toolBudgetList:                     "R",
+		toolBudgetStatus:                   "R",
+		toolBudgetSet:                      "D",
+		toolBudgetCopy:                     "D",
+		toolAnnualReview:                   "R",
+		toolRulesList:                      "R",
+		toolRulesCreate:                    "D",
+		toolTasksList:                      "R",
+		toolTasksCreate:                    "D",
+		toolTasksUpdate:                    "D",
+		toolTasksRelink:                    "D",
+		toolTasksArchive:                   "D",
+		toolTasksClearCompleted:            "D",
+		toolTasksSubtaskAdd:                "D",
+		toolTasksSubtaskToggle:             "D",
+		toolTasksSubtaskArchive:            "D",
+		toolProxyStatus:                    "R",
+		toolProxySave:                      "D",
+		toolProxyDelete:                    "D",
+		toolProxySettings:                  "D",
+		toolProxyTest:                      "D",
 	}
 	if len(tlr.Tools) != len(wantTools) {
 		t.Fatalf("tools/list count = %d, want %d", len(tlr.Tools), len(wantTools))
@@ -226,12 +236,16 @@ func TestInitializeAndToolsListStrictV1Catalog(t *testing.T) {
 		}
 	}
 
-	// 5. Invalid JSON & unknown method return JSON-RPC errors.
+	// 5. Invalid JSON & unknown method return JSON-RPC errors; resources/list returns supported resources.
 	parseErr := srv.HandleRawMessage(context.Background(), []byte(`{bad json`))
 	if parseErr == nil || parseErr.Error == nil || parseErr.Error.Code != rpcErrParse {
 		t.Fatalf("expected parse error -32700, got %+v", parseErr)
 	}
-	unknownMethod := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
+	resListResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": 3, "method": "resources/list"})
+	if resListResp.Error != nil {
+		t.Fatalf("resources/list unexpected error: %+v", resListResp.Error)
+	}
+	unknownMethod := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": 4, "method": "yunshu/unsupported"})
 	if unknownMethod.Error == nil || unknownMethod.Error.Code != rpcErrMethodNotFound {
 		t.Fatalf("expected method not found -32601, got %+v", unknownMethod)
 	}
@@ -581,7 +595,7 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 		t.Fatalf("audit event metadata mismatch: %+v", envAud.Data.Events[0])
 	}
 
-	// Non-owner role ("agent") with R-only scope sees only the 24 non-owner R tools in tools/list
+	// Non-owner role ("agent") with R-only scope sees only the 27 non-owner R tools in tools/list
 	// and is denied audit.query, D-level, and C-level tools server-side.
 	agentSrv, _, _ := openTestServer(t, Policy{
 		Role:          "agent",
@@ -591,8 +605,8 @@ func TestAuditQueryOwnerGateAndScopeEnforcement(t *testing.T) {
 	agentList := sendRPC(t, agentSrv, map[string]any{"jsonrpc": "2.0", "id": 411, "method": "tools/list"})
 	rawAgentList, _ := json.Marshal(agentList.Result)
 	var agentTLR toolsListResult
-	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 24 {
-		t.Fatalf("R-only agent tools/list should expose 24 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
+	if err := json.Unmarshal(rawAgentList, &agentTLR); err != nil || len(agentTLR.Tools) != 27 {
+		t.Fatalf("R-only agent tools/list should expose 27 non-owner R tools, got %d (%s)", len(agentTLR.Tools), string(rawAgentList))
 	}
 	deniedAud := sendRPC(t, agentSrv, map[string]any{
 		"jsonrpc": "2.0",

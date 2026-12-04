@@ -296,7 +296,7 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
     {
       icon: CircleCheck,
       title: "只算已确认",
-      body: `待确认${d && d.pending.count ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ""}、不计入、未来日期的账，一律不进合计`,
+      body: `待确认${d && d.pending.count ? (d.pending.amount_minor != null ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ` ${d.pending.count} 笔`) : ""}、不计入、未来日期的账，一律不进合计`,
     },
     { icon: Coins, title: "金额用整数「分」存", body: "只在显示时转元；浮点会毁账本" },
     { icon: Clock, title: "按北京时间切日、切月", body: "不按 UTC，也不按文件里的字符串前缀" },
@@ -395,8 +395,8 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
 /**
  * 外观设置：水平键值对行布局（左 label 右控件），包含：
  * 1) 主题可视化预览块（跟随系统 / 浅色 / 深色）
- * 2) 强调色 5 色圆点（选中带勾，调用 T1 的 useTheme().setAccent；未接入时 disabled + TODO(T1)）
- * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 T1 的 useTheme().setDensity；未接入时 disabled + TODO(T1)）
+ * 2) 强调色圆点与自定义颜色（选中带勾，调用 useTheme().setAccent / setCustomAccentHex）
+ * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 useTheme().setDensity）
  * 全部变更立即生效并经由 aria-live="polite" 播报。
  */
 export function AppearanceSection({
@@ -463,7 +463,6 @@ export function AppearanceSection({
   };
 
   const handleAccentSelect = (opt: AccentOption) => {
-    // TODO(T1): 依赖 theme.tsx 暴露 setAccent，未提供前按钮保持 disabled
     if (!setAccent || opt.key === accent) return;
     setAccent(opt.key);
     announce(`已切换强调色为${opt.label}`);
@@ -484,7 +483,6 @@ export function AppearanceSection({
   };
 
   const handleDensitySelect = (next: DensityChoice) => {
-    // TODO(T1): 依赖 theme.tsx 暴露 setDensity，未提供前按钮保持 disabled
     if (!setDensity || next === density) return;
     setDensity(next);
     announce(`已切换到${next === "compact" ? "紧凑" : "舒适"}密度`);
@@ -789,7 +787,6 @@ export function AppearanceSection({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            {/* TODO(T1): 当 theme.tsx 提供 density / setDensity 时自动启用密度切换 */}
             <div
               role="radiogroup"
               aria-labelledby="settings-density-label"

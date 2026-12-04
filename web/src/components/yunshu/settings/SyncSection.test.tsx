@@ -1,7 +1,16 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
-import { SyncProxy, type ProxyConfigView, type RelayRequest, type RelayResponse } from "@/mygo";
+import {
+  Sync,
+  SyncHub,
+  SyncProxy,
+  Workspace,
+  type ProxyConfigView,
+  type RelayRequest,
+  type RelayResponse,
+} from "@/mygo";
 import { installPreviewRuntime } from "@/lib/mygo-preview";
+import { AuthProvider } from "@/lib/auth-context";
 import {
   AuthClientError,
   consumeResetPasswordToken,
@@ -11,7 +20,9 @@ import { clearSessionTokens } from "@/lib/auth-vault";
 import {
   formatProfilePingStatus,
   formatProxyProfileEndpoint,
+  PairingQRCodeGraphic,
   proxyRouteDecisionMeta,
+  SyncDevicesSessionsPanel,
   SyncProxyPanel,
 } from "./SyncSection";
 import {
@@ -601,5 +612,135 @@ describe("M5 static gate hygiene", () => {
       expect(spinPattern.test(src)).toBe(false);
       expect(rawWidthPattern.test(src)).toBe(false);
     }
+  });
+});
+
+describe("M3-B Offline Pairing QR, Hub Devices/Sessions & Field Conflict Override", () => {
+  test("generates deterministic square QR matrix via SyncHub.pairingQR and renders clean <svg> without hex literals", async () => {
+    (globalThis as { location?: { search: string } }).location = { search: "" };
+    await installPreviewRuntime();
+
+    const info = await SyncHub.pairingURI();
+    expect(info.uri.startsWith("yunshu-sync://v1?data=")).toBe(true);
+
+    const qr = await SyncHub.pairingQR(info.uri);
+    expect(qr.uri).toBe(info.uri);
+    expect(qr.size >= 21).toBe(true);
+    expect(qr.modules.length).toBe(qr.size);
+    expect(qr.modules.every((row) => row.length === qr.size)).toBe(true);
+
+    const svgHtml = renderToStaticMarkup(<PairingQRCodeGraphic qr={qr} />);
+    expect(svgHtml.includes('role="img"')).toBe(true);
+    expect(svgHtml.includes('aria-label="局域网配对二维码"')).toBe(true);
+    expect(svgHtml.includes('data-testid="synchub-pairing-qr"')).toBe(true);
+    expect(svgHtml.includes('fill="currentColor"')).toBe(true);
+    expect(/#[0-9a-fA-F]{3,8}\b/.test(svgHtml)).toBe(false);
+    expect(/rgba?\(/i.test(svgHtml)).toBe(false);
+    expect(svgHtml.includes("<img")).toBe(false);
+
+    await expectRejectsWith(() => SyncHub.pairingQR(""), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(() => SyncHub.pairingQR("tg://" + "socks?server=1.2.3.4"), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(() => SyncHub.pairingQR("yunshu-" + "proxy://test"), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(() => SyncHub.pairingQR("https://evil.example"), "配对串");
+  });
+
+  test("lists and revokes Hub devices & sessions in preview runtime (real vs demo) and renders governance panel", async () => {
+    (globalThis as { location?: { search: string } }).location = { search: "" };
+    await installPreviewRuntime();
+    await Workspace.setDataset("demo");
+
+    // Demo dataset: empty device/session lists and mutation rejected
+    expect(await Sync.listDevices()).toEqual([]);
+    expect(await Sync.listSessions()).toEqual([]);
+    await expectRejectsWith(() => Sync.revokeDevice("dev_any"), "YUNSHU_PERMISSION_DENIED");
+    await expectRejectsWith(() => Sync.revokeSession("ses_any"), "YUNSHU_PERMISSION_DENIED");
+
+    // Real dataset: seeded devices & sessions
+    await Workspace.setDataset("real");
+    const devices = await Sync.listDevices();
+    const sessions = await Sync.listSessions();
+    expect(devices.length >= 2).toBe(true);
+    expect(devices.some((d) => d.current)).toBe(true);
+    const peerDevice = devices.find((d) => !d.current && d.status === "active");
+    expect(Boolean(peerDevice)).toBe(true);
+
+    expect(sessions.length >= 2).toBe(true);
+    expect(sessions.some((s) => s.current)).toBe(true);
+
+    // Revoking non-current device marks device and its active session revoked
+    await Sync.revokeDevice(peerDevice!.device_id);
+    const updatedDevices = await Sync.listDevices();
+    expect(updatedDevices.find((d) => d.device_id === peerDevice!.device_id)?.status).toBe("revoked");
+    const updatedSessions = await Sync.listSessions();
+    expect(
+      updatedSessions.filter((s) => s.device_id === peerDevice!.device_id).every((s) => s.status === "revoked"),
+    ).toBe(true);
+
+    // Revoking current session marks it revoked
+    const activeCurrentSess = updatedSessions.find((s) => s.current && s.status === "active");
+    expect(Boolean(activeCurrentSess)).toBe(true);
+    await Sync.revokeSession(activeCurrentSess!.session_id);
+    const afterSessRevoke = await Sync.listSessions();
+    expect(afterSessRevoke.find((s) => s.session_id === activeCurrentSess!.session_id)?.status).toBe("revoked");
+
+    // Invalid/missing ID rejections
+    await expectRejectsWith(() => Sync.revokeDevice("../bad"), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(() => Sync.revokeDevice("dev_missing"), "YUNSHU_NOT_FOUND");
+    await expectRejectsWith(() => Sync.revokeSession("   "), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(() => Sync.revokeSession("ses_missing"), "YUNSHU_NOT_FOUND");
+
+    // SSR rendering of governance panel
+    const panelHtml = renderToStaticMarkup(
+      <AuthProvider>
+        <SyncDevicesSessionsPanel serverUrl="http://127.0.0.1:8787" />
+      </AuthProvider>,
+    );
+    expect(panelHtml.includes('data-testid="sync-governance-panel"')).toBe(true);
+    expect(panelHtml.includes('data-slot="card"')).toBe(false);
+    expect(panelHtml.includes("设备与会话管理")).toBe(true);
+  });
+
+  test("overrides conflict fields via Sync.overrideConflictFields and rejects invalid arguments", async () => {
+    (globalThis as { location?: { search: string } }).location = { search: "" };
+    await installPreviewRuntime();
+    await Workspace.setDataset("demo");
+
+    await expectRejectsWith(
+      () => Sync.overrideConflictFields("conf_req_4954753fccf3", [{ field: "amount_minor", side: "remote" }]),
+      "YUNSHU_PERMISSION_DENIED",
+    );
+
+    await Workspace.setDataset("real");
+    const initial = await Sync.conflicts();
+    const target = initial.find((c) => c.conflict_id === "conf_req_4954753fccf3");
+    expect(Boolean(target)).toBe(true);
+    const prevRev = target!.resolved_revision;
+
+    const overridden = await Sync.overrideConflictFields("conf_req_4954753fccf3", [
+      { field: "amount_minor", side: "remote" },
+    ]);
+    expect(overridden.status).toBe("overridden");
+    expect(overridden.resolved_revision > prevRev).toBe(true);
+    const overriddenField = overridden.conflict.conflicting_fields.find((f) => f.field === "amount_minor");
+    expect(overriddenField?.winner).toBe("remote");
+    expect(overriddenField?.winning_value).toBe(4200);
+    expect((overridden.conflict.merged_snapshot as Record<string, unknown>).amount_minor).toBe(4200);
+
+    const refreshed = await Sync.conflicts();
+    const refreshedTarget = refreshed.find((c) => c.conflict_id === "conf_req_4954753fccf3");
+    expect(refreshedTarget?.status).toBe("overridden");
+    expect(refreshedTarget?.resolved_revision).toBe(overridden.resolved_revision);
+
+    // Negative cases
+    await expectRejectsWith(() => Sync.overrideConflictFields("", [{ field: "amount_minor", side: "local" }]), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(() => Sync.overrideConflictFields("conf_req_4954753fccf3", []), "YUNSHU_INVALID_ARGUMENT");
+    await expectRejectsWith(
+      () => Sync.overrideConflictFields("conf_req_4954753fccf3", [{ field: "amount_minor", side: "base" }]),
+      "YUNSHU_INVALID_ARGUMENT",
+    );
+    await expectRejectsWith(
+      () => Sync.overrideConflictFields("conf_missing", [{ field: "amount_minor", side: "local" }]),
+      "YUNSHU_NOT_FOUND",
+    );
   });
 });

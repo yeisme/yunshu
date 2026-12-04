@@ -666,6 +666,11 @@ export interface ConfirmationTicket {
   status: string;
 }
 
+export interface ConflictFieldChoice {
+  field: string;
+  side: string;
+}
+
 export interface ConflictRecord {
   conflict_id: string;
   entity_type: string;
@@ -1623,12 +1628,34 @@ export interface HealthPoint {
   metrics: HealthMetrics;
 }
 
+export interface HubDevice {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  status: string;
+  created_at: string;
+  last_seen_at?: string;
+  revoked_at?: string;
+  current: boolean;
+}
+
 export interface HubHealthProbe {
   reachable: boolean;
   hub_url: string;
   version?: string;
   latency_ms: number;
   error?: string;
+}
+
+export interface HubSession {
+  session_id: string;
+  device_id: string;
+  device_name?: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at?: string;
+  current: boolean;
 }
 
 export interface HubStatus {
@@ -2038,6 +2065,16 @@ export interface NetWorthPoint {
   checkin_ids?: string[];
 }
 
+export interface OverrideConflictResult {
+  conflict_id: string;
+  entity_type: string;
+  entity_id: string;
+  resolved_revision: number;
+  status: string;
+  audit_id: string;
+  conflict: ConflictRecord;
+}
+
 export interface Pace {
   v_minor: number;
   source: string;
@@ -2057,6 +2094,19 @@ export interface PairingPayload {
   issued_at?: string;
 }
 
+export interface PairingQRCode {
+  uri: string;
+  size: number;
+  modules: boolean[][];
+}
+
+export interface PendingGroup {
+  direction: string;
+  currency: string;
+  count: number;
+  amount_minor: number;
+}
+
 export interface PendingItem {
   entry_id: string;
   business_date: string;
@@ -2069,9 +2119,11 @@ export interface PendingItem {
 
 export interface PendingQueue {
   count: number;
-  amount_minor: number;
+  amount_minor: number | null;
   cleared: boolean;
   items: PendingItem[];
+  groups?: PendingGroup[];
+  warnings?: string[];
 }
 
 /**
@@ -2460,6 +2512,8 @@ export interface ReviewPayload {
   amount_minor: number | null;
   cleared: boolean;
   items: EntryRow[];
+  groups?: PendingGroup[];
+  warnings?: string[];
 }
 
 export interface RevokeAgentKeyRequest {
@@ -2647,6 +2701,7 @@ export interface StoreBackupRecord {
   app_version: string;
   kind: string;
   row_counts: Record<string, number>;
+  domain_counts?: Record<string, number>;
   audit_head_hash?: string;
 }
 
@@ -2670,6 +2725,7 @@ export interface StoreVerifyResult {
   bytes: number;
   schema_version: number;
   row_counts: Record<string, number>;
+  domain_counts?: Record<string, number>;
   checked_at: string;
   simulated: boolean;
 }
@@ -3645,16 +3701,39 @@ export const AgentWriteService = {
 
 /**
  * Sync exposes E2E-encrypted synchronization bindings to the webview frontend:
- * Sync.Status, Sync.PushPull, and Sync.Conflicts.
+ * Sync.Status, Sync.PushPull, Sync.Conflicts, Sync.AcceptConflicts, and Sync.ReopenConflicts.
  */
 export const Sync = {
+  /**
+   * AcceptConflicts marks the specified recorded sync conflicts as "accepted" in SQLite
+   * and records an immutable audit event.
+   */
+  acceptConflicts: bind<[string[]], number>("Sync.AcceptConflicts", (ids: string[]) => [ids]),
   /** Conflicts returns all recorded field-level LWW sync conflict records ordered newest-first. */
   conflicts: bind<[], ConflictRecord[]>("Sync.Conflicts", () => []),
+  /** ListDevices returns all devices registered under the authenticated Sync Hub account. */
+  listDevices: bind<[], HubDevice[]>("Sync.ListDevices", () => []),
+  /** ListSessions returns active and revoked sessions registered under the authenticated Sync Hub account. */
+  listSessions: bind<[], HubSession[]>("Sync.ListSessions", () => []),
+  /**
+   * OverrideConflictFields applies explicit per-field user choices ("local" | "remote")
+   * on a recorded or accepted sync conflict and records an outgoing update + audit event.
+   */
+  overrideConflictFields: bind<[string, ConflictFieldChoice[]], OverrideConflictResult>("Sync.OverrideConflictFields", (conflictID: string, choices: ConflictFieldChoice[]) => [conflictID, choices]),
   /**
    * PushPull runs a complete bidirectional E2E-encrypted sync round-trip and returns
    * pushed count, pulled count, and conflict count.
    */
   pushPull: bind<[], PushPullResult>("Sync.PushPull", () => []),
+  /**
+   * ReopenConflicts marks the specified accepted sync conflicts back to "recorded" in SQLite
+   * and records an immutable audit event.
+   */
+  reopenConflicts: bind<[string[]], number>("Sync.ReopenConflicts", (ids: string[]) => [ids]),
+  /** RevokeDevice revokes a registered device on the configured Sync Hub. */
+  revokeDevice: bind<[string], void>("Sync.RevokeDevice", (deviceID: string) => [deviceID]),
+  /** RevokeSession revokes an authenticated session on the configured Sync Hub. */
+  revokeSession: bind<[string], void>("Sync.RevokeSession", (sessionID: string) => [sessionID]),
   /**
    * Status returns the local and (when authenticated) remote synchronization status,
    * cursor sequence, pending changelog count, and conflict count.
@@ -3664,6 +3743,8 @@ export const Sync = {
 
 /** SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls. */
 export const SyncHub = {
+  /** PairingQR validates a yunshu-sync://v1 pairing URI and encodes it offline as a QR matrix. */
+  pairingQR: bind<[string], PairingQRCode>("SyncHub.PairingQR", (uri: string) => [uri]),
   /** PairingURI returns the shareable LAN pairing URI for connecting peer devices to this Sync Hub. */
   pairingURI: bind<[], PairingInfo>("SyncHub.PairingURI", () => []),
   /** ParsePairingURI validates and decodes a yunshu-sync://v1 pairing URI pasted on a client device. */

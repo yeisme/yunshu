@@ -104,7 +104,11 @@ describe("pendingSummary", () => {
   });
 
   test("unknown pending amount keeps the count and the rule", () => {
-    expect(pendingSummary(pending({ amount_minor: null }), true).note).toBe("不计入合计");
+    expect(pendingSummary(pending({ amount_minor: null }), true)).toEqual({
+      value: "3 笔",
+      note: "不计入合计",
+      waiting: true,
+    });
   });
 
   test("privacy mask hides the waiting amount but keeps the count", () => {

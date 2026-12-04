@@ -627,3 +627,59 @@ func TestListEntityAttachmentSummaries(t *testing.T) {
 		t.Fatalf("expected goal vision_cover preference, got %+v (cover=%s)", got, cover.LinkID)
 	}
 }
+
+func TestUpsertEntityMemoEmitsChangelogWithoutBlobBytes(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+
+	created, err := s.UpsertEntityMemo(ctx, EntityMemoInput{
+		EntityType:   "entry",
+		EntityID:     "led_memo_chg_1",
+		Tags:         []string{"出差", "餐饮"},
+		Location:     "Beijing",
+		MemoMarkdown: "Initial note",
+	})
+	if err != nil {
+		t.Fatalf("create memo: %v", err)
+	}
+	updated, err := s.UpsertEntityMemo(ctx, EntityMemoInput{
+		EntityType:   "entry",
+		EntityID:     "led_memo_chg_1",
+		Tags:         []string{"出差", "餐饮", "报销"},
+		Location:     "Shanghai",
+		MemoMarkdown: "Updated note",
+	})
+	if err != nil {
+		t.Fatalf("update memo: %v", err)
+	}
+
+	rows, err := s.db.Query(`
+		SELECT op, revision, audit_id, payload_json
+		FROM changelog
+		WHERE entity_type = 'entity_memo' AND entity_id = ?
+		ORDER BY seq ASC`, created.MemoID)
+	if err != nil {
+		t.Fatalf("query memo changelog: %v", err)
+	}
+	defer rows.Close()
+
+	type row struct {
+		op, auditID, payload string
+		rev                  int
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.op, &r.rev, &r.auditID, &r.payload); err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(r.payload, "attachment_blob") {
+			t.Fatalf("entity_memo changelog must not contain blob data: %s", r.payload)
+		}
+		got = append(got, r)
+	}
+	if len(got) != 2 || got[0].op != "create" || got[0].rev != 1 || got[0].auditID != created.AuditID ||
+		got[1].op != "update" || got[1].rev != 2 || got[1].auditID != updated.AuditID {
+		t.Fatalf("unexpected memo changelog rows: %+v", got)
+	}
+}

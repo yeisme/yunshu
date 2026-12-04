@@ -134,6 +134,24 @@ type Store struct {
 	now             func() time.Time
 	backupRetention int
 	closed          bool
+
+	writeEpoch         uint64
+	cachedDataVersion  int64
+	cachedTotalChanges int64
+	cachedWriteEpoch   uint64
+	cachedAsOfNano     int64
+	cachedDataset      *ledger.Dataset
+}
+
+func (s *Store) bumpWriteEpochLocked() {
+	s.writeEpoch++
+	s.cachedDataset = nil
+}
+
+func (s *Store) bumpWriteEpoch() {
+	s.mu.Lock()
+	s.bumpWriteEpochLocked()
+	s.mu.Unlock()
 }
 
 // UserDBPath deliberately uses the legacy web app name for both executables.
@@ -275,6 +293,7 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.cachedDataset = nil
 	chkErr := s.checkpointTruncate(context.Background(), false)
 	closeErr := s.db.Close()
 	return errors.Join(chkErr, closeErr)
@@ -424,7 +443,11 @@ func (s *Store) InsertEntry(e model.LedgerEntry) (bool, error) {
 			return false, err
 		}
 	}
-	return added, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	s.bumpWriteEpochLocked()
+	return added, nil
 }
 
 type queryer interface {
@@ -624,16 +647,35 @@ func accounts(q queryer, normalized bool) (map[string]model.Account, error) {
 	return out, rows.Err()
 }
 
-// Dataset reads entries, sources and accounts in one SQLite snapshot. A process mutex
-// alone cannot guard against an import committed by the other executable.
+// Dataset reads entries, sources and accounts in one SQLite snapshot.
+// Returned *ledger.Dataset snapshots are immutable; callers must treat them as read-only.
+// Caching keys on (PRAGMA data_version, writeEpoch, asOf.UnixNano()) so both
+// same-connection commits and cross-process writes (e.g. CLI/MCP) invalidate safely.
 func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	ctx := context.Background()
+	epochBefore := s.writeEpoch
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	var dv int64
+	if err := tx.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&dv); err != nil {
+		return nil, err
+	}
+	var tc int64
+	if err := tx.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&tc); err != nil {
+		return nil, err
+	}
+	asOfNano := asOf.UnixNano()
+	if s.cachedDataset != nil && s.cachedDataVersion == dv && s.cachedTotalChanges == tc && s.cachedWriteEpoch == s.writeEpoch && s.cachedAsOfNano == asOfNano {
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		return s.cachedDataset, nil
+	}
 	v, err := readSchemaVersion(tx)
 	if err != nil {
 		return nil, err
@@ -664,6 +706,13 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 		return nil, err
 	}
 	ds.SetFXFallbackRates(fxRates)
+	if s.writeEpoch == epochBefore && !s.closed {
+		s.cachedDataVersion = dv
+		s.cachedTotalChanges = tc
+		s.cachedWriteEpoch = epochBefore
+		s.cachedAsOfNano = asOfNano
+		s.cachedDataset = ds
+	}
 	return ds, nil
 }
 
@@ -710,5 +759,9 @@ func (s *Store) Seed(d model.LedgerSeed) error {
 			}
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }

@@ -60,6 +60,8 @@ import type {
   ClientLogEvent,
   CashflowDay,
   CashflowEvent,
+  ConflictFieldChoice,
+  ConflictRecord,
   CoordinateInput,
   CreateVentureInput,
   DiagnosticsStatus,
@@ -86,7 +88,9 @@ import type {
   Goal,
   GoalSnapshot,
   GoalsScreen,
+  HubDevice,
   HubHealthProbe,
+  HubSession,
   HubStatus,
   ImportDraft,
   ImportPairSuggestion,
@@ -100,9 +104,11 @@ import type {
   LogEntry,
   LogFilter,
   MtdExpense,
+  OverrideConflictResult,
   PendingQueue,
   PairingInfo,
   PairingPayload,
+  PairingQRCode,
   PersonalBrief,
   PlanningSubtask,
   PlanningSubtaskCreateRequest,
@@ -159,6 +165,7 @@ import { deriveDemoVenturePortfolioAnalytics } from "./ventures";
 import { previewShockEnvelope } from "./shock-preview";
 import { computeEffectiveRational, convertMinorBigInt, isValidFxCurrency } from "./fx";
 import { detectCsvTemplateLocal } from "./import-preview";
+import { CONFLICT_ACK_STORAGE_KEY, parseConflictAcks } from "@/components/yunshu/sync/conflict-store";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
 import syncConflictsPreview from "./sync-conflicts-preview.json";
@@ -184,6 +191,43 @@ type PreviewHandlers = Record<string, (args: unknown[]) => Json>;
 const validBudgetMonth = (month: string) => /^\d{4}-(0[1-9]|1[0-2])$/.test(month);
 const basisPoints = (part: number, total: number) => total > 0 ? Math.trunc(part * 10_000 / total) : 0;
 const pairingPrefix = "yunshu-sync://v1?data=";
+
+function buildPreviewPairingQRMatrix(uri: string): boolean[][] {
+  const size = 21;
+  const modules = Array.from({ length: size }, () => Array.from({ length: size }, () => false));
+  const drawFinder = (top: number, left: number) => {
+    for (let dr = 0; dr < 7; dr++) {
+      for (let dc = 0; dc < 7; dc++) {
+        const dark =
+          dr === 0 || dr === 6 || dc === 0 || dc === 6 || (dr >= 2 && dr <= 4 && dc >= 2 && dc <= 4);
+        modules[top + dr]![left + dc] = dark;
+      }
+    }
+  };
+  drawFinder(0, 0);
+  drawFinder(0, size - 7);
+  drawFinder(size - 7, 0);
+  for (let i = 8; i <= size - 9; i++) {
+    modules[6]![i] = i % 2 === 0;
+    modules[i]![6] = i % 2 === 0;
+  }
+  modules[size - 8]![8] = true;
+  let hash = 2166136261;
+  for (let i = 0; i < uri.length; i++) {
+    hash ^= uri.charCodeAt(i);
+    hash = Math.imul(hash, 16777619) >>> 0;
+  }
+  for (let r = 0; r < size; r++) {
+    for (let c = 0; c < size; c++) {
+      const inFinder =
+        (r < 8 && c < 8) || (r < 8 && c >= size - 8) || (r >= size - 8 && c < 8) || r === 6 || c === 6;
+      if (inFinder) continue;
+      hash = (Math.imul(hash, 1664525) + 1013904223) >>> 0;
+      modules[r]![c] = ((hash >>> 31) & 1) === 1;
+    }
+  }
+  return modules;
+}
 
 function parsePreviewPairingURI(raw: string): PairingPayload {
   const uri = raw.trim();
@@ -448,6 +492,85 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
   const defaultFxRateState: Record<Dataset, FXDefaultRate[]> = {
     real: createSeedDefaultFxRates(),
     demo: createSeedDefaultFxRates(),
+  };
+  const previewConflicts = structuredClone(syncConflictsPreview["Sync.Conflicts"]) as unknown as ConflictRecord[];
+  const overriddenConflictIds = new Set<string>();
+  const previewSelfStatus = syncConflictsPreview["Sync.Status"];
+  const previewHubDevices: HubDevice[] = [
+    {
+      device_id: previewSelfStatus.device_id,
+      device_name: previewSelfStatus.device_name,
+      platform: "macos",
+      status: "active",
+      created_at: "2026-11-20T08:00:00Z",
+      last_seen_at: "2026-11-26T09:22:00Z",
+      current: true,
+    },
+    {
+      device_id: "dev_67c846ce865b09120904e46f8e2f7576",
+      device_name: "iPhone 15",
+      platform: "ios",
+      status: "active",
+      created_at: "2026-11-21T10:15:00Z",
+      last_seen_at: "2026-11-26T08:42:00Z",
+      current: false,
+    },
+  ];
+  const previewHubSessions: HubSession[] = [
+    {
+      session_id: "ses_preview_macbook",
+      device_id: previewSelfStatus.device_id,
+      device_name: previewSelfStatus.device_name,
+      status: "active",
+      created_at: "2026-11-25T09:00:00Z",
+      expires_at: "2026-12-25T09:00:00Z",
+      current: true,
+    },
+    {
+      session_id: "ses_preview_iphone",
+      device_id: "dev_67c846ce865b09120904e46f8e2f7576",
+      device_name: "iPhone 15",
+      status: "active",
+      created_at: "2026-11-25T11:30:00Z",
+      expires_at: "2026-12-25T11:30:00Z",
+      current: false,
+    },
+  ];
+  let previewConflictStorageOk = true;
+  const readPreviewConflictAcks = (): Record<string, string> => {
+    try {
+      const storage = typeof window !== "undefined" ? window.localStorage : null;
+      return storage ? parseConflictAcks(storage.getItem(CONFLICT_ACK_STORAGE_KEY)) : {};
+    } catch {
+      return {};
+    }
+  };
+  const writePreviewConflictAcks = (acks: Record<string, string>): void => {
+    try {
+      const storage = typeof window !== "undefined" ? window.localStorage : null;
+      storage?.setItem(CONFLICT_ACK_STORAGE_KEY, JSON.stringify({ v: 1, accepted: acks }));
+    } catch {
+      previewConflictStorageOk = false;
+    }
+  };
+  const syncPreviewConflictsFromStorage = (): ConflictRecord[] => {
+    if (!previewConflictStorageOk) return previewConflicts;
+    try {
+      const storage = typeof window !== "undefined" ? window.localStorage : null;
+      if (storage) {
+        const acks = parseConflictAcks(storage.getItem(CONFLICT_ACK_STORAGE_KEY));
+        for (const rec of previewConflicts) {
+          if (overriddenConflictIds.has(rec.conflict_id)) {
+            rec.status = "overridden";
+          } else {
+            rec.status = acks[rec.conflict_id] ? "accepted" : "recorded";
+          }
+        }
+      }
+    } catch {
+      previewConflictStorageOk = false;
+    }
+    return previewConflicts;
   };
   const syncHubState: HubStatus = {
     running: false,
@@ -1885,12 +2008,208 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       dataset === "demo"
         ? { configured: false, authenticated: false, e2e_unlocked: false, server_url: "", user_id: "", email: "", device_id: "", device_name: "", cursor_seq: 0, server_seq: 0, pending_changes: 0, conflict_count: 0, last_synced_at: null, token_custody: "keychain" }
         : syncConflictsPreview["Sync.Status"],
-    "Sync.Conflicts": () => (dataset === "demo" ? [] : syncConflictsPreview["Sync.Conflicts"]),
+    "Sync.Conflicts": () => (dataset === "demo" ? [] : syncPreviewConflictsFromStorage()),
+    "Sync.AcceptConflicts": ([rawIds]): number => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据集不参与同步");
+      }
+      const list = Array.isArray(rawIds) ? rawIds : [];
+      if (list.length === 0) return 0;
+      const cleaned: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of list) {
+        const id = String(raw ?? "").trim();
+        if (!id) throw new Error("YUNSHU_INVALID_ARGUMENT: conflict_id 不能为空");
+        if (seen.has(id)) continue;
+        seen.add(id);
+        cleaned.push(id);
+      }
+      const records = syncPreviewConflictsFromStorage();
+      const acks = readPreviewConflictAcks();
+      const nowIso = new Date().toISOString();
+      let updated = 0;
+      for (const id of cleaned) {
+        const rec = records.find((r) => r.conflict_id === id);
+        if (!rec) throw new Error(`YUNSHU_NOT_FOUND: 找不到冲突记录: ${id}`);
+        if (rec.status === "accepted") continue;
+        if (rec.status !== "recorded") {
+          throw new Error(`YUNSHU_INVALID_ARGUMENT: 冲突 ${id} 当前状态为 ${rec.status}，无法变更为 accepted`);
+        }
+        rec.status = "accepted";
+        if (!acks[id]) acks[id] = nowIso;
+        updated++;
+      }
+      if (updated > 0) writePreviewConflictAcks(acks);
+      return updated;
+    },
+    "Sync.ReopenConflicts": ([rawIds]): number => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据集不参与同步");
+      }
+      const list = Array.isArray(rawIds) ? rawIds : [];
+      if (list.length === 0) return 0;
+      const cleaned: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of list) {
+        const id = String(raw ?? "").trim();
+        if (!id) throw new Error("YUNSHU_INVALID_ARGUMENT: conflict_id 不能为空");
+        if (seen.has(id)) continue;
+        seen.add(id);
+        cleaned.push(id);
+      }
+      const records = syncPreviewConflictsFromStorage();
+      const acks = readPreviewConflictAcks();
+      let updated = 0;
+      for (const id of cleaned) {
+        const rec = records.find((r) => r.conflict_id === id);
+        if (!rec) throw new Error(`YUNSHU_NOT_FOUND: 找不到冲突记录: ${id}`);
+        if (rec.status === "recorded") continue;
+        if (rec.status !== "accepted") {
+          throw new Error(`YUNSHU_INVALID_ARGUMENT: 冲突 ${id} 当前状态为 ${rec.status}，无法变更为 recorded`);
+        }
+        rec.status = "recorded";
+        delete acks[id];
+        updated++;
+      }
+      if (updated > 0) writePreviewConflictAcks(acks);
+      return updated;
+    },
+    "Sync.OverrideConflictFields": ([rawConflictId, rawChoices]): OverrideConflictResult => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据集不参与同步");
+      }
+      const conflictID = String(rawConflictId ?? "").trim();
+      if (!conflictID) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: conflict_id 不能为空");
+      }
+      const choices = Array.isArray(rawChoices) ? (rawChoices as ConflictFieldChoice[]) : [];
+      if (choices.length === 0) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: choices 不能为空");
+      }
+      const records = syncPreviewConflictsFromStorage();
+      const rec = records.find((r) => r.conflict_id === conflictID);
+      if (!rec) {
+        throw new Error(`YUNSHU_NOT_FOUND: 找不到冲突记录: ${conflictID}`);
+      }
+      const localMap =
+        rec.local_snapshot && typeof rec.local_snapshot === "object" && !Array.isArray(rec.local_snapshot)
+          ? ({ ...(rec.local_snapshot as Record<string, unknown>) })
+          : {};
+      const remoteMap =
+        rec.remote_snapshot && typeof rec.remote_snapshot === "object" && !Array.isArray(rec.remote_snapshot)
+          ? ({ ...(rec.remote_snapshot as Record<string, unknown>) })
+          : {};
+      const mergedMap =
+        rec.merged_snapshot && typeof rec.merged_snapshot === "object" && !Array.isArray(rec.merged_snapshot)
+          ? ({ ...(rec.merged_snapshot as Record<string, unknown>) })
+          : {};
+      for (const ch of choices) {
+        const field = String(ch?.field ?? "").trim();
+        const side = String(ch?.side ?? "").trim().toLowerCase();
+        if (!field || (side !== "local" && side !== "remote")) {
+          throw new Error("YUNSHU_INVALID_ARGUMENT: 无效的字段覆盖参数");
+        }
+        const sourceMap = side === "local" ? localMap : remoteMap;
+        if (field in sourceMap) {
+          mergedMap[field] = sourceMap[field];
+        } else {
+          delete mergedMap[field];
+        }
+        const fc = rec.conflicting_fields.find((item) => item.field === field);
+        if (fc) {
+          fc.winner = side;
+          if (side === "local") {
+            fc.winning_value = fc.local_value;
+            fc.losing_value = fc.remote_value;
+          } else {
+            fc.winning_value = fc.remote_value;
+            fc.losing_value = fc.local_value;
+          }
+        }
+      }
+      const nextRev = Math.max(rec.resolved_revision, rec.server_revision) + 1;
+      rec.resolved_revision = nextRev;
+      mergedMap.revision = nextRev;
+      rec.merged_snapshot = mergedMap;
+      rec.status = "overridden";
+      rec.audit_id = `aud_sync_override_${++previewSeq}`;
+      overriddenConflictIds.add(conflictID);
+      const acks = readPreviewConflictAcks();
+      if (acks[conflictID]) {
+        delete acks[conflictID];
+        writePreviewConflictAcks(acks);
+      }
+      return {
+        conflict_id: rec.conflict_id,
+        entity_type: rec.entity_type,
+        entity_id: rec.entity_id,
+        resolved_revision: rec.resolved_revision,
+        status: "overridden",
+        audit_id: rec.audit_id,
+        conflict: structuredClone(rec),
+      };
+    },
+    "Sync.ListDevices": (): HubDevice[] => (dataset === "demo" ? [] : structuredClone(previewHubDevices)),
+    "Sync.RevokeDevice": ([rawDeviceId]): void => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据集不参与同步");
+      }
+      const id = String(rawDeviceId ?? "").trim();
+      if (!id || id === "." || id === ".." || id.includes("/") || id.includes("\\") || id.includes("..")) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: device_id 无效");
+      }
+      const dev = previewHubDevices.find((d) => d.device_id === id);
+      if (!dev) {
+        throw new Error(`YUNSHU_NOT_FOUND: device not found: ${id}`);
+      }
+      const nowIso = new Date().toISOString();
+      dev.status = "revoked";
+      dev.revoked_at = nowIso;
+      for (const s of previewHubSessions) {
+        if (s.device_id === id && s.status === "active") {
+          s.status = "revoked";
+          s.revoked_at = nowIso;
+        }
+      }
+    },
+    "Sync.ListSessions": (): HubSession[] => (dataset === "demo" ? [] : structuredClone(previewHubSessions)),
+    "Sync.RevokeSession": ([rawSessionId]): void => {
+      if (dataset === "demo") {
+        throw new Error("YUNSHU_PERMISSION_DENIED: 演示数据集不参与同步");
+      }
+      const id = String(rawSessionId ?? "").trim();
+      if (!id) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: session_id 不能为空");
+      }
+      const sess = previewHubSessions.find((s) => s.session_id === id);
+      if (!sess) {
+        throw new Error(`YUNSHU_NOT_FOUND: session not found: ${id}`);
+      }
+      sess.status = "revoked";
+      sess.revoked_at = new Date().toISOString();
+    },
     "SyncHub.Status": (): HubStatus => cloneSyncHubStatus(),
     "SyncHub.PairingURI": (): PairingInfo => {
       const payload = { v: 1, hub_url: "http://127.0.0.1:8787", hub_name: "Yunshu LAN Hub" };
       const data = btoa(JSON.stringify(payload)).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
       return { running: syncHubState.running, uri: pairingPrefix + data, payload };
+    },
+    "SyncHub.PairingQR": ([rawUri]): PairingQRCode => {
+      const trimmed = String(rawUri ?? "").trim();
+      if (!trimmed) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: pairing URI must not be empty");
+      }
+      const lower = trimmed.toLowerCase();
+      if (lower.startsWith("tg:") || lower.startsWith("yunshu-proxy:")) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: proxy URI schemes are not permitted for sync pairing QR");
+      }
+      parsePreviewPairingURI(trimmed);
+      const modules = buildPreviewPairingQRMatrix(trimmed);
+      return {
+        uri: trimmed,
+        size: modules.length,
+        modules,
+      };
     },
     "SyncHub.ParsePairingURI": ([raw]) => parsePreviewPairingURI(String(raw)),
     "SyncHub.TestConnection": ([url]): HubHealthProbe => ({

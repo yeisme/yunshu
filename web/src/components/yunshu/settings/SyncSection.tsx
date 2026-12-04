@@ -25,9 +25,13 @@ import {
   X,
 } from "lucide-react";
 import {
+  Sync,
   SyncHub,
   SyncProxy,
+  type HubDevice,
+  type HubSession,
   type HubStatus,
+  type PairingQRCode,
   type ProxyConfigView,
   type ProxyProfileView,
   type ProxyTestResult,
@@ -40,6 +44,10 @@ import { mmdd, timeHM } from "@/lib/format";
 import { useGo } from "@/lib/go";
 import {
   DEFAULT_LOOPBACK_SERVER_URL,
+  listHubDevicesWithSession,
+  listHubSessionsWithSession,
+  revokeHubDeviceWithSession,
+  revokeHubSessionWithSession,
   validateServerBaseUrl,
 } from "@/lib/auth-client";
 import { useAuth } from "@/lib/auth-context";
@@ -52,6 +60,83 @@ import { SyncProxyDialog } from "./SyncProxyDialog";
 
 const DEFAULT_HUB_LISTEN_ADDR = "0.0.0.0:8787";
 
+export function PairingQRCodeGraphic({ qr }: { qr: PairingQRCode }) {
+  if (!qr || qr.size <= 0 || !Array.isArray(qr.modules)) {
+    return null;
+  }
+
+  return (
+    <svg
+      role="img"
+      aria-label="局域网配对二维码"
+      data-testid="synchub-pairing-qr"
+      viewBox={`0 0 ${qr.size + 2} ${qr.size + 2}`}
+      shapeRendering="crispEdges"
+      className="size-32 shrink-0 rounded-md border border-border bg-background p-1.5 text-foreground"
+    >
+      {qr.modules.map((row, rIdx) =>
+        row.map((dark, cIdx) =>
+          dark ? (
+            <rect
+              key={`${rIdx}-${cIdx}`}
+              x={cIdx + 1}
+              y={rIdx + 1}
+              width={1}
+              height={1}
+              fill="currentColor"
+            />
+          ) : null,
+        ),
+      )}
+    </svg>
+  );
+}
+
+export function PairingQRCodeSvg({ uri }: { uri: string }) {
+  const [qr, setQr] = useState<PairingQRCode | null>(null);
+  const [qrError, setQrError] = useState<string | null>(null);
+
+  useEffect(() => {
+    const trimmed = uri.trim();
+    if (!trimmed) {
+      setQr(null);
+      setQrError(null);
+      return;
+    }
+    let cancelled = false;
+    setQrError(null);
+    SyncHub.pairingQR(trimmed)
+      .then((res) => {
+        if (!cancelled) {
+          setQr(res);
+          setQrError(null);
+        }
+      })
+      .catch((err) => {
+        if (!cancelled) {
+          setQr(null);
+          setQrError(formatUserError(err, "生成离线配对二维码").description);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [uri]);
+
+  if (qrError) {
+    return (
+      <p role="alert" data-testid="synchub-pairing-qr-error" className="text-xs text-negative">
+        {qrError}
+      </p>
+    );
+  }
+  if (!qr) {
+    return null;
+  }
+
+  return <PairingQRCodeGraphic qr={qr} />;
+}
+
 function HostPairingRow({ onCopy }: { onCopy: (uri: string) => void }) {
   const { data, error, reload } = useGo(SyncHub.pairingURI, []);
   const uri = data?.running ? data.uri : "";
@@ -62,6 +147,14 @@ function HostPairingRow({ onCopy }: { onCopy: (uri: string) => void }) {
           className="h-8 min-w-0 flex-1 font-mono text-xs" />
         <Button type="button" size="xs" variant="outline" disabled={!uri} onClick={() => onCopy(uri)}>复制配对串</Button>
       </div>
+      {uri && (
+        <div className="flex flex-wrap items-center gap-3 pt-1">
+          <PairingQRCodeSvg uri={uri} />
+          <p className="min-w-0 flex-1 text-xs text-muted-foreground">
+            离线生成二维码（不经外网服务）；其他设备扫码或复制配对串即可快速接入本机同步主机
+          </p>
+        </div>
+      )}
       {error && <div role="alert" className="flex items-center gap-2 text-xs text-negative">读取配对串失败
         <Button type="button" size="xs" variant="outline" onClick={reload}>重试</Button>
       </div>}
@@ -1299,6 +1392,339 @@ function formatSyncTimestamp(iso: string | null): string {
   return `${month}-${day} ${hours}:${minutes}`;
 }
 
+function isUnconfiguredSyncError(err: unknown): boolean {
+  const raw = err instanceof Error ? err.message : String(err ?? "");
+  return /未配置|未登录|not configured|not authenticated|演示数据集|permission_denied/i.test(raw);
+}
+
+function shortSyncId(id: string): string {
+  const trimmed = id.trim();
+  if (trimmed.length <= 16) return trimmed;
+  return `${trimmed.slice(0, 8)}…${trimmed.slice(-4)}`;
+}
+
+export interface SyncDevicesSessionsPanelProps {
+  serverUrl: string;
+  onAnnounce?: (message: string) => void;
+}
+
+/**
+ * Hub 设备与会话治理面板（普通 div 容器，避免 cardWalls）：
+ * - 已登录 AuthProvider 时经 auth-client（SyncProxy.RelayAuthRequest）请求 /v1/devices 与 /v1/auth/sessions
+ * - 否则回退到原生 Sync.ListDevices / Sync.ListSessions（读取 syncclient 托管凭据）
+ */
+export function SyncDevicesSessionsPanel({ serverUrl, onAnnounce }: SyncDevicesSessionsPanelProps) {
+  const { session, serverBaseUrl, logout } = useAuth();
+  const [devices, setDevices] = useState<HubDevice[]>([]);
+  const [sessions, setSessions] = useState<HubSession[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [unconfigured, setUnconfigured] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const mountedRef = useRef(true);
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
+  const effectiveServerUrl = serverBaseUrl || serverUrl;
+  const useAuthRelay = session.status === "authenticated";
+
+  const loadGovernance = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      let devList: HubDevice[];
+      let sessList: HubSession[];
+      if (useAuthRelay) {
+        [devList, sessList] = await Promise.all([
+          listHubDevicesWithSession(effectiveServerUrl, session.refreshRef),
+          listHubSessionsWithSession(effectiveServerUrl, session.refreshRef),
+        ]);
+      } else {
+        [devList, sessList] = await Promise.all([Sync.listDevices(), Sync.listSessions()]);
+      }
+      if (!mountedRef.current) return;
+      const normalizedDevices = (Array.isArray(devList) ? devList : []).map((d) => ({
+        ...d,
+        current: Boolean(d.current || (session.deviceId && d.device_id === session.deviceId)),
+      }));
+      const normalizedSessions = (Array.isArray(sessList) ? sessList : []).map((s) => ({
+        ...s,
+        current: Boolean(s.current || (session.sessionId && s.session_id === session.sessionId)),
+      }));
+      setDevices(normalizedDevices);
+      setSessions(normalizedSessions);
+      setUnconfigured(false);
+    } catch (err) {
+      if (!mountedRef.current) return;
+      if (isUnconfiguredSyncError(err)) {
+        setDevices([]);
+        setSessions([]);
+        setUnconfigured(true);
+        setError(null);
+      } else {
+        setError(formatUserError(err, "读取设备与会话列表").description);
+      }
+    } finally {
+      if (mountedRef.current) {
+        setLoading(false);
+      }
+    }
+  }, [useAuthRelay, effectiveServerUrl, session.refreshRef, session.deviceId, session.sessionId]);
+
+  useEffect(() => {
+    void loadGovernance();
+  }, [loadGovernance]);
+
+  const handleRevokeDevice = async (device: HubDevice) => {
+    if (busyKey || device.current || device.status === "revoked") return;
+    setBusyKey(`dev:${device.device_id}`);
+    setError(null);
+    try {
+      if (useAuthRelay) {
+        await revokeHubDeviceWithSession(effectiveServerUrl, session.refreshRef, device.device_id);
+      } else {
+        await Sync.revokeDevice(device.device_id);
+      }
+      onAnnounce?.(`已撤销设备「${device.device_name || device.device_id}」`);
+      await loadGovernance();
+    } catch (err) {
+      setError(formatUserError(err, "撤销设备").description);
+    } finally {
+      if (mountedRef.current) setBusyKey(null);
+    }
+  };
+
+  const handleRevokeSession = async (sess: HubSession) => {
+    if (busyKey || sess.status === "revoked") return;
+    setBusyKey(`ses:${sess.session_id}`);
+    setError(null);
+    try {
+      if (useAuthRelay) {
+        await revokeHubSessionWithSession(effectiveServerUrl, session.refreshRef, sess.session_id);
+        if (sess.current) {
+          await logout();
+        }
+      } else {
+        await Sync.revokeSession(sess.session_id);
+      }
+      onAnnounce?.(`已注销会话 ${shortSyncId(sess.session_id)}`);
+      await loadGovernance();
+    } catch (err) {
+      setError(formatUserError(err, "注销会话").description);
+    } finally {
+      if (mountedRef.current) setBusyKey(null);
+    }
+  };
+
+  return (
+    <div
+      data-testid="sync-governance-panel"
+      className="mt-4 rounded-xl border border-border bg-card p-4"
+    >
+      <div className="flex flex-wrap items-start justify-between gap-3 pb-3">
+        <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <h3 className="flex items-center gap-1.5 text-sm font-semibold text-foreground">
+            <Laptop className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+            设备与会话管理
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            查看当前账号已注册的同步设备与活跃会话；撤销非本机设备或会话后，对应令牌将立即失效
+          </p>
+        </div>
+
+        <Button
+          type="button"
+          size="xs"
+          variant="outline"
+          disabled={loading || busyKey !== null}
+          data-testid="sync-governance-refresh-btn"
+          onClick={() => void loadGovernance()}
+        >
+          <RefreshCw className="size-3" strokeWidth={1.75} aria-hidden="true" />
+          刷新列表
+        </Button>
+      </div>
+
+      {error && (
+        <div
+          role="alert"
+          data-testid="sync-governance-error"
+          className="mb-3 rounded-lg border border-negative/35 bg-negative-bg px-3 py-2 text-xs text-negative"
+        >
+          {error}
+        </div>
+      )}
+
+      {unconfigured ? (
+        <p
+          data-testid="sync-governance-unconfigured"
+          className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2.5 text-xs text-muted-foreground"
+        >
+          登录同步账号或配置本机同步托管后，可在此查看并撤销关联设备与活跃会话。
+        </p>
+      ) : (
+        <div className="flex flex-col gap-3">
+          {/* 设备列表 */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              已注册设备（{devices.length}）
+            </span>
+            {devices.length === 0 ? (
+              <p
+                data-testid="sync-devices-empty"
+                className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
+              >
+                {loading ? "正在读取设备列表…" : "暂无已注册同步设备"}
+              </p>
+            ) : (
+              <ul
+                data-testid="sync-devices-list"
+                className="divide-y divide-border rounded-lg border border-border bg-background"
+              >
+                {devices.map((dev) => {
+                  const revoked = dev.status === "revoked";
+                  const plat = PLATFORM_LABELS[dev.platform] ?? (dev.platform || "未知平台");
+                  const lastSeen = formatSyncTimestamp(dev.last_seen_at || dev.created_at || null);
+                  const revoking = busyKey === `dev:${dev.device_id}`;
+                  return (
+                    <li
+                      key={dev.device_id}
+                      data-testid={`sync-device-item-${dev.device_id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {dev.device_name || shortSyncId(dev.device_id)}
+                          </span>
+                          {dev.current && (
+                            <span
+                              data-testid={`sync-device-current-${dev.device_id}`}
+                              className="inline-flex h-5 items-center rounded-full border border-positive/35 bg-positive-bg px-2 text-xs font-medium text-positive"
+                            >
+                              当前设备
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              "inline-flex h-5 items-center rounded-full border px-2 text-xs font-medium",
+                              revoked
+                                ? "border-border bg-muted text-muted-foreground"
+                                : "border-border bg-muted/40 text-foreground",
+                            )}
+                          >
+                            {revoked ? "已撤销" : "正常"}
+                          </span>
+                        </div>
+                        <span className="num truncate text-xs text-muted-foreground">
+                          {plat} · 最近活跃 {lastSeen} · <span className="font-mono">{shortSyncId(dev.device_id)}</span>
+                        </span>
+                      </div>
+
+                      {!dev.current && !revoked && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={busyKey !== null}
+                          data-testid={`sync-revoke-device-${dev.device_id}`}
+                          onClick={() => void handleRevokeDevice(dev)}
+                        >
+                          {revoking ? "撤销中…" : "撤销设备"}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+
+          {/* 会话列表 */}
+          <div className="flex flex-col gap-1.5">
+            <span className="text-xs font-medium text-muted-foreground">
+              同步会话（{sessions.length}）
+            </span>
+            {sessions.length === 0 ? (
+              <p
+                data-testid="sync-sessions-empty"
+                className="rounded-lg border border-dashed border-border bg-muted/25 px-3 py-2 text-xs text-muted-foreground"
+              >
+                {loading ? "正在读取会话列表…" : "暂无活跃会话记录"}
+              </p>
+            ) : (
+              <ul
+                data-testid="sync-sessions-list"
+                className="divide-y divide-border rounded-lg border border-border bg-background"
+              >
+                {sessions.map((sess) => {
+                  const revoked = sess.status === "revoked";
+                  const expires = formatSyncTimestamp(sess.expires_at || sess.created_at || null);
+                  const revoking = busyKey === `ses:${sess.session_id}`;
+                  return (
+                    <li
+                      key={sess.session_id}
+                      data-testid={`sync-session-item-${sess.session_id}`}
+                      className="flex flex-wrap items-center justify-between gap-2 px-3 py-2"
+                    >
+                      <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          <span className="truncate text-xs font-semibold text-foreground">
+                            {sess.device_name || shortSyncId(sess.device_id)}
+                          </span>
+                          {sess.current && (
+                            <span
+                              data-testid={`sync-session-current-${sess.session_id}`}
+                              className="inline-flex h-5 items-center rounded-full border border-positive/35 bg-positive-bg px-2 text-xs font-medium text-positive"
+                            >
+                              当前会话
+                            </span>
+                          )}
+                          <span
+                            className={cn(
+                              "inline-flex h-5 items-center rounded-full border px-2 text-xs font-medium",
+                              revoked
+                                ? "border-border bg-muted text-muted-foreground"
+                                : "border-border bg-muted/40 text-foreground",
+                            )}
+                          >
+                            {revoked ? "已撤销" : "有效"}
+                          </span>
+                        </div>
+                        <span className="num truncate text-xs text-muted-foreground">
+                          <span className="font-mono">{shortSyncId(sess.session_id)}</span> · 过期时间 {expires}
+                        </span>
+                      </div>
+
+                      {!revoked && (
+                        <Button
+                          type="button"
+                          size="xs"
+                          variant="outline"
+                          disabled={busyKey !== null}
+                          data-testid={`sync-revoke-session-${sess.session_id}`}
+                          onClick={() => void handleRevokeSession(sess)}
+                        >
+                          {revoking ? "注销中…" : "注销会话"}
+                        </Button>
+                      )}
+                    </li>
+                  );
+                })}
+              </ul>
+            )}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 /**
  * 设置页「同步」区：
  * - 未登录：单入口按钮直接显示「未登录」，点按打开登录 / 注册 / 忘记密码三表单弹窗
@@ -1827,6 +2253,11 @@ export function SyncSection({ asOf, openProxySignal, onAnnounce }: SyncSectionPr
           setInlineFeedback({ tone: "positive", text: msg });
           announce(msg);
         }}
+        onAnnounce={announce}
+      />
+
+      <SyncDevicesSessionsPanel
+        serverUrl={serverUrl}
         onAnnounce={announce}
       />
 

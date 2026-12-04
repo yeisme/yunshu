@@ -60,6 +60,7 @@ func main() {
 	mygo.BindAs("Appearance", Appearance{})
 	mygo.BindAs("AgentAuth", AgentAuth{})
 	mygo.BindAs("Profiles", Profiles{})
+	installProfileStoreSwitcher()
 	mygo.BindAs("Budgets", Budgets{})
 	mygo.BindAs("AnnualReview", AnnualReview{})
 	mygo.BindAs("Ventures", Ventures{})

@@ -21,14 +21,16 @@ import (
 )
 
 const (
-	toolQuickCaptureDraft        = "yunshu.quick_capture.draft"
-	toolReimbursementList        = "yunshu.reimbursement.list"
-	toolReimbursementDraftSettle = "yunshu.reimbursement.draft_settlement"
-	toolFXList                   = "yunshu.fx.list"
-	toolFXDraftSnapshot          = "yunshu.fx.draft_snapshot"
-	toolAttachmentsList          = "yunshu.attachments.list"
-	toolArchiveCandidates        = "yunshu.archive.candidates"
-	toolArchiveExport            = "yunshu.archive.export"
+	toolQuickCaptureDraft              = "yunshu.quick_capture.draft"
+	toolReimbursementList              = "yunshu.reimbursement.list"
+	toolReimbursementDraftSettle       = "yunshu.reimbursement.draft_settlement"
+	toolReimbursementConfirmSettlement = "yunshu.reimbursement.confirm_settlement"
+	toolFXList                         = "yunshu.fx.list"
+	toolFXDraftSnapshot                = "yunshu.fx.draft_snapshot"
+	toolFXConfirmSnapshot              = "yunshu.fx.confirm_snapshot"
+	toolAttachmentsList                = "yunshu.attachments.list"
+	toolArchiveCandidates              = "yunshu.archive.candidates"
+	toolArchiveExport                  = "yunshu.archive.export"
 
 	v06DraftKindSettlement = "reimbursement_settlement"
 	v06DraftKindFX         = "fx_snapshot"
@@ -112,6 +114,28 @@ func v06OpsTools() []registeredTool {
 		},
 		{
 			def: ToolDefinition{
+				Name:        toolReimbursementConfirmSettlement,
+				Description: "Confirm and apply a staged reimbursement settlement draft, settling the claim and recording immutable audit/changelog entries. Requires a single-use human-issued confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
+				InputSchema: objectSchema(map[string]any{
+					"settlement_draft_id": map[string]any{"type": "string", "minLength": 1},
+					"confirmation_token":  map[string]any{"type": "string", "minLength": 1, "description": "Single-use human-issued confirmation token"},
+					"expected_revision":   map[string]any{"type": "integer", "minimum": 1},
+					"reason":              map[string]any{"type": "string", "maxLength": 1024},
+				}, "settlement_draft_id", "confirmation_token", "expected_revision"),
+				Annotations: ToolAnnotations{
+					Title:             "Confirm Reimbursement Settlement",
+					ReadOnlyHint:      false,
+					DestructiveHint:   false,
+					IdempotentHint:    false,
+					OpenWorldHint:     false,
+					PermissionLevel:   "C",
+					HumanConfirmation: true,
+				},
+			},
+			handler: handleReimbursementConfirmSettlement,
+		},
+		{
+			def: ToolDefinition{
 				Name:        toolFXList,
 				Description: "Read-only list of immutable FX rate snapshots, optionally filtered by base_currency and quote_currency. [permission_level=R; human_confirmation=false]",
 				InputSchema: objectSchema(map[string]any{
@@ -156,6 +180,28 @@ func v06OpsTools() []registeredTool {
 				},
 			},
 			handler: handleFXDraftSnapshot,
+		},
+		{
+			def: ToolDefinition{
+				Name:        toolFXConfirmSnapshot,
+				Description: "Confirm and persist an immutable FX rate snapshot from a staged FX snapshot draft. Requires a single-use human-issued confirmation_token and expected_revision. [permission_level=C; human_confirmation=true]",
+				InputSchema: objectSchema(map[string]any{
+					"fx_draft_id":        map[string]any{"type": "string", "minLength": 1},
+					"confirmation_token": map[string]any{"type": "string", "minLength": 1, "description": "Single-use human-issued confirmation token"},
+					"expected_revision":  map[string]any{"type": "integer", "minimum": 1},
+					"reason":             map[string]any{"type": "string", "maxLength": 1024},
+				}, "fx_draft_id", "confirmation_token", "expected_revision"),
+				Annotations: ToolAnnotations{
+					Title:             "Confirm FX Rate Snapshot",
+					ReadOnlyHint:      false,
+					DestructiveHint:   false,
+					IdempotentHint:    false,
+					OpenWorldHint:     false,
+					PermissionLevel:   "C",
+					HumanConfirmation: true,
+				},
+			},
+			handler: handleFXConfirmSnapshot,
 		},
 		{
 			def: ToolDefinition{
@@ -220,24 +266,7 @@ func v06OpsTools() []registeredTool {
 }
 
 func ensureMCPV06DraftsTableTx(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, `
-		CREATE TABLE IF NOT EXISTS v06_workflow_drafts (
-			draft_id        TEXT PRIMARY KEY NOT NULL,
-			kind            TEXT NOT NULL,
-			target_id       TEXT NOT NULL,
-			base_revision   INTEGER NOT NULL DEFAULT 1,
-			state           TEXT NOT NULL CHECK (state IN ('pending','applied','rejected','expired')),
-			idempotency_key TEXT NOT NULL,
-			input_hash      TEXT NOT NULL,
-			payload_json    TEXT NOT NULL CHECK (json_valid(payload_json)),
-			result_json     TEXT NOT NULL CHECK (json_valid(result_json)),
-			audit_id        TEXT NOT NULL REFERENCES audit_events(audit_id),
-			applied_audit_id TEXT,
-			created_at      TEXT NOT NULL,
-			updated_at      TEXT NOT NULL,
-			UNIQUE(kind, idempotency_key)
-		)`)
-	return err
+	return app.EnsureV06WorkflowDraftsTx(ctx, tx)
 }
 
 // --- yunshu.quick_capture.draft ---
@@ -737,6 +766,128 @@ func handleReimbursementDraftSettlement(ctx context.Context, s *Server, rawArgs 
 	return s.packEnvelopeResult(env, false)
 }
 
+func projectReimbursementClaim(c app.ReimbursementClaimSnapshot) mcpReimbursementClaim {
+	cItems := make([]mcpReimbursementItem, 0, len(c.Items))
+	for _, it := range c.Items {
+		cItems = append(cItems, mcpReimbursementItem{
+			ClaimID:           it.ClaimID,
+			EntryID:           it.EntryID,
+			ClaimedMinor:      it.ClaimedMinor,
+			FXSnapshotID:      it.FXSnapshotID,
+			AddedAt:           it.AddedAt,
+			AuditID:           it.AuditID,
+			RemovedAt:         it.RemovedAt,
+			EntryCurrency:     it.EntryCurrency,
+			EntryMerchant:     markUntrustedPtr("merchant", it.EntryMerchant),
+			EntryBusinessDate: it.EntryBusinessDate,
+		})
+	}
+	settlements := c.Settlements
+	if settlements == nil {
+		settlements = []app.ReimbursementSettlementSnapshot{}
+	}
+	return mcpReimbursementClaim{
+		ClaimID:        c.ClaimID,
+		Title:          markUntrusted("reimbursement_title", c.Title),
+		Counterparty:   markUntrustedPtr("reimbursement_counterparty", c.Counterparty),
+		Currency:       c.Currency,
+		Status:         c.Status,
+		SubmittedOn:    c.SubmittedOn,
+		Revision:       c.Revision,
+		CreatedAt:      c.CreatedAt,
+		UpdatedAt:      c.UpdatedAt,
+		ClaimedMinor:   c.ClaimedMinor,
+		SettledMinor:   c.SettledMinor,
+		RemainingMinor: c.RemainingMinor,
+		Items:          cItems,
+		Settlements:    settlements,
+	}
+}
+
+// --- C-level: yunshu.reimbursement.confirm_settlement ---
+
+type reimbursementConfirmSettlementArgs struct {
+	SettlementDraftID string `json:"settlement_draft_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	ExpectedRevision  int    `json:"expected_revision"`
+	Reason            string `json:"reason,omitempty"`
+}
+
+type reimbursementConfirmSettlementData struct {
+	SettlementDraftID string                `json:"settlement_draft_id"`
+	SettlementID      string                `json:"settlement_id"`
+	ClaimID           string                `json:"claim_id"`
+	Status            string                `json:"status"`
+	Revision          int                   `json:"revision"`
+	Claim             mcpReimbursementClaim `json:"claim"`
+	Receipt           confirmReceipt        `json:"receipt"`
+}
+
+func handleReimbursementConfirmSettlement(ctx context.Context, s *Server, rawArgs json.RawMessage) callToolResult {
+	asOf := s.now()
+	const scope = "reimbursement.confirm_settlement; permission=C"
+	const formula = "reimbursement-confirm-v1"
+
+	if err := validateStrictInt64Keys(rawArgs, "expected_revision"); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	var args reimbursementConfirmSettlementArgs
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	if strings.TrimSpace(args.ConfirmationToken) == "" {
+		info := app.BuildConfirmationEntryInfo(app.ActionConfirmReimbursementSettlement, args.SettlementDraftID, args.ExpectedRevision)
+		return s.errorToolResult(asOf, scope, formula, confirmationRequiredErr(info))
+	}
+
+	if len(s.policy.ResourceScope.AccountIDs) > 0 && strings.TrimSpace(args.SettlementDraftID) != "" {
+		if _, entryID, err := s.app.GetV06WorkflowDraftTarget(ctx, args.SettlementDraftID, v06DraftKindSettlement); err == nil && entryID != "" {
+			if snap, err := s.app.GetEntry(ctx, entryID); err == nil {
+				if !s.policy.ResourceScope.AllowsAccount(snap.AccountID) {
+					return s.errorToolResult(asOf, scope, formula,
+						app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("当前会话资源范围不包含账户 %s", snap.AccountID)))
+				}
+			}
+		}
+	}
+
+	res, err := s.app.ConfirmReimbursementSettlement(ctx, app.ConfirmReimbursementSettlementRequest{
+		SettlementDraftID: args.SettlementDraftID,
+		ConfirmationToken: args.ConfirmationToken,
+		ExpectedRevision:  args.ExpectedRevision,
+		Reason:            args.Reason,
+		ActorType:         "agent",
+		ActorID:           s.policy.ActorID,
+		Entrypoint:        "mcp",
+	})
+	if err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+
+	data := reimbursementConfirmSettlementData{
+		SettlementDraftID: res.SettlementDraftID,
+		SettlementID:      res.SettlementID,
+		ClaimID:           res.ClaimID,
+		Status:            res.Status,
+		Revision:          res.Revision,
+		Claim:             projectReimbursementClaim(res.Claim),
+		Receipt: confirmReceipt{
+			AuditID:       res.AuditID,
+			ChangeID:      res.ChangeID,
+			ChangeSeq:     res.ChangeSeq,
+			TokenID:       res.TokenID,
+			ConfirmedBy:   res.ConfirmedBy,
+			BeforeHash:    res.BeforeHash,
+			AfterHash:     res.AfterHash,
+			PrevEventHash: res.PrevEventHash,
+			EventHash:     res.EventHash,
+			OccurredAt:    res.OccurredAt,
+		},
+	}
+	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, []string{res.ClaimID, res.SettlementID, res.SettlementDraftID, res.AuditID, res.TokenID}, nil)
+	return s.packEnvelopeResult(env, false)
+}
+
 // --- yunshu.fx.list ---
 
 type fxListArgs struct {
@@ -995,6 +1146,87 @@ func handleFXDraftSnapshot(ctx context.Context, s *Server, rawArgs json.RawMessa
 		warnings = append(warnings, "idempotent_replay=true：复用既有汇率草稿，未重复落库")
 	}
 	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, []string{data.FXDraftID, data.Receipt.AuditID}, warnings)
+	return s.packEnvelopeResult(env, false)
+}
+
+// --- C-level: yunshu.fx.confirm_snapshot ---
+
+type fxConfirmSnapshotArgs struct {
+	FXDraftID         string `json:"fx_draft_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	ExpectedRevision  int    `json:"expected_revision"`
+	Reason            string `json:"reason,omitempty"`
+}
+
+type fxConfirmSnapshotData struct {
+	FXDraftID  string         `json:"fx_draft_id"`
+	SnapshotID string         `json:"snapshot_id"`
+	Snapshot   mcpFXSnapshot  `json:"snapshot"`
+	Receipt    confirmReceipt `json:"receipt"`
+}
+
+func handleFXConfirmSnapshot(ctx context.Context, s *Server, rawArgs json.RawMessage) callToolResult {
+	asOf := s.now()
+	const scope = "fx.confirm_snapshot; permission=C"
+	const formula = "fx-confirm-v1"
+
+	if err := validateStrictInt64Keys(rawArgs, "expected_revision"); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	var args fxConfirmSnapshotArgs
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	if strings.TrimSpace(args.ConfirmationToken) == "" {
+		info := app.BuildConfirmationEntryInfo(app.ActionConfirmFXSnapshot, args.FXDraftID, args.ExpectedRevision)
+		return s.errorToolResult(asOf, scope, formula, confirmationRequiredErr(info))
+	}
+
+	res, err := s.app.ConfirmFXSnapshot(ctx, app.ConfirmFXSnapshotRequest{
+		FXDraftID:         args.FXDraftID,
+		ConfirmationToken: args.ConfirmationToken,
+		ExpectedRevision:  args.ExpectedRevision,
+		Reason:            args.Reason,
+		ActorType:         "agent",
+		ActorID:           s.policy.ActorID,
+		Entrypoint:        "mcp",
+	})
+	if err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+
+	data := fxConfirmSnapshotData{
+		FXDraftID:  res.FXDraftID,
+		SnapshotID: res.SnapshotID,
+		Snapshot: mcpFXSnapshot{
+			SnapshotID:           res.Snapshot.SnapshotID,
+			BaseCurrency:         res.Snapshot.BaseCurrency,
+			QuoteCurrency:        res.Snapshot.QuoteCurrency,
+			RateNum:              res.Snapshot.RateNum,
+			RateDen:              res.Snapshot.RateDen,
+			RateRef:              markUntrusted("rate_ref", res.Snapshot.RateRef),
+			RateTimestamp:        res.Snapshot.RateTimestamp,
+			RateTimestampEpochMS: res.Snapshot.RateTimestampEpochMS,
+			StaleAfterSeconds:    res.Snapshot.StaleAfterSeconds,
+			RoundingMode:         res.Snapshot.RoundingMode,
+			ConfirmedBy:          res.Snapshot.ConfirmedBy,
+			AuditID:              res.Snapshot.AuditID,
+			CreatedAt:            res.Snapshot.CreatedAt,
+		},
+		Receipt: confirmReceipt{
+			AuditID:       res.AuditID,
+			ChangeID:      res.ChangeID,
+			ChangeSeq:     res.ChangeSeq,
+			TokenID:       res.TokenID,
+			ConfirmedBy:   res.ConfirmedBy,
+			BeforeHash:    res.BeforeHash,
+			AfterHash:     res.AfterHash,
+			PrevEventHash: res.PrevEventHash,
+			EventHash:     res.EventHash,
+			OccurredAt:    res.OccurredAt,
+		},
+	}
+	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, []string{res.SnapshotID, res.FXDraftID, res.AuditID, res.TokenID}, nil)
 	return s.packEnvelopeResult(env, false)
 }
 

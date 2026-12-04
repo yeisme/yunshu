@@ -13,8 +13,9 @@ const (
 	PermissionSyncLWW  = "sync.lww"
 	PermissionSyncPull = "sync.pull"
 
-	ActionSyncConflictResolve = "sync.conflict.resolve"
-	ActionSyncPullApply       = "sync.pull.apply"
+	ActionSyncConflictResolve  = "sync.conflict.resolve"
+	ActionSyncConflictOverride = "sync.conflict.override"
+	ActionSyncPullApply        = "sync.pull.apply"
 
 	EntityTypeSyncConflict = "sync_conflict"
 
@@ -25,6 +26,7 @@ const (
 // Config configures a sync client instance.
 type Config struct {
 	ServerURL      string
+	ProfileID      string
 	DeviceName     string
 	DevicePlatform string
 	HTTPClient     *http.Client
@@ -117,6 +119,47 @@ type ConflictRecord struct {
 	Resolution        string          `json:"resolution"` // "lww"
 	Status            string          `json:"status"`     // "recorded"
 	CreatedAt         string          `json:"created_at"`
+}
+
+// ConflictFieldChoice selects which side ("local" | "remote") wins for one conflicting field.
+type ConflictFieldChoice struct {
+	Field string `json:"field"`
+	Side  string `json:"side"` // "local" | "remote"
+}
+
+// OverrideConflictResult summarizes an explicit user field override on a recorded/accepted conflict.
+type OverrideConflictResult struct {
+	ConflictID       string         `json:"conflict_id"`
+	EntityType       string         `json:"entity_type"`
+	EntityID         string         `json:"entity_id"`
+	ResolvedRevision int64          `json:"resolved_revision"`
+	Status           string         `json:"status"` // "overridden"
+	AuditID          string         `json:"audit_id"`
+	Conflict         ConflictRecord `json:"conflict"`
+}
+
+// HubDevice describes a device registered under the authenticated Hub user account.
+type HubDevice struct {
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name"`
+	Platform   string `json:"platform"`
+	Status     string `json:"status"`
+	CreatedAt  string `json:"created_at"`
+	LastSeenAt string `json:"last_seen_at,omitempty"`
+	RevokedAt  string `json:"revoked_at,omitempty"`
+	Current    bool   `json:"current"`
+}
+
+// HubSession describes a session registered under the authenticated Hub user account.
+type HubSession struct {
+	SessionID  string `json:"session_id"`
+	DeviceID   string `json:"device_id"`
+	DeviceName string `json:"device_name,omitempty"`
+	Status     string `json:"status"`
+	CreatedAt  string `json:"created_at"`
+	ExpiresAt  string `json:"expires_at"`
+	RevokedAt  string `json:"revoked_at,omitempty"`
+	Current    bool   `json:"current"`
 }
 
 // AuthResult contains sanitized account/session metadata returned after RegisterAndLogin / Login.

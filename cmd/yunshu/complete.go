@@ -89,7 +89,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 	}
 	clock := opts.Clock
 	if clock == nil {
-		clock = time.Now
+		clock = func() time.Time { return time.Now().In(model.Shanghai) }
 	}
 	authCode, authRes := enforceCLIAgentAuth(remaining, jsonOut, out, errOut, clock().UTC())
 	if authCode != cli.ExitOK {
@@ -116,7 +116,7 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		}
 		return runBackupCommand(ctx, backupArgs, r.dbPath, jsonOut, out, errOut)
 	case "subscription", "anomaly", "amortization", "investment", "report", "conflicts", "fx",
-		"settlement", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "tasks", "proxy":
+		"settlement", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "tasks", "proxy", "sync":
 		return r.dispatch(ctx, remaining)
 	case "audit":
 		// audit list/show/verify/diagnostics are implemented here. Keep unknown/legacy audit
@@ -159,6 +159,7 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   backup create|list|verify|restore
   conflicts list|accept <conflict-id> --confirm <token> --expected-revision <revision>
   serve [--addr 0.0.0.0:8787] [--hub-dir <dir>] [--json]
+  sync status|push-pull|pair --uri <yunshu-sync://v1...>
   backups list (alias) | verify (alias) | restore (alias)
   today
   version
@@ -308,6 +309,8 @@ func (r *completeRunner) dispatch(ctx context.Context, args []string) int {
 		return r.cmdTasks(ctx, args[1:])
 	case "proxy":
 		return r.cmdProxy(ctx, args[1:])
+	case "sync":
+		return r.cmdSync(ctx, args[1:])
 	default:
 		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知命令"))
 	}
@@ -379,6 +382,8 @@ func (r *completeRunner) usage(group string) {
 		fmt.Fprintln(r.stdout, "用法: yunshu tasks list [--subject-kind <kind>] [--subject-id <id>] [--include-done] [--status active|archived|all] | create --title <str> [--subject-kind <kind>] [--subject-id <id>] [--notes <str>] [--due-date YYYY-MM-DD] [--priority high|normal|low] [--starred] [--target-amount-minor <int64>] | update --task-id <id> [--title <str>] [--notes <str>] [--due-date YYYY-MM-DD] [--clear-due-date] [--priority high|normal|low] [--starred <bool>] [--done <bool>] [--target-amount-minor <int64>] [--clear-target] [--subject-kind <kind>] [--subject-id <id>] | relink --task-id <id> --subject-kind <kind> [--subject-id <id>] | archive --task-id <id> | clear-completed [--subject-kind <kind>] [--subject-id <id>] | subtask <add|toggle|archive> ...")
 	case "proxy":
 		fmt.Fprintln(r.stdout, "用法: yunshu proxy status|config | save [--id <id>] --name <str> --type direct|socks5|http|https [--host <host>] [--port <1..65535>] [--username <user>] [--password <pass>] [--clear-password] [--activate] | delete --id <id> | enable [--id <id>] | disable | use --id <id> | bypass [--bypass-private-lan <bool>] [--bypass-hosts <comma-list>] [--proxy-for-lan-hub <bool>] | test [--id <id>] [--type ... --host ... --port ... --username ... --password ...] [--target-url <url>]")
+	case "sync":
+		fmt.Fprintln(r.stdout, "用法: yunshu sync status | push-pull | pair --uri <yunshu-sync://v1...> [--probe]")
 	default:
 		fmt.Fprintln(r.stdout, "用法: yunshu report daily-check|monthly-review|subscriptions|anomalies|export <report-id> --format markdown|csv|json")
 	}

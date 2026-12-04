@@ -21,6 +21,10 @@ var nonMergeableFields = map[string]bool{
 	"entry_count":           true,
 	"confirmed_entry_count": true,
 	"confirmed_total_minor": true,
+	"audit_id":              true,
+	"subtasks":              true,
+	"category_name":         true,
+	"category_kind":         true,
 }
 
 type mergeOutcome struct {
@@ -143,11 +147,17 @@ func mergeSnapshotsLWW(
 	}
 
 	// Preserve entity-specific derived invariants so SQLite CHECK constraints always hold.
-	if entityType == "ledger_entry" {
+	switch entityType {
+	case "ledger_entry":
 		reconcileLedgerEntryInvariants(merged, localMap, remoteMap, localWins, nowStr)
-	}
-	if entityType == "goal" {
+	case "goal":
 		reconcileGoalInvariants(merged)
+	case "planning_task":
+		reconcilePlanningTaskInvariants(merged, localMap, remoteMap, localWins, nowStr)
+	case "entity_appearance":
+		reconcileEntityAppearanceInvariants(merged)
+	case "entity_memo":
+		reconcileEntityMemoInvariants(merged)
 	}
 
 	// Compare semantic fields of merged vs remote BEFORE stamping bookkeeping revision/updated_at.
@@ -255,6 +265,38 @@ func reconcileGoalInvariants(merged map[string]any) {
 	fnb, _ := merged["funds_needed_by"].(string)
 	if td != "" && fnb != "" && fnb > td && isNilOrEmptyStr(merged["funds_needed_reason"]) {
 		merged["funds_needed_by"] = td
+	}
+}
+
+func reconcilePlanningTaskInvariants(merged, localMap, remoteMap map[string]any, localWins bool, nowStr string) {
+	done, _ := merged["done"].(bool)
+	if done {
+		if isNilOrEmptyStr(merged["completed_at"]) {
+			winnerMap := remoteMap
+			if localWins {
+				winnerMap = localMap
+			}
+			if !isNilOrEmptyStr(winnerMap["completed_at"]) {
+				merged["completed_at"] = winnerMap["completed_at"]
+			} else {
+				merged["completed_at"] = nowStr
+			}
+		}
+	} else {
+		merged["completed_at"] = nil
+	}
+}
+
+func reconcileEntityAppearanceInvariants(merged map[string]any) {
+	mode, _ := merged["icon_mode"].(string)
+	if mode == "auto" || mode == "none" {
+		merged["icon_value"] = ""
+	}
+}
+
+func reconcileEntityMemoInvariants(merged map[string]any) {
+	if merged["tags"] == nil {
+		merged["tags"] = []any{}
 	}
 }
 

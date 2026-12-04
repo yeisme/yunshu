@@ -11,7 +11,7 @@
  */
 
 import { isMyGo } from "mygo-runtime";
-import { SyncProxy, type RelayResponse } from "@/mygo";
+import { SyncProxy, type HubDevice, type HubSession, type RelayResponse } from "@/mygo";
 import { normalizeEmailInput, wrapNewDataKey } from "./auth-crypto";
 import {
   clearSessionTokens,
@@ -239,7 +239,7 @@ export function mapAuthServerError(
   status: number,
   body: ServerErrorEnvelope | null,
   retryAfterHeader: string | null,
-  context: "register" | "login" | "refresh" | "logout" | "sync_state" | "reset_token",
+  context: "register" | "login" | "refresh" | "logout" | "sync_state" | "reset_token" | "devices" | "sessions",
 ): AuthClientError {
   const code = body?.error?.code ?? `HTTP_${status}`;
   const rawMsg = (body?.error?.message ?? "").toLowerCase();
@@ -384,19 +384,31 @@ export function mapAuthServerError(
   }
 }
 
+function isAllowedDeviceRevokePath(pathname: string): boolean {
+  if (!pathname.startsWith("/v1/devices/") || !pathname.endsWith("/revoke")) return false;
+  const id = pathname.slice("/v1/devices/".length, -"/revoke".length);
+  return Boolean(id) && id !== "." && id !== ".." && !id.includes("/") && !id.includes("\\") && !id.includes("..");
+}
+
 function isRelayableEndpoint(endpoint: string): boolean {
   try {
     const parsed = new URL(endpoint);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return false;
-    return parsed.pathname.startsWith("/v1/auth/") || parsed.pathname === "/v1/sync/state";
+    return (
+      parsed.pathname.startsWith("/v1/auth/") ||
+      parsed.pathname === "/v1/sync/state" ||
+      parsed.pathname === "/v1/devices" ||
+      isAllowedDeviceRevokePath(parsed.pathname)
+    );
   } catch {
     return false;
   }
 }
 
-async function shouldUseNativeProxyRelay(endpoint: string): Promise<boolean> {
+async function shouldUseNativeProxyRelay(endpoint: string, proxyProfileId?: string): Promise<boolean> {
   if (!isMyGo() || isPreview()) return false;
   if (!isRelayableEndpoint(endpoint)) return false;
+  if (proxyProfileId && proxyProfileId.trim()) return true;
   try {
     const cfg = await SyncProxy.config();
     return Boolean(cfg?.enabled);
@@ -413,7 +425,7 @@ function handleJsonProtocolResponse<T>(params: {
   rawText: string | null;
   parsedJson?: unknown;
   baseUrl: string;
-  context: "register" | "login" | "refresh" | "logout" | "sync_state" | "reset_token";
+  context: "register" | "login" | "refresh" | "logout" | "sync_state" | "reset_token" | "devices" | "sessions";
 }): T {
   let parsed: unknown = params.parsedJson ?? null;
   const isJson = params.contentType.toLowerCase().includes("application/json");
@@ -454,7 +466,8 @@ async function requestJson<T>(
     method: "GET" | "POST";
     body?: Record<string, unknown>;
     bearerToken?: string;
-    context: "register" | "login" | "refresh" | "logout" | "sync_state" | "reset_token";
+    proxyProfileId?: string;
+    context: "register" | "login" | "refresh" | "logout" | "sync_state" | "reset_token" | "devices" | "sessions";
   },
 ): Promise<T> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) {
@@ -470,7 +483,7 @@ async function requestJson<T>(
   const bodyString = init.body !== undefined ? JSON.stringify(init.body) : undefined;
   const targetHint = baseUrl ? baseUrl : "同源 /v1/auth";
 
-  if (await shouldUseNativeProxyRelay(endpoint)) {
+  if (await shouldUseNativeProxyRelay(endpoint, init.proxyProfileId)) {
     let relayRes: RelayResponse;
     try {
       relayRes = await SyncProxy.relayAuthRequest({
@@ -820,5 +833,233 @@ export async function consumeResetPasswordToken(
       },
       context: "reset_token",
     },
+  );
+}
+
+interface RawHubDevice {
+  device_id?: string;
+  device_name?: string;
+  platform?: string;
+  device_platform?: string;
+  status?: string;
+  created_at?: string;
+  last_seen_at?: string;
+  revoked_at?: string;
+  current?: boolean;
+}
+
+interface RawHubSession {
+  session_id?: string;
+  device_id?: string;
+  device_name?: string;
+  status?: string;
+  created_at?: string;
+  expires_at?: string;
+  refresh_expires_at?: string;
+  access_expires_at?: string;
+  revoked_at?: string;
+  current?: boolean;
+}
+
+function requireAccessToken(accessToken: string): string {
+  const trimmed = accessToken.trim();
+  if (!trimmed) {
+    throw new AuthClientError({
+      code: "YUNSHU_AUTH_INVALID_TOKEN",
+      status: 401,
+      message: "缺少访问令牌，请重新登录后再试",
+    });
+  }
+  return trimmed;
+}
+
+/** 列出当前账号在 Sync Hub 注册的所有设备（GET /v1/devices） */
+export async function listHubDevices(
+  serverUrl: string,
+  accessToken: string,
+  proxyProfileId?: string,
+): Promise<HubDevice[]> {
+  const token = requireAccessToken(accessToken);
+  const res = await requestJson<{ devices?: RawHubDevice[] }>(serverUrl, "/v1/devices", {
+    method: "GET",
+    bearerToken: token,
+    proxyProfileId,
+    context: "devices",
+  });
+  const rows = Array.isArray(res?.devices) ? res.devices : [];
+  return rows.map((d) => ({
+    device_id: String(d.device_id ?? ""),
+    device_name: String(d.device_name ?? ""),
+    platform: String(d.platform ?? d.device_platform ?? "").trim(),
+    status: String(d.status ?? ""),
+    created_at: String(d.created_at ?? ""),
+    ...(d.last_seen_at ? { last_seen_at: d.last_seen_at } : {}),
+    ...(d.revoked_at ? { revoked_at: d.revoked_at } : {}),
+    current: Boolean(d.current),
+  }));
+}
+
+/** 撤销指定设备（POST /v1/devices/<id>/revoke） */
+export async function revokeHubDevice(
+  serverUrl: string,
+  accessToken: string,
+  deviceId: string,
+  proxyProfileId?: string,
+): Promise<void> {
+  const token = requireAccessToken(accessToken);
+  const id = deviceId.trim();
+  if (!id || id === "." || id === ".." || id.includes("/") || id.includes("\\") || id.includes("..")) {
+    throw new AuthClientError({
+      code: "YUNSHU_INVALID_ARGUMENT",
+      status: 400,
+      message: "设备编号无效，无法执行撤销操作",
+    });
+  }
+  await requestJson<{ ok?: boolean }>(
+    serverUrl,
+    `/v1/devices/${encodeURIComponent(id)}/revoke`,
+    {
+      method: "POST",
+      body: {},
+      bearerToken: token,
+      proxyProfileId,
+      context: "devices",
+    },
+  );
+}
+
+/** 列出当前账号的会话（GET /v1/auth/sessions） */
+export async function listHubSessions(
+  serverUrl: string,
+  accessToken: string,
+  proxyProfileId?: string,
+): Promise<HubSession[]> {
+  const token = requireAccessToken(accessToken);
+  const res = await requestJson<{ sessions?: RawHubSession[] }>(serverUrl, "/v1/auth/sessions", {
+    method: "GET",
+    bearerToken: token,
+    proxyProfileId,
+    context: "sessions",
+  });
+  const rows = Array.isArray(res?.sessions) ? res.sessions : [];
+  return rows.map((s) => ({
+    session_id: String(s.session_id ?? ""),
+    device_id: String(s.device_id ?? ""),
+    ...(s.device_name ? { device_name: s.device_name } : {}),
+    status: String(s.status ?? ""),
+    created_at: String(s.created_at ?? ""),
+    expires_at: String(s.expires_at ?? s.refresh_expires_at ?? s.access_expires_at ?? "").trim(),
+    ...(s.revoked_at ? { revoked_at: s.revoked_at } : {}),
+    current: Boolean(s.current),
+  }));
+}
+
+/** 撤销指定会话（POST /v1/auth/sessions/revoke） */
+export async function revokeHubSession(
+  serverUrl: string,
+  accessToken: string,
+  sessionId: string,
+  proxyProfileId?: string,
+): Promise<void> {
+  const token = requireAccessToken(accessToken);
+  const id = sessionId.trim();
+  if (!id) {
+    throw new AuthClientError({
+      code: "YUNSHU_INVALID_ARGUMENT",
+      status: 400,
+      message: "会话编号不能为空",
+    });
+  }
+  await requestJson<{ ok?: boolean }>(serverUrl, "/v1/auth/sessions/revoke", {
+    method: "POST",
+    body: { session_id: id },
+    bearerToken: token,
+    proxyProfileId,
+    context: "sessions",
+  });
+}
+
+async function runWithSessionAccessToken<T>(
+  baseUrl: string,
+  refreshRef: string | null,
+  fn: (accessToken: string) => Promise<T>,
+  onRotated?: (next: {
+    refreshRef: string;
+    refreshCustody: RefreshCustodyMode;
+    sessionId: string;
+    accessExpiresAt: string;
+  }) => void,
+): Promise<T> {
+  let mem = readMemoryAccessToken();
+  let activeRef = refreshRef;
+
+  if (!mem.token || mem.expired) {
+    const rotated = await rotateSessionTokens(baseUrl, activeRef);
+    activeRef = rotated.refreshRef;
+    onRotated?.(rotated);
+    mem = readMemoryAccessToken();
+  }
+
+  if (!mem.token) {
+    throw new AuthClientError({
+      code: "YUNSHU_AUTH_INVALID_TOKEN",
+      status: 401,
+      message: "内存访问令牌已失效，请重新登录",
+    });
+  }
+
+  try {
+    return await fn(mem.token);
+  } catch (err) {
+    if (err instanceof AuthClientError && err.status === 401 && activeRef) {
+      const rotated = await rotateSessionTokens(baseUrl, activeRef);
+      onRotated?.(rotated);
+      const retryMem = readMemoryAccessToken();
+      if (!retryMem.token) throw err;
+      return fn(retryMem.token);
+    }
+    throw err;
+  }
+}
+
+export async function listHubDevicesWithSession(
+  baseUrl: string,
+  refreshRef: string | null,
+  proxyProfileId?: string,
+): Promise<HubDevice[]> {
+  return runWithSessionAccessToken(baseUrl, refreshRef, (token) =>
+    listHubDevices(baseUrl, token, proxyProfileId),
+  );
+}
+
+export async function revokeHubDeviceWithSession(
+  baseUrl: string,
+  refreshRef: string | null,
+  deviceId: string,
+  proxyProfileId?: string,
+): Promise<void> {
+  return runWithSessionAccessToken(baseUrl, refreshRef, (token) =>
+    revokeHubDevice(baseUrl, token, deviceId, proxyProfileId),
+  );
+}
+
+export async function listHubSessionsWithSession(
+  baseUrl: string,
+  refreshRef: string | null,
+  proxyProfileId?: string,
+): Promise<HubSession[]> {
+  return runWithSessionAccessToken(baseUrl, refreshRef, (token) =>
+    listHubSessions(baseUrl, token, proxyProfileId),
+  );
+}
+
+export async function revokeHubSessionWithSession(
+  baseUrl: string,
+  refreshRef: string | null,
+  sessionId: string,
+  proxyProfileId?: string,
+): Promise<void> {
+  return runWithSessionAccessToken(baseUrl, refreshRef, (token) =>
+    revokeHubSession(baseUrl, token, sessionId, proxyProfileId),
   );
 }

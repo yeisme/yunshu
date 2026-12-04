@@ -19,11 +19,15 @@ import (
 
 const (
 	// Canonical C-level confirmation actions matching spec/agent-api.md §3.
-	ActionConfirmLedger             = "yunshu.ledger.confirm"
-	ActionReverseLedger             = "yunshu.ledger.reverse"
-	ActionConfirmSubscriptionChange = "yunshu.subscriptions.confirm_change"
-	ActionConfirmAnomalyTriage      = "yunshu.anomalies.confirm_triage"
-	ActionConfirmationTokenIssued   = "confirmation.token_issued"
+	ActionConfirmLedger                  = "yunshu.ledger.confirm"
+	ActionReverseLedger                  = "yunshu.ledger.reverse"
+	ActionConfirmSubscriptionChange      = "yunshu.subscriptions.confirm_change"
+	ActionConfirmAnomalyTriage           = "yunshu.anomalies.confirm_triage"
+	ActionConfirmReimbursementSettlement = "yunshu.reimbursement.confirm_settlement"
+	ActionConfirmFXSnapshot              = "yunshu.fx.confirm_snapshot"
+	ActionConfirmAmortizationApply       = "yunshu.amortization.confirm_apply"
+	ActionConfirmInvestmentReconcile     = "yunshu.investments.confirm_reconcile"
+	ActionConfirmationTokenIssued        = "confirmation.token_issued"
 
 	// Default TTL for one-time human confirmation tokens.
 	DefaultConfirmationTokenTTL = 10 * time.Minute
@@ -95,6 +99,18 @@ func BuildConfirmationEntryInfo(action, targetID string, expectedRevision int) C
 	case ActionConfirmAnomalyTriage:
 		uiURI = "ui://anomalies/triage/" + placeholder
 		cliCmd = fmt.Sprintf("yunshu anomaly confirm %s --confirm <token>", placeholder)
+	case ActionConfirmReimbursementSettlement:
+		uiURI = "ui://reimbursements/settlement-drafts/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu settlement confirm %s --confirm <token>", placeholder)
+	case ActionConfirmFXSnapshot:
+		uiURI = "ui://fx/drafts/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu fx confirm %s --confirm <token>", placeholder)
+	case ActionConfirmAmortizationApply:
+		uiURI = "ui://amortization/draft/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu amortization confirm %s --confirm <token>", placeholder)
+	case ActionConfirmInvestmentReconcile:
+		uiURI = "ui://investments/reconcile/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu investment confirm %s --confirm <token>", placeholder)
 	default:
 		uiURI = "ui://review/confirm/" + placeholder
 		cliCmd = fmt.Sprintf("yunshu review confirm %s --confirm <token>", placeholder)
@@ -124,7 +140,14 @@ func hashSecretToken(raw string) string {
 
 func validConfirmAction(action string) bool {
 	switch action {
-	case ActionConfirmLedger, ActionReverseLedger, ActionConfirmSubscriptionChange, ActionConfirmAnomalyTriage:
+	case ActionConfirmLedger,
+		ActionReverseLedger,
+		ActionConfirmSubscriptionChange,
+		ActionConfirmAnomalyTriage,
+		ActionConfirmReimbursementSettlement,
+		ActionConfirmFXSnapshot,
+		ActionConfirmAmortizationApply,
+		ActionConfirmInvestmentReconcile:
 		return true
 	default:
 		return false
@@ -245,6 +268,103 @@ func computeConfirmTargetSummaryTx(ctx context.Context, tx *sql.Tx, action, targ
 			Anomaly     model.EventCase `json:"anomaly"`
 		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, Anomaly: anom})
 		return anom.Revision, sum, nil
+
+	case ActionConfirmReimbursementSettlement:
+		if err := EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
+			return 0, "", err
+		}
+		draft, err := loadV06WorkflowDraftTx(ctx, tx, targetID, v06DraftKindSettlement)
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("报销结清草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("settlement_draft_id", targetID)
+		}
+		var payload v06SettlementDraftPayload
+		if err := json.Unmarshal([]byte(draft.PayloadJSON), &payload); err != nil {
+			return 0, "", err
+		}
+		claimID := strings.TrimSpace(payload.ClaimID)
+		if claimID == "" {
+			claimID = draft.TargetID
+		}
+		claim, err := loadReimbursementClaimSnapshot(ctx, tx, claimID)
+		if err != nil {
+			return 0, "", err
+		}
+		if claim.Revision != draft.BaseRevision {
+			return claim.Revision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("报销单 %s 在预览后已变更（草稿基于 revision=%d，当前 revision=%d），请重新预览", claimID, draft.BaseRevision, claim.Revision)).WithDetail("claim_id", claimID)
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string                     `json:"draft_id"`
+			TargetID    string                     `json:"target_id"`
+			PayloadJSON string                     `json:"payload_json"`
+			Claim       ReimbursementClaimSnapshot `json:"claim"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, Claim: claim})
+		return claim.Revision, sum, nil
+
+	case ActionConfirmFXSnapshot:
+		if err := EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
+			return 0, "", err
+		}
+		draft, err := loadV06WorkflowDraftTx(ctx, tx, targetID, v06DraftKindFX)
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("汇率快照草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("fx_draft_id", targetID)
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string `json:"draft_id"`
+			TargetID    string `json:"target_id"`
+			PayloadJSON string `json:"payload_json"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON})
+		return draft.BaseRevision, sum, nil
+
+	case ActionConfirmAmortizationApply:
+		draft, err := loadWorkflowDraftTx(ctx, tx, targetID, "amortization_apply")
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("draft_id", targetID)
+		}
+		src, err := loadEntrySnapshot(ctx, tx, draft.TargetID)
+		if err != nil {
+			return 0, "", err
+		}
+		if src.Revision != draft.BaseRevision {
+			return src.Revision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销源账 %s 在预览后已变更（草稿基于 revision=%d，当前 revision=%d），请重新预览", draft.TargetID, draft.BaseRevision, src.Revision)).WithDetail("source_entry_id", draft.TargetID)
+		}
+		if src.Status != "confirmed" {
+			return src.Revision, "", NewError(CodeInvalidArgument, false, fmt.Sprintf("摊销源账必须为已确认状态（当前状态: %s）", src.Status)).WithDetail("source_entry_id", src.EntryID)
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string        `json:"draft_id"`
+			TargetID    string        `json:"target_id"`
+			PayloadJSON string        `json:"payload_json"`
+			SourceEntry EntrySnapshot `json:"source_entry"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, SourceEntry: src})
+		return src.Revision, sum, nil
+
+	case ActionConfirmInvestmentReconcile:
+		draft, err := loadWorkflowDraftTx(ctx, tx, targetID, "investment_reconcile")
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("投资对账草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("draft_id", targetID)
+		}
+		if _, _, err := verifyInvestmentHoldingsBaselineTx(ctx, tx, draft); err != nil {
+			return 0, "", err
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string `json:"draft_id"`
+			TargetID    string `json:"target_id"`
+			PayloadJSON string `json:"payload_json"`
+			PreviewJSON string `json:"preview_json"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, PreviewJSON: draft.PreviewJSON})
+		return draft.BaseRevision, sum, nil
 
 	default:
 		return 0, "", NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的确认动作: %q", action)).WithDetail("field", "action")

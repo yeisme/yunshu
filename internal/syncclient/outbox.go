@@ -100,7 +100,7 @@ func (c *Client) enqueueLocalChangelogLocked(ctx context.Context, overrideKey st
 
 	err := c.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var lastPushed int64
-		if err := tx.QueryRowContext(ctx, `SELECT last_pushed_local_seq FROM sync_state WHERE profile_id = 'default'`).Scan(&lastPushed); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT last_pushed_local_seq FROM sync_state WHERE profile_id = ?`, c.profileID).Scan(&lastPushed); err != nil {
 			return err
 		}
 		qRows, err := tx.QueryContext(ctx, `

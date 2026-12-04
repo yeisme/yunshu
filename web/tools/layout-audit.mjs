@@ -38,6 +38,64 @@ const ALLOWED_OVERLAY_SIZES = new Set(["sm", "md", "lg"]);
 const ALLOWED_OVERLAY_WIDTHS = new Set([384, 448, 640]);
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function waitForSelector(cmd, selector, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const found = (
+      await cmd("Runtime.evaluate", {
+        returnByValue: true,
+        expression: `Boolean(document.querySelector(${JSON.stringify(selector)}))`,
+      })
+    ).result.value;
+    if (found) return true;
+    await sleep(40);
+  }
+  return false;
+}
+
+async function waitForOverlayOpen(cmd, selector, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    const ready = (
+      await cmd("Runtime.evaluate", {
+        returnByValue: true,
+        expression: `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          if (!el || el.getAttribute("data-state") !== "open") return false;
+          const active = document.activeElement;
+          if (!active || !el.contains(active)) return false;
+          const anims = typeof el.getAnimations === "function" ? el.getAnimations() : [];
+          return anims.every((a) => a.playState === "finished" || a.playState === "idle");
+        })()`,
+      })
+    ).result.value;
+    if (ready) return true;
+    await sleep(40);
+  }
+  return false;
+}
+
+async function waitForOverlayClosed(cmd, selector, triggerAttr, timeoutMs = 1500) {
+  const deadline = Date.now() + timeoutMs;
+  let last = { closed: false, focusReturned: false };
+  while (Date.now() < deadline) {
+    last = (
+      await cmd("Runtime.evaluate", {
+        returnByValue: true,
+        expression: `(() => {
+          const el = document.querySelector(${JSON.stringify(selector)});
+          const closed = !el;
+          const focusReturned = document.activeElement?.getAttribute("data-audit-trigger") === ${JSON.stringify(triggerAttr)};
+          return { closed, focusReturned };
+        })()`,
+      })
+    ).result.value;
+    if (last.closed && last.focusReturned) return last;
+    await sleep(40);
+  }
+  return last;
+}
 const args = process.argv.slice(2);
 const dark = args.includes("--dark");
 const baseArg = args.includes("--base") ? args[args.indexOf("--base") + 1] : null;
@@ -430,7 +488,7 @@ try {
         })
       ).result.value;
       if (opened) {
-        await sleep(220);
+        await waitForOverlayOpen(cmd, '[data-slot="sheet-content"]');
         const info = (
           await cmd("Runtime.evaluate", {
             returnByValue: true,
@@ -444,13 +502,7 @@ try {
         ).result.value;
         await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
         await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-        await sleep(240);
-        const after = (
-          await cmd("Runtime.evaluate", {
-            returnByValue: true,
-            expression: `({ closed: !document.querySelector('[data-slot="sheet-content"]'), focusReturned: document.activeElement?.getAttribute("data-audit-trigger") === "today-row" })`,
-          })
-        ).result.value;
+        const after = await waitForOverlayClosed(cmd, '[data-slot="sheet-content"]', "today-row");
         if (info?.width) runtimeDrawerWidths.add(info.width);
         drawerChecks.push({ name: "Today ChartDetailSheet (md)", ...info, escCloses: after.closed, focusReturned: after.focusReturned });
       }
@@ -472,7 +524,7 @@ try {
       if (focused) {
         await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
         await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-        await sleep(220);
+        await waitForOverlayOpen(cmd, '[data-slot="sheet-content"]');
         const info = (
           await cmd("Runtime.evaluate", {
             returnByValue: true,
@@ -486,13 +538,7 @@ try {
         ).result.value;
         await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
         await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-        await sleep(240);
-        const after = (
-          await cmd("Runtime.evaluate", {
-            returnByValue: true,
-            expression: `({ closed: !document.querySelector('[data-slot="sheet-content"]'), focusReturned: document.activeElement?.getAttribute("data-audit-trigger") === "balance-row" })`,
-          })
-        ).result.value;
+        const after = await waitForOverlayClosed(cmd, '[data-slot="sheet-content"]', "balance-row");
         if (info?.width) runtimeDrawerWidths.add(info.width);
         drawerChecks.push({ name: "Balance TableRow Enter -> Detail (md)", ...info, escCloses: after.closed, focusReturned: after.focusReturned });
       }
@@ -513,7 +559,7 @@ try {
         })
       ).result.value;
       if (opened) {
-        await sleep(260);
+        await waitForOverlayOpen(cmd, '[data-slot="sheet-content"]');
         const info = (
           await cmd("Runtime.evaluate", {
             returnByValue: true,
@@ -527,13 +573,7 @@ try {
         ).result.value;
         await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
         await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-        await sleep(240);
-        const after = (
-          await cmd("Runtime.evaluate", {
-            returnByValue: true,
-            expression: `({ closed: !document.querySelector('[data-slot="sheet-content"]'), focusReturned: document.activeElement?.getAttribute("data-audit-trigger") === "venture-card" })`,
-          })
-        ).result.value;
+        const after = await waitForOverlayClosed(cmd, '[data-slot="sheet-content"]', "venture-card");
         if (info?.width) runtimeDrawerWidths.add(info.width);
         drawerChecks.push({ name: "VentureDetailSheet (lg)", ...info, escCloses: after.closed, focusReturned: after.focusReturned });
       }
@@ -552,13 +592,14 @@ try {
         })
       ).result.value;
       if (openedConfirm) {
-        await sleep(260);
+        await waitForSelector(cmd, '[data-testid^="restore-backup-"]');
         const triggered = (
           await cmd("Runtime.evaluate", {
             returnByValue: true,
             expression: `(() => {
               const btn = document.querySelector('[data-testid^="restore-backup-"]');
               if (!btn) return false;
+              btn.setAttribute("data-audit-trigger", "restore-backup");
               btn.focus();
               btn.click();
               return true;
@@ -566,7 +607,7 @@ try {
           })
         ).result.value;
         if (triggered) {
-          await sleep(240);
+          await waitForOverlayOpen(cmd, '[data-slot="dialog-content"]');
           const info = (
             await cmd("Runtime.evaluate", {
               returnByValue: true,
@@ -590,15 +631,9 @@ try {
           ).result.value;
           await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
           await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-          await sleep(200);
-          const closed = (
-            await cmd("Runtime.evaluate", {
-              returnByValue: true,
-              expression: `!document.querySelector('[data-slot="dialog-content"]')`,
-            })
-          ).result.value;
+          const after = await waitForOverlayClosed(cmd, '[data-slot="dialog-content"]', "restore-backup");
           if (info?.width) runtimeDrawerWidths.add(info.width);
-          drawerChecks.push({ name: "Settings Restore Confirm (sm)", ...info, escCloses: closed && stayedOpenOnBackdrop, outsideBlocked: stayedOpenOnBackdrop });
+          drawerChecks.push({ name: "Settings Restore Confirm (sm)", ...info, escCloses: after.closed && stayedOpenOnBackdrop, focusReturned: after.focusReturned, outsideBlocked: stayedOpenOnBackdrop });
         }
       }
     }

@@ -4,39 +4,44 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strings"
+	"time"
 
 	"yunshu/internal/model"
 )
 
 // BalanceSnapshotRecord is the storage projection of account_balance_snapshot.
 type BalanceSnapshotRecord struct {
-	SnapshotID        string `json:"snapshot_id"`
-	AccountID         string `json:"account_id"`
-	AsOf              string `json:"as_of"`
-	AsOfEpochMS       int64  `json:"-"`
-	BalanceMinor      int64  `json:"balance_minor"`
-	Currency          string `json:"currency"`
-	SourceRef         string `json:"source_ref"`
-	StaleAfterSeconds int64  `json:"stale_after_seconds"`
-	AuditID           string `json:"audit_id"`
-	CreatedAt         string `json:"created_at"`
+	SnapshotID        string     `json:"snapshot_id"`
+	AccountID         string     `json:"account_id"`
+	AsOf              string     `json:"as_of"`
+	AsOfEpochMS       int64      `json:"-"`
+	BalanceMinor      int64      `json:"balance_minor"`
+	Currency          string     `json:"currency"`
+	SourceRef         string     `json:"source_ref"`
+	StaleAfterSeconds int64      `json:"stale_after_seconds"`
+	AuditID           string     `json:"audit_id"`
+	CreatedAt         string     `json:"created_at"`
+	Actor             AuditActor `json:"-"`
 }
 
 // RecurringCashflowRecord is the storage projection of recurring_cashflow.
 type RecurringCashflowRecord struct {
-	RecurringID string  `json:"recurring_id"`
-	Kind        string  `json:"kind"`
-	Label       string  `json:"label"`
-	AmountMinor int64   `json:"amount_minor"`
-	Currency    string  `json:"currency"`
-	Cadence     string  `json:"cadence"`
-	AnchorDate  string  `json:"anchor_date"`
-	EndDate     *string `json:"end_date,omitempty"`
-	Status      string  `json:"status"`
-	SourceRef   *string `json:"source_ref,omitempty"`
-	Revision    int     `json:"revision"`
-	CreatedAt   string  `json:"created_at"`
-	UpdatedAt   string  `json:"updated_at"`
+	RecurringID string     `json:"recurring_id"`
+	Kind        string     `json:"kind"`
+	Label       string     `json:"label"`
+	AmountMinor int64      `json:"amount_minor"`
+	Currency    string     `json:"currency"`
+	Cadence     string     `json:"cadence"`
+	AnchorDate  string     `json:"anchor_date"`
+	EndDate     *string    `json:"end_date,omitempty"`
+	Status      string     `json:"status"`
+	SourceRef   *string    `json:"source_ref,omitempty"`
+	Revision    int        `json:"revision"`
+	CreatedAt   string     `json:"created_at"`
+	UpdatedAt   string     `json:"updated_at"`
+	AuditID     string     `json:"-"`
+	Actor       AuditActor `json:"-"`
 }
 
 // CashflowSubscriptionRecord is the minimal active subscription projection needed for cashflow projection.
@@ -50,17 +55,80 @@ type CashflowSubscriptionRecord struct {
 	LifecycleStatus string  `json:"lifecycle_status"`
 }
 
-// InsertBalanceSnapshotTx appends one immutable balance anchor inside tx.
+// InsertBalanceSnapshotTx appends one immutable balance anchor inside tx and
+// emits a changelog row backed by an audit_events record.
 func InsertBalanceSnapshotTx(ctx context.Context, tx *sql.Tx, rec BalanceSnapshotRecord) error {
-	_, err := tx.ExecContext(ctx, `
+	occurredAt := strings.TrimSpace(rec.CreatedAt)
+	if occurredAt == "" {
+		occurredAt = strings.TrimSpace(rec.AsOf)
+	}
+	if strings.TrimSpace(rec.AuditID) == "" {
+		hasAudit, err := tableExistsTx(ctx, tx, "audit_events")
+		if err != nil {
+			return err
+		}
+		if hasAudit {
+			afterHash, err := canonicalAuditHash(rec)
+			if err != nil {
+				return err
+			}
+			auditID, err := appendVaultAuditTx(
+				ctx, tx, rec.Actor, "balance.snapshot",
+				[]string{rec.SnapshotID, rec.AccountID},
+				[]string{rec.SnapshotID},
+				"", afterHash, occurredAt,
+			)
+			if err != nil {
+				return err
+			}
+			rec.AuditID = auditID
+		}
+	}
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO account_balance_snapshot(
 			snapshot_id, account_id, as_of, as_of_epoch_ms, balance_minor,
 			currency, source_ref, stale_after_seconds, audit_id, created_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		rec.SnapshotID, rec.AccountID, rec.AsOf, rec.AsOfEpochMS, rec.BalanceMinor,
 		rec.Currency, rec.SourceRef, rec.StaleAfterSeconds, rec.AuditID, rec.CreatedAt,
+	); err != nil {
+		return err
+	}
+	return appendStoreChangelogTx(
+		ctx, tx, rec.Actor, "account_balance_snapshot", rec.SnapshotID, "create", 1,
+		struct {
+			After BalanceSnapshotRecord `json:"after"`
+		}{After: rec},
+		rec.AuditID, occurredAt,
 	)
-	return err
+}
+
+// RecordBalanceSnapshotTx appends one immutable balance anchor inside tx (alias of InsertBalanceSnapshotTx).
+func RecordBalanceSnapshotTx(ctx context.Context, tx *sql.Tx, rec BalanceSnapshotRecord) error {
+	return InsertBalanceSnapshotTx(ctx, tx, rec)
+}
+
+// RecordBalanceSnapshot appends one immutable balance anchor using the Store's Shanghai clock when CreatedAt/AsOf is empty.
+func (s *Store) RecordBalanceSnapshot(ctx context.Context, rec BalanceSnapshotRecord) (BalanceSnapshotRecord, error) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	nowTime := s.now().In(model.Shanghai)
+	nowStr := nowTime.Format(time.RFC3339Nano)
+	if strings.TrimSpace(rec.CreatedAt) == "" {
+		rec.CreatedAt = nowStr
+	}
+	if strings.TrimSpace(rec.AsOf) == "" {
+		rec.AsOf = nowStr
+		rec.AsOfEpochMS = nowTime.UnixMilli()
+	}
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		return InsertBalanceSnapshotTx(ctx, tx, rec)
+	})
+	if err != nil {
+		return BalanceSnapshotRecord{}, err
+	}
+	return rec, nil
 }
 
 // FindLatestBalanceSnapshotTx returns the newest snapshot for accountID with as_of_epoch_ms <= maxEpochMS.
@@ -121,12 +189,53 @@ func LatestBalanceSnapshotsTx(ctx context.Context, tx *sql.Tx, maxEpochMS int64)
 	return out, nil
 }
 
-// UpsertRecurringCashflowTx inserts or updates a recurring schedule row.
+// UpsertRecurringCashflowTx inserts or updates a recurring schedule row and emits
+// a changelog entry backed by an audit_events row.
 func UpsertRecurringCashflowTx(ctx context.Context, tx *sql.Tx, rec RecurringCashflowRecord) error {
+	var existing RecurringCashflowRecord
+	var endDate, sourceRef sql.NullString
+	scanErr := tx.QueryRowContext(ctx, `
+		SELECT recurring_id, kind, label, amount_minor, currency, cadence,
+		       anchor_date, end_date, status, source_ref, revision, created_at, updated_at
+		FROM recurring_cashflow
+		WHERE recurring_id = ?`, rec.RecurringID,
+	).Scan(
+		&existing.RecurringID, &existing.Kind, &existing.Label, &existing.AmountMinor, &existing.Currency, &existing.Cadence,
+		&existing.AnchorDate, &endDate, &existing.Status, &sourceRef, &existing.Revision, &existing.CreatedAt, &existing.UpdatedAt,
+	)
+	var beforeHash string
+	op := "create"
+	switch {
+	case scanErr == nil:
+		op = "update"
+		if endDate.Valid {
+			v := endDate.String
+			existing.EndDate = &v
+		}
+		if sourceRef.Valid {
+			v := sourceRef.String
+			existing.SourceRef = &v
+		}
+		var err error
+		beforeHash, err = canonicalAuditHash(existing)
+		if err != nil {
+			return err
+		}
+		if rec.Revision <= existing.Revision {
+			rec.Revision = existing.Revision + 1
+		}
+	case errors.Is(scanErr, sql.ErrNoRows):
+		if rec.Revision <= 0 {
+			rec.Revision = 1
+		}
+	default:
+		return scanErr
+	}
 	if rec.Revision <= 0 {
 		rec.Revision = 1
 	}
-	_, err := tx.ExecContext(ctx, `
+
+	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO recurring_cashflow(
 			recurring_id, kind, label, amount_minor, currency, cadence,
 			anchor_date, end_date, status, source_ref, revision, created_at, updated_at
@@ -145,8 +254,43 @@ func UpsertRecurringCashflowTx(ctx context.Context, tx *sql.Tx, rec RecurringCas
 			updated_at = excluded.updated_at`,
 		rec.RecurringID, rec.Kind, rec.Label, rec.AmountMinor, rec.Currency, rec.Cadence,
 		rec.AnchorDate, rec.EndDate, rec.Status, rec.SourceRef, rec.Revision, rec.CreatedAt, rec.UpdatedAt,
+	); err != nil {
+		return err
+	}
+
+	occurredAt := strings.TrimSpace(rec.UpdatedAt)
+	if occurredAt == "" {
+		occurredAt = strings.TrimSpace(rec.CreatedAt)
+	}
+	auditID := strings.TrimSpace(rec.AuditID)
+	if auditID == "" {
+		hasAudit, err := tableExistsTx(ctx, tx, "audit_events")
+		if err != nil {
+			return err
+		}
+		if hasAudit {
+			afterHash, err := canonicalAuditHash(rec)
+			if err != nil {
+				return err
+			}
+			auditID, err = appendVaultAuditTx(
+				ctx, tx, rec.Actor, "balance.recurring_cashflow",
+				[]string{rec.RecurringID},
+				[]string{rec.RecurringID},
+				beforeHash, afterHash, occurredAt,
+			)
+			if err != nil {
+				return err
+			}
+		}
+	}
+	return appendStoreChangelogTx(
+		ctx, tx, rec.Actor, "recurring_cashflow", rec.RecurringID, op, rec.Revision,
+		struct {
+			After RecurringCashflowRecord `json:"after"`
+		}{After: rec},
+		auditID, occurredAt,
 	)
-	return err
 }
 
 // ListActiveRecurringCashflowsTx lists active recurring schedules ordered by anchor_date, recurring_id.

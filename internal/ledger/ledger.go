@@ -329,19 +329,101 @@ func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 	return rows
 }
 
+type pendingSummaryResult struct {
+	amountMinor *int64
+	groups      []model.PendingGroup
+	warnings    []string
+}
+
+func summarizePendingEntries(entries []model.LedgerEntry) pendingSummaryResult {
+	if len(entries) == 0 {
+		zero := int64(0)
+		return pendingSummaryResult{amountMinor: &zero}
+	}
+	type groupKey struct{ direction, currency string }
+	grouped := make(map[groupKey]*model.PendingGroup)
+	directions := make(map[string]struct{})
+	currencies := make(map[string]struct{})
+	var total int64
+	for i := range entries {
+		e := &entries[i]
+		total += e.AmountMinor
+		directions[e.Direction] = struct{}{}
+		currencies[e.Currency] = struct{}{}
+		k := groupKey{direction: e.Direction, currency: e.Currency}
+		g := grouped[k]
+		if g == nil {
+			g = &model.PendingGroup{Direction: e.Direction, Currency: e.Currency}
+			grouped[k] = g
+		}
+		g.Count++
+		g.AmountMinor += e.AmountMinor
+	}
+	groups := make([]model.PendingGroup, 0, len(grouped))
+	for _, g := range grouped {
+		groups = append(groups, *g)
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Direction != groups[j].Direction {
+			return groups[i].Direction < groups[j].Direction
+		}
+		return groups[i].Currency < groups[j].Currency
+	})
+	var warnings []string
+	if len(directions) > 1 {
+		warnings = append(warnings, "pending_mixed_directions")
+	}
+	if len(currencies) > 1 {
+		warnings = append(warnings, "pending_mixed_currencies")
+	}
+	var amountMinor *int64
+	if len(warnings) == 0 {
+		amountMinor = &total
+	}
+	return pendingSummaryResult{
+		amountMinor: amountMinor,
+		groups:      groups,
+		warnings:    warnings,
+	}
+}
+
+func appendUniqueWarnings(dst []string, extra ...string) []string {
+	for _, w := range extra {
+		if w == "" {
+			continue
+		}
+		seen := false
+		for _, existing := range dst {
+			if existing == w {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			dst = append(dst, w)
+		}
+	}
+	return dst
+}
+
 // model.PendingQueue is aggregation §8: pending entries are listed separately and never counted.
 func (d *Dataset) PendingQueue() model.PendingQueue {
 	q := model.PendingQueue{Items: []model.PendingItem{}}
+	var pending []model.LedgerEntry
 	for i := range d.entries {
 		e := &d.entries[i]
 		if e.Status != "pending" {
 			continue
 		}
-		q.Count++
-		q.AmountMinor += e.AmountMinor
+		pending = append(pending, *e)
 		q.Items = append(q.Items, model.PendingItem{EntryID: e.EntryID, BusinessDate: e.BusinessDate, MerchantName: e.MerchantName, AmountMinor: e.AmountMinor, Currency: e.Currency, Direction: e.Direction, PendingReason: deref(e.PendingReason)})
 	}
+	q.Count = len(q.Items)
 	q.Cleared = q.Count == 0
+	summary := summarizePendingEntries(pending)
+	q.AmountMinor = summary.amountMinor
+	q.Groups = summary.groups
+	q.Warnings = summary.warnings
 	return q
 }
 

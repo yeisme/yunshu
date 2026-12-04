@@ -23,6 +23,7 @@ type BackupEntry struct {
 	AppVersion    string           `json:"app_version"`
 	Kind          string           `json:"kind"`
 	RowCounts     map[string]int64 `json:"row_counts"`
+	DomainCounts  map[string]int64 `json:"domain_counts,omitempty"`
 	AuditHeadHash string           `json:"audit_head_hash,omitempty"`
 }
 
@@ -37,6 +38,7 @@ type VerifyReport struct {
 	Bytes           int64            `json:"bytes"`
 	SchemaVersion   int              `json:"schema_version"`
 	RowCounts       map[string]int64 `json:"row_counts"`
+	DomainCounts    map[string]int64 `json:"domain_counts,omitempty"`
 	AuditHeadHash   string           `json:"audit_head_hash,omitempty"`
 }
 
@@ -127,6 +129,7 @@ func ListBackups(dbPath string) ([]BackupEntry, error) {
 				AppVersion:    m.AppVersion,
 				Kind:          kind,
 				RowCounts:     rowCounts,
+				DomainCounts:  maps.Clone(m.DomainCounts),
 				AuditHeadHash: m.AuditHeadHash,
 			})
 		}
@@ -193,6 +196,7 @@ func VerifyDetailed(path string) (VerifyReport, error) {
 		Bytes:           size,
 		SchemaVersion:   actual.SchemaVersion,
 		RowCounts:       rowCounts,
+		DomainCounts:    maps.Clone(actual.DomainCounts),
 		AuditHeadHash:   actual.AuditHeadHash,
 	}, nil
 }

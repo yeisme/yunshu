@@ -31,7 +31,11 @@ func (s *Store) WithTx(ctx context.Context, fn func(tx *sql.Tx) error) (err erro
 	if err = fn(tx); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }
 
 // WithReadTx executes fn inside a consistent read-only SQLite snapshot.

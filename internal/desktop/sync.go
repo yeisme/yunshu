@@ -3,9 +3,12 @@ package desktop
 import (
 	"context"
 	"log/slog"
+	"path/filepath"
+	"strings"
 	"sync"
 
 	"yunshu/internal/netproxy"
+	"yunshu/internal/profiles"
 	"yunshu/internal/store"
 	"yunshu/internal/syncclient"
 )
@@ -16,6 +19,7 @@ type syncCache struct {
 	mu           sync.Mutex
 	client       *syncclient.Client
 	store        *store.Store
+	profileID    string
 	proxyManaged bool
 }
 
@@ -27,6 +31,7 @@ func (s *Service) SetSyncClient(c *syncclient.Client) {
 	s.sync.mu.Lock()
 	s.sync.client = c
 	s.sync.store = nil
+	s.sync.profileID = ""
 	s.sync.proxyManaged = false
 	s.sync.mu.Unlock()
 }
@@ -56,6 +61,39 @@ func (s *Service) applyProxyConfigToSyncClient(cfg netproxy.ProxyConfig) {
 	}
 }
 
+// resolveActiveProfileID determines the active profile ID for st via
+// profiles.Manager / normalized DB path without opening any external database.
+func (s *Service) resolveActiveProfileID(st *store.Store) string {
+	if st == nil {
+		return profiles.DefaultID
+	}
+	dbPath := strings.TrimSpace(st.Path())
+	if dbPath == "" || dbPath == ":memory:" {
+		return profiles.DefaultID
+	}
+	if mgr, err := s.profileManager(); err == nil && mgr != nil {
+		if id, pErr := mgr.ProfileIDForDBPath(dbPath); pErr == nil && strings.TrimSpace(id) != "" {
+			if id != profiles.DefaultID {
+				return id
+			}
+		}
+	}
+	// Fallback: recognize <dir>/profiles/prf_<hex>/yunshu.db layout even when
+	// tests or custom roots live outside os.UserConfigDir().
+	clean := filepath.Clean(dbPath)
+	if filepath.Base(clean) == "yunshu.db" {
+		profDir := filepath.Dir(clean)
+		profID := filepath.Base(profDir)
+		parent := filepath.Base(filepath.Dir(profDir))
+		if parent == "profiles" {
+			if suffix, ok := strings.CutPrefix(profID, "prf_"); ok && suffix != "" && strings.Trim(suffix, "0123456789abcdefABCDEF") == "" {
+				return profID
+			}
+		}
+	}
+	return profiles.DefaultID
+}
+
 // syncClient returns the cached client for the bound store, building one on
 // first use. requireWritable rejects the read-only demo dataset.
 func (s *Service) syncClient(requireWritable bool) (*syncclient.Client, error) {
@@ -63,18 +101,20 @@ func (s *Service) syncClient(requireWritable bool) (*syncclient.Client, error) {
 		return nil, errDemoReadOnly("同步")
 	}
 	st, storeErr := s.rt.Store()
+	profileID := s.resolveActiveProfileID(st)
 
 	s.sync.mu.Lock()
 	defer s.sync.mu.Unlock()
 
-	if s.sync.client != nil && (s.sync.store == nil || s.sync.store == st) {
+	if s.sync.client != nil && (s.sync.store == nil || (s.sync.store == st && s.sync.profileID == profileID)) {
 		return s.sync.client, nil
 	}
 	if storeErr != nil || st == nil {
 		return nil, errStoreNotReady()
 	}
 	cli, err := syncclient.New(st, syncclient.Config{
-		Clock: s.rt.Clock(),
+		ProfileID: profileID,
+		Clock:     s.rt.Clock(),
 	})
 	if err != nil {
 		return nil, err
@@ -88,6 +128,7 @@ func (s *Service) syncClient(requireWritable bool) (*syncclient.Client, error) {
 	}
 	s.sync.client = cli
 	s.sync.store = st
+	s.sync.profileID = profileID
 	s.sync.proxyManaged = true
 	return cli, nil
 }
@@ -133,4 +174,76 @@ func (s *Service) SyncConflicts() ([]syncclient.ConflictRecord, error) {
 		return nil, err
 	}
 	return cli.Conflicts(context.Background(), 0)
+}
+
+// SyncAcceptConflicts marks recorded sync conflicts as "accepted" in SQLite and
+// appends an audit event. It fails with YUNSHU_PERMISSION_DENIED in the demo dataset.
+func (s *Service) SyncAcceptConflicts(ids []string) (int, error) {
+	cli, err := s.syncClient(true)
+	if err != nil {
+		return 0, err
+	}
+	return cli.AcceptConflicts(context.Background(), ids)
+}
+
+// SyncReopenConflicts marks accepted sync conflicts back to "recorded" in SQLite
+// and appends an audit event. It fails with YUNSHU_PERMISSION_DENIED in the demo dataset.
+func (s *Service) SyncReopenConflicts(ids []string) (int, error) {
+	cli, err := s.syncClient(true)
+	if err != nil {
+		return 0, err
+	}
+	return cli.ReopenConflicts(context.Background(), ids)
+}
+
+// SyncOverrideConflictFields applies explicit field choices ("local" | "remote")
+// on a recorded or accepted sync conflict. Fails with YUNSHU_PERMISSION_DENIED in demo mode.
+func (s *Service) SyncOverrideConflictFields(conflictID string, choices []syncclient.ConflictFieldChoice) (syncclient.OverrideConflictResult, error) {
+	cli, err := s.syncClient(true)
+	if err != nil {
+		return syncclient.OverrideConflictResult{}, err
+	}
+	return cli.OverrideConflictFields(context.Background(), conflictID, choices)
+}
+
+// SyncListDevices returns the user's registered devices from the configured Sync Hub.
+func (s *Service) SyncListDevices() ([]syncclient.HubDevice, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return []syncclient.HubDevice{}, nil
+	}
+	cli, err := s.syncClient(false)
+	if err != nil {
+		return nil, err
+	}
+	return cli.ListDevices(context.Background())
+}
+
+// SyncRevokeDevice revokes a registered device on the configured Sync Hub.
+func (s *Service) SyncRevokeDevice(deviceID string) error {
+	cli, err := s.syncClient(true)
+	if err != nil {
+		return err
+	}
+	return cli.RevokeDevice(context.Background(), deviceID)
+}
+
+// SyncListSessions returns the user's active/revoked sessions from the configured Sync Hub.
+func (s *Service) SyncListSessions() ([]syncclient.HubSession, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return []syncclient.HubSession{}, nil
+	}
+	cli, err := s.syncClient(false)
+	if err != nil {
+		return nil, err
+	}
+	return cli.ListSessions(context.Background())
+}
+
+// SyncRevokeSession revokes a session on the configured Sync Hub.
+func (s *Service) SyncRevokeSession(sessionID string) error {
+	cli, err := s.syncClient(true)
+	if err != nil {
+		return err
+	}
+	return cli.RevokeSession(context.Background(), sessionID)
 }

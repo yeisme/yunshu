@@ -127,7 +127,13 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 		}
-		return true, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return false, err
+		}
+		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed {
+			s.bumpWriteEpochLocked()
+		}
+		return true, nil
 	}
 	if v < 0 || v > schemaVersion {
 		return false, fmt.Errorf("unsupported schema_version %d", v)
@@ -150,7 +156,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		}
 	}
 	if err = applyMigration(ctx, tx, v, next); err == nil {
-		err = tx.Commit()
+		if err = tx.Commit(); err == nil {
+			s.bumpWriteEpochLocked()
+		}
 	}
 	if err != nil && m.Path != "" {
 		return false, fmt.Errorf("migration v%d to v%d failed: %w; recovery snapshot retained, from internal/: go run ./store/cmd/yunshu-backup restore -db %q -backup %q", v, next, err, s.path, m.Path)

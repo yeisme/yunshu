@@ -104,6 +104,28 @@ func amortizationWorkflowTools() []registeredTool {
 			},
 			handler: handleAmortizationDraftApply,
 		},
+		{
+			def: ToolDefinition{
+				Name:        toolAmortizationConfirmApply,
+				Description: "Confirm and apply a staged amortization schedule draft (marking slices as applied without altering confirmed cash-basis ledger entries). Requires a single-use human-issued confirmation_token and expected_revision matching source entry revision. [permission_level=C; human_confirmation=true]",
+				InputSchema: objectSchema(map[string]any{
+					"draft_id":           map[string]any{"type": "string", "minLength": 1},
+					"confirmation_token": map[string]any{"type": "string", "minLength": 1, "description": "Single-use human-issued confirmation token"},
+					"expected_revision":  map[string]any{"type": "integer", "minimum": 1},
+					"reason":             map[string]any{"type": "string", "maxLength": 1024},
+				}, "draft_id", "confirmation_token", "expected_revision"),
+				Annotations: ToolAnnotations{
+					Title:             "Confirm Amortization Apply",
+					ReadOnlyHint:      false,
+					DestructiveHint:   false,
+					IdempotentHint:    false,
+					OpenWorldHint:     false,
+					PermissionLevel:   "C",
+					HumanConfirmation: true,
+				},
+			},
+			handler: handleAmortizationConfirmApply,
+		},
 	}
 }
 
@@ -305,6 +327,94 @@ func handleAmortizationDraftApply(ctx context.Context, s *Server, rawArgs json.R
 		},
 	}
 	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, refs, warnings)
+	return s.packEnvelopeResult(env, false)
+}
+
+// --- C-level: yunshu.amortization.confirm_apply ---
+
+type amortizationConfirmApplyArgs struct {
+	DraftID           string `json:"draft_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	ExpectedRevision  int    `json:"expected_revision"`
+	Reason            string `json:"reason,omitempty"`
+}
+
+type amortizationConfirmApplyData struct {
+	DraftID        string                  `json:"draft_id"`
+	SourceEntryID  string                  `json:"source_entry_id"`
+	SourceRevision int                     `json:"source_revision"`
+	PreviewHash    string                  `json:"preview_hash"`
+	Method         string                  `json:"method"`
+	AppliedSlices  []app.AmortizationSlice `json:"applied_slices"`
+	Receipt        confirmReceipt          `json:"receipt"`
+}
+
+func handleAmortizationConfirmApply(ctx context.Context, s *Server, rawArgs json.RawMessage) callToolResult {
+	asOf := s.now()
+	const scope = "amortization.confirm_apply; permission=C"
+	const formula = "amort-v1"
+
+	if err := validateStrictInt64Keys(rawArgs, "expected_revision"); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	var args amortizationConfirmApplyArgs
+	if err := decodeStrictArgs(rawArgs, &args); err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+	if strings.TrimSpace(args.ConfirmationToken) == "" {
+		info := app.BuildConfirmationEntryInfo(app.ActionConfirmAmortizationApply, args.DraftID, args.ExpectedRevision)
+		return s.errorToolResult(asOf, scope, formula, confirmationRequiredErr(info))
+	}
+
+	if len(s.policy.ResourceScope.AccountIDs) > 0 && strings.TrimSpace(args.DraftID) != "" {
+		if entryID, err := s.app.GetWorkflowDraftTarget(ctx, args.DraftID, "amortization_apply"); err == nil {
+			if snap, err := s.app.GetEntry(ctx, entryID); err == nil {
+				if !s.policy.ResourceScope.AllowsAccount(snap.AccountID) {
+					return s.errorToolResult(asOf, scope, formula,
+						app.NewError(app.CodePermissionDenied, false, fmt.Sprintf("当前会话资源范围不包含账户 %s", snap.AccountID)))
+				}
+			}
+		}
+	}
+
+	res, err := s.app.ConfirmAmortizationApply(ctx, app.ConfirmAmortizationApplyRequest{
+		DraftID:           args.DraftID,
+		ConfirmationToken: args.ConfirmationToken,
+		ExpectedRevision:  args.ExpectedRevision,
+		Reason:            args.Reason,
+		ActorType:         "agent",
+		ActorID:           s.policy.ActorID,
+		Entrypoint:        "mcp",
+	})
+	if err != nil {
+		return s.errorToolResult(asOf, scope, formula, err)
+	}
+
+	refs := []string{res.SourceEntryID, res.DraftID, res.AuditID, res.TokenID}
+	for _, sl := range res.AppliedSlices {
+		refs = append(refs, sl.SliceID)
+	}
+	data := amortizationConfirmApplyData{
+		DraftID:        res.DraftID,
+		SourceEntryID:  res.SourceEntryID,
+		SourceRevision: res.SourceRevision,
+		PreviewHash:    res.PreviewHash,
+		Method:         res.Method,
+		AppliedSlices:  res.AppliedSlices,
+		Receipt: confirmReceipt{
+			AuditID:       res.AuditID,
+			ChangeID:      res.ChangeID,
+			ChangeSeq:     res.ChangeSeq,
+			TokenID:       res.TokenID,
+			ConfirmedBy:   res.ConfirmedBy,
+			BeforeHash:    res.BeforeHash,
+			AfterHash:     res.AfterHash,
+			PrevEventHash: res.PrevEventHash,
+			EventHash:     res.EventHash,
+			OccurredAt:    res.OccurredAt,
+		},
+	}
+	env := makeSuccessEnvelope(asOf, model.StateComplete, scope, formula, model.EmptyCoverage(), &data, refs, nil)
 	return s.packEnvelopeResult(env, false)
 }
 

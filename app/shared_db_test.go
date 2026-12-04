@@ -124,6 +124,108 @@ func TestNativeAndWebShareDatabase(t *testing.T) {
 	t.Logf("native error: state=%s data=null code=%s message=%q", envelope.State, envelope.Error.Code, pages.EmptyMessage(envelope))
 }
 
+func TestAppProfileStoreSwitcherSwitchesAndClosesPriorStore(t *testing.T) {
+	root := t.TempDir()
+	home := filepath.Join(root, "home")
+	config := filepath.Join(home, ".config")
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", config)
+	t.Setenv("APPDATA", config)
+	t.Setenv("MYGO_GENERATE", "")
+
+	oldName := mygo.App.Name()
+	mygo.App.SetName(store.AppName)
+	t.Cleanup(func() { mygo.App.SetName(oldName) })
+
+	mu.Lock()
+	oldStore := appStore
+	oldLocal := nativeLocal
+	oldDataset := current
+	mu.Unlock()
+	t.Cleanup(func() {
+		shared.SetProfileStoreSwitcher(nil)
+		mu.Lock()
+		cur := appStore
+		appStore = oldStore
+		nativeLocal = oldLocal
+		current = oldDataset
+		mu.Unlock()
+		if cur != nil && cur != oldStore {
+			_ = cur.Close()
+		}
+	})
+
+	defaultDBPath, err := store.UserDBPath()
+	if err != nil {
+		t.Fatalf("UserDBPath: %v", err)
+	}
+	if !strings.HasPrefix(defaultDBPath, home+string(os.PathSeparator)) {
+		t.Fatalf("test DB escaped temp HOME: %s", defaultDBPath)
+	}
+
+	s1, err := OpenStore(defaultDBPath)
+	if err != nil {
+		t.Fatalf("OpenStore(default): %v", err)
+	}
+	local := &localToday{db: s1, dataset: "real", prefPath: s1.Path()}
+	setNativeWorkspace(local)
+	setAppStore(s1)
+	installProfileStoreSwitcher()
+
+	boundBefore, err := shellStore()
+	if err != nil || boundBefore != s1 {
+		t.Fatalf("shellStore before switch = %v, err=%v; want %v", boundBefore, err, s1)
+	}
+
+	p2, err := (Profiles{}).CreateProfile("家庭副账本", "")
+	if err != nil {
+		t.Fatalf("CreateProfile: %v", err)
+	}
+	if p2.DBPath == "" || p2.DBPath == s1.Path() {
+		t.Fatalf("unexpected second profile DBPath: %q", p2.DBPath)
+	}
+
+	switched, err := (Profiles{}).SwitchProfile(p2.ProfileID)
+	if err != nil {
+		t.Fatalf("SwitchProfile: %v", err)
+	}
+	if switched.ProfileID != p2.ProfileID || switched.DBPath != p2.DBPath {
+		t.Fatalf("SwitchProfile returned %+v, want %+v", switched, p2)
+	}
+
+	boundAfter, err := shellStore()
+	if err != nil {
+		t.Fatalf("shellStore after switch: %v", err)
+	}
+	if boundAfter == nil || boundAfter == s1 || boundAfter.Path() != p2.DBPath {
+		t.Fatalf("shellStore after switch = %v (path=%q), want distinct store at %q", boundAfter, boundAfter.Path(), p2.DBPath)
+	}
+	local.mu.Lock()
+	localDB := local.db
+	local.mu.Unlock()
+	if localDB != boundAfter {
+		t.Fatalf("nativeLocal.db = %v, want %v", localDB, boundAfter)
+	}
+
+	// Prior store handle must have been closed cleanly.
+	if _, err := s1.CountEntries(); err == nil {
+		t.Fatal("expected prior store s1 to be closed after profile switch")
+	}
+	// New store handle must be open and usable.
+	if _, err := boundAfter.CountEntries(); err != nil {
+		t.Fatalf("new store CountEntries failed: %v", err)
+	}
+
+	// Switching to a missing profile fails without dropping the active store.
+	if _, err := (Profiles{}).SwitchProfile("prf_nonexistent"); err == nil {
+		t.Fatal("expected SwitchProfile for nonexistent profile to fail")
+	}
+	stillBound, err := shellStore()
+	if err != nil || stillBound != boundAfter {
+		t.Fatalf("failed switch altered active store: got %v (err=%v), want %v", stillBound, err, boundAfter)
+	}
+}
+
 func testBinaryPath(dir, name string) string {
 	if runtime.GOOS == "windows" {
 		name += ".exe"

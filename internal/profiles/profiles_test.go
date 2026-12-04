@@ -241,3 +241,23 @@ func TestConcurrentManagersReserveNameOnce(t *testing.T) {
 		t.Fatalf("profile directories: %v, %v", dirs, err)
 	}
 }
+
+func TestProfileIDForDBPath(t *testing.T) {
+	m := testManager(t)
+	if id, err := m.ProfileIDForDBPath(m.defaultDBPath); err != nil || id != DefaultID {
+		t.Fatalf("default path = (%q, %v), want %q", id, err, DefaultID)
+	}
+	if id, err := m.ProfileIDForDBPath(":memory:"); err != nil || id != DefaultID {
+		t.Fatalf(":memory: path = (%q, %v), want %q", id, err, DefaultID)
+	}
+	p, err := m.Create("Work", "💼")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if id, err := m.ProfileIDForDBPath(p.DBPath); err != nil || id != p.ProfileID {
+		t.Fatalf("created profile path = (%q, %v), want %q", id, err, p.ProfileID)
+	}
+	if _, err := os.Stat(m.defaultDBPath); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("ProfileIDForDBPath touched default DB: %v", err)
+	}
+}

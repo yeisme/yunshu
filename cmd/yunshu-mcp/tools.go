@@ -291,7 +291,7 @@ var v1Registry = []registeredTool{
 }
 
 func allRegisteredTools() []registeredTool {
-	// Order strictly mirrors spec/agent-api.md §3 (52 tools total).
+	// Order strictly mirrors spec/agent-api.md §3 (62 tools total).
 	byName := map[string]registeredTool{}
 	for _, rt := range v1Registry {
 		byName[rt.def.Name] = rt
@@ -317,6 +317,9 @@ func allRegisteredTools() []registeredTool {
 	for _, rt := range v12PlanningProxyTools() {
 		byName[rt.def.Name] = rt
 	}
+	for _, rt := range v13Tools() {
+		byName[rt.def.Name] = rt
+	}
 	order := []string{
 		toolLedgerQuery,
 		toolLedgerDraft,
@@ -330,8 +333,10 @@ func allRegisteredTools() []registeredTool {
 		toolAnomaliesConfirmTriage,
 		toolAmortizationPreview,
 		toolAmortizationDraftApply,
+		toolAmortizationConfirmApply,
 		toolInvestmentsPositions,
 		toolInvestmentsReconcileDraft,
+		toolInvestmentsConfirmReconcile,
 		toolReportsGenerate,
 		toolAuditQuery,
 		toolBackupList,
@@ -343,10 +348,14 @@ func allRegisteredTools() []registeredTool {
 		toolQuickCaptureDraft,
 		toolReimbursementList,
 		toolReimbursementDraftSettle,
+		toolReimbursementConfirmSettlement,
 		toolFXList,
 		toolFXDraftSnapshot,
+		toolFXConfirmSnapshot,
 		toolBalanceSnapshot,
 		toolGoalsList,
+		toolGoalsSimulate,
+		toolGoalsCoordinate,
 		toolShockPreview,
 		toolAttachmentsList,
 		toolArchiveCandidates,
@@ -355,7 +364,11 @@ func allRegisteredTools() []registeredTool {
 		toolRenderChart,
 		toolBudgetList,
 		toolBudgetStatus,
+		toolBudgetSet,
+		toolBudgetCopy,
 		toolAnnualReview,
+		toolRulesList,
+		toolRulesCreate,
 		toolTasksList,
 		toolTasksCreate,
 		toolTasksUpdate,

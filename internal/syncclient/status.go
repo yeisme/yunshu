@@ -111,7 +111,7 @@ func (c *Client) PushPull(ctx context.Context) (PushPullResult, error) {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE sync_state
 			SET last_synced_at = ?, last_server_seq = MAX(last_server_seq, ?), last_error = '', updated_at = ?
-			WHERE profile_id = 'default'`, nowStr, out.ServerSeq, nowStr)
+			WHERE profile_id = ?`, nowStr, out.ServerSeq, nowStr, c.profileID)
 		return err
 	})
 	obs.Default().Logger("sync").Info("sync_push_pull_completed",
@@ -147,7 +147,7 @@ func (c *Client) Status(ctx context.Context) (Status, error) {
 		if err := tx.QueryRowContext(ctx, `
 			SELECT server_url, user_id, email, device_id, device_name,
 			       last_pulled_seq, last_pushed_local_seq, last_server_seq, last_synced_at, last_error
-			FROM sync_state WHERE profile_id = 'default'`).Scan(
+			FROM sync_state WHERE profile_id = ?`, c.profileID).Scan(
 			&st.ServerURL, &st.UserID, &st.Email, &st.DeviceID, &st.DeviceName,
 			&st.CursorSeq, &lastPushed, &st.ServerSeq, &lastSynced, &st.LastError,
 		); err != nil && !errors.Is(err, sql.ErrNoRows) {

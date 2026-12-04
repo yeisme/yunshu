@@ -29,6 +29,7 @@ import (
 	"time"
 
 	"yunshu/internal/app"
+	"yunshu/internal/model"
 	"yunshu/internal/store"
 	"yunshu/internal/syncclient"
 )
@@ -1285,4 +1286,1252 @@ func TestRestartRestoresSavedDeviceNameOverAnyPlatformDefault(t *testing.T) {
 			}
 		})
 	}
+}
+
+func seedTestConflict(t *testing.T, st *store.Store, conflictID, status string) {
+	t.Helper()
+	ctx := context.Background()
+	err := st.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `
+			INSERT INTO sync_conflicts(
+				conflict_id, entity_type, entity_id, base_revision, server_revision, resolved_revision,
+				local_device_id, remote_device_id, winner_device_id, conflicting_fields_json,
+				local_snapshot_json, remote_snapshot_json, merged_snapshot_json,
+				audit_id, resolution, status, created_at
+			) VALUES (?, 'ledger_entry', 'led_test_1', 1, 2, 3, 'dev_a', 'dev_b', 'dev_b', '[{"field":"note","base_value":"a","local_value":"b","remote_value":"c","winner":"remote","winning_value":"c","losing_value":"b"}]',
+				'{"note":"b"}', '{"note":"c"}', '{"note":"c"}', 'aud_seed_1', 'lww', ?, '2026-12-04T02:00:00Z')`,
+			conflictID, status,
+		)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("seedTestConflict(%s): %v", conflictID, err)
+	}
+}
+
+func TestAcceptAndReopenConflictsPersistAcrossReopen(t *testing.T) {
+	ctx := context.Background()
+	dbPath := filepath.Join(t.TempDir(), "conflicts.db")
+	st, err := store.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+
+	clk := newStepClock(time.Date(2026, 12, 4, 10, 0, 0, 0, time.FixedZone("CST", 8*3600)))
+	cli, err := syncclient.New(st, syncclient.Config{
+		Keychain: syncclient.NewMemoryKeychain(),
+		Clock:    clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("syncclient.New: %v", err)
+	}
+
+	seedTestConflict(t, st, "conf_accept_01", "recorded")
+	seedTestConflict(t, st, "conf_accept_02", "recorded")
+
+	// Empty slice is a clean no-op.
+	if n, err := cli.AcceptConflicts(ctx, nil); err != nil || n != 0 {
+		t.Fatalf("AcceptConflicts(nil) = (%d, %v), want (0, nil)", n, err)
+	}
+	if n, err := cli.AcceptConflicts(ctx, []string{}); err != nil || n != 0 {
+		t.Fatalf("AcceptConflicts(empty) = (%d, %v), want (0, nil)", n, err)
+	}
+
+	// Accept both conflicts.
+	n, err := cli.AcceptConflicts(ctx, []string{"conf_accept_01", "conf_accept_02"})
+	if err != nil || n != 2 {
+		t.Fatalf("AcceptConflicts = (%d, %v), want (2, nil)", n, err)
+	}
+
+	// Verify status and audit_events.
+	confs, err := cli.Conflicts(ctx, 0)
+	if err != nil || len(confs) != 2 {
+		t.Fatalf("Conflicts = (%d, %v), want 2", len(confs), err)
+	}
+	for _, c := range confs {
+		if c.Status != "accepted" {
+			t.Fatalf("conflict %s status = %q, want accepted", c.ConflictID, c.Status)
+		}
+	}
+
+	application := app.New(st, app.WithClock(clk.Now))
+	audits, err := application.ListAuditEvents(ctx, 0)
+	if err != nil {
+		t.Fatalf("ListAuditEvents: %v", err)
+	}
+	if len(audits) != 1 || audits[0].Action != syncclient.ActionSyncConflictAccept {
+		t.Fatalf("unexpected audits after accept: %+v", audits)
+	}
+	if !strings.HasSuffix(audits[0].OccurredAt, "+08:00") {
+		t.Fatalf("expected +08:00 Shanghai occurred_at, got %q", audits[0].OccurredAt)
+	}
+	if rep, err := application.VerifyAuditChain(ctx); err != nil || !rep.Valid {
+		t.Fatalf("VerifyAuditChain failed: %+v, %v", rep, err)
+	}
+
+	// Idempotent re-accept writes no duplicate audit event.
+	if n, err := cli.AcceptConflicts(ctx, []string{"conf_accept_01"}); err != nil || n != 0 {
+		t.Fatalf("idempotent AcceptConflicts = (%d, %v), want (0, nil)", n, err)
+	}
+	auditsAfterIdem, err := application.ListAuditEvents(ctx, 0)
+	if err != nil || len(auditsAfterIdem) != 1 {
+		t.Fatalf("expected 1 audit after idempotent accept, got %d (%v)", len(auditsAfterIdem), err)
+	}
+
+	// Close and reopen store + client to verify persistence.
+	if err := st.Close(); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	st2, err := store.OpenStore(dbPath)
+	if err != nil {
+		t.Fatalf("reopen OpenStore: %v", err)
+	}
+	defer func() { _ = st2.Close() }()
+
+	cli2, err := syncclient.New(st2, syncclient.Config{
+		Keychain: syncclient.NewMemoryKeychain(),
+		Clock:    clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("reopen syncclient.New: %v", err)
+	}
+	confs2, err := cli2.Conflicts(ctx, 0)
+	if err != nil || len(confs2) != 2 {
+		t.Fatalf("reopened Conflicts = (%d, %v), want 2", len(confs2), err)
+	}
+	for _, c := range confs2 {
+		if c.Status != "accepted" {
+			t.Fatalf("reopened conflict %s status = %q, want accepted", c.ConflictID, c.Status)
+		}
+	}
+
+	// Reopen one conflict back to recorded and verify audit + persistence.
+	clk.Set(clk.Now().Add(5 * time.Minute))
+	reopened, err := cli2.ReopenConflicts(ctx, []string{"conf_accept_01"})
+	if err != nil || reopened != 1 {
+		t.Fatalf("ReopenConflicts = (%d, %v), want (1, nil)", reopened, err)
+	}
+	// Idempotent repeat reopen returns (0, nil).
+	if n, err := cli2.ReopenConflicts(ctx, []string{"conf_accept_01"}); err != nil || n != 0 {
+		t.Fatalf("idempotent ReopenConflicts = (%d, %v), want (0, nil)", n, err)
+	}
+
+	confs3, err := cli2.Conflicts(ctx, 0)
+	if err != nil {
+		t.Fatalf("Conflicts after reopen: %v", err)
+	}
+	statusByID := map[string]string{}
+	for _, c := range confs3 {
+		statusByID[c.ConflictID] = c.Status
+	}
+	if statusByID["conf_accept_01"] != "recorded" || statusByID["conf_accept_02"] != "accepted" {
+		t.Fatalf("unexpected statuses after reopen: %+v", statusByID)
+	}
+
+	// Cycling recorded -> accepted -> recorded -> accepted must succeed without audit key collisions.
+	clk.Set(clk.Now().Add(1 * time.Minute))
+	if n, err := cli2.AcceptConflicts(ctx, []string{"conf_accept_01"}); err != nil || n != 1 {
+		t.Fatalf("re-accept after reopen = (%d, %v), want (1, nil)", n, err)
+	}
+
+	app2 := app.New(st2, app.WithClock(clk.Now))
+	audits2, err := app2.ListAuditEvents(ctx, 0)
+	if err != nil {
+		t.Fatalf("ListAuditEvents #2: %v", err)
+	}
+	if len(audits2) != 3 {
+		t.Fatalf("expected 3 audit events (accept, reopen, re-accept), got %d", len(audits2))
+	}
+	if audits2[1].Action != syncclient.ActionSyncConflictReopen || audits2[2].Action != syncclient.ActionSyncConflictAccept {
+		t.Fatalf("unexpected audit actions: %+v", audits2)
+	}
+	if rep, err := app2.VerifyAuditChain(ctx); err != nil || !rep.Valid {
+		t.Fatalf("VerifyAuditChain after reopen failed: %+v, %v", rep, err)
+	}
+}
+
+func TestAcceptAndReopenConflictsEdgeCases(t *testing.T) {
+	ctx := context.Background()
+	st, err := store.OpenStore(":memory:")
+	if err != nil {
+		t.Fatalf("OpenStore: %v", err)
+	}
+	defer func() { _ = st.Close() }()
+
+	clk := newStepClock(time.Date(2026, 12, 4, 11, 0, 0, 0, time.FixedZone("CST", 8*3600)))
+	cli, err := syncclient.New(st, syncclient.Config{
+		Keychain: syncclient.NewMemoryKeychain(),
+		Clock:    clk.Now,
+	})
+	if err != nil {
+		t.Fatalf("syncclient.New: %v", err)
+	}
+
+	seedTestConflict(t, st, "conf_edge_01", "recorded")
+	seedTestConflict(t, st, "conf_edge_02", "overridden")
+
+	// Empty slice on ReopenConflicts returns (0, nil).
+	if n, err := cli.ReopenConflicts(ctx, []string{}); err != nil || n != 0 {
+		t.Fatalf("ReopenConflicts(empty) = (%d, %v), want (0, nil)", n, err)
+	}
+
+	// Blank ID is rejected without mutating valid IDs in the same slice.
+	if n, err := cli.AcceptConflicts(ctx, []string{"conf_edge_01", "   "}); app.ErrorCode(err) != app.CodeInvalidArgument || n != 0 {
+		t.Fatalf("AcceptConflicts(blank) = (%d, %v), want code %s", n, err, app.CodeInvalidArgument)
+	}
+	if n, err := cli.ReopenConflicts(ctx, []string{""}); app.ErrorCode(err) != app.CodeInvalidArgument || n != 0 {
+		t.Fatalf("ReopenConflicts(blank) = (%d, %v), want code %s", n, err, app.CodeInvalidArgument)
+	}
+
+	// Unknown conflict ID (alone or mixed with valid ID) rolls back cleanly with CodeNotFound.
+	if n, err := cli.AcceptConflicts(ctx, []string{"conf_missing"}); app.ErrorCode(err) != app.CodeNotFound || n != 0 {
+		t.Fatalf("AcceptConflicts(missing) = (%d, %v), want code %s", n, err, app.CodeNotFound)
+	}
+	if n, err := cli.AcceptConflicts(ctx, []string{"conf_edge_01", "conf_missing"}); app.ErrorCode(err) != app.CodeNotFound || n != 0 {
+		t.Fatalf("AcceptConflicts(mixed missing) = (%d, %v), want code %s", n, err, app.CodeNotFound)
+	}
+	if n, err := cli.ReopenConflicts(ctx, []string{"conf_missing"}); app.ErrorCode(err) != app.CodeNotFound || n != 0 {
+		t.Fatalf("ReopenConflicts(missing) = (%d, %v), want code %s", n, err, app.CodeNotFound)
+	}
+
+	// Overridden conflict cannot be transitioned via AcceptConflicts or ReopenConflicts.
+	if n, err := cli.AcceptConflicts(ctx, []string{"conf_edge_02"}); app.ErrorCode(err) != app.CodeInvalidArgument || n != 0 {
+		t.Fatalf("AcceptConflicts(overridden) = (%d, %v), want code %s", n, err, app.CodeInvalidArgument)
+	}
+	if n, err := cli.ReopenConflicts(ctx, []string{"conf_edge_02"}); app.ErrorCode(err) != app.CodeInvalidArgument || n != 0 {
+		t.Fatalf("ReopenConflicts(overridden) = (%d, %v), want code %s", n, err, app.CodeInvalidArgument)
+	}
+
+	// Verify conf_edge_01 is still recorded and conf_edge_02 is still overridden, and 0 audits written.
+	confs, err := cli.Conflicts(ctx, 0)
+	if err != nil {
+		t.Fatalf("Conflicts: %v", err)
+	}
+	gotStatus := map[string]string{}
+	for _, c := range confs {
+		gotStatus[c.ConflictID] = c.Status
+	}
+	if gotStatus["conf_edge_01"] != "recorded" || gotStatus["conf_edge_02"] != "overridden" {
+		t.Fatalf("unexpected statuses after failed edge cases: %+v", gotStatus)
+	}
+
+	// Duplicate IDs in a single call are deduplicated cleanly.
+	if n, err := cli.AcceptConflicts(ctx, []string{"conf_edge_01", " conf_edge_01 "}); err != nil || n != 1 {
+		t.Fatalf("AcceptConflicts(duplicate) = (%d, %v), want (1, nil)", n, err)
+	}
+}
+
+// ---- v1.3 P2-1 & P2-2 Tests ----
+
+const (
+	testKDFMemKiB      uint32 = 4096
+	testKDFTime        uint32 = 1
+	testKDFParallelism uint8  = 1
+)
+
+func TestBatch1EntitiesEndToEndSyncAndNaturalKeyConvergence(t *testing.T) {
+	ctx := context.Background()
+	srv := startRealSyncServer(t)
+
+	clkA := newStepClock(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
+	clkB := newStepClock(time.Date(2026, 12, 4, 10, 0, 5, 0, time.UTC))
+
+	stA, err := store.OpenStore(filepath.Join(t.TempDir(), "batch1_a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stA.Close() }()
+
+	stB, err := store.OpenStore(filepath.Join(t.TempDir(), "batch1_b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stB.Close() }()
+
+	cliA, err := syncclient.New(stA, syncclient.Config{
+		ServerURL:      srv.URL,
+		DeviceName:     "Device-A",
+		Keychain:       syncclient.NewMemoryKeychain(),
+		Clock:          clkA.Now,
+		KDFMemoryKiB:   testKDFMemKiB,
+		KDFTime:        testKDFTime,
+		KDFParallelism: testKDFParallelism,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliB, err := syncclient.New(stB, syncclient.Config{
+		ServerURL:      srv.URL,
+		DeviceName:     "Device-B",
+		Keychain:       syncclient.NewMemoryKeychain(),
+		Clock:          clkB.Now,
+		KDFMemoryKiB:   testKDFMemKiB,
+		KDFTime:        testKDFTime,
+		KDFParallelism: testKDFParallelism,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	const email = "batch1@yunshu.app"
+	const pass = "StrongPass#2026!"
+	if _, err := cliA.RegisterAndLogin(ctx, email, pass, "Device-A"); err != nil {
+		t.Fatalf("RegisterAndLogin A: %v", err)
+	}
+	if _, err := cliB.Login(ctx, email, pass, "Device-B"); err != nil {
+		t.Fatalf("Login B: %v", err)
+	}
+
+	appA := app.New(stA, app.WithClock(clkA.Now))
+	appB := app.New(stB, app.WithClock(clkB.Now))
+
+	// Create category & account first on A.
+	catRes, err := appA.CreateCategory(ctx, app.CategoryWriteRequest{
+		IdempotencyKey: "cat-b1-1",
+		Name:           "差旅",
+		Kind:           "expense",
+	})
+	if err != nil {
+		t.Fatalf("CreateCategory: %v", err)
+	}
+	acctRes, err := appA.CreateAccount(ctx, app.AccountWriteRequest{
+		IdempotencyKey: "acct-b1-1",
+		Name:           "招行主卡",
+		AccountType:    "bank",
+		Currency:       "CNY",
+	})
+	if err != nil {
+		t.Fatalf("CreateAccount: %v", err)
+	}
+
+	// 1. classification_rule
+	if _, err := appA.CreateClassificationRule(ctx, app.ClassificationRuleWriteRequest{
+		IdempotencyKey: "rule-b1-1",
+		MatcherType:    "merchant_contains",
+		MatcherValue:   "高铁",
+		CategoryID:     catRes.CategoryID,
+		Priority:       intPtr(10),
+	}); err != nil {
+		t.Fatalf("CreateClassificationRule: %v", err)
+	}
+	// 2. budget
+	if _, err := appA.UpsertBudget(ctx, app.BudgetUpsertRequest{
+		Scope:      "category",
+		CategoryID: catRes.CategoryID,
+		Month:      "2026-12",
+		LimitMinor: 500000,
+		WarnPct:    80,
+	}); err != nil {
+		t.Fatalf("UpsertBudget: %v", err)
+	}
+	// 3. planning_task & 4. planning_subtask
+	task, err := appA.CreateTask(ctx, app.PlanningTaskCreateRequest{
+		SubjectKind: "standalone",
+		Title:       "年度对账",
+		Priority:    "high",
+	})
+	if err != nil {
+		t.Fatalf("CreateTask: %v", err)
+	}
+	subtask, err := appA.AddSubtask(ctx, task.TaskID, app.PlanningSubtaskCreateRequest{Title: "核对银行流水"})
+	if err != nil {
+		t.Fatalf("AddSubtask: %v", err)
+	}
+	// 5. fx_default_rate & 6. fx_rate_snapshot
+	if _, err := appA.UpsertDefaultFXRate(ctx, app.FXDefaultRateUpsertRequest{
+		IdempotencyKey: "fx-def-b1-1",
+		BaseCurrency:   "USD",
+		RateNum:        720,
+		RateDen:        100,
+	}); err != nil {
+		t.Fatalf("UpsertDefaultFXRate: %v", err)
+	}
+	if _, err := appA.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{
+		IdempotencyKey:    "fx-snap-b1-1",
+		BaseCurrency:      "USD",
+		QuoteCurrency:     "CNY",
+		RateNum:           725,
+		RateDen:           100,
+		RateRef:           "pboc:2026-12-04",
+		RateTimestamp:     "2026-12-04T09:30:00+08:00",
+		StaleAfterSeconds: 86400,
+	}); err != nil {
+		t.Fatalf("RecordFXSnapshot: %v", err)
+	}
+	// 7. entity_appearance & 10. entity_memo (plus concurrent create on B earlier than A on same natural key!)
+	if _, err := appB.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+		EntityType: "account",
+		EntityID:   acctRes.AccountID,
+		IconMode:   "preset",
+		IconValue:  "bank:icbc",
+		CardStyle:  "classic",
+	}); err != nil {
+		t.Fatalf("UpsertEntityAppearance B: %v", err)
+	}
+	if _, err := appB.UpsertEntityMemo(ctx, app.EntityMemoUpsertRequest{
+		EntityType:   "account",
+		EntityID:     acctRes.AccountID,
+		Tags:         []string{"备用"},
+		MemoMarkdown: "B 端备忘",
+	}); err != nil {
+		t.Fatalf("UpsertEntityMemo B: %v", err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if _, err := appA.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+		EntityType: "account",
+		EntityID:   acctRes.AccountID,
+		IconMode:   "preset",
+		IconValue:  "bank:cmb",
+		CardStyle:  "obsidian",
+	}); err != nil {
+		t.Fatalf("UpsertEntityAppearance A: %v", err)
+	}
+	if _, err := appA.UpsertEntityMemo(ctx, app.EntityMemoUpsertRequest{
+		EntityType:   "account",
+		EntityID:     acctRes.AccountID,
+		Tags:         []string{"工资卡"},
+		Location:     "上海",
+		MemoMarkdown: "主账户备忘",
+	}); err != nil {
+		t.Fatalf("UpsertEntityMemo A: %v", err)
+	}
+	// 8. account_balance_snapshot & 9. recurring_cashflow
+	if err := stA.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := store.RecordBalanceSnapshotTx(ctx, tx, store.BalanceSnapshotRecord{
+			SnapshotID:        "abs_b1_1",
+			AccountID:         acctRes.AccountID,
+			AsOf:              "2026-12-04T09:00:00+08:00",
+			AsOfEpochMS:       time.Date(2026, 12, 4, 9, 0, 0, 0, time.FixedZone("CST", 8*3600)).UnixMilli(),
+			BalanceMinor:      250000,
+			Currency:          "CNY",
+			SourceRef:         "manual:cmb",
+			StaleAfterSeconds: 86400,
+			CreatedAt:         "2026-12-04T09:00:00+08:00",
+		}); err != nil {
+			return err
+		}
+		return store.UpsertRecurringCashflowTx(ctx, tx, store.RecurringCashflowRecord{
+			RecurringID: "rcf_b1_1",
+			Kind:        "income",
+			Label:       "月薪",
+			AmountMinor: 2000000,
+			Currency:    "CNY",
+			Cadence:     "monthly",
+			AnchorDate:  "2026-12-10",
+			Status:      "active",
+			CreatedAt:   "2026-12-04T09:00:00+08:00",
+			UpdatedAt:   "2026-12-04T09:00:00+08:00",
+		})
+	}); err != nil {
+		t.Fatalf("seed cashflow on A: %v", err)
+	}
+
+	if _, err := cliA.PushPull(ctx); err != nil {
+		t.Fatalf("PushPull A: %v", err)
+	}
+	if _, err := cliB.PushPull(ctx); err != nil {
+		t.Fatalf("PushPull B (must converge natural keys without UNIQUE error): %v", err)
+	}
+
+	// Verify all 10 Batch 1 entity types exist on B.
+	rulesB, err := appB.ListClassificationRules(ctx, app.ListClassificationRulesQuery{})
+	if err != nil || rulesB.Total != 1 || rulesB.Items[0].MatcherValue != "高铁" {
+		t.Fatalf("rules on B = (%+v, %v)", rulesB, err)
+	}
+	budgetsB, err := appB.ListBudgets(ctx)
+	if err != nil || len(budgetsB) != 1 || budgetsB[0].LimitMinor != 500000 {
+		t.Fatalf("budgets on B = (%+v, %v)", budgetsB, err)
+	}
+	taskB, err := appB.GetTask(ctx, task.TaskID, false)
+	if err != nil || len(taskB.Subtasks) != 1 || taskB.Subtasks[0].SubtaskID != subtask.SubtaskID {
+		t.Fatalf("task on B = (%+v, %v)", taskB, err)
+	}
+	defRatesB, err := appB.ListDefaultFXRates(ctx)
+	if err != nil {
+		t.Fatalf("fx_default_rates on B err = %v", err)
+	}
+	var usdRate *model.FXDefaultRate
+	for i := range defRatesB {
+		if defRatesB[i].BaseCurrency == "USD" {
+			usdRate = &defRatesB[i]
+			break
+		}
+	}
+	if usdRate == nil || usdRate.RateNum != 720 || usdRate.RateDen != 100 {
+		t.Fatalf("USD fx_default_rate on B = %+v (all=%+v)", usdRate, defRatesB)
+	}
+	snapsB, err := appB.ListFXSnapshots(ctx, "USD", "CNY")
+	if err != nil || len(snapsB) != 1 || snapsB[0].RateNum != 725 {
+		t.Fatalf("fx_rate_snapshot on B = (%+v, %v)", snapsB, err)
+	}
+	aprB, err := appB.GetEntityAppearance(ctx, "account", acctRes.AccountID)
+	if err != nil || aprB == nil || aprB.IconValue != "bank:cmb" {
+		t.Fatalf("entity_appearance on B = (%+v, %v)", aprB, err)
+	}
+	memoB, err := appB.GetEntityMemo(ctx, "account", acctRes.AccountID)
+	if err != nil || memoB == nil || memoB.MemoMarkdown != "主账户备忘" {
+		t.Fatalf("entity_memo on B = (%+v, %v)", memoB, err)
+	}
+	if err := stB.WithReadTx(ctx, func(tx *sql.Tx) error {
+		latest, err := store.LatestBalanceSnapshotsTx(ctx, tx, time.Date(2026, 12, 5, 0, 0, 0, 0, time.UTC).UnixMilli())
+		if err != nil || len(latest) != 1 || latest[0].BalanceMinor != 250000 {
+			return fmt.Errorf("balance snapshot on B = %+v, err=%v", latest, err)
+		}
+		recs, err := store.ListActiveRecurringCashflowsTx(ctx, tx)
+		if err != nil || len(recs) != 1 || recs[0].AmountMinor != 2000000 {
+			return fmt.Errorf("recurring cashflow on B = %+v, err=%v", recs, err)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestMixedVersionHydrationAndOutOfOrderFKDeferral(t *testing.T) {
+	ctx := context.Background()
+	srv := startRealSyncServer(t)
+
+	clk := newStepClock(time.Date(2026, 12, 4, 12, 0, 0, 0, time.UTC))
+	stA, err := store.OpenStore(filepath.Join(t.TempDir(), "skew_a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stA.Close() }()
+	stB, err := store.OpenStore(filepath.Join(t.TempDir(), "skew_b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stB.Close() }()
+
+	cliA, err := syncclient.New(stA, syncclient.Config{
+		ServerURL: srv.URL, Keychain: syncclient.NewMemoryKeychain(), Clock: clk.Now,
+		KDFMemoryKiB: testKDFMemKiB, KDFTime: testKDFTime, KDFParallelism: testKDFParallelism,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliB, err := syncclient.New(stB, syncclient.Config{
+		ServerURL: srv.URL, Keychain: syncclient.NewMemoryKeychain(), Clock: clk.Now,
+		KDFMemoryKiB: testKDFMemKiB, KDFTime: testKDFTime, KDFParallelism: testKDFParallelism,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliA.RegisterAndLogin(ctx, "skew@yunshu.app", "StrongPass#2026!", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliB.Login(ctx, "skew@yunshu.app", "StrongPass#2026!", "B"); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Seed a future unknown entity and an out-of-order planning_subtask in A's changelog
+	//    (without pushing parent planning_task yet).
+	if err := stA.WithTx(ctx, func(tx *sql.Tx) error {
+		aud, err := (&app.SQLAuditWriter{}).Append(ctx, tx, app.AuditRecord{
+			ActorID: "owner", ActorType: "user", Entrypoint: "cli",
+			Action: "future.create", PermissionUsed: "C",
+			ResourceRefs: []string{"fut_1"}, AfterHash: "sha256:fut",
+			OccurredAt: clk.Now().Format(time.RFC3339Nano),
+		})
+		if err != nil {
+			return err
+		}
+		if _, err := tx.Exec(`
+			INSERT INTO changelog(change_id, entity_type, entity_id, op, revision, payload_json, audit_id, idempotency_key, actor_id, entrypoint, occurred_at)
+			VALUES('chg_fut_1', 'future_v99_widget', 'fut_1', 'create', 1, '{"after":{"widget":"x"}}', ?, 'k_fut_1', 'owner', 'cli', ?)`,
+			aud.AuditID, clk.Now().Format(time.RFC3339Nano),
+		); err != nil {
+			return err
+		}
+		subSnap := `{"after":{"subtask_id":"subt_ooo_1","task_id":"tsk_ooo_1","title":"先到子任务","done":false,"status":"active","sort_order":0,"created_at":"2026-12-04T12:00:00Z","updated_at":"2026-12-04T12:00:00Z"}}`
+		_, err = tx.Exec(`
+			INSERT INTO changelog(change_id, entity_type, entity_id, op, revision, payload_json, audit_id, idempotency_key, actor_id, entrypoint, occurred_at)
+			VALUES('chg_sub_ooo', 'planning_subtask', 'subt_ooo_1', 'create', 1, ?, ?, 'k_sub_ooo', 'owner', 'cli', ?)`,
+			subSnap, aud.AuditID, clk.Now().Format(time.RFC3339Nano),
+		)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := cliA.Push(ctx); err != nil {
+		t.Fatalf("Push A: %v", err)
+	}
+	if _, err := cliB.Pull(ctx); err != nil {
+		t.Fatalf("Pull B with unknown + FK-deferred entities: %v", err)
+	}
+
+	// Both entities must have hydrated_at IS NULL on B.
+	var futHydrated, subHydrated sql.NullString
+	if err := stB.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT hydrated_at FROM sync_entity_state WHERE entity_type='future_v99_widget' AND entity_id='fut_1'`).Scan(&futHydrated); err != nil {
+			return err
+		}
+		return tx.QueryRow(`SELECT hydrated_at FROM sync_entity_state WHERE entity_type='planning_subtask' AND entity_id='subt_ooo_1'`).Scan(&subHydrated)
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if futHydrated.Valid || subHydrated.Valid {
+		t.Fatalf("expected hydrated_at IS NULL for deferred entities, got fut=%v sub=%v", futHydrated, subHydrated)
+	}
+
+	// Now create parent planning_task on B (simulating upgrade/parent arrival) and call RehydrateDeferredEntities.
+	if err := stB.WithTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.Exec(`
+			INSERT INTO planning_tasks(task_id, subject_kind, subject_id, title, notes, priority, starred, done, status, sort_order, created_at, updated_at)
+			VALUES('tsk_ooo_1', 'standalone', '', '父任务', '', 'normal', 0, 0, 'active', 0, '2026-12-04T12:00:00Z', '2026-12-04T12:00:00Z')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	n, err := cliB.RehydrateDeferredEntities(ctx)
+	if err != nil || n != 1 {
+		t.Fatalf("RehydrateDeferredEntities = (%d, %v), want (1, nil)", n, err)
+	}
+	if err := stB.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRow(`SELECT hydrated_at FROM sync_entity_state WHERE entity_type='planning_subtask' AND entity_id='subt_ooo_1'`).Scan(&subHydrated); err != nil {
+			return err
+		}
+		var title string
+		if err := tx.QueryRow(`SELECT title FROM planning_subtasks WHERE subtask_id='subt_ooo_1'`).Scan(&title); err != nil {
+			return err
+		}
+		if title != "先到子任务" {
+			return fmt.Errorf("unexpected subtask title %q", title)
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if !subHydrated.Valid || subHydrated.String == "" {
+		t.Fatalf("expected hydrated_at stamped after rehydration")
+	}
+}
+
+func TestMultiProfileKeychainAndSyncStateIsolation(t *testing.T) {
+	ctx := context.Background()
+	kc := syncclient.NewMemoryKeychain()
+	clk := newStepClock(time.Date(2026, 12, 4, 13, 0, 0, 0, time.UTC))
+
+	stDef, err := store.OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stDef.Close() }()
+	stWork, err := store.OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stWork.Close() }()
+
+	cliDef, err := syncclient.New(stDef, syncclient.Config{ProfileID: "default", Keychain: kc, Clock: clk.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliWork, err := syncclient.New(stWork, syncclient.Config{ProfileID: "prf_work", Keychain: kc, Clock: clk.Now})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := cliDef.Custody().StoreSession("usr_shared", "dev_1", "at_def", clk.Now().Add(time.Hour), "rt_default_secret"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliWork.Custody().StoreSession("usr_shared", "dev_1", "at_work", clk.Now().Add(time.Hour), "rt_work_secret"); err != nil {
+		t.Fatal(err)
+	}
+
+	rtDef, err := cliDef.Custody().LoadRefreshToken()
+	if err != nil || rtDef != "rt_default_secret" {
+		t.Fatalf("default refresh token = (%q, %v)", rtDef, err)
+	}
+	rtWork, err := cliWork.Custody().LoadRefreshToken()
+	if err != nil || rtWork != "rt_work_secret" {
+		t.Fatalf("work refresh token = (%q, %v)", rtWork, err)
+	}
+
+	// Clearing work profile credential must NOT affect default profile credential.
+	if err := cliWork.Custody().ClearAll(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliWork.Custody().LoadRefreshToken(); !errors.Is(err, syncclient.ErrKeychainItemNotFound) {
+		t.Fatalf("expected work token cleared, got %v", err)
+	}
+	if rtDef2, err := cliDef.Custody().LoadRefreshToken(); err != nil || rtDef2 != "rt_default_secret" {
+		t.Fatalf("default refresh token was contaminated: (%q, %v)", rtDef2, err)
+	}
+
+	// Verify sync_state.profile_id isolation.
+	var pidWork string
+	if err := stWork.WithReadTx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRow(`SELECT profile_id FROM sync_state`).Scan(&pidWork)
+	}); err != nil || pidWork != "prf_work" {
+		t.Fatalf("work sync_state.profile_id = %q, err=%v", pidWork, err)
+	}
+}
+
+func TestOverrideConflictFieldsConvergesAndValidates(t *testing.T) {
+	ctx := context.Background()
+	srv := startRealSyncServer(t)
+	clk := newStepClock(time.Date(2026, 12, 4, 14, 0, 0, 0, time.UTC))
+
+	stA, err := store.OpenStore(filepath.Join(t.TempDir(), "ovr_a.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stA.Close() }()
+	stB, err := store.OpenStore(filepath.Join(t.TempDir(), "ovr_b.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stB.Close() }()
+
+	cliA, err := syncclient.New(stA, syncclient.Config{
+		ServerURL: srv.URL, Keychain: syncclient.NewMemoryKeychain(), Clock: clk.Now,
+		KDFMemoryKiB: testKDFMemKiB, KDFTime: testKDFTime, KDFParallelism: testKDFParallelism,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cliB, err := syncclient.New(stB, syncclient.Config{
+		ServerURL: srv.URL, Keychain: syncclient.NewMemoryKeychain(), Clock: clk.Now,
+		KDFMemoryKiB: testKDFMemKiB, KDFTime: testKDFTime, KDFParallelism: testKDFParallelism,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliA.RegisterAndLogin(ctx, "ovr@yunshu.app", "StrongPass#2026!", "A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliB.Login(ctx, "ovr@yunshu.app", "StrongPass#2026!", "B"); err != nil {
+		t.Fatal(err)
+	}
+
+	appA := app.New(stA, app.WithClock(clk.Now))
+	appB := app.New(stB, app.WithClock(clk.Now))
+
+	created, err := appA.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "ovr-base-1",
+		AmountMinor:    1000,
+		Currency:       "CNY",
+		MerchantName:   strPtr("BaseCoffee"),
+		Note:           strPtr("base note"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliA.PushPull(ctx); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliB.PushPull(ctx); err != nil {
+		t.Fatal(err)
+	}
+
+	// Concurrent edits on same note field (B later -> LWW picks B's note).
+	clk.Set(clk.Now().Add(10 * time.Second))
+	if _, err := appA.EditEntry(ctx, created.EntryID, app.WriteRequest{
+		IdempotencyKey:   "ovr-edit-a",
+		ExpectedRevision: 1,
+		Note:             strPtr("A-preferred-note"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	clk.Set(clk.Now().Add(20 * time.Second))
+	if _, err := appB.EditEntry(ctx, created.EntryID, app.WriteRequest{
+		IdempotencyKey:   "ovr-edit-b",
+		ExpectedRevision: 1,
+		Note:             strPtr("B-winning-note"),
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliB.PushPull(ctx); err != nil {
+		t.Fatal(err)
+	}
+	resA, err := cliA.PushPull(ctx)
+	if err != nil || len(resA.Conflicts) != 1 {
+		t.Fatalf("PushPull A conflict = (%+v, %v)", resA, err)
+	}
+	confID := resA.Conflicts[0].ConflictID
+
+	// Validation errors.
+	if _, err := cliA.OverrideConflictFields(ctx, "conf_missing", []syncclient.ConflictFieldChoice{{Field: "note", Side: "local"}}); app.ErrorCode(err) != app.CodeNotFound {
+		t.Fatalf("expected CodeNotFound, got %v", err)
+	}
+	if _, err := cliA.OverrideConflictFields(ctx, confID, []syncclient.ConflictFieldChoice{{Field: "note", Side: "bogus"}}); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for invalid side, got %v", err)
+	}
+	if _, err := cliA.OverrideConflictFields(ctx, confID, []syncclient.ConflictFieldChoice{{Field: "entry_id", Side: "local"}}); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for immutable field, got %v", err)
+	}
+
+	// Override note back to local ("A-preferred-note").
+	ovrRes, err := cliA.OverrideConflictFields(ctx, confID, []syncclient.ConflictFieldChoice{{Field: "note", Side: "local"}})
+	if err != nil || ovrRes.Status != "overridden" || ovrRes.AuditID == "" {
+		t.Fatalf("OverrideConflictFields = (%+v, %v)", ovrRes, err)
+	}
+
+	// Push A -> Pull B so B converges to overridden value and entry still exists.
+	if _, err := cliA.PushPull(ctx); err != nil {
+		t.Fatalf("PushPull A after override: %v", err)
+	}
+	if _, err := cliB.PushPull(ctx); err != nil {
+		t.Fatalf("PushPull B after override: %v", err)
+	}
+	entryB, err := appB.GetEntry(ctx, created.EntryID)
+	if err != nil || entryB.Note == nil || *entryB.Note != "A-preferred-note" {
+		t.Fatalf("entry on B after override = (%+v, %v)", entryB, err)
+	}
+}
+
+func TestHubDeviceAndSessionManagement(t *testing.T) {
+	ctx := context.Background()
+	clk := newStepClock(time.Date(2026, 12, 4, 15, 0, 0, 0, time.UTC))
+
+	type devState struct {
+		ID       string
+		Name     string
+		Platform string
+		Status   string
+	}
+	type sessState struct {
+		ID       string
+		DeviceID string
+		Status   string
+	}
+	var mu sync.Mutex
+	devices := []devState{
+		{ID: "dev_a", Name: "Mac-A", Platform: "macos", Status: "active"},
+		{ID: "dev_b", Name: "Mac-B", Platform: "windows", Status: "active"},
+	}
+	sessions := []sessState{
+		{ID: "ses_a", DeviceID: "dev_a", Status: "active"},
+		{ID: "ses_b", DeviceID: "dev_b", Status: "active"},
+	}
+
+	hubSrv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		mu.Lock()
+		defer mu.Unlock()
+		switch {
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/devices":
+			out := make([]map[string]any, 0, len(devices))
+			for _, d := range devices {
+				out = append(out, map[string]any{
+					"device_id":       d.ID,
+					"device_name":     d.Name,
+					"device_platform": d.Platform,
+					"status":          d.Status,
+					"created_at":      "2026-12-04T15:00:00Z",
+					"last_seen_at":    "2026-12-04T15:01:00Z",
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"devices": out})
+		case r.Method == http.MethodPost && strings.HasPrefix(r.URL.Path, "/v1/devices/") && strings.HasSuffix(r.URL.Path, "/revoke"):
+			id := strings.TrimSuffix(strings.TrimPrefix(r.URL.Path, "/v1/devices/"), "/revoke")
+			found := false
+			for i := range devices {
+				if devices[i].ID == id {
+					devices[i].Status = "revoked"
+					found = true
+				}
+			}
+			if !found {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":"YUNSHU_NOT_FOUND","message":"device not found"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		case r.Method == http.MethodGet && r.URL.Path == "/v1/auth/sessions":
+			out := make([]map[string]any, 0, len(sessions))
+			for _, s := range sessions {
+				out = append(out, map[string]any{
+					"session_id":         s.ID,
+					"device_id":          s.DeviceID,
+					"status":             s.Status,
+					"created_at":         "2026-12-04T15:00:00Z",
+					"access_expires_at":  "2026-12-04T15:15:00Z",
+					"refresh_expires_at": "2027-01-03T15:00:00Z",
+				})
+			}
+			_ = json.NewEncoder(w).Encode(map[string]any{"sessions": out})
+		case r.Method == http.MethodPost && r.URL.Path == "/v1/auth/sessions/revoke":
+			var req struct {
+				SessionID string `json:"session_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&req)
+			found := false
+			for i := range sessions {
+				if sessions[i].ID == req.SessionID {
+					sessions[i].Status = "revoked"
+					found = true
+				}
+			}
+			if !found {
+				w.WriteHeader(http.StatusNotFound)
+				_, _ = w.Write([]byte(`{"error":{"code":"YUNSHU_NOT_FOUND","message":"session not found"}}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"ok":true}`))
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer hubSrv.Close()
+
+	stA, err := store.OpenStore(":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = stA.Close() }()
+
+	cliA, err := syncclient.New(stA, syncclient.Config{
+		ServerURL: hubSrv.URL, Keychain: syncclient.NewMemoryKeychain(), Clock: clk.Now,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := cliA.Custody().StoreSession("usr_1", "dev_a", "yat_a", clk.Now().Add(time.Hour), "yrt_a"); err != nil {
+		t.Fatal(err)
+	}
+
+	devs, err := cliA.ListDevices(ctx)
+	if err != nil || len(devs) != 2 || devs[0].Platform != "macos" || devs[1].Platform != "windows" {
+		t.Fatalf("ListDevices = (%+v, %v), want 2 with mapped platforms", devs, err)
+	}
+	sessList, err := cliA.ListSessions(ctx)
+	if err != nil || len(sessList) != 2 || sessList[0].ExpiresAt == "" {
+		t.Fatalf("ListSessions = (%+v, %v), want 2 with ExpiresAt", sessList, err)
+	}
+	if err := cliA.RevokeSession(ctx, "ses_b"); err != nil {
+		t.Fatalf("RevokeSession B: %v", err)
+	}
+	if err := cliA.RevokeDevice(ctx, "dev_b"); err != nil {
+		t.Fatalf("RevokeDevice B: %v", err)
+	}
+	devsAfter, err := cliA.ListDevices(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range devsAfter {
+		if d.DeviceID == "dev_b" && d.Status != "revoked" {
+			t.Fatalf("expected device B revoked, got %+v", d)
+		}
+	}
+	sessAfter, err := cliA.ListSessions(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, s := range sessAfter {
+		if s.SessionID == "ses_b" && s.Status != "revoked" {
+			t.Fatalf("expected session B revoked, got %+v", s)
+		}
+	}
+	if err := cliA.RevokeDevice(ctx, "../bad"); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for bad device_id, got %v", err)
+	}
+	if err := cliA.RevokeSession(ctx, "   "); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for blank session_id, got %v", err)
+	}
+}
+
+func intPtr(v int) *int { return &v }
+
+func TestNaturalKeyConcurrentConvergenceAppearanceMemoAndBudget(t *testing.T) {
+	ctx := context.Background()
+
+	newPair := func(t *testing.T, email string) (*store.Store, *store.Store, *syncclient.Client, *syncclient.Client, *stepClock, *stepClock) {
+		t.Helper()
+		srv := startRealSyncServer(t)
+		clkA := newStepClock(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
+		clkB := newStepClock(time.Date(2026, 12, 4, 10, 0, 0, 0, time.UTC))
+
+		stA, err := store.OpenStore(filepath.Join(t.TempDir(), "nat_a.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stA.Close() })
+		stB, err := store.OpenStore(filepath.Join(t.TempDir(), "nat_b.db"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = stB.Close() })
+
+		cliA, err := syncclient.New(stA, syncclient.Config{
+			ServerURL: srv.URL, DeviceName: "A", Keychain: syncclient.NewMemoryKeychain(), Clock: clkA.Now,
+			KDFMemoryKiB: testKDFMemKiB, KDFTime: testKDFTime, KDFParallelism: testKDFParallelism,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		cliB, err := syncclient.New(stB, syncclient.Config{
+			ServerURL: srv.URL, DeviceName: "B", Keychain: syncclient.NewMemoryKeychain(), Clock: clkB.Now,
+			KDFMemoryKiB: testKDFMemKiB, KDFTime: testKDFTime, KDFParallelism: testKDFParallelism,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.RegisterAndLogin(ctx, email, "StrongPass#2026!", "A"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.Login(ctx, email, "StrongPass#2026!", "B"); err != nil {
+			t.Fatal(err)
+		}
+		return stA, stB, cliA, cliB, clkA, clkB
+	}
+
+	t.Run("entity_appearance_A_newer_then_B_newer", func(t *testing.T) {
+		stA, stB, cliA, cliB, clkA, clkB := newPair(t, "nat-apr@yunshu.app")
+		appA := app.New(stA, app.WithClock(clkA.Now))
+		appB := app.New(stB, app.WithClock(clkB.Now))
+
+		// Case 1: B older (t=10:00:01), A newer (t=10:00:02); A pushes first -> B pushes/pulls -> A pushes/pulls.
+		clkB.Set(time.Date(2026, 12, 4, 10, 0, 1, 0, time.UTC))
+		aprB1, err := appB.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+			EntityType: "account", EntityID: "acct_nat_1", IconMode: "preset", IconValue: "bank:icbc", CardStyle: "classic",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		clkA.Set(time.Date(2026, 12, 4, 10, 0, 2, 0, time.UTC))
+		aprA1, err := appA.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+			EntityType: "account", EntityID: "acct_nat_1", IconMode: "preset", IconValue: "bank:cmb", CardStyle: "obsidian",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatalf("A.PushPull #1: %v", err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatalf("B.PushPull #1: %v", err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatalf("A.PushPull #2: %v", err)
+		}
+
+		gotA, err := appA.GetEntityAppearance(ctx, "account", "acct_nat_1")
+		if err != nil || gotA == nil {
+			t.Fatalf("appA.GetEntityAppearance: (%+v, %v)", gotA, err)
+		}
+		gotB, err := appB.GetEntityAppearance(ctx, "account", "acct_nat_1")
+		if err != nil || gotB == nil {
+			t.Fatalf("appB.GetEntityAppearance: (%+v, %v)", gotB, err)
+		}
+		if gotA.IconValue != "bank:cmb" || gotB.IconValue != "bank:cmb" ||
+			gotA.AppearanceID != aprA1.AppearanceID || gotB.AppearanceID != aprA1.AppearanceID {
+			t.Fatalf("split-brain on appearance (A newer): A=%+v B=%+v (want %s bank:cmb, B was %s)", gotA, gotB, aprA1.AppearanceID, aprB1.AppearanceID)
+		}
+
+		// Subsequent edit on B reuses winning PK apr_A and converges cleanly to A.
+		time.Sleep(2 * time.Millisecond)
+		clkB.Set(time.Date(2026, 12, 4, 10, 0, 3, 0, time.UTC))
+		if _, err := appB.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+			EntityType: "account", EntityID: "acct_nat_1", IconMode: "preset", IconValue: "bank:boc", CardStyle: "emerald",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatalf("B.PushPull followup: %v", err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatalf("A.PushPull followup: %v", err)
+		}
+		gotA2, _ := appA.GetEntityAppearance(ctx, "account", "acct_nat_1")
+		gotB2, _ := appB.GetEntityAppearance(ctx, "account", "acct_nat_1")
+		if gotA2 == nil || gotB2 == nil || gotA2.IconValue != "bank:boc" || gotB2.IconValue != "bank:boc" || gotA2.AppearanceID != gotB2.AppearanceID {
+			t.Fatalf("followup edit did not converge: A=%+v B=%+v", gotA2, gotB2)
+		}
+
+		// Case 2 (reverse ordering): A older (t=10:01:01), B newer (t=10:01:02), A pushes first -> B pushes/pulls -> A pulls.
+		clkA.Set(time.Date(2026, 12, 4, 10, 1, 1, 0, time.UTC))
+		if _, err := appA.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+			EntityType: "account", EntityID: "acct_nat_2", IconMode: "preset", IconValue: "bank:cmb",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		clkB.Set(time.Date(2026, 12, 4, 10, 1, 2, 0, time.UTC))
+		aprB2, err := appB.UpsertEntityAppearance(ctx, app.EntityAppearanceUpsertRequest{
+			EntityType: "account", EntityID: "acct_nat_2", IconMode: "preset", IconValue: "bank:icbc",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.Pull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		revA, _ := appA.GetEntityAppearance(ctx, "account", "acct_nat_2")
+		revB, _ := appB.GetEntityAppearance(ctx, "account", "acct_nat_2")
+		if revA == nil || revB == nil || revA.IconValue != "bank:icbc" || revB.IconValue != "bank:icbc" ||
+			revA.AppearanceID != aprB2.AppearanceID || revB.AppearanceID != aprB2.AppearanceID {
+			t.Fatalf("reverse ordering failed (B newer): A=%+v B=%+v", revA, revB)
+		}
+	})
+
+	t.Run("entity_memo_A_newer_then_B_newer", func(t *testing.T) {
+		stA, stB, cliA, cliB, clkA, clkB := newPair(t, "nat-memo@yunshu.app")
+		appA := app.New(stA, app.WithClock(clkA.Now))
+		appB := app.New(stB, app.WithClock(clkB.Now))
+
+		// Case 1: B older (t=10:00:01), A newer (t=10:00:02)
+		clkB.Set(time.Date(2026, 12, 4, 10, 0, 1, 0, time.UTC))
+		if _, err := appB.UpsertEntityMemo(ctx, app.EntityMemoUpsertRequest{
+			EntityType: "account", EntityID: "acct_memo_1", Tags: []string{"old"}, MemoMarkdown: "B-old-memo",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		clkA.Set(time.Date(2026, 12, 4, 10, 0, 2, 0, time.UTC))
+		memA1, err := appA.UpsertEntityMemo(ctx, app.EntityMemoUpsertRequest{
+			EntityType: "account", EntityID: "acct_memo_1", Tags: []string{"new"}, MemoMarkdown: "A-new-memo",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		gotA, err := appA.GetEntityMemo(ctx, "account", "acct_memo_1")
+		if err != nil || gotA == nil {
+			t.Fatalf("appA.GetEntityMemo: (%+v, %v)", gotA, err)
+		}
+		gotB, err := appB.GetEntityMemo(ctx, "account", "acct_memo_1")
+		if err != nil || gotB == nil {
+			t.Fatalf("appB.GetEntityMemo: (%+v, %v)", gotB, err)
+		}
+		if gotA.MemoMarkdown != "A-new-memo" || gotB.MemoMarkdown != "A-new-memo" ||
+			gotA.MemoID != memA1.MemoID || gotB.MemoID != memA1.MemoID {
+			t.Fatalf("split-brain on memo (A newer): A=%+v B=%+v", gotA, gotB)
+		}
+
+		// Case 2 (reverse ordering): A older (t=10:01:01), B newer (t=10:01:02)
+		clkA.Set(time.Date(2026, 12, 4, 10, 1, 1, 0, time.UTC))
+		if _, err := appA.UpsertEntityMemo(ctx, app.EntityMemoUpsertRequest{
+			EntityType: "account", EntityID: "acct_memo_2", MemoMarkdown: "A-old-memo",
+		}); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(2 * time.Millisecond)
+		clkB.Set(time.Date(2026, 12, 4, 10, 1, 2, 0, time.UTC))
+		memB2, err := appB.UpsertEntityMemo(ctx, app.EntityMemoUpsertRequest{
+			EntityType: "account", EntityID: "acct_memo_2", MemoMarkdown: "B-new-memo",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.Pull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		revA, _ := appA.GetEntityMemo(ctx, "account", "acct_memo_2")
+		revB, _ := appB.GetEntityMemo(ctx, "account", "acct_memo_2")
+		if revA == nil || revB == nil || revA.MemoMarkdown != "B-new-memo" || revB.MemoMarkdown != "B-new-memo" ||
+			revA.MemoID != memB2.MemoID || revB.MemoID != memB2.MemoID {
+			t.Fatalf("reverse ordering failed on memo (B newer): A=%+v B=%+v", revA, revB)
+		}
+	})
+
+	t.Run("budget_A_newer_then_B_newer", func(t *testing.T) {
+		stA, stB, cliA, cliB, clkA, clkB := newPair(t, "nat-bdg@yunshu.app")
+		appA := app.New(stA, app.WithClock(clkA.Now))
+		appB := app.New(stB, app.WithClock(clkB.Now))
+
+		// Case 1: B older (t=10:00:01), A newer (t=10:00:02) on overall 2026-12 budget
+		clkB.Set(time.Date(2026, 12, 4, 10, 0, 1, 0, time.UTC))
+		if _, err := appB.UpsertBudget(ctx, app.BudgetUpsertRequest{
+			Scope: "overall", Month: "2026-12", LimitMinor: 100000, WarnPct: 70,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		clkA.Set(time.Date(2026, 12, 4, 10, 0, 2, 0, time.UTC))
+		bdgA1, err := appA.UpsertBudget(ctx, app.BudgetUpsertRequest{
+			Scope: "overall", Month: "2026-12", LimitMinor: 250000, WarnPct: 85,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+
+		listA, err := appA.ListBudgets(ctx)
+		if err != nil || len(listA) != 1 {
+			t.Fatalf("listA = (%+v, %v)", listA, err)
+		}
+		listB, err := appB.ListBudgets(ctx)
+		if err != nil || len(listB) != 1 {
+			t.Fatalf("listB = (%+v, %v)", listB, err)
+		}
+		if listA[0].LimitMinor != 250000 || listB[0].LimitMinor != 250000 ||
+			listA[0].BudgetID != bdgA1.BudgetID || listB[0].BudgetID != bdgA1.BudgetID {
+			t.Fatalf("split-brain on budget (A newer): A=%+v B=%+v", listA[0], listB[0])
+		}
+
+		// Case 2 (reverse ordering): A older (t=10:01:01), B newer (t=10:01:02) on overall 2026-11 budget
+		clkA.Set(time.Date(2026, 12, 4, 10, 1, 1, 0, time.UTC))
+		if _, err := appA.UpsertBudget(ctx, app.BudgetUpsertRequest{
+			Scope: "overall", Month: "2026-11", LimitMinor: 120000, WarnPct: 75,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		clkB.Set(time.Date(2026, 12, 4, 10, 1, 2, 0, time.UTC))
+		bdgB2, err := appB.UpsertBudget(ctx, app.BudgetUpsertRequest{
+			Scope: "overall", Month: "2026-11", LimitMinor: 320000, WarnPct: 90,
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliB.PushPull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := cliA.Pull(ctx); err != nil {
+			t.Fatal(err)
+		}
+		listA2, _ := appA.ListBudgets(ctx)
+		listB2, _ := appB.ListBudgets(ctx)
+		findMonth := func(items []app.BudgetItem, month string) *app.BudgetItem {
+			for i := range items {
+				if items[i].Month == month {
+					return &items[i]
+				}
+			}
+			return nil
+		}
+		bA := findMonth(listA2, "2026-11")
+		bB := findMonth(listB2, "2026-11")
+		if bA == nil || bB == nil || bA.LimitMinor != 320000 || bB.LimitMinor != 320000 ||
+			bA.BudgetID != bdgB2.BudgetID || bB.BudgetID != bdgB2.BudgetID {
+			t.Fatalf("reverse ordering failed on budget (B newer): A=%+v B=%+v", bA, bB)
+		}
+	})
 }

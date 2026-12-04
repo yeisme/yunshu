@@ -325,3 +325,34 @@ type WriteResult struct {
 3. **同步服务端部署** — 需要一个常驻进程。缓解：先用 s101 上的 systemd 跑，单文件 SQLite 无外部依赖。
 
 **会翻车的地方**：如果一开始就想「多用户 + 家庭共享 + 实时协同」，这个设计要推倒重来。**现在不做，是为了不在权限模型上返工。**
+
+---
+
+## 9. v1.3 扩展增量（Batch 1 实体 · 混合版本水合 · 多账本隔离 · 设备会话管理）
+
+### 9.1 Batch 1 同步实体范围（10 类新增，共 16 类）
+在既有 6 类实体（`ledger_entry`、`subscription`、`goal`、`account`、`venture`、`category`）基础上，Batch 1 新增以下 10 类实体的快照抽取、`changelog` 记录、类型化回放与字段级 LWW 合并：
+1. `classification_rule`（受 `category` 外键拓扑约束）
+2. `budget`（`category_budgets`，`scope = 'category'` 时受 `category` 拓扑约束，并按 `(scope, category_id, month)` 幂等收敛）
+3. `planning_task`（`planning_tasks`）
+4. `planning_subtask`（`planning_subtasks`，受 `planning_task` 外键拓扑约束）
+5. `fx_default_rate`（`fx_default_rates`）
+6. `fx_rate_snapshot`（`fx_rate_snapshot`，只追加不更新，远程回放时重算 `rate_timestamp_epoch_ms` 并关联本地审计事件）
+7. `entity_appearance`（`entity_appearance`，由 `store.UpsertEntityAppearance` 按 `create`/`update` 写入 `changelog`；回放时按自然键 `(entity_type, entity_id)` 收敛，避免并发创建触发 `UNIQUE` 冲突）
+8. `account_balance_snapshot`（`account_balance_snapshot`，只追加不更新，由 `store.InsertBalanceSnapshotTx` / `RecordBalanceSnapshot` 写入带 `audit_events` 的 `changelog`，受 `account` 拓扑约束）
+9. `recurring_cashflow`（`recurring_cashflow`，由 `store.UpsertRecurringCashflowTx` 按 `create`/`update` 写入带 `audit_events` 的 `changelog`）
+10. `entity_memo`（`entity_memo`，由 `store.UpsertEntityMemo` 写入 `changelog`，**严禁**将 `attachment_blob` 二进制载荷写入 `changelog`；回放时按自然键 `(entity_type, entity_id)` 收敛）
+
+### 9.2 混合版本滞后水合（`sync_entity_state.hydrated_at`）
+- `sync_entity_state` 增加 `hydrated_at TEXT`（`ensureSyncSchemaTx` 幂等迁移）。
+- 已知实体且外键依赖满足时，写入业务表并记录 `hydrated_at`；若遇到未知的未来实体类型或父实体尚未到达（例如 `planning_subtask` 早于 `planning_task`、`budget`/`classification_rule` 早于 `category`、`account_balance_snapshot` 早于 `account`），保留 `base_snapshot_json` 并将 `hydrated_at` 置为 `NULL`。
+- `Client.RehydrateDeferredEntities` 在 `syncclient.New` 与每次 `Pull` 结束时按拓扑序（`category` → `account` → `planning_task` → `planning_subtask` → 其他）自动重放 `hydrated_at IS NULL` 记录并补盖 `hydrated_at`。
+
+### 9.3 多账本（Profile）Keychain 与同步状态隔离
+- `syncclient.Config.ProfileID` 默认 `"default"`；`sync_state.profile_id` 与所有读写查询均按 `profile_id = ?` 隔离。
+- `TokenCustody` 按 `profile_id` 隔离 Keychain 账号键：非默认账本使用 `<profileID>:<userID>:<deviceID>`；默认账本保持 `<userID>:<deviceID>` 兼容读取历史凭据。
+- `desktop.Service.syncClient` 根据当前激活账本解析 `ProfileID`，账本或 store 切换时自动重建隔离的 `syncclient.Client`。
+
+### 9.4 冲突字段覆盖与 Hub 设备/会话管理
+- `Client.OverrideConflictFields(conflictID, choices)` 支持在 `recorded`/`accepted`（及后续调整）冲突上逐字段选择 `local` 或 `remote`，通过 `applyEntitySnapshotTx(..., recordSyncedChangelog=false)` 写回业务表后，额外写入一条未屏蔽的 `op='update'` 出站 `changelog` 与 `sync.conflict.override` 审计事件，并将冲突标记为 `overridden`（不可物理删除 `ledger_entries`）。
+- `Client.ListDevices` / `RevokeDevice` / `ListSessions` / `RevokeSession` 通过 `syncclient` 认证传输与 Keychain refresh 轮转对接 Hub `/v1/devices`、`/v1/devices/{id}/revoke`、`/v1/auth/sessions`、`/v1/auth/sessions/revoke`。

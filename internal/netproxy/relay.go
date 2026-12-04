@@ -44,12 +44,18 @@ func ValidateRelayRequest(req RelayRequest) (string, *url.URL, error) {
 		return "", nil, errors.New("relay URL must not embed credentials")
 	}
 
+	if u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
+		return "", nil, errors.New("relay URL must not include query parameters or fragments")
+	}
+
+	lowerRawPath := strings.ToLower(u.RawPath)
 	if strings.Contains(u.Path, "..") || strings.Contains(u.RawPath, "..") ||
 		strings.Contains(u.Path, "//") || strings.Contains(u.RawPath, "//") ||
-		strings.Contains(u.Path, "\\") || strings.Contains(u.RawPath, "\\") {
+		strings.Contains(u.Path, "\\") || strings.Contains(u.RawPath, "\\") ||
+		strings.Contains(lowerRawPath, "%2f") || strings.Contains(lowerRawPath, "%5c") || strings.Contains(lowerRawPath, "%2e") {
 		return "", nil, errors.New("relay URL path contains disallowed sequence")
 	}
-	if u.Path != "/v1/sync/state" && !strings.HasPrefix(u.Path, "/v1/auth/") {
+	if !isAllowedRelayRoute(method, u.Path, u.RawPath) {
 		return "", nil, fmt.Errorf("relay URL path %q is outside the allowlist", u.Path)
 	}
 
@@ -58,4 +64,47 @@ func ValidateRelayRequest(req RelayRequest) (string, *url.URL, error) {
 	}
 
 	return method, u, nil
+}
+
+func isAllowedRelayRoute(method, path, rawPath string) bool {
+	if path == "/v1/sync/state" || strings.HasPrefix(path, "/v1/auth/") {
+		return true
+	}
+	if method == http.MethodGet && path == "/v1/devices" {
+		return true
+	}
+	if method == http.MethodPost && isValidDeviceRevokePath(path, rawPath) {
+		return true
+	}
+	return false
+}
+
+func isValidDeviceRevokePath(path, rawPath string) bool {
+	rest, ok := strings.CutPrefix(path, "/v1/devices/")
+	if !ok {
+		return false
+	}
+	id, ok := strings.CutSuffix(rest, "/revoke")
+	if !ok || id == "" {
+		return false
+	}
+	if id == "." || id == ".." || strings.Contains(id, "..") ||
+		strings.ContainsAny(id, "/\\ \t\r\n") {
+		return false
+	}
+	if rawPath != "" {
+		rawRest, ok := strings.CutPrefix(rawPath, "/v1/devices/")
+		if !ok {
+			return false
+		}
+		rawID, ok := strings.CutSuffix(rawRest, "/revoke")
+		if !ok || rawID == "" || strings.ContainsAny(rawID, "/\\ \t\r\n") {
+			return false
+		}
+		lower := strings.ToLower(rawID)
+		if strings.Contains(lower, "%2f") || strings.Contains(lower, "%5c") || strings.Contains(lower, "%2e") {
+			return false
+		}
+	}
+	return true
 }

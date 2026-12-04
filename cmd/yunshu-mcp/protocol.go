@@ -195,9 +195,9 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 		return false, fmt.Sprintf("当前会话未授权图表渲染工具 %s (allow_render=false)", name)
 	}
 
-	// These reports contain whole-ledger data and cannot filter by account.
+	// These reports/tools contain whole-ledger data and cannot filter by account.
 	// Machine-scoped proxy settings also do not belong to a single ledger account.
-	if len(p.ResourceScope.AccountIDs) > 0 && (name == toolBudgetList || name == toolBudgetStatus || name == toolAnnualReview || strings.HasPrefix(name, "yunshu.proxy.")) {
+	if len(p.ResourceScope.AccountIDs) > 0 && isWholeLedgerOrMachineTool(name) {
 		return false, "此工具需要完整账本的访问权限"
 	}
 
@@ -210,6 +210,22 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 	}
 
 	return true, ""
+}
+
+func isWholeLedgerOrMachineTool(name string) bool {
+	switch name {
+	case toolBudgetList,
+		toolBudgetStatus,
+		toolAnnualReview,
+		toolBudgetSet,
+		toolBudgetCopy,
+		toolRulesList,
+		toolRulesCreate,
+		toolGoalsSimulate,
+		toolGoalsCoordinate:
+		return true
+	}
+	return strings.HasPrefix(name, "yunshu.proxy.")
 }
 
 // Server serves MCP JSON-RPC 2.0 requests over stdio backed by internal/app.
@@ -336,10 +352,21 @@ type initializeResult struct {
 }
 
 type serverCapabilities struct {
-	Tools *toolsCapability `json:"tools"`
+	Tools     *toolsCapability     `json:"tools"`
+	Resources *resourcesCapability `json:"resources,omitempty"`
+	Prompts   *promptsCapability   `json:"prompts,omitempty"`
 }
 
 type toolsCapability struct {
+	ListChanged bool `json:"listChanged"`
+}
+
+type resourcesCapability struct {
+	Subscribe   bool `json:"subscribe"`
+	ListChanged bool `json:"listChanged"`
+}
+
+type promptsCapability struct {
 	ListChanged bool `json:"listChanged"`
 }
 
@@ -496,6 +523,14 @@ func (s *Server) HandleRawMessage(ctx context.Context, raw []byte) *rpcResponse 
 		return s.handleToolsList(req)
 	case "tools/call":
 		return s.handleToolsCall(ctx, req)
+	case "resources/list":
+		return s.handleResourcesList(req)
+	case "resources/read":
+		return s.handleResourcesRead(ctx, req)
+	case "prompts/list":
+		return s.handlePromptsList(req)
+	case "prompts/get":
+		return s.handlePromptsGet(ctx, req)
 	default:
 		return &rpcResponse{
 			JSONRPC: "2.0",
@@ -532,7 +567,9 @@ func (s *Server) handleInitialize(req rpcRequest) *rpcResponse {
 		Result: initializeResult{
 			ProtocolVersion: version,
 			Capabilities: serverCapabilities{
-				Tools: &toolsCapability{ListChanged: false},
+				Tools:     &toolsCapability{ListChanged: false},
+				Resources: &resourcesCapability{Subscribe: false, ListChanged: false},
+				Prompts:   &promptsCapability{ListChanged: false},
 			},
 			ServerInfo: serverInfo{
 				Name:    serverName,

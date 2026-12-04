@@ -4,7 +4,7 @@
 
 ## 1. 通用协议
 
-MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-12。金额使用 amount_minor: integer 与 currency: string，时间使用 RFC 3339，业务时区必须为 Asia/Shanghai 或带明确 offset。
+MCP 支持 initialize、tools/list、tools/call、resources/list、resources/read、prompts/list、prompts/get。输入 schema 为 Draft 2020-12。金额使用 amount_minor: integer 与 currency: string，时间使用 RFC 3339，业务时区必须为 Asia/Shanghai 或带明确 offset。
 
 成功响应必须是 CONTRACT.md 的顶层 Envelope<T>，包含 request_id、state、data、as_of、timezone、data_scope、coverage、formula、refs、warnings、error。写操作的 audit_id 放在 receipt data 中。失败响应使用同一 error.code、message、retryable 字段，不能把异常吞成空数组。
 
@@ -36,8 +36,10 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.anomalies.confirm_triage | triage_draft_id、confirmation_token、expected_revision | status、audit_receipt | C |
 | yunshu.amortization.preview | source_entry_id、method、start_date、end_date、currency | schedule、rounding_remainder、source_refs | R |
 | yunshu.amortization.draft_apply | preview_hash、source_entry_id、schedule、idempotency_key | draft_id、created_slices | D |
+| yunshu.amortization.confirm_apply | draft_id、confirmation_token、expected_revision、reason | draft_id、source_entry_id、applied_slices、receipt | C |
 | yunshu.investments.positions | as_of、account_ids、symbol、include_lots | positions、valuation_time、price_sources、stale_after | R，待定数据源 |
 | yunshu.investments.reconcile_draft | account_id、statement_ref、observed_positions、idempotency_key | differences、evidence、draft_id | D，待定数据源 |
+| yunshu.investments.confirm_reconcile | draft_id、confirmation_token、expected_revision、reason | draft_id、account_id、updated_asset_ids、valuation_ids、trade_execution_allowed、receipt | C，待定数据源 |
 | yunshu.reports.generate | report、period、format、include_sensitive | report_id、artifact_ref、coverage、warnings | R |
 | yunshu.audit.query | actor、action、from、to、resource_id、cursor、page_size | events、total、next_cursor | R，仅 owner |
 | yunshu.backup.list | object_dir、cursor、page_size | items、total | R |
@@ -49,10 +51,14 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.quick_capture.draft | text、idempotency_key、as_of、account_id | draft_id、status、tokens、entry、warnings、required_confirmation、receipt | D |
 | yunshu.reimbursement.list | status、currency、limit | items、total、in_transit_receivable_minor、currency | R |
 | yunshu.reimbursement.draft_settlement | claim_id、entry_id、settled_minor、idempotency_key、settled_on、fx_snapshot_id、expected_revision | settlement_draft_id、claim_balance_minor、claim_totals、required_confirmation、receipt | D |
+| yunshu.reimbursement.confirm_settlement | settlement_draft_id、confirmation_token、expected_revision、reason | settlement_draft_id、settlement_id、claim_id、status、revision、claim、receipt | C |
 | yunshu.fx.list | base_currency、quote_currency | items、total | R |
 | yunshu.fx.draft_snapshot | base_currency、quote_currency、rate_num、rate_den、rate_ref、rate_timestamp、stale_after_seconds、idempotency_key、reason | fx_draft_id、rounding_mode、required_confirmation、receipt | D |
+| yunshu.fx.confirm_snapshot | fx_draft_id、confirmation_token、expected_revision、reason | fx_draft_id、snapshot_id、snapshot、receipt | C |
 | yunshu.balance.snapshot | account_ids、include_sensitive | assets、liabilities、net_worth_series、net_worth_change、health、currency_exposure | R |
 | yunshu.goals.list | status、limit | items、total | R |
+| yunshu.goals.simulate | goal_id、pace_minor、annual_rate | goal_id、pace_minor、annual_rate、required_monthly_minor、projected_date、on_time、never、goal_name | R |
+| yunshu.goals.coordinate | income_minor、outflow_minor、debt_service_minor、emergency_fund_minor、allocation_ratio、annual_rate、goals | state、allocation、conflicts、loan_impact、feasibility、assumptions、goal_names | R |
 | yunshu.shock.preview | income_stop_months、one_off_minor、fixed_cost_pct、cut_categories | state、runway_months、depletion_date、monthly_gap_minor、liquid_minor、cuttable_list | R |
 | yunshu.attachments.list | entity_type、entity_id | items、total | R |
 | yunshu.archive.candidates | archive_dir | bundles、candidates、summary | R |
@@ -61,7 +67,11 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.render.chart | view、period、months、format、theme、width、out_path、include_image、account_ids | view、title、format、mime_type、theme、width、height、bytes、sha256、out_path、image_included、summary_metrics（PNG 时附带原生 MCP image content block） | R |
 | yunshu.budget.list | 无 | items、total（含停用预算，limit_minor 为人民币分） | R |
 | yunshu.budget.status | month（可选，YYYY-MM，默认本月） | month、overall、categories、exceeded_count、warning_count、days_in_month、days_elapsed、days_remaining、estimated_fx_count | R |
+| yunshu.budget.set | scope、category_id、month、limit_minor、warn_pct、idempotency_key | budget_id、scope、category_id、month、limit_minor、warn_pct、enabled、idempotent_replay | D |
+| yunshu.budget.copy | from_month、to_month、overwrite、idempotency_key | from_month、to_month、copied_count、skipped_count、items、idempotent_replay | D |
 | yunshu.annual.review | year（可选，1 至 9999 的整数，默认本年） | year、as_of、total_income_minor、total_expense_minor、net_savings_minor、savings_rate_bp、net_worth_minor、active_months、estimated_fx_count、monthly_series、top_categories、top_merchants、achieved_goals、ventures、markdown | R |
+| yunshu.rules.list | enabled_only、limit | items、total（matcher_value 与 category_name 标记为 untrusted_text） | R |
+| yunshu.rules.create | matcher_type、matcher_value、category_id、priority、enabled、created_by、reason、idempotency_key | rule_id、rule、receipt | D |
 | yunshu.tasks.list | subject_kind、subject_id、include_done、status | items、total | R |
 | yunshu.tasks.create | title、subject_kind、subject_id、notes、due_date、priority、starred、target_amount_minor | task_id、subject_kind、subject_id、title、notes、due_date、priority、starred、done、target_amount_minor、status、subtasks | D |
 | yunshu.tasks.update | task_id、title、notes、due_date、clear_due_date、priority、starred、done、target_amount_minor、clear_target、subject_kind、subject_id | task_id、subject_kind、subject_id、title、notes、due_date、priority、starred、done、target_amount_minor、status、subtasks | D |
@@ -77,7 +87,20 @@ MCP 支持 initialize、tools/list、tools/call。输入 schema 为 Draft 2020-1
 | yunshu.proxy.settings | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub | enabled、active_profile_id、bypass_private_lan、bypass_hosts、proxy_for_lan_hub、profiles | D |
 | yunshu.proxy.test | profile_id、type、host、port、username、password、target_url、for_lan_hub | ok、route_decision、target_host、proxy_summary、status_code、latency_ms、error | D |
 
-预算与年鉴按 Asia/Shanghai 取当前月或年，读取完整账本。限定账户的会话不能调用这三个工具。MCP 将自定义分类、商户、目标、事业名称以及含目标名称的 Markdown 标记为 untrusted_text。allow_sensitive=false 时商户名统一显示为 [redacted]，仍保留各排名的金额和笔数。
+预算、规则与目标试算/统筹按 Asia/Shanghai 取当前月、年或账本状态，读取完整账本。限定账户的会话（`AccountIDs` 非空）不能调用 `yunshu.budget.*`、`yunshu.annual.review`、`yunshu.rules.*`、`yunshu.goals.simulate`、`yunshu.goals.coordinate` 及 `yunshu.proxy.*`。MCP 将自定义分类、商户、规则匹配词、目标、事业名称以及含目标名称的 Markdown 标记为 untrusted_text。allow_sensitive=false 时商户名统一显示为 [redacted]，仍保留各排名的金额和笔数。
+
+### 3.1 MCP Resources 与 Prompts
+
+`initialize` 能力声明包含 `resources`（`subscribe: false, listChanged: false`）与 `prompts`（`listChanged: false`），并支持只读资源与工作流提示模板：
+
+| 类型 | 标识 / 名称 | 参数 / 约束 | 说明 |
+|---|---|---|---|
+| Resource | `yunshu://today` | 遵循 `ResourceScope`、`AllowSensitive` 与 `untrusted_text` | 当日（`Asia/Shanghai`）账目与待确认统计摘要 |
+| Resource | `yunshu://budgets/current` | 仅限完整账本会话（`AccountIDs` 非空拒绝）；`category_name` 为 `untrusted_text` | 当月全账本预算执行进度 |
+| Resource | `yunshu://pending-confirmations` | 遵循 `ResourceScope` 与 `AllowSensitive` | 待人工确认的记账草稿与各工作流待确认草稿 |
+| Prompt | `monthly-review` | `month`（可选 `YYYY-MM`） | 引导月度复盘只读取数与覆盖缺口核验 |
+| Prompt | `reimbursement-settlement` | `claim_id`（可选） | 引导报销结清 D→C 人工确认闭环 |
+| Prompt | `budget-triage` | `month`（可选 `YYYY-MM`） | 引导预算超支排查与规则/限额调整 |
 
 规划任务与子任务（`yunshu.tasks.*`）将任务标题 `title`、备注 `notes` 及子任务标题 `subtasks[].title` 标记为 `untrusted_text`。本机网络代理工具（`yunshu.proxy.*`）读写本机 `sync_proxy.json`（0600 权限，非账本 SQLite），限定账户会话（`AccountIDs` 非空）禁止调用；所有响应仅返回 `has_password` 布尔值，绝不返回明文密码，错误信息经 `SanitizeError` 脱敏，并将代理 `name`、`host`、`username` 与 `bypass_hosts` 标记为 `untrusted_text`。`yunshu.proxy.test` 因发起出站探测而固定为 `D` 级并禁用 HTTP 重定向（防 SSRF），只读 `R` 令牌不可触发出站请求。
 
@@ -117,6 +140,7 @@ ledger.reverse、订阅变更和异常处置不能物理删除或覆盖历史。
 - backups list (alias) | verify (alias) | restore (alias)
 - conflicts list、accept <conflict-id> --confirm <token> --expected-revision <revision>
 - serve [--addr 0.0.0.0:8787] [--hub-dir <dir>] [--json]
+- sync status|push-pull|pair --uri <yunshu-sync://v1...>
 - today
 - version
 

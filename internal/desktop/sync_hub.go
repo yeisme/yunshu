@@ -103,6 +103,13 @@ func (s *Service) SyncHubPairingURI() (synchub.PairingInfo, error) {
 	return synchub.PairingInfo{Running: st.Running, URI: uri, Payload: payload}, nil
 }
 
+// PairingQRCode represents a pure-Go offline QR matrix for a validated yunshu-sync://v1 pairing URI.
+type PairingQRCode struct {
+	URI     string   `json:"uri"`
+	Size    int      `json:"size"`
+	Modules [][]bool `json:"modules"`
+}
+
 // ParseSyncPairingURI validates a scanned or pasted hub pairing URI.
 func (s *Service) ParseSyncPairingURI(raw string) (synchub.PairingPayload, error) {
 	payload, err := synchub.DecodePairingURI(raw)
@@ -110,6 +117,31 @@ func (s *Service) ParseSyncPairingURI(raw string) (synchub.PairingPayload, error
 		return synchub.PairingPayload{}, app.NewError(app.CodeInvalidArgument, false, err.Error())
 	}
 	return payload, nil
+}
+
+// SyncHubPairingQR validates uri as a yunshu-sync://v1 pairing URI and encodes it
+// offline as a standard QR module matrix without external dependencies or network calls.
+func (s *Service) SyncHubPairingQR(uri string) (PairingQRCode, error) {
+	trimmed := strings.TrimSpace(uri)
+	if trimmed == "" {
+		return PairingQRCode{}, app.NewError(app.CodeInvalidArgument, false, "pairing URI must not be empty")
+	}
+	lower := strings.ToLower(trimmed)
+	if strings.HasPrefix(lower, "tg://") || strings.HasPrefix(lower, "yunshu-proxy://") {
+		return PairingQRCode{}, app.NewError(app.CodeInvalidArgument, false, "proxy URI schemes are not permitted for sync pairing QR")
+	}
+	if _, err := synchub.DecodePairingURI(trimmed); err != nil {
+		return PairingQRCode{}, app.NewError(app.CodeInvalidArgument, false, err.Error())
+	}
+	modules, err := encodeQRByteMatrix([]byte(trimmed))
+	if err != nil {
+		return PairingQRCode{}, app.NewError(app.CodeInvalidArgument, false, err.Error())
+	}
+	return PairingQRCode{
+		URI:     trimmed,
+		Size:    len(modules),
+		Modules: modules,
+	}, nil
 }
 
 // TestSyncHubConnection reports the result of probing the hub's health endpoint.

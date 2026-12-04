@@ -231,6 +231,19 @@ describe("timeline-events cross-module aggregation & bucketing", () => {
 
     const emptyBuckets = bucketTimelineNodes([], asOf);
     expect(emptyBuckets).toEqual([]);
+
+    const mixedPendingNodes = buildTimelineNodes({
+      pendingQueue: {
+        count: 2,
+        amount_minor: null,
+        cleared: false,
+        items: [],
+      },
+      asOfYmd: asOf,
+    });
+    const pendingNode = mixedPendingNodes.find((n) => n.subjectId === "pending-ledger");
+    expect(pendingNode?.amountMinor).toBe(null);
+    expect(pendingNode?.statusLabel).toBe("2 笔待确认");
   });
 
   test("keeps achieved goals with open tasks visible and handles undated/malformed dates cleanly", () => {

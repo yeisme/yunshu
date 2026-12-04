@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"errors"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -37,7 +38,7 @@ func TestStoreLifecycleIsolatesDemoAndUsesInjectedClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Backup(\"\"): %v", err)
 	}
-	if first.Kind != "manual" || first.Bytes <= 0 || len(first.SHA256) != 64 || first.RowCounts["ledger_entries"] != 1 || first.SchemaVersion < 1 {
+	if first.Kind != "manual" || first.Bytes <= 0 || len(first.SHA256) != 64 || first.RowCounts["ledger_entries"] != 1 || first.DomainCounts["ledger_entries"] != 1 || first.SchemaVersion < 1 {
 		t.Fatalf("unexpected backup record: %+v", first)
 	}
 	second, err := svc.Backup(backupDir + string(filepath.Separator))
@@ -48,6 +49,9 @@ func TestStoreLifecycleIsolatesDemoAndUsesInjectedClock(t *testing.T) {
 	if err != nil || len(list) != 2 || list[0].File != second.File || list[1].File != first.File {
 		t.Fatalf("ListBackups after two backups = %+v, %v", list, err)
 	}
+	if !maps.Equal(list[1].DomainCounts, first.DomainCounts) {
+		t.Fatalf("ListBackups DomainCounts = %+v, want %+v", list[1].DomainCounts, first.DomainCounts)
+	}
 
 	checkedAt := testAsOf.Add(42 * time.Minute)
 	rt.setClock(checkedAt)
@@ -55,7 +59,7 @@ func TestStoreLifecycleIsolatesDemoAndUsesInjectedClock(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
-	if !ver.OK || ver.IntegrityCheck != "ok" || ver.ForeignKeyCheck != "ok" || ver.SHA256 != first.SHA256 || ver.SHA256Prefix != first.SHA256[:8] || ver.Simulated {
+	if !ver.OK || ver.IntegrityCheck != "ok" || ver.ForeignKeyCheck != "ok" || ver.SHA256 != first.SHA256 || ver.SHA256Prefix != first.SHA256[:8] || ver.Simulated || !maps.Equal(ver.DomainCounts, first.DomainCounts) {
 		t.Fatalf("unexpected Verify result: %+v", ver)
 	}
 	if ver.CheckedAt != checkedAt.Format(time.RFC3339) {

@@ -9,11 +9,11 @@ import {
   useSyncExternalStore,
   type ReactNode,
 } from "react";
-import { Sync, type ConflictRecord } from "@/mygo";
+import { Sync, type ConflictRecord, type OverrideConflictResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
+import { isPreview } from "@/lib/mygo-preview";
 import {
   CONFLICT_ACK_STORAGE_KEY,
-  countUnread,
   createConflictAckStore,
   type ConflictAcks,
   type ConflictAckStore,
@@ -48,6 +48,7 @@ export interface SyncConflictsValue {
   refresh: () => void;
   accept: (ids: readonly string[]) => void;
   markUnread: (id: string) => void;
+  overrideField: (conflictId: string, field: string, side: "local" | "remote") => Promise<OverrideConflictResult>;
   reviewOpen: boolean;
   openReview: () => void;
   closeReview: () => void;
@@ -71,7 +72,8 @@ function ackStore(): ConflictAckStore {
 
 /**
  * 同步冲突状态源：读 Go 绑定 Sync.Conflicts（逐字段 LWW 合并记录）与 Sync.Status（本机设备），
- * 定时巡检未读数，管理审阅抽屉开关；「接受现状」写本机 localStorage，不改账本。
+ * 定时巡检未读数，管理审阅抽屉开关；「接受现状」与「标为未读」通过 Sync.AcceptConflicts /
+ * Sync.ReopenConflicts 持久化到 SQLite（预览模式同步镜像到 localStorage），不改账本数据。
  */
 export function SyncConflictsProvider({ children }: { children: ReactNode }) {
   const { info, version } = useWorkspace();
@@ -91,8 +93,21 @@ export function SyncConflictsProvider({ children }: { children: ReactNode }) {
   const seqRef = useRef(0);
   const lastLoadRef = useRef(0);
   const seenRef = useRef<Set<string> | null>(null);
-  const acksRef = useRef(ackState.acks);
-  acksRef.current = ackState.acks;
+  const effectiveAcks = useMemo<ConflictAcks>(() => {
+    const out: Record<string, string> = {};
+    const previewMode = isPreview();
+    for (const r of records) {
+      const ackAt = ackState.acks[r.conflict_id];
+      if (r.status === "accepted") {
+        out[r.conflict_id] = ackAt || "accepted";
+      } else if (previewMode && ackAt) {
+        out[r.conflict_id] = ackAt;
+      }
+    }
+    return out;
+  }, [records, ackState.acks]);
+  const acksRef = useRef(effectiveAcks);
+  acksRef.current = effectiveAcks;
   const datasetRef = useRef(dataset);
   datasetRef.current = dataset;
 
@@ -125,9 +140,23 @@ export function SyncConflictsProvider({ children }: { children: ReactNode }) {
         const list = await Sync.conflicts();
         if (seq !== seqRef.current) return;
         const next = Array.isArray(list) ? list : [];
+        const previewMode = isPreview();
+        if (!previewMode) {
+          for (const r of next) {
+            if (r.status !== "accepted" && store.getState().acks[r.conflict_id]) {
+              store.unaccept(r.conflict_id);
+            }
+          }
+        }
         const seen = seenRef.current;
         if (seen) {
-          const fresh = next.filter((r) => !seen.has(r.conflict_id) && !acksRef.current[r.conflict_id]).length;
+          const fresh = next.filter(
+            (r) =>
+              !seen.has(r.conflict_id) &&
+              r.status !== "accepted" &&
+              r.status !== "overridden" &&
+              (!previewMode || !acksRef.current[r.conflict_id]),
+          ).length;
           if (fresh > 0) setAnnouncement(`巡检发现 ${fresh} 条新的同步冲突，可在设置的同步区审阅`);
         }
         seenRef.current = new Set(next.map((r) => r.conflict_id));
@@ -180,20 +209,127 @@ export function SyncConflictsProvider({ children }: { children: ReactNode }) {
     return () => window.removeEventListener("storage", onStorage);
   }, [store]);
 
-  const accept = useCallback((ids: readonly string[]) => store.accept(ids, new Date().toISOString()), [store]);
-  const markUnread = useCallback((id: string) => store.unaccept(id), [store]);
+  const accept = useCallback(
+    (ids: readonly string[]) => {
+      const uniqueIds: string[] = [];
+      const seen = new Set<string>();
+      for (const raw of ids) {
+        const id = raw.trim();
+        if (!id || seen.has(id)) continue;
+        seen.add(id);
+        uniqueIds.push(id);
+      }
+      if (uniqueIds.length === 0) return;
+      const targetSet = new Set(uniqueIds);
+      const prevStatuses = new Map<string, string>();
+      const newlyAcked = uniqueIds.filter((id) => !store.getState().acks[id]);
+      const nowIso = new Date().toISOString();
+
+      setRecords((prev) =>
+        prev.map((r) => {
+          if (!targetSet.has(r.conflict_id) || r.status === "accepted") return r;
+          prevStatuses.set(r.conflict_id, r.status);
+          return { ...r, status: "accepted" };
+        }),
+      );
+      store.accept(uniqueIds, nowIso);
+
+      void Sync.acceptConflicts(uniqueIds).catch((e) => {
+        if (prevStatuses.size > 0) {
+          setRecords((prev) =>
+            prev.map((r) => {
+              const oldStatus = prevStatuses.get(r.conflict_id);
+              return oldStatus !== undefined ? { ...r, status: oldStatus } : r;
+            }),
+          );
+        }
+        for (const id of newlyAcked) store.unaccept(id);
+        setAnnouncement(`接受同步冲突状态失败：${e instanceof Error ? e.message : String(e)}`);
+      });
+    },
+    [store],
+  );
+  const markUnread = useCallback(
+    (id: string) => {
+      const trimmed = id.trim();
+      if (!trimmed) return;
+      const prevAckAt = store.getState().acks[trimmed];
+      let prevStatus: string | undefined;
+
+      setRecords((prev) =>
+        prev.map((r) => {
+          if (r.conflict_id !== trimmed || r.status === "recorded") return r;
+          prevStatus = r.status;
+          return { ...r, status: "recorded" };
+        }),
+      );
+      store.unaccept(trimmed);
+
+      void Sync.reopenConflicts([trimmed]).catch((e) => {
+        if (prevStatus !== undefined) {
+          setRecords((prev) =>
+            prev.map((r) => (r.conflict_id === trimmed ? { ...r, status: prevStatus! } : r)),
+          );
+        }
+        if (prevAckAt) store.accept([trimmed], prevAckAt);
+        setAnnouncement(`标为未读失败：${e instanceof Error ? e.message : String(e)}`);
+      });
+    },
+    [store],
+  );
+  const overrideField = useCallback(
+    async (conflictId: string, field: string, side: "local" | "remote"): Promise<OverrideConflictResult> => {
+      const cid = conflictId.trim();
+      const fieldName = field.trim();
+      if (!cid || !fieldName) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: conflict_id 与 field 不能为空");
+      }
+      try {
+        const res = await Sync.overrideConflictFields(cid, [{ field: fieldName, side }]);
+        store.unaccept(cid);
+        setRecords((prev) =>
+          prev.map((r) => {
+            if (r.conflict_id !== cid) return r;
+            if (res.conflict) {
+              return {
+                ...res.conflict,
+                status: res.status || res.conflict.status || "overridden",
+                resolved_revision: res.resolved_revision ?? res.conflict.resolved_revision,
+              };
+            }
+            return {
+              ...r,
+              status: res.status || "overridden",
+              resolved_revision: res.resolved_revision ?? r.resolved_revision,
+            };
+          }),
+        );
+        setAnnouncement(`已使用${side === "local" ? "本地" : "远端"}值覆盖字段 ${fieldName}`);
+        void load(false);
+        return res;
+      } catch (e) {
+        setAnnouncement(`覆盖冲突字段失败：${e instanceof Error ? e.message : String(e)}`);
+        throw e;
+      }
+    },
+    [load, store],
+  );
   const refresh = useCallback(() => void load(true), [load]);
   const openReview = useCallback(() => setReviewOpen(true), []);
   const closeReview = useCallback(() => setReviewOpen(false), []);
 
-  const unreadCount = phase === "ready" ? countUnread(records, ackState.acks) : 0;
+  const unreadCount =
+    phase === "ready"
+      ? records.filter((r) => !effectiveAcks[r.conflict_id] && r.status !== "overridden").length
+      : 0;
+  const persistent = isPreview() ? ackState.persistent : true;
   const value = useMemo<SyncConflictsValue>(
     () => ({
       phase,
       records,
       error,
-      acks: ackState.acks,
-      persistent: ackState.persistent,
+      acks: effectiveAcks,
+      persistent,
       unreadCount,
       totalCount: phase === "ready" ? records.length : 0,
       self,
@@ -202,11 +338,12 @@ export function SyncConflictsProvider({ children }: { children: ReactNode }) {
       refresh,
       accept,
       markUnread,
+      overrideField,
       reviewOpen,
       openReview,
       closeReview,
     }),
-    [phase, records, error, ackState, unreadCount, self, timeZone, lastCheckedAt, refresh, accept, markUnread, reviewOpen, openReview, closeReview],
+    [phase, records, error, effectiveAcks, persistent, unreadCount, self, timeZone, lastCheckedAt, refresh, accept, markUnread, overrideField, reviewOpen, openReview, closeReview],
   );
 
   return (

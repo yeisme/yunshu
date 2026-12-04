@@ -109,11 +109,15 @@ const isRowCount = (value: unknown): value is number =>
   typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 
 /**
- * Condenses a snapshot's per-table `row_counts` into the handful of numbers a person checks before
- * overwriting their ledger. Malformed entries (negative, fractional, non-numeric) are ignored, not
- * coerced; a missing table produces no chip rather than a misleading 0.
+ * Condenses a snapshot's per-table `row_counts` (and canonical `domain_counts` when available)
+ * into the handful of numbers a person checks before overwriting their ledger. Malformed entries
+ * (negative, fractional, non-numeric) are ignored, not coerced; a missing domain/table produces no
+ * chip rather than a misleading 0.
  */
-export function summarizeRowCounts(rowCounts: Record<string, number> | null | undefined): RowCountSummary {
+export function summarizeRowCounts(
+  rowCounts: Record<string, number> | null | undefined,
+  domainCounts?: Record<string, number> | null,
+): RowCountSummary {
   const valid = new Map<string, number>();
   if (rowCounts && typeof rowCounts === "object") {
     for (const [table, count] of Object.entries(rowCounts)) {
@@ -121,13 +125,28 @@ export function summarizeRowCounts(rowCounts: Record<string, number> | null | un
     }
   }
 
+  const validDomains = new Map<string, number>();
+  if (domainCounts && typeof domainCounts === "object") {
+    for (const [domain, count] of Object.entries(domainCounts)) {
+      if (isRowCount(count)) validDomains.set(domain, count);
+    }
+  }
+
+  const hasDomainCounts = validDomains.size > 0;
   const chips: RowCountChip[] = [];
   const consumed = new Set<string>();
   for (const { key, label, tables } of KEY_TABLES) {
     const present = tables.filter((table) => valid.has(table));
-    if (present.length === 0) continue;
+    let count: number | undefined;
+    if (hasDomainCounts) {
+      if (validDomains.has(key)) {
+        count = validDomains.get(key);
+      }
+    } else if (present.length > 0) {
+      count = Math.max(...present.map((table) => valid.get(table) ?? 0));
+    }
+    if (count === undefined) continue;
     for (const table of present) consumed.add(table);
-    const count = Math.max(...present.map((table) => valid.get(table) ?? 0));
     const countText = countFmt.format(count);
     chips.push({ key, label, count, countText, text: `${label} ${countText}` });
   }

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 
+	"yunshu/internal/desktop"
 	"yunshu/internal/netproxy"
 	"yunshu/internal/syncclient"
 	"yunshu/internal/synchub"
@@ -12,7 +13,7 @@ import (
 func setSyncClient(c *syncclient.Client) { shared.SetSyncClient(c) }
 
 // Sync exposes E2E-encrypted synchronization bindings to the webview frontend:
-// Sync.Status, Sync.PushPull, and Sync.Conflicts.
+// Sync.Status, Sync.PushPull, Sync.Conflicts, Sync.AcceptConflicts, and Sync.ReopenConflicts.
 type Sync struct{}
 
 // Status returns the local and (when authenticated) remote synchronization status,
@@ -33,6 +34,51 @@ func (Sync) PushPull() (syncclient.PushPullResult, error) {
 func (Sync) Conflicts() ([]syncclient.ConflictRecord, error) {
 	logCall("Sync.Conflicts")
 	return shared.SyncConflicts()
+}
+
+// AcceptConflicts marks the specified recorded sync conflicts as "accepted" in SQLite
+// and records an immutable audit event.
+func (Sync) AcceptConflicts(ids []string) (int, error) {
+	logCall("Sync.AcceptConflicts")
+	return shared.SyncAcceptConflicts(ids)
+}
+
+// ReopenConflicts marks the specified accepted sync conflicts back to "recorded" in SQLite
+// and records an immutable audit event.
+func (Sync) ReopenConflicts(ids []string) (int, error) {
+	logCall("Sync.ReopenConflicts")
+	return shared.SyncReopenConflicts(ids)
+}
+
+// OverrideConflictFields applies explicit per-field user choices ("local" | "remote")
+// on a recorded or accepted sync conflict and records an outgoing update + audit event.
+func (Sync) OverrideConflictFields(conflictID string, choices []syncclient.ConflictFieldChoice) (syncclient.OverrideConflictResult, error) {
+	logCall("Sync.OverrideConflictFields")
+	return shared.SyncOverrideConflictFields(conflictID, choices)
+}
+
+// ListDevices returns all devices registered under the authenticated Sync Hub account.
+func (Sync) ListDevices() ([]syncclient.HubDevice, error) {
+	logCall("Sync.ListDevices")
+	return shared.SyncListDevices()
+}
+
+// RevokeDevice revokes a registered device on the configured Sync Hub.
+func (Sync) RevokeDevice(deviceID string) error {
+	logCall("Sync.RevokeDevice")
+	return shared.SyncRevokeDevice(deviceID)
+}
+
+// ListSessions returns active and revoked sessions registered under the authenticated Sync Hub account.
+func (Sync) ListSessions() ([]syncclient.HubSession, error) {
+	logCall("Sync.ListSessions")
+	return shared.SyncListSessions()
+}
+
+// RevokeSession revokes an authenticated session on the configured Sync Hub.
+func (Sync) RevokeSession(sessionID string) error {
+	logCall("Sync.RevokeSession")
+	return shared.SyncRevokeSession(sessionID)
 }
 
 // SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls.
@@ -66,6 +112,12 @@ func (SyncHub) SetAutoStart(enabled bool, addr string) (synchub.HubStatus, error
 func (SyncHub) PairingURI() (synchub.PairingInfo, error) {
 	logCall("SyncHub.PairingURI")
 	return shared.SyncHubPairingURI()
+}
+
+// PairingQR validates a yunshu-sync://v1 pairing URI and encodes it offline as a QR matrix.
+func (SyncHub) PairingQR(uri string) (desktop.PairingQRCode, error) {
+	logCall("SyncHub.PairingQR")
+	return shared.SyncHubPairingQR(uri)
 }
 
 // ParsePairingURI validates and decodes a yunshu-sync://v1 pairing URI pasted on a client device.

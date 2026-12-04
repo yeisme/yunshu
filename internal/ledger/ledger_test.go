@@ -37,17 +37,35 @@ func TestPendingQueueDirection(t *testing.T) {
 	if q.Count != 4 || q.Cleared || !reflect.DeepEqual(got, want) {
 		t.Fatalf("pending queue directions = %v (count %d), want %v", got, q.Count, want)
 	}
-	// D4 is deferred to Wave 5 (spec/aggregation.md §8 first): amount_minor still adds every
-	// pending row regardless of direction. Pinned here so that change has to update it on purpose.
-	if q.AmountMinor != 1900+2000+3000+10000 {
-		t.Fatalf("pending amount_minor = %d, want the unchanged direction-blind sum", q.AmountMinor)
+	// D4 (spec/aggregation.md §8): mixed directions must NOT be summed into a scalar AmountMinor.
+	if q.AmountMinor != nil {
+		t.Fatalf("pending amount_minor = %v, want nil for mixed directions", *q.AmountMinor)
 	}
-	// The legacy Today screen and its envelope payload carry the same items.
-	if screen := d.Today(); !reflect.DeepEqual(screen.Data.Pending.Items, q.Items) {
-		t.Fatalf("Today pending items = %+v", screen.Data.Pending.Items)
+	wantGroups := []model.PendingGroup{
+		{Direction: "expense", Currency: "CNY", Count: 1, AmountMinor: 1900},
+		{Direction: "income", Currency: "CNY", Count: 1, AmountMinor: 2000},
+		{Direction: "refund", Currency: "CNY", Count: 1, AmountMinor: 3000},
+		{Direction: "transfer", Currency: "CNY", Count: 1, AmountMinor: 10000},
 	}
-	if env := d.todayEnvelope(); env.Data == nil || !reflect.DeepEqual(env.Data.Pending.Items, q.Items) {
+	if !reflect.DeepEqual(q.Groups, wantGroups) {
+		t.Fatalf("pending groups = %+v, want %+v", q.Groups, wantGroups)
+	}
+	if !reflect.DeepEqual(q.Warnings, []string{"pending_mixed_directions"}) {
+		t.Fatalf("pending warnings = %v, want [pending_mixed_directions]", q.Warnings)
+	}
+	// The legacy Today screen and its envelope payload carry the same items, groups, and warnings.
+	if screen := d.Today(); !reflect.DeepEqual(screen.Data.Pending.Items, q.Items) || !reflect.DeepEqual(screen.Data.Pending.Groups, wantGroups) {
+		t.Fatalf("Today pending = %+v", screen.Data.Pending)
+	}
+	env := d.todayEnvelope()
+	if env.Data == nil || !reflect.DeepEqual(env.Data.Pending.Items, q.Items) || env.Data.Pending.AmountMinor != nil {
 		t.Fatalf("today envelope pending = %+v", env.Data)
+	}
+	if !containsWarning(env.Warnings, "pending_mixed_directions") {
+		t.Fatalf("today envelope warnings = %v, want pending_mixed_directions", env.Warnings)
+	}
+	if cp := d.ContractPending(); cp.Data == nil || cp.Data.AmountMinor != nil || !reflect.DeepEqual(cp.Data.Groups, wantGroups) || !containsWarning(cp.Warnings, "pending_mixed_directions") {
+		t.Fatalf("ContractPending = %+v", cp)
 	}
 	// Wire format: present for every real row, omitted when unknown (older snapshots).
 	raw, err := json.Marshal(q.Items)
@@ -204,4 +222,142 @@ func TestDatasetEffectiveCNYMinorSettledVsUnsettled(t *testing.T) {
 	if fallbackToday.State != model.StateComplete || fallbackToday.Data == nil || fallbackToday.Data.Mtd.TotalMinor == nil || *fallbackToday.Data.Mtd.TotalMinor != 92624 {
 		t.Fatalf("fallback ContractToday = %+v, want 92624", fallbackToday)
 	}
+}
+
+func containsWarning(warnings []string, target string) bool {
+	for _, w := range warnings {
+		if w == target {
+			return true
+		}
+	}
+	return false
+}
+
+func TestPendingQueueGroupingAndWarnings(t *testing.T) {
+	sources := []model.Source{{SourceID: "src", CoverageStart: strp("2026-11-01"), CoverageEnd: strp("2026-11-21")}}
+	row := func(id, day, direction, currency string, amount int64) model.LedgerEntry {
+		return model.LedgerEntry{
+			EntryID: id, OccurredAt: "2026-11-" + day + "T10:00:00+08:00",
+			Currency: currency, AmountMinor: amount, Direction: direction,
+			Status: "pending", PendingReason: strp("missing_evidence"),
+		}
+	}
+
+	t.Run("zero pending on covered dataset", func(t *testing.T) {
+		d, err := NewSnapshot(asOf, nil, sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := d.PendingQueue()
+		if !q.Cleared || q.Count != 0 || q.AmountMinor == nil || *q.AmountMinor != 0 || q.Groups != nil || len(q.Warnings) != 0 {
+			t.Fatalf("zero PendingQueue = %+v", q)
+		}
+		cp := d.ContractPending()
+		if cp.Data == nil || !cp.Data.Cleared || cp.Data.AmountMinor == nil || *cp.Data.AmountMinor != 0 || cp.Data.Groups != nil || len(cp.Warnings) != 0 {
+			t.Fatalf("zero ContractPending = %+v", cp)
+		}
+	})
+
+	t.Run("single direction single currency", func(t *testing.T) {
+		d, err := NewSnapshot(asOf, []model.LedgerEntry{
+			row("p1", "02", "expense", "CNY", 1500),
+			row("p2", "03", "expense", "CNY", 2500),
+		}, sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := d.PendingQueue()
+		if q.Cleared || q.Count != 2 || q.AmountMinor == nil || *q.AmountMinor != 4000 || len(q.Warnings) != 0 {
+			t.Fatalf("single group PendingQueue = %+v", q)
+		}
+		wantGroups := []model.PendingGroup{{Direction: "expense", Currency: "CNY", Count: 2, AmountMinor: 4000}}
+		if !reflect.DeepEqual(q.Groups, wantGroups) {
+			t.Fatalf("groups = %+v, want %+v", q.Groups, wantGroups)
+		}
+		cp := d.ContractPending()
+		if cp.Data == nil || cp.Data.AmountMinor == nil || *cp.Data.AmountMinor != 4000 || !reflect.DeepEqual(cp.Data.Groups, wantGroups) || len(cp.Data.Warnings) != 0 {
+			t.Fatalf("single group ContractPending = %+v", cp)
+		}
+	})
+
+	t.Run("mixed expense and refund", func(t *testing.T) {
+		d, err := NewSnapshot(asOf, []model.LedgerEntry{
+			row("p1", "02", "expense", "CNY", 5000),
+			row("p2", "03", "refund", "CNY", 1200),
+		}, sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := d.PendingQueue()
+		if q.AmountMinor != nil || !reflect.DeepEqual(q.Warnings, []string{"pending_mixed_directions"}) {
+			t.Fatalf("mixed direction PendingQueue = %+v", q)
+		}
+		wantGroups := []model.PendingGroup{
+			{Direction: "expense", Currency: "CNY", Count: 1, AmountMinor: 5000},
+			{Direction: "refund", Currency: "CNY", Count: 1, AmountMinor: 1200},
+		}
+		if !reflect.DeepEqual(q.Groups, wantGroups) {
+			t.Fatalf("groups = %+v, want %+v", q.Groups, wantGroups)
+		}
+		cp := d.ContractPending()
+		if cp.Data == nil || cp.Data.AmountMinor != nil || !containsWarning(cp.Warnings, "pending_mixed_directions") || containsWarning(cp.Warnings, "pending_mixed_currencies") {
+			t.Fatalf("mixed direction ContractPending = %+v", cp)
+		}
+	})
+
+	t.Run("mixed CNY and USD", func(t *testing.T) {
+		d, err := NewSnapshot(asOf, []model.LedgerEntry{
+			row("p1", "02", "expense", "USD", 900),
+			row("p2", "03", "expense", "CNY", 3000),
+		}, sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := d.PendingQueue()
+		if q.AmountMinor != nil || !reflect.DeepEqual(q.Warnings, []string{"pending_mixed_currencies"}) {
+			t.Fatalf("mixed currency PendingQueue = %+v", q)
+		}
+		wantGroups := []model.PendingGroup{
+			{Direction: "expense", Currency: "CNY", Count: 1, AmountMinor: 3000},
+			{Direction: "expense", Currency: "USD", Count: 1, AmountMinor: 900},
+		}
+		if !reflect.DeepEqual(q.Groups, wantGroups) {
+			t.Fatalf("groups = %+v, want %+v", q.Groups, wantGroups)
+		}
+		ct := d.ContractToday()
+		if ct.Data == nil || ct.Data.Pending.AmountMinor != nil || !containsWarning(ct.Warnings, "pending_mixed_currencies") {
+			t.Fatalf("mixed currency ContractToday = %+v", ct)
+		}
+	})
+
+	t.Run("mixed both directions and currencies", func(t *testing.T) {
+		d, err := NewSnapshot(asOf, []model.LedgerEntry{
+			row("p1", "02", "refund", "USD", 400),
+			row("p2", "03", "expense", "CNY", 3000),
+			row("p3", "04", "expense", "USD", 900),
+		}, sources, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		q := d.PendingQueue()
+		if q.AmountMinor != nil || !reflect.DeepEqual(q.Warnings, []string{"pending_mixed_directions", "pending_mixed_currencies"}) {
+			t.Fatalf("mixed both PendingQueue = %+v", q)
+		}
+		wantGroups := []model.PendingGroup{
+			{Direction: "expense", Currency: "CNY", Count: 1, AmountMinor: 3000},
+			{Direction: "expense", Currency: "USD", Count: 1, AmountMinor: 900},
+			{Direction: "refund", Currency: "USD", Count: 1, AmountMinor: 400},
+		}
+		if !reflect.DeepEqual(q.Groups, wantGroups) {
+			t.Fatalf("groups = %+v, want %+v", q.Groups, wantGroups)
+		}
+		cp := d.ContractPending()
+		if cp.Data == nil || cp.Data.AmountMinor != nil || !containsWarning(cp.Warnings, "pending_mixed_directions") || !containsWarning(cp.Warnings, "pending_mixed_currencies") {
+			t.Fatalf("mixed both ContractPending = %+v", cp)
+		}
+		env := d.todayEnvelope()
+		if !containsWarning(env.Warnings, "pending_mixed_directions") || !containsWarning(env.Warnings, "pending_mixed_currencies") {
+			t.Fatalf("mixed both todayEnvelope warnings = %v", env.Warnings)
+		}
+	})
 }

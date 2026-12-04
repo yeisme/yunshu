@@ -233,7 +233,7 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 2. initialize + tools/list -> 47 R+D tools (5 C-level tools filtered out by R+D policy).
+	// 2. initialize + tools/list -> 53 R+D tools (9 C-level tools filtered out by R+D policy).
 	initResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0", "id": "init", "method": "initialize",
 		"params": map[string]any{"protocolVersion": "2025-06-18"},
@@ -244,8 +244,8 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 	listResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": "list", "method": "tools/list"})
 	rawList, _ := json.Marshal(listResp.Result)
 	var tlr toolsListResult
-	if err := json.Unmarshal(rawList, &tlr); err != nil || len(tlr.Tools) != 47 {
-		t.Fatalf("tools/list under R+D policy expected 47 tools, got %d (err=%v)", len(tlr.Tools), err)
+	if err := json.Unmarshal(rawList, &tlr); err != nil || len(tlr.Tools) != 53 {
+		t.Fatalf("tools/list under R+D policy expected 53 tools, got %d (err=%v)", len(tlr.Tools), err)
 	}
 
 	// 3. Call all 8 new R tools.
@@ -476,6 +476,207 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 		})
 		if env := decodeErrorEnvelope(t, resp); env.Error.Code != app.CodePermissionDenied {
 			t.Fatalf("R-only policy must deny %s with YUNSHU_PERMISSION_DENIED, got %+v", dTool.name, env.Error)
+		}
+	}
+}
+
+func TestMCPV13BudgetRulesGoalsTools(t *testing.T) {
+	ctx := context.Background()
+	srv, a, _, _ := openV06TestServer(t, DefaultLocalPolicy())
+
+	cat, err := a.CreateCategory(ctx, app.CategoryWriteRequest{
+		IdempotencyKey: "v13-cat", Name: "咖啡茶饮", Kind: "expense",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	targetAmt := int64(600000)
+	prio := 1
+	goal, err := a.CreateGoal(ctx, app.GoalWriteRequest{
+		IdempotencyKey:    "v13-goal",
+		Name:              "日本旅行",
+		Currency:          "CNY",
+		TargetDate:        "2027-06-01",
+		FundsNeededBy:     "2027-05-01",
+		TargetAmountMinor: &targetAmt,
+		PriorityRank:      &prio,
+		Status:            "active",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	inc := int64(2000000)
+	exp := int64(800000)
+	if _, err := a.SavePlanningBaseline(ctx, app.SavePlanningBaselineRequest{
+		IdempotencyKey:      "v13-base",
+		MonthlyIncomeMinor:  &inc,
+		MonthlyExpenseMinor: &exp,
+		Currency:            "CNY",
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. yunshu.budget.set + idempotent replay + strictInt64 float rejection.
+	bsResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "bs-1", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolBudgetSet,
+			"arguments": map[string]any{
+				"scope": "category", "category_id": cat.CategoryID,
+				"month": "2026-11", "limit_minor": 50000, "warn_pct": 85,
+				"idempotency_key": "v13-bs-1",
+			},
+		},
+	})
+	_, bsEnv := decodeToolCallEnvelope[budgetSetData](t, bsResp)
+	if bsEnv.Data.LimitMinor != 50000 || bsEnv.Data.WarnPct != 85 || bsEnv.Data.IdempotentReplay {
+		t.Fatalf("budget.set unexpected: %+v", bsEnv.Data)
+	}
+	bsReplay := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "bs-replay", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolBudgetSet,
+			"arguments": map[string]any{
+				"scope": "category", "category_id": cat.CategoryID,
+				"month": "2026-11", "limit_minor": 50000, "warn_pct": 85,
+				"idempotency_key": "v13-bs-1",
+			},
+		},
+	})
+	_, bsReplayEnv := decodeToolCallEnvelope[budgetSetData](t, bsReplay)
+	if !bsReplayEnv.Data.IdempotentReplay || bsReplayEnv.Data.BudgetID != bsEnv.Data.BudgetID {
+		t.Fatalf("budget.set replay mismatch: %+v", bsReplayEnv.Data)
+	}
+
+	bsFloat := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "bs-float", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolBudgetSet,
+			"arguments": map[string]any{
+				"scope": "overall", "month": "2026-11", "limit_minor": 500.5,
+				"idempotency_key": "v13-bs-float",
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, bsFloat); env.Error.Code != app.CodeInvalidArgument {
+		t.Fatalf("float limit_minor must be rejected with YUNSHU_INVALID_ARGUMENT, got %+v", env.Error)
+	}
+
+	// 2. yunshu.budget.copy
+	bcResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "bc-1", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolBudgetCopy,
+			"arguments": map[string]any{
+				"from_month": "2026-11", "to_month": "2026-12", "overwrite": false,
+				"idempotency_key": "v13-bc-1",
+			},
+		},
+	})
+	_, bcEnv := decodeToolCallEnvelope[budgetCopyData](t, bcResp)
+	if bcEnv.Data.CopiedCount != 1 || bcEnv.Data.ToMonth != "2026-12" {
+		t.Fatalf("budget.copy unexpected: %+v", bcEnv.Data)
+	}
+
+	// 3. yunshu.rules.create & yunshu.rules.list (UntrustedText).
+	rcResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "rc-1", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolRulesCreate,
+			"arguments": map[string]any{
+				"matcher_type": "merchant_contains", "matcher_value": "瑞幸",
+				"category_id": cat.CategoryID, "priority": 10, "enabled": true,
+				"created_by": "user", "reason": "咖啡自动归类",
+				"idempotency_key": "v13-rc-1",
+			},
+		},
+	})
+	_, rcEnv := decodeToolCallEnvelope[rulesCreateData](t, rcResp)
+	if rcEnv.Data.RuleID == "" || !rcEnv.Data.Rule.MatcherValue.Untrusted || rcEnv.Data.Rule.MatcherValue.Value != "瑞幸" {
+		t.Fatalf("rules.create unexpected: %+v", rcEnv.Data)
+	}
+
+	rlResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "rl-1", "method": "tools/call",
+		"params": map[string]any{
+			"name":      toolRulesList,
+			"arguments": map[string]any{"enabled_only": true},
+		},
+	})
+	_, rlEnv := decodeToolCallEnvelope[rulesListData](t, rlResp)
+	if rlEnv.Data.Total != 1 || !rlEnv.Data.Items[0].MatcherValue.Untrusted || !rlEnv.Data.Items[0].CategoryName.Untrusted {
+		t.Fatalf("rules.list unexpected: %+v", rlEnv.Data)
+	}
+
+	// 4. yunshu.goals.simulate + float pace_minor rejection.
+	gsResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "gs-1", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolGoalsSimulate,
+			"arguments": map[string]any{
+				"goal_id": goal.GoalID, "pace_minor": 150000, "annual_rate": 0.03,
+			},
+		},
+	})
+	_, gsEnv := decodeToolCallEnvelope[mcpGoalsSimulateData](t, gsResp)
+	if gsEnv.Data.GoalID != goal.GoalID || gsEnv.Data.GoalName == nil || !gsEnv.Data.GoalName.Untrusted {
+		t.Fatalf("goals.simulate unexpected: %+v", gsEnv.Data)
+	}
+	gsFloat := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "gs-float", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolGoalsSimulate,
+			"arguments": map[string]any{
+				"goal_id": goal.GoalID, "pace_minor": 1500.5,
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, gsFloat); env.Error.Code != app.CodeInvalidArgument {
+		t.Fatalf("float pace_minor must be rejected with YUNSHU_INVALID_ARGUMENT, got %+v", env.Error)
+	}
+
+	// 5. yunshu.goals.coordinate (omitted defaults populated from svc.Goals()).
+	gcResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "gc-1", "method": "tools/call",
+		"params": map[string]any{
+			"name":      toolGoalsCoordinate,
+			"arguments": map[string]any{},
+		},
+	})
+	_, gcEnv := decodeToolCallEnvelope[mcpGoalsCoordinateData](t, gcResp)
+	if len(gcEnv.Data.Allocation) != 1 || gcEnv.Data.Allocation[0].GoalID != goal.GoalID || !gcEnv.Data.GoalNames[goal.GoalID].Untrusted {
+		t.Fatalf("goals.coordinate unexpected: %+v", gcEnv.Data)
+	}
+	gcFloat := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "gc-float", "method": "tools/call",
+		"params": map[string]any{
+			"name":      toolGoalsCoordinate,
+			"arguments": map[string]any{"income_minor": 123.45},
+		},
+	})
+	if env := decodeErrorEnvelope(t, gcFloat); env.Error.Code != app.CodeInvalidArgument {
+		t.Fatalf("float income_minor must be rejected with YUNSHU_INVALID_ARGUMENT, got %+v", env.Error)
+	}
+
+	// 6. AccountIDs scoped sessions MUST be denied for all 6 new tools.
+	scopedSrv, _, _, _ := openV06TestServer(t, Policy{
+		Role:          "owner",
+		AllowedLevels: map[string]bool{"R": true, "D": true, "C": true},
+		ResourceScope: ResourceScope{AccountIDs: []string{"acct_1"}},
+		TransportMode: "local_stdio",
+		ActorID:       "scoped-v13",
+	})
+	for _, tName := range []string{
+		toolBudgetSet, toolBudgetCopy,
+		toolRulesList, toolRulesCreate,
+		toolGoalsSimulate, toolGoalsCoordinate,
+	} {
+		resp := sendRPC(t, scopedSrv, map[string]any{
+			"jsonrpc": "2.0", "id": "sc-" + tName, "method": "tools/call",
+			"params": map[string]any{"name": tName, "arguments": map[string]any{}},
+		})
+		if env := decodeErrorEnvelope(t, resp); env.Error.Code != app.CodePermissionDenied {
+			t.Fatalf("account-scoped session must deny %s, got %+v", tName, env.Error)
 		}
 	}
 }

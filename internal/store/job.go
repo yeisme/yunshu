@@ -98,6 +98,8 @@ func (i *Importer) beginJob(c JobCapture, legacy bool) (ImportJob, error) {
 	if extractor == "" || strings.TrimSpace(c.SourceID) == "" || c.Size < 0 || c.Size > 16<<20 || (c.Kind != "csv" && (c.StorageRef == "" || c.ExtractorVersion == "")) {
 		return ImportJob{}, errors.New("YUNSHU_INVALID_ARGUMENT: invalid capture metadata")
 	}
+	i.store.mu.Lock()
+	defer i.store.mu.Unlock()
 	tx, err := i.store.db.Begin()
 	if err != nil {
 		return ImportJob{}, err
@@ -130,7 +132,11 @@ func (i *Importer) beginJob(c JobCapture, legacy bool) (ImportJob, error) {
 			return ImportJob{}, err
 		}
 	}
-	return j, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return ImportJob{}, err
+	}
+	i.store.bumpWriteEpochLocked()
+	return j, nil
 }
 
 // Parse freezes a preview. The input can be resupplied after a restart; the job
@@ -140,6 +146,8 @@ func (i *Importer) Parse(id, content string, mapping ImportMapping) (ImportPrevi
 }
 
 func (i *Importer) parse(id, content string, mapping ImportMapping, legacy bool) (ImportPreview, error) {
+	i.store.mu.Lock()
+	defer i.store.mu.Unlock()
 	tx, err := i.store.db.Begin()
 	if err != nil {
 		return ImportPreview{}, err
@@ -193,7 +201,7 @@ func (i *Importer) parse(id, content string, mapping ImportMapping, legacy bool)
 		}
 		var extractor MediaExtractor = unavailableExtractor{}
 		_, err = extractor.Extract(c)
-		return ImportPreview{}, finishFailedParse(tx, id, now, "YUNSHU_EXTRACTOR_UNAVAILABLE", true, err)
+		return ImportPreview{}, i.finishFailedParse(tx, id, now, "YUNSHU_EXTRACTOR_UNAVAILABLE", true, err)
 	}
 	failures := []RowFailure{}
 	p, err := parseCSV(tx, content, j.SourceID, "preview_"+model.NewRequestID(), mapping, i.store.now().In(model.Shanghai), legacy, &failures)
@@ -202,7 +210,7 @@ func (i *Importer) parse(id, content string, mapping ImportMapping, legacy bool)
 		if j.Status == JobPreviewed {
 			return ImportPreview{}, err
 		}
-		return ImportPreview{}, finishFailedParse(tx, id, now, "YUNSHU_CSV_PARSE_FAILED", false, err)
+		return ImportPreview{}, i.finishFailedParse(tx, id, now, "YUNSHU_CSV_PARSE_FAILED", false, err)
 	}
 	raw, err := json.Marshal(p)
 	if err != nil {
@@ -224,7 +232,11 @@ func (i *Importer) parse(id, content string, mapping ImportMapping, legacy bool)
 	if err = jobAudit(tx, id, "previewed", now); err != nil {
 		return ImportPreview{}, err
 	}
-	return p, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return ImportPreview{}, err
+	}
+	i.store.bumpWriteEpochLocked()
+	return p, nil
 }
 
 func setPreviewCounts(tx *sql.Tx, j ImportJob, p ImportPreview) error {
@@ -246,7 +258,7 @@ func setPreviewCounts(tx *sql.Tx, j ImportJob, p ImportPreview) error {
 	return err
 }
 
-func finishFailedParse(tx *sql.Tx, id, now, code string, retryable bool, cause error) error {
+func (i *Importer) finishFailedParse(tx *sql.Tx, id, now, code string, retryable bool, cause error) error {
 	if _, err := tx.Exec(`UPDATE import_job SET status='failed',finished_at=?,error_code=?,retryable=? WHERE import_job_id=?`, now, code, retryable, id); err != nil {
 		return err
 	}
@@ -259,10 +271,13 @@ func finishFailedParse(tx *sql.Tx, id, now, code string, retryable bool, cause e
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	i.store.bumpWriteEpochLocked()
 	return cause
 }
 
 func (i *Importer) CancelJob(id string) error {
+	i.store.mu.Lock()
+	defer i.store.mu.Unlock()
 	tx, err := i.store.db.Begin()
 	if err != nil {
 		return err
@@ -282,7 +297,11 @@ func (i *Importer) CancelJob(id string) error {
 	if err = jobAudit(tx, id, "cancelled", now); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	i.store.bumpWriteEpochLocked()
+	return nil
 }
 
 func readJSON[T any](row *sql.Row, dst *T) error {
@@ -316,6 +335,8 @@ func (i *Importer) commit(previewID, key string) (ImportResult, bool, error) {
 	if strings.TrimSpace(key) == "" {
 		return ImportResult{}, false, errors.New("YUNSHU_INVALID_ARGUMENT: idempotency key required")
 	}
+	i.store.mu.Lock()
+	defer i.store.mu.Unlock()
 	tx, err := i.store.db.Begin()
 	if err != nil {
 		return ImportResult{}, false, err
@@ -355,7 +376,7 @@ func (i *Importer) commit(previewID, key string) (ImportResult, bool, error) {
 	now := nowText(i.store.now())
 	if len(p.Drafts) == 0 && len(p.Failures) > 0 {
 		out := ImportResult{FailureReport: p.Failures, EntryIDs: []string{}}
-		return out, false, finishFailedParse(tx, jobID, now, "YUNSHU_NO_VALID_ROWS", false, nil)
+		return out, false, i.finishFailedParse(tx, jobID, now, "YUNSHU_NO_VALID_ROWS", false, nil)
 	}
 	out, err := commitCSV(tx, jobID, p, now)
 	if err != nil {
@@ -364,7 +385,11 @@ func (i *Importer) commit(previewID, key string) (ImportResult, bool, error) {
 	if err = finishCommit(tx, jobID, now, p, out); err != nil {
 		return ImportResult{}, false, err
 	}
-	return out, false, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return ImportResult{}, false, err
+	}
+	i.store.bumpWriteEpochLocked()
+	return out, false, nil
 }
 
 func registerCommitKey(tx *sql.Tx, jobID, key, input string) error {

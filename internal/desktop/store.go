@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"log/slog"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -23,6 +24,7 @@ type StoreBackupRecord struct {
 	AppVersion    string           `json:"app_version"`
 	Kind          string           `json:"kind"`
 	RowCounts     map[string]int64 `json:"row_counts"`
+	DomainCounts  map[string]int64 `json:"domain_counts,omitempty"`
 	AuditHeadHash string           `json:"audit_head_hash,omitempty"`
 }
 
@@ -38,6 +40,7 @@ type StoreVerifyResult struct {
 	Bytes           int64            `json:"bytes"`
 	SchemaVersion   int              `json:"schema_version"`
 	RowCounts       map[string]int64 `json:"row_counts"`
+	DomainCounts    map[string]int64 `json:"domain_counts,omitempty"`
 	CheckedAt       string           `json:"checked_at"`
 	Simulated       bool             `json:"simulated"`
 }
@@ -69,6 +72,7 @@ func toStoreBackupRecord(entry store.BackupEntry) StoreBackupRecord {
 		AppVersion:    entry.AppVersion,
 		Kind:          entry.Kind,
 		RowCounts:     rowCounts,
+		DomainCounts:  maps.Clone(entry.DomainCounts),
 		AuditHeadHash: entry.AuditHeadHash,
 	}
 }
@@ -203,6 +207,7 @@ func (s *Service) Backup(dir string) (StoreBackupRecord, error) {
 		AppVersion:    m.AppVersion,
 		Kind:          kind,
 		RowCounts:     rowCounts,
+		DomainCounts:  maps.Clone(m.DomainCounts),
 		AuditHeadHash: m.AuditHeadHash,
 	}, nil
 }
@@ -252,6 +257,7 @@ func (s *Service) Verify(backupPath string) (StoreVerifyResult, error) {
 		Bytes:           rep.Bytes,
 		SchemaVersion:   rep.SchemaVersion,
 		RowCounts:       rep.RowCounts,
+		DomainCounts:    maps.Clone(rep.DomainCounts),
 		CheckedAt:       s.now().In(model.Shanghai).Format(time.RFC3339),
 		Simulated:       false,
 	}, nil

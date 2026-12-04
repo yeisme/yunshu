@@ -33,7 +33,7 @@ func TestRealSnapshotFollowsAggregationSpec(t *testing.T) {
 	if d.Comparison.State != "not_comparable" || d.Comparison.Ratio != nil || d.Comparison.DeltaMinor != nil {
 		t.Fatalf("comparison = %+v, want not_comparable with no delta or ratio", d.Comparison)
 	}
-	if d.Pending.Count != 1 || d.Pending.AmountMinor != 2150 {
+	if d.Pending.Count != 1 || d.Pending.AmountMinor == nil || *d.Pending.AmountMinor != 2150 {
 		t.Fatalf("pending = %+v", d.Pending)
 	}
 	states := map[string]string{}

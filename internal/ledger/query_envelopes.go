@@ -72,8 +72,13 @@ func (d *Dataset) ContractPending() model.Envelope[model.ReviewPayload] {
 		refs = append(refs, item.EntryID)
 	}
 	out := contractLedgerWindow(d, d.firstBusinessDay(), d.asOf, "pending_only", refs, data, model.ReviewPayload{Cleared: true, Items: []model.EntryRow{}})
-	if out.State != model.StateEmpty && data.AmountMinor == nil {
-		out.Warnings = append(out.Warnings, "待确认账目包含多种币种，不合计金额")
+	if out.State != model.StateEmpty && len(data.Warnings) > 0 {
+		out.Warnings = appendUniqueWarnings(out.Warnings, data.Warnings...)
+		for _, w := range data.Warnings {
+			if w == "pending_mixed_currencies" {
+				out.Warnings = appendUniqueWarnings(out.Warnings, "待确认账目包含多种币种，不合计金额")
+			}
+		}
 	}
 	return out
 }

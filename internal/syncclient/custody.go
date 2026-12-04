@@ -75,15 +75,22 @@ func (m *MemoryKeychain) Delete(service, account string) error {
 type TokenCustody struct {
 	mu              sync.RWMutex
 	service         string
+	profileID       string
 	keychain        KeychainStore
 	accessToken     string
 	accessExpiresAt time.Time
 	accountKey      string
+	legacyKey       string
 }
 
-// NewTokenCustody constructs a TokenCustody backed by kc. When kc is nil, the
-// build-tagged platform backend is selected explicitly.
+// NewTokenCustody constructs a TokenCustody backed by kc for the default profile.
+// When kc is nil, the build-tagged platform backend is selected explicitly.
 func NewTokenCustody(kc KeychainStore, service string) *TokenCustody {
+	return NewTokenCustodyForProfile(kc, service, "default")
+}
+
+// NewTokenCustodyForProfile constructs a TokenCustody scoped to profileID.
+func NewTokenCustodyForProfile(kc KeychainStore, service, profileID string) *TokenCustody {
 	if strings.TrimSpace(service) == "" {
 		service = DefaultKeychainService
 	}
@@ -91,17 +98,31 @@ func NewTokenCustody(kc KeychainStore, service string) *TokenCustody {
 		kc = newPlatformKeychain(service)
 	}
 	return &TokenCustody{
-		service:  strings.TrimSpace(service),
-		keychain: kc,
+		service:   strings.TrimSpace(service),
+		profileID: normalizeProfileID(profileID),
+		keychain:  kc,
 	}
+}
+
+// ProfileID returns the normalized profile identifier scoping this TokenCustody.
+func (tc *TokenCustody) ProfileID() string {
+	tc.mu.RLock()
+	pid := tc.profileID
+	tc.mu.RUnlock()
+	return normalizeProfileID(pid)
 }
 
 // StoreSession keeps accessToken in RAM and delegates refreshToken exclusively to KeychainStore.
 // Returns an opaque reference string (never the secret token).
 func (tc *TokenCustody) StoreSession(userID, deviceID, accessToken string, accessExpiresAt time.Time, refreshToken string) (string, error) {
-	account := keychainAccountName(userID, deviceID)
+	pid := tc.ProfileID()
+	account := keychainAccountName(pid, userID, deviceID)
 	if account == "" {
 		return "", errors.New("syncclient: user_id and device_id required for token custody")
+	}
+	legacy := ""
+	if pid == "default" {
+		legacy = legacyKeychainAccountName(userID, deviceID)
 	}
 	if refreshToken != "" {
 		if err := tc.keychain.Set(tc.service, account, refreshToken); err != nil {
@@ -112,18 +133,25 @@ func (tc *TokenCustody) StoreSession(userID, deviceID, accessToken string, acces
 	tc.accessToken = accessToken
 	tc.accessExpiresAt = accessExpiresAt
 	tc.accountKey = account
+	tc.legacyKey = legacy
 	tc.mu.Unlock()
 	return tc.formatRef(account), nil
 }
 
 // BindAccount points custody at an existing Keychain entry (e.g. after app restart before first refresh).
 func (tc *TokenCustody) BindAccount(userID, deviceID string) {
-	account := keychainAccountName(userID, deviceID)
+	pid := tc.ProfileID()
+	account := keychainAccountName(pid, userID, deviceID)
 	if account == "" {
 		return
 	}
+	legacy := ""
+	if pid == "default" {
+		legacy = legacyKeychainAccountName(userID, deviceID)
+	}
 	tc.mu.Lock()
 	tc.accountKey = account
+	tc.legacyKey = legacy
 	tc.mu.Unlock()
 }
 
@@ -154,11 +182,17 @@ func (tc *TokenCustody) HasAccessToken() bool {
 func (tc *TokenCustody) LoadRefreshToken() (string, error) {
 	tc.mu.RLock()
 	account := tc.accountKey
+	legacy := tc.legacyKey
+	pid := normalizeProfileID(tc.profileID)
 	tc.mu.RUnlock()
 	if account == "" {
 		return "", ErrKeychainItemNotFound
 	}
-	return tc.keychain.Get(tc.service, account)
+	tok, err := tc.keychain.Get(tc.service, account)
+	if errors.Is(err, ErrKeychainItemNotFound) && pid == "default" && legacy != "" && legacy != account {
+		return tc.keychain.Get(tc.service, legacy)
+	}
+	return tok, err
 }
 
 // ClearAccessToken erases the volatile access token from RAM while keeping the Keychain entry.
@@ -173,14 +207,23 @@ func (tc *TokenCustody) ClearAccessToken() {
 func (tc *TokenCustody) ClearAll() error {
 	tc.mu.Lock()
 	account := tc.accountKey
+	legacy := tc.legacyKey
+	pid := normalizeProfileID(tc.profileID)
 	tc.accessToken = ""
 	tc.accessExpiresAt = time.Time{}
 	tc.accountKey = ""
+	tc.legacyKey = ""
 	tc.mu.Unlock()
 	if account == "" {
 		return nil
 	}
-	return tc.keychain.Delete(tc.service, account)
+	err := tc.keychain.Delete(tc.service, account)
+	if pid == "default" && legacy != "" && legacy != account {
+		if delErr := tc.keychain.Delete(tc.service, legacy); delErr != nil && err == nil {
+			err = delErr
+		}
+	}
+	return err
 }
 
 // Mode returns the underlying Keychain custody mode label.
@@ -203,7 +246,7 @@ func (tc *TokenCustody) formatRef(account string) string {
 	return "kc_ref:" + tc.service + ":" + account
 }
 
-func keychainAccountName(userID, deviceID string) string {
+func legacyKeychainAccountName(userID, deviceID string) string {
 	u := strings.TrimSpace(userID)
 	d := strings.TrimSpace(deviceID)
 	if u == "" && d == "" {
@@ -216,4 +259,16 @@ func keychainAccountName(userID, deviceID string) string {
 		return d
 	}
 	return u + ":" + d
+}
+
+func keychainAccountName(profileID, userID, deviceID string) string {
+	base := legacyKeychainAccountName(userID, deviceID)
+	if base == "" {
+		return ""
+	}
+	pid := normalizeProfileID(profileID)
+	if pid == "default" {
+		return base
+	}
+	return pid + ":" + base
 }

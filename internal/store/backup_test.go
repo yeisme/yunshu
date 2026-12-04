@@ -3,8 +3,10 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"strings"
@@ -312,4 +314,107 @@ func TestBackupWALConcurrentWrite(t *testing.T) {
 	}
 	checkCount(t, s, `SELECT count(*) FROM backup_parent`, 3)
 	t.Log("WAL_SNAPSHOT_OK backup_committed_pairs=2 live_pairs=3 integrity_check=ok foreign_key_check=ok")
+}
+
+func TestBackupManifestDomainCountsAndVerification(t *testing.T) {
+	s := testStore(t)
+	importCSV(t, s, "date,amount,merchant\n2026-11-20,3.00,domain counts fixture\n")
+	execSQL(t, s.db, `
+		INSERT INTO attachment_blob(blob_id, sha256, mime_type, ext, byte_size, orig_filename, exif_stripped, rel_path, created_at)
+		VALUES('blb_test1', '0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef', 'image/png', 'png', 100, 'a.png', 1, 'blobs/a.png', '2026-11-20T00:00:00Z');
+		INSERT INTO attachment_link(link_id, blob_id, entity_type, entity_id, role, created_at, removed_at)
+		VALUES
+			('att_active1', 'blb_test1', 'entry', 'ent_1', 'receipt', '2026-11-20T00:00:00Z', NULL),
+			('att_removed1', 'blb_test1', 'entry', 'ent_1', 'receipt', '2026-11-20T00:00:00Z', '2026-11-21T00:00:00Z');
+	`)
+
+	m := mustBackup(t, s, DefaultBackupDir(s.Path()))
+	disk, err := readManifest(m.Path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wantKeys := []string{
+		"ledger_entries",
+		"subscriptions",
+		"goals",
+		"accounts",
+		"categories",
+		"ventures",
+		"classification_rule",
+		"planning_tasks",
+		"category_budgets",
+		"reimbursement_claims",
+		"assets",
+		"liabilities",
+		"attachments",
+	}
+	for _, k := range wantKeys {
+		if _, ok := disk.DomainCounts[k]; !ok {
+			t.Fatalf("manifest missing domain_counts[%q]: %+v", k, disk.DomainCounts)
+		}
+	}
+	if disk.DomainCounts["ledger_entries"] != 1 {
+		t.Fatalf("domain_counts[ledger_entries] = %d, want 1", disk.DomainCounts["ledger_entries"])
+	}
+	if disk.DomainCounts["attachments"] != 1 {
+		t.Fatalf("domain_counts[attachments] = %d, want 1 (removed_at IS NULL)", disk.DomainCounts["attachments"])
+	}
+	if disk.DomainCounts["accounts"] != disk.RowCounts["account"] {
+		t.Fatalf("domain_counts[accounts] = %d, want row_counts[account]=%d", disk.DomainCounts["accounts"], disk.RowCounts["account"])
+	}
+
+	listed, err := ListBackups(s.Path())
+	if err != nil || len(listed) != 1 || !maps.Equal(listed[0].DomainCounts, disk.DomainCounts) {
+		t.Fatalf("ListBackups domain_counts mismatch: listed=%+v err=%v", listed, err)
+	}
+	rep, err := VerifyDetailed(m.Path)
+	if err != nil || !maps.Equal(rep.DomainCounts, disk.DomainCounts) {
+		t.Fatalf("VerifyDetailed domain_counts mismatch: rep=%+v err=%v", rep, err)
+	}
+
+	// Tampering domain_counts in manifest must fail Verify and VerifyDetailed.
+	raw, err := os.ReadFile(m.Path + ".json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil {
+		t.Fatal(err)
+	}
+	tampered := maps.Clone(disk.DomainCounts)
+	tampered["ledger_entries"] = 999
+	doc["domain_counts"] = tampered
+	tamperedJSON, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.Path+".json", append(tamperedJSON, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Verify(m.Path); err == nil || !strings.Contains(err.Error(), "domain counts") {
+		t.Fatalf("Verify should reject tampered domain_counts, got %v", err)
+	}
+	if _, err := VerifyDetailed(m.Path); err == nil || !strings.Contains(err.Error(), "domain counts") {
+		t.Fatalf("VerifyDetailed should reject tampered domain_counts, got %v", err)
+	}
+
+	// Legacy manifest without domain_counts (DomainCounts == nil) must still verify cleanly.
+	delete(doc, "domain_counts")
+	legacyJSON, err := json.MarshalIndent(doc, "", "  ")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(m.Path+".json", append(legacyJSON, '\n'), 0600); err != nil {
+		t.Fatal(err)
+	}
+	legacyDisk, err := readManifest(m.Path)
+	if err != nil || legacyDisk.DomainCounts != nil {
+		t.Fatalf("expected legacy manifest with nil DomainCounts, got %+v err=%v", legacyDisk.DomainCounts, err)
+	}
+	if err := Verify(m.Path); err != nil {
+		t.Fatalf("Verify rejected legacy manifest without domain_counts: %v", err)
+	}
+	if rep, err := VerifyDetailed(m.Path); err != nil || !rep.OK || !maps.Equal(rep.DomainCounts, disk.DomainCounts) {
+		t.Fatalf("VerifyDetailed on legacy manifest = %+v, err=%v", rep, err)
+	}
 }

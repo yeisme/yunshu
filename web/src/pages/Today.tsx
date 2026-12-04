@@ -1024,7 +1024,20 @@ function PendingQueuePanel({
           今日无待处理事项
         </div>
       ) : (
-        <div className="divide-y divide-border">
+        <>
+          {pending &&
+            (pending.warnings?.includes("pending_mixed_directions") ||
+              pending.warnings?.includes("pending_mixed_currencies")) && (
+              <p className="mb-1.5 text-xs text-muted-foreground" data-testid="today-pending-mixed-note">
+                {pending.warnings.includes("pending_mixed_directions") &&
+                pending.warnings.includes("pending_mixed_currencies")
+                  ? "含多种方向与币种，不合并总额"
+                  : pending.warnings.includes("pending_mixed_directions")
+                    ? "含多种方向，不合并总额"
+                    : "含多种币种，不合并总额"}
+              </p>
+            )}
+          <div className="divide-y divide-border">
           {pending.items.slice(0, 5).map((item) => (
             <button
               type="button"
@@ -1048,7 +1061,8 @@ function PendingQueuePanel({
               />
             </button>
           ))}
-        </div>
+          </div>
+        </>
       )}
     </section>
   );

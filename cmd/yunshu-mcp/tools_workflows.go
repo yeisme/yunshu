@@ -8,17 +8,19 @@ import (
 )
 
 const (
-	toolLedgerConfirm              = "yunshu.ledger.confirm"
-	toolLedgerReverse              = "yunshu.ledger.reverse"
-	toolSubscriptionsDraftChange   = "yunshu.subscriptions.draft_change"
-	toolSubscriptionsConfirmChange = "yunshu.subscriptions.confirm_change"
-	toolAnomaliesList              = "yunshu.anomalies.list"
-	toolAnomaliesTriageDraft       = "yunshu.anomalies.triage_draft"
-	toolAnomaliesConfirmTriage     = "yunshu.anomalies.confirm_triage"
-	toolAmortizationPreview        = "yunshu.amortization.preview"
-	toolAmortizationDraftApply     = "yunshu.amortization.draft_apply"
-	toolInvestmentsPositions       = "yunshu.investments.positions"
-	toolInvestmentsReconcileDraft  = "yunshu.investments.reconcile_draft"
+	toolLedgerConfirm               = "yunshu.ledger.confirm"
+	toolLedgerReverse               = "yunshu.ledger.reverse"
+	toolSubscriptionsDraftChange    = "yunshu.subscriptions.draft_change"
+	toolSubscriptionsConfirmChange  = "yunshu.subscriptions.confirm_change"
+	toolAnomaliesList               = "yunshu.anomalies.list"
+	toolAnomaliesTriageDraft        = "yunshu.anomalies.triage_draft"
+	toolAnomaliesConfirmTriage      = "yunshu.anomalies.confirm_triage"
+	toolAmortizationPreview         = "yunshu.amortization.preview"
+	toolAmortizationDraftApply      = "yunshu.amortization.draft_apply"
+	toolAmortizationConfirmApply    = "yunshu.amortization.confirm_apply"
+	toolInvestmentsPositions        = "yunshu.investments.positions"
+	toolInvestmentsReconcileDraft   = "yunshu.investments.reconcile_draft"
+	toolInvestmentsConfirmReconcile = "yunshu.investments.confirm_reconcile"
 )
 
 type confirmReceipt struct {

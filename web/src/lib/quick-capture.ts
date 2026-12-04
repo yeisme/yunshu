@@ -29,7 +29,7 @@ export function toCreateEntryRequest(draft: QuickCaptureDraft): WriteRequest {
     category_id: draft.category_id ?? undefined,
     note: draft.note ? draft.note : undefined,
     status: "pending",
-    pending_reason: "quick_capture_unverified",
+    pending_reason: "missing_evidence",
     reason: "快捷键 ⌘K 快速记账草稿",
     evidence_refs: [`quick_capture:${draft.input.trim()}`],
   };

@@ -263,7 +263,7 @@ func TestPendingDoesNotEnterSum(t *testing.T) {
 	if m.TotalMinor == nil || *m.TotalMinor != 800 || m.EntryCount != 2 {
 		t.Fatalf("mtd=%+v", m)
 	}
-	if q := d.PendingQueue(); q.Count != 1 || q.AmountMinor != 9900 {
+	if q := d.PendingQueue(); q.Count != 1 || q.AmountMinor == nil || *q.AmountMinor != 9900 || len(q.Groups) != 1 || len(q.Warnings) != 0 {
 		t.Fatalf("pending=%+v", q)
 	}
 }

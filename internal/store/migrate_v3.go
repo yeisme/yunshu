@@ -202,7 +202,11 @@ func (s *Store) DowngradeV2(ctx context.Context) error {
 	if err = requireReconciliation(ctx, tx, before); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }
 
 func checkDowngradeV2(ctx context.Context, tx *sql.Tx) error {

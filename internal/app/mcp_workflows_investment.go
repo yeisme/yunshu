@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"math/big"
 	"sort"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 )
 
 // defaultInvestmentStaleAfter is how far a position's latest valuation may lag
@@ -376,146 +378,24 @@ func (a *App) DraftInvestmentReconcile(ctx context.Context, req InvestmentReconc
 			return NewError(CodeNotFound, false, fmt.Sprintf("账户不存在: %s", accountID)).WithDetail("account_id", accountID)
 		}
 
-		type storedSec struct {
-			assetID  string
-			symbol   string
-			qty      *string
-			mv       *int64
-			currency string
-		}
-		rows, err := tx.QueryContext(ctx, `
-			SELECT asset_id, quantity_decimal, market_value_minor, currency
-			FROM assets
-			WHERE asset_type = 'security' AND account_id = ?
-			ORDER BY asset_id ASC`, accountID)
+		diffs, evidence, err := computeInvestmentReconcileDiffsTx(ctx, tx, accountID, statementRef, cleanedObs)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-
-		bySym := map[string]storedSec{}
-		byID := map[string]storedSec{}
-		evidence := []string{statementRef}
-		for rows.Next() {
-			var s storedSec
-			var qty sql.NullString
-			var mv sql.NullInt64
-			if err := rows.Scan(&s.assetID, &qty, &mv, &s.currency); err != nil {
-				return err
-			}
-			s.symbol = deriveSymbolFromAssetID(s.assetID)
-			if qty.Valid {
-				v := qty.String
-				s.qty = &v
-			}
-			if mv.Valid {
-				v := mv.Int64
-				s.mv = &v
-			}
-			bySym[s.symbol] = s
-			byID[s.assetID] = s
-			evidence = append(evidence, s.assetID)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-
-		matchedIDs := map[string]bool{}
-		diffs := make([]InvestmentReconcileDiff, 0, len(cleanedObs))
-
-		for _, obs := range cleanedObs {
-			obsQty := obs.QuantityDecimal
-			st, ok := byID[obs.AssetID]
-			if !ok {
-				st, ok = bySym[obs.Symbol]
-			}
-			if !ok {
-				diffs = append(diffs, InvestmentReconcileDiff{
-					Kind:                    "missing_in_ledger",
-					AssetID:                 obs.AssetID,
-					Symbol:                  obs.Symbol,
-					ObservedQuantityDecimal: &obsQty,
-					ObservedValueMinor:      obs.MarketValueMinor,
-					ObservedCurrency:        obs.Currency,
-				})
-				continue
-			}
-			matchedIDs[st.assetID] = true
-
-			var valDelta *int64
-			if st.mv != nil && obs.MarketValueMinor != nil && st.currency == obs.Currency {
-				d := *obs.MarketValueMinor - *st.mv
-				valDelta = &d
-			}
-
-			diffKind := "matched"
-			if st.currency != obs.Currency {
-				diffKind = "currency_mismatch"
-			} else {
-				qtyMismatch := false
-				if st.qty == nil {
-					qtyMismatch = true
-				} else {
-					r1, err1 := parseExactDecimal(*st.qty)
-					r2, err2 := parseExactDecimal(obs.QuantityDecimal)
-					if err1 != nil || err2 != nil || r1.Cmp(r2) != 0 {
-						qtyMismatch = true
-					}
-				}
-				if qtyMismatch {
-					diffKind = "quantity_mismatch"
-				} else if (st.mv == nil) != (obs.MarketValueMinor == nil) || (valDelta != nil && *valDelta != 0) {
-					diffKind = "valuation_mismatch"
-				}
-			}
-
-			diffs = append(diffs, InvestmentReconcileDiff{
-				Kind:                    diffKind,
-				AssetID:                 st.assetID,
-				Symbol:                  obs.Symbol,
-				LedgerQuantityDecimal:   st.qty,
-				ObservedQuantityDecimal: &obsQty,
-				LedgerValueMinor:        st.mv,
-				ObservedValueMinor:      obs.MarketValueMinor,
-				ValueDeltaMinor:         valDelta,
-				LedgerCurrency:          st.currency,
-				ObservedCurrency:        obs.Currency,
-			})
-		}
-
-		for _, st := range byID {
-			if matchedIDs[st.assetID] {
-				continue
-			}
-			diffs = append(diffs, InvestmentReconcileDiff{
-				Kind:                  "missing_in_statement",
-				AssetID:               st.assetID,
-				Symbol:                st.symbol,
-				LedgerQuantityDecimal: st.qty,
-				LedgerValueMinor:      st.mv,
-				LedgerCurrency:        st.currency,
-			})
-		}
-		sort.Slice(diffs, func(i, j int) bool {
-			if diffs[i].Symbol != diffs[j].Symbol {
-				return diffs[i].Symbol < diffs[j].Symbol
-			}
-			return diffs[i].Kind < diffs[j].Kind
-		})
 
 		draftID := "invrec_" + model.NewRequestID()
-		payloadBytes, err := json.Marshal(struct {
-			AccountID         string             `json:"account_id"`
-			StatementRef      string             `json:"statement_ref"`
-			ObservedPositions []ObservedPosition `json:"observed_positions"`
-		}{AccountID: accountID, StatementRef: statementRef, ObservedPositions: cleanedObs})
+		payloadBytes, err := json.Marshal(investmentReconcileStoredPayload{
+			AccountID:         accountID,
+			StatementRef:      statementRef,
+			ObservedPositions: cleanedObs,
+		})
 		if err != nil {
 			return err
 		}
-		previewBytes, err := json.Marshal(struct {
-			Differences           []InvestmentReconcileDiff `json:"differences"`
-			TradeExecutionAllowed bool                      `json:"trade_execution_allowed"`
-		}{Differences: diffs, TradeExecutionAllowed: false})
+		previewBytes, err := json.Marshal(investmentReconcileStoredPreview{
+			Differences:           diffs,
+			TradeExecutionAllowed: false,
+		})
 		if err != nil {
 			return err
 		}
@@ -568,6 +448,437 @@ func (a *App) DraftInvestmentReconcile(ctx context.Context, req InvestmentReconc
 	})
 	if err != nil {
 		return InvestmentReconcileDraftResult{}, MapError(err)
+	}
+	return out, nil
+}
+
+type investmentReconcileStoredPayload struct {
+	AccountID         string             `json:"account_id"`
+	StatementRef      string             `json:"statement_ref"`
+	ObservedPositions []ObservedPosition `json:"observed_positions"`
+}
+
+type investmentReconcileStoredPreview struct {
+	Differences           []InvestmentReconcileDiff `json:"differences"`
+	TradeExecutionAllowed bool                      `json:"trade_execution_allowed"`
+}
+
+func computeInvestmentReconcileDiffsTx(ctx context.Context, tx *sql.Tx, accountID, statementRef string, cleanedObs []ObservedPosition) ([]InvestmentReconcileDiff, []string, error) {
+	type storedSec struct {
+		assetID  string
+		symbol   string
+		qty      *string
+		mv       *int64
+		currency string
+	}
+	rows, err := tx.QueryContext(ctx, `
+		SELECT asset_id, quantity_decimal, market_value_minor, currency
+		FROM assets
+		WHERE asset_type = 'security' AND account_id = ?
+		ORDER BY asset_id ASC`, accountID)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer rows.Close()
+
+	bySym := map[string]storedSec{}
+	byID := map[string]storedSec{}
+	evidence := []string{statementRef}
+	for rows.Next() {
+		var s storedSec
+		var qty sql.NullString
+		var mv sql.NullInt64
+		if err := rows.Scan(&s.assetID, &qty, &mv, &s.currency); err != nil {
+			return nil, nil, err
+		}
+		s.symbol = deriveSymbolFromAssetID(s.assetID)
+		if qty.Valid {
+			v := qty.String
+			s.qty = &v
+		}
+		if mv.Valid {
+			v := mv.Int64
+			s.mv = &v
+		}
+		bySym[s.symbol] = s
+		byID[s.assetID] = s
+		evidence = append(evidence, s.assetID)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, nil, err
+	}
+
+	matchedIDs := map[string]bool{}
+	diffs := make([]InvestmentReconcileDiff, 0, len(cleanedObs))
+
+	for _, obs := range cleanedObs {
+		obsQty := obs.QuantityDecimal
+		st, ok := byID[obs.AssetID]
+		if !ok {
+			st, ok = bySym[obs.Symbol]
+		}
+		if !ok {
+			diffs = append(diffs, InvestmentReconcileDiff{
+				Kind:                    "missing_in_ledger",
+				AssetID:                 obs.AssetID,
+				Symbol:                  obs.Symbol,
+				ObservedQuantityDecimal: &obsQty,
+				ObservedValueMinor:      obs.MarketValueMinor,
+				ObservedCurrency:        obs.Currency,
+			})
+			continue
+		}
+		matchedIDs[st.assetID] = true
+
+		var valDelta *int64
+		if st.mv != nil && obs.MarketValueMinor != nil && st.currency == obs.Currency {
+			d := *obs.MarketValueMinor - *st.mv
+			valDelta = &d
+		}
+
+		diffKind := "matched"
+		if st.currency != obs.Currency {
+			diffKind = "currency_mismatch"
+		} else {
+			qtyMismatch := false
+			if st.qty == nil {
+				qtyMismatch = true
+			} else {
+				r1, err1 := parseExactDecimal(*st.qty)
+				r2, err2 := parseExactDecimal(obs.QuantityDecimal)
+				if err1 != nil || err2 != nil || r1.Cmp(r2) != 0 {
+					qtyMismatch = true
+				}
+			}
+			if qtyMismatch {
+				diffKind = "quantity_mismatch"
+			} else if (st.mv == nil) != (obs.MarketValueMinor == nil) || (valDelta != nil && *valDelta != 0) {
+				diffKind = "valuation_mismatch"
+			}
+		}
+
+		diffs = append(diffs, InvestmentReconcileDiff{
+			Kind:                    diffKind,
+			AssetID:                 st.assetID,
+			Symbol:                  obs.Symbol,
+			LedgerQuantityDecimal:   st.qty,
+			ObservedQuantityDecimal: &obsQty,
+			LedgerValueMinor:        st.mv,
+			ObservedValueMinor:      obs.MarketValueMinor,
+			ValueDeltaMinor:         valDelta,
+			LedgerCurrency:          st.currency,
+			ObservedCurrency:        obs.Currency,
+		})
+	}
+
+	for _, st := range byID {
+		if matchedIDs[st.assetID] {
+			continue
+		}
+		diffs = append(diffs, InvestmentReconcileDiff{
+			Kind:                  "missing_in_statement",
+			AssetID:               st.assetID,
+			Symbol:                st.symbol,
+			LedgerQuantityDecimal: st.qty,
+			LedgerValueMinor:      st.mv,
+			LedgerCurrency:        st.currency,
+		})
+	}
+	sort.Slice(diffs, func(i, j int) bool {
+		if diffs[i].Symbol != diffs[j].Symbol {
+			return diffs[i].Symbol < diffs[j].Symbol
+		}
+		return diffs[i].Kind < diffs[j].Kind
+	})
+	return diffs, evidence, nil
+}
+
+func verifyInvestmentHoldingsBaselineTx(ctx context.Context, tx *sql.Tx, draft workflowDraftRow) (investmentReconcileStoredPayload, investmentReconcileStoredPreview, error) {
+	var payload investmentReconcileStoredPayload
+	if err := json.Unmarshal([]byte(draft.PayloadJSON), &payload); err != nil {
+		return investmentReconcileStoredPayload{}, investmentReconcileStoredPreview{}, err
+	}
+	var preview investmentReconcileStoredPreview
+	if err := json.Unmarshal([]byte(draft.PreviewJSON), &preview); err != nil {
+		return investmentReconcileStoredPayload{}, investmentReconcileStoredPreview{}, err
+	}
+	currentDiffs, _, err := computeInvestmentReconcileDiffsTx(ctx, tx, payload.AccountID, payload.StatementRef, payload.ObservedPositions)
+	if err != nil {
+		return investmentReconcileStoredPayload{}, investmentReconcileStoredPreview{}, err
+	}
+	if HashSnapshot(currentDiffs) != HashSnapshot(preview.Differences) {
+		return investmentReconcileStoredPayload{}, investmentReconcileStoredPreview{}, NewError(CodeRevisionConflict, false, fmt.Sprintf("账户 %s 的证券持仓在预览后已发生变化，请重新运行 investments.reconcile_draft", draft.TargetID)).
+			WithDetail("account_id", draft.TargetID)
+	}
+	return payload, preview, nil
+}
+
+// ConfirmInvestmentReconcileRequest applies a staged investment reconcile draft
+// using a single-use confirmation_token and expected_revision (BaseRevision=1).
+type ConfirmInvestmentReconcileRequest struct {
+	DraftID           string `json:"draft_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	ExpectedRevision  int    `json:"expected_revision"`
+	Reason            string `json:"reason,omitempty"`
+	ActorType         string `json:"actor_type,omitempty"`
+	ActorID           string `json:"actor_id,omitempty"`
+	Entrypoint        string `json:"entrypoint,omitempty"`
+	TraceID           string `json:"trace_id,omitempty"`
+}
+
+// ConfirmInvestmentReconcileResult is returned by ConfirmInvestmentReconcile.
+type ConfirmInvestmentReconcileResult struct {
+	DraftID               string                    `json:"draft_id"`
+	AccountID             string                    `json:"account_id"`
+	StatementRef          string                    `json:"statement_ref"`
+	Differences           []InvestmentReconcileDiff `json:"differences"`
+	UpdatedAssetIDs       []string                  `json:"updated_asset_ids"`
+	ValuationIDs          []string                  `json:"valuation_ids"`
+	TradeExecutionAllowed bool                      `json:"trade_execution_allowed"`
+	TokenID               string                    `json:"token_id"`
+	ConfirmedBy           string                    `json:"confirmed_by"`
+	AuditID               string                    `json:"audit_id"`
+	BeforeHash            string                    `json:"before_hash"`
+	AfterHash             string                    `json:"after_hash"`
+	PrevEventHash         string                    `json:"prev_event_hash,omitempty"`
+	EventHash             string                    `json:"event_hash"`
+	ChangeID              string                    `json:"change_id"`
+	ChangeSeq             int64                     `json:"change_seq"`
+	OccurredAt            string                    `json:"occurred_at"`
+}
+
+// ConfirmInvestmentReconcile applies a staged reconciliation diff draft after
+// verifying holdings have not drifted since draft creation and burning a
+// single-use confirmation_token. It appends immutable asset_valuation_history
+// rows and updates asset snapshots ONLY (never executes trades or mutates ledger_entries).
+func (a *App) ConfirmInvestmentReconcile(ctx context.Context, req ConfirmInvestmentReconcileRequest) (ConfirmInvestmentReconcileResult, error) {
+	if err := a.requireStore(); err != nil {
+		return ConfirmInvestmentReconcileResult{}, err
+	}
+	draftID := strings.TrimSpace(req.DraftID)
+	if strings.TrimSpace(req.ConfirmationToken) == "" {
+		return ConfirmInvestmentReconcileResult{}, requireConfirmationError(ActionConfirmInvestmentReconcile, draftID, req.ExpectedRevision)
+	}
+	if draftID == "" {
+		return ConfirmInvestmentReconcileResult{}, NewError(CodeInvalidArgument, false, "draft_id 必填").WithDetail("field", "draft_id")
+	}
+	if req.ExpectedRevision <= 0 {
+		return ConfirmInvestmentReconcileResult{}, NewError(CodeInvalidArgument, false, "expected_revision 必须为正整数").WithDetail("field", "expected_revision")
+	}
+	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
+		return ConfirmInvestmentReconcileResult{}, err
+	}
+	reason := strings.TrimSpace(req.Reason)
+
+	now := a.now().In(model.Shanghai)
+	nowStr := now.Format(time.RFC3339Nano)
+	valDate := now.Format(time.DateOnly)
+
+	var out ConfirmInvestmentReconcileResult
+	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := ensureMCPWorkflowSchema(ctx, tx); err != nil {
+			return err
+		}
+		if err := checkTokenNotReusedOrInvalidTx(ctx, tx, req.ConfirmationToken, ActionConfirmInvestmentReconcile, draftID, req.ExpectedRevision, now); err != nil {
+			return err
+		}
+
+		draft, err := loadWorkflowDraftTx(ctx, tx, draftID, "investment_reconcile")
+		if err != nil {
+			return err
+		}
+		if draft.State != "pending" {
+			return NewError(CodeRevisionConflict, false, fmt.Sprintf("投资对账草稿 %s 当前状态为 %s，无法确认", draftID, draft.State)).WithDetail("draft_id", draftID)
+		}
+
+		payload, preview, err := verifyInvestmentHoldingsBaselineTx(ctx, tx, draft)
+		if err != nil {
+			return err
+		}
+
+		summaryHash := HashSnapshot(struct {
+			DraftID     string `json:"draft_id"`
+			TargetID    string `json:"target_id"`
+			PayloadJSON string `json:"payload_json"`
+			PreviewJSON string `json:"preview_json"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, PreviewJSON: draft.PreviewJSON})
+
+		tok, err := verifyConfirmationTokenTx(ctx, tx, req.ConfirmationToken, ActionConfirmInvestmentReconcile, draftID, req.ExpectedRevision, draft.BaseRevision, summaryHash, now)
+		if err != nil {
+			return err
+		}
+
+		beforeAssets := make([]store.AssetRow, 0)
+		afterAssets := make([]store.AssetRow, 0)
+		updatedAssetIDs := make([]string, 0)
+		valuationIDs := make([]string, 0)
+
+		auditKey := "confirm:" + tok.TokenID
+
+		for _, diff := range preview.Differences {
+			if diff.AssetID == "" || diff.Kind == "missing_in_ledger" || diff.Kind == "missing_in_statement" || diff.Kind == "currency_mismatch" {
+				continue
+			}
+			beforeRow, err := store.GetAssetRowTx(ctx, tx, diff.AssetID)
+			if errors.Is(err, sql.ErrNoRows) {
+				return NewError(CodeRevisionConflict, false, fmt.Sprintf("资产 %s 已不存在，请重新生成对账草稿", diff.AssetID)).WithDetail("asset_id", diff.AssetID)
+			}
+			if err != nil {
+				return err
+			}
+			if beforeRow.ArchivedAt != nil {
+				return NewError(CodeInvalidArgument, false, fmt.Sprintf("已归档资产 %s 不可对账更新", diff.AssetID)).WithDetail("asset_id", diff.AssetID)
+			}
+			beforeAssets = append(beforeAssets, beforeRow)
+
+			updated := beforeRow
+			if diff.ObservedQuantityDecimal != nil {
+				q := *diff.ObservedQuantityDecimal
+				updated.QuantityDecimal = &q
+			}
+			if diff.ObservedValueMinor != nil {
+				mv := *diff.ObservedValueMinor
+				updated.MarketValueMinor = &mv
+				updated.ValuationStatus = "observed"
+				updated.ValuationAt = &nowStr
+				updated.ValuationSource = "statement"
+
+				fxNum, fxDen, cnyMinor, err := computeAssetCNYMinorTx(ctx, tx, mv, updated.Currency, valDate)
+				if err != nil {
+					return err
+				}
+				valID := "val_" + model.NewRequestID()
+				if err := store.InsertValuationHistoryTx(ctx, tx, store.ValuationHistoryRow{
+					ValuationID:        valID,
+					AssetID:            updated.AssetID,
+					MarketValueMinor:   mv,
+					Currency:           updated.Currency,
+					CNYEquivalentMinor: cnyMinor,
+					FXRateNum:          fxNum,
+					FXRateDen:          fxDen,
+					ValuationAt:        nowStr,
+					ValuationSource:    "statement",
+					Note:               fmt.Sprintf("reconcile:%s", draftID),
+					RecordedAt:         nowStr,
+				}); err != nil {
+					return err
+				}
+				valuationIDs = append(valuationIDs, valID)
+			}
+
+			if err := store.UpdateAssetRowTx(ctx, tx, updated); err != nil {
+				return err
+			}
+			afterAssets = append(afterAssets, updated)
+			updatedAssetIDs = append(updatedAssetIDs, updated.AssetID)
+		}
+
+		resRefs := make([]string, 0, 2+len(updatedAssetIDs)+len(valuationIDs))
+		resRefs = append(resRefs, draft.TargetID, draftID)
+		resRefs = append(resRefs, updatedAssetIDs...)
+		resRefs = append(resRefs, valuationIDs...)
+
+		beforeHash := HashSnapshot(beforeAssets)
+		afterHash := HashSnapshot(afterAssets)
+		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+			TraceID:          actor.TraceID,
+			ActorID:          actor.ID,
+			ActorType:        actor.Type,
+			Entrypoint:       actor.Entrypoint,
+			Action:           ActionInvestmentConfirmReconcile,
+			PermissionUsed:   "C",
+			ResourceRefs:     resRefs,
+			EvidenceRefs:     []string{draft.AuditID, tok.TokenID, payload.StatementRef},
+			IdempotencyKey:   auditKey,
+			ExpectedRevision: req.ExpectedRevision,
+			BeforeHash:       beforeHash,
+			AfterHash:        afterHash,
+			OccurredAt:       nowStr,
+		})
+		if err != nil {
+			return err
+		}
+
+		for i, updated := range afterAssets {
+			rev, _, err := entityRevisionAndUpdated(ctx, tx, "asset", updated.AssetID)
+			if err != nil {
+				return err
+			}
+			if _, _, err := appendChangelog(ctx, tx, "asset", updated.AssetID, "update", rev+1, struct {
+				DraftID string         `json:"draft_id"`
+				Before  store.AssetRow `json:"before"`
+				After   store.AssetRow `json:"after"`
+				Reason  string         `json:"reason,omitempty"`
+			}{DraftID: draftID, Before: beforeAssets[i], After: updated, Reason: reason}, auditEntry.AuditID, auditKey, actor, nowStr); err != nil {
+				return err
+			}
+		}
+
+		changePayload := struct {
+			DraftID               string                    `json:"draft_id"`
+			AccountID             string                    `json:"account_id"`
+			StatementRef          string                    `json:"statement_ref"`
+			Differences           []InvestmentReconcileDiff `json:"differences"`
+			UpdatedAssetIDs       []string                  `json:"updated_asset_ids"`
+			ValuationIDs          []string                  `json:"valuation_ids"`
+			TradeExecutionAllowed bool                      `json:"trade_execution_allowed"`
+			Reason                string                    `json:"reason,omitempty"`
+			TokenID               string                    `json:"token_id"`
+			ConfirmedBy           string                    `json:"confirmed_by"`
+		}{
+			DraftID:               draftID,
+			AccountID:             payload.AccountID,
+			StatementRef:          payload.StatementRef,
+			Differences:           preview.Differences,
+			UpdatedAssetIDs:       updatedAssetIDs,
+			ValuationIDs:          valuationIDs,
+			TradeExecutionAllowed: false,
+			Reason:                reason,
+			TokenID:               tok.TokenID,
+			ConfirmedBy:           tok.IssuedBy,
+		}
+		changeID, changeSeq, err := appendChangelog(ctx, tx, "investment_reconcile", draftID, "confirm", 1, changePayload, auditEntry.AuditID, auditKey, actor, nowStr)
+		if err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE app_workflow_drafts
+			SET state = 'applied', applied_audit_id = ?, updated_at = ?
+			WHERE draft_id = ? AND state = 'pending'`,
+			auditEntry.AuditID, nowStr, draftID,
+		); err != nil {
+			return err
+		}
+
+		if err := consumeConfirmationTokenTx(ctx, tx, tok.TokenID, auditEntry.AuditID, nowStr); err != nil {
+			return err
+		}
+
+		out = ConfirmInvestmentReconcileResult{
+			DraftID:               draftID,
+			AccountID:             payload.AccountID,
+			StatementRef:          payload.StatementRef,
+			Differences:           preview.Differences,
+			UpdatedAssetIDs:       updatedAssetIDs,
+			ValuationIDs:          valuationIDs,
+			TradeExecutionAllowed: false,
+			TokenID:               tok.TokenID,
+			ConfirmedBy:           tok.IssuedBy,
+			AuditID:               auditEntry.AuditID,
+			BeforeHash:            beforeHash,
+			AfterHash:             afterHash,
+			PrevEventHash:         auditEntry.PrevEventHash,
+			EventHash:             auditEntry.EventHash,
+			ChangeID:              changeID,
+			ChangeSeq:             changeSeq,
+			OccurredAt:            nowStr,
+		}
+		return nil
+	})
+	if err != nil {
+		return ConfirmInvestmentReconcileResult{}, MapError(err)
 	}
 	return out, nil
 }

@@ -29,7 +29,7 @@ func (c *Client) pullLocked(ctx context.Context) (PullResult, error) {
 
 	var cursor int64
 	if err := c.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		return tx.QueryRowContext(ctx, `SELECT last_pulled_seq FROM sync_state WHERE profile_id = 'default'`).Scan(&cursor)
+		return tx.QueryRowContext(ctx, `SELECT last_pulled_seq FROM sync_state WHERE profile_id = ?`, c.profileID).Scan(&cursor)
 	}); err != nil {
 		return PullResult{}, err
 	}
@@ -96,6 +96,11 @@ func (c *Client) pullLocked(ctx context.Context) (PullResult, error) {
 		}
 	}
 
+	if _, err := c.rehydrateDeferredLocked(ctx); err != nil {
+		c.recordLastError(ctx, err.Error())
+		return res, err
+	}
+
 	// Persist cursor and server_seq even if pull returned 0 changes.
 	nowStr := c.nowRFC3339()
 	if err := c.store.WithTx(ctx, func(tx *sql.Tx) error {
@@ -105,8 +110,8 @@ func (c *Client) pullLocked(ctx context.Context) (PullResult, error) {
 			    last_server_seq = MAX(last_server_seq, ?),
 			    last_error = '',
 			    updated_at = ?
-			WHERE profile_id = 'default'`,
-			cursor, res.ServerSeq, nowStr,
+			WHERE profile_id = ?`,
+			cursor, res.ServerSeq, nowStr, c.profileID,
 		)
 		return err
 	}); err != nil {
@@ -122,7 +127,7 @@ func (c *Client) advanceCursorOnly(ctx context.Context, seq int64) error {
 		_, err := tx.ExecContext(ctx, `
 			UPDATE sync_state
 			SET last_pulled_seq = MAX(last_pulled_seq, ?), updated_at = ?
-			WHERE profile_id = 'default'`, seq, c.nowRFC3339())
+			WHERE profile_id = ?`, seq, c.nowRFC3339(), c.profileID)
 		return err
 	})
 }

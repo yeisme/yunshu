@@ -33,6 +33,7 @@ import (
 // offline outbox durability, and field-level LWW conflict resolution for a local SQLite store.
 type Client struct {
 	store      *store.Store
+	profileID  string
 	httpMu     sync.RWMutex
 	httpClient *http.Client
 	custody    *TokenCustody
@@ -61,6 +62,7 @@ func New(st *store.Store, cfg Config) (*Client, error) {
 	if clock == nil {
 		clock = time.Now
 	}
+	profileID := normalizeProfileID(cfg.ProfileID)
 	httpCli := cfg.HTTPClient
 	if httpCli == nil {
 		httpCli = &http.Client{Timeout: 15 * time.Second}
@@ -88,8 +90,9 @@ func New(st *store.Store, cfg Config) (*Client, error) {
 
 	c := &Client{
 		store:          st,
+		profileID:      profileID,
 		httpClient:     httpCli,
-		custody:        NewTokenCustody(cfg.Keychain, cfg.KeychainSvc),
+		custody:        NewTokenCustodyForProfile(cfg.Keychain, cfg.KeychainSvc, profileID),
 		keys:           NewKeyRing(),
 		clock:          clock,
 		serverURL:      sanitizeServerURL(cfg.ServerURL),
@@ -102,13 +105,16 @@ func New(st *store.Store, cfg Config) (*Client, error) {
 
 	nowStr := c.nowRFC3339()
 	if err := st.WithTx(context.Background(), func(tx *sql.Tx) error {
-		return ensureSyncSchemaTx(context.Background(), tx, nowStr)
+		return ensureSyncSchemaTx(context.Background(), tx, profileID, nowStr)
 	}); err != nil {
 		return nil, fmt.Errorf("syncclient init schema: %w", err)
 	}
 
 	if err := c.hydrateState(context.Background()); err != nil {
 		return nil, fmt.Errorf("syncclient hydrate state: %w", err)
+	}
+	if _, err := c.rehydrateDeferredLocked(context.Background()); err != nil {
+		return nil, fmt.Errorf("syncclient rehydrate deferred: %w", err)
 	}
 	return c, nil
 }
@@ -119,7 +125,7 @@ func (c *Client) hydrateState(ctx context.Context) error {
 		var keyVer int
 		err := tx.QueryRowContext(ctx, `
 			SELECT server_url, user_id, email, device_id, device_name, session_id, key_version
-			FROM sync_state WHERE profile_id = 'default'`).Scan(&srvURL, &uid, &email, &devID, &devName, &sessID, &keyVer)
+			FROM sync_state WHERE profile_id = ?`, c.profileID).Scan(&srvURL, &uid, &email, &devID, &devName, &sessID, &keyVer)
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil
 		}
@@ -177,7 +183,7 @@ func (c *Client) SetServerURL(ctx context.Context, rawURL string) error {
 	clean := sanitizeServerURL(rawURL)
 	c.serverURL = clean
 	return c.store.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET server_url = ?, updated_at = ? WHERE profile_id = 'default'`, clean, c.nowRFC3339())
+		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET server_url = ?, updated_at = ? WHERE profile_id = ?`, clean, c.nowRFC3339(), c.profileID)
 		return err
 	})
 }
@@ -285,16 +291,17 @@ func (c *Client) flushOutboxLocked(ctx context.Context, total *PushResult) error
 						if _, err := tx.ExecContext(ctx, `
 							INSERT INTO sync_entity_state(
 								entity_type, entity_id, server_revision, last_server_seq,
-								last_synced_local_seq, base_snapshot_json, last_updated_at
-							) VALUES (?, ?, ?, ?, ?, ?, ?)
+								last_synced_local_seq, base_snapshot_json, hydrated_at, last_updated_at
+							) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 							ON CONFLICT(entity_type, entity_id) DO UPDATE SET
 								server_revision = excluded.server_revision,
 								last_server_seq = excluded.last_server_seq,
 								last_synced_local_seq = MAX(sync_entity_state.last_synced_local_seq, excluded.last_synced_local_seq),
 								base_snapshot_json = excluded.base_snapshot_json,
+								hydrated_at = COALESCE(sync_entity_state.hydrated_at, excluded.hydrated_at),
 								last_updated_at = excluded.last_updated_at`,
 							m.EntityType, m.EntityID, a.Revision, a.Seq,
-							m.MaxLocalSeq, normalizeRawJSON(m.SnapshotJSON), nowStr,
+							m.MaxLocalSeq, normalizeRawJSON(m.SnapshotJSON), nowStr, nowStr,
 						); err != nil {
 							return err
 						}
@@ -310,8 +317,8 @@ func (c *Client) flushOutboxLocked(ctx context.Context, total *PushResult) error
 					    last_synced_at = ?,
 					    last_error = '',
 					    updated_at = ?
-					WHERE profile_id = 'default'`,
-					batch.MaxLocalSeq, resp.ServerSeq, nowStr, nowStr,
+					WHERE profile_id = ?`,
+					batch.MaxLocalSeq, resp.ServerSeq, nowStr, nowStr, c.profileID,
 				); err != nil {
 					return err
 				}
@@ -343,9 +350,14 @@ func (c *Client) clearStaleOutboxLocked(ctx context.Context) error {
 
 func (c *Client) recordLastError(ctx context.Context, msg string) {
 	_ = c.store.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET last_error = ?, updated_at = ? WHERE profile_id = 'default'`, msg, c.nowRFC3339())
+		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET last_error = ?, updated_at = ? WHERE profile_id = ?`, msg, c.nowRFC3339(), c.profileID)
 		return err
 	})
+}
+
+// ProfileID returns the normalized profile identifier associated with this Client.
+func (c *Client) ProfileID() string {
+	return normalizeProfileID(c.profileID)
 }
 
 func entityKey(entityType, entityID string) string {

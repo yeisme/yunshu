@@ -15,19 +15,22 @@ import (
 //	mcp_workflows_ledger.go        ledger.confirm, ledger.reverse
 //	mcp_workflows_subscription.go  subscriptions.draft_change, confirm_change
 //	mcp_workflows_anomaly.go       anomalies.list, triage_draft, confirm_triage
-//	mcp_workflows_amortization.go  amortization.preview, draft_apply
-//	mcp_workflows_investment.go    investments.positions, reconcile_draft
+//	mcp_workflows_amortization.go  amortization.preview, draft_apply, confirm_apply
+//	mcp_workflows_investment.go    investments.positions, reconcile_draft, confirm_reconcile
+//	mcp_workflows_v06.go           reimbursement.confirm_settlement, fx.confirm_snapshot
 //
 // This file holds the audit action names and the helpers the workflows share.
 
 const (
-	ActionEntryReverse              = "entry.reverse"
-	ActionSubscriptionDraftChange   = "subscription.draft_change"
-	ActionSubscriptionConfirmChange = "subscription.confirm_change"
-	ActionAnomalyTriageDraft        = "anomaly.triage_draft"
-	ActionAnomalyConfirmTriage      = "anomaly.confirm_triage"
-	ActionAmortizationDraftApply    = "amortization.draft_apply"
-	ActionInvestmentReconcileDraft  = "investment.reconcile_draft"
+	ActionEntryReverse               = "entry.reverse"
+	ActionSubscriptionDraftChange    = "subscription.draft_change"
+	ActionSubscriptionConfirmChange  = "subscription.confirm_change"
+	ActionAnomalyTriageDraft         = "anomaly.triage_draft"
+	ActionAnomalyConfirmTriage       = "anomaly.confirm_triage"
+	ActionAmortizationDraftApply     = "amortization.draft_apply"
+	ActionAmortizationConfirmApply   = "amortization.confirm_apply"
+	ActionInvestmentReconcileDraft   = "investment.reconcile_draft"
+	ActionInvestmentConfirmReconcile = "investment.confirm_reconcile"
 )
 
 // checkTokenNotReusedOrInvalidTx rejects consumed/expired/unknown/mismatched

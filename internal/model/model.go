@@ -167,11 +167,20 @@ type PendingItem struct {
 	PendingReason string  `json:"pending_reason"`
 }
 
+type PendingGroup struct {
+	Direction   string `json:"direction"` // expense|income|refund|transfer
+	Currency    string `json:"currency"`  // ISO 4217 e.g. CNY
+	Count       int    `json:"count"`
+	AmountMinor int64  `json:"amount_minor"`
+}
+
 type PendingQueue struct {
-	Count       int           `json:"count"`
-	AmountMinor int64         `json:"amount_minor"`
-	Cleared     bool          `json:"cleared"`
-	Items       []PendingItem `json:"items"`
+	Count       int            `json:"count"`
+	AmountMinor *int64         `json:"amount_minor"`
+	Cleared     bool           `json:"cleared"`
+	Items       []PendingItem  `json:"items"`
+	Groups      []PendingGroup `json:"groups,omitempty"`
+	Warnings    []string       `json:"warnings,omitempty"`
 }
 
 // EntryRow is one row of the ledger screen (ui-contract §3), also used for "recent entries".

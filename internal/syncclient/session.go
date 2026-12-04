@@ -131,9 +131,9 @@ func (c *Client) loginLocked(ctx context.Context, email, password, deviceName st
 			SET server_url = ?, user_id = ?, email = ?, device_id = ?, device_name = ?,
 			    session_id = ?, wrapped_data_key = ?, kdf_params_json = ?, key_version = 1,
 			    last_error = '', updated_at = ?
-			WHERE profile_id = 'default'`,
+			WHERE profile_id = ?`,
 			c.serverURL, c.userID, c.email, c.deviceID, c.deviceName,
-			c.sessionID, resp.WrappedDataKey, kdfCanonical, nowStr,
+			c.sessionID, resp.WrappedDataKey, kdfCanonical, nowStr, c.profileID,
 		)
 		return err
 	}); err != nil {
@@ -181,7 +181,7 @@ func (c *Client) refreshSessionLocked(ctx context.Context) error {
 	c.deviceID = resp.DeviceID
 	c.sessionID = resp.SessionID
 	return c.store.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET session_id = ?, updated_at = ? WHERE profile_id = 'default'`, c.sessionID, c.nowRFC3339())
+		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET session_id = ?, updated_at = ? WHERE profile_id = ?`, c.sessionID, c.nowRFC3339(), c.profileID)
 		return err
 	})
 }
@@ -203,7 +203,7 @@ func (c *Client) Logout(ctx context.Context) error {
 	}
 	c.sessionID = ""
 	return c.store.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET session_id = '', updated_at = ? WHERE profile_id = 'default'`, c.nowRFC3339())
+		_, err := tx.ExecContext(ctx, `UPDATE sync_state SET session_id = '', updated_at = ? WHERE profile_id = ?`, c.nowRFC3339(), c.profileID)
 		return err
 	})
 }

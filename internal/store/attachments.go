@@ -840,6 +840,88 @@ func appendVaultAuditTx(
 	return auditID, nil
 }
 
+func tableExistsTx(ctx context.Context, tx *sql.Tx, tableName string) (bool, error) {
+	var exists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name=?)`, tableName).Scan(&exists); err != nil {
+		return false, err
+	}
+	return exists, nil
+}
+
+// appendStoreChangelogTx appends a changelog row inside tx when both changelog and
+// audit_events tables exist. op must be a valid schema op ('create','update','void','confirm','status_change').
+func appendStoreChangelogTx(
+	ctx context.Context,
+	tx *sql.Tx,
+	actor AuditActor,
+	entityType string,
+	entityID string,
+	op string,
+	minRevision int,
+	payload any,
+	auditID string,
+	occurredAt string,
+) error {
+	hasChangelog, err := tableExistsTx(ctx, tx, "changelog")
+	if err != nil || !hasChangelog {
+		return err
+	}
+	hasAudit, err := tableExistsTx(ctx, tx, "audit_events")
+	if err != nil || !hasAudit {
+		return err
+	}
+	auditID = strings.TrimSpace(auditID)
+	if auditID == "" {
+		return fmt.Errorf("store changelog %s/%s: audit_id is required", entityType, entityID)
+	}
+	var auditExists bool
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM audit_events WHERE audit_id = ?)`, auditID).Scan(&auditExists); err != nil {
+		return err
+	}
+	if !auditExists {
+		return fmt.Errorf("store changelog %s/%s: audit_id %q not found", entityType, entityID, auditID)
+	}
+
+	switch op {
+	case "create", "update", "void", "confirm", "status_change":
+	default:
+		return fmt.Errorf("store changelog %s/%s: invalid op %q", entityType, entityID, op)
+	}
+
+	var maxRev int
+	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(revision), 0) FROM changelog WHERE entity_type = ? AND entity_id = ?`, entityType, entityID).Scan(&maxRev); err != nil {
+		return err
+	}
+	rev := maxRev + 1
+	if minRevision > rev {
+		rev = minRevision
+	}
+	if rev <= 0 {
+		rev = 1
+	}
+
+	rawPayload, err := json.Marshal(payload)
+	if err != nil {
+		return err
+	}
+	actor = normalizeVaultActor(actor)
+	changeID := "chg_" + model.NewRequestID()
+	idemKey := fmt.Sprintf("store:%s:%s:%d:%s", entityType, entityID, rev, changeID)
+	if strings.TrimSpace(occurredAt) == "" {
+		return fmt.Errorf("store changelog %s/%s: occurred_at is required", entityType, entityID)
+	}
+
+	_, err = tx.ExecContext(ctx, `
+		INSERT INTO changelog(
+			change_id, entity_type, entity_id, op, revision, payload_json,
+			audit_id, idempotency_key, actor_id, entrypoint, occurred_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		changeID, entityType, entityID, op, rev, string(rawPayload),
+		auditID, idemKey, actor.ActorID, actor.Entrypoint, occurredAt,
+	)
+	return err
+}
+
 // AttachFile validates and sanitizes a file payload, stores content-addressed blob + thumbnail,
 // links it to (entity_type, entity_id), and appends an immutable audit_events row.
 func (s *Store) AttachFile(ctx context.Context, req AttachFileInput) (AttachmentItem, error) {
@@ -1374,6 +1456,7 @@ func (s *Store) UpsertEntityMemo(ctx context.Context, req EntityMemoInput) (Enti
 		nowStr := s.now().In(model.Shanghai).Format(time.RFC3339Nano)
 		var memoID string
 		var beforeHash string
+		isCreate := false
 		existing, scanErr := scanEntityMemo(tx.QueryRowContext(ctx, entityMemoSelectSQL+` WHERE entity_type = ? AND entity_id = ?`, et, eid))
 		switch {
 		case scanErr == nil:
@@ -1383,6 +1466,7 @@ func (s *Store) UpsertEntityMemo(ctx context.Context, req EntityMemoInput) (Enti
 				return err
 			}
 		case errors.Is(scanErr, sql.ErrNoRows):
+			isCreate = true
 			memoID = "mem_" + model.NewRequestID()
 		default:
 			return scanErr
@@ -1438,6 +1522,19 @@ func (s *Store) UpsertEntityMemo(ctx context.Context, req EntityMemoInput) (Enti
 			return err
 		}
 		out.AuditID = auditID
+		chOp := "update"
+		if isCreate {
+			chOp = "create"
+		}
+		if err := appendStoreChangelogTx(
+			ctx, tx, req.Actor, "entity_memo", memoID, chOp, 1,
+			struct {
+				After EntityMemo `json:"after"`
+			}{After: out},
+			auditID, nowStr,
+		); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {

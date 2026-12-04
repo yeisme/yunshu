@@ -7,11 +7,13 @@ import (
 	"errors"
 	"fmt"
 
+	"yunshu/internal/app"
 	"yunshu/internal/model"
 )
 
 func (c *Client) applyRemoteChangeLocked(ctx context.Context, ch serverChangeRecord) (applied bool, skippedSelf bool, conflictOut *ConflictRecord, err error) {
 	// Check if this change is already applied (e.g. our own previously pushed mutation).
+	var lastPushed int64
 	var existingSrvRev, existingSrvSeq int64
 	var baseSnapJSON string
 	var hasState bool
@@ -21,8 +23,7 @@ func (c *Client) applyRemoteChangeLocked(ctx context.Context, ch serverChangeRec
 	var latestLocalOp string
 
 	err = c.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		var lastPushed int64
-		if err := tx.QueryRowContext(ctx, `SELECT last_pushed_local_seq FROM sync_state WHERE profile_id = 'default'`).Scan(&lastPushed); err != nil {
+		if err := tx.QueryRowContext(ctx, `SELECT last_pushed_local_seq FROM sync_state WHERE profile_id = ?`, c.profileID).Scan(&lastPushed); err != nil {
 			return err
 		}
 
@@ -103,49 +104,119 @@ func (c *Client) applyRemoteChangeLocked(ctx context.Context, ch serverChangeRec
 
 	nowStr := c.nowRFC3339()
 
-	// Fast path: no unpushed local edits on this entity -> apply remote state directly.
+	// Fast path: no unpushed local edits on this entity_id -> check natural-key
+	// collisions first (entity_appearance, entity_memo, budget), then apply if winning.
 	if len(unpushedSeqs) == 0 {
+		appliedFast := true
 		err = c.store.WithTx(ctx, func(tx *sql.Tx) error {
+			nat, natErr := findNaturalKeyConflictTx(ctx, tx, ch.EntityType, ch.EntityID, env.Snapshot, lastPushed)
+			if natErr != nil {
+				return natErr
+			}
+			perm := PermissionSyncPull
+			refs := []string{ch.EntityID}
+			if nat != nil {
+				remoteWriteTS := extractSnapshotUpdatedAt(env.Snapshot)
+				if remoteWriteTS == "" {
+					remoteWriteTS = remoteTS
+				}
+				if compareNaturalKeyLWW(nat.UpdatedAt, remoteWriteTS, nat.EntityID, ch.EntityID) {
+					// Local natural-key row wins: keep local PK & state, mark remote change seen.
+					appliedFast = false
+					localHash := app.HashSnapshot(json.RawMessage(nat.SnapshotJSON))
+					if _, aErr := (app.SQLAuditWriter{}).Append(ctx, tx, app.AuditRecord{
+						ActorID:        c.deviceID,
+						ActorType:      "system",
+						Entrypoint:     "scheduler",
+						Action:         ActionSyncPullApply,
+						PermissionUsed: PermissionSyncLWW,
+						ResourceRefs:   []string{nat.EntityID, ch.EntityID},
+						EvidenceRefs:   []string{ch.ChangeID},
+						IdempotencyKey: fmt.Sprintf("sync_pull_nat_keep:%s:%d", ch.ChangeID, ch.Seq),
+						BeforeHash:     localHash,
+						AfterHash:      localHash,
+						OccurredAt:     nowStr,
+					}); aErr != nil {
+						return aErr
+					}
+					if _, sErr := tx.ExecContext(ctx, `
+						INSERT INTO sync_entity_state(
+							entity_type, entity_id, server_revision, last_server_seq,
+							last_synced_local_seq, base_snapshot_json, hydrated_at, last_updated_at
+						) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
+						ON CONFLICT(entity_type, entity_id) DO UPDATE SET
+							server_revision = excluded.server_revision,
+							last_server_seq = excluded.last_server_seq,
+							base_snapshot_json = excluded.base_snapshot_json,
+							hydrated_at = excluded.hydrated_at,
+							last_updated_at = excluded.last_updated_at`,
+						ch.EntityType, ch.EntityID, ch.Revision, ch.Seq,
+						normalizeRawJSON(env.Snapshot), nowStr, nowStr,
+					); sErr != nil {
+						return sErr
+					}
+					_, uErr := tx.ExecContext(ctx, `
+						UPDATE sync_state
+						SET last_pulled_seq = MAX(last_pulled_seq, ?), updated_at = ?
+						WHERE profile_id = ?`, ch.Seq, nowStr, c.profileID)
+					return uErr
+				}
+				// Remote wins over local natural-key row: suppress any stale unpushed changelog for nat.EntityID.
+				perm = PermissionSyncLWW
+				refs = []string{ch.EntityID, nat.EntityID}
+				for _, seq := range nat.UnpushedSeqs {
+					if _, sErr := tx.ExecContext(ctx, `INSERT OR IGNORE INTO sync_applied_changelog_seqs(local_seq) VALUES(?)`, seq); sErr != nil {
+						return sErr
+					}
+				}
+			}
+
 			auditIdemKey := fmt.Sprintf("sync_pull:%s:%d", ch.ChangeID, ch.Seq)
-			if _, err := applyEntitySnapshotTx(
+			_, hydrated, err := applyEntitySnapshotTx(
 				ctx, tx,
 				ch.EntityType, ch.EntityID,
 				env.LocalOp, ch.Revision,
 				env.Snapshot, env.Extra,
-				ActionSyncPullApply, PermissionSyncPull,
-				[]string{ch.EntityID}, []string{ch.ChangeID},
+				ActionSyncPullApply, perm,
+				refs, []string{ch.ChangeID},
 				auditIdemKey, c.deviceID, nowStr,
 				ch.EntityType != EntityTypeSyncConflict,
-			); err != nil {
+			)
+			if err != nil {
 				return err
 			}
 			if ch.EntityType != EntityTypeSyncConflict {
+				var hydratedAt any
+				if hydrated {
+					hydratedAt = nowStr
+				}
 				if _, err := tx.ExecContext(ctx, `
 					INSERT INTO sync_entity_state(
 						entity_type, entity_id, server_revision, last_server_seq,
-						last_synced_local_seq, base_snapshot_json, last_updated_at
-					) VALUES (?, ?, ?, ?, 0, ?, ?)
+						last_synced_local_seq, base_snapshot_json, hydrated_at, last_updated_at
+					) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
 					ON CONFLICT(entity_type, entity_id) DO UPDATE SET
 						server_revision = excluded.server_revision,
 						last_server_seq = excluded.last_server_seq,
 						base_snapshot_json = excluded.base_snapshot_json,
+						hydrated_at = excluded.hydrated_at,
 						last_updated_at = excluded.last_updated_at`,
 					ch.EntityType, ch.EntityID, ch.Revision, ch.Seq,
-					normalizeRawJSON(env.Snapshot), nowStr,
+					normalizeRawJSON(env.Snapshot), hydratedAt, nowStr,
 				); err != nil {
 					return err
 				}
 			}
-			_, err := tx.ExecContext(ctx, `
+			_, err = tx.ExecContext(ctx, `
 				UPDATE sync_state
 				SET last_pulled_seq = MAX(last_pulled_seq, ?), updated_at = ?
-				WHERE profile_id = 'default'`, ch.Seq, nowStr)
+				WHERE profile_id = ?`, ch.Seq, nowStr, c.profileID)
 			return err
 		})
 		if err != nil {
 			return false, false, nil, err
 		}
-		return true, false, nil, nil
+		return appliedFast, false, nil, nil
 	}
 
 	// Conflict path: remote change collided with unpushed local mutation(s) on the same entity.
@@ -197,7 +268,7 @@ func (c *Client) applyRemoteChangeLocked(ctx context.Context, ch serverChangeRec
 		}
 
 		// 1. Apply merged state locally + immutable hash-chained audit with permission_used="sync.lww".
-		auditEntry, err := applyEntitySnapshotTx(
+		auditEntry, hydrated, err := applyEntitySnapshotTx(
 			ctx, tx,
 			ch.EntityType, ch.EntityID,
 			latestLocalOp, resolvedRev,
@@ -220,18 +291,23 @@ func (c *Client) applyRemoteChangeLocked(ctx context.Context, ch serverChangeRec
 		}
 
 		// 3. Update entity sync baseline to server head (ch.Revision).
+		var hydratedAt any
+		if hydrated {
+			hydratedAt = nowStr
+		}
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO sync_entity_state(
 				entity_type, entity_id, server_revision, last_server_seq,
-				last_synced_local_seq, base_snapshot_json, last_updated_at
-			) VALUES (?, ?, ?, ?, 0, ?, ?)
+				last_synced_local_seq, base_snapshot_json, hydrated_at, last_updated_at
+			) VALUES (?, ?, ?, ?, 0, ?, ?, ?)
 			ON CONFLICT(entity_type, entity_id) DO UPDATE SET
 				server_revision = excluded.server_revision,
 				last_server_seq = excluded.last_server_seq,
 				base_snapshot_json = excluded.base_snapshot_json,
+				hydrated_at = excluded.hydrated_at,
 				last_updated_at = excluded.last_updated_at`,
 			ch.EntityType, ch.EntityID, ch.Revision, ch.Seq,
-			normalizeRawJSON(env.Snapshot), nowStr,
+			normalizeRawJSON(env.Snapshot), hydratedAt, nowStr,
 		); err != nil {
 			return err
 		}
@@ -375,7 +451,7 @@ func (c *Client) applyRemoteChangeLocked(ctx context.Context, ch serverChangeRec
 		_, err = tx.ExecContext(ctx, `
 			UPDATE sync_state
 			SET last_pulled_seq = MAX(last_pulled_seq, ?), updated_at = ?
-			WHERE profile_id = 'default'`, ch.Seq, nowStr)
+			WHERE profile_id = ?`, ch.Seq, nowStr, c.profileID)
 		return err
 	})
 	if err != nil {

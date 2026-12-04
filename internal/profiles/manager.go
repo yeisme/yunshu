@@ -276,3 +276,67 @@ func (m *Manager) Archive(profileID string) (ProfileRecord, error) {
 		return m.save(*state)
 	})
 }
+
+// ProfileIDForDBPath resolves the profile ID associated with dbPath without
+// modifying profiles.json or opening any ledger database. Returns DefaultID if
+// no matching custom profile is found.
+func (m *Manager) ProfileIDForDBPath(dbPath string) (string, error) {
+	target := normalizeProfileDBPath(dbPath)
+	if target == "" || target == ":memory:" {
+		return DefaultID, nil
+	}
+	if m == nil {
+		return DefaultID, nil
+	}
+	if m.defaultDBPath != "" && normalizeProfileDBPath(m.defaultDBPath) == target {
+		return DefaultID, nil
+	}
+	if m.cfgDir != "" {
+		raw, err := os.ReadFile(filepath.Join(m.cfgDir, catalogue))
+		switch {
+		case err == nil:
+			var state ProfilesState
+			if uErr := json.Unmarshal(raw, &state); uErr != nil {
+				return "", fmt.Errorf("read %s: %w", catalogue, uErr)
+			}
+			for _, p := range state.Profiles {
+				if normalizeProfileDBPath(p.DBPath) == target {
+					if strings.TrimSpace(p.ProfileID) != "" {
+						return p.ProfileID, nil
+					}
+					return DefaultID, nil
+				}
+			}
+		case !errors.Is(err, os.ErrNotExist):
+			return "", err
+		}
+		// Fallback: infer prf_<hex> from <cfgDir>/profiles/<id>/yunshu.db layout.
+		profilesRoot := normalizeProfileDBPath(filepath.Join(m.cfgDir, "profiles"))
+		if rel, err := filepath.Rel(profilesRoot, target); err == nil {
+			parts := strings.Split(filepath.ToSlash(rel), "/")
+			if len(parts) == 2 && parts[1] == "yunshu.db" {
+				if suffix, ok := strings.CutPrefix(parts[0], "prf_"); ok && suffix != "" && strings.Trim(suffix, "0123456789abcdefABCDEF") == "" {
+					return parts[0], nil
+				}
+			}
+		}
+	}
+	return DefaultID, nil
+}
+
+func normalizeProfileDBPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" || p == ":memory:" {
+		return p
+	}
+	abs, err := filepath.Abs(p)
+	if err == nil {
+		p = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	} else if dirResolved, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		p = filepath.Join(dirResolved, filepath.Base(p))
+	}
+	return filepath.Clean(p)
+}
