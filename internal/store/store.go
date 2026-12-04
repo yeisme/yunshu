@@ -177,14 +177,14 @@ func OpenStore(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)&_txlock=immediate"
 	if path != ":memory:" {
 		var err error
 		path, err = filepath.Abs(path)
 		if err != nil {
 			return nil, err
 		}
-		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_txlock=immediate")
+		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_pragma=cache_size(-16384)&_pragma=temp_store(2)&_txlock=immediate")
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -308,6 +308,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		if done {
+			if err := ensurePerformanceIndexes(ctx, s.db); err != nil {
+				return fmt.Errorf("install performance indexes: %w", err)
+			}
 			// Do not touch retained recovery points on a no-op startup.
 			if upgraded && s.path != ":memory:" {
 				if err := pruneBackups(s.migrationBackupDir(), max(s.retention(), schemaVersion)); err != nil && !os.IsNotExist(err) {

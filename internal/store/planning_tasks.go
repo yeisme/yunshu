@@ -281,11 +281,15 @@ func ListPlanningTasksTx(ctx context.Context, tx *sql.Tx, q ListPlanningTasksQue
 	}
 
 	subQuery := `SELECT ` + planningSubtaskColumns + ` FROM planning_subtasks`
-	if !q.IncludeArchived {
-		subQuery += ` WHERE status = 'active'`
+	// Reuse the parent filters without binding one SQL parameter per task.
+	if where != "" {
+		subQuery += ` WHERE task_id IN (SELECT task_id FROM planning_tasks` + where + `)`
+		if !q.IncludeArchived {
+			subQuery += ` AND status = 'active'`
+		}
 	}
-	subQuery += ` ORDER BY sort_order ASC, created_at ASC, subtask_id ASC`
-	subRows, err := tx.QueryContext(ctx, subQuery)
+	subQuery += ` ORDER BY task_id, sort_order, created_at, subtask_id`
+	subRows, err := tx.QueryContext(ctx, subQuery, args...)
 	if err != nil {
 		return nil, err
 	}
