@@ -5,7 +5,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Archive, Building2, Info, PenLine, Plug, TriangleAlert } from "lucide-react";
+import { Archive, Building2, ChevronDown, Info, PenLine, Plug, TriangleAlert } from "lucide-react";
 import {
   BalanceSheet,
   type Liability,
@@ -58,6 +58,7 @@ import {
   parseDisplayAmountToMinor,
   parsePercentToBps,
 } from "./balance-service";
+import { formatChineseMagnitudeHint } from "./asset-presets";
 
 export interface LiabilityFormDialogProps {
   mode: "create" | "edit";
@@ -98,6 +99,7 @@ export function LiabilityFormDialog({
   const writeNotice = getBalanceWriteNotice(dataset, previewMode);
   const writeBlocked = Boolean(writeNotice?.readOnly);
 
+  const [advancedOpen, setAdvancedOpen] = useState(true);
   const [name, setName] = useState("");
   const [liabilityType, setLiabilityType] = useState("credit_card");
   const [linkStatus, setLinkStatus] = useState("manual");
@@ -134,6 +136,7 @@ export function LiabilityFormDialog({
       setBusy(false);
       busyRef.current = false;
       setConfirmArchive(false);
+      setAdvancedOpen(true);
 
       if (mode === "edit" && liability) {
         const cur = (liability.currency || "CNY").toUpperCase();
@@ -195,6 +198,7 @@ export function LiabilityFormDialog({
     wasOpenRef.current = open;
   }, [open, mode, liability]);
 
+  const magnitudeHint = formatChineseMagnitudeHint(principalStr, currency);
   const isUnlinked = linkStatus === "unlinked";
   const isRevolvingCard = liabilityType === "credit_card" || liabilityType === "bnpl";
 
@@ -258,6 +262,7 @@ export function LiabilityFormDialog({
     }
 
     setFieldErrors(errs);
+    if (errs.annualRate || errs.apr || errs.dueOn) setAdvancedOpen(true);
     if (Object.keys(errs).length > 0 || !annRes.ok || !aprRes.ok) {
       setLiveStatus("表单存在校验错误，请检查提示");
       return { ok: false as const };
@@ -635,14 +640,19 @@ export function LiabilityFormDialog({
                       disabled={busy || writeBlocked}
                       placeholder={isRevolvingCard ? "留空则按已出账+未出账合计" : "如 120000.00"}
                       aria-invalid={Boolean(fieldErrors.principal)}
-                      aria-describedby={fieldErrors.principal ? `${principalId}-err` : undefined}
+                      aria-describedby={fieldErrors.principal ? `${principalId}-err` : magnitudeHint ? `${principalId}-hint` : undefined}
                       data-testid="liability-form-principal"
-                      className="num h-11 text-right text-base sm:h-9 sm:text-xs"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
                       onChange={(e) => {
                         setPrincipalStr(e.target.value);
                         resetIdempotency();
                       }}
                     />
+                    {magnitudeHint && (
+                      <p id={`${principalId}-hint`} data-testid="liability-amount-magnitude-hint" className="num text-xs text-muted-foreground">
+                        {magnitudeHint}
+                      </p>
+                    )}
                     {fieldErrors.principal && (
                       <p id={`${principalId}-err`} className="text-xs text-negative">
                         {fieldErrors.principal}
@@ -664,7 +674,7 @@ export function LiabilityFormDialog({
                       aria-invalid={Boolean(fieldErrors.shortTerm)}
                       aria-describedby={fieldErrors.shortTerm ? `${shortTermId}-err` : undefined}
                       data-testid="liability-form-short-term"
-                      className="num h-11 text-right text-base sm:h-9 sm:text-xs"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
                       onChange={(e) => {
                         setShortTermStr(e.target.value);
                         resetIdempotency();
@@ -694,7 +704,7 @@ export function LiabilityFormDialog({
                       aria-invalid={Boolean(fieldErrors.billed)}
                       aria-describedby={fieldErrors.billed ? `${billedId}-err` : undefined}
                       data-testid="liability-form-billed"
-                      className="num h-11 text-right text-base sm:h-9 sm:text-xs"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
                       onChange={(e) => {
                         setBilledStr(e.target.value);
                         resetIdempotency();
@@ -721,7 +731,7 @@ export function LiabilityFormDialog({
                       aria-invalid={Boolean(fieldErrors.unbilled)}
                       aria-describedby={fieldErrors.unbilled ? `${unbilledId}-err` : undefined}
                       data-testid="liability-form-unbilled"
-                      className="num h-11 text-right text-base sm:h-9 sm:text-xs"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
                       onChange={(e) => {
                         setUnbilledStr(e.target.value);
                         resetIdempotency();
@@ -756,123 +766,140 @@ export function LiabilityFormDialog({
               </>
             )}
 
-            {/* 利率 + 到期日 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={annualRateId} className="text-xs font-medium text-foreground">
-                  名义年利率 (%)
-                </label>
-                <Input
-                  id={annualRateId}
-                  type="text"
-                  inputMode="decimal"
-                  value={annualRateStr}
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left text-xs"
+              aria-expanded={advancedOpen}
+              aria-controls={`${idPrefix}-advanced`}
+              data-testid="liability-form-advanced-toggle"
+              onClick={() => setAdvancedOpen(!advancedOpen)}
+            >
+              <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0", advancedOpen && "rotate-180")} />
+              更多选项（利率 / 到期日 / 图标 / 备注）
+            </Button>
+            {advancedOpen && (
+              <div id={`${idPrefix}-advanced`} className="flex min-w-0 flex-col gap-3">
+                {/* 利率 + 到期日 */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={annualRateId} className="text-xs font-medium text-foreground">
+                      名义年利率 (%)
+                    </label>
+                    <Input
+                      id={annualRateId}
+                      type="text"
+                      inputMode="decimal"
+                      value={annualRateStr}
+                      disabled={busy || writeBlocked}
+                      placeholder="如 3.20"
+                      aria-invalid={Boolean(fieldErrors.annualRate)}
+                      aria-describedby={fieldErrors.annualRate ? `${annualRateId}-err` : undefined}
+                      data-testid="liability-form-annual-rate"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
+                      onChange={(e) => {
+                        setAnnualRateStr(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {fieldErrors.annualRate && (
+                      <p id={`${annualRateId}-err`} className="text-xs text-negative">
+                        {fieldErrors.annualRate}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={aprId} className="text-xs font-medium text-foreground">
+                      实际年化 APR (%)
+                    </label>
+                    <Input
+                      id={aprId}
+                      type="text"
+                      inputMode="decimal"
+                      value={aprStr}
+                      disabled={busy || writeBlocked}
+                      placeholder="如 14.50"
+                      aria-invalid={Boolean(fieldErrors.apr)}
+                      aria-describedby={fieldErrors.apr ? `${aprId}-err` : undefined}
+                      data-testid="liability-form-apr"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
+                      onChange={(e) => {
+                        setAprStr(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {fieldErrors.apr && (
+                      <p id={`${aprId}-err`} className="text-xs text-negative">
+                        {fieldErrors.apr}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={dueOnId} className="text-xs font-medium text-foreground">
+                      还款日（可选）
+                    </label>
+                    <Input
+                      id={dueOnId}
+                      type="date"
+                      value={dueOn}
+                      disabled={busy || writeBlocked}
+                      aria-invalid={Boolean(fieldErrors.dueOn)}
+                      aria-describedby={fieldErrors.dueOn ? `${dueOnId}-err` : undefined}
+                      data-testid="liability-form-due-on"
+                      className="num h-11 text-base sm:h-9 sm:text-xs"
+                      onChange={(e) => {
+                        setDueOn(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {fieldErrors.dueOn && (
+                      <p id={`${dueOnId}-err`} className="text-xs text-negative">
+                        {fieldErrors.dueOn}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                {/* 自定义负债图标 */}
+                <EntityIconPicker
+                  entityType="liability"
+                  entityId={liability?.liability_id}
+                  value={appearance}
+                  previewName={name}
+                  fallbackIcon={Building2}
+                  preferredCategory="finance"
+                  collapsible
                   disabled={busy || writeBlocked}
-                  placeholder="如 3.20"
-                  aria-invalid={Boolean(fieldErrors.annualRate)}
-                  aria-describedby={fieldErrors.annualRate ? `${annualRateId}-err` : undefined}
-                  data-testid="liability-form-annual-rate"
-                  className="num h-11 text-right text-base sm:h-9 sm:text-xs"
-                  onChange={(e) => {
-                    setAnnualRateStr(e.target.value);
-                    resetIdempotency();
+                  onChange={(next) => {
+                    setAppearance(next);
+                    setAppearanceTouched(true);
                   }}
                 />
-                {fieldErrors.annualRate && (
-                  <p id={`${annualRateId}-err`} className="text-xs text-negative">
-                    {fieldErrors.annualRate}
-                  </p>
-                )}
+
+                {/* 备注 */}
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={noteId} className="text-xs font-medium text-foreground">
+                    备注说明（可选）
+                  </label>
+                  <textarea
+                    id={noteId}
+                    rows={2}
+                    value={note}
+                    disabled={busy || writeBlocked}
+                    placeholder="如 每月 8 日自动全额还款 · 免息"
+                    data-testid="liability-form-note"
+                    className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:text-xs"
+                    onChange={(e) => {
+                      setNote(e.target.value);
+                      resetIdempotency();
+                    }}
+                  />
+                </div>
               </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={aprId} className="text-xs font-medium text-foreground">
-                  实际年化 APR (%)
-                </label>
-                <Input
-                  id={aprId}
-                  type="text"
-                  inputMode="decimal"
-                  value={aprStr}
-                  disabled={busy || writeBlocked}
-                  placeholder="如 14.50"
-                  aria-invalid={Boolean(fieldErrors.apr)}
-                  aria-describedby={fieldErrors.apr ? `${aprId}-err` : undefined}
-                  data-testid="liability-form-apr"
-                  className="num h-11 text-right text-base sm:h-9 sm:text-xs"
-                  onChange={(e) => {
-                    setAprStr(e.target.value);
-                    resetIdempotency();
-                  }}
-                />
-                {fieldErrors.apr && (
-                  <p id={`${aprId}-err`} className="text-xs text-negative">
-                    {fieldErrors.apr}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={dueOnId} className="text-xs font-medium text-foreground">
-                  还款日（可选）
-                </label>
-                <Input
-                  id={dueOnId}
-                  type="date"
-                  value={dueOn}
-                  disabled={busy || writeBlocked}
-                  aria-invalid={Boolean(fieldErrors.dueOn)}
-                  aria-describedby={fieldErrors.dueOn ? `${dueOnId}-err` : undefined}
-                  data-testid="liability-form-due-on"
-                  className="num h-11 text-base sm:h-9 sm:text-xs"
-                  onChange={(e) => {
-                    setDueOn(e.target.value);
-                    resetIdempotency();
-                  }}
-                />
-                {fieldErrors.dueOn && (
-                  <p id={`${dueOnId}-err`} className="text-xs text-negative">
-                    {fieldErrors.dueOn}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* 自定义负债图标 */}
-            <EntityIconPicker
-              entityType="liability"
-              entityId={liability?.liability_id}
-              value={appearance}
-              previewName={name}
-              fallbackIcon={Building2}
-              preferredCategory="finance"
-              collapsible
-              disabled={busy || writeBlocked}
-              onChange={(next) => {
-                setAppearance(next);
-                setAppearanceTouched(true);
-              }}
-            />
-
-            {/* 备注 */}
-            <div className="flex flex-col gap-1">
-              <label htmlFor={noteId} className="text-xs font-medium text-foreground">
-                备注说明（可选）
-              </label>
-              <textarea
-                id={noteId}
-                rows={2}
-                value={note}
-                disabled={busy || writeBlocked}
-                placeholder="如 每月 8 日自动全额还款 · 免息"
-                data-testid="liability-form-note"
-                className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:text-xs"
-                onChange={(e) => {
-                  setNote(e.target.value);
-                  resetIdempotency();
-                }}
-              />
-            </div>
+            )}
 
             {/* 编辑模式软归档 */}
             {isEdit && liability && (
@@ -935,6 +962,7 @@ export function LiabilityFormDialog({
           <DialogFooter className="gap-2 pt-2 sm:justify-between">
             <Button
               type="button"
+              size="default"
               variant="ghost"
               disabled={busy}
               onClick={onClose}
@@ -943,6 +971,7 @@ export function LiabilityFormDialog({
               取消
             </Button>
             <Button
+              size="default"
               type="submit"
               disabled={busy || writeBlocked}
               data-testid="liability-form-submit"

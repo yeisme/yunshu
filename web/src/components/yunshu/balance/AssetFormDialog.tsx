@@ -5,7 +5,7 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { Archive, Info, Landmark, PenLine, TriangleAlert } from "lucide-react";
+import { Archive, ChevronDown, Info, Landmark, PenLine, TriangleAlert } from "lucide-react";
 import {
   BalanceSheet,
   Goals,
@@ -62,6 +62,7 @@ import {
   getBalanceWriteNotice,
   parseDisplayAmountToMinor,
 } from "./balance-service";
+import { ASSET_QUICK_PRESETS, formatChineseMagnitudeHint } from "./asset-presets";
 
 export interface AssetFormDialogProps {
   mode: "create" | "edit";
@@ -115,6 +116,8 @@ export function AssetFormDialog({
   );
   const goalsList = goalsQuery.data ?? [];
 
+  const [preset, setPreset] = useState<(typeof ASSET_QUICK_PRESETS)[number] | null>(null);
+  const [advancedOverride, setAdvancedOverride] = useState<boolean | null>(null);
   const [name, setName] = useState("");
   const [assetClass, setAssetClass] = useState("cash");
   const [assetType, setAssetType] = useState("cash");
@@ -138,6 +141,14 @@ export function AssetFormDialog({
   const [busy, setBusy] = useState(false);
   const [confirmArchive, setConfirmArchive] = useState(false);
 
+  const advancedOpen = advancedOverride ?? Boolean(isEdit && asset && (
+    asset.cost_minor != null || asset.original_cost_minor != null || asset.account_id || asset.goal_id || asset.note ||
+    appearance.icon_mode !== "auto" || appearance.icon_value || appearance.card_style !== "auto"
+  ));
+  const activePreset = preset && preset.asset_class === assetClass && preset.asset_type === assetType &&
+    preset.liquidity === liquidity && preset.stale_after_days === staleAfterDaysStr ? preset : null;
+  const magnitudeHint = formatChineseMagnitudeHint(marketValueStr, currency);
+
   const resetIdempotency = () => {
     idempotencyKeyRef.current = generateDomainIdempotencyKey("account", isEdit ? "asset_edit" : "asset_create");
   };
@@ -151,6 +162,8 @@ export function AssetFormDialog({
       setBusy(false);
       busyRef.current = false;
       setConfirmArchive(false);
+      setAdvancedOverride(null);
+      setPreset(null);
 
       if (mode === "edit" && asset) {
         const cur = (asset.currency || "CNY").toUpperCase();
@@ -179,11 +192,6 @@ export function AssetFormDialog({
         const cachedApp = appearanceToDraft(getCachedAppearance("asset", asset.asset_id));
         setAppearance(cachedApp);
         setAppearanceTouched(false);
-        void getAppearance("asset", asset.asset_id)
-          .then((loaded) => {
-            if (loaded) setAppearance(appearanceToDraft(loaded));
-          })
-          .catch(() => {});
       } else {
         setName("");
         setAssetClass("cash");
@@ -206,6 +214,16 @@ export function AssetFormDialog({
     }
     wasOpenRef.current = open;
   }, [open, mode, asset]);
+
+  const editingAssetId = open && isEdit ? asset?.asset_id : undefined;
+  useEffect(() => {
+    if (!editingAssetId || appearanceTouched) return;
+    let current = true;
+    void getAppearance("asset", editingAssetId).then((loaded) => {
+      if (current && loaded) setAppearance(appearanceToDraft(loaded));
+    }).catch(() => {});
+    return () => { current = false; };
+  }, [editingAssetId, appearanceTouched]);
 
   const handleClassChange = (nextClass: string) => {
     setAssetClass(nextClass);
@@ -265,6 +283,7 @@ export function AssetFormDialog({
     }
 
     setFieldErrors(errs);
+    if (errs.cost || errs.staleAfterDays) setAdvancedOverride(true);
     if (Object.keys(errs).length > 0 || !mvRes.ok || mvRes.minor == null || !costRes.ok) {
       setLiveStatus("表单有未通过校验的字段，请修正后重试");
       return { ok: false };
@@ -459,6 +478,35 @@ export function AssetFormDialog({
             {isEdit && !writeNotice?.readOnly && <AuditEditNotice entityLabel="资产" />}
             <DomainApiErrorAlert error={apiError} />
 
+            {!isEdit && (
+              <div role="group" aria-label="常用资产预设" className="flex flex-wrap gap-1.5">
+                {ASSET_QUICK_PRESETS.map((option) => (
+                  <Button
+                    key={option.id}
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="min-h-7 rounded-full aria-pressed:border-primary aria-pressed:text-primary"
+                    data-testid={`asset-preset-${option.id}`}
+                    aria-pressed={activePreset === option}
+                    disabled={busy || writeBlocked}
+                    onClick={() => {
+                      setPreset(option);
+                      setAssetClass(option.asset_class);
+                      setAssetType(option.asset_type);
+                      setAssetTypeTouched(false);
+                      setLiquidity(option.liquidity);
+                      setLiquidityTouched(false);
+                      setStaleAfterDaysStr(option.stale_after_days);
+                      resetIdempotency();
+                    }}
+                  >
+                    {option.label}
+                  </Button>
+                ))}
+              </div>
+            )}
+
             {/* 资产名称 */}
             <div className="flex flex-col gap-1">
               <label htmlFor={nameId} className="text-xs font-medium text-foreground">
@@ -470,7 +518,7 @@ export function AssetFormDialog({
                 type="text"
                 value={name}
                 disabled={busy || writeBlocked}
-                placeholder="如 招行活期、沪深300 ETF、美元现金账户"
+                placeholder={activePreset?.placeholder ?? "如 招行活期、沪深300 ETF、美元现金账户"}
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? `${nameId}-err` : undefined}
                 data-testid="asset-form-name"
@@ -590,14 +638,19 @@ export function AssetFormDialog({
                   disabled={busy || writeBlocked}
                   placeholder={currency === "JPY" || currency === "KRW" ? "如 50000" : "如 12500.50"}
                   aria-invalid={Boolean(fieldErrors.marketValue)}
-                  aria-describedby={fieldErrors.marketValue ? `${valueId}-err` : undefined}
+                  aria-describedby={fieldErrors.marketValue ? `${valueId}-err` : magnitudeHint ? `${valueId}-hint` : undefined}
                   data-testid="asset-form-market-value"
-                  className="num h-11 text-right text-base sm:h-9 sm:text-xs"
+                  className="num h-11 text-left text-base sm:h-9 sm:text-xs"
                   onChange={(e) => {
                     setMarketValueStr(e.target.value);
                     resetIdempotency();
                   }}
                 />
+                {magnitudeHint && (
+                  <p id={`${valueId}-hint`} data-testid="asset-amount-magnitude-hint" className="num text-xs text-muted-foreground">
+                    {magnitudeHint}
+                  </p>
+                )}
                 {fieldErrors.marketValue && (
                   <p id={`${valueId}-err`} className="text-xs text-negative">
                     {fieldErrors.marketValue}
@@ -606,122 +659,31 @@ export function AssetFormDialog({
               </div>
             </div>
 
-            {/* 成本 + 过期阈值 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={costId} className="text-xs font-medium text-foreground">
-                  投入成本（可选 · {currency}）
-                </label>
-                <Input
-                  id={costId}
-                  type="text"
-                  inputMode="decimal"
-                  value={costStr}
-                  disabled={busy || writeBlocked}
-                  placeholder="留空表示不记录成本"
-                  aria-invalid={Boolean(fieldErrors.cost)}
-                  aria-describedby={fieldErrors.cost ? `${costId}-err` : undefined}
-                  data-testid="asset-form-cost"
-                  className="num h-11 text-right text-base sm:h-9 sm:text-xs"
-                  onChange={(e) => {
-                    setCostStr(e.target.value);
-                    resetIdempotency();
-                  }}
-                />
-                {fieldErrors.cost && (
-                  <p id={`${costId}-err`} className="text-xs text-negative">
-                    {fieldErrors.cost}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={staleId} className="text-xs font-medium text-foreground">
-                  估值过期提醒天数（可选）
-                </label>
-                <Input
-                  id={staleId}
-                  type="number"
-                  min={0}
-                  max={3650}
-                  step={1}
-                  value={staleAfterDaysStr}
-                  disabled={busy || writeBlocked}
-                  placeholder="如 7 或 30"
-                  aria-invalid={Boolean(fieldErrors.staleAfterDays)}
-                  aria-describedby={fieldErrors.staleAfterDays ? `${staleId}-err` : undefined}
-                  data-testid="asset-form-stale-days"
-                  className="num h-11 text-right text-base sm:h-9 sm:text-xs"
-                  onChange={(e) => {
-                    setStaleAfterDaysStr(e.target.value);
-                    resetIdempotency();
-                  }}
-                />
-                {fieldErrors.staleAfterDays && (
-                  <p id={`${staleId}-err`} className="text-xs text-negative">
-                    {fieldErrors.staleAfterDays}
-                  </p>
-                )}
-              </div>
-            </div>
-
-            {/* 估值来源 + 流动性 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={sourceId} className="text-xs font-medium text-foreground">
-                  估值来源
-                </label>
-                <Select
-                  value={valuationSource}
-                  onValueChange={(val) => {
-                    setValuationSource(val);
-                    resetIdempotency();
-                  }}
-                  disabled={busy || writeBlocked}
-                >
-                  <SelectTrigger
-                    id={sourceId}
-                    data-testid="asset-form-source"
-                    className="h-11 w-full text-base sm:h-9 sm:text-xs"
-                  >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {VALUATION_SOURCE_OPTIONS.map((opt) => (
-                      <SelectItem key={opt.value} value={opt.value} className="text-xs">
-                        {opt.label}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="flex flex-col gap-1">
-                <label htmlFor={liquidityId} className="text-xs font-medium text-foreground">
-                  流动性说明 <span className="text-negative">*</span>
-                </label>
-                <Input
-                  id={liquidityId}
-                  type="text"
-                  value={liquidity}
-                  disabled={busy || writeBlocked}
-                  placeholder="如 T+0、T+1、定期/锁定"
-                  aria-invalid={Boolean(fieldErrors.liquidity)}
-                  aria-describedby={fieldErrors.liquidity ? `${liquidityId}-err` : undefined}
-                  data-testid="asset-form-liquidity"
-                  className="h-11 text-base sm:h-9 sm:text-xs"
-                  onChange={(e) => {
-                    setLiquidity(e.target.value);
-                    setLiquidityTouched(true);
-                    resetIdempotency();
-                  }}
-                />
-                {fieldErrors.liquidity && (
-                  <p id={`${liquidityId}-err`} className="text-xs text-negative">
-                    {fieldErrors.liquidity}
-                  </p>
-                )}
-              </div>
+            <div className="flex flex-col gap-1">
+              <label htmlFor={liquidityId} className="text-xs font-medium text-foreground">
+                流动性说明 <span className="text-negative">*</span>
+              </label>
+              <Input
+                id={liquidityId}
+                type="text"
+                value={liquidity}
+                disabled={busy || writeBlocked}
+                placeholder="如 T+0、T+1、定期/锁定"
+                aria-invalid={Boolean(fieldErrors.liquidity)}
+                aria-describedby={fieldErrors.liquidity ? `${liquidityId}-err` : undefined}
+                data-testid="asset-form-liquidity"
+                className="h-11 text-base sm:h-9 sm:text-xs"
+                onChange={(e) => {
+                  setLiquidity(e.target.value);
+                  setLiquidityTouched(true);
+                  resetIdempotency();
+                }}
+              />
+              {fieldErrors.liquidity && (
+                <p id={`${liquidityId}-err`} className="text-xs text-negative">
+                  {fieldErrors.liquidity}
+                </p>
+              )}
             </div>
 
             {/* 流动性快捷预设 */}
@@ -748,95 +710,200 @@ export function AssetFormDialog({
               ))}
             </div>
 
-            {/* 关联账户 + 关联目标 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <div className="flex flex-col gap-1">
-                <label htmlFor={accountFieldId} className="text-xs font-medium text-foreground">
-                  关联账户（可选）
-                </label>
-                <AccountSelect
-                  id={accountFieldId}
-                  value={accountId}
-                  onValueChange={(next) => {
-                    setAccountId(next);
-                    resetIdempotency();
-                  }}
-                  noneValue=""
-                  noneLabel="默认资产账户"
-                  disabled={busy || writeBlocked}
-                  data-testid="asset-form-account"
-                  className="h-11 text-base sm:h-9 sm:text-xs"
-                />
-              </div>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-auto min-h-8 w-full justify-start whitespace-normal py-1.5 text-left text-xs"
+              aria-expanded={advancedOpen}
+              aria-controls={`${idPrefix}-advanced`}
+              data-testid="asset-form-advanced-toggle"
+              onClick={() => setAdvancedOverride(!advancedOpen)}
+            >
+              <ChevronDown aria-hidden="true" className={cn("size-4 shrink-0", advancedOpen && "rotate-180")} />
+              更多选项（投入成本 / 估值提醒 / 关联账户 / 目标划拨 / 图标 / 备注）
+            </Button>
+            {advancedOpen && (
+              <div id={`${idPrefix}-advanced`} className="flex min-w-0 flex-col gap-3">
+                {/* 成本 + 过期阈值 */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={costId} className="text-xs font-medium text-foreground">
+                      投入成本（可选 · {currency}）
+                    </label>
+                    <Input
+                      id={costId}
+                      type="text"
+                      inputMode="decimal"
+                      value={costStr}
+                      disabled={busy || writeBlocked}
+                      placeholder="留空表示不记录成本"
+                      aria-invalid={Boolean(fieldErrors.cost)}
+                      aria-describedby={fieldErrors.cost ? `${costId}-err` : undefined}
+                      data-testid="asset-form-cost"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
+                      onChange={(e) => {
+                        setCostStr(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {fieldErrors.cost && (
+                      <p id={`${costId}-err`} className="text-xs text-negative">
+                        {fieldErrors.cost}
+                      </p>
+                    )}
+                  </div>
 
-              <div className="flex flex-col gap-1">
-                <label htmlFor={goalFieldId} className="text-xs font-medium text-foreground">
-                  划拨目标（可选）
-                </label>
-                <Select
-                  value={goalId || "__none__"}
-                  onValueChange={(val) => {
-                    setGoalId(val === "__none__" ? "" : val);
-                    resetIdempotency();
-                  }}
-                  disabled={busy || writeBlocked}
-                >
-                  <SelectTrigger
-                    id={goalFieldId}
-                    data-testid="asset-form-goal"
-                    className="h-11 w-full text-base sm:h-9 sm:text-xs"
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={staleId} className="text-xs font-medium text-foreground">
+                      估值过期提醒天数（可选）
+                    </label>
+                    <Input
+                      id={staleId}
+                      type="number"
+                      min={0}
+                      max={3650}
+                      step={1}
+                      value={staleAfterDaysStr}
+                      disabled={busy || writeBlocked}
+                      placeholder="如 7 或 30"
+                      aria-invalid={Boolean(fieldErrors.staleAfterDays)}
+                      aria-describedby={fieldErrors.staleAfterDays ? `${staleId}-err` : undefined}
+                      data-testid="asset-form-stale-days"
+                      className="num h-11 text-left text-base sm:h-9 sm:text-xs"
+                      onChange={(e) => {
+                        setStaleAfterDaysStr(e.target.value);
+                        resetIdempotency();
+                      }}
+                    />
+                    {fieldErrors.staleAfterDays && (
+                      <p id={`${staleId}-err`} className="text-xs text-negative">
+                        {fieldErrors.staleAfterDays}
+                      </p>
+                    )}
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={sourceId} className="text-xs font-medium text-foreground">
+                    估值来源
+                  </label>
+                  <Select
+                    value={valuationSource}
+                    onValueChange={(val) => {
+                      setValuationSource(val);
+                      resetIdempotency();
+                    }}
+                    disabled={busy || writeBlocked}
                   >
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__" className="text-xs">
-                      未划拨（自由流动）
-                    </SelectItem>
-                    {goalsList.map((g) => (
-                      <SelectItem key={g.goal_id} value={g.goal_id} className="text-xs">
-                        {g.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                    <SelectTrigger
+                      id={sourceId}
+                      data-testid="asset-form-source"
+                      className="h-11 w-full text-base sm:h-9 sm:text-xs"
+                    >
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {VALUATION_SOURCE_OPTIONS.map((opt) => (
+                        <SelectItem key={opt.value} value={opt.value} className="text-xs">
+                          {opt.label}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                {/* 关联账户 + 关联目标 */}
+                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={accountFieldId} className="text-xs font-medium text-foreground">
+                      关联账户（可选）
+                    </label>
+                    <AccountSelect
+                      id={accountFieldId}
+                      value={accountId}
+                      onValueChange={(next) => {
+                        setAccountId(next);
+                        resetIdempotency();
+                      }}
+                      noneValue=""
+                      noneLabel="默认资产账户"
+                      disabled={busy || writeBlocked}
+                      data-testid="asset-form-account"
+                      className="h-11 text-base sm:h-9 sm:text-xs"
+                    />
+                  </div>
+
+                  <div className="flex flex-col gap-1">
+                    <label htmlFor={goalFieldId} className="text-xs font-medium text-foreground">
+                      划拨目标（可选）
+                    </label>
+                    <Select
+                      value={goalId || "__none__"}
+                      onValueChange={(val) => {
+                        setGoalId(val === "__none__" ? "" : val);
+                        resetIdempotency();
+                      }}
+                      disabled={busy || writeBlocked}
+                    >
+                      <SelectTrigger
+                        id={goalFieldId}
+                        data-testid="asset-form-goal"
+                        className="h-11 w-full text-base sm:h-9 sm:text-xs"
+                      >
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none__" className="text-xs">
+                          未划拨（自由流动）
+                        </SelectItem>
+                        {goalsList.map((g) => (
+                          <SelectItem key={g.goal_id} value={g.goal_id} className="text-xs">
+                            {g.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                {/* 自定义资产图标 */}
+                <EntityIconPicker
+                  entityType="asset"
+                  entityId={asset?.asset_id}
+                  value={appearance}
+                  previewName={name}
+                  fallbackIcon={Landmark}
+                  preferredCategory="finance"
+                  collapsible
+                  disabled={busy || writeBlocked}
+                  onChange={(next) => {
+                    setAppearance(next);
+                    setAppearanceTouched(true);
+                  }}
+                />
+
+                {/* 备注 */}
+                <div className="flex flex-col gap-1">
+                  <label htmlFor={noteId} className="text-xs font-medium text-foreground">
+                    备注说明（可选）
+                  </label>
+                  <textarea
+                    id={noteId}
+                    rows={2}
+                    value={note}
+                    disabled={busy || writeBlocked}
+                    placeholder="补充托管机构、赎回规则或估值依据…"
+                    data-testid="asset-form-note"
+                    className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:text-xs"
+                    onChange={(e) => {
+                      setNote(e.target.value);
+                      resetIdempotency();
+                    }}
+                  />
+                </div>
               </div>
-            </div>
-
-            {/* 自定义资产图标 */}
-            <EntityIconPicker
-              entityType="asset"
-              entityId={asset?.asset_id}
-              value={appearance}
-              previewName={name}
-              fallbackIcon={Landmark}
-              preferredCategory="finance"
-              collapsible
-              disabled={busy || writeBlocked}
-              onChange={(next) => {
-                setAppearance(next);
-                setAppearanceTouched(true);
-              }}
-            />
-
-            {/* 备注 */}
-            <div className="flex flex-col gap-1">
-              <label htmlFor={noteId} className="text-xs font-medium text-foreground">
-                备注说明（可选）
-              </label>
-              <textarea
-                id={noteId}
-                rows={2}
-                value={note}
-                disabled={busy || writeBlocked}
-                placeholder="补充托管机构、赎回规则或估值依据…"
-                data-testid="asset-form-note"
-                className="w-full rounded-md border border-input bg-background px-2.5 py-2 text-base text-foreground placeholder:text-muted-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring disabled:cursor-not-allowed disabled:opacity-50 sm:text-xs"
-                onChange={(e) => {
-                  setNote(e.target.value);
-                  resetIdempotency();
-                }}
-              />
-            </div>
+            )}
 
             {/* 编辑模式软归档区 */}
             {isEdit && asset && (
@@ -899,6 +966,7 @@ export function AssetFormDialog({
           <DialogFooter className="gap-2 pt-2 sm:justify-between">
             <Button
               type="button"
+              size="default"
               variant="ghost"
               disabled={busy}
               onClick={onClose}
@@ -907,6 +975,7 @@ export function AssetFormDialog({
               取消
             </Button>
             <Button
+              size="default"
               type="submit"
               disabled={busy || writeBlocked}
               data-testid="asset-form-submit"

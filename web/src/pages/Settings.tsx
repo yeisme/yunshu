@@ -44,6 +44,7 @@ import {
 } from "@/components/yunshu/settings/PolicySection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { AnnualReviewPanel } from "@/components/yunshu/AnnualReviewPanel";
+import { RenderGalleryDialog } from "@/components/yunshu/render/RenderGalleryDialog";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { SyncSection } from "@/components/yunshu/settings/SyncSection";
 import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
@@ -161,6 +162,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
   onOpenLedgerForAccount?: (accountId: string, accountName: string) => void;
 }) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
+  const [galleryOpen, setGalleryOpen] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
   const [openProxySignal, setOpenProxySignal] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -844,6 +846,14 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
               <Skeleton className="h-64 w-full" />
             )}
           </div>
+
+          <section className="flex flex-wrap items-center justify-between gap-3 py-6" aria-labelledby="settings-gallery-heading">
+            <h2 id="settings-gallery-heading" className="text-sm font-semibold">离线财务长图画廊（10 视图）</h2>
+            <Button type="button" size="sm" variant="outline" data-testid="open-render-gallery-btn" onClick={() => setGalleryOpen(true)}>
+              打开画廊
+            </Button>
+            <RenderGalleryDialog open={galleryOpen} onOpenChange={setGalleryOpen} />
+          </section>
 
           <div id="settings-backup" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
             <BackupSection
