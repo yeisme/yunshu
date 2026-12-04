@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { type BudgetProgress, type BudgetStatusReport } from "@/mygo";
 import { buildBudgetRequest, type BudgetDraft } from "./BudgetFormDialog";
-import { previousMonth } from "./BudgetManagementSection";
+import { BudgetRolloverDetails, previousMonth } from "./BudgetManagementSection";
 import { BudgetProgressStrip, BudgetUsage, budgetStatusStyle } from "./BudgetProgressStrip";
 
 const draft: BudgetDraft = { scope: "overall", category: "", month: "default", amount: "1,200.01", threshold: "80", enabled: true };
@@ -39,6 +39,31 @@ describe("budget settings", () => {
       try { buildBudgetRequest({ ...draft, ...change }); } catch { rejected = true; }
       expect(rejected).toBe(true);
     }
+  });
+
+  test("accepts both rollover strategies and defaults an omitted or empty selection to monthly reset", () => {
+    for (const rolloverMode of [undefined, "", "none", "carry_surplus"]) {
+      const request = buildBudgetRequest({ ...draft, rolloverMode });
+      expect([request.currency, request.rollover_mode]).toEqual(["CNY", rolloverMode || "none"]);
+    }
+    let message = "";
+    try { buildBudgetRequest({ ...draft, rolloverMode: "invalid" }); } catch (error) { message = (error as Error).message; }
+    expect(message.includes("结转策略")).toBe(true);
+  });
+
+  test("shows the rollover strategy on inactive rows and the reported limits on active rows", () => {
+    const item = { ...overall, rollover_mode: "carry_surplus" };
+    const progress = { ...item, carryover_minor: 5029, effective_limit_minor: 15029 };
+    const render = (row?: BudgetProgress) => renderToStaticMarkup(<BudgetRolloverDetails item={item} progress={row} />).replace(/<[^>]+>/g, "");
+    const active = render(progress);
+    for (const value of ["结余滚入", "月度限额 ¥100.00", "含上月结转 +¥50.29", "本月有效限额 ¥150.29"]) {
+      expect(active.includes(value)).toBe(true);
+    }
+    for (const row of [undefined, item]) {
+      expect(render(row).includes("结余滚入")).toBe(true);
+      expect(render(row).includes("含上月结转")).toBe(false);
+    }
+    expect(renderToStaticMarkup(<BudgetRolloverDetails item={overall} progress={overall} />)).toBe("");
   });
 
   test("projects backend classifications and preserves unknown status", () => {

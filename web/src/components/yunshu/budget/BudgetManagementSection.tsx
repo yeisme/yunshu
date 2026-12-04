@@ -32,6 +32,24 @@ export function previousMonth(month: string): string {
   return year + "-" + String(number - 1).padStart(2, "0");
 }
 
+export function BudgetRolloverDetails({ item, progress }: {
+  item: Pick<BudgetItem, "rollover_mode" | "limit_minor" | "currency">;
+  progress?: BudgetProgress;
+}) {
+  const hasCarryover = progress && progress.carryover_minor > 0;
+  if (item.rollover_mode !== "carry_surplus" && !hasCarryover) return null;
+  return (
+    <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1 text-xs text-muted-foreground">
+      {item.rollover_mode === "carry_surplus" && <span className="rounded-full bg-muted px-2 py-0.5">结余滚入</span>}
+      {hasCarryover && <>
+        <span>月度限额 <MoneyCell minor={item.limit_minor} currency={item.currency} /></span>
+        <span>含上月结转 <MoneyCell minor={progress.carryover_minor} currency={progress.currency} signed /></span>
+        <span>本月有效限额 <MoneyCell minor={progress.effective_limit_minor} currency={progress.currency} /></span>
+      </>}
+    </div>
+  );
+}
+
 export function BudgetManagementSection({ month, categories, dataset }: {
   month: string;
   categories: ManagedCategory[];
@@ -53,6 +71,7 @@ export function BudgetManagementSection({ month, categories, dataset }: {
   const progress = new Map<string, BudgetProgress>();
   for (const row of report?.categories ?? []) progress.set(row.budget_id, row);
   if (report?.overall) progress.set(report.overall.budget_id, report.overall);
+  const chartBudget = selectedBudgetId ? progress.get(selectedBudgetId) : report?.overall;
 
   const allocationSegments = useMemo<SvgStackedSegment[]>(() => {
     const enabledCategories = items.filter((i) => i.enabled && i.scope === "category" && i.limit_minor > 0);
@@ -84,7 +103,7 @@ export function BudgetManagementSection({ month, categories, dataset }: {
     }
     if (report?.overall && report.overall.limit_minor > 0) {
       const spent = Math.max(0, report.overall.spent_minor);
-      const remaining = Math.max(0, report.overall.limit_minor - spent);
+      const remaining = Math.max(0, (report.overall.effective_limit_minor ?? report.overall.limit_minor) - spent);
       const segs: SvgStackedSegment[] = [];
       if (spent > 0 && Number.isSafeInteger(spent)) {
         segs.push({
@@ -217,6 +236,12 @@ export function BudgetManagementSection({ month, categories, dataset }: {
                   setSelectedBudgetId((prev) => (prev === seg.id ? null : seg.id))
                 }
               />
+              {chartBudget && chartBudget.rollover_mode === "carry_surplus" && (
+                <div className="mt-2 flex flex-wrap items-baseline gap-2 text-xs">
+                  <span>{chartBudget.category_name || "总预算"}</span>
+                  <BudgetRolloverDetails item={chartBudget} progress={chartBudget} />
+                </div>
+              )}
             </div>
           )}
 
@@ -288,14 +313,15 @@ export function BudgetManagementSection({ month, categories, dataset }: {
                         {item.enabled && <Button size="xs" variant="ghost" className="max-md:min-h-9" disabled={busy || !!readOnlyReason} onClick={() => void disable(item)}>停用</Button>}
                       </div>
                     </div>
+                    <BudgetRolloverDetails item={item} progress={row} />
                     {row ? (
                       <BudgetUsage
-                        progress={row}
+                        progress={row.carryover_minor > 0 ? { ...row, limit_minor: row.effective_limit_minor } : row}
                         daysElapsed={report?.days_elapsed}
                         daysInMonth={report?.days_in_month}
                       />
                     ) : (
-                      <p className="text-xs text-muted-foreground">限额 <MoneyCell minor={item.limit_minor} /></p>
+                      <p className="text-xs text-muted-foreground">限额 <MoneyCell minor={item.limit_minor} currency={item.currency} /></p>
                     )}
                   </li>
                 );

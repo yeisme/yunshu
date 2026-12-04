@@ -374,6 +374,20 @@ export function AnnualReviewContent({ report }: { report: AnnualReviewReport }) 
           <dd className="text-xs text-muted-foreground">{note}</dd>
         </div>)}
       </dl>
+      {report.active_months > 0 && (report.reimbursed_minor > 0 || report.estimated_side_tax_minor > 0) && (
+        <section className="border-s-2 border-primary/40 ps-3">
+          <h3 className="mb-1 text-sm font-medium">报销冲减与副业税负测算</h3>
+          <dl className="flex flex-wrap gap-x-6 gap-y-1 text-xs tabular-nums">
+            <div className="flex gap-2"><dt className="text-muted-foreground">已报销抵扣</dt><dd>{money(report.reimbursed_minor)}</dd></div>
+            <div className="flex gap-2"><dt className="text-muted-foreground">净自费支出</dt><dd>{money(report.net_expense_after_reimb_minor)}</dd></div>
+            {(venture.total_net_minor > 0 || report.estimated_side_tax_minor > 0) && (
+              <div className="flex gap-2"><dt className="text-muted-foreground">副业预估税负</dt>
+                <dd>{money(report.estimated_side_tax_minor)}（税率 {report.side_venture_tax_rate_bp / 100}%）</dd>
+              </div>
+            )}
+          </dl>
+        </section>
+      )}
       {report.estimated_fx_count > 0 && <p className="text-xs text-muted-foreground">其中 {report.estimated_fx_count} 笔外币流水按预设汇率折算为人民币。</p>}
       {report.active_months > 0 ? <MonthlyChart months={report.monthly_series} />
         : <p className={card}>本年度暂无已确认收支记录。</p>}

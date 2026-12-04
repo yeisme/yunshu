@@ -160,6 +160,33 @@ describe("v1 browser preview through the generated bindings", () => {
 });
 
 describe("AnnualReviewPanel", () => {
+  test("shows reimbursement and tax amounts at basis-point precision only when applicable", () => withPreview(async () => {
+    const base = await AnnualReview.build(2026);
+    const report = { ...base, reimbursed_minor: 12345, net_expense_after_reimb_minor: 765432,
+      estimated_side_tax_minor: 6543, side_venture_tax_rate_bp: 1275 };
+    const original = globals.window;
+    globals.window = { matchMedia: () => ({ matches: false }) };
+    try {
+      const render = (r: typeof report) => renderToStaticMarkup(<ThemeProvider><AnnualReviewContent report={r} /></ThemeProvider>).replace(/<[^>]+>/g, "");
+      const both = render(report);
+      for (const text of ["报销冲减与副业税负测算", "已报销抵扣¥123.45", "净自费支出¥7,654.32", "副业预估税负¥65.43（税率 12.75%）"]) {
+        expect(both.includes(text)).toBe(true);
+      }
+      const taxOnly = render({ ...report, reimbursed_minor: 0 });
+      expect(taxOnly.includes("副业预估税负¥65.43")).toBe(true);
+      const reimbursementOnly = render({ ...report, estimated_side_tax_minor: 0, ventures: { ...report.ventures, total_net_minor: 0 } });
+      expect(reimbursementOnly.includes("净自费支出¥7,654.32")).toBe(true);
+      expect(reimbursementOnly.includes("副业预估税负")).toBe(false);
+      for (const r of [{ ...report, active_months: 0 }, { ...report, reimbursed_minor: 0, estimated_side_tax_minor: 0 }]) {
+        const text = render(r);
+        expect(text.includes("报销冲减与副业税负测算")).toBe(false);
+        expect(text.includes("NaN")).toBe(false);
+      }
+    } finally {
+      restore("window", original);
+    }
+  }));
+
   test("server renders the year selector, populated sections and export actions", () => withPreview(async () => {
     const shell = renderToStaticMarkup(<AnnualReviewPanel />);
     expect(shell.includes("年度财务年鉴")).toBe(true);
