@@ -98,7 +98,7 @@ func (m *Manager) load() (ProfilesState, error) {
 		}
 	}
 	if !seen[DefaultID] {
-		p := ProfileRecord{ProfileID: DefaultID, Name: "默认账本", DBPath: m.defaultDBPath, IsDefault: true, CreatedAt: m.timestamp()}
+		p := ProfileRecord{ProfileID: DefaultID, Name: "默认账本", DBPath: m.defaultDBPath, IsDefault: true, CreatedAt: m.timestamp(), ShareMode: "private", ShareRole: "owner"}
 		state.Profiles = append([]ProfileRecord{p}, state.Profiles...)
 		changed = true
 	}
@@ -182,7 +182,7 @@ func (m *Manager) Create(name, icon string) (ProfileRecord, error) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	id := "prf_" + hex.EncodeToString(nonce[:])
-	p := ProfileRecord{ProfileID: id, Name: name, Icon: icon, DBPath: m.dbPath(id), CreatedAt: m.timestamp()}
+	p := ProfileRecord{ProfileID: id, Name: name, Icon: icon, DBPath: m.dbPath(id), CreatedAt: m.timestamp(), ShareMode: "private", ShareRole: "owner"}
 	dir := filepath.Dir(p.DBPath)
 	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
 		return ProfileRecord{}, err
@@ -241,6 +241,34 @@ func (m *Manager) Rename(profileID, name, icon string) (ProfileRecord, error) {
 
 func (m *Manager) SetActive(profileID string) (ProfileRecord, error) {
 	return m.SetActiveWith(profileID, nil)
+}
+
+func (m *Manager) UpdateProfileSharing(id, shareMode, shareRole string) (ProfileRecord, error) {
+	if shareMode != "private" && shareMode != "shared_owner" && shareMode != "shared_member" {
+		return ProfileRecord{}, fmt.Errorf("%s: invalid share_mode %q", model.CodeInvalidArgument, shareMode)
+	}
+	if shareRole != "owner" && shareRole != "editor" && shareRole != "viewer" {
+		return ProfileRecord{}, fmt.Errorf("%s: invalid share_role %q", model.CodeInvalidArgument, shareRole)
+	}
+	if id == DefaultID && shareRole == "viewer" {
+		return ProfileRecord{}, fmt.Errorf("%s: the default profile cannot be a viewer", model.CodeInvalidArgument)
+	}
+	return m.update(id, func(state *ProfilesState, p *ProfileRecord) error {
+		p.ShareMode, p.ShareRole = shareMode, shareRole
+		switch shareMode {
+		case "private":
+			p.ShareRole, p.ShareGroupID = "owner", ""
+		case "shared_owner":
+			if p.ShareGroupID == "" {
+				var nonce [16]byte
+				if _, err := rand.Read(nonce[:]); err != nil {
+					return err
+				}
+				p.ShareGroupID = "grp_" + hex.EncodeToString(nonce[:])
+			}
+		}
+		return m.save(*state)
+	})
 }
 
 // SetActiveWith also binds the selection to a live shell. apply runs with the

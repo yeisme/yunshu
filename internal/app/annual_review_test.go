@@ -83,6 +83,9 @@ func TestAnnualReviewPopulated(t *testing.T) {
 	if r.Year != 2026 || r.AsOf != clock.Format(time.RFC3339) || r.TotalIncomeMinor != 10000 || r.TotalExpenseMinor != 2200 || r.NetSavingsMinor != 7800 || r.SavingsRateBp != 7800 || r.EstimatedFXCount != 1 || r.ActiveMonths != 3 || r.NetWorthMinor != -9500 {
 		t.Fatalf("annual totals: %+v", r)
 	}
+	if r.ReimbursedMinor != 0 || r.NetExpenseAfterReimbMinor != 2200 || r.SideVentureTaxRateBp != 1000 || r.EstimatedSideTaxMinor != 924 {
+		t.Fatalf("annual net and estimated tax: %+v", r)
+	}
 	if len(r.MonthlySeries) != 12 || r.MonthlySeries[0] != (app.AnnualMonthPoint{Month: "2026-01", IncomeMinor: 10000, ExpenseMinor: 700, NetMinor: 9300, SavingsRateBp: 9300}) || r.MonthlySeries[1].ExpenseMinor != 1555 || r.MonthlySeries[2].ExpenseMinor != -55 || r.MonthlySeries[11].NetMinor != 0 {
 		t.Fatalf("monthly series: %+v", r.MonthlySeries)
 	}
@@ -92,7 +95,7 @@ func TestAnnualReviewPopulated(t *testing.T) {
 	if r.Ventures != (app.AnnualVentureSummary{VentureCount: 1, TotalRevenueMinor: 10000, TotalCostMinor: 755, TotalNetMinor: 9245, TopVentureName: "插画工作室", TopVentureRevenueMinor: 10000}) || len(r.AchievedGoals) != 1 || r.AchievedGoals[0] != "应急金" {
 		t.Fatalf("ventures=%+v goals=%v", r.Ventures, r.AchievedGoals)
 	}
-	for _, text := range []string{"2026 年度财务年鉴", "¥100.00", "¥22.00", "78.00%", "应急金", "默认汇率", "¥-95.00"} {
+	for _, text := range []string{"2026 年度财务年鉴", "¥100.00", "¥22.00", "78.00%", "应急金", "默认汇率", "¥-95.00", "10.00%", "参考税额为 ¥9.24"} {
 		if !strings.Contains(r.Markdown, text) {
 			t.Errorf("missing %q in %s", text, r.Markdown)
 		}
@@ -128,5 +131,45 @@ func TestAnnualReviewDisabledFX(t *testing.T) {
 	}
 	if _, err := a.BuildAnnualReview(ctx, 2026); app.ErrorCode(err) != app.CodeCurrencyMixed {
 		t.Fatalf("missing FX: %v", err)
+	}
+}
+
+func TestAnnualReviewConfirmedSettlementRecoveries(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := t.Context()
+	expense := recordConfirmedEntry(t, a, "travel", "2025-11-01T12:00:00+08:00", "expense", "USD", 200, "Trip")
+	claim, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{IdempotencyKey: "trip", Title: "Trip", Currency: "USD"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err = a.AddReimbursementItem(ctx, claim.ClaimID, app.ReimbursementItemAddRequest{IdempotencyKey: "trip-item", ExpectedRevision: claim.Revision, EntryID: expense, ClaimedMinor: 200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claim, err = a.TransitionReimbursementClaim(ctx, claim.ClaimID, app.ReimbursementTransitionRequest{IdempotencyKey: "trip-submit", ExpectedRevision: claim.Revision, TargetStatus: "submitted"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	transfer := recordConfirmedEntry(t, a, "payment", "2025-12-31T12:00:00+08:00", "transfer", "USD", 200, "Bank")
+	if _, err := a.RecordEntrySettlement(ctx, transfer, app.EntrySettlementWriteRequest{IdempotencyKey: "payment-fx", Reason: "statement", EntrySettlementInput: app.EntrySettlementInput{SettlementCurrency: "CNY", SettlementAmountMinor: 1500, SettlementMode: "actual_billed", SettlementDate: "2025-12-31"}}); err != nil {
+		t.Fatal(err)
+	}
+	pending := budgetEntry(t, a, "pending-payment", "2026-11-01T12:00:00+08:00", "USD", "income", 50, nil, false)
+	for _, tc := range []struct {
+		id, day      string
+		settledMinor int64
+	}{{transfer, "2025-12-31", 20}, {transfer, "2026-01-01", 100}, {pending, "2026-11-01", 50}} {
+		claim, err = a.RecordReimbursementSettlement(ctx, claim.ClaimID, app.ReimbursementSettlementRequest{IdempotencyKey: "settle-" + tc.day, ExpectedRevision: claim.Revision, EntryID: tc.id, SettledOn: tc.day, SettledMinor: tc.settledMinor})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	r, err := a.BuildAnnualReview(ctx, 2025)
+	if err != nil || r.ReimbursedMinor != 150 || r.TotalExpenseMinor != 1440 || r.NetExpenseAfterReimbMinor != 1290 {
+		t.Fatalf("2025: %+v %v", r, err)
+	}
+	r, err = a.BuildAnnualReview(ctx, 2026)
+	if err != nil || r.ReimbursedMinor != 750 || r.NetExpenseAfterReimbMinor != 0 || r.SideVentureTaxRateBp != 0 || r.EstimatedSideTaxMinor != 0 || !strings.Contains(r.Markdown, "已收回报销款 ¥7.50，扣除报销后支出 ¥0.00") || strings.Contains(r.Markdown, "参考税额为") {
+		t.Fatalf("2026: %+v %v", r, err)
 	}
 }

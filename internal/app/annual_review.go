@@ -49,21 +49,25 @@ type AnnualVentureSummary struct {
 
 // AnnualReviewReport combines calendar-year CNY cash flows with net worth as of AsOf.
 type AnnualReviewReport struct {
-	Year              int                  `json:"year"`
-	AsOf              string               `json:"as_of"`
-	TotalIncomeMinor  int64                `json:"total_income_minor"`
-	TotalExpenseMinor int64                `json:"total_expense_minor"`
-	NetSavingsMinor   int64                `json:"net_savings_minor"`
-	SavingsRateBp     int                  `json:"savings_rate_bp"`
-	ActiveMonths      int                  `json:"active_months"`
-	EstimatedFXCount  int                  `json:"estimated_fx_count"`
-	NetWorthMinor     int64                `json:"net_worth_minor"`
-	AchievedGoals     []string             `json:"achieved_goals"`
-	MonthlySeries     []AnnualMonthPoint   `json:"monthly_series"`
-	TopCategories     []AnnualCategoryRank `json:"top_categories"`
-	TopMerchants      []AnnualMerchantRank `json:"top_merchants"`
-	Ventures          AnnualVentureSummary `json:"ventures"`
-	Markdown          string               `json:"markdown"`
+	Year                      int                  `json:"year"`
+	AsOf                      string               `json:"as_of"`
+	TotalIncomeMinor          int64                `json:"total_income_minor"`
+	TotalExpenseMinor         int64                `json:"total_expense_minor"`
+	ReimbursedMinor           int64                `json:"reimbursed_minor"`
+	NetExpenseAfterReimbMinor int64                `json:"net_expense_after_reimb_minor"`
+	SideVentureTaxRateBp      int                  `json:"side_venture_tax_rate_bp"`
+	EstimatedSideTaxMinor     int64                `json:"estimated_side_tax_minor"`
+	NetSavingsMinor           int64                `json:"net_savings_minor"`
+	SavingsRateBp             int                  `json:"savings_rate_bp"`
+	ActiveMonths              int                  `json:"active_months"`
+	EstimatedFXCount          int                  `json:"estimated_fx_count"`
+	NetWorthMinor             int64                `json:"net_worth_minor"`
+	AchievedGoals             []string             `json:"achieved_goals"`
+	MonthlySeries             []AnnualMonthPoint   `json:"monthly_series"`
+	TopCategories             []AnnualCategoryRank `json:"top_categories"`
+	TopMerchants              []AnnualMerchantRank `json:"top_merchants"`
+	Ventures                  AnnualVentureSummary `json:"ventures"`
+	Markdown                  string               `json:"markdown"`
 }
 
 type annualLedger struct {
@@ -171,6 +175,9 @@ func (l *annualLedger) finish() error {
 			return err
 		}
 	}
+	if r.TotalExpenseMinor > r.ReimbursedMinor {
+		r.NetExpenseAfterReimbMinor = r.TotalExpenseMinor - r.ReimbursedMinor
+	}
 	r.NetSavingsMinor, r.SavingsRateBp, err = annualSavings(r.TotalIncomeMinor, r.TotalExpenseMinor)
 	if err != nil {
 		return err
@@ -236,6 +243,10 @@ func (a *App) BuildAnnualReview(ctx context.Context, year int) (AnnualReviewRepo
 		if err != nil {
 			return err
 		}
+		l.report.ReimbursedMinor, err = annualReimbursedMinorTx(ctx, tx, start, end, asOf)
+		if err != nil {
+			return err
+		}
 		return l.loadGoals(ctx, tx, start, end)
 	})
 	if err != nil {
@@ -255,6 +266,11 @@ func (a *App) BuildAnnualReview(ctx context.Context, year int) (AnnualReviewRepo
 	r.Ventures = AnnualVentureSummary{
 		VentureCount: pnl.VentureCount, TotalRevenueMinor: pnl.TotalRevenue,
 		TotalCostMinor: pnl.TotalCost, TotalNetMinor: pnl.TotalNet,
+	}
+	if pnl.TotalNet > 0 {
+		r.SideVentureTaxRateBp = 1000
+		tax := new(big.Int).Mul(big.NewInt(pnl.TotalNet), big.NewInt(int64(r.SideVentureTaxRateBp)))
+		r.EstimatedSideTaxMinor = tax.Quo(tax, big.NewInt(10000)).Int64()
 	}
 	for _, v := range pnl.Items {
 		if v.RevenueMinor > r.Ventures.TopVentureRevenueMinor || (v.RevenueMinor > 0 && v.RevenueMinor == r.Ventures.TopVentureRevenueMinor && v.VentureName < r.Ventures.TopVentureName) {
@@ -343,6 +359,46 @@ func VisitConfirmedCashflowsTx(ctx context.Context, tx *sql.Tx, start, end strin
 	return rows.Err()
 }
 
+// Settlements may allocate only part of an income or transfer. Book the allocated
+// amount (in claim currency) on settled_on once its linked entry is confirmed.
+func annualReimbursedMinorTx(ctx context.Context, tx *sql.Tx, start, end string, asOf time.Time) (int64, error) {
+	rows, err := tx.QueryContext(ctx, `
+		SELECT r.settled_minor, c.currency, min(?,unixepoch(r.settled_on || 'T23:59:59+08:00')*1000+999),
+		       s.effective_rate_num,s.effective_rate_den
+		FROM reimbursement_settlement r JOIN reimbursement_claim c ON c.claim_id=r.claim_id
+		JOIN ledger_entries e ON e.entry_id=r.entry_id
+		LEFT JOIN entry_settlement s ON s.entry_id=e.entry_id AND s.superseded_at IS NULL
+		  AND s.settlement_currency='CNY' AND c.currency=e.currency AND c.currency!='CNY'
+		WHERE r.settled_on BETWEEN ? AND ? AND e.status='confirmed' AND e.direction IN ('income','transfer')`,
+		asOf.UnixMilli(), start, end)
+	if err != nil {
+		return 0, err
+	}
+	defer rows.Close()
+	var total int64
+	for rows.Next() {
+		var amountMinor, cutoffMS int64
+		var currency string
+		var num, den *int64
+		if err := rows.Scan(&amountMinor, &currency, &cutoffMS, &num, &den); err != nil {
+			return 0, err
+		}
+		if num != nil {
+			amountMinor, err = convertReportMinor(amountMinor, currency, "CNY", *num, *den)
+		} else {
+			amountMinor, err = convertReportMinorAtTx(ctx, tx, amountMinor, currency, "CNY", cutoffMS)
+		}
+		if err != nil {
+			return 0, err
+		}
+		total, err = checkedAddInt64(total, amountMinor)
+		if err != nil {
+			return 0, err
+		}
+	}
+	return total, rows.Err()
+}
+
 func (l *annualLedger) loadGoals(ctx context.Context, tx *sql.Tx, start, end string) error {
 	// Later edits do not change the achievement date. Legacy goals without a recorded
 	// completion transition use their target date, as in the planning screen.
@@ -395,6 +451,15 @@ func (r AnnualReviewReport) summaryMarkdown() string {
 	}
 	if r.EstimatedFXCount > 0 {
 		fmt.Fprintf(&b, "\n其中 %d 笔外币流水按默认汇率估算。\n", r.EstimatedFXCount)
+	}
+	if r.ReimbursedMinor > 0 || r.SideVentureTaxRateBp > 0 {
+		b.WriteString("\n## 报销与副业税额\n\n")
+		if r.ReimbursedMinor > 0 {
+			fmt.Fprintf(&b, "本年已收回报销款 ¥%s，扣除报销后支出 ¥%s。\n", decimal(r.ReimbursedMinor), decimal(r.NetExpenseAfterReimbMinor))
+		}
+		if r.SideVentureTaxRateBp > 0 {
+			fmt.Fprintf(&b, "按副业净收益的 %s%% 估算，参考税额为 ¥%s。\n", decimal(int64(r.SideVentureTaxRateBp)), decimal(r.EstimatedSideTaxMinor))
+		}
 	}
 	return b.String()
 }

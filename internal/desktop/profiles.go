@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"sync"
 
+	"yunshu/internal/app"
 	"yunshu/internal/profiles"
 	"yunshu/internal/store"
 )
@@ -63,6 +64,18 @@ func (s *Service) RenameProfile(profileID, name, icon string) (profiles.ProfileR
 		return profiles.ProfileRecord{}, err
 	}
 	return mgr.Rename(profileID, name, icon)
+}
+
+func (s *Service) UpdateProfileSharing(id, shareMode, shareRole string) (profiles.ProfileRecord, error) {
+	mgr, err := s.profileManager()
+	if err != nil {
+		return profiles.ProfileRecord{}, err
+	}
+	record, err := mgr.UpdateProfileSharing(id, shareMode, shareRole)
+	if err != nil {
+		return profiles.ProfileRecord{}, app.MapError(err)
+	}
+	return record, nil
 }
 
 func (s *Service) SwitchProfile(profileID string) (profiles.ProfileRecord, error) {

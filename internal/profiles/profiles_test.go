@@ -3,6 +3,7 @@ package profiles
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -11,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"yunshu/internal/model"
 	"yunshu/internal/store"
 )
 
@@ -259,5 +261,51 @@ func TestProfileIDForDBPath(t *testing.T) {
 	}
 	if _, err := os.Stat(m.defaultDBPath); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("ProfileIDForDBPath touched default DB: %v", err)
+	}
+}
+
+func TestLegacyProfileSharingAndTransitions(t *testing.T) {
+	m := testManager(t)
+	if err := os.MkdirAll(m.cfgDir, 0700); err != nil {
+		t.Fatal(err)
+	}
+	legacy := fmt.Sprintf(`{"active_profile_id":"prf_ab","profiles":[{"profile_id":"default","is_default":true,"name":"Main","db_path":%q},{"profile_id":"prf_ab","name":"Other","db_path":%q}]}`, m.defaultDBPath, m.dbPath("prf_ab"))
+	if err := os.WriteFile(filepath.Join(m.cfgDir, catalogue), []byte(legacy), 0600); err != nil {
+		t.Fatal(err)
+	}
+	state, err := m.List()
+	if err != nil || len(state.Profiles) != 2 || state.ActiveProfileID != "prf_ab" {
+		t.Fatalf("legacy state: %+v, %v", state, err)
+	}
+	for _, p := range state.Profiles {
+		if p.ShareMode != "private" || p.ShareRole != "owner" || p.ShareGroupID != "" {
+			t.Fatalf("legacy profile: %+v", p)
+		}
+	}
+	owner, err := m.UpdateProfileSharing("prf_ab", "shared_owner", "owner")
+	if err != nil || !regexp.MustCompile("^grp_[0-9a-f]{32}$").MatchString(owner.ShareGroupID) {
+		t.Fatalf("shared owner: %+v, %v", owner, err)
+	}
+	member, err := m.UpdateProfileSharing("prf_ab", "shared_member", "editor")
+	if err != nil || member.ShareGroupID != owner.ShareGroupID || member.ShareRole != "editor" || member.ShareMode != "shared_member" {
+		t.Fatalf("shared member: %+v, %v", member, err)
+	}
+	for _, tc := range [][3]string{{DefaultID, "shared_member", "viewer"}, {"prf_ab", "public", "owner"}, {"prf_ab", "private", "admin"}} {
+		if _, err := m.UpdateProfileSharing(tc[0], tc[1], tc[2]); err == nil || !strings.Contains(err.Error(), model.CodeInvalidArgument) {
+			t.Fatalf("invalid sharing %v: %v", tc, err)
+		}
+	}
+	fresh := NewManager(m.cfgDir, m.defaultDBPath, m.clock)
+	state, err = fresh.List()
+	if err != nil || state.Profiles[1] != member || state.Profiles[0].ShareRole != "owner" {
+		t.Fatalf("restart: %+v, %v", state, err)
+	}
+	private, err := fresh.UpdateProfileSharing("prf_ab", "private", "viewer")
+	if err != nil || private.ShareMode != "private" || private.ShareRole != "owner" || private.ShareGroupID != "" {
+		t.Fatalf("private: %+v, %v", private, err)
+	}
+	again, err := fresh.UpdateProfileSharing("prf_ab", "shared_owner", "owner")
+	if err != nil || again.ShareGroupID == owner.ShareGroupID || again.ShareGroupID == "" {
+		t.Fatalf("new group: %+v, %v", again, err)
 	}
 }
