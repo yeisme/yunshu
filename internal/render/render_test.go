@@ -6,10 +6,13 @@ import (
 	"database/sql"
 	"encoding/xml"
 	"errors"
+	"fmt"
 	"image/png"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -886,6 +889,177 @@ func TestNarrowWidthTruncationAndVentureTargetProgress(t *testing.T) {
 				if !strings.Contains(svgStr, want) {
 					t.Fatalf("narrow ventures_overview missing %q", want)
 				}
+			}
+		}
+	}
+}
+
+// Count business queries independently of the SQLite version probe.
+type countedChartStore struct {
+	*store.Store
+	reads atomic.Int64
+}
+
+func (s *countedChartStore) WithReadTx(ctx context.Context, fn func(*sql.Tx) error) error {
+	s.reads.Add(1)
+	return s.Store.WithReadTx(ctx, fn)
+}
+
+func TestRenderCacheHitAndSQLiteInvalidation(t *testing.T) {
+	for _, format := range []string{render.FormatSVG, render.FormatPNG} {
+		t.Run(format, func(t *testing.T) {
+			if format == render.FormatPNG && runtime.GOOS != "darwin" {
+				t.Skip("PNG rasterizer requires Darwin")
+			}
+			a, _, st := openRenderStoreEnv(t)
+			ext, err := store.OpenStore(st.Path())
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() {
+				if err := ext.Close(); err != nil {
+					t.Error(err)
+				}
+			})
+			ctx := context.Background()
+			clock := func() time.Time { return testClock }
+			externalApp := app.New(ext, app.WithClock(clock))
+			counted := &countedChartStore{Store: st}
+			svc := render.NewService(app.New(counted, app.WithClock(clock)), render.WithClock(clock), render.WithStore(st))
+			req := render.RenderRequest{View: "monthly_overview", Format: format, Width: render.MinWidth, AccountIDs: []string{"acct_manual_cny", "acct_other"}}
+			draw := func() render.RenderResult {
+				t.Helper()
+				result, err := svc.Render(ctx, req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				return result
+			}
+			empty := draw()
+			if empty.SummaryMetrics["pending_count"] != 0 {
+				t.Fatal("expected an empty starting ledger")
+			}
+			previous := empty.SHA256
+			for i, writer := range []*app.App{a, externalApp} {
+				if _, err := writer.RecordEntry(ctx, app.WriteRequest{IdempotencyKey: fmt.Sprintf("cache-%d", i), AmountMinor: int64(1000 + i), MerchantName: strp(fmt.Sprintf("merchant-%d", i))}); err != nil {
+					t.Fatal(err)
+				}
+				before := counted.reads.Load()
+				cold := draw()
+				after := counted.reads.Load()
+				if after <= before || cold.SummaryMetrics["pending_count"] != i+1 || cold.SHA256 == previous || len(cold.Warnings) == 0 {
+					t.Fatalf("stale render after write %d: metrics=%v reads=%d/%d", i, cold.SummaryMetrics, before, after)
+				}
+				original := bytes.Clone(cold.Data)
+				warn := cold.Warnings[0]
+				previous = cold.SHA256
+				cold.Data[0] ^= 255
+				cold.Warnings[0] = "changed"
+				cold.SummaryMetrics["pending_count"] = -1
+				req.AccountIDs = []string{"acct_other", "acct_manual_cny"}
+				for range 2 {
+					hit := draw()
+					if counted.reads.Load() != after || !bytes.Equal(original, hit.Data) || hit.SHA256 != previous || hit.Warnings[0] != warn || hit.SummaryMetrics["pending_count"] != i+1 {
+						t.Fatal("cache miss or caller mutated cached result")
+					}
+					hit.Data[0] ^= 255
+					hit.Warnings[0] = "changed"
+					delete(hit.SummaryMetrics, "pending_count")
+				}
+			}
+		})
+	}
+}
+
+func TestRenderCacheConcurrentAndBounded(t *testing.T) {
+	_, _, st := openRenderStoreEnv(t)
+	counted := &countedChartStore{Store: st}
+	clock := func() time.Time { return testClock }
+	svc := render.NewService(app.New(counted, app.WithClock(clock)), render.WithClock(clock), render.WithStore(st))
+	req := render.RenderRequest{View: "monthly_overview", Format: "svg", Width: render.MinWidth}
+	ctx := context.Background()
+	var wg sync.WaitGroup
+	for range 12 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for range 3 {
+				r, err := svc.Render(ctx, req)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				if len(r.Data) == 0 || r.Data[0] == 0 || r.SummaryMetrics["pending_count"] != 0 {
+					t.Error("aliased render result")
+					return
+				}
+				r.Data[0] = 0
+				r.SummaryMetrics["pending_count"] = -1
+			}
+		}()
+	}
+	wg.Wait()
+	for i := 1; i <= 16; i++ {
+		next := req
+		next.Width += i
+		if _, err := svc.Render(ctx, next); err != nil {
+			t.Fatal(err)
+		}
+	}
+	before := counted.reads.Load()
+	if _, err := svc.Render(ctx, req); err != nil {
+		t.Fatal(err)
+	}
+	if counted.reads.Load() == before {
+		t.Fatal("17th distinct request did not evict first render")
+	}
+}
+
+func BenchmarkRenderCacheHit(b *testing.B) {
+	for _, format := range []string{render.FormatSVG, render.FormatPNG} {
+		b.Run(format, func(b *testing.B) {
+			if format == render.FormatPNG && runtime.GOOS != "darwin" {
+				b.Skip("PNG rasterizer requires Darwin")
+			}
+			st, err := store.OpenStore(":memory:")
+			if err != nil {
+				b.Fatal(err)
+			}
+			b.Cleanup(func() {
+				if err := st.Close(); err != nil {
+					b.Error(err)
+				}
+			})
+			clock := func() time.Time { return testClock }
+			svc := render.NewService(app.New(st, app.WithClock(clock)), render.WithStore(st), render.WithClock(clock))
+			req := render.RenderRequest{View: "monthly_overview", Format: format}
+			ctx := context.Background()
+			if _, err := svc.Render(ctx, req); err != nil {
+				b.Fatal(err)
+			}
+			for b.Loop() {
+				if _, err := svc.Render(ctx, req); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+	}
+}
+
+func TestRenderCacheFallback(t *testing.T) {
+	_, _, st := openRenderStoreEnv(t)
+	for _, inspect := range []*store.Store{nil, {}} {
+		counted := &countedChartStore{Store: st}
+		clock := func() time.Time { return testClock }
+		svc := render.NewService(app.New(counted, app.WithClock(clock)), render.WithClock(clock), render.WithStore(inspect))
+		req := render.RenderRequest{View: "monthly_overview", Format: "svg"}
+		for range 2 {
+			before := counted.reads.Load()
+			if _, err := svc.Render(context.Background(), req); err != nil {
+				t.Fatal(err)
+			}
+			if counted.reads.Load() == before {
+				t.Fatal("uninspectable store was cached")
 			}
 		}
 	}
