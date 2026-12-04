@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -110,6 +111,51 @@ func TestSyncProxyCRUDMaskingAndValidation(t *testing.T) {
 	}
 	_, err = svc.DeleteSyncProxyProfile("missing")
 	requireAppError(t, err, app.CodeNotFound, false, "")
+}
+
+func TestPingAllProxyProfilesUsesSavedSelection(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("YUNSHU_SYNC_HUB_DIR", dir)
+	svc, _, _ := newTestService(t, openTestStore(t))
+	if got, err := svc.PingAllProxyProfiles(""); err != nil || got == nil || len(got) != 0 {
+		t.Fatalf("empty profiles = %+v, %v", got, err)
+	}
+	proxy := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer proxy.Close()
+	addr := proxy.Listener.Addr().(*net.TCPAddr)
+	for _, id := range []string{"other", "selected"} {
+		_, err := svc.SaveSyncProxyProfile(netproxy.SaveProxyProfileRequest{
+			ID: id, Name: id, Type: netproxy.ProxyTypeHTTP, Host: addr.IP.String(), Port: addr.Port,
+			Password: "probe-config-test-value", SetActive: id == "selected",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, enabled := range []bool{true, false} {
+		_, err := svc.UpdateSyncProxySettings(netproxy.UpdateProxySettingsRequest{Enabled: enabled, ActiveProfileID: "selected"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		results, err := svc.PingAllProxyProfiles("http://sync.invalid/healthz")
+		if err != nil || len(results) != 2 {
+			t.Fatalf("PingAllProxyProfiles returned %d profiles, %v", len(results), err)
+		}
+		selectedStatus := "available"
+		if enabled {
+			selectedStatus = "connected"
+		}
+		if results[0].Status != "available" || results[1].Status != selectedStatus || results[1].ProfileID != "selected" || !results[0].Reachable || !results[1].Reachable {
+			t.Errorf("enabled=%t: unexpected profile statuses %+v", enabled, results)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(dir, netproxy.ConfigFileName), []byte("{"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := svc.PingAllProxyProfiles("")
+	requireAppError(t, err, app.CodeStorageUnavailable, true, "")
 }
 
 func TestSyncProxyProbeAndRelayAuthRequest(t *testing.T) {

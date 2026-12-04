@@ -197,11 +197,11 @@ func (m *Manager) Start(addr string) (HubStatus, error) {
 	srv := &http.Server{
 		Addr:              targetAddr,
 		Handler:           handler,
-		ReadHeaderTimeout: 5 * time.Second,
+		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      30 * time.Second,
 		IdleTimeout:       60 * time.Second,
-		MaxHeaderBytes:    64 << 10,
+		MaxHeaderBytes:    1 << 20,
 	}
 
 	doneCh := make(chan struct{})
@@ -216,8 +216,9 @@ func (m *Manager) Start(addr string) (HubStatus, error) {
 	m.lastError = ""
 
 	go func() {
-		defer close(doneCh)
-		if serveErr := srv.Serve(ln); serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
+		serveErr := srv.Serve(ln)
+		close(doneCh) // Stop waits for Serve while holding m.mu.
+		if serveErr != nil && !errors.Is(serveErr, http.ErrServerClosed) {
 			m.mu.Lock()
 			if m.server == srv {
 				m.running = false
@@ -260,6 +261,7 @@ func (m *Manager) stopLocked() error {
 		defer cancel()
 		if err := srv.Shutdown(ctx); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			firstErr = err
+			_ = srv.Close()
 		}
 	}
 	if doneCh != nil {
