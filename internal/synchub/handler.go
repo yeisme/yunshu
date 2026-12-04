@@ -13,6 +13,7 @@ import (
 	"net/mail"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -42,23 +43,29 @@ type principal struct {
 }
 
 type hubHandler struct {
-	store     *hubStore
-	mux       *http.ServeMux
-	pushCount atomic.Int64
-	pullCount atomic.Int64
+	store        *hubStore
+	mux          *http.ServeMux
+	pushCount    atomic.Int64
+	pullCount    atomic.Int64
+	broker       EventBroker
+	heartbeat    time.Duration
+	shutdownOnce sync.Once
+	shutdown     chan struct{}
 }
 
 func newHubHandler(st *hubStore) *hubHandler {
 	h := &hubHandler{
-		store: st,
-		mux:   http.NewServeMux(),
+		store:     st,
+		mux:       http.NewServeMux(),
+		heartbeat: 25 * time.Second,
+		shutdown:  make(chan struct{}),
 	}
 	h.registerRoutes()
 	return h
 }
 
 func (h *hubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	if r.Method == http.MethodGet {
+	if r.Method == http.MethodGet && r.URL.Path != "/v1/sync/events" {
 		w.Header().Add("Vary", "Accept-Encoding")
 		if acceptsGzip(r.Header.Values("Accept-Encoding")) {
 			w = gzipJSONResponse{w}
@@ -109,6 +116,7 @@ func (h *hubHandler) registerRoutes() {
 	// Sync endpoints (state + status alias for full client compatibility)
 	h.mux.HandleFunc("/v1/sync/push", h.requireBearer(h.handlePush))
 	h.mux.HandleFunc("/v1/sync/pull", h.requireBearer(h.handlePull))
+	h.mux.HandleFunc("/v1/sync/events", h.requireBearer(h.handleEvents))
 	h.mux.HandleFunc("/v1/sync/state", h.requireBearer(h.handleSyncState))
 	h.mux.HandleFunc("/v1/sync/status", h.requireBearer(h.handleSyncState))
 }
@@ -1334,6 +1342,9 @@ func (h *hubHandler) handlePush(w http.ResponseWriter, r *http.Request, p princi
 		return
 	}
 	h.pushCount.Add(1)
+	if !resp.Replayed {
+		h.broker.Publish(SyncCursorEvent{AccountID: p.UserID, Cursor: resp.ServerSeq, ByDevice: p.DeviceID, SentAt: nowStr})
+	}
 	writeJSON(w, http.StatusOK, resp)
 }
 

@@ -39,6 +39,7 @@ type Client struct {
 	custody    *TokenCustody
 	keys       *KeyRing
 	clock      func() time.Time
+	realtime   *RealtimeWatcher
 
 	mu             sync.Mutex
 	serverURL      string
@@ -103,6 +104,7 @@ func New(st *store.Store, cfg Config) (*Client, error) {
 		kdfParallel:    kdfPar,
 	}
 
+	c.realtime = NewRealtimeWatcher(c)
 	nowStr := c.nowRFC3339()
 	if err := st.WithTx(context.Background(), func(tx *sql.Tx) error {
 		return ensureSyncSchemaTx(context.Background(), tx, profileID, nowStr)
@@ -354,6 +356,18 @@ func (c *Client) recordLastError(ctx context.Context, msg string) {
 		return err
 	})
 }
+
+// StartRealtime subscribes to cursor hints and watches committed local changes until stopped.
+func (c *Client) StartRealtime(ctx context.Context) error { return c.realtime.Start(ctx) }
+
+// StopRealtime cancels the stream and waits for pending realtime work to exit.
+func (c *Client) StopRealtime() { c.realtime.Stop() }
+
+// NotifyLocalWrite wakes the watcher after a local commit.
+func (c *Client) NotifyLocalWrite() { c.realtime.NotifyLocalWrite() }
+
+// RealtimeStatus returns a snapshot without contacting the Hub.
+func (c *Client) RealtimeStatus() RealtimeStatus { return c.realtime.Status() }
 
 // ProfileID returns the normalized profile identifier associated with this Client.
 func (c *Client) ProfileID() string {

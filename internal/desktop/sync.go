@@ -29,6 +29,9 @@ type syncCache struct {
 // in-memory keychain.
 func (s *Service) SetSyncClient(c *syncclient.Client) {
 	s.sync.mu.Lock()
+	if old := s.sync.client; old != nil && old != c {
+		old.StopRealtime()
+	}
 	s.sync.client = c
 	s.sync.store = nil
 	s.sync.profileID = ""
@@ -97,17 +100,23 @@ func (s *Service) resolveActiveProfileID(st *store.Store) string {
 // syncClient returns the cached client for the bound store, building one on
 // first use. requireWritable rejects the read-only demo dataset.
 func (s *Service) syncClient(requireWritable bool) (*syncclient.Client, error) {
+	s.sync.mu.Lock()
+	defer s.sync.mu.Unlock()
+	return s.syncClientLocked(requireWritable)
+}
+
+func (s *Service) syncClientLocked(requireWritable bool) (*syncclient.Client, error) {
 	if requireWritable && s.rt.Dataset() == DatasetDemo {
 		return nil, errDemoReadOnly("同步")
 	}
 	st, storeErr := s.rt.Store()
 	profileID := s.resolveActiveProfileID(st)
 
-	s.sync.mu.Lock()
-	defer s.sync.mu.Unlock()
-
 	if s.sync.client != nil && (s.sync.store == nil || (s.sync.store == st && s.sync.profileID == profileID)) {
 		return s.sync.client, nil
+	}
+	if s.sync.client != nil {
+		s.sync.client.StopRealtime()
 	}
 	if storeErr != nil || st == nil {
 		return nil, errStoreNotReady()
@@ -131,6 +140,55 @@ func (s *Service) syncClient(requireWritable bool) (*syncclient.Client, error) {
 	s.sync.profileID = profileID
 	s.sync.proxyManaged = true
 	return cli, nil
+}
+
+// StartRealtimeSync starts watching the active store until stopped or replaced.
+func (s *Service) StartRealtimeSync() (syncclient.RealtimeStatus, error) {
+	s.sync.mu.Lock()
+	defer s.sync.mu.Unlock()
+	if s.rt.Dataset() == DatasetDemo {
+		return s.stopRealtimeLocked(), nil
+	}
+	cli, err := s.syncClientLocked(true)
+	if err != nil {
+		return syncclient.RealtimeStatus{}, err
+	}
+	err = cli.StartRealtime(context.Background())
+	return cli.RealtimeStatus(), err
+}
+
+// StopRealtimeSync also works after the bound store has been closed.
+func (s *Service) StopRealtimeSync() (syncclient.RealtimeStatus, error) {
+	s.sync.mu.Lock()
+	defer s.sync.mu.Unlock()
+	return s.stopRealtimeLocked(), nil
+}
+
+func (s *Service) stopRealtimeLocked() syncclient.RealtimeStatus {
+	if cli := s.sync.client; cli != nil {
+		cli.StopRealtime()
+		if s.rt.Dataset() != DatasetDemo {
+			return cli.RealtimeStatus()
+		}
+	}
+	return syncclient.RealtimeStatus{}
+}
+
+// RealtimeSyncStatus reads the local watcher state without contacting the Hub.
+func (s *Service) RealtimeSyncStatus() (syncclient.RealtimeStatus, error) {
+	s.sync.mu.Lock()
+	defer s.sync.mu.Unlock()
+	if s.rt.Dataset() == DatasetDemo {
+		return s.stopRealtimeLocked(), nil
+	}
+	if s.sync.client == nil {
+		return syncclient.RealtimeStatus{}, nil
+	}
+	cli, err := s.syncClientLocked(false)
+	if err != nil {
+		return syncclient.RealtimeStatus{}, err
+	}
+	return cli.RealtimeStatus(), nil
 }
 
 // SyncStatus returns the local and, when authenticated, remote
