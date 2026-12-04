@@ -4,6 +4,9 @@ import {
   Sync,
   SyncHub,
   SyncProxy,
+  Profiles,
+  AgentAuth,
+  AnnualReview,
   Workspace,
   type ProxyConfigView,
   type RelayRequest,
@@ -24,7 +27,10 @@ import {
   proxyRouteDecisionMeta,
   SyncDevicesSessionsPanel,
   SyncProxyPanel,
+  PairingRequests,
+  RealtimePulse,
 } from "./SyncSection";
+import { RadarResults } from "./SyncRadarDialog";
 import {
   createInitialProxyDraft,
   validateProxyProfileDraft,
@@ -40,6 +46,126 @@ async function expectRejectsWith(fn: () => Promise<unknown>, substr: string): Pr
   const msg = caught instanceof Error ? caught.message : String(caught ?? "");
   expect(msg.includes(substr)).toBe(true);
 }
+
+describe("v1.4 preview bindings and sync settings", () => {
+  async function withPreview(check: () => Promise<void>) {
+    const globals = globalThis as Record<string, unknown>;
+    const { mygo, location } = globals;
+    try {
+      delete globals.mygo;
+      globals.location = { search: "" };
+      await installPreviewRuntime();
+      await check();
+    } finally {
+      if (mygo === undefined) delete globals.mygo; else globals.mygo = mygo;
+      if (location === undefined) delete globals.location; else globals.location = location;
+    }
+  }
+
+  test("radar renders matching hubs, rejected targets and a scoped empty result", () => withPreview(async () => {
+    const scan = await SyncHub.scanLAN({});
+    expect(scan.subnets).toEqual(["10.10.31.0/24"]);
+    expect(scan.scanned_ports).toEqual([8787]);
+    expect(scan.scanned_hosts).toBe(254);
+    const result = await SyncHub.scanLAN({ subnets: ["10.10.31.5/24", "8.8.8.8/32", "10.0.0.0/8"], ports: [8787, 8790] });
+    expect(result.rejected_cidrs).toEqual(["8.8.8.8/32", "10.0.0.0/8"]);
+    expect(result.subnets).toEqual(scan.subnets);
+    expect(result.scanned_ports).toEqual([8787, 8790]);
+    const render = (data: typeof scan) => renderToStaticMarkup(<RadarResults result={data} onSelectHub={() => {}} />);
+    const html = render(result);
+    for (const label of ["MacBook-Air.local", "10.10.31.37:8787", "3 ms", "局域网", "9f2a1c8e", "一键填入连接", "已拒绝扫描以下网段", "8.8.8.8/32"]) {
+      expect(html.includes(label)).toBe(true);
+    }
+    for (const [kind, label] of [["tailscale", "Tailscale"], ["loopback", "本机"]] as const) {
+      expect(render({ ...scan, hubs: [{ ...scan.hubs[0]!, network_kind: kind }] }).includes(label)).toBe(true);
+    }
+    const rejected = await SyncHub.scanLAN({ subnets: ["8.8.8.8/32", "100.128.0.1", "169.254.0.1", "bad"] });
+    expect(rejected.scanned_hosts).toBe(0);
+    expect(rejected.subnets).toEqual([]);
+    expect(rejected.rejected_cidrs?.length).toBe(4);
+    const empty = await SyncHub.scanLAN({ subnets: ["100.64.1.0/24", "192.168.1.0/24"] });
+    expect(empty.rejected_cidrs).toBe(undefined);
+    expect(render(empty).includes("暂未发现同步主机")).toBe(true);
+    expect(render(empty).includes("一键填入连接")).toBe(false);
+    expect((await SyncHub.scanLAN({ ports: [8888] })).hubs).toEqual([]);
+    await expectRejectsWith(() => SyncHub.scanLAN({ ports: [0] }), "YUNSHU_INVALID_ARGUMENT");
+  }));
+
+  test("host reviews single-use codes and only pending peers have approval actions", () => withPreview(async () => {
+    const session = await SyncHub.createPairingCode();
+    expect(session.formatted).toBe("482-917");
+    expect(Date.parse(session.expires_at) - Date.parse(session.created_at)).toBe(300_000);
+    await expectRejectsWith(() => SyncHub.submitPairingCode("111111", "Bad", ""), "YUNSHU_INVALID_ARGUMENT");
+    const first = await SyncHub.submitPairingCode(" 482- 917 ", "测试电脑", "192.168.1.20");
+    expect(first.state).toBe("pending");
+    expect(first.expires_at).toBe(session.expires_at);
+    await expectRejectsWith(() => SyncHub.submitPairingCode(session.code, "重复", ""), "YUNSHU_INVALID_ARGUMENT");
+    const render = async () => renderToStaticMarkup(<PairingRequests requests={await SyncHub.listPendingPairings()} busy={false} onDecide={() => {}} />);
+    const queued = await render();
+    for (const label of [first.device_name, first.client_ip, first.fingerprint, "允许接入", "拒绝"]) expect(queued.includes(label)).toBe(true);
+    expect((await SyncHub.approvePairing(first.request_id)).state).toBe("approved");
+    const secondCode = await SyncHub.createPairingCode();
+    const second = await SyncHub.submitPairingCode(secondCode.code, "平板", "");
+    expect((await SyncHub.rejectPairing(second.request_id)).state).toBe("rejected");
+    expect((await SyncHub.listPendingPairings()).map(item => item.state)).toEqual(["rejected", "approved"]);
+    expect((await render()).includes("暂无待处理")).toBe(true);
+    expect((await render()).includes("允许接入")).toBe(false);
+    await expectRejectsWith(() => SyncHub.rejectPairing(first.request_id), "YUNSHU_NOT_FOUND");
+    await expectRejectsWith(() => SyncHub.approvePairing("missing"), "YUNSHU_NOT_FOUND");
+    const expiring = await SyncHub.createPairingCode();
+    const originalNow = Date.now;
+    try {
+      Date.now = () => Date.parse(expiring.expires_at);
+      await expectRejectsWith(() => SyncHub.submitPairingCode(expiring.code, "迟到", ""), "YUNSHU_INVALID_ARGUMENT");
+    } finally { Date.now = originalNow; }
+  }));
+
+  test("the realtime pulse follows status, start, reconnect and stop", () => withPreview(async () => {
+    const initial = await Sync.realtimeStatus();
+    const render = (status: typeof initial) => renderToStaticMarkup(<RealtimePulse status={status} />);
+    expect(render(initial).includes("实时同步未开启")).toBe(true);
+    const active = await Sync.startRealtime();
+    expect(await Sync.realtimeStatus()).toEqual(active);
+    expect(render(active).includes("实时同步已连接")).toBe(true);
+    expect(Boolean(active.last_event_at)).toBe(true);
+    expect(render(active).includes("游标 " + active.last_cursor)).toBe(true);
+    expect(render(active).includes("自动推送 已开启")).toBe(true);
+    expect(render({ ...active, connected: false }).includes("重连中")).toBe(true);
+    expect(render(await Sync.stopRealtime()).includes("实时同步未开启")).toBe(true);
+  }));
+
+  test("sharing validates enums before mutation and normalizes owner modes", () => withPreview(async () => {
+    const { profile_id: id } = await Profiles.createProfile("协作账本", "book");
+    expect((await Profiles.updateProfileSharing(id, "shared_member", "viewer")).share_role).toBe("viewer");
+    for (const [mode, role] of [["public", "owner"], ["private", "admin"]] as const) {
+      await expectRejectsWith(() => Profiles.updateProfileSharing(id, mode, role), "YUNSHU_INVALID_ARGUMENT");
+    }
+    expect((await Profiles.listProfiles()).profiles.find(p => p.profile_id === id)?.share_role).toBe("viewer");
+    expect((await Profiles.updateProfileSharing(id, "shared_owner", "editor")).share_role).toBe("owner");
+    expect((await Profiles.updateProfileSharing(id, "private", "viewer")).share_role).toBe("owner");
+  }));
+
+  test("inbox rejection persists and chart payloads match export metadata", () => withPreview(async () => {
+    const [item] = await AgentAuth.listPendingConfirmations();
+    expect(item?.state).toBe("pending");
+    expect(/^[a-f0-9]{64}$/.test(item?.digest_sha256 ?? "")).toBe(true);
+    expect(Date.parse(item!.expires_at) > Date.now()).toBe(true);
+    await AgentAuth.rejectPendingConfirmation(item!.token_id, "测试拒绝");
+    expect(await AgentAuth.listPendingConfirmations()).toEqual([]);
+    await expectRejectsWith(() => AgentAuth.rejectPendingConfirmation(item!.token_id, "重复"), "YUNSHU_NOT_FOUND");
+    const views = await AnnualReview.listViews();
+    expect(views.map(v => v.view)).toEqual(["monthly_overview", "category_breakdown", "cashflow_trend", "balance_sheet", "shock_runway",
+      "goals_progress", "subscriptions_calendar", "ventures_overview", "budget_health", "annual_review"]);
+    const svg = await AnnualReview.renderChart("annual_review", "2026", "dark", "svg", true);
+    const bytes = Uint8Array.from(atob(svg.data_base64), c => c.charCodeAt(0));
+    expect(svg.byte_size).toBe(bytes.length);
+    for (const value of ["年度财务年鉴", "2026", "dark", "已脱敏"]) expect(new TextDecoder().decode(bytes).includes(value)).toBe(true);
+    const png = await AnnualReview.renderChart("annual_review", "2026", "light", "png", false);
+    expect(png.mime_type).toBe("image/png");
+    expect(atob(png.data_base64).slice(1, 4)).toBe("PNG");
+    expect(png.byte_size).toBe(atob(png.data_base64).length);
+  }));
+});
 
 describe("SyncProxyDialog validation & password masking", () => {
   test("validates profile name, host, and port boundaries", () => {
@@ -581,6 +707,7 @@ describe("M5 static gate hygiene", () => {
 
     const files = [
       "./SyncSection.tsx",
+      "./SyncRadarDialog.tsx",
       "./SyncProxyDialog.tsx",
       "../SyncProxyStatusIndicator.tsx",
       "../FloatingQuickDock.tsx",
