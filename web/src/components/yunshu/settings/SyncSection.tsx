@@ -35,6 +35,9 @@ import {
   type ProxyConfigView,
   type ProxyProfileView,
   type ProxyTestResult,
+  type PairingCodeSession,
+  type PendingPairingRequest,
+  type RealtimeStatus,
 } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -44,6 +47,7 @@ import { mmdd, timeHM } from "@/lib/format";
 import { useGo } from "@/lib/go";
 import {
   DEFAULT_LOOPBACK_SERVER_URL,
+  detectCurrentDevice,
   listHubDevicesWithSession,
   listHubSessionsWithSession,
   revokeHubDeviceWithSession,
@@ -57,6 +61,7 @@ import { dispatchSyncProxyChanged } from "@/components/yunshu/SyncProxyStatusInd
 import { AuthDialog, type AuthDialogTab } from "./AuthDialog";
 import { SyncConflictsRow } from "./SyncConflictsRow";
 import { SyncProxyDialog } from "./SyncProxyDialog";
+import { SyncRadarDialog } from "./SyncRadarDialog";
 
 const DEFAULT_HUB_LISTEN_ADDR = "0.0.0.0:8787";
 
@@ -161,6 +166,146 @@ function HostPairingRow({ onCopy }: { onCopy: (uri: string) => void }) {
       <p className="text-xs text-muted-foreground">配对串仅含局域网地址，不含端到端加密口令</p>
     </div>
   );
+}
+
+function PairingApprovalPanel({ onAnnounce }: { onAnnounce?: (message: string) => void }) {
+  const queue = useGo(SyncHub.listPendingPairings, []);
+  const [session, setSession] = useState<PairingCodeSession | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  const [copyStatus, setCopyStatus] = useState("");
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    if (!session) return;
+    const timer = window.setTimeout(() => setExpired(true), Math.max(0, Date.parse(session.expires_at) - Date.now()));
+    return () => window.clearTimeout(timer);
+  }, [session]);
+  useEffect(() => {
+    if (session && !session.used && queue.data?.some(item => item.code === session.code)) {
+      setSession({ ...session, used: true });
+    }
+  }, [queue.data, session]);
+  const create = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      const next = await SyncHub.createPairingCode();
+      setExpired(false);
+      setCopyStatus("");
+      setSession(next);
+    } catch (cause) {
+      setError(formatUserError(cause, "生成配对码").inlineText);
+    } finally {
+      setBusy(false);
+    }
+  };
+  const copy = async () => {
+    if (!session || session.used || Date.now() >= Date.parse(session.expires_at)) return;
+    try {
+      await navigator.clipboard.writeText(session.formatted);
+      setCopyStatus("已复制配对码");
+    } catch {
+      setCopyStatus("复制失败，请手动选中配对码复制");
+    }
+  };
+  const decide = async (request: PendingPairingRequest, allow: boolean) => {
+    setBusy(true);
+    setError("");
+    try {
+      if (allow) await SyncHub.approvePairing(request.request_id);
+      else await SyncHub.rejectPairing(request.request_id);
+      onAnnounce?.(allow ? "已允许设备接入" : "已拒绝接入申请");
+    } catch (cause) {
+      setError(formatUserError(cause, "处理接入申请").inlineText);
+    } finally {
+      queue.reload();
+      setBusy(false);
+    }
+  };
+  return <div className="grid min-w-0 gap-2 border-t border-border/60 pt-3" data-testid="synchub-pairing-approval">
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <h4 className="text-sm font-medium">6 位一次性配对码</h4>
+      <Button type="button" size="xs" onClick={() => void create()} disabled={busy}>生成 6 位配对码</Button>
+    </div>
+    {session && <div className="flex flex-wrap items-center gap-2" aria-live="polite">
+      <span className="font-mono text-xl font-semibold tracking-widest tabular-nums">{session.formatted}</span>
+      <span className="text-xs text-muted-foreground">{expired ? "已过期" : session.used ? "已使用" : "5 分钟有效，至 " + timeHM(session.expires_at)}</span>
+      <Button type="button" size="xs" variant="outline" disabled={session.used || expired} onClick={() => void copy()}>复制配对码</Button>
+      {copyStatus && <span className="text-xs text-muted-foreground">{copyStatus}</span>}
+    </div>}
+    <div className="flex items-center justify-between gap-2">
+      <h4 className="text-sm font-medium">主机接入审批队列</h4>
+      <Button type="button" size="xs" variant="ghost" disabled={busy || queue.loading} onClick={queue.reload}>刷新</Button>
+    </div>
+    {queue.loading ? <p role="status" className="text-xs text-muted-foreground">正在读取接入申请…</p>
+      : queue.error ? <p role="alert" className="text-xs text-negative">{formatUserError(queue.error, "读取接入申请").inlineText}</p>
+      : <PairingRequests requests={queue.data ?? []} busy={busy} onDecide={decide} />}
+    {error && <p role="alert" className="text-xs text-negative">{error}</p>}
+  </div>;
+}
+
+export function PairingRequests({ requests, busy, onDecide }: {
+  requests: PendingPairingRequest[];
+  busy: boolean;
+  onDecide: (request: PendingPairingRequest, allow: boolean) => void;
+}) {
+  const pending = requests.filter(item => item.state === "pending" && Date.parse(item.expires_at) > Date.now());
+  if (!pending.length) return <p className="text-xs text-muted-foreground">暂无待处理的设备请求</p>;
+  return <ul className="grid min-w-0 gap-2">
+    {pending.map(item => <li key={item.request_id} className="flex min-w-0 flex-wrap items-center gap-2">
+      <div className="min-w-0 flex-auto">
+        <p className="break-all text-sm font-medium">{item.device_name || "未命名设备"}</p>
+        <p className="break-all font-mono text-xs text-muted-foreground">IP {item.client_ip || "—"} · 指纹 {item.fingerprint || "—"}</p>
+      </div>
+      <Button type="button" size="xs" disabled={busy} onClick={() => onDecide(item, true)}>允许接入</Button>
+      <Button type="button" size="xs" variant="outline" disabled={busy} onClick={() => onDecide(item, false)}>拒绝</Button>
+    </li>)}
+  </ul>;
+}
+
+function RealtimeRow() {
+  const status = useGo(Sync.realtimeStatus, []);
+  const { data, reload } = status;
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState("");
+  useEffect(() => {
+    if (!data?.running || busy) return;
+    const timer = window.setInterval(reload, 3000);
+    return () => window.clearInterval(timer);
+  }, [data?.running, busy, reload]);
+  const toggle = async () => {
+    setBusy(true);
+    setError("");
+    try {
+      if (data?.running) await Sync.stopRealtime();
+      else await Sync.startRealtime();
+    } catch (cause) {
+      setError(formatUserError(cause, "切换实时同步").inlineText);
+    } finally {
+      reload();
+      setBusy(false);
+    }
+  };
+  return <div className="flex flex-wrap items-center justify-between gap-2 py-3" data-testid="sync-realtime-status">
+    {data ? <RealtimePulse status={data} /> : <p className="text-xs text-muted-foreground" role="status">
+      {status.error ? formatUserError(status.error, "读取实时同步状态").inlineText : "正在读取实时同步状态…"}
+    </p>}
+    <Button type="button" size="xs" variant="outline" disabled={status.loading || busy}
+      onClick={data ? toggle : reload}>{data ? data.running ? "暂停实时同步" : "开启实时同步" : "刷新状态"}</Button>
+    {error && <p role="alert" className="basis-full text-xs text-negative">{error}</p>}
+  </div>;
+}
+
+export function RealtimePulse({ status }: { status: RealtimeStatus }) {
+  return <div className="flex min-w-0 flex-wrap items-center gap-2 text-xs text-muted-foreground">
+    <span role="status" className={cn("rounded-full border px-2 py-0.5", status.connected ? "border-positive/35 bg-positive-bg text-positive"
+      : status.running ? "border-warning/35 bg-warning-bg text-warning" : "border-border bg-muted")}>
+      {status.connected ? "实时同步已连接" : status.running ? "重连中" : "实时同步未开启"}
+    </span>
+    <span className="tabular-nums">游标 {status.last_cursor}</span>
+    <span>自动推送 {status.auto_push_enabled ? "已开启" : "已关闭"}</span>
+    <span>最近事件 {formatSyncTimestamp(status.last_event_at ?? null)}</span>
+  </div>;
 }
 
 function ConnectionTest({ serverUrl }: { serverUrl: string }) {
@@ -460,6 +605,7 @@ export function SyncHubHostCard({ onConnectLocal, onAnnounce }: SyncHubHostCardP
             </ul>
           )}
           <HostPairingRow onCopy={(uri) => void handleCopyUrl(uri, true)} />
+          <PairingApprovalPanel onAnnounce={onAnnounce} />
         </div>
       )}
 
@@ -976,6 +1122,7 @@ export function SyncProxyPanel({
           <Switch
             id="sync-proxy-enable-switch"
             size="sm"
+            className="max-md:min-h-6"
             checked={enabled}
             disabled={loading || busy}
             data-testid="sync-proxy-enable-switch"
@@ -994,6 +1141,7 @@ export function SyncProxyPanel({
           <Switch
             id={proxyHubSwitchId}
             size="sm"
+            className="max-md:min-h-6"
             checked={proxyForLanHub}
             disabled={loading || busy}
             data-testid="sync-proxy-lan-hub-switch"
@@ -1112,7 +1260,7 @@ export function SyncProxyPanel({
                   <div className="flex shrink-0 items-center gap-1">
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="xs" className="w-6 px-0"
                       variant="ghost"
                       disabled={busy}
                       data-testid={`sync-proxy-edit-${profile.id}`}
@@ -1126,7 +1274,7 @@ export function SyncProxyPanel({
                     </Button>
                     <Button
                       type="button"
-                      size="icon-xs"
+                      size="xs" className="w-6 px-0"
                       variant="ghost"
                       disabled={busy}
                       data-testid={`sync-proxy-delete-${profile.id}`}
@@ -1255,6 +1403,7 @@ export function SyncProxyPanel({
               <Switch
                 id={bypassLanSwitchId}
                 size="sm"
+                className="max-md:min-h-6"
                 checked={bypassLan}
                 disabled={busy}
                 data-testid="sync-proxy-bypass-lan-switch"
@@ -1325,7 +1474,7 @@ export function SyncProxyPanel({
                       <span>{rule}</span>
                       <Button
                         type="button"
-                        size="icon-xs"
+                        size="xs" className="w-6 px-0"
                         variant="ghost"
                         disabled={busy}
                         aria-label={`移除直连规则 ${rule}`}
@@ -1759,9 +1908,33 @@ export function SyncSection({ asOf, openProxySignal, onAnnounce }: SyncSectionPr
   const [endpointDraft, setEndpointDraft] = useState(serverBaseUrl);
   const [endpointError, setEndpointError] = useState<string | null>(null);
   const [pairingDraft, setPairingDraft] = useState("");
+  const [pairingCode, setPairingCode] = useState("");
+  const [pairingDeviceName, setPairingDeviceName] = useState(() => session.deviceName || detectCurrentDevice().deviceName);
+  const [pairingCodeMessage, setPairingCodeMessage] = useState("");
+  const [radarOpen, setRadarOpen] = useState(false);
+  const [submitting, setSubmitting] = useState(false);
   const [parsing, setParsing] = useState(false);
   const [pairingMessage, setPairingMessage] = useState("");
   const serverUrl = (endpointEditing ? endpointDraft : serverBaseUrl).trim();
+
+  const normalizedCode = pairingCode.replace(/[\s-]/g, "");
+  const canSubmit = /^\d{6}$/.test(normalizedCode) && pairingDeviceName.trim() !== "";
+  const submitPairingCode = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!canSubmit || submitting) return;
+    setSubmitting(true);
+    setPairingCodeMessage("");
+    try {
+      const request = await SyncHub.submitPairingCode(normalizedCode, pairingDeviceName.trim(), "");
+      setPairingCodeMessage(request.device_name + " 的接入申请已提交，等待主机审批。");
+      setPairingCode("");
+    } catch (cause) {
+      setPairingCodeMessage(/invalid.*code|YUNSHU_INVALID_ARGUMENT/i.test(String(cause))
+        ? "配对码无效、已使用或已过期，请向主机获取新码。" : formatUserError(cause, "提交配对码").inlineText);
+    } finally {
+      setSubmitting(false);
+    }
+  };
 
   // 进入离线降级态时立即清除旧的“已登录”瞬态提示，避免与降级横幅矛盾
   useEffect(() => {
@@ -2232,10 +2405,24 @@ export function SyncSection({ asOf, openProxySignal, onAnnounce }: SyncSectionPr
             <Button type="button" size="xs" variant="outline" disabled={parsing || !pairingDraft.trim()} onClick={() => void handleParsePairingURI()}>
               识别并填入
             </Button>
+            <Button type="button" size="xs" variant="outline" onClick={() => setRadarOpen(true)}>内网雷达发现</Button>
             <ConnectionTest key={serverUrl} serverUrl={serverUrl} />
             {pairingMessage && <p role="status" className="basis-full text-xs text-muted-foreground">{pairingMessage}</p>}
           </div>
         </div>
+        <div className="grid grid-cols-1 gap-2 py-3 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-start sm:gap-6">
+          <p className="text-sm font-medium">输入 6 位配对码接入</p>
+          <form className="flex min-w-0 flex-wrap items-center gap-2" onSubmit={submitPairingCode}>
+            <Input aria-label="6 位配对码" autoComplete="one-time-code" inputMode="numeric" value={pairingCode} disabled={submitting}
+              onChange={e => { setPairingCode(e.target.value); setPairingCodeMessage(""); }} placeholder="482-917" className="h-8 w-28 font-mono text-xs" />
+            <label className="flex items-center gap-1 text-xs">设备名称
+              <Input value={pairingDeviceName} disabled={submitting} onChange={e => setPairingDeviceName(e.target.value)} className="h-8 w-32 text-xs" />
+            </label>
+            <Button type="submit" size="xs" variant="outline" disabled={!canSubmit || submitting}>{submitting ? "提交中…" : "提交接入申请"}</Button>
+            {pairingCodeMessage && <p role="status" className="basis-full text-xs text-muted-foreground">{pairingCodeMessage}</p>}
+          </form>
+        </div>
+        <RealtimeRow />
       </div>
 
       <SyncHubHostCard
@@ -2266,7 +2453,12 @@ export function SyncSection({ asOf, openProxySignal, onAnnounce }: SyncSectionPr
         openProxySignal={openProxySignal}
         onAnnounce={announce}
       />
-
+      {radarOpen && <SyncRadarDialog open onOpenChange={setRadarOpen} onSelectHub={hub => {
+        setEndpointDraft(hub.hub_url);
+        setEndpointEditing(true);
+        setEndpointError(null);
+        setPairingMessage("已填入同步服务地址，保存后生效。");
+      }} />}
       <AuthDialog
         open={dialogOpen}
         initialTab={dialogTab}

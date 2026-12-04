@@ -11,10 +11,24 @@ const state: ProfilesState = {
     { ...base, profile_id: "past", name: "旧账本", archived_at: "2025-01-01", is_default: false }],
 };
 function render(readOnly: boolean) {
-  return renderToStaticMarkup(<ProfileList state={state} readOnly={readOnly} busy={false} onSwitch={() => {}} onArchive={() => {}} onRename={() => {}} />);
+  return renderToStaticMarkup(<ProfileList state={state} readOnly={readOnly} busy={false} onSwitch={() => {}} onArchive={() => {}} onRename={() => {}} onShare={() => {}} />);
 }
 
 describe("local ledger profiles", () => {
+  test("renders sharing role labels for private, editor and viewer ledgers", () => {
+    const shared = { ...state, profiles: [
+      base,
+      { ...base, profile_id: "owner", name: "所有者", is_default: false, share_mode: "shared_owner", share_role: "owner" },
+      { ...base, profile_id: "family", name: "家庭", is_default: false, share_mode: "shared_member", share_role: "editor" },
+      { ...base, profile_id: "viewer", name: "只读", is_default: false, share_mode: "shared_member", share_role: "viewer" },
+    ] };
+    const html = renderToStaticMarkup(<ProfileList state={shared} readOnly busy={false} onSwitch={() => {}} onArchive={() => {}} onRename={() => {}} onShare={() => {}} />);
+    for (const label of ["个人私密", "共享·所有者", "共享·读写", "共享·仅查看"]) expect(html.includes(label)).toBe(true);
+    expect(html.includes("<select")).toBe(false);
+    const rows = render(false).split("</li>");
+    expect(rows[1]?.includes("共享成员·仅查看")).toBe(true);
+    expect(rows[3]?.includes("<select")).toBe(false);
+  });
   test("all records render and only an inactive non-default ledger can be archived", () => {
     const rows = render(false).split("</li>");
     expect(rows[0]?.includes("默认账本")).toBe(true);

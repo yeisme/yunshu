@@ -109,6 +109,9 @@ import type {
   PairingInfo,
   PairingPayload,
   PairingQRCode,
+  PairingCodeSession,
+  PendingConfirmationItem,
+  PendingPairingRequest,
   PersonalBrief,
   PlanningSubtask,
   PlanningSubtaskCreateRequest,
@@ -131,7 +134,11 @@ import type {
   ReimbursementWriteResult,
   RelayRequest,
   RelayResponse,
+  RenderChartExport,
+  RealtimeStatus,
   SaveProxyProfileRequest,
+  ScanLANRequest,
+  ScanLANResult,
   ShockInput,
   StoreArchiveListItem,
   StoreArchiveRestoreResult,
@@ -144,6 +151,7 @@ import type {
   TodayScreen,
   UpdateProxySettingsRequest,
   UpdateVentureInput,
+  ViewSpec,
   VentureLifetimeSummary,
   VentureLinkItem,
   VentureLinkRecord,
@@ -252,6 +260,59 @@ function parsePreviewPairingURI(raw: string): PairingPayload {
 type ReviewEntry = Pick<EntryRow, "business_date" | "status" | "direction" | "category_id" | "category_name" |
   "merchant_name" | "currency" | "amount_minor" | "settlement_currency" | "settlement_amount_minor">;
 
+const previewViews: ViewSpec[] = [
+  {
+    view: "monthly_overview", title: "月度收支总览", subtitle: "Monthly Income, Expense & Net Balance",
+    description: "总收入、总支出、净结余 KPI 卡 + Top 5 分类占比条 + 数据口径与未确认笔数提醒",
+    supports_period: true, supports_months: false, supports_account_filter: true,
+  },
+  {
+    view: "category_breakdown", title: "分类构成分析", subtitle: "Category Allocation & Top Merchants",
+    description: "SVG 环形图 Donut + 图例占比排行 + Top 3 商户",
+    supports_period: true, supports_months: false, supports_account_filter: true,
+  },
+  {
+    view: "cashflow_trend", title: "近 N 月现金流趋势", subtitle: "Multi-Month Cashflow & Net Trend",
+    description: "月度收入/支出双柱 + 结余折线（缺失月份严格断线不补零）",
+    supports_period: true, supports_months: true, supports_account_filter: true,
+  },
+  {
+    view: "balance_sheet", title: "资产负债全景", subtitle: "Net Worth, Asset Mix & Currency Exposure",
+    description: "净值/总资产/总负债 KPI + 资产分类堆叠条 + 币种敞口 + 账户摘要",
+    supports_period: false, supports_months: false, supports_account_filter: true,
+  },
+  {
+    view: "shock_runway", title: "现金流压力测试", subtitle: "Liquidity Runway & Stress Scenario",
+    description: "Runway 月数大字 KPI + 资金耗尽曲线 + 可削减分类与顺延目标",
+    supports_period: false, supports_months: false, supports_account_filter: false,
+  },
+  {
+    view: "goals_progress", title: "人生目标进度板", subtitle: "Life Goals Progress & Projected Dates",
+    description: "各目标名称、进度条、已存与目标金额及预计达成日",
+    supports_period: false, supports_months: false, supports_account_filter: false,
+  },
+  {
+    view: "subscriptions_calendar", title: "订阅续费概览", subtitle: "Recurring Fixed Costs & Upcoming Renewals",
+    description: "月均/年化固定成本 KPI + 近期续费列表与周期徽章",
+    supports_period: false, supports_months: false, supports_account_filter: true,
+  },
+  {
+    view: "ventures_overview", title: "事业收入与经营总览", subtitle: "Ventures Revenue, Monthly Trend & Net Ranking",
+    description: "全部事业总收入/本月事业收入/累计净收益 KPI + 近 N 月事业收入柱状图 + 各事业累计收入与净收益排行",
+    supports_period: true, supports_months: true, supports_account_filter: false,
+  },
+  {
+    view: "budget_health", title: "月度预算健康度", subtitle: "Monthly Category Budgets",
+    description: "月度总预算与分类预算的已用金额、剩余额度和预警",
+    supports_period: true, supports_months: false, supports_account_filter: false,
+  },
+  {
+    view: "annual_review", title: "年度财务年鉴", subtitle: "Annual Financial Review",
+    description: "全年收支、月度趋势、支出分类与事业收入",
+    supports_period: true, supports_months: false, supports_account_filter: false,
+  },
+];
+
 function reviewMarkdown(r: AnnualReviewReport, demo: boolean): string {
   const rate = r.total_income_minor > 0 ? percent(r.savings_rate_bp / 10_000, 2) : "无收入基数";
   const cell = (text: string) => text.replace(/\|/g, "\\|").replace(/[\r\n]+/g, " ");
@@ -319,6 +380,23 @@ function previewProfiles(asOf: string) {
       const profile = available(id);
       if (profile.is_default || id === state.active_profile_id) throw new Error("YUNSHU_FAILED_PRECONDITION: 无法归档默认或当前账本");
       profile.archived_at = new Date().toISOString();
+      return profile;
+    },
+    "Profiles.UpdateProfileSharing": ([id, rawMode, rawRole]): ProfileRecord => {
+      const profile = available(id);
+      const mode = String(rawMode ?? "").trim();
+      const role = String(rawRole ?? "").trim();
+      if (!["private", "shared_owner", "shared_member"].includes(mode)) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: share_mode 无效");
+      }
+      if (!["owner", "editor", "viewer"].includes(role)) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: share_role 无效");
+      }
+      if (profile.is_default && role === "viewer") throw new Error("YUNSHU_INVALID_ARGUMENT: 默认账本不能设为仅查看");
+      profile.share_mode = mode;
+      profile.share_role = mode === "shared_member" ? role : "owner";
+      if (mode === "shared_owner") profile.share_group_id ??= "grp_" + crypto.randomUUID().replaceAll("-", "");
+      if (mode === "private") delete profile.share_group_id;
       return profile;
     },
   } satisfies PreviewHandlers;
@@ -585,6 +663,33 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     pull_count: 0,
     started_at: "",
   };
+  let pairingCodeSession: PairingCodeSession | null = null;
+  let nextPairingCode = 482917;
+  const pendingPairings: PendingPairingRequest[] = [];
+  const realtimeState: RealtimeStatus = {
+    running: false,
+    connected: false,
+    last_cursor: 0,
+    reconnect_attempts: 0,
+    auto_push_enabled: true,
+  };
+  const decidePairing = (id: unknown, state: "approved" | "rejected") => {
+    const item = pendingPairings.find(request => request.request_id === id && request.state === "pending");
+    if (!item || Date.parse(item.expires_at) <= Date.now()) throw new Error("YUNSHU_NOT_FOUND: 找不到待审批的接入请求");
+    item.state = state;
+    return item;
+  };
+  const inboxCreatedAt = Date.now();
+  const pendingConfirmations: PendingConfirmationItem[] = [{
+    token_id: "confirm_demo_01",
+    action: "ledger.create",
+    target_id: "entry_draft_01",
+    summary: "记录餐饮支出 ¥68.00 · 蓝瓶咖啡",
+    state: "pending",
+    digest_sha256: "46484ddf0daf4c331dfeffd01b1e3fcdc616d78a2c9885ddd570877949000629",
+    created_at: new Date(inboxCreatedAt).toISOString(),
+    expires_at: new Date(inboxCreatedAt + 300_000).toISOString(),
+  }];
   const cloneSyncHubStatus = (): HubStatus => ({
     ...syncHubState,
     reachable_urls: [...syncHubState.reachable_urls],
@@ -663,6 +768,41 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     if (b0 === 100 && b1 >= 64 && b1 <= 127) return true;
     return false;
   };
+  function scanPreviewLAN(req: ScanLANRequest): ScanLANResult {
+    const ports = req.ports?.length ? req.ports : [8787];
+    if (ports.length > 4 || ports.some(p => !Number.isInteger(p) || p < 1 || p > 65535)) {
+      throw new Error("YUNSHU_INVALID_ARGUMENT: 最多可扫描 4 个端口，范围为 1–65535");
+    }
+    const result: ScanLANResult = { scanned_hosts: 0, scanned_ports: [...new Set(ports)], subnets: [], duration_ms: 420, hubs: [] };
+    const networks = new Map<string, { start: number; count: number }>();
+    for (const raw of req.subnets?.length ? req.subnets : ["10.10.31.0/24"]) {
+      const [host, prefix = "32", extra] = raw.trim().split("/");
+      const ip = parseIPv4Int(host ?? "");
+      const bits = Number(prefix);
+      if (ip === null || extra !== undefined || /(?:^|\.)0\d/.test(host!) || !/^\d{2}$/.test(prefix) || bits < 24 || bits > 32 ||
+        !isPrivateOrLanIPv4(ip) || ip >>> 24 === 0 || ip >>> 16 === 0xa9fe) {
+        (result.rejected_cidrs ??= []).push(raw);
+        continue;
+      }
+      const count = 2 ** (32 - bits);
+      const start = ip - ip % count;
+      const network = [24, 16, 8, 0].map(shift => (start >>> shift) & 255).join(".") + "/" + bits;
+      networks.set(network, { start, count });
+    }
+    const sampleIP = parseIPv4Int("10.10.31.37")!;
+    let lastEnd = -1;
+    for (const [network, { start, count }] of [...networks].sort(([, a], [, b]) => a.start - b.start || b.count - a.count)) {
+      if (start <= lastEnd) continue;
+      lastEnd = start + count - 1;
+      result.subnets.push(network);
+      result.scanned_hosts += count === 256 ? 254 : count;
+      if (sampleIP >= start && sampleIP <= lastEnd && ports.includes(8787)) {
+        result.hubs.push({ hub_url: "http://10.10.31.37:8787", host_name: "MacBook-Air.local", ip: "10.10.31.37", port: 8787,
+          version: "1.4.0", fingerprint: "9f2a1c8e", latency_ms: 3, network_kind: "lan", source: "scan" });
+      }
+    }
+    return result;
+  }
   const isPrivateOrLanIPv6 = (raw: string): boolean => {
     const norm = raw.toLowerCase().split("%")[0] ?? "";
     if (!norm.includes(":")) return false;
@@ -1998,6 +2138,36 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       r.markdown = reviewMarkdown(r, dataset === "demo");
       return r;
     },
+    "AnnualReview.ListViews": () => previewViews,
+    "AnnualReview.RenderChart": ([rawView, rawPeriod, rawTheme, rawFormat, redact]): RenderChartExport => {
+      const view = String(rawView).trim().toLowerCase();
+      const spec = previewViews.find(item => item.view === view);
+      const theme = String(rawTheme ?? "").trim().toLowerCase() || "light";
+      const format = String(rawFormat ?? "").trim().toLowerCase() || "png";
+      const period = String(rawPeriod ?? "").trim() || demoAsOf.slice(0, 7);
+      const annualYear = view === "annual_review" && /^\d{4}$/.test(period);
+      if (!spec || !["light", "dark"].includes(theme) || !["svg", "png"].includes(format) || !(annualYear || validBudgetMonth(period))) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 请检查视图、期间、主题和导出格式");
+      }
+      const meta = { view, period, theme, format, filename: ["yunshu", view, theme].join("-") + "." + format };
+      if (format === "png") {
+        const data_base64 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGMwy8wCAAHiAQolu7lWAAAAAElFTkSuQmCC";
+        return { ...meta, mime_type: "image/png", width: 1, height: 1, byte_size: atob(data_base64).length,
+          data_base64, warnings: ["浏览器预览提供 1×1 PNG 示例图"] };
+      }
+      const dark = theme === "dark";
+      const svg = `<svg xmlns="http://www.w3.org/2000/svg" width="720" height="240" viewBox="0 0 720 240">
+        <title>${spec.title}</title><rect width="720" height="240" fill="${dark ? "black" : "white"}"/>
+        <g font-family="sans-serif" fill="${dark ? "white" : "black"}">
+          <text x="32" y="74" font-size="32">${spec.title}</text>
+          <text x="32" y="128" font-size="22">${period} · ${theme}</text>
+          <rect x="32" y="160" width="104" height="40" rx="20" opacity="0.15"/>
+          <text x="84" y="187" text-anchor="middle" font-size="18">${redact ? "已脱敏" : "未脱敏"}</text>
+        </g></svg>`;
+      const bytes = new TextEncoder().encode(svg);
+      return { ...meta, mime_type: "image/svg+xml", width: 720, height: 240, byte_size: bytes.length,
+        data_base64: btoa(String.fromCharCode(...bytes)), warnings: [] };
+    },
     "Workspace.Info": () => visualInfo ?? snap[dataset]["Workspace.Info"],
     "Workspace.SetDataset": ([key]) => {
       if (key !== "real" && key !== "demo") throw new Error(`unknown dataset "${String(key)}"`);
@@ -2010,6 +2180,21 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       dataset === "demo"
         ? { configured: false, authenticated: false, e2e_unlocked: false, server_url: "", user_id: "", email: "", device_id: "", device_name: "", cursor_seq: 0, server_seq: 0, pending_changes: 0, conflict_count: 0, last_synced_at: null, token_custody: "keychain" }
         : syncConflictsPreview["Sync.Status"],
+    "Sync.RealtimeStatus": () => realtimeState,
+    "Sync.StartRealtime": () => {
+      if (realtimeState.running) return realtimeState;
+      realtimeState.running = true;
+      realtimeState.connected = true;
+      realtimeState.last_event_at = new Date().toISOString();
+      realtimeState.last_cursor += 1;
+      realtimeState.reconnect_attempts = 0;
+      return realtimeState;
+    },
+    "Sync.StopRealtime": () => {
+      realtimeState.running = false;
+      realtimeState.connected = false;
+      return realtimeState;
+    },
     "Sync.Conflicts": () => (dataset === "demo" ? [] : syncPreviewConflictsFromStorage()),
     "Sync.AcceptConflicts": ([rawIds]): number => {
       if (dataset === "demo") {
@@ -2217,6 +2402,34 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     "SyncHub.TestConnection": ([url]): HubHealthProbe => ({
       reachable: true, hub_url: String(url), version: "1.2.0", latency_ms: 4,
     }),
+    "SyncHub.ScanLAN": ([req]) => scanPreviewLAN((req ?? {}) as ScanLANRequest),
+    "SyncHub.CreatePairingCode": (): PairingCodeSession => {
+      const now = Date.now();
+      const code = String(nextPairingCode++ % 1_000_000).padStart(6, "0");
+      pairingCodeSession = {
+        code, formatted: code.slice(0, 3) + "-" + code.slice(3),
+        hub_url: syncHubState.reachable_urls.at(-1) ?? "http://10.10.31.37:8787", fingerprint: "9f2a1c8e",
+        created_at: new Date(now).toISOString(), expires_at: new Date(now + 300_000).toISOString(), used: false,
+      };
+      return pairingCodeSession;
+    },
+    "SyncHub.SubmitPairingCode": ([rawCode, deviceName, clientIP]): PendingPairingRequest => {
+      const code = String(rawCode ?? "").replace(/[\s-]/g, "");
+      if (!pairingCodeSession || pairingCodeSession.used || Date.parse(pairingCodeSession.expires_at) <= Date.now() || code !== pairingCodeSession.code) {
+        throw new Error("YUNSHU_INVALID_ARGUMENT: 配对码无效、已使用或已过期");
+      }
+      const request: PendingPairingRequest = {
+        request_id: "pair_prev_" + ++previewSeq, code, device_name: String(deviceName ?? "").trim(), client_ip: String(clientIP ?? "").trim(),
+        fingerprint: pairingCodeSession.fingerprint, state: "pending",
+        created_at: new Date().toISOString(), expires_at: pairingCodeSession.expires_at,
+      };
+      pairingCodeSession.used = true;
+      pendingPairings.unshift(request);
+      return request;
+    },
+    "SyncHub.ListPendingPairings": () => pendingPairings.filter(item => Date.parse(item.expires_at) > Date.now()),
+    "SyncHub.ApprovePairing": ([id]) => decidePairing(id, "approved"),
+    "SyncHub.RejectPairing": ([id]) => decidePairing(id, "rejected"),
     "SyncHub.Start": ([rawAddr]): HubStatus => {
       const addr = String(rawAddr ?? "").trim() || syncHubState.listen_addr || "0.0.0.0:8787";
       syncHubState.running = true;
@@ -4848,6 +5061,15 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       };
     },
     "AgentAuth.Status": (): VaultStatus => buildPreviewVaultStatus(),
+    "AgentAuth.ListPendingConfirmations": () => pendingConfirmations.map(item => ({
+      ...item, state: Date.now() >= Date.parse(item.expires_at) ? "expired" : "pending",
+    })),
+    "AgentAuth.RejectPendingConfirmation": ([tokenID]) => {
+      const index = pendingConfirmations.findIndex(item => item.token_id === tokenID);
+      if (index < 0) throw new Error("YUNSHU_NOT_FOUND: 确认请求不存在");
+      pendingConfirmations.splice(index, 1);
+      recordPreviewAgentAudit("confirmation.rejected", "confirmation:" + tokenID);
+    },
     "AgentAuth.InitializeVault": ([rawReq]): VaultStatus => {
       const req = (rawReq ?? {}) as InitializeAgentVaultRequest;
       if (agentAuthState.initialized) {
