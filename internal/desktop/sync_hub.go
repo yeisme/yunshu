@@ -15,9 +15,8 @@ import (
 )
 
 var (
-	syncHubRegistryMu  sync.Mutex
-	syncHubRegistry    = map[*Service]*synchub.Manager{}
-	pairingControllers = map[*Service]*synchub.PairingController{}
+	syncHubRegistryMu sync.Mutex
+	syncHubRegistry   = map[*Service]*synchub.Manager{}
 )
 
 // SetSyncHubManager installs mgr as the Sync Hub manager for s. Passing nil
@@ -25,9 +24,6 @@ var (
 func (s *Service) SetSyncHubManager(mgr *synchub.Manager) {
 	syncHubRegistryMu.Lock()
 	defer syncHubRegistryMu.Unlock()
-	if mgr == nil || mgr != syncHubRegistry[s] {
-		delete(pairingControllers, s)
-	}
 	if mgr == nil {
 		delete(syncHubRegistry, s)
 		return
@@ -61,18 +57,13 @@ func (s *Service) syncHubManagerLocked() *synchub.Manager {
 	if mgr, ok := syncHubRegistry[s]; ok && mgr != nil {
 		return mgr
 	}
-	mgr := synchub.NewManager(s.resolveSyncHubDir(), s.rt.Clock())
+	mgr := synchub.NewManager(s.resolveSyncHubDir(), s.now)
 	syncHubRegistry[s] = mgr
 	return mgr
 }
 
 func (s *Service) pairingControllerLocked() *synchub.PairingController {
-	controller := pairingControllers[s]
-	if controller == nil {
-		controller = synchub.NewPairingController(s.now)
-		pairingControllers[s] = controller
-	}
-	return controller
+	return s.syncHubManagerLocked().PairingController()
 }
 
 func (s *Service) pairingController() *synchub.PairingController {

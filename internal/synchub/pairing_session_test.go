@@ -1,6 +1,9 @@
 package synchub
 
 import (
+	"bytes"
+	"encoding/json"
+	"net/http"
 	"regexp"
 	"sync"
 	"sync/atomic"
@@ -155,5 +158,55 @@ func TestPairingCodeConcurrentSubmissionAndDecision(t *testing.T) {
 	wg.Wait()
 	if decided.Load() != 1 || len(c.ListPending()) != 0 {
 		t.Fatalf("%d decisions, queue = %v", decided.Load(), c.ListPending())
+	}
+}
+
+func TestPairingSubmitEndpointEndToEnd(t *testing.T) {
+	now := time.Unix(1000, 0).UTC()
+	mgr := NewManager(t.TempDir(), func() time.Time { return now })
+	st, err := mgr.Start("127.0.0.1:0")
+	if err != nil {
+		t.Fatalf("mgr.Start: %v", err)
+	}
+	defer func() { _ = mgr.Stop() }()
+
+	baseURL := st.ReachableURLs[0]
+	session, err := mgr.PairingController().CreateCode(baseURL, "fp-host")
+	if err != nil {
+		t.Fatalf("CreateCode: %v", err)
+	}
+	body, _ := json.Marshal(map[string]string{"code": session.Formatted, "device_name": "PeerMac"})
+	resp, err := http.Post(baseURL+"/v1/pairing/submit", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("POST /v1/pairing/submit: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	var pending PendingPairingRequest
+	if err := json.NewDecoder(resp.Body).Decode(&pending); err != nil {
+		t.Fatalf("decode pending: %v", err)
+	}
+	if pending.RequestID == "" || pending.DeviceName != "PeerMac" || pending.State != "pending" {
+		t.Fatalf("unexpected pending request: %+v", pending)
+	}
+	// Replay of the single-use code must be rejected with 400.
+	resp2, err := http.Post(baseURL+"/v1/pairing/submit", "application/json", bytes.NewReader(body))
+	if err != nil {
+		t.Fatalf("second POST /v1/pairing/submit: %v", err)
+	}
+	_ = resp2.Body.Close()
+	if resp2.StatusCode != http.StatusBadRequest {
+		t.Fatalf("second submit status = %d, want 400", resp2.StatusCode)
+	}
+	// Host sees and approves the pending request.
+	list := mgr.PairingController().ListPending()
+	if len(list) != 1 || list[0].RequestID != pending.RequestID {
+		t.Fatalf("host ListPending = %+v", list)
+	}
+	approved, err := mgr.PairingController().Approve(pending.RequestID)
+	if err != nil || approved.State != "approved" {
+		t.Fatalf("Approve = %+v, err=%v", approved, err)
 	}
 }

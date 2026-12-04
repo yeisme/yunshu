@@ -9,8 +9,10 @@ import (
 	"fmt"
 	"io"
 	"mime"
+	"net"
 	"net/http"
 	"net/mail"
+	"os"
 	"strconv"
 	"strings"
 	"sync"
@@ -22,7 +24,7 @@ const (
 	// HubServiceName is reported by GET /healthz.
 	HubServiceName = "yunshu-hub"
 	// HubVersion is reported by GET /healthz.
-	HubVersion = "1.2.0"
+	HubVersion = "1.4.0"
 
 	maxRequestBodyBytes = 4 << 20 // 4 MiB
 	accessTokenTTL      = 15 * time.Minute
@@ -48,6 +50,7 @@ type hubHandler struct {
 	pushCount    atomic.Int64
 	pullCount    atomic.Int64
 	broker       EventBroker
+	pairing      *PairingController
 	heartbeat    time.Duration
 	shutdownOnce sync.Once
 	shutdown     chan struct{}
@@ -98,6 +101,7 @@ func (h *hubHandler) PullCount() int64 { return h.pullCount.Load() }
 
 func (h *hubHandler) registerRoutes() {
 	h.mux.HandleFunc("/healthz", h.handleHealthz)
+	h.mux.HandleFunc("/v1/pairing/submit", h.handlePairingSubmit)
 
 	// Auth endpoints
 	h.mux.HandleFunc("/v1/auth/register", h.handleRegister)
@@ -260,11 +264,42 @@ func (h *hubHandler) handleHealthz(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusServiceUnavailable, "YUNSHU_STORAGE_UNAVAILABLE", "database ping failed", true)
 		return
 	}
+	hostName, _ := os.Hostname()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status":  "ok",
-		"service": HubServiceName,
-		"version": HubVersion,
+		"status":    "ok",
+		"service":   HubServiceName,
+		"version":   HubVersion,
+		"host_name": strings.TrimSpace(hostName),
 	})
+}
+
+func (h *hubHandler) handlePairingSubmit(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		writeError(w, http.StatusMethodNotAllowed, "YUNSHU_METHOD_NOT_ALLOWED", "POST required", false)
+		return
+	}
+	if h.pairing == nil {
+		writeError(w, http.StatusNotFound, "YUNSHU_NOT_FOUND", "pairing controller unavailable", false)
+		return
+	}
+	var req struct {
+		Code       string `json:"code"`
+		DeviceName string `json:"device_name"`
+	}
+	if err := decodeJSON(w, r, &req); err != nil {
+		writeDecodeError(w, err)
+		return
+	}
+	clientIP := strings.TrimSpace(r.RemoteAddr)
+	if host, _, err := net.SplitHostPort(clientIP); err == nil && host != "" {
+		clientIP = host
+	}
+	pending, err := h.pairing.SubmitCode(req.Code, req.DeviceName, clientIP)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "YUNSHU_INVALID_ARGUMENT", err.Error(), false)
+		return
+	}
+	writeJSON(w, http.StatusCreated, pending)
 }
 
 // ---- Auth Endpoints ----

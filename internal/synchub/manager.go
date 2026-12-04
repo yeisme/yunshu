@@ -62,6 +62,7 @@ type Manager struct {
 
 	store   *hubStore
 	handler *hubHandler
+	pairing *PairingController
 	server  *http.Server
 	doneCh  chan struct{}
 }
@@ -82,9 +83,15 @@ func NewManager(cfgDir string, clock func() time.Time) *Manager {
 		cfgPath:    filepath.Join(dir, hubConfigFileName),
 		clock:      clock,
 		listenAddr: DefaultListenAddr,
+		pairing:    NewPairingController(clock),
 	}
 	m.loadConfigLocked()
 	return m
+}
+
+// PairingController returns this hub's in-memory 6-digit pairing code and host approval controller.
+func (m *Manager) PairingController() *PairingController {
+	return m.pairing
 }
 
 func (m *Manager) loadConfigLocked() {
@@ -194,6 +201,7 @@ func (m *Manager) Start(addr string) (HubStatus, error) {
 	}
 
 	handler := newHubHandler(st)
+	handler.pairing = m.pairing
 	srv := &http.Server{
 		Addr:              targetAddr,
 		Handler:           handler,

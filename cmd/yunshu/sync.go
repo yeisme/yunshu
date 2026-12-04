@@ -414,8 +414,8 @@ func probePairingHub(ctx context.Context, client *http.Client, hubURL string) (p
 		Service     string `json:"service"`
 		Fingerprint string `json:"fingerprint"`
 	}
-	if json.Unmarshal(body.Bytes(), &identity) != nil || identity.Service != "yunshu-synchub" {
-		return pairingProbe{}, app.NewError(app.CodeInvalidArgument, false, "目标服务未标识为 yunshu-synchub")
+	if json.Unmarshal(body.Bytes(), &identity) != nil || (identity.Service != synchub.HubServiceName && identity.Service != "yunshu-synchub") {
+		return pairingProbe{}, app.NewError(app.CodeInvalidArgument, false, "目标服务未标识为云枢同步中心")
 	}
 	return pairingProbe{HubHealthProbe: probe, Service: identity.Service, Fingerprint: identity.Fingerprint}, nil
 }
