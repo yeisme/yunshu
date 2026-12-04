@@ -1,6 +1,7 @@
 package synchub
 
 import (
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"context"
@@ -307,6 +308,51 @@ func TestTwoClientE2ESyncAndZeroPlaintextLeakage(t *testing.T) {
 	if hubSt.PushCount < 1 || hubSt.PullCount < 2 {
 		t.Fatalf("expected PushCount >= 1 and PullCount >= 2, got push=%d pull=%d", hubSt.PushCount, hubSt.PullCount)
 	}
+	t.Run("committed SQLite write reaches the other watcher", func(t *testing.T) {
+		for _, cli := range []*syncclient.Client{cliA, cliB} {
+			if err := cli.StartRealtime(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(cli.StopRealtime)
+		}
+		await := func(condition func() bool) {
+			t.Helper()
+			deadline := time.After(5 * time.Second)
+			for !condition() {
+				select {
+				case <-deadline:
+					t.Fatalf("timed out: A %+v, B %+v", cliA.RealtimeStatus(), cliB.RealtimeStatus())
+				case <-time.After(10 * time.Millisecond):
+				}
+			}
+		}
+		await(func() bool { return cliA.RealtimeStatus().Connected && cliB.RealtimeStatus().Connected })
+		entry, err := appA.RecordEntry(t.Context(), app.WriteRequest{
+			OccurredAt: "2026-04-15T11:00:00+08:00", Direction: "expense", Currency: "CNY",
+			AmountMinor: 1200, MerchantName: &merchant, IdempotencyKey: "realtime-coffee-002",
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		await(func() bool {
+			if cliB.RealtimeStatus().LastCursor <= pushA.ServerSeq {
+				return false
+			}
+			result, err := appB.ListEntries(t.Context(), app.ListEntriesQuery{})
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, item := range result.Items {
+				if item.EntryID == entry.Entry.EntryID && item.AmountMinor == 1200 {
+					return true
+				}
+			}
+			return false
+		})
+		if cliA.RealtimeStatus().LastCursor != 0 {
+			t.Fatal("originating watcher accepted its own cursor event")
+		}
+	})
 
 	// 7. Stop Hub cleanly so SQLite checkpoints WAL, then verify ZERO plaintext leakage in sync-hub.db!
 	if err := mgr.Stop(); err != nil {
@@ -488,5 +534,111 @@ func TestDeviceEndpointsAndRevocation(t *testing.T) {
 	code, _ = doReq(http.MethodGet, "/v1/auth/me", loginResp.AccessToken, nil)
 	if code != http.StatusUnauthorized {
 		t.Fatalf("revoked device token should return 401, got %d", code)
+	}
+}
+
+func TestSyncEventsCommittedCursorAndShutdown(t *testing.T) {
+	clk := fixedClock()
+	st, err := openHubStore(filepath.Join(t.TempDir(), "hub.db"), clk)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	h := newHubHandler(st)
+	h.heartbeat = 20 * time.Millisecond
+	srv := httptest.NewServer(h)
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 8*time.Second)
+	defer cancel()
+	request := func(method, path, body, token string, want int) *http.Response {
+		t.Helper()
+		req, err := http.NewRequestWithContext(ctx, method, srv.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if token != "" {
+			req.Header.Set("Authorization", "Bearer "+token)
+		}
+		resp, err := srv.Client().Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != want {
+			resp.Body.Close()
+			t.Fatalf("%s %s = %d, want %d", method, path, resp.StatusCode, want)
+		}
+		return resp
+	}
+	const events = "/v1/sync/events"
+	request("GET", events, "", "", 401).Body.Close()
+	const credentials = `"email":"watch@yunshu.local","password":"realtime-test-password"`
+	request("POST", "/v1/auth/register", `{`+credentials+`,"wrapped_data_key":"wrapped","kdf_params":{"alg":"argon2id"}}`, "", 201).Body.Close()
+	login := request("POST", "/v1/auth/login", `{`+credentials+`,"device_name":"writer"}`, "", 200)
+	var auth authTokenResponse
+	err = json.NewDecoder(login.Body).Decode(&auth)
+	login.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp := request("GET", events, "", auth.AccessToken, 200)
+	defer resp.Body.Close()
+	for name, want := range map[string]string{"Content-Type": "text/event-stream", "Cache-Control": "no-cache", "Connection": "keep-alive", "X-Accel-Buffering": "no"} {
+		if got := resp.Header.Get(name); got != want {
+			t.Errorf("%s = %q, want %q", name, got, want)
+		}
+	}
+	reader := bufio.NewReader(resp.Body)
+	for _, want := range []string{": connected\n", "\n", ": ping\n", "\n"} {
+		if line, err := reader.ReadString('\n'); err != nil || line != want {
+			t.Fatalf("initial stream line = %q, %v; want %q", line, err, want)
+		}
+	}
+	const push = `{"idempotency_key":"events-test","changes":[{"entity_type":"memo","entity_id":"m1","op":"create","ciphertext":"opaque"}]}`
+	request("POST", "/v1/sync/push", push, auth.AccessToken, 200).Body.Close()
+	frames := make(chan string, 4)
+	ended := make(chan struct{})
+	go func() {
+		defer close(ended)
+		var lines []string
+		for {
+			line, err := reader.ReadString('\n')
+			if err != nil {
+				return
+			}
+			if line == "\n" {
+				if len(lines) > 0 && lines[0] == "event: sync_cursor\n" {
+					select {
+					case frames <- strings.Join(lines[1:], ""):
+					case <-ctx.Done():
+						return
+					}
+				}
+				lines = nil
+			} else {
+				lines = append(lines, line)
+			}
+		}
+	}()
+	select {
+	case data := <-frames:
+		var ev SyncCursorEvent
+		if err := json.Unmarshal([]byte(strings.TrimPrefix(data, "data: ")), &ev); err != nil {
+			t.Fatal(err)
+		}
+		want := SyncCursorEvent{AccountID: auth.UserID, Cursor: 1, ByDevice: auth.DeviceID, SentAt: formatTime(clk())}
+		if ev != want {
+			t.Fatalf("cursor event = %+v, want %+v", ev, want)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("no SSE cursor within 500ms of committed push")
+	}
+	request("POST", "/v1/sync/push", push, auth.AccessToken, 200).Body.Close()
+	request("POST", "/v1/sync/push", strings.Replace(push, "events-test", "events-conflict", 1), auth.AccessToken, 409).Body.Close()
+	if err := srv.Config.Shutdown(ctx); err != nil {
+		t.Fatal(err)
+	}
+	<-ended
+	if len(frames) != 0 || h.broker.SubscriberCount(auth.UserID) != 0 {
+		t.Fatal("replay/conflict emitted another event or shutdown retained a subscriber")
 	}
 }

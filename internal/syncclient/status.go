@@ -134,6 +134,19 @@ func (c *Client) hasOutboxLocked(ctx context.Context) (bool, error) {
 
 // ---- Read-only Status & Conflicts Queries ----
 
+// pendingLocalCursor finds newly committed, locally authored changes. Excluding
+// applied rows prevents pulls and sync bookkeeping from waking the watcher again.
+func (c *Client) pendingLocalCursor(ctx context.Context, seen int64) (int64, error) {
+	var cursor int64
+	err := c.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		return tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(seq), 0) FROM changelog
+			WHERE seq > MAX(?, (SELECT last_pushed_local_seq FROM sync_state WHERE profile_id = ?))
+			AND seq NOT IN (SELECT local_seq FROM sync_applied_changelog_seqs)`,
+			seen, c.profileID).Scan(&cursor)
+	})
+	return cursor, err
+}
+
 // Status returns the current local sync status, pending changelog count, conflict count,
 // and (best-effort) remote server_seq when authenticated.
 func (c *Client) Status(ctx context.Context) (Status, error) {
