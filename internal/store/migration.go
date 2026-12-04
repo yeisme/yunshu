@@ -9,6 +9,24 @@ import (
 	"strings"
 )
 
+// Install after migration and repair, which can rebuild the indexed tables.
+func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `
+		CREATE INDEX IF NOT EXISTS idx_ledger_status_dir_date ON ledger_entries(status, direction, business_date);
+		CREATE INDEX IF NOT EXISTS idx_ledger_status_cur_date ON ledger_entries(status, currency, business_date);
+		CREATE INDEX IF NOT EXISTS idx_planning_tasks_due_prio ON planning_tasks(status, due_date, priority);
+		CREATE INDEX IF NOT EXISTS idx_category_budgets_active_month ON category_budgets(enabled, month, scope);
+	`); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 	// BEGIN IMMEDIATE excludes competing SQLite writers (including the other
 	// shell). The snapshot runs outside this transaction on a read connection.

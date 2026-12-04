@@ -386,3 +386,27 @@ func BenchmarkStoreDatasetCached(b *testing.B) {
 		}
 	})
 }
+
+func BenchmarkListPlanningTasksWithSubtasks(b *testing.B) {
+	s := openPerformanceStore(b, filepath.Join(b.TempDir(), "planning.db"))
+	seedPlanningList(b, s)
+	for _, tc := range []struct {
+		name  string
+		query store.ListPlanningTasksQuery
+		want  int
+	}{
+		{"all", store.ListPlanningTasksQuery{}, planningFixtureSize},
+		{"one_subject", store.ListPlanningTasksQuery{SubjectKind: "goal", SubjectID: "goal_042"}, 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				tasks, err := s.ListTasks(ctx, tc.query)
+				if err != nil || len(tasks) != tc.want {
+					b.Fatalf("listed %d tasks, want %d (err %v)", len(tasks), tc.want, err)
+				}
+			}
+		})
+	}
+}
