@@ -312,3 +312,64 @@ func TestQRVersionTableCapacityInvariants(t *testing.T) {
 		}
 	}
 }
+
+func TestDesktopLANRadarAndPairingApproval(t *testing.T) {
+	t.Setenv("YUNSHU_SYNC_HUB_DIR", t.TempDir())
+	svc, rt, _ := newTestService(t, nil)
+	other, _, _ := newTestService(t, nil)
+	t.Cleanup(func() {
+		_, _ = svc.StopSyncHub()
+		svc.SetSyncHubManager(nil)
+		other.SetSyncHubManager(nil)
+	})
+	st, err := svc.StartSyncHub("127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	hubURL := "http://" + st.BoundAddr
+	u, err := url.Parse(hubURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(u.Port())
+	if err != nil {
+		t.Fatal(err)
+	}
+	scan, err := svc.ScanLANHubs(synchub.ScanLANRequest{Subnets: []string{u.Hostname()}, Ports: []int{port}})
+	if err != nil || len(scan.Hubs) != 1 || scan.Hubs[0].HubURL != hubURL || scan.Hubs[0].Version != synchub.HubVersion || scan.Hubs[0].Fingerprint != "" {
+		t.Fatalf("embedded hub scan = %+v, %v", scan, err)
+	}
+	for _, state := range []string{"rejected", "approved"} {
+		code, err := svc.CreatePairingCode()
+		if err != nil || code.HubURL != hubURL || code.CreatedAt != testAsOf.UTC().Format(time.RFC3339Nano) || code.Fingerprint != scan.Hubs[0].Fingerprint {
+			t.Fatalf("code = %+v, %v", code, err)
+		}
+		if _, err := other.SubmitPairingCode(code.Code, "phone", "127.0.0.1"); err == nil {
+			t.Fatal("another service accepted the code")
+		}
+		req, err := svc.SubmitPairingCode(code.Code, "phone", "127.0.0.1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		queue, err := svc.ListPendingPairings()
+		if err != nil || len(queue) != 1 || queue[0] != req {
+			t.Fatalf("queue = %+v, %v", queue, err)
+		}
+		decide := svc.RejectPairing
+		if state == "approved" {
+			decide = svc.ApprovePairing
+		}
+		got, err := decide(req.RequestID)
+		if err != nil || got.State != state {
+			t.Fatalf("decision = %+v, %v", got, err)
+		}
+	}
+	code, err := svc.CreatePairingCode()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.setClock(testAsOf.Add(5 * time.Minute))
+	if _, err := svc.SubmitPairingCode(code.Code, "phone", "127.0.0.1"); err == nil {
+		t.Fatal("desktop accepted an expired code")
+	}
+}
