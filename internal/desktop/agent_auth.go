@@ -74,6 +74,27 @@ type RevokeAgentKeyRequest struct {
 	KeyID      string `json:"key_id"`
 }
 
+// ListPendingAgentConfirmations returns the real workspace's review queue.
+func (s *Service) ListPendingAgentConfirmations() ([]app.PendingConfirmationItem, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return []app.PendingConfirmationItem{}, nil
+	}
+	a, err := s.ReadApp()
+	if err != nil {
+		return nil, err
+	}
+	return a.ListPendingConfirmations(context.Background())
+}
+
+// RejectPendingAgentConfirmation records a local owner's rejection in the ledger.
+func (s *Service) RejectPendingAgentConfirmation(tokenID, reason string) error {
+	a, err := s.WriteApp()
+	if err != nil {
+		return err
+	}
+	return a.RejectPendingConfirmation(context.Background(), tokenID, reason)
+}
+
 // AgentAuthStatus returns the safe read-only vault status and key metadata.
 // In demo dataset mode, it returns a clean read-only preview status without
 // touching the real vault directory.

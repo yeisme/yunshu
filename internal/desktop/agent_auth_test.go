@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"yunshu/internal/agentauth"
+	"yunshu/internal/app"
 	"yunshu/internal/model"
 )
 
@@ -184,5 +185,40 @@ func TestDesktopAgentAuthLifecycleAndAuditEvents(t *testing.T) {
 	}
 	if !report.Valid || report.Count < len(expectedActions) {
 		t.Fatalf("VerifyAuditChain = %+v, want Valid=true Count>=%d", report, len(expectedActions))
+	}
+}
+
+func TestDesktopPendingAgentConfirmations(t *testing.T) {
+	svc, rt, _ := newTestService(t, openTestStore(t))
+	a, err := svc.WriteApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	entry, err := a.RecordEntry(ctx, app.WriteRequest{IdempotencyKey: "desktop-inbox", AmountMinor: 1200})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{Action: app.ActionConfirmLedger, TargetID: entry.EntryID, ExpectedRevision: entry.Revision})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt.setDataset(DatasetDemo)
+	items, err := svc.ListPendingAgentConfirmations()
+	if err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("demo items=%v err=%v", items, err)
+	}
+	requireAppError(t, svc.RejectPendingAgentConfirmation(token.TokenID, "demo"), model.CodePermissionDenied, false, "")
+	rt.setDataset(DatasetReal)
+	items, err = svc.ListPendingAgentConfirmations()
+	if err != nil || len(items) != 1 || items[0].TokenID != token.TokenID {
+		t.Fatalf("real items=%v err=%v", items, err)
+	}
+	if err := svc.RejectPendingAgentConfirmation(items[0].TokenID, "已核对"); err != nil {
+		t.Fatal(err)
+	}
+	items, err = svc.ListPendingAgentConfirmations()
+	if err != nil || items == nil || len(items) != 0 {
+		t.Fatalf("after rejection items=%v err=%v", items, err)
 	}
 }

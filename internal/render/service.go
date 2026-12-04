@@ -3,12 +3,15 @@ package render
 import (
 	"context"
 	"crypto/sha256"
+	"database/sql"
 	"encoding/hex"
 	"fmt"
+	"maps"
 	"math"
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"yunshu/internal/app"
@@ -40,9 +43,84 @@ func WithStore(st *store.Store) Option {
 
 // Service renders read-only Editorial Studio financial charts directly from *app.App.
 type Service struct {
-	app   *app.App
-	store *store.Store
-	clock func() time.Time
+	app     *app.App
+	store   *store.Store
+	clock   func() time.Time
+	cacheMu sync.Mutex
+	cache   []cachedRender // oldest first, at most 16
+}
+
+type sqliteVersion struct{ data, changes, schema, fxCutoff int64 }
+
+type renderKey struct {
+	view, period, theme, format, accounts string
+	months, width                         int
+	redact                                bool
+	minute                                int64 // the chart footer includes local time to the minute
+	version                               sqliteVersion
+}
+
+type cachedRender struct {
+	key    renderKey
+	result RenderResult
+}
+
+// The store uses one physical connection. data_version detects external commits,
+// total_changes detects local DML, and schema_version covers local DDL.
+func (s *Service) dataVersion(ctx context.Context, view string, asOf time.Time) (sqliteVersion, bool) {
+	var v sqliteVersion
+	if s.store == nil || s.store.Path() == "" {
+		return v, false
+	}
+	err := s.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT data_version, total_changes(), schema_version FROM pragma_data_version, pragma_schema_version`).Scan(&v.data, &v.changes, &v.schema); err != nil {
+			return err
+		}
+		// A previously recorded FX rate can become effective within the footer minute.
+		if RenderView(view) == ViewAnnualReview || RenderView(view) == ViewBudgetHealth {
+			return tx.QueryRowContext(ctx, `SELECT coalesce(max(rate_timestamp_epoch_ms), -1) FROM fx_rate_snapshot
+				WHERE rate_timestamp_epoch_ms BETWEEN ? AND ?`, asOf.Truncate(time.Minute).UnixMilli(), asOf.UnixMilli()).Scan(&v.fxCutoff)
+		}
+		return nil
+	})
+	return v, err == nil
+}
+
+func cloneRender(r RenderResult) RenderResult {
+	r.Data = slices.Clone(r.Data)
+	r.Warnings = slices.Clone(r.Warnings)
+	r.SummaryMetrics = maps.Clone(r.SummaryMetrics)
+	// All other summary metrics are scalar values.
+	if months, ok := r.SummaryMetrics["runway_months"].(*float64); ok && months != nil {
+		value := *months
+		r.SummaryMetrics["runway_months"] = &value
+	}
+	return r
+}
+
+func (s *Service) lookup(key renderKey) (RenderResult, bool) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	for _, e := range s.cache {
+		if e.key == key {
+			return e.result, true
+		}
+	}
+	return RenderResult{}, false
+}
+
+func (s *Service) remember(key renderKey, result RenderResult) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	for _, e := range s.cache {
+		if e.key == key {
+			return
+		}
+	}
+	if len(s.cache) == 16 {
+		s.cache = slices.Delete(s.cache, 0, 1)
+	}
+	s.cache = append(s.cache, cachedRender{key, result})
 }
 
 // NewService constructs a read-only chart rendering Service backed by *app.App.
@@ -87,6 +165,28 @@ func (s *Service) Render(ctx context.Context, req RenderRequest) (RenderResult, 
 	if err != nil {
 		return RenderResult{}, err
 	}
+	version, ok := s.dataVersion(ctx, norm.View, asOf)
+	if !ok {
+		return s.render(ctx, norm, asOf)
+	}
+	key := renderKey{view: norm.View, period: norm.Period, theme: norm.Theme, format: norm.Format,
+		months: norm.Months, width: norm.Width, redact: norm.RedactSensitive, accounts: fmt.Sprintf("%q", norm.AccountIDs),
+		minute: asOf.Truncate(time.Minute).Unix(), version: version}
+	if hit, ok := s.lookup(key); ok {
+		return cloneRender(hit), nil
+	}
+	result, err := s.render(ctx, norm, asOf)
+	if err != nil {
+		return RenderResult{}, err
+	}
+	// Rendering can span several read transactions or an external PNG process.
+	if after, ok := s.dataVersion(ctx, norm.View, asOf); ok && after == version {
+		s.remember(key, cloneRender(result))
+	}
+	return result, nil
+}
+
+func (s *Service) render(ctx context.Context, norm RenderRequest, asOf time.Time) (RenderResult, error) {
 	palette := ThemePalette(norm.Theme)
 	asOfStr := asOf.Format("2006-01-02 15:04")
 
@@ -203,7 +303,7 @@ func (s *Service) Render(ctx context.Context, req RenderRequest) (RenderResult, 
 		}
 
 	default:
-		return RenderResult{}, fmt.Errorf("%w: unsupported view %q", ErrInvalidRenderRequest, req.View)
+		return RenderResult{}, fmt.Errorf("%w: unsupported view %q", ErrInvalidRenderRequest, norm.View)
 	}
 
 	if warnings == nil {
@@ -318,6 +418,7 @@ func normalizeRequest(req RenderRequest, asOf time.Time) (RenderRequest, error) 
 				cleaned = append(cleaned, trimmed)
 			}
 		}
+		slices.Sort(cleaned)
 		out.AccountIDs = cleaned
 	}
 
