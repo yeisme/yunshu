@@ -1,11 +1,13 @@
-package synchub_test
+package synchub
 
 import (
 	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"io"
 	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -16,7 +18,6 @@ import (
 	"yunshu/internal/model"
 	"yunshu/internal/store"
 	"yunshu/internal/syncclient"
-	"yunshu/internal/synchub"
 )
 
 func fixedClock() func() time.Time {
@@ -24,17 +25,61 @@ func fixedClock() func() time.Time {
 	return func() time.Time { return t }
 }
 
+func TestJSONCompressionNegotiationAndThreshold(t *testing.T) {
+	for _, tc := range []struct {
+		method, accept string
+		size           int
+		gzip           bool
+	}{
+		{http.MethodGet, "gzip", 1023, false},
+		{http.MethodGet, "gzip", 1024, true},
+		{http.MethodGet, "br, GZip;q=0.5", 1024, true},
+		{http.MethodGet, "br", 1024, false},
+		{http.MethodGet, "", 1024, false},
+		{http.MethodGet, "gzip;q=0, *;q=1", 1024, false},
+		{http.MethodPost, "gzip", 1024, false},
+	} {
+		h := newHubHandler(nil)
+		payload := strings.Repeat("x", tc.size-3) // two JSON quotes and a newline
+		h.mux.HandleFunc("/json", func(w http.ResponseWriter, r *http.Request) { writeJSON(w, http.StatusOK, payload) })
+		req := httptest.NewRequest(tc.method, "/json", nil)
+		req.Header.Set("Accept-Encoding", tc.accept)
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, req)
+		if w.Code != http.StatusOK || w.Header().Get("Content-Type") != "application/json; charset=utf-8" || (w.Header().Get("Content-Encoding") == "gzip") != tc.gzip {
+			t.Fatalf("%+v: status %d, headers %v", tc, w.Code, w.Header())
+		}
+		if tc.method == http.MethodGet && w.Header().Get("Vary") != "Accept-Encoding" {
+			t.Fatal("GET response missing Vary: Accept-Encoding")
+		}
+		var src io.Reader = w.Body
+		if tc.gzip {
+			gz, err := gzip.NewReader(src)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer gz.Close()
+			src = gz
+		}
+		body, err := io.ReadAll(src)
+		var decoded string
+		if err != nil || len(body) != tc.size || json.Unmarshal(body, &decoded) != nil || decoded != payload {
+			t.Fatalf("%+v: invalid response body (size %d, read error %v)", tc, len(body), err)
+		}
+	}
+}
+
 func TestManagerLifecycleAndAutoStart(t *testing.T) {
 	cfgDir := t.TempDir()
-	mgr := synchub.NewManager(cfgDir, fixedClock())
+	mgr := NewManager(cfgDir, fixedClock())
 
 	// Initially stopped
 	st := mgr.Status()
 	if st.Running {
 		t.Fatalf("expected stopped initially, got running")
 	}
-	if st.ListenAddr != synchub.DefaultListenAddr {
-		t.Fatalf("ListenAddr = %q, want %q", st.ListenAddr, synchub.DefaultListenAddr)
+	if st.ListenAddr != DefaultListenAddr {
+		t.Fatalf("ListenAddr = %q, want %q", st.ListenAddr, DefaultListenAddr)
 	}
 	if st.ReachableURLs == nil || len(st.ReachableURLs) != 0 {
 		t.Fatalf("expected empty non-nil ReachableURLs when stopped, got %#v", st.ReachableURLs)
@@ -46,6 +91,10 @@ func TestManagerLifecycleAndAutoStart(t *testing.T) {
 		t.Fatalf("Start: %v", err)
 	}
 	defer func() { _ = mgr.Stop() }()
+
+	if srv := mgr.server; srv.ReadHeaderTimeout != 10*time.Second || srv.IdleTimeout != 60*time.Second || srv.MaxHeaderBytes != 1<<20 {
+		t.Fatalf("unexpected server limits: headers %v idle %v header bytes %d", srv.ReadHeaderTimeout, srv.IdleTimeout, srv.MaxHeaderBytes)
+	}
 
 	if !st.Running {
 		t.Fatalf("expected Running=true after Start")
@@ -74,7 +123,7 @@ func TestManagerLifecycleAndAutoStart(t *testing.T) {
 	if err := json.NewDecoder(resp.Body).Decode(&health); err != nil {
 		t.Fatalf("decode /healthz: %v", err)
 	}
-	if health["status"] != "ok" || health["service"] != synchub.HubServiceName || health["version"] != synchub.HubVersion {
+	if health["status"] != "ok" || health["service"] != HubServiceName || health["version"] != HubVersion {
 		t.Fatalf("unexpected /healthz body: %#v", health)
 	}
 
@@ -94,7 +143,7 @@ func TestManagerLifecycleAndAutoStart(t *testing.T) {
 	}
 
 	// New Manager reads persisted sync_hub.json and starts via MaybeAutoStart
-	mgr2 := synchub.NewManager(cfgDir, fixedClock())
+	mgr2 := NewManager(cfgDir, fixedClock())
 	if !mgr2.Status().AutoStart {
 		t.Fatalf("expected reloaded Manager to have AutoStart=true")
 	}
@@ -109,7 +158,7 @@ func TestManagerLifecycleAndAutoStart(t *testing.T) {
 }
 
 func TestEnumerateReachableURLsWildcard(t *testing.T) {
-	urls := synchub.EnumerateReachableURLs("0.0.0.0:8787")
+	urls := EnumerateReachableURLs("0.0.0.0:8787")
 	if len(urls) == 0 || urls[0] != "http://127.0.0.1:8787" {
 		t.Fatalf("expected first URL to be http://127.0.0.1:8787, got %#v", urls)
 	}
@@ -120,7 +169,7 @@ func TestTwoClientE2ESyncAndZeroPlaintextLeakage(t *testing.T) {
 	hubDir := t.TempDir()
 	clk := fixedClock()
 
-	mgr := synchub.NewManager(hubDir, clk)
+	mgr := NewManager(hubDir, clk)
 	st, err := mgr.Start("127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Start hub: %v", err)
@@ -280,7 +329,7 @@ func TestTwoClientE2ESyncAndZeroPlaintextLeakage(t *testing.T) {
 
 func TestDeviceEndpointsAndRevocation(t *testing.T) {
 	hubDir := t.TempDir()
-	mgr := synchub.NewManager(hubDir, fixedClock())
+	mgr := NewManager(hubDir, fixedClock())
 	st, err := mgr.Start("127.0.0.1:0")
 	if err != nil {
 		t.Fatalf("Start: %v", err)
@@ -345,6 +394,58 @@ func TestDeviceEndpointsAndRevocation(t *testing.T) {
 	if err := json.Unmarshal(body, &loginResp); err != nil {
 		t.Fatal(err)
 	}
+
+	t.Run("pull gzip and identity", func(t *testing.T) {
+		ciphertext := strings.Repeat("abcd", 512)
+		status, _ := doReq(http.MethodPost, "/v1/sync/push", loginResp.AccessToken, map[string]any{
+			"idempotency_key": "compression-test", "device_id": loginResp.DeviceID,
+			"changes": []map[string]any{{"entity_type": "ledger_entry", "entity_id": "entry", "op": "create", "ciphertext": ciphertext}},
+		})
+		if status != http.StatusOK {
+			t.Fatalf("push status = %d", status)
+		}
+		var plain []byte
+		for _, encoding := range []string{"identity", "gzip"} {
+			req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, baseURL+"/v1/sync/pull", nil)
+			if err != nil {
+				t.Fatal(err)
+			}
+			req.Header.Set("Accept-Encoding", encoding)
+			req.Header.Set("Authorization", "Bearer "+loginResp.AccessToken)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer resp.Body.Close()
+			var src io.Reader = resp.Body
+			if resp.StatusCode != http.StatusOK || resp.Header.Get("Vary") != "Accept-Encoding" {
+				t.Fatalf("pull: status %d, headers %v", resp.StatusCode, resp.Header)
+			}
+			if encoding == "gzip" {
+				if resp.Header.Get("Content-Encoding") != encoding {
+					t.Fatal("pull missing gzip encoding")
+				}
+				gz, err := gzip.NewReader(src)
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer gz.Close()
+				src = gz
+			} else if resp.Header.Get("Content-Encoding") != "" {
+				t.Fatal("identity pull has a Content-Encoding header")
+			}
+			body, err := io.ReadAll(src)
+			var pull pullResponse
+			if err != nil || json.Unmarshal(body, &pull) != nil || len(pull.Changes) != 1 || pull.Changes[0].Ciphertext != ciphertext {
+				t.Fatalf("invalid %s pull", encoding)
+			}
+			if encoding == "identity" {
+				plain = body
+			} else if !bytes.Equal(plain, body) {
+				t.Fatal("gzip changed the pull representation")
+			}
+		}
+	})
 
 	// GET /v1/auth/me
 	code, body = doReq(http.MethodGet, "/v1/auth/me", loginResp.AccessToken, nil)

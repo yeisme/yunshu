@@ -186,6 +186,19 @@ func (s *Service) TestSyncProxy(ctx context.Context, req netproxy.TestProxyReque
 	return res, nil
 }
 
+// PingAllProxyProfiles checks saved profiles against the supplied target or the
+// configured sync server. With neither, proxy profiles get a TCP endpoint probe.
+func (s *Service) PingAllProxyProfiles(targetURL string) ([]netproxy.ProxyProfileProbeResult, error) {
+	cfg, err := s.loadSyncProxyConfig()
+	if err != nil {
+		return nil, app.WrapError(app.CodeStorageUnavailable, true, "读取代理配置失败", err)
+	}
+	if len(cfg.Profiles) > 0 && strings.TrimSpace(targetURL) == "" {
+		targetURL = s.configuredSyncServerHealthURL()
+	}
+	return netproxy.ProbeAllProfiles(context.Background(), cfg, targetURL, s.now), nil
+}
+
 // RelayAuthRequest executes an allowlisted GET/POST auth or sync-state HTTP request
 // through the active native proxy / LAN bypass transport.
 func (s *Service) RelayAuthRequest(req netproxy.RelayRequest) (netproxy.RelayResponse, error) {
@@ -198,6 +211,7 @@ func (s *Service) RelayAuthRequest(req netproxy.RelayRequest) (netproxy.RelayRes
 	if err != nil {
 		return netproxy.RelayResponse{}, app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err, cfg.Profiles...), err)
 	}
+	defer client.CloseIdleConnections()
 	client.CheckRedirect = func(*http.Request, []*http.Request) error {
 		return http.ErrUseLastResponse
 	}

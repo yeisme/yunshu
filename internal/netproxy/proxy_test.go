@@ -586,6 +586,44 @@ func TestNewStoreRequiresNonNilClock(t *testing.T) {
 	netproxy.NewStore(t.TempDir(), nil)
 }
 
+func TestProxyTransportIdleBoundsAndConnectionDiagnostics(t *testing.T) {
+	socksAddr, _ := startMockSOCKS5Server(t, "user", "correct-test-value")
+	host, portText, _ := net.SplitHostPort(socksAddr)
+	port, _ := strconv.Atoi(portText)
+	p := netproxy.ProxyProfile{ID: "s", Name: "S", Host: host, Port: port, Username: "user", Password: "incorrect-test-value"}
+	cfg := netproxy.ProxyConfig{Enabled: true, ActiveProfileID: p.ID}
+	for _, kind := range []netproxy.ProxyType{netproxy.ProxyTypeDirect, netproxy.ProxyTypeHTTP, netproxy.ProxyTypeHTTPS, netproxy.ProxyTypeSOCKS5} {
+		p.Type = kind
+		cfg.Profiles = []netproxy.ProxyProfile{p}
+		tr, err := netproxy.NewHTTPTransport(cfg, netproxy.TransportOptions{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tr.MaxIdleConns <= 0 || tr.MaxIdleConnsPerHost <= 0 || tr.MaxIdleConnsPerHost > tr.MaxIdleConns || tr.IdleConnTimeout <= 0 {
+			t.Errorf("%s has invalid idle pool bounds", kind)
+		}
+		tr.CloseIdleConnections()
+	}
+	result := netproxy.ProbeAllProfiles(t.Context(), cfg, "http://target.invalid/", fixedClock())[0]
+	if result.Reachable || !strings.Contains(result.Error, "SOCKS5 认证失败") || strings.Contains(result.Error, p.Password) {
+		t.Fatal("expected credential-safe SOCKS5 authentication diagnostic")
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.Profiles[0].Port = ln.Addr().(*net.TCPAddr).Port
+	if err := ln.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, target := range []string{"", "http://target.invalid/"} {
+		result = netproxy.ProbeAllProfiles(t.Context(), cfg, target, fixedClock())[0]
+		if result.Reachable || !strings.Contains(result.Error, "连接被拒绝") || strings.Contains(result.Error, p.Password) {
+			t.Fatal("expected credential-safe refused connection diagnostic")
+		}
+	}
+}
+
 func TestSanitizeErrorScrubsSecrets(t *testing.T) {
 	prof := netproxy.ProxyProfile{Username: "secretuser", Password: "secretpassword!"}
 	rawErr := &url.Error{

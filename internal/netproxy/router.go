@@ -10,6 +10,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"syscall"
 	"time"
 
 	xproxy "golang.org/x/net/proxy"
@@ -214,7 +215,7 @@ func MatchBypassHost(host string, bypassHosts []string, bypassPrivateLAN bool) (
 func ClassifyTarget(cfg ProxyConfig, targetURL string, forLANHub bool) (routeDecision, targetHost, proxySummary string, activeProfile *ProxyProfile, err error) {
 	u, parseErr := url.Parse(strings.TrimSpace(targetURL))
 	if parseErr != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Hostname() == "" {
-		return "", "", "", nil, errors.New("target URL must be a valid http:// or https:// URL")
+		return "", "", "", nil, errors.New("请输入有效的 HTTP 或 HTTPS 测试地址")
 	}
 	targetHost = normalizeTargetHost(u.Host)
 	if targetHost == "" {
@@ -252,6 +253,9 @@ func NewHTTPTransport(cfg ProxyConfig, opts TransportOptions) (*http.Transport, 
 	tr := http.DefaultTransport.(*http.Transport).Clone()
 	tr.DialContext = baseDialer.DialContext
 	tr.TLSHandshakeTimeout = 10 * time.Second
+	tr.MaxIdleConns = 16
+	tr.MaxIdleConnsPerHost = 4
+	tr.IdleConnTimeout = 30 * time.Second
 
 	shouldBypass := func(host string) bool {
 		if opts.IsLANHub && !cfg.ProxyForLANHub {
@@ -310,21 +314,18 @@ func NewHTTPTransport(cfg ProxyConfig, opts TransportOptions) (*http.Transport, 
 		if err != nil {
 			return nil, errors.New(SanitizeError(err, prof))
 		}
+		xd, ok := socksDialer.(xproxy.ContextDialer)
+		if !ok {
+			return nil, errors.New("SOCKS5 连接不支持取消")
+		}
 		tr.Proxy = nil
 		tr.DialContext = func(ctx context.Context, network, addr string) (net.Conn, error) {
 			if shouldBypass(addr) {
 				return baseDialer.DialContext(ctx, network, addr)
 			}
-			if xd, ok := socksDialer.(xproxy.ContextDialer); ok {
-				conn, dialErr := xd.DialContext(ctx, network, addr)
-				if dialErr != nil {
-					return nil, errors.New(SanitizeError(dialErr, prof))
-				}
-				return conn, nil
-			}
-			conn, dialErr := socksDialer.Dial(network, addr)
+			conn, dialErr := xd.DialContext(ctx, network, addr)
 			if dialErr != nil {
-				return nil, errors.New(SanitizeError(dialErr, prof))
+				return nil, diagnoseConnection(dialErr)
 			}
 			return conn, nil
 		}
@@ -332,5 +333,33 @@ func NewHTTPTransport(cfg ProxyConfig, opts TransportOptions) (*http.Transport, 
 
 	default:
 		return nil, fmt.Errorf("unsupported proxy type %q", prof.Type)
+	}
+}
+
+// Only locally generated diagnostics cross the probe API. A peer can include
+// arbitrary text in a CONNECT response or an HTTP status line.
+type connectionDiagnostic string
+
+func (d connectionDiagnostic) Error() string { return string(d) }
+
+func diagnoseConnection(err error) connectionDiagnostic {
+	var known connectionDiagnostic
+	var netErr net.Error
+	var dnsErr *net.DNSError
+	switch {
+	case errors.As(err, &known):
+		return known
+	case errors.Is(err, context.Canceled):
+		return "连接已取消"
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &netErr) && netErr.Timeout():
+		return "连接超时，请检查网络后重试"
+	case errors.Is(err, syscall.ECONNREFUSED), strings.Contains(err.Error(), "connection refused"):
+		return "连接被拒绝，请检查地址、端口及服务是否已启动"
+	case errors.As(err, &dnsErr):
+		return "地址解析失败，请检查主机名"
+	case strings.Contains(err.Error(), "authentication method"), strings.Contains(err.Error(), "authentication failed"), strings.Contains(err.Error(), "invalid username/password"):
+		return "SOCKS5 认证失败，请检查用户名和密码"
+	default:
+		return "连接失败，请检查网络及代理设置"
 	}
 }

@@ -1,12 +1,14 @@
 package synchub
 
 import (
+	"compress/gzip"
 	"context"
 	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"mime"
 	"net/http"
 	"net/mail"
 	"strconv"
@@ -56,8 +58,33 @@ func newHubHandler(st *hubStore) *hubHandler {
 }
 
 func (h *hubHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet {
+		w.Header().Add("Vary", "Accept-Encoding")
+		if acceptsGzip(r.Header.Values("Accept-Encoding")) {
+			w = gzipJSONResponse{w}
+		}
+	}
 	h.mux.ServeHTTP(w, r)
 }
+
+func acceptsGzip(values []string) bool {
+	for _, value := range values {
+		for coding := range strings.SplitSeq(value, ",") {
+			name, params, err := mime.ParseMediaType(strings.TrimSpace(coding))
+			if err != nil || name != "gzip" {
+				continue
+			}
+			if raw, ok := params["q"]; ok {
+				q, err := strconv.ParseFloat(raw, 64)
+				return err == nil && q > 0 && q <= 1
+			}
+			return true
+		}
+	}
+	return false
+}
+
+type gzipJSONResponse struct{ http.ResponseWriter }
 
 func (h *hubHandler) PushCount() int64 { return h.pushCount.Load() }
 func (h *hubHandler) PullCount() int64 { return h.pullCount.Load() }
@@ -97,6 +124,25 @@ type apiErrorBody struct {
 func writeJSON(w http.ResponseWriter, status int, payload any) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
+	if _, ok := w.(gzipJSONResponse); ok && status == http.StatusOK && w.Header().Get("Content-Encoding") == "" {
+		body, err := json.Marshal(payload)
+		if err != nil {
+			w.WriteHeader(http.StatusInternalServerError)
+			return
+		}
+		body = append(body, '\n') // Match the plain JSON encoder's trailing newline.
+		var dst io.Writer = w
+		if len(body) >= 1024 {
+			w.Header().Del("Content-Length")
+			w.Header().Set("Content-Encoding", "gzip")
+			gz := gzip.NewWriter(w)
+			defer gz.Close()
+			dst = gz
+		}
+		w.WriteHeader(status)
+		_, _ = dst.Write(body)
+		return
+	}
 	w.WriteHeader(status)
 	_ = json.NewEncoder(w).Encode(payload)
 }
