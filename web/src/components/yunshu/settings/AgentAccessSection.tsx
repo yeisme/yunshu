@@ -42,6 +42,8 @@ import {
 } from "@/components/ui/dialog";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import { AgentKeyDialog } from "@/components/yunshu/settings/AgentKeyDialog";
+import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
+import { useGo } from "@/lib/go";
 import { cn } from "@/lib/utils";
 
 type ConfirmAction =
@@ -334,6 +336,16 @@ export interface AgentAccessSectionProps {
  * 3. 最近 Agent 访问审计记录（agent_auth.* 与 MCP 入口审计轨迹）
  */
 export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const pending = useGo(async () => {
+    try {
+      return (await AgentAuth.listPendingConfirmations?.()) ?? [];
+    } catch (err) {
+      if (/ListPendingConfirmations (?:is not bound|was not recorded)/i.test(String(err))) return [];
+      throw err;
+    }
+  }, []);
+  const pendingCount = pending.data?.filter((item) => item.state === "pending").length ?? 0;
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [accounts, setAccounts] = useState<AccountSnapshot[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEntry[]>([]);
@@ -566,11 +578,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
             size="sm"
             variant="outline"
             data-testid="agent-auth-refresh-btn"
-            onClick={() => void refresh()}
+            onClick={() => { pending.reload(); void refresh(); }}
             disabled={loading}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             刷新
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setInboxOpen(true); pending.reload(); }}>
+            Agent 待确认收件箱
+            {pendingCount > 0 && <Badge variant="secondary" className="num">{pendingCount}</Badge>}
           </Button>
           {status?.vault_initialized && !status.read_only && (
             <Button
@@ -1003,6 +1019,24 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           </div>
         </>
       ) : null}
+
+      <AgentInboxDrawer
+        open={inboxOpen}
+        onOpenChange={setInboxOpen}
+        items={pending.data ?? []}
+        loading={pending.loading}
+        error={pending.error ? formatUserError(pending.error, "读取待确认请求").inlineText : null}
+        readOnly={!status || status.read_only || Boolean(loadError)}
+        onRefresh={pending.reload}
+        onReject={async (tokenId, reason) => {
+          await AgentAuth.rejectPendingConfirmation(tokenId, reason);
+          pending.reload();
+          void refresh();
+          const message = "已驳回请求并记录审计";
+          setNotice({ tone: "positive", text: message });
+          onAnnounce?.(message);
+        }}
+      />
 
       {/* 签发 / 轮换明文展示弹窗 */}
       <AgentKeyDialog
