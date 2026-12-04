@@ -279,7 +279,7 @@ function previewProfiles(asOf: string) {
   const state: ProfilesState = {
     active_profile_id: "default",
     profiles: [{ profile_id: "default", name: "默认个人账本", icon: "", is_default: true,
-      db_path: "/preview/yunshu.db", created_at: asOf, archived_at: "" }],
+      db_path: "/preview/yunshu.db", created_at: asOf, archived_at: "", share_mode: "private", share_role: "owner" }],
   };
   const available = (id: unknown) => {
     const profile = state.profiles.find(p => p.profile_id === id && !p.archived_at);
@@ -299,8 +299,8 @@ function previewProfiles(asOf: string) {
     "Profiles.CreateProfile": ([rawName, icon]): ProfileRecord => {
       const name = nameFor(rawName);
       const id = `prf_${state.profiles.length.toString(16)}`;
-      const profile = { profile_id: id, name, icon: String(icon ?? ""), is_default: false,
-        db_path: `/preview/profiles/${id}/yunshu.db`, created_at: new Date().toISOString(), archived_at: "" };
+      const profile: ProfileRecord = { profile_id: id, name, icon: String(icon ?? ""), is_default: false,
+        db_path: `/preview/profiles/${id}/yunshu.db`, created_at: new Date().toISOString(), archived_at: "", share_mode: "private", share_role: "owner" };
       state.profiles.push(profile);
       return profile;
     },
@@ -1617,7 +1617,7 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
   };
   const seededBudget = (category: string, limit: number): BudgetItem => ({
     budget_id: `bdg_demo_${category || "overall"}`, category_id: category, scope: category ? "category" : "overall",
-    limit_minor: limit, warn_pct: 80, enabled: true, month: "default", updated_at: demoAsOf,
+    currency: "CNY", rollover_mode: "none", limit_minor: limit, warn_pct: 80, enabled: true, month: "default", updated_at: demoAsOf,
   });
   const budgets: Record<Dataset, BudgetItem[]> = {
     demo: [seededBudget("", 900_000), seededBudget("cat_food", 38_000), seededBudget("cat_shopping", 110_000)], real: [],
@@ -1676,6 +1676,7 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       const usage = basisPoints(amount, b.limit_minor);
       const status = amount > b.limit_minor ? "exceeded" : usage >= b.warn_pct * 100 ? "warning" : "ok";
       const item: BudgetProgress = { ...b, month, category_name: categoryName(b.category_id) ?? b.category_id,
+        carryover_minor: 0, effective_limit_minor: b.limit_minor,
         spent_minor: amount, remaining_minor: remaining, daily_remaining_minor: Math.trunc(Math.max(0, remaining) / Math.max(1, days - elapsed)),
         usage_bp: usage, status };
       if (b.scope === "overall") report.overall = item;
@@ -1700,7 +1701,7 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       if (id && !categoryName(id)) throw new Error("YUNSHU_NOT_FOUND: 找不到指定分类");
       const list = budgets[dataset];
       const existing = list.find(b => b.scope === scope && b.category_id === id && b.month === month);
-      const item = { scope, category_id: id, month, limit_minor: limit, warn_pct: warn,
+      const item: BudgetItem = { scope, category_id: id, month, currency: req.currency || "CNY", rollover_mode: req.rollover_mode || "none", limit_minor: limit, warn_pct: warn,
         budget_id: existing?.budget_id ?? `bdg_prev_${++previewSeq}`, enabled: req.enabled ?? existing?.enabled ?? true,
         updated_at: new Date().toISOString() };
       if (existing) Object.assign(existing, item);
@@ -1917,7 +1918,8 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       const sheet = balanceState[dataset].screen;
       const r: AnnualReviewReport = {
         year, as_of: demo ? `${yyyy}-12-31T23:59:59+08:00` : sheet.meta.as_of,
-        total_income_minor: 0, total_expense_minor: 0, net_savings_minor: 0, savings_rate_bp: 0,
+        total_income_minor: 0, total_expense_minor: 0, reimbursed_minor: 0, net_expense_after_reimb_minor: 0,
+        side_venture_tax_rate_bp: 0, estimated_side_tax_minor: 0, net_savings_minor: 0, savings_rate_bp: 0,
         active_months: 0, estimated_fx_count: 0,
         net_worth_minor: sheet.health.find(h => h.key === "now")?.metrics.net_worth_minor ?? 0,
         achieved_goals: [], top_categories: [], top_merchants: [], markdown: "",

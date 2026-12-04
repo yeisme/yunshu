@@ -8,6 +8,7 @@ import (
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/model"
+	"yunshu/internal/render"
 	"yunshu/internal/store"
 )
 
@@ -574,6 +575,16 @@ func (AnnualReview) Build(year int) (app.AnnualReviewReport, error) {
 func (AnnualReview) ExportPNG(year int, theme string) (desktop.AnnualReviewPNGExport, error) {
 	logCall("AnnualReview.ExportPNG")
 	return shared.ExportAnnualReviewPNG(year, theme)
+}
+
+func (AnnualReview) ListViews() ([]render.ViewSpec, error) {
+	logCall("AnnualReview.ListViews")
+	return shared.ListRenderViews()
+}
+
+func (AnnualReview) RenderChart(view, period, theme, format string, redact bool) (desktop.RenderChartExport, error) {
+	logCall("AnnualReview.RenderChart")
+	return shared.RenderChartAsset(view, period, theme, format, redact)
 }
 
 // Tasks exposes cross-module planning tasks and subtasks for timeline progress tracking.

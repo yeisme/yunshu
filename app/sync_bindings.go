@@ -81,6 +81,24 @@ func (Sync) RevokeSession(sessionID string) error {
 	return shared.SyncRevokeSession(sessionID)
 }
 
+// StartRealtime starts SSE realtime sync watching and write-triggered push.
+func (Sync) StartRealtime() (syncclient.RealtimeStatus, error) {
+	logCall("Sync.StartRealtime")
+	return shared.StartRealtimeSync()
+}
+
+// StopRealtime stops the SSE realtime sync watcher.
+func (Sync) StopRealtime() (syncclient.RealtimeStatus, error) {
+	logCall("Sync.StopRealtime")
+	return shared.StopRealtimeSync()
+}
+
+// RealtimeStatus returns current SSE realtime sync connection status.
+func (Sync) RealtimeStatus() (syncclient.RealtimeStatus, error) {
+	logCall("Sync.RealtimeStatus")
+	return shared.RealtimeSyncStatus()
+}
+
 // SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls.
 type SyncHub struct{}
 
@@ -130,6 +148,42 @@ func (SyncHub) ParsePairingURI(raw string) (synchub.PairingPayload, error) {
 func (SyncHub) TestConnection(hubURL string) (synchub.HubHealthProbe, error) {
 	logCall("SyncHub.TestConnection")
 	return shared.TestSyncHubConnection(hubURL)
+}
+
+// ScanLAN scans allowlisted private/CGNAT /24 subnets and ports for online Yunshu Sync Hubs.
+func (SyncHub) ScanLAN(req synchub.ScanLANRequest) (synchub.ScanLANResult, error) {
+	logCall("SyncHub.ScanLAN")
+	return shared.ScanLANHubs(req)
+}
+
+// CreatePairingCode generates a single-use 6-digit pairing code valid for 5 minutes.
+func (SyncHub) CreatePairingCode() (synchub.PairingCodeSession, error) {
+	logCall("SyncHub.CreatePairingCode")
+	return shared.CreatePairingCode()
+}
+
+// SubmitPairingCode submits a 6-digit pairing code for host device approval.
+func (SyncHub) SubmitPairingCode(code, deviceName, clientIP string) (synchub.PendingPairingRequest, error) {
+	logCall("SyncHub.SubmitPairingCode")
+	return shared.SubmitPairingCode(code, deviceName, clientIP)
+}
+
+// ListPendingPairings returns pending/processed device pairing requests awaiting host approval.
+func (SyncHub) ListPendingPairings() ([]synchub.PendingPairingRequest, error) {
+	logCall("SyncHub.ListPendingPairings")
+	return shared.ListPendingPairings()
+}
+
+// ApprovePairing approves a pending peer device pairing request.
+func (SyncHub) ApprovePairing(requestID string) (synchub.PendingPairingRequest, error) {
+	logCall("SyncHub.ApprovePairing")
+	return shared.ApprovePairing(requestID)
+}
+
+// RejectPairing rejects a pending peer device pairing request.
+func (SyncHub) RejectPairing(requestID string) (synchub.PendingPairingRequest, error) {
+	logCall("SyncHub.RejectPairing")
+	return shared.RejectPairing(requestID)
 }
 
 // SyncProxy exposes native proxy profile management, LAN bypass rules, connectivity probing,

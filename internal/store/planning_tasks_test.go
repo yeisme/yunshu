@@ -62,8 +62,8 @@ func TestMigrateV18ToV19AndRepairAtVersion(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if v, err := readSchemaVersion(s.db); err != nil || v != 19 {
-		t.Fatalf("migrated version=%d: %v", v, err)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("migrated version=%d, want %d: %v", v, schemaVersion, err)
 	}
 	if fingerprint(t, s) != before {
 		t.Fatal("v19 migration changed ledger rows")

@@ -34,3 +34,9 @@ func (Profiles) ArchiveProfile(profileID string) (profiles.ProfileRecord, error)
 	logCall("Profiles.ArchiveProfile")
 	return shared.ArchiveProfile(profileID)
 }
+
+// UpdateProfileSharing updates a ledger's sharing mode ("private"|"shared_owner"|"shared_member") and role ("owner"|"editor"|"viewer").
+func (Profiles) UpdateProfileSharing(profileID, shareMode, shareRole string) (profiles.ProfileRecord, error) {
+	logCall("Profiles.UpdateProfileSharing")
+	return shared.UpdateProfileSharing(profileID, shareMode, shareRole)
+}

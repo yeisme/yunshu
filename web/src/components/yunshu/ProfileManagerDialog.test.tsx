@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { ProfileRecord, ProfilesState } from "@/mygo";
 import { ProfileList, readProfiles } from "./ProfileManagerDialog";
 
-const base: ProfileRecord = { profile_id: "default", name: "默认账本", icon: "", db_path: "private.sqlite", is_default: true, created_at: "", archived_at: "" };
+const base: ProfileRecord = { profile_id: "default", name: "默认账本", icon: "", db_path: "private.sqlite", is_default: true, created_at: "", archived_at: "", share_mode: "private", share_role: "owner" };
 const state: ProfilesState = {
   active_profile_id: "family",
   profiles: [base, { ...base, profile_id: "family", name: "家庭账本", is_default: false },

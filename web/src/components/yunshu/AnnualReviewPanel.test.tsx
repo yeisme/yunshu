@@ -35,7 +35,7 @@ describe("v1 browser preview through the generated bindings", () => {
     const before = await Profiles.listProfiles();
     expect(before.profiles.map(p => p.name)).toEqual(["默认个人账本"]);
     const original = before.active_profile_id;
-    const saved = await Budgets.upsertBudget({ scope: "overall", category_id: "", month: "default", limit_minor: 50000, warn_pct: 80 });
+    const saved = await Budgets.upsertBudget({ scope: "overall", category_id: "", month: "default", currency: "CNY", rollover_mode: "none", limit_minor: 50000, warn_pct: 80 });
     const p = await Profiles.createProfile("  旅行  ", "compass");
     expect(p.name).toBe("旅行");
     expect((await Profiles.listProfiles()).active_profile_id).toBe(original);
@@ -68,7 +68,7 @@ describe("v1 browser preview through the generated bindings", () => {
     expect(seed.categories.map(b => b.category_id)).toEqual(["cat_food", "cat_shopping"]);
     expect([seed.overall!, ...seed.categories].every(b => b.spent_minor > 0 && b.usage_bp > 0)).toBe(true);
     const spent = seed.overall!.spent_minor;
-    const req = { scope: "overall", category_id: "", month, limit_minor: spent, warn_pct: 0 };
+    const req = { scope: "overall", category_id: "", month, currency: "CNY", rollover_mode: "none", limit_minor: spent, warn_pct: 0 };
     const monthly = await Budgets.upsertBudget(req);
     expect(monthly.warn_pct).toBe(80);
     expect((await Budgets.budgetStatus(month)).overall?.status).toBe("warning");

@@ -6,7 +6,7 @@ import { previousMonth } from "./BudgetManagementSection";
 import { BudgetProgressStrip, BudgetUsage, budgetStatusStyle } from "./BudgetProgressStrip";
 
 const draft: BudgetDraft = { scope: "overall", category: "", month: "default", amount: "1,200.01", threshold: "80", enabled: true };
-const overall: BudgetProgress = { budget_id: "overall", scope: "overall", category_id: "", category_name: "", month: "2026-12", limit_minor: 10000, spent_minor: 12501,
+const overall: BudgetProgress = { budget_id: "overall", scope: "overall", category_id: "", category_name: "", month: "2026-12", currency: "CNY", rollover_mode: "none", limit_minor: 10000, carryover_minor: 0, effective_limit_minor: 10000, spent_minor: 12501,
   remaining_minor: -2501, daily_remaining_minor: 0, usage_bp: 12501, warn_pct: 80, enabled: true, status: "exceeded" };
 const report: BudgetStatusReport = { month: "2026-12", overall, categories: [], exceeded_count: 1, warning_count: 2, days_remaining: 12, days_elapsed: 19, days_in_month: 31, estimated_fx_count: 0 };
 
@@ -21,9 +21,9 @@ describe("budget settings", () => {
   });
 
   test("sends exact integer fen, recurring or specific months, scope and enabled flag", () => {
-    expect(buildBudgetRequest(draft)).toEqual({ scope: "overall", category_id: "", month: "default", limit_minor: 120001, warn_pct: 80, enabled: true });
+    expect(buildBudgetRequest(draft)).toEqual({ scope: "overall", category_id: "", month: "default", currency: "CNY", rollover_mode: "none", limit_minor: 120001, warn_pct: 80, enabled: true });
     expect(buildBudgetRequest({ ...draft, scope: "category", category: "food", month: "2026-12", amount: "0.29", threshold: "50", enabled: false }))
-      .toEqual({ scope: "category", category_id: "food", month: "2026-12", limit_minor: 29, warn_pct: 50, enabled: false });
+      .toEqual({ scope: "category", category_id: "food", month: "2026-12", currency: "CNY", rollover_mode: "none", limit_minor: 29, warn_pct: 50, enabled: false });
     expect(buildBudgetRequest({ ...draft, amount: "90071992547409.91", threshold: "100" }).limit_minor).toBe(Number.MAX_SAFE_INTEGER);
     expect(buildBudgetRequest({ ...draft, category: "food", amount: "1" }).category_id).toBe("");
     expect(buildBudgetRequest({ ...draft, amount: "1" }).limit_minor).toBe(100);

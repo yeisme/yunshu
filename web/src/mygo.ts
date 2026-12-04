@@ -138,6 +138,10 @@ export interface AnnualReviewReport {
   as_of: string;
   total_income_minor: number;
   total_expense_minor: number;
+  reimbursed_minor: number;
+  net_expense_after_reimb_minor: number;
+  side_venture_tax_rate_bp: number;
+  estimated_side_tax_minor: number;
   net_savings_minor: number;
   savings_rate_bp: number;
   active_months: number;
@@ -390,6 +394,8 @@ export interface BudgetItem {
   scope: string;
   category_id: string;
   month: string;
+  currency: string;
+  rollover_mode: string;
   limit_minor: number;
   warn_pct: number;
   enabled: boolean;
@@ -402,7 +408,11 @@ export interface BudgetProgress {
   category_id: string;
   category_name: string;
   month: string;
+  currency: string;
+  rollover_mode: string;
   limit_minor: number;
+  carryover_minor: number;
+  effective_limit_minor: number;
   spent_minor: number;
   remaining_minor: number;
   daily_remaining_minor: number;
@@ -428,6 +438,8 @@ export interface BudgetUpsertRequest {
   scope: string;
   category_id: string;
   month: string;
+  currency: string;
+  rollover_mode: string;
   limit_minor: number;
   warn_pct: number;
   enabled?: boolean;
@@ -902,6 +914,18 @@ export interface DiagnosticsStatus {
   ring_count: number;
   platform: string;
   go_version: string;
+}
+
+export interface DiscoveredHub {
+  hub_url: string;
+  host_name: string;
+  ip: string;
+  port: number;
+  version: string;
+  fingerprint: string;
+  latency_ms: number;
+  network_kind: string;
+  source: string;
 }
 
 export interface EntityAppearance {
@@ -2080,6 +2104,16 @@ export interface Pace {
   source: string;
 }
 
+export interface PairingCodeSession {
+  code: string;
+  formatted: string;
+  hub_url: string;
+  fingerprint: string;
+  created_at: string;
+  expires_at: string;
+  used: boolean;
+}
+
 export interface PairingInfo {
   running: boolean;
   uri: string;
@@ -2126,6 +2160,17 @@ export interface PendingItem {
   currency: string;
   direction?: string;
   pending_reason: string;
+}
+
+export interface PendingPairingRequest {
+  request_id: string;
+  code: string;
+  device_name: string;
+  client_ip: string;
+  fingerprint: string;
+  state: string;
+  created_at: string;
+  expires_at: string;
 }
 
 export interface PendingQueue {
@@ -2242,6 +2287,9 @@ export interface ProfileRecord {
   is_default: boolean;
   created_at: string;
   archived_at: string;
+  share_mode: string;
+  share_role: string;
+  share_group_id?: string;
 }
 
 export interface ProfilesState {
@@ -2327,6 +2375,16 @@ export interface QuickCaptureToken {
   text: string;
   start: number;
   end: number;
+}
+
+export interface RealtimeStatus {
+  running: boolean;
+  connected: boolean;
+  last_event_at?: string;
+  last_cursor: number;
+  last_error?: string;
+  reconnect_attempts: number;
+  auto_push_enabled: boolean;
 }
 
 /** ReceiptOCRFieldConfidence reports per-field extraction confidence in [0, 1]. */
@@ -2524,6 +2582,22 @@ export interface RelayResponse {
   body: string;
 }
 
+export interface RenderChartExport {
+  view: string;
+  period: string;
+  theme: string;
+  format: string;
+  filename: string;
+  mime_type: string;
+  width: number;
+  height: number;
+  byte_size: number;
+  data_base64: string;
+  warnings: string[];
+}
+
+export type RenderView = string;
+
 export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
@@ -2581,6 +2655,21 @@ export interface SaveProxyProfileRequest {
   password?: string;
   clear_password?: boolean;
   set_active?: boolean;
+}
+
+export interface ScanLANRequest {
+  subnets?: string[];
+  ports?: number[];
+  timeout_ms?: number;
+}
+
+export interface ScanLANResult {
+  scanned_hosts: number;
+  scanned_ports: number[];
+  subnets: string[];
+  duration_ms: number;
+  hubs: DiscoveredHub[];
+  rejected_cidrs?: string[];
 }
 
 export interface SetAgentKeyEnabledRequest {
@@ -3181,6 +3270,16 @@ export interface VentureWriteResult {
   venture: VentureSnapshot;
 }
 
+export interface ViewSpec {
+  view: RenderView;
+  title: string;
+  subtitle: string;
+  description: string;
+  supports_period: boolean;
+  supports_months: boolean;
+  supports_account_filter: boolean;
+}
+
 export interface WealthBridge {
   start_date?: string;
   end_date?: string;
@@ -3563,6 +3662,8 @@ export const Profiles = {
   renameProfile: bind<[string, string, string], ProfileRecord>("Profiles.RenameProfile", (profileID: string, name: string, icon: string) => [profileID, name, icon]),
   /** SwitchProfile selects a ledger and binds its SQLite store to the shell. */
   switchProfile: bind<[string], ProfileRecord>("Profiles.SwitchProfile", (profileID: string) => [profileID]),
+  /** UpdateProfileSharing updates a ledger's sharing mode ("private"|"shared_owner"|"shared_member") and role ("owner"|"editor"|"viewer"). */
+  updateProfileSharing: bind<[string, string, string], ProfileRecord>("Profiles.UpdateProfileSharing", (profileID: string, shareMode: string, shareRole: string) => [profileID, shareMode, shareRole]),
 } as const;
 
 /** Budgets exposes monthly and recurring CNY budgets for the active dataset. */
@@ -3578,6 +3679,8 @@ export const Budgets = {
 export const AnnualReview = {
   build: bind<[number], AnnualReviewReport>("AnnualReview.Build", (year: number) => [year]),
   exportPNG: bind<[number, string], AnnualReviewPNGExport>("AnnualReview.ExportPNG", (year: number, theme: string) => [year, theme]),
+  listViews: bind<[], ViewSpec[]>("AnnualReview.ListViews", () => []),
+  renderChart: bind<[string, string, string, string, boolean], RenderChartExport>("AnnualReview.RenderChart", (view: string, period: string, theme: string, format: string, redact: boolean) => [view, period, theme, format, redact]),
 } as const;
 
 /** Tasks exposes cross-module planning tasks and subtasks for timeline progress tracking. */
@@ -3752,6 +3855,8 @@ export const Sync = {
    * pushed count, pulled count, and conflict count.
    */
   pushPull: bind<[], PushPullResult>("Sync.PushPull", () => []),
+  /** RealtimeStatus returns current SSE realtime sync connection status. */
+  realtimeStatus: bind<[], RealtimeStatus>("Sync.RealtimeStatus", () => []),
   /**
    * ReopenConflicts marks the specified accepted sync conflicts back to "recorded" in SQLite
    * and records an immutable audit event.
@@ -3761,21 +3866,35 @@ export const Sync = {
   revokeDevice: bind<[string], void>("Sync.RevokeDevice", (deviceID: string) => [deviceID]),
   /** RevokeSession revokes an authenticated session on the configured Sync Hub. */
   revokeSession: bind<[string], void>("Sync.RevokeSession", (sessionID: string) => [sessionID]),
+  /** StartRealtime starts SSE realtime sync watching and write-triggered push. */
+  startRealtime: bind<[], RealtimeStatus>("Sync.StartRealtime", () => []),
   /**
    * Status returns the local and (when authenticated) remote synchronization status,
    * cursor sequence, pending changelog count, and conflict count.
    */
   status: bind<[], Status>("Sync.Status", () => []),
+  /** StopRealtime stops the SSE realtime sync watcher. */
+  stopRealtime: bind<[], RealtimeStatus>("Sync.StopRealtime", () => []),
 } as const;
 
 /** SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls. */
 export const SyncHub = {
+  /** ApprovePairing approves a pending peer device pairing request. */
+  approvePairing: bind<[string], PendingPairingRequest>("SyncHub.ApprovePairing", (requestID: string) => [requestID]),
+  /** CreatePairingCode generates a single-use 6-digit pairing code valid for 5 minutes. */
+  createPairingCode: bind<[], PairingCodeSession>("SyncHub.CreatePairingCode", () => []),
+  /** ListPendingPairings returns pending/processed device pairing requests awaiting host approval. */
+  listPendingPairings: bind<[], PendingPairingRequest[]>("SyncHub.ListPendingPairings", () => []),
   /** PairingQR validates a yunshu-sync://v1 pairing URI and encodes it offline as a QR matrix. */
   pairingQR: bind<[string], PairingQRCode>("SyncHub.PairingQR", (uri: string) => [uri]),
   /** PairingURI returns the shareable LAN pairing URI for connecting peer devices to this Sync Hub. */
   pairingURI: bind<[], PairingInfo>("SyncHub.PairingURI", () => []),
   /** ParsePairingURI validates and decodes a yunshu-sync://v1 pairing URI pasted on a client device. */
   parsePairingURI: bind<[string], PairingPayload>("SyncHub.ParsePairingURI", (raw: string) => [raw]),
+  /** RejectPairing rejects a pending peer device pairing request. */
+  rejectPairing: bind<[string], PendingPairingRequest>("SyncHub.RejectPairing", (requestID: string) => [requestID]),
+  /** ScanLAN scans allowlisted private/CGNAT /24 subnets and ports for online Yunshu Sync Hubs. */
+  scanLAN: bind<[ScanLANRequest], ScanLANResult>("SyncHub.ScanLAN", (req: ScanLANRequest) => [req]),
   /** SetAutoStart persists whether the embedded LAN Sync Hub should automatically start on app launch. */
   setAutoStart: bind<[boolean, string], HubStatus>("SyncHub.SetAutoStart", (enabled: boolean, addr: string) => [enabled, addr]),
   /** Start starts the embedded E2E-encrypted LAN Sync Hub on addr (default 0.0.0.0:8787). */
@@ -3784,6 +3903,8 @@ export const SyncHub = {
   status: bind<[], HubStatus>("SyncHub.Status", () => []),
   /** Stop gracefully stops the embedded LAN Sync Hub. */
   stop: bind<[], HubStatus>("SyncHub.Stop", () => []),
+  /** SubmitPairingCode submits a 6-digit pairing code for host device approval. */
+  submitPairingCode: bind<[string, string, string], PendingPairingRequest>("SyncHub.SubmitPairingCode", (code: string, deviceName: string, clientIP: string) => [code, deviceName, clientIP]),
   /** TestConnection probes a target Sync Hub URL's /healthz endpoint and reports reachability and latency. */
   testConnection: bind<[string], HubHealthProbe>("SyncHub.TestConnection", (hubURL: string) => [hubURL]),
 } as const;

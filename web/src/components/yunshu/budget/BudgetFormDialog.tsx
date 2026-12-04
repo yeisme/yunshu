@@ -27,7 +27,7 @@ export function buildBudgetRequest(draft: BudgetDraft): BudgetUpsertRequest {
   const warnPct = Number(draft.threshold);
   if (!/^\d+$/.test(draft.threshold) || warnPct < 50 || warnPct > 100) throw new Error("提醒阈值须为 50 到 100 的整数");
   return { scope: draft.scope, category_id: draft.scope === "category" ? draft.category : "", month: draft.month,
-    limit_minor: parsed.minor, warn_pct: warnPct, enabled: draft.enabled };
+    currency: "CNY", rollover_mode: "none", limit_minor: parsed.minor, warn_pct: warnPct, enabled: draft.enabled };
 }
 
 const selectClass = "h-9 w-full min-w-0 rounded-md border border-input bg-background px-2 text-base md:text-sm focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none";
