@@ -96,7 +96,12 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed {
+		v20Installed, err := hasV20Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		needsRepair := !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed || !v20Installed
+		if needsRepair {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
 			if err = ensureAppSchema(ctx, tx); err != nil {
@@ -141,6 +146,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 			if err = installV19(ctx, tx); err != nil {
 				return false, err
 			}
+			if err = installV20(ctx, tx); err != nil {
+				return false, err
+			}
 			if err = checkSQLite(ctx, tx); err != nil {
 				return false, err
 			}
@@ -148,7 +156,7 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err = tx.Commit(); err != nil {
 			return false, err
 		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed {
+		if needsRepair {
 			s.bumpWriteEpochLocked()
 		}
 		return true, nil
@@ -266,7 +274,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV18(ctx, tx); err != nil {
 			return err
 		}
-		err = installV19(ctx, tx)
+		if err = installV19(ctx, tx); err != nil {
+			return err
+		}
+		err = installV20(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -311,6 +322,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV18(ctx, tx)
 	case 18:
 		err = installV19(ctx, tx)
+	case 19:
+		err = installV20(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -418,43 +431,7 @@ func installV13(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, schemaV13); err != nil {
 		return err
 	}
-	cols := map[string]map[string]bool{}
-	for _, tbl := range []string{"assets", "liabilities"} {
-		c, err := tableColumns(ctx, tx, tbl)
-		if err != nil {
-			return err
-		}
-		cols[tbl] = c
-	}
-	for _, rawStmt := range strings.Split(migrationV13, ";") {
-		stmt := stripSQLComments(rawStmt)
-		if stmt == "" {
-			continue
-		}
-		fields := strings.Fields(stmt)
-		if len(fields) >= 6 &&
-			strings.EqualFold(fields[0], "ALTER") &&
-			strings.EqualFold(fields[1], "TABLE") &&
-			strings.EqualFold(fields[3], "ADD") &&
-			strings.EqualFold(fields[4], "COLUMN") {
-			tbl := strings.ToLower(fields[2])
-			col := strings.ToLower(fields[5])
-			if cols[tbl][col] {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
-			if cols[tbl] != nil {
-				cols[tbl][col] = true
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	return nil
+	return applyColumnMigration(ctx, tx, migrationV13, "assets", "liabilities")
 }
 
 func hasV13Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
@@ -498,15 +475,21 @@ func installV15(ctx context.Context, tx *sql.Tx) error {
 	if _, err := tx.ExecContext(ctx, schemaV15); err != nil {
 		return err
 	}
+	return applyColumnMigration(ctx, tx, migrationV15, "account", "ledger_accounts")
+}
+
+// SQLite lacks ADD COLUMN IF NOT EXISTS. Check each column independently so
+// both version upgrades and repairs can run against partially installed schemas.
+func applyColumnMigration(ctx context.Context, tx *sql.Tx, migration string, tables ...string) error {
 	cols := map[string]map[string]bool{}
-	for _, tbl := range []string{"account", "ledger_accounts"} {
+	for _, tbl := range tables {
 		c, err := tableColumns(ctx, tx, tbl)
 		if err != nil {
 			return err
 		}
 		cols[tbl] = c
 	}
-	for _, rawStmt := range strings.Split(migrationV15, ";") {
+	for _, rawStmt := range strings.Split(migration, ";") {
 		stmt := stripSQLComments(rawStmt)
 		if stmt == "" {
 			continue
@@ -615,6 +598,18 @@ func installV19(ctx context.Context, tx *sql.Tx) error {
 
 func hasV19Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return hasAllSQLiteObjects(ctx, tx, v19Objects)
+}
+
+func installV20(ctx context.Context, tx *sql.Tx) error {
+	if _, err := tx.ExecContext(ctx, schemaV20); err != nil {
+		return err
+	}
+	return applyColumnMigration(ctx, tx, migrationV20, "category_budgets")
+}
+
+func hasV20Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	cols, err := tableColumns(ctx, tx, "category_budgets")
+	return cols["currency"] && cols["rollover_mode"], err
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
