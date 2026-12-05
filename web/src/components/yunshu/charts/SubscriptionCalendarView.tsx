@@ -1,307 +1,248 @@
-import { useEffect, useMemo, useState } from "react";
+import { useMemo, useState } from "react";
 import { ChevronLeft, ChevronRight, Flame } from "lucide-react";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { buildSubscriptionMonthGrid, type SubscriptionCalendarCell } from "@/lib/subscription-calendar";
-import { money } from "@/lib/format";
+import { formatCurrencyAmount } from "@/lib/fx";
 import { useIsMobile } from "@/lib/use-mobile";
-import { cn } from "@/lib/utils";
+import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { Button } from "@/components/ui/button";
-import { BrandIcon } from "@/components/yunshu/BrandIcon";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
+import { IconTile } from "@/components/yunshu/motion";
+import { SubscriptionTicketStubRow, chargeStatus } from "@/components/yunshu/subscription/SubscriptionTicketStubRow";
 import { ChartEmptyState, ChartHoverTooltip, useChartDrilldown, type ChartDrilldownPayload } from "./shared";
 
-const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"] as const;
-
-function parseAnchorYm(asOf: string): { year: number; month: number } {
-  const m = asOf.match(/^(\d{4})-(\d{2})/);
-  if (m) {
-    return { year: Number(m[1]), month: Number(m[2]) };
-  }
-  return { year: 2026, month: 11 };
-}
-
-function shiftYm(year: number, month: number, delta: number): { year: number; month: number } {
-  const idx = year * 12 + (month - 1) + delta;
-  return { year: Math.floor(idx / 12), month: (idx % 12) + 1 };
-}
-
+const WEEKDAYS = ["一", "二", "三", "四", "五", "六", "日"];
 export function SubscriptionCalendarView({
   subs,
   asOf,
   onSelectSubscription,
+  accountNames,
 }: {
   subs: readonly Subscription[];
   asOf: string;
-  onSelectSubscription?: (subscriptionId: string) => void;
+  onSelectSubscription?: (id: string) => void;
+  accountNames?: ReadonlyMap<string, string>;
 }) {
-  const anchor = useMemo(() => parseAnchorYm(asOf), [asOf]);
-  const [cursor, setCursor] = useState(anchor);
-  const isMobile = useIsMobile();
-
+  const [offset, setOffset] = useState(0);
+  const [picked, setPicked] = useState<string | null>(null);
+  const mobile = useIsMobile();
+  const { masked } = usePrivacy();
+  const cursor = Number(asOf.slice(0, 4)) * 12 + Number(asOf.slice(5, 7)) - 1 + offset;
   const grid = useMemo(
-    () => buildSubscriptionMonthGrid(subs, cursor.year, cursor.month),
-    [subs, cursor.year, cursor.month],
+    () => buildSubscriptionMonthGrid(subs, Math.floor(cursor / 12), (cursor % 12) + 1, asOf),
+    [subs, cursor, asOf],
   );
-
-  const activeCells = useMemo(() => grid.cells.filter((c) => c.inMonth && c.events.length > 0), [grid]);
-  const maxDayMinor = useMemo(
-    () => activeCells.reduce((max, c) => (c.totalMinor > max ? c.totalMinor : max), 0),
-    [activeCells],
-  );
-  const defaultPreviewDate = useMemo(() => {
-    if (activeCells.length === 0) return null;
-    const peak = activeCells.find((c) => maxDayMinor > 0 && c.totalMinor === maxDayMinor);
-    return (peak ?? activeCells[0])?.date ?? null;
-  }, [activeCells, maxDayMinor]);
-
-  const [selectedDayDate, setSelectedDayDate] = useState<string | null>(defaultPreviewDate);
-
-  useEffect(() => {
-    if (!selectedDayDate || !activeCells.some((c) => c.date === selectedDayDate)) {
-      setSelectedDayDate(defaultPreviewDate);
-    }
-  }, [selectedDayDate, activeCells, defaultPreviewDate]);
-
-  const previewCell = useMemo(
-    () => activeCells.find((c) => c.date === selectedDayDate) ?? activeCells[0] ?? null,
-    [activeCells, selectedDayDate],
-  );
-  const previewIdx = previewCell ? activeCells.findIndex((c) => c.date === previewCell.date) : -1;
-
-  const buildPayload = (cell: SubscriptionCalendarCell): ChartDrilldownPayload<SubscriptionCalendarCell> => ({
-    chartId: "subscription-calendar",
-    title: `订阅扣费日历 · ${cell.date}`,
-    time: cell.date,
-    value: cell.totalMinor > 0 ? money(cell.totalMinor) : "待定金额",
-    rawValue: cell.totalMinor,
-    unit: "元",
-    source: "Subscriptions.CalendarProjection",
-    status: cell.events.some((e) => e.kind === "after_cancel") ? "partial" : "observed",
-    statusLabel: `${cell.events.length} 笔预计/实扣记录`,
-    note: "由已确认周期与订阅档案推算，不计入月度消费合计",
-    breakdown: cell.events.map((ev) => ({
-      label: `${ev.merchant_name}${ev.plan_name ? ` · ${ev.plan_name}` : ""}`,
-      value: ev.amount_minor != null ? money(ev.amount_minor) : "金额待定",
-      tone: ev.kind === "after_cancel" ? ("warning" as const) : ("default" as const),
-    })),
-    formula: "sub-calendar-v1",
-    raw: cell,
-  });
-
-  const drill = useChartDrilldown<SubscriptionCalendarCell>(activeCells.length, {
-    buildPayload: (idx) => {
-      const c = activeCells[idx];
-      return c ? buildPayload(c) : null;
-    },
-    onPointSelect: (_idx, payload) => {
-      const firstId = payload.raw.events[0]?.subscription_id;
-      if (firstId && payload.raw.events.length === 1 && onSelectSubscription) {
-        onSelectSubscription(firstId);
-      }
-    },
+  const days = grid.cells.filter((c) => c.events.length > 0);
+  // Rank comparable daily amounts only. A mixed-currency month has no single monetary peak.
+  const oneCurrency = new Set(grid.amounts.map((a) => a.currency)).size === 1;
+  const peak = oneCurrency ? Math.max(0, ...days.map((c) => c.totalMinor ?? 0)) : 0;
+  const isPeak = (c: SubscriptionCalendarCell) => peak > 0 && c.totalMinor === peak;
+  const preview = days.find((c) => c.date === picked) ?? days.find(isPeak) ?? days[0];
+  const amount = (minor: number | null, currency: string) =>
+    masked ? PRIVACY_MASK_TEXT : minor == null ? "金额不定" : formatCurrencyAmount(minor, currency);
+  function summary(cell: SubscriptionCalendarCell) {
+    const parts = cell.amounts.map((a) => chargeStatus[a.status] + " " + amount(a.minor, a.currency));
+    if (cell.events.some((e) => e.amount_minor == null)) parts.push("金额不定");
+    return parts.join(" · ");
+  }
+  function payload(c: SubscriptionCalendarCell): ChartDrilldownPayload<SubscriptionCalendarCell> {
+    return {
+      chartId: "subscription-calendar",
+      title: "订阅扣费日历 · " + c.date,
+      time: c.date,
+      value: summary(c),
+      rawValue: masked ? null : c.totalMinor,
+      source: "Ledger.Entries · Subscriptions.CalendarProjection",
+      status: c.events.every((e) => e.status === "confirmed")
+        ? "observed"
+        : c.events.every((e) => e.status === "forecast")
+          ? "future"
+          : "partial",
+      statusLabel: c.events.length + " 笔扣费记录",
+      note: "预计扣费不计入已发生",
+      formula: "sub-calendar-v1",
+      raw: c,
+      breakdown: c.events.map((e) => ({
+        label: [e.merchant_name, e.plan_name, chargeStatus[e.status]].filter(Boolean).join(" · "),
+        value: amount(e.amount_minor, e.currency),
+        tone: e.kind === "after_cancel" ? "warning" : "default",
+      })),
+    };
+  }
+  const drill = useChartDrilldown(days.length, {
+    buildPayload: (idx) => (days[idx] ? payload(days[idx]) : null),
     ariaLabel: "订阅扣费日历",
   });
-
-  if (subs.length === 0) {
+  function openDay(c: SubscriptionCalendarCell) {
+    if (c.events.length === 1 && onSelectSubscription) onSelectSubscription(c.events[0]!.subscription_id);
+    else drill.triggerAt(days.indexOf(c));
+  }
+  function stubs(c: SubscriptionCalendarCell, inPreview = false) {
+    return c.events.map((e, i) => (
+      <SubscriptionTicketStubRow
+        key={e.key}
+        event={e}
+        date={c.date}
+        accountName={accountNames?.get(e.subscription_id)}
+        testId={
+          (inPreview || c !== preview) &&
+          c.events.findIndex((other) => other.subscription_id === e.subscription_id) === i
+        }
+        onOpen={onSelectSubscription ?? (() => openDay(c))}
+      />
+    ));
+  }
+  if (!subs.length)
     return (
       <ChartEmptyState
         variant="zero"
         reason="暂无活跃订阅或固定账单"
-        detail="识别或新增周期性扣费后，此处将按日历网格展示每月预计扣费节点。"
+        detail="识别或新增周期性扣费后，可在月历查看扣费日期。"
       />
     );
-  }
-
   return (
-    <div className="flex flex-col gap-3" data-testid="subscription-calendar-view">
+    <div className="grid min-w-0 gap-4" data-testid="subscription-calendar-view">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-1.5">
           <Button
             type="button"
-            size="icon-xs"
             variant="outline"
+            size="icon-xs"
             className="max-md:size-9"
             aria-label="上一个月"
-            onClick={() => setCursor((c) => shiftYm(c.year, c.month, -1))}
+            onClick={() => setOffset((v) => v - 1)}
           >
-            <ChevronLeft className="size-3.5" aria-hidden="true" />
+            <ChevronLeft aria-hidden="true" />
           </Button>
           <span className="num min-w-20 text-center text-sm font-semibold">{grid.label}</span>
           <Button
             type="button"
-            size="icon-xs"
             variant="outline"
+            size="icon-xs"
             className="max-md:size-9"
             aria-label="下一个月"
-            onClick={() => setCursor((c) => shiftYm(c.year, c.month, 1))}
+            onClick={() => setOffset((v) => v + 1)}
           >
-            <ChevronRight className="size-3.5" aria-hidden="true" />
+            <ChevronRight aria-hidden="true" />
           </Button>
-          {(cursor.year !== anchor.year || cursor.month !== anchor.month) && (
-            <Button type="button" size="xs" variant="ghost" className="max-md:min-h-9" onClick={() => setCursor(anchor)}>
+          {offset !== 0 && (
+            <Button size="xs" variant="ghost" onClick={() => setOffset(0)}>
               回本月
             </Button>
           )}
         </div>
-        <div className="num flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
-          <span>{grid.renewalDaysCount} 个扣费日</span>
-          <span>· {grid.eventCount} 笔</span>
-          <span className="font-medium text-foreground">合计 {money(grid.totalMinor)}</span>
-          {maxDayMinor > 0 && (
-            <span className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning">
-              <Flame className="size-3" aria-hidden="true" />
-              峰值 {money(maxDayMinor, "CNY", { whole: true })}
-            </span>
-          )}
-        </div>
+        <span className="num text-xs text-muted-foreground">
+          {grid.renewalDaysCount} 个扣费日 · {grid.eventCount} 笔
+        </span>
       </div>
-
-      <div className="overflow-hidden rounded-lg border border-border">
-        <div className="grid grid-cols-7 border-b border-border bg-muted/40 text-center text-[11px] font-medium text-muted-foreground">
+      <div className="ys-cal-tray">
+        <div className="ys-cal-grid pb-1 text-center text-[11px] text-muted-foreground">
           {WEEKDAYS.map((d) => (
-            <div key={d} className="py-1.5">
-              周{d}
-            </div>
+            <span key={d}>周{d}</span>
           ))}
         </div>
-        <div className="grid grid-cols-7 divide-x divide-y divide-border/80 bg-card">
+        <div className="ys-cal-grid">
           {grid.cells.map((cell) => {
-            const isToday = cell.date === asOf;
-            const hasEvents = cell.inMonth && cell.events.length > 0;
-            const isPeakDay = hasEvents && maxDayMinor > 0 && cell.totalMinor === maxDayMinor;
-            const isSelectedDay = hasEvents && previewCell?.date === cell.date;
-            const activeIdx = hasEvents ? activeCells.findIndex((c) => c.date === cell.date) : -1;
-            const cellBody = (
-              <>
-                <div className="flex w-full items-center justify-between gap-1">
-                  <span
-                    className={cn(
-                      "num text-[11px] font-medium",
-                      !cell.inMonth && "text-muted-foreground/40",
-                      isToday && "rounded bg-primary px-1 text-primary-foreground",
-                    )}
-                  >
-                    {cell.dayOfMonth}
-                  </span>
-                  {isPeakDay ? (
-                    <span className="inline-flex items-center gap-0.5 rounded bg-warning-bg px-1 text-[11px] font-medium text-warning">
-                      <Flame className="size-2.5 shrink-0" aria-hidden="true" />
-                      <span className="num max-sm:hidden">{money(cell.totalMinor, "CNY", { whole: true })}</span>
-                    </span>
-                  ) : hasEvents && cell.totalMinor > 0 ? (
-                    <span className="num truncate text-[11px] font-medium text-foreground max-sm:hidden">
-                      {money(cell.totalMinor, "CNY", { whole: true })}
-                    </span>
-                  ) : null}
-                </div>
-                {hasEvents && (
-                  <div className="mt-1 flex flex-wrap items-center gap-1">
-                    {cell.events.slice(0, 3).map((ev) => (
-                      <BrandIcon
-                        key={`${cell.date}-${ev.subscription_id}`}
-                        merchant={ev.merchant_name}
-                        size="xs"
-                        decorative
-                      />
-                    ))}
-                    {cell.events.length > 3 && (
-                      <span className="num text-[11px] text-muted-foreground">+{cell.events.length - 3}</span>
-                    )}
-                  </div>
-                )}
-              </>
-            );
-
-            if (!hasEvents) {
+            const today = cell.date === asOf;
+            if (!cell.events.length)
               return (
                 <div
                   key={cell.date}
-                  className={cn(
-                    "flex min-h-16 flex-col justify-between p-1.5",
-                    !cell.inMonth && "bg-muted/20",
-                  )}
+                  className="ys-cal-cell num text-xs"
+                  data-today={today || undefined}
+                  data-out-month={!cell.inMonth || undefined}
                 >
-                  {cellBody}
+                  {cell.dayOfMonth}
                 </div>
               );
-            }
-
-            const tooltipText = `${cell.date}${isPeakDay ? "（本月峰值日）" : ""} · ${cell.events.map((e) => e.merchant_name).join(" / ")} · ${money(cell.totalMinor)}`;
+            const merchants = [...new Map(cell.events.map((e) => [e.subscription_id, e])).values()];
+            const label = [
+              cell.date,
+              isPeak(cell) ? "本月峰值日" : null,
+              merchants.map((e) => e.merchant_name).join("、"),
+              summary(cell),
+            ]
+              .filter(Boolean)
+              .join(" · ");
             return (
-              <ChartHoverTooltip key={cell.date} content={tooltipText}>
+              <ChartHoverTooltip key={cell.date} content={label}>
                 <button
                   type="button"
-                  aria-pressed={isSelectedDay}
-                  onClick={() => {
-                    setSelectedDayDate(cell.date);
-                    if (!isMobile && activeIdx >= 0) drill.triggerAt(activeIdx);
-                  }}
-                  aria-label={`${cell.date}${isPeakDay ? " 本月峰值日" : ""} 有 ${cell.events.length} 笔订阅扣费，合计 ${money(cell.totalMinor)}`}
-                  className={cn(
-                    "flex min-h-16 flex-col justify-between p-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    isToday && "bg-primary/5",
-                    isPeakDay && "bg-warning-bg ring-1 ring-inset ring-warning/50",
-                    isSelectedDay && !isPeakDay && "bg-info-bg ring-1 ring-inset ring-primary/40",
-                  )}
+                  className="ys-cal-cell focus-visible:outline-ring"
+                  aria-label={label}
+                  aria-pressed={cell === preview}
+                  data-today={today || undefined}
+                  data-selected={cell === preview || undefined}
+                  data-has-events="true"
+                  onClick={() => setPicked(cell.date)}
                 >
-                  {cellBody}
+                  {!mobile && (
+                    <span className="flex items-start justify-between gap-1 text-xs">
+                      <span className="num">{cell.dayOfMonth}</span>
+                      {isPeak(cell) && (
+                        <span className="inline-flex items-center gap-0.5 text-[11px] text-warning">
+                          <Flame className="size-3" aria-hidden="true" />
+                          峰值
+                        </span>
+                      )}
+                    </span>
+                  )}
+                  <span className="relative mx-auto grid place-items-center">
+                    <span className="ys-tile-stack">
+                      {merchants
+                        .slice(0, 3)
+                        .reverse()
+                        .map((e) => (
+                          <IconTile key={e.subscription_id} size={mobile ? 34 : 40}>
+                            <EntityAvatar
+                              entityType="subscription"
+                              entityId={e.subscription_id}
+                              fallbackQuery={e.merchant_name}
+                              size={mobile ? "sm" : "md"}
+                              decorative
+                            />
+                          </IconTile>
+                        ))}
+                    </span>
+                    {merchants.length > 1 && <span className="ys-tile-count num text-[11px]">{merchants.length}</span>}
+                  </span>
+                  {!mobile && <span className="num mt-1 truncate text-right text-xs">{summary(cell)}</span>}
                 </button>
               </ChartHoverTooltip>
             );
           })}
         </div>
       </div>
-
-      {previewCell && (
-        <div
-          role="status"
-          aria-live="polite"
-          data-testid="calendar-day-preview"
-          className="flex flex-col gap-2 rounded-lg border border-border bg-muted/25 p-3 text-xs"
-        >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div className="flex min-w-0 items-center gap-2">
-              <span className="num font-semibold text-foreground">{previewCell.date}</span>
-              {maxDayMinor > 0 && previewCell.totalMinor === maxDayMinor && (
-                <span className="inline-flex items-center gap-1 rounded-full bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning">
-                  <Flame className="size-3" aria-hidden="true" />
-                  本月峰值日
-                </span>
-              )}
-              <span className="num text-muted-foreground">
-                {previewCell.events.length} 笔 · 合计{" "}
-                <strong className="font-semibold text-foreground">{money(previewCell.totalMinor)}</strong>
+      {preview && (
+        <>
+          <div className="grid gap-2" data-testid="calendar-day-preview">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <span className="num text-sm font-semibold" aria-live="polite">
+                {preview.date} · {preview.events.length} 笔
               </span>
-            </div>
-            {previewIdx >= 0 && (
               <Button
-                type="button"
                 size="xs"
                 variant="outline"
                 className="max-md:min-h-9"
                 data-testid="calendar-preview-detail-btn"
-                onClick={() => drill.triggerAt(previewIdx)}
+                onClick={() => openDay(preview)}
               >
                 查看完整明细
               </Button>
+            </div>
+            {stubs(preview, true)}
+          </div>
+          <div className="grid gap-2">
+            <h3 className="text-base font-semibold">本月票根</h3>
+            {days.some((c) => c.date === asOf) && (
+              <div className="grid gap-1">
+                <p className="text-xs">今天</p>
+                {stubs(days.find((c) => c.date === asOf)!)}
+              </div>
             )}
+            <div className="ys-stagger grid gap-1">{days.filter((c) => c.date !== asOf).flatMap((c) => stubs(c))}</div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {previewCell.events.map((ev) => (
-              <span
-                key={`${previewCell.date}-${ev.subscription_id}-preview`}
-                className="inline-flex items-center gap-1.5 rounded-md border border-border bg-background px-2 py-1 text-xs"
-              >
-                <BrandIcon merchant={ev.merchant_name} size="xs" decorative />
-                <span className="font-medium text-foreground">{ev.merchant_name}</span>
-                <span className="num text-muted-foreground">
-                  {ev.amount_minor != null && Number.isSafeInteger(ev.amount_minor)
-                    ? money(ev.amount_minor)
-                    : "待定"}
-                </span>
-              </span>
-            ))}
-          </div>
-        </div>
+        </>
       )}
       {drill.sheetElement}
     </div>

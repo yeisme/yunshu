@@ -73,3 +73,17 @@ describe("buildSubscriptionMonthGrid", () => {
     expect(oct.totalMinor).toBe(0);
   });
 });
+
+test("calendar keeps observed charge IDs and statuses, separates currencies, and never backfills a missing past charge", () => {
+  const charges = (["confirmed", "pending"] as const).map(status => ({ entry_id: status, status, amount_minor: 100,
+    date: "2026-02-03", after_cancel: false, price_up: false }));
+  const sub = makeSub({ charges, next_renewal_at: "2026-02-01", forecasts: [{ date: "2026-02-13", amount_minor: null, kind: "variable", price_up: false }] });
+  const grid = buildSubscriptionMonthGrid([sub, makeSub({ subscription_id: "usd", currency: "USD", charges: [charges[0]!] })], 2026, 2, "2026-02-10");
+  const day = grid.cells.find(c => c.date === "2026-02-03")!;
+  expect(day.totalMinor).toBe(null);
+  expect(day.amounts.map(a => [a.currency, a.status, a.minor])).toEqual([["CNY", "confirmed", 100], ["CNY", "pending", 100], ["USD", "confirmed", 100]]);
+  expect(grid.totalMinor).toBe(null);
+  expect(grid.cells.find(c => c.date === "2026-02-01")!.events.length).toBe(0);
+  const variable = grid.cells.find(c => c.date === "2026-02-13")!;
+  expect([variable.events[0]?.status, variable.events[0]?.amount_minor, variable.totalMinor]).toEqual(["forecast", null, null]);
+});
