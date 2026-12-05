@@ -5,13 +5,13 @@ import {
   Briefcase,
   ClipboardPaste,
   Compass,
+  Ellipsis,
   Globe,
   HelpCircle,
   ListTodo,
   Plus,
   Search,
   ShieldAlert,
-  Sparkles,
   Tags,
   Upload,
   Wallet,
@@ -25,6 +25,7 @@ import {
   readClipboardImageFile,
   triggerPasteQuickEntry,
 } from "@/lib/shortcuts";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
 
 export const EVENT_OPEN_CREATE_GOAL = "yunshu:open-create-goal";
@@ -87,10 +88,7 @@ export function shouldShowScrollTop(scrollY: number, scrollProgress: number): bo
 }
 
 export function resolveDockScrollBehavior(): ScrollBehavior {
-  if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
-    return window.matchMedia("(prefers-reduced-motion: reduce)").matches ? "auto" : "smooth";
-  }
-  return "smooth";
+  return readMotionMode() === "reduced" ? "auto" : "smooth";
 }
 
 export function computeNextScrollDownTop(
@@ -672,7 +670,7 @@ export function FloatingQuickDock({
   return (
     <div
       data-testid="floating-quick-dock"
-      className="fixed right-6 bottom-6 z-30 flex items-center gap-2 max-md:right-4 max-md:bottom-[calc(4.75rem+env(safe-area-inset-bottom))]"
+      className="fixed right-6 bottom-6 z-30 flex items-center gap-2 max-md:right-4 max-md:bottom-[calc(var(--mobile-tabbar-h)+0.75rem)]"
     >
       {showScrollDown && (
         <button
@@ -738,7 +736,7 @@ export function FloatingQuickDock({
               menuOpen && "border-primary/40 text-primary",
             )}
           >
-            <Sparkles className="size-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
+            <Ellipsis className="size-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
           </button>
         </Popover.Trigger>
         <Popover.Portal>
@@ -750,7 +748,7 @@ export function FloatingQuickDock({
             data-testid="quick-dock-more-menu"
             className="ys-dock-panel ys-floating-inspector z-40 w-56 rounded-2xl p-1.5 text-popover-foreground"
           >
-            <div className="flex flex-col gap-0.5">
+            <div className="ys-stagger flex flex-col gap-0.5">
               {menuActions.map((action) => {
                 const Icon = menuActionIcon(action);
                 return (

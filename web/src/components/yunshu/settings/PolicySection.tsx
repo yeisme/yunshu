@@ -16,9 +16,11 @@ import {
   Timer,
 } from "lucide-react";
 import type { TodayData } from "@/mygo";
+import { Switch } from "@/components/ui/switch";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
+  MOTION_OPTIONS,
   normalizeHexColor,
   useTheme,
   type ThemeChoice,
@@ -397,6 +399,7 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
  * 1) 主题可视化预览块（跟随系统 / 浅色 / 深色）
  * 2) 强调色圆点与自定义颜色（选中带勾，调用 useTheme().setAccent / setCustomAccentHex）
  * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 useTheme().setDensity）
+ * 4–5) 动效风格与票根纸感
  * 全部变更立即生效并经由 aria-live="polite" 播报。
  */
 export function AppearanceSection({
@@ -405,6 +408,7 @@ export function AppearanceSection({
   onAnnounce?: (message: string) => void;
 }) {
   const rawTheme = useTheme();
+  const { motion, setMotion, paper, setPaper } = rawTheme;
   const {
     choice,
     resolved,
@@ -502,7 +506,7 @@ export function AppearanceSection({
     nextEl?.focus();
   };
 
-  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable";
+  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable" || motion !== "expressive" || paper !== "on";
 
   const themeModeSummary =
     choice === "system"
@@ -531,7 +535,7 @@ export function AppearanceSection({
             <button
               type="button"
               data-testid="settings-appearance-reset"
-              aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度）"
+              aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度、弹簧灵动、开启纸感）"
               onClick={() => {
                 resetAppearance();
                 announce("已恢复默认外观设置");
@@ -835,6 +839,48 @@ export function AppearanceSection({
               </span>
             )}
           </div>
+        </div>
+        <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+          <span id="settings-motion-label" className="text-sm font-medium text-foreground">动效风格</span>
+          <div role="radiogroup" aria-labelledby="settings-motion-label" data-testid="motion-option-group" className="grid max-w-[468px] grid-cols-3 gap-2">
+            {MOTION_OPTIONS.map((opt) => (
+              <label key={opt.value} className="relative flex cursor-pointer">
+                <input
+                  type="radio"
+                  name="settings-motion"
+                  value={opt.value}
+                  data-testid={`motion-option-${opt.value}`}
+                  checked={motion === opt.value}
+                  onChange={() => {
+                    setMotion(opt.value);
+                    announce(`已切换动效风格为${opt.label}`);
+                  }}
+                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                <span className="flex min-h-[58px] w-full flex-col justify-center gap-0.5 rounded-lg border border-border bg-background px-2 py-2 text-xs transition-colors peer-checked:border-ring peer-checked:bg-muted/40 peer-checked:ring-1 peer-checked:ring-ring peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                  <span className="font-medium text-foreground">{opt.label}</span>
+                  <span className="text-muted-foreground">{opt.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+          <div className="flex flex-col gap-0.5">
+            <label htmlFor="settings-paper" className="text-sm font-medium text-foreground">票根纸感</label>
+            <span id="settings-paper-hint" className="text-xs leading-5 text-muted-foreground">为票根与漆盘叠加极淡纸纹，不影响数据</span>
+          </div>
+          <Switch
+            id="settings-paper"
+            data-testid="paper-texture-switch"
+            aria-describedby="settings-paper-hint"
+            checked={paper === "on"}
+            onCheckedChange={(enabled) => {
+              setPaper(enabled ? "on" : "off");
+              announce(enabled ? "已开启票根纸感" : "已关闭票根纸感");
+            }}
+          />
         </div>
       </div>
 

@@ -44,6 +44,7 @@ function withPatchedWindow<T>(
     innerHeight?: number;
     scrollHeight?: number;
     reducedMotion?: boolean;
+    motion?: "expressive" | "subtle" | "reduced";
     onScrollTo?: (opts: ScrollToOptions) => void;
     onDispatch?: (ev: CustomEvent) => void;
   },
@@ -64,6 +65,7 @@ function withPatchedWindow<T>(
   };
   g.document = {
     documentElement: {
+      dataset: { motion: patch.motion },
       scrollHeight: patch.scrollHeight ?? 2400,
     },
   };
@@ -245,7 +247,13 @@ describe("FloatingQuickDock scroll visibility, downward scroll & reduced motion"
     expect(computeNextScrollDownTop(1500, 800, 2400)).toBe(1600);
   });
 
-  test("renders contextual primary label and back-to-top ring cleanly in SSR", () => {
+  test("the appearance preference also disables smooth scrolling", () => {
+    withPatchedWindow({ motion: "reduced", reducedMotion: false }, () => {
+      expect(resolveDockScrollBehavior()).toBe("auto");
+    });
+  });
+
+  test("renders the contextual action, ellipsis, and mobile dock clearance", () => {
     const venturesHtml = renderToStaticMarkup(
       <FloatingQuickDock
         route="ventures"
@@ -257,6 +265,11 @@ describe("FloatingQuickDock scroll visibility, downward scroll & reduced motion"
     );
     expect(venturesHtml.includes('data-testid="floating-quick-dock"')).toBe(true);
     expect(venturesHtml.includes('data-testid="quick-dock-primary-btn"')).toBe(true);
+    const primaryButton = venturesHtml.match(/<button\b[^>]*data-testid="quick-dock-primary-btn"[^>]*>/)![0];
+    expect(primaryButton.includes("ys-btn-tactile")).toBe(true);
+    expect(primaryButton.includes(" bg-primary ")).toBe(true);
+    expect(venturesHtml.includes("lucide-ellipsis")).toBe(true);
+    expect(venturesHtml.includes("max-md:bottom-[calc(var(--mobile-tabbar-h)+0.75rem)]")).toBe(true);
     expect(venturesHtml.includes("记事业收支")).toBe(true);
     expect(venturesHtml.includes('data-testid="quick-dock-back-to-top"')).toBe(true);
     expect(venturesHtml.includes('aria-hidden="true"')).toBe(true);
