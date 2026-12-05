@@ -15,13 +15,31 @@ import {
   toggleLocalSubtask,
   updateLocalTask,
 } from "@/lib/timeline-tasks";
-import { GoogleTaskChecklist } from "./GoogleTaskChecklist";
+import { checklistCheckProps, GoogleTaskChecklist } from "./GoogleTaskChecklist";
+import { makeSubtaskUndoKey, makeTaskUndoKey } from "./TimelineTaskUndoToast";
 
 describe("GoogleTaskChecklist", () => {
   const dataset = "demo-checklist-test";
   const asOf = "2026-12-10";
 
-  function renderChecklist(subjectId = "g_1"): string {
+  test("only a clicked task or subtask is armed, including after its checkbox remounts", () => {
+    const clicked = new Set<string>();
+    for (const key of [makeTaskUndoKey("t"), makeSubtaskUndoKey("t", "s")]) {
+      let toggles = 0;
+      const props = () => checklistCheckProps(clicked, key, () => { toggles++; });
+      const currentTarget = { dataset: {} as DOMStringMap };
+      expect(props()["data-check-pop"]).toBe(undefined);
+      props().onClick({ currentTarget });
+      expect(currentTarget.dataset.checkPop).toBe("armed");
+      expect(props()["data-check-pop"]).toBe("armed");
+      props().onClick({ currentTarget });
+      expect(props()["data-check-pop"]).toBe("armed");
+      expect(toggles).toBe(2);
+    }
+    expect(checklistCheckProps(clicked, makeSubtaskUndoKey("other", "s"), () => {})["data-check-pop"]).toBe(undefined);
+  });
+
+  function renderChecklist(subjectId = "g_1", clickedChecks?: Set<string>): string {
     const tasks = listLocalTasks(dataset).filter(
       (t) => t.subject_kind === "goal" && t.subject_id === subjectId,
     );
@@ -31,6 +49,7 @@ describe("GoogleTaskChecklist", () => {
         subjectId={subjectId}
         subjectLabel="购车基金"
         tasks={tasks}
+        clickedChecks={clickedChecks}
         asOfYmd={asOf}
         onCreateTask={(req: PlanningTaskCreateRequest) => {
           createLocalTask(dataset, req, asOf);
@@ -180,6 +199,9 @@ describe("GoogleTaskChecklist", () => {
     );
     expect(withTestId.includes('data-testid="timeline-task-add-input"')).toBe(true);
     expect(withTestId.includes(`data-task-checkbox="${t.task_id}"`)).toBe(true);
+    expect(withTestId.includes("data-check-pop")).toBe(false);
+    const movedChecklist = renderChecklist("g_focus", new Set([makeTaskUndoKey(t.task_id)]));
+    expect(movedChecklist.match(/data-check-pop="armed"/g)?.length).toBe(1);
     expect(withTestId.includes("group-hover/check:opacity-40")).toBe(true);
 
     // Without addInputTestId, secondary checklists do not duplicate the testid

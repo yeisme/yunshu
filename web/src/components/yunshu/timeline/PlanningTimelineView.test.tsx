@@ -2,6 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import type { Goal } from "@/mygo";
 import { resolveAnchorScrollBehavior } from "@/lib/page-anchors";
+import { ThemeProvider } from "@/lib/theme";
 import {
   clearLocalTaskStore,
   createLocalTask,
@@ -74,6 +75,22 @@ describe("PlanningTimelineView", () => {
   const dataset = "demo-timeline-view-test";
   const asOf = "2026-12-10";
 
+  test("stamps goals only at their unrounded funding threshold", () => {
+    const goal = makeGoal();
+    for (const pct of [0.999, 1, 1.05]) {
+      const html = renderToStaticMarkup(
+        <ThemeProvider>
+          <PlanningTimelineView goals={[{ ...goal, progress: { ...goal.progress, pct } }]} asOfYmd={asOf} dataset="stamp-test" />
+        </ThemeProvider>,
+      );
+      expect(html.includes('aria-valuenow="100"')).toBe(true);
+      expect(html.includes('aria-label="已达成"')).toBe(pct >= 1);
+      expect(html.includes('--stamp-size:40px')).toBe(pct >= 1);
+      expect(html.includes('<textPath')).toBe(false);
+      expect(html.includes('data-animate="true"')).toBe(false);
+    }
+  });
+
   test("renders semantic dual-column mode with dashboard, milestone card, and checklist", () => {
     clearLocalTaskStore(dataset);
 
@@ -134,19 +151,25 @@ describe("PlanningTimelineView", () => {
 
     try {
       const html = renderToStaticMarkup(
-        <PlanningTimelineView
-          goals={[
-            makeGoal({ goal_id: "g_a", name: "目标 A", funds_needed_by: "2026-12-15" }),
-            makeGoal({ goal_id: "g_b", name: "目标 B", funds_needed_by: "2026-12-20" }),
-          ]}
-          asOfYmd={asOf}
-          dataset={dataset}
-        />,
+        <ThemeProvider>
+          <PlanningTimelineView
+            goals={[
+              makeGoal({
+                goal_id: "g_a", name: "目标 A", funds_needed_by: "2026-12-15",
+                progress: { ...makeGoal().progress, pct: 1 },
+              }),
+              makeGoal({ goal_id: "g_b", name: "目标 B", funds_needed_by: "2026-12-20" }),
+            ]}
+            asOfYmd={asOf}
+            dataset={dataset}
+          />
+        </ThemeProvider>,
       );
 
       expect(html.includes('data-timeline-layout="alternating"')).toBe(true);
       expect(html.includes('data-timeline-side="left"')).toBe(true);
       expect(html.includes('data-timeline-side="right"')).toBe(true);
+      expect(html.match(/aria-label="已达成"/g)?.length).toBe(1);
     } finally {
       (globalThis as Record<string, unknown>).localStorage = prevStorage;
     }

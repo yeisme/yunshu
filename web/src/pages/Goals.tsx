@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -61,6 +61,7 @@ import {
 import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgressRing";
 import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { RubberStamp } from "@/components/yunshu/motion/MotionPrimitives";
 import { Section } from "@/components/yunshu/Section";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
@@ -526,6 +527,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
 function GoalCard({
   g,
   asOf,
+  achievedAt,
   dataset,
   highlighted = false,
   onEdit,
@@ -533,6 +535,7 @@ function GoalCard({
 }: {
   g: Goal;
   asOf: string;
+  achievedAt?: string;
   dataset?: string;
   highlighted?: boolean;
   onEdit: () => void;
@@ -541,6 +544,11 @@ function GoalCard({
   const tier = TIER[g.feasibility.tier] ?? TIER.insufficient_data!;
   const Icon = CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
   const p = g.progress;
+  const achieved = p.pct >= 1;
+  const [seenIncomplete, setSeenIncomplete] = useState(p.pct < 1);
+  useEffect(() => {
+    if (p.pct < 1) setSeenIncomplete(true);
+  }, [p.pct]);
   const goalCurrency = g.currency || "CNY";
   const hasTargetAmount = g.target_amount_minor != null;
   const daysLeft = daysBetween(asOf, g.funds_needed_by);
@@ -596,7 +604,8 @@ function GoalCard({
               </span>
             )}
             <span className="text-xs font-normal text-muted-foreground">
-              优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "时间固定" : `最多可顺延 ${g.max_delay_months} 个月`}
+              {!achieved && <span className="md:hidden">优先级 #{g.priority_rank} · </span>}
+              {g.date_flexibility === "fixed" ? "时间固定" : `最多可顺延 ${g.max_delay_months} 个月`}
             </span>
           </span>
         </div>
@@ -666,8 +675,12 @@ function GoalCard({
             部分关联外币资产缺少有效汇率快照，暂未计入已存进度。
           </p>
         )}
-        <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted p-3 text-center max-md:grid-cols-1 max-md:gap-0 max-md:divide-y max-md:divide-border max-md:px-3.5 max-md:py-1 max-md:text-left">
-          <div className={STAT_ROW}>
+        <div
+          data-testid={`goal-pass-${g.goal_id}`}
+          style={{ "--split-at": `${Math.min(1, Math.max(0, p.pct)) * 100}%` } as CSSProperties}
+          className="ys-pass grid grid-cols-1 items-center divide-y divide-border px-3.5 py-1 md:grid-cols-[repeat(3,minmax(0,1fr))_4.5rem] md:divide-y-0 md:px-0 md:py-3 md:text-center"
+        >
+          <div className={cn(STAT_ROW, "md:px-2")}>
             <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <Timer className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               还剩
@@ -675,7 +688,8 @@ function GoalCard({
             <div className={cn("num text-base font-semibold", STAT_VALUE)}>{daysLeft} 天</div>
             <div className={cn("num text-xs text-muted-foreground", STAT_NOTE)}>到位 {g.funds_needed_by}</div>
           </div>
-          <div className={STAT_ROW}>
+          <div className={cn(STAT_ROW, "relative md:px-2")}>
+            <span aria-hidden="true" className="ys-perf-v absolute inset-y-0 left-0 hidden md:block" />
             <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <Target className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               每月需存
@@ -687,7 +701,8 @@ function GoalCard({
               {hasTargetAmount ? `${g.required_monthly.n} 期 · 不假设收益` : "待设定目标金额"}
             </div>
           </div>
-          <div className={STAT_ROW}>
+          <div className={cn(STAT_ROW, "relative md:px-2")}>
+            <span aria-hidden="true" className="ys-perf-v absolute inset-y-0 left-0 hidden md:block" />
             <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               按现在速度
@@ -696,6 +711,21 @@ function GoalCard({
             <div className={cn("text-xs", STAT_NOTE, (g.late_months ?? 1) > 0 ? "text-negative" : "text-positive")}>
               {hasTargetAmount ? lateText(g.late_months) : "金额待定"}
             </div>
+          </div>
+          <div className={cn("relative flex items-center justify-between gap-1 md:flex-col md:justify-center md:self-stretch", !achieved && "max-md:hidden")}>
+            <span aria-hidden="true" className="ys-perf-v absolute inset-y-0 left-0 hidden md:block" />
+            <div className="text-xs text-muted-foreground">
+              优先级 <span className="num text-xl font-semibold text-foreground md:block">#{g.priority_rank}</span>
+            </div>
+            {achieved && (
+              <RubberStamp
+                label="已达成"
+                arc={achievedAt?.slice(0, 10)}
+                size={64}
+                animate={seenIncomplete}
+                data-testid={`goal-achieved-stamp-${g.goal_id}`}
+              />
+            )}
           </div>
         </div>
         <div className="flex flex-col gap-2">
@@ -938,7 +968,7 @@ export default function GoalsPage() {
     return out;
   }, [plannerGoals, persistedById, persisted.items]);
 
-  const allGoalsForTimeline = useMemo<Goal[]>(() => {
+  const effectiveGoals = useMemo<Goal[]>(() => {
     return plannerGoals.map((g) => {
       if (isReal) return g;
       const ov = persistedById.get(g.goal_id);
@@ -951,6 +981,15 @@ export default function GoalsPage() {
         funds_needed_by: ov.funds_needed_by,
         priority_rank: ov.priority_rank,
         target_amount_minor: ov.target_amount_minor,
+        progress:
+          ov.target_amount_minor != null && ov.target_amount_minor !== g.progress.need_minor
+            ? {
+                ...g.progress,
+                need_minor: ov.target_amount_minor,
+                remain_minor: Math.max(0, ov.target_amount_minor - g.progress.total_minor),
+                pct: ov.target_amount_minor > 0 ? Math.min(1, g.progress.total_minor / ov.target_amount_minor) : 0,
+              }
+            : g.progress,
         status: ov.status,
       };
     });
@@ -1031,35 +1070,8 @@ export default function GoalsPage() {
 
   // 真实模式下 Planner.goals() 已直接返回 SQLite 中的全量目标与进度计算结果；
   // 演示模式继续保留本地会话态编辑覆盖，保证预览交互完整。
-  const activePlannerGoals = (s?.goals ?? [])
-    .filter((g) => {
-      if (isReal) return !isGoalArchivedStatus(g.status || "active");
-      const ov = persistedById.get(g.goal_id);
-      return !ov || !isGoalArchivedStatus(ov.status);
-    })
-    .map((g) => {
-      if (isReal) return g;
-      const ov = persistedById.get(g.goal_id);
-      if (!ov) return g;
-      return {
-        ...g,
-        name: ov.name,
-        short_name: ov.name,
-        target_date: ov.target_date,
-        funds_needed_by: ov.funds_needed_by,
-        priority_rank: ov.priority_rank,
-        target_amount_minor: ov.target_amount_minor,
-        progress:
-          ov.target_amount_minor != null && ov.target_amount_minor !== g.progress.need_minor
-            ? {
-                ...g.progress,
-                need_minor: ov.target_amount_minor,
-                remain_minor: Math.max(0, ov.target_amount_minor - g.progress.total_minor),
-                pct: ov.target_amount_minor > 0 ? Math.min(1, g.progress.total_minor / ov.target_amount_minor) : 0,
-              }
-            : g.progress,
-      };
-    })
+  const activePlannerGoals = effectiveGoals
+    .filter((g) => !isGoalArchivedStatus(g.status || "active"))
     .sort((a, b) => a.priority_rank - b.priority_rank);
 
   const archivedPersistedGoals = allSnapshots.filter((g) => isGoalArchivedStatus(g.status));
@@ -1134,7 +1146,7 @@ export default function GoalsPage() {
           className="min-w-0"
         >
           <PlanningTimelineView
-            goals={allGoalsForTimeline}
+            goals={effectiveGoals}
             asOfYmd={asOf}
             dataset={info?.dataset}
             version={version}
@@ -1423,9 +1435,10 @@ export default function GoalsPage() {
                             const snap = plannerGoalToSnapshot(g, persistedById.get(g.goal_id));
                             return (
                               <GoalCard
-                                key={g.goal_id}
+                                key={`${info?.dataset}:${g.goal_id}`}
                                 g={g}
                                 asOf={asOf}
+                                achievedAt={s.achieved.find((a) => a.goal_id === g.goal_id)?.achieved_at}
                                 dataset={info?.dataset}
                                 highlighted={highlightedGoalId === g.goal_id}
                                 onEdit={() => openEditSnapshot(snap)}

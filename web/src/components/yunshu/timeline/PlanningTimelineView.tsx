@@ -21,6 +21,7 @@ import {
   type PlanningTask,
 } from "@/mygo";
 import { Button } from "@/components/ui/button";
+import { RubberStamp } from "@/components/yunshu/motion/MotionPrimitives";
 import { mmdd, money } from "@/lib/format";
 import { useGo } from "@/lib/go";
 import {
@@ -146,6 +147,8 @@ export function PlanningTimelineView({
 }: PlanningTimelineViewProps) {
   const safeAsOf = /^\d{4}-\d{2}-\d{2}$/.test(asOfYmd) ? asOfYmd : "2026-12-10";
   const activeMonth = safeAsOf.slice(0, 7);
+  // Completing the last task can move its whole checklist to a different bucket.
+  const clickedChecks = useMemo(() => new Set<string>(), [dataset]);
 
   const [layoutMode, setLayoutModeState] = useState<TimelineLayoutMode>(readStoredLayout);
   const [statusFilter, setStatusFilter] = useState<TimelineStatusFilter>("all");
@@ -215,6 +218,11 @@ export function PlanningTimelineView({
     subsState.loading,
   ]);
 
+  // TimelineNode.progressPct is rounded for display and can reach 100 before the goal does.
+  const achievedGoalIds = useMemo(
+    () => new Set(goals.filter((g) => g.progress.pct >= 1).map((g) => g.goal_id)),
+    [goals],
+  );
   const allNodes = useMemo(
     () =>
       buildTimelineNodes({
@@ -913,12 +921,14 @@ export function PlanningTimelineView({
                     const isUrgentNode =
                       bucket.id === "overdue" || node.date === safeAsOf;
                     const subjectKind = node.module as TaskSubjectKind;
+                    const achieved = node.module === "goal" && achievedGoalIds.has(node.subjectId);
 
                     const checklistProps = {
                       subjectKind,
                       subjectId: node.subjectId,
                       subjectLabel: node.title,
                       tasks: node.tasks,
+                      clickedChecks,
                       asOfYmd: safeAsOf,
                       onCreateTask: tasksCtrl.createTask,
                       onUpdateTask: tasksCtrl.updateTask,
@@ -943,7 +953,7 @@ export function PlanningTimelineView({
                           className="relative grid grid-cols-1 gap-3 pl-10 md:grid-cols-[minmax(0,1fr)_68px_minmax(0,1fr)] md:items-start md:gap-4 md:pl-0"
                         >
                           <div className="min-w-0 md:col-start-1">
-                            <MilestoneCard node={node} asOfYmd={safeAsOf} />
+                            <MilestoneCard node={node} asOfYmd={safeAsOf} achieved={achieved} />
                           </div>
 
                           <SpineNode
@@ -981,6 +991,7 @@ export function PlanningTimelineView({
                           <MilestoneCard
                             node={node}
                             asOfYmd={safeAsOf}
+                            achieved={achieved}
                             embeddedChecklist={
                               <div className="mt-3 border-t border-border/70 pt-3">
                                 <GoogleTaskChecklist {...checklistProps} compact />
@@ -1088,10 +1099,12 @@ function SpineNode({
 function MilestoneCard({
   node,
   asOfYmd,
+  achieved,
   embeddedChecklist,
 }: {
   node: TimelineNode;
   asOfYmd: string;
+  achieved: boolean;
   embeddedChecklist?: React.ReactNode;
 }) {
   const safePrimary =
@@ -1113,10 +1126,11 @@ function MilestoneCard({
     <article
       data-timeline-card={node.nodeId}
       data-timeline-module={node.module}
-      className="min-w-0 rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/35"
+      className="relative min-w-0 rounded-xl border border-border bg-card p-4 transition-colors hover:border-primary/35"
     >
       {/* Header Row */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5">
+      {achieved && <RubberStamp label="已达成" size={40} className="pointer-events-none absolute! top-3 right-4" />}
+      <div className={cn("flex flex-wrap items-center justify-between gap-2 border-b border-border/70 pb-2.5", achieved && "min-h-10 pr-12")}>
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
           <span className="inline-flex items-center gap-1 rounded-full border border-border bg-background px-2 py-0.5 text-[11px] font-medium text-foreground">
             <ModuleIcon module={node.module} />
