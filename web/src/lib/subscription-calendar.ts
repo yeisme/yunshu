@@ -1,4 +1,5 @@
-import type { Subscription } from "@/lib/derive/subscriptions";
+import { forecastMinor, knownCycle } from "./derive/subscription-deck";
+import type { ForecastKind, Subscription } from "@/lib/derive/subscriptions";
 
 export interface CalendarRenewalEvent {
   subscription_id: string;
@@ -6,7 +7,10 @@ export interface CalendarRenewalEvent {
   plan_name: string | null;
   billing_period: Subscription["billing_period"];
   amount_minor: number | null;
-  kind: "renewal" | "trial_convert" | "after_cancel" | "observed";
+  key: string;
+  currency: string;
+  status: "confirmed" | "pending" | "forecast";
+  kind: ForecastKind | "observed";
   lifecycle_status: Subscription["lifecycle_status"];
 }
 
@@ -15,7 +19,9 @@ export interface SubscriptionCalendarCell {
   dayOfMonth: number;
   inMonth: boolean;
   events: CalendarRenewalEvent[];
-  totalMinor: number;
+  /** Available only when all amounts share a currency and charge status. */
+  totalMinor: number | null;
+  amounts: CalendarAmount[];
 }
 
 export interface SubscriptionMonthGrid {
@@ -25,7 +31,28 @@ export interface SubscriptionMonthGrid {
   cells: SubscriptionCalendarCell[];
   eventCount: number;
   renewalDaysCount: number;
-  totalMinor: number;
+  /** Available only when all amounts share a currency and charge status. */
+  totalMinor: number | null;
+  amounts: CalendarAmount[];
+}
+
+export interface CalendarAmount {
+  currency: string;
+  status: CalendarRenewalEvent["status"];
+  minor: number;
+}
+function amountsFor(events: CalendarRenewalEvent[]) {
+  const groups = new Map<string, CalendarAmount>();
+  for (const e of events) {
+    if (e.amount_minor == null || !Number.isSafeInteger(e.amount_minor)) continue;
+    const key = e.currency + ":" + e.status;
+    const group = groups.get(key) ?? { currency: e.currency, status: e.status, minor: 0 };
+    group.minor += e.amount_minor;
+    groups.set(key, group);
+  }
+  const amounts = [...groups.values()];
+  const totalMinor = events.length === 0 ? 0 : amounts.length === 1 && events.every(e => e.amount_minor != null) ? amounts[0]!.minor : null;
+  return { amounts, totalMinor };
 }
 
 function pad2(n: number): string {
@@ -127,50 +154,35 @@ export function buildSubscriptionMonthGrid(
   subs: readonly Subscription[],
   year: number,
   month: number,
+  asOf?: string,
 ): SubscriptionMonthGrid {
   const eventsByDate = new Map<string, CalendarRenewalEvent[]>();
 
   for (const sub of subs) {
     const seenDates = new Set<string>();
-    const amountMinor = sub.next_amount_minor ?? sub.price_minor ?? null;
-
-    for (const c of sub.charges) {
-      const parsed = parseYmd(c.date);
-      if (parsed && parsed.y === year && parsed.m === month) {
-        seenDates.add(c.date);
-        const list = eventsByDate.get(c.date) ?? [];
-        list.push({
-          subscription_id: sub.subscription_id,
-          merchant_name: sub.merchant_name,
-          plan_name: sub.plan_name,
-          billing_period: sub.billing_period,
-          amount_minor: c.amount_minor,
-          kind: c.after_cancel ? "after_cancel" : "observed",
-          lifecycle_status: sub.lifecycle_status,
-        });
-        eventsByDate.set(c.date, list);
-      }
+    const base = { subscription_id: sub.subscription_id, merchant_name: sub.merchant_name, plan_name: sub.plan_name,
+      billing_period: sub.billing_period, currency: sub.currency, lifecycle_status: sub.lifecycle_status };
+    function add(date: string, event: CalendarRenewalEvent) {
+      const list = eventsByDate.get(date) ?? [];
+      list.push(event);
+      eventsByDate.set(date, list);
+      seenDates.add(date);
     }
-
-    for (const ymd of projectedDatesInMonth(sub, year, month)) {
-      if (seenDates.has(ymd)) continue;
-      seenDates.add(ymd);
-      const list = eventsByDate.get(ymd) ?? [];
-      list.push({
-        subscription_id: sub.subscription_id,
-        merchant_name: sub.merchant_name,
-        plan_name: sub.plan_name,
-        billing_period: sub.billing_period,
-        amount_minor: amountMinor,
-        kind:
-          sub.lifecycle_status === "cancelled_pending_end"
-            ? "after_cancel"
-            : sub.lifecycle_status === "trial"
-              ? "trial_convert"
-              : "renewal",
-        lifecycle_status: sub.lifecycle_status,
-      });
-      eventsByDate.set(ymd, list);
+    const inMonth = (date: string) => date.slice(0, 7) === year + "-" + pad2(month);
+    for (const c of sub.charges) {
+      if (!inMonth(c.date) || (asOf && c.date > asOf)) continue;
+      add(c.date, { ...base, key: c.entry_id, status: c.status, amount_minor: c.amount_minor, kind: c.after_cancel ? "after_cancel" : "observed" });
+    }
+    if (!knownCycle(sub)) continue;
+    for (const f of sub.forecasts) {
+      if (!inMonth(f.date) || (asOf && f.date <= asOf) || seenDates.has(f.date)) continue;
+      add(f.date, { ...base, key: sub.subscription_id + ":" + f.date, status: "forecast", amount_minor: forecastMinor(f), kind: f.kind });
+    }
+    for (const date of projectedDatesInMonth(sub, year, month)) {
+      if ((asOf && (date <= asOf || (sub.next_renewal_at && date < sub.next_renewal_at))) || seenDates.has(date)) continue;
+      add(date, { ...base, key: sub.subscription_id + ":" + date, status: "forecast",
+        amount_minor: sub.variable ? null : sub.next_amount_minor,
+        kind: sub.lifecycle_status === "trial" ? "trial_convert" : sub.renewal === "manual" ? "manual" : "renewal" });
     }
   }
 
@@ -180,7 +192,6 @@ export function buildSubscriptionMonthGrid(
   const totalCells = firstDow + totalDays > 35 ? 42 : 35;
 
   const cells: SubscriptionCalendarCell[] = [];
-  let totalMinor = 0;
   let eventCount = 0;
   let renewalDaysCount = 0;
 
@@ -190,18 +201,16 @@ export function buildSubscriptionMonthGrid(
     const ymd = formatYmd(d.y, d.m, d.d);
     const inMonth = d.y === year && d.m === month;
     const events = inMonth ? (eventsByDate.get(ymd) ?? []) : [];
-    const dayMinor = events.reduce((s, e) => s + (e.amount_minor ?? 0), 0);
     if (inMonth && events.length > 0) {
       renewalDaysCount += 1;
       eventCount += events.length;
-      totalMinor += dayMinor;
     }
     cells.push({
       date: ymd,
       dayOfMonth: d.d,
       inMonth,
       events,
-      totalMinor: dayMinor,
+      ...amountsFor(events),
     });
   }
 
@@ -212,6 +221,6 @@ export function buildSubscriptionMonthGrid(
     cells,
     eventCount,
     renewalDaysCount,
-    totalMinor,
+    ...amountsFor(cells.flatMap(c => c.events)),
   };
 }
