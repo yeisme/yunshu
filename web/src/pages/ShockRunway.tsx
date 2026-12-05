@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from "react";
 import {
   CalendarClock,
   Check,
@@ -18,6 +18,8 @@ import {
 import { PlannerEnvelope, type Cuttable, type EnvelopeShockResult, type ShockInput } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
+import { magneticPull } from "@/lib/motion/physics";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
@@ -30,6 +32,7 @@ import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
+import { AnimatedNumber } from "@/components/yunshu/motion/MotionPrimitives";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { Section } from "@/components/yunshu/Section";
 import { buildShockTrajectory, ShockRunwayChart, type ShockBaselineSnapshot } from "@/components/yunshu/charts/ShockRunwayChart";
@@ -42,9 +45,65 @@ const ZERO_INPUT: ShockInput = {
 };
 
 const MAX_ONE_OFF_YUAN = 200000;
+const SEVERE_ONE_OFF_YUAN = 50000;
+const SEVERE_FIXED_COST_PCT = 15;
 
-/** 手机（< md）滑杆：根容器 40px 高（整条都能按住拖），拇指 24px；桌面沿用 16px 拇指 */
-const SLIDER_TOUCH = "max-md:h-10 max-md:[&_[data-slot=slider-thumb]]:size-6";
+function ShockRuler({ id, label, testId, value, max, step, presets, onChange }: {
+  id: string;
+  label: string;
+  testId?: string;
+  value: number;
+  max: number;
+  step: number;
+  presets: readonly number[];
+  onChange?: (value: number) => void;
+}) {
+  const wrapper = useRef<HTMLDivElement>(null);
+  const tickTimer = useRef<number | undefined>(undefined);
+  const keyboard = useRef(false);
+  useEffect(() => () => window.clearTimeout(tickTimer.current), []);
+
+  function change([raw]: number[]) {
+    if (raw == null) return;
+    // Sample drags at tenths of a step so the pull widens a preset's landing zone.
+    // Radix keyboard increments still represent whole scenario steps (Page keys use ten).
+    let input = raw;
+    if (keyboard.current && raw > 0 && raw < max) {
+      const round = raw > value ? Math.ceil : Math.floor;
+      input = value % step === 0 ? value + (raw - value) * 10 : round(value / step) * step;
+    }
+    const pull = magneticPull(input, presets, step * 1.25);
+    const position = keyboard.current ? input : pull.pos;
+    const next = Math.max(0, Math.min(max, Math.round(position / step) * step));
+    if (next === value) return;
+    const el = wrapper.current;
+    if (next === pull.detent && el && readMotionMode() !== "reduced") {
+      window.clearTimeout(tickTimer.current);
+      delete el.dataset.tick;
+      void el.offsetWidth;
+      el.dataset.tick = "true";
+      tickTimer.current = window.setTimeout(() => { delete el.dataset.tick; }, 90);
+    }
+    onChange?.(next);
+  }
+
+  return (
+    <div ref={wrapper} className="ys-ruler-slider" style={{ "--ticks": 24 } as CSSProperties} data-testid={testId}>
+      <Slider
+        id={id}
+        aria-label={label}
+        value={[value]}
+        min={0}
+        max={max}
+        step={step / 10}
+        onPointerDownCapture={() => { keyboard.current = false; }}
+        onKeyDownCapture={() => { keyboard.current = true; }}
+        onValueChange={change}
+        className="h-10"
+      />
+    </div>
+  );
+}
 
 /**
  * 手机上预设分段控件：三段等分整宽，文字允许折成两行（「断收 6 月 + 5 万冲击」≈ 112px，三等分后一段只有 ~115px），
@@ -236,8 +295,8 @@ export default function ShockRunwayPage() {
       setFixedCostPct(0);
     } else {
       setIncomeStopMonths(6);
-      setOneOffYuan(50000);
-      setFixedCostPct(15);
+      setOneOffYuan(SEVERE_ONE_OFF_YUAN);
+      setFixedCostPct(SEVERE_FIXED_COST_PCT);
     }
   };
 
@@ -513,7 +572,7 @@ export function ShockRunwayView({
       ? "zero"
       : incomeStopMonths === 6 && oneOffYuan === 0 && fixedCostPct === 0
         ? "stop6"
-        : incomeStopMonths === 6 && oneOffYuan === 50000 && fixedCostPct === 15
+        : incomeStopMonths === 6 && oneOffYuan === SEVERE_ONE_OFF_YUAN && fixedCostPct === SEVERE_FIXED_COST_PCT
           ? "severe"
           : "";
 
@@ -646,7 +705,11 @@ export function ShockRunwayView({
             className="border-b sm:border-r xl:border-b-0 max-sm:border-r"
             label="资金可撑月数"
             icon={<Clock className="size-4" strokeWidth={1.75} aria-hidden />}
-            value={<span className="max-sm:text-xl">{res.runway_months != null ? res.runway_months.toFixed(1) : "未耗尽"}</span>}
+            value={
+              <span className="max-sm:text-xl">
+                <AnimatedNumber value={res.runway_months} format={n => n.toFixed(1)} nullText="未耗尽" />
+              </span>
+            }
             unit={res.runway_months != null ? "个月" : undefined}
             badge={
               <span
@@ -766,15 +829,15 @@ export function ShockRunwayView({
                 {incomeStopMonths} 个月
               </span>
             </div>
-            <Slider
+            <ShockRuler
               id="slider-income-stop"
-              value={[incomeStopMonths]}
-              min={0}
+              testId="shock-ruler-income"
+              value={incomeStopMonths}
               max={12}
               step={1}
-              onValueChange={(v) => onChangeIncomeStopMonths?.(v[0] ?? 0)}
-              aria-label="收入中断月数（0 到 12 个月）"
-              className={SLIDER_TOUCH}
+              presets={[0, 3, 6, 12]}
+              onChange={onChangeIncomeStopMonths}
+              label="收入中断月数（0 到 12 个月）"
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>0 月（无中断）</span>
@@ -793,15 +856,15 @@ export function ShockRunwayView({
                 {money(Math.round(oneOffYuan * 100), "CNY", { whole: true })}
               </span>
             </div>
-            <Slider
+            <ShockRuler
               id="slider-one-off"
-              value={[oneOffYuan]}
-              min={0}
+              testId="shock-ruler-one-off"
+              value={oneOffYuan}
               max={MAX_ONE_OFF_YUAN}
               step={5000}
-              onValueChange={(v) => onChangeOneOffYuan?.(v[0] ?? 0)}
-              aria-label="一次性支出（0 到 200,000 元）"
-              className={SLIDER_TOUCH}
+              presets={[0, SEVERE_ONE_OFF_YUAN]}
+              onChange={onChangeOneOffYuan}
+              label="一次性支出（0 到 200,000 元）"
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>¥0</span>
@@ -820,15 +883,14 @@ export function ShockRunwayView({
                 +{fixedCostPct}%
               </span>
             </div>
-            <Slider
+            <ShockRuler
               id="slider-fixed-pct"
-              value={[fixedCostPct]}
-              min={0}
+              value={fixedCostPct}
               max={50}
               step={1}
-              onValueChange={(v) => onChangeFixedCostPct?.(v[0] ?? 0)}
-              aria-label="固定成本上涨百分比（0 到 50%）"
-              className={SLIDER_TOUCH}
+              presets={[0, SEVERE_FIXED_COST_PCT]}
+              onChange={onChangeFixedCostPct}
+              label="固定成本上涨百分比（0 到 50%）"
             />
             <div className="num flex justify-between text-[11px] text-muted-foreground">
               <span>0%</span>

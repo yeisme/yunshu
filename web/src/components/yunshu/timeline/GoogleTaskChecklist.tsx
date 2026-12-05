@@ -29,12 +29,26 @@ import {
   type TaskSubjectKind,
 } from "@/lib/timeline-tasks";
 import { cn } from "@/lib/utils";
+import { makeSubtaskUndoKey, makeTaskUndoKey } from "./TimelineTaskUndoToast";
+
+// Completed tasks move to a different list. Keep a click armed across that remount.
+export function checklistCheckProps(clicked: Set<string>, key: string, toggle: () => void) {
+  return {
+    "data-check-pop": clicked.has(key) ? "armed" : undefined,
+    onClick: ({ currentTarget }: { currentTarget: Pick<HTMLButtonElement, "dataset"> }) => {
+      clicked.add(key);
+      currentTarget.dataset.checkPop = "armed";
+      toggle();
+    },
+  };
+}
 
 export interface GoogleTaskChecklistProps {
   subjectKind: TaskSubjectKind;
   subjectId: string;
   subjectLabel: string;
   tasks: readonly PlanningTask[];
+  clickedChecks?: Set<string>;
   asOfYmd: string;
   onCreateTask: (req: PlanningTaskCreateRequest) => Promise<unknown> | void;
   onUpdateTask: (taskId: string, req: PlanningTaskUpdateRequest) => Promise<unknown> | void;
@@ -91,6 +105,7 @@ export function GoogleTaskChecklist({
   subjectId,
   subjectLabel,
   tasks,
+  clickedChecks: sharedClickedChecks,
   asOfYmd,
   onCreateTask,
   onUpdateTask,
@@ -117,6 +132,8 @@ export function GoogleTaskChecklist({
   const [notesDrafts, setNotesDrafts] = useState<Record<string, string>>({});
   const [titleDrafts, setTitleDrafts] = useState<Record<string, string>>({});
   const cancelledTitleRef = useRef<Record<string, boolean>>({});
+  const localClickedChecks = useRef(new Set<string>());
+  const clickedChecks = sharedClickedChecks ?? localClickedChecks.current;
 
   const activeTasks = tasks.filter((t) => t.status !== "archived");
   const openTasks = sortOpenTasks(activeTasks, asOfYmd);
@@ -361,7 +378,7 @@ export function GoogleTaskChecklist({
                     aria-checked={task.done}
                     aria-label={`标记完成：${task.title}`}
                     data-task-checkbox={task.task_id}
-                    onClick={() => void handleCompleteTask(task)}
+                    {...checklistCheckProps(clickedChecks, makeTaskUndoKey(task.task_id), () => void handleCompleteTask(task))}
                     className="group/check relative grid size-4 shrink-0 place-items-center rounded-full border border-border bg-card transition-colors after:absolute after:-inset-1 max-md:after:-inset-2 after:content-[''] hover:border-primary focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     <Check
@@ -564,7 +581,7 @@ export function GoogleTaskChecklist({
                                 aria-checked={sub.done}
                                 aria-label={`${sub.done ? "取消完成子步骤" : "完成子步骤"}：${sub.title}`}
                                 data-subtask-checkbox={`${task.task_id}:${sub.subtask_id}`}
-                                onClick={() => void handleToggleSubtaskItem(task, sub)}
+                                {...checklistCheckProps(clickedChecks, makeSubtaskUndoKey(task.task_id, sub.subtask_id), () => void handleToggleSubtaskItem(task, sub))}
                                 className={cn(
                                   "relative grid size-4 shrink-0 place-items-center rounded-full border transition-colors after:absolute after:-inset-1 max-md:after:-inset-2 after:content-[''] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                                   sub.done
@@ -681,7 +698,7 @@ export function GoogleTaskChecklist({
                     role="checkbox"
                     aria-checked={true}
                     aria-label={`恢复为未完成：${task.title}`}
-                    onClick={() => void handleReopenTask(task)}
+                    {...checklistCheckProps(clickedChecks, makeTaskUndoKey(task.task_id), () => void handleReopenTask(task))}
                     className="relative grid size-4 shrink-0 place-items-center rounded-full border border-positive bg-positive text-on-accent after:absolute after:-inset-1 max-md:after:-inset-2 after:content-[''] focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
                   >
                     <Check aria-hidden="true" className="size-2.5" strokeWidth={2.5} />

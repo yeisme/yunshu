@@ -49,6 +49,7 @@ import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
+import { AnimatedAmount, RubberStamp, TicketSplitBar } from "@/components/yunshu/motion/MotionPrimitives";
 import { PaybackProgressBar, VentureDetailSheet } from "@/components/yunshu/VentureDetailSheet";
 import { VentureLinkDialog, type CrossVentureLinkRef } from "@/components/yunshu/VentureLinkDialog";
 import {
@@ -66,6 +67,7 @@ import { cn } from "@/lib/utils";
 import {
   deriveAllVenturesOverview,
   deriveDemoVenturePortfolioAnalytics,
+  derivePaybackBarLayout,
   formatShareBp,
   invalidateRealVenturesCache,
   monthDateRange,
@@ -130,7 +132,7 @@ function adaptGoVenturePnl(
   const monthCost = monthPnl?.cost_minor ?? 0;
   const monthNet = monthPnl?.net_minor ?? (monthRev - monthCost);
   const paybackRatio = goPnl?.payback_bp != null ? goPnl.payback_bp / 10000 : cost > 0 ? rev / cost : null;
-  const paidBack = paybackRatio != null && paybackRatio >= 1;
+  const paidBack = cost > 0 && rev >= cost;
   const pnlItemMap = new Map((goPnl?.links ?? []).map((item) => [item.link_id, item]));
   const linkSource = rawLinks && rawLinks.length > 0 ? rawLinks : null;
   const links: VentureLink[] = linkSource
@@ -764,7 +766,7 @@ export default function VenturesPage() {
                 ) : (
                   <TrendingDown className="size-5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 )}
-                {money(portfolioAnalytics.grand_total_net_minor, "CNY", { sign: true })}
+                <AnimatedAmount minor={portfolioAnalytics.grand_total_net_minor} sign />
               </span>
               <span
                 className={cn(
@@ -922,7 +924,7 @@ export default function VenturesPage() {
                 <div className="-mr-px -mb-px grid md:grid-cols-2 xl:grid-cols-3">
                   {filteredSortedItems.map((pnl) => (
                     <VentureCard
-                      key={pnl.venture.venture_id}
+                      key={`${info?.dataset}:${pnl.venture.venture_id}`}
                       pnl={pnl}
                       onOpen={() => setSelectedId(pnl.venture.venture_id)}
                       onEdit={() => openEditDialog(pnl.venture)}
@@ -1137,6 +1139,15 @@ function VentureCard({
   onArchive: () => void;
 }) {
   const { venture } = pnl;
+  const payback = derivePaybackBarLayout(pnl);
+  const paidBack = pnl.paid_back && pnl.total_cost_minor > 0;
+  const [seenUnpaid, setSeenUnpaid] = useState(!paidBack);
+  useEffect(() => {
+    if (!paidBack) setSeenUnpaid(true);
+  }, [paidBack]);
+  const recoveredMinor = Math.min(pnl.total_cost_minor, Math.max(0, pnl.total_revenue_minor));
+  const remainingMinor = pnl.total_cost_minor - recoveredMinor;
+  const recoveryText = !paidBack && payback.pct >= 100 ? "接近 100%" : `${payback.pct}%`;
   const statusMeta = VENTURE_STATUS_META[venture.status];
   const isEnded = venture.status === "ended";
   const KindIcon = ICONS.venture[venture.kind] ?? Briefcase;
@@ -1300,20 +1311,58 @@ function VentureCard({
         </div>
 
         {/* 回本进度条 */}
-        <div className="w-full">
+        {payback.applicable ? (
+          <div className="flex w-full items-start gap-2" data-testid="payback-progress-bar">
+            <div className="min-w-0 flex-1">
+              <p className="mb-1.5 text-xs text-muted-foreground">
+                {paidBack ? "已回本" : "已回收"} · {recoveryText}
+              </p>
+              <TicketSplitBar
+                size="sm"
+                role="progressbar"
+                ariaLabel={`${venture.name}回本进度`}
+                progress={{
+                  now: recoveredMinor / pnl.total_cost_minor * 100,
+                  text: `${recoveryText}，${paidBack ? "已回本" : "待回本"}`,
+                }}
+                doneMinor={recoveredMinor}
+                restMinor={remainingMinor}
+                labels={{ done: "已回收", rest: "待回收" }}
+                tone={paidBack ? "positive" : "accent"}
+              />
+              {paidBack && payback.gapOrSurplusMinor > 0 && (
+                <p className="text-xs text-positive">超出 <AnimatedAmount minor={payback.gapOrSurplusMinor} /></p>
+              )}
+            </div>
+            {paidBack && (
+              <RubberStamp
+                label="已回本"
+                size={56}
+                decorative
+                animate={seenUnpaid}
+                className="pointer-events-none"
+                data-testid={`venture-payback-stamp-${venture.venture_id}`}
+              />
+            )}
+          </div>
+        ) : (
           <PaybackProgressBar pnl={pnl} ventureName={venture.name} compact />
-        </div>
+        )}
 
         {/* 本月收入 / 本月成本 */}
-        <div className="grid w-full grid-cols-2 gap-2 rounded-lg bg-muted p-3 text-xs">
-          <div className="flex flex-col gap-0.5">
+        <div
+          className="ys-ticket ys-ticket-horizontal grid w-full grid-cols-2 py-3 text-xs"
+          data-testid={`venture-flow-ticket-${venture.venture_id}`}
+        >
+          <span aria-hidden="true" className="ys-perf-v absolute inset-y-2 left-1/2" />
+          <div className="flex min-w-0 flex-col gap-0.5 px-3">
             <span className="flex items-center gap-1 text-muted-foreground">
               <ArrowUpRight className="size-3 text-positive" aria-hidden="true" />
               本月收入（{pnl.as_of_month.slice(5)}月）
             </span>
             <span className="num text-sm font-semibold text-positive">+{money(pnl.month_revenue_minor)}</span>
           </div>
-          <div className="flex flex-col gap-0.5 border-l border-border pl-3">
+          <div className="flex min-w-0 flex-col gap-0.5 px-3">
             <span className="flex items-center gap-1 text-muted-foreground">
               <ArrowDownRight className="size-3 text-negative" aria-hidden="true" />
               本月支出
