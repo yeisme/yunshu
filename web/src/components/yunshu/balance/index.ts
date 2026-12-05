@@ -1,3 +1,4 @@
+export { InteractiveCardWallet, WalletAmount } from "./InteractiveCardWallet";
 export { AssetFormDialog, type AssetFormDialogProps } from "./AssetFormDialog";
 export { LiabilityFormDialog, type LiabilityFormDialogProps } from "./LiabilityFormDialog";
 export {

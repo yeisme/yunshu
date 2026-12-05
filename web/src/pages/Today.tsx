@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowRightLeft, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
 import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
@@ -8,6 +8,7 @@ import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { FxSnapshotDialog } from "@/components/yunshu/FxSnapshotDialog";
 import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { AnimatedAmount, useExitGhosts } from "@/components/yunshu/motion";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { CashflowRunwayStrip } from "@/components/yunshu/CashflowRunwayStrip";
@@ -37,6 +38,7 @@ import {
   type EnvelopeLedgerTodayPayload,
   type LedgerTodayPayload,
   type ReviewPayload,
+  type WriteResult,
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
@@ -475,7 +477,7 @@ function Metric({
   className,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   note: string;
   icon: LucideIcon;
   state: TodayState;
@@ -596,9 +598,8 @@ function KpiStrip({
       <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0">
         <Metric
           primary
-          sensitive
           label="本月已确认支出"
-          value={mtdUnknown ? "—" : mtdDisplay.value}
+          value={readable ? <AnimatedAmount split="kpi" minor={data?.mtd.total_minor} currency={data?.mtd.currency} /> : "—"}
           note={mtdDisplay.note ?? "暂无已确认支出"}
           conclusion={readable && !mtdUnknown ? <PaceLine verdict={pace} /> : undefined}
           icon={Wallet}
@@ -986,19 +987,27 @@ function railDate(date: string, asOfDate: string): string {
 
 function PendingQueuePanel({
   pending,
+  statusFor,
   state,
   asOf,
   onSelect,
 }: {
   pending: ReviewPayload | null;
+  statusFor: (id: string) => string | undefined;
   state: TodayState;
   asOf?: string;
   onSelect: (row: EntryRow) => void;
 }) {
   const empty = pending == null || pending.cleared || pending.items.length === 0;
   const asOfDate = asOf?.slice(0, 10) ?? "";
+  const containerRef = useRef<HTMLElement>(null);
+  const ghosts = useExitGhosts({
+    containerRef,
+    ids: pending?.cleared ? [] : (pending?.items ?? []).map((row) => row.entry_id),
+    stampFor: (id) => statusFor(id) === "confirmed" ? "已确认" : null,
+  });
   return (
-    <section className="pt-3.5" data-testid="today-pending">
+    <section ref={containerRef} className="relative pt-3.5" data-testid="today-pending">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-baseline gap-2">
           <h2 className="text-base font-semibold">待处理队列</h2>
@@ -1042,8 +1051,9 @@ function PendingQueuePanel({
             <button
               type="button"
               key={item.entry_id}
+              data-ghost-key={item.entry_id}
               onClick={() => onSelect(item)}
-              className="today-entry-row flex min-h-11 w-full items-center gap-2.5 px-1.5 py-1.5 text-left"
+              className="today-entry-row ys-receipt flex min-h-11 w-full items-center gap-2.5 px-1.5 py-1.5 text-left"
             >
               <BrandIcon merchant={item.merchant_name} categoryId={item.category_id} size="sm" />
               <div className="min-w-0 flex-1">
@@ -1064,6 +1074,7 @@ function PendingQueuePanel({
           </div>
         </>
       )}
+      {ghosts}
     </section>
   );
 }
@@ -1143,16 +1154,27 @@ function RecentEntries({
 function TodayToolbar({
   asOf,
   timezone,
+  onOpenDay,
   onCreateEntry,
 }: {
   asOf?: string;
   timezone?: string;
+  onOpenDay: (date: string) => void;
   onCreateEntry: () => void;
 }) {
+  const date = asOf?.slice(0, 10);
   return (
     <PageToolbar
       lead={
-        <span className="num">
+        <span className="num flex items-center gap-3">
+          {date && (
+            <button type="button" className="ys-desk-cal shrink-0 text-center focus-visible:ring-2 focus-visible:ring-ring"
+              data-testid="today-desk-calendar" aria-label={`查看 ${date} 当日明细`} onClick={() => onOpenDay(date)}>
+              <span className="ys-desk-cal-band text-[11px] leading-4">{Number(date.slice(5, 7))}月</span>
+              <span className="self-center text-xl font-semibold leading-6">{Number(date.slice(8))}</span>
+              <span className="text-[11px] leading-4">周{"日一二三四五六"[new Date(date).getUTCDay()]}</span>
+            </button>
+          )}
           {asOf ? `截至 ${mmdd(asOf)} ${timeHM(asOf)} · ${timezone ?? "Asia/Shanghai"}` : "本地账本"}
         </span>
       }
@@ -1219,6 +1241,7 @@ export default function TodayPage() {
   const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
   const [settleTarget, setSettleTarget] = useState<EntryRow | null>(null);
   const [createFeedback, setCreateFeedback] = useState("");
+  const lastWrite = useRef<{ dataset?: string; result: WriteResult } | null>(null);
   const [detail, setDetail] = useState<{
     title: string;
     subtitle?: string;
@@ -1242,7 +1265,8 @@ export default function TodayPage() {
     budget.reload();
     setFxReloadTick((n) => n + 1);
   };
-  const handleEntryMutated = (_res: unknown, summary: string) => {
+  const handleEntryMutated = (result: WriteResult, summary: string) => {
+    lastWrite.current = { dataset: info?.dataset, result };
     setCreateFeedback(summary);
     reloadLedger();
   };
@@ -1293,6 +1317,17 @@ export default function TodayPage() {
     const newlyCreated = previewCreated.filter((r) => !seen.has(r.entry_id));
     return [...newlyCreated, ...updatedBase];
   }, [data?.recent_entries, allEntries, previewCreated]);
+  // The queue may reload before the ledger. The committed write also carries the resulting status and revision.
+  const receiptStatus = (id: string) => {
+    const write = lastWrite.current;
+    const candidates = [allEntries.find((row) => row.entry_id === id), data?.recent_entries.find((row) => row.entry_id === id),
+      write && write.dataset === info?.dataset && write.result.entry_id === id ? write.result : undefined];
+    let latest: Pick<EntryRow, "status" | "revision"> | undefined;
+    for (const row of candidates) {
+      if (row && (!latest || row.revision >= latest.revision)) latest = row;
+    }
+    return latest?.status;
+  };
   const mergedData = useMemo<LedgerTodayPayload | null>(() => {
     if (!data) return null;
     const pending = mergePendingQueue(data.pending, allEntries, previewCreated);
@@ -1426,7 +1461,7 @@ export default function TodayPage() {
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="today-live-region">
         {createFeedback}
       </div>
-      <TodayToolbar asOf={asOf} timezone={screen?.timezone} onCreateEntry={() => setCreateOpen(true)} />
+      <TodayToolbar asOf={asOf} timezone={screen?.timezone} onOpenDay={openDayDetail} onCreateEntry={() => setCreateOpen(true)} />
       {budget.error ? <div role="alert" className="flex items-center gap-2 text-xs text-muted-foreground">
         {formatUserError(budget.error, "读取本月预算").title}<Button variant="outline" size="xs" onClick={budget.reload}>重试</Button>
       </div> : month && !budget.loading && <BudgetProgressStrip report={budget.data} onConfigure={() => {
@@ -1526,7 +1561,7 @@ export default function TodayPage() {
         <aside id="today-todo" className="today-side !gap-0 min-w-0 scroll-mt-28 divide-y divide-border max-md:scroll-mt-24">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
           <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
-          <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} asOf={asOf} onSelect={openEntryDetail} />
+          <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} onSelect={openEntryDetail} />
         </aside>
       </div>
       <EntryFormDialog
