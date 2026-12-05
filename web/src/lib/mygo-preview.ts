@@ -2400,7 +2400,7 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     },
     "SyncHub.ParsePairingURI": ([raw]) => parsePreviewPairingURI(String(raw)),
     "SyncHub.TestConnection": ([url]): HubHealthProbe => ({
-      reachable: true, hub_url: String(url), version: "1.4.0", latency_ms: 4,
+      reachable: true, hub_url: String(url), version: "1.5.0", latency_ms: 4,
     }),
     "SyncHub.ScanLAN": ([req]) => scanPreviewLAN((req ?? {}) as ScanLANRequest),
     "SyncHub.CreatePairingCode": (): PairingCodeSession => {

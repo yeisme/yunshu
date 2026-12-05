@@ -136,7 +136,7 @@ describe("v1 browser preview through the generated bindings", () => {
     expect(payload).toEqual({ v: 1, hub_url: "http://127.0.0.1:8787", hub_name: "Yunshu LAN Hub" });
     expect(await SyncHub.parsePairingURI(uri)).toEqual(payload);
     expect(await SyncHub.testConnection(payload.hub_url)).toEqual({
-      reachable: true, hub_url: payload.hub_url, version: "1.4.0", latency_ms: 4,
+      reachable: true, hub_url: payload.hub_url, version: "1.5.0", latency_ms: 4,
     });
     for (const raw of ["https://example.com", "yunshu-sync://v1?data=!", "yunshu-sync://v1?data=e30"]) {
       await rejected(SyncHub.parsePairingURI(raw), "配对串");
