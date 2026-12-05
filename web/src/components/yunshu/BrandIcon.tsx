@@ -1,3 +1,4 @@
+import { merchantSwatchIndex } from "@/lib/brand-swatch";
 import type { SimpleIcon } from "simple-icons";
 import { brandContrastColor, brandSurfaceBg, recognizeBrand, type BrandMatch } from "@/lib/brands";
 import { DAILY_SCENE_TONE_STYLES, matchDailyScene } from "@/lib/daily-scene-icons";
@@ -50,13 +51,7 @@ export function extractMerchantInitial(merchant: string | null | undefined): str
 
 /** FNV-1a 32-bit 确定性 hash：同一商户名在所有渲染与主题下稳定映射到同一色板 token。 */
 export function hashMerchantSwatch(merchant: string): string {
-  const key = merchant.normalize("NFKC").trim().toLowerCase();
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < key.length; i++) {
-    hash ^= key.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return BRAND_SWATCH_TOKENS[(hash >>> 0) % BRAND_SWATCH_TOKENS.length]!;
+  return BRAND_SWATCH_TOKENS[merchantSwatchIndex(merchant)]!;
 }
 
 export interface BrandIconProps {

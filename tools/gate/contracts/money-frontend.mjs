@@ -2,7 +2,7 @@ import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { runInNewContext } from "node:vm";
 
-const componentAmounts = new Map([["MoneyCell", "minor"], ["DeltaBadge", "deltaMinor"]]);
+const componentAmounts = new Map([["MoneyCell", "minor"], ["DeltaBadge", "deltaMinor"], ["AnimatedAmount", "minor"]]);
 const nullable = new Set(["money", "moneyLabel", "formatChartMoneyAxis", "formatKpiAmount", ...componentAmounts.keys()]);
 const formatters = new Set([...nullable, "moneyCompact", "moneyAxis", "phoneCellAmount"]);
 const numeric = /^(?:0[xX][0-9a-fA-F_]+|0[bB][01_]+|0[oO][0-7_]+|(?:\d[\d_]*(?:\.[\d_]*)?|\.\d[\d_]*)(?:[eE][+-]?\d[\d_]*)?)n?$/;
