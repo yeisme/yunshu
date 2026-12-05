@@ -1,6 +1,7 @@
-import type { ReactNode } from "react";
-import { LayoutGrid, type LucideIcon } from "lucide-react";
+import { useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { LayoutGrid, Search, type LucideIcon } from "lucide-react";
 import { Drawer, DrawerContent, DrawerDescription, DrawerHeader, DrawerTitle } from "@/components/ui/drawer";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import { cn } from "@/lib/utils";
 
 export interface MobileNavItem<R extends string = string> {
@@ -26,15 +27,24 @@ function CountBubble({ count, className, testId }: { count: number; className?: 
   );
 }
 
-/**
- * 窄屏（< 768px）底部标签栏：拇指区 4 个常驻入口 + 「更多」。
- *
- * - 常驻：今日 / 账本 / 目标 / 订阅（高频：看今天、确认账目、盯目标、续费提醒）；其余 5 页收进「更多」抽屉。
- * - 每格整列可点（≥ 78×56px，远超 44pt 触控下限），当前页用强调色 + 加粗图标 + aria-current="page"。
- * - 当前页在「更多」里时，「更多」格同样高亮（data-active），让用户知道自己在哪一组。
- * - 再点一次当前页 = 回到页顶（iOS 惯例），由 onNavigate 处理。
- * - 底部留出 env(safe-area-inset-bottom)，全面屏 Home 指示条不压住标签。
- */
+function DockThumb({ index }: { index: number }) {
+  const thumb = useRef<HTMLSpanElement>(null);
+  const previous = useRef(index);
+  useLayoutEffect(() => {
+    if (thumb.current && previous.current !== index) {
+      if (readMotionMode() === "expressive") thumb.current.dataset.moving = "true";
+      else delete thumb.current.dataset.moving;
+    }
+    previous.current = index;
+  }, [index]);
+  return (
+    <span ref={thumb} className="ys-dock-thumb" aria-hidden="true">
+      <i key={index} />
+    </span>
+  );
+}
+
+/** 窄屏底部胶囊坞：四个常驻页与「更多」共用滑块，搜索独立打开。 */
 export function MobileTabBar<R extends string>({
   items,
   primary,
@@ -43,6 +53,7 @@ export function MobileTabBar<R extends string>({
   moreBadge = 0,
   onNavigate,
   onOpenMore,
+  onOpenSearch,
 }: {
   items: readonly MobileNavItem<R>[];
   primary: readonly R[];
@@ -52,62 +63,72 @@ export function MobileTabBar<R extends string>({
   moreBadge?: number;
   onNavigate: (route: R) => void;
   onOpenMore: () => void;
+  onOpenSearch: () => void;
 }) {
-  const inMore = !primary.includes(route);
+  const primaryIndex = primary.indexOf(route);
+  const inMore = primaryIndex < 0;
+  const activeIdx = inMore ? primary.length : primaryIndex;
   const currentLabel = items.find((i) => i.route === route)?.label ?? "";
   const moreBase = inMore ? `更多页面（当前：${currentLabel}）` : "更多页面";
   return (
     <nav
       data-testid="mobile-tabbar"
       aria-label="主导航（窄屏）"
-      className="mobile-tabbar fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 backdrop-blur md:hidden"
+      className="mobile-tabbar ys-dock md:hidden"
     >
-      <ul className="mx-auto grid max-w-xl grid-cols-5">
-        {primary.map((r) => {
-          const item = items.find((i) => i.route === r);
-          if (!item) return null;
-          const active = route === r;
-          const Icon = item.icon;
-          return (
-            <li key={r} className="min-w-0">
-              <button
-                type="button"
-                data-testid={`mobile-tab-${r}`}
-                aria-current={active ? "page" : undefined}
-                onClick={() => onNavigate(r)}
-                className={cn(
-                  "mobile-tab flex h-14 w-full min-w-0 flex-col items-center justify-center gap-1 text-[11px] leading-none font-medium transition-colors",
-                  active ? "text-primary" : "text-muted-foreground",
-                )}
-              >
-                <Icon className="size-[1.375rem] shrink-0" strokeWidth={active ? 2 : 1.6} aria-hidden="true" />
-                <span className="max-w-full truncate">{item.label}</span>
-              </button>
-            </li>
-          );
-        })}
-        <li className="min-w-0">
-          <button
-            type="button"
-            data-testid="mobile-tab-more"
-            data-active={inMore ? "true" : "false"}
-            aria-haspopup="dialog"
-            aria-expanded={moreOpen}
-            aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
-            onClick={onOpenMore}
-            className={cn(
-              "mobile-tab flex h-14 w-full min-w-0 flex-col items-center justify-center gap-1 text-[11px] leading-none font-medium transition-colors",
-              inMore || moreOpen ? "text-primary" : "text-muted-foreground",
-            )}
-          >
-            <span className="relative inline-flex">
-              <LayoutGrid className="size-[1.375rem] shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
-              {moreBadge > 0 && <CountBubble count={moreBadge} testId="mobile-tab-more-badge" className="-top-1.5 -right-2.5" />}
-            </span>
-            <span className="max-w-full truncate">更多</span>
-          </button>
-        </li>
-      </ul>
+      <div className="ys-dock-capsule ys-liquid-glass" style={{ "--active-idx": activeIdx } as CSSProperties}>
+        <DockThumb index={activeIdx} />
+        <ul>
+          {primary.map((r) => {
+            const item = items.find((i) => i.route === r);
+            if (!item) return null;
+            const active = route === r;
+            const Icon = item.icon;
+            return (
+              <li key={r} className="min-w-0">
+                <button
+                  type="button"
+                  data-testid={`mobile-tab-${r}`}
+                  aria-current={active ? "page" : undefined}
+                  onClick={() => onNavigate(r)}
+                  className="mobile-tab ys-dock-tab h-12 text-[11px] leading-none font-medium"
+                >
+                  <Icon className="size-5 shrink-0" strokeWidth={active ? 2 : 1.6} aria-hidden="true" />
+                  <span className="max-w-full truncate">{item.label}</span>
+                </button>
+              </li>
+            );
+          })}
+          <li className="min-w-0">
+            <button
+              type="button"
+              data-testid="mobile-tab-more"
+              data-active={inMore ? "true" : "false"}
+              aria-haspopup="dialog"
+              aria-expanded={moreOpen}
+              aria-label={moreBadge > 0 ? `${moreBase}，${moreBadge} 条同步冲突未读` : moreBase}
+              onClick={onOpenMore}
+              className="mobile-tab ys-dock-tab h-12 text-[11px] leading-none font-medium"
+            >
+              <span className="relative inline-flex">
+                <LayoutGrid className="size-5 shrink-0" strokeWidth={inMore ? 2 : 1.6} aria-hidden="true" />
+                {moreBadge > 0 && <CountBubble count={moreBadge} testId="mobile-tab-more-badge" className="-top-1.5 -right-2.5" />}
+              </span>
+              <span className="max-w-full truncate">更多</span>
+            </button>
+          </li>
+        </ul>
+      </div>
+      <button
+        type="button"
+        data-testid="mobile-search-orb"
+        aria-label="全局搜索（⌘K）"
+        aria-haspopup="dialog"
+        onClick={onOpenSearch}
+        className="ys-dock-orb ys-liquid-glass"
+      >
+        <Search className="size-5" strokeWidth={1.75} aria-hidden="true" />
+      </button>
     </nav>
   );
 }

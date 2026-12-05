@@ -1,4 +1,4 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
   Briefcase,
   Check,
@@ -22,6 +22,7 @@ import {
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { EVENT_OPEN_SYNC_PROXY, FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
@@ -32,10 +33,12 @@ import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
   DENSITY_OPTIONS,
+  MOTION_OPTIONS,
   THEME_OPTIONS,
   normalizeHexColor,
   useTheme,
@@ -155,7 +158,7 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
-/** 顶栏外观控制中心：统一承载深浅色、8 预设强调色 + 自定义 OKLCH 颜色、两档密度与 ⌘⇧L 快捷键说明。 */
+/** 顶栏外观控制中心，与设置页共用外观偏好。 */
 function AppearanceMenu({
   open: controlledOpen,
   onOpenChange,
@@ -173,6 +176,10 @@ function AppearanceMenu({
     setCustomAccentHex,
     density,
     setDensity,
+    motion,
+    setMotion,
+    paper,
+    setPaper,
     resetAppearance,
   } = useTheme();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -194,11 +201,12 @@ function AppearanceMenu({
       ? `自定义 ${customAccentHex}`
       : (ACCENT_PRESETS.find((p) => p.id === accent)?.label ?? "系统蓝");
   const densityLabel = DENSITY_OPTIONS.find((d) => d.value === density)?.label ?? "舒适";
-  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable";
+  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable" || motion !== "expressive" || paper !== "on";
 
   const themeValues = THEME_OPTIONS.map((o) => o.value);
   const accentValues = ACCENT_PRESETS.map((p) => p.id);
   const densityValues = DENSITY_OPTIONS.map((d) => d.value);
+  const motionValues = MOTION_OPTIONS.map((o) => o.value);
   const validDraftHex = normalizeHexColor(hexDraft);
   const previewHex = validDraftHex ?? customAccentHex;
 
@@ -242,7 +250,7 @@ function AppearanceMenu({
           collisionPadding={12}
           data-slot="appearance-popover"
           data-testid="appearance-popover"
-          className="z-50 w-72 rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md"
+          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md"
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
@@ -463,6 +471,43 @@ function AppearanceMenu({
                 })}
               </div>
             </div>
+            <div className="flex flex-col gap-1.5">
+              <span id="appearance-motion-label" className="text-xs font-medium text-muted-foreground">动效</span>
+              <div role="radiogroup" aria-labelledby="appearance-motion-label" className="grid grid-cols-3 gap-1.5">
+                {MOTION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={motion === opt.value}
+                    tabIndex={motion === opt.value ? 0 : -1}
+                    data-testid={`appearance-motion-${opt.value}`}
+                    onClick={() => setMotion(opt.value)}
+                    onKeyDown={(e) => handleRadioGroupKeyDown(e, motionValues, opt.value, setMotion)}
+                    className={cn(
+                      "min-h-9 rounded-lg border px-1 text-xs transition-colors",
+                      motion === opt.value
+                        ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="hidden text-xs text-muted-foreground motion-reduce:block">
+                系统已开启减弱动态，当前按「无动效」运行
+              </p>
+            </div>
+            <div className="flex min-h-9 items-center justify-between gap-2">
+              <label htmlFor="appearance-paper" className="text-xs font-medium">票根纸感</label>
+              <Switch
+                id="appearance-paper"
+                data-testid="appearance-paper-switch"
+                checked={paper === "on"}
+                onCheckedChange={(enabled) => setPaper(enabled ? "on" : "off")}
+              />
+            </div>
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
@@ -577,6 +622,42 @@ function MobilePrivacyDrawerButton() {
 
 export default function App() {
   const [route, go] = useRoute();
+  const sidebarIndicator = useRef<HTMLSpanElement>(null);
+  const previousRoute = useRef(route);
+
+  useLayoutEffect(() => {
+    const indicator = sidebarIndicator.current;
+    const nav = indicator?.parentElement;
+    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!indicator || !nav || !active) return;
+    const measure = () => {
+      const height = active.offsetHeight;
+      if (!height) {
+        indicator.hidden = true;
+        return;
+      }
+      nav.style.setProperty("--nav-y", `${active.offsetTop}px`);
+      nav.style.setProperty("--nav-h", `${height}px`);
+      indicator.hidden = false;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [route]);
+
+  useEffect(() => {
+    if (previousRoute.current === route) return;
+    previousRoute.current = route;
+    const main = document.getElementById("main");
+    if (!main?.animate || readMotionMode() === "reduced") return;
+    const animation = main.animate(
+      [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+      { duration: 180, easing: getComputedStyle(main).getPropertyValue("--ease-out-quart").trim() },
+    );
+    return () => animation.cancel();
+  }, [route]);
+
   const { info, setDataset } = useWorkspace();
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
@@ -892,7 +973,8 @@ export default function App() {
           <YunshuMark size="sm" />
           <span className="font-semibold">云枢</span>
         </div>
-        <nav className="flex flex-col gap-4" aria-label="主导航">
+        <nav className="relative flex flex-col gap-4" aria-label="主导航">
+          <span ref={sidebarIndicator} hidden className="ys-nav-indicator" data-testid="sidebar-nav-indicator" aria-hidden="true" />
           {groups.map((g) => (
             <div key={g} className="flex flex-col gap-0.5">
               <span className="px-2 pb-1 text-xs font-medium text-muted-foreground">{g}</span>
@@ -903,9 +985,8 @@ export default function App() {
                   onClick={() => go(n.route)}
                   aria-current={route === n.route ? "page" : undefined}
                   className={cn(
-                    "group/nav flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground",
-                    // Finder 式选中：一档更实的灰阶底 + 强调色图标；不用整块强调色填充，保持侧栏安静
-                    route === n.route && "bg-foreground/[0.07] font-medium text-foreground hover:bg-foreground/[0.07]",
+                    "group/nav relative flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors",
+                    route === n.route ? "font-medium text-foreground" : "hover:bg-foreground/[0.04] hover:text-foreground",
                   )}
                 >
                   <YunshuIcon
@@ -1046,6 +1127,7 @@ export default function App() {
         moreBadge={unreadConflicts}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
+        onOpenSearch={() => setSearchOpen(true)}
       />
       <MobileMoreDrawer
         open={moreOpen}
@@ -1124,7 +1206,7 @@ export default function App() {
           role="status"
           aria-live="polite"
           data-testid="chord-indicator"
-          className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-20"
+          className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-[calc(var(--mobile-tabbar-h)+0.75rem)]"
         >
           <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
             {pendingChord}
