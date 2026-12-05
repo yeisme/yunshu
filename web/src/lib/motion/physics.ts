@@ -1,0 +1,181 @@
+// 纯函数物理与几何：无 DOM、无 React，全部可在 bun:test 里直接断言。
+export interface SpringConfig {
+  readonly zeta: number;
+  readonly omega: number;
+}
+
+/** 与 style.css 的 linear() 曲线同参（附录 B）：settle ≈ ln(500)/(ζω) */
+export const SPRINGS = {
+  snap: { zeta: 0.72, omega: 18.8 }, // 460ms，过冲 3.8%：卡组 / 标尺落位、撕票
+  glide: { zeta: 0.82, omega: 19.9 }, // 380ms，过冲 1.1%：胶囊滑块、侧栏滑块、标尺吸附
+  pop: { zeta: 0.5, omega: 29.6 }, // 420ms，过冲 16.3%：勾选
+  lift: { zeta: 0.68, omega: 18.3 }, // 500ms，过冲 5.4%：卡包抽卡
+} as const satisfies Record<string, SpringConfig>;
+
+/** 半隐式欧拉单步；返回 [x, v]。 */
+export function stepSpring(x: number, v: number, target: number, cfg: SpringConfig, dt: number): [number, number] {
+  const a = -2 * cfg.zeta * cfg.omega * v - cfg.omega * cfg.omega * (x - target);
+  const nv = v + a * dt;
+  return [x + nv * dt, nv];
+}
+
+/** 推进一帧：固定 1/240s 子步，单帧最多推进 50ms（掉帧保护），30–120Hz 手感一致。 */
+export function advanceSpring(x: number, v: number, target: number, cfg: SpringConfig, frameDt: number): [number, number] {
+  let rest = Math.min(frameDt, 0.05);
+  let nx = x;
+  let nv = v;
+  while (rest > 1e-6) {
+    const h = Math.min(1 / 240, rest);
+    [nx, nv] = stepSpring(nx, nv, target, cfg, h);
+    rest -= h;
+  }
+  return [nx, nv];
+}
+
+export function isSpringAtRest(x: number, v: number, target: number, eps = 0.0015): boolean {
+  return Math.abs(x - target) < eps && Math.abs(v) < eps * 10;
+}
+
+/** iOS 橡皮筋：越界距离 → 视觉位移（与 dimension 同单位）。 */
+export function rubberBand(overshoot: number, dimension: number, c = 0.55): number {
+  const o = Math.abs(overshoot);
+  return Math.sign(overshoot) * (1 - 1 / ((o * c) / dimension + 1)) * dimension;
+}
+
+export function clampWithRubber(raw: number, min: number, max: number, dimension = 1): number {
+  if (raw < min) return min + rubberBand(raw - min, dimension);
+  if (raw > max) return max + rubberBand(raw - max, dimension);
+  return raw;
+}
+
+/** 惯性投射：松手位置 + 速度 × 时间常数（秒）。 */
+export function projectRelease(pos: number, velocity: number, tau = 0.18): number {
+  return pos + velocity * tau;
+}
+
+/** detents 必须升序。 */
+export function nearestDetent(value: number, detents: readonly number[]): number {
+  if (detents.length === 0) return value;
+  let lo = 0;
+  let hi = detents.length - 1;
+  while (lo < hi) {
+    const mid = (lo + hi) >> 1;
+    if (detents[mid]! < value) lo = mid + 1;
+    else hi = mid;
+  }
+  const right = detents[lo]!;
+  const left = detents[Math.max(0, lo - 1)]!;
+  return Math.abs(value - left) <= Math.abs(right - value) ? left : right;
+}
+
+/** 磁吸：半径内按距离线性增强的拉力；返回吸附后位置与当前所在停靠点。 */
+export function magneticPull(pos: number, detents: readonly number[], radius = 0.32, strength = 0.38): { pos: number; detent: number | null } {
+  if (detents.length === 0) return { pos, detent: null };
+  const d = nearestDetent(pos, detents);
+  const dist = Math.abs(pos - d);
+  if (dist >= radius) return { pos, detent: null };
+  return { pos: pos + (d - pos) * strength * (1 - dist / radius), detent: d };
+}
+
+/** 最近 windowMs 内样本的最小二乘斜率（单位 / 秒）；t 为 performance.now() 毫秒。 */
+export function estimateVelocity(samples: readonly { t: number; x: number }[], windowMs = 80): number {
+  const last = samples.at(-1);
+  if (!last) return 0;
+  const win = samples.filter((s) => last.t - s.t <= windowMs);
+  if (win.length < 2) return 0;
+  const mt = win.reduce((a, s) => a + s.t, 0) / win.length;
+  const mx = win.reduce((a, s) => a + s.x, 0) / win.length;
+  let num = 0;
+  let den = 0;
+  for (const s of win) {
+    num += (s.t - mt) * (s.x - mx);
+    den += (s.t - mt) ** 2;
+  }
+  return den === 0 ? 0 : (num / den) * 1000;
+}
+
+export interface FanGeometry {
+  readonly cardW: number;
+  readonly cardH: number;
+  readonly rotStep: number;
+  readonly txStep: number;
+  readonly tyQuad: number;
+  readonly scaleStep: number;
+  readonly originY: number;
+}
+export const FAN_MOBILE: FanGeometry = { cardW: 156, cardH: 224, rotStep: 7, txStep: 22, tyQuad: 5, scaleStep: 0.05, originY: 1.32 };
+export const FAN_DESKTOP: FanGeometry = { cardW: 184, cardH: 256, rotStep: 7.5, txStep: 40, tyQuad: 5, scaleStep: 0.045, originY: 1.32 };
+
+export interface FanPose {
+  tx: number;
+  ty: number;
+  rot: number;
+  scale: number;
+  opacity: number;
+  z: number;
+}
+
+export function fanPose(f: number, g: FanGeometry): FanPose {
+  const a = Math.abs(f);
+  const rot = (Math.max(-2, Math.min(2, f)) + (a > 2 ? Math.sign(f) * (a - 2) * 0.5 : 0)) * g.rotStep;
+  return {
+    tx: f * g.txStep,
+    ty: g.tyQuad * f * f,
+    rot,
+    scale: 1 - g.scaleStep * Math.min(a, 2.5),
+    opacity: Math.max(0, Math.min(1, 2.6 - a)),
+    z: 100 - Math.round(a * 10),
+  };
+}
+
+export function fanCssTransform(f: number, g: FanGeometry): string {
+  const p = fanPose(f, g);
+  return `translate3d(${p.tx.toFixed(2)}px, ${p.ty.toFixed(2)}px, 0) rotate(${p.rot.toFixed(3)}deg) scale(${p.scale.toFixed(4)})`;
+}
+
+/** f 处卡片轴对齐包围盒相对卡片中心的最大横向伸展（px）。附录 C：mobile 176.5 / desktop 240.5。 */
+export function fanReach(g: FanGeometry, f = 2): number {
+  const p = fanPose(f, g);
+  const th = (p.rot * Math.PI) / 180;
+  const ox = g.cardW / 2;
+  const oy = g.cardH * g.originY;
+  let reach = 0;
+  for (const [x, y] of [[0, 0], [g.cardW, 0], [0, g.cardH], [g.cardW, g.cardH]] as const) {
+    const dx = (x - ox) * p.scale;
+    const dy = (y - oy) * p.scale;
+    const rx = dx * Math.cos(th) - dy * Math.sin(th) + ox + p.tx;
+    reach = Math.max(reach, Math.abs(rx - g.cardW / 2));
+  }
+  return reach;
+}
+
+export function computeFanScale(stageWidth: number, g: FanGeometry, air = 8): number {
+  return Math.max(0.6, Math.min(1, (stageWidth / 2 - air) / fanReach(g)));
+}
+
+/** 卡序 ↔ 天数分段线性映射；days 为每张卡的 dayOffset（非降序）。 */
+export function indexToDay(pos: number, days: readonly number[]): number {
+  if (days.length === 0) return 0;
+  const i = Math.max(0, Math.min(days.length - 1, Math.floor(pos)));
+  const j = Math.min(days.length - 1, i + 1);
+  return days[i]! + (days[j]! - days[i]!) * Math.max(0, Math.min(1, pos - i));
+}
+
+export function dayToIndex(day: number, days: readonly number[]): number {
+  if (days.length === 0) return 0;
+  if (day <= days[0]!) return 0;
+  for (let i = 0; i < days.length - 1; i++) {
+    const a = days[i]!;
+    const b = days[i + 1]!;
+    if (day <= b) return b === a ? i : i + (day - a) / (b - a);
+  }
+  return days.length - 1;
+}
+
+export const easeOutQuart = (t: number): number => 1 - (1 - t) ** 4;
+
+/** 整数分插值：每一帧都是安全整数（money-frontend 契约精神）。 */
+export function lerpMinor(from: number, to: number, t: number): number {
+  // Work from the nearer endpoint to preserve exact cents across large sign changes.
+  return Math.round(t <= 0.5 ? from + (to - from) * t : to + (from - to) * (1 - t));
+}

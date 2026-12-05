@@ -15,6 +15,15 @@ export type AccentPresetId = "blue" | "cyan" | "green" | "amber" | "purple" | "i
 export type AccentId = AccentPresetId | "custom";
 export type DensityChoice = "comfortable" | "compact";
 
+export type MotionChoice = "expressive" | "subtle" | "reduced";
+export type PaperChoice = "on" | "off";
+
+export const MOTION_OPTIONS: readonly { value: MotionChoice; label: string; hint: string }[] = [
+  { value: "expressive", label: "弹簧灵动", hint: "跟手弹簧与落印" },
+  { value: "subtle", label: "克制极简", hint: "无过冲、更短" },
+  { value: "reduced", label: "无动效", hint: "即时切换" },
+];
+
 export interface CustomAccentPalette {
   hex: string;
   dark: boolean;
@@ -59,6 +68,10 @@ export interface ThemeState {
   setCustomAccentHex: (hex: string) => void;
   density: DensityChoice;
   setDensity: (d: DensityChoice) => void;
+  motion: MotionChoice;
+  setMotion: (motion: MotionChoice) => void;
+  paper: PaperChoice;
+  setPaper: (paper: PaperChoice) => void;
   resetAppearance: () => void;
   toast: ThemeToastState | null;
   announcement: string;
@@ -105,6 +118,8 @@ export const CUSTOM_ACCENT_CSS_VARS = [
 const THEME_KEY = "yunshu.theme";
 const ACCENT_KEY = "yunshu.accent";
 const DENSITY_KEY = "yunshu.density";
+const MOTION_KEY = "yunshu.motion";
+const PAPER_KEY = "yunshu.paper";
 const TOAST_VISIBLE_MS = 2000;
 const TOAST_CLEAR_MS = 2200;
 
@@ -215,6 +230,14 @@ function parseDensity(raw: string | null): DensityChoice {
   return raw === "compact" ? "compact" : "comfortable";
 }
 
+function parseMotion(raw: string | null): MotionChoice {
+  return raw === "subtle" || raw === "reduced" ? raw : "expressive";
+}
+
+function parsePaper(raw: string | null): PaperChoice {
+  return raw === "off" ? "off" : "on";
+}
+
 function safeGet(key: string): string | null {
   try {
     return localStorage.getItem(key);
@@ -236,6 +259,8 @@ export function applyAppearanceDom(
   accent: AccentId,
   density: DensityChoice,
   customAccentHex: string = DEFAULT_CUSTOM_ACCENT_HEX,
+  motion: MotionChoice = "expressive",
+  paper: PaperChoice = "on",
 ): void {
   if (typeof document === "undefined" || !document.documentElement) return;
   const el = document.documentElement;
@@ -248,6 +273,8 @@ export function applyAppearanceDom(
   if (el.dataset) {
     el.dataset.accent = accent;
     el.dataset.density = density;
+    el.dataset.motion = motion;
+    el.dataset.paper = paper;
   }
   if (el.style && typeof el.style.setProperty === "function") {
     if (accent === "custom") {
@@ -295,7 +322,9 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   const [accent, setAccentState] = useState<AccentId>(() => parseAccent(safeGet(ACCENT_KEY)));
   const [customAccentHex, setCustomAccentHexState] = useState<string>(() => parseCustomAccentHex(safeGet(CUSTOM_ACCENT_HEX_KEY)));
   const [density, setDensityState] = useState<DensityChoice>(() => parseDensity(safeGet(DENSITY_KEY)));
-  const [systemDark, setSystemDark] = useState(() => media().matches);
+  const [motion, setMotionState] = useState(() => parseMotion(safeGet(MOTION_KEY)));
+  const [paper, setPaperState] = useState(() => parsePaper(safeGet(PAPER_KEY)));
+  const [systemDark, setSystemDark] = useState(() => typeof window !== "undefined" && media().matches);
   const [toast, setToast] = useState<ThemeToastState | null>(null);
   const [announcement, setAnnouncement] = useState("");
 
@@ -335,8 +364,8 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   }, []);
 
   // 监听系统深浅色与跨标签页同步
-  const appearanceRef = useRef({ choice, accent, density, customAccentHex });
-  appearanceRef.current = { choice, accent, density, customAccentHex };
+  const appearanceRef = useRef({ choice, accent, density, customAccentHex, motion, paper });
+  appearanceRef.current = { choice, accent, density, customAccentHex, motion, paper };
 
   useEffect(() => {
     const m = media();
@@ -346,15 +375,19 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         accent: curAccent,
         density: curDensity,
         customAccentHex: curHex,
+        motion: curMotion,
+        paper: curPaper,
       } = appearanceRef.current;
       if (curChoice === "system") {
-        applyAppearanceDom(m.matches ? "dark" : "light", curAccent, curDensity, curHex);
+        applyAppearanceDom(m.matches ? "dark" : "light", curAccent, curDensity, curHex, curMotion, curPaper);
       }
       setSystemDark(m.matches);
     };
     m.addEventListener("change", onMedia);
 
     const onStorage = (e: StorageEvent) => {
+      if (e.key === MOTION_KEY) setMotionState(parseMotion(e.newValue));
+      if (e.key === PAPER_KEY) setPaperState(parsePaper(e.newValue));
       if (e.key === THEME_KEY) setChoiceState(parseThemeChoice(e.newValue));
       if (e.key === ACCENT_KEY) setAccentState(parseAccent(e.newValue));
       if (e.key === CUSTOM_ACCENT_HEX_KEY) setCustomAccentHexState(parseCustomAccentHex(e.newValue));
@@ -370,14 +403,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
 
   // 同步写 DOM，保证 useChartTheme() 在同一次渲染周期内读到最新令牌
   useLayoutEffect(() => {
-    applyAppearanceDom(resolved, accent, density, customAccentHex);
-  }, [resolved, accent, density, customAccentHex]);
+    applyAppearanceDom(resolved, accent, density, customAccentHex, motion, paper);
+  }, [resolved, accent, density, customAccentHex, motion, paper]);
 
   const setChoice = useCallback(
     (c: ThemeChoice, opts?: { notify?: boolean }) => {
       const nextResolved: "light" | "dark" = c === "system" ? (media().matches ? "dark" : "light") : c;
       safeSet(THEME_KEY, c);
-      applyAppearanceDom(nextResolved, accent, density, customAccentHex);
+      applyAppearanceDom(nextResolved, accent, density, customAccentHex, motion, paper);
       setChoiceState(c);
       const msg = formatThemeMessage(c, nextResolved);
       if (opts?.notify) {
@@ -386,7 +419,7 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
         setAnnouncement(msg);
       }
     },
-    [accent, density, customAccentHex, showThemeToast],
+    [accent, density, customAccentHex, motion, paper, showThemeToast],
   );
 
   const cycleTheme = useCallback((): ThemeChoice => {
@@ -400,12 +433,12 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     (raw: AccentId | string) => {
       const a = parseAccent(raw);
       safeSet(ACCENT_KEY, a);
-      applyAppearanceDom(resolved, a, density, customAccentHex);
+      applyAppearanceDom(resolved, a, density, customAccentHex, motion, paper);
       setAccentState(a);
       const label = a === "custom" ? `自定义（${customAccentHex}）` : (ACCENT_PRESETS.find((p) => p.id === a)?.label ?? a);
       setAnnouncement(`已切换强调色为${label}`);
     },
-    [resolved, density, customAccentHex],
+    [resolved, density, customAccentHex, motion, paper],
   );
 
   const setCustomAccentHex = useCallback(
@@ -414,24 +447,36 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       if (!normalized) return;
       safeSet(CUSTOM_ACCENT_HEX_KEY, normalized);
       safeSet(ACCENT_KEY, "custom");
-      applyAppearanceDom(resolved, "custom", density, normalized);
+      applyAppearanceDom(resolved, "custom", density, normalized, motion, paper);
       setCustomAccentHexState(normalized);
       setAccentState("custom");
       setAnnouncement(`已应用自定义强调色 ${normalized}`);
     },
-    [resolved, density],
+    [resolved, density, motion, paper],
   );
 
   const setDensity = useCallback(
     (d: DensityChoice) => {
       safeSet(DENSITY_KEY, d);
-      applyAppearanceDom(resolved, accent, d, customAccentHex);
+      applyAppearanceDom(resolved, accent, d, customAccentHex, motion, paper);
       setDensityState(d);
       const label = DENSITY_OPTIONS.find((o) => o.value === d)?.label ?? d;
       setAnnouncement(`已切换界面密度为${label}`);
     },
-    [resolved, accent, customAccentHex],
+    [resolved, accent, customAccentHex, motion, paper],
   );
+
+  const setMotion = useCallback((next: MotionChoice) => {
+    safeSet(MOTION_KEY, next);
+    document.documentElement.dataset.motion = next;
+    setMotionState(next);
+  }, []);
+
+  const setPaper = useCallback((next: PaperChoice) => {
+    safeSet(PAPER_KEY, next);
+    document.documentElement.dataset.paper = next;
+    setPaperState(next);
+  }, []);
 
   const resetAppearance = useCallback(() => {
     const nextResolved: "light" | "dark" = media().matches ? "dark" : "light";
@@ -439,11 +484,15 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     safeSet(ACCENT_KEY, "blue");
     safeSet(CUSTOM_ACCENT_HEX_KEY, DEFAULT_CUSTOM_ACCENT_HEX);
     safeSet(DENSITY_KEY, "comfortable");
+    safeSet(MOTION_KEY, "expressive");
+    safeSet(PAPER_KEY, "on");
     applyAppearanceDom(nextResolved, "blue", "comfortable", DEFAULT_CUSTOM_ACCENT_HEX);
     setChoiceState("system");
     setAccentState("blue");
     setCustomAccentHexState(DEFAULT_CUSTOM_ACCENT_HEX);
     setDensityState("comfortable");
+    setMotionState("expressive");
+    setPaperState("on");
     setAnnouncement("已恢复默认外观设置");
   }, []);
 
@@ -473,6 +522,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setCustomAccentHex,
       density,
       setDensity,
+      motion,
+      setMotion,
+      paper,
+      setPaper,
       resetAppearance,
       toast,
       announcement,
@@ -488,6 +541,10 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
       setCustomAccentHex,
       density,
       setDensity,
+      motion,
+      setMotion,
+      paper,
+      setPaper,
       resetAppearance,
       toast,
       announcement,
