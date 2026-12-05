@@ -1,10 +1,10 @@
 import { Landmark } from "lucide-react";
 import {
   CARD_STYLE_OPTIONS,
+  useEnamelSurface,
   type AppearanceDraft,
   type CardStyleId,
 } from "@/lib/appearance-service";
-import { recognizeBrand } from "@/lib/brands";
 import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { cn } from "@/lib/utils";
@@ -23,15 +23,6 @@ export interface BankCardPreviewProps {
   className?: string;
 }
 
-const SURFACE_CLASS: Record<CardStyleId, string> = {
-  auto: "bg-foreground text-background",
-  obsidian: "bg-foreground text-background",
-  emerald: "bg-positive text-on-accent",
-  crimson: "bg-negative text-on-accent",
-  cobalt: "bg-info text-on-accent",
-  champagne: "bg-warning text-on-accent",
-};
-
 /**
  * 账户编辑弹窗内的实时银行卡/账户卡片预览与卡面风格切换器。
  * 严格使用设计系统不透明语义表面 token，零渐变、零硬编码 hex。
@@ -49,16 +40,8 @@ export function BankCardPreview({
   className,
 }: BankCardPreviewProps) {
   const query = institution.trim() ? `${institution.trim()} ${name.trim()}` : name.trim();
-  const brandMatch = recognizeBrand(query);
   const styleId = appearance.card_style || "auto";
-
-  // auto 风格且命中品牌时，用 color-mix 生成沉稳的品牌单色卡面
-  const autoBrandStyle =
-    styleId === "auto" && brandMatch.brand
-      ? {
-          backgroundColor: `color-mix(in oklab, #${brandMatch.brand.hex} 68%, var(--foreground))`,
-        }
-      : undefined;
+  const enamel = useEnamelSurface(styleId, query);
 
   const digits = last4.trim().replace(/\D/g, "").slice(0, 4);
   const maskedNumber = digits ? `••••  ••••  ••••  ${digits}` : "••••  ••••  ••••  ••••";
@@ -67,11 +50,8 @@ export function BankCardPreview({
     <div className={cn("flex flex-col gap-2", className)} data-testid="bank-card-preview">
       <div
         data-card-style={styleId}
-        style={autoBrandStyle}
-        className={cn(
-          "relative flex min-h-32 flex-col justify-between overflow-hidden rounded-xl border border-foreground/15 px-4 py-3.5 shadow-sm",
-          SURFACE_CLASS[styleId],
-        )}
+        {...enamel}
+        className="ys-enamel ys-sheen flex min-h-32 flex-col justify-between px-4 py-3.5"
       >
         {/* 顶部：发卡行/图标 + 名称 + 币种 */}
         <div className="flex items-start justify-between gap-2">
@@ -87,12 +67,12 @@ export function BankCardPreview({
               <span className="truncate text-sm font-semibold leading-5">
                 {name.trim() || "未命名账户"}
               </span>
-              <span className="truncate text-[11px] opacity-80">
+              <span className="ys-enamel-muted truncate text-xs">
                 {institution.trim() || accountTypeLabel(accountType)}
               </span>
             </div>
           </div>
-          <span className="num inline-flex h-5 shrink-0 items-center rounded-full bg-background/15 px-2 font-mono text-[11px] font-medium backdrop-blur-xs">
+          <span className="ys-enamel-chip num shrink-0 font-mono text-[11px] font-medium">
             {(currency || "CNY").toUpperCase()}
           </span>
         </div>
@@ -100,10 +80,10 @@ export function BankCardPreview({
         {/* 底部：卡号尾号 + 右下角单标/双标卡组织 */}
         <div className="mt-4 flex items-end justify-between gap-2">
           <div className="flex flex-col gap-0.5">
-            <span className="text-[11px] opacity-70">{accountTypeLabel(accountType)}</span>
+            <span className="ys-enamel-muted text-[11px]">{accountTypeLabel(accountType)}</span>
             <span
               data-testid="bank-card-preview-last4"
-              className="num font-mono text-xs tracking-wider opacity-95"
+              className="num font-mono text-xs tracking-wider"
             >
               {maskedNumber}
             </span>

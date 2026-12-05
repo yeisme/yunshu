@@ -1,4 +1,7 @@
-import { useCallback, useEffect, useState, useSyncExternalStore } from "react";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type PointerEvent } from "react";
+import { hexToOklch } from "@/lib/ambient";
+import { recognizeBrand } from "@/lib/brands";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import {
   Appearance,
   Attachments,
@@ -44,13 +47,56 @@ export const CARD_STYLE_OPTIONS: readonly {
   label: string;
   swatchClass: string;
 }[] = [
-  { id: "auto", label: "自动", swatchClass: "bg-primary" },
-  { id: "obsidian", label: "曜石黑", swatchClass: "bg-foreground" },
-  { id: "emerald", label: "松石绿", swatchClass: "bg-positive" },
-  { id: "crimson", label: "朱砂红", swatchClass: "bg-negative" },
-  { id: "cobalt", label: "钴蓝", swatchClass: "bg-info" },
-  { id: "champagne", label: "香槟金", swatchClass: "bg-warning" },
+  { id: "auto", label: "自动", swatchClass: "ys-swatch-auto" },
+  { id: "obsidian", label: "曜石黑", swatchClass: "ys-swatch-obsidian" },
+  { id: "emerald", label: "松石绿", swatchClass: "ys-swatch-emerald" },
+  { id: "crimson", label: "朱砂红", swatchClass: "ys-swatch-cinnabar" },
+  { id: "cobalt", label: "钴蓝", swatchClass: "ys-swatch-cobalt" },
+  { id: "champagne", label: "香槟金", swatchClass: "ys-swatch-champagne" },
 ] as const;
+
+/** Both the editor preview and the wallet use the same opaque finish and pointer highlight. */
+export function useEnamelSurface(cardStyle: CardStyleId, issuer: string) {
+  const brand = cardStyle === "auto" ? recognizeBrand(issuer).brand : null;
+  const tint = brand && hexToOklch(brand.hex);
+  const frame = useRef<number | null>(null);
+  const pointer = useRef({ x: 0, y: 0 });
+  const cancel = useCallback(() => {
+    if (frame.current !== null) cancelAnimationFrame(frame.current);
+    frame.current = null;
+  }, []);
+  useEffect(() => cancel, [cancel]);
+
+  function reset(event: PointerEvent<HTMLElement>) {
+    cancel();
+    delete event.currentTarget.dataset.tracking;
+    event.currentTarget.style.removeProperty("--sheen-x");
+    event.currentTarget.style.removeProperty("--sheen-y");
+  }
+
+  return {
+    "data-enamel": cardStyle === "auto" ? (tint ? "brand" : "obsidian") : cardStyle === "crimson" ? "cinnabar" : cardStyle,
+    style: tint ? { "--brand-h": tint.h, "--brand-c": Math.min(0.12, tint.c) } as CSSProperties : undefined,
+    onPointerMove(event: PointerEvent<HTMLElement>) {
+      if (event.pointerType === "touch" || readMotionMode() !== "expressive" ||
+          !window.matchMedia("(hover: hover) and (pointer: fine)").matches ||
+          window.matchMedia("(prefers-reduced-transparency: reduce)").matches) return reset(event);
+      pointer.current = { x: event.clientX, y: event.clientY };
+      if (frame.current !== null) return;
+      const el = event.currentTarget;
+      frame.current = requestAnimationFrame(() => {
+        frame.current = null;
+        const rect = el.getBoundingClientRect();
+        if (!rect.width || !rect.height) return;
+        el.dataset.tracking = "true";
+        el.style.setProperty("--sheen-x", 100 * (pointer.current.x - rect.left) / rect.width + "%");
+        el.style.setProperty("--sheen-y", 100 * (pointer.current.y - rect.top) / rect.height + "%");
+      });
+    },
+    onPointerLeave: reset,
+    onPointerCancel: reset,
+  };
+}
 
 export function normalizeIconMode(raw: string | null | undefined): AppearanceIconMode {
   switch (raw) {

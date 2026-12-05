@@ -1,6 +1,8 @@
 import { ChevronRight, Wallet } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { TicketSplitBar } from "@/components/yunshu/motion";
+import { ThemeProvider } from "@/lib/theme";
 import { isPreview } from "@/lib/mygo-preview";
 import { cn } from "@/lib/utils";
 import { Budgets, type BudgetProgress, type BudgetStatusReport } from "@/mygo";
@@ -41,7 +43,6 @@ export function BudgetUsage({
 }) {
   const pct = progress.usage_bp / 100;
   const bounded = Math.min(100, Math.max(0, pct));
-  const { bar } = budgetStatusStyle(progress.status);
   const hasCalendarPace =
     daysInMonth !== undefined &&
     daysInMonth > 0 &&
@@ -56,12 +57,23 @@ export function BudgetUsage({
     progress.spent_minor > 0 &&
     (pct > elapsedPct || progress.status === "exceeded");
 
+  const bar = (
+    <TicketSplitBar size="sm" role="progressbar"
+      ariaLabel={progress.category_name || "总预算使用率"}
+      progress={{ now: bounded, text: pct + "%" }}
+      doneMinor={progress.spent_minor} restMinor={Math.max(0, progress.remaining_minor)}
+      overMinor={Math.max(0, -progress.remaining_minor)} currency={progress.currency}
+      tone={progress.status === "exceeded" ? "negative" : progress.status === "warning" ? "warning" : "accent"}
+      labels={{ done: "已用", rest: "剩余" }}
+      marker={elapsedPct === null ? null : { at: elapsedPct / 100, label: "今", "data-testid": "budget-pace-marker" }}
+    />
+  );
+
   return (
     <div className="grid min-w-0 gap-1.5">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 text-xs text-muted-foreground">
         <span>
-          已用 <MoneyCell minor={progress.spent_minor} className="font-medium text-foreground" /> /{" "}
-          <MoneyCell minor={progress.limit_minor} />
+          本月限额 <MoneyCell minor={progress.limit_minor} currency={progress.currency} />
         </span>
         <span className="flex items-center gap-1.5">
           {elapsedPct !== null && (
@@ -82,26 +94,12 @@ export function BudgetUsage({
           <span className="num">{pct}%</span>
         </span>
       </div>
-      <div className="relative">
-        <div
-          role="progressbar"
-          aria-label={progress.category_name || "总预算使用率"}
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={bounded}
-          aria-valuetext={pct + "%"}
-          className="h-1.5 overflow-hidden rounded-full bg-muted"
-        >
-          <div className={cn("h-full rounded-full", bar)} style={{ width: bounded + "%" }} />
-        </div>
-        {elapsedPct !== null && (
-          <span
-            aria-hidden="true"
-            data-testid="budget-pace-marker"
-            className="pointer-events-none absolute -top-0.5 -bottom-0.5 w-0.5 rounded-full bg-foreground/70"
-            style={{ left: `calc(${elapsedPct}% - 1px)` }}
-          />
-        )}
+      <div>
+        {elapsedPct !== null && <div className="relative h-4" aria-hidden="true">
+          <span className="absolute -translate-x-1/2 text-[11px] leading-none text-(--seal-ink)" style={{ left: elapsedPct + "%" }}>今</span>
+        </div>}
+        {/* Standalone static reports have no app shell to provide the motion theme. */}
+        {typeof document === "undefined" ? <ThemeProvider>{bar}</ThemeProvider> : bar}
       </div>
     </div>
   );
@@ -127,7 +125,7 @@ export function BudgetProgressStrip({ report, onConfigure }: { report: BudgetSta
         </div>
       </header>
       {overall && <>
-        <span className="text-xs text-muted-foreground">剩余日均 <MoneyCell minor={overall.daily_remaining_minor} className="text-foreground" /></span>
+        <span className="text-xs text-muted-foreground">剩余日均 <MoneyCell minor={overall.daily_remaining_minor} currency={overall.currency} className="text-foreground" /></span>
         <BudgetUsage
           progress={overall}
           daysElapsed={report.days_elapsed}

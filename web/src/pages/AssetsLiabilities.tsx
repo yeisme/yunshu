@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import {
   BalanceSheet,
+  FX,
   type AssetValuation,
   type HealthMetrics,
   type Indicator,
@@ -25,6 +26,8 @@ import {
 } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { useEntityAppearances } from "@/lib/appearance-service";
+import { deriveWallet } from "@/lib/derive/wallet";
+import { useAccounts } from "@/components/yunshu/account/account-service";
 import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
 import { formatRate } from "@/lib/fx";
@@ -51,6 +54,8 @@ import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet
 import {
   ASSET_CLASS_LABEL,
   AssetFormDialog,
+  InteractiveCardWallet,
+  WalletAmount,
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
   LiabilityFormDialog,
@@ -90,7 +95,7 @@ function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`asset-row-${a.asset_id}`}>
+      <button type="button" onClick={onOpen} className={ROW_BTN}>
         <EntityAvatar
           entityType="asset"
           entityId={a.asset_id}
@@ -164,7 +169,7 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`liability-row-${l.liability_id}`}>
+      <button type="button" onClick={onOpen} className={ROW_BTN}>
         <EntityAvatar
           entityType="liability"
           entityId={l.liability_id}
@@ -220,6 +225,13 @@ export default function AssetsLiabilitiesPage() {
   const dataset = info?.dataset;
   const realMode = isRealBalanceDataset(dataset);
   const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+  const accounts = useAccounts(dataset, version);
+  const accountAppearances = useEntityAppearances("account", version);
+  const exposures = sheet.data?.currency_exposure;
+  const snapshots = useGo(() => exposures?.some((row) => row.fx_snapshot_id)
+    ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures]);
+  const wallet = useMemo(() => deriveWallet(accounts.items, sheet.data?.assets ?? [], sheet.data?.liabilities ?? [],
+    exposures, snapshots.data ?? []), [accounts.items, sheet.data, exposures, snapshots.data]);
   useEntityAppearances("asset", version);
   useEntityAppearances("liability", version);
   const isMobile = useIsMobile();
@@ -311,12 +323,12 @@ export default function AssetsLiabilitiesPage() {
           <dd className="num text-right font-medium">
             {asset.valuation_status === "unavailable"
               ? "缺少汇率快照，暂未折算"
-              : money(asset.market_value_minor)}
+              : <WalletAmount minor={asset.market_value_minor} />}
           </dd>
           {isForeign && asset.original_value_minor != null && (
             <>
               <dt className="text-muted-foreground">原币金额 ({asset.currency})</dt>
-              <dd className="num text-right font-medium">{money(asset.original_value_minor, asset.currency)}</dd>
+              <dd className="num text-right font-medium"><WalletAmount minor={asset.original_value_minor} currency={asset.currency} /></dd>
             </>
           )}
           {isForeign && asset.fx_rate_num && asset.fx_rate_den && (
@@ -328,13 +340,13 @@ export default function AssetsLiabilitiesPage() {
           {isForeign && asset.original_cost_minor != null && (
             <>
               <dt className="text-muted-foreground">原币投入成本 ({asset.currency})</dt>
-              <dd className="num text-right">{money(asset.original_cost_minor, asset.currency)}</dd>
+              <dd className="num text-right"><WalletAmount minor={asset.original_cost_minor} currency={asset.currency} /></dd>
             </>
           )}
           {asset.cost_minor != null && (
             <>
               <dt className="text-muted-foreground">{isForeign ? "折算投入成本 (CNY)" : "投入成本"}</dt>
-              <dd className="num text-right">{money(asset.cost_minor, "CNY")}</dd>
+              <dd className="num text-right"><WalletAmount minor={asset.cost_minor} /></dd>
             </>
           )}
           <dt className="text-muted-foreground">估值来源</dt>
@@ -711,6 +723,16 @@ export default function AssetsLiabilitiesPage() {
           )}
         </>
       )}
+
+      <section id="balance-wallet" data-testid="balance-wallet" aria-labelledby="balance-wallet-title" className="grid min-w-0 gap-4">
+        <header>
+          <h2 id="balance-wallet-title" className="text-base font-semibold">账户卡包</h2>
+          <p className="text-xs text-muted-foreground">余额来自关联资产的最新估值；未关联显示「—」。</p>
+        </header>
+        {accounts.error ? <LoadError error={accounts.error} onRetry={accounts.reload} layout="compact" />
+          : accounts.loading ? <Skeleton className="h-44 max-w-lg" aria-label="正在读取账户" />
+          : <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />}
+      </section>
 
       <div id="balance-holdings" className="grid scroll-mt-28 gap-4 xl:grid-cols-2 max-md:scroll-mt-24">
         <Section
