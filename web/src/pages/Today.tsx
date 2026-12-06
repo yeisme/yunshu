@@ -1195,9 +1195,9 @@ function TodayToolbar({
             <FileUp className="size-4" aria-hidden="true" />
             导入 CSV
           </Button>
-          <Button type="button" size="sm" className="max-md:h-10 max-md:px-3.5" onClick={onCreateEntry} data-testid="today-create-entry-btn">
+          <Button type="button" size="sm" variant="outline" className="max-md:h-10 max-md:px-3.5" onClick={onCreateEntry} data-testid="today-create-entry-btn">
             <Wallet className="size-4" aria-hidden="true" />
-            记一笔
+            表单记账
           </Button>
         </>
       }

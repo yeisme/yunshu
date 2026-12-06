@@ -1132,12 +1132,13 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
             <Button
               type="button"
               size="sm"
+              variant="outline"
               className="max-md:h-10"
               onClick={() => setCreateOpen(true)}
               data-testid="ledger-create-entry-btn"
             >
               <Plus className="size-4" aria-hidden="true" />
-              记一笔
+              表单记账
             </Button>
           </>
         }
