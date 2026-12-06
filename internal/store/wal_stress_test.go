@@ -178,7 +178,7 @@ func stressWAL(t *testing.T, n int) {
 	if t.Failed() {
 		t.FailNow()
 	}
-	if visible != singles || attempts != singles+busy || readCounts[0] < 2 || readCounts[1] < 2 || peak == 0 {
+	if visible != singles || busy != 0 || attempts != singles || readCounts[0] < 2 || readCounts[1] < 2 || peak == 0 {
 		t.Fatalf("visible=%d attempts=%d busy=%d reader counts=%v WAL peak=%d", visible, attempts, busy, readCounts, peak)
 	}
 	// Advance one revision. Reconcile every pending receipt by ID and amount,

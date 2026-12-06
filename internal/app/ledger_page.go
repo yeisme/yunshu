@@ -8,10 +8,12 @@ import (
 	"encoding/json"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 )
 
 // ledgerSeek is a strict tuple comparison. Every order ends in the unique entry
@@ -74,16 +76,17 @@ type ledgerPageCursor struct {
 }
 
 type ledgerView struct {
-	query     LedgerPageQuery
-	asOf      time.Time
-	order     pageSort
-	desc      bool
-	scope     string
-	cursor    *ledgerPageCursor
-	cursorKey any
-	filters   []string
-	args      []any
-	joins     ledgerJoins
+	query      LedgerPageQuery
+	asOf       time.Time
+	order      pageSort
+	desc       bool
+	scope      string
+	cursor     *ledgerPageCursor
+	allVisible bool
+	cursorKey  any
+	filters    []string
+	args       []any
+	joins      ledgerJoins
 }
 
 func ledgerBadField(field string) error {
@@ -189,7 +192,6 @@ func newLedgerView(q LedgerPageQuery, now time.Time) (*ledgerView, error) {
 	if v.cursor != nil && (v.cursor.AsOf != q.AsOf || v.cursor.Scope != v.scope) {
 		return nil, ledgerBadField("cursor")
 	}
-	v.filter(ledgerEpoch+" <= ? AND ("+ledgerEpoch+" != ? OR "+ledgerSubMS+" <= ?)", v.asOf.UnixMilli(), v.asOf.UnixMilli(), v.asOf.Nanosecond()%1_000_000)
 	if q.From != "" {
 		v.filter("e.business_date >= ?", q.From)
 	}
@@ -237,6 +239,10 @@ func newLedgerView(q LedgerPageQuery, now time.Time) (*ledgerView, error) {
 	return v, nil
 }
 
+func (v *ledgerView) addCutoff() {
+	v.filter(ledgerEpoch+" <= ? AND ("+ledgerEpoch+" != ? OR "+ledgerSubMS+" <= ?)", v.asOf.UnixMilli(), v.asOf.UnixMilli(), v.asOf.Nanosecond()%1_000_000)
+}
+
 func ledgerSearchText() string {
 	const native = "CASE WHEN e.currency IN ('JPY','KRW') THEN printf('%d %,d',e.amount_minor,e.amount_minor) WHEN e.currency IN ('KWD','BHD','OMR') THEN printf('%d.%03d %,d.%03d',e.amount_minor/1000,e.amount_minor%1000,e.amount_minor/1000,e.amount_minor%1000) ELSE printf('%d.%02d %,d.%02d',e.amount_minor/100,e.amount_minor%100,e.amount_minor/100,e.amount_minor%100) END"
 	const billed = "CASE WHEN s.settlement_amount_minor IS NULL THEN '' ELSE printf(' %d.%02d %,d.%02d',s.settlement_amount_minor/100,s.settlement_amount_minor%100,s.settlement_amount_minor/100,s.settlement_amount_minor%100) END"
@@ -263,7 +269,12 @@ func (v *ledgerView) from(needed ledgerJoins) string {
 	return s
 }
 
-func (v *ledgerView) where() string { return " WHERE " + strings.Join(v.filters, " AND ") }
+func (v *ledgerView) where() string {
+	if len(v.filters) == 0 {
+		return " WHERE 1"
+	}
+	return " WHERE " + strings.Join(v.filters, " AND ")
+}
 
 // Reject stale or fabricated anchors before applying a keyset boundary. Looking up
 // the unique row ID keeps this check independent of the number of earlier pages.
@@ -285,22 +296,96 @@ func (v *ledgerView) validateAnchor(ctx context.Context, tx *sql.Tx) error {
 	return err
 }
 
+// withLedgerRead pins the cutoff, cursor and cache to the same SQLite snapshot.
+// Where all entries precede the cutoff, moving the clock within the same day
+// changes only the response AsOf. Keep exact nanos in the key otherwise.
+func (a *App) withLedgerRead(ctx context.Context, v *ledgerView, now time.Time, fn func(*sql.Tx, *store.ReadCache, string) error) error {
+	read := func(tx *sql.Tx, cache *store.ReadCache) error {
+		q := v.query
+		q.Sort, q.Desc, q.PageSize, q.Cursor, q.Days = "", nil, 0, "", 0
+		if cache != nil {
+			latest, ok := cache.Get("latest_epoch_ms").(sql.NullInt64)
+			if !ok {
+				if err := tx.QueryRowContext(ctx, "SELECT max(occurred_at_epoch_ms) FROM ledger_entries").Scan(&latest); err != nil {
+					return err
+				}
+				cache.Put("latest_epoch_ms", latest)
+			}
+			allVisible := !latest.Valid || latest.Int64 < v.asOf.UnixMilli()
+			if latest.Valid && latest.Int64 == v.asOf.UnixMilli() {
+				sub, ok := cache.Get("latest_sub_ms").(int)
+				if !ok {
+					if err := tx.QueryRowContext(ctx, "SELECT max("+ledgerSubMS+") FROM ledger_entries e WHERE "+ledgerEpoch+"=?", latest.Int64).Scan(&sub); err != nil {
+						return err
+					}
+					cache.Put("latest_sub_ms", sub)
+				}
+				allVisible = sub <= v.asOf.Nanosecond()%1_000_000
+			}
+			if allVisible {
+				q.AsOf = v.asOf.Format(time.DateOnly)
+				v.allVisible = true
+			}
+		}
+		if !v.allVisible {
+			v.addCutoff()
+		}
+		if err := v.validateAnchor(ctx, tx); err != nil {
+			return err
+		}
+		raw, err := json.Marshal(q)
+		if err != nil {
+			return err
+		}
+		domain := sha256.Sum256(raw)
+		return fn(tx, cache, string(domain[:]))
+	}
+	if st, ok := a.store.(interface {
+		WithCachedReadTx(context.Context, string, func(*sql.Tx, *store.ReadCache) error) error
+	}); ok {
+		return st.WithCachedReadTx(ctx, now.In(model.Shanghai).Format(time.DateOnly), read)
+	}
+	return a.store.WithReadTx(ctx, func(tx *sql.Tx) error { return read(tx, nil) })
+}
+
+func (v *ledgerView) summaryKey(domain string) string {
+	return "summary/" + strconv.Itoa(v.query.Days) + "/" + domain
+}
+
 // QueryEntriesPage reads only the displayed rows and their global filtered count.
 func (a *App) QueryEntriesPage(ctx context.Context, q LedgerPageQuery) (LedgerPage, error) {
 	if err := a.requireStore(); err != nil {
 		return LedgerPage{}, err
 	}
-	v, err := newLedgerView(q, a.now())
+	now := a.now()
+	v, err := newLedgerView(q, now)
 	if err != nil {
 		return LedgerPage{}, err
 	}
 	out := LedgerPage{Rows: []model.EntryRow{}, AsOf: v.query.AsOf}
-	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		if err := v.validateAnchor(ctx, tx); err != nil {
-			return err
+	err = a.withLedgerRead(ctx, v, now, func(tx *sql.Tx, cache *store.ReadCache, domain string) error {
+		total, ok := 0, false
+		if cache != nil {
+			total, ok = cache.Get("count/" + domain).(int)
 		}
-		if err := tx.QueryRowContext(ctx, "SELECT COUNT(*)"+v.from(0)+v.where(), v.args...).Scan(&out.Total); err != nil {
-			return err
+		if !ok {
+			query := "SELECT count(*)" + v.from(0)
+			if len(v.filters) > 0 {
+				query += v.where()
+			}
+			if err := tx.QueryRowContext(ctx, query, v.args...).Scan(&total); err != nil {
+				return err
+			}
+			if cache != nil {
+				cache.Put("count/"+domain, total)
+			}
+		}
+		out.Total = total
+		out.Rows = make([]model.EntryRow, 0, min(total, v.query.PageSize))
+		// Keep the indexed epoch bound on date-sorted pages. SQLite can then
+		// find the first millisecond by index and sort only its sub-ms ties.
+		if v.query.Sort == "business_date" && v.allVisible {
+			v.filter(ledgerEpoch+" <= ?", v.asOf.UnixMilli())
 		}
 		cols := []string{v.order.column}
 		if v.query.Sort == "business_date" {
