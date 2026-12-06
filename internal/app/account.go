@@ -21,14 +21,21 @@ const (
 // AccountWriteRequest carries idempotency, optimistic lock, actor metadata, and
 // account fields for CreateAccount, EditAccount, and DisableAccount.
 type AccountWriteRequest struct {
-	IdempotencyKey   string   `json:"idempotency_key"`
-	ExpectedRevision int      `json:"expected_revision,omitempty"`
-	ActorType        string   `json:"actor_type,omitempty"`
-	ActorID          string   `json:"actor_id,omitempty"`
-	Entrypoint       string   `json:"entrypoint,omitempty"`
-	TraceID          string   `json:"trace_id,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
-	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
+	OpeningBalanceMinor *int64   `json:"opening_balance_minor,omitempty"`
+	OpeningBalanceDate  *string  `json:"opening_balance_date,omitempty"`
+	BalanceMode         string   `json:"balance_mode,omitempty"`
+	CreditLimitMinor    *int64   `json:"credit_limit_minor,omitempty"`
+	StatementDay        *int     `json:"statement_day,omitempty"`
+	DueDay              *int     `json:"due_day,omitempty"`
+	IncludeInNetWorth   *bool    `json:"include_in_net_worth,omitempty"`
+	IdempotencyKey      string   `json:"idempotency_key"`
+	ExpectedRevision    int      `json:"expected_revision,omitempty"`
+	ActorType           string   `json:"actor_type,omitempty"`
+	ActorID             string   `json:"actor_id,omitempty"`
+	Entrypoint          string   `json:"entrypoint,omitempty"`
+	TraceID             string   `json:"trace_id,omitempty"`
+	Reason              string   `json:"reason,omitempty"`
+	EvidenceRefs        []string `json:"evidence_refs,omitempty"`
 
 	Name        string  `json:"name,omitempty"`
 	AccountType string  `json:"account_type,omitempty"` // bank|card|wallet|cash|service|investment|other
@@ -51,36 +58,56 @@ type AccountWriteRequest struct {
 // AccountSnapshot is the authoritative persisted state of a v3 account row plus
 // its changelog-backed optimistic-locking revision.
 type AccountSnapshot struct {
-	AccountID   string  `json:"account_id"`
-	Name        string  `json:"name"`
-	AccountType string  `json:"account_type"`
-	Institution *string `json:"institution"`
-	Currency    string  `json:"currency"`
-	Last4       *string `json:"last4"`
-	CardNetwork *string `json:"card_network"`
-	Status      string  `json:"status"`
-	SourceID    *string `json:"source_id"`
-	OpenedOn    *string `json:"opened_on"`
-	ClosedOn    *string `json:"closed_on"`
-	Revision    int     `json:"revision"`
-	UpdatedAt   *string `json:"updated_at"`
+	OpeningBalanceMinor *int64  `json:"opening_balance_minor"`
+	OpeningBalanceDate  *string `json:"opening_balance_date"`
+	BalanceMode         string  `json:"balance_mode"`
+	CreditLimitMinor    *int64  `json:"credit_limit_minor"`
+	StatementDay        *int    `json:"statement_day"`
+	DueDay              *int    `json:"due_day"`
+	IncludeInNetWorth   bool    `json:"include_in_net_worth"`
+	AccountID           string  `json:"account_id"`
+	Name                string  `json:"name"`
+	AccountType         string  `json:"account_type"`
+	Institution         *string `json:"institution"`
+	Currency            string  `json:"currency"`
+	Last4               *string `json:"last4"`
+	CardNetwork         *string `json:"card_network"`
+	Status              string  `json:"status"`
+	SourceID            *string `json:"source_id"`
+	OpenedOn            *string `json:"opened_on"`
+	ClosedOn            *string `json:"closed_on"`
+	Revision            int     `json:"revision"`
+	UpdatedAt           *string `json:"updated_at"`
 }
 
 // AccountWriteResult is the durable receipt returned by account write use cases.
 type AccountWriteResult struct {
-	AccountID        string          `json:"account_id"`
-	Status           string          `json:"status"`
-	Revision         int             `json:"revision"`
-	AuditID          string          `json:"audit_id"`
-	BeforeHash       string          `json:"before_hash,omitempty"`
-	AfterHash        string          `json:"after_hash"`
-	PrevEventHash    string          `json:"prev_event_hash,omitempty"`
-	EventHash        string          `json:"event_hash"`
-	ChangeID         string          `json:"change_id"`
-	ChangeSeq        int64           `json:"change_seq"`
-	OccurredAt       string          `json:"occurred_at"`
-	IdempotentReplay bool            `json:"idempotent_replay"`
-	Account          AccountSnapshot `json:"account"`
+	LinkedAssetID     *string         `json:"linked_asset_id,omitempty"`
+	LinkedLiabilityID *string         `json:"linked_liability_id,omitempty"`
+	AccountID         string          `json:"account_id"`
+	Status            string          `json:"status"`
+	Revision          int             `json:"revision"`
+	AuditID           string          `json:"audit_id"`
+	BeforeHash        string          `json:"before_hash,omitempty"`
+	AfterHash         string          `json:"after_hash"`
+	PrevEventHash     string          `json:"prev_event_hash,omitempty"`
+	EventHash         string          `json:"event_hash"`
+	ChangeID          string          `json:"change_id"`
+	ChangeSeq         int64           `json:"change_seq"`
+	OccurredAt        string          `json:"occurred_at"`
+	IdempotentReplay  bool            `json:"idempotent_replay"`
+	Account           AccountSnapshot `json:"account"`
+}
+
+func (r AccountWriteResult) replay() AccountWriteResult {
+	// Receipts written before v21 contain neither field. Restore the
+	// migration defaults without reading (possibly newer) account state.
+	if r.Account.BalanceMode == "" {
+		r.Account.BalanceMode = "manual"
+		r.Account.IncludeInNetWorth = true
+	}
+	r.IdempotentReplay = true
+	return r
 }
 
 // ListAccountsQuery filters persisted accounts.
@@ -158,43 +185,24 @@ func cardNetworkDBValue(p *string) string {
 	return *p
 }
 
-func loadAccountSnapshot(ctx context.Context, tx *sql.Tx, accountID string) (AccountSnapshot, error) {
+const accountColumns = `account_id, name, account_type, institution, currency, last4,
+ NULLIF(card_network,''), status, source_id, opened_on, closed_on,
+ opening_balance_minor, opening_balance_date, balance_mode, credit_limit_minor, statement_day, due_day, include_in_net_worth`
+
+func scanAccount(row interface{ Scan(...any) error }) (AccountSnapshot, error) {
 	var a AccountSnapshot
-	var inst, last4, cardNetwork, src, opened, closed sql.NullString
-	err := tx.QueryRowContext(ctx, `
-		SELECT account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on
-		FROM account
-		WHERE account_id = ?`, accountID,
-	).Scan(&a.AccountID, &a.Name, &a.AccountType, &inst, &a.Currency, &last4, &cardNetwork, &a.Status, &src, &opened, &closed)
+	err := row.Scan(&a.AccountID, &a.Name, &a.AccountType, &a.Institution, &a.Currency, &a.Last4, &a.CardNetwork, &a.Status, &a.SourceID, &a.OpenedOn, &a.ClosedOn,
+		&a.OpeningBalanceMinor, &a.OpeningBalanceDate, &a.BalanceMode, &a.CreditLimitMinor, &a.StatementDay, &a.DueDay, &a.IncludeInNetWorth)
+	return a, err
+}
+
+func loadAccountSnapshot(ctx context.Context, tx *sql.Tx, accountID string) (AccountSnapshot, error) {
+	a, err := scanAccount(tx.QueryRowContext(ctx, "SELECT "+accountColumns+" FROM account WHERE account_id=?", accountID))
 	if errors.Is(err, sql.ErrNoRows) {
-		return AccountSnapshot{}, NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", accountID)).WithDetail("account_id", accountID)
+		return a, NewError(CodeNotFound, false, "找不到账户 "+accountID)
 	}
 	if err != nil {
-		return AccountSnapshot{}, err
-	}
-	if inst.Valid {
-		s := inst.String
-		a.Institution = &s
-	}
-	if last4.Valid {
-		s := last4.String
-		a.Last4 = &s
-	}
-	if cardNetwork.Valid && cardNetwork.String != "" {
-		s := cardNetwork.String
-		a.CardNetwork = &s
-	}
-	if src.Valid {
-		s := src.String
-		a.SourceID = &s
-	}
-	if opened.Valid {
-		s := opened.String
-		a.OpenedOn = &s
-	}
-	if closed.Valid {
-		s := closed.String
-		a.ClosedOn = &s
+		return a, err
 	}
 	rev, updatedAt, err := entityRevisionAndUpdated(ctx, tx, "account", accountID)
 	if err != nil {
@@ -227,6 +235,9 @@ func syncLegacyAccountRow(ctx context.Context, tx *sql.Tx, snap AccountSnapshot)
 // `ledger_accounts` (keeping ledger_entries, subscriptions, assets, and
 // liabilities FKs consistent) alongside audit and changelog in one transaction.
 func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (AccountWriteResult, error) {
+	return a.createAccount(ctx, req, "")
+}
+func (a *App) createAccount(ctx context.Context, req AccountWriteRequest, kind string) (AccountWriteResult, error) {
 	if err := a.requireStore(); err != nil {
 		return AccountWriteResult{}, err
 	}
@@ -310,14 +321,19 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 		EvidenceRefs: req.EvidenceRefs,
 	})
 
+	inputHash = accountConfigHash(inputHash, req)
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
+	action := ActionAccountCreate
+	if kind != "" {
+		action = "account.create_unified"
+		inputHash = HashSnapshot([]string{inputHash, kind})
+	}
 	var result AccountWriteResult
 	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[AccountWriteResult](ctx, tx, ActionAccountCreate, key, inputHash); err != nil {
+		if saved, hit, err := lookupIdempotency[AccountWriteResult](ctx, tx, action, key, inputHash); err != nil {
 			return err
 		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
+			result = saved.replay()
 			return nil
 		}
 
@@ -355,15 +371,27 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 			UpdatedAt:   &nowStr,
 		}
 
+		snap.BalanceMode = "manual"
+		snap.IncludeInNetWorth = true
+		if kind != "" {
+			snap.BalanceMode = "computed_from_ledger"
+			if req.OpeningBalanceMinor != nil && req.OpeningBalanceDate == nil {
+				date := nowStr[:10]
+				req.OpeningBalanceDate = &date
+			}
+		}
+		if err := applyAccountConfig(&snap, req); err != nil {
+			return err
+		}
 		// 1. Business write: insert canonical v3 `account` first, then mirror to `ledger_accounts`
 		//    (expand_account_insert uses ON CONFLICT(account_id) DO NOTHING so v3 fields stay intact).
 		if _, err := tx.ExecContext(ctx, `
 			INSERT INTO account(
-				account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on
-			) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?)`,
+				account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on, opening_balance_minor, opening_balance_date, balance_mode, credit_limit_minor, statement_day, due_day, include_in_net_worth
+			) VALUES (?, ?, ?, ?, ?, ?, ?, 'active', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 			snap.AccountID, snap.Name, snap.AccountType, nullableStr(snap.Institution),
 			snap.Currency, nullableStr(snap.Last4), cardNetworkDBValue(snap.CardNetwork), nullableStr(snap.SourceID),
-			nullableStr(snap.OpenedOn), nullableStr(snap.ClosedOn),
+			nullableStr(snap.OpenedOn), nullableStr(snap.ClosedOn), snap.OpeningBalanceMinor, snap.OpeningBalanceDate, snap.BalanceMode, snap.CreditLimitMinor, snap.StatementDay, snap.DueDay, snap.IncludeInNetWorth,
 		); err != nil {
 			return err
 		}
@@ -378,7 +406,7 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 			ActorID:        actor.ID,
 			ActorType:      actor.Type,
 			Entrypoint:     actor.Entrypoint,
-			Action:         ActionAccountCreate,
+			Action:         action,
 			PermissionUsed: "D",
 			ResourceRefs:   []string{accountID},
 			EvidenceRefs:   req.EvidenceRefs,
@@ -417,8 +445,13 @@ func (a *App) CreateAccount(ctx context.Context, req AccountWriteRequest) (Accou
 			Account:          snap,
 		}
 
+		if kind != "" {
+			if err := createAccountProjection(ctx, tx, kind, &result, key, actor); err != nil {
+				return err
+			}
+		}
 		// 4. Durable idempotency receipt (same sql.Tx).
-		return saveIdempotency(ctx, tx, ActionAccountCreate, key, actor, inputHash, result, nowStr)
+		return saveIdempotency(ctx, tx, action, key, actor, inputHash, result, nowStr)
 	})
 	if err != nil {
 		return AccountWriteResult{}, MapError(err)
@@ -477,7 +510,7 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		return AccountWriteResult{}, err
 	}
 
-	hasMutation := name != "" || acctType != "" || currency != "" ||
+	hasMutation := hasAccountConfig(req) || name != "" || acctType != "" || currency != "" ||
 		req.Institution != nil || req.ClearInstitution ||
 		req.Last4 != nil || req.ClearLast4 ||
 		req.CardNetwork != nil || req.ClearCardNetwork ||
@@ -539,14 +572,14 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		EvidenceRefs:     req.EvidenceRefs,
 	})
 
+	inputHash = accountConfigHash(inputHash, req)
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
 	var result AccountWriteResult
 	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		if saved, hit, err := lookupIdempotency[AccountWriteResult](ctx, tx, ActionAccountEdit, key, inputHash); err != nil {
 			return err
 		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
+			result = saved.replay()
 			return nil
 		}
 
@@ -563,6 +596,9 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		}
 
 		after := before
+		if err := applyAccountConfig(&after, req); err != nil {
+			return err
+		}
 		if name != "" {
 			after.Name = name
 		}
@@ -573,12 +609,12 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 			var hasRefs bool
 			if err := tx.QueryRowContext(ctx, `
 				SELECT EXISTS(SELECT 1 FROM ledger_entries WHERE account_id = ?)
-				    OR EXISTS(SELECT 1 FROM subscriptions WHERE account_id = ?)`,
-				accountID, accountID,
+				    OR EXISTS(SELECT 1 FROM subscriptions WHERE account_id = ?) OR EXISTS(SELECT 1 FROM account_balance_snapshot WHERE account_id=?) OR EXISTS(SELECT 1 FROM assets WHERE account_id=?) OR EXISTS(SELECT 1 FROM liabilities WHERE account_id=?)`,
+				accountID, accountID, accountID, accountID, accountID,
 			).Scan(&hasRefs); err != nil {
 				return err
 			}
-			if hasRefs {
+			if hasRefs || before.OpeningBalanceMinor != nil {
 				return NewError(CodeInvalidArgument, false, "账户已关联账目或订阅，不可修改币种").WithDetail("field", "currency")
 			}
 			after.Currency = currency
@@ -641,11 +677,11 @@ func (a *App) EditAccount(ctx context.Context, accountID string, req AccountWrit
 		if _, err := tx.ExecContext(ctx, `
 			UPDATE account
 			SET name = ?, account_type = ?, institution = ?, currency = ?, last4 = ?, card_network = ?,
-			    source_id = ?, opened_on = ?, closed_on = ?
+			    source_id = ?, opened_on = ?, closed_on = ?, opening_balance_minor=?,opening_balance_date=?,balance_mode=?,credit_limit_minor=?,statement_day=?,due_day=?,include_in_net_worth=?
 			WHERE account_id = ?`,
 			after.Name, after.AccountType, nullableStr(after.Institution), after.Currency,
 			nullableStr(after.Last4), cardNetworkDBValue(after.CardNetwork), nullableStr(after.SourceID), nullableStr(after.OpenedOn),
-			nullableStr(after.ClosedOn), accountID,
+			nullableStr(after.ClosedOn), after.OpeningBalanceMinor, after.OpeningBalanceDate, after.BalanceMode, after.CreditLimitMinor, after.StatementDay, after.DueDay, after.IncludeInNetWorth, accountID,
 		); err != nil {
 			return err
 		}
@@ -770,8 +806,7 @@ func (a *App) DisableAccount(ctx context.Context, accountID string, req AccountW
 		if saved, hit, err := lookupIdempotency[AccountWriteResult](ctx, tx, ActionAccountDisable, key, inputHash); err != nil {
 			return err
 		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
+			result = saved.replay()
 			return nil
 		}
 
@@ -937,8 +972,7 @@ func (a *App) ListAccounts(ctx context.Context, q ListAccountsQuery) (ListAccoun
 		}
 		queryArgs := append(append([]any{}, args...), limit)
 		rows, err := tx.QueryContext(ctx, `
-			SELECT account_id, name, account_type, institution, currency, last4, card_network, status, source_id, opened_on, closed_on
-			FROM account`+whereClause+`
+			SELECT `+accountColumns+` FROM account`+whereClause+`
 			ORDER BY status ASC, name ASC, account_id ASC
 			LIMIT ?`, queryArgs...,
 		)
@@ -947,34 +981,9 @@ func (a *App) ListAccounts(ctx context.Context, q ListAccountsQuery) (ListAccoun
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var acc AccountSnapshot
-			var inst, last4, cardNetwork, src, opened, closed sql.NullString
-			if err := rows.Scan(&acc.AccountID, &acc.Name, &acc.AccountType, &inst, &acc.Currency, &last4, &cardNetwork, &acc.Status, &src, &opened, &closed); err != nil {
+			acc, err := scanAccount(rows)
+			if err != nil {
 				return err
-			}
-			if inst.Valid {
-				s := inst.String
-				acc.Institution = &s
-			}
-			if last4.Valid {
-				s := last4.String
-				acc.Last4 = &s
-			}
-			if cardNetwork.Valid && cardNetwork.String != "" {
-				s := cardNetwork.String
-				acc.CardNetwork = &s
-			}
-			if src.Valid {
-				s := src.String
-				acc.SourceID = &s
-			}
-			if opened.Valid {
-				s := opened.String
-				acc.OpenedOn = &s
-			}
-			if closed.Valid {
-				s := closed.String
-				acc.ClosedOn = &s
 			}
 			out.Items = append(out.Items, acc)
 		}

@@ -100,10 +100,19 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		needsRepair := !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed || !v20Installed
+		v21Installed, err := hasV21Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		needsRepair := !v21Installed || !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed || !v20Installed
 		if needsRepair {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
+			if !appInstalled {
+				if err := repairCurrentAppObjects(ctx, tx); err != nil {
+					return false, err
+				}
+			}
 			if err = ensureAppSchema(ctx, tx); err != nil {
 				return false, err
 			}
@@ -147,6 +156,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV20(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV21(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -277,7 +289,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV19(ctx, tx); err != nil {
 			return err
 		}
-		err = installV20(ctx, tx)
+		if err = installV20(ctx, tx); err != nil {
+			return err
+		}
+		err = installV21(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -324,6 +339,8 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV19(ctx, tx)
 	case 19:
 		err = installV20(ctx, tx)
+	case 20:
+		err = installV21(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -676,4 +693,49 @@ func EnsureWorkflowSchema(ctx context.Context, tx *sql.Tx) error {
 	}
 	_, err := tx.ExecContext(ctx, schemaV7)
 	return err
+}
+
+// Once the ledger supports voiding, repairing guard triggers must not run
+// the old v6 rebuild: that would discard transfer roles and void metadata.
+func repairCurrentAppObjects(ctx context.Context, tx *sql.Tx) error {
+	cols, err := tableColumns(ctx, tx, "ledger_entry_metadata")
+	if err != nil || !cols["voided_at"] {
+		return err
+	}
+	const guardStart = "CREATE TRIGGER ledger_entries_no_delete"
+	_, guards, found := strings.Cut(ledgerEntriesAppDDL, guardStart)
+	if !found {
+		return fmt.Errorf("missing ledger guard DDL")
+	}
+	ddl := strings.ReplaceAll(guardStart+guards, "CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ")
+	_, err = tx.ExecContext(ctx, ddl+appSchemaSQL)
+	return err
+}
+
+func installV21(ctx context.Context, tx *sql.Tx) error {
+	if err := applyColumnMigration(ctx, tx, migrationV21, "account", "ledger_entries"); err != nil {
+		return err
+	}
+	_, err := tx.ExecContext(ctx, schemaV21)
+	return err
+}
+
+var v21Objects = createdObjectNames(schemaV21)
+
+func hasV21Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	for table, names := range map[string][]string{
+		"account":        {"opening_balance_minor", "opening_balance_date", "balance_mode", "credit_limit_minor", "statement_day", "due_day", "include_in_net_worth"},
+		"ledger_entries": {"transfer_group_id", "transfer_role"},
+	} {
+		cols, err := tableColumns(ctx, tx, table)
+		if err != nil {
+			return false, err
+		}
+		for _, name := range names {
+			if !cols[name] {
+				return false, nil
+			}
+		}
+	}
+	return hasAllSQLiteObjects(ctx, tx, v21Objects)
 }
