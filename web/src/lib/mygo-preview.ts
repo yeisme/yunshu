@@ -1,6 +1,7 @@
 // 浏览器预览垫片：只在「不是 MyGo 窗口」时安装（bun run dev:web、截图）。
 // 回放 Go 快照，并在当前浏览器会话内模拟账本写入与年报。界面在顶栏标「浏览器预览」。
 import { isMyGo } from "mygo-runtime";
+import { createPreviewV2Handlers } from "@/lib/mygo-preview-v2";
 import { Workspace } from "@/mygo";
 import type {
   AnnualCategoryRank,
@@ -5232,6 +5233,7 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
       recordPreviewAgentAudit("agent_auth.key.revoke", `agent_key:${found.key_id}`);
       return { ...found };
     },
+    ...createPreviewV2Handlers(),
   };
   return handlers;
 }

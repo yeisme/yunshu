@@ -127,15 +127,13 @@ export interface CommandSearchSpec {
 }
 
 export const SEARCH_PAGES: PageNavSpec[] = [
-  { route: "/today", label: "今日", subtitle: "本月已确认支出、日趋势与待处理队列", keywords: "today 今日 本月支出 覆盖率 待处理 最近账目" },
-  { route: "/ledger", label: "账本", subtitle: "全部流水、待确认队列、商户 Top 8 与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入" },
-  { route: "/categories", label: "分类", subtitle: "分类占比、帕累托集中度、多月趋势、星期热力与分类管理", keywords: "categories 分类 分类分析 分类管理 树图 帕累托 热力 归档 合并 规则" },
-  { route: "/goals", label: "目标", subtitle: "多目标统筹、每月需存与买房/买车联动试算", keywords: "goals 目标 统筹 coordinate 买房 买车 旅行 储蓄 月供" },
-  { route: "/ventures", label: "事业", subtitle: "副业损益、分摊比例、回本进度与事业月报", keywords: "ventures 事业 副业 损益 月报 回本 分摊 share_bp" },
-  { route: "/balance", label: "资产负债", subtitle: "净值曲线、资产构成与四项健康指标", keywords: "balance 资产 负债 净值 健康指标 流动性 公积金 房贷" },
-  { route: "/shock", label: "压力测试", subtitle: "收入中断与大额支出下的 24 个月现金安全边界", keywords: "shock runway 现金跑道 压力测试 跑道 断收 见底 削减" },
-  { route: "/subs", label: "订阅", subtitle: "订阅生命周期甘特、试用转正、涨价与未来 30 天预测", keywords: "subs subscriptions 订阅 周期 续费 试用 涨价 退订" },
-  { route: "/settings", label: "设置", subtitle: "数据来源水位、归类规则、确认历史与主题外观", keywords: "settings 设置 来源 规则 历史 主题 深浅色 覆盖" },
+  { route: "/overview", label: "总览", subtitle: "本月已确认支出、预算进度、日趋势与待处理队列", keywords: "overview today 总览 今日 本月支出 覆盖率 待处理 最近账目" },
+  { route: "/ledger", label: "流水", subtitle: "一句话快记、全部流水、待确认队列、拆分标签与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入 拆分 标签" },
+  { route: "/accounts", label: "账户与净值", subtitle: "实时余额、成对转账、信用卡一键还款、净值曲线与健康指标", keywords: "accounts balance 账户 资产 负债 净值 转账 还款 校准 健康指标 流动性 公积金 房贷" },
+  { route: "/investments", label: "投资", subtitle: "股票/ETF/基金持仓、买卖分红、浮盈亏与手动行情刷新", keywords: "investments 投资 持仓 股票 基金 etf 盈亏 分红 行情 收益" },
+  { route: "/recurring", label: "周期与目标", subtitle: "订阅一键扣款、房贷分期摊还计划表与储蓄目标", keywords: "recurring subs goals 订阅 周期 续费 房贷 分期 摊还 目标 储蓄" },
+  { route: "/planning", label: "规划与工具", subtitle: "月度现金流瀑布、分类预算、副业损益与压力测试", keywords: "planning categories ventures shock 规划 现金流 分类 预算 事业 副业 压力测试 跑道" },
+  { route: "/settings", label: "设置", subtitle: "局域网同步、可选 AI 增强、外观主题与数据备份", keywords: "settings 设置 同步 ai ollama 来源 规则 历史 主题 深浅色 备份" },
 ];
 
 export const SEARCH_COMMANDS: CommandSearchSpec[] = [
