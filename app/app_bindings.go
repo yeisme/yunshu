@@ -639,3 +639,37 @@ func (Tasks) ArchiveSubtask(taskID, subtaskID string) error {
 	logCall("Tasks.ArchiveSubtask")
 	return shared.ArchiveSubtask(taskID, subtaskID)
 }
+
+type Transfers struct{}
+type Cashflow struct{}
+
+func (Accounts) ListAccountBalances(asOf string) (app.AccountBalancesPayload, error) {
+	return shared.ListAccountBalances(asOf)
+}
+func (Accounts) ReconcileBalance(req app.AccountReconcileRequest) (app.AccountReconcileResult, error) {
+	return shared.ReconcileBalance(req)
+}
+func (Accounts) CreateUnifiedAccount(req app.UnifiedAccountCreateRequest) (app.UnifiedAccountCreateResult, error) {
+	return shared.CreateUnifiedAccount(req)
+}
+func (Transfers) CreateTransfer(req app.TransferCreateRequest) (app.TransferCreateResult, error) {
+	return shared.CreateTransfer(req)
+}
+func (Transfers) ListTransfers(q app.TransferListQuery) (app.TransferListPayload, error) {
+	return shared.ListTransfers(q)
+}
+func (Transfers) VoidTransfer(transferGroupID string, req app.WriteRequest) (app.TransferVoidResult, error) {
+	return shared.VoidTransfer(transferGroupID, req)
+}
+func (Subscriptions) BookCharge(req app.SubscriptionBookChargeRequest) (app.SubscriptionBookChargeResult, error) {
+	return shared.BookCharge(req)
+}
+func (Subscriptions) ListChargeLinks(subscriptionID string) ([]app.SubscriptionChargeLink, error) {
+	return shared.ListChargeLinks(subscriptionID)
+}
+func (BalanceSheet) PreviewLoanSchedule(req app.LoanScheduleRequest) (app.LoanScheduleResult, error) {
+	return shared.PreviewLoanSchedule(req)
+}
+func (Cashflow) MonthlyCenter(month string) (app.CashflowMonthlyCenter, error) {
+	return shared.MonthlyCenter(month)
+}
