@@ -11,6 +11,7 @@ import {
 import {
   ArrowDown,
   ArrowDownUp,
+  ArrowRightLeft,
   ArrowUp,
   Ban,
   ChevronDown,
@@ -26,6 +27,7 @@ import {
   PenLine,
   Plus,
   Search,
+  Split,
 } from "lucide-react";
 import { EMPTY_LEDGER_ROWS, LEDGER_PAGE_SIZE, ledgerTableQuery, sortedLedgerGroups, useLedgerPages, useLedgerRead } from "@/lib/ledger-page";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -47,7 +49,7 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { Ledger, type EntryRow, type LedgerCategoryGroup, type LedgerPageQuery, type LedgerSummary } from "@/mygo";
+import { Ledger, type AppEntryRow, type EntryRow, type LedgerCategoryGroup, type LedgerPageQuery, type LedgerSummary } from "@/mygo";
 import { money, mmdd, timeHM } from "@/lib/format";
 import {
   computeEffectiveRateLabel,
@@ -228,9 +230,29 @@ function PhoneEntryRow({
             {mmdd(r.business_date)} {timeHM(r.occurred_at)} ·{" "}
             <span className={r.category_name === "未归类" ? "text-warning" : undefined}>{r.category_name}</span>
           </span>
-          {/* 状态徽章 / 事业归属标签：两者都可能不渲染（已确认且无归属），空壳 span 靠 empty:hidden 收起 */}
+          {/* 状态徽章 / 事业归属标签 / 自由标签与拆分标记：空壳 span 靠 empty:hidden 收起 */}
           <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
             <PhoneStatusBadge row={r} />
+            {(r as AppEntryRow).transfer_group_id && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <ArrowRightLeft className="size-2.5" aria-hidden="true" />
+                互转
+              </span>
+            )}
+            {((r as AppEntryRow).split_count ?? 0) > 0 && (
+              <span className="num inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                <Split className="size-2.5" aria-hidden="true" />
+                已拆 {(r as AppEntryRow).split_count}
+              </span>
+            )}
+            {((r as AppEntryRow).tags ?? []).slice(0, 2).map((t) => (
+              <span
+                key={t.tag_id}
+                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              >
+                #{t.name}
+              </span>
+            ))}
             <VentureEntryTags entryId={r.entry_id} />
           </span>
         </span>
@@ -256,6 +278,7 @@ export interface EntryLedgerTableProps {
   onVisibleRowsChange?: (visibleRows: EntryRow[]) => void;
   onEdit: (row: EntryRow) => void;
   onVoid: (row: EntryRow) => void;
+  onSplitTags?: (row: AppEntryRow) => void;
   onCreateClick?: () => void;
 }
 
@@ -271,6 +294,7 @@ export function EntryLedgerTable({
   onVisibleRowsChange,
   onEdit,
   onVoid,
+  onSplitTags,
   onCreateClick,
 }: EntryLedgerTableProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "business_date", desc: true }]);
@@ -347,6 +371,33 @@ export function EntryLedgerTable({
                   <span>{attachmentCount}</span>
                 </button>
               )}
+              {(r as AppEntryRow).transfer_group_id && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground">
+                  <ArrowRightLeft className="size-2.5 shrink-0" aria-hidden="true" />
+                  互转
+                </span>
+              )}
+              {((r as AppEntryRow).split_count ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSplitTags?.(r as AppEntryRow);
+                  }}
+                  className="num inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-primary hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <Split className="size-2.5 shrink-0" aria-hidden="true" />
+                  已拆 {(r as AppEntryRow).split_count}
+                </button>
+              )}
+              {((r as AppEntryRow).tags ?? []).slice(0, 3).map((t) => (
+                <span
+                  key={t.tag_id}
+                  className="inline-flex shrink-0 items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] leading-4 text-muted-foreground"
+                >
+                  #{t.name}
+                </span>
+              ))}
               <VentureEntryTags entryId={r.entry_id} />
             </span>
           );
@@ -420,6 +471,15 @@ export function EntryLedgerTable({
                     <PenLine className="size-3.5" aria-hidden="true" />
                     编辑账目
                   </DropdownMenuItem>
+                  {onSplitTags && (
+                    <DropdownMenuItem
+                      data-testid={`entry-row-splits-${r.entry_id}`}
+                      onSelect={() => onSplitTags(r as AppEntryRow)}
+                    >
+                      <Split className="size-3.5" aria-hidden="true" />
+                      拆分与标签
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     variant="destructive"
                     data-testid={`entry-row-void-${r.entry_id}`}
@@ -435,7 +495,7 @@ export function EntryLedgerTable({
         },
       },
     ],
-    [onEdit, onVoid, onInspect],
+    [onEdit, onVoid, onInspect, onSplitTags],
   );
 
   const table = useReactTable({

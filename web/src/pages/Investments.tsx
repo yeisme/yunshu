@@ -9,7 +9,13 @@ import {
   RefreshCw,
   TrendingUp,
 } from "lucide-react";
-import { BalanceSheet, type AssetValuation, type BalanceSheetScreen } from "@/mygo";
+import {
+  BalanceSheet,
+  Investments,
+  type AssetValuation,
+  type BalanceSheetScreen,
+  type InvestmentPortfolioView,
+} from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { money, percent } from "@/lib/format";
 import { Button } from "@/components/ui/button";
@@ -26,6 +32,7 @@ import {
   UnifiedAccountWizard,
 } from "@/components/yunshu/balance";
 import { InvestmentTradeDialog } from "@/components/yunshu/investment/InvestmentTradeDialog";
+import { InstrumentCreateDialog } from "@/components/yunshu/investment/InstrumentCreateDialog";
 import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
 import { cn } from "@/lib/utils";
 
@@ -46,6 +53,7 @@ export default function InvestmentsPage() {
   const { info, version } = useWorkspace();
   const q = useGo<BalanceSheetScreen>(() => BalanceSheet.snapshot(), [version]);
   const [wizardOpen, setWizardOpen] = useState(false);
+  const [instrumentDialogOpen, setInstrumentDialogOpen] = useState(false);
   const [checkinAsset, setCheckinAsset] = useState<AssetValuation | null>(null);
   const [tradeTarget, setTradeTarget] = useState<{
     instrumentId: string;
@@ -53,47 +61,19 @@ export default function InvestmentsPage() {
     symbol: string;
     currency: string;
   } | null>(null);
-  const [portfolioView, setPortfolioView] = useState<{
-    positions: Array<{
-      instrument_id: string;
-      symbol: string;
-      market: string;
-      name: string;
-      asset_class: string;
-      currency: string;
-      shares: string;
-      avg_cost_minor: number | null;
-      total_cost_minor: number | null;
-      latest_price_minor: number | null;
-      market_value_minor: number | null;
-      unrealized_pnl_minor: number | null;
-      unrealized_pnl_ratio: number | null;
-      dividend_total_minor: number;
-      price_as_of: string | null;
-    }>;
-    total_market_value_minor: number | null;
-    total_cost_minor: number | null;
-    total_unrealized_pnl_minor: number | null;
-    total_dividend_minor: number;
-  } | null>(null);
+  const [portfolioView, setPortfolioView] = useState<InvestmentPortfolioView | null>(null);
   const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const [filterClass, setFilterClass] = useState<string>("all");
   const [banner, setBanner] = useState<string | null>(null);
 
   const loadPortfolio = async () => {
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        Investments?: {
-          portfolio?: (asOf: string) => Promise<typeof portfolioView>;
-        };
-      };
-      if (typeof mod.Investments?.portfolio !== "function") return;
-      const res = await mod.Investments.portfolio(info?.as_of?.slice(0, 10) ?? "");
-      if (res && Array.isArray(res.positions) && res.positions.length > 0) {
+      const res = await Investments.portfolio(info?.as_of?.slice(0, 10) ?? "");
+      if (res && Array.isArray(res.positions)) {
         setPortfolioView(res);
       }
     } catch {
-      // M1/预览模式自动降级至 BalanceSheet 证券持仓
+      // 预览/回退时保留 BalanceSheet 证券持仓
     }
   };
 
@@ -102,7 +82,7 @@ export default function InvestmentsPage() {
   }, [version, info?.as_of]);
 
   useEffect(() => {
-    const onOpen = () => setWizardOpen(true);
+    const onOpen = () => setInstrumentDialogOpen(true);
     window.addEventListener("yunshu:open-create-investment", onOpen);
     return () => window.removeEventListener("yunshu:open-create-investment", onOpen);
   }, []);
@@ -230,27 +210,29 @@ export default function InvestmentsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
+                data-testid="investments-create-instrument-btn"
+                onClick={() => setInstrumentDialogOpen(true)}
+              >
+                <Plus className="size-3.5" aria-hidden="true" />
+                添加标的
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
                 disabled={refreshingQuotes}
                 data-testid="investments-refresh-quotes-btn"
                 onClick={async () => {
                   setRefreshingQuotes(true);
                   try {
-                    const mod = (await import("@/mygo")) as unknown as {
-                      Investments?: {
-                        refreshQuotes?: (ids: string[]) => Promise<{ updated?: number; failed?: number }>;
-                      };
-                    };
-                    if (typeof mod.Investments?.refreshQuotes === "function") {
-                      const res = await mod.Investments.refreshQuotes([]);
-                      await loadPortfolio();
-                      q.reload();
-                      setBanner(
-                        `已按需刷新行情：更新 ${res?.updated ?? 0} 项${res?.failed ? `，${res.failed} 项保持原快照` : ""}`,
-                      );
-                    } else {
-                      q.reload();
-                      setBanner("已按本地最新快照与汇率刷新投资组合估值（零静默联网）");
-                    }
+                    const res = await Investments.refreshQuotes([]);
+                    await loadPortfolio();
+                    q.reload();
+                    const updated = res?.quotes?.length ?? 0;
+                    const failed = res?.failures?.length ?? 0;
+                    setBanner(
+                      `已按需刷新行情：更新 ${updated} 项${failed > 0 ? `，${failed} 项保持原快照` : ""}`,
+                    );
                   } catch (err) {
                     setBanner(err instanceof Error ? err.message : "刷新行情失败，已保留原估值快照");
                   } finally {
@@ -454,13 +436,19 @@ export default function InvestmentsPage() {
 
       {portfolioView && portfolioView.positions.length > 0 && (
         <SpatialCard variant="default" padding="default" className="flex flex-col gap-3" data-testid="investments-v22-positions">
-          <div className="flex items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
               <TrendingUp className="size-4 text-primary" aria-hidden="true" />
               交易驱动实时持仓（份额 × 均价 × 浮盈亏）
             </h2>
             <span className="num text-xs text-muted-foreground">
-              累计分红 {money(portfolioView.total_dividend_minor, "CNY")}
+              累计分红{" "}
+              {money(
+                portfolioView.positions
+                  .filter((p) => p.currency === "CNY")
+                  .reduce((sum, p) => sum + (p.dividend_total_minor ?? 0), 0),
+                "CNY",
+              )}
             </span>
           </div>
           <div className="divide-y divide-border-hairline">
@@ -479,6 +467,7 @@ export default function InvestmentsPage() {
                   <p className="num text-xs text-muted-foreground">
                     持有 {pos.shares} 份 · 成本均价 {pos.avg_cost_minor != null ? money(pos.avg_cost_minor, pos.currency) : "—"}
                     {pos.latest_price_minor != null ? ` · 现价 ${money(pos.latest_price_minor, pos.currency)}` : ""}
+                    {pos.quote_as_of ? ` · ${pos.quote_as_of.slice(0, 10)}` : ""}
                   </p>
                 </div>
                 <div className="flex items-center gap-3">
@@ -517,6 +506,17 @@ export default function InvestmentsPage() {
           </div>
         </SpatialCard>
       )}
+
+      <InstrumentCreateDialog
+        open={instrumentDialogOpen}
+        onClose={() => setInstrumentDialogOpen(false)}
+        onSuccess={(msg) => {
+          setInstrumentDialogOpen(false);
+          setBanner(msg);
+          void loadPortfolio();
+          q.reload();
+        }}
+      />
 
       {tradeTarget && (
         <InvestmentTradeDialog

@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ArrowDownLeft, ArrowUpRight, Coins } from "lucide-react";
+import { Investments } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -115,24 +116,22 @@ export function InvestmentTradeDialog({
     setBusy(true);
 
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        Investments?: {
-          recordTrade?: (req: Record<string, unknown>) => Promise<unknown>;
-        };
-      };
-      if (!mod.Investments?.recordTrade) {
-        throw new Error("Investments.RecordTrade 正在等待 M3 后端绑定同步");
-      }
-      await mod.Investments.recordTrade({
+      const qtyNum = Number(qtyClean);
+      const unitPriceMinor =
+        tradeType !== "dividend" && Number.isFinite(qtyNum) && qtyNum > 0
+          ? Math.round(parsedAmt.minor / qtyNum)
+          : null;
+      await Investments.recordTrade({
         idempotency_key: idempotencyKeyRef.current,
         instrument_id: instrumentId,
         trade_type: tradeType,
         trade_date: tradeDate,
         quantity_decimal: qtyClean || "0",
+        unit_price_minor: unitPriceMinor,
         amount_minor: parsedAmt.minor,
         fee_minor: feeMinor,
         currency,
-        note: note.trim() || undefined,
+        note: note.trim(),
       });
       const label = tradeType === "buy" ? "买入" : tradeType === "sell" ? "卖出" : "分红";
       onSuccess(`已记录「${instrumentName}」${label}`);

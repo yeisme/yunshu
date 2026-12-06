@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Hash, Plus, Split, Trash2, Users } from "lucide-react";
+import { Ledger, Tags, type EntrySplitInput } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -41,6 +42,7 @@ export interface EntrySplitsTagsDrawerProps {
   totalAmountMinor: number;
   currency: string;
   direction: string;
+  initialTagIds?: string[];
   onClose: () => void;
   onSuccess: (summary: string) => void;
 }
@@ -58,6 +60,7 @@ export function EntrySplitsTagsDrawer({
   totalAmountMinor,
   currency,
   direction,
+  initialTagIds,
   onClose,
   onSuccess,
 }: EntrySplitsTagsDrawerProps) {
@@ -80,30 +83,14 @@ export function EntrySplitsTagsDrawer({
     setFormErr(null);
     setApiError(null);
     setBusy(false);
+    setSelectedTagIds(initialTagIds ? [...initialTagIds] : []);
 
     let active = true;
     void (async () => {
       try {
-        const mod = (await import("@/mygo")) as unknown as {
-          Ledger?: {
-            listEntrySplits?: (id: string) => Promise<
-              Array<{
-                split_id: string;
-                category_id?: string | null;
-                amount_minor: number;
-                note: string;
-                is_aa_receivable: boolean;
-                counterparty?: string | null;
-              }>
-            >;
-          };
-          Tags?: {
-            listTags?: (includeArchived: boolean) => Promise<Array<{ tag_id: string; name: string }>>;
-          };
-        };
         const [loadedSplits, loadedTags] = await Promise.all([
-          mod.Ledger?.listEntrySplits?.(entryId).catch(() => []) ?? Promise.resolve([]),
-          mod.Tags?.listTags?.(false).catch(() => []) ?? Promise.resolve([]),
+          Ledger.listEntrySplits(entryId).catch(() => []),
+          Tags.listTags(false).catch(() => []),
         ]);
         if (!active) return;
         setAllTags(loadedTags ?? []);
@@ -177,24 +164,17 @@ export function EntrySplitsTagsDrawer({
     const clean = newTagName.trim().replace(/^#/, "");
     if (!clean) return;
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        Tags?: {
-          upsertTag?: (req: Record<string, unknown>) => Promise<{ tag_id: string; name: string }>;
-        };
-      };
-      if (mod.Tags?.upsertTag) {
-        const created = await mod.Tags.upsertTag({
-          idempotency_key: generateDomainIdempotencyKey("account", "tag_upsert"),
-          name: clean,
-          color_token: "blue",
-        });
-        setAllTags((prev) =>
-          prev.some((t) => t.tag_id === created.tag_id) ? prev : [...prev, created],
-        );
-        setSelectedTagIds((prev) =>
-          prev.includes(created.tag_id) ? prev : [...prev, created.tag_id],
-        );
-      }
+      const created = await Tags.upsertTag({
+        idempotency_key: generateDomainIdempotencyKey("account", "tag_upsert"),
+        name: clean,
+        color_token: "blue",
+      });
+      setAllTags((prev) =>
+        prev.some((t) => t.tag_id === created.tag_id) ? prev : [...prev, created],
+      );
+      setSelectedTagIds((prev) =>
+        prev.includes(created.tag_id) ? prev : [...prev, created.tag_id],
+      );
       setNewTagName("");
     } catch (err) {
       setApiError(parseDomainApiError(err));
@@ -211,41 +191,33 @@ export function EntrySplitsTagsDrawer({
     setApiError(null);
     setBusy(true);
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        Ledger?: {
-          saveEntrySplits?: (id: string, req: Record<string, unknown>) => Promise<unknown>;
-        };
-        Tags?: {
-          setEntryTags?: (id: string, tagIds: string[], idemKey: string) => Promise<unknown>;
-        };
-      };
-      if (mod.Ledger?.saveEntrySplits && splits.length > 0) {
-        const payloadSplits = splits.map((row) => {
+      if (splits.length > 0) {
+        const payloadSplits: EntrySplitInput[] = splits.map((row) => {
           const p = parseDisplayAmountToMinor(row.amountStr, currency, {
             allowZero: false,
             optional: false,
             fieldLabel: "拆分金额",
           });
           return {
-            category_id: row.categoryId || undefined,
-            amount_minor: p.ok ? p.minor : 0,
+            category_id: row.categoryId || null,
+            amount_minor: p.ok && p.minor != null ? p.minor : 0,
             note: row.note.trim(),
             is_aa_receivable: row.isAA,
-            counterparty: row.isAA ? row.counterparty.trim() || "待回款人" : undefined,
+            counterparty: row.isAA ? row.counterparty.trim() || "待回款人" : null,
+            reimbursement_id: null,
+            settled_at: null,
           };
         });
-        await mod.Ledger.saveEntrySplits(entryId, {
+        await Ledger.saveEntrySplits(entryId, {
           idempotency_key: generateDomainIdempotencyKey("account", "entry_splits"),
           splits: payloadSplits,
         });
       }
-      if (mod.Tags?.setEntryTags) {
-        await mod.Tags.setEntryTags(
-          entryId,
-          selectedTagIds,
-          generateDomainIdempotencyKey("account", "entry_tags"),
-        );
-      }
+      await Tags.setEntryTags(
+        entryId,
+        selectedTagIds,
+        generateDomainIdempotencyKey("account", "entry_tags"),
+      );
       onSuccess(`已更新「${entryTitle}」的拆分明细与标签`);
       onClose();
     } catch (err) {

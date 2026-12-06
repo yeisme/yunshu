@@ -501,17 +501,66 @@ export function createPreviewV2Handlers(): Record<string, Handler> {
         actual_months: active.schedule.length,
       };
     },
-    "Investments.Portfolio": () => {
+    "Investments.CreateInstrument": ([rawReq]) => {
+      const req = (rawReq ?? {}) as Record<string, unknown>;
+      const id = `ins_prev_${++seq}`;
+      const pos = {
+        instrument_id: id,
+        symbol: String(req.symbol ?? "510300.SH"),
+        market: String(req.market ?? "CN_A"),
+        name: String(req.name ?? "新投资标的"),
+        asset_class: String(req.asset_class ?? "equity"),
+        currency: String(req.currency ?? "CNY"),
+        shares: "0",
+        avg_cost_minor: 0,
+        total_cost_minor: 0,
+        latest_price_minor: 0,
+        market_value_minor: 0,
+        unrealized_pnl_minor: 0,
+        unrealized_pnl_ratio: 0,
+        realized_pnl_minor: 0,
+        dividend_total_minor: 0,
+        price_as_of: "2026-11-30",
+      };
+      positions.push(pos);
+      return {
+        instrument_id: id,
+        symbol: pos.symbol,
+        market: pos.market,
+        name: pos.name,
+        asset_class: pos.asset_class,
+        currency: pos.currency,
+        account_id: String(req.account_id ?? "acct_huatai_sec"),
+        status: "active",
+      };
+    },
+    "Investments.Portfolio": ([asOf]) => {
       const cnyPositions = positions.filter((p) => p.currency === "CNY");
       const totalVal = cnyPositions.reduce((s, p) => s + p.market_value_minor, 0);
-      const totalCost = cnyPositions.reduce((s, p) => s + p.total_cost_minor, 0);
-      const totalDiv = cnyPositions.reduce((s, p) => s + p.dividend_total_minor, 0);
+      const byClass = new Map<string, number>();
+      for (const p of cnyPositions) {
+        byClass.set(p.asset_class, (byClass.get(p.asset_class) ?? 0) + p.market_value_minor);
+      }
+      const allocationBuckets = [...byClass.entries()].map(([asset_class, value_minor]) => ({
+        asset_class,
+        value_minor,
+        ratio: totalVal > 0 ? value_minor / totalVal : 0,
+      }));
       return {
-        positions: positions.map((p) => ({ ...p })),
-        total_market_value_minor: totalVal,
-        total_cost_minor: totalCost,
-        total_unrealized_pnl_minor: totalVal - totalCost,
-        total_dividend_minor: totalDiv,
+        as_of: String(asOf || "2026-11-30"),
+        positions: positions.map((p) => ({
+          audit_id: "",
+          event_hash: "",
+          change_id: "",
+          idempotent_replay: false,
+          account_id: "acct_huatai_sec",
+          status: "active",
+          ...p,
+          quote_as_of: p.price_as_of,
+        })),
+        allocation_buckets: allocationBuckets,
+        stale_count: 0,
+        fx_warnings: [],
       };
     },
     "Investments.RecordTrade": ([rawReq]) => {
@@ -533,7 +582,22 @@ export function createPreviewV2Handlers(): Record<string, Handler> {
       }
       return { trade_id: `trd_prev_${++seq}` };
     },
-    "Investments.RefreshQuotes": () => ({ updated: positions.length, failed: 0 }),
+    "Investments.RefreshQuotes": () => ({
+      quotes: positions.map((p) => ({
+        audit_id: `aud_prev_${++seq}`,
+        event_hash: "",
+        change_id: "",
+        idempotent_replay: false,
+        quote_id: `quo_prev_${seq}`,
+        instrument_id: p.instrument_id,
+        price_minor: p.latest_price_minor,
+        currency: p.currency,
+        as_of: "2026-11-30",
+        source: "public_quote",
+        recorded_at: new Date().toISOString(),
+      })),
+      failures: [],
+    }),
     "QuickEntry.ParseText": ([rawReq]) => {
       const req = (rawReq ?? {}) as Record<string, unknown>;
       return parseQuickEntryLocal(String(req.text ?? ""), "2026-11-30");

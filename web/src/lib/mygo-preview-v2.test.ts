@@ -105,4 +105,34 @@ describe("createPreviewV2Handlers (v2.0 M2 + M3 preview parity)", () => {
     expect(cf.savings_rate > 0).toBe(true);
     expect(cf.anomalies[0]?.category_id).toBe("cat_food");
   });
+
+  test("investments createInstrument + recordTrade + refreshQuotes update portfolio state", () => {
+    const h = createPreviewV2Handlers();
+    const created = h["Investments.CreateInstrument"]!([
+      {
+        symbol: "515080.SH",
+        market: "CN_A",
+        name: "中证红利 ETF",
+        asset_class: "equity",
+        currency: "CNY",
+        account_id: "acct_huatai_sec",
+      },
+    ]) as { instrument_id: string; symbol: string };
+    expect(created.instrument_id.startsWith("ins_prev_")).toBe(true);
+
+    h["Investments.RecordTrade"]!([
+      {
+        instrument_id: created.instrument_id,
+        trade_type: "buy",
+        quantity_decimal: "1000",
+        amount_minor: 150000,
+      },
+    ]);
+    const port = h["Investments.Portfolio"]!([]) as {
+      positions: Array<{ instrument_id: string; shares: string; market_value_minor: number }>;
+    };
+    const found = port.positions.find((p) => p.instrument_id === created.instrument_id)!;
+    expect(found.shares).toBe("1000");
+    expect(found.market_value_minor).toBe(150000);
+  });
 });

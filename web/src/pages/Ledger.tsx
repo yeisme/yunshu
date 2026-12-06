@@ -20,7 +20,16 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { Ledger, Rules, type EntryRow, type LedgerPageQuery, type WriteResult } from "@/mygo";
+import {
+  Ledger,
+  Rules,
+  Tags as TagsService,
+  type AppEntryRow,
+  type EntryRow,
+  type LedgerPageQuery,
+  type TagItem,
+  type WriteResult,
+} from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
@@ -58,7 +67,7 @@ import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { ReimbursementDrawer } from "@/components/yunshu/ReimbursementDrawer";
 import { DayDetailPanel, MerchantDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import { notifyPersistedRulesChanged } from "@/components/yunshu/category/PersistedRulesWorkbench";
-import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
+import { generateDomainIdempotencyKey, parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import { NLPQuickEntryBar, type NLPQuickDraft } from "@/components/yunshu/entry/NLPQuickEntryBar";
@@ -211,7 +220,9 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
   const [reimbursementOpen, setReimbursementOpen] = useState(false);
-  const [splitsTarget, setSplitsTarget] = useState<EntryRow | null>(null);
+  const [splitsTarget, setSplitsTarget] = useState<AppEntryRow | null>(null);
+  const [availableTags, setAvailableTags] = useState<TagItem[]>([]);
+  const [selectedTagIds, setSelectedTagIds] = useState<string[]>([]);
   const [droppedCsv, setDroppedCsv] = useState<DroppedCsvPayload | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<{
@@ -374,13 +385,28 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const cutoff = summary?.as_of;
   const asOf = summary?.daily.at(-1)?.date ?? cutoff?.slice(0, 10) ?? "";
   const readKey = (query: unknown) => cutoff ? JSON.stringify([readVersion, cutoff, query]) : null;
+  useEffect(() => {
+    let active = true;
+    TagsService.listTags(false)
+      .then((list) => {
+        if (active) setAvailableTags(list ?? []);
+      })
+      .catch(() => {
+        if (active) setAvailableTags([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [info?.dataset, version, refreshTick]);
+
   const scope = useMemo<LedgerPageQuery>(() => ({
     as_of: cutoff,
     ...(selectedAccountId && { account_id: selectedAccountId }),
     ...(selectedChartDate && { from: selectedChartDate, to: selectedChartDate }),
     ...(onlyWithEvidence && { has_evidence: true }),
-  }), [cutoff, selectedAccountId, selectedChartDate, onlyWithEvidence]);
-  const scoped = Boolean(selectedAccountId || selectedChartDate || onlyWithEvidence);
+    ...(selectedTagIds.length > 0 && { tag_ids: selectedTagIds }),
+  }), [cutoff, selectedAccountId, selectedChartDate, onlyWithEvidence, selectedTagIds]);
+  const scoped = Boolean(selectedAccountId || selectedChartDate || onlyWithEvidence || selectedTagIds.length > 0);
   const scopedSummary = useLedgerRead(scoped ? readKey(scope) : null, () => Ledger.entriesSummary(scope));
   const tableSummary = scoped ? scopedSummary.data : summary;
   const chart = useLedgerRead(dailyWindowDays !== 30 ? readKey(dailyWindowDays) : null, () =>
@@ -959,6 +985,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           totalAmountMinor={splitsTarget.amount_minor}
           currency={splitsTarget.currency}
           direction={splitsTarget.direction}
+          initialTagIds={splitsTarget.tags?.map((t) => t.tag_id)}
           onClose={() => setSplitsTarget(null)}
           onSuccess={(msg) => {
             setSplitsTarget(null);
@@ -1006,6 +1033,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           totalAmountMinor={splitsTarget.amount_minor}
           currency={splitsTarget.currency}
           direction={splitsTarget.direction}
+          initialTagIds={splitsTarget.tags?.map((t) => t.tag_id)}
           onClose={() => setSplitsTarget(null)}
           onSuccess={(msg) => {
             setSplitsTarget(null);
@@ -1173,6 +1201,59 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               merchant_name: draft.merchant_name,
               note: `${draft.raw_text}${aaSuffix}${tagSuffix}`.trim(),
             });
+            if (draft.tag_names.length > 0) {
+              const upsertedIds: string[] = [];
+              for (const tagName of draft.tag_names) {
+                try {
+                  const tagItem = await TagsService.upsertTag({
+                    idempotency_key: generateDomainIdempotencyKey("account", "tag_upsert"),
+                    name: tagName,
+                    color_token: "blue",
+                  });
+                  upsertedIds.push(tagItem.tag_id);
+                } catch {
+                  // non-fatal: main entry already created
+                }
+              }
+              if (upsertedIds.length > 0) {
+                await TagsService.setEntryTags(
+                  res.entry_id,
+                  upsertedIds,
+                  generateDomainIdempotencyKey("account", "entry_tags"),
+                ).catch(() => undefined);
+              }
+            }
+            if (
+              draft.aa_people != null &&
+              draft.my_share_minor != null &&
+              draft.receivable_minor != null &&
+              draft.my_share_minor > 0 &&
+              draft.receivable_minor > 0
+            ) {
+              await Ledger.saveEntrySplits(res.entry_id, {
+                idempotency_key: generateDomainIdempotencyKey("account", "aa_splits"),
+                splits: [
+                  {
+                    category_id: null,
+                    amount_minor: draft.my_share_minor,
+                    note: "本人承担",
+                    is_aa_receivable: false,
+                    counterparty: null,
+                    reimbursement_id: null,
+                    settled_at: null,
+                  },
+                  {
+                    category_id: null,
+                    amount_minor: draft.receivable_minor,
+                    note: `${draft.aa_people}人 AA 代付应收`,
+                    is_aa_receivable: true,
+                    counterparty: "朋友 AA",
+                    reimbursement_id: null,
+                    settled_at: null,
+                  },
+                ],
+              }).catch(() => undefined);
+            }
             reloadLedger();
             announceResult({
               tone: "success",
@@ -1539,6 +1620,44 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
                 <X className="size-3" aria-hidden="true" />
               </Button>
             )}
+            {availableTags.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1" data-testid="ledger-tag-filter-bar">
+                {availableTags.slice(0, 8).map((tag) => {
+                  const active = selectedTagIds.includes(tag.tag_id);
+                  return (
+                    <button
+                      key={tag.tag_id}
+                      type="button"
+                      aria-pressed={active}
+                      onClick={() =>
+                        setSelectedTagIds((prev) =>
+                          prev.includes(tag.tag_id)
+                            ? prev.filter((id) => id !== tag.tag_id)
+                            : [...prev, tag.tag_id],
+                        )
+                      }
+                      className={cn(
+                        "inline-flex h-7 cursor-pointer items-center rounded-full border px-2.5 text-xs font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                        active
+                          ? "border-primary/40 bg-primary/12 text-primary"
+                          : "border-border-hairline bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      #{tag.name}
+                    </button>
+                  );
+                })}
+                {selectedTagIds.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedTagIds([])}
+                    className="cursor-pointer px-1.5 text-xs text-muted-foreground hover:text-foreground"
+                  >
+                    清空标签
+                  </button>
+                )}
+              </div>
+            )}
           </div>
           <AccountSelect
             value={selectedAccountId}
@@ -1565,6 +1684,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           onVisibleRowsChange={setVisibleLedgerRows}
           onEdit={setEditTarget}
           onVoid={setVoidTarget}
+          onSplitTags={(row) => setSplitsTarget(row)}
           onCreateClick={openEmptyCreate}
         />
       </Section>

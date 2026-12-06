@@ -4,6 +4,33 @@ import { bind } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AASplit {
+  people_count: number;
+  my_share_minor: number;
+  receivable_minor: number;
+}
+
+export interface AIConfigSaveRequest {
+  idempotency_key: string;
+  enabled: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  api_key?: string;
+}
+
+export interface AIConfigView {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  enabled: boolean;
+  provider: string;
+  base_url: string;
+  model: string;
+  has_api_key: boolean;
+}
+
 export interface AccountBalanceItem {
   opening_balance_minor?: number;
   opening_balance_date?: string;
@@ -179,6 +206,12 @@ export interface AgentKeySummary {
   revoked_at?: string;
 }
 
+export interface AllocationBucket {
+  asset_class: string;
+  value_minor: number;
+  ratio: number;
+}
+
 export interface AnnualCategoryRank {
   category_id: string;
   category_name: string;
@@ -242,6 +275,35 @@ export interface AnnualVentureSummary {
   total_net_minor: number;
   top_venture_name: string;
   top_venture_revenue_minor: number;
+}
+
+export interface AppEntryRow {
+  entry_id: string;
+  business_date: string;
+  occurred_at: string;
+  merchant_name: string | null;
+  category_id: string | null;
+  category_name: string;
+  account_name: string;
+  amount_minor: number;
+  currency: string;
+  direction: string;
+  status: string;
+  pending_reason: string | null;
+  source_ref_count: number;
+  revision: number;
+  settlement_currency?: string;
+  settlement_amount_minor?: number;
+  settlement_mode?: string;
+  settlement_date?: string;
+  effective_rate_num?: number;
+  effective_rate_den?: number;
+  fx_snapshot_id?: string;
+  settlement_rate_ref?: string;
+  attachment_count?: number;
+  tags?: TagBrief[];
+  split_count?: number;
+  transfer_group_id?: string;
 }
 
 export interface AssetCreateRequest {
@@ -1234,6 +1296,43 @@ export interface EntrySnapshot {
   settlement_rate_ref?: string;
 }
 
+export interface EntrySplitInput {
+  category_id: string | null;
+  amount_minor: number;
+  note: string;
+  is_aa_receivable: boolean;
+  counterparty: string | null;
+  reimbursement_id: string | null;
+  settled_at: string | null;
+}
+
+export interface EntrySplitRow {
+  category_id: string | null;
+  amount_minor: number;
+  note: string;
+  is_aa_receivable: boolean;
+  counterparty: string | null;
+  reimbursement_id: string | null;
+  settled_at: string | null;
+  split_id: string;
+  entry_id: string;
+}
+
+export interface EntrySplitsSaveRequest {
+  idempotency_key: string;
+  expected_revision?: number;
+  splits: EntrySplitInput[];
+}
+
+export interface EntrySplitsSaveResult {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  splits: EntrySplitRow[];
+  revision: number;
+}
+
 export interface EnvelopeBalancePayload {
   request_id: string;
   state: string;
@@ -1873,6 +1972,91 @@ export interface Installment {
   fee_rate_monthly: number;
 }
 
+export interface InstrumentCreateRequest {
+  idempotency_key: string;
+  symbol: string;
+  market: string;
+  name: string;
+  asset_class: string;
+  currency: string;
+  account_id: string;
+  linked_asset_id?: string;
+}
+
+export interface InstrumentSnapshot {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  instrument_id: string;
+  symbol: string;
+  market: string;
+  name: string;
+  asset_class: string;
+  currency: string;
+  account_id: string;
+  linked_asset_id?: string;
+  status: string;
+}
+
+export interface InvestmentPortfolioView {
+  as_of: string;
+  positions: PortfolioPosition[];
+  allocation_buckets: AllocationBucket[];
+  stale_count: number;
+  fx_warnings: string[];
+}
+
+export interface InvestmentTradeRequest {
+  idempotency_key: string;
+  instrument_id: string;
+  trade_type: string;
+  trade_date: string;
+  quantity_decimal: string;
+  unit_price_minor: number | null;
+  amount_minor: number;
+  fee_minor: number;
+  currency: string;
+  linked_entry_id?: string;
+  note: string;
+}
+
+export interface InvestmentTradeResult {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  trade_id: string;
+  instrument_id: string;
+  trade_type: string;
+  trade_date: string;
+  quantity_decimal: string;
+  unit_price_minor: number | null;
+  amount_minor: number;
+  fee_minor: number;
+  currency: string;
+  linked_entry_id?: string;
+  note: string;
+  voided_at: string | null;
+  created_at: string;
+}
+
+export interface InvestmentTradeRow {
+  trade_id: string;
+  instrument_id: string;
+  trade_type: string;
+  trade_date: string;
+  quantity_decimal: string;
+  unit_price_minor: number | null;
+  amount_minor: number;
+  fee_minor: number;
+  currency: string;
+  linked_entry_id?: string;
+  note: string;
+  voided_at: string | null;
+  created_at: string;
+}
+
 export interface IssuedKeyResult {
   key: AgentKeySummary;
   plaintext_key: string;
@@ -1939,7 +2123,7 @@ export interface LedgerMerchantSummary {
 }
 
 export interface LedgerPage {
-  rows: EntryRow[];
+  rows: AppEntryRow[];
   total: number;
   next_cursor: string | null;
   as_of: string;
@@ -1958,6 +2142,7 @@ export interface LedgerPageQuery {
   sort?: string;
   desc?: boolean;
   has_evidence?: boolean;
+  tag_ids?: string[];
   entry_ids?: string[];
   page_size?: number;
   days?: number;
@@ -2283,6 +2468,11 @@ export interface MtdPayload {
   entry_count: number;
 }
 
+export interface NLPParseRequest {
+  text: string;
+  use_ai?: boolean;
+}
+
 export interface NetWorthChange {
   delta_minor: number;
   savings_minor: number;
@@ -2482,6 +2672,32 @@ export interface PlanningTaskUpdateRequest {
   clear_target?: boolean;
 }
 
+export interface PortfolioPosition {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  instrument_id: string;
+  symbol: string;
+  market: string;
+  name: string;
+  asset_class: string;
+  currency: string;
+  account_id: string;
+  linked_asset_id?: string;
+  status: string;
+  shares: string;
+  avg_cost_minor: number | null;
+  total_cost_minor: number;
+  latest_price_minor: number | null;
+  market_value_minor: number | null;
+  unrealized_pnl_minor: number | null;
+  unrealized_pnl_ratio: number | null;
+  realized_pnl_minor: number;
+  dividend_total_minor: number;
+  quote_as_of: string | null;
+}
+
 export interface Profile {
   income_minor: number;
   expense_minor: number;
@@ -2590,6 +2806,40 @@ export interface QuickCaptureToken {
   text: string;
   start: number;
   end: number;
+}
+
+export interface QuoteFailure {
+  instrument_id: string;
+  symbol: string;
+  error: string;
+}
+
+export interface QuoteRecordRequest {
+  idempotency_key: string;
+  instrument_id: string;
+  price_minor: number;
+  currency: string;
+  as_of: string;
+  source: string;
+}
+
+export interface QuoteRefreshResult {
+  quotes: QuoteSnapshotRow[];
+  failures: QuoteFailure[];
+}
+
+export interface QuoteSnapshotRow {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  quote_id: string;
+  instrument_id: string;
+  price_minor: number;
+  currency: string;
+  as_of: string;
+  source: string;
+  recorded_at: string;
 }
 
 export interface RealtimeStatus {
@@ -2817,6 +3067,21 @@ export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
   pmt_r2_minor: number;
+}
+
+export interface Result {
+  direction: string;
+  amount_minor: number | null;
+  currency: string;
+  business_date: string;
+  merchant_name: string | null;
+  account_id: string | null;
+  category_id: string | null;
+  tag_names: string[];
+  aa_split?: AASplit;
+  confidence: number;
+  tokens_matched: string[];
+  engine: string;
 }
 
 export interface ReviewPayload {
@@ -3144,6 +3409,33 @@ export interface SubscriptionWriteResult {
   occurred_at: string;
   idempotent_replay: boolean;
   subscription: SubscriptionSnapshot;
+}
+
+export interface TagBrief {
+  tag_id: string;
+  name: string;
+  color_token: string;
+}
+
+export interface TagItem {
+  tag_id: string;
+  name: string;
+  color_token: string;
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  archived_at: string | null;
+  created_at: string;
+}
+
+export interface TagUpsertRequest {
+  idempotency_key: string;
+  tag_id?: string;
+  name: string;
+  color_token?: string;
+  archived?: boolean;
+  expected_revision?: number;
 }
 
 export interface TestProxyRequest {
@@ -3778,6 +4070,7 @@ export const Ledger = {
   entriesSummary: bind<[LedgerPageQuery], LedgerSummary>("Ledger.EntriesSummary", (q: LedgerPageQuery) => [q]),
   /** ListEntrySettlements lists active and superseded settlements for one entry. */
   listEntrySettlements: bind<[string], EntrySettlement[]>("Ledger.ListEntrySettlements", (entryID: string) => [entryID]),
+  listEntrySplits: bind<[string], EntrySplitRow[]>("Ledger.ListEntrySplits", (entryID: string) => [entryID]),
   /** MonthSpend is aggregation §2 (mtd_expense) for the month containing as_of. */
   monthSpend: bind<[], MtdExpense>("Ledger.MonthSpend", () => []),
   /**
@@ -3794,6 +4087,7 @@ export const Ledger = {
    * (actual billed amount or FX snapshot conversion) without mutating the entry amount.
    */
   recordEntrySettlement: bind<[string, EntrySettlementWriteRequest], EntrySettlementWriteResult>("Ledger.RecordEntrySettlement", (entryID: string, req: EntrySettlementWriteRequest) => [entryID, req]),
+  saveEntrySplits: bind<[string, EntrySplitsSaveRequest], EntrySplitsSaveResult>("Ledger.SaveEntrySplits", (entryID: string, req: EntrySplitsSaveRequest) => [entryID, req]),
   /** Today is GET /ui/today (ui-contract §2): one call for everything the today page shows. */
   today: bind<[], TodayScreen>("Ledger.Today", () => []),
   /**
@@ -3885,6 +4179,28 @@ export const Transfers = {
 
 export const Cashflow = {
   monthlyCenter: bind<[string], CashflowMonthlyCenter>("Cashflow.MonthlyCenter", (month: string) => [month]),
+} as const;
+
+export const Investments = {
+  createInstrument: bind<[InstrumentCreateRequest], InstrumentSnapshot>("Investments.CreateInstrument", (req: InstrumentCreateRequest) => [req]),
+  listTrades: bind<[string, number], InvestmentTradeRow[]>("Investments.ListTrades", (instrumentID: string, limit: number) => [instrumentID, limit]),
+  portfolio: bind<[string], InvestmentPortfolioView>("Investments.Portfolio", (asOf: string) => [asOf]),
+  recordManualQuote: bind<[QuoteRecordRequest], QuoteSnapshotRow>("Investments.RecordManualQuote", (req: QuoteRecordRequest) => [req]),
+  recordTrade: bind<[InvestmentTradeRequest], InvestmentTradeResult>("Investments.RecordTrade", (req: InvestmentTradeRequest) => [req]),
+  refreshQuotes: bind<[string[]], QuoteRefreshResult>("Investments.RefreshQuotes", (instrumentIDs: string[]) => [instrumentIDs]),
+  voidTrade: bind<[string, WriteRequest], InvestmentTradeResult>("Investments.VoidTrade", (tradeID: string, req: WriteRequest) => [tradeID, req]),
+} as const;
+
+export const QuickEntry = {
+  getAIConfig: bind<[], AIConfigView>("QuickEntry.GetAIConfig", () => []),
+  parseText: bind<[NLPParseRequest], Result>("QuickEntry.ParseText", (req: NLPParseRequest) => [req]),
+  saveAIConfig: bind<[AIConfigSaveRequest], AIConfigView>("QuickEntry.SaveAIConfig", (req: AIConfigSaveRequest) => [req]),
+} as const;
+
+export const Tags = {
+  listTags: bind<[boolean], TagItem[]>("Tags.ListTags", (includeArchived: boolean) => [includeArchived]),
+  setEntryTags: bind<[string, string[], string], TagBrief[]>("Tags.SetEntryTags", (entryID: string, tagIDs: string[], idempotencyKey: string) => [entryID, tagIDs, idempotencyKey]),
+  upsertTag: bind<[TagUpsertRequest], TagItem>("Tags.UpsertTag", (req: TagUpsertRequest) => [req]),
 } as const;
 
 /**

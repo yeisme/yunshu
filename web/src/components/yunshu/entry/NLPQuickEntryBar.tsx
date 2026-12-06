@@ -1,5 +1,6 @@
-import { useMemo, useState, type FormEvent } from "react";
-import { Calendar, CreditCard, Hash, Sparkles, Split, Tag, Wand2 } from "lucide-react";
+import { useEffect, useMemo, useState, type FormEvent } from "react";
+import { Bot, Calendar, CreditCard, Hash, Sparkles, Split, Tag, Wand2 } from "lucide-react";
+import { QuickEntry } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { money } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -16,6 +17,7 @@ export interface NLPQuickDraft {
   tag_names: string[];
   aa_people: number | null;
   my_share_minor: number | null;
+  receivable_minor: number | null;
   engine: "local" | "ai";
 }
 
@@ -136,6 +138,8 @@ export function parseQuickEntryLocal(text: string, todayISO: string): NLPQuickDr
     amountMinor != null && aaPeople != null && aaPeople >= 2
       ? Math.round(amountMinor / aaPeople)
       : null;
+  const receivableMinor =
+    amountMinor != null && myShareMinor != null ? Math.max(0, amountMinor - myShareMinor) : null;
 
   return {
     raw_text: trimmed,
@@ -149,6 +153,7 @@ export function parseQuickEntryLocal(text: string, todayISO: string): NLPQuickDr
     tag_names: tagNames,
     aa_people: aaPeople,
     my_share_minor: myShareMinor,
+    receivable_minor: receivableMinor,
     engine: "local",
   };
 }
@@ -156,7 +161,8 @@ export function parseQuickEntryLocal(text: string, todayISO: string): NLPQuickDr
 /**
  * 流水页顶部嵌入式「一句话自然语言快记条」
  * - 实时 0ms 预览结构化解析结果（金额、日期、账户、分类、AA 拆分、#标签）；
- * - 按回车直接触发回调打开预填草稿或快速落账。
+ * - 若用户在设置页显式启用了 Ollama / OpenAI-compatible 模型，支持主动点击「AI 解析」增强；
+ * - 按回车直接触发回调原子写入流水、标签与 AA 拆分。
  */
 export function NLPQuickEntryBar({
   todayISO,
@@ -168,16 +174,64 @@ export function NLPQuickEntryBar({
   className?: string;
 }) {
   const [text, setText] = useState("");
-  const draft = useMemo(
+  const [aiEnabled, setAiEnabled] = useState(false);
+  const [aiBusy, setAiBusy] = useState(false);
+  const [aiOverride, setAiOverride] = useState<{ raw: string; draft: NLPQuickDraft } | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    QuickEntry.getAIConfig()
+      .then((cfg) => {
+        if (active) setAiEnabled(Boolean(cfg?.enabled));
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
+
+  const localDraft = useMemo(
     () => (text.trim().length > 0 ? parseQuickEntryLocal(text, todayISO) : null),
     [text, todayISO],
   );
+  const draft = aiOverride && aiOverride.raw === text.trim() ? aiOverride.draft : localDraft;
+
+  const handleAIParse = async () => {
+    const clean = text.trim();
+    if (!clean || aiBusy) return;
+    setAiBusy(true);
+    try {
+      const res = await QuickEntry.parseText({ text: clean, use_ai: true });
+      const base = parseQuickEntryLocal(clean, todayISO);
+      setAiOverride({
+        raw: clean,
+        draft: {
+          ...base,
+          direction: res.direction === "income" ? "income" : "expense",
+          amount_minor: res.amount_minor ?? base.amount_minor,
+          currency: res.currency || base.currency,
+          business_date: res.business_date || base.business_date,
+          merchant_name: res.merchant_name || base.merchant_name,
+          tag_names: res.tag_names && res.tag_names.length > 0 ? res.tag_names : base.tag_names,
+          aa_people: res.aa_split?.people_count ?? base.aa_people,
+          my_share_minor: res.aa_split?.my_share_minor ?? base.my_share_minor,
+          receivable_minor: res.aa_split?.receivable_minor ?? base.receivable_minor,
+          engine: res.engine === "ai" ? "ai" : "local",
+        },
+      });
+    } catch {
+      // 优雅降级保留本地 0ms 解析结果
+    } finally {
+      setAiBusy(false);
+    }
+  };
 
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!draft || draft.amount_minor == null) return;
     onCommitDraft(draft);
     setText("");
+    setAiOverride(null);
   };
 
   return (
@@ -202,6 +256,19 @@ export function NLPQuickEntryBar({
           data-testid="nlp-quick-input"
           className="h-9 min-w-0 flex-1 rounded-md bg-transparent text-sm text-foreground placeholder:text-muted-foreground/75 focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none"
         />
+        {aiEnabled && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={!text.trim() || aiBusy}
+            onClick={() => void handleAIParse()}
+            data-testid="nlp-ai-parse-btn"
+          >
+            <Bot className="size-3.5" aria-hidden="true" />
+            {aiBusy ? "AI 解析中…" : "AI 增强"}
+          </Button>
+        )}
         <Button
           type="submit"
           size="sm"

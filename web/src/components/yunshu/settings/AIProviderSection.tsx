@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { Bot, ShieldCheck } from "lucide-react";
+import { QuickEntry } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Switch } from "@/components/ui/switch";
@@ -11,6 +12,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { SpatialCard } from "@/components/yunshu/spatial";
+import { generateDomainIdempotencyKey } from "@/components/yunshu/shared/form-utils";
 
 /**
  * M3 设置页「AI 解析增强（可选）」分区（对齐 spec/CONTRACT-V2.md §3.3 QuickEntry.GetAIConfig / SaveAIConfig）
@@ -31,21 +33,12 @@ export function AIProviderSection() {
     let active = true;
     void (async () => {
       try {
-        const mod = (await import("@/mygo")) as unknown as {
-          QuickEntry?: {
-            getAIConfig?: () => Promise<{
-              enabled: boolean;
-              provider: "none" | "ollama" | "openai_compatible";
-              base_url: string;
-              model: string;
-              has_api_key: boolean;
-            }>;
-          };
-        };
-        const cfg = await mod.QuickEntry?.getAIConfig?.();
+        const cfg = await QuickEntry.getAIConfig();
         if (!active || !cfg) return;
         setEnabled(Boolean(cfg.enabled));
-        setProvider(cfg.provider || "none");
+        const p =
+          cfg.provider === "ollama" || cfg.provider === "openai_compatible" ? cfg.provider : "none";
+        setProvider(p);
         if (cfg.base_url) setBaseUrl(cfg.base_url);
         if (cfg.model) setModel(cfg.model);
         setHasKey(Boolean(cfg.has_api_key));
@@ -63,25 +56,17 @@ export function AIProviderSection() {
     setSaving(true);
     setStatus(null);
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        QuickEntry?: {
-          saveAIConfig?: (req: Record<string, unknown>) => Promise<{ has_api_key?: boolean }>;
-        };
-      };
-      if (mod.QuickEntry?.saveAIConfig) {
-        const res = await mod.QuickEntry.saveAIConfig({
-          enabled,
-          provider: enabled ? (provider === "none" ? "ollama" : provider) : "none",
-          base_url: baseUrl.trim(),
-          model: model.trim(),
-          api_key: apiKey.trim() || undefined,
-        });
-        setHasKey(Boolean(res?.has_api_key || apiKey.trim()));
-        setApiKey("");
-        setStatus("AI 解析配置已安全保存至本地偏好（绝不静默联网）");
-      } else {
-        setStatus("当前为本地预览模式，默认使用 0ms 纯本地中文规则解析器");
-      }
+      const res = await QuickEntry.saveAIConfig({
+        idempotency_key: generateDomainIdempotencyKey("account", "ai_config_save"),
+        enabled,
+        provider: enabled ? (provider === "none" ? "ollama" : provider) : "none",
+        base_url: baseUrl.trim(),
+        model: model.trim(),
+        api_key: apiKey.trim() || undefined,
+      });
+      setHasKey(Boolean(res?.has_api_key || apiKey.trim()));
+      setApiKey("");
+      setStatus("AI 解析配置已安全保存至本地偏好（绝不静默联网）");
     } catch (err) {
       setStatus(err instanceof Error ? err.message : "保存失败");
     } finally {
