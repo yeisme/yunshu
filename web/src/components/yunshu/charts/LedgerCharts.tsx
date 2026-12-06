@@ -8,7 +8,6 @@ import { money, moneyCompact, mmdd } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
-  ChartBarGradientDef,
   ChartEmptyState,
   ChartFocusBar,
   ChartHoverTooltip,
@@ -49,6 +48,7 @@ const LEDGER_SERIES_KEYS = ["confirmed", "pending"] as const;
 
 /** 近 30 天每日：已确认实心、待确认琥珀描边叠在上面（不计入）；缺口日画斜线底；虚线是覆盖日的日均。 */
 export function LedgerDailyChart({
+  ready = true,
   days,
   average,
   height = 220,
@@ -58,6 +58,7 @@ export function LedgerDailyChart({
   onDayClick,
   onPointSelect,
 }: {
+  ready?: boolean;
   days: LedgerDay[];
   average: number | null;
   height?: number;
@@ -220,7 +221,7 @@ export function LedgerDailyChart({
           onDismiss={() => setTouchedIdx(null)}
         />
       )}
-      <ChartContainer
+      {ready ? <ChartContainer
         config={config}
         className={cn("aspect-auto w-full", fill && "flex-1")}
         style={fill ? { minHeight: height } : { height }}
@@ -248,7 +249,6 @@ export function LedgerDailyChart({
         >
           <defs>
             <GapPatternDef id="hatch-ledger" />
-            <ChartBarGradientDef id="ledger-confirmed-grad" color={t.series1Safe} topOpacity={0.96} bottomOpacity={0.68} />
           </defs>
           <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
           <XAxis xAxisId="d" dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={18} tickMargin={8} />
@@ -331,7 +331,7 @@ export function LedgerDailyChart({
               xAxisId="d"
               dataKey="confirmed"
               stackId="s"
-              fill="url(#ledger-confirmed-grad)"
+              fill={t.series1Safe}
               fillOpacity={series.getOpacity("confirmed")}
               radius={[5, 5, 0, 0]}
               maxBarSize={18}
@@ -362,7 +362,7 @@ export function LedgerDailyChart({
             <ReferenceLine xAxisId="d" x={activeDayLabel} stroke={t.accentSafe} strokeOpacity={0.25} strokeWidth={1} />
           )}
         </ComposedChart>
-      </ChartContainer>
+      </ChartContainer> : <div aria-hidden="true" className={cn("w-full", fill && "flex-1")} style={fill ? { minHeight: height } : { height }} />}
       {drill.activePayload && (
         <ChartFocusBar
           label={drill.activePayload.title}
@@ -389,12 +389,14 @@ export function LedgerDailyChart({
 
 /** 商户 Top：本期实心条，上期细灰条在下面做对照；前一段没覆盖就只画本期并写明。 */
 export function MerchantCompareBars({
+  ready = true,
   rows,
   prevCovered,
   unit = "元",
   onMerchantClick,
   onPointSelect,
 }: {
+  ready?: boolean;
   rows: MerchantCompare[];
   prevCovered: boolean;
   unit?: string;
@@ -493,6 +495,7 @@ export function MerchantCompareBars({
       <ChartUnitBar unit={unit} right={<span>粗条 本期 · 细条 前 30 天</span>} />
       <ul className="flex flex-col gap-2">
         {rows.map((r, idx) => {
+          if (!ready) return <li key={r.merchant} aria-hidden="true" className="h-12 max-md:h-16" />;
           const delta = r.prev_minor == null ? null : r.now_minor - r.prev_minor;
           if (isMobile) {
             // 右列定宽 6rem：每行条形区一样宽，条长才能跨行比较

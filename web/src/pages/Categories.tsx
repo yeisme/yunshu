@@ -18,12 +18,12 @@ import {
 } from "lucide-react";
 import { Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { isPreview } from "@/lib/mygo-preview";
 import { useSessionImportedEntries } from "@/lib/import-preview";
 import {
   syncCategoriesFromBackend,
   useCategories,
-  useCategoryProjectedRows,
   type CategoryKind,
   type CategoryQuickPreset,
   type ManagedCategory,
@@ -37,7 +37,7 @@ import {
   type WeekdayHeatmapCell,
   type WeekdayHeatmapRow,
 } from "@/lib/derive/category-analytics";
-import { money, percent, moneyCompact } from "@/lib/format";
+import { addMonths, money, percent, moneyCompact } from "@/lib/format";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { cn } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -79,6 +79,8 @@ import {
 } from "@/components/yunshu/category";
 
 type CategoriesTab = "analytics" | "manage" | "rules";
+const AUTO_ANALYTICS_ROW_LIMIT = 2000;
+const EMPTY_PAGE_ANCHORS: readonly PageAnchorItem[] = [];
 
 const TABS: readonly { id: CategoriesTab; label: string; hint: string }[] = [
   { id: "analytics", label: "图表分析", hint: "占比、帕累托、多月趋势、星期热力与频次象限" },
@@ -98,7 +100,7 @@ interface FeedbackState {
  * - 未归类快速清理与商户规则闭环
  */
 export default function CategoriesPage() {
-  const { info, version } = useWorkspace();
+  const { info, version, scopeKey } = useWorkspace();
   const [activeTab, setActiveTab] = useState<CategoriesTab>(() => {
     const req = sessionStorage.getItem("yunshu.categoriesTab");
     if (req === "manage" || req === "rules" || req === "analytics") {
@@ -178,7 +180,6 @@ export default function CategoriesPage() {
           ] : [],
     [activeTab],
   );
-  usePageAnchors(pageAnchors, `categories-${activeTab}`);
 
   const [feedback, setFeedback] = useState<FeedbackState | null>(null);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
@@ -188,8 +189,36 @@ export default function CategoriesPage() {
     rules: null,
   });
 
-  const rowsRes = useGo(() => Ledger.entries("", "", "all", 0), [version]);
   const todayRes = useGo(() => Ledger.today(), [version]);
+  const cutoff = todayRes.data?.meta.as_of;
+  const asOf = cutoff?.slice(0, 10) ?? "2026-11-30";
+  // Include the comparison period and the six-month trend even for the MTD tab.
+  const months = rangeKey === "12m" ? 24 : rangeKey === "6m" ? 12 : 6;
+  const from = rangeKey === "all" ? undefined : addMonths(asOf, 1 - months, 1);
+  const readKey = (query: unknown) => cutoff ? JSON.stringify([scopeKey, cutoff, query]) : null;
+  const period = useLedgerRead(readKey([from, asOf]), () => Ledger.entriesSummary({ from, to: asOf, as_of: cutoff }));
+  const uncategorized = useLedgerRead(readKey("uncategorized"), () => Ledger.entriesSummary({ category_id: "uncategorized", as_of: cutoff }));
+  const counts = period.data?.status_counts;
+  const activeCount = (counts?.confirmed ?? 0) + (counts?.pending ?? 0);
+  const [requestedPeriod, setRequestedPeriod] = useState<string | null>(null);
+  const periodKey = readKey(from);
+  const fullHistory = activeTab !== "analytics" || rangeKey === "all";
+  // Large periods still show their exact count. Transfer detailed analytics only on demand.
+  const needsOptIn = !fullHistory && activeCount > AUTO_ANALYTICS_ROW_LIMIT && requestedPeriod !== periodKey;
+  const rowsRes = useLedgerRead(period.data && !needsOptIn ? readKey([from, fullHistory, activeCount]) : null, async signal => {
+    if (fullHistory) return readLedgerMatches({ as_of: cutoff }, signal);
+    const queries = ["confirmed", "pending"].filter(status => counts?.[status]).map(status => ({ from, to: asOf, status, as_of: cutoff }));
+    const pages = await Promise.all(queries.map(q => readLedgerMatches(q, signal)));
+    return pages.flat();
+  });
+  const categoryDetail = useLedgerRead(!fullHistory && drillCategoryId ? readKey([drillCategoryId, from]) : null,
+    signal => readLedgerMatches({ category_id: drillCategoryId!, from, to: asOf, as_of: cutoff }, signal));
+  const entryDetail = useLedgerRead(!fullHistory && inspectEntry ? readKey(inspectEntry.entry_id) : null, async signal => {
+    const pages = await Promise.all(detailQueries(inspectEntry!).map(q => readLedgerMatches({ ...q, as_of: cutoff }, signal)));
+    return mergeLedgerRows(...pages);
+  });
+  const formHistory = useLedgerRead(!fullHistory && (createEntryOpen || editEntryTarget || voidEntryTarget) ? readKey("form-history") : null,
+    signal => readLedgerMatches({ as_of: cutoff }, signal));
   const sessionImported = useSessionImportedEntries(info?.dataset);
 
   useEffect(() => {
@@ -198,21 +227,22 @@ export default function CategoriesPage() {
 
   const { categories, auditLog } = useCategories(info?.dataset);
 
-  const rawRows = rowsRes.data?.rows;
+  const rawRows = rowsRes.data;
   const importedCombined = useMemo(() => {
-    const base = rawRows ?? [];
+    const base = rawRows ?? EMPTY_LEDGER_ROWS;
     if (!isPreview() || sessionImported.length === 0) return base;
     const seen = new Set(base.map((r) => r.entry_id));
     return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
   }, [rawRows, sessionImported]);
 
-  const mergedRows = useMergedEntryRows(importedCombined, info?.dataset);
-  const allRows = useCategoryProjectedRows(mergedRows, info?.dataset);
+  const allRows = useMergedEntryRows(importedCombined, info?.dataset);
+  const categoryRows = useMemo(() => categoryDetail.data ? mergeLedgerRows(allRows, categoryDetail.data) : allRows, [allRows, categoryDetail.data]);
+  const formRows = fullHistory ? (rowsRes.data ? allRows : undefined) : formHistory.data;
+  usePageAnchors(rowsRes.data ? pageAnchors : EMPTY_PAGE_ANCHORS, `categories-${activeTab}`);
 
-  const asOf = rowsRes.data?.meta.as_of.slice(0, 10) ?? todayRes.data?.meta.as_of.slice(0, 10) ?? "2026-11-30";
   const sources = todayRes.data?.data.source_coverage.sources ?? [];
   const loadedFrom =
-    isPreview() && allRows.length <= 60
+    isPreview() && (info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? Infinity) <= 60
       ? (allRows.map((r) => r.business_date).sort()[0] ?? null)
       : null;
 
@@ -236,7 +266,12 @@ export default function CategoriesPage() {
   };
 
   const reloadAll = () => {
+    period.reload();
+    uncategorized.reload();
     rowsRes.reload();
+    categoryDetail.reload();
+    entryDetail.reload();
+    formHistory.reload();
     todayRes.reload();
   };
 
@@ -306,7 +341,7 @@ export default function CategoriesPage() {
     });
   };
 
-  if (rowsRes.loading && !rowsRes.data) {
+  if (!todayRes.data && !todayRes.error) {
     return (
       <div className="grid gap-4" aria-busy="true">
         <Skeleton className="h-12 w-full" />
@@ -315,9 +350,10 @@ export default function CategoriesPage() {
       </div>
     );
   }
-  if (rowsRes.error || !rowsRes.data) {
-    return <LoadError error={rowsRes.error} onRetry={reloadAll} />;
-  }
+  const readError = todayRes.error ?? period.error ?? uncategorized.error ?? rowsRes.error ?? categoryDetail.error ?? entryDetail.error ?? formHistory.error;
+  if (readError) return <LoadError error={readError} onRetry={reloadAll} />;
+  const uncategorizedCount = fullHistory && rowsRes.data ? suite.uncategorizedEntries.length
+    : (uncategorized.data?.status_counts.confirmed ?? 0) + (uncategorized.data?.status_counts.pending ?? 0);
 
   const topCategory = suite.breakdown.find((b) => b.amountMinor > 0) ?? null;
 
@@ -338,7 +374,7 @@ export default function CategoriesPage() {
         >
           {TABS.map((tab, idx) => {
             const active = activeTab === tab.id;
-            const showUncatDot = tab.id === "rules" && suite.uncategorizedEntries.length > 0;
+            const showUncatDot = tab.id === "rules" && uncategorizedCount > 0;
             return (
               <button
                 key={tab.id}
@@ -368,9 +404,9 @@ export default function CategoriesPage() {
                 {showUncatDot && (
                   <span
                     className="num rounded-full border border-warning/40 bg-warning-bg px-1.5 py-0 text-[11px] font-medium text-warning"
-                    aria-label={`${suite.uncategorizedEntries.length} 笔未归类`}
+                    aria-label={`${uncategorizedCount} 笔未归类`}
                   >
-                    {suite.uncategorizedEntries.length}
+                    {uncategorizedCount}
                   </span>
                 )}
               </button>
@@ -481,7 +517,11 @@ export default function CategoriesPage() {
       )}
 
       {/* 2. Tab 1：分类多维图表分析 */}
-      {activeTab === "analytics" && (
+      {needsOptIn ? <div role="tabpanel" id="categories-panel-analytics" aria-labelledby="categories-tab-analytics" data-testid="categories-panel-analytics" className="flex flex-wrap items-center gap-3 text-sm">
+        <span>统计与对照区间共有 {activeCount} 笔已确认或待确认流水</span>
+        <Button size="sm" variant="outline" onClick={() => setRequestedPeriod(periodKey)}>加载完整分类图表</Button>
+      </div> : !rowsRes.data && <div aria-busy="true"><Skeleton className="h-28 w-full" /></div>}
+      {activeTab === "analytics" && rowsRes.data && (
         <div
           role="tabpanel"
           id="categories-panel-analytics"
@@ -565,15 +605,15 @@ export default function CategoriesPage() {
                     : "暂无待覆盖记录"
               }
               footnote={
-                suite.uncategorizedEntries.length > 0 ? (
+                uncategorizedCount > 0 ? (
                   <button
                     type="button"
                     onClick={() => setActiveTab("rules")}
                     className="rounded-sm font-medium text-warning hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:inline-flex max-md:min-h-9 max-md:items-center"
                   >
                     {suite.uncategorizedCount > 0
-                      ? `去清理 ${suite.uncategorizedEntries.length} 笔未归类 →`
-                      : `另有 ${suite.uncategorizedEntries.length} 笔${direction === "expense" ? "收入/待确认" : "支出/待确认"}待归类 →`}
+                      ? `去清理 ${uncategorizedCount} 笔未归类 →`
+                      : `另有 ${uncategorizedCount} 笔${direction === "expense" ? "收入/待确认" : "支出/待确认"}待归类 →`}
                   </button>
                 ) : (
                   "归类覆盖完整 · 统计无盲区"
@@ -770,7 +810,7 @@ export default function CategoriesPage() {
       )}
 
       {/* 3. Tab 2：分类管理 */}
-      {activeTab === "manage" && (
+      {activeTab === "manage" && rowsRes.data && (
         <div
           role="tabpanel"
           id="categories-panel-manage"
@@ -804,7 +844,7 @@ export default function CategoriesPage() {
       )}
 
       {/* 4. Tab 3：归类覆盖、未归类清理与规则 */}
-      {activeTab === "rules" && (
+      {activeTab === "rules" && rowsRes.data && (
         <div
           role="tabpanel"
           id="categories-panel-rules"
@@ -829,9 +869,9 @@ export default function CategoriesPage() {
 
       {/* 分类深度分析侧边栏 */}
       <CategoryDetailDrawer
-        categoryId={drillCategoryId}
+        categoryId={fullHistory || categoryDetail.data ? drillCategoryId : null}
         suite={suite}
-        rows={allRows}
+        rows={categoryRows}
         categories={categories}
         sources={sources}
         asOf={asOf}
@@ -924,8 +964,8 @@ export default function CategoriesPage() {
 
       {/* 单笔账目详情抽屉（支持从分类抽屉/热力格无缝切入） */}
       <EntryDetailDrawer
-        row={inspectEntry}
-        allRows={allRows}
+        row={fullHistory || entryDetail.data ? inspectEntry : null}
+        allRows={entryDetail.data ?? allRows}
         onClose={() => setInspectEntry(null)}
         onSelectEntry={(next) => setInspectEntry(next)}
         onEdit={(row) => setEditEntryTarget(row)}
@@ -936,12 +976,12 @@ export default function CategoriesPage() {
       {/* 记一笔（从分类下钻预填该分类） */}
       <EntryFormDialog
         mode="create"
-        open={createEntryOpen}
+        open={createEntryOpen && !!formRows}
         onClose={() => {
           setCreateEntryOpen(false);
           setCreateEntryCategoryId(undefined);
         }}
-        existingRows={allRows}
+        existingRows={formRows ?? EMPTY_LEDGER_ROWS}
         initialCategoryId={createEntryCategoryId}
         onSuccess={handleEntryMutated}
       />
@@ -949,19 +989,19 @@ export default function CategoriesPage() {
       {/* 编辑账目 */}
       <EntryFormDialog
         mode="edit"
-        open={editEntryTarget != null}
+        open={editEntryTarget != null && !!formRows}
         entry={editEntryTarget}
         onClose={() => setEditEntryTarget(null)}
-        existingRows={allRows}
+        existingRows={formRows ?? EMPTY_LEDGER_ROWS}
         onSuccess={handleEntryMutated}
         onRefreshRequested={reloadAll}
       />
 
       {/* 作废账目 */}
       <EntryVoidDialog
-        open={voidEntryTarget != null}
+        open={voidEntryTarget != null && !!formRows}
         entry={voidEntryTarget}
-        allRows={allRows}
+        allRows={formRows ?? EMPTY_LEDGER_ROWS}
         onClose={() => setVoidEntryTarget(null)}
         onVoided={handleEntryMutated}
         onRefreshRequested={reloadAll}

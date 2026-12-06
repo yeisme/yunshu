@@ -363,6 +363,45 @@ async function ledgerStress() {
   } finally { changes.disconnect(); observer.disconnect(); }
 }
 
+async function routeRpcAudit() {
+  const { test, wait, frame } = window.stress;
+  const rt = window.mygo;
+  const original = rt.callWith;
+  const routes = {};
+  let stats;
+  rt.callWith = async function (method, args, opts) {
+    const observed = stats;
+    observed.calls++;
+    if (method === 'Ledger.Entries' && !args[0] && !args[1] && (!args[2] || args[2] === 'all') && !(args[3] > 0)) {
+      observed.unbounded++;
+    }
+    const result = await original.call(this, method, args, opts);
+    if (method === 'Ledger.QueryEntriesPage' || method === 'Ledger.Entries') {
+      observed.entryRows += result.rows.length;
+      observed.maxPageRows = Math.max(observed.maxPageRows, result.rows.length);
+    }
+    return result;
+  };
+  try {
+    // Start on Ledger so that Today is a real navigation under the probe as well.
+    for (const [name, ready] of [
+      ['today', () => test('today-workbench')],
+      ['settings', () => test('settings-sources-summary') && test('accounts-list')],
+      ['categories', () => test('categories-panel-analytics')],
+      ['ledger', () => document.querySelectorAll('tr[data-entry-id]').length === 50],
+    ]) {
+      stats = routes[name] = { calls: 0, unbounded: 0, entryRows: 0, maxPageRows: 0 };
+      location.hash = '/' + name;
+      await wait(ready, name + ' route loaded');
+      await frame(); await frame();
+      if (!stats.calls || stats.unbounded || stats.maxPageRows > 200 || (name === 'settings' && stats.entryRows)) {
+        throw Error('Unexpected RPCs on ' + name + ': ' + JSON.stringify(stats));
+      }
+    }
+    return routes;
+  } finally { rt.callWith = original; }
+}
+
 async function installDatasetProbe() {
   const original = window.mygo.callWith;
   const sample = (await original.call(window.mygo, 'Ledger.QueryEntriesPage', [{page_size: 1}])).rows[0];
@@ -429,6 +468,7 @@ try {
   await run(installHelpers);
   const render = await session.evaluate(seedScript, true);
   const ledger = await run(ledgerStress);
+  const routeRpc = await run(routeRpcAudit);
   await session.goto('/?dataset=demo#/today');
   await run(installHelpers);
   await run(installDatasetProbe);
@@ -446,7 +486,7 @@ try {
   if (heap[20] > limit) throw Error('Post-GC heap exceeded bound: ' + JSON.stringify(heap));
   const scope = await session.evaluate('window.scopeProbe');
   if (scope.switches !== 20 || scope.stale || session.errors.length) throw Error(JSON.stringify({ scope, errors: session.errors }));
-  console.log(JSON.stringify({ search, render, ledger, routes: { rounds: 20, heapBytes: heap, heapLimitBytes: limit, ...scope }, consoleErrors: session.errors.length }, null, 2));
+  console.log(JSON.stringify({ search, render, ledger, routeRpc, routes: { rounds: 20, heapBytes: heap, heapLimitBytes: limit, ...scope }, consoleErrors: session.errors.length }, null, 2));
 } finally {
   try { await session?.close(); } finally { cdp?.close(); srv.server.close(); }
 }

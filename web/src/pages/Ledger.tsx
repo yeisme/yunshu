@@ -1,4 +1,4 @@
-import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, memo, useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Ban,
@@ -77,6 +77,7 @@ import {
 import { cn } from "@/lib/utils";
 
 const PENDING_PREVIEW_COUNT = 3;
+const LedgerTable = memo(EntryLedgerTable);
 
 /**
  * 手机（< 768px）卡片内边距收紧到 16px：列表行 / 图表要尽量多留宽度（390 屏内容区 310 → 326px），
@@ -246,7 +247,12 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const [onlyWithEvidence, setOnlyWithEvidence] = useState(false);
   const [accountChartsOpen, setAccountChartsOpen] = useState(false);
   const [keymapMode, setKeymapMode] = useState<LedgerKeymapMode>(() => readLedgerKeymapMode());
-  const [visibleLedgerRows, setVisibleLedgerRows] = useState<EntryRow[]>([]);
+  const [visibleLedgerRows, setVisibleLedgerRows] = useState(EMPTY_LEDGER_ROWS);
+  const openEmptyCreate = useCallback(() => {
+    setCreatePrefill(null);
+    setCreateOpen(true);
+  }, []);
+  const [chartsReady, setChartsReady] = useState(() => typeof window === "undefined" || typeof window.requestAnimationFrame !== "function");
   const [focusedEntryId, setFocusedEntryId] = useState<string | null>(null);
   const { items: allAccounts } = useAccounts(info?.dataset, version);
 
@@ -365,18 +371,31 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const cutoff = summary?.as_of;
   const asOf = summary?.daily.at(-1)?.date ?? cutoff?.slice(0, 10) ?? "";
   const readKey = (query: unknown) => cutoff ? JSON.stringify([readVersion, cutoff, query]) : null;
-  const scope: LedgerPageQuery = {
+  const scope = useMemo<LedgerPageQuery>(() => ({
     as_of: cutoff,
     ...(selectedAccountId && { account_id: selectedAccountId }),
     ...(selectedChartDate && { from: selectedChartDate, to: selectedChartDate }),
     ...(onlyWithEvidence && { has_evidence: true }),
-  };
+  }), [cutoff, selectedAccountId, selectedChartDate, onlyWithEvidence]);
   const scoped = Boolean(selectedAccountId || selectedChartDate || onlyWithEvidence);
   const scopedSummary = useLedgerRead(scoped ? readKey(scope) : null, () => Ledger.entriesSummary(scope));
   const tableSummary = scoped ? scopedSummary.data : summary;
   const chart = useLedgerRead(dailyWindowDays !== 30 ? readKey(dailyWindowDays) : null, () =>
     Ledger.entriesSummary({ as_of: cutoff, days: dailyWindowDays }));
   const daySummary = dailyWindowDays === 30 ? summary : chart.data;
+  const days = useMemo<LedgerDay[]>(() => (daySummary?.daily ?? []).map(d => ({
+    ...d, state: d.state === "observed" || d.state === "no_record" ? d.state : "gap",
+  })), [daySummary?.daily]);
+  const tableReady = visibleLedgerRows.length > 0 || tableSummary?.total === 0;
+  useEffect(() => {
+    if (chartsReady || !summary) return;
+    let frame = 0;
+    const afterPaint = () => { frame = requestAnimationFrame(() => setChartsReady(true)); };
+    // A failed table request must not prevent the independent charts from rendering.
+    const fallback = tableReady ? undefined : window.setTimeout(afterPaint, 1000);
+    if (tableReady) frame = requestAnimationFrame(afterPaint);
+    return () => { clearTimeout(fallback); cancelAnimationFrame(frame); };
+  }, [chartsReady, summary, tableReady]);
   const pendingCount = summary?.status_counts.pending ?? 0;
   const pendingPreview = useLedgerRead(pendingCount ? readKey("pending-preview") : null, () =>
     Ledger.queryEntriesPage({ status: "pending", page_size: PENDING_PREVIEW_COUNT, as_of: cutoff }));
@@ -413,7 +432,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const [ruleBusy, setRuleBusy] = useState<"batch" | "persist" | null>(null);
 
   const list = useMemo(() => mergeLedgerRows(pending, visibleLedgerRows, detail.data ?? EMPTY_LEDGER_ROWS), [pending, visibleLedgerRows, detail.data]);
-  const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
   const selectedAccountObj = allAccounts.find(a => a.account_id === selectedAccountId);
   const evidenceCount = summary?.evidence_count ?? 0;
   const accountAnalytics = useMemo(() => accountChartsOpen && confirmed.data
@@ -639,6 +657,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const applyMerchantRuleOffer = async () => {
     if (!merchantRuleOffer || ruleBusy != null) return;
     const offer = merchantRuleOffer;
+    const accountOptions = deriveAccountOptions(list);
     setRuleBusy("batch");
     let ok = 0;
     try {
@@ -777,6 +796,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
     if (selectedPendingRows.length === 0 || batchBusy) return;
     const targets = selectedPendingRows;
     setBatchBusy("reclassify");
+    const accountOptions = deriveAccountOptions(list);
     setFeedback(null);
 
     let okCount = 0;
@@ -968,7 +988,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const pendingAmount = summary.pending_amount_minor != null && summary.pending_currency ? formatCurrencyAmount(summary.pending_amount_minor, summary.pending_currency) : null;
   const excludedAmount = summary.excluded_amount_minor != null && summary.excluded_currency ? formatCurrencyAmount(summary.excluded_amount_minor, summary.excluded_currency) : null;
   const excludedCount = (summary.status_counts.excluded ?? 0) + (summary.status_counts.voided ?? 0);
-  const days: LedgerDay[] = (daySummary?.daily ?? []).map(d => ({ ...d, state: d.state === "observed" || d.state === "no_record" ? d.state : "gap" }));
   const dailyAverage = daySummary?.daily_covered_days ? Math.round(daySummary.daily_total_minor / daySummary.daily_covered_days) : null;
   const prevStart = addDays(asOf, -59);
   const prevEnd = addDays(asOf, -30);
@@ -1299,6 +1318,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           }
         >
           {chart.error ? <LoadError error={chart.error} onRetry={chart.reload} /> : !daySummary ? <p role="status">正在读取每日金额…</p> : daySummary.daily_missing_fx ? <p className="text-sm text-muted-foreground">所选时段有外币流水尚未结算为人民币，暂时无法绘制每日金额。</p> : <LedgerDailyChart
+            ready={chartsReady}
             fill
             days={days}
             average={dailyAverage}
@@ -1320,6 +1340,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           }
         >
           {summary.merchant_missing_fx ? <p className="text-sm text-muted-foreground">商户流水含未结算外币，暂时无法按人民币排名。</p> : <MerchantCompareBars
+            ready={chartsReady}
             rows={summary.merchants}
             prevCovered={summary.prev_covered}
             onMerchantClick={(merchant) => {
@@ -1453,7 +1474,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           />
         </div>
         {scopedSummary.error && <LoadError error={scopedSummary.error} onRetry={scopedSummary.reload} />}
-        <EntryLedgerTable
+        <LedgerTable
           scope={scope}
           version={readVersion}
           summary={tableSummary}
@@ -1463,7 +1484,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           onVisibleRowsChange={setVisibleLedgerRows}
           onEdit={setEditTarget}
           onVoid={setVoidTarget}
-          onCreateClick={() => openCreateModal()}
+          onCreateClick={openEmptyCreate}
         />
       </Section>
 
