@@ -83,7 +83,7 @@ export function AIProviderSection() {
               <Bot className="size-4" aria-hidden="true" />
             </div>
             <div>
-              <h3 className="text-sm font-semibold text-foreground">自然语言快记 AI 增强（可选）</h3>
+              <h2 className="text-sm font-semibold text-foreground">自然语言快记 AI 增强（可选）</h2>
               <p className="text-xs text-muted-foreground">
                 默认使用 0ms 纯本地中文解析器（零外网）。仅在你主动开启并点击 AI 解析时调用所配模型。
               </p>

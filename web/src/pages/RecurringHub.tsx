@@ -264,19 +264,19 @@ function LoanAmortizationPanel() {
           <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">首期月供</span>
-              <span className="num text-2xl font-semibold tracking-tight text-foreground">
+              <span className="num text-xl font-semibold tracking-tight text-foreground">
                 {firstPaymentMinor != null ? money(firstPaymentMinor, "CNY") : "—"}
               </span>
             </div>
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">累计总利息</span>
-              <span className="num text-2xl font-semibold tracking-tight text-foreground">
+              <span className="num text-xl font-semibold tracking-tight text-foreground">
                 {result ? money(result.total_interest_minor, "CNY") : "—"}
               </span>
             </div>
             <div className="flex flex-col gap-1">
               <span className="text-xs text-muted-foreground">提前还款省息</span>
-              <span className="num text-2xl font-semibold tracking-tight text-positive">
+              <span className="num text-xl font-semibold tracking-tight text-positive">
                 {result ? money(result.interest_saved_minor, "CNY") : "—"}
               </span>
               {savedMonths > 0 && (

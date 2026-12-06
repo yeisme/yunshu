@@ -180,7 +180,7 @@ export default function InvestmentsPage() {
             <div className="flex flex-col gap-1">
               <span className="text-xs font-medium text-muted-foreground">投资组合总市值（折合 CNY）</span>
               <div className="flex flex-wrap items-baseline gap-3">
-                <span className="num text-4xl leading-none font-semibold tracking-tight text-foreground">
+                <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
                   {summary.totalValue != null ? money(summary.totalValue, "CNY") : "—"}
                 </span>
                 {summary.unrealized != null && (

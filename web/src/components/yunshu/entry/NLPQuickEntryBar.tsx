@@ -239,22 +239,23 @@ export function NLPQuickEntryBar({
       onSubmit={handleSubmit}
       data-testid="nlp-quick-entry-bar"
       className={cn(
-        "ys-spatial-card flex flex-col gap-2.5 rounded-2xl p-3.5",
+        "ys-spatial-card flex w-full min-w-0 flex-col gap-2.5 rounded-2xl p-3.5",
         className,
       )}
     >
-      <div className="flex items-center gap-2.5">
+      <div className="flex min-w-0 items-center gap-2">
         <div className="flex size-8 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
           <Wand2 className="size-4" aria-hidden="true" />
         </div>
         <input
           type="text"
+          size={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
           placeholder="一句话快记：如「昨晚海底捞 AA 240 招行卡 #聚餐」或「地铁 6 微信」…"
           aria-label="一句话自然语言快记"
           data-testid="nlp-quick-input"
-          className="h-9 min-w-0 flex-1 rounded-md bg-transparent text-sm text-foreground placeholder:text-muted-foreground/75 focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none"
+          className="h-9 w-0 min-w-0 flex-1 rounded-md bg-transparent text-sm max-md:text-base text-foreground placeholder:text-muted-foreground/75 focus-visible:ring-2 focus-visible:ring-ring/35 focus-visible:outline-none"
         />
         {aiEnabled && (
           <Button

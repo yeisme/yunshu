@@ -1110,7 +1110,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
 
   return (<>
     <div
-      className={cn("grid gap-4", selectedPendingRows.length > 0 && "pb-24 max-md:pb-32")}
+      className={cn("grid min-w-0 gap-4 [&>*]:min-w-0", selectedPendingRows.length > 0 && "pb-24 max-md:pb-32")}
       data-testid="ledger-page"
     >
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="ledger-live-region">

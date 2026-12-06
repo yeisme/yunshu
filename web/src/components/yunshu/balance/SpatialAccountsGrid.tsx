@@ -174,7 +174,7 @@ export function SpatialAccountsGrid({
                       </div>
 
                       {acct.computed_balance_minor != null ? (
-                        <span className="num text-2xl leading-tight font-semibold tracking-tight text-foreground">
+                        <span className="num text-xl leading-tight font-semibold tracking-tight text-foreground">
                           {masked
                             ? PRIVACY_MASK_TEXT
                             : money(acct.computed_balance_minor, cur)}

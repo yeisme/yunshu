@@ -234,7 +234,24 @@ export default function AssetsLiabilitiesPage() {
   const { info, version } = useWorkspace();
   const dataset = info?.dataset;
   const realMode = isRealBalanceDataset(dataset);
-  const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+  const [balanceTick, setBalanceTick] = useState(0);
+  const sheetBundle = useGo(async () => {
+    const [snap, balances] = await Promise.all([
+      BalanceSheet.snapshot(),
+      Accounts.listAccountBalances("").catch(() => null),
+    ]);
+    return { snap, balances };
+  }, [version, balanceTick]);
+  const sheet = {
+    data: sheetBundle.data?.snap,
+    loading: sheetBundle.loading,
+    error: sheetBundle.error,
+    reload: sheetBundle.reload,
+  };
+  const liveAccountBalances: SpatialAccountBalanceItem[] | null =
+    sheetBundle.data?.balances?.items && sheetBundle.data.balances.items.length > 0
+      ? sheetBundle.data.balances.items
+      : null;
   const accounts = useAccounts(dataset, version);
   const accountAppearances = useEntityAppearances("account", version);
   const exposures = sheet.data?.currency_exposure;
@@ -268,26 +285,7 @@ export default function AssetsLiabilitiesPage() {
     kind?: TransferKind;
   }>({ open: false });
   const [reconcileTarget, setReconcileTarget] = useState<SpatialAccountBalanceItem | null>(null);
-  const [balanceTick, setBalanceTick] = useState(0);
-  const [liveAccountBalances, setLiveAccountBalances] = useState<SpatialAccountBalanceItem[] | null>(null);
   const [feedback, setFeedback] = useState("");
-
-  useEffect(() => {
-    let active = true;
-    void (async () => {
-      try {
-        const res = await Accounts.listAccountBalances(sheet.data?.meta.as_of.slice(0, 10) ?? "");
-        if (active && Array.isArray(res?.items) && res.items.length > 0) {
-          setLiveAccountBalances(res.items);
-        }
-      } catch {
-        // 降级
-      }
-    })();
-    return () => {
-      active = false;
-    };
-  }, [dataset, version, balanceTick, sheet.data?.meta.as_of]);
 
   useEffect(() => {
     const onOpenCreate = () => {
