@@ -81,3 +81,79 @@ CGO_ENABLED=0 GOFLAGS=-p=4 ./tools/gate/run.sh
 | 私有同步服务 | 临时本地服务与合成密文，2 / 5 / 20 个设备。批次 1 / 50 / 500 项，同时遵守 1 MiB 请求体限制。加入中断重连、旧游标和同一请求重放；预置 10k 变更测追平 | 记录 push/pull p95/p99、每秒成功变更、积压与收敛时间。初始目标是同机 5 设备、50 项批次 p95 ≤200 ms。预期 409 单列，意外 5xx、漏 seq、同键重复提交或未收敛即失败 |
 
 原生 WebView、高容量真实同步、Windows/低内存设备和持续负载属于下一轮验收。当前机器的预览与微基准仅作为这四条负载的起始基线。
+
+
+---
+
+## 第二轮改造与四大压测实测报告（v1.5 续期）
+
+基线为 `a21299d`；本轮在 `review/ledger-performance-v15` 上依次完成 **Step 1（账本游标分页与独立摘要，`a571bf7`）**、**Step 2（今日去全量读、有界渐进搜索、`useGo` 切账本隔离、重型弹窗懒加载与浏览器交互压测，`41a2911`）** 与 **Step 3（5k/50k/250k 账本生命周期、SQLite WAL 多入口、多设备同步三大 Go 压测并修复内嵌 `synchub` 1 MiB 推送体 413 边界，`c45920a`）**。全部测量均使用隔离临时库与内存合成夹具，未触碰本机真实账本。
+
+### 核心改造前后实测对比
+
+| 指标 | 改造前基线（`a21299d`） | 改造后实测（`0f65aa0`） | 变化 |
+|---|---:|---:|---|
+| 50k 账本首页传输体积（JSON） | 18,197,863 B（全量 50k 行） | **22,888 B**（50 行分页 `17,576 B` + 摘要 `5,312 B`） | **-99.87%**（远低于 `≤ 100 KiB`） |
+| 50k 账本路由首批 50 行可见（Chromium 3 次） | 1,574 / 1,256 / 1,273 ms | **680 / 655 / 658 ms** | **-48% ~ -57%** |
+| 50k 账本最长主线程长任务（Chromium 3 次） | 897 / 622 / 636 ms | **80 / 86 / 84 ms**（压测单次 `79 ms`） | **-86% ~ -91%** |
+| 入口脚本 + modulepreload 总体积（未压缩） | 27 文件 · 1,710,076 B | **22 文件 · 1,292,744 B**（入口主脚本 `105,723 → 67,661 B`） | **-417,332 B（-24.4%）** |
+| 前端单测覆盖 | 476 pass | **489 pass / 0 fail**（77 文件，4,750 断言） | +13 项分页/切账本/搜索单测 |
+
+### 四大压测场景实测数据（Apple M4 · macOS arm64 · Go 1.27.4 · Bun 1.4.5 · Chrome 158）
+
+#### 1. 账本生命周期压测（`internal/desktop/perf_stress_test.go`）
+
+| 规模 | 冷读 ms | 同日 +1 ns 热读 ms | 写后首读 ms | 50 行分页 ms / 字节 | 独立摘要 ms / 字节 | 游标逐页全量对账 | 审计链 |
+|---:|---:|---:|---:|---:|---:|---|---|
+| 5,000 | 27.66 | 0.036 | 29.07 | 1.60 / **18,416 B** | 24.11 / **4,522 B** | 101 页 · 5,001 行零差错 | valid（25） |
+| 50,000 | 332.54 | 0.125 | 305.36 | 5.31 / **18,450 B** | 266.09 / **4,666 B** | 1,001 页 · 50,001 行零差错 | valid（25） |
+| 250,000 | 1,737.81 | 0.102 | 1,649.68 | 30.64 / **18,458 B** | 1,602.16 / **4,769 B** | 5,001 页 · 250,001 行零差错 | valid（25） |
+
+Go 50k 基准：`BenchmarkDesktopLedgerPage50k = 4.64 ms/op (79,406 B/op, 1,506 allocs/op)`；`BenchmarkDesktopEntriesSummary50k = 196.65 ms/op (50,356 B/op, 941 allocs/op)`。
+
+#### 2. UI 交互与内存回归压测（`web/tools/ui-stress-bench.mjs`）
+
+- **全局搜索（15 轮连续输入 + 15 次延迟旧响应注入）**：`stale = 0`，`p50 = 174.4 ms`，`p95 = 180.1 ms`（含 150 ms 防抖，远优于 `≤ 250 ms`）；命令与 6 项快捷动作在后端未返回前即时呈现。
+- **50k 账本表格交互（筛选 / 排序 / 分组 / 翻页 / 账户抽屉）**：渲染 DOM 行峰值 `100` 行，最长主线程任务 `68 ms`。
+- **20 轮全路由往返（120 次跳转）+ 20 次 `demo ↔ real` 切账本**：`stale = 0`，GC 后 JS Heap 第 1 轮 `46.92 MB` → 第 10 轮 `50.95 MB` → 第 20 轮 `51.75 MB`（10→20 轮仅增 `+1.56%`，远低于 `+20%` 警戒线），`consoleErrors = 0`。
+
+#### 3. SQLite WAL 多入口混合压测（`internal/store/wal_stress_test.go`）
+
+同一临时 WAL 文件库并发运行桌面读 + MCP 读 + 40 笔到达队列 CLI 写（幂等键重试）+ 1k / 10k 批量导入：
+
+| 批量导入 | CLI 写成功 / busy | 写服务 p50 / p95 / p99 ms | 队列等待 p50 / p95 ms | WAL 峰值 | 检查点 ms | 桌面 / MCP 并发读 | 终态对账 & 审计链 |
+|---:|---|---:|---:|---:|---:|---:|---|
+| 1,000（4 批） | **40 / 40 · busy 0** | 2.02 / 3.54 / 832.98 | 879.46 / 914.73 | 8.20 MiB | 3.42 | 37,263 / 1,096 | 1,040 行 · 1,057 审计全验 |
+| 10,000（40 批） | **40 / 40 · busy 0** | 1.79 / 1,433.67 / 4,055.07 | 7,865.21 / 7,900.90 | 77.74 MiB | 10.96 | 220,867 / 6,547 | 10,040 行 · 10,201 审计全验 |
+
+#### 4. 私有同步服务多设备压测（`internal/synchub/sync_stress_test.go` & `server/internal/sync/sync_stress_test.go`）
+
+压测中同步捕获并修复了内嵌 `synchub` `/v1/sync/push` 未严格执行 1 MiB 请求体上限的问题（原沿用 4 MiB 通用上限，现精确放行 `1,048,576 B`、对第 `1,048,577 B` 返回 `HTTP 413`）。
+
+| 服务 | 设备 × 批次 | Push p95 / p99 ms | Pull p95 / p99 ms | 吞吐（changes/s） | 10k 积压追平 | 异常 5xx / 漏 seq / 重复提交 | 最终收敛 |
+|---|---|---:|---:|---:|---:|---:|---|
+| 内嵌 SyncHub | 2 × 50 | 4.79 / 4.79 | 3.45 / 3.45 | 17,800.6 | — | 0 / 0 / 0 | 2/2 |
+| 内嵌 SyncHub | 5 × 50 | **13.65 / 13.65** | **9.47 / 24.20** | **15,992.4** | — | 0 / 0 / 0 | 5/5 |
+| 内嵌 SyncHub | 20 × 50 | 76.52 / 93.44 | 51.13 / 89.62 | 9,930.6 | — | 0 / 0 / 0 | 20/20 |
+| 内嵌 SyncHub | 20 × 500 + 10k 积压 | 400.77 / 497.46 | 91.15 / 167.02 | 10,596.5 | **63.80 ms** | 0 / 0 / 0 | 20/20（cursor 40,001） |
+| 独立 `yunshud` | 5 × 50 | **21.28 / 22.37** | **18.76 / 24.55** | **10,274.8** | — | 0 / 0 / 0 | 5/5 |
+| 独立 `yunshud` | 20 × 50 | 56.45 / 79.33 | 51.34 / 67.17 | 10,165.7 | — | 0 / 0 / 0 | 20/20 |
+
+### 第二轮一键复跑命令
+
+~~~sh
+# 1. Go 四大压测（默认快速冒烟去掉 YUNSHU_STRESS=1）
+(cd internal && YUNSHU_STRESS=1 CGO_ENABLED=0 GOFLAGS=-p=4 go test -v -timeout 15m -run TestStressLedgerLifecycleScale ./desktop)
+(cd internal && YUNSHU_STRESS=1 CGO_ENABLED=0 GOFLAGS=-p=4 go test -v -timeout 15m -run TestStressSQLiteWALMultiEntrypoint ./store)
+(cd internal && YUNSHU_STRESS=1 CGO_ENABLED=0 GOFLAGS=-p=4 go test -v -timeout 15m -run TestStressSyncHubMultiDevice ./synchub)
+(cd server   && YUNSHU_STRESS=1 CGO_ENABLED=0 GOFLAGS=-p=4 go test -v -timeout 15m -run TestStressServerSyncMultiDevice ./internal/sync)
+(cd internal && CGO_ENABLED=0 GOFLAGS=-p=4 go test -run '^$' -bench 'BenchmarkDesktop(LedgerPage|EntriesSummary)50k' -benchmem -benchtime=4x -count=1 ./desktop)
+
+# 2. 前端构建 + UI 交互与内存压测
+(cd web && bun run build:web && node tools/ui-stress-bench.mjs)
+~~~
+
+### 残余可继续深挖项（留作后续迭代）
+- 50k/250k 账本下 `EntriesSummary` 仍对快照做全量扫描（50k 约 `197 ms`，250k 约 `1.60 s`），后续可按 `(month, status, currency)` 维护增量月度汇总物化缓存，将其压至 `< 5 ms`；
+- 10k 批量导入期间 SQLite 单写者串行化导致并发 CLI 写尾延迟上升（`queue p95 ≈ 7.9 s`），后续可将超大批量导入拆分为更小事务分片并在分片间让出写锁；
+- 50k 浏览器首屏渲染主线程最长任务已从 `897 ms` 降至 `79–86 ms`，进一步逼近 `≤ 50 ms` 可将 `LedgerCharts` ECharts 初始化延后至 `requestIdleCallback` / 下一帧。
