@@ -16,6 +16,7 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  Accounts,
   BalanceSheet,
   FX,
   type AssetValuation,
@@ -267,6 +268,7 @@ export default function AssetsLiabilitiesPage() {
     kind?: TransferKind;
   }>({ open: false });
   const [reconcileTarget, setReconcileTarget] = useState<SpatialAccountBalanceItem | null>(null);
+  const [balanceTick, setBalanceTick] = useState(0);
   const [liveAccountBalances, setLiveAccountBalances] = useState<SpatialAccountBalanceItem[] | null>(null);
   const [feedback, setFeedback] = useState("");
 
@@ -274,24 +276,18 @@ export default function AssetsLiabilitiesPage() {
     let active = true;
     void (async () => {
       try {
-        const mod = (await import("@/mygo")) as unknown as {
-          Accounts?: {
-            listAccountBalances?: (asOf: string) => Promise<{ items?: SpatialAccountBalanceItem[] }>;
-          };
-        };
-        if (typeof mod.Accounts?.listAccountBalances !== "function") return;
-        const res = await mod.Accounts.listAccountBalances(sheet.data?.meta.as_of.slice(0, 10) ?? "");
+        const res = await Accounts.listAccountBalances(sheet.data?.meta.as_of.slice(0, 10) ?? "");
         if (active && Array.isArray(res?.items) && res.items.length > 0) {
           setLiveAccountBalances(res.items);
         }
       } catch {
-        // 兼容 M1 / 预览模式降级
+        // 降级
       }
     })();
     return () => {
       active = false;
     };
-  }, [dataset, version, sheet.data?.meta.as_of]);
+  }, [dataset, version, balanceTick, sheet.data?.meta.as_of]);
 
   useEffect(() => {
     const onOpenCreate = () => {
@@ -351,6 +347,7 @@ export default function AssetsLiabilitiesPage() {
   const handleWriteSuccess = (msg: string) => {
     setFeedback(msg);
     setDrill(null);
+    setBalanceTick((t) => t + 1);
     sheet.reload();
   };
 

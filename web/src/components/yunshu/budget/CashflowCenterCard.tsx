@@ -1,53 +1,65 @@
 import { AlertTriangle, ArrowDownRight, ArrowUpRight, Sparkles, TrendingUp } from "lucide-react";
+import type { CashflowMonthlyCenter } from "@/mygo";
 import { SpatialCard } from "@/components/yunshu/spatial";
 import { money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 
-export interface CashflowAnomaly {
-  category_id: string;
-  category_name: string;
-  current_minor: number;
-  rolling_avg_minor: number;
-  deviation_ratio: number;
-}
-
-export interface CashflowMonthlyCenterData {
-  month: string;
-  currency: string;
-  income_minor: number;
-  fixed_expense_minor: number;
-  discretionary_expense_minor: number;
-  total_expense_minor: number;
-  net_savings_minor: number;
-  savings_rate: number | null;
-  anomalies?: CashflowAnomaly[];
-}
+const FALLBACK_CATEGORY_LABELS: Record<string, string> = {
+  cat_food: "餐饮",
+  cat_dining: "餐饮",
+  cat_housing: "居住",
+  cat_transport: "交通",
+  cat_subscription: "订阅",
+  cat_cloud: "云服务",
+  cat_software: "软件",
+  cat_shopping: "购物",
+  cat_health: "健康",
+  cat_family: "家庭",
+  cat_entertainment: "娱乐",
+  cat_other: "其他",
+};
 
 /**
- * M2 统一月度现金流与瀑布流摘要卡（收入 → 固定支出 → 弹性支出 → 净结余 + 异常波动提醒）
+ * M2 统一月度现金流与瀑布流摘要卡（直连 @/mygo CashflowMonthlyCenter）
+ * - 展示月度总收入 → 固定/订阅支出 → 弹性支出 → 净结余 & 结余率；
+ * - 较近 3 月均值偏离 >= 30% 的分类异常醒目提示；未知数据保持 "—"（unknown ≠ 0）。
  */
 export function CashflowCenterCard({
   data,
+  categoryLabels,
   className,
 }: {
-  data: CashflowMonthlyCenterData;
+  data: CashflowMonthlyCenter;
+  categoryLabels?: ReadonlyMap<string, string>;
   className?: string;
 }) {
   const cur = data.currency || "CNY";
-  const maxBar = Math.max(1, data.income_minor, data.total_expense_minor);
+  const totalIncome = data.total_income_minor;
+  const fixedExp = data.fixed_expense_minor;
+  const discExp = data.discretionary_expense_minor;
+  const totalExp =
+    fixedExp != null || discExp != null ? (fixedExp ?? 0) + (discExp ?? 0) : null;
+  const netSavings = data.net_savings_minor;
+
+  const maxBar = Math.max(1, totalIncome ?? 0, totalExp ?? 0, Math.abs(netSavings ?? 0));
   const bars = [
-    { label: "月度总收入", minor: data.income_minor, tone: "bg-positive" },
-    { label: "固定 / 订阅支出", minor: data.fixed_expense_minor, tone: "bg-chart-1" },
-    { label: "弹性日常消费", minor: data.discretionary_expense_minor, tone: "bg-chart-3" },
+    { label: "月度总收入", minor: totalIncome, tone: "bg-positive" },
+    { label: "固定 / 订阅支出", minor: fixedExp, tone: "bg-chart-1" },
+    { label: "弹性日常消费", minor: discExp, tone: "bg-chart-3" },
     {
-      label: data.net_savings_minor >= 0 ? "本月净结余" : "本月净超支",
-      minor: Math.abs(data.net_savings_minor),
-      tone: data.net_savings_minor >= 0 ? "bg-primary" : "bg-negative",
+      label: netSavings != null && netSavings < 0 ? "本月净超支" : "本月净结余",
+      minor: netSavings != null ? Math.abs(netSavings) : null,
+      tone: netSavings != null && netSavings < 0 ? "bg-negative" : "bg-primary",
     },
   ];
 
   return (
-    <SpatialCard variant="hero" padding="hero" className={cn("flex flex-col gap-5", className)} data-testid="cashflow-center-card">
+    <SpatialCard
+      variant="hero"
+      padding="hero"
+      className={cn("flex flex-col gap-5", className)}
+      data-testid="cashflow-center-card"
+    >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex flex-col gap-1">
           <span className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
@@ -56,7 +68,7 @@ export function CashflowCenterCard({
           </span>
           <div className="flex flex-wrap items-baseline gap-3">
             <span className="num text-3xl leading-none font-semibold tracking-tight text-foreground">
-              {money(data.net_savings_minor, cur, { sign: true })}
+              {netSavings != null ? money(netSavings, cur, { sign: true }) : "—"}
             </span>
             {data.savings_rate != null ? (
               <span
@@ -85,11 +97,15 @@ export function CashflowCenterCard({
         <div className="flex flex-wrap gap-4 text-xs">
           <div>
             <span className="block text-muted-foreground">总收入</span>
-            <span className="num font-semibold text-positive">{money(data.income_minor, cur)}</span>
+            <span className="num font-semibold text-positive">
+              {totalIncome != null ? money(totalIncome, cur) : "—"}
+            </span>
           </div>
           <div>
             <span className="block text-muted-foreground">总支出</span>
-            <span className="num font-semibold text-foreground">{money(data.total_expense_minor, cur)}</span>
+            <span className="num font-semibold text-foreground">
+              {totalExp != null ? money(totalExp, cur) : "—"}
+            </span>
           </div>
         </div>
       </div>
@@ -97,12 +113,15 @@ export function CashflowCenterCard({
       {/* 瀑布流横条 */}
       <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-4">
         {bars.map((b) => {
-          const pct = Math.min(100, Math.max(4, Math.round((b.minor / maxBar) * 100)));
+          const pct =
+            b.minor != null ? Math.min(100, Math.max(4, Math.round((b.minor / maxBar) * 100))) : 0;
           return (
             <div key={b.label} className="ys-spatial-well flex flex-col gap-2 rounded-xl p-3">
               <div className="flex items-center justify-between gap-2 text-xs">
                 <span className="text-muted-foreground">{b.label}</span>
-                <span className="num font-semibold text-foreground">{money(b.minor, cur)}</span>
+                <span className="num font-semibold text-foreground">
+                  {b.minor != null ? money(b.minor, cur) : "—"}
+                </span>
               </div>
               <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
                 <div className={cn("h-full rounded-full", b.tone)} style={{ width: `${pct}%` }} />
@@ -119,15 +138,24 @@ export function CashflowCenterCard({
             <AlertTriangle className="size-3.5" aria-hidden="true" />
             消费偏离提醒
           </span>
-          {data.anomalies.slice(0, 3).map((a) => (
-            <span
-              key={a.category_id}
-              className="num inline-flex items-center gap-1 rounded-full border border-warning/35 bg-warning-bg px-2.5 py-0.5 text-warning"
-            >
-              <Sparkles className="size-3" aria-hidden="true" />
-              {a.category_name} {money(a.current_minor, cur)}（较均值 {percent(a.deviation_ratio, 0, true)}）
-            </span>
-          ))}
+          {data.anomalies.slice(0, 3).map((a) => {
+            const devRatio =
+              a.average_minor > 0 ? (a.current_minor - a.average_minor) / a.average_minor : null;
+            const catLabel =
+              categoryLabels?.get(a.category_id) ??
+              FALLBACK_CATEGORY_LABELS[a.category_id] ??
+              a.category_id;
+            return (
+              <span
+                key={a.category_id}
+                className="num inline-flex items-center gap-1 rounded-full border border-warning/35 bg-warning-bg px-2.5 py-0.5 text-warning"
+              >
+                <Sparkles className="size-3" aria-hidden="true" />
+                {catLabel} {money(a.current_minor, cur)}
+                {devRatio != null ? `（较均值 ${percent(devRatio, 0, true)}）` : ""}
+              </span>
+            );
+          })}
         </div>
       )}
     </SpatialCard>

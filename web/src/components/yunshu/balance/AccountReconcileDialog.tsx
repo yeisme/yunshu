@@ -101,13 +101,7 @@ export function AccountReconcileDialog({
     setBusy(true);
 
     try {
-      const svc = Accounts as unknown as {
-        reconcileBalance?: (req: Record<string, unknown>) => Promise<unknown>;
-      };
-      if (!svc.reconcileBalance) {
-        throw new Error("当前版本尚未连接余额校准服务，请等待 M2 后端绑定同步");
-      }
-      await svc.reconcileBalance({
+      await Accounts.reconcileBalance({
         idempotency_key: idempotencyKeyRef.current,
         account_id: accountId,
         actual_balance_minor: parsed.minor,

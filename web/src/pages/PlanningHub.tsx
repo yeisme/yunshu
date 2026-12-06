@@ -1,11 +1,10 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState } from "react";
 import { Briefcase, PieChart, ShieldAlert } from "lucide-react";
+import { Cashflow, type CashflowMonthlyCenter } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SpatialSegmentedControl } from "@/components/yunshu/spatial";
-import {
-  CashflowCenterCard,
-  type CashflowMonthlyCenterData,
-} from "@/components/yunshu/budget/CashflowCenterCard";
+import { CashflowCenterCard } from "@/components/yunshu/budget/CashflowCenterCard";
+import { useCategories } from "@/lib/categories";
 import { useWorkspace } from "@/lib/go";
 
 const CategoriesPage = lazy(() => import("@/pages/Categories"));
@@ -24,8 +23,14 @@ function parsePlanningTabFromHash(): PlanningTab {
 /** 统一「规划与工具」旗舰页（#/planning）：现金流与预算分析 + 副业与事业 + 抗风险压力测试 */
 export default function PlanningHubPage() {
   const { info, version } = useWorkspace();
+  const { categories } = useCategories(info?.dataset);
   const [tab, setTab] = useState<PlanningTab>(parsePlanningTabFromHash);
-  const [cashflowData, setCashflowData] = useState<CashflowMonthlyCenterData | null>(null);
+  const [cashflowData, setCashflowData] = useState<CashflowMonthlyCenter | null>(null);
+
+  const categoryLabels = useMemo(
+    () => new Map(categories.map((c) => [c.category_id, c.name])),
+    [categories],
+  );
 
   useEffect(() => {
     const sync = () => setTab(parsePlanningTabFromHash());
@@ -38,17 +43,11 @@ export default function PlanningHubPage() {
     let active = true;
     void (async () => {
       try {
-        const mod = (await import("@/mygo")) as unknown as {
-          Cashflow?: {
-            monthlyCenter?: (month: string) => Promise<CashflowMonthlyCenterData>;
-          };
-        };
-        if (typeof mod.Cashflow?.monthlyCenter !== "function") return;
         const month = (info?.as_of || new Date().toISOString()).slice(0, 7);
-        const res = await mod.Cashflow.monthlyCenter(month);
+        const res = await Cashflow.monthlyCenter(month);
         if (active && res) setCashflowData(res);
       } catch {
-        // 兼容 M1/演示模式未绑定 Cashflow 服务时静默降级
+        // 静默降级
       }
     })();
     return () => {
@@ -80,7 +79,9 @@ export default function PlanningHubPage() {
         />
       </div>
 
-      {tab === "cashflow" && cashflowData && <CashflowCenterCard data={cashflowData} />}
+      {tab === "cashflow" && cashflowData && (
+        <CashflowCenterCard data={cashflowData} categoryLabels={categoryLabels} />
+      )}
 
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
         {tab === "cashflow" && <CategoriesPage />}

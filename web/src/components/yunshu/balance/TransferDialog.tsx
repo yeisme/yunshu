@@ -160,15 +160,8 @@ export function TransferDialog({
     setBusy(true);
 
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        Transfers?: {
-          createTransfer: (req: Record<string, unknown>) => Promise<unknown>;
-        };
-      };
-      if (!mod.Transfers?.createTransfer) {
-        throw new Error("当前版本尚未连接 Transfers 服务，请等待 M2 后端绑定同步");
-      }
-      await mod.Transfers.createTransfer({
+      const { Transfers } = await import("@/mygo");
+      await Transfers.createTransfer({
         idempotency_key: idempotencyKeyRef.current,
         from_account_id: fromAccountId,
         to_account_id: toAccountId,

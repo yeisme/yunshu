@@ -377,22 +377,130 @@ export function createPreviewV2Handlers(): Record<string, Handler> {
     "Cashflow.MonthlyCenter": ([month]) => ({
       month: String(month || "2026-11"),
       currency: "CNY",
-      income_minor: 2450000,
+      total_income_minor: 2450000,
       fixed_expense_minor: 368000,
       discretionary_expense_minor: 384471,
-      total_expense_minor: 752471,
       net_savings_minor: 1697529,
       savings_rate: 1697529 / 2450000,
+      waterfall: [
+        { kind: "income", amount_minor: 2450000 },
+        { kind: "fixed_expense", amount_minor: 368000 },
+        { kind: "discretionary_expense", amount_minor: 384471 },
+        { kind: "net_savings", amount_minor: 1697529 },
+      ],
+      category_budgets: [],
       anomalies: [
         {
-          category_id: "cat_dining",
-          category_name: "餐饮聚会",
+          category_id: "cat_food",
           current_minor: 214000,
-          rolling_avg_minor: 152000,
-          deviation_ratio: 0.408,
+          average_minor: 152000,
         },
       ],
+      warnings: [],
     }),
+    "BalanceSheet.PreviewLoanSchedule": ([rawReq]) => {
+      const req = (rawReq ?? {}) as {
+        method?: string;
+        principal_minor?: number;
+        annual_rate_bps?: number | null;
+        total_months?: number;
+        paid_months?: number;
+        start_date?: string;
+        prepayment_minor?: number;
+        prepayment_month?: number;
+        prepayment_mode?: string;
+      };
+      const principalMinor = Math.max(0, Math.round(req.principal_minor ?? 0));
+      const months = Math.max(1, Math.min(600, Math.round(req.total_months ?? 12)));
+      const paidMonths = Math.max(0, Math.min(months, Math.round(req.paid_months ?? 0)));
+      const bps = req.annual_rate_bps ?? 0;
+      const monthlyRate = bps > 0 ? bps / 10000 / 12 : 0;
+      const method = req.method === "equal_principal" ? "equal_principal" : "equal_installment";
+      const prepayMode = req.prepayment_mode === "reduce_payment" ? "reduce_payment" : "shorten_term";
+      const [sy, sm, sd] = String(req.start_date || "2026-12-01").split("-").map(Number);
+      const baseYear = sy != null && Number.isFinite(sy) && sy > 1900 ? sy : 2026;
+      const baseMonth = sm != null && Number.isFinite(sm) && sm >= 1 ? sm : 12;
+      const baseDay = sd != null && Number.isFinite(sd) && sd >= 1 ? sd : 1;
+
+      const formatDue = (offsetMonths: number) => {
+        const d = new Date(Date.UTC(baseYear, baseMonth - 1 + offsetMonths, Math.min(28, baseDay)));
+        return d.toISOString().slice(0, 10);
+      };
+
+      const simulate = (extraMinor: number, extraAtMonth: number) => {
+        const schedule: Array<{
+          month_index: number;
+          due_date: string;
+          payment_minor: number;
+          principal_minor: number;
+          interest_minor: number;
+          remaining_principal_minor: number;
+          prepayment_minor: number;
+          paid: boolean;
+        }> = [];
+        let rem = principalMinor;
+        let totalInt = 0;
+
+        const calcPmt = (p: number, n: number) => {
+          if (n <= 0 || p <= 0) return 0;
+          if (monthlyRate <= 0) return Math.round(p / n);
+          const f = Math.pow(1 + monthlyRate, n);
+          return Math.round((p * monthlyRate * f) / (f - 1));
+        };
+
+        let fixedPmt = calcPmt(principalMinor, months);
+        let fixedPrin = Math.round(principalMinor / months);
+
+        for (let m = 1; m <= months && rem > 0; m++) {
+          const interest = Math.round(rem * monthlyRate);
+          let prin = method === "equal_installment" ? Math.max(0, fixedPmt - interest) : fixedPrin;
+          if (m === months || prin >= rem) prin = rem;
+          const payment = prin + interest;
+          rem -= prin;
+          totalInt += interest;
+
+          let appliedPrepay = 0;
+          if (extraMinor > 0 && m === extraAtMonth && rem > 0) {
+            appliedPrepay = Math.min(rem, extraMinor);
+            rem -= appliedPrepay;
+            const leftMonths = Math.max(1, months - m);
+            if (prepayMode === "reduce_payment" && rem > 0) {
+              fixedPmt = calcPmt(rem, leftMonths);
+              fixedPrin = Math.round(rem / leftMonths);
+            } else if (method === "equal_installment" && rem > 0 && fixedPmt <= Math.round(rem * monthlyRate)) {
+              fixedPmt = calcPmt(rem, leftMonths);
+            }
+          }
+
+          schedule.push({
+            month_index: m,
+            due_date: formatDue(m - 1),
+            payment_minor: payment,
+            principal_minor: prin,
+            interest_minor: interest,
+            remaining_principal_minor: rem,
+            prepayment_minor: appliedPrepay,
+            paid: m <= paidMonths,
+          });
+        }
+        return { schedule, totalInt };
+      };
+
+      const baseline = simulate(0, 0);
+      const extraMinor = Math.max(0, Math.round(req.prepayment_minor ?? 0));
+      const extraMonth = Math.max(1, Math.round(req.prepayment_month ?? 1));
+      const active = extraMinor > 0 ? simulate(extraMinor, extraMonth) : baseline;
+
+      return {
+        schedule: active.schedule,
+        original_schedule: extraMinor > 0 ? baseline.schedule : undefined,
+        total_interest_minor: active.totalInt,
+        original_interest_minor: baseline.totalInt,
+        interest_saved_minor: Math.max(0, baseline.totalInt - active.totalInt),
+        original_months: baseline.schedule.length,
+        actual_months: active.schedule.length,
+      };
+    },
     "Investments.Portfolio": () => {
       const cnyPositions = positions.filter((p) => p.currency === "CNY");
       const totalVal = cnyPositions.reduce((s, p) => s + p.market_value_minor, 0);

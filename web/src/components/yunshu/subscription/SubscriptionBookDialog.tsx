@@ -65,7 +65,7 @@ export function SubscriptionBookDialog({
 
   useEffect(() => {
     if (!open) return;
-    idempotencyKeyRef.current = generateDomainIdempotencyKey("subscription", "book");
+    idempotencyKeyRef.current = generateDomainIdempotencyKey("sub", "book");
     setAmountStr(
       defaultPriceMinor != null && defaultPriceMinor > 0
         ? (defaultPriceMinor / 100).toFixed(2)
@@ -105,15 +105,8 @@ export function SubscriptionBookDialog({
     setBusy(true);
 
     try {
-      const mod = (await import("@/mygo")) as unknown as {
-        Subscriptions?: {
-          bookCharge?: (req: Record<string, unknown>) => Promise<unknown>;
-        };
-      };
-      if (!mod.Subscriptions?.bookCharge) {
-        throw new Error("当前版本尚未连接 Subscriptions.BookCharge 服务，请等待 M2 后端绑定同步");
-      }
-      await mod.Subscriptions.bookCharge({
+      const { Subscriptions } = await import("@/mygo");
+      await Subscriptions.bookCharge({
         idempotency_key: idempotencyKeyRef.current,
         subscription_id: subscriptionId,
         billing_cycle_key: cycleKey.trim() || businessDate.slice(0, 7),
