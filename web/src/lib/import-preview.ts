@@ -1078,6 +1078,10 @@ function getSessionSnapshot() {
   return sessionCacheSnapshot;
 }
 
+export function sessionImportedRows(dataset: "real" | "demo"): EntryRow[] {
+  return sessionCacheSnapshot[dataset];
+}
+
 /** 订阅当前数据集在浏览器预览会话中新导入的待确认账目。 */
 export function useSessionImportedEntries(dataset: string | undefined): EntryRow[] {
   const snap = useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionSnapshot);

@@ -148,8 +148,8 @@ func (a *App) QueryEntries(ctx context.Context, q EntryQuery) (EntryQueryResult,
 	pageConds := append([]string{}, conds...)
 	pageArgs := append([]any{}, args...)
 	if cur != nil {
-		pageConds = append(pageConds, "(e.occurred_at_epoch_ms < ? OR (e.occurred_at_epoch_ms = ? AND e.entry_id < ?))")
-		pageArgs = append(pageArgs, cur.EpochMS, cur.EpochMS, cur.EntryID)
+		pageConds = append(pageConds, ledgerSeek([]string{"e.occurred_at_epoch_ms", "e.entry_id"}, true))
+		pageArgs = append(pageArgs, cur.EpochMS, cur.EntryID)
 	}
 	pageWhere := ""
 	if len(pageConds) > 0 {
@@ -180,10 +180,7 @@ func (a *App) QueryEntries(ctx context.Context, q EntryQuery) (EntryQueryResult,
 			FROM ledger_entries e
 			JOIN ledger_entry_metadata m USING(entry_id)
 			LEFT JOIN lineage_records l ON l.lineage_id = e.lineage_id
-			LEFT JOIN entry_settlement s ON s.settlement_id = (
-				SELECT x.settlement_id FROM entry_settlement x
-				WHERE x.entry_id = e.entry_id AND x.superseded_at IS NULL
-				ORDER BY x.created_at DESC, x.rowid DESC LIMIT 1)` + pageWhere + `
+			` + ledgerActiveSettlement + pageWhere + `
 			ORDER BY e.occurred_at_epoch_ms DESC, e.entry_id DESC
 			LIMIT ?`
 

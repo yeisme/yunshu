@@ -47,6 +47,16 @@ func (shellRuntime) Workspace() (desktop.WorkspaceStatus, error) {
 // shared is the desktop service behind every binding in these four files.
 var shared = desktop.New(shellRuntime{})
 
+// QueryEntriesPage returns a bounded keyset page at a fixed ledger cutoff.
+func (Ledger) QueryEntriesPage(q app.LedgerPageQuery) (app.LedgerPage, error) {
+	return shared.QueryEntriesPage(q)
+}
+
+// EntriesSummary aggregates the complete matching ledger independently of its page size.
+func (Ledger) EntriesSummary(q app.LedgerPageQuery) (app.LedgerSummary, error) {
+	return shared.EntriesSummary(q)
+}
+
 // ---- Ledger entry writes (v61 / v66) ----
 
 // CreateEntry creates a new pending ledger entry with idempotency, audit chain,

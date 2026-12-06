@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Ban,
@@ -20,16 +20,17 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { Ledger, Rules, type EntryRow, type WriteResult } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { Ledger, Rules, type EntryRow, type LedgerPageQuery, type WriteResult } from "@/mygo";
+import { useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
-import { useSessionImportedEntries } from "@/lib/import-preview";
-import { money, mmdd } from "@/lib/format";
+import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
+import { addDays, money, mmdd } from "@/lib/format";
 import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
-import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
+import { ledgerStatusAmount, type LedgerDay } from "@/lib/derive/ledger";
+import { formatCurrencyAmount } from "@/lib/fx";
 import {
   consumeDroppedCsv,
   EVENT_OPEN_IMPORT,
@@ -37,6 +38,7 @@ import {
   isEditableTarget,
   type DroppedCsvPayload,
 } from "@/lib/shortcuts";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle } from "@/components/ui/sheet";
@@ -45,7 +47,7 @@ import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { ImportWizardDialog } from "@/components/yunshu/import";
+import { ImportWizardDialog } from "@/components/yunshu/ImportWizard";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
@@ -70,7 +72,6 @@ import {
   parseEntryApiError,
   PendingBatchBar,
   updateEntry,
-  useMergedEntryRows,
   voidEntry,
 } from "@/components/yunshu/entry";
 import { cn } from "@/lib/utils";
@@ -197,7 +198,12 @@ export interface LedgerPageProps {
 }
 
 /** 账本：支持记一笔、行内编辑/作废与待确认队列批量操作，全部经由 internal/app 写接口。 */
-export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }: LedgerPageProps = {}) {
+export default function LedgerPage(props: LedgerPageProps = {}) {
+  const { info, version } = useWorkspace();
+  return <LedgerView key={JSON.stringify([info?.dataset, version])} {...props} />;
+}
+
+function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPageProps) {
   const { info, version } = useWorkspace();
   const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
@@ -226,7 +232,9 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     setCreateOpen(true);
   };
 
-  const [pendingExpandSignal, setPendingExpandSignal] = useState(0);
+  const [pendingExpanded, setPendingExpanded] = useState(false);
+  const [pendingRequested, setPendingRequested] = useState(false);
+  const [refreshTick, setRefreshTick] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [feedback, setFeedback] = useState<FeedbackBanner | null>(null);
   const [selectedPendingIds, setSelectedPendingIds] = useState<string[]>([]);
@@ -256,7 +264,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     subtitle: string;
     headerLeading?: ReactNode;
     dayIndex?: number;
-    body: ReactNode;
+    day?: LedgerDay;
+    merchant?: string;
     evidence?: ReactNode;
     evidenceSummary?: string;
     actions?: ReactNode;
@@ -343,18 +352,48 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     };
   }, []);
 
-  const rows = useGo(() => Ledger.entries("", "", "all", 0), [version]);
-  const today = useGo(() => Ledger.today(), [version]);
-  const sessionImported = useSessionImportedEntries(info?.dataset);
+  const lifetime = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const controller = new AbortController();
+    lifetime.current = controller;
+    return () => controller.abort();
+  }, []);
+  const requestedVersion = JSON.stringify([info?.dataset, version, refreshTick]);
+  const rows = useLedgerRead(requestedVersion, () => Ledger.entriesSummary({ days: 30 }), "workspace");
+  const readVersion = rows.loadedKey ?? requestedVersion;
+  const summary = rows.data;
+  const cutoff = summary?.as_of;
+  const asOf = summary?.daily.at(-1)?.date ?? cutoff?.slice(0, 10) ?? "";
+  const readKey = (query: unknown) => cutoff ? JSON.stringify([readVersion, cutoff, query]) : null;
+  const scope: LedgerPageQuery = {
+    as_of: cutoff,
+    ...(selectedAccountId && { account_id: selectedAccountId }),
+    ...(selectedChartDate && { from: selectedChartDate, to: selectedChartDate }),
+    ...(onlyWithEvidence && { has_evidence: true }),
+  };
+  const scoped = Boolean(selectedAccountId || selectedChartDate || onlyWithEvidence);
+  const scopedSummary = useLedgerRead(scoped ? readKey(scope) : null, () => Ledger.entriesSummary(scope));
+  const tableSummary = scoped ? scopedSummary.data : summary;
+  const chart = useLedgerRead(dailyWindowDays !== 30 ? readKey(dailyWindowDays) : null, () =>
+    Ledger.entriesSummary({ as_of: cutoff, days: dailyWindowDays }));
+  const daySummary = dailyWindowDays === 30 ? summary : chart.data;
+  const pendingCount = summary?.status_counts.pending ?? 0;
+  const pendingPreview = useLedgerRead(pendingCount ? readKey("pending-preview") : null, () =>
+    Ledger.queryEntriesPage({ status: "pending", page_size: PENDING_PREVIEW_COUNT, as_of: cutoff }));
+  const pendingFull = useLedgerRead(pendingCount && pendingRequested
+    ? readKey("pending-full") : null, signal => readLedgerMatches({ status: "pending", as_of: cutoff }, signal));
+  const pending = pendingFull.data ?? pendingPreview.data?.rows ?? EMPTY_LEDGER_ROWS;
 
-  const rawRows = rows.data?.rows;
-  const importedCombined = useMemo(() => {
-    const base = rawRows ?? [];
-    if (!isPreview() || sessionImported.length === 0) return base;
-    const seen = new Set(base.map((r) => r.entry_id));
-    return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
-  }, [rawRows, sessionImported]);
-
+  const needHistory = Boolean(summary?.total) && (createOpen || editTarget != null || (importOpen && isPreview()));
+  const history = useLedgerRead(needHistory ? readKey("form-history") : null, signal => readLedgerMatches({ as_of: cutoff }, signal), "form-history");
+  const confirmed = useLedgerRead(accountChartsOpen || reimbursementOpen ? readKey("confirmed") : null, signal =>
+    readLedgerMatches({ status: "confirmed", as_of: cutoff }, signal));
+  const detail = useLedgerRead(inspectTarget ? readKey(inspectTarget.entry_id) : null, async signal => {
+    const matches = await Promise.all(detailQueries(inspectTarget!).map(q => readLedgerMatches({ ...q, as_of: cutoff }, signal)));
+    return mergeLedgerRows(...matches);
+  }, inspectTarget?.entry_id);
+  const drillQuery = drill?.day ? { from: drill.day.date, to: drill.day.date } : drill?.merchant ? { merchant_name: drill.merchant } : null;
+  const drillRows = useLedgerRead(drillQuery ? readKey(drillQuery) : null, signal => readLedgerMatches({ ...drillQuery, as_of: cutoff }, signal));
   const [deferredTriage, setDeferredTriage] = useState<{
     action: "confirm" | "exclude";
     row: EntryRow;
@@ -373,34 +412,13 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
   } | null>(null);
   const [ruleBusy, setRuleBusy] = useState<"batch" | "persist" | null>(null);
 
-  const list = useMergedEntryRows(importedCombined, info?.dataset);
-  const asOf = rows.data?.meta.as_of.slice(0, 10) ?? "";
+  const list = useMemo(() => mergeLedgerRows(pending, visibleLedgerRows, detail.data ?? EMPTY_LEDGER_ROWS), [pending, visibleLedgerRows, detail.data]);
   const accountOptions = useMemo(() => deriveAccountOptions(list), [list]);
-  const selectedAccountObj = useMemo(
-    () => (selectedAccountId ? allAccounts.find((a) => a.account_id === selectedAccountId) ?? null : null),
-    [allAccounts, selectedAccountId],
-  );
-  const evidenceCount = useMemo(() => countRowsWithEvidence(list), [list]);
-  const tableRows = useMemo(
-    () =>
-      filterLedgerRows(list, {
-        chartDate: selectedChartDate,
-        accountId: selectedAccountObj?.account_id,
-        accountName: selectedAccountObj?.name,
-        onlyWithEvidence,
-      }),
-    [list, selectedChartDate, selectedAccountObj, onlyWithEvidence],
-  );
-  const accountAnalytics = useMemo(
-    () =>
-      deriveAccountAnalytics({
-        accounts: allAccounts,
-        rows: list,
-        asOf: asOf || undefined,
-        resolveAccountId: resolveAccountIdFromName,
-      }),
-    [allAccounts, list, asOf],
-  );
+  const selectedAccountObj = allAccounts.find(a => a.account_id === selectedAccountId);
+  const evidenceCount = summary?.evidence_count ?? 0;
+  const accountAnalytics = useMemo(() => accountChartsOpen && confirmed.data
+    ? deriveAccountAnalytics({ accounts: allAccounts, rows: confirmed.data, asOf, resolveAccountId: resolveAccountIdFromName })
+    : null, [accountChartsOpen, allAccounts, confirmed.data, asOf]);
 
   useEffect(() => {
     if (keymapMode !== "vim") {
@@ -462,7 +480,6 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [keymapMode, anyModalOpen, visibleLedgerRows, focusedEntryId, list]);
 
-  const pending = useMemo(() => list.filter((r) => r.status === "pending"), [list]);
   const visiblePending = useMemo(
     () => (deferredTriage ? pending.filter((r) => r.entry_id !== deferredTriage.row.entry_id) : pending),
     [pending, deferredTriage],
@@ -480,33 +497,36 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
 
   // 列表刷新后自动剔除已不再处于 pending 的勾选 ID
   useEffect(() => {
+    if (!summary || (pendingCount && !pendingFull.data && (!pendingPreview.data || pendingRequested))) return;
     setSelectedPendingIds((prev) => {
       const next = prev.filter((id) => pendingIdSet.has(id));
       return next.length === prev.length ? prev : next;
     });
-  }, [pendingIdSet]);
+  }, [pendingIdSet, pendingFull.data, pendingPreview.data, pendingRequested, pendingCount, summary]);
 
   const selectedPendingRows = useMemo(
-    () => pending.filter((r) => selectedPendingIds.includes(r.entry_id)),
+    () => {
+      const selected = new Set(selectedPendingIds);
+      return pending.filter((r) => selected.has(r.entry_id));
+    },
     [pending, selectedPendingIds],
   );
 
   const ledgerAnchors = useMemo<readonly PageAnchorItem[]>(() => {
     if (rows.loading && !rows.data) return [];
     return [
-      ...(visiblePending.length > 0
+      ...(pendingCount > 0
         ? [{ id: "ledger-pending-section", label: "待确认", icon: ClockAlert }]
         : []),
       { id: "ledger-overview", label: "收支概览", icon: Wallet },
       { id: "ledger-trends", label: "趋势与商户", icon: ChartColumnBig },
       { id: "ledger-all-entries", label: "全部流水", icon: ReceiptText },
     ];
-  }, [rows.loading, rows.data, visiblePending.length]);
+  }, [rows.loading, rows.data, pendingCount]);
   usePageAnchors(ledgerAnchors, "ledger");
 
   const reloadLedger = () => {
-    rows.reload();
-    today.reload();
+    setRefreshTick(n => n + 1);
   };
 
   const announceResult = (banner: FeedbackBanner) => {
@@ -516,7 +536,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
 
   const handleGoToPending = () => {
     setImportOpen(false);
-    setPendingExpandSignal((n) => n + 1);
+    setPendingRequested(true);
+    setPendingExpanded(true);
     setLiveAnnouncement("已跳转至待确认队列，新导入账目不计入合计");
     setTimeout(() => {
       pendingSectionRef.current?.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -551,21 +572,13 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           text: `已确认「${row.merchant_name ?? "未知商户"}」（${money(row.amount_minor, row.currency)}）`,
           detail: auditId ? `审计编号 ${auditId}` : undefined,
         });
-        if (row.merchant_name && row.category_id && row.category_id !== "uncategorized") {
-          const sameMerchantPending = pending.filter(
-            (p) =>
-              p.entry_id !== row.entry_id &&
-              p.merchant_name === row.merchant_name &&
-              p.category_id !== row.category_id,
-          );
-          if (sameMerchantPending.length > 0) {
-            setMerchantRuleOffer({
-              merchant: row.merchant_name,
-              categoryId: row.category_id,
-              categoryName: row.category_name,
-              matchingRows: sameMerchantPending,
-            });
-          }
+        if (row.merchant_name && row.category_id && row.category_id !== "uncategorized" && lifetime.current) {
+          const merchant = row.merchant_name;
+          const categoryId = row.category_id;
+          void readLedgerMatches({ status: "pending", merchant_name: merchant, as_of: cutoff }, lifetime.current.signal).then(matches => {
+            const matchingRows = matches.filter(p => p.entry_id !== row.entry_id && p.category_id !== categoryId);
+            if (matchingRows.length) setMerchantRuleOffer({ merchant, categoryId, categoryName: row.category_name, matchingRows });
+          }).catch(() => { /* The entry confirmation already succeeded. */ });
         }
       } else {
         const res = await voidEntry(
@@ -704,7 +717,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
   const handleBatchConfirm = async () => {
     if (selectedPendingRows.length === 0 || batchBusy) return;
     const targets = selectedPendingRows;
-    const totalMinor = targets.reduce((s, r) => s + r.amount_minor, 0);
+    const amount = ledgerStatusAmount(targets);
     setBatchBusy("confirm");
     setBatchProgress(`正在批量确认 ${targets.length} 笔…`);
     setFeedback(null);
@@ -736,7 +749,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
       const lastAudit = results[results.length - 1]?.audit_id ?? "";
       announceResult({
         tone: "success",
-        text: `已批量确认 ${results.length} 笔（合计 ${money(totalMinor)}），已计入统计`,
+        text: `已批量确认 ${results.length} 笔${amount ? "（合计 " + amount + "）" : ""}，已计入统计`,
         detail:
           results.length > 1
             ? `已写入 ${results.length} 条连续审计链记录（${firstAudit} … ${lastAudit}）`
@@ -868,10 +881,57 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
       </div>
     );
   }
-  if (rows.error || !rows.data) return <LoadError error={rows.error} onRetry={rows.reload} />;
+  if (rows.error || !summary) return <LoadError error={rows.error ?? null} onRetry={rows.reload} />;
 
-  if (list.length === 0) {
-    return (
+  const waitingFor = inspectTarget && !detail.data ? { name: "账目明细", read: detail, close: () => setInspectTarget(null) }
+    : needHistory && !history.data ? {
+      name: importOpen ? "导入账单" : "历史账目",
+      read: history,
+      close: () => { setCreateOpen(false); setCreatePrefill(null); setEditTarget(null); setImportOpen(false); setDroppedCsv(null); },
+    } : reimbursementOpen && !confirmed.data ? { name: "报销与垫付", read: confirmed, close: () => setReimbursementOpen(false) } : null;
+  const dialogs = (<>
+      {waitingFor && <Dialog open onOpenChange={open => { if (!open) waitingFor.close(); }}>
+        <DialogContent size="sm" aria-describedby={undefined}>
+          <DialogHeader><DialogTitle>{waitingFor.name}</DialogTitle></DialogHeader>
+          {waitingFor.read.error ? <LoadError error={waitingFor.read.error} onRetry={waitingFor.read.reload} /> : <p role="status">正在读取相关流水…</p>}
+          <Button variant="outline" onClick={waitingFor.close}>取消</Button>
+        </DialogContent>
+      </Dialog>}
+      <EntryFormDialog
+        mode="create"
+        open={createOpen && (summary.total === 0 || !!history.data)}
+        onClose={() => {
+          setCreateOpen(false);
+          setCreatePrefill(null);
+        }}
+        existingRows={history.data ?? EMPTY_LEDGER_ROWS}
+        onSuccess={handleWriteSuccess}
+        initialMerchant={createPrefill?.merchant}
+        initialDate={createPrefill?.date}
+        initialCategoryId={createPrefill?.categoryId}
+        initialPastedFile={createPrefill?.pastedFile ?? null}
+        autoFocusEvidence={createPrefill?.focusEvidence ?? false}
+      />
+      {importOpen && (summary.total === 0 || !isPreview() || !!history.data) && (
+        <Suspense fallback={null}>
+          <ImportWizardDialog
+            open
+            onClose={() => {
+              setImportOpen(false);
+              setDroppedCsv(null);
+            }}
+            existingEntries={history.data ?? EMPTY_LEDGER_ROWS}
+            initialDroppedFile={droppedCsv}
+            onConsumedDroppedFile={() => setDroppedCsv(null)}
+            onImported={() => reloadLedger()}
+            onGoToPending={handleGoToPending}
+          />
+        </Suspense>
+      )}
+    </>);
+
+  if (summary.total === 0) {
+    return (<>
       <div className="grid gap-4" data-testid="ledger-page">
         <div className="sr-only" aria-live="polite" aria-atomic="true">
           {liveAnnouncement}
@@ -897,66 +957,30 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           actionLabel="记一笔"
           actionIcon={Plus}
         />
-        <ImportWizardDialog
-          open={importOpen}
-          onClose={() => setImportOpen(false)}
-          existingEntries={list}
-          onImported={() => reloadLedger()}
-          onGoToPending={handleGoToPending}
-        />
-        <EntryFormDialog
-          mode="create"
-          open={createOpen}
-          onClose={() => {
-            setCreateOpen(false);
-            setCreatePrefill(null);
-          }}
-          existingRows={list}
-          onSuccess={handleWriteSuccess}
-          initialMerchant={createPrefill?.merchant}
-          initialDate={createPrefill?.date}
-          initialCategoryId={createPrefill?.categoryId}
-          initialPastedFile={createPrefill?.pastedFile ?? null}
-          autoFocusEvidence={createPrefill?.focusEvidence ?? false}
-        />
       </div>
-    );
+      {dialogs}
+    </>);
   }
 
-  const sources = today.data?.data.source_coverage.sources ?? [];
-  // 浏览器预览只回放最近 60 笔：更早的日子是「没载入」，按缺口画，不当 0
-  const loadedFrom = isPreview() && list.length <= 60 ? (list.map((r) => r.business_date).sort()[0] ?? null) : null;
-  const daily = dailyWindow(list, sources, asOf, dailyWindowDays, loadedFrom);
-  const merchants = merchantCompare(list, sources, asOf, 30, 8, loadedFrom);
-  const prevTotal = merchants.prevCovered ? merchants.rows.reduce((s, r) => s + (r.prev_minor ?? 0), 0) : null;
-  const excludedOrVoided = list.filter((r) => r.status === "excluded" || r.status === "voided");
-  const sum = (xs: typeof list) => xs.reduce((s, r) => s + r.amount_minor, 0);
-
+  const covered = summary.current_covered_days;
+  const currentMinor = summary.current_minor;
+  const prevTotal = summary.previous_minor;
+  const pendingAmount = summary.pending_amount_minor != null && summary.pending_currency ? formatCurrencyAmount(summary.pending_amount_minor, summary.pending_currency) : null;
+  const excludedAmount = summary.excluded_amount_minor != null && summary.excluded_currency ? formatCurrencyAmount(summary.excluded_amount_minor, summary.excluded_currency) : null;
+  const excludedCount = (summary.status_counts.excluded ?? 0) + (summary.status_counts.voided ?? 0);
+  const days: LedgerDay[] = (daySummary?.daily ?? []).map(d => ({ ...d, state: d.state === "observed" || d.state === "no_record" ? d.state : "gap" }));
+  const dailyAverage = daySummary?.daily_covered_days ? Math.round(daySummary.daily_total_minor / daySummary.daily_covered_days) : null;
+  const prevStart = addDays(asOf, -59);
+  const prevEnd = addDays(asOf, -30);
   const openLedgerDayDrill = (idx: number) => {
-    const day = daily.days[idx];
+    const day = days[idx];
     if (!day) return;
     setSelectedChartDate((prev) => (prev === day.date ? prev : day.date));
-    const dayRows = list.filter((r) => r.business_date === day.date);
     setDrill({
       title: `每日分析 · ${day.date}`,
       dayIndex: idx,
-      subtitle: dayRows.length
-        ? `${dayRows.length} 笔记录 · ${day.state === "gap" ? "部分来源滞后" : "来源覆盖完整"}`
-        : day.state === "gap"
-          ? "来源未覆盖该日（无数据，非 0）"
-          : "已覆盖 · 当日无消费",
-      body: (
-        <DayDetailPanel
-          date={day.date}
-          allRows={list}
-          dailyAvgMinor={daily.average}
-          isGapDay={day.state === "gap"}
-          onSelectEntry={(r) => {
-            setDrill(null);
-            setInspectTarget(r);
-          }}
-        />
-      ),
+      subtitle: day.state === "gap" ? "当日存在来源缺口" : "当日来源正常",
+      day,
       evidenceSummary: day.state === "gap" ? "覆盖核验 · 该日存在来源缺口" : "覆盖核验 · 当日来源正常",
       evidence: (
         <p className="text-xs text-muted-foreground">
@@ -1002,7 +1026,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     });
   };
 
-  return (
+  return (<>
     <div
       className={cn("grid gap-4", selectedPendingRows.length > 0 && "pb-24 max-md:pb-32")}
       data-testid="ledger-page"
@@ -1181,9 +1205,17 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
             </Button>
           </div>
         )}
+        {(pendingPreview.error || pendingFull.error) && <LoadError error={pendingFull.error ?? pendingPreview.error ?? null} onRetry={pendingFull.error ? pendingFull.reload : pendingPreview.reload} />}
         <PendingQueue
           rows={visiblePending}
-          expandSignal={pendingExpandSignal}
+          expanded={pendingExpanded}
+          onExpand={expanded => {
+            if (expanded) setPendingRequested(true);
+            setPendingExpanded(expanded);
+          }}
+          totalCount={pendingCount - (deferredTriage && pendingIdSet.has(deferredTriage.row.entry_id) ? 1 : 0)}
+          amount={deferredTriage ? null : pendingAmount}
+          ready={pendingExpanded ? Boolean(pendingFull.data) : Boolean(pendingFull.data || pendingPreview.data)}
           selectedIds={selectedPendingIds}
           modalOpen={anyModalOpen}
           disableJkNavigation={keymapMode === "vim"}
@@ -1202,35 +1234,35 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           className="border-b sm:col-span-2 xl:col-span-1 xl:border-r xl:border-b-0"
           label="近 30 天已确认"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-          value={money(daily.total)}
+          value={money(currentMinor)}
           badge={
-            prevTotal != null && prevTotal > 0 ? (
+            currentMinor != null && prevTotal != null && prevTotal > 0 ? (
               <DeltaBadge
-                state={daily.total > prevTotal ? "up" : daily.total < prevTotal ? "down" : "flat"}
-                ratio={(daily.total - prevTotal) / prevTotal}
+                state={currentMinor > prevTotal ? "up" : currentMinor < prevTotal ? "down" : "flat"}
+                ratio={(currentMinor - prevTotal) / prevTotal}
               />
             ) : (
               <DeltaBadge state="not_comparable" reason="不可比" />
             )
           }
-          conclusion={daily.average != null ? `覆盖的 ${daily.coveredDays} 天里日均 ${money(daily.average)}` : "这 30 天没有来源覆盖"}
-          footnote={`${mmdd(daily.days[0]?.date ?? asOf)} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
+          conclusion={summary.current_missing_fx ? "有外币流水尚未结算为人民币" : covered > 0 && currentMinor != null ? `覆盖的 ${covered} 天里日均 ${money(Math.round(currentMinor / covered))}` : "这 30 天没有来源覆盖"}
+          footnote={`${mmdd(addDays(asOf, -29))} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
         />
         <KpiCell
           className="border-b sm:border-r sm:border-b-0"
           label="待确认"
           icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-          value={`${pending.length}`}
+          value={`${pendingCount}`}
           unit="笔"
-          conclusion={pending.length ? `${money(sum(pending))} 不计入合计` : "没有要处理的"}
+          conclusion={pendingCount ? (pendingAmount ? pendingAmount + " 不计入合计" : "含不同币种或方向，分别核对") : "没有要处理的"}
           footnote="勾选可批量确认；确认后才进合计"
         />
         <KpiCell
           label="不计入 / 已作废"
           icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-          value={`${excludedOrVoided.length}`}
+          value={`${excludedCount}`}
           unit="笔"
-          conclusion={excludedOrVoided.length ? `${money(sum(excludedOrVoided))} 永远不进合计` : "没有被排除或作废的账"}
+          conclusion={excludedCount ? (excludedAmount ? excludedAmount + " 永远不进合计" : "不同币种或方向的记录均已排除") : "没有被排除或作废的账"}
           footnote="重复、排除或作废；保留审计记录，不物理删除"
         />
       </KpiStrip>
@@ -1266,50 +1298,39 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
             </div>
           }
         >
-          <LedgerDailyChart
+          {chart.error ? <LoadError error={chart.error} onRetry={chart.reload} /> : !daySummary ? <p role="status">正在读取每日金额…</p> : daySummary.daily_missing_fx ? <p className="text-sm text-muted-foreground">所选时段有外币流水尚未结算为人民币，暂时无法绘制每日金额。</p> : <LedgerDailyChart
             fill
-            days={daily.days}
-            average={daily.average}
+            days={days}
+            average={dailyAverage}
             selectedDate={selectedChartDate}
             onDayClick={(day) => {
-              const idx = daily.days.findIndex((d) => d.date === day.date);
+              const idx = days.findIndex((d) => d.date === day.date);
               if (idx >= 0) openLedgerDayDrill(idx);
             }}
-          />
+          />}
         </Section>
         <Section
           className={cn("xl:col-span-2", PHONE_CARD)}
           title="商户 Top 8 · 对比前 30 天"
           icon={Store}
           description={
-            merchants.prevCovered
-              ? `粗条为近 30 天，细条为 ${mmdd(merchants.prevStart)} 至 ${mmdd(merchants.prevEnd)}，仅统计已确认`
+            summary.prev_covered
+              ? `粗条为近 30 天，细条为 ${mmdd(prevStart)} 至 ${mmdd(prevEnd)}，仅统计已确认`
               : "前 30 天记录不完整，仅展示本期支出"
           }
         >
-          <MerchantCompareBars
-            rows={merchants.rows}
-            prevCovered={merchants.prevCovered}
+          {summary.merchant_missing_fx ? <p className="text-sm text-muted-foreground">商户流水含未结算外币，暂时无法按人民币排名。</p> : <MerchantCompareBars
+            rows={summary.merchants}
+            prevCovered={summary.prev_covered}
             onMerchantClick={(merchant) => {
               setDrill({
                 title: merchant.merchant,
-                subtitle: merchants.prevCovered
-                  ? `近 30 天对比 ${mmdd(merchants.prevStart)} 至 ${mmdd(merchants.prevEnd)}`
+                subtitle: summary.prev_covered
+                  ? `近 30 天对比 ${mmdd(prevStart)} 至 ${mmdd(prevEnd)}`
                   : "近 30 天消费趋势与历史明细",
                 headerLeading: <BrandIcon merchant={merchant.merchant} size="lg" decorative />,
-                body: (
-                  <MerchantDetailPanel
-                    merchantName={merchant.merchant}
-                    allRows={list}
-                    asOf={asOf}
-                    prevCovered={merchants.prevCovered}
-                    onSelectEntry={(r) => {
-                      setDrill(null);
-                      setInspectTarget(r);
-                    }}
-                  />
-                ),
-                evidenceSummary: merchants.prevCovered
+                merchant: merchant.merchant,
+                evidenceSummary: summary.prev_covered
                   ? "对比口径 · 前后 30 天均已覆盖"
                   : "对比口径 · 前 30 天来源未完全覆盖",
                 evidence: (
@@ -1339,10 +1360,10 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
                 ),
               });
             }}
-          />
-          {merchants.restCount > 0 && (
+          />}
+          {!summary.merchant_missing_fx && summary.merchant_rest_count > 0 && (
             <p className="num mt-3 text-xs text-muted-foreground">
-              其余 {merchants.restCount} 个商户合计 {money(merchants.rest)}
+              其余 {summary.merchant_rest_count} 个商户合计 {money(summary.merchant_rest_minor)}
             </p>
           )}
         </Section>
@@ -1400,7 +1421,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
                 onClick={() => setSelectedChartDate(null)}
                 data-testid="ledger-clear-chart-date-filter"
               >
-                已筛选 {selectedChartDate}（{tableRows.length} 笔）
+                已筛选 {selectedChartDate}（{tableSummary?.total ?? "…"} 笔）
                 <X className="size-3" aria-hidden="true" />
               </Button>
             )}
@@ -1412,7 +1433,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
                 onClick={() => setSelectedAccountId("")}
                 data-testid="ledger-clear-account-filter"
               >
-                账户：{selectedAccountObj.name}（{tableRows.length} 笔）
+                账户：{selectedAccountObj.name}（{tableSummary?.total ?? "…"} 笔）
                 <X className="size-3" aria-hidden="true" />
               </Button>
             )}
@@ -1431,20 +1452,17 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
             data-testid="ledger-account-filter"
           />
         </div>
+        {scopedSummary.error && <LoadError error={scopedSummary.error} onRetry={scopedSummary.reload} />}
         <EntryLedgerTable
-          rows={tableRows}
-          pageSize={50}
+          scope={scope}
+          version={readVersion}
+          summary={tableSummary}
+          selectedId={inspectTarget?.entry_id}
+          onInspect={setInspectTarget}
           focusedEntryId={keymapMode === "vim" ? focusedEntryId : null}
           onVisibleRowsChange={setVisibleLedgerRows}
-          onEdit={(row) => setEditTarget(row)}
-          onVoid={(row) => setVoidTarget(row)}
-          onMutated={handleWriteSuccess}
-          onCreateSimilar={(row) =>
-            openCreateModal({
-              merchant: row.merchant_name ?? undefined,
-              categoryId: row.category_id,
-            })
-          }
+          onEdit={setEditTarget}
+          onVoid={setVoidTarget}
           onCreateClick={() => openCreateModal()}
         />
       </Section>
@@ -1460,38 +1478,21 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         onClearSelection={() => setSelectedPendingIds([])}
       />
 
-      {/* 记一笔居中弹窗 */}
-      <EntryFormDialog
-        mode="create"
-        open={createOpen}
-        onClose={() => {
-          setCreateOpen(false);
-          setCreatePrefill(null);
-        }}
-        existingRows={list}
-        onSuccess={handleWriteSuccess}
-        initialMerchant={createPrefill?.merchant}
-        initialDate={createPrefill?.date}
-        initialCategoryId={createPrefill?.categoryId}
-        initialPastedFile={createPrefill?.pastedFile ?? null}
-        autoFocusEvidence={createPrefill?.focusEvidence ?? false}
-      />
-
       {/* 编辑账目居中弹窗 */}
       <EntryFormDialog
         mode="edit"
-        open={editTarget != null}
+        open={editTarget != null && !!history.data}
         entry={editTarget}
         onClose={() => setEditTarget(null)}
-        existingRows={list}
+        existingRows={history.data ?? EMPTY_LEDGER_ROWS}
         onSuccess={handleWriteSuccess}
         onRefreshRequested={reloadLedger}
       />
 
       {/* 统一账目深度分析侧边栏（供待确认队列及图表跳转单笔复用） */}
       <EntryDetailDrawer
-        row={inspectTarget}
-        allRows={list}
+        row={detail.data ? inspectTarget : null}
+        allRows={detail.data ?? EMPTY_LEDGER_ROWS}
         onClose={() => setInspectTarget(null)}
         onSelectEntry={(next) => setInspectTarget(next)}
         onEdit={(row) => setEditTarget(row)}
@@ -1515,22 +1516,10 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         onRefreshRequested={reloadLedger}
       />
 
-      <ImportWizardDialog
-        open={importOpen}
-        onClose={() => {
-          setImportOpen(false);
-          setDroppedCsv(null);
-        }}
-        existingEntries={list}
-        initialDroppedFile={droppedCsv}
-        onConsumedDroppedFile={() => setDroppedCsv(null)}
-        onImported={() => reloadLedger()}
-        onGoToPending={handleGoToPending}
-      />
       <ReimbursementDrawer
-        open={reimbursementOpen}
+        open={reimbursementOpen && !!confirmed.data}
         onOpenChange={setReimbursementOpen}
-        entries={list}
+        entries={confirmed.data ?? EMPTY_LEDGER_ROWS}
         isDemo={info?.dataset !== "real"}
         period={asOf.slice(0, 7)}
       />
@@ -1538,25 +1527,29 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         open={drill != null}
         onClose={() => setDrill(null)}
         title={drill?.title ?? ""}
-        subtitle={drill?.subtitle}
+        subtitle={drill?.day && drillRows.data ? drillRows.data.length + " 笔记录 · " + drill.subtitle : drill?.subtitle}
         headerLeading={drill?.headerLeading}
         evidence={drill?.evidence}
         evidenceSummary={drill?.evidenceSummary}
         actions={drill?.actions}
         navigation={
-          drill?.dayIndex != null && daily.days.length > 1
+          drill?.dayIndex != null && days.length > 1
             ? {
                 index: drill.dayIndex,
-                total: daily.days.length,
+                total: days.length,
                 prevLabel: "前一天",
                 nextLabel: "后一天",
                 onPrev: () => openLedgerDayDrill(Math.max(0, drill.dayIndex! - 1)),
-                onNext: () => openLedgerDayDrill(Math.min(daily.days.length - 1, drill.dayIndex! + 1)),
+                onNext: () => openLedgerDayDrill(Math.min(days.length - 1, drill.dayIndex! + 1)),
               }
             : undefined
         }
       >
-        {drill?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
+        {drillRows.error ? <LoadError error={drillRows.error} onRetry={drillRows.reload} /> : !drillRows.data ? <p role="status">正在读取明细…</p> : drill?.day ? (
+          <DayDetailPanel date={drill.day.date} allRows={drillRows.data} dailyAvgMinor={dailyAverage} isGapDay={drill.day.state === "gap"}
+            onSelectEntry={row => { setDrill(null); setInspectTarget(row); }} />
+        ) : drill?.merchant ? <MerchantDetailPanel merchantName={drill.merchant} allRows={drillRows.data} asOf={asOf} prevCovered={summary.prev_covered}
+          onSelectEntry={row => { setDrill(null); setInspectTarget(row); }} /> : null}
       </ChartDetailSheet>
 
       <Sheet open={accountChartsOpen} onOpenChange={setAccountChartsOpen}>
@@ -1576,7 +1569,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
             </SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4">
-            {accountAnalytics.structure.totalAccounts === 0 ? (
+            {confirmed.error ? <LoadError error={confirmed.error} onRetry={confirmed.reload} /> : !accountAnalytics ? <p role="status">正在读取账户流水…</p> : accountAnalytics.structure.totalAccounts === 0 ? (
               <EmptyState
                 variant="no_data"
                 layout="compact"
@@ -1599,7 +1592,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
         </SheetContent>
       </Sheet>
     </div>
-  );
+    {dialogs}
+  </>);
 }
 
 const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
@@ -1612,7 +1606,7 @@ const FILTER_REASON_OPTIONS: { key: string; label: string }[] = [
 /** 默认折叠的待确认摘要：支持每行 checkbox 与全选、键盘分拣（j/k/Enter/e/c/x）。 */
 function PendingQueue({
   rows,
-  expandSignal = 0,
+  expanded, onExpand, totalCount, amount, ready,
   selectedIds,
   modalOpen = false,
   disableJkNavigation = false,
@@ -1624,7 +1618,11 @@ function PendingQueue({
   onCancelDeferred,
 }: {
   rows: EntryRow[];
-  expandSignal?: number;
+  expanded: boolean;
+  onExpand: (expanded: boolean) => void;
+  totalCount: number;
+  amount: string | null;
+  ready: boolean;
   selectedIds: string[];
   modalOpen?: boolean;
   disableJkNavigation?: boolean;
@@ -1635,21 +1633,12 @@ function PendingQueue({
   onQuickExclude?: (row: EntryRow) => void;
   onCancelDeferred?: () => void;
 }) {
-  const [expanded, setExpanded] = useState(false);
   const [reasonFilter, setReasonFilter] = useState<string>("all");
   const [focusedIdx, setFocusedIdx] = useState(0);
   const [keyboardActive, setKeyboardActive] = useState(false);
   const selectAllRef = useRef<HTMLInputElement | null>(null);
   const isMobile = useIsMobile();
 
-  useEffect(() => {
-    if (expandSignal > 0) {
-      setExpanded(true);
-      setReasonFilter("all");
-    }
-  }, [expandSignal]);
-
-  const total = rows.reduce((sum, row) => sum + row.amount_minor, 0);
   const countByKey = rows.reduce<Record<string, number>>((acc, row) => {
     const key = row.pending_reason ?? "other";
     acc[key] = (acc[key] ?? 0) + 1;
@@ -1666,9 +1655,9 @@ function PendingQueue({
     expanded && reasonFilter !== "all"
       ? rows.filter((row) => (row.pending_reason ?? "other") === reasonFilter)
       : rows;
-  const filteredTotal = filteredRows.reduce((sum, row) => sum + row.amount_minor, 0);
-  const visible = expanded ? filteredRows : rows.slice(0, PENDING_PREVIEW_COUNT);
-  const canToggle = rows.length > PENDING_PREVIEW_COUNT;
+  const filteredAmount = ledgerStatusAmount(filteredRows);
+  const visible = expanded ? (ready ? filteredRows : EMPTY_LEDGER_ROWS) : rows.slice(0, PENDING_PREVIEW_COUNT);
+  const canToggle = totalCount > PENDING_PREVIEW_COUNT;
   const activeOptionLabel = filterOptions.find((o) => o.key === reasonFilter)?.label ?? "全部原因";
 
   const selectedSet = useMemo(() => new Set(selectedIds), [selectedIds]);
@@ -1738,7 +1727,7 @@ function PendingQueue({
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [modalOpen, disableJkNavigation, visible, focusedIdx, keyboardActive, onSelectRow, onQuickEdit, onQuickConfirm, onQuickExclude, onCancelDeferred]);
 
-  if (!rows.length) return null;
+  if (!totalCount) return null;
 
   const toggleOne = (entryId: string) => {
     if (selectedSet.has(entryId)) {
@@ -1769,9 +1758,9 @@ function PendingQueue({
   return (
     <Section
       className={PHONE_CARD}
-      title={`待确认队列（${rows.length} 笔）`}
+      title={`待确认队列（${totalCount} 笔）`}
       icon={ClockAlert}
-      description={`合计 ${money(total)}，确认后才计入本月统计 · 勾选可批量处理，支持 j/k/Enter/e/c/x 快捷分拣`}
+      description={`${amount ? "合计 " + amount + "，" : ""}确认后才计入本月统计 · 勾选可批量处理，支持 j/k/Enter/e/c/x 快捷分拣`}
       action={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40 max-md:min-h-10">
@@ -1795,12 +1784,10 @@ function PendingQueue({
               aria-expanded={expanded}
               aria-controls="ledger-pending-list"
               data-testid="toggle-pending-queue"
-              onClick={() =>
-                setExpanded((v) => {
-                  if (v) setReasonFilter("all");
-                  return !v;
-                })
-              }
+              onClick={() => {
+                setReasonFilter("all");
+                onExpand(!expanded);
+              }}
             >
               {expanded ? (
                 <>
@@ -1810,7 +1797,7 @@ function PendingQueue({
               ) : (
                 <>
                   <ChevronDown className="size-4" aria-hidden="true" />
-                  展开 {rows.length} 笔待确认
+                  展开 {totalCount} 笔待确认
                 </>
               )}
             </Button>
@@ -1820,13 +1807,13 @@ function PendingQueue({
       contentClassName="flex flex-col gap-2"
     >
       <div className="sr-only" aria-live="polite" aria-atomic="true">
-        {expanded
+        {!ready ? "正在读取待确认队列" : expanded
           ? reasonFilter === "all"
-            ? `已展开全部 ${rows.length} 笔待确认账目，合计 ${money(total)}`
-            : `已按原因筛选「${activeOptionLabel}」，显示 ${filteredRows.length} 笔，合计 ${money(filteredTotal)}`
-          : `已收起待确认队列，当前显示前 ${visible.length} 笔，共 ${rows.length} 笔`}
+            ? `已展开全部 ${totalCount} 笔待确认账目${amount ? "，合计 " + amount : ""}`
+            : `已按原因筛选「${activeOptionLabel}」，显示 ${filteredRows.length} 笔${filteredAmount ? "，合计 " + filteredAmount : ""}`
+          : `已收起待确认队列，当前显示前 ${visible.length} 笔，共 ${totalCount} 笔`}
       </div>
-      {expanded && (
+      {expanded && ready && (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-md border bg-muted/30 px-3 py-2 text-xs text-muted-foreground max-md:flex-col max-md:items-stretch">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-medium text-foreground">按原因分布：</span>
@@ -1852,7 +1839,7 @@ function PendingQueue({
               </SelectTrigger>
               <SelectContent align="end">
                 <SelectItem value="all" className="num text-xs">
-                  全部原因（{rows.length}）
+                  全部原因（{totalCount}）
                 </SelectItem>
                 {filterOptions.map((opt) => (
                   <SelectItem key={opt.key} value={opt.key} className="num text-xs">
@@ -1872,7 +1859,7 @@ function PendingQueue({
             : "divide-y divide-border/70"
         }
       >
-        {visible.length === 0 ? (
+        {!ready ? <p role="status" className="py-4 text-sm text-muted-foreground">正在读取待确认队列…</p> : visible.length === 0 ? (
           <div className="flex flex-wrap items-center justify-between gap-3 py-4 text-xs text-muted-foreground">
             <span>「{activeOptionLabel}」下暂无待确认账目。</span>
             <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => setReasonFilter("all")}>
@@ -1944,8 +1931,8 @@ function PendingQueue({
         <div className="flex items-center justify-between pt-1 text-xs text-muted-foreground">
           <span className="num">
             {isMobile
-              ? `仅显示前 ${PENDING_PREVIEW_COUNT} 笔，其余 ${rows.length - PENDING_PREVIEW_COUNT} 笔已折叠。`
-              : `当前仅显示前 ${PENDING_PREVIEW_COUNT} 笔摘要，其余 ${rows.length - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。`}
+              ? `仅显示前 ${PENDING_PREVIEW_COUNT} 笔，其余 ${totalCount - PENDING_PREVIEW_COUNT} 笔已折叠。`
+              : `当前仅显示前 ${PENDING_PREVIEW_COUNT} 笔摘要，其余 ${totalCount - PENDING_PREVIEW_COUNT} 笔已折叠以保留首屏图表视野。`}
           </span>
         </div>
       )}

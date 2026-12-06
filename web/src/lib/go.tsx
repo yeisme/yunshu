@@ -1,8 +1,7 @@
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { Workspace, type WorkspaceInfo } from "@/mygo";
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
+import { Profiles, Workspace, type WorkspaceInfo } from "@/mygo";
 import { logger } from "@/lib/logger";
 
-/** 一次 Go 调用的状态。失败时不保留旧数据（ui-contract §1：不显示上次结果）。 */
 export interface GoState<T> {
   data: T | null;
   error: Error | null;
@@ -10,87 +9,119 @@ export interface GoState<T> {
   reload: () => void;
 }
 
+type ReadState<T> = Omit<GoState<T>, "reload">;
+
+// A mounted hook can outlive several workspaces. Mask its snapshot during render, before effect cleanup.
+export function createScopedRead<T>() {
+  const empty: ReadState<T> = { data: null, error: null, loading: true };
+  let state = empty;
+  let owner: string | null = null;
+  let generation = 0;
+  const listeners = new Set<() => void>();
+  function publish(next: ReadState<T>) {
+    state = next;
+    for (const listener of listeners) listener();
+  }
+  return {
+    snapshot: (scope: string | null) => owner === scope ? state : empty,
+    subscribe(listener: () => void) {
+      listeners.add(listener);
+      return () => { listeners.delete(listener); };
+    },
+    cancel() { generation++; },
+    async load(scope: string, call: () => Promise<T>) {
+      if (owner !== scope) state = empty;
+      owner = scope;
+      const request = ++generation;
+      const started = performance.now();
+      publish({ ...state, loading: true, error: null });
+      try {
+        const data = await call();
+        if (request !== generation) return;
+        const duration = Math.round(performance.now() - started);
+        if (duration > 500) logger.warn("rpc", "slow_rpc", "Go 数据读取耗时 " + duration + " ms", { duration_ms: duration });
+        publish({ data, error: null, loading: false });
+      } catch (reason) {
+        if (request !== generation) return;
+        const error = reason instanceof Error ? reason : new Error(String(reason));
+        logger.error("rpc", "rpc_failed", error.message || "Go 接口调用失败", {
+          duration_ms: Math.round(performance.now() - started), error_code: error.name || "RPC_ERROR",
+        });
+        publish({ data: null, error, loading: false });
+      }
+    },
+  };
+}
+
 export function useGo<T>(call: () => Promise<T>, deps: unknown[]): GoState<T> {
-  const [state, setState] = useState<{ data: T | null; error: Error | null; loading: boolean }>({ data: null, error: null, loading: true });
+  const workspace = useContext(WorkspaceContext);
+  const scope = workspace ? workspace.scopeKey : "standalone";
+  const [read] = useState(createScopedRead<T>);
+  const snapshot = useCallback(() => read.snapshot(scope), [read, scope]);
+  const state = useSyncExternalStore(read.subscribe, snapshot, snapshot);
   const [tick, setTick] = useState(0);
   useEffect(() => {
-    let alive = true;
-    const started = performance.now();
-    setState((s) => ({ ...s, loading: true, error: null }));
-    call().then(
-      (data) => {
-        if (!alive) return;
-        const duration = Math.round(performance.now() - started);
-        if (duration > 500) {
-          logger.warn("rpc", "slow_rpc", `Go 数据读取耗时 ${duration} ms`, { duration_ms: duration });
-        }
-        setState({ data, error: null, loading: false });
-      },
-      (error: unknown) => {
-        if (!alive) return;
-        const err = error instanceof Error ? error : new Error(String(error));
-        const duration = Math.round(performance.now() - started);
-        logger.error("rpc", "rpc_failed", err.message || "Go 接口调用失败", {
-          duration_ms: duration,
-          error_code: err.name || "RPC_ERROR",
-        });
-        setState({ data: null, error: err, loading: false });
-      },
-    );
-    return () => {
-      alive = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [...deps, tick]);
-  const reload = useCallback(() => setTick((t) => t + 1), []);
+    if (scope === null) return;
+    void read.load(scope, call);
+    return read.cancel;
+    // The caller supplies the dependencies of its RPC.
+  }, [read, scope, ...deps, tick]);
+  const reload = useCallback(() => setTick(t => t + 1), []);
   return { ...state, reload };
 }
 
 interface WorkspaceState {
   info: WorkspaceInfo | null;
-  /** 数据集切换或原地刷新后 +1，页面据此重新调 Go */
+  scopeKey: string | null;
+  profileId: string | null;
   version: number;
   setDataset: (key: string) => Promise<void>;
-  /**
-   * 数据在原地被替换（例如从本地快照恢复）后调用：重读工作区信息并 +1 version，
-   * 让所有页面重新调 Go。不会 reject——读取失败时保留旧 info，仍然触发重新读取。
-   */
   refresh: () => Promise<void>;
 }
 
 const WorkspaceContext = createContext<WorkspaceState | null>(null);
 
+export function workspaceScopeKey(profileId: string, dataset: string, visit: number) {
+  return JSON.stringify([profileId, dataset, visit]);
+}
+
 export function WorkspaceProvider({ children }: { children: ReactNode }) {
-  const [info, setInfo] = useState<WorkspaceInfo | null>(null);
-  const [version, setVersion] = useState(0);
-  // 最近一次发起的工作区信息读取序号（setDataset / refresh 共用）
-  const infoSeq = useRef(0);
+  const [state, setState] = useState<Pick<WorkspaceState, "info" | "scopeKey" | "version" | "profileId">>({
+    info: null, scopeKey: null, version: 0, profileId: null,
+  });
+  const generation = useRef(0);
+  const queue = useRef(Promise.resolve());
+  const update = useCallback((dataset?: string) => {
+    const visit = ++generation.current;
+    setState(last => ({ ...last, info: null, scopeKey: null, profileId: null }));
+    // Serialize native mutations as well as publication. An older SetDataset must
+    // never finish on the native side after a newer selection was published.
+    const task = queue.current.then(async () => {
+      if (visit !== generation.current) return;
+      const publish = async (read: Promise<WorkspaceInfo>) => {
+        const [info, profiles] = await Promise.all([read, Profiles.listProfiles().catch(() => null)]);
+        // Older bridges can lack the profiles binding. Each visit still gets an isolated read generation.
+        const profileId = profiles?.active_profile_id ?? null;
+        if (visit === generation.current) setState({ info, profileId, version: visit,
+          scopeKey: workspaceScopeKey(profileId ?? "", info.dataset, visit) });
+      };
+      if (!dataset) return publish(Workspace.info());
+      try {
+        await publish(Workspace.setDataset(dataset));
+      } catch (error) {
+        if (visit === generation.current) await publish(Workspace.info());
+        throw error;
+      }
+    });
+    queue.current = task.catch(() => {});
+    return task;
+  }, []);
   useEffect(() => {
-    // ?dataset=demo 启动时直接切到演示数据集（同样经由 Go 的 Workspace.SetDataset）。
-    const wanted = new URLSearchParams(location.search).get("dataset");
-    const first = wanted ? Workspace.setDataset(wanted) : Workspace.info();
-    first.then(
-      (i) => {
-        setInfo(i);
-        if (wanted) setVersion((v) => v + 1);
-      },
-      () => setInfo(null),
-    );
-  }, []);
-  const setDataset = useCallback(async (key: string) => {
-    const seq = ++infoSeq.current;
-    const next = await Workspace.setDataset(key);
-    // 与 refresh() 交错时只采纳最后一次发起的读取，旧响应不能覆盖新数据集的信息。
-    if (seq === infoSeq.current) setInfo(next);
-    setVersion((v) => v + 1);
-  }, []);
-  const refresh = useCallback(async () => {
-    const seq = ++infoSeq.current;
-    const next = await Workspace.info().catch(() => null);
-    if (next && seq === infoSeq.current) setInfo(next);
-    setVersion((v) => v + 1);
-  }, []);
-  const value = useMemo(() => ({ info, version, setDataset, refresh }), [info, version, setDataset, refresh]);
+    void update(new URLSearchParams(location.search).get("dataset") || undefined).catch(() => {});
+    return () => { generation.current++; };
+  }, [update]);
+  const refresh = useCallback(() => update().catch(() => {}), [update]);
+  const value = useMemo(() => ({ ...state, setDataset: update, refresh }), [state, update, refresh]);
   return <WorkspaceContext.Provider value={value}>{children}</WorkspaceContext.Provider>;
 }
 

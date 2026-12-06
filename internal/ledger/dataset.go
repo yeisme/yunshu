@@ -13,6 +13,7 @@ type Dataset struct {
 	entries                 []model.LedgerEntry
 	times                   []time.Time // parsed occurred_at, parallel to entries
 	accounts                map[string]model.Account
+	categoryNames           map[string]string
 	categories              []model.Category
 	sources                 []model.Source
 	incomeMinor             *int64 // monthly take-home income basis for the budget gauge; nil = unknown
@@ -88,6 +89,10 @@ func (d *Dataset) addIncome(i int, s entrySpec) {
 }
 
 func (d *Dataset) finish() *Dataset {
+	d.categoryNames = make(map[string]string, len(d.categories))
+	for _, category := range d.categories {
+		d.categoryNames[category.CategoryID] = category.Name
+	}
 	// The original offset is retained in OccurredAt. Canonical query fields
 	// are derived from its instant, including for non-SQL fixtures.
 	for i, at := range d.times {
@@ -258,15 +263,32 @@ func Demo() *Dataset {
 
 // NewSnapshot builds a sorted in-memory query snapshot; it performs no SQL.
 func NewSnapshot(asOf time.Time, es []model.LedgerEntry, ss []model.Source, as map[string]model.Account) (*Dataset, error) {
-	var err error
-	d := &Dataset{key: "real", label: "真实数据", description: "SQLite 本地账本", asOf: asOf.In(model.Shanghai), entries: es, times: make([]time.Time, len(es)), sources: ss, accounts: as, categories: systemCategories, incomeBasis: "没有工资类入账记录"}
-	for i, e := range es {
-		d.times[i], err = time.Parse(time.RFC3339, e.OccurredAt)
+	return NewSnapshotFromSeed(model.LedgerSeed{At: asOf, Entries: es, Sources: ss, Accounts: as})
+}
+
+// NewSnapshotFromSeed uses the persisted category catalog, including archived
+// names referenced by historical entries. Older stores only have system names.
+func NewSnapshotFromSeed(seed model.LedgerSeed) (*Dataset, error) {
+	cats := seed.Categories
+	if cats == nil {
+		cats = systemCategories
+	}
+	d := &Dataset{key: "real", label: "真实数据", description: "SQLite 本地账本", asOf: seed.At.In(model.Shanghai), entries: seed.Entries, times: make([]time.Time, len(seed.Entries)), sources: seed.Sources, accounts: seed.Accounts, categories: cats, incomeBasis: "没有工资类入账记录"}
+	for i, e := range seed.Entries {
+		at, err := time.Parse(time.RFC3339, e.OccurredAt)
 		if err != nil {
 			return nil, err
 		}
+		d.times[i] = at
 	}
 	return d.finish(), nil
+}
+
+// WithAsOf returns a read-only view over the same rows. The caller must
+// validate the FX cutoff and database generation before reusing stored rows.
+func (d Dataset) WithAsOf(at time.Time) *Dataset {
+	d.asOf = at.In(model.Shanghai)
+	return &d
 }
 
 func (d *Dataset) Key() string     { return d.key }

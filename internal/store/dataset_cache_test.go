@@ -467,3 +467,85 @@ func TestDatasetCacheDraftProposeDoesNotBreakCommit(t *testing.T) {
 	}
 	_ = json.RawMessage(nil)
 }
+
+func TestDatasetPersistedCategoryAndExactCutoff(t *testing.T) {
+	s := testStore(t)
+	seed := ledger.HistoricalSample().SeedData()
+	custom := "cat_courses"
+	if err := s.WithTx(context.Background(), func(tx *sql.Tx) error {
+		_, err := tx.Exec("INSERT INTO category VALUES(?, '课程', 'expense', 0, 17, 'archived')", custom)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	seed.Categories = append(seed.Categories, model.Category{CategoryID: custom})
+	seed.Entries[0].CategoryID = &custom
+	if err := s.Seed(seed); err != nil {
+		t.Fatal(err)
+	}
+	at, err := time.Parse(time.RFC3339, seed.Entries[0].OccurredAt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	before, err := s.Dataset(at.Add(-time.Nanosecond))
+	if err != nil {
+		t.Fatal(err)
+	}
+	after, err := s.Dataset(at.UTC())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(before.Entries("", "", "all", 0).Rows) != 0 {
+		t.Fatal("earlier snapshot changed")
+	}
+	rows := after.Entries("", "", "all", 0).Rows
+	if len(rows) != 1 || rows[0].CategoryName != "课程" {
+		t.Fatalf("rows = %+v", rows)
+	}
+	cat := after.CategoryBreakdown()[0]
+	if cat.CategoryID != custom || cat.AmountMinor != rows[0].AmountMinor {
+		t.Fatalf("breakdown = %+v", cat)
+	}
+}
+
+func TestDatasetCacheFXCutoffAcrossBusinessDays(t *testing.T) {
+	s := testStore(t)
+	ctx := context.Background()
+	seed := ledger.HistoricalSample().SeedData()
+	seed.Entries = seed.Entries[:1]
+	seed.Entries[0].Currency = "USD"
+	seed.Entries[0].AmountMinor = 100
+	if err := s.Seed(seed); err != nil {
+		t.Fatal(err)
+	}
+	asOf := seed.At
+
+	// Both days see the same physical DB. Only the second business day can
+	// use the newly recorded snapshot. Reading backwards must restore day one's rate.
+	tomorrow := asOf.AddDate(0, 0, 1)
+	if err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		insertAuditRowForFXTest(t, tx, "aud_next_day")
+		return InsertFXSnapshotTx(ctx, tx, model.FXRateSnapshot{
+			SnapshotID: "fx_next_day", BaseCurrency: "USD", QuoteCurrency: "CNY", RateNum: 8, RateDen: 1,
+			RateRef: "manual", RateTimestamp: tomorrow.Format(time.RFC3339), RateTimestampEpochMS: tomorrow.UnixMilli(),
+			StaleAfterSeconds: 86400, ConfirmedBy: "owner", AuditID: "aud_next_day", CreatedAt: tomorrow.Format(time.RFC3339),
+		})
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		at   time.Time
+		want int64
+	}{
+		{asOf, 720}, {tomorrow, 800}, {asOf, 720},
+	} {
+		d, err := s.Dataset(tc.at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got := d.MonthSpend().TotalMinor
+		if got == nil || *got != tc.want {
+			t.Fatalf("%v: total %v, want %d", tc.at, got, tc.want)
+		}
+	}
+}

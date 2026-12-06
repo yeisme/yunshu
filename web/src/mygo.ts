@@ -1773,6 +1773,21 @@ export interface IssuedKeyResult {
   plaintext_key: string;
 }
 
+export interface LedgerCategoryGroup {
+  category_id: string;
+  category_name: string;
+  count: number;
+  total_minor: number | null;
+}
+
+export interface LedgerDaySummary {
+  date: string;
+  state: string;
+  confirmed_minor: number;
+  pending_minor: number;
+  count: number;
+}
+
 export interface LedgerEntriesPayload {
   rows: EntryRow[];
   state?: string;
@@ -1808,6 +1823,67 @@ export interface LedgerEntry {
   fx_snapshot_id?: string;
   settlement_rate_ref?: string;
   attachment_count?: number;
+}
+
+export interface LedgerMerchantSummary {
+  merchant: string;
+  category_id: string | null;
+  now_minor: number;
+  prev_minor: number | null;
+  count: number;
+}
+
+export interface LedgerPage {
+  rows: EntryRow[];
+  total: number;
+  next_cursor: string | null;
+  as_of: string;
+}
+
+export interface LedgerPageQuery {
+  from?: string;
+  to?: string;
+  status?: string;
+  keyword?: string;
+  account_id?: string;
+  category_id?: string;
+  merchant_name?: string;
+  as_of?: string;
+  cursor?: string;
+  sort?: string;
+  desc?: boolean;
+  has_evidence?: boolean;
+  entry_ids?: string[];
+  page_size?: number;
+  days?: number;
+}
+
+export interface LedgerSummary {
+  pending_amount_minor: number | null;
+  pending_currency: string | null;
+  excluded_amount_minor: number | null;
+  excluded_currency: string | null;
+  as_of: string;
+  total: number;
+  total_minor: number | null;
+  missing_fx: number;
+  status_counts: Record<string, number>;
+  evidence_count: number;
+  account_names: string[];
+  daily: LedgerDaySummary[];
+  merchants: LedgerMerchantSummary[];
+  merchant_rest_minor: number;
+  merchant_rest_count: number;
+  merchant_missing_fx: number;
+  prev_covered: boolean;
+  current_minor: number | null;
+  previous_minor: number | null;
+  current_covered_days: number;
+  current_missing_fx: number;
+  daily_missing_fx: number;
+  daily_covered_days: number;
+  daily_total_minor: number;
+  groups: LedgerCategoryGroup[];
 }
 
 export interface LedgerTodayPayload {
@@ -3441,6 +3517,8 @@ export const Ledger = {
    * from/to are business dates (inclusive); limit <= 0 means no limit.
    */
   entries: bind<[string, string, string, number], EntriesPage>("Ledger.Entries", (from: string, to: string, status: string, limit: number) => [from, to, status, limit]),
+  /** EntriesSummary aggregates the complete matching ledger independently of its page size. */
+  entriesSummary: bind<[LedgerPageQuery], LedgerSummary>("Ledger.EntriesSummary", (q: LedgerPageQuery) => [q]),
   /** ListEntrySettlements lists active and superseded settlements for one entry. */
   listEntrySettlements: bind<[string], EntrySettlement[]>("Ledger.ListEntrySettlements", (entryID: string) => [entryID]),
   /** MonthSpend is aggregation §2 (mtd_expense) for the month containing as_of. */
@@ -3452,6 +3530,8 @@ export const Ledger = {
   monthlyTrend: bind<[], MonthPoint[]>("Ledger.MonthlyTrend", () => []),
   /** PendingQueue is aggregation §8: pending entries are listed separately and never counted. */
   pendingQueue: bind<[], PendingQueue>("Ledger.PendingQueue", () => []),
+  /** QueryEntriesPage returns a bounded keyset page at a fixed ledger cutoff. */
+  queryEntriesPage: bind<[LedgerPageQuery], LedgerPage>("Ledger.QueryEntriesPage", (q: LedgerPageQuery) => [q]),
   /**
    * RecordEntrySettlement records or supersedes an immutable per-entry settlement
    * (actual billed amount or FX snapshot conversion) without mutating the entry amount.

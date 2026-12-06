@@ -30,7 +30,7 @@ import {
   Ledger,
   LedgerEnvelope,
   Planner,
-  Workspace,
+  BalanceSheet,
   type Coverage,
   type DailyPoint,
   type EntryRow,
@@ -40,6 +40,7 @@ import {
   type ReviewPayload,
   type WriteResult,
 } from "@/mygo";
+import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { useGo, useWorkspace } from "@/lib/go";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
@@ -1209,8 +1210,12 @@ export default function TodayPage() {
   const [cashflowHorizon, setCashflowHorizon] = useState<30 | 90>(30);
   const cashflow = useGo(() => Planner.forecastCashflow(cashflowHorizon), [version, cashflowHorizon]);
   const today = useGo(() => LedgerEnvelope.today(), [version]);
-  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
-  const brief = useGo(() => Workspace.personalBrief().catch(() => null), [version]);
+  const entries = useGo(() => Ledger.queryEntriesPage({ status: "pending", page_size: 50 }), [version]);
+  const valuations = useGo(async () => {
+    if (info?.dataset !== "demo") return 0;
+    const balance = await BalanceSheet.snapshot();
+    return balance.assets.filter(asset => asset.valuation_status === "stale").length;
+  }, [version]);
   const [createOpen, setCreateOpen] = useState(false);
   const [fxDialogOpen, setFxDialogOpen] = useState(false);
   const [fxDialogPair, setFxDialogPair] = useState<{ base: string; quote: string }>({ base: "USD", quote: "CNY" });
@@ -1244,9 +1249,9 @@ export default function TodayPage() {
   const lastWrite = useRef<{ dataset?: string; result: WriteResult } | null>(null);
   const [detail, setDetail] = useState<{
     title: string;
-    subtitle?: string;
+    date: string;
+    isGapDay: boolean;
     dayIndex?: number;
-    body: ReactNode;
     evidence?: ReactNode;
     evidenceSummary?: string;
     actions?: ReactNode;
@@ -1307,7 +1312,23 @@ export default function TodayPage() {
     };
   }, [isCurrencyMixed, version, fxReloadTick]);
   const reducedMotion = usePrefersReducedMotion();
-  const allEntries = useMergedEntryRows(entries.data?.rows ?? [], info?.dataset);
+  const day = detail?.date;
+  const readKey = (input: unknown) => JSON.stringify([info?.dataset, version, asOf, fxReloadTick, input]);
+  const dayPage = useLedgerRead(day ? readKey(day) : null,
+    signal => readLedgerMatches({ from: day, to: day, as_of: asOf }, signal));
+  const history = useLedgerRead(createOpen || editTarget ? readKey("form") : null,
+    signal => readLedgerMatches({ as_of: asOf }, signal));
+  const neighbors = useLedgerRead(inspectTarget ? readKey(inspectTarget.entry_id) : null, async signal => {
+    const pages = await Promise.all(detailQueries(inspectTarget!).map(q => readLedgerMatches({ ...q, as_of: asOf }, signal)));
+    return mergeLedgerRows(...pages);
+  });
+  const fxIds = fxReport?.data?.items.flatMap(item => !item.converted && item.ref ? [item.ref] : []) ?? [];
+  const fxEntries = useLedgerRead(fxIds.length ? readKey(fxIds) : null,
+    signal => readLedgerMatches({ entry_ids: fxIds, as_of: asOf }, signal));
+  const dayRows = useMergedEntryRows(dayPage.data ?? EMPTY_LEDGER_ROWS, info?.dataset).filter(r => r.business_date === day);
+  const baseRows = useMemo(() => mergeLedgerRows(data?.recent_entries ?? [], entries.data?.rows ?? [],
+    fxEntries.data ?? [], neighbors.data ?? [], history.data ?? []), [data, entries.data, fxEntries.data, neighbors.data, history.data]);
+  const allEntries = useMergedEntryRows(baseRows, info?.dataset);
   const previewCreated = usePreviewCreatedEntries(info?.dataset);
   const recentRows = useMemo(() => {
     const base = data?.recent_entries ?? [];
@@ -1338,7 +1359,7 @@ export default function TodayPage() {
     todayState: state,
     confirmedCount: data?.confirmed_count ?? 0,
     pendingCount: data?.pending.count ?? 0,
-    totalEntries: Math.max(allEntries.length, data?.recent_entries.length ?? 0),
+    totalEntries: Math.max(allEntries.length, info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? 0),
     sourceCount: coverage.sources.length,
     demoEntryCount: info?.datasets.find((d) => d.key === "demo")?.entry_count,
     realEntryCount: info?.datasets.find((d) => d.key === "real")?.entry_count,
@@ -1367,29 +1388,13 @@ export default function TodayPage() {
   const openDayDetail = (date: string, point?: DailyPoint) => {
     const dailyList = data?.daily ?? [];
     const dayIndex = dailyList.findIndex((p) => p.business_date === date);
-    const dayRows = allEntries.filter((row) => row.business_date === date);
     const covered = date.length > 0 && isBusinessDateCovered(date, coverage);
     const isGapDay = point?.state === "gap" || !covered;
     setDetail({
       title: `每日分析 · ${date || "未知日期"}`,
       dayIndex: dayIndex >= 0 ? dayIndex : undefined,
-      subtitle: dayRows.length
-        ? `${dayRows.length} 笔记录 · ${isGapDay ? "部分来源未覆盖" : "来源覆盖完整"}`
-        : isGapDay
-          ? "来源未覆盖该业务日"
-          : "已覆盖，当日无消费",
-      body: (
-        <DayDetailPanel
-          date={date}
-          allRows={allEntries}
-          dailyAvgMinor={dailyAvgMinor}
-          isGapDay={isGapDay}
-          onSelectEntry={(row) => {
-            setDetail(null);
-            setInspectTarget(row);
-          }}
-        />
-      ),
+      date,
+      isGapDay,
       evidenceSummary: isGapDay
         ? `覆盖核验 · ${date} 存在来源缺口`
         : `覆盖核验 · 本月已覆盖 ${coverage.covered_days} 天`,
@@ -1427,10 +1432,12 @@ export default function TodayPage() {
     });
   };
 
-  const briefNotes = useMemo(
-    () => [...(brief.data?.top_attention ?? []), ...(brief.data?.warnings ?? [])].filter(Boolean).slice(0, 2),
-    [brief.data],
-  );
+  const pendingCount = mergedData?.pending.count ?? 0;
+  const briefNotes = [
+    pendingCount > 0 && pendingCount + " 笔待确认账目等待核对（不计入统计）",
+    valuations.data && valuations.data + " 项资产估值已过期，建议盘点更新",
+    ...(screen?.warnings ?? []),
+  ].filter(Boolean).slice(0, 2);
 
   const todayAnchors = useMemo<readonly PageAnchorItem[]>(
     () =>
@@ -1475,7 +1482,7 @@ export default function TodayPage() {
           className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
         >
           <span className="min-w-0 flex-1 leading-relaxed">{briefNotes.join(" · ")}</span>
-          {(brief.data?.pending_count ?? 0) > 0 && (
+          {pendingCount > 0 && (
             <a
               href="#/ledger"
               className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -1564,9 +1571,10 @@ export default function TodayPage() {
           <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} onSelect={openEntryDetail} />
         </aside>
       </div>
+      {history.error && <Button variant="outline" onClick={history.reload}>读取账本失败 · 重试</Button>}
       <EntryFormDialog
         mode="create"
-        open={createOpen}
+        open={createOpen && !!history.data}
         onClose={() => {
           setCreateOpen(false);
           setCreatePrefill(null);
@@ -1579,7 +1587,7 @@ export default function TodayPage() {
       />
       <EntryFormDialog
         mode="edit"
-        open={editTarget != null}
+        open={editTarget != null && !!history.data}
         entry={editTarget}
         onClose={() => setEditTarget(null)}
         existingRows={allEntries}
@@ -1613,7 +1621,7 @@ export default function TodayPage() {
         open={detail != null}
         onClose={() => setDetail(null)}
         title={detail?.title ?? ""}
-        subtitle={detail?.subtitle}
+        subtitle={dayPage.data && detail ? (dayRows.length ? dayRows.length + " 笔记录 · " : "") + (detail.isGapDay ? "部分来源未覆盖" : "来源覆盖完整") : undefined}
         evidence={detail?.evidence}
         evidenceSummary={detail?.evidenceSummary}
         actions={detail?.actions}
@@ -1636,7 +1644,10 @@ export default function TodayPage() {
             : undefined
         }
       >
-        {detail?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
+        {dayPage.error ? <Button variant="outline" onClick={dayPage.reload}>读取当日流水失败 · 重试</Button>
+          : dayPage.data && detail ? <DayDetailPanel date={detail.date} allRows={dayRows} dailyAvgMinor={dailyAvgMinor}
+            isGapDay={detail.isGapDay} onSelectEntry={row => { setDetail(null); setInspectTarget(row); }} />
+          : <p role="status">正在读取当日流水…</p>}
       </ChartDetailSheet>
       <FxSnapshotDialog
         open={fxDialogOpen}

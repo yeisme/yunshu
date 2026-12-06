@@ -3,6 +3,8 @@ import type {
   AssetValuation,
   EntityAttachmentSummary,
   EntryRow,
+  LedgerPageQuery,
+  SubscriptionSnapshot,
   Goal,
   Liability,
 } from "@/mygo";
@@ -14,8 +16,8 @@ import {
 } from "@/components/yunshu/balance/balance-service";
 import { recognizeBrand } from "@/lib/brands";
 import type { ManagedCategory } from "@/lib/categories";
-import { cadenceText, type Subscription } from "@/lib/derive/subscriptions";
-import { money, PENDING_REASON, timeHM } from "@/lib/format";
+import { cadenceText, PERIOD_TEXT, type BillingPeriod, type Subscription } from "@/lib/derive/subscriptions";
+import { addDays, addMonths, money, PENDING_REASON, timeHM } from "@/lib/format";
 import {
   VENTURE_KIND_LABEL,
   VENTURE_STATUS_META,
@@ -85,7 +87,8 @@ export interface SearchItem {
   commandId?: string;
   shortcut?: string;
   settingsAnchor?: string;
-  sortDate?: string;
+  sortTimeMs?: number;
+  sortSubMs?: number;
 }
 
 export interface SearchGroup {
@@ -553,7 +556,9 @@ export function buildEntrySearchItems(
       attachmentCount,
       firstThumbLinkId,
       entry: r,
-      sortDate: r.occurred_at || r.business_date,
+      sortTimeMs: Date.parse(r.occurred_at || r.business_date + "T00:00:00+08:00"),
+      // Date.parse truncates RFC3339Nano. Normalize the remaining six digits once per index build.
+      sortSubMs: Number(r.occurred_at?.match(/\.\d{3}(\d{1,6})/)?.[1]?.padEnd(6, "0") ?? 0),
     };
   });
 }
@@ -590,6 +595,17 @@ export function buildVentureSearchItems(items: VenturePnl[]): SearchItem[] {
       statusTone: pnl.total_net_minor >= 0 ? "positive" : "negative",
       route: "/ventures",
     };
+  });
+}
+
+export function buildSavedSubscriptionSearchItems(rows: SubscriptionSnapshot[]): SearchItem[] {
+  return rows.map(row => {
+    const cadence = PERIOD_TEXT[row.billing_period as BillingPeriod] ?? PERIOD_TEXT.unknown;
+    const subtitle = [row.plan_name, cadence, row.next_renewal_at?.slice(0, 10)].filter(Boolean).join(" · ");
+    return { id: "subscription:" + row.subscription_id, kind: "subscription", title: row.merchant_name, subtitle,
+      keywords: [row.merchant_name, subtitle, "订阅", row.currency, amountSearchTokens(row.price_minor)].join(" ").toLowerCase(),
+      merchantName: row.merchant_name, amountMinor: row.price_minor, currency: row.currency,
+      amountText: row.price_minor != null ? money(row.price_minor, row.currency) : undefined, route: "/subs" };
   });
 }
 
@@ -826,6 +842,34 @@ export function parseSearchPredicates(rawQuery: string): SearchPredicates {
   return res;
 }
 
+/** Map the predicates supported by the bridge. The remaining predicates run on
+ * bounded candidate pages and must never borrow the unfiltered server total. */
+export function ledgerSearchPlan(raw: string, scope: SearchScope) {
+  const pred = parseSearchPredicates(raw);
+  const active = pred.scopePrefix ?? scope;
+  if ((!raw.trim() && scope === "all") || ["account", "category", "command"].includes(active)) return null;
+  const q: LedgerPageQuery = { page_size: 100 };
+  if (pred.statusFilter) q.status = pred.statusFilter;
+  if (pred.hasEvidenceOnly) q.has_evidence = true;
+  if (pred.monthPrefix && /^\d{4}-(0[1-9]|1[0-2])$/.test(pred.monthPrefix)) {
+    q.from = pred.monthPrefix + "-01";
+    q.to = addDays(addMonths(q.from, 1), -1);
+  }
+  if (pred.minMinor != null || pred.maxMinor != null) {
+    q.sort = "amount_minor";
+    q.desc = pred.minMinor != null;
+  }
+  // IDs, dates and pending-reason labels are indexed locally but are not part of the SQL keyword field.
+  const term = pred.textTerms[0];
+  if (term && /^\d{4}-\d{2}-\d{2}$/.test(term)) q.from = q.to = term;
+  else if (term && !term.startsWith("ent_") && !Object.entries(PENDING_REASON).some(([k,v]) => k.includes(term) || v.includes(term))) q.keyword = term;
+  else if (term?.startsWith("ent_")) q.entry_ids = [term];
+  const exactTotal = !pred.textTerms.length && !pred.foreignOnly && !pred.unsettledOnly && !pred.currencyFilter &&
+    pred.minMinor == null && pred.maxMinor == null && (!pred.monthPrefix || !!q.from) &&
+    (active === "entry" || active === "all" || !!pred.statusFilter || !!pred.hasEvidenceOnly);
+  return { query: q, exactTotal };
+}
+
 function isEntryUnsettled(entry: EntryRow): boolean {
   const srcCur = (entry.currency || "CNY").trim().toUpperCase();
   if (srcCur === "CNY") return false;
@@ -909,16 +953,18 @@ function matchesPredicates(item: SearchItem, pred: SearchPredicates, activeScope
   return true;
 }
 
-function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope): number {
+const kindBoost: Record<SearchCategory, number> = {
+  command: 8, account: 7, category: 7, page: 6, asset: 5, liability: 5, venture: 5, goal: 4, subscription: 3, entry: 1,
+};
+
+function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope, terms: { text: string; numeric: string | null }[]): number {
   if (!matchesPredicates(item, pred, activeScope)) return 0;
 
-  const titleLower = item.title.toLowerCase();
-  const subLower = item.subtitle.toLowerCase();
-  const terms = pred.textTerms;
+  const titleLower = terms.length ? item.title.toLowerCase() : "";
+  const subLower = terms.length ? item.subtitle.toLowerCase() : "";
   let total = terms.length === 0 ? 50 : 0;
 
-  for (const term of terms) {
-    const numTerm = normalizeNumericTerm(term);
+  for (const { text: term, numeric: numTerm } of terms) {
     let termScore = 0;
 
     if (titleLower === term) termScore = Math.max(termScore, 120);
@@ -933,19 +979,6 @@ function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: Search
     total += termScore;
   }
 
-  // 同分下轻微偏好命令/页面/账户/分类/资产/负债/事业/订阅/目标
-  const kindBoost: Record<SearchCategory, number> = {
-    command: 8,
-    account: 7,
-    category: 7,
-    page: 6,
-    asset: 5,
-    liability: 5,
-    venture: 5,
-    goal: 4,
-    subscription: 3,
-    entry: 1,
-  };
   // 外币/金额作用域优先展示外币账目与外币账户
   if (activeScope === "fx_amount" && item.currency && item.currency.toUpperCase() !== "CNY") {
     total += 25;
@@ -965,6 +998,16 @@ const DEFAULT_GROUP_ORDER: SearchCategory[] = [
   "goal",
   "page",
 ];
+
+type Ranked = { item: SearchItem; score: number };
+
+function compareMatch(a: Ranked, b: Ranked): number {
+  if (a.score !== b.score) return b.score - a.score;
+  if (Number.isFinite(a.item.sortTimeMs) && Number.isFinite(b.item.sortTimeMs)) {
+    return b.item.sortTimeMs! - a.item.sortTimeMs! || (b.item.sortSubMs ?? 0) - (a.item.sortSubMs ?? 0);
+  }
+  return a.item.title.localeCompare(b.item.title, "zh-CN");
+}
 
 export function searchGroupedItems(
   allItems: SearchItem[],
@@ -986,35 +1029,38 @@ export function searchGroupedItems(
     activeScope !== "all";
   if (pred.textTerms.length === 0 && !hasAnyPredicate) return [];
 
-  const buckets = new Map<SearchCategory, Array<{ item: SearchItem; score: number }>>();
-  for (const kind of DEFAULT_GROUP_ORDER) buckets.set(kind, []);
-
+  const groups: Array<SearchGroup & { topScore: number }> = [];
+  const buckets = new Map(DEFAULT_GROUP_ORDER.map((kind) => [kind, {
+    matches: [] as Ranked[], count: 0, cap: kind === "entry" ? maxEntries : maxPerGroup, topScore: 0,
+  }]));
+  const terms = pred.textTerms.map((text) => ({ text, numeric: normalizeNumericTerm(text) }));
   for (const item of allItems) {
-    const score = scoreItem(item, pred, activeScope);
-    if (score > 0) {
-      buckets.get(item.kind)!.push({ item, score });
+    const score = scoreItem(item, pred, activeScope, terms);
+    if (score <= 0) continue;
+    const bucket = buckets.get(item.kind)!;
+    bucket.count++;
+    bucket.topScore = Math.max(bucket.topScore, score);
+    const { cap, matches } = bucket;
+    if (cap === 0) continue;
+    const match = { item, score };
+    // Keep the best results between batches. Stable sort preserves the input order of exact ties.
+    if (cap > 0 && matches.length === cap && compareMatch(match, matches[cap - 1]!) >= 0) continue;
+    matches.push(match);
+    if (Number.isInteger(cap) && cap > 0 && matches.length >= 2 * cap) {
+      matches.sort(compareMatch);
+      matches.length = cap;
+    } else if (matches.length === cap) {
+      matches.sort(compareMatch);
     }
   }
-
-  const groups: Array<SearchGroup & { topScore: number }> = [];
-  for (const kind of DEFAULT_GROUP_ORDER) {
-    const list = buckets.get(kind)!;
-    if (list.length === 0) continue;
-    list.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.item.sortDate && b.item.sortDate) return b.item.sortDate.localeCompare(a.item.sortDate) * -1;
-      return a.item.title.localeCompare(b.item.title, "zh-CN");
-    });
-    const cap = kind === "entry" ? maxEntries : maxPerGroup;
+  for (const [kind, bucket] of buckets) {
+    if (bucket.count === 0) continue;
     groups.push({
-      kind,
-      label: SEARCH_CATEGORY_LABEL[kind],
-      totalMatches: list.length,
-      items: list.slice(0, cap).map((x) => x.item),
-      topScore: list[0]!.score,
+      kind, label: SEARCH_CATEGORY_LABEL[kind], totalMatches: bucket.count,
+      items: bucket.matches.sort(compareMatch).slice(0, bucket.cap).map((match) => match.item),
+      topScore: bucket.topScore,
     });
   }
-
   groups.sort((a, b) => b.topScore - a.topScore);
   return groups.map(({ topScore: _topScore, ...group }) => group);
 }

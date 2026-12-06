@@ -103,15 +103,6 @@ async function startDistServer() {
   return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
 }
 
-async function isReachable(url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(800) });
-    return res.ok;
-  } catch {
-    return false;
-  }
-}
-
 async function launchCdp() {
   const profileDir = `/tmp/yunshu-a11y-${process.pid}-${Date.now()}`;
   mkdirSync(profileDir, { recursive: true });
@@ -292,12 +283,8 @@ const DOM_AUDIT_EXPR = `(() => {
 let srv = null;
 let baseUrl = baseArg || process.env.YUNSHU_BASE || null;
 if (!baseUrl) {
-  if (await isReachable("http://127.0.0.1:5173")) {
-    baseUrl = "http://127.0.0.1:5173";
-  } else {
-    srv = await startDistServer();
-    baseUrl = srv.baseUrl;
-  }
+  srv = await startDistServer();
+  baseUrl = srv.baseUrl;
 }
 
 const staticHits = auditStaticHardcodedColors();
