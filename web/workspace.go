@@ -80,15 +80,26 @@ type Workspace struct{}
 
 // PersonalBrief composes existing read-only domain services for the personal
 // workspace home. It deliberately does not recalculate any ledger formula.
-func (w Workspace) PersonalBrief() (PersonalBrief, error) {
-	info, err := w.Info()
+func (Workspace) PersonalBrief() (PersonalBrief, error) {
+	mu.RLock()
+	key, store, now := current, appStore, realClock
+	mu.RUnlock()
+	d := demo
+	if key == "real" {
+		if store == nil {
+			return PersonalBrief{}, fmt.Errorf("SQLite store is not ready")
+		}
+		var err error
+		d, err = store.Dataset(now())
+		if err != nil {
+			return PersonalBrief{}, err
+		}
+	}
+	info, err := workspaceInfo(key, d.AsOf(), store)
 	if err != nil {
 		return PersonalBrief{}, err
 	}
-	today, err := (Ledger{}).Today()
-	if err != nil {
-		return PersonalBrief{}, err
-	}
+	today := d.Today()
 	attention := make([]string, 0, 2)
 	if today.Data.Pending.Count > 0 {
 		attention = append(attention, "有待确认账目")
@@ -110,21 +121,28 @@ func (w Workspace) PersonalBrief() (PersonalBrief, error) {
 }
 
 func (Workspace) Info() (WorkspaceInfo, error) {
-	d, err := active()
-	if err != nil {
-		return WorkspaceInfo{}, err
-	}
 	mu.RLock()
-	s := appStore
+	key, s, now := current, appStore, realClock
 	mu.RUnlock()
+	if key == "demo" {
+		return workspaceInfo(key, demo.AsOf(), s)
+	}
+	return workspaceInfo(key, now().In(model.Shanghai), s)
+}
+
+func workspaceInfo(key string, asOf time.Time, s *Store) (WorkspaceInfo, error) {
+	if s == nil && key == "real" {
+		return WorkspaceInfo{}, fmt.Errorf("SQLite store is not ready")
+	}
 	n := 0
 	if s != nil {
+		var err error
 		n, err = s.CountEntries()
 		if err != nil {
 			return WorkspaceInfo{}, err
 		}
 	}
-	return WorkspaceInfo{Dataset: d.Key(), Datasets: []DatasetInfo{{Key: "real", Label: "真实数据", Description: "SQLite 本地账本", EntryCount: n}, demo.Info()}, AsOf: d.AsOf().Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
+	return WorkspaceInfo{Dataset: key, Datasets: []DatasetInfo{{Key: "real", Label: "真实数据", Description: "SQLite 本地账本", EntryCount: n}, demo.Info()}, AsOf: asOf.Format(time.RFC3339), Timezone: "Asia/Shanghai", GoVersion: runtime.Version(), Platform: runtime.GOOS + "/" + runtime.GOARCH}, nil
 }
 func (w Workspace) SetDataset(key string) (WorkspaceInfo, error) {
 	if key != "real" && key != "demo" {

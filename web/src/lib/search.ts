@@ -3,6 +3,8 @@ import type {
   AssetValuation,
   EntityAttachmentSummary,
   EntryRow,
+  LedgerPageQuery,
+  SubscriptionSnapshot,
   Goal,
   Liability,
 } from "@/mygo";
@@ -14,8 +16,8 @@ import {
 } from "@/components/yunshu/balance/balance-service";
 import { recognizeBrand } from "@/lib/brands";
 import type { ManagedCategory } from "@/lib/categories";
-import { cadenceText, type Subscription } from "@/lib/derive/subscriptions";
-import { money, PENDING_REASON, timeHM } from "@/lib/format";
+import { cadenceText, PERIOD_TEXT, type BillingPeriod, type Subscription } from "@/lib/derive/subscriptions";
+import { addDays, addMonths, money, PENDING_REASON, timeHM } from "@/lib/format";
 import {
   VENTURE_KIND_LABEL,
   VENTURE_STATUS_META,
@@ -596,6 +598,17 @@ export function buildVentureSearchItems(items: VenturePnl[]): SearchItem[] {
   });
 }
 
+export function buildSavedSubscriptionSearchItems(rows: SubscriptionSnapshot[]): SearchItem[] {
+  return rows.map(row => {
+    const cadence = PERIOD_TEXT[row.billing_period as BillingPeriod] ?? PERIOD_TEXT.unknown;
+    const subtitle = [row.plan_name, cadence, row.next_renewal_at?.slice(0, 10)].filter(Boolean).join(" · ");
+    return { id: "subscription:" + row.subscription_id, kind: "subscription", title: row.merchant_name, subtitle,
+      keywords: [row.merchant_name, subtitle, "订阅", row.currency, amountSearchTokens(row.price_minor)].join(" ").toLowerCase(),
+      merchantName: row.merchant_name, amountMinor: row.price_minor, currency: row.currency,
+      amountText: row.price_minor != null ? money(row.price_minor, row.currency) : undefined, route: "/subs" };
+  });
+}
+
 export function buildSubscriptionSearchItems(subs: Subscription[]): SearchItem[] {
   return subs.map((s) => {
     const cadence = cadenceText(s);
@@ -827,6 +840,34 @@ export function parseSearchPredicates(rawQuery: string): SearchPredicates {
   }
 
   return res;
+}
+
+/** Map the predicates supported by the bridge. The remaining predicates run on
+ * bounded candidate pages and must never borrow the unfiltered server total. */
+export function ledgerSearchPlan(raw: string, scope: SearchScope) {
+  const pred = parseSearchPredicates(raw);
+  const active = pred.scopePrefix ?? scope;
+  if ((!raw.trim() && scope === "all") || ["account", "category", "command"].includes(active)) return null;
+  const q: LedgerPageQuery = { page_size: 100 };
+  if (pred.statusFilter) q.status = pred.statusFilter;
+  if (pred.hasEvidenceOnly) q.has_evidence = true;
+  if (pred.monthPrefix && /^\d{4}-(0[1-9]|1[0-2])$/.test(pred.monthPrefix)) {
+    q.from = pred.monthPrefix + "-01";
+    q.to = addDays(addMonths(q.from, 1), -1);
+  }
+  if (pred.minMinor != null || pred.maxMinor != null) {
+    q.sort = "amount_minor";
+    q.desc = pred.minMinor != null;
+  }
+  // IDs, dates and pending-reason labels are indexed locally but are not part of the SQL keyword field.
+  const term = pred.textTerms[0];
+  if (term && /^\d{4}-\d{2}-\d{2}$/.test(term)) q.from = q.to = term;
+  else if (term && !term.startsWith("ent_") && !Object.entries(PENDING_REASON).some(([k,v]) => k.includes(term) || v.includes(term))) q.keyword = term;
+  else if (term?.startsWith("ent_")) q.entry_ids = [term];
+  const exactTotal = !pred.textTerms.length && !pred.foreignOnly && !pred.unsettledOnly && !pred.currencyFilter &&
+    pred.minMinor == null && pred.maxMinor == null && (!pred.monthPrefix || !!q.from) &&
+    (active === "entry" || active === "all" || !!pred.statusFilter || !!pred.hasEvidenceOnly);
+  return { query: q, exactTotal };
 }
 
 function isEntryUnsettled(entry: EntryRow): boolean {

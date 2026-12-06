@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import {
   AlertCircle,
   Ban,
@@ -47,7 +47,7 @@ import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { DeltaBadge } from "@/components/yunshu/DeltaBadge";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { ImportWizardDialog } from "@/components/yunshu/import";
+import { ImportWizardDialog } from "@/components/yunshu/ImportWizard";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { StatusBadge } from "@/components/yunshu/StatusBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
@@ -912,18 +912,22 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         initialPastedFile={createPrefill?.pastedFile ?? null}
         autoFocusEvidence={createPrefill?.focusEvidence ?? false}
       />
-      <ImportWizardDialog
-        open={importOpen && (summary.total === 0 || !isPreview() || !!history.data)}
-        onClose={() => {
-          setImportOpen(false);
-          setDroppedCsv(null);
-        }}
-        existingEntries={history.data ?? EMPTY_LEDGER_ROWS}
-        initialDroppedFile={droppedCsv}
-        onConsumedDroppedFile={() => setDroppedCsv(null)}
-        onImported={() => reloadLedger()}
-        onGoToPending={handleGoToPending}
-      />
+      {importOpen && (summary.total === 0 || !isPreview() || !!history.data) && (
+        <Suspense fallback={null}>
+          <ImportWizardDialog
+            open
+            onClose={() => {
+              setImportOpen(false);
+              setDroppedCsv(null);
+            }}
+            existingEntries={history.data ?? EMPTY_LEDGER_ROWS}
+            initialDroppedFile={droppedCsv}
+            onConsumedDroppedFile={() => setDroppedCsv(null)}
+            onImported={() => reloadLedger()}
+            onGoToPending={handleGoToPending}
+          />
+        </Suspense>
+      )}
     </>);
 
   if (summary.total === 0) {

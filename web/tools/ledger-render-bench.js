@@ -1,36 +1,63 @@
-// Feed to agent-browser eval --stdin from the built preview's Today page.
+// Use this file as an agent-browser --init-script, then eval --stdin on #/today.
+// Seed only the browser preview's private, cloned replay snapshot. The actual
+// QueryEntriesPage and EntriesSummary handlers do all filtering and aggregation.
 (async () => {
+  if (!window.mygo) {
+    if (!new URLSearchParams(location.search).has("bench50k")) return;
+    const clone = window.structuredClone;
+    window.structuredClone = function (source, options) {
+      const copy = clone(source, options);
+      const entries = copy?.demo?.["Ledger.Entries"];
+      if (entries) {
+        window.structuredClone = clone;
+        const sample = entries.rows;
+        entries.rows = Array.from({ length: 50_000 }, (_, i) => ({
+          ...sample[i % sample.length], entry_id: "bench_" + String(i).padStart(5, "0"),
+          merchant_name: "样本商户" + (i % 16), currency: "CNY", amount_minor: i + 100,
+          direction: "expense", status: i % 50 === 0 ? "confirmed" : "excluded", pending_reason: null,
+        }));
+        window.ledgerBenchSeeded = entries.rows.length;
+      }
+      return copy;
+    };
+    return;
+  }
+  if (!window.mygo.preview || location.hash !== "#/today" || window.ledgerBenchSeeded !== 50_000) {
+    throw Error("Open the built preview at /?bench50k=1&dataset=demo#/today with ledger-render-bench.js as an init script");
+  }
   const rt = window.mygo;
-  if (!rt?.preview || location.hash !== "#/today") throw Error("Open the demo preview on #/today first");
   const original = rt.callWith;
-  const args = ["", "", "all", 0];
-  const sample = await original.call(rt, "Ledger.Entries", args);
-  if (!sample.rows.length) throw Error("Select the demo dataset first");
-  const rows = Array.from({ length: 50_000 }, (_, i) => ({
-    ...sample.rows[i % sample.rows.length], entry_id: "bench_" + i, status: "confirmed",
-    direction: "expense", currency: "CNY", pending_reason: null,
-  }));
-  const page = { ...sample, rows, meta: { ...sample.meta, source_refs: rows.map((r) => r.entry_id) } };
-  const durations = [];
-  const observer = new PerformanceObserver((list) => durations.push(...list.getEntries().map((e) => e.duration)));
-  let entryCalls = 0;
-  rt.callWith = (method, params, options) => {
-    if (method !== "Ledger.Entries") return original.call(rt, method, params, options);
-    entryCalls++;
-    return Promise.resolve(page);
+  const methods = {};
+  const encoder = new TextEncoder();
+  const bytes = value => encoder.encode(JSON.stringify(value) ?? "null").length;
+  const tasks = [];
+  const observer = new PerformanceObserver(list => tasks.push(...list.getEntries().map(e => e.duration)));
+  let total;
+  rt.callWith = async function (method, params, options) {
+    const stats = methods[method] ??= { calls: 0, requestBytes: 0, responseBytes: 0 };
+    stats.calls++;
+    stats.requestBytes += bytes([method, params]);
+    const response = await original.call(rt, method, params, options);
+    stats.responseBytes += bytes(response);
+    if (method === "Ledger.EntriesSummary") total = response.total;
+    return response;
   };
   try {
-    const start = performance.now();
     observer.observe({ type: "longtask" });
+    const start = performance.now();
     location.hash = "/ledger";
-    while (!document.querySelector('tr[data-entry-id^="bench_"]')) {
-      if (performance.now() - start > 30_000) throw Error("Timed out waiting for a desktop ledger row");
-      await new Promise((resolve) => setTimeout(resolve, 16));
+    const selector = 'tr[data-entry-id^="bench_"]';
+    while (document.querySelectorAll(selector).length !== 50) {
+      if (performance.now() - start > 30000) throw Error("Timed out waiting for the first 50 benchmark rows");
+      await new Promise(requestAnimationFrame);
     }
-    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
-    durations.push(...observer.takeRecords().map((e) => e.duration));
-    return { rows: rows.length, tableRows: document.querySelectorAll("tr[data-entry-id]").length,
-      readyMs: performance.now() - start, maxLongTaskMs: Math.max(0, ...durations), longTasks: durations.length, entryCalls };
+    await new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    const readyMs = performance.now() - start;
+    tasks.push(...observer.takeRecords().map(e => e.duration));
+    if (total !== 50_000 || !methods["Ledger.QueryEntriesPage"] || methods["Ledger.Entries"]) throw Error("Unexpected ledger RPC flow");
+    const sum = k => Object.values(methods).reduce((n, m) => n + m[k], 0);
+    return { rows: total, tableRows: document.querySelectorAll(selector).length, readyMs, maxLongTaskMs: Math.max(0, ...tasks),
+      longTasks: tasks.length, rpcCount: sum("calls"), requestBytes: sum("requestBytes"), responseBytes: sum("responseBytes"), methods };
   } finally {
     observer.disconnect();
     rt.callWith = original;
