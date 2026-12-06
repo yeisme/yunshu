@@ -17,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Scale,
+  Split,
   Store,
   Tag,
   Wallet,
@@ -93,6 +94,8 @@ export interface EntryDetailDrawerProps {
   onSelectEntry?: (next: EntryRow) => void;
   /** 触发编辑弹窗 */
   onEdit?: (row: EntryRow) => void;
+  /** 触发拆分、AA 应收与标签编辑 */
+  onSplitsTags?: (row: EntryRow) => void;
   /** 触发作废二次确认弹窗 */
   onVoid?: (row: EntryRow) => void;
   /** 抽屉内直接完成「确认入账」或「快速改分类」后的回调 */
@@ -151,6 +154,7 @@ export function EntryDetailDrawer({
   onClosed,
   onSelectEntry,
   onEdit,
+  onSplitsTags,
   onVoid,
   onMutated,
   onCreateSimilar,
@@ -423,6 +427,24 @@ export function EntryDetailDrawer({
           >
             <PenLine className="size-3.5" aria-hidden="true" />
             编辑
+          </Button>
+        )}
+        {!isVoided && onSplitsTags && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="max-md:h-10"
+            disabled={inlineBusy != null}
+            data-testid="drawer-splits-tags-btn"
+            onClick={() => {
+              const target = liveRow;
+              onClose();
+              onSplitsTags(target);
+            }}
+          >
+            <Split className="size-3.5" aria-hidden="true" />
+            拆分/标签
           </Button>
         )}
         {!isVoided && onVoid && (

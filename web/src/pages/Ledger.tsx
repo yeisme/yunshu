@@ -1597,6 +1597,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         onClose={() => setInspectTarget(null)}
         onSelectEntry={(next) => setInspectTarget(next)}
         onEdit={(row) => setEditTarget(row)}
+        onSplitsTags={(row) => setSplitsTarget(row)}
         onVoid={(row) => setVoidTarget(row)}
         onMutated={handleWriteSuccess}
         onCreateSimilar={(row) =>

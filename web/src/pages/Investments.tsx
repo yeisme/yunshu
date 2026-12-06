@@ -25,6 +25,7 @@ import {
   ASSET_CLASS_LABEL,
   UnifiedAccountWizard,
 } from "@/components/yunshu/balance";
+import { InvestmentTradeDialog } from "@/components/yunshu/investment/InvestmentTradeDialog";
 import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
 import { cn } from "@/lib/utils";
 
@@ -46,8 +47,59 @@ export default function InvestmentsPage() {
   const q = useGo<BalanceSheetScreen>(() => BalanceSheet.snapshot(), [version]);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [checkinAsset, setCheckinAsset] = useState<AssetValuation | null>(null);
+  const [tradeTarget, setTradeTarget] = useState<{
+    instrumentId: string;
+    name: string;
+    symbol: string;
+    currency: string;
+  } | null>(null);
+  const [portfolioView, setPortfolioView] = useState<{
+    positions: Array<{
+      instrument_id: string;
+      symbol: string;
+      market: string;
+      name: string;
+      asset_class: string;
+      currency: string;
+      shares: string;
+      avg_cost_minor: number | null;
+      total_cost_minor: number | null;
+      latest_price_minor: number | null;
+      market_value_minor: number | null;
+      unrealized_pnl_minor: number | null;
+      unrealized_pnl_ratio: number | null;
+      dividend_total_minor: number;
+      price_as_of: string | null;
+    }>;
+    total_market_value_minor: number | null;
+    total_cost_minor: number | null;
+    total_unrealized_pnl_minor: number | null;
+    total_dividend_minor: number;
+  } | null>(null);
+  const [refreshingQuotes, setRefreshingQuotes] = useState(false);
   const [filterClass, setFilterClass] = useState<string>("all");
   const [banner, setBanner] = useState<string | null>(null);
+
+  const loadPortfolio = async () => {
+    try {
+      const mod = (await import("@/mygo")) as unknown as {
+        Investments?: {
+          portfolio?: (asOf: string) => Promise<typeof portfolioView>;
+        };
+      };
+      if (typeof mod.Investments?.portfolio !== "function") return;
+      const res = await mod.Investments.portfolio(info?.as_of?.slice(0, 10) ?? "");
+      if (res && Array.isArray(res.positions) && res.positions.length > 0) {
+        setPortfolioView(res);
+      }
+    } catch {
+      // M1/预览模式自动降级至 BalanceSheet 证券持仓
+    }
+  };
+
+  useEffect(() => {
+    void loadPortfolio();
+  }, [version, info?.as_of]);
 
   useEffect(() => {
     const onOpen = () => setWizardOpen(true);
@@ -178,13 +230,36 @@ export default function InvestmentsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  q.reload();
-                  setBanner("已按本地最新快照与汇率刷新投资组合估值（零静默联网）");
+                disabled={refreshingQuotes}
+                data-testid="investments-refresh-quotes-btn"
+                onClick={async () => {
+                  setRefreshingQuotes(true);
+                  try {
+                    const mod = (await import("@/mygo")) as unknown as {
+                      Investments?: {
+                        refreshQuotes?: (ids: string[]) => Promise<{ updated?: number; failed?: number }>;
+                      };
+                    };
+                    if (typeof mod.Investments?.refreshQuotes === "function") {
+                      const res = await mod.Investments.refreshQuotes([]);
+                      await loadPortfolio();
+                      q.reload();
+                      setBanner(
+                        `已按需刷新行情：更新 ${res?.updated ?? 0} 项${res?.failed ? `，${res.failed} 项保持原快照` : ""}`,
+                      );
+                    } else {
+                      q.reload();
+                      setBanner("已按本地最新快照与汇率刷新投资组合估值（零静默联网）");
+                    }
+                  } catch (err) {
+                    setBanner(err instanceof Error ? err.message : "刷新行情失败，已保留原估值快照");
+                  } finally {
+                    setRefreshingQuotes(false);
+                  }
                 }}
               >
                 <RefreshCw className="size-3.5" aria-hidden="true" />
-                刷新估值
+                {refreshingQuotes ? "刷新中…" : "手动刷新行情"}
               </Button>
             </div>
           </div>
@@ -375,6 +450,90 @@ export default function InvestmentsPage() {
             })}
           </div>
         </SpatialCard>
+      )}
+
+      {portfolioView && portfolioView.positions.length > 0 && (
+        <SpatialCard variant="default" padding="default" className="flex flex-col gap-3" data-testid="investments-v22-positions">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <TrendingUp className="size-4 text-primary" aria-hidden="true" />
+              交易驱动实时持仓（份额 × 均价 × 浮盈亏）
+            </h2>
+            <span className="num text-xs text-muted-foreground">
+              累计分红 {money(portfolioView.total_dividend_minor, "CNY")}
+            </span>
+          </div>
+          <div className="divide-y divide-border-hairline">
+            {portfolioView.positions.map((pos) => (
+              <div key={pos.instrument_id} className="flex flex-wrap items-center justify-between gap-3 py-3">
+                <div className="min-w-0">
+                  <div className="flex items-center gap-2">
+                    <span className="truncate text-sm font-semibold text-foreground">{pos.name}</span>
+                    <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                      {pos.symbol}
+                    </Badge>
+                    <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                      {pos.market}
+                    </Badge>
+                  </div>
+                  <p className="num text-xs text-muted-foreground">
+                    持有 {pos.shares} 份 · 成本均价 {pos.avg_cost_minor != null ? money(pos.avg_cost_minor, pos.currency) : "—"}
+                    {pos.latest_price_minor != null ? ` · 现价 ${money(pos.latest_price_minor, pos.currency)}` : ""}
+                  </p>
+                </div>
+                <div className="flex items-center gap-3">
+                  <div className="text-right">
+                    <MoneyCell minor={pos.market_value_minor} currency={pos.currency} className="block text-sm font-semibold" />
+                    {pos.unrealized_pnl_minor != null && (
+                      <span
+                        className={cn(
+                          "num block text-xs font-medium",
+                          pos.unrealized_pnl_minor >= 0 ? "text-positive" : "text-negative",
+                        )}
+                      >
+                        {money(pos.unrealized_pnl_minor, pos.currency, { sign: true })}
+                        {pos.unrealized_pnl_ratio != null ? ` (${percent(pos.unrealized_pnl_ratio, 1)})` : ""}
+                      </span>
+                    )}
+                  </div>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    onClick={() =>
+                      setTradeTarget({
+                        instrumentId: pos.instrument_id,
+                        name: pos.name,
+                        symbol: pos.symbol,
+                        currency: pos.currency,
+                      })
+                    }
+                  >
+                    记交易
+                  </Button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </SpatialCard>
+      )}
+
+      {tradeTarget && (
+        <InvestmentTradeDialog
+          open
+          instrumentId={tradeTarget.instrumentId}
+          instrumentName={tradeTarget.name}
+          symbol={tradeTarget.symbol}
+          currency={tradeTarget.currency}
+          asOfDate={info?.as_of?.slice(0, 10)}
+          onClose={() => setTradeTarget(null)}
+          onSuccess={(msg) => {
+            setTradeTarget(null);
+            setBanner(msg);
+            void loadPortfolio();
+            q.reload();
+          }}
+        />
       )}
 
       <UnifiedAccountWizard
