@@ -27,6 +27,7 @@ const (
 	HubVersion = "1.5.0"
 
 	maxRequestBodyBytes = 4 << 20 // 4 MiB
+	maxPushBodyBytes    = 1 << 20 // Match the standalone sync protocol.
 	accessTokenTTL      = 15 * time.Minute
 	refreshTokenTTL     = 30 * 24 * time.Hour
 
@@ -170,7 +171,14 @@ func writeError(w http.ResponseWriter, status int, code, message string, retryab
 }
 
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
-	r.Body = http.MaxBytesReader(w, r.Body, maxRequestBodyBytes)
+	return decodeLimitedJSON(w, r, dst, maxRequestBodyBytes)
+}
+
+func decodeLimitedJSON(w http.ResponseWriter, r *http.Request, dst any, limit int64) error {
+	if r.ContentLength > limit {
+		return errBodyTooLarge
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, limit)
 	dec := json.NewDecoder(r.Body)
 	if err := dec.Decode(dst); err != nil {
 		var maxErr *http.MaxBytesError
@@ -180,6 +188,10 @@ func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) error {
 		return err
 	}
 	if err := dec.Decode(&struct{}{}); err != io.EOF {
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			return errBodyTooLarge
+		}
 		return errors.New("request body must contain a single JSON object")
 	}
 	return nil
@@ -1156,7 +1168,7 @@ func (h *hubHandler) handlePush(w http.ResponseWriter, r *http.Request, p princi
 		return
 	}
 	var req pushRequest
-	if err := decodeJSON(w, r, &req); err != nil {
+	if err := decodeLimitedJSON(w, r, &req, maxPushBodyBytes); err != nil {
 		writeDecodeError(w, err)
 		return
 	}
