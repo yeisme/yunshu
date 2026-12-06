@@ -218,6 +218,15 @@ func main() {
 		var tokErr error
 		if strings.TrimSpace(confirmAction) == toolConflictsAccept {
 			tok, tokErr = issueConflictConfirmationToken(context.Background(), st, confirmTarget, confirmExpectedRev, strings.TrimSpace(humanActor))
+		} else if financeTool(confirmAction) {
+			var request any
+			request, tokErr = financeRequest(confirmAction, json.RawMessage(confirmTarget))
+			if tokErr == nil && confirmExpectedRev != 1 {
+				tokErr = app.NewError(app.CodeInvalidArgument, false, "新请求的 expected_revision 必须为 1")
+			}
+			if tokErr == nil {
+				tok, tokErr = a.IssueFinanceApproval(context.Background(), request)
+			}
 		} else {
 			tok, tokErr = a.IssueConfirmationToken(context.Background(), app.ConfirmationTokenRequest{
 				Action:           confirmAction,

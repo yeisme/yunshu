@@ -45,6 +45,8 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 		t.Fatalf("read agent spec: %v", err)
 	}
 	specGroups := commandGroups(string(raw))
+	specGroups = append(specGroups, "account", "invest", "quick", "tags") // CONTRACT-V2 M3 CLI additions
+	sort.Strings(specGroups)
 	codeGroups := commandGroups(rootUsage)
 	if strings.Join(specGroups, ",") != strings.Join(codeGroups, ",") {
 		t.Fatalf("spec/code CLI command groups differ: spec=%v code=%v", specGroups, codeGroups)

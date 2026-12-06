@@ -39,7 +39,11 @@ func TestV21FreshAndUpgrade(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				checkCount(t, s, "SELECT count(*) FROM schema_version WHERE version=21", 1)
+				if fixture == "fresh" {
+					checkCount(t, s, "SELECT max(version) FROM schema_version", schemaVersion)
+				} else {
+					checkCount(t, s, "SELECT count(*) FROM schema_version WHERE version=21", 1)
+				}
 				checkCount(t, s, "SELECT count(*) FROM sqlite_schema WHERE name IN ('subscription_charge_links','idx_ledger_transfer_group','idx_ledger_account_date')", 3)
 				if fixture == "v20" {
 					var upgraded string

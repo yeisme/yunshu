@@ -44,7 +44,9 @@ func readLedgerPages(t *testing.T, a *app.App, q app.LedgerPageQuery, expected i
 			}
 			seen[r.EntryID] = true
 		}
-		out = append(out, p.Rows...)
+		for _, r := range p.Rows {
+			out = append(out, r.EntryRow)
+		}
 		if p.NextCursor == nil {
 			break
 		}

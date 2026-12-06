@@ -214,7 +214,7 @@ func (p Policy) AuthorizeTool(rt registeredTool) (bool, string) {
 
 func isWholeLedgerOrMachineTool(name string) bool {
 	switch name {
-	case toolBudgetList,
+	case v20Balances, v20Portfolio, v20Refresh, v20Parse, v20Tags, v20TagUpsert, toolBudgetList,
 		toolBudgetStatus,
 		toolAnnualReview,
 		toolBudgetSet,

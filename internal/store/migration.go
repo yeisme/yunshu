@@ -104,7 +104,15 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		needsRepair := !v21Installed || !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed || !v20Installed
+		v22Installed, err := hasV22Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		v23Installed, err := hasV23Schema(ctx, tx)
+		if err != nil {
+			return false, err
+		}
+		needsRepair := !v23Installed || !v22Installed || !v21Installed || !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed || !v19Installed || !v20Installed
 		if needsRepair {
 			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
 			// which drops the v7 ledger indexes.
@@ -159,6 +167,12 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 				return false, err
 			}
 			if err = installV21(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV22(ctx, tx); err != nil {
+				return false, err
+			}
+			if err = installV23(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
@@ -292,7 +306,13 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = installV20(ctx, tx); err != nil {
 			return err
 		}
-		err = installV21(ctx, tx)
+		if err = installV21(ctx, tx); err != nil {
+			return err
+		}
+		if err = installV22(ctx, tx); err != nil {
+			return err
+		}
+		err = installV23(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -341,6 +361,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		err = installV20(ctx, tx)
 	case 20:
 		err = installV21(ctx, tx)
+	case 21:
+		err = installV22(ctx, tx)
+	case 22:
+		err = installV23(ctx, tx)
 	}
 	if err != nil {
 		return err
@@ -738,4 +762,24 @@ func hasV21Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 		}
 	}
 	return hasAllSQLiteObjects(ctx, tx, v21Objects)
+}
+
+var v22Objects = createdObjectNames(schemaV22 + "\n" + migrationV22)
+
+func hasV22Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v22Objects)
+}
+func installV22(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV22+"\n"+migrationV22)
+	return err
+}
+
+var v23Objects = createdObjectNames(schemaV23 + "\n" + migrationV23)
+
+func hasV23Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	return hasAllSQLiteObjects(ctx, tx, v23Objects)
+}
+func installV23(ctx context.Context, tx *sql.Tx) error {
+	_, err := tx.ExecContext(ctx, schemaV23+"\n"+migrationV23)
+	return err
 }
