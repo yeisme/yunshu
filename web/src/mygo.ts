@@ -4,7 +4,78 @@ import { bind } from "mygo-runtime";
 
 // ---- Types ----
 
+export interface AccountBalanceItem {
+  opening_balance_minor?: number;
+  opening_balance_date?: string;
+  balance_mode?: string;
+  credit_limit_minor?: number;
+  statement_day?: number;
+  due_day?: number;
+  include_in_net_worth?: boolean;
+  account_id: string;
+  name: string;
+  account_type: string;
+  institution: string | null;
+  currency: string;
+  last4: string | null;
+  card_network: string | null;
+  status: string;
+  source_id: string | null;
+  opened_on: string | null;
+  closed_on: string | null;
+  revision: number;
+  updated_at: string | null;
+  anchor_balance_minor: number | null;
+  anchor_date: string | null;
+  anchor_source: string;
+  ledger_delta_minor: number;
+  computed_balance_minor: number | null;
+  billed_minor: number | null;
+  unbilled_minor: number | null;
+  available_credit_minor: number | null;
+  days_until_due: number | null;
+  linked_asset_id: string | null;
+  linked_liability_id: string | null;
+}
+
+export interface AccountBalancesPayload {
+  items: AccountBalanceItem[];
+  as_of: string;
+  currency: string;
+  total_assets_minor: number | null;
+  total_liabilities_minor: number | null;
+  net_worth_minor: number | null;
+  unknown_balance_count: number;
+  warnings: string[];
+}
+
+export interface AccountReconcileRequest {
+  idempotency_key: string;
+  account_id: string;
+  actual_balance_minor: number;
+  as_of_date: string;
+  mode: string;
+  note?: string;
+  expected_revision?: number;
+}
+
+export interface AccountReconcileResult {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  account: AccountBalanceItem;
+  adjustment_entry: EntrySnapshot | null;
+}
+
 export interface AccountSnapshot {
+  opening_balance_minor?: number;
+  opening_balance_date?: string;
+  balance_mode?: string;
+  credit_limit_minor?: number;
+  statement_day?: number;
+  due_day?: number;
+  include_in_net_worth?: boolean;
   account_id: string;
   name: string;
   account_type: string;
@@ -21,6 +92,13 @@ export interface AccountSnapshot {
 }
 
 export interface AccountWriteRequest {
+  opening_balance_minor?: number;
+  opening_balance_date?: string;
+  balance_mode?: string;
+  credit_limit_minor?: number;
+  statement_day?: number;
+  due_day?: number;
+  include_in_net_worth?: boolean;
   idempotency_key: string;
   expected_revision?: number;
   actor_type?: string;
@@ -47,6 +125,8 @@ export interface AccountWriteRequest {
 }
 
 export interface AccountWriteResult {
+  linked_asset_id?: string;
+  linked_liability_id?: string;
   account_id: string;
   status: string;
   revision: number;
@@ -474,6 +554,17 @@ export interface CacheIconURLResult {
   mime_type: string;
 }
 
+export interface CashflowBucket {
+  kind: string;
+  amount_minor: number | null;
+}
+
+export interface CashflowCategoryAnomaly {
+  category_id: string;
+  current_minor: number;
+  average_minor: number;
+}
+
 export interface CashflowDay {
   business_date: string;
   inflow_minor: number;
@@ -490,6 +581,20 @@ export interface CashflowEvent {
   label: string;
   amount_minor: number;
   currency: string;
+}
+
+export interface CashflowMonthlyCenter {
+  month: string;
+  currency: string;
+  total_income_minor: number | null;
+  fixed_expense_minor: number | null;
+  discretionary_expense_minor: number | null;
+  net_savings_minor: number | null;
+  savings_rate: number | null;
+  waterfall: CashflowBucket[];
+  category_budgets: BudgetProgress[];
+  anomalies: CashflowCategoryAnomaly[];
+  warnings: string[];
 }
 
 export interface CashflowResult {
@@ -2086,6 +2191,40 @@ export interface LoanPlan {
   rate_source: string;
 }
 
+export interface LoanScheduleRequest {
+  liability_id?: string;
+  method: string;
+  principal_minor: number;
+  annual_rate_bps: number | null;
+  total_months: number;
+  paid_months?: number;
+  start_date: string;
+  prepayment_minor?: number;
+  prepayment_month?: number;
+  prepayment_mode?: string;
+}
+
+export interface LoanScheduleResult {
+  schedule: LoanScheduleRow[];
+  original_schedule?: LoanScheduleRow[];
+  total_interest_minor: number;
+  original_interest_minor: number;
+  interest_saved_minor: number;
+  original_months: number;
+  actual_months: number;
+}
+
+export interface LoanScheduleRow {
+  month_index: number;
+  due_date: string;
+  payment_minor: number;
+  principal_minor: number;
+  interest_minor: number;
+  remaining_principal_minor: number;
+  prepayment_minor: number;
+  paid: boolean;
+}
+
 export interface LogEntry {
   ts: string;
   level: string;
@@ -2918,6 +3057,39 @@ export interface StoreVerifyResult {
   simulated: boolean;
 }
 
+export interface SubscriptionBookChargeRequest {
+  idempotency_key: string;
+  subscription_id: string;
+  billing_cycle_key: string;
+  account_id: string;
+  category_id?: string;
+  amount_minor?: number;
+  business_date: string;
+  note?: string;
+  expected_revision?: number;
+}
+
+export interface SubscriptionBookChargeResult {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  entry: EntrySnapshot;
+  link: SubscriptionChargeLink;
+  subscription: SubscriptionSnapshot;
+  next_billing_date: string | null;
+}
+
+export interface SubscriptionChargeLink {
+  link_id: string;
+  subscription_id: string;
+  billing_cycle_key: string;
+  entry_id: string;
+  booked_amount_minor: number;
+  currency: string;
+  booked_at: string;
+}
+
 export interface SubscriptionSnapshot {
   subscription_id: string;
   account_id: string | null;
@@ -3012,6 +3184,91 @@ export interface TodayData {
 export interface TodayScreen {
   meta: Meta;
   data: TodayData;
+}
+
+export interface TransferCreateRequest {
+  idempotency_key: string;
+  from_account_id: string;
+  to_account_id: string;
+  amount_minor: number;
+  currency: string;
+  to_amount_minor?: number;
+  to_currency?: string;
+  business_date: string;
+  note?: string;
+  kind?: string;
+  fee_minor?: number;
+}
+
+export interface TransferCreateResult {
+  audit_id: string;
+  event_hash: string;
+  change_id: string;
+  idempotent_replay: boolean;
+  transfer_group_id: string;
+  kind: string;
+  outflow: EntrySnapshot;
+  inflow: EntrySnapshot;
+  charge_entry: EntrySnapshot | null;
+  revision: number;
+  from_account: AccountBalanceItem;
+  to_account: AccountBalanceItem;
+}
+
+export interface TransferItem {
+  transfer_group_id: string;
+  kind: string;
+  outflow: EntrySnapshot;
+  inflow: EntrySnapshot;
+  charge_entry: EntrySnapshot | null;
+  revision: number;
+}
+
+export interface TransferListPayload {
+  items: TransferItem[];
+  total: number;
+}
+
+export interface TransferListQuery {
+  account_id?: string;
+  status?: string;
+  limit?: number;
+  offset?: number;
+}
+
+export interface UnifiedAccountCreateRequest {
+  opening_balance_minor?: number;
+  opening_balance_date?: string;
+  balance_mode?: string;
+  credit_limit_minor?: number;
+  statement_day?: number;
+  due_day?: number;
+  include_in_net_worth?: boolean;
+  idempotency_key: string;
+  expected_revision?: number;
+  actor_type?: string;
+  actor_id?: string;
+  entrypoint?: string;
+  trace_id?: string;
+  reason?: string;
+  evidence_refs?: string[];
+  name?: string;
+  account_type?: string;
+  institution?: string;
+  currency?: string;
+  last4?: string;
+  card_network?: string;
+  source_id?: string;
+  opened_on?: string;
+  closed_on?: string;
+  clear_institution?: boolean;
+  clear_last4?: boolean;
+  clear_card_network?: boolean;
+  clear_source_id?: boolean;
+  clear_opened_on?: boolean;
+  clear_closed_on?: boolean;
+  kind: string;
+  opening_debt_minor?: number;
 }
 
 export interface UpdateAgentPolicyRequest {
@@ -3558,6 +3815,7 @@ export const Ledger = {
  * (create, edit, pause, cancel) backed by internal/app.
  */
 export const Subscriptions = {
+  bookCharge: bind<[SubscriptionBookChargeRequest], SubscriptionBookChargeResult>("Subscriptions.BookCharge", (req: SubscriptionBookChargeRequest) => [req]),
   /**
    * CancelSubscription unsubscribes a subscription via status transition to
    * ended (or cancelled_pending_end when pending_end=true), preserving the row.
@@ -3570,6 +3828,7 @@ export const Subscriptions = {
   createSubscription: bind<[SubscriptionWriteRequest], SubscriptionWriteResult>("Subscriptions.CreateSubscription", (req: SubscriptionWriteRequest) => [req]),
   /** GetSubscription returns the current persisted snapshot of one subscription. */
   getSubscription: bind<[string], SubscriptionSnapshot>("Subscriptions.GetSubscription", (subscriptionID: string) => [subscriptionID]),
+  listChargeLinks: bind<[string], SubscriptionChargeLink[]>("Subscriptions.ListChargeLinks", (subscriptionID: string) => [subscriptionID]),
   /** ListSubscriptions queries persisted subscriptions (including ended/cancelled rows). */
   listSubscriptions: bind<[ListSubscriptionsQuery], ListSubscriptionsPayload>("Subscriptions.ListSubscriptions", (q: ListSubscriptionsQuery) => [q]),
   /**
@@ -3605,14 +3864,27 @@ export const Goals = {
 export const Accounts = {
   /** CreateAccount creates a new active account with idempotency, audit chain, and changelog. */
   createAccount: bind<[AccountWriteRequest], AccountWriteResult>("Accounts.CreateAccount", (req: AccountWriteRequest) => [req]),
+  createUnifiedAccount: bind<[UnifiedAccountCreateRequest], AccountWriteResult>("Accounts.CreateUnifiedAccount", (req: UnifiedAccountCreateRequest) => [req]),
   /** DisableAccount transitions an account to status="archived" (never physical delete). */
   disableAccount: bind<[string, AccountWriteRequest], AccountWriteResult>("Accounts.DisableAccount", (accountID: string, req: AccountWriteRequest) => [accountID, req]),
   /** GetAccount returns the current persisted snapshot of one account. */
   getAccount: bind<[string], AccountSnapshot>("Accounts.GetAccount", (accountID: string) => [accountID]),
+  listAccountBalances: bind<[string], AccountBalancesPayload>("Accounts.ListAccountBalances", (asOf: string) => [asOf]),
   /** ListAccounts queries persisted accounts (including disabled/archived rows). */
   listAccounts: bind<[ListAccountsQuery], ListAccountsPayload>("Accounts.ListAccounts", (q: ListAccountsQuery) => [q]),
+  reconcileBalance: bind<[AccountReconcileRequest], AccountReconcileResult>("Accounts.ReconcileBalance", (req: AccountReconcileRequest) => [req]),
   /** UpdateAccount edits an active account using optimistic revision locking. */
   updateAccount: bind<[string, AccountWriteRequest], AccountWriteResult>("Accounts.UpdateAccount", (accountID: string, req: AccountWriteRequest) => [accountID, req]),
+} as const;
+
+export const Transfers = {
+  createTransfer: bind<[TransferCreateRequest], TransferCreateResult>("Transfers.CreateTransfer", (req: TransferCreateRequest) => [req]),
+  listTransfers: bind<[TransferListQuery], TransferListPayload>("Transfers.ListTransfers", (q: TransferListQuery) => [q]),
+  voidTransfer: bind<[string, WriteRequest], TransferCreateResult>("Transfers.VoidTransfer", (transferGroupID: string, req: WriteRequest) => [transferGroupID, req]),
+} as const;
+
+export const Cashflow = {
+  monthlyCenter: bind<[string], CashflowMonthlyCenter>("Cashflow.MonthlyCenter", (month: string) => [month]),
 } as const;
 
 /**
@@ -3829,6 +4101,7 @@ export const BalanceSheet = {
   createLiability: bind<[LiabilityCreateRequest], LiabilityWriteResult>("BalanceSheet.CreateLiability", (req: LiabilityCreateRequest) => [req]),
   /** ListValuationHistory lists immutable asset_valuation_history entries (filtered by assetID when non-empty). */
   listValuationHistory: bind<[string], ValuationHistoryItem[]>("BalanceSheet.ListValuationHistory", (assetID: string) => [assetID]),
+  previewLoanSchedule: bind<[LoanScheduleRequest], LoanScheduleResult>("BalanceSheet.PreviewLoanSchedule", (req: LoanScheduleRequest) => [req]),
   /** RecordValuation updates one asset's latest valuation (in memory for demo; persisted with history + audit for real). */
   recordValuation: bind<[string, number, string, string], AssetValuation>("BalanceSheet.RecordValuation", (assetID: string, marketValueMinor: number, valuationAt: string, source: string) => [assetID, marketValueMinor, valuationAt, source]),
   /** RecordValuationCheckin records a valuation check-in with optional note and returns the updated asset and valuation ID. */

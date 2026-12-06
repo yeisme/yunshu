@@ -62,8 +62,8 @@ func TestMigrateV19BudgetRolloverAndRestore(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if v, err := readSchemaVersion(s.db); err != nil || v != 20 {
-		t.Fatalf("version=%d err=%v", v, err)
+	if v, err := readSchemaVersion(s.db); err != nil || v != schemaVersion {
+		t.Fatalf("version=%d err=%v, want %d", v, err, schemaVersion)
 	}
 	const legacyRow = `SELECT count(*) FROM category_budgets WHERE budget_id='bdg_legacy' AND limit_minor=5000 AND currency='CNY' AND rollover_mode='none'`
 	checkCount(t, s, legacyRow, 1)

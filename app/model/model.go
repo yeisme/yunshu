@@ -15,39 +15,41 @@ const (
 type Route string
 
 const (
-	RouteToday         Route = "/today"
-	RouteLedger        Route = "/ledger"
-	RouteCategories    Route = "/categories"
-	RouteGoals         Route = "/goals"
-	RouteVentures      Route = "/ventures"
-	RouteBalance       Route = "/balance"
-	RouteShock         Route = "/shock"
-	RouteSubscriptions Route = "/subs"
-	RouteSettings      Route = "/settings"
+	RouteOverview    Route = "/overview"
+	RouteToday       Route = RouteOverview
+	RouteLedger      Route = "/ledger"
+	RouteAccounts    Route = "/accounts"
+	RouteInvestments Route = "/investments"
+	RouteRecurring   Route = "/recurring"
+	RoutePlanning    Route = "/planning"
+	RouteSettings    Route = "/settings"
+	// Legacy route aliases preserved for internal callers
+	RouteCategories    Route = RoutePlanning
+	RouteGoals         Route = RouteRecurring
+	RouteVentures      Route = RoutePlanning
+	RouteBalance       Route = RouteAccounts
+	RouteShock         Route = RoutePlanning
+	RouteSubscriptions Route = RouteRecurring
 )
 
-// Routes is the same nine-entry set as web/src/App.tsx NAV. Every route is
+// Routes is the same seven-entry flagship set as web/src/App.tsx NAV. Every route is
 // rendered by the shared webview.
-var Routes = []Route{RouteToday, RouteLedger, RouteCategories, RouteGoals, RouteVentures, RouteBalance, RouteShock, RouteSubscriptions, RouteSettings}
+var Routes = []Route{RouteOverview, RouteLedger, RouteAccounts, RouteInvestments, RouteRecurring, RoutePlanning, RouteSettings}
 
 func (r Route) Label() string {
 	switch r {
-	case RouteToday:
-		return "今日"
+	case RouteOverview:
+		return "总览"
 	case RouteLedger:
-		return "账本"
-	case RouteCategories:
-		return "分类"
-	case RouteGoals:
-		return "目标"
-	case RouteVentures:
-		return "事业"
-	case RouteBalance:
-		return "资产负债"
-	case RouteShock:
-		return "压力测试"
-	case RouteSubscriptions:
-		return "订阅"
+		return "流水"
+	case RouteAccounts:
+		return "账户与净值"
+	case RouteInvestments:
+		return "投资"
+	case RouteRecurring:
+		return "周期与目标"
+	case RoutePlanning:
+		return "规划与工具"
 	case RouteSettings:
 		return "设置"
 	default:

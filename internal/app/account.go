@@ -58,13 +58,13 @@ type AccountWriteRequest struct {
 // AccountSnapshot is the authoritative persisted state of a v3 account row plus
 // its changelog-backed optimistic-locking revision.
 type AccountSnapshot struct {
-	OpeningBalanceMinor *int64  `json:"opening_balance_minor"`
-	OpeningBalanceDate  *string `json:"opening_balance_date"`
-	BalanceMode         string  `json:"balance_mode"`
-	CreditLimitMinor    *int64  `json:"credit_limit_minor"`
-	StatementDay        *int    `json:"statement_day"`
-	DueDay              *int    `json:"due_day"`
-	IncludeInNetWorth   bool    `json:"include_in_net_worth"`
+	OpeningBalanceMinor *int64  `json:"opening_balance_minor,omitempty"`
+	OpeningBalanceDate  *string `json:"opening_balance_date,omitempty"`
+	BalanceMode         string  `json:"balance_mode,omitempty"`
+	CreditLimitMinor    *int64  `json:"credit_limit_minor,omitempty"`
+	StatementDay        *int    `json:"statement_day,omitempty"`
+	DueDay              *int    `json:"due_day,omitempty"`
+	IncludeInNetWorth   bool    `json:"include_in_net_worth,omitempty"`
 	AccountID           string  `json:"account_id"`
 	Name                string  `json:"name"`
 	AccountType         string  `json:"account_type"`
