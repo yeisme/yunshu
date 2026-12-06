@@ -17,6 +17,7 @@ import {
 } from "lucide-react";
 import { Ledger, BalanceSheet, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
+import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { useTheme } from "@/lib/theme";
 import {
@@ -164,6 +165,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [galleryOpen, setGalleryOpen] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [openProxySignal, setOpenProxySignal] = useState(0);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
   const [drill, setDrill] = useState<{
@@ -181,9 +183,16 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
 
   const rawTheme = useTheme();
   const extTheme = readExtendedTheme(rawTheme);
-  const { info, version, refresh: refreshWorkspace } = useWorkspace();
+  const { info, version, scopeKey, refresh: refreshWorkspace } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
-  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
+  const cutoff = today.data?.meta.as_of;
+  const needsRows = activeTab === "advanced" || (activeTab === "data" && exportOpen);
+  const entries = useLedgerRead(needsRows && cutoff ? JSON.stringify([scopeKey, activeTab, cutoff]) : null, async signal => {
+    if (activeTab === "advanced") return readLedgerMatches({ as_of: cutoff }, signal);
+    const pages = await Promise.all(["confirmed", "pending"].map(status =>
+      readLedgerMatches({ status, as_of: cutoff }, signal)));
+    return pages.flat();
+  });
   const sheet = useGo(() => info?.dataset === "demo" ? BalanceSheet.snapshot() : Promise.resolve(null), [version]);
   // 快照列表只读一次：概览条「上次备份」与数据分区的 BackupSection 共用同一份状态，备份或恢复后同步刷新。
   const backups = useGo(() => Store.listBackups(), [info?.dataset, version]);
@@ -197,8 +206,8 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
     return { text: formatBackupTime(latest.created_at), sub: demo ?? backupAgeLabel(latest.created_at, new Date()) ?? undefined };
   })();
 
-  const rows = entries.data?.rows ?? [];
-  const derivedRules = useMemo(() => deriveRules(rows), [rows]);
+  const rows = entries.data ?? EMPTY_LEDGER_ROWS;
+  const derivedRules = useMemo(() => deriveRules(activeTab === "advanced" ? rows : EMPTY_LEDGER_ROWS), [activeTab, rows]);
 
   const settingsAnchors = useMemo<readonly PageAnchorItem[]>(() => {
     if (today.loading && !today.data) return [];
@@ -826,7 +835,11 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
         >
           <DemoDatasetSetting switchRef={switchRef} />
           <div id="settings-export" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-export">
-            {entries.error ? (
+            {!exportOpen ? (
+              <Button type="button" size="sm" variant="outline" onClick={() => setExportOpen(true)}>
+                <FileDown aria-hidden="true" />准备导出账本
+              </Button>
+            ) : entries.error ? (
               <EmptyState
                 variant="sync_failed"
                 layout="banner"
@@ -916,14 +929,14 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
                         {rulesExpanded ? "归类规则与本月覆盖" : "归类规则 · 点此展开"}
                       </span>
                       <span className="num truncate text-xs font-normal text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal">
-                        {entries.error
+                        {entries.loading ? "正在读取归类规则…" : entries.error
                           ? "账目读取失败，展开后可重试加载规则"
                           : `已生效 ${derivedRules.rules.length} 条 · 本月已归类 ${categorizedPct} · 未归类 ${money(catUncMinor)}${derivedRules.unresolved.length > 0 ? ` · ${derivedRules.unresolved.length} 项待手动` : ""}`}
                       </span>
                     </span>
                   </span>
                   <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-                    {rulesExpanded ? "收起" : `展开（${derivedRules.rules.length} 条）`}
+                    {rulesExpanded ? "收起" : entries.data ? `展开（${derivedRules.rules.length} 条）` : "展开"}
                     <ChevronDown
                       className={cn("size-4 transition-transform duration-150", rulesExpanded && "rotate-180")}
                       strokeWidth={1.75}

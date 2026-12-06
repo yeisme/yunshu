@@ -27,6 +27,7 @@ import {
 import { BalanceSheet, FX, Ledger, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
+import { readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, addMonths, money, mmdd, relDays, daysBetween } from "@/lib/format";
 import {
   cadenceText,
@@ -518,9 +519,20 @@ function SubDetail({
 }
 
 export default function SubsPage() {
-  const { info, version } = useWorkspace();
-  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
+  const { info, version, scopeKey } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
+  const cutoff = today.data?.meta.as_of ?? (today.error ? info?.as_of : undefined);
+  const asOf = cutoff?.slice(0, 10) ?? "";
+  const entries = useLedgerRead(cutoff ? JSON.stringify([scopeKey, cutoff]) : null, async signal => {
+    // Cadence, price changes and post-cancellation charges depend on the entire
+    // sequence. Pending charges are shown separately in the charge history.
+    const query = { as_of: cutoff, to: asOf };
+    const [confirmed, pending] = await Promise.all([
+      readLedgerMatches({ ...query, status: "confirmed" }, signal),
+      readLedgerMatches({ ...query, status: "pending" }, signal),
+    ]);
+    return [...confirmed, ...pending];
+  });
   const persisted = useSubscriptionSnapshots(info?.dataset, version);
   const accounts = useAccounts(info?.dataset, version);
   const balance = useGo(() => BalanceSheet.snapshot(), [version]);
@@ -564,10 +576,9 @@ export default function SubsPage() {
   }, [openCreate]);
 
   const demo = info?.dataset === "demo";
-  const asOf = entries.data?.meta.as_of.slice(0, 10) ?? info?.as_of.slice(0, 10) ?? "";
   const earliest = today.data?.data.source_coverage.sources.map((s) => s.coverage_start).filter((d): d is string => !!d).sort()[0] ?? null;
   const derived = useMemo(
-    () => (entries.data ? deriveByCurrency(entries.data.rows, asOf, earliest, demo) : null),
+    () => (entries.data ? deriveByCurrency(entries.data, asOf, earliest, demo) : null),
     [entries.data, asOf, earliest, demo],
   );
 
@@ -671,7 +682,7 @@ export default function SubsPage() {
   };
 
   const hasSubsContent = Boolean(
-    entries.data && derived && !(entries.data.rows.length === 0 && mergedSubs.length === 0),
+    entries.data && derived && !(entries.data.length === 0 && mergedSubs.length === 0),
   );
   const subsAnchors = useMemo<readonly PageAnchorItem[]>(
     () =>
@@ -686,7 +697,7 @@ export default function SubsPage() {
   );
   usePageAnchors(subsAnchors, "subs");
 
-  if (entries.loading && !entries.data) {
+  if ((!cutoff && !today.error) || entries.loading) {
     return (
       <div className="grid gap-4" aria-busy="true">
         <div className="grid gap-4 sm:grid-cols-2 xl:grid-cols-4">{[0, 1, 2, 3].map((i) => <Skeleton key={i} className="h-40" />)}</div>
@@ -694,9 +705,9 @@ export default function SubsPage() {
       </div>
     );
   }
-  if (entries.error || !entries.data || !derived) return <LoadError error={entries.error} onRetry={entries.reload} />;
+  if (entries.error || !entries.data || !derived) return <LoadError error={entries.error ?? today.error ?? null} onRetry={handleRefreshAll} />;
 
-  if (entries.data.rows.length === 0 && mergedSubs.length === 0) {
+  if (entries.data.length === 0 && mergedSubs.length === 0) {
     return (
       <div className="grid gap-4" data-testid="subs-page">
         <EmptyState
@@ -819,7 +830,7 @@ export default function SubsPage() {
   const from = addMonths(monthStart, -5, 1);
   const rangeEnd = addDays(addMonths(monthStart, 3, 1), -1);
   const sel = rows.find((s) => s.subscription_id === selected) ?? null;
-  const truncated = isPreview() && entries.data.rows.length <= 60;
+  const truncated = isPreview() && (info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? entries.data.length) <= 60;
 
   // 订阅 / 固定账单 / 全部：桌面放在区块标题右侧；窄屏挪进内容区首行、拉成等分满宽的分段控件（36px 高）
   const kindToggle = (
@@ -853,7 +864,7 @@ export default function SubsPage() {
       ),
       evidence: (
         <p className="text-xs text-muted-foreground">
-          {chargeLabel}取自 Ledger.Entries。周期和已扣到的价格变化按已确认扣费序列推导，通知来自订阅档案。
+          {chargeLabel}取自账本流水。周期和已扣到的价格变化按已确认扣费序列推导，通知来自订阅档案。
         </p>
       ),
     });
