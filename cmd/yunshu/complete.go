@@ -105,6 +105,8 @@ func runYunshu(ctx context.Context, args []string, opts cli.Options) int {
 		}
 	}
 	switch group {
+	case "account", "invest", "quick", "tags":
+		return r.cmdV20(ctx, remaining)
 	case "render":
 		return r.cmdRender(ctx, remaining[1:], authRes)
 	case "backup", "backups", "verify", "restore":
@@ -163,6 +165,10 @@ const rootUsage = `yunshu — 云枢本地财务 CLI
   backups list (alias) | verify (alias) | restore (alias)
   today
   version
+  account balances|reconcile|transfer
+  invest portfolio|trade|refresh
+  quick "<中文句子>" [--dry-run | --yes]
+  tags list|add
 
 默认人类可读，--json 输出 Envelope。profile create、profile switch 和 budget set 直接保存。账目写操作默认只预览，提交需显式 --yes，C 级确认使用 --confirm <token>。`
 

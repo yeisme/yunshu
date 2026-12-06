@@ -146,6 +146,10 @@ func newLedgerView(q LedgerPageQuery, now time.Time) (*ledgerView, error) {
 		return nil, err
 	}
 	slices.Sort(q.EntryIDs)
+	if q.TagIDs, err = cleanIDFilter("tag_ids", q.TagIDs); err != nil {
+		return nil, err
+	}
+	slices.Sort(q.TagIDs)
 	v := &ledgerView{order: order, desc: desc}
 	if q.Cursor != "" {
 		c, err := decodeCursor[ledgerPageCursor]("lpage_", q.Cursor)
@@ -191,6 +195,13 @@ func newLedgerView(q LedgerPageQuery, now time.Time) (*ledgerView, error) {
 	v.scope = hex.EncodeToString(h[:16])
 	if v.cursor != nil && (v.cursor.AsOf != q.AsOf || v.cursor.Scope != v.scope) {
 		return nil, ledgerBadField("cursor")
+	}
+	if len(q.TagIDs) > 0 {
+		ids, err := json.Marshal(q.TagIDs)
+		if err != nil {
+			return nil, err
+		}
+		v.filter("e.rowid IN (SELECT le.rowid FROM ledger_entry_tags et INDEXED BY idx_entry_tags_tag CROSS JOIN ledger_entries le ON le.entry_id=et.entry_id WHERE et.tag_id IN (SELECT value FROM json_each(?)))", string(ids))
 	}
 	if q.From != "" {
 		v.filter("e.business_date >= ?", q.From)
@@ -362,7 +373,7 @@ func (a *App) QueryEntriesPage(ctx context.Context, q LedgerPageQuery) (LedgerPa
 	if err != nil {
 		return LedgerPage{}, err
 	}
-	out := LedgerPage{Rows: []model.EntryRow{}, AsOf: v.query.AsOf}
+	out := LedgerPage{Rows: []EntryRow{}, AsOf: v.query.AsOf}
 	err = a.withLedgerRead(ctx, v, now, func(tx *sql.Tx, cache *store.ReadCache, domain string) error {
 		total, ok := 0, false
 		if cache != nil {
@@ -381,7 +392,7 @@ func (a *App) QueryEntriesPage(ctx context.Context, q LedgerPageQuery) (LedgerPa
 			}
 		}
 		out.Total = total
-		out.Rows = make([]model.EntryRow, 0, min(total, v.query.PageSize))
+		out.Rows = make([]EntryRow, 0, min(total, v.query.PageSize))
 		// Keep the indexed epoch bound on date-sorted pages. SQLite can then
 		// find the first millisecond by index and sort only its sub-ms ties.
 		if v.query.Sort == "business_date" && v.allVisible {
@@ -409,6 +420,8 @@ func (a *App) QueryEntriesPage(ctx context.Context, q LedgerPageQuery) (LedgerPa
 		rows, err := tx.QueryContext(ctx, `SELECT e.entry_id,e.business_date,e.occurred_at,e.merchant_name,e.category_id,`+ledgerCategoryName+","+ledgerAccountName+`,
    e.amount_minor,e.currency,e.direction,e.status,e.pending_reason,json_array_length(m.source_refs),m.revision,
    s.settlement_currency,s.settlement_amount_minor,s.settlement_mode,s.settlement_date,s.effective_rate_num,s.effective_rate_den,s.fx_snapshot_id,s.rate_ref,
+   e.transfer_group_id,(SELECT count(*) FROM ledger_entry_splits WHERE entry_id=e.entry_id),
+   (SELECT json_group_array(json_object('tag_id',t.tag_id,'name',t.name,'color_token',t.color_token) ORDER BY t.name) FROM ledger_entry_tags et JOIN tags t USING(tag_id) WHERE et.entry_id=e.entry_id),
    (SELECT COUNT(*)`+ledgerEvidence+`),`+v.order.column+v.from(joinAccount|joinCategory|joinSettlement)+" JOIN ledger_entry_metadata m ON m.entry_id=e.entry_id"+where+" ORDER BY "+strings.Join(cols, dir+", ")+dir+" LIMIT ?", append(args, v.query.PageSize+1)...)
 		if err != nil {
 			return err
@@ -434,9 +447,15 @@ func (a *App) QueryEntriesPage(ctx context.Context, q LedgerPageQuery) (LedgerPa
 				out.NextCursor = &next
 				break
 			}
-			var r model.EntryRow
-			if err := rows.Scan(&r.EntryID, &r.BusinessDate, &r.OccurredAt, &r.MerchantName, &r.CategoryID, &r.CategoryName, &r.AccountName, &r.AmountMinor, &r.Currency, &r.Direction, &r.Status, &r.PendingReason, &r.SourceRefCount, &r.Revision, &r.SettlementCurrency, &r.SettlementAmountMinor, &r.SettlementMode, &r.SettlementDate, &r.EffectiveRateNum, &r.EffectiveRateDen, &r.FXSnapshotID, &r.SettlementRateRef, &r.AttachmentCount, &lastKey); err != nil {
+			var r EntryRow
+			var tagsJSON string
+			if err := rows.Scan(&r.EntryID, &r.BusinessDate, &r.OccurredAt, &r.MerchantName, &r.CategoryID, &r.CategoryName, &r.AccountName, &r.AmountMinor, &r.Currency, &r.Direction, &r.Status, &r.PendingReason, &r.SourceRefCount, &r.Revision, &r.SettlementCurrency, &r.SettlementAmountMinor, &r.SettlementMode, &r.SettlementDate, &r.EffectiveRateNum, &r.EffectiveRateDen, &r.FXSnapshotID, &r.SettlementRateRef, &r.TransferGroupID, &r.SplitCount, &tagsJSON, &r.AttachmentCount, &lastKey); err != nil {
 				return err
+			}
+			if tagsJSON != "[]" {
+				if err := json.Unmarshal([]byte(tagsJSON), &r.Tags); err != nil {
+					return err
+				}
 			}
 			out.Rows = append(out.Rows, r)
 		}

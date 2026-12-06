@@ -673,3 +673,49 @@ func (BalanceSheet) PreviewLoanSchedule(req app.LoanScheduleRequest) (app.LoanSc
 func (Cashflow) MonthlyCenter(month string) (app.CashflowMonthlyCenter, error) {
 	return shared.MonthlyCenter(month)
 }
+
+type Investments struct{}
+type QuickEntry struct{}
+type Tags struct{}
+
+func (Investments) Portfolio(asOf string) (app.InvestmentPortfolioView, error) {
+	return shared.Portfolio(asOf)
+}
+func (Investments) CreateInstrument(req app.InstrumentCreateRequest) (app.InstrumentSnapshot, error) {
+	return shared.CreateInstrument(req)
+}
+func (Investments) RecordTrade(req app.InvestmentTradeRequest) (app.InvestmentTradeResult, error) {
+	return shared.RecordTrade(req)
+}
+func (Investments) ListTrades(instrumentID string, limit int) ([]app.InvestmentTradeRow, error) {
+	return shared.ListTrades(instrumentID, limit)
+}
+func (Investments) VoidTrade(tradeID string, req app.WriteRequest) (app.InvestmentTradeResult, error) {
+	return shared.VoidTrade(tradeID, req)
+}
+func (Investments) RecordManualQuote(req app.QuoteRecordRequest) (app.QuoteSnapshotRow, error) {
+	return shared.RecordManualQuote(req)
+}
+func (Investments) RefreshQuotes(instrumentIDs []string) (app.QuoteRefreshResult, error) {
+	return shared.RefreshQuotes(instrumentIDs)
+}
+func (QuickEntry) ParseText(req app.NLPParseRequest) (app.NLPParseResult, error) {
+	return shared.ParseText(req)
+}
+func (QuickEntry) GetAIConfig() (app.AIConfigView, error) { return shared.GetAIConfig() }
+func (QuickEntry) SaveAIConfig(req app.AIConfigSaveRequest) (app.AIConfigView, error) {
+	return shared.SaveAIConfig(req)
+}
+func (Ledger) SaveEntrySplits(entryID string, req app.EntrySplitsSaveRequest) (app.EntrySplitsSaveResult, error) {
+	return shared.SaveEntrySplits(entryID, req)
+}
+func (Ledger) ListEntrySplits(entryID string) ([]app.EntrySplitRow, error) {
+	return shared.ListEntrySplits(entryID)
+}
+func (Tags) ListTags(includeArchived bool) ([]app.TagItem, error) {
+	return shared.ListTags(includeArchived)
+}
+func (Tags) UpsertTag(req app.TagUpsertRequest) (app.TagItem, error) { return shared.UpsertTag(req) }
+func (Tags) SetEntryTags(entryID string, tagIDs []string, idempotencyKey string) ([]app.TagBrief, error) {
+	return shared.SetEntryTags(entryID, tagIDs, idempotencyKey)
+}

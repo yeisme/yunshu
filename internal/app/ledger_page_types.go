@@ -17,16 +17,23 @@ type LedgerPageQuery struct {
 	Sort         string   `json:"sort,omitempty"`
 	Desc         *bool    `json:"desc,omitempty"`
 	HasEvidence  *bool    `json:"has_evidence,omitempty"`
+	TagIDs       []string `json:"tag_ids,omitempty"`
 	EntryIDs     []string `json:"entry_ids,omitempty"`
 	PageSize     int      `json:"page_size,omitempty"`
 	Days         int      `json:"days,omitempty"`
 }
 
+type EntryRow struct {
+	model.EntryRow
+	Tags            []TagBrief `json:"tags,omitempty"`
+	SplitCount      int        `json:"split_count,omitempty"`
+	TransferGroupID *string    `json:"transfer_group_id,omitempty"`
+}
 type LedgerPage struct {
-	Rows       []model.EntryRow `json:"rows"`
-	Total      int              `json:"total"`
-	NextCursor *string          `json:"next_cursor"`
-	AsOf       string           `json:"as_of"`
+	Rows       []EntryRow `json:"rows"`
+	Total      int        `json:"total"`
+	NextCursor *string    `json:"next_cursor"`
+	AsOf       string     `json:"as_of"`
 }
 
 type LedgerSummary struct {

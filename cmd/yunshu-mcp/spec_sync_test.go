@@ -26,6 +26,15 @@ func specToolCatalog(t *testing.T) map[string]string {
 
 func TestSpecToolCatalogMatchesCode(t *testing.T) {
 	want := specToolCatalog(t)
+	if len(want) != 62 {
+		t.Fatalf("v1.3 spec count %d", len(want))
+	}
+	for name, level := range expectedV20Permissions {
+		if _, ok := want[name]; ok {
+			t.Fatalf("duplicate tool %s", name)
+		}
+		want[name] = level
+	}
 	got := map[string]string{}
 	for _, tool := range allRegisteredTools() {
 		got[tool.def.Name] = tool.def.Annotations.PermissionLevel
@@ -55,7 +64,7 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	if len(names) != 62 {
-		t.Fatalf("expected 62 MCP tools in v1.3, got %d (%v)", len(names), names)
+	if len(names) != 62+len(expectedV20Permissions) {
+		t.Fatalf("unexpected combined MCP catalog size, got %d (%v)", len(names), names)
 	}
 }

@@ -291,7 +291,7 @@ var v1Registry = []registeredTool{
 }
 
 func allRegisteredTools() []registeredTool {
-	// Order strictly mirrors spec/agent-api.md §3 (62 tools total).
+	// Preserve the v1.3 catalog order, then append the v2.0 tools.
 	byName := map[string]registeredTool{}
 	for _, rt := range v1Registry {
 		byName[rt.def.Name] = rt
@@ -390,7 +390,7 @@ func allRegisteredTools() []registeredTool {
 			out = append(out, rt)
 		}
 	}
-	return out
+	return append(out, v20Tools()...)
 }
 
 func toolCatalogForPolicy(policy Policy) []ToolDefinition {
