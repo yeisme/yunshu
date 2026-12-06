@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -361,14 +362,30 @@ func BenchmarkStoreDatasetCached(b *testing.B) {
 	path := walBenchCopy(b, seed, filepath.Join(dir, "cache.db"), "WAL")
 	st := walBenchOpen(b, path)
 
-	b.Run("uncached", func(b *testing.B) {
+	b.Run("different_day", func(b *testing.B) {
 		b.ReportAllocs()
 		i := 0
 		for b.Loop() {
 			i++
-			// Varying asOf by 1ns per iteration forces a cache miss and full SQLite snapshot build.
-			if _, err := st.Dataset(benchAsOf.Add(time.Duration(i) * time.Nanosecond)); err != nil {
+			// Alternating FX cutoff days forces a full SQLite snapshot build.
+			if _, err := st.Dataset(benchAsOf.AddDate(0, 0, i%2)); err != nil {
 				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("advancing_clock", func(b *testing.B) {
+		if _, err := st.Dataset(benchAsOf); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			i++
+			at := benchAsOf.Add(time.Duration(i) * time.Nanosecond)
+			d, err := st.Dataset(at)
+			if err != nil || !d.AsOf().Equal(at) {
+				b.Fatalf("snapshot cutoff %v: %v", at, err)
 			}
 		}
 	})
@@ -385,6 +402,34 @@ func BenchmarkStoreDatasetCached(b *testing.B) {
 			}
 		}
 	})
+	// Include the projection and JSON cost paid before the WebView receives a reply.
+	d, err := st.Dataset(benchAsOf)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, limit := range []int{50, 0} {
+		b.Run(fmt.Sprintf("entries_json_limit_%d", limit), func(b *testing.B) {
+			b.ReportAllocs()
+			var bytes int
+			want := benchEntries
+			if limit > 0 {
+				want = limit
+			}
+			for b.Loop() {
+				page := d.Entries("", "", "all", limit)
+				if len(page.Rows) != want {
+					b.Fatalf("unexpected page size %d", len(page.Rows))
+				}
+				payload, err := json.Marshal(page)
+				if err != nil {
+					b.Fatal(err)
+				}
+				bytes = len(payload)
+			}
+			b.ReportMetric(float64(bytes), "JSON-bytes")
+		})
+	}
+
 }
 
 func BenchmarkListPlanningTasksWithSubtasks(b *testing.B) {

@@ -85,7 +85,8 @@ export interface SearchItem {
   commandId?: string;
   shortcut?: string;
   settingsAnchor?: string;
-  sortDate?: string;
+  sortTimeMs?: number;
+  sortSubMs?: number;
 }
 
 export interface SearchGroup {
@@ -553,7 +554,9 @@ export function buildEntrySearchItems(
       attachmentCount,
       firstThumbLinkId,
       entry: r,
-      sortDate: r.occurred_at || r.business_date,
+      sortTimeMs: Date.parse(r.occurred_at || r.business_date + "T00:00:00+08:00"),
+      // Date.parse truncates RFC3339Nano. Normalize the remaining six digits once per index build.
+      sortSubMs: Number(r.occurred_at?.match(/\.\d{3}(\d{1,6})/)?.[1]?.padEnd(6, "0") ?? 0),
     };
   });
 }
@@ -909,16 +912,18 @@ function matchesPredicates(item: SearchItem, pred: SearchPredicates, activeScope
   return true;
 }
 
-function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope): number {
+const kindBoost: Record<SearchCategory, number> = {
+  command: 8, account: 7, category: 7, page: 6, asset: 5, liability: 5, venture: 5, goal: 4, subscription: 3, entry: 1,
+};
+
+function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope, terms: { text: string; numeric: string | null }[]): number {
   if (!matchesPredicates(item, pred, activeScope)) return 0;
 
-  const titleLower = item.title.toLowerCase();
-  const subLower = item.subtitle.toLowerCase();
-  const terms = pred.textTerms;
+  const titleLower = terms.length ? item.title.toLowerCase() : "";
+  const subLower = terms.length ? item.subtitle.toLowerCase() : "";
   let total = terms.length === 0 ? 50 : 0;
 
-  for (const term of terms) {
-    const numTerm = normalizeNumericTerm(term);
+  for (const { text: term, numeric: numTerm } of terms) {
     let termScore = 0;
 
     if (titleLower === term) termScore = Math.max(termScore, 120);
@@ -933,19 +938,6 @@ function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: Search
     total += termScore;
   }
 
-  // 同分下轻微偏好命令/页面/账户/分类/资产/负债/事业/订阅/目标
-  const kindBoost: Record<SearchCategory, number> = {
-    command: 8,
-    account: 7,
-    category: 7,
-    page: 6,
-    asset: 5,
-    liability: 5,
-    venture: 5,
-    goal: 4,
-    subscription: 3,
-    entry: 1,
-  };
   // 外币/金额作用域优先展示外币账目与外币账户
   if (activeScope === "fx_amount" && item.currency && item.currency.toUpperCase() !== "CNY") {
     total += 25;
@@ -965,6 +957,16 @@ const DEFAULT_GROUP_ORDER: SearchCategory[] = [
   "goal",
   "page",
 ];
+
+type Ranked = { item: SearchItem; score: number };
+
+function compareMatch(a: Ranked, b: Ranked): number {
+  if (a.score !== b.score) return b.score - a.score;
+  if (Number.isFinite(a.item.sortTimeMs) && Number.isFinite(b.item.sortTimeMs)) {
+    return b.item.sortTimeMs! - a.item.sortTimeMs! || (b.item.sortSubMs ?? 0) - (a.item.sortSubMs ?? 0);
+  }
+  return a.item.title.localeCompare(b.item.title, "zh-CN");
+}
 
 export function searchGroupedItems(
   allItems: SearchItem[],
@@ -986,35 +988,38 @@ export function searchGroupedItems(
     activeScope !== "all";
   if (pred.textTerms.length === 0 && !hasAnyPredicate) return [];
 
-  const buckets = new Map<SearchCategory, Array<{ item: SearchItem; score: number }>>();
-  for (const kind of DEFAULT_GROUP_ORDER) buckets.set(kind, []);
-
+  const groups: Array<SearchGroup & { topScore: number }> = [];
+  const buckets = new Map(DEFAULT_GROUP_ORDER.map((kind) => [kind, {
+    matches: [] as Ranked[], count: 0, cap: kind === "entry" ? maxEntries : maxPerGroup, topScore: 0,
+  }]));
+  const terms = pred.textTerms.map((text) => ({ text, numeric: normalizeNumericTerm(text) }));
   for (const item of allItems) {
-    const score = scoreItem(item, pred, activeScope);
-    if (score > 0) {
-      buckets.get(item.kind)!.push({ item, score });
+    const score = scoreItem(item, pred, activeScope, terms);
+    if (score <= 0) continue;
+    const bucket = buckets.get(item.kind)!;
+    bucket.count++;
+    bucket.topScore = Math.max(bucket.topScore, score);
+    const { cap, matches } = bucket;
+    if (cap === 0) continue;
+    const match = { item, score };
+    // Keep the best results between batches. Stable sort preserves the input order of exact ties.
+    if (cap > 0 && matches.length === cap && compareMatch(match, matches[cap - 1]!) >= 0) continue;
+    matches.push(match);
+    if (Number.isInteger(cap) && cap > 0 && matches.length >= 2 * cap) {
+      matches.sort(compareMatch);
+      matches.length = cap;
+    } else if (matches.length === cap) {
+      matches.sort(compareMatch);
     }
   }
-
-  const groups: Array<SearchGroup & { topScore: number }> = [];
-  for (const kind of DEFAULT_GROUP_ORDER) {
-    const list = buckets.get(kind)!;
-    if (list.length === 0) continue;
-    list.sort((a, b) => {
-      if (b.score !== a.score) return b.score - a.score;
-      if (a.item.sortDate && b.item.sortDate) return b.item.sortDate.localeCompare(a.item.sortDate) * -1;
-      return a.item.title.localeCompare(b.item.title, "zh-CN");
-    });
-    const cap = kind === "entry" ? maxEntries : maxPerGroup;
+  for (const [kind, bucket] of buckets) {
+    if (bucket.count === 0) continue;
     groups.push({
-      kind,
-      label: SEARCH_CATEGORY_LABEL[kind],
-      totalMatches: list.length,
-      items: list.slice(0, cap).map((x) => x.item),
-      topScore: list[0]!.score,
+      kind, label: SEARCH_CATEGORY_LABEL[kind], totalMatches: bucket.count,
+      items: bucket.matches.sort(compareMatch).slice(0, bucket.cap).map((match) => match.item),
+      topScore: bucket.topScore,
     });
   }
-
   groups.sort((a, b) => b.topScore - a.topScore);
   return groups.map(({ topScore: _topScore, ...group }) => group);
 }

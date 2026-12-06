@@ -29,7 +29,7 @@ import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMo
 import { useIsMobile } from "@/lib/use-mobile";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
-import { dailyWindow, merchantCompare } from "@/lib/derive/ledger";
+import { dailyWindow, ledgerOverview, ledgerStatusAmount, merchantCompare } from "@/lib/derive/ledger";
 import {
   consumeDroppedCsv,
   EVENT_OPEN_IMPORT,
@@ -392,14 +392,10 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     [list, selectedChartDate, selectedAccountObj, onlyWithEvidence],
   );
   const accountAnalytics = useMemo(
-    () =>
-      deriveAccountAnalytics({
-        accounts: allAccounts,
-        rows: list,
-        asOf: asOf || undefined,
-        resolveAccountId: resolveAccountIdFromName,
-      }),
-    [allAccounts, list, asOf],
+    () => accountChartsOpen
+      ? deriveAccountAnalytics({ accounts: allAccounts, rows: list, asOf: asOf || undefined, resolveAccountId: resolveAccountIdFromName })
+      : null,
+    [accountChartsOpen, allAccounts, list, asOf],
   );
 
   useEffect(() => {
@@ -487,7 +483,10 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
   }, [pendingIdSet]);
 
   const selectedPendingRows = useMemo(
-    () => pending.filter((r) => selectedPendingIds.includes(r.entry_id)),
+    () => {
+      const selected = new Set(selectedPendingIds);
+      return pending.filter((r) => selected.has(r.entry_id));
+    },
     [pending, selectedPendingIds],
   );
 
@@ -856,6 +855,20 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     }
   };
 
+  const sources = today.data?.data.source_coverage.sources;
+  const loadedFrom = useMemo(() => isPreview() && list.length <= 60
+    ? list.map((r) => r.business_date).sort()[0] ?? null : null, [list]);
+  const overview = useMemo(() => asOf ? ledgerOverview(list, sources ?? [], asOf, loadedFrom) : null,
+    [list, sources, asOf, loadedFrom]);
+  const daily = useMemo(() => dailyWindowDays === 30 ? overview?.current :
+    asOf ? dailyWindow(list, sources ?? [], asOf, dailyWindowDays, loadedFrom) : null,
+    [dailyWindowDays, overview, list, sources, asOf, loadedFrom]);
+  const merchants = useMemo(() => asOf ? merchantCompare(list, sources ?? [], asOf, 30, 8, loadedFrom) : null,
+    [list, sources, asOf, loadedFrom]);
+  const excludedOrVoided = useMemo(() => list.filter((r) => r.status === "excluded" || r.status === "voided"), [list]);
+  const pendingAmount = useMemo(() => ledgerStatusAmount(pending), [pending]);
+  const excludedAmount = useMemo(() => ledgerStatusAmount(excludedOrVoided), [excludedOrVoided]);
+
   if (rows.loading && !rows.data) {
     return (
       <div className="grid gap-4" aria-busy="true">
@@ -923,14 +936,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
     );
   }
 
-  const sources = today.data?.data.source_coverage.sources ?? [];
-  // 浏览器预览只回放最近 60 笔：更早的日子是「没载入」，按缺口画，不当 0
-  const loadedFrom = isPreview() && list.length <= 60 ? (list.map((r) => r.business_date).sort()[0] ?? null) : null;
-  const daily = dailyWindow(list, sources, asOf, dailyWindowDays, loadedFrom);
-  const merchants = merchantCompare(list, sources, asOf, 30, 8, loadedFrom);
-  const prevTotal = merchants.prevCovered ? merchants.rows.reduce((s, r) => s + (r.prev_minor ?? 0), 0) : null;
-  const excludedOrVoided = list.filter((r) => r.status === "excluded" || r.status === "voided");
-  const sum = (xs: typeof list) => xs.reduce((s, r) => s + r.amount_minor, 0);
+  if (!overview || !daily || !merchants) return <LoadError error={rows.error} onRetry={rows.reload} />;
+  const { current, previousTotal: prevTotal } = overview;
 
   const openLedgerDayDrill = (idx: number) => {
     const day = daily.days[idx];
@@ -1202,19 +1209,19 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           className="border-b sm:col-span-2 xl:col-span-1 xl:border-r xl:border-b-0"
           label="近 30 天已确认"
           icon={<Wallet className="size-4" strokeWidth={1.75} aria-hidden="true" />}
-          value={money(daily.total)}
+          value={money(current.missingConfirmedFx || current.coveredDays === 0 ? null : current.total)}
           badge={
             prevTotal != null && prevTotal > 0 ? (
               <DeltaBadge
-                state={daily.total > prevTotal ? "up" : daily.total < prevTotal ? "down" : "flat"}
-                ratio={(daily.total - prevTotal) / prevTotal}
+                state={current.total > prevTotal ? "up" : current.total < prevTotal ? "down" : "flat"}
+                ratio={(current.total - prevTotal) / prevTotal}
               />
             ) : (
               <DeltaBadge state="not_comparable" reason="不可比" />
             )
           }
-          conclusion={daily.average != null ? `覆盖的 ${daily.coveredDays} 天里日均 ${money(daily.average)}` : "这 30 天没有来源覆盖"}
-          footnote={`${mmdd(daily.days[0]?.date ?? asOf)} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
+          conclusion={current.missingConfirmedFx ? "有外币流水尚未结算为人民币" : current.average != null ? `覆盖的 ${current.coveredDays} 天里日均 ${money(current.average)}` : "这 30 天没有来源覆盖"}
+          footnote={`${mmdd(current.days[0]?.date ?? asOf)} 至 ${mmdd(asOf)} · 只算已确认 · 缺口日不当 0 天`}
         />
         <KpiCell
           className="border-b sm:border-r sm:border-b-0"
@@ -1222,7 +1229,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           icon={<ClockAlert className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={`${pending.length}`}
           unit="笔"
-          conclusion={pending.length ? `${money(sum(pending))} 不计入合计` : "没有要处理的"}
+          conclusion={pending.length ? (pendingAmount ? pendingAmount + " 不计入合计" : "含不同币种或方向，分别核对") : "没有要处理的"}
           footnote="勾选可批量确认；确认后才进合计"
         />
         <KpiCell
@@ -1230,7 +1237,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
           icon={<Ban className="size-4" strokeWidth={1.75} aria-hidden="true" />}
           value={`${excludedOrVoided.length}`}
           unit="笔"
-          conclusion={excludedOrVoided.length ? `${money(sum(excludedOrVoided))} 永远不进合计` : "没有被排除或作废的账"}
+          conclusion={excludedOrVoided.length ? (excludedAmount ? excludedAmount + " 永远不进合计" : "不同币种或方向的记录均已排除") : "没有被排除或作废的账"}
           footnote="重复、排除或作废；保留审计记录，不物理删除"
         />
       </KpiStrip>
@@ -1266,7 +1273,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
             </div>
           }
         >
-          <LedgerDailyChart
+          {daily.missingConfirmedFx || daily.missingPendingFx ? <p className="text-sm text-muted-foreground">所选时段有外币流水尚未结算为人民币，暂时无法绘制每日金额。</p> : <LedgerDailyChart
             fill
             days={daily.days}
             average={daily.average}
@@ -1275,7 +1282,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
               const idx = daily.days.findIndex((d) => d.date === day.date);
               if (idx >= 0) openLedgerDayDrill(idx);
             }}
-          />
+          />}
         </Section>
         <Section
           className={cn("xl:col-span-2", PHONE_CARD)}
@@ -1287,7 +1294,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
               : "前 30 天记录不完整，仅展示本期支出"
           }
         >
-          <MerchantCompareBars
+          {merchants.missingFx ? <p className="text-sm text-muted-foreground">商户流水含未结算外币，暂时无法按人民币排名。</p> : <MerchantCompareBars
             rows={merchants.rows}
             prevCovered={merchants.prevCovered}
             onMerchantClick={(merchant) => {
@@ -1339,8 +1346,8 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
                 ),
               });
             }}
-          />
-          {merchants.restCount > 0 && (
+          />}
+          {!merchants.missingFx && merchants.restCount > 0 && (
             <p className="num mt-3 text-xs text-muted-foreground">
               其余 {merchants.restCount} 个商户合计 {money(merchants.rest)}
             </p>
@@ -1576,7 +1583,7 @@ export default function LedgerPage({ initialAccountId, onConsumeInitialAccount }
             </SheetDescription>
           </SheetHeader>
           <div className="flex-1 overflow-y-auto p-4">
-            {accountAnalytics.structure.totalAccounts === 0 ? (
+            {!accountAnalytics ? null : accountAnalytics.structure.totalAccounts === 0 ? (
               <EmptyState
                 variant="no_data"
                 layout="compact"

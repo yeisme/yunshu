@@ -145,7 +145,7 @@ type Store struct {
 	cachedDataVersion  int64
 	cachedTotalChanges int64
 	cachedWriteEpoch   uint64
-	cachedAsOfNano     int64
+	cachedFXCutoffMS   int64
 	cachedDataset      *ledger.Dataset
 }
 
@@ -658,13 +658,11 @@ func accounts(q queryer, normalized bool) (map[string]model.Account, error) {
 
 // Dataset reads entries, sources and accounts in one SQLite snapshot.
 // Returned *ledger.Dataset snapshots are immutable; callers must treat them as read-only.
-// Caching keys on (PRAGMA data_version, writeEpoch, asOf.UnixNano()) so both
-// same-connection commits and cross-process writes (e.g. CLI/MCP) invalidate safely.
+// Rows can be reused across exact instants within the same FX cutoff day.
 func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	ctx := context.Background()
-	epochBefore := s.writeEpoch
 	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
@@ -678,10 +676,14 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	if err := tx.QueryRowContext(ctx, `SELECT total_changes()`).Scan(&tc); err != nil {
 		return nil, err
 	}
-	asOfNano := asOf.UnixNano()
-	if s.cachedDataset != nil && s.cachedDataVersion == dv && s.cachedTotalChanges == tc && s.cachedWriteEpoch == s.writeEpoch && s.cachedAsOfNano == asOfNano {
+	sh := asOf.In(model.Shanghai)
+	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
+	if s.cachedDataset != nil && s.cachedDataVersion == dv && s.cachedTotalChanges == tc && s.cachedWriteEpoch == s.writeEpoch && s.cachedFXCutoffMS == endOfDayMS {
 		if err := tx.Commit(); err != nil {
 			return nil, err
+		}
+		if !s.cachedDataset.AsOf().Equal(sh) {
+			s.cachedDataset = s.cachedDataset.WithAsOf(sh)
 		}
 		return s.cachedDataset, nil
 	}
@@ -701,8 +703,13 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
-	sh := asOf.In(model.Shanghai)
-	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
+	var cats []model.Category
+	if v >= 3 {
+		cats, err = listCategoryNamesTx(ctx, tx, false)
+		if err != nil {
+			return nil, err
+		}
+	}
 	fxRates, err := loadCNYFallbackRates(tx, endOfDayMS)
 	if err != nil {
 		return nil, err
@@ -710,18 +717,16 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	ds, err := ledger.NewSnapshot(asOf, es, ss, as)
+	ds, err := ledger.NewSnapshotFromSeed(model.LedgerSeed{At: sh, Entries: es, Sources: ss, Accounts: as, Categories: cats})
 	if err != nil {
 		return nil, err
 	}
 	ds.SetFXFallbackRates(fxRates)
-	if s.writeEpoch == epochBefore && !s.closed {
-		s.cachedDataVersion = dv
-		s.cachedTotalChanges = tc
-		s.cachedWriteEpoch = epochBefore
-		s.cachedAsOfNano = asOfNano
-		s.cachedDataset = ds
-	}
+	s.cachedDataVersion = dv
+	s.cachedTotalChanges = tc
+	s.cachedWriteEpoch = s.writeEpoch
+	s.cachedFXCutoffMS = endOfDayMS
+	s.cachedDataset = ds
 	return ds, nil
 }
 

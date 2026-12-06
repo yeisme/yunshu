@@ -367,11 +367,16 @@ func ListCashflowSubscriptionsTx(ctx context.Context, tx *sql.Tx) ([]CashflowSub
 
 // ListActiveCategoryNamesTx returns minimal category projections used by quick capture.
 func ListActiveCategoryNamesTx(ctx context.Context, tx *sql.Tx) ([]model.Category, error) {
-	rows, err := tx.QueryContext(ctx, `
-		SELECT category_id, name, kind, is_system, sort_order, status
-		FROM category
-		WHERE status = 'active'
-		ORDER BY sort_order ASC, category_id ASC`)
+	return listCategoryNamesTx(ctx, tx, true)
+}
+
+func listCategoryNamesTx(ctx context.Context, tx *sql.Tx, activeOnly bool) ([]model.Category, error) {
+	query := `SELECT category_id, name, kind, is_system, sort_order, status
+		FROM category`
+	if activeOnly {
+		query += " WHERE status = 'active'"
+	}
+	rows, err := tx.QueryContext(ctx, query+" ORDER BY sort_order ASC, category_id ASC")
 	if err != nil {
 		return nil, err
 	}

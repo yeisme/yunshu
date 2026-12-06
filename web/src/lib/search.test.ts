@@ -72,7 +72,7 @@ describe("searchGroupedItems with predicates", () => {
       subtitle: "11-15",
       keywords: "星巴克 餐饮 38",
       amountMinor: 3800,
-      sortDate: "2026-11-15",
+      sortTimeMs: Date.parse("2026-11-15"),
       route: "/ledger",
       entry: makeEntry({ entry_id: "e1", merchant_name: "星巴克", amount_minor: 3800, status: "confirmed", business_date: "2026-11-15" }),
     },
@@ -83,7 +83,7 @@ describe("searchGroupedItems with predicates", () => {
       subtitle: "11-18",
       keywords: "山姆 购物 680 待确认",
       amountMinor: 68000,
-      sortDate: "2026-11-18",
+      sortTimeMs: Date.parse("2026-11-18"),
       route: "/ledger",
       entry: makeEntry({ entry_id: "e2", merchant_name: "山姆会员店", amount_minor: 68000, status: "pending", business_date: "2026-11-18" }),
     },
@@ -94,7 +94,7 @@ describe("searchGroupedItems with predicates", () => {
       subtitle: "10-02",
       keywords: "航司 出行 1200",
       amountMinor: 120000,
-      sortDate: "2026-10-02",
+      sortTimeMs: Date.parse("2026-10-02"),
       route: "/ledger",
       entry: makeEntry({ entry_id: "e3", merchant_name: "机票", amount_minor: 120000, status: "confirmed", business_date: "2026-10-02" }),
     },
@@ -480,4 +480,23 @@ describe("Wave 13B: assets, liabilities, attachment summaries & ! flag filters",
     const groups = searchGroupedItems(indexedItems, "!nonexistentflag");
     expect(groups).toEqual([]);
   });
+});
+
+test("ranks equally relevant entries by instant before truncating, including sub-millisecond ties", () => {
+  const stamps = ["2026-11-15T02:00:00.000000001Z", "2026-11-15T10:00:00.000000003+08:00", "2026-11-14T21:00:00.000000002-05:00"];
+  const index = buildEntrySearchItems(stamps.map((occurred_at, i) => makeEntry({ occurred_at, entry_id: String(i) })));
+  const [group] = searchGroupedItems(index, "星巴克", { maxEntries: 2 });
+  expect(group!.totalMatches).toBe(3);
+  expect(group!.items.map((item) => item.id)).toEqual(["entry:1", "entry:2"]);
+});
+
+test("keeps exact group totals and the best matches when later batches outrank early hits", () => {
+  const items = Array.from({ length: 101 }, (_, i) => makeEntry({
+    entry_id: String(i), merchant_name: i % 3 ? "咖啡店" : "咖啡",
+    occurred_at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(),
+  }));
+  const index = buildEntrySearchItems(items);
+  const [group] = searchGroupedItems(index, "咖啡", { maxEntries: 4 });
+  expect(group!.totalMatches).toBe(101);
+  expect(group!.items.map((x) => x.id)).toEqual(["entry:99", "entry:96", "entry:93", "entry:90"]);
 });

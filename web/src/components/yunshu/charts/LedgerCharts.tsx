@@ -81,11 +81,12 @@ export function LedgerDailyChart({
   const allGap = days.length === 0 || days.every((d) => d.state === "gap");
 
   const maxYuan = Math.max(
-    ...days.map((d) => (d.confirmed_minor + d.pending_minor) / 100),
+    ...days.map((d) => (Math.max(0, d.confirmed_minor) + d.pending_minor) / 100),
     average ? average / 100 : 0,
     100,
   );
-  const scale = computeNiceScale(0, maxYuan, { tickCount: 5, includeZero: true });
+  const minYuan = Math.min(0, ...days.map((d) => d.confirmed_minor / 100));
+  const scale = computeNiceScale(minYuan, maxYuan, { tickCount: 5, includeZero: true });
   const scaleMax = scale.domain[1];
   const data = days.map((d) => ({
     ...d,
@@ -228,6 +229,7 @@ export function LedgerDailyChart({
           data={data}
           accessibilityLayer={false}
           margin={{ top: 10, right: 16, left: 4, bottom: 0 }}
+          stackOffset="sign"
           barCategoryGap="22%"
           onClick={(state, event) => {
             if (insideButton) event?.stopPropagation?.();

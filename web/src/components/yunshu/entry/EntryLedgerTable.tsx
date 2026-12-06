@@ -33,6 +33,7 @@ import {
   Plus,
   Search,
 } from "lucide-react";
+import { resolveSettledCnyMinor } from "@/lib/derive/account-analytics";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -271,10 +272,14 @@ function PhoneGroupRow({ row, tabIndex, onFocus, onKeyDown }: PhoneRowProps) {
           <span className="truncate text-sm font-medium">{String(row.groupingValue)}</span>
           <span className="num shrink-0 text-xs text-muted-foreground">（{row.subRows.length} 笔）</span>
         </span>
-        <span className="num shrink-0 text-sm font-medium">小计 {money(row.getValue<number>("amount_minor"))}</span>
+        <span className="num shrink-0 text-sm font-medium">{groupSpendLabel(row.getValue<number | null>("amount_minor"))}</span>
       </button>
     </li>
   );
+}
+
+function groupSpendLabel(netMinor: number | null) {
+  return netMinor == null ? "含未结算外币" : "净支出 " + money(netMinor);
 }
 
 export interface EntryLedgerTableProps {
@@ -324,7 +329,11 @@ export function EntryLedgerTable({
 
   const data = useMemo(() => (status === "all" ? rows : rows.filter((r) => r.status === status)), [rows, status]);
   const counts = useMemo(
-    () => rows.reduce<Record<string, number>>((m, r) => ({ ...m, [r.status]: (m[r.status] ?? 0) + 1 }), {}),
+    () => {
+      const result: Record<string, number> = {};
+      for (const row of rows) result[row.status] = (result[row.status] ?? 0) + 1;
+      return result;
+    },
     [rows],
   );
 
@@ -404,13 +413,17 @@ export function EntryLedgerTable({
         accessorKey: "amount_minor",
         header: "金额",
         meta: { align: "right" },
-        aggregationFn: (_id, leafRows) =>
-          leafRows.reduce((s, r) => {
-            if (r.original.status !== "confirmed") return s;
-            if (hasCnySettlement(r.original)) return s + r.original.settlement_amount_minor!;
-            return s + (r.original.currency === "CNY" ? r.original.amount_minor : 0);
-          }, 0),
-        aggregatedCell: (c) => <span className="num block text-right font-medium">小计 {money(c.getValue<number>())}</span>,
+        aggregationFn: (_id, leafRows) => {
+          let netMinor = 0;
+          for (const { original } of leafRows) {
+            if (original.status !== "confirmed" || (original.direction !== "expense" && original.direction !== "refund")) continue;
+            const amountMinor = resolveSettledCnyMinor(original);
+            if (amountMinor == null) return null;
+            netMinor += original.direction === "refund" ? -amountMinor : amountMinor;
+          }
+          return netMinor;
+        },
+        aggregatedCell: (c) => <span className="num block text-right font-medium">{groupSpendLabel(c.getValue<number | null>())}</span>,
         cell: (c) => <EntryAmountDisplay row={c.row.original} />,
       },
       {
@@ -495,7 +508,10 @@ export function EntryLedgerTable({
   });
 
   const all = table.getRowModel().rows;
-  const visible = grouping.length || showAll ? all : all.slice(0, isMobile ? limit : pageSize);
+  const visible = useMemo(
+    () => grouping.length || showAll ? all : all.slice(0, isMobile ? limit : pageSize),
+    [all, grouping.length, showAll, isMobile, limit, pageSize],
+  );
   const detail = selected ? (rows.find((r) => r.entry_id === selected) ?? null) : null;
   const active = Math.min(cursor, Math.max(0, visible.length - 1));
 

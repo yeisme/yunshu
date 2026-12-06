@@ -361,3 +361,19 @@ func TestPendingQueueGroupingAndWarnings(t *testing.T) {
 		}
 	})
 }
+
+func TestWeeklyExpenseAtMondayMidnight(t *testing.T) {
+	at := time.Date(2026, 11, 2, 0, 0, 0, 0, model.Shanghai)
+	entries := []model.LedgerEntry{
+		{EntryID: "now", OccurredAt: at.UTC().Format(time.RFC3339Nano), Status: "confirmed", Direction: "expense", Currency: "CNY", AmountMinor: 135},
+		{EntryID: "later", OccurredAt: at.Add(time.Nanosecond).Format(time.RFC3339Nano), Status: "confirmed", Direction: "expense", Currency: "CNY", AmountMinor: 999},
+	}
+	d, err := NewSnapshot(at, entries, []model.Source{{CoverageStart: strp("2026-11-02"), CoverageEnd: strp("2026-11-02")}}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	week := d.WeeklyExpense()[1]
+	if week.State != "open" || week.EntryCount != 1 || week.AmountMinor == nil || *week.AmountMinor != 135 {
+		t.Fatalf("week at cutoff = %+v, want one entry for 135 minor", week)
+	}
+}
