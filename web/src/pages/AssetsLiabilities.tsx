@@ -849,6 +849,7 @@ export default function AssetsLiabilitiesPage() {
               <Button
                 type="button"
                 size="sm"
+                variant="outline"
                 className="min-h-11 sm:min-h-8"
                 onClick={() => setAssetDialog({ mode: "create" })}
                 data-testid="balance-create-asset-btn"
@@ -973,6 +974,7 @@ export default function AssetsLiabilitiesPage() {
             <Button
               type="button"
               size="sm"
+              variant="outline"
               className="min-h-11 sm:min-h-8"
               onClick={() => setLiabilityDialog({ mode: "create" })}
               data-testid="balance-create-liability-btn"

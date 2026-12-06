@@ -945,7 +945,7 @@ export default function SubsPage() {
       <PageToolbar
         lead="统一管理周期订阅与下次扣费提醒，暂停或退订后仍保留历史扣费记录。"
         actions={
-          <Button type="button" size="sm" className="max-md:h-10" onClick={() => openCreate()} data-testid="subs-create-btn">
+          <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => openCreate()} data-testid="subs-create-btn">
             <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
             新建订阅
           </Button>

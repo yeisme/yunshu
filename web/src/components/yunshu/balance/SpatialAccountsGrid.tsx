@@ -140,19 +140,19 @@ export function SpatialAccountsGrid({
                               </span>
                             )}
                           </div>
-                          <span className="block truncate text-xs text-muted-foreground">
-                            {acct.institution || (isCard ? "信用卡" : "资金账户")}
-                          </span>
+                          <div className="mt-0.5 flex flex-wrap items-center gap-1.5">
+                            <span className="truncate text-xs text-muted-foreground">
+                              {acct.institution || (isCard ? "信用卡" : "资金账户")}
+                            </span>
+                            {acct.card_network && (
+                              <CardNetworkBadge network={acct.card_network} variant="compact" />
+                            )}
+                          </div>
                         </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        {acct.card_network && (
-                          <CardNetworkBadge network={acct.card_network} variant="compact" />
-                        )}
-                        <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
-                          {cur}
-                        </Badge>
-                      </div>
+                      <Badge variant="outline" className="h-5 shrink-0 px-1.5 font-mono text-[11px]">
+                        {cur}
+                      </Badge>
                     </div>
 
                     {/* 核心余额焦点 */}

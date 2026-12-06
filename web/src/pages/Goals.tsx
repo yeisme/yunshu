@@ -1189,7 +1189,7 @@ export default function GoalsPage() {
                         {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
                       </Button>
                     )}
-                    <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="goals-create-btn">
+                    <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={openCreate} data-testid="goals-create-btn">
                       <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
                       新建目标
                     </Button>
