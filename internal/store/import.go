@@ -67,7 +67,28 @@ type Importer struct {
 	sourceID string
 }
 
-func NewImporter(s *Store) *Importer { return &Importer{store: s} }
+func NewImporter(s *Store) *Importer {
+	if s != nil && s.path != ":memory:" {
+		s.importPacing.Store(true)
+	}
+	return &Importer{store: s}
+}
+
+// Called after COMMIT, with no SQLite write lock. Give busy_timeout waiters on
+// other connections/processes a turn between consecutive bulk receipts. Check
+// changes (including metadata, lineage and audit) rather than counting previews:
+// a replay or a small interactive write on this connection needs no delay.
+func (s *Store) yieldAfterBulkWriteLocked() {
+	var changes int64
+	if err := s.db.QueryRow("SELECT total_changes()").Scan(&changes); err != nil {
+		return
+	}
+	previous := s.lastImportChanges
+	s.lastImportChanges = changes
+	if previous > 0 && changes-previous >= 512 {
+		time.Sleep(25 * time.Millisecond)
+	}
+}
 
 // ConfigureSource associates repeat exports with the same upstream source.
 // Without a source hint each file is its own source (legacy CSV behavior).
@@ -486,6 +507,32 @@ func commitCSV(tx *sql.Tx, jobID string, p ImportPreview, now string) (ImportRes
 		return ImportResult{}, err
 	}
 	start, end := p.Drafts[0].Entry.BusinessDate, p.Drafts[0].Entry.BusinessDate
+	lineage, err := tx.Prepare(`SELECT l.lineage_id,EXISTS(SELECT 1 FROM ledger_entries e WHERE e.lineage_id=l.lineage_id) FROM lineage_records l WHERE l.source_id=? AND l.locator=? AND l.content_hash=?`)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer lineage.Close()
+	createLineage, err := tx.Prepare(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,?,?,?,?,?,?)`)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer createLineage.Close()
+	match, err := tx.Prepare(`SELECT EXISTS (SELECT 1 FROM ledger_entries WHERE match_fingerprint=? AND source_id<>?)`)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer match.Close()
+	insert, err := tx.Prepare(insertEntrySQL)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer insert.Close()
+	metadata, err := tx.Prepare(insertEntryMetadataSQL)
+	if err != nil {
+		return ImportResult{}, err
+	}
+	defer metadata.Close()
+	seenAccounts := make(map[string]bool)
 	for _, d := range p.Drafts {
 		e, err := normalizeEntry(d.Entry)
 		if err != nil {
@@ -501,35 +548,39 @@ func commitCSV(tx *sql.Tx, jobID string, p ImportPreview, now string) (ImportRes
 		// A v1 row used a different ID hash. Resolve the immutable lineage by
 		// its natural key, which is independent of the version of the export.
 		rawHash := hashText(d.RawRow)
+		var existingID string
 		var replay bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM ledger_entries e JOIN lineage_records l USING(lineage_id) WHERE l.source_id=? AND l.locator=? AND l.content_hash=?)`, p.SourceID, locator, rawHash).Scan(&replay); err != nil {
+		err = lineage.QueryRow(p.SourceID, locator, rawHash).Scan(&existingID, &replay)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
 			return ImportResult{}, err
 		}
 		if replay {
 			out.Duplicates++
 			continue
 		}
-		// A source-specific default ID prevents unrelated CSV sources from
-		// sharing an account. The stable ID also gives unnamed accounts a
-		// deterministic, unique display label without guessing an institution.
-		accountName := csvAccountName(e.AccountID)
-		if _, err = tx.Exec(`INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES(?,?,'other',NULL,?,'active',?) ON CONFLICT(account_id) DO NOTHING`, e.AccountID, accountName, e.Currency, p.SourceID); err != nil {
-			return ImportResult{}, err
+		if err == nil {
+			e.LineageID = existingID
+		} else {
+			if _, err := createLineage.Exec(e.LineageID, p.SourceID, rawHash, locator, nullable(e.MerchantName), now, d.RawRow); err != nil {
+				return ImportResult{}, err
+			}
+		}
+		if !seenAccounts[e.AccountID] {
+			if _, err = tx.Exec(`INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES(?,?,'other',NULL,?,'active',?) ON CONFLICT(account_id) DO NOTHING`, e.AccountID, csvAccountName(e.AccountID), e.Currency, p.SourceID); err != nil {
+				return ImportResult{}, err
+			}
+			seenAccounts[e.AccountID] = true
 		}
 		var candidate bool
-		if err := tx.QueryRow(`SELECT EXISTS (SELECT 1 FROM ledger_entries WHERE match_fingerprint=? AND source_id<>?)`, e.MatchFingerprint, p.SourceID).Scan(&candidate); err != nil {
+		if err := match.QueryRow(e.MatchFingerprint, p.SourceID).Scan(&candidate); err != nil {
 			return ImportResult{}, err
 		}
 		if candidate && e.Status != "excluded" {
 			e = duplicateCandidate(e)
 		}
-		if _, err = tx.Exec(`INSERT INTO lineage_records(lineage_id,source_id,content_hash,locator,raw_label,imported_at,raw_row) VALUES(?,?,?,?,?,?,?) ON CONFLICT DO NOTHING`, e.LineageID, p.SourceID, rawHash, locator, nullable(e.MerchantName), now, d.RawRow); err != nil {
-			return ImportResult{}, err
-		}
-		if err := tx.QueryRow(`SELECT lineage_id FROM lineage_records WHERE source_id=? AND content_hash=? AND locator=?`, p.SourceID, rawHash, locator).Scan(&e.LineageID); err != nil {
-			return ImportResult{}, err
-		}
-		added, err := insertEntry(tx, e)
+		storedEntry := e
+		storedEntry.SourceID = p.SourceID
+		added, err := insertNormalizedEntry(tx, storedEntry, insert, metadata)
 		if err != nil {
 			return ImportResult{}, err
 		}

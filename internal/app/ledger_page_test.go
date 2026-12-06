@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"reflect"
 	"slices"
@@ -192,6 +193,7 @@ func TestLedgerPageExactCutoffOffsetsAndCursor(t *testing.T) {
 	if err != nil || s.AsOf != p.AsOf || s.Total != 3 || s.TotalMinor == nil || *s.TotalMinor != 65 {
 		t.Fatalf("summary=%+v err=%v", s, err)
 	}
+	assertWarmSummary(t, a, q, s)
 	for _, bad := range []app.LedgerPageQuery{
 		{PageSize: -1},
 		{PageSize: 201},
@@ -287,6 +289,7 @@ func TestEntriesSummaryFinancialSemanticsAndFilters(t *testing.T) {
 		if err != nil || summary.Total != f.count {
 			t.Fatalf("query %+v: summary=%+v err=%v", f.q, summary, err)
 		}
+		assertWarmSummary(t, a, f.q, summary)
 		if f.q.HasEvidence == &yes && (p.Rows[0].AttachmentCount != 2 || p.Rows[0].CategoryName != "归档餐饮" || summary.TotalMinor == nil || *summary.TotalMinor != -1200) {
 			t.Fatal("evidence projection/filtered refund", p, summary)
 		}
@@ -308,6 +311,7 @@ func TestEntriesSummaryFinancialSemanticsAndFilters(t *testing.T) {
 	if err != nil || s.MissingFX != 1 || s.CurrentMissingFX != 1 || s.DailyMissingFX != 1 || s.MerchantMissingFX != 1 || s.TotalMinor != nil || s.CurrentMinor != nil || s.PreviousMinor != nil {
 		t.Fatalf("foreign summary=%+v err=%v", s, err)
 	}
+	assertWarmSummary(t, a, app.LedgerPageQuery{}, s)
 }
 
 func TestLedgerPageRejectsOutOfBoundsAnchorAndFormatsFX(t *testing.T) {
@@ -344,4 +348,135 @@ func TestLedgerPageRejectsOutOfBoundsAnchorAndFormatsFX(t *testing.T) {
 	if _, err = a.EntriesSummary(t.Context(), q); err == nil {
 		t.Fatal("summary accepted absent anchor")
 	}
+}
+
+func assertWarmSummary(t *testing.T, a *app.App, q app.LedgerPageQuery, want app.LedgerSummary) {
+	t.Helper()
+	got, err := a.EntriesSummary(t.Context(), q)
+	if err != nil || !reflect.DeepEqual(got, want) {
+		t.Fatalf("cached summary for %+v: %+v, want %+v, err=%v", q, got, want, err)
+	}
+}
+
+func TestEntriesSummarySnapshotInvalidationAndCopy(t *testing.T) {
+	now := fixedClock
+	a, st := openTestApp(t, app.WithClock(func() time.Time { return now }))
+	q := app.LedgerPageQuery{}
+	cat := strp("cat_food")
+	ledgerPageSeed(t, st, now, []model.LedgerEntry{
+		{EntryID: "first", OccurredAt: now.Add(-time.Hour).Format(time.RFC3339Nano), AmountMinor: 100, CategoryID: cat, MerchantName: strp("shop")},
+		{EntryID: "tomorrow", OccurredAt: now.AddDate(0, 0, 1).Format(time.RFC3339Nano), AmountMinor: 55},
+		{EntryID: "prev", OccurredAt: now.AddDate(0, 0, -31).Format(time.RFC3339Nano), AmountMinor: 7},
+		{EntryID: "pending", OccurredAt: now.Format(time.RFC3339Nano), AmountMinor: 80, Status: "pending"},
+		{EntryID: "excluded", OccurredAt: now.Format(time.RFC3339Nano), AmountMinor: 50, Status: "excluded"},
+	})
+	read := func(total int, minor int64) app.LedgerSummary {
+		t.Helper()
+		s, err := a.EntriesSummary(t.Context(), q)
+		if err != nil || s.Total != total || s.TotalMinor == nil || *s.TotalMinor != minor {
+			t.Fatalf("want %d rows %d minor: %+v %v", total, minor, s, err)
+		}
+		return s
+	}
+	initial := read(4, 107)
+	frozen, err := json.Marshal(initial)
+	if err != nil {
+		t.Fatal(err)
+	}
+	corrupt := func(s app.LedgerSummary) {
+		s.StatusCounts["confirmed"] = 100
+		s.AccountNames[0] = "changed"
+		s.Daily[0].Date = "changed"
+		s.Groups[0].Count = 123
+		*s.Groups[0].TotalMinor = 111
+		m := &s.Merchants[0]
+		m.Count = 444
+		*m.PrevMinor = 42
+		*m.CategoryID = "other"
+		for _, v := range []*int64{s.PendingAmountMinor, s.ExcludedAmountMinor, s.CurrentMinor, s.PreviousMinor, s.TotalMinor} {
+			*v = -1
+		}
+		*s.PendingCurrency = "XYZ"
+		*s.ExcludedCurrency = "XYZ"
+	}
+	corrupt(initial)
+	corrupt(read(4, 107))
+	got, err := json.Marshal(read(4, 107))
+	if err != nil || string(got) != string(frozen) {
+		t.Fatalf("caller mutation leaked into cache: %s %v", got, err)
+	}
+	backup, err := st.Backup(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	ledgerPageSQL(t, st, "UPDATE ledger_entries SET amount_minor=101 WHERE entry_id='led_first'")
+	read(4, 108)
+	db, err := sql.Open("sqlite", st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	if _, err = db.Exec("UPDATE ledger_entries SET amount_minor=105 WHERE entry_id='led_first'"); err != nil {
+		t.Fatal(err)
+	}
+	read(4, 112)
+	rolledBack := errors.New("roll back fixture update")
+	err = st.WithTx(t.Context(), func(tx *sql.Tx) error {
+		if _, err := tx.Exec("UPDATE ledger_entries SET amount_minor=888 WHERE entry_id='led_first'"); err != nil {
+			return err
+		}
+		return rolledBack
+	})
+	if !errors.Is(err, rolledBack) {
+		t.Fatal(err)
+	}
+	read(4, 112)
+	if err := st.Restore(backup.Path); err != nil {
+		t.Fatal(err)
+	}
+	read(4, 107)
+	now = now.AddDate(0, 0, 1)
+	s := read(5, 162)
+	if s.Daily[len(s.Daily)-1].Date != now.Format(time.DateOnly) {
+		t.Fatal(s.Daily)
+	}
+}
+
+// The Dataset normalizes merchant aliases for display. The ledger summary has
+// always grouped on stored labels, including when several aliases share a name.
+func TestEntriesSummaryDatasetAndSQLParity(t *testing.T) {
+	a, st := openTestApp(t)
+	at := "2026-11-24T08:00:00.123456700+08:00"
+	cat := strp("cat_food")
+	merchant := strp("tencent cloud")
+	ledgerPageSeed(t, st, fixedClock, []model.LedgerEntry{
+		{EntryID: "a", OccurredAt: at, MerchantName: merchant, CategoryID: cat, AmountMinor: 450},
+		{EntryID: "b", OccurredAt: at, MerchantName: merchant, AmountMinor: 100, Direction: "refund"},
+		{EntryID: "later", OccurredAt: "2026-11-24T08:00:00.123456701+08:00", MerchantName: merchant, CategoryID: cat, AmountMinor: 1, Currency: "USD"},
+		{EntryID: "alias", OccurredAt: at, MerchantName: strp("腾讯云"), CategoryID: cat, AmountMinor: 50},
+	})
+	ledgerPageSQL(t, st, "UPDATE category SET status='archived',name='归档餐饮' WHERE category_id='cat_food'")
+	rec, err := a.RecordEntry(t.Context(), app.WriteRequest{IdempotencyKey: "settled-alias", OccurredAt: at, MerchantName: strp("腾讯云"), Currency: "USD", AmountMinor: 6, Settlement: &app.EntrySettlementInput{SettlementCurrency: "CNY", SettlementAmountMinor: 43, SettlementMode: "actual_billed", SettlementDate: "2026-11-24"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = a.ConfirmEntries(t.Context(), []string{rec.EntryID}, app.WriteRequest{IdempotencyKey: "confirm-alias"}); err != nil {
+		t.Fatal(err)
+	}
+	q := app.LedgerPageQuery{}
+	want, err := a.EntriesSummary(t.Context(), q)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want.MissingFX != 1 || len(want.Merchants) != 2 || want.Merchants[0].Merchant != *merchant || want.Merchants[0].NowMinor != 350 || want.Merchants[0].CategoryID != nil || want.Merchants[1].NowMinor != 93 {
+		t.Fatalf("unexpected ranking: %+v", want)
+	}
+	// Clear the result cache without changing the selected data, then populate
+	// the eligible snapshot on the very same connection.
+	ledgerPageSQL(t, st, "UPDATE ledger_entries SET amount_minor=amount_minor WHERE entry_id='led_a'")
+	if _, err = st.Dataset(fixedClock); err != nil {
+		t.Fatal(err)
+	}
+	assertWarmSummary(t, a, q, want)
+	assertWarmSummary(t, a, q, want)
 }

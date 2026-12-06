@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 	"time"
 
@@ -136,7 +137,14 @@ func TestStressLedgerLifecycleScale(t *testing.T) {
 	for _, count := range sizes {
 		t.Run(fmt.Sprint(count), func(t *testing.T) {
 			st, svc := seedStressLedger(t, count)
+			q := app.LedgerPageQuery{PageSize: 50}
 			start := time.Now()
+			sqlSummary, err := svc.EntriesSummary(q)
+			sqlOnlyTime := time.Since(start)
+			if err != nil || sqlSummary.Total != count {
+				t.Fatalf("SQL summary count=%d: %v", sqlSummary.Total, err)
+			}
+			start = time.Now()
 			cold, err := st.Dataset(testAsOf)
 			coldTime := time.Since(start)
 			if err != nil {
@@ -149,6 +157,12 @@ func TestStressLedgerLifecycleScale(t *testing.T) {
 			if err != nil || !warm.AsOf().Equal(warmAt) || !cold.AsOf().Equal(testAsOf) {
 				t.Fatalf("warm snapshot cutoff: %v", err)
 			}
+			start = time.Now()
+			before, err := svc.EntriesSummary(app.LedgerPageQuery{Days: 14})
+			summaryCold := time.Since(start)
+			if err != nil || before.Total != count {
+				t.Fatalf("cold summary count=%d: %v", before.Total, err)
+			}
 			rec := recordEntry(t, svc, "post-seed", 12345)
 			start = time.Now()
 			snap, err := st.Dataset(testAsOf)
@@ -156,7 +170,6 @@ func TestStressLedgerLifecycleScale(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			q := app.LedgerPageQuery{PageSize: 50}
 			start = time.Now()
 			page, err := svc.QueryEntriesPage(q)
 			pageTime := time.Since(start)
@@ -172,6 +185,12 @@ func TestStressLedgerLifecycleScale(t *testing.T) {
 			summaryTime := time.Since(start)
 			if err != nil {
 				t.Fatal(err)
+			}
+			start = time.Now()
+			again, err := svc.EntriesSummary(q)
+			summaryWarm := time.Since(start)
+			if err != nil || !reflect.DeepEqual(again, sum) {
+				t.Fatalf("warm summary mismatch: %v", err)
 			}
 			wantCounts := map[string]int{"confirmed": 7 * count / 10, "pending": count/10 + 1, "voided": count / 10, "excluded": count / 10}
 			if sum.Total != count+1 || !maps.Equal(sum.StatusCounts, wantCounts) || sum.MissingFX != count/20 || sum.TotalMinor != nil {
@@ -242,7 +261,7 @@ func TestStressLedgerLifecycleScale(t *testing.T) {
 				t.Fatalf("audit %+v: %v", audit, err)
 			}
 			ms := func(d time.Duration) float64 { return float64(d) / float64(time.Millisecond) }
-			t.Logf("seed=%d cold_ms=%.3f warm_plus_1ns_ms=%.3f after_write_ms=%.3f page50_ms=%.3f page_json_bytes=%d summary_ms=%.3f summary_json_bytes=%d pages=%d reconciled_rows=%d missing_fx=%d audit_count=%d audit_valid=%t", count, ms(coldTime), ms(warmTime), ms(afterTime), ms(pageTime), pageBytes, ms(summaryTime), stressJSONBytes(t, sum), pages, n, sum.MissingFX, audit.Count, audit.Valid)
+			t.Logf("seed=%d cold_ms=%.3f warm_plus_1ns_ms=%.3f after_write_ms=%.3f page50_ms=%.3f page_json_bytes=%d summary_sql_only_ms=%.3f summary_dataset_days14_ms=%.3f summary_after_write_ms=%.3f summary_warm_ms=%.3f summary_json_bytes=%d pages=%d reconciled_rows=%d missing_fx=%d audit_count=%d audit_valid=%t", count, ms(coldTime), ms(warmTime), ms(afterTime), ms(pageTime), pageBytes, ms(sqlOnlyTime), ms(summaryCold), ms(summaryTime), ms(summaryWarm), stressJSONBytes(t, sum), pages, n, sum.MissingFX, audit.Count, audit.Valid)
 		})
 	}
 }
@@ -266,6 +285,20 @@ func BenchmarkDesktopEntriesSummary50k(b *testing.B) {
 		sum, err := svc.EntriesSummary(app.LedgerPageQuery{})
 		if err != nil || sum.Total != 50000 {
 			b.Fatalf("summary total=%d: %v", sum.Total, err)
+		}
+	}
+}
+
+func BenchmarkDesktopEntriesSummary50kWarm(b *testing.B) {
+	_, svc := seedStressLedger(b, 50000)
+	if _, err := svc.EntriesSummary(app.LedgerPageQuery{}); err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		sum, err := svc.EntriesSummary(app.LedgerPageQuery{})
+		if err != nil || sum.Total != 50000 {
+			b.Fatalf("warm summary count=%d: %v", sum.Total, err)
 		}
 	}
 }
