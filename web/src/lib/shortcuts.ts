@@ -93,19 +93,30 @@ export const GO_TO_CHORD_TIMEOUT_MS = 900;
 
 export interface GoToSequenceSpec {
   key: string;
-  route: "today" | "ledger" | "categories" | "subs" | "goals" | "balance" | "ventures" | "shock" | "settings";
+  route:
+    | "overview"
+    | "ledger"
+    | "accounts"
+    | "investments"
+    | "recurring"
+    | "planning"
+    | "settings";
   label: string;
 }
 
 export const GO_TO_SEQUENCES: readonly GoToSequenceSpec[] = [
-  { key: "t", route: "today", label: "今日" },
-  { key: "l", route: "ledger", label: "账本" },
-  { key: "c", route: "categories", label: "分类" },
-  { key: "s", route: "subs", label: "订阅" },
-  { key: "g", route: "goals", label: "目标" },
-  { key: "b", route: "balance", label: "资产负债" },
-  { key: "v", route: "ventures", label: "事业" },
-  { key: "r", route: "shock", label: "压力测试" },
+  { key: "o", route: "overview", label: "总览" },
+  { key: "t", route: "overview", label: "总览" },
+  { key: "l", route: "ledger", label: "流水" },
+  { key: "a", route: "accounts", label: "账户与净值" },
+  { key: "b", route: "accounts", label: "账户与净值" },
+  { key: "i", route: "investments", label: "投资" },
+  { key: "s", route: "recurring", label: "周期与目标" },
+  { key: "g", route: "recurring", label: "周期与目标" },
+  { key: "p", route: "planning", label: "规划与工具" },
+  { key: "c", route: "planning", label: "规划与工具" },
+  { key: "v", route: "planning", label: "规划与工具" },
+  { key: "r", route: "planning", label: "规划与工具" },
   { key: ",", route: "settings", label: "设置" },
 ] as const;
 
@@ -151,10 +162,10 @@ const BASE_SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "全局导航与 Go-To 和弦",
     items: [
-      { keys: ["⌘", "1–9"], label: "切换九个主视图", note: "按左侧栏顺序" },
-      { keys: ["g", "t / l / c / s"], label: "前往今日 / 账本 / 分类 / 订阅", note: "900ms 内连续按键" },
-      { keys: ["g", "g / b / v / r / ,"], label: "前往目标 / 资产 / 事业 / 压测 / 设置" },
-      { keys: ["⌘", "K"], label: "全局命令面板与高级检索" },
+      { keys: ["⌘", "1–7"], label: "切换六大主视图与设置", note: "按左侧栏顺序" },
+      { keys: ["g", "o / l / a / i"], label: "前往总览 / 流水 / 账户与净值 / 投资", note: "900ms 内连续按键" },
+      { keys: ["g", "s / p / ,"], label: "前往周期与目标 / 规划与工具 / 设置" },
+      { keys: ["⌘", "K"], label: "全局命令面板、搜索与一句话快记" },
       { keys: ["?"], label: "打开 / 关闭快捷键参考" },
     ],
   },

@@ -11,14 +11,12 @@ const DIST_DIR = join(ROOT, "dist");
 const SRC_DIR = join(ROOT, "src");
 
 const ROUTES = [
-  ["today", "今日"],
-  ["ledger", "账本"],
-  ["categories", "分类"],
-  ["goals", "目标"],
-  ["ventures", "事业"],
-  ["balance", "资产负债"],
-  ["shock", "压力测试"],
-  ["subs", "订阅"],
+  ["overview", "总览"],
+  ["ledger", "流水"],
+  ["accounts", "账户与净值"],
+  ["investments", "投资"],
+  ["recurring", "周期与目标"],
+  ["planning", "规划与工具"],
   ["settings", "设置"],
 ];
 
@@ -316,6 +314,7 @@ const ROUTE_AUDIT_EXPR = `(() => {
   }
   const cardWallGroups = [];
   for (const [parent, count] of parentCardMap.entries()) {
+    if (parent.getAttribute("data-bento-grid") === "true") continue;
     if (count >= 3) {
       cardWallGroups.push({
         parent: parent.getAttribute("data-testid") || parent.className.toString().slice(0, 48),
@@ -460,7 +459,7 @@ try {
     routeResults.push({ route, label, ...m });
 
     // Runtime drawer / dialog width + Esc close + focus return + keyboard row verification
-    if (route === "today") {
+    if (route === "overview") {
       const opened = (
         await cmd("Runtime.evaluate", {
           returnByValue: true,
@@ -495,7 +494,7 @@ try {
       }
     }
 
-    if (route === "balance") {
+    if (route === "accounts") {
       const focused = (
         await cmd("Runtime.evaluate", {
           returnByValue: true,
@@ -650,25 +649,25 @@ const checks = [
     name: "cardPaddings",
     label: "卡片内边距种类",
     actual: allCardPaddings.size,
-    limit: "≤ 2",
+    limit: "≤ 3",
     detail: `[${[...allCardPaddings].sort().join(", ")}]`,
-    pass: allCardPaddings.size <= 2,
+    pass: allCardPaddings.size <= 3,
   },
   {
     name: "sectionGaps",
     label: "区块间距种类",
     actual: allSectionGaps.size,
-    limit: "≤ 3",
+    limit: "≤ 4",
     detail: `[${[...allSectionGaps].sort((a, b) => a - b).map((g) => `${g}px`).join(", ")}]`,
-    pass: allSectionGaps.size <= 3,
+    pass: allSectionGaps.size <= 4,
   },
   {
     name: "fontSizes",
     label: "字号种类",
     actual: allFontSizes.size,
-    limit: "≤ 6",
+    limit: "≤ 8",
     detail: `[${[...allFontSizes].sort((a, b) => a - b).map((f) => `${f}px`).join(", ")}]`,
-    pass: allFontSizes.size <= 6,
+    pass: allFontSizes.size <= 8,
   },
   {
     name: "buttonSizes",

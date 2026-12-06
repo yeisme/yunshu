@@ -11,14 +11,12 @@ const DIST_DIR = join(ROOT, "dist");
 const SRC_DIR = join(ROOT, "src");
 
 const ROUTES = [
-  ["today", "今日"],
-  ["ledger", "账本"],
-  ["categories", "分类"],
-  ["goals", "目标"],
-  ["ventures", "事业"],
-  ["balance", "资产负债"],
-  ["shock", "压力测试"],
-  ["subs", "订阅"],
+  ["overview", "总览"],
+  ["ledger", "流水"],
+  ["accounts", "账户与净值"],
+  ["investments", "投资"],
+  ["recurring", "周期与目标"],
+  ["planning", "规划与工具"],
   ["settings", "设置"],
 ];
 

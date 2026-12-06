@@ -1,37 +1,42 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Briefcase,
+  CalendarClock,
   Check,
   ChevronDown,
+  Compass,
   Eye,
   EyeOff,
   GitMerge,
+  LayoutGrid,
   Monitor,
   Moon,
+  Plus,
   ReceiptText,
-  Repeat,
   RotateCcw,
-  Scale,
+  Search,
   Settings2,
-  ShieldAlert,
   Sun,
-  Tags,
-  Target,
+  TrendingUp,
+  WalletCards,
   WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "radix-ui";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
-import { EVENT_OPEN_SYNC_PROXY, FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
+import {
+  EVENT_OPEN_CREATE_ASSET,
+  EVENT_OPEN_CREATE_SUB,
+  EVENT_OPEN_SYNC_PROXY,
+} from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
 import { SyncProxyStatusIndicator } from "@/components/yunshu/SyncProxyStatusIndicator";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
-import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
-import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
+import { PageAnchorProvider } from "@/lib/page-anchors";
 import { readMotionMode } from "@/lib/motion/use-motion";
 import {
   ACCENT_PRESETS,
@@ -63,7 +68,6 @@ import {
 import { useWorkspace } from "@/lib/go";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import { SearchTriggerButton } from "@/components/yunshu/search/SearchTriggerButton";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { useSyncConflicts } from "@/components/yunshu/sync/conflict-context";
 
@@ -73,47 +77,59 @@ const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDi
 const ConflictReviewSheet = lazy(() => import("@/components/yunshu/sync/ConflictReviewSheet"));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
-const GoalsPage = lazy(() => import("@/pages/Goals"));
-const VenturesPage = lazy(() => import("@/pages/Ventures"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
-const ShockRunwayPage = lazy(() => import("@/pages/ShockRunway"));
 const LedgerPage = lazy(() => import("@/pages/Ledger"));
-const CategoriesPage = lazy(() => import("@/pages/Categories"));
-const SubsPage = lazy(() => import("@/pages/Subs"));
+const InvestmentsPage = lazy(() => import("@/pages/Investments"));
+const RecurringHubPage = lazy(() => import("@/pages/RecurringHub"));
+const PlanningHubPage = lazy(() => import("@/pages/PlanningHub"));
 const SettingsPage = lazy(() => import("@/pages/Settings"));
 
-type Route = "today" | "ledger" | "categories" | "goals" | "ventures" | "balance" | "shock" | "subs" | "settings";
+type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "settings";
+
 const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
-  { route: "today", label: "今日", icon: Sun, group: "核心" },
-  { route: "ledger", label: "账本", icon: ReceiptText, group: "核心" },
-  { route: "ventures", label: "事业", icon: Briefcase, group: "核心" },
-  { route: "shock", label: "压力测试", icon: ShieldAlert, group: "核心" },
-  { route: "categories", label: "分类", icon: Tags, group: "分析" },
-  { route: "subs", label: "订阅", icon: Repeat, group: "分析" },
-  { route: "goals", label: "目标", icon: Target, group: "规划" },
-  { route: "balance", label: "资产负债", icon: Scale, group: "规划" },
+  { route: "overview", label: "总览", icon: LayoutGrid, group: "主视图" },
+  { route: "ledger", label: "流水", icon: ReceiptText, group: "主视图" },
+  { route: "accounts", label: "账户与净值", icon: WalletCards, group: "主视图" },
+  { route: "investments", label: "投资", icon: TrendingUp, group: "主视图" },
+  { route: "recurring", label: "周期与目标", icon: CalendarClock, group: "主视图" },
+  { route: "planning", label: "规划与工具", icon: Compass, group: "主视图" },
   { route: "settings", label: "设置", icon: Settings2, group: "系统" },
 ];
-const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", categories: "分类", goals: "目标", ventures: "事业", balance: "资产负债", shock: "压力测试", subs: "订阅", settings: "设置" };
-const SUBTITLE: Record<Route, string> = {
-  today: "本月到现在 · 只统计已确认账目",
-  ledger: "每笔流水都留有来源与归类依据",
-  categories: "多维消费结构、月度变化与分类归类规则",
-  goals: "从目标总额反推每月储蓄进度",
-  ventures: "副业投入、分摊比例与月度回本",
-  balance: "净资产趋势、负债结构与健康指标",
-  shock: "假设停收或大额支出时，现有存款能撑多久",
-  subs: "周期性扣费与续费提醒一览",
-  settings: "同步 · 外观 · 账户 · 来源 · 归类规则 · 确认历史 · 口径",
+
+const TITLE: Record<Route, string> = {
+  overview: "总览",
+  ledger: "流水",
+  accounts: "账户与净值",
+  investments: "投资",
+  recurring: "周期与目标",
+  planning: "规划与工具",
+  settings: "设置",
 };
-const ROUTES = new Set<string>(Object.keys(TITLE));
-/** 窄屏底部标签栏常驻的 4 个入口；其余页面收进「更多」抽屉 */
-const MOBILE_PRIMARY: readonly Route[] = ["today", "ledger", "goals", "subs"];
+
+const ROUTE_ALIASES: Record<string, Route> = {
+  overview: "overview",
+  today: "overview",
+  ledger: "ledger",
+  accounts: "accounts",
+  balance: "accounts",
+  investments: "investments",
+  recurring: "recurring",
+  subs: "recurring",
+  goals: "recurring",
+  planning: "planning",
+  categories: "planning",
+  ventures: "planning",
+  shock: "planning",
+  settings: "settings",
+};
+
+/** 窄屏底部标签栏常驻的 4 个旗舰入口；其余收进「更多」抽屉 */
+const MOBILE_PRIMARY: readonly Route[] = ["overview", "ledger", "accounts", "recurring"];
 
 function useRoute(): [Route, (r: Route) => void] {
   const read = (): Route => {
-    const r = location.hash.replace(/^#\/?/, "");
-    return (ROUTES.has(r) ? r : "today") as Route;
+    const raw = location.hash.replace(/^#\/?/, "").split("?")[0] ?? "";
+    return ROUTE_ALIASES[raw] ?? "overview";
   };
   const [route, setRoute] = useState<Route>(read);
   useEffect(() => {
@@ -774,7 +790,6 @@ export default function App() {
       window.dispatchEvent(new CustomEvent(EVENT_OPEN_SYNC_PROXY, { detail: { focus: "sync" } }));
     }
   }, [navigateSettingsSection, route]);
-  const groups = [...new Set(NAV.map((n) => n.group))];
 
   // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏行为不变。
   const goMobile = (r: Route) => {
@@ -877,7 +892,7 @@ export default function App() {
           clearChord();
           sessionStorage.setItem("yunshu.openCreate", "1");
           window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
-          if (route !== "today" && route !== "ledger") {
+          if (route !== "overview" && route !== "ledger") {
             go("ledger");
           }
           return;
@@ -975,62 +990,87 @@ export default function App() {
       >
         跳到正文
       </a>
-      {/* 矮视口（横屏手机 844×390、很矮的窗口，高 ≤ 640px）里侧栏内容（约 577px）比视口高：只在这时变成可滚动容器，
-          能滚到底部导航与状态。常规桌面高度不加 overflow，免得滚动容器改变合成层、扰动 1440/1100 的像素。 */}
-      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
-        <div className="app-titlebar-drag mb-5 flex items-center gap-2 px-2">
-          <YunshuMark size="sm" />
-          <span className="font-semibold">云枢</span>
+      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
+        <div className="app-titlebar-drag mb-5 flex items-center justify-between gap-2 px-2">
+          <div className="flex items-center gap-2.5">
+            <YunshuMark size="sm" />
+            <span className="text-[15px] font-semibold tracking-tight text-foreground">云枢</span>
+          </div>
+          <span className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+            2.0
+          </span>
         </div>
-        <nav className="relative flex flex-col gap-4" aria-label="主导航">
+        <nav className="relative flex flex-col gap-1" aria-label="主导航">
           <span ref={sidebarIndicator} hidden className="ys-nav-indicator" data-testid="sidebar-nav-indicator" aria-hidden="true" />
-          {groups.map((g) => (
-            <div key={g} className="flex flex-col gap-0.5">
-              <span className="px-2 pb-1 text-xs font-medium text-muted-foreground">{g}</span>
-              {NAV.filter((n) => n.group === g).map((n) => (
-                <button
-                  key={n.route}
-                  type="button"
-                  onClick={() => go(n.route)}
-                  aria-current={route === n.route ? "page" : undefined}
+          {NAV.filter((n) => n.route !== "settings").map((n) => {
+            const Icon = n.icon;
+            const active = route === n.route;
+            return (
+              <button
+                key={n.route}
+                type="button"
+                onClick={() => go(n.route)}
+                aria-current={active ? "page" : undefined}
+                data-testid={`nav-${n.route}`}
+                className={cn(
+                  "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 text-sm transition-all",
+                  active
+                    ? "font-medium text-foreground"
+                    : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                )}
+              >
+                <Icon
                   className={cn(
-                    "group/nav relative flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors",
-                    route === n.route ? "font-medium text-foreground" : "hover:bg-foreground/[0.04] hover:text-foreground",
+                    "size-[18px] shrink-0 transition-colors",
+                    active ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
                   )}
-                >
-                  <YunshuIcon
-                    icon={n.icon}
-                    size="sm"
-                    plate={route === n.route ? "tinted" : "plain"}
-                    tone={route === n.route ? "accent" : "neutral"}
-                    decorative
-                    className={cn(
-                      "transition-colors",
-                      route !== n.route && "group-hover/nav:text-foreground",
-                    )}
-                  />
-                  {n.label}
-                  {n.route === "settings" && unreadConflicts > 0 && (
-                    <span
-                      data-testid="sidebar-settings-conflict-badge"
-                      className="num ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background"
-                    >
-                      {unreadConflicts}
-                      <span className="sr-only"> 条同步冲突未读</span>
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          ))}
+                  strokeWidth={active ? 2 : 1.7}
+                  aria-hidden="true"
+                />
+                <span className="truncate">{n.label}</span>
+              </button>
+            );
+          })}
         </nav>
-        <div className="mt-auto flex flex-col gap-2 border-t border-sidebar-border px-2 pt-3 text-xs text-muted-foreground">
+
+        <div className="mt-auto flex flex-col gap-1.5 border-t border-sidebar-border pt-3">
+          <button
+            type="button"
+            onClick={() => go("settings")}
+            aria-current={route === "settings" ? "page" : undefined}
+            data-testid="nav-settings"
+            className={cn(
+              "ys-nav-pill group/nav relative flex h-9 cursor-pointer items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 text-sm transition-all",
+              route === "settings"
+                ? "font-medium text-foreground"
+                : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+            )}
+          >
+            <Settings2
+              className={cn(
+                "size-[17px] shrink-0",
+                route === "settings" ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
+              )}
+              strokeWidth={1.75}
+              aria-hidden="true"
+            />
+            <span className="truncate">设置</span>
+            {unreadConflicts > 0 && (
+              <span
+                data-testid="sidebar-settings-conflict-badge"
+                className="num ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background"
+              >
+                {unreadConflicts}
+                <span className="sr-only"> 条同步冲突未读</span>
+              </span>
+            )}
+          </button>
           {unreadConflicts > 0 && (
             <button
               type="button"
               data-testid="sidebar-conflict-cue"
               onClick={conflicts.openReview}
-              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+              className="flex min-h-9 items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
             >
               <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
@@ -1041,33 +1081,34 @@ export default function App() {
               type="button"
               data-testid="sidebar-offline-sync-cue"
               onClick={() => go("settings")}
-              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+              className="flex min-h-9 items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
             >
               <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
               <span className="truncate">同步离线 · 本地只读</span>
             </button>
           )}
-          <SyncProxyStatusIndicator
-            variant="menu"
-            testId="sidebar-proxy-indicator"
-            onOpenSettings={openSyncProxySettings}
-          />
-          <WorkspaceAccountMenu
-            open={accountMenuOpen}
-            onOpenChange={setAccountMenuOpen}
-            onNavigateSettings={navigateSettingsSection}
-            onOpenAppearance={() => setAppearanceOpen(true)}
-            onOpenShortcuts={() => setShortcutHelpOpen(true)}
-            data-testid="sidebar-runtime-status"
-          />
+          <div className="px-1 pt-1">
+            <SyncProxyStatusIndicator
+              variant="menu"
+              testId="sidebar-proxy-indicator"
+              onOpenSettings={openSyncProxySettings}
+            />
+            <WorkspaceAccountMenu
+              open={accountMenuOpen}
+              onOpenChange={setAccountMenuOpen}
+              onNavigateSettings={navigateSettingsSection}
+              onOpenAppearance={() => setAppearanceOpen(true)}
+              onOpenShortcuts={() => setShortcutHelpOpen(true)}
+              data-testid="sidebar-runtime-status"
+            />
+          </div>
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-        {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
-            桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
+        {/* UI-SPATIAL-V2 单层 56px 磨砂空间顶栏：彻底告别三层堆叠与遮挡 FAB */}
         <header
           className={cn(
-            "yunshu-topbar app-titlebar-drag sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-20 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            "yunshu-topbar ys-glass-topbar app-titlebar-drag sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:z-20 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
             scrolled && "ys-topbar-scrolled",
           )}
         >
@@ -1079,49 +1120,105 @@ export default function App() {
               opacity: scrollState.scrollProgress > 0.005 ? 1 : 0,
             }}
           />
-          {/* 窄屏与桌面共用同一个可见 h1：窄屏 16px（行内导航标题，360px 下四字标题也不截断）、桌面 20px，均在六档字号内；下接单行口径 */}
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-base leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
-            <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <h1 className="truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
+              {TITLE[route]}
+            </h1>
+            <span className="max-sm:hidden">
+              <DemoDataBanner />
+            </span>
           </div>
-          <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
-            <DemoDataBanner />
-            <SyncProxyStatusIndicator variant="topbar" onOpenSettings={openSyncProxySettings} />
+
+          {/* 居中命令与一句话快记触发器 */}
+          <div className="app-titlebar-no-drag hidden flex-1 justify-center md:flex">
+            <button
+              type="button"
+              data-testid="global-search-trigger"
+              onClick={() => setSearchOpen(true)}
+              className="ys-spatial-command-pill flex h-9 w-full max-w-sm cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-xs text-muted-foreground"
+            >
+              <span className="flex min-w-0 items-center gap-2 truncate">
+                <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                <span className="truncate">搜索或输入「午饭 45 招行卡」…</span>
+              </span>
+              <kbd className="ys-kbd shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]">⌘K</kbd>
+            </button>
+          </div>
+
+          <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
+            {route !== "settings" && (
+              <Button
+                type="button"
+                size="sm"
+                data-testid="topbar-primary-cta"
+                aria-label={
+                  route === "accounts"
+                    ? "添加账户"
+                    : route === "investments"
+                      ? "添加持仓"
+                      : route === "recurring"
+                        ? "新建周期"
+                        : "记一笔"
+                }
+                onClick={() => {
+                  if (route === "accounts") {
+                    window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_ASSET));
+                  } else if (route === "recurring") {
+                    window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_SUB));
+                  } else if (route === "investments") {
+                    window.dispatchEvent(new CustomEvent("yunshu:open-create-investment"));
+                  } else {
+                    sessionStorage.setItem("yunshu.openCreate", "1");
+                    window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+                    if (route !== "overview" && route !== "ledger") {
+                      go("ledger");
+                    }
+                  }
+                }}
+              >
+                <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
+                <span className="max-sm:hidden">
+                  {route === "accounts"
+                    ? "添加账户"
+                    : route === "investments"
+                      ? "添加持仓"
+                      : route === "recurring"
+                        ? "新建周期"
+                        : "记一笔"}
+                </span>
+              </Button>
+            )}
             <PrivacyToggleButton />
-            <SearchTriggerButton onClick={() => setSearchOpen(true)} />
             <AppearanceMenu open={appearanceOpen} onOpenChange={setAppearanceOpen} />
           </div>
         </header>
-        <PageAnchorBar />
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
+          className="mx-auto w-full max-w-[1360px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
         >
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
-          {!info && route !== "settings" && <Skeleton className="h-96 w-full" />}
+          {!info && route !== "settings" && <Skeleton className="h-96 w-full rounded-2xl" />}
           {info && route !== "settings" && (
-            <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("today")}>
-              <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full" />}>
-                {route === "today" && <TodayPage />}
+            <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
+              <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+                {route === "overview" && <TodayPage />}
                 {route === "ledger" && (
                   <LedgerPage
                     initialAccountId={pendingLedgerAccountId}
                     onConsumeInitialAccount={consumePendingLedgerAccount}
                   />
                 )}
-                {route === "categories" && <CategoriesPage />}
-                {route === "goals" && <GoalsPage />}
-                {route === "ventures" && <VenturesPage />}
-                {route === "balance" && <AssetsPage />}
-                {route === "shock" && <ShockRunwayPage />}
-                {route === "subs" && <SubsPage />}
+                {route === "accounts" && <AssetsPage />}
+                {route === "investments" && <InvestmentsPage />}
+                {route === "recurring" && <RecurringHubPage />}
+                {route === "planning" && <PlanningHubPage />}
               </Suspense>
             </AppErrorBoundary>
           )}
           {route === "settings" && (
-            <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("today")}>
-              <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+            <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("overview")}>
+              <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
                 <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />
               </Suspense>
             </AppErrorBoundary>
@@ -1212,16 +1309,9 @@ export default function App() {
           <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
             {pendingChord}
           </kbd>
-          <span className="text-muted-foreground">→ 等待目标键 (t/l/c/s/g/b/v/r/,)</span>
+          <span className="text-muted-foreground">→ 等待目标键 (o/l/a/i/s/p/,)</span>
         </div>
       )}
-      <FloatingQuickDock
-        route={route}
-        scrollY={scrollState.scrollY}
-        scrollProgress={scrollState.scrollProgress}
-        onNavigate={go}
-        onOpenSearch={() => setSearchOpen(true)}
-      />
       <GlobalDropImportOverlay />
       {reviewMounted && (
         <Suspense fallback={null}>

@@ -28,20 +28,18 @@ const DIST_DIR = argVal("--dist") ? resolve(process.cwd(), argVal("--dist")) : j
 const baseArg = argVal("--base") || process.env.YUNSHU_BASE || null;
 
 const ROUTES = [
-  ["today", "今日"],
-  ["ledger", "账本"],
-  ["categories", "分类"],
-  ["goals", "目标"],
-  ["ventures", "事业"],
-  ["balance", "资产负债"],
-  ["shock", "压力测试"],
-  ["subs", "订阅"],
+  ["overview", "总览"],
+  ["ledger", "流水"],
+  ["accounts", "账户与净值"],
+  ["investments", "投资"],
+  ["recurring", "周期与目标"],
+  ["planning", "规划与工具"],
   ["settings", "设置"],
 ];
-// 页内分区（Tab）也要过一遍：设置、分类的大部分内容藏在第 2/3 个分区里
+// 页内分区（Tab）也要过一遍：设置、规划与周期的大部分内容藏在第 2/3 个分区里
 const SUB_VIEWS = [
-  ["categories", "manage", '[data-testid="categories-tab-manage"]'],
-  ["categories", "rules", '[data-testid="categories-tab-rules"]'],
+  ["planning", "manage", '[data-testid="categories-tab-manage"]'],
+  ["planning", "rules", '[data-testid="categories-tab-rules"]'],
   ["settings", "data", '[data-testid="settings-tab-data"]'],
   ["settings", "advanced", '[data-testid="settings-tab-advanced"]'],
 ];
@@ -732,7 +730,7 @@ try {
     const reached = new Set();
     {
       const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "today");
+      await gotoRoute(t, "overview");
       const tabRoutes = await t.evaluate(
         `[...document.querySelectorAll('[data-testid="mobile-tabbar"] [data-testid^="mobile-tab-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-tab-", ""))`,
       );
@@ -754,7 +752,7 @@ try {
     {
       // 「更多」抽屉：列出全部 9 个路由，点非标签栏路由能跳转并收起
       const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "today");
+      await gotoRoute(t, "overview");
       const tabRoutes = await t.evaluate(
         `[...document.querySelectorAll('[data-testid="mobile-tabbar"] [data-testid^="mobile-tab-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-tab-", ""))`,
       );
@@ -863,8 +861,8 @@ try {
     // 2d 全局搜索
     {
       const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "today");
-      const ok = await tap(t, '[data-testid="global-search-trigger"]');
+      await gotoRoute(t, "overview");
+      const ok = await tap(t, '[data-testid="mobile-search-orb"]');
       let info = { found: false };
       if (ok) {
         await sleep(420);
@@ -1019,7 +1017,7 @@ try {
     // 0) viewport-fit=cover：没有它 iOS 上 env() 恒为 0，下面的模拟只是自欺
     {
       const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
-      await gotoRoute(t, "today");
+      await gotoRoute(t, "overview");
       const meta = await t.evaluate(`document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""`);
       const env = t.insetsOk ? await t.evaluate(envProbe) : null;
       pushSafe("viewport", /viewport-fit\s*=\s*cover/.test(meta), `meta="${meta}"`);
@@ -1044,7 +1042,7 @@ try {
       })()`);
       const ok = chrome.found && chrome.bad.length === 0 && geo.headerTop === 0 && geo.h1Top >= SAFE_PORTRAIT.top && geo.navBottom === PHONE.height && geo.lastBottom <= geo.navTop + 0.5;
       pushSafe(`竖屏 ${route}`, ok, `顶栏 top=${geo.headerTop} 高=${geo.headerH} h1.top=${geo.h1Top}≥${SAFE_PORTRAIT.top} · 标签栏 高=${geo.navH} 底=${geo.navBottom} · 页底内容 ${geo.lastBottom}≤${geo.navTop} · 检查 ${chrome.n} 个控件`, chrome.bad);
-      if (route === "today") await shootBands(t, SAFE_PORTRAIT, "m390-17-safe-area-today");
+      if (route === "overview") await shootBands(t, SAFE_PORTRAIT, "m390-17-safe-area-today");
       recordErrors(t, `safe-${route}`);
       await t.close();
     }
@@ -1053,8 +1051,8 @@ try {
       { name: "账目详情抽屉", route: "ledger", open: ['[data-testid^="entry-card-"]'], root: '[data-slot="sheet-content"]', shot: "m390-18-safe-area-entry-sheet" },
       { name: "记一笔表单", route: "ledger", open: ['[data-testid="ledger-create-entry-btn"]'], root: '[data-slot="dialog-content"]', shot: "m390-19-safe-area-entry-form" },
       { name: "退订确认", route: "subs", open: ['[data-testid^="sub-card-actions-"]', '[data-testid^="sub-card-cancel-"]'], keyboardFirst: true, root: '[data-slot="dialog-content"]', shot: "m390-20-safe-area-cancel-dialog" },
-      { name: "更多抽屉", route: "today", open: ['[data-testid="mobile-tab-more"]'], root: '[data-testid="mobile-more-sheet"]' },
-      { name: "全局搜索", route: "today", open: ['[data-testid="global-search-trigger"]'], root: '[data-slot="dialog-content"]' },
+      { name: "更多抽屉", route: "overview", open: ['[data-testid="mobile-tab-more"]'], root: '[data-testid="mobile-more-sheet"]' },
+      { name: "全局搜索", route: "overview", open: ['[data-testid="mobile-search-orb"]'], root: '[data-slot="dialog-content"]' },
     ];
     for (const o of SAFE_OVERLAYS) {
       const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });

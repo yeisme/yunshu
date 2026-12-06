@@ -1,0 +1,409 @@
+import { useEffect, useMemo, useState } from "react";
+import {
+  ArrowDownRight,
+  ArrowUpRight,
+  Building2,
+  Coins,
+  PieChart,
+  Plus,
+  RefreshCw,
+  TrendingUp,
+} from "lucide-react";
+import { BalanceSheet, type AssetValuation, type BalanceSheetScreen } from "@/mygo";
+import { useGo, useWorkspace } from "@/lib/go";
+import { money, percent } from "@/lib/format";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Skeleton } from "@/components/ui/skeleton";
+import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { LoadError } from "@/components/yunshu/EmptyState";
+import {
+  SpatialCard,
+  SpatialEmptyState,
+} from "@/components/yunshu/spatial";
+import {
+  ASSET_CLASS_LABEL,
+  UnifiedAccountWizard,
+} from "@/components/yunshu/balance";
+import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
+import { cn } from "@/lib/utils";
+
+const ALLOC_BAR_COLORS: Record<string, string> = {
+  equity: "bg-chart-1",
+  fixed_income: "bg-chart-2",
+  mixed: "bg-chart-3",
+  cash: "bg-chart-5",
+  locked: "bg-chart-4",
+};
+
+/**
+ * 独立「投资与持仓」旗舰页（#/investments）
+ * - M1：基于现有 BalanceSheet 证券/权益/固收/混合资产提供完整的组合净值、成本、浮盈亏、资产配置条与快速盘点入口；
+ * - M3：无缝接入 Schema v22 `Investments.portfolio()`、`recordTrade()`、`refreshQuotes()`（按需手动拉行情）。
+ */
+export default function InvestmentsPage() {
+  const { info, version } = useWorkspace();
+  const q = useGo<BalanceSheetScreen>(() => BalanceSheet.snapshot(), [version]);
+  const [wizardOpen, setWizardOpen] = useState(false);
+  const [checkinAsset, setCheckinAsset] = useState<AssetValuation | null>(null);
+  const [filterClass, setFilterClass] = useState<string>("all");
+  const [banner, setBanner] = useState<string | null>(null);
+
+  useEffect(() => {
+    const onOpen = () => setWizardOpen(true);
+    window.addEventListener("yunshu:open-create-investment", onOpen);
+    return () => window.removeEventListener("yunshu:open-create-investment", onOpen);
+  }, []);
+
+  const holdings = useMemo(() => {
+    const all = q.data?.assets ?? [];
+    return all.filter(
+      (a) =>
+        a.asset_type === "security" ||
+        a.asset_class === "equity" ||
+        a.asset_class === "fixed_income" ||
+        a.asset_class === "mixed",
+    );
+  }, [q.data?.assets]);
+
+  const filtered = useMemo(() => {
+    if (filterClass === "all") return holdings;
+    return holdings.filter((a) => a.asset_class === filterClass);
+  }, [holdings, filterClass]);
+
+  const summary = useMemo(() => {
+    let totalValue = 0;
+    let totalCost = 0;
+    let knownCostCount = 0;
+    let staleCount = 0;
+    const byClass = new Map<string, number>();
+
+    for (const h of holdings) {
+      if (h.valuation_status === "stale") staleCount++;
+      if (h.market_value_minor != null) {
+        totalValue += h.market_value_minor;
+        byClass.set(h.asset_class, (byClass.get(h.asset_class) ?? 0) + h.market_value_minor);
+      }
+      if (h.cost_minor != null) {
+        totalCost += h.cost_minor;
+        knownCostCount++;
+      }
+    }
+    const unrealized = knownCostCount > 0 ? totalValue - totalCost : null;
+    const returnRatio =
+      unrealized != null && totalCost > 0 ? unrealized / totalCost : null;
+    const alloc = [...byClass.entries()]
+      .map(([cls, minor]) => ({
+        cls,
+        label: ASSET_CLASS_LABEL[cls] ?? cls,
+        minor,
+        ratio: totalValue > 0 ? minor / totalValue : 0,
+      }))
+      .sort((a, b) => b.minor - a.minor);
+
+    return {
+      totalValue: holdings.length > 0 ? totalValue : null,
+      totalCost: knownCostCount > 0 ? totalCost : null,
+      unrealized,
+      returnRatio,
+      staleCount,
+      alloc,
+    };
+  }, [holdings]);
+
+  if (q.loading) {
+    return (
+      <div className="flex flex-col gap-5">
+        <Skeleton className="h-44 w-full rounded-[20px]" />
+        <Skeleton className="h-72 w-full rounded-2xl" />
+      </div>
+    );
+  }
+  if (q.error) {
+    return <LoadError error={q.error} onRetry={q.reload} />;
+  }
+
+  return (
+    <div className="flex flex-col gap-5" data-testid="investments-page">
+      {banner && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-xl border border-positive/30 bg-positive-bg px-4 py-2.5 text-xs font-medium text-positive"
+        >
+          <span>{banner}</span>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="cursor-pointer text-xs underline underline-offset-2"
+          >
+            关闭
+          </button>
+        </div>
+      )}
+
+      {/* Hero 总持仓与盈亏驾驶舱 */}
+      <div className="grid gap-4 lg:grid-cols-12" data-bento-grid="true">
+        <SpatialCard variant="hero" padding="hero" className="flex flex-col justify-between gap-5 lg:col-span-8">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="flex flex-col gap-1">
+              <span className="text-xs font-medium text-muted-foreground">投资组合总市值（折合 CNY）</span>
+              <div className="flex flex-wrap items-baseline gap-3">
+                <span className="num text-4xl leading-none font-semibold tracking-tight text-foreground">
+                  {summary.totalValue != null ? money(summary.totalValue, "CNY") : "—"}
+                </span>
+                {summary.unrealized != null && (
+                  <span
+                    className={cn(
+                      "num inline-flex items-center gap-1 rounded-full px-2.5 py-1 text-xs font-semibold",
+                      summary.unrealized >= 0
+                        ? "bg-positive-bg text-positive"
+                        : "bg-negative-bg text-negative",
+                    )}
+                  >
+                    {summary.unrealized >= 0 ? (
+                      <ArrowUpRight className="size-3.5" aria-hidden="true" />
+                    ) : (
+                      <ArrowDownRight className="size-3.5" aria-hidden="true" />
+                    )}
+                    {summary.unrealized >= 0 ? "+" : ""}
+                    {money(summary.unrealized, "CNY")}
+                    {summary.returnRatio != null && ` (${percent(summary.returnRatio, 1)})`}
+                  </span>
+                )}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  q.reload();
+                  setBanner("已按本地最新快照与汇率刷新投资组合估值（零静默联网）");
+                }}
+              >
+                <RefreshCw className="size-3.5" aria-hidden="true" />
+                刷新估值
+              </Button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-3 gap-3 border-t border-border-hairline pt-4">
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs text-muted-foreground">累计投入成本</span>
+              <span className="num text-base font-semibold text-foreground">
+                {summary.totalCost != null ? money(summary.totalCost, "CNY") : "待录入"}
+              </span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs text-muted-foreground">持仓标的数</span>
+              <span className="num text-base font-semibold text-foreground">
+                {holdings.length} 项
+              </span>
+            </div>
+            <div className="flex flex-col gap-0.5">
+              <span className="text-xs text-muted-foreground">估值新鲜度</span>
+              <span className={cn("num text-base font-semibold", summary.staleCount > 0 ? "text-warning" : "text-positive")}>
+                {summary.staleCount > 0 ? `${summary.staleCount} 项待盘点` : "全部最新"}
+              </span>
+            </div>
+          </div>
+        </SpatialCard>
+
+        {/* 资产配置分布 */}
+        <SpatialCard variant="default" padding="hero" className="flex flex-col justify-between gap-4 lg:col-span-4">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+              <PieChart className="size-4 text-primary" aria-hidden="true" />
+              资产配置结构
+            </h2>
+            <span className="text-xs text-muted-foreground">按市值占比</span>
+          </div>
+
+          {summary.alloc.length === 0 ? (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              添加股票、ETF、基金或固收理财后，这里会自动展示你的大类配置分布与偏离状态。
+            </p>
+          ) : (
+            <div className="flex flex-col gap-3">
+              <div className="flex h-3 w-full overflow-hidden rounded-full bg-muted">
+                {summary.alloc.map((b) => (
+                  <div
+                    key={b.cls}
+                    style={{ width: `${Math.max(4, Math.round(b.ratio * 100))}%` }}
+                    className={cn("h-full transition-all", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")}
+                    title={`${b.label} ${percent(b.ratio, 1)}`}
+                  />
+                ))}
+              </div>
+              <ul className="flex flex-col gap-2">
+                {summary.alloc.map((b) => (
+                  <li key={b.cls} className="flex items-center justify-between text-xs">
+                    <span className="flex items-center gap-2 text-foreground">
+                      <span className={cn("size-2.5 rounded-full", ALLOC_BAR_COLORS[b.cls] ?? "bg-primary")} />
+                      {b.label}
+                    </span>
+                    <span className="num font-medium text-muted-foreground">
+                      {percent(b.ratio, 1)} · {money(b.minor, "CNY")}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </SpatialCard>
+      </div>
+
+      {/* 持仓列表或温润空态 */}
+      {holdings.length === 0 ? (
+        <SpatialEmptyState
+          icon={TrendingUp}
+          title="开始记录你的投资持仓"
+          description="支持 A 股、ETF、公募基金、美港股与固收理财，成本与未实现盈亏清晰可见，行情完全由你手动触发刷新。"
+          actions={
+            <Button type="button" onClick={() => setWizardOpen(true)}>
+              <Plus className="size-4" aria-hidden="true" />
+              添加第一项持仓
+            </Button>
+          }
+        />
+      ) : (
+        <SpatialCard variant="default" padding="default" className="flex flex-col gap-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
+              <Coins className="size-4 text-primary" aria-hidden="true" />
+              持仓明细
+            </h2>
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { key: "all", label: "全部" },
+                { key: "equity", label: "权益" },
+                { key: "fixed_income", label: "固收" },
+                { key: "mixed", label: "混合" },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  type="button"
+                  onClick={() => setFilterClass(tab.key)}
+                  className={cn(
+                    "h-8 cursor-pointer rounded-lg px-2.5 text-xs font-medium transition-colors",
+                    filterClass === tab.key
+                      ? "bg-primary/12 text-primary"
+                      : "text-muted-foreground hover:bg-muted hover:text-foreground",
+                  )}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          <div className="divide-y divide-border-hairline">
+            {filtered.map((h) => {
+              const pnl =
+                h.market_value_minor != null && h.cost_minor != null
+                  ? h.market_value_minor - h.cost_minor
+                  : null;
+              const pnlRatio =
+                pnl != null && h.cost_minor && h.cost_minor > 0 ? pnl / h.cost_minor : null;
+
+              return (
+                <div
+                  key={h.asset_id}
+                  className="flex flex-wrap items-center justify-between gap-3 py-3.5"
+                >
+                  <div className="flex min-w-0 items-center gap-3">
+                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
+                      <Building2 className="size-4" aria-hidden="true" />
+                    </div>
+                    <div className="min-w-0">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-foreground">
+                          {h.name}
+                        </span>
+                        <Badge variant="outline" className="h-5 px-1.5 text-[11px]">
+                          {ASSET_CLASS_LABEL[h.asset_class] ?? h.asset_class}
+                        </Badge>
+                        {h.currency && h.currency !== "CNY" && (
+                          <Badge variant="outline" className="h-5 px-1.5 font-mono text-[11px]">
+                            {h.currency}
+                          </Badge>
+                        )}
+                      </div>
+                      <p className="text-xs text-muted-foreground">
+                        {h.liquidity || "T+1"}
+                        {h.valuation_at ? ` · 盘点于 ${h.valuation_at.slice(0, 10)}` : ""}
+                        {h.valuation_status === "stale" ? " · 估值待更新" : ""}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-4">
+                    <div className="text-right">
+                      <MoneyCell
+                        minor={h.market_value_minor}
+                        whole={false}
+                        className="block text-sm font-semibold text-foreground"
+                      />
+                      {pnl != null ? (
+                        <span
+                          className={cn(
+                            "num block text-xs font-medium",
+                            pnl >= 0 ? "text-positive" : "text-negative",
+                          )}
+                        >
+                          {pnl >= 0 ? "+" : ""}
+                          {money(pnl, "CNY")}
+                          {pnlRatio != null ? ` (${percent(pnlRatio, 1)})` : ""}
+                        </span>
+                      ) : (
+                        <span className="block text-xs text-muted-foreground">成本未录入</span>
+                      )}
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => setCheckinAsset(h)}
+                    >
+                      更新净值
+                    </Button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </SpatialCard>
+      )}
+
+      <UnifiedAccountWizard
+        open={wizardOpen}
+        dataset={info?.dataset}
+        asOfDate={info?.as_of?.slice(0, 10)}
+        initialKind="investment_physical"
+        onClose={() => setWizardOpen(false)}
+        onSuccess={(msg) => {
+          setBanner(msg);
+          q.reload();
+        }}
+      />
+
+      {checkinAsset && (
+        <ValuationCheckinSheet
+          open
+          assets={holdings}
+          initialAssetId={checkinAsset.asset_id}
+          asOfDate={q.data?.meta.as_of.slice(0, 10) ?? new Date().toISOString().slice(0, 10)}
+          dataset={info?.dataset}
+          onClose={() => setCheckinAsset(null)}
+          onUpdated={() => {
+            setCheckinAsset(null);
+            setBanner("净值快照已更新");
+            q.reload();
+          }}
+        />
+      )}
+    </div>
+  );
+}

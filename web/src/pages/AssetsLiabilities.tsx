@@ -59,10 +59,14 @@ import {
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
   LiabilityFormDialog,
+  UNIFIED_STARTER_PRESETS,
+  UnifiedAccountWizard,
   VALUATION_SOURCE_LABEL,
   deriveWealthBridgeFallback,
   isRealBalanceDataset,
+  type UnifiedAccountKind,
 } from "@/components/yunshu/balance";
+import { SpatialEmptyState } from "@/components/yunshu/spatial";
 
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
@@ -249,11 +253,12 @@ export default function AssetsLiabilitiesPage() {
   const [checkinAssetId, setCheckinAssetId] = useState<string | null>(null);
   const [assetDialog, setAssetDialog] = useState<{ mode: "create" | "edit"; asset?: AssetValuation | null } | null>(null);
   const [liabilityDialog, setLiabilityDialog] = useState<{ mode: "create" | "edit"; liability?: Liability | null } | null>(null);
+  const [wizardState, setWizardState] = useState<{ open: boolean; kind?: UnifiedAccountKind; presetId?: string | null }>({ open: false });
   const [feedback, setFeedback] = useState("");
 
   useEffect(() => {
     const onOpenCreate = () => {
-      setAssetDialog({ mode: "create" });
+      setWizardState({ open: true, kind: "cash_account", presetId: null });
     };
     window.addEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
     return () => window.removeEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
@@ -497,45 +502,41 @@ export default function AssetsLiabilitiesPage() {
       </div>
 
       {isEmptyRealBook ? (
-        <Section
-          size={cardSize}
-          title="开始建立真实资产负债表"
+        <SpatialEmptyState
           icon={Landmark}
-          description="真实账本暂未录入任何资产或负债。录入第一笔资产后，即可开启估值盘点、截图凭据归档、多币种折算与净值瀑布分析。"
-        >
-          <div className="flex flex-col items-center gap-4 py-6 text-center" data-testid="balance-empty-real-state">
-            <EmptyState
-              variant="no_data"
-              icon={Wallet}
-              title="还没有真实资产记录"
-              description="先录入银行活期、基金证券、房产或海外账户资产，也可同时登记信用卡与贷款负债。"
-              layout="compact"
-            />
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setAssetDialog({ mode: "create" })}
-                data-testid="balance-empty-create-asset-btn"
-                className="min-h-11 sm:min-h-9"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                立即录入第一项资产
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setLiabilityDialog({ mode: "create" })}
-                data-testid="balance-empty-create-liability-btn"
-                className="min-h-11 sm:min-h-9"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                录入负债
-              </Button>
+          title="开始建立你的账户与净值全景"
+          description="账户与资产已合一——点选常用账户模板即可 10 秒建卡，消费与转账会自动联动实时余额。"
+          data-testid="balance-empty-real-state"
+          presets={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {UNIFIED_STARTER_PRESETS.slice(0, 6).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
+                  }
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
+                >
+                  <Plus className="size-3.5 text-primary" aria-hidden="true" />
+                  {preset.label}
+                </button>
+              ))}
             </div>
-          </div>
-        </Section>
+          }
+          actions={
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+              data-testid="balance-empty-create-asset-btn"
+              className="min-h-10"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              添加第一个账户 / 资产
+            </Button>
+          }
+        />
       ) : (
         <>
           {now && (
@@ -1017,6 +1018,16 @@ export default function AssetsLiabilitiesPage() {
         dataset={dataset}
         initialAssetId={checkinAssetId}
         onUpdated={() => sheet.reload()}
+      />
+
+      <UnifiedAccountWizard
+        open={wizardState.open}
+        dataset={dataset}
+        asOfDate={asOfDate}
+        initialKind={wizardState.kind}
+        initialPresetId={wizardState.presetId}
+        onClose={() => setWizardState({ open: false })}
+        onSuccess={handleWriteSuccess}
       />
 
       <AssetFormDialog

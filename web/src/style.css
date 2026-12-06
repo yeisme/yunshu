@@ -75,43 +75,49 @@
 }
 
 :root {
-    /* 浅色画布：微暖宣纸底（paper tint）与 crisp 发丝线白卡形成清晰双层 */
-    --background: oklch(0.988 0.002 85);
-    --foreground: oklch(0.145 0 0);
-    --card: oklch(1 0 0);
-    --card-foreground: oklch(0.145 0 0);
-    --popover: oklch(1 0 0);
-    --popover-foreground: oklch(0.145 0 0);
-    /* 强调色预设（浅色态：全部相对 #ffffff / #fbfaf8 / #f5f5f5 保持 >= 4.5:1 WCAG AA，且与 --accent-user-fg 保持 >= 4.97:1） */
-    --accent-preset-blue: #006ce0;
+    /* 浅色画布：Copilot × Apple 温润宣纸空间 */
+    --background: #f6f5f1;
+    --foreground: #141519;
+    --card: #ffffff;
+    --card-foreground: #141519;
+    --popover: #ffffff;
+    --popover-foreground: #141519;
+    --surface-elevated: #faf9f6;
+    --surface-glass: color-mix(in oklab, #f6f5f1 84%, transparent);
+    --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.88) 0%, rgba(255, 255, 255, 0) 56%);
+    --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 8px 22px -10px rgba(15, 23, 42, 0.07);
+    --shadow-card-hover: 0 2px 6px rgba(15, 23, 42, 0.06), 0 14px 30px -12px rgba(15, 23, 42, 0.11);
+    --shadow-sheet: 0 24px 64px -16px rgba(15, 23, 42, 0.22), 0 0 0 1px rgba(15, 23, 42, 0.06);
+    /* 强调色预设（浅色态：全部满足 >= 4.5:1 WCAG AA） */
+    --accent-preset-blue: #0066e6;
     --accent-preset-cyan: #0369a1;
-    --accent-preset-green: #15803d;
+    --accent-preset-green: #127a43;
     --accent-preset-amber: #b45309;
-    --accent-preset-purple: #7c3aed;
-    --accent-preset-ink: #1c1917;
-    --accent-preset-pine: #1b5e4a;
+    --accent-preset-purple: #6d28d9;
+    --accent-preset-ink: #18181b;
+    --accent-preset-pine: #155e49;
     --accent-preset-terracotta: #9a4a1a;
     --accent-user: var(--accent-preset-blue);
     --accent-user-fg: #ffffff;
     /* Taste-Skill 2.5.1 克制动效令牌 */
-    --m-in: 150ms;
+    --m-in: 160ms;
     --m-out: 120ms;
     --m-press: 90ms;
     --m-panel: 200ms;
     --m-ease: cubic-bezier(0.2, 0.8, 0.2, 1);
     --m-ease-enter: cubic-bezier(0.22, 1, 0.36, 1);
-    --primary: var(--accent-user, #0a84ff);
+    --primary: var(--accent-user, #0066e6);
     --primary-foreground: var(--accent-user-fg, #ffffff);
-    --secondary: oklch(0.97 0 0);
-    --secondary-foreground: oklch(0.205 0 0);
-    --muted: oklch(0.97 0 0);
-    --muted-foreground: oklch(0.556 0 0);
-    --accent: oklch(0.97 0 0);
-    --accent-foreground: oklch(0.205 0 0);
-    --destructive: oklch(0.577 0.245 27.325);
-    --border: oklch(0.922 0 0);
-    --input: oklch(0.922 0 0);
-    --ring: var(--accent-user, #0a84ff);
+    --secondary: #efeee9;
+    --secondary-foreground: #18181b;
+    --muted: #f0efe9;
+    --muted-foreground: #61646f;
+    --accent: #ecebe5;
+    --accent-foreground: #18181b;
+    --destructive: #c83232;
+    --border: rgba(20, 21, 25, 0.085);
+    --input: rgba(20, 21, 25, 0.13);
+    --ring: var(--accent-user, #0066e6);
     --chart-1: #1d4ed8;
     --chart-2: #0f766e;
     --chart-3: #b45309;
@@ -135,14 +141,14 @@
     --cat-8: #6d28d9;
     --cat-8-bg: #f5f3ff;
     --radius: 0.625rem;
-    --sidebar: oklch(0.982 0.002 85);
-    --sidebar-foreground: oklch(0.145 0 0);
-    --sidebar-primary: var(--accent-user, #0a84ff);
+    --sidebar: #f0efea;
+    --sidebar-foreground: #141519;
+    --sidebar-primary: var(--accent-user, #0066e6);
     --sidebar-primary-foreground: var(--accent-user-fg, #ffffff);
-    --sidebar-accent: oklch(0.97 0 0);
-    --sidebar-accent-foreground: oklch(0.205 0 0);
-    --sidebar-border: oklch(0.922 0 0);
-    --sidebar-ring: var(--accent-user, #0a84ff);
+    --sidebar-accent: rgba(20, 21, 25, 0.055);
+    --sidebar-accent-foreground: #141519;
+    --sidebar-border: rgba(20, 21, 25, 0.075);
+    --sidebar-ring: var(--accent-user, #0066e6);
     /* 布局系统语义间距与浮层宽度令牌（spec/LAYOUT-SYSTEM-V1.md） */
     --space-xs: 0.25rem;
     --space-sm: 0.5rem;
@@ -179,11 +185,11 @@
     --focus-ring-offset: 2px;
     --focus-ring-color: var(--ring);
     /* design/tokens-v18.md 语义色（浅色态校准至 WCAG AA >= 4.5:1 对小徽章文字） */
-    --state-positive: #15803d;
-    --state-negative: #b91c1c;
+    --state-positive: #127a43;
+    --state-negative: #c83232;
     --state-warning: #b45309;
-    --state-info: #0a84ff;
-    --state-info-text: #0066cc;
+    --state-info: #0066e6;
+    --state-info-text: #0058c7;
     --state-neutral: #52525b;
     --state-success-bg: #f0fdf4;
     --state-danger-bg: #fef2f2;
@@ -220,36 +226,41 @@
 }
 
 .dark {
-    --background: oklch(0.145 0 0);
-    --foreground: oklch(0.985 0 0);
-    --card: oklch(0.205 0 0);
-    --card-foreground: oklch(0.985 0 0);
-    /* 深色层级：canvas 0.145 < card 0.205 < 浮层 0.235 < muted 0.269。
-       浮层（弹窗、抽屉、菜单、图表提示）比它所覆盖的卡片高一阶，深色下阴影几乎不可见，靠表面亮度分层。 */
-    --popover: oklch(0.235 0 0);
-    --popover-foreground: oklch(0.985 0 0);
-    /* 强调色预设（深色态：全部相对 canvas #0a0a0a >= 6.99:1、card #171717 >= 6.33:1、muted #262626 >= 5.35:1） */
-    --accent-preset-blue: #409cff;
+    /* 深色画布：Copilot × Apple 深邃石墨炭黑空间 */
+    --background: #0b0d11;
+    --foreground: #f4f5f7;
+    --card: #151922;
+    --card-foreground: #f4f5f7;
+    --popover: #1b202b;
+    --popover-foreground: #f4f5f7;
+    --surface-elevated: #1c212d;
+    --surface-glass: color-mix(in oklab, #0b0d11 82%, transparent);
+    --surface-sheen: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0) 48%);
+    --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.065), 0 8px 24px -12px rgba(0, 0, 0, 0.58);
+    --shadow-card-hover: inset 0 1px 0 rgba(255, 255, 255, 0.11), 0 14px 32px -12px rgba(0, 0, 0, 0.72);
+    --shadow-sheet: inset 0 1px 0 rgba(255, 255, 255, 0.095), 0 30px 72px -16px rgba(0, 0, 0, 0.85);
+    /* 强调色预设（深色态：全部满足高可读 WCAG AA） */
+    --accent-preset-blue: #4da3ff;
     --accent-preset-cyan: #38bdf8;
-    --accent-preset-green: #4ade80;
+    --accent-preset-green: #34d399;
     --accent-preset-amber: #fbbf24;
     --accent-preset-purple: #a78bfa;
     --accent-preset-ink: #e4e2dd;
     --accent-preset-pine: #5cd6b0;
     --accent-preset-terracotta: #efb067;
-    --accent-user-fg: #0a0a0a;
-    --primary: var(--accent-user, #409cff);
-    --primary-foreground: var(--accent-user-fg, #0a0a0a);
-    --secondary: oklch(0.269 0 0);
-    --secondary-foreground: oklch(0.985 0 0);
-    --muted: oklch(0.269 0 0);
-    --muted-foreground: oklch(0.708 0 0);
-    --accent: oklch(0.269 0 0);
-    --accent-foreground: oklch(0.985 0 0);
-    --destructive: oklch(0.704 0.191 22.216);
-    --border: oklch(1 0 0 / 10%);
-    --input: oklch(1 0 0 / 15%);
-    --ring: var(--accent-user, #409cff);
+    --accent-user-fg: #080a0e;
+    --primary: var(--accent-user, #4da3ff);
+    --primary-foreground: var(--accent-user-fg, #080a0e);
+    --secondary: #1c212d;
+    --secondary-foreground: #f4f5f7;
+    --muted: #1e2431;
+    --muted-foreground: #969eae;
+    --accent: #222938;
+    --accent-foreground: #f4f5f7;
+    --destructive: #fb7185;
+    --border: rgba(255, 255, 255, 0.088);
+    --input: rgba(255, 255, 255, 0.135);
+    --ring: var(--accent-user, #4da3ff);
     --chart-1: #60a5fa;
     --chart-2: #2dd4bf;
     --chart-3: #fbbf24;
@@ -272,36 +283,36 @@
     --cat-7-bg: #1e2e12;
     --cat-8: #c4b5fd;
     --cat-8-bg: #271c40;
-    --sidebar: oklch(0.205 0 0);
-    --sidebar-foreground: oklch(0.985 0 0);
-    --sidebar-primary: var(--accent-user, #409cff);
-    --sidebar-primary-foreground: var(--accent-user-fg, #0a0a0a);
-    --sidebar-accent: oklch(0.269 0 0);
-    --sidebar-accent-foreground: oklch(0.985 0 0);
-    --sidebar-border: oklch(1 0 0 / 10%);
-    --sidebar-ring: var(--accent-user, #409cff);
+    --sidebar: #0f1218;
+    --sidebar-foreground: #f4f5f7;
+    --sidebar-primary: var(--accent-user, #4da3ff);
+    --sidebar-primary-foreground: var(--accent-user-fg, #080a0e);
+    --sidebar-accent: rgba(255, 255, 255, 0.065);
+    --sidebar-accent-foreground: #f4f5f7;
+    --sidebar-border: rgba(255, 255, 255, 0.07);
+    --sidebar-ring: var(--accent-user, #4da3ff);
     /* 语义表面、边框与文字层级（深色） */
     --surface-canvas: var(--background);
     --surface-raised: var(--card);
-    --surface-subtle: #1c1d20;
+    --surface-subtle: #12161e;
     --surface-muted: var(--muted);
     --border-default: var(--border);
-    --border-hairline: oklch(1 0 0 / 14%);
+    --border-hairline: rgba(255, 255, 255, 0.065);
     --text-strong: var(--foreground);
-    --text-default: #e4e4e7;
+    --text-default: #e4e6ec;
     --text-muted: var(--muted-foreground);
-    --text-subtle: #71717a;
+    --text-subtle: #6f7787;
     --text-on-accent: #ffffff;
     --focus-ring-width: 2px;
     --focus-ring-offset: 2px;
     --focus-ring-color: var(--ring);
     /* 深色语义色 */
-    --state-positive: #4ade80;
-    --state-negative: #f87171;
+    --state-positive: #34d399;
+    --state-negative: #fb7185;
     --state-warning: #fbbf24;
-    --state-info: #0a84ff;
-    --state-info-text: #60a5fa;
-    --state-neutral: #a1a1aa;
+    --state-info: #4da3ff;
+    --state-info-text: #6eb3ff;
+    --state-neutral: #969eae;
     /* 深色语义淡底（polish-r4）：由 *-950 高饱和深底改为「状态色 15% 叠在 card #171717 上」的同色相低饱和淡底，
        缺口/冲突/演示提示不再是一块烧橙色。文字对比度：positive 7.5:1、negative 5.2:1、warning 7.7:1（均 ≥ 4.5:1）。
        info 保持原值：#0a84ff 文字在新淡底上只有 4.2:1，会跌破 AA。 */
@@ -2094,4 +2105,163 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
     pointer-events: auto;
   }
   .ys-sheen::after { display: none; }
+}
+
+/* ============================================================================
+ * UI-SPATIAL-V2 · Copilot Money × Apple Spatial Calm 空间质感体系
+ * ============================================================================ */
+
+/* 全局彻底隐藏丑陋的原生数字微调箭头 */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+  appearance: textfield;
+}
+
+/* 一级空间 Bento 卡片：物理层级 + 顶部极细高光折边 */
+.ys-spatial-card {
+  position: relative;
+  background-color: var(--card);
+  background-image: var(--surface-sheen);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), transform var(--m-in) var(--m-ease);
+}
+
+.ys-spatial-card-interactive:hover {
+  box-shadow: var(--shadow-card-hover);
+  border-color: color-mix(in oklab, var(--foreground) 15%, transparent);
+}
+
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html:not([data-motion="reduced"]) .ys-spatial-card-interactive:hover {
+    transform: translateY(-1px);
+  }
+}
+
+/* Hero 焦点大卡：轻微径向柔光烘托超大数字主角 */
+.ys-spatial-hero {
+  position: relative;
+  background-color: var(--card);
+  background-image:
+    radial-gradient(120% 90% at 0% 0%, color-mix(in oklab, var(--primary) 7%, transparent), transparent 62%),
+    var(--surface-sheen);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+}
+
+/* 次级柔和内凹槽（指标小格、折叠块、空态预设底） */
+.ys-spatial-well {
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border-hairline);
+}
+
+/* 模态弹窗与抽屉空间层次 */
+.ys-spatial-sheet {
+  background-color: var(--popover);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-sheet);
+}
+
+/* 唯一 56px 磨砂空间顶栏 */
+.ys-glass-topbar {
+  background-color: var(--surface-glass);
+  -webkit-backdrop-filter: saturate(180%) blur(20px);
+  backdrop-filter: saturate(180%) blur(20px);
+  border-bottom: 1px solid var(--border-hairline);
+}
+
+/* 顶栏中央命令与一句话快记触发胶囊 */
+.ys-spatial-command-pill {
+  background-color: color-mix(in oklab, var(--card) 78%, var(--muted));
+  border: 1px solid var(--border);
+  box-shadow: inset 0 1px 0 color-mix(in oklab, var(--foreground) 3%, transparent);
+  transition: background-color var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), box-shadow var(--m-in) var(--m-ease);
+}
+.ys-spatial-command-pill:hover {
+  background-color: var(--card);
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+
+/* Apple 级分段控制器 */
+.ys-spatial-segment {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 11px;
+  background-color: color-mix(in oklab, var(--muted) 88%, transparent);
+  border: 1px solid var(--border-hairline);
+}
+.ys-spatial-segment-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  min-height: 32px;
+  padding: 0 12px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted-foreground);
+  transition: color var(--m-in) var(--m-ease), background-color var(--m-in) var(--m-ease), box-shadow var(--m-in) var(--m-ease);
+}
+.ys-spatial-segment-btn:hover {
+  color: var(--foreground);
+}
+.ys-spatial-segment-btn[data-active="true"] {
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}
+
+/* 弹窗顶部 Hero 大号金额输入框 */
+.ys-amount-hero-wrap {
+  background-color: var(--surface-elevated);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  transition: border-color var(--m-in) var(--m-ease), box-shadow var(--m-in) var(--m-ease);
+}
+.ys-amount-hero-wrap:focus-within {
+  border-color: var(--ring);
+  box-shadow: 0 0 0 3px color-mix(in oklab, var(--ring) 18%, transparent);
+}
+
+/* 空间侧栏激活态 */
+.ys-nav-pill[aria-current="page"] {
+  background-color: var(--card);
+  color: var(--foreground);
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.07), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--border-hairline);
+}
+.dark .ys-nav-pill[aria-current="page"] {
+  background-color: #1a202c;
+  border-color: rgba(255, 255, 255, 0.08);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), 0 4px 12px -4px rgba(0, 0, 0, 0.5);
+}
+
+/* 账户/资产空间卡面微光泽（替代生硬平涂塑料块） */
+.ys-account-tile {
+  position: relative;
+  overflow: hidden;
+  border-radius: 16px;
+  background-color: var(--card);
+  background-image: var(--surface-sheen);
+  border: 1px solid var(--border);
+  box-shadow: var(--shadow-card);
+  transition: box-shadow var(--m-in) var(--m-ease), border-color var(--m-in) var(--m-ease), transform var(--m-in) var(--m-ease);
+}
+.ys-account-tile:hover {
+  box-shadow: var(--shadow-card-hover);
+  border-color: color-mix(in oklab, var(--foreground) 16%, transparent);
+}
+@media (prefers-reduced-motion: no-preference) and (hover: hover) {
+  html:not([data-motion="reduced"]) .ys-account-tile:hover {
+    transform: translateY(-1px);
+  }
 }
