@@ -423,20 +423,17 @@ function toDatasetKey(dataset: string | undefined): DatasetKey {
  * 订阅浏览器预览模式下的会话写变更版本，并将新增/编辑/作废/确认合并到基础行列表。
  * 在真实 MyGo 环境下直接原样返回 baseRows（权威数据来自 SQLite）。
  */
+export function mergeSessionEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
+  const bucket = previewBuckets[toDatasetKey(dataset)];
+  if (!bucket.created.length && !Object.keys(bucket.overrides).length) return baseRows;
+  const merged = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
+  const ids = new Set(merged.map((row) => row.entry_id));
+  return [...bucket.created.filter((row) => !ids.has(row.entry_id)).map((row) => bucket.overrides[row.entry_id] ?? row), ...merged];
+}
+
 export function useMergedEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
-  const version = useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
-  void version;
-  const merged = !isPreview()
-    ? baseRows
-    : (() => {
-        const bucket = previewBuckets[toDatasetKey(dataset)];
-        const mergedBase = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
-        const existingIds = new Set(mergedBase.map((r) => r.entry_id));
-        const extraCreated = bucket.created
-          .filter((r) => !existingIds.has(r.entry_id))
-          .map((r) => bucket.overrides[r.entry_id] ?? r);
-        return [...extraCreated, ...mergedBase];
-      })();
+  useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
+  const merged = isPreview() ? mergeSessionEntryRows(baseRows, dataset) : baseRows;
   return useCategoryProjectedRows(merged, dataset);
 }
 

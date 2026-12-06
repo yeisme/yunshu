@@ -69,6 +69,7 @@ import type {
   EntityMemoUpsertRequest,
   EntriesPage,
   EntryRow,
+  LedgerPageQuery,
   EntrySettlement,
   EntrySettlementInput,
   EntrySettlementWriteRequest,
@@ -172,7 +173,11 @@ import { getManagedCategoryById } from "./categories";
 import { deriveDemoVenturePortfolioAnalytics } from "./ventures";
 import { previewShockEnvelope } from "./shock-preview";
 import { computeEffectiveRational, convertMinorBigInt, isValidFxCurrency } from "./fx";
-import { detectCsvTemplateLocal } from "./import-preview";
+import { detectCsvTemplateLocal, sessionImportedRows } from "./import-preview";
+import { applyCategoryProjections } from "./categories";
+import { mergeSessionEntryRows, resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
+import { previewAccountId } from "@/components/yunshu/account/account-service";
+import { filterPreviewLedger, previewEntriesPage, previewEntriesSummary } from "./preview-ledger-page";
 import { CONFLICT_ACK_STORAGE_KEY, parseConflictAcks } from "@/components/yunshu/sync/conflict-store";
 import visualSnapshots from "./go-visual-v28.json";
 import partialNoDataSnapshot from "./partial_no_data.json";
@@ -1828,6 +1833,17 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     return report;
   };
 
+  function ledgerView(q: LedgerPageQuery) {
+    const base = snap[dataset]["Ledger.Entries"] as EntriesPage;
+    const asOf = q.as_of || base.meta.as_of;
+    const combined = [...sessionImportedRows(dataset), ...previewCreatedEntries[dataset], ...base.rows];
+    const ids = new Set<string>();
+    const unique = combined.filter(row => { if (ids.has(row.entry_id)) return false; ids.add(row.entry_id); return true; });
+    const rows = applyCategoryProjections(mergeSessionEntryRows(unique, dataset), dataset);
+    const filtered = filterPreviewLedger(rows, q, asOf, name => previewAccountId(name, dataset) ?? resolveAccountIdFromName(name));
+    return { filtered, asOf, base };
+  }
+
   const handlers: PreviewHandlers = {
     "Budgets.ListBudgets": () => [...budgets[dataset]].sort((a, b) =>
       b.scope.localeCompare(a.scope) || a.category_id.localeCompare(b.category_id) || a.month.localeCompare(b.month)),
@@ -2684,6 +2700,18 @@ function createPreviewHandlers(params: URLSearchParams, snap: Snapshot, initialD
     },
     "Ledger.Today": () => snap[dataset]["Ledger.Today"],
     "LedgerEnvelope.Today": todayEnvelope,
+    "Ledger.QueryEntriesPage": ([query]) => {
+      const q = (query ?? {}) as LedgerPageQuery;
+      const { filtered, asOf } = ledgerView(q);
+      return previewEntriesPage(filtered, q, asOf);
+    },
+    "Ledger.EntriesSummary": ([query]) => {
+      const q = (query ?? {}) as LedgerPageQuery;
+      const { filtered, asOf, base } = ledgerView(q);
+      const screen = snap[dataset]["Ledger.Today"] as TodayScreen;
+      const loadedFrom = base.rows.length && base.rows.length <= 60 ? base.rows.map(r => r.business_date).sort()[0] ?? null : null;
+      return previewEntriesSummary(filtered, q, asOf, screen.data.source_coverage.sources, loadedFrom);
+    },
     "Ledger.Entries": () => {
       const base = snap[dataset]["Ledger.Entries"] as EntriesPage;
       if (previewCreatedEntries[dataset].length === 0) return base;

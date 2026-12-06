@@ -220,6 +220,10 @@ function nextPreviewResult(
   };
 }
 
+export function previewAccountId(name: string, dataset: string): string | undefined {
+  return previewBuckets[toDatasetKey(dataset)].items.find((account) => account.name === name)?.account_id;
+}
+
 export async function listAccounts(dataset: string | undefined): Promise<AccountSnapshot[]> {
   if (!isPreview()) {
     const res = await Accounts.listAccounts({ status: "all", limit: 200 });
