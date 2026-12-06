@@ -2,6 +2,11 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import { Briefcase, PieChart, ShieldAlert } from "lucide-react";
 import { Skeleton } from "@/components/ui/skeleton";
 import { SpatialSegmentedControl } from "@/components/yunshu/spatial";
+import {
+  CashflowCenterCard,
+  type CashflowMonthlyCenterData,
+} from "@/components/yunshu/budget/CashflowCenterCard";
+import { useWorkspace } from "@/lib/go";
 
 const CategoriesPage = lazy(() => import("@/pages/Categories"));
 const VenturesPage = lazy(() => import("@/pages/Ventures"));
@@ -18,13 +23,38 @@ function parsePlanningTabFromHash(): PlanningTab {
 
 /** 统一「规划与工具」旗舰页（#/planning）：现金流与预算分析 + 副业与事业 + 抗风险压力测试 */
 export default function PlanningHubPage() {
+  const { info, version } = useWorkspace();
   const [tab, setTab] = useState<PlanningTab>(parsePlanningTabFromHash);
+  const [cashflowData, setCashflowData] = useState<CashflowMonthlyCenterData | null>(null);
 
   useEffect(() => {
     const sync = () => setTab(parsePlanningTabFromHash());
     window.addEventListener("hashchange", sync);
     return () => window.removeEventListener("hashchange", sync);
   }, []);
+
+  useEffect(() => {
+    if (tab !== "cashflow") return;
+    let active = true;
+    void (async () => {
+      try {
+        const mod = (await import("@/mygo")) as unknown as {
+          Cashflow?: {
+            monthlyCenter?: (month: string) => Promise<CashflowMonthlyCenterData>;
+          };
+        };
+        if (typeof mod.Cashflow?.monthlyCenter !== "function") return;
+        const month = (info?.as_of || new Date().toISOString()).slice(0, 7);
+        const res = await mod.Cashflow.monthlyCenter(month);
+        if (active && res) setCashflowData(res);
+      } catch {
+        // 兼容 M1/演示模式未绑定 Cashflow 服务时静默降级
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [tab, info?.as_of, version]);
 
   const handleTab = (next: PlanningTab) => {
     setTab(next);
@@ -49,6 +79,8 @@ export default function PlanningHubPage() {
           ]}
         />
       </div>
+
+      {tab === "cashflow" && cashflowData && <CashflowCenterCard data={cashflowData} />}
 
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
         {tab === "cashflow" && <CategoriesPage />}

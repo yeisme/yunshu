@@ -61,6 +61,8 @@ import { notifyPersistedRulesChanged } from "@/components/yunshu/category/Persis
 import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
+import { NLPQuickEntryBar, type NLPQuickDraft } from "@/components/yunshu/entry/NLPQuickEntryBar";
+import { EntrySplitsTagsDrawer } from "@/components/yunshu/entry/EntrySplitsTagsDrawer";
 import {
   confirmEntries,
   deriveAccountOptions,
@@ -209,6 +211,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
   const isMobile = useIsMobile();
   const [importOpen, setImportOpen] = useState(false);
   const [reimbursementOpen, setReimbursementOpen] = useState(false);
+  const [splitsTarget, setSplitsTarget] = useState<EntryRow | null>(null);
   const [droppedCsv, setDroppedCsv] = useState<DroppedCsvPayload | null>(null);
   const [createOpen, setCreateOpen] = useState(false);
   const [createPrefill, setCreatePrefill] = useState<{
@@ -948,6 +951,22 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           />
         </Suspense>
       )}
+      {splitsTarget && (
+        <EntrySplitsTagsDrawer
+          open
+          entryId={splitsTarget.entry_id}
+          entryTitle={splitsTarget.merchant_name ?? splitsTarget.category_name}
+          totalAmountMinor={splitsTarget.amount_minor}
+          currency={splitsTarget.currency}
+          direction={splitsTarget.direction}
+          onClose={() => setSplitsTarget(null)}
+          onSuccess={(msg) => {
+            setSplitsTarget(null);
+            reloadLedger();
+            announceResult({ tone: "success", text: msg });
+          }}
+        />
+      )}
     </>);
 
   if (summary.total === 0) {
@@ -979,6 +998,22 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         />
       </div>
       {dialogs}
+      {splitsTarget && (
+        <EntrySplitsTagsDrawer
+          open
+          entryId={splitsTarget.entry_id}
+          entryTitle={splitsTarget.merchant_name ?? splitsTarget.category_name}
+          totalAmountMinor={splitsTarget.amount_minor}
+          currency={splitsTarget.currency}
+          direction={splitsTarget.direction}
+          onClose={() => setSplitsTarget(null)}
+          onSuccess={(msg) => {
+            setSplitsTarget(null);
+            reloadLedger();
+            announceResult({ tone: "success", text: msg });
+          }}
+        />
+      )}
     </>);
   }
 
@@ -1106,6 +1141,51 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
             </Button>
           </>
         }
+      />
+
+      <NLPQuickEntryBar
+        todayISO={(info?.as_of || new Date().toISOString()).slice(0, 10)}
+        onCommitDraft={async (draft: NLPQuickDraft) => {
+          if (draft.amount_minor == null) return;
+          const matchedAcct =
+            (draft.account_hint &&
+              allAccounts.find(
+                (a) =>
+                  a.name.includes(draft.account_hint!) ||
+                  (a.institution && a.institution.includes(draft.account_hint!)),
+              )) ||
+            allAccounts[0];
+          const tagSuffix =
+            draft.tag_names.length > 0 ? ` ${draft.tag_names.map((t) => `#${t}`).join(" ")}` : "";
+          const aaSuffix =
+            draft.aa_people != null && draft.my_share_minor != null
+              ? ` [${draft.aa_people}人AA · 本人${money(draft.my_share_minor, draft.currency)}]`
+              : "";
+          try {
+            const res = await Ledger.createEntry({
+              idempotency_key: generateIdempotencyKey("create"),
+              occurred_at: `${draft.business_date}T12:00:00+08:00`,
+              amount_minor: draft.amount_minor,
+              currency: draft.currency,
+              direction: draft.direction,
+              account_id: matchedAcct?.account_id ?? "acct_default",
+              merchant_name: draft.merchant_name,
+              note: `${draft.raw_text}${aaSuffix}${tagSuffix}`.trim(),
+            });
+            reloadLedger();
+            announceResult({
+              tone: "success",
+              text: `一句话快记已入账：${draft.merchant_name} ${money(draft.amount_minor, draft.currency)}${aaSuffix}`,
+              detail: `流水号 ${res.entry_id}${tagSuffix ? ` · 标签${tagSuffix}` : ""}`,
+            });
+          } catch (err) {
+            const parsed = parseEntryApiError(err);
+            announceResult({
+              tone: "error",
+              text: `一句话快记失败：${parsed.message}`,
+            });
+          }
+        }}
       />
 
       {/* 写操作结果行内反馈条（遵循 LAYOUT-SYSTEM-V1 §7.6，不用浮动 toast） */}

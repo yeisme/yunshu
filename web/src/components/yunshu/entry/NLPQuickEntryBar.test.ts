@@ -34,7 +34,7 @@ describe("parseQuickEntryLocal (0ms Chinese NLP quick-entry parser)", () => {
     expect(inc.account_hint).toBe("招商银行");
 
     const noAmt = parseQuickEntryLocal("星巴克咖啡", "2026-12-06");
-    expect(noAmt.amount_minor).toBeNull();
+    expect(noAmt.amount_minor).toBe(null);
     expect(noAmt.category_hint).toBe("餐饮");
   });
 });

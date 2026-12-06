@@ -38,6 +38,7 @@ import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import { AgentAccessSection } from "@/components/yunshu/settings/AgentAccessSection";
+import { AIProviderSection } from "@/components/yunshu/settings/AIProviderSection";
 import {
   AppearanceSection,
   PolicySection,
@@ -898,6 +899,11 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
           </p>
 
           <div className="divide-y divide-border border-t border-border">
+            {/* 高级 · 0A：可选 AI 解析增强配置（默认关闭，零静默联网） */}
+            <div className="py-3">
+              <AIProviderSection />
+            </div>
+
             {/* 高级 · 0：Agent 授权与密钥安全控制台 */}
             <div id="settings-agent-auth-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
               <AgentAccessSection onAnnounce={setLiveAnnouncement} />

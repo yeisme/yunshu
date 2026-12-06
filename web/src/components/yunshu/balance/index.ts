@@ -18,6 +18,10 @@ export {
   type AccountReconcileDialogProps,
 } from "./AccountReconcileDialog";
 export {
+  SpatialAccountsGrid,
+  type SpatialAccountBalanceItem,
+} from "./SpatialAccountsGrid";
+export {
   ASSET_CLASS_LABEL,
   ASSET_CLASS_OPTIONS,
   ASSET_TYPE_OPTIONS,

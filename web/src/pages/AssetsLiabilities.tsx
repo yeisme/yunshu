@@ -53,17 +53,22 @@ import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
 import {
   ASSET_CLASS_LABEL,
+  AccountReconcileDialog,
   AssetFormDialog,
   InteractiveCardWallet,
   WalletAmount,
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
   LiabilityFormDialog,
+  SpatialAccountsGrid,
+  TransferDialog,
   UNIFIED_STARTER_PRESETS,
   UnifiedAccountWizard,
   VALUATION_SOURCE_LABEL,
   deriveWealthBridgeFallback,
   isRealBalanceDataset,
+  type SpatialAccountBalanceItem,
+  type TransferKind,
   type UnifiedAccountKind,
 } from "@/components/yunshu/balance";
 import { SpatialEmptyState } from "@/components/yunshu/spatial";
@@ -254,7 +259,39 @@ export default function AssetsLiabilitiesPage() {
   const [assetDialog, setAssetDialog] = useState<{ mode: "create" | "edit"; asset?: AssetValuation | null } | null>(null);
   const [liabilityDialog, setLiabilityDialog] = useState<{ mode: "create" | "edit"; liability?: Liability | null } | null>(null);
   const [wizardState, setWizardState] = useState<{ open: boolean; kind?: UnifiedAccountKind; presetId?: string | null }>({ open: false });
+  const [transferState, setTransferState] = useState<{
+    open: boolean;
+    fromAccountId?: string;
+    toAccountId?: string;
+    amountMinor?: number | null;
+    kind?: TransferKind;
+  }>({ open: false });
+  const [reconcileTarget, setReconcileTarget] = useState<SpatialAccountBalanceItem | null>(null);
+  const [liveAccountBalances, setLiveAccountBalances] = useState<SpatialAccountBalanceItem[] | null>(null);
   const [feedback, setFeedback] = useState("");
+
+  useEffect(() => {
+    let active = true;
+    void (async () => {
+      try {
+        const mod = (await import("@/mygo")) as unknown as {
+          Accounts?: {
+            listAccountBalances?: (asOf: string) => Promise<{ items?: SpatialAccountBalanceItem[] }>;
+          };
+        };
+        if (typeof mod.Accounts?.listAccountBalances !== "function") return;
+        const res = await mod.Accounts.listAccountBalances(sheet.data?.meta.as_of.slice(0, 10) ?? "");
+        if (active && Array.isArray(res?.items) && res.items.length > 0) {
+          setLiveAccountBalances(res.items);
+        }
+      } catch {
+        // 兼容 M1 / 预览模式降级
+      }
+    })();
+    return () => {
+      active = false;
+    };
+  }, [dataset, version, sheet.data?.meta.as_of]);
 
   useEffect(() => {
     const onOpenCreate = () => {
@@ -726,13 +763,68 @@ export default function AssetsLiabilitiesPage() {
       )}
 
       <section id="balance-wallet" data-testid="balance-wallet" aria-labelledby="balance-wallet-title" className="grid min-w-0 gap-4">
-        <header>
-          <h2 id="balance-wallet-title" className="text-base font-semibold">账户卡包</h2>
-          <p className="text-xs text-muted-foreground">余额来自关联资产的最新估值；未关联显示「—」。</p>
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 id="balance-wallet-title" className="text-base font-semibold">账户与实时余额</h2>
+            <p className="text-xs text-muted-foreground">日常资金账户、信用卡与投资账户合一管理，支持成对转账、一键还款与余额校准。</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="accounts-open-transfer-btn"
+              onClick={() => setTransferState({ open: true, kind: "transfer" })}
+            >
+              <ArrowRightLeft className="size-3.5" aria-hidden="true" />
+              转账 / 还款
+            </Button>
+          </div>
         </header>
         {accounts.error ? <LoadError error={accounts.error} onRetry={accounts.reload} layout="compact" />
-          : accounts.loading ? <Skeleton className="h-44 max-w-lg" aria-label="正在读取账户" />
-          : <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />}
+          : accounts.loading ? <Skeleton className="h-44 w-full rounded-2xl" aria-label="正在读取账户" />
+          : (
+            <>
+              <SpatialAccountsGrid
+                items={
+                  liveAccountBalances ??
+                  wallet.map((w) => ({
+                    account_id: w.account.account_id,
+                    name: w.account.name,
+                    account_type: w.account.account_type,
+                    institution: w.account.institution,
+                    currency: w.account.currency,
+                    last4: w.account.last4,
+                    card_network: w.account.card_network,
+                    status: w.account.status,
+                    computed_balance_minor: w.balanceMinor,
+                    billed_minor: w.statements[0]?.billed_minor ?? null,
+                    unbilled_minor: w.statements[0]?.unbilled_minor ?? null,
+                  }))
+                }
+                onTransferFrom={(acct) =>
+                  setTransferState({
+                    open: true,
+                    kind: "transfer",
+                    fromAccountId: acct.account_id,
+                  })
+                }
+                onRepayCard={(card) =>
+                  setTransferState({
+                    open: true,
+                    kind: "credit_card_repayment",
+                    toAccountId: card.account_id,
+                    amountMinor: card.billed_minor ?? (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+                  })
+                }
+                onReconcile={(acct) => setReconcileTarget(acct)}
+                onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+              />
+              {false && (
+                <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />
+              )}
+            </>
+          )}
       </section>
 
       <div id="balance-holdings" className="grid scroll-mt-28 gap-4 xl:grid-cols-2 max-md:scroll-mt-24">
@@ -1029,6 +1121,37 @@ export default function AssetsLiabilitiesPage() {
         onClose={() => setWizardState({ open: false })}
         onSuccess={handleWriteSuccess}
       />
+
+      <TransferDialog
+        open={transferState.open}
+        initialFromAccountId={transferState.fromAccountId}
+        initialToAccountId={transferState.toAccountId}
+        initialAmountMinor={transferState.amountMinor}
+        initialKind={transferState.kind}
+        asOfDate={asOfDate}
+        onClose={() => setTransferState({ open: false })}
+        onSuccess={(msg) => {
+          handleWriteSuccess(msg);
+          accounts.reload();
+        }}
+      />
+
+      {reconcileTarget && (
+        <AccountReconcileDialog
+          open
+          accountId={reconcileTarget.account_id}
+          accountName={reconcileTarget.name}
+          currency={reconcileTarget.currency || "CNY"}
+          currentComputedMinor={reconcileTarget.computed_balance_minor}
+          asOfDate={asOfDate}
+          onClose={() => setReconcileTarget(null)}
+          onSuccess={(msg) => {
+            setReconcileTarget(null);
+            handleWriteSuccess(msg);
+            accounts.reload();
+          }}
+        />
+      )}
 
       <AssetFormDialog
         mode={assetDialog?.mode ?? "create"}

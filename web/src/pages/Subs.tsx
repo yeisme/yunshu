@@ -87,6 +87,7 @@ import {
   SubscriptionFormDialog,
   useSubscriptionSnapshots,
 } from "@/components/yunshu/subscription";
+import { SubscriptionBookDialog } from "@/components/yunshu/subscription/SubscriptionBookDialog";
 import { extractDateOnly } from "@/components/yunshu/shared/form-utils";
 import { EVENT_OPEN_CREATE_SUB } from "@/components/yunshu/FloatingQuickDock";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
@@ -440,6 +441,7 @@ function SubDetail({
   asOf,
   chargeLabel,
   onEdit,
+  onBook,
   onCustomizeIcon,
   onPause,
   onCancel,
@@ -448,6 +450,7 @@ function SubDetail({
   asOf: string;
   chargeLabel: string;
   onEdit: () => void;
+  onBook: () => void;
   onCustomizeIcon: () => void;
   onPause: () => void;
   onCancel: () => void;
@@ -475,7 +478,11 @@ function SubDetail({
             </div>
           </div>
           {!isEnded && (
-            <div className="flex shrink-0 items-center gap-1 max-md:w-full max-md:gap-2">
+            <div className="flex shrink-0 flex-wrap items-center gap-1 max-md:w-full max-md:gap-2">
+              <Button type="button" size="xs" variant="default" className="max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onBook} data-testid={`sub-book-btn-${s.subscription_id}`}>
+                <CircleCheck className="size-3" aria-hidden="true" />
+                记为已扣
+              </Button>
               <Button type="button" size="xs" variant="outline" className="max-md:h-9 max-md:flex-1 max-md:text-sm" onClick={onCustomizeIcon}>
                 <ImagePlus className="size-3" aria-hidden="true" />
                 图标
@@ -557,6 +564,7 @@ export default function SubsPage() {
   const [editingSub, setEditingSub] = useState<SubscriptionSnapshot | null>(null);
   const pendingMerchant = useRef<string | null>(null);
   const [actionDialog, setActionDialog] = useState<{ action: "pause" | "cancel"; sub: SubscriptionSnapshot } | null>(null);
+  const [bookTarget, setBookTarget] = useState<Subscription | null>(null);
   const [iconTarget, setIconTarget] = useState<Subscription | null>(null);
   const [iconDraft, setIconDraft] = useState<AppearanceDraft>({ icon_mode: "auto", icon_value: "", card_style: "auto" });
   const [iconSaving, setIconSaving] = useState(false);
@@ -1320,6 +1328,7 @@ export default function SubsPage() {
             asOf={asOf}
             chargeLabel={chargeLabel}
             onEdit={() => openEdit(sel)}
+            onBook={() => setBookTarget(sel)}
             onCustomizeIcon={() => openCustomizeIcon(sel)}
             onPause={() => openAction(sel, "pause")}
             onCancel={() => openAction(sel, "cancel")}
@@ -1652,6 +1661,24 @@ export default function SubsPage() {
         }}
         onRefreshRequested={handleRefreshAll}
       />
+
+      {bookTarget && (
+        <SubscriptionBookDialog
+          open
+          subscriptionId={bookTarget.subscription_id}
+          subscriptionName={bookTarget.merchant_name}
+          defaultPriceMinor={bookTarget.next_amount_minor ?? bookTarget.monthly_minor ?? null}
+          currency={bookTarget.currency || "CNY"}
+          defaultAccountId={snapshotById.get(bookTarget.subscription_id)?.account_id ?? ""}
+          asOfDate={asOf}
+          onClose={() => setBookTarget(null)}
+          onSuccess={(msg) => {
+            setBookTarget(null);
+            setLiveMsg(msg);
+            handleRefreshAll();
+          }}
+        />
+      )}
 
       <Dialog open={iconTarget != null} onOpenChange={(open) => !open && !iconSaving && setIconTarget(null)}>
         <DialogContent size="md" data-testid="sub-icon-dialog">
