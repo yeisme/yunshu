@@ -27,7 +27,6 @@ import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { EVENT_OPEN_SYNC_PROXY, FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
-import { ShortcutHelpDialog } from "@/components/yunshu/ShortcutHelpDialog";
 import { SyncProxyStatusIndicator } from "@/components/yunshu/SyncProxyStatusIndicator";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
@@ -64,11 +63,13 @@ import {
 import { useWorkspace } from "@/lib/go";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
+import { SearchTriggerButton } from "@/components/yunshu/search/SearchTriggerButton";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
 import { useSyncConflicts } from "@/components/yunshu/sync/conflict-context";
 
 // 审阅抽屉按需加载：首次打开才拉这块（字段标签表、三方对比视图），常驻主包的只有未读计数
+const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
+const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 const ConflictReviewSheet = lazy(() => import("@/components/yunshu/sync/ConflictReviewSheet"));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
@@ -407,7 +408,7 @@ function AppearanceMenu({
                     placeholder="#RRGGBB"
                     aria-label="自定义强调色 HEX 色值"
                     data-testid="appearance-custom-hex-input"
-                    className="num h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring"
+                    className="num h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   <button
                     type="button"
@@ -658,9 +659,11 @@ export default function App() {
     return () => animation.cancel();
   }, [route]);
 
-  const { info, setDataset } = useWorkspace();
+  const { info, scopeKey, setDataset } = useWorkspace();
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMounted, setSearchMounted] = useState(false);
+  if (searchOpen && !searchMounted) setSearchMounted(true);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -854,6 +857,12 @@ export default function App() {
 
       if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
         const lower = e.key.toLowerCase();
+        if (lower === "k") {
+          e.preventDefault();
+          clearChord();
+          setSearchOpen(open => !open);
+          return;
+        }
         if (e.key >= "1" && e.key <= "9" && !editable) {
           const item = NAV[Number(e.key) - 1];
           if (item) {
@@ -1092,8 +1101,8 @@ export default function App() {
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
           {!info && route !== "settings" && <Skeleton className="h-96 w-full" />}
           {info && route !== "settings" && (
-            <AppErrorBoundary key={`eb:${info.dataset}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("today")}>
-              <Suspense key={info.dataset} fallback={<Skeleton className="h-96 w-full" />}>
+            <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("today")}>
+              <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full" />}>
                 {route === "today" && <TodayPage />}
                 {route === "ledger" && (
                   <LedgerPage
@@ -1187,20 +1196,12 @@ export default function App() {
           />
         </div>
       </MobileMoreDrawer>
-      <GlobalSearchPalette
-        key={info?.dataset}
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        onNavigate={(path) => {
-          location.hash = path;
-        }}
-      />
-      <ShortcutHelpDialog
-        open={shortcutHelpOpen}
-        onOpenChange={setShortcutHelpOpen}
-        currentRoute={route}
-        pendingChord={pendingChord}
-      />
+      <Suspense fallback={null}>
+        {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
+          onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
+        {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
+          currentRoute={route} pendingChord={pendingChord} />}
+      </Suspense>
       {pendingChord && (
         <div
           role="status"

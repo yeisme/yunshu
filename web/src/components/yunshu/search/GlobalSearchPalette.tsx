@@ -37,7 +37,6 @@ import {
   type Goal,
   type GoalSnapshot,
   type Liability,
-  type QuickCaptureDraft,
 } from "@/mygo";
 import {
   ASSET_CLASS_LABEL,
@@ -55,7 +54,7 @@ import {
 } from "@/lib/goal-vision-presets";
 import { goalStatusLabel } from "@/components/yunshu/goal";
 import { money } from "@/lib/format";
-import { searchEntityMemos } from "@/components/yunshu/evidence";
+import { listEntityEvidence, readEntityEvidenceDataURL, searchEntityMemos } from "@/components/yunshu/evidence";
 import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
@@ -69,10 +68,12 @@ import {
 } from "@/components/ui/command";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { listSubscriptions } from "@/components/yunshu/subscription/subscription-service";
 import { accountTypeLabel, useAccounts } from "@/components/yunshu/account";
 import { createEntry, EntryDetailDrawer } from "@/components/yunshu/entry";
 import { useCategories } from "@/lib/categories";
 import { looksLikeQuickCapture, toCreateEntryRequest } from "@/lib/quick-capture";
+import { EMPTY_LEDGER_ROWS, useLedgerRead } from "@/lib/ledger-page";
 import { useWorkspace } from "@/lib/go";
 import { useTheme } from "@/lib/theme";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -97,8 +98,10 @@ import {
   buildLiabilitySearchItems,
   buildPageSearchItems,
   buildSubscriptionSearchItems,
+  buildSavedSubscriptionSearchItems,
   buildVentureSearchItems,
   clearRecentVisits,
+  ledgerSearchPlan,
   parseSearchPredicates,
   readRecentVisits,
   recordRecentVisit,
@@ -380,7 +383,11 @@ function SearchPreviewPanel({
   dataset: string;
   thumbCache: Map<string, string>;
 }) {
-  const thumbLinkId = item?.firstThumbLinkId ?? null;
+  const entryId = item?.entry?.entry_id;
+  const evidence = useLedgerRead(entryId && item?.attachmentCount ? JSON.stringify([dataset, entryId]) : null,
+    () => listEntityEvidence("entry", entryId!, dataset));
+  const thumbLinkId = item?.firstThumbLinkId ?? evidence.data?.find(file => file.has_thumb)?.link_id ??
+    evidence.data?.find(file => file.mime_type.startsWith("image/"))?.link_id ?? null;
   const [thumbUrl, setThumbUrl] = useState<string | null>(() =>
     thumbLinkId ? thumbCache.get(`${dataset}:${thumbLinkId}`) ?? null : null,
   );
@@ -404,7 +411,7 @@ function SearchPreviewPanel({
     }
     let cancelled = false;
     setThumbUrl(null);
-    Attachments.readDataURL(thumbLinkId, true)
+    readEntityEvidenceDataURL(thumbLinkId, true, dataset)
       .then((res) => {
         if (cancelled || !res?.data_url) return;
         thumbCache.set(cacheKey, res.data_url);
@@ -618,9 +625,10 @@ const DEBOUNCE_MS = 150;
  * - 桌面端右侧实时微预览面板（md+）
  */
 export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSearchPaletteProps) {
-  const { info, version, setDataset } = useWorkspace();
+  const { info, profileId, scopeKey, version, setDataset } = useWorkspace();
   const { cycleTheme } = useTheme();
   const dataset = info?.dataset ?? "demo";
+  const recentKey = profileId === "default" ? dataset : JSON.stringify([profileId ?? scopeKey, dataset]);
   const isDemo = dataset === "demo";
   const demoVentures = useVentures();
   const { items: accounts } = useAccounts(dataset, version);
@@ -632,68 +640,51 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   const isMobile = useIsMobile();
   const [debouncedQuery, setDebouncedQuery] = useState("");
   const [loadingData, setLoadingData] = useState(false);
-  const [entries, setEntries] = useState<EntryRow[]>([]);
+  const [catalogRows, setCatalogRows] = useState<EntryRow[]>([]);
+  const [subscriptionItems, setSubscriptionItems] = useState<SearchItem[]>([]);
+  const [queryGeneration, bumpQuery] = useState(0);
+  function changeInput(value: string) {
+    setInputValue(value);
+    bumpQuery(n => n + 1);
+  }
+  const ready = open && inputValue === debouncedQuery;
+  const plan = useMemo(() => ledgerSearchPlan(debouncedQuery, scope), [debouncedQuery, scope]);
+  const requestKey = JSON.stringify([scopeKey, scope, debouncedQuery, queryGeneration]);
+  const [more, setMore] = useState<{ key: string; cursor: string; asOf: string; matches: SearchItem[]; count: number; scanned: number } | null>(null);
+  const previous = more?.key === requestKey ? more : null;
+  const result = useLedgerRead(ready && plan ? JSON.stringify([requestKey, previous?.cursor]) : null, () =>
+    Ledger.queryEntriesPage({ ...plan!.query, cursor: previous?.cursor, as_of: previous?.asOf }));
+  const page = ready ? result.data : undefined;
+  const entries = page?.rows ?? EMPTY_LEDGER_ROWS;
   const [assets, setAssets] = useState<AssetValuation[]>([]);
   const [liabilities, setLiabilities] = useState<Liability[]>([]);
   const [attachmentSummaries, setAttachmentSummaries] = useState<{
-    entry: Record<string, EntityAttachmentSummary>;
     goal: Record<string, EntityAttachmentSummary>;
     asset: Record<string, EntityAttachmentSummary>;
     liability: Record<string, EntityAttachmentSummary>;
-  }>({ entry: {}, goal: {}, asset: {}, liability: {} });
+  }>({ goal: {}, asset: {}, liability: {} });
   const [goals, setGoals] = useState<Goal[]>([]);
   const [realGoals, setRealGoals] = useState<GoalSnapshot[]>([]);
   const [realVentures, setRealVentures] = useState<VenturePnl[]>([]);
   const [asOf, setAsOf] = useState("2026-11-30");
-  const [earliest, setEarliest] = useState<string | null>(null);
-  const [recentVisits, setRecentVisits] = useState<RecentVisitItem[]>(() => readRecentVisits(dataset));
+  const [recentRows, setRecentRows] = useState<EntryRow[]>([]);
+  const [recentVisits, setRecentVisits] = useState<RecentVisitItem[]>(() => readRecentVisits(recentKey));
   const [selectedEntry, setSelectedEntry] = useState<EntryRow | null>(null);
-  const [quickDraft, setQuickDraft] = useState<QuickCaptureDraft | null>(null);
   const [quickSaving, setQuickSaving] = useState(false);
   const [quickFeedback, setQuickFeedback] = useState<string | null>(null);
-  const [memoMatches, setMemoMatches] = useState<EntityMemo[]>([]);
   const thumbCacheRef = useRef<Map<string, string>>(new Map());
 
-  useEffect(() => {
-    const raw = debouncedQuery.trim();
-    const memoQuery = raw.startsWith("#") ? raw.slice(1).trim() : raw;
-    if (!open || !memoQuery || raw.startsWith(">")) {
-      setMemoMatches([]);
-      return;
-    }
-    let cancelled = false;
-    searchEntityMemos(memoQuery, dataset)
-      .then((res) => {
-        if (!cancelled) setMemoMatches(res.slice(0, 8));
-      })
-      .catch(() => {
-        if (!cancelled) setMemoMatches([]);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, debouncedQuery, dataset]);
-
-  useEffect(() => {
-    const q = debouncedQuery.trim();
-    if (!open || !looksLikeQuickCapture(q)) {
-      setQuickDraft(null);
-      return;
-    }
-    let cancelled = false;
-    Importer.parseQuickCapture(q, info?.as_of ?? new Date().toISOString())
-      .then((res) => {
-        if (!cancelled) {
-          setQuickDraft(res.amount_minor > 0 ? res : null);
-        }
-      })
-      .catch(() => {
-        if (!cancelled) setQuickDraft(null);
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [open, debouncedQuery, info?.as_of]);
+  const raw = debouncedQuery.trim();
+  const memoQuery = raw.startsWith("#") ? raw.slice(1).trim() : raw;
+  const memos = useLedgerRead(ready && memoQuery && !raw.startsWith(">") ? requestKey : null,
+    async () => (await searchEntityMemos(memoQuery, dataset)).slice(0, 8));
+  const memoMatches = memos.data;
+  const memoEntryIds = (memoMatches ?? []).filter(m => m.entity_type === "entry" || m.entity_type === "ledger_entry").map(m => m.entity_id);
+  const memoRows = useLedgerRead(memoEntryIds.length ? JSON.stringify([requestKey, memoEntryIds]) : null,
+    () => Ledger.queryEntriesPage({ entry_ids: memoEntryIds, page_size: 8 }));
+  const draft = useLedgerRead(ready && looksLikeQuickCapture(raw) ? requestKey : null,
+    () => Importer.parseQuickCapture(raw, info?.as_of ?? new Date().toISOString()));
+  const quickDraft = draft.data && draft.data.amount_minor > 0 ? draft.data : null;
 
   const openerRef = useRef<HTMLElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -711,27 +702,16 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   );
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey && e.key.toLowerCase() === "k") {
-        e.preventDefault();
-        handleOpenChange(!open);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [open, handleOpenChange]);
-
-  useEffect(() => {
     if (open && !wasOpenRef.current) {
       openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
       openingDetailRef.current = false;
-      setRecentVisits(readRecentVisits(dataset));
+      setRecentVisits(readRecentVisits(recentKey));
     }
     wasOpenRef.current = open;
   }, [open, dataset]);
 
   useEffect(() => {
-    setRecentVisits(readRecentVisits(dataset));
+    setRecentVisits(readRecentVisits(recentKey));
     loadedVersionRef.current = null;
   }, [dataset, version]);
 
@@ -746,7 +726,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
 
   useEffect(() => {
     if (!open) {
-      setInputValue("");
+      changeInput("");
       setDebouncedQuery("");
       setScope("all");
       setActiveValue("");
@@ -761,21 +741,25 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     let alive = true;
     setLoadingData(true);
 
+    const recentIds = readRecentVisits(recentKey).flatMap(item => {
+      const match = /^(?:entry:|memo:(?:ledger_entry|entry):)(.+)$/.exec(item.id);
+      return match ? [match[1]!] : [];
+    });
     const loadAll = async () => {
       const [
         entriesRes,
-        todayRes,
+        recentPage,
         balanceRes,
         goalsRes,
         realGoalsRes,
         realVentureRes,
-        entrySummaries,
+        subscriptions,
         goalSummaries,
         assetSummaries,
         liabilitySummaries,
       ] = await Promise.all([
-        Ledger.entries("", "", "all", 0).catch(() => null),
-        Ledger.today().catch(() => null),
+        Ledger.queryEntriesPage({ page_size: 100 }).catch(() => null),
+        recentIds.length ? Ledger.queryEntriesPage({ entry_ids: recentIds, page_size: 5 }).catch(() => null) : Promise.resolve(null),
         BalanceSheet.snapshot().catch(() => null),
         dataset === "real" ? Promise.resolve(null) : Planner.goals().catch(() => null),
         dataset === "real" ? Goals.listGoals({ status: "all", limit: 200 }).catch(() => null) : Promise.resolve(null),
@@ -785,7 +769,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               VenturesApi.venturePnLAll("2000-01-01", info?.as_of.slice(0, 10) ?? "2026-11-30").catch(() => null),
             ])
           : Promise.resolve(null),
-        dataset === "real" ? Attachments.listEntitySummaries("entry").catch(() => ({})) : Promise.resolve({}),
+        listSubscriptions(dataset).catch(() => []),
         dataset === "real" ? Attachments.listEntitySummaries("goal").catch(() => ({})) : Promise.resolve({}),
         dataset === "real" ? Attachments.listEntitySummaries("asset").catch(() => ({})) : Promise.resolve({}),
         dataset === "real" ? Attachments.listEntitySummaries("liability").catch(() => ({})) : Promise.resolve({}),
@@ -793,28 +777,18 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       if (!alive) return;
 
       const nextEntries = entriesRes?.rows ?? [];
-      const nextAsOf =
-        entriesRes?.meta.as_of.slice(0, 10) ??
-        todayRes?.meta.as_of.slice(0, 10) ??
-        info?.as_of.slice(0, 10) ??
-        "2026-11-30";
-      const nextEarliest =
-        todayRes?.data.source_coverage.sources
-          .map((s) => s.coverage_start)
-          .filter((d): d is string => Boolean(d))
-          .sort()[0] ?? null;
-
-      setEntries(nextEntries);
+      const nextAsOf = (entriesRes?.as_of ?? info?.as_of ?? "2026-11-30").slice(0, 10);
+      setCatalogRows(nextEntries);
+      setSubscriptionItems(buildSavedSubscriptionSearchItems(subscriptions));
+      setRecentRows(recentPage?.rows ?? []);
       setAssets(balanceRes?.assets ?? []);
       setLiabilities(balanceRes?.liabilities ?? []);
       setAttachmentSummaries({
-        entry: entrySummaries,
         goal: goalSummaries,
         asset: assetSummaries,
         liability: liabilitySummaries,
       });
       setAsOf(nextAsOf);
-      setEarliest(nextEarliest);
       setGoals(goalsRes?.goals ?? []);
       setRealGoals(realGoalsRes?.items ?? []);
 
@@ -885,14 +859,13 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     const assetItems = buildAssetSearchItems(assets, attachmentSummaries.asset);
     const liabilityItems = buildLiabilitySearchItems(liabilities, attachmentSummaries.liability);
     const pageItems = buildPageSearchItems();
-    const entryItems = buildEntrySearchItems(entries, attachmentSummaries.entry);
+    const entryItems = [...(previous?.matches ?? []), ...buildEntrySearchItems(entries)];
     const ventureItems = buildVentureSearchItems(
       isDemo ? deriveAllVenturesOverview(demoVentures.ventures, demoVentures.links).items : realVentures,
     );
-    const derivedSubs = entries.length > 0
-      ? deriveSubscriptions(entries, { asOf, earliest, profiles: isDemo ? DEMO_PROFILES : [] }).subs
-      : [];
-    const subItems = buildSubscriptionSearchItems(derivedSubs);
+    const derivedSubs = deriveSubscriptions(catalogRows, { asOf, earliest: null, profiles: isDemo ? DEMO_PROFILES : [] }).subs;
+    const subItems = new Map(buildSubscriptionSearchItems(derivedSubs).map(item => [item.id, item]));
+    for (const item of subscriptionItems) subItems.set(item.id, item);
     const goalItems = isDemo
       ? buildGoalSearchItems(goals, attachmentSummaries.goal)
       : buildRealGoalSearchItems(realGoals, attachmentSummaries.goal);
@@ -906,23 +879,23 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ...pageItems,
       ...ventureItems,
       ...goalItems,
-      ...subItems,
+      ...subItems.values(),
       ...entryItems,
     ];
-  }, [accounts, managedCategories, assets, liabilities, attachmentSummaries, entries, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, earliest, goals, realGoals]);
+  }, [accounts, managedCategories, assets, liabilities, attachmentSummaries, entries, previous, isDemo, demoVentures.ventures, demoVentures.links, realVentures, asOf, catalogRows, subscriptionItems, goals, realGoals]);
 
-  const itemById = useMemo(() => new Map(allItems.map((it) => [it.id, it])), [allItems]);
+  const itemById = useMemo(() => new Map([...buildEntrySearchItems(recentRows), ...allItems].map(it => [it.id, it])), [allItems, recentRows]);
   const pageItems = useMemo(() => allItems.filter((it) => it.kind === "page"), [allItems]);
 
   const isDebouncing = open && inputValue !== debouncedQuery;
-  const isLoading = isDebouncing || (loadingData && entries.length === 0);
+  const isLoading = isDebouncing || result.loading || (!!debouncedQuery && (loadingData || memos.loading || memoRows.loading || draft.loading));
   const hasQuery = debouncedQuery.trim().length > 0;
   const queryPred = useMemo(() => parseSearchPredicates(debouncedQuery), [debouncedQuery]);
   const effectiveScope: SearchScope = queryPred.scopePrefix ?? scope;
   const showFilteredView = hasQuery || scope !== "all";
 
   const memoEntries = useMemo(() => {
-    const entryMap = new Map(entries.map((e) => [e.entry_id, e]));
+    const entryMap = new Map([...(memoRows.data?.rows ?? []), ...entries].map(e => [e.entry_id, e]));
     const accountMap = new Map(accounts.map((a) => [a.account_id, a]));
     const assetMap = new Map(assets.map((a) => [a.asset_id, a]));
     const liabilityMap = new Map(liabilities.map((l) => [l.liability_id, l]));
@@ -931,7 +904,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         ? goals.map((g) => [g.goal_id, g.name])
         : realGoals.map((g) => [g.goal_id, g.name]),
     );
-    return memoMatches.map((memo) => {
+    return (memoMatches ?? []).map((memo) => {
       const linkedEntry =
         memo.entity_type === "entry" || memo.entity_type === "ledger_entry"
           ? entryMap.get(memo.entity_id)
@@ -943,7 +916,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       const meta = memoEntityRoute(memo);
       const summary =
         memo.entity_type === "entry" || memo.entity_type === "ledger_entry"
-          ? attachmentSummaries.entry[memo.entity_id]
+          ? undefined
           : memo.entity_type === "goal"
             ? attachmentSummaries.goal[memo.entity_id]
             : memo.entity_type === "asset"
@@ -1000,7 +973,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       };
       return { item, memo };
     });
-  }, [memoMatches, entries, accounts, assets, liabilities, attachmentSummaries, isDemo, goals, realGoals]);
+  }, [memoMatches, memoRows.data, entries, accounts, assets, liabilities, attachmentSummaries, isDemo, goals, realGoals]);
 
   const memoByItemId = useMemo(
     () => new Map(memoEntries.map((m) => [m.item.id, m.memo])),
@@ -1012,8 +985,9 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   );
 
   const groupedResults = useMemo(
-    () => (showFilteredView ? searchGroupedItems(allItems, debouncedQuery, { scope }) : []),
-    [allItems, debouncedQuery, scope, showFilteredView],
+    () => showFilteredView && !isDebouncing ? searchGroupedItems(allItems, debouncedQuery, { scope }).map(group =>
+      group.kind === "entry" ? { ...group, totalMatches: plan?.exactTotal && page ? page.total : group.totalMatches + (previous ? previous.count - previous.matches.length : 0) } : group) : [],
+    [allItems, debouncedQuery, scope, showFilteredView, isDebouncing, plan, page, previous],
   );
 
   const totalFound = useMemo(
@@ -1106,7 +1080,8 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         handleRunAction(item.commandId);
         return;
       }
-      setRecentVisits(recordRecentVisit(item, dataset));
+      setRecentVisits(recordRecentVisit(item, recentKey));
+      if (item.entry) setRecentRows(rows => [item.entry!, ...rows.filter(r => r.entry_id !== item.entry!.entry_id)].slice(0, 5));
       if (item.kind === "entry" && item.entry) {
         openingDetailRef.current = true;
         onOpenChange(false);
@@ -1127,7 +1102,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       onOpenChange(false);
       navigateTo(item.route);
     },
-    [dataset, onOpenChange, navigateTo, handleRunAction],
+    [recentKey, onOpenChange, navigateTo, handleRunAction],
   );
 
   const handleSelectRecent = useCallback(
@@ -1139,7 +1114,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       }
       if (recent.id.startsWith("memo:entry:") || recent.id.startsWith("memo:ledger_entry:")) {
         const eid = recent.id.split(":").slice(2).join(":");
-        const found = entries.find((e) => e.entry_id === eid);
+        const found = itemById.get("entry:" + eid)?.entry;
         if (found) {
           openingDetailRef.current = true;
           onOpenChange(false);
@@ -1168,9 +1143,8 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         allRows: entries,
       });
       setQuickFeedback("已保存至「待确认」草稿队列，须人工确认后方计入统计。");
-      setInputValue("");
+      changeInput("");
       setDebouncedQuery("");
-      setQuickDraft(null);
       openingDetailRef.current = false;
       openerRef.current = null;
       onOpenChange(false);
@@ -1183,6 +1157,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   }, [quickDraft, quickSaving, info?.dataset, entries, onOpenChange, navigateTo]);
 
   const previewItem = useMemo<SearchItem | null>(() => {
+    if (isDebouncing) return null;
     if (activeValue) {
       const cleanId = activeValue.startsWith("recent:") ? activeValue.slice(7) : activeValue;
       const hit = itemById.get(cleanId) ?? memoItemById.get(cleanId);
@@ -1192,7 +1167,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       return groupedResults[0]?.items[0] ?? memoEntries[0]?.item ?? null;
     }
     return pageItems[0] ?? null;
-  }, [activeValue, itemById, memoItemById, showFilteredView, groupedResults, memoEntries, pageItems]);
+  }, [activeValue, itemById, memoItemById, showFilteredView, groupedResults, memoEntries, pageItems, isDebouncing]);
 
   const previewMemo = useMemo<EntityMemo | null>(
     () => (previewItem ? memoByItemId.get(previewItem.id) ?? null : null),
@@ -1230,7 +1205,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 <div className="min-w-0 flex-1">
                   <CommandInput
                     value={inputValue}
-                    onValueChange={setInputValue}
+                    onValueChange={changeInput}
                     placeholder="搜商户、@账户、#分类、$外币、>命令…"
                     aria-label="全局搜索输入框"
                     data-testid="global-search-input"
@@ -1248,7 +1223,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
             ) : (
               <CommandInput
                 value={inputValue}
-                onValueChange={setInputValue}
+                onValueChange={changeInput}
                 placeholder="搜商户、>500、待确认、@账户、#分类、$外币、>命令…"
                 aria-label="全局搜索输入框"
                 data-testid="global-search-input"
@@ -1271,6 +1246,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                     aria-pressed={active}
                     data-testid={`search-scope-${s.id}`}
                     onClick={() => {
+                      bumpQuery(n => n + 1);
                       setScope(s.id);
                       if (queryPred.scopePrefix && s.id !== queryPred.scopePrefix) {
                         setInputValue("");
@@ -1360,7 +1336,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 )}
 
                 {/* 1. 无检索词且全部作用域：置顶最近访问 + 页面跳转 + 核心快捷操作(5) + 工作区命令 */}
-                {!showFilteredView && !isLoading && (
+                {!showFilteredView && !isDebouncing && (
                   <>
                     {recentVisits.length > 0 && (
                       <CommandGroup heading="最近访问" data-testid="search-group-recent">
@@ -1460,7 +1436,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 )}
 
                 {/* 2. 有搜索词或选定作用域：分组展示 */}
-                {showFilteredView && !isLoading && (groupedResults.length > 0 || memoEntries.length > 0) && (
+                {showFilteredView && !isDebouncing && (groupedResults.length > 0 || memoEntries.length > 0) && (
                   <>
                     {groupedResults.map((group, groupIdx) => (
                       <div key={group.kind}>
@@ -1539,7 +1515,15 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                 )}
 
                 {/* 3. 空结果 + 建议 */}
-                {showFilteredView && !isLoading && !quickDraft && groupedResults.length === 0 && memoEntries.length === 0 && (
+                {page?.next_cursor && !result.loading && <CommandItem value="search:more" onSelect={() => {
+                  const group = groupedResults.find(g => g.kind === "entry");
+                  setMore({ key: requestKey, cursor: page.next_cursor!, asOf: page.as_of, matches: group?.items ?? [],
+                    count: group?.totalMatches ?? 0, scanned: (previous?.scanned ?? 0) + page.rows.length });
+                }}>
+                  继续检索账目（已检索 {(previous?.scanned ?? 0) + page.rows.length} / {page.total}）
+                </CommandItem>}
+                {result.error && <CommandItem value="search:retry" onSelect={result.reload}>读取账目失败 · 重试</CommandItem>}
+                {showFilteredView && !result.error && !page?.next_cursor && !isLoading && !quickDraft && groupedResults.length === 0 && memoEntries.length === 0 && (
                   <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
                     <div className="flex flex-col gap-1">
                       <p className="text-sm font-medium text-foreground">
@@ -1556,7 +1540,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                           type="button"
                           onClick={() => {
                             setScope("all");
-                            setInputValue(s);
+                            changeInput(s);
                             setDebouncedQuery(s);
                             document.querySelector<HTMLInputElement>('[data-testid="global-search-input"]')?.focus();
                           }}
@@ -1571,6 +1555,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               </CommandList>
 
               <SearchPreviewPanel
+                key={previewItem?.id}
                 item={previewItem}
                 memo={previewMemo}
                 dataset={dataset}
@@ -1591,7 +1576,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               {!hasQuery && recentVisits.length > 0 ? (
                 <button
                   type="button"
-                  onClick={() => setRecentVisits(clearRecentVisits(dataset))}
+                  onClick={() => setRecentVisits(clearRecentVisits(recentKey))}
                   className="rounded px-1.5 py-0.5 text-[11px] text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-8 max-md:px-2"
                 >
                   清空最近记录

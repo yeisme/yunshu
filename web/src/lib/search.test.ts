@@ -7,6 +7,7 @@ import {
   buildEntrySearchItems,
   buildGoalSearchItems,
   buildLiabilitySearchItems,
+  ledgerSearchPlan,
   parseSearchPredicates,
   SEARCH_SCOPES,
   searchGroupedItems,
@@ -499,4 +500,17 @@ test("keeps exact group totals and the best matches when later batches outrank e
   const [group] = searchGroupedItems(index, "咖啡", { maxEntries: 4 });
   expect(group!.totalMatches).toBe(101);
   expect(group!.items.map((x) => x.id)).toEqual(["entry:99", "entry:96", "entry:93", "entry:90"]);
+});
+
+
+test("ledger candidates use bounded filters and only report exact server counts", () => {
+  for (const q of ["", "@招行", "#餐饮", ">切换"]) expect(ledgerSearchPlan(q, "all")).toBe(null);
+  expect(ledgerSearchPlan("待确认 2024-02", "all")).toEqual({
+    query: { page_size: 100, status: "pending", from: "2024-02-01", to: "2024-02-29" }, exactTotal: true,
+  });
+  expect(ledgerSearchPlan("!evidence", "all")?.query.has_evidence).toBe(true);
+  expect(ledgerSearchPlan("!unsettled", "all")?.exactTotal).toBe(false);
+  expect(ledgerSearchPlan(">500", "all")).toEqual({ query: { page_size: 100, sort: "amount_minor", desc: true }, exactTotal: false });
+  expect(ledgerSearchPlan("星巴克", "all")?.query.keyword).toBe("星巴克");
+  expect(ledgerSearchPlan("missing_evidence", "entry")?.query.keyword).toBe(undefined);
 });
