@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,6 +14,7 @@ import (
 	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
+	"yunshu/internal/model"
 	"yunshu/internal/planning"
 	"yunshu/internal/profiles"
 	"yunshu/internal/store"
@@ -407,7 +409,7 @@ func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
 		t.Fatalf("AgentAuth.ListKeys = %+v (err=%v)", listed, err)
 	}
 
-	// 3. AgentAuth.GetUsageStats(14) returns vibrant 14-day series (18-26 calls), per-key stats, and audit summaries.
+	// 3. AgentAuth.GetUsageStats(14) returns an organic varied 14-day series, per-key stats, and audit summaries.
 	rec, env = postRPC(t, h, "AgentAuth", "GetUsageStats", `[14]`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("AgentAuth.GetUsageStats(14) = %d %+v", rec.Code, env)
@@ -422,20 +424,28 @@ func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
 	if len(stats.DailySeries) != 14 {
 		t.Fatalf("DailySeries len = %d, want 14", len(stats.DailySeries))
 	}
-	var totalCalls14d, totalWrites14d int64
+	var totalCalls14d, totalWrites14d, peakDailyWrites int64
 	activeDays := 0
+	distinctWriteLevels := map[int64]struct{}{}
 	for _, day := range stats.DailySeries {
 		totalCalls14d += day.Calls
 		totalWrites14d += day.EntriesWritten
+		distinctWriteLevels[day.EntriesWritten] = struct{}{}
+		if day.EntriesWritten > peakDailyWrites {
+			peakDailyWrites = day.EntriesWritten
+		}
 		if day.Calls > 0 {
 			activeDays++
 		}
 	}
-	if totalCalls14d < 18 || totalCalls14d > 26 {
-		t.Fatalf("14d demo calls = %d, want in [18, 26]", totalCalls14d)
+	if peakDailyWrites < 4 {
+		t.Fatalf("14d peak daily writes = %d, want >= 4", peakDailyWrites)
 	}
-	if totalWrites14d < 8 || activeDays < 10 {
-		t.Fatalf("expected distributed 14d demo activity, got writes=%d activeDays=%d", totalWrites14d, activeDays)
+	if len(distinctWriteLevels) < 4 {
+		t.Fatalf("expected varied 14d write cadence (>= 4 distinct daily counts), got %d levels (%+v)", len(distinctWriteLevels), stats.DailySeries)
+	}
+	if totalWrites14d < 35 || totalCalls14d < 45 || activeDays < 12 {
+		t.Fatalf("expected vibrant 14d demo activity, got calls=%d writes=%d activeDays=%d", totalCalls14d, totalWrites14d, activeDays)
 	}
 	if stats.TotalCalls7d <= 0 || stats.EntriesWritten7d <= 0 {
 		t.Fatalf("expected positive 7d totals, got calls=%d writes=%d", stats.TotalCalls7d, stats.EntriesWritten7d)
@@ -456,11 +466,171 @@ func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
 		Valid bool `json:"valid"`
 		Count int  `json:"count"`
 	}
-	if err := json.Unmarshal(env.Result, &chain); err != nil || !chain.Valid || chain.Count < 24 {
+	if err := json.Unmarshal(env.Result, &chain); err != nil || !chain.Valid || chain.Count < 45 {
 		t.Fatalf("Audit.VerifyChain = %+v (err=%v)", chain, err)
 	}
 	rec, env = postRPC(t, h, "AgentAuth", "CreateKey", `[{"passphrase":"demo-passphrase-123","name":"Blocked","channel":"mcp","scopes":["R"]}]`)
 	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
 		t.Fatalf("AgentAuth.CreateKey(demo) = %d %+v, want 403 %s", rec.Code, env, app.CodePermissionDenied)
+	}
+}
+
+func TestPreviewServerV221P0FixesAndDemoReceipt(t *testing.T) {
+	restore := agentauth.SetKDFParamsForTest(1024, 1, 1)
+	t.Cleanup(restore)
+
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler()
+
+	// 1. BalanceSheet.PreviewLoanSchedule with prepayment_minor: 0 + prepayment_mode: "shorten_term" succeeds with 360 periods.
+	rec, env := postRPC(t, h, "BalanceSheet", "PreviewLoanSchedule", `[{
+		"method":"equal_installment",
+		"principal_minor":100000000,
+		"annual_rate_bps":345,
+		"total_months":360,
+		"start_date":"2026-11-30",
+		"prepayment_minor":0,
+		"prepayment_mode":"shorten_term"
+	}]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("BalanceSheet.PreviewLoanSchedule(prepayment_minor=0, shorten_term) = %d %+v", rec.Code, env)
+	}
+	var loanRes app.LoanScheduleResult
+	if err := json.Unmarshal(env.Result, &loanRes); err != nil {
+		t.Fatalf("decode LoanScheduleResult: %v", err)
+	}
+	if len(loanRes.Schedule) != 360 || loanRes.OriginalMonths != 360 || loanRes.ActualMonths != 360 || loanRes.TotalInterestMinor <= 0 {
+		t.Fatalf("unexpected 360-period schedule: len=%d orig=%d actual=%d interest=%d",
+			len(loanRes.Schedule), loanRes.OriginalMonths, loanRes.ActualMonths, loanRes.TotalInterestMinor)
+	}
+
+	// Negative prepayment_minor still fails with 400 YUNSHU_INVALID_ARGUMENT.
+	rec, env = postRPC(t, h, "BalanceSheet", "PreviewLoanSchedule", `[{
+		"method":"equal_installment","principal_minor":100000000,"annual_rate_bps":345,
+		"total_months":360,"start_date":"2026-11-30","prepayment_minor":-1,"prepayment_mode":"shorten_term"
+	}]`)
+	if rec.Code != http.StatusBadRequest || env.Code != app.CodeInvalidArgument {
+		t.Fatalf("negative prepayment_minor = %d %+v, want 400 %s", rec.Code, env, app.CodeInvalidArgument)
+	}
+
+	// 2. Cashflow.MonthlyCenter("2026-11") returns non-zero income, spend, savings_rate, and 4-bucket waterfall.
+	rec, env = postRPC(t, h, "Cashflow", "MonthlyCenter", `["2026-11"]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Cashflow.MonthlyCenter(2026-11) = %d %+v", rec.Code, env)
+	}
+	var center app.CashflowMonthlyCenter
+	if err := json.Unmarshal(env.Result, &center); err != nil {
+		t.Fatalf("decode CashflowMonthlyCenter: %v", err)
+	}
+	if center.TotalIncomeMinor == nil || *center.TotalIncomeMinor <= 0 {
+		t.Fatalf("expected non-zero TotalIncomeMinor, got %+v", center)
+	}
+	if center.FixedExpenseMinor == nil || *center.FixedExpenseMinor <= 0 || center.DiscretionaryExpenseMinor == nil || *center.DiscretionaryExpenseMinor <= 0 {
+		t.Fatalf("expected non-zero fixed & discretionary spend, got fixed=%v disc=%v", center.FixedExpenseMinor, center.DiscretionaryExpenseMinor)
+	}
+	if center.NetSavingsMinor == nil || center.SavingsRate == nil || len(center.Waterfall) != 4 {
+		t.Fatalf("expected populated net savings, savings rate & 4-bucket waterfall, got %+v", center)
+	}
+
+	// 3. PlannerEnvelope.Coordinate returns non-empty state ("complete") with multi-goal plan (both default {} and explicit demo input).
+	for _, tc := range []struct {
+		name string
+		body string
+	}{
+		{"demo_default_empty_input", `[{}]`},
+		{"explicit_demo_goals", `[{"goals":[
+			{"goal_id":"goal_trip","enabled":true,"priority":1,"target_date":"2027-01-15","pace_minor":0},
+			{"goal_id":"goal_house","enabled":true,"priority":2,"target_date":"2029-10-31","pace_minor":0},
+			{"goal_id":"goal_car","enabled":true,"priority":3,"target_date":"2027-11-23","pace_minor":0}
+		],"loan_overrides":[],"investment":{"allocation_ratio":1,"annual_rate":0},"income_minor":2400000,"outflow_minor":960000,"debt_service_minor":131079,"emergency_fund_minor":0}]`},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rec, env := postRPC(t, h, "PlannerEnvelope", "Coordinate", tc.body)
+			if rec.Code != http.StatusOK {
+				t.Fatalf("PlannerEnvelope.Coordinate(%s) = %d %+v", tc.name, rec.Code, env)
+			}
+			var coordEnv model.Envelope[planning.CoordinateResult]
+			if err := json.Unmarshal(env.Result, &coordEnv); err != nil {
+				t.Fatalf("decode CoordinateEnvelope: %v", err)
+			}
+			if coordEnv.State == model.StateEmpty || coordEnv.Data == nil || coordEnv.Data.State == model.StateEmpty {
+				t.Fatalf("expected non-empty coordinate state for %s, got %+v", tc.name, coordEnv)
+			}
+			if len(coordEnv.Data.Allocation) < 3 || len(coordEnv.Data.LoanImpact.Loans) == 0 {
+				t.Fatalf("expected rich multi-goal allocation & loan impact for %s, got %+v", tc.name, coordEnv.Data)
+			}
+		})
+	}
+
+	// 4. Demo receipt attachment ("双十一订单截图") is seeded in the isolated vault and readable via Attachments.List & ReadDataURL.
+	rec, env = postRPC(t, h, "Attachments", "List", `["entry","led_demo_0460"]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Attachments.List = %d %+v", rec.Code, env)
+	}
+	var attItems []app.AttachmentItem
+	if err := json.Unmarshal(env.Result, &attItems); err != nil || len(attItems) < 2 {
+		t.Fatalf("expected >= 2 seeded attachments on led_demo_0460, got %+v (err=%v)", attItems, err)
+	}
+	var receiptItem *app.AttachmentItem
+	for i := range attItems {
+		if attItems[i].Caption == "双十一订单截图" {
+			receiptItem = &attItems[i]
+			break
+		}
+	}
+	if receiptItem == nil || !receiptItem.HasThumb || receiptItem.ByteSize < 1000 {
+		t.Fatalf("expected crisp seeded 双十一订单截图 PNG attachment, got %+v", attItems)
+	}
+
+	for _, args := range []string{
+		`["` + receiptItem.LinkID + `",true]`,
+		`["` + receiptItem.LinkID + `",false]`,
+		`["att_demo_001",true]`,
+	} {
+		rec, env = postRPC(t, h, "Attachments", "ReadDataURL", args)
+		if rec.Code != http.StatusOK {
+			t.Fatalf("Attachments.ReadDataURL(%s) = %d %+v", args, rec.Code, env)
+		}
+		var payload app.AttachmentDataURL
+		if err := json.Unmarshal(env.Result, &payload); err != nil {
+			t.Fatalf("decode AttachmentDataURL(%s): %v", args, err)
+		}
+		if !strings.HasPrefix(payload.DataURL, "data:image/") || !strings.Contains(payload.DataURL, ";base64,") {
+			t.Fatalf("expected image data URL for %s, got %q", args, payload.DataURL)
+		}
+		idx := strings.Index(payload.DataURL, ",")
+		rawBytes, err := base64.StdEncoding.DecodeString(payload.DataURL[idx+1:])
+		if err != nil || len(rawBytes) < 500 {
+			t.Fatalf("expected non-empty decoded receipt image bytes (>= 500B) for %s, got len=%d err=%v", args, len(rawBytes), err)
+		}
+	}
+
+	// Demo attachment writes remain blocked with 403 YUNSHU_PERMISSION_DENIED.
+	rec, env = postRPC(t, h, "Attachments", "Remove", `["`+receiptItem.LinkID+`"]`)
+	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
+		t.Fatalf("Attachments.Remove(demo) = %d %+v, want 403 %s", rec.Code, env, app.CodePermissionDenied)
+	}
+
+	// 5. AgentAuth.GetUsageStats(14) peak daily writes >= 4.
+	rec, env = postRPC(t, h, "AgentAuth", "GetUsageStats", `[14]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AgentAuth.GetUsageStats(14) = %d %+v", rec.Code, env)
+	}
+	var usage desktop.AgentUsageStats
+	if err := json.Unmarshal(env.Result, &usage); err != nil {
+		t.Fatalf("decode AgentUsageStats: %v", err)
+	}
+	var peak int64
+	for _, day := range usage.DailySeries {
+		if day.EntriesWritten > peak {
+			peak = day.EntriesWritten
+		}
+	}
+	if peak < 4 {
+		t.Fatalf("AgentAuth.GetUsageStats(14) peak daily writes = %d, want >= 4", peak)
 	}
 }

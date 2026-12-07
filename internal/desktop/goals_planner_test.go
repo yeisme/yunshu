@@ -69,6 +69,16 @@ func TestDesktopGoalsPlannerDemoIsolationAndRealBaselineLifecycle(t *testing.T) 
 	if demoEnv.DataScope != "plan; dataset=demo" {
 		t.Fatalf("demo GoalsEnvelope DataScope = %q", demoEnv.DataScope)
 	}
+	demoCoordDefault := svc.CoordinateEnvelope(demoSvc, planning.CoordinateInput{})
+	if demoCoordDefault.State != model.StateComplete || demoCoordDefault.Data == nil || len(demoCoordDefault.Data.Allocation) != 1 {
+		t.Fatalf("demo default CoordinateEnvelope = %+v", demoCoordDefault)
+	}
+	demoCoordMissingIncome := svc.CoordinateEnvelope(demoSvc, planning.CoordinateInput{
+		Goals: []planning.CoordinateGoalInput{{GoalID: "goal_demo_trip", Enabled: true, Priority: 1, TargetDate: "2027-01-15"}},
+	})
+	if demoCoordMissingIncome.State != model.StateEmpty {
+		t.Fatalf("explicit goals with zero income must remain empty, got %+v", demoCoordMissingIncome)
+	}
 	if base, err := svc.GetPlanningBaseline(); err != nil || base.BaselineID != "" {
 		t.Fatalf("demo GetPlanningBaseline = %+v err=%v", base, err)
 	}

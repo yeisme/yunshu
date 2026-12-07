@@ -75,10 +75,50 @@ func (s *Service) SimulateEnvelope(demoSvc *planning.Service, goalID string, pac
 	return svc.SimulateEnvelope(goalID, paceMinor, annualRate)
 }
 
+func demoDefaultCoordinateInput(demoSvc *planning.Service, in planning.CoordinateInput) planning.CoordinateInput {
+	if demoSvc == nil {
+		return in
+	}
+	if len(in.Goals) > 0 || len(in.LoanOverrides) > 0 || in.IncomeMinor != 0 || in.OutflowMinor != 0 || in.DebtServiceMinor != 0 || in.EmergencyFundMinor != 0 {
+		return in
+	}
+	screen, err := demoSvc.Goals()
+	if err != nil || len(screen.Goals) == 0 || screen.Profile.IncomeMinor <= 0 {
+		return in
+	}
+	goals := make([]planning.CoordinateGoalInput, 0, len(screen.Goals))
+	for i, g := range screen.Goals {
+		priority := g.PriorityRank
+		if priority <= 0 {
+			priority = i + 1
+		}
+		targetDate := g.FundsNeededBy
+		if targetDate == "" {
+			targetDate = g.TargetDate
+		}
+		goals = append(goals, planning.CoordinateGoalInput{
+			GoalID:     g.GoalID,
+			Enabled:    true,
+			Priority:   priority,
+			TargetDate: targetDate,
+			PaceMinor:  0,
+		})
+	}
+	in.Goals = goals
+	in.LoanOverrides = []planning.CoordinateLoanOverride{}
+	if in.Investment.AllocationRatio <= 0 {
+		in.Investment.AllocationRatio = 1
+	}
+	in.IncomeMinor = screen.Profile.IncomeMinor
+	in.OutflowMinor = screen.Profile.ExpenseMinor
+	in.DebtServiceMinor = screen.Profile.DebtServiceMinor
+	return in
+}
+
 // CoordinateGoals runs read-only multi-goal pool coordination against the active dataset.
 func (s *Service) CoordinateGoals(demoSvc *planning.Service, in planning.CoordinateInput) (planning.CoordinateResult, error) {
 	if s.rt.Dataset() != DatasetReal {
-		return demoSvc.Coordinate(in)
+		return demoSvc.Coordinate(demoDefaultCoordinateInput(demoSvc, in))
 	}
 	svc, err := s.livePlanner()
 	if err != nil {
@@ -90,7 +130,7 @@ func (s *Service) CoordinateGoals(demoSvc *planning.Service, in planning.Coordin
 // CoordinateEnvelope wraps CoordinateGoals into the standard model.Envelope.
 func (s *Service) CoordinateEnvelope(demoSvc *planning.Service, in planning.CoordinateInput) model.Envelope[planning.CoordinateResult] {
 	if s.rt.Dataset() != DatasetReal {
-		return demoSvc.CoordinateEnvelope(in)
+		return demoSvc.CoordinateEnvelope(demoDefaultCoordinateInput(demoSvc, in))
 	}
 	svc, err := s.livePlanner()
 	if err != nil {

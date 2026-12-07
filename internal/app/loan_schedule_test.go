@@ -94,3 +94,93 @@ func TestLoanScheduleLiabilityDefaults(t *testing.T) {
 		t.Fatal("preview wrote an audit")
 	}
 }
+
+func TestLoanSchedulePrepaymentDisabledAndValidation(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := context.Background()
+
+	baseReq := app.LoanScheduleRequest{
+		Method:         "equal_installment",
+		PrincipalMinor: 100_000_000, // ¥1,000,000
+		AnnualRateBps:  int64p(345), // 3.45%
+		TotalMonths:    360,
+		StartDate:      "2026-11-30",
+	}
+	pureBase, err := a.PreviewLoanSchedule(ctx, baseReq)
+	if err != nil {
+		t.Fatalf("pure baseline failed: %v", err)
+	}
+	if len(pureBase.Schedule) != 360 || pureBase.OriginalMonths != 360 || pureBase.ActualMonths != 360 {
+		t.Fatalf("unexpected pure baseline lengths: %+v", pureBase)
+	}
+
+	// 1. prepayment_minor == 0 gracefully ignores prepayment_mode & prepayment_month and computes full standard schedule.
+	for _, tc := range []struct {
+		name  string
+		mode  string
+		month int
+	}{
+		{"shorten_term_no_month", "shorten_term", 0},
+		{"shorten_term_with_month", "shorten_term", 24},
+		{"reduce_payment_with_month", "reduce_payment", 24},
+		{"unknown_mode_ignored_when_zero", "any_ui_default", 999},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			req := baseReq
+			req.PrepaymentMinor = 0
+			req.PrepaymentMode = tc.mode
+			req.PrepaymentMonth = tc.month
+			got, err := a.PreviewLoanSchedule(ctx, req)
+			if err != nil {
+				t.Fatalf("expected prepayment_minor=0 (%s) to succeed, got %v", tc.name, err)
+			}
+			if len(got.Schedule) != 360 || got.OriginalMonths != 360 || got.ActualMonths != 360 {
+				t.Fatalf("unexpected schedule lengths: len=%d orig=%d actual=%d", len(got.Schedule), got.OriginalMonths, got.ActualMonths)
+			}
+			if got.InterestSavedMinor != 0 || got.TotalInterestMinor != pureBase.TotalInterestMinor || len(got.OriginalSchedule) != 0 {
+				t.Fatalf("expected identical baseline schedule when prepayment disabled: got interest=%d saved=%d origLen=%d",
+					got.TotalInterestMinor, got.InterestSavedMinor, len(got.OriginalSchedule))
+			}
+		})
+	}
+
+	// 2. prepayment_minor < 0 is still rejected with YUNSHU_INVALID_ARGUMENT.
+	negReq := baseReq
+	negReq.PrepaymentMinor = -100
+	negReq.PrepaymentMode = "shorten_term"
+	negReq.PrepaymentMonth = 24
+	if _, err := a.PreviewLoanSchedule(ctx, negReq); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("expected invalid argument for negative prepayment_minor, got %v", err)
+	}
+
+	// 3. prepayment_minor > 0 rejects invalid/empty prepayment_mode, while accepting shorten_term as reduce_term alias.
+	for _, badMode := range []string{"", "bogus_mode"} {
+		badReq := baseReq
+		badReq.PrepaymentMinor = 10_000_000
+		badReq.PrepaymentMonth = 24
+		badReq.PrepaymentMode = badMode
+		if _, err := a.PreviewLoanSchedule(ctx, badReq); app.ErrorCode(err) != app.CodeInvalidArgument {
+			t.Fatalf("expected invalid argument for prepayment_mode=%q with positive prepayment, got %v", badMode, err)
+		}
+	}
+
+	shortenReq := baseReq
+	shortenReq.PrepaymentMinor = 10_000_000
+	shortenReq.PrepaymentMonth = 24
+	shortenReq.PrepaymentMode = "shorten_term"
+	shortenRes, err := a.PreviewLoanSchedule(ctx, shortenReq)
+	if err != nil {
+		t.Fatalf("shorten_term with positive prepayment failed: %v", err)
+	}
+	reduceReq := shortenReq
+	reduceReq.PrepaymentMode = "reduce_term"
+	reduceRes, err := a.PreviewLoanSchedule(ctx, reduceReq)
+	if err != nil {
+		t.Fatalf("reduce_term with positive prepayment failed: %v", err)
+	}
+	if shortenRes.ActualMonths != reduceRes.ActualMonths || shortenRes.TotalInterestMinor != reduceRes.TotalInterestMinor || shortenRes.InterestSavedMinor <= 0 {
+		t.Fatalf("shorten_term mismatch vs reduce_term: shorten=(%d,%d,%d) reduce=(%d,%d,%d)",
+			shortenRes.ActualMonths, shortenRes.TotalInterestMinor, shortenRes.InterestSavedMinor,
+			reduceRes.ActualMonths, reduceRes.TotalInterestMinor, reduceRes.InterestSavedMinor)
+	}
+}
