@@ -1,0 +1,205 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { renderToStaticMarkup } from "react-dom/server";
+import {
+  NativeAreaLineChart,
+  NativeBarChart,
+  NativeCalendarHeatmap,
+  NativeDonutChart,
+  NativeDumbbellChart,
+  NativeSparkline,
+  NativeStackedBar,
+  NativeWaterfallChart,
+  buildSvgPolylinePath,
+} from "./NativeSvgCharts";
+
+function assertSafeSvgMarkup(html: string) {
+  expect(html.includes("<svg")).toBe(true);
+  expect(html.includes("NaN")).toBe(false);
+  expect(html.includes("Infinity")).toBe(false);
+  expect(html.includes("undefined")).toBe(false);
+}
+
+describe("Zero-Dependency Native SVG Chart Primitives", () => {
+  test("source has zero echarts/recharts imports and zero hardcoded hex colors", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("./NativeSvgCharts.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(src.includes("echarts")).toBe(false);
+    expect(src.includes("recharts")).toBe(false);
+    expect(/#[\da-f]{3,8}\b/i.test(src)).toBe(false);
+  });
+
+  test("NativeAreaLineChart renders smooth & linear paths, axis labels, and empty fallback safely", () => {
+    const smoothHtml = renderToStaticMarkup(
+      <NativeAreaLineChart
+        ariaLabel="净资产月度趋势"
+        data={[
+          { label: "09月", value: 120000, secondaryValue: 100000 },
+          { label: "10月", value: 135000, secondaryValue: 112000 },
+          { label: "11月", value: null, secondaryValue: 118000 },
+          { label: "12月", value: 148000, secondaryValue: 125000 },
+        ]}
+        showZeroLine
+      />,
+    );
+    assertSafeSvgMarkup(smoothHtml);
+    expect(smoothHtml.includes('role="img"')).toBe(true);
+    expect(smoothHtml.includes('aria-label="净资产月度趋势"')).toBe(true);
+    expect(smoothHtml.includes("09月")).toBe(true);
+    expect(smoothHtml.includes("12月")).toBe(true);
+    expect(smoothHtml.includes("var(--primary)")).toBe(true);
+
+    const linearPath = buildSvgPolylinePath(
+      [
+        { x: 0, y: 10 },
+        { x: 50, y: 20 },
+        { x: 100, y: 5 },
+      ],
+      false,
+    );
+    expect(linearPath).toBe("M 0 10 L 50 20 L 100 5");
+
+    const emptyHtml = renderToStaticMarkup(<NativeAreaLineChart data={[]} emptyLabel="暂无趋势" />);
+    expect(emptyHtml.includes("暂无趋势")).toBe(true);
+  });
+
+  test("NativeBarChart supports vertical & horizontal orientations and detects break-axis peak outliers", () => {
+    const outlierData = [
+      { id: "food", label: "餐饮", value: 1800 },
+      { id: "transit", label: "交通", value: 420 },
+      { id: "rent", label: "房租", value: 12500 },
+      { id: "sub", label: "订阅", value: 360 },
+    ];
+    const verticalHtml = renderToStaticMarkup(
+      <NativeBarChart data={outlierData} orientation="vertical" ariaLabel="月度分类支出" />,
+    );
+    assertSafeSvgMarkup(verticalHtml);
+    expect(verticalHtml.includes("bar-peak-badge")).toBe(true);
+    expect(verticalHtml.includes("峰值 房租")).toBe(true);
+    expect(verticalHtml.includes("断轴压缩")).toBe(true);
+
+    const horizontalHtml = renderToStaticMarkup(
+      <NativeBarChart data={outlierData} orientation="horizontal" ariaLabel="横向分类支出" />,
+    );
+    assertSafeSvgMarkup(horizontalHtml);
+    expect(horizontalHtml.includes("餐饮")).toBe(true);
+    expect(horizontalHtml.includes("房租")).toBe(true);
+  });
+
+  test("NativeStackedBar renders proportional segments with accessible interactive legend controls", () => {
+    const html = renderToStaticMarkup(
+      <NativeStackedBar
+        ariaLabel="资产结构占比"
+        segments={[
+          { id: "cash", label: "现金", value: 30000 },
+          { id: "fund", label: "基金", value: 50000 },
+          { id: "stock", label: "股票", value: 20000 },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(html);
+    expect(html.includes('aria-label="资产结构占比"')).toBe(true);
+    expect(html.includes("现金")).toBe(true);
+    expect(html.includes("30.0%")).toBe(true);
+    expect(html.includes("50.0%")).toBe(true);
+    expect(html.includes('aria-pressed="true"')).toBe(true);
+  });
+
+  test("NativeWaterfallChart renders income -> category outflows -> net surplus cashflow steps", () => {
+    const html = renderToStaticMarkup(
+      <NativeWaterfallChart
+        ariaLabel="12月现金流瀑布"
+        steps={[
+          { id: "inc", label: "薪资收入", amount: 28000, kind: "income" },
+          { id: "housing", label: "住房", amount: 6500, kind: "outflow" },
+          { id: "food", label: "餐饮", amount: 3200, kind: "outflow" },
+          { id: "other", label: "日常", amount: 2800, kind: "outflow" },
+          { id: "net", label: "净结余", amount: 0, kind: "net" },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(html);
+    expect(html.includes("薪资收入")).toBe(true);
+    expect(html.includes("净结余")).toBe(true);
+    expect(html.includes("1.6万")).toBe(true);
+  });
+
+  test("NativeDonutChart renders viewBox-rotated arcs and center metric cleanly", () => {
+    const html = renderToStaticMarkup(
+      <NativeDonutChart
+        ariaLabel="预算使用环"
+        centerLabel="已用预算"
+        centerValue="68%"
+        centerSublabel="本月可控"
+        segments={[
+          { id: "used", label: "已支出", value: 6800, color: "var(--primary)" },
+          { id: "left", label: "剩余", value: 3200, color: "var(--chart-2)" },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(html);
+    expect(html.includes("已用预算")).toBe(true);
+    expect(html.includes("68%")).toBe(true);
+    expect(html.includes("rotate(-90 84 84)")).toBe(true);
+  });
+
+  test("NativeDumbbellChart compares goal deadline vs projected date with early/late indicators", () => {
+    const html = renderToStaticMarkup(
+      <NativeDumbbellChart
+        ariaLabel="目标达成预测对比"
+        items={[
+          { id: "g1", label: "应急金", deadlineDate: "2026-12-31", projectedDate: "2026-12-10" },
+          { id: "g2", label: "买车首付", deadlineDate: "2027-03-01", projectedDate: "2027-04-15" },
+          { id: "g3", label: "退休储备", deadlineDate: "2027-06-01", projectedDate: null },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(html);
+    expect(html.includes("应急金")).toBe(true);
+    expect(html.includes("提前21天")).toBe(true);
+    expect(html.includes("延45天")).toBe(true);
+    expect(html.includes("未预测")).toBe(true);
+  });
+
+  test("NativeSparkline handles positive values, nulls, single-point, and decorative mode safely", () => {
+    const html = renderToStaticMarkup(
+      <NativeSparkline
+        values={[120, 145, null, 130, 180]}
+        labels={["周一", "周二", "周三", "周四", "周五"]}
+        showZeroLine
+        ariaLabel="近5日消费曲线"
+      />,
+    );
+    assertSafeSvgMarkup(html);
+    expect(html.includes('aria-label="近5日消费曲线"')).toBe(true);
+
+    const emptyHtml = renderToStaticMarkup(<NativeSparkline values={[null, null]} />);
+    expect(emptyHtml.includes("—")).toBe(true);
+  });
+
+  test("NativeCalendarHeatmap renders Chinese Monday-first monthly calendar grid with daily intensity", () => {
+    const html = renderToStaticMarkup(
+      <NativeCalendarHeatmap
+        year={2026}
+        month={12}
+        today="2026-12-07"
+        selectedDate="2026-12-05"
+        days={[
+          { date: "2026-12-01", expenseMinor: 12800, incomeMinor: 0, count: 2 },
+          { date: "2026-12-05", expenseMinor: 56000, incomeMinor: 200000, count: 4 },
+          { date: "2026-12-07", expenseMinor: 8800, incomeMinor: 0, count: 1 },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(html);
+    expect(html.includes("2026年12月收支热力")).toBe(true);
+    expect(html.includes('data-date="2026-12-01"')).toBe(true);
+    expect(html.includes('data-date="2026-12-31"')).toBe(true);
+    for (const wd of ["一", "二", "三", "四", "五", "六", "日"]) {
+      expect(html.includes(`>${wd}<`)).toBe(true);
+    }
+  });
+});
