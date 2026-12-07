@@ -10,7 +10,7 @@ import (
 )
 
 var expectedV20Permissions = map[string]string{
-	"yunshu.accounts.balances": "R", "yunshu.accounts.reconcile": "C", "yunshu.accounts.transfer": "C", "yunshu.investments.portfolio": "R", "yunshu.investments.trade": "C", "yunshu.investments.trades": "R", "yunshu.investments.refresh": "D", "yunshu.quick.parse": "R", "yunshu.tags.list": "R", "yunshu.tags.upsert": "D", "yunshu.tags.set_entry": "D", "yunshu.splits.list": "R", "yunshu.splits.save": "D",
+	"yunshu.accounts.balances": "R", "yunshu.accounts.reconcile": "C", "yunshu.accounts.transfer": "C", "yunshu.investments.portfolio": "R", "yunshu.investments.trade": "C", "yunshu.investments.trades": "R", "yunshu.investments.refresh": "D", "yunshu.tags.list": "R", "yunshu.tags.upsert": "D", "yunshu.tags.set_entry": "D", "yunshu.splits.list": "R", "yunshu.splits.save": "D",
 }
 
 func TestV20ToolsThroughRPC(t *testing.T) {
@@ -69,13 +69,6 @@ func TestV20ToolsThroughRPC(t *testing.T) {
 	call(v20Portfolio, nil, "")
 	call(v20Trades, map[string]any{"instrument_id": ins.InstrumentID}, "")
 	call(v20Refresh, map[string]any{"instrument_ids": []string{"ins_missing"}}, "")
-	parsed := call(v20Parse, map[string]any{"text": "午饭 50元"}, "")
-	var p struct {
-		Amount int64 `json:"amount_minor"`
-	}
-	if json.Unmarshal(parsed, &p) != nil || p.Amount != 5000 {
-		t.Fatal(string(parsed))
-	}
 	tag := call(v20TagUpsert, map[string]any{"name": "差旅", "idempotency_key": "tag"}, "")
 	var tg struct {
 		ID   string `json:"tag_id"`

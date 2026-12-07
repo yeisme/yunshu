@@ -15,8 +15,22 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
+	"yunshu/internal/netproxy"
 	"yunshu/internal/store"
 )
+
+// AttachRemoteURLRequest describes a remote URL evidence request from the desktop UI.
+type AttachRemoteURLRequest struct {
+	EntityType   string `json:"entity_type"`
+	EntityID     string `json:"entity_id"`
+	Role         string `json:"role"`
+	URL          string `json:"url"`
+	Mode         string `json:"mode,omitempty"` // "archive" (default) | "link"
+	Provider     string `json:"provider,omitempty"`
+	Caption      string `json:"caption,omitempty"`
+	SortOrder    int    `json:"sort_order,omitempty"`
+	OrigFilename string `json:"orig_filename,omitempty"`
+}
 
 // StoreArchiveResult summarizes a completed .ysarchive.zip export bundle.
 type StoreArchiveResult struct {
@@ -148,6 +162,87 @@ func (s *Service) RemoveAttachment(linkID string) (app.AttachmentItem, error) {
 		return app.AttachmentItem{}, err
 	}
 	return a.RemoveAttachment(context.Background(), linkID, "user", "desktop-user", "desktop", "")
+}
+
+func mapStoreAttachmentError(err error) error {
+	if err == nil {
+		return nil
+	}
+	switch {
+	case errors.Is(err, store.ErrAttachmentInvalid):
+		return app.NewError(model.CodeInvalidArgument, false, err.Error())
+	case errors.Is(err, store.ErrAttachmentNotFound):
+		return app.NewError(model.CodeNotFound, false, err.Error())
+	default:
+		return app.MapError(err)
+	}
+}
+
+func (s *Service) optionalRemoteProxyConfig() *netproxy.ProxyConfig {
+	cfg, err := s.loadSyncProxyConfig()
+	if err != nil {
+		return nil
+	}
+	return &cfg
+}
+
+// AttachRemoteURL attaches remote URL evidence in either "archive" (SSRF-safe download
+// into local content-addressed vault) or "link" (lightweight remote reference) mode.
+func (s *Service) AttachRemoteURL(req AttachRemoteURLRequest) (store.AttachmentItem, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return store.AttachmentItem{}, errDemoReadOnly("附加远程凭证")
+	}
+	st, err := s.rt.Store()
+	if err != nil {
+		return store.AttachmentItem{}, app.NewError(model.CodeStorageUnavailable, true, err.Error())
+	}
+	if st == nil {
+		return store.AttachmentItem{}, errStoreNotReady()
+	}
+	item, err := st.AttachRemoteURL(context.Background(), store.AttachRemoteURLInput{
+		EntityType:   req.EntityType,
+		EntityID:     req.EntityID,
+		Role:         req.Role,
+		URL:          req.URL,
+		Mode:         req.Mode,
+		Provider:     req.Provider,
+		Caption:      req.Caption,
+		SortOrder:    req.SortOrder,
+		OrigFilename: req.OrigFilename,
+		Actor: store.AuditActor{
+			ActorID:    "desktop-user",
+			ActorType:  "user",
+			Entrypoint: "webview",
+		},
+		ProxyConfig: s.optionalRemoteProxyConfig(),
+	})
+	if err != nil {
+		return store.AttachmentItem{}, mapStoreAttachmentError(err)
+	}
+	return item, nil
+}
+
+// PromoteRemoteAttachment downloads and archives an existing remote_link attachment into the local vault.
+func (s *Service) PromoteRemoteAttachment(linkID string) (store.AttachmentItem, error) {
+	if s.rt.Dataset() == DatasetDemo {
+		return store.AttachmentItem{}, errDemoReadOnly("转存远程凭证")
+	}
+	st, err := s.rt.Store()
+	if err != nil {
+		return store.AttachmentItem{}, app.NewError(model.CodeStorageUnavailable, true, err.Error())
+	}
+	if st == nil {
+		return store.AttachmentItem{}, errStoreNotReady()
+	}
+	item, err := st.PromoteRemoteAttachmentWithProxy(context.Background(), linkID, store.AuditActor{
+		ActorID:    "desktop-user",
+		ActorType:  "user",
+		Entrypoint: "webview",
+	}, s.optionalRemoteProxyConfig())
+	if err != nil {
+		return store.AttachmentItem{}, mapStoreAttachmentError(err)
+	}
+	return item, nil
 }
 
 // GetEntityMemo fetches the structured memo for (entityType, entityID), or nil if absent.

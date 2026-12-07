@@ -46,7 +46,7 @@ func TestCLIV06SettlementBalanceGoalsShockAttachmentsArchive(t *testing.T) {
 	}
 	a := app.New(st, app.WithClock(func() time.Time { return fixed }))
 
-	// Seed confirmed expense + confirmed income, reimbursement claim (submitted), asset, liability, goal.
+	// Seed confirmed expense + confirmed income, asset, liability, goal.
 	expRec, err := a.RecordEntry(ctx, app.WriteRequest{
 		IdempotencyKey: "v06-cli-exp",
 		OccurredAt:     "2026-11-10T10:00:00+08:00",
@@ -70,7 +70,7 @@ func TestCLIV06SettlementBalanceGoalsShockAttachmentsArchive(t *testing.T) {
 		AmountMinor:    120000,
 		Currency:       "CNY",
 		Direction:      "income",
-		MerchantName:   strPtrForCLI("公司报销打款"),
+		MerchantName:   strPtrForCLI("工资入账"),
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -79,31 +79,6 @@ func TestCLIV06SettlementBalanceGoalsShockAttachmentsArchive(t *testing.T) {
 		IdempotencyKey:    "v06-cli-inc-c",
 		ExpectedRevisions: map[string]int{incRec.EntryID: incRec.Revision},
 	}); err != nil {
-		t.Fatal(err)
-	}
-	claimCreated, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{
-		IdempotencyKey: "v06-cli-claim",
-		Title:          "上海差旅",
-		Currency:       "CNY",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	added, err := a.AddReimbursementItem(ctx, claimCreated.ClaimID, app.ReimbursementItemAddRequest{
-		IdempotencyKey:   "v06-cli-item",
-		ExpectedRevision: claimCreated.Revision,
-		EntryID:          expRec.EntryID,
-		ClaimedMinor:     120000,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	submitted, err := a.TransitionReimbursementClaim(ctx, claimCreated.ClaimID, app.ReimbursementTransitionRequest{
-		IdempotencyKey:   "v06-cli-submit",
-		ExpectedRevision: added.Revision,
-		TargetStatus:     "submitted",
-	})
-	if err != nil {
 		t.Fatal(err)
 	}
 
@@ -145,55 +120,7 @@ func TestCLIV06SettlementBalanceGoalsShockAttachmentsArchive(t *testing.T) {
 	}
 	_ = st.Close()
 
-	// 1. settlement: list, pending, claim (--dry-run + --yes + inspect), draft (--dry-run + --yes), confirm (missing/wrong/valid token)
-	if code, out, _ := completeTestRunDB(t, db, "settlement", "list", "--json"); code != cli.ExitOK || !strings.Contains(out, claimCreated.ClaimID) {
-		t.Fatalf("settlement list failed: code=%d out=%s", code, out)
-	}
-	if code, out, _ := completeTestRunDB(t, db, "settlement", "pending", "--json"); code != cli.ExitOK || !strings.Contains(out, claimCreated.ClaimID) {
-		t.Fatalf("settlement pending failed: code=%d out=%s", code, out)
-	}
-	if code, out, _ := completeTestRunDB(t, db, "settlement", "claim", "--title", "干跑报销单", "--dry-run"); code != cli.ExitOK || !strings.Contains(out, "DRY-RUN") {
-		t.Fatalf("settlement claim dry-run failed: code=%d out=%s", code, out)
-	}
-	if code, out, _ := completeTestRunDB(t, db, "settlement", "claim", claimCreated.ClaimID, "--json"); code != cli.ExitOK || !strings.Contains(out, "上海差旅") {
-		t.Fatalf("settlement claim inspect failed: code=%d out=%s", code, out)
-	}
-	if code, out, _ := completeTestRunDB(t, db, "settlement", "draft", "--claim-id", claimCreated.ClaimID, "--entry-id", incRec.EntryID, "--settled-minor", "120000", "--dry-run"); code != cli.ExitOK || !strings.Contains(out, "DRY-RUN") {
-		t.Fatalf("settlement draft dry-run failed: code=%d out=%s", code, out)
-	}
-	code, draftOut, errOut := completeTestRunDB(t, db, "settlement", "draft", "--claim-id", claimCreated.ClaimID, "--entry-id", incRec.EntryID, "--settled-minor", "120000", "--yes", "--json")
-	if code != cli.ExitOK || errOut != "" {
-		t.Fatalf("settlement draft --yes failed: code=%d out=%s err=%s", code, draftOut, errOut)
-	}
-	var draftEnv struct {
-		Data cliSettlementDraftResult `json:"data"`
-	}
-	if err := json.Unmarshal([]byte(draftOut), &draftEnv); err != nil || draftEnv.Data.SettlementDraftID == "" {
-		t.Fatalf("decode settlement draft envelope: %v (%s)", err, draftOut)
-	}
-	// Missing --confirm -> ExitPermissionDenied (3)
-	if code, _, _ := completeTestRunDB(t, db, "settlement", "confirm", draftEnv.Data.SettlementDraftID); code != cli.ExitPermissionDenied {
-		t.Fatalf("missing --confirm expected exit 3, got %d", code)
-	}
-	// Wrong --confirm -> ExitPermissionDenied (3)
-	if code, _, _ := completeTestRunDB(t, db, "settlement", "confirm", draftEnv.Data.SettlementDraftID, "--confirm", "wrong_token"); code != cli.ExitPermissionDenied {
-		t.Fatalf("wrong --confirm expected exit 3, got %d", code)
-	}
-	// Issue valid single-use token and confirm.
-	st, err = store.OpenStore(db)
-	if err != nil {
-		t.Fatal(err)
-	}
-	tok, err := issueSettlementConfirmToken(ctx, st, fixed, draftEnv.Data.SettlementDraftID, submitted.Revision, "owner")
-	_ = st.Close()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if code, out, _ := completeTestRunDB(t, db, "settlement", "confirm", draftEnv.Data.SettlementDraftID, "--confirm", tok.Token, "--json"); code != cli.ExitOK || !strings.Contains(out, `"settled"`) {
-		t.Fatalf("settlement confirm failed: code=%d out=%s", code, out)
-	}
-
-	// 2. balance: snapshot, assets, liabilities, health
+	// 1. balance: snapshot, assets, liabilities, health
 	for _, sub := range []string{"snapshot", "assets", "liabilities", "health"} {
 		if code, out, _ := completeTestRunDB(t, db, "balance", sub, "--json"); code != cli.ExitOK || out == "" {
 			t.Fatalf("balance %s failed: code=%d out=%s", sub, code, out)

@@ -82,27 +82,30 @@ type AttachFileInput struct {
 
 // AttachmentItem represents an active (or newly removed) attachment link joined with its blob metadata.
 type AttachmentItem struct {
-	LinkID       string  `json:"link_id"`
-	BlobID       string  `json:"blob_id"`
-	EntityType   string  `json:"entity_type"`
-	EntityID     string  `json:"entity_id"`
-	Role         string  `json:"role"`
-	Caption      string  `json:"caption"`
-	SortOrder    int     `json:"sort_order"`
-	CreatedAt    string  `json:"created_at"`
-	RemovedAt    *string `json:"removed_at,omitempty"`
-	SHA256       string  `json:"sha256"`
-	MimeType     string  `json:"mime_type"`
-	Ext          string  `json:"ext"`
-	ByteSize     int64   `json:"byte_size"`
-	Width        *int    `json:"width"`
-	Height       *int    `json:"height"`
-	OrigFilename string  `json:"orig_filename"`
-	ExifStripped bool    `json:"exif_stripped"`
-	HasThumb     bool    `json:"has_thumb"`
-	AuditID      string  `json:"audit_id,omitempty"`
-	RelPath      string  `json:"-"`
-	ThumbRelPath string  `json:"-"`
+	LinkID         string  `json:"link_id"`
+	BlobID         string  `json:"blob_id"`
+	EntityType     string  `json:"entity_type"`
+	EntityID       string  `json:"entity_id"`
+	Role           string  `json:"role"`
+	Caption        string  `json:"caption"`
+	SortOrder      int     `json:"sort_order"`
+	CreatedAt      string  `json:"created_at"`
+	RemovedAt      *string `json:"removed_at,omitempty"`
+	SourceURL      string  `json:"source_url,omitempty"`
+	StorageMode    string  `json:"storage_mode"`
+	RemoteProvider string  `json:"remote_provider,omitempty"`
+	SHA256         string  `json:"sha256"`
+	MimeType       string  `json:"mime_type"`
+	Ext            string  `json:"ext"`
+	ByteSize       int64   `json:"byte_size"`
+	Width          *int    `json:"width"`
+	Height         *int    `json:"height"`
+	OrigFilename   string  `json:"orig_filename"`
+	ExifStripped   bool    `json:"exif_stripped"`
+	HasThumb       bool    `json:"has_thumb"`
+	AuditID        string  `json:"audit_id,omitempty"`
+	RelPath        string  `json:"-"`
+	ThumbRelPath   string  `json:"-"`
 }
 
 // AttachmentData holds the verified raw bytes and metadata read from the content-addressed vault.
@@ -944,6 +947,9 @@ func (s *Store) AttachFile(ctx context.Context, req AttachFileInput) (Attachment
 	if err != nil {
 		return AttachmentItem{}, err
 	}
+	if err := s.ensureRemoteEvidenceColumns(ctx); err != nil {
+		return AttachmentItem{}, err
+	}
 	sanitized, err := sanitizeAttachmentBytes(req.Data, req.MimeType)
 	if err != nil {
 		return AttachmentItem{}, err
@@ -1038,6 +1044,7 @@ func (s *Store) AttachFile(ctx context.Context, req AttachFileInput) (Attachment
 			Caption:      caption,
 			SortOrder:    req.SortOrder,
 			CreatedAt:    nowStr,
+			StorageMode:  StorageModeLocal,
 			SHA256:       sanitized.SHA256,
 			MimeType:     dbMime,
 			Ext:          dbExt,
@@ -1080,6 +1087,7 @@ func (s *Store) AttachFile(ctx context.Context, req AttachFileInput) (Attachment
 
 const attachmentSelectSQL = `
 	SELECT l.link_id, l.blob_id, l.entity_type, l.entity_id, l.role, l.caption, l.sort_order, l.created_at, l.removed_at,
+	       coalesce(l.source_url, ''), coalesce(nullif(l.storage_mode, ''), 'local'), coalesce(l.remote_provider, ''),
 	       b.sha256, b.mime_type, b.ext, b.byte_size, b.width, b.height, b.orig_filename, b.exif_stripped, b.rel_path, b.thumb_rel_path
 	FROM attachment_link l
 	JOIN attachment_blob b ON b.blob_id = l.blob_id`
@@ -1091,6 +1099,7 @@ func scanAttachmentItem(row interface{ Scan(...any) error }) (AttachmentItem, er
 	var exifInt int
 	if err := row.Scan(
 		&item.LinkID, &item.BlobID, &item.EntityType, &item.EntityID, &item.Role, &item.Caption, &item.SortOrder, &item.CreatedAt, &removedAt,
+		&item.SourceURL, &item.StorageMode, &item.RemoteProvider,
 		&item.SHA256, &item.MimeType, &item.Ext, &item.ByteSize, &width, &height, &item.OrigFilename, &exifInt, &item.RelPath, &item.ThumbRelPath,
 	); err != nil {
 		return AttachmentItem{}, err
@@ -1107,8 +1116,16 @@ func scanAttachmentItem(row interface{ Scan(...any) error }) (AttachmentItem, er
 		h := int(height.Int64)
 		item.Height = &h
 	}
+	if item.StorageMode == "" {
+		item.StorageMode = StorageModeLocal
+	}
 	item.ExifStripped = exifInt == 1
 	item.HasThumb = item.ThumbRelPath != ""
+	if item.StorageMode == StorageModeRemoteLink {
+		item.ByteSize = 0
+		item.SHA256 = ""
+		item.HasThumb = false
+	}
 	return item, nil
 }
 
@@ -1124,6 +1141,9 @@ func (s *Store) ListAttachments(ctx context.Context, entityType, entityID string
 	eid := strings.TrimSpace(entityID)
 	if eid == "" {
 		return nil, fmt.Errorf("%w: entity_id is required", ErrAttachmentInvalid)
+	}
+	if err := s.ensureRemoteEvidenceColumns(ctx); err != nil {
+		return nil, err
 	}
 
 	out := []AttachmentItem{}
@@ -1238,6 +1258,9 @@ func (s *Store) GetAttachmentData(ctx context.Context, linkID string, thumb bool
 	if err != nil {
 		return AttachmentData{}, err
 	}
+	if err := s.ensureRemoteEvidenceColumns(ctx); err != nil {
+		return AttachmentData{}, err
+	}
 
 	var item AttachmentItem
 	err = s.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -1251,6 +1274,9 @@ func (s *Store) GetAttachmentData(ctx context.Context, linkID string, thumb bool
 	})
 	if err != nil {
 		return AttachmentData{}, err
+	}
+	if item.StorageMode == StorageModeRemoteLink {
+		return AttachmentData{}, fmt.Errorf("%w: attachment %s is a remote link; promote to local before reading bytes", ErrAttachmentNotFound, lid)
 	}
 
 	targetRel := item.RelPath
@@ -1293,6 +1319,9 @@ func (s *Store) RemoveAttachmentLink(ctx context.Context, linkID string, actors 
 	if len(actors) > 0 {
 		actor = actors[0]
 	}
+	if err := s.ensureRemoteEvidenceColumns(ctx); err != nil {
+		return AttachmentItem{}, err
+	}
 
 	var out AttachmentItem
 	err := s.WithTx(ctx, func(tx *sql.Tx) error {
@@ -1321,10 +1350,16 @@ func (s *Store) RemoveAttachmentLink(ctx context.Context, linkID string, actors 
 		if err != nil {
 			return err
 		}
+		evidenceRefs := []string{lid}
+		if before.SHA256 != "" {
+			evidenceRefs = append(evidenceRefs, "sha256:"+before.SHA256)
+		} else if before.SourceURL != "" {
+			evidenceRefs = append(evidenceRefs, before.SourceURL)
+		}
 		auditID, err := appendVaultAuditTx(
 			ctx, tx, actor, "attachment.remove",
 			[]string{lid, before.BlobID, before.EntityID},
-			[]string{lid, "sha256:" + before.SHA256},
+			evidenceRefs,
 			beforeHash, afterHash, nowStr,
 		)
 		if err != nil {

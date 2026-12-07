@@ -74,11 +74,6 @@ func TestConfirmRequiresConfirmationTokenWithDestination(t *testing.T) {
 			wantPrefix: "ui://anomalies/triage/trgd_001",
 		},
 		{
-			tool:       toolReimbursementConfirmSettlement,
-			args:       map[string]any{"settlement_draft_id": "sd_001", "expected_revision": 1},
-			wantPrefix: "ui://reimbursements/settlement-drafts/sd_001",
-		},
-		{
 			tool:       toolFXConfirmSnapshot,
 			args:       map[string]any{"fx_draft_id": "fxd_001", "expected_revision": 1},
 			wantPrefix: "ui://fx/drafts/fxd_001",
@@ -1176,24 +1171,6 @@ func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	claim, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{
-		IdempotencyKey: "mcp-v13-claim", Title: "上海出差", Currency: "CNY",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimAdd, err := a.AddReimbursementItem(ctx, claim.ClaimID, app.ReimbursementItemAddRequest{
-		IdempotencyKey: "mcp-v13-claim-add", ExpectedRevision: claim.Revision, EntryID: expRec.EntryID, ClaimedMinor: 9000,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimSub, err := a.TransitionReimbursementClaim(ctx, claim.ClaimID, app.ReimbursementTransitionRequest{
-		IdempotencyKey: "mcp-v13-claim-sub", ExpectedRevision: claimAdd.Revision, TargetStatus: "submitted",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
 
 	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_sources VALUES('src_brk_c','券商','manual','2026-11-25T08:00:00+08:00','2026-11-01','2026-11-25','active')`); err != nil {
@@ -1209,21 +1186,7 @@ func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. D->C Reimbursement Settlement.
-	sdDraftResp := sendRPC(t, srv, map[string]any{
-		"jsonrpc": "2.0", "id": "v13-sd-d", "method": "tools/call",
-		"params": map[string]any{
-			"name": toolReimbursementDraftSettle,
-			"arguments": map[string]any{
-				"claim_id": claim.ClaimID, "entry_id": incRec.EntryID,
-				"settled_minor": 9000, "idempotency_key": "v13-sd-d",
-			},
-		},
-	})
-	_, sdDraftEnv := decodeToolCallEnvelope[reimbursementDraftSettlementData](t, sdDraftResp)
-	sdDraftID := sdDraftEnv.Data.SettlementDraftID
-
-	// 2. D->C FX Snapshot.
+	// 1. D->C FX Snapshot.
 	fxDraftResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0", "id": "v13-fx-d", "method": "tools/call",
 		"params": map[string]any{
@@ -1282,14 +1245,7 @@ func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
 	_, invDraftEnv := decodeToolCallEnvelope[investmentsReconcileDraftData](t, invDraftResp)
 	invDraftID := invDraftEnv.Data.DraftID
 
-	// Issue single-use tokens for all 4 C-level actions.
-	sdTok, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
-		Action: app.ActionConfirmReimbursementSettlement, TargetID: sdDraftID, ExpectedRevision: claimSub.Revision,
-		ActorType: "user", ActorID: "owner", Entrypoint: "cli",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
+	// Issue single-use tokens for all 3 C-level actions.
 	fxTok, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
 		Action: app.ActionConfirmFXSnapshot, TargetID: fxDraftID, ExpectedRevision: 1,
 		ActorType: "user", ActorID: "owner", Entrypoint: "cli",
@@ -1316,11 +1272,11 @@ func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
 	wrongAction := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0", "id": "v13-wrong-action", "method": "tools/call",
 		"params": map[string]any{
-			"name": toolReimbursementConfirmSettlement,
+			"name": toolInvestmentsConfirmReconcile,
 			"arguments": map[string]any{
-				"settlement_draft_id": sdDraftID,
-				"confirmation_token":  fxTok.Token,
-				"expected_revision":   claimSub.Revision,
+				"draft_id":           invDraftID,
+				"confirmation_token": fxTok.Token,
+				"expected_revision":  1,
 			},
 		},
 	})
@@ -1344,38 +1300,7 @@ func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
 		t.Fatalf("wrong expected_revision must fail with YUNSHU_REVISION_CONFLICT, got %+v", env.Error)
 	}
 
-	// Confirm all 4 happy paths + verify token replay rejection.
-	sdConfirmResp := sendRPC(t, srv, map[string]any{
-		"jsonrpc": "2.0", "id": "v13-sd-c", "method": "tools/call",
-		"params": map[string]any{
-			"name": toolReimbursementConfirmSettlement,
-			"arguments": map[string]any{
-				"settlement_draft_id": sdDraftID,
-				"confirmation_token":  sdTok.Token,
-				"expected_revision":   claimSub.Revision,
-				"reason":              "确认报销",
-			},
-		},
-	})
-	_, sdConfirmEnv := decodeToolCallEnvelope[reimbursementConfirmSettlementData](t, sdConfirmResp)
-	if sdConfirmEnv.Data.Status != "settled" || !sdConfirmEnv.Data.Claim.Title.Untrusted {
-		t.Fatalf("confirm_settlement unexpected: %+v", sdConfirmEnv.Data)
-	}
-	sdReplay := sendRPC(t, srv, map[string]any{
-		"jsonrpc": "2.0", "id": "v13-sd-replay", "method": "tools/call",
-		"params": map[string]any{
-			"name": toolReimbursementConfirmSettlement,
-			"arguments": map[string]any{
-				"settlement_draft_id": sdDraftID,
-				"confirmation_token":  sdTok.Token,
-				"expected_revision":   claimSub.Revision,
-			},
-		},
-	})
-	if env := decodeErrorEnvelope(t, sdReplay); env.Error.Code != app.CodeAuthInvalidToken {
-		t.Fatalf("settlement token replay must fail with YUNSHU_AUTH_INVALID_TOKEN, got %+v", env.Error)
-	}
-
+	// Confirm all 3 happy paths + verify token replay rejection.
 	fxConfirmResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0", "id": "v13-fx-c", "method": "tools/call",
 		"params": map[string]any{
@@ -1474,7 +1399,6 @@ func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
 		ActorID:       "remote-owner",
 	})
 	for _, cTool := range []string{
-		toolReimbursementConfirmSettlement,
 		toolFXConfirmSnapshot,
 		toolAmortizationConfirmApply,
 		toolInvestmentsConfirmReconcile,
@@ -1603,10 +1527,10 @@ func TestMCPResourcesAndPrompts(t *testing.T) {
 	}
 	rawPL, _ := json.Marshal(plResp.Result)
 	var plr promptsListResult
-	if err := json.Unmarshal(rawPL, &plr); err != nil || len(plr.Prompts) != 3 {
-		t.Fatalf("expected 3 prompts, got %+v (err=%v)", plr, err)
+	if err := json.Unmarshal(rawPL, &plr); err != nil || len(plr.Prompts) != 2 {
+		t.Fatalf("expected 2 prompts, got %+v (err=%v)", plr, err)
 	}
-	for _, pName := range []string{promptMonthlyReview, promptReimbursementSettlement, promptBudgetTriage} {
+	for _, pName := range []string{promptMonthlyReview, promptBudgetTriage} {
 		pgResp := sendRPC(t, srv, map[string]any{
 			"jsonrpc": "2.0", "id": "pg-" + pName, "method": "prompts/get",
 			"params": map[string]any{"name": pName, "arguments": map[string]any{}},

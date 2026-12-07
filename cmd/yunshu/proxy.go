@@ -5,13 +5,11 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"io"
 	"os"
 	"path/filepath"
 	"strings"
 
 	"yunshu/internal/app"
-	"yunshu/internal/cli"
 	"yunshu/internal/netproxy"
 	"yunshu/internal/store"
 )
@@ -39,449 +37,230 @@ func (r *completeRunner) openProxyStore() (*netproxy.Store, error) {
 }
 
 func (r *completeRunner) cmdProxy(ctx context.Context, args []string) int {
-	if hasCompleteHelp(args) {
-		r.usage("proxy")
-		return cli.ExitOK
-	}
-	switch args[0] {
-	case "status", "config":
-		return r.proxyStatus(args[1:])
-	case "save":
-		return r.proxySave(args[1:])
-	case "delete":
-		return r.proxyDelete(args[1:])
-	case "enable":
-		return r.proxyEnable(args[1:])
-	case "disable":
-		return r.proxyDisable(args[1:])
-	case "use":
-		return r.proxyUse(args[1:])
-	case "bypass":
-		return r.proxyBypass(args[1:])
-	case "test":
-		return r.proxyTest(ctx, args[1:])
-	default:
-		r.usage("proxy")
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "未知 proxy 子命令"))
-	}
+	return r.subDispatch(ctx, "proxy", args, map[string]subHandler{
+		"status":  func(_ context.Context, a []string) int { return r.proxyStatus(a) },
+		"config":  func(_ context.Context, a []string) int { return r.proxyStatus(a) },
+		"save":    func(_ context.Context, a []string) int { return r.proxySave(a) },
+		"delete":  func(_ context.Context, a []string) int { return r.proxyDelete(a) },
+		"enable":  func(_ context.Context, a []string) int { return r.proxyToggle(a, true, false) },
+		"disable": func(_ context.Context, a []string) int { return r.proxyToggle(a, false, false) },
+		"use":     func(_ context.Context, a []string) int { return r.proxyToggle(a, true, true) },
+		"bypass":  func(_ context.Context, a []string) int { return r.proxyBypass(a) },
+		"test":    r.proxyTest,
+	})
 }
 
-func resolveProxyIDFlagOrArg(id string, fs *flag.FlagSet) (string, error) {
-	v := strings.TrimSpace(id)
-	if v != "" {
-		if fs.NArg() > 0 {
-			return "", app.NewError(app.CodeInvalidArgument, false, "指定 --id 时不能再提供位置参数")
+func (r *completeRunner) emitProxyView(cfg netproxy.ProxyConfig, scope string, refs ...string) int {
+	v := cfg.View()
+	return r.emitOrPrint(v, scope, func() {
+		fmt.Fprintf(r.stdout, "enabled=%t\tactive=%s\tbypass_lan=%t\tproxy_lan_hub=%t\tbypass_hosts=%d\n", v.Enabled, emptyDashCLI(v.ActiveProfileID), v.BypassPrivateLAN, v.ProxyForLANHub, len(v.BypassHosts))
+		for _, p := range v.Profiles {
+			fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s:%d\thas_password=%t\n", p.ID, p.Name, p.Type, p.Host, p.Port, p.HasPassword)
 		}
-		return v, nil
+	}, refs...)
+}
+
+func (r *completeRunner) proxyErr(err error, profs ...netproxy.ProxyProfile) int {
+	if errors.Is(err, netproxy.ErrProfileNotFound) {
+		return r.fail(app.NewError(app.CodeNotFound, false, err.Error()))
 	}
-	if fs.NArg() == 1 {
-		arg := strings.TrimSpace(fs.Arg(0))
-		if arg != "" {
-			return arg, nil
-		}
+	return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err, profs...)))
+}
+
+func (r *completeRunner) withProxyConfig(fn func(*netproxy.Store, netproxy.ProxyConfig) int) int {
+	st, err := r.openProxyStore()
+	if err != nil {
+		return r.fail(err)
 	}
-	if fs.NArg() > 1 {
-		return "", app.NewError(app.CodeInvalidArgument, false, "最多只接受一个 id 位置参数")
+	cfg, err := st.Load()
+	if err != nil {
+		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
 	}
-	return "", app.NewError(app.CodeInvalidArgument, false, "--id 必填")
+	return fn(st, cfg)
 }
 
 func (r *completeRunner) proxyStatus(args []string) int {
-	fs := flag.NewFlagSet("proxy status", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "proxy status 不接受位置参数"))
-	}
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, err := st.Load()
-	if err != nil {
-		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
-	}
-	view := cfg.View()
-	if r.json {
-		return r.emit(view, "proxy.status")
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
+	return r.runFlags("proxy", "proxy status", args, nil, 0, nil, func(*flag.FlagSet) int {
+		return r.withProxyConfig(func(_ *netproxy.Store, cfg netproxy.ProxyConfig) int { return r.emitProxyView(cfg, "proxy.status") })
+	})
 }
 
 func (r *completeRunner) proxySave(args []string) int {
-	fs := flag.NewFlagSet("proxy save", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var id, name, ptype, host, username, password string
-	var port int
-	var clearPassword, activate bool
-	fs.StringVar(&id, "id", "", "profile id")
-	fs.StringVar(&name, "name", "", "profile name")
-	fs.StringVar(&ptype, "type", "", "direct|socks5|http|https")
-	fs.StringVar(&host, "host", "", "proxy host")
-	fs.IntVar(&port, "port", 0, "proxy port")
-	fs.StringVar(&username, "username", "", "username")
-	fs.StringVar(&password, "password", "", "password")
-	fs.BoolVar(&clearPassword, "clear-password", false, "clear saved password")
-	fs.BoolVar(&activate, "activate", false, "set as active profile")
-	bools := map[string]bool{
-		"clear-password": true,
-		"activate":       true,
-	}
-	if handled, code := r.parseCompleteFlags(fs, normalizeSpaceBoolFlags(args, bools), bools, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "proxy save 不接受位置参数"))
-	}
-	if password != "" && clearPassword {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "--password 与 --clear-password 不能同时使用"))
-	}
-
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, saved, err := st.SaveProfile(netproxy.SaveProxyProfileRequest{
-		ID:            id,
-		Name:          name,
-		Type:          netproxy.ProxyType(ptype),
-		Host:          host,
-		Port:          port,
-		Username:      username,
-		Password:      password,
-		ClearPassword: clearPassword,
-		SetActive:     activate,
-	})
-	if err != nil {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err)))
-	}
-	view := cfg.View()
-	if r.json {
-		return r.emit(view, "proxy.save", saved.ID)
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
-}
-
-func (r *completeRunner) proxyDelete(args []string) int {
-	fs := flag.NewFlagSet("proxy delete", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var id string
-	fs.StringVar(&id, "id", "", "profile id")
-	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	targetID, err := resolveProxyIDFlagOrArg(id, fs)
-	if err != nil {
-		return r.fail(err)
-	}
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, err := st.DeleteProfile(targetID)
-	if err != nil {
-		if errors.Is(err, netproxy.ErrProfileNotFound) {
-			return r.fail(app.NewError(app.CodeNotFound, false, err.Error()))
+	var req netproxy.SaveProxyProfileRequest
+	var ptype string
+	bools := map[string]bool{"clear-password": true, "activate": true}
+	return r.runFlags("proxy", "proxy save", normalizeSpaceBoolFlags(args, bools), bools, 0, func(fs *flag.FlagSet) {
+		fs.StringVar(&req.ID, "id", "", "id")
+		fs.StringVar(&req.Name, "name", "", "name")
+		fs.StringVar(&ptype, "type", "", "type")
+		fs.StringVar(&req.Host, "host", "", "host")
+		fs.IntVar(&req.Port, "port", 0, "port")
+		fs.StringVar(&req.Username, "username", "", "user")
+		fs.StringVar(&req.Password, "password", "", "pass")
+		fs.BoolVar(&req.ClearPassword, "clear-password", false, "clear")
+		fs.BoolVar(&req.SetActive, "activate", false, "activate")
+	}, func(*flag.FlagSet) int {
+		if req.Password != "" && req.ClearPassword {
+			return r.invalid("proxy save 参数无效")
 		}
-		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
-	}
-	view := cfg.View()
-	if r.json {
-		return r.emit(view, "proxy.delete", targetID)
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
-}
-
-func (r *completeRunner) proxyEnable(args []string) int {
-	fs := flag.NewFlagSet("proxy enable", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var id string
-	fs.StringVar(&id, "id", "", "profile id")
-	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "proxy enable 不接受位置参数"))
-	}
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, err := st.Load()
-	if err != nil {
-		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
-	}
-	activeID := cfg.ActiveProfileID
-	if strings.TrimSpace(id) != "" {
-		activeID = strings.TrimSpace(id)
-	}
-	updated, err := st.UpdateSettings(netproxy.UpdateProxySettingsRequest{
-		Enabled:          true,
-		ActiveProfileID:  activeID,
-		BypassPrivateLAN: cfg.BypassPrivateLAN,
-		BypassHosts:      cfg.BypassHosts,
-		ProxyForLANHub:   cfg.ProxyForLANHub,
-	})
-	if err != nil {
-		if errors.Is(err, netproxy.ErrProfileNotFound) {
-			return r.fail(app.NewError(app.CodeNotFound, false, err.Error()))
-		}
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err, cfg.Profiles...)))
-	}
-	view := updated.View()
-	if r.json {
-		return r.emit(view, "proxy.enable")
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
-}
-
-func (r *completeRunner) proxyDisable(args []string) int {
-	fs := flag.NewFlagSet("proxy disable", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "proxy disable 不接受位置参数"))
-	}
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, err := st.Load()
-	if err != nil {
-		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
-	}
-	updated, err := st.UpdateSettings(netproxy.UpdateProxySettingsRequest{
-		Enabled:          false,
-		ActiveProfileID:  cfg.ActiveProfileID,
-		BypassPrivateLAN: cfg.BypassPrivateLAN,
-		BypassHosts:      cfg.BypassHosts,
-		ProxyForLANHub:   cfg.ProxyForLANHub,
-	})
-	if err != nil {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err, cfg.Profiles...)))
-	}
-	view := updated.View()
-	if r.json {
-		return r.emit(view, "proxy.disable")
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
-}
-
-func (r *completeRunner) proxyUse(args []string) int {
-	fs := flag.NewFlagSet("proxy use", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var id string
-	fs.StringVar(&id, "id", "", "profile id")
-	if handled, code := r.parseCompleteFlags(fs, args, nil, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	targetID, err := resolveProxyIDFlagOrArg(id, fs)
-	if err != nil {
-		return r.fail(err)
-	}
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, err := st.Load()
-	if err != nil {
-		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
-	}
-	updated, err := st.UpdateSettings(netproxy.UpdateProxySettingsRequest{
-		Enabled:          true,
-		ActiveProfileID:  targetID,
-		BypassPrivateLAN: cfg.BypassPrivateLAN,
-		BypassHosts:      cfg.BypassHosts,
-		ProxyForLANHub:   cfg.ProxyForLANHub,
-	})
-	if err != nil {
-		if errors.Is(err, netproxy.ErrProfileNotFound) {
-			return r.fail(app.NewError(app.CodeNotFound, false, err.Error()))
-		}
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err, cfg.Profiles...)))
-	}
-	view := updated.View()
-	if r.json {
-		return r.emit(view, "proxy.use", targetID)
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
-}
-
-func (r *completeRunner) proxyBypass(args []string) int {
-	fs := flag.NewFlagSet("proxy bypass", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var bypassPrivateLAN, proxyForLANHub bool
-	var bypassHostsRaw string
-	fs.BoolVar(&bypassPrivateLAN, "bypass-private-lan", true, "bypass private LAN")
-	fs.StringVar(&bypassHostsRaw, "bypass-hosts", "", "comma-separated bypass host rules")
-	fs.BoolVar(&proxyForLANHub, "proxy-for-lan-hub", false, "proxy LAN hub requests")
-	bools := map[string]bool{
-		"bypass-private-lan": true,
-		"proxy-for-lan-hub":  true,
-	}
-	if handled, code := r.parseCompleteFlags(fs, normalizeSpaceBoolFlags(args, bools), bools, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "proxy bypass 不接受位置参数"))
-	}
-	seen := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) {
-		seen[f.Name] = true
-	})
-
-	st, err := r.openProxyStore()
-	if err != nil {
-		return r.fail(err)
-	}
-	cfg, err := st.Load()
-	if err != nil {
-		return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
-	}
-
-	nextBypassLAN := cfg.BypassPrivateLAN
-	if seen["bypass-private-lan"] {
-		nextBypassLAN = bypassPrivateLAN
-	}
-	nextProxyForLANHub := cfg.ProxyForLANHub
-	if seen["proxy-for-lan-hub"] {
-		nextProxyForLANHub = proxyForLANHub
-	}
-	nextBypassHosts := cfg.BypassHosts
-	if seen["bypass-hosts"] {
-		nextBypassHosts = []string{}
-		for _, part := range strings.Split(bypassHostsRaw, ",") {
-			if trimmed := strings.TrimSpace(part); trimmed != "" {
-				nextBypassHosts = append(nextBypassHosts, trimmed)
-			}
-		}
-	}
-
-	updated, err := st.UpdateSettings(netproxy.UpdateProxySettingsRequest{
-		Enabled:          cfg.Enabled,
-		ActiveProfileID:  cfg.ActiveProfileID,
-		BypassPrivateLAN: nextBypassLAN,
-		BypassHosts:      nextBypassHosts,
-		ProxyForLANHub:   nextProxyForLANHub,
-	})
-	if err != nil {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err, cfg.Profiles...)))
-	}
-	view := updated.View()
-	if r.json {
-		return r.emit(view, "proxy.bypass")
-	}
-	r.printProxyView(view)
-	return cli.ExitOK
-}
-
-func (r *completeRunner) proxyTest(ctx context.Context, args []string) int {
-	fs := flag.NewFlagSet("proxy test", flag.ContinueOnError)
-	fs.SetOutput(io.Discard)
-	var id, ptype, host, username, password, targetURL string
-	var port int
-	var forLANHub bool
-	fs.StringVar(&id, "id", "", "profile id")
-	fs.StringVar(&ptype, "type", "", "adhoc proxy type: direct|socks5|http|https")
-	fs.StringVar(&host, "host", "", "adhoc proxy host")
-	fs.IntVar(&port, "port", 0, "adhoc proxy port")
-	fs.StringVar(&username, "username", "", "adhoc proxy username")
-	fs.StringVar(&password, "password", "", "adhoc proxy password")
-	fs.StringVar(&targetURL, "target-url", "", "target URL to probe")
-	fs.BoolVar(&forLANHub, "for-lan-hub", false, "simulate LAN hub route classification")
-	bools := map[string]bool{"for-lan-hub": true}
-	if handled, code := r.parseCompleteFlags(fs, normalizeSpaceBoolFlags(args, bools), bools, func() { r.usage("proxy") }); handled {
-		return code
-	}
-	if fs.NArg() != 0 {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "proxy test 不接受位置参数"))
-	}
-
-	seen := map[string]bool{}
-	fs.Visit(func(f *flag.Flag) {
-		seen[f.Name] = true
-	})
-
-	isAdhoc := seen["type"] || seen["host"] || seen["port"] || seen["username"] || seen["password"]
-	if isAdhoc && seen["id"] {
-		return r.fail(app.NewError(app.CodeInvalidArgument, false, "--id 不能与临时代理参数同时使用"))
-	}
-
-	var cfg netproxy.ProxyConfig
-	if isAdhoc {
-		prof := netproxy.ProxyProfile{
-			ID:       "__adhoc__",
-			Name:     "adhoc",
-			Type:     netproxy.ProxyType(ptype),
-			Host:     host,
-			Port:     port,
-			Username: username,
-			Password: password,
-		}
-		validated, err := netproxy.NormalizeAndValidateProfile(prof)
-		if err != nil {
-			return r.fail(app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err, prof)))
-		}
-		cfg = netproxy.DefaultConfig()
-		cfg.Enabled = true
-		cfg.ActiveProfileID = "__adhoc__"
-		cfg.Profiles = []netproxy.ProxyProfile{validated}
-	} else {
+		req.Type = netproxy.ProxyType(ptype)
 		st, err := r.openProxyStore()
 		if err != nil {
 			return r.fail(err)
 		}
-		cfg, err = st.Load()
+		cfg, saved, err := st.SaveProfile(req)
 		if err != nil {
-			return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
+			return r.proxyErr(err)
 		}
-	}
-
-	res, err := netproxy.ProbeProxy(ctx, cfg, netproxy.TestProxyRequest{
-		ProfileID: strings.TrimSpace(id),
-		TargetURL: targetURL,
-		ForLANHub: forLANHub,
-	}, r.clock)
-	if err != nil {
-		code := app.CodeInvalidArgument
-		if errors.Is(err, netproxy.ErrProfileNotFound) {
-			code = app.CodeNotFound
-		}
-		return r.fail(app.NewError(code, false, netproxy.SanitizeError(err, cfg.Profiles...)))
-	}
-	if r.json {
-		return r.emit(res, "proxy.test")
-	}
-	fmt.Fprintf(r.stdout, "ok=%t\troute=%s\thost=%s\tproxy=%s\tstatus=%d\tlatency=%dms",
-		res.OK, res.RouteDecision, emptyDashCLI(res.TargetHost), emptyDashCLI(res.ProxySummary), res.StatusCode, res.LatencyMs)
-	if res.Error != "" {
-		fmt.Fprintf(r.stdout, "\terror=%s", res.Error)
-	}
-	fmt.Fprintln(r.stdout)
-	return cli.ExitOK
+		return r.emitProxyView(cfg, "proxy.save", saved.ID)
+	})
 }
 
-func (r *completeRunner) printProxyView(v netproxy.ProxyConfigView) {
-	fmt.Fprintf(r.stdout, "enabled=%t\tactive=%s\tbypass_lan=%t\tproxy_lan_hub=%t\tbypass_hosts=%d\n",
-		v.Enabled, emptyDashCLI(v.ActiveProfileID), v.BypassPrivateLAN, v.ProxyForLANHub, len(v.BypassHosts))
-	for _, p := range v.Profiles {
-		fmt.Fprintf(r.stdout, "%s\t%s\t%s\t%s:%d\thas_password=%t\n", p.ID, p.Name, p.Type, p.Host, p.Port, p.HasPassword)
+func (r *completeRunner) proxyDelete(args []string) int {
+	var id string
+	return r.runFlags("proxy", "proxy delete", args, nil, -1, func(fs *flag.FlagSet) { fs.StringVar(&id, "id", "", "id") }, func(fs *flag.FlagSet) int {
+		targetID, err := resolveIDFlagOrArg(id, "id", fs)
+		if err != nil {
+			return r.fail(err)
+		}
+		st, err := r.openProxyStore()
+		if err != nil {
+			return r.fail(err)
+		}
+		cfg, err := st.DeleteProfile(targetID)
+		if err != nil {
+			if errors.Is(err, netproxy.ErrProfileNotFound) {
+				return r.fail(app.NewError(app.CodeNotFound, false, err.Error()))
+			}
+			return r.fail(app.WrapError(app.CodeStorageUnavailable, true, netproxy.SanitizeError(err), err))
+		}
+		return r.emitProxyView(cfg, "proxy.delete", targetID)
+	})
+}
+
+func (r *completeRunner) proxyToggle(args []string, enabled, requireID bool) int {
+	name := "disable"
+	if requireID {
+		name = "use"
+	} else if enabled {
+		name = "enable"
 	}
+	var id string
+	return r.runFlags("proxy", "proxy "+name, args, nil, -1, func(fs *flag.FlagSet) {
+		if enabled {
+			fs.StringVar(&id, "id", "", "id")
+		}
+	}, func(fs *flag.FlagSet) int {
+		var targetID string
+		var err error
+		if requireID {
+			if targetID, err = resolveIDFlagOrArg(id, "id", fs); err != nil {
+				return r.fail(err)
+			}
+		} else if fs.NArg() != 0 {
+			return r.invalid("proxy " + name + " 不接受位置参数")
+		}
+		return r.withProxyConfig(func(st *netproxy.Store, cfg netproxy.ProxyConfig) int {
+			activeID := cfg.ActiveProfileID
+			if requireID {
+				activeID = targetID
+			} else if strings.TrimSpace(id) != "" {
+				activeID = strings.TrimSpace(id)
+			}
+			updated, err := st.UpdateSettings(netproxy.UpdateProxySettingsRequest{Enabled: enabled, ActiveProfileID: activeID, BypassPrivateLAN: cfg.BypassPrivateLAN, BypassHosts: cfg.BypassHosts, ProxyForLANHub: cfg.ProxyForLANHub})
+			if err != nil {
+				return r.proxyErr(err, cfg.Profiles...)
+			}
+			if requireID {
+				return r.emitProxyView(updated, "proxy.use", targetID)
+			}
+			return r.emitProxyView(updated, "proxy."+name)
+		})
+	})
+}
+
+func (r *completeRunner) proxyBypass(args []string) int {
+	var bypassLAN, proxyLAN bool
+	var hostsRaw string
+	bools := map[string]bool{"bypass-private-lan": true, "proxy-for-lan-hub": true}
+	return r.runFlags("proxy", "proxy bypass", normalizeSpaceBoolFlags(args, bools), bools, 0, func(fs *flag.FlagSet) {
+		fs.BoolVar(&bypassLAN, "bypass-private-lan", true, "bypass LAN")
+		fs.StringVar(&hostsRaw, "bypass-hosts", "", "hosts")
+		fs.BoolVar(&proxyLAN, "proxy-for-lan-hub", false, "proxy LAN")
+	}, func(fs *flag.FlagSet) int {
+		seen := visitedFlags(fs)
+		return r.withProxyConfig(func(st *netproxy.Store, cfg netproxy.ProxyConfig) int {
+			req := netproxy.UpdateProxySettingsRequest{Enabled: cfg.Enabled, ActiveProfileID: cfg.ActiveProfileID, BypassPrivateLAN: cfg.BypassPrivateLAN, BypassHosts: cfg.BypassHosts, ProxyForLANHub: cfg.ProxyForLANHub}
+			if seen["bypass-private-lan"] {
+				req.BypassPrivateLAN = bypassLAN
+			}
+			if seen["proxy-for-lan-hub"] {
+				req.ProxyForLANHub = proxyLAN
+			}
+			if seen["bypass-hosts"] {
+				if req.BypassHosts = splitCSVFlags(hostsRaw); req.BypassHosts == nil {
+					req.BypassHosts = []string{}
+				}
+			}
+			updated, err := st.UpdateSettings(req)
+			if err != nil {
+				return r.proxyErr(err, cfg.Profiles...)
+			}
+			return r.emitProxyView(updated, "proxy.bypass")
+		})
+	})
+}
+
+func (r *completeRunner) proxyTest(ctx context.Context, args []string) int {
+	var id, ptype, host, user, pass, targetURL string
+	var port int
+	var forLAN bool
+	bools := map[string]bool{"for-lan-hub": true}
+	return r.runFlags("proxy", "proxy test", normalizeSpaceBoolFlags(args, bools), bools, 0, func(fs *flag.FlagSet) {
+		fs.StringVar(&id, "id", "", "id")
+		fs.StringVar(&ptype, "type", "", "type")
+		fs.StringVar(&host, "host", "", "host")
+		fs.IntVar(&port, "port", 0, "port")
+		fs.StringVar(&user, "username", "", "user")
+		fs.StringVar(&pass, "password", "", "pass")
+		fs.StringVar(&targetURL, "target-url", "", "target")
+		fs.BoolVar(&forLAN, "for-lan-hub", false, "for lan")
+	}, func(fs *flag.FlagSet) int {
+		seen := visitedFlags(fs)
+		isAdhoc := seen["type"] || seen["host"] || seen["port"] || seen["username"] || seen["password"]
+		if isAdhoc && seen["id"] {
+			return r.invalid("--id 不能与临时代理参数同时使用")
+		}
+		runProbe := func(cfg netproxy.ProxyConfig) int {
+			res, err := netproxy.ProbeProxy(ctx, cfg, netproxy.TestProxyRequest{ProfileID: strings.TrimSpace(id), TargetURL: targetURL, ForLANHub: forLAN}, r.clock)
+			if err != nil {
+				return r.proxyErr(err, cfg.Profiles...)
+			}
+			return r.emitOrPrint(res, "proxy.test", func() {
+				fmt.Fprintf(r.stdout, "ok=%t\troute=%s\thost=%s\tproxy=%s\tstatus=%d\tlatency=%dms", res.OK, res.RouteDecision, emptyDashCLI(res.TargetHost), emptyDashCLI(res.ProxySummary), res.StatusCode, res.LatencyMs)
+				if res.Error != "" {
+					fmt.Fprintf(r.stdout, "\terror=%s", res.Error)
+				}
+				fmt.Fprintln(r.stdout)
+			})
+		}
+		if isAdhoc {
+			prof := netproxy.ProxyProfile{ID: "__adhoc__", Name: "adhoc", Type: netproxy.ProxyType(ptype), Host: host, Port: port, Username: user, Password: pass}
+			val, err := netproxy.NormalizeAndValidateProfile(prof)
+			if err != nil {
+				return r.proxyErr(err, prof)
+			}
+			cfg := netproxy.DefaultConfig()
+			cfg.Enabled, cfg.ActiveProfileID, cfg.Profiles = true, "__adhoc__", []netproxy.ProxyProfile{val}
+			return runProbe(cfg)
+		}
+		return r.withProxyConfig(func(_ *netproxy.Store, cfg netproxy.ProxyConfig) int { return runProbe(cfg) })
+	})
 }
 
 func emptyDashCLI(s string) string {
-	if strings.TrimSpace(s) == "" {
-		return "—"
+	if t := strings.TrimSpace(s); t != "" {
+		return t
 	}
-	return strings.TrimSpace(s)
+	return "—"
 }
