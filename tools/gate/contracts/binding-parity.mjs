@@ -1,10 +1,12 @@
+import { existsSync } from "node:fs";
 import { readdir, readFile } from "node:fs/promises";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
-// web/ and app/ ship these wrappers byte for byte: each binding is logCall plus
-// one delegation into internal/desktop, so any difference is drift between shells.
+// web/ and app/ ship these wrappers byte for byte when the legacy native app/ shell exists.
+// Once app/ is retired in v2.2, we still verify core web/ wrappers and keep internal/desktop platform-free.
 const wrappers = ["app_bindings.go", "sync_bindings.go", "diagnostics.go", "store_bindings.go"];
+const coreWebWrappers = ["app_bindings.go", "diagnostics.go", "store_bindings.go"];
 
 // The logic both shells share. Without build constraints every platform,
 // including the windows-go CI job, compiles and tests all of it.
@@ -38,8 +40,18 @@ function excerpt(buffer, at) {
 
 async function checkWrappers(root) {
   const diagnostics = [];
+  const hasAppShell = existsSync(join(root, "app"));
+  if (!hasAppShell) {
+    for (const file of coreWebWrappers) {
+      const web = await readOptional(join(root, "web", file));
+      if (!web) diagnostics.push(`web/${file}:1: [binding-parity] 缺少 web/${file}；单壳模式下仍须保留核心绑定包装`);
+    }
+    return diagnostics;
+  }
   for (const file of wrappers) {
     const [web, app] = await Promise.all([readOptional(join(root, "web", file)), readOptional(join(root, "app", file))]);
+    // sync_bindings.go may be retired from both shells in v2.2 before app/ itself is deleted.
+    if (!web && !app && file === "sync_bindings.go") continue;
     if (!web || !app) {
       for (const [shell, data] of [["web", web], ["app", app]]) {
         if (!data) diagnostics.push(`${shell}/${file}:1: [binding-parity] 缺少 ${shell}/${file}；两个壳都必须保留这份绑定包装，且彼此逐字节相同`);

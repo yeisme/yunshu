@@ -46,29 +46,46 @@ async function startDistServer() {
 }
 
 async function launchCdp() {
-  const profileDir = `/tmp/yunshu-conflict-${process.pid}-${Date.now()}`;
-  mkdirSync(profileDir, { recursive: true });
-  const chrome = spawn(
-    CHROME,
-    ["--headless=new", "--remote-debugging-port=0", `--user-data-dir=${profileDir}`, "--no-first-run", "--no-default-browser-check", "--hide-scrollbars", "--force-color-profile=srgb", "about:blank"],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
-  const wsUrl = await new Promise((ok, fail) => {
-    let buf = "";
-    const timer = setTimeout(() => fail(new Error(`Timed out waiting for DevTools. ${buf.slice(-300)}`)), 15000);
-    chrome.stderr.on("data", (c) => {
-      buf += c.toString("utf8");
-      const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
+  let profileDir = null;
+  let chrome = null;
+  let wsUrl = process.env.YUNSHU_CHROME_WS || null;
+  if (!wsUrl) {
+    profileDir = `/tmp/yunshu-conflict-${process.pid}-${Date.now()}`;
+    mkdirSync(profileDir, { recursive: true });
+    chrome = spawn(
+      CHROME,
+      [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--force-color-profile=srgb",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "about:blank",
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    wsUrl = await new Promise((ok, fail) => {
+      let buf = "";
+      const timer = setTimeout(() => fail(new Error(`Timed out waiting for DevTools. ${buf.slice(-300)}`)), 15000);
+      chrome.stderr.on("data", (c) => {
+        buf += c.toString("utf8");
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          ok(m[1]);
+        }
+      });
+      chrome.once("exit", (code) => {
         clearTimeout(timer);
-        ok(m[1]);
-      }
+        fail(new Error(`Chrome exited early (code=${code}). ${buf.slice(-300)}`));
+      });
     });
-    chrome.once("exit", (code) => {
-      clearTimeout(timer);
-      fail(new Error(`Chrome exited early (code=${code}). ${buf.slice(-300)}`));
-    });
-  });
+  }
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
   let seq = 0;
@@ -82,7 +99,7 @@ async function launchCdp() {
       msg.error ? p.reject(new Error(JSON.stringify(msg.error))) : p.resolve(msg.result);
     } else for (const fn of listeners) fn(msg);
   });
-  const send = (method, params = {}, sessionId, timeoutMs = 20000) =>
+  const send = (method, params = {}, sessionId, timeoutMs = 45000) =>
     new Promise((res, rej) => {
       const id = ++seq;
       const timer = setTimeout(() => {
@@ -99,6 +116,7 @@ async function launchCdp() {
       try {
         ws.close();
       } catch {}
+      if (!chrome) return;
       try {
         chrome.kill();
       } catch {}
@@ -236,7 +254,7 @@ const ROW_EXPR = `(() => {
 
 // ---------------------------------------------------------------------------------------------
 let srv = null;
-let baseUrl = argVal("--base");
+let baseUrl = argVal("--base") || process.env.YUNSHU_BASE || null;
 if (!baseUrl) {
   srv = await startDistServer();
   baseUrl = srv.baseUrl;
@@ -247,11 +265,23 @@ const checks = [];
 const shots = [];
 const errorSamples = [];
 let totalErrors = 0;
-const check = (name, ok, detail = "", sample = []) => checks.push({ name, ok: Boolean(ok), detail, sample });
 
+let createLock = Promise.resolve();
 async function openTarget({ width, height, mobile = false, dark = false }) {
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+  let releaseLock;
+  const prevLock = createLock;
+  createLock = new Promise((r) => { releaseLock = r; });
+  await prevLock;
+  let browserContextId;
+  let targetId;
+  let sessionId;
+  try {
+    ({ browserContextId } = await cdp.send("Target.createBrowserContext", { disposeOnDetach: true }));
+    ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", browserContextId, newWindow: true }));
+    ({ sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true }));
+  } finally {
+    releaseLock();
+  }
   const cmd = (method, params = {}, t) => cdp.send(method, params, sessionId, t);
   const errors = [];
   const onMsg = (m) => {
@@ -274,31 +304,33 @@ async function openTarget({ width, height, mobile = false, dark = false }) {
     if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
     return res.result.value;
   };
-  const waitFor = async (expression, timeoutMs = 6000) => {
+  const waitFrames = (n = 2) =>
+    evaluate(`(async () => { for (let i = 0; i < ${n}; i++) await new Promise((r) => requestAnimationFrame(r)); })()`, true);
+  const waitFor = async (expression, timeoutMs = 6000, pollMs = 30) => {
     const until = Date.now() + timeoutMs;
     while (Date.now() < until) {
       if (await evaluate(`Boolean(${expression})`)) return true;
-      await sleep(100);
+      await sleep(pollMs);
     }
     return false;
   };
   const goto = async (path) => {
     await cmd("Page.navigate", { url: `${baseUrl}${path}` });
-    await waitFor(`document.querySelector('#main') && document.querySelector('#main').children.length && !document.querySelector('#main [aria-busy="true"]')`, 8000);
-    await sleep(300);
+    await waitFor(`document.querySelector('#main') && document.querySelector('#main').children.length && !document.querySelector('#main [aria-busy="true"]')`, 8000, 30);
+    await waitFrames(2);
   };
   // 真刷新：Page.navigate 到完全相同的 URL（含 #hash）是同文档导航，不会重新读 localStorage，验不了持久化
   const reload = async () => {
     const before = await evaluate("performance.timeOrigin");
     await cmd("Page.reload", { ignoreCache: false });
-    await waitFor(`performance.timeOrigin !== ${before} && document.querySelector("#main") && document.querySelector("#main").children.length`, 8000);
-    await sleep(300);
+    await waitFor(`performance.timeOrigin !== ${before} && document.querySelector("#main") && document.querySelector("#main").children.length`, 8000, 30);
+    await waitFrames(2);
   };
   /** 点击 = 先做命中测试（被遮罩盖住就判失败），再发真实指针 / 触摸事件 */
   const press = async (selector) => {
     const pt = await evaluate(`(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (!el) return null; el.scrollIntoView({ block: "center", inline: "nearest" }); const r = el.getBoundingClientRect(); const x = r.left + r.width / 2, y = r.top + r.height / 2; const hit = document.elementFromPoint(x, y); return { x, y, hittable: Boolean(hit && (hit === el || el.contains(hit))) }; })()`);
     if (!pt || !pt.hittable) return false;
-    await sleep(60);
+    await waitFrames(1);
     if (mobile) {
       try {
         await cmd("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: pt.x, y: pt.y }] }, 4000);
@@ -319,7 +351,7 @@ async function openTarget({ width, height, mobile = false, dark = false }) {
   };
   const shoot = async (name) => {
     if (!shotsDir) return;
-    await sleep(150);
+    await waitFrames(2);
     const shot = await cmd("Page.captureScreenshot", { format: "png" });
     const file = join(shotsDir, `${name}.png`);
     writeFileSync(file, Buffer.from(shot.data, "base64"));
@@ -330,235 +362,287 @@ async function openTarget({ width, height, mobile = false, dark = false }) {
       totalErrors += errors.length;
       errorSamples.push(errors[0].slice(0, 200));
     }
-    cdp.listeners.splice(cdp.listeners.indexOf(onMsg), 1);
-    await cdp.send("Target.closeTarget", { targetId });
+    const idx = cdp.listeners.indexOf(onMsg);
+    if (idx >= 0) cdp.listeners.splice(idx, 1);
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+    await cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
   };
-  return { cmd, evaluate, waitFor, goto, reload, press, key, shoot, close, errors };
+  return { cmd, evaluate, waitFrames, waitFor, goto, reload, press, key, shoot, close, errors };
 }
 
 const REAL = "/?dataset=real#/settings";
-const resetAcks = (t) => t.evaluate(`localStorage.removeItem(${JSON.stringify(ACK_KEY)})`);
 const READY = `document.querySelector('[data-testid="sync-conflicts-row"][data-phase="ready"]')`;
 const SHEET_OPEN = `document.querySelector('[data-testid="conflict-review"] [data-testid^="conflict-card-conf"]')`;
 const LEDGER_ID = "conf_req_4954753fccf3"; // 星巴克：对方 iPhone 解决并胜出，覆盖本机的金额 + 备注
 const NEWEST_ID = "conf_req_5c2237bc8ea9"; // 账户改名：本机解决并胜出（created 01:22Z = 北京 09:22）
 
 try {
-  // ---------------- A) 桌面 1440 浅色：完整流程 ----------------
-  {
-    const t = await openTarget({ width: 1440, height: 900 });
-    await t.goto(REAL);
-    await resetAcks(t);
-    await t.reload();
-    const ready = await t.waitFor(READY);
-    let row = await t.evaluate(ROW_EXPR);
-    check("桌面·设置行未读数", ready && row.unread === "5 条未读" && row.openBtn, `phase=${row.phase} 「${row.status}」`);
-    check("桌面·侧栏角标与直达", row.sidebarBadge === "5 条同步冲突未读" && row.sidebarCue === "5 条同步冲突待审阅", `badge=${row.sidebarBadge} cue=${row.sidebarCue}`);
-    await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
-    await t.shoot("d1440-01-settings-conflict-row");
-
-    await t.press('[data-testid="sync-conflicts-open"]');
-    await t.waitFor(SHEET_OPEN);
-    await sleep(350);
-    let s = await t.evaluate(SHEET_EXPR);
-    check(
-      "桌面·抽屉 640px 贴右",
-      s.found && s.box[2] === 640 && (s.rightEdge === 0 || s.rightEdge === 12) && s.size === "lg" && s.title === "同步冲突审阅",
-      s.found ? `box=${s.box.join(",")} rightEdge=${s.rightEdge} size=${s.size} 副标题「${s.subtitle}」` : "未打开",
+  // Run sections in 3 bounded parallel lanes (avoids WindowServer burst under heavy multi-audit load)
+  async function runPool(tasks, concurrency = 3) {
+    const out = new Array(tasks.length);
+    let next = 0;
+    await Promise.all(
+      Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+        while (true) {
+          const i = next++;
+          if (i >= tasks.length) break;
+          out[i] = await tasks[i]();
+        }
+      }),
     );
-    check(
-      "桌面·列表与默认展开",
-      s.cards === 5 && s.expanded === 1 && s.expandedId === NEWEST_ID && s.filterText === "未读 5已接受 0全部 5" && /11-26 09:22/.test(s.expandedText),
-      `cards=${s.cards} expanded=${s.expandedId} filter「${s.filterText}」 时间按北京时间=${/11-26 09:22/.test(s.expandedText)}`,
-    );
-    check(
-      "桌面·三方逐字段（宽布局）",
-      s.rowChecks.length === 1 && s.rowChecks.every((r) => r.ok) && s.headerShown && !s.cellLabelShown,
-      `rows=${s.rowChecks.map((r) => `${r.field}:${r.texts.join("|")}`).join(" ; ")} 表头=${s.headerShown}`,
-    );
-    await t.shoot("d1440-02-review-sheet");
-
-    // 展开账目卡（单条展开：另一条随之收起）
-    await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-card-toggle"]`);
-    await sleep(250);
-    s = await t.evaluate(SHEET_EXPR);
-    check(
-      "桌面·谁在哪个字段覆盖了谁",
-      s.expanded === 1 && s.expandedId === LEDGER_ID && s.sentence === "按「后写入者胜」保留了设备 67c8…7576的修改，本机改的「金额」「备注」被覆盖" && s.firstDeviceHeader.startsWith("本机"),
-      `「${s.sentence}」 首个设备列=${s.firstDeviceHeader}`,
-    );
-    check(
-      "桌面·金额与备注三方值",
-      s.rowChecks.length === 2 && s.rowChecks.every((r) => r.ok) && s.rowChecks[0].texts.join("|") === "¥38.00|¥42.00|¥45.00",
-      s.rowChecks.map((r) => `${r.field}:${r.texts.join("|")}`).join(" ; "),
-    );
-    await t.shoot("d1440-03-ledger-three-way");
-
-    // 接受现状：未读 5 → 4，按钮原地变「标为未读」，焦点不丢
-    const acceptSel = `[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-accept-toggle"]`;
-    await t.press(acceptSel);
-    await sleep(250);
-    s = await t.evaluate(SHEET_EXPR);
-    row = await t.evaluate(ROW_EXPR);
-    const btnText = await t.evaluate(`document.querySelector(${JSON.stringify(acceptSel)})?.textContent?.trim()`);
-    check(
-      "桌面·接受现状",
-      row.unread === "4 条未读" && row.sidebarBadge === "4 条同步冲突未读" && /4 条未读/.test(s.subtitle) && btnText === "标为未读" && row.active === "conflict-accept-toggle" && row.acks.join() === LEDGER_ID,
-      `行「${row.unread}」 角标=${row.sidebarBadge} 按钮=${btnText} 焦点=${row.active} localStorage=${row.acks.join()}`,
-    );
-    await t.shoot("d1440-04-accepted");
-
-    // Esc 关闭，焦点回到「审阅冲突」
-    await t.key("Escape", "Escape", 27);
-    await sleep(350);
-    row = await t.evaluate(ROW_EXPR);
-    const closed = await t.evaluate(`!document.querySelector('[data-testid="conflict-review"]')`);
-    check("桌面·Esc 关闭焦点回入口", closed && row.active === "sync-conflicts-open", `closed=${closed} 焦点=${row.active}`);
-
-    // 刷新页面：接受状态仍在（localStorage 持久化）
-    await t.reload();
-    await t.waitFor(READY);
-    row = await t.evaluate(ROW_EXPR);
-    check("桌面·刷新后仍是 4 条未读", row.unread === "4 条未读" && row.sidebarBadge === "4 条同步冲突未读", `行「${row.unread}」 角标=${row.sidebarBadge}`);
-    await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
-    await t.shoot("d1440-05-after-reload-persisted");
-
-    // 侧栏直达 → 已接受筛选 → 标为未读 → 全部接受
-    await t.press('[data-testid="sidebar-conflict-cue"]');
-    await t.waitFor(SHEET_OPEN);
-    await sleep(300);
-    s = await t.evaluate(SHEET_EXPR);
-    const unreadView = s.cards;
-    await t.press('[data-testid="conflict-filter-accepted"]');
-    await sleep(200);
-    s = await t.evaluate(SHEET_EXPR);
-    const acceptedView = `${s.cards}:${s.states.join()}`;
-    await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-accept-toggle"]`);
-    await sleep(200);
-    row = await t.evaluate(ROW_EXPR);
-    check("桌面·侧栏直达 / 筛选 / 标为未读", unreadView === 4 && acceptedView === "1:accepted" && row.unread === "5 条未读", `未读视图=${unreadView} 已接受视图=${acceptedView} 撤销后「${row.unread}」`);
-    await t.press('[data-testid="conflict-accept-all"]');
-    await sleep(300);
-    row = await t.evaluate(ROW_EXPR);
-    s = await t.evaluate(SHEET_EXPR);
-    check(
-      "桌面·全部接受现状",
-      row.unread === "全部已接受现状" && row.sidebarBadge === null && row.sidebarCue === null && row.acks.length === 5 && s.states.every((x) => x === "accepted") && row.active === "conflict-list",
-      `行「${row.unread}」 角标=${row.sidebarBadge} 已接受=${row.acks.length} 焦点=${row.active}`,
-    );
-    check(
-      "桌面·抽屉无障碍结构 / 溢出",
-      s.a11y.headingSkips === 0 && s.a11y.nested === 0 && s.a11y.bareSvg === 0 && s.a11y.h1 === 1 && s.overflow.length === 0 && s.docScrollX === 0,
-      `跳级=${s.a11y.headingSkips} 嵌套=${s.a11y.nested} svg=${s.a11y.bareSvg} h1=${s.a11y.h1} 越界=${s.overflow.length}`,
-      s.overflow,
-    );
-    await t.shoot("d1440-06-all-accepted");
-    await t.close();
+    return out;
   }
 
-  // ---------------- B) 桌面深色 ----------------
-  {
-    const t = await openTarget({ width: 1440, height: 900, dark: true });
-    await t.goto(REAL);
-    await resetAcks(t);
-    await t.reload();
-    await t.waitFor(READY);
-    await t.press('[data-testid="sync-conflicts-open"]');
-    await t.waitFor(SHEET_OPEN);
-    await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-card-toggle"]`);
-    await sleep(300);
-    const s = await t.evaluate(SHEET_EXPR);
-    check("深色·抽屉", s.found && s.expandedId === LEDGER_ID && s.overflow.length === 0, `expanded=${s.expandedId} 越界=${s.overflow.length}`);
-    await t.shoot("d1440-07-review-sheet-dark");
-    await t.close();
-  }
+  const [checksA, checksB, checksC1, checksC2, checksD] = await runPool([
+    // ---------------- A) 桌面 1440 浅色：完整流程 ----------------
+    async () => {
+      const local = [];
+      const check = (name, ok, detail = "", sample = []) => local.push({ name, ok: Boolean(ok), detail, sample });
+      const t = await openTarget({ width: 1440, height: 900 });
+      try {
+        await t.goto(REAL);
+        const ready = await t.waitFor(READY);
+        let row = await t.evaluate(ROW_EXPR);
+        check("桌面·设置行未读数", ready && row.unread === "5 条未读" && row.openBtn, `phase=${row.phase} 「${row.status}」`);
+        check("桌面·侧栏角标与直达", row.sidebarBadge === "5 条同步冲突未读" && row.sidebarCue === "5 条同步冲突待审阅", `badge=${row.sidebarBadge} cue=${row.sidebarCue}`);
+        await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
+        await t.shoot("d1440-01-settings-conflict-row");
 
-  // ---------------- C) 窄屏 390 / 360 ----------------
-  {
-    const t = await openTarget({ width: 390, height: 844, mobile: true });
-    await t.goto(REAL);
-    await resetAcks(t);
-    await t.reload();
-    await t.waitFor(READY);
-    let row = await t.evaluate(ROW_EXPR);
-    check("窄屏·「更多」角标", row.moreBadge === "5" && row.scrollX === 0, `badge=${row.moreBadge} scrollX=${row.scrollX}`);
-    await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
-    await t.shoot("m390-08-settings-conflict-row");
+        await t.press('[data-testid="sync-conflicts-open"]');
+        await t.waitFor(SHEET_OPEN);
+        await t.waitFrames(2);
+        let s = await t.evaluate(SHEET_EXPR);
+        check(
+          "桌面·抽屉 640px 贴右",
+          s.found && s.box[2] === 640 && (s.rightEdge === 0 || s.rightEdge === 12) && s.size === "lg" && s.title === "同步冲突审阅",
+          s.found ? `box=${s.box.join(",")} rightEdge=${s.rightEdge} size=${s.size} 副标题「${s.subtitle}」` : "未打开",
+        );
+        check(
+          "桌面·列表与默认展开",
+          s.cards === 5 && s.expanded === 1 && s.expandedId === NEWEST_ID && s.filterText === "未读 5已接受 0全部 5" && /11-26 09:22/.test(s.expandedText),
+          `cards=${s.cards} expanded=${s.expandedId} filter「${s.filterText}」 时间按北京时间=${/11-26 09:22/.test(s.expandedText)}`,
+        );
+        check(
+          "桌面·三方逐字段（宽布局）",
+          s.rowChecks.length === 1 && s.rowChecks.every((r) => r.ok) && s.headerShown && !s.cellLabelShown,
+          `rows=${s.rowChecks.map((r) => `${r.field}:${r.texts.join("|")}`).join(" ; ")} 表头=${s.headerShown}`,
+        );
+        await t.shoot("d1440-02-review-sheet");
 
-    await t.press('[data-testid="mobile-tab-more"]');
-    await sleep(500);
-    const more = await t.evaluate(`(() => { const b = document.querySelector('[data-testid="mobile-more-badge-settings"]'); const cue = document.querySelector('[data-testid="mobile-more-conflict-cue"]'); const r = cue?.getBoundingClientRect(); return { badge: b?.textContent?.trim() || null, cue: cue?.textContent?.trim() || null, cueH: r ? Math.round(r.height) : 0, cueInView: r ? r.left >= 0 && r.right <= innerWidth + 0.5 : false }; })()`);
-    check("窄屏·更多抽屉角标与直达", more.badge === "5" && more.cue && more.cueH >= 44 && more.cueInView, `设置格=${more.badge} 直达「${more.cue}」 高=${more.cueH}`);
-    await t.shoot("m390-09-more-sheet-badge");
+        await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-card-toggle"]`);
+        await t.waitFor(`document.querySelector('[data-testid="conflict-card-${LEDGER_ID}"][data-expanded="true"]')`);
+        await t.waitFrames(2);
+        s = await t.evaluate(SHEET_EXPR);
+        check(
+          "桌面·谁在哪个字段覆盖了谁",
+          s.expanded === 1 && s.expandedId === LEDGER_ID && s.sentence === "按「后写入者胜」保留了设备 67c8…7576的修改，本机改的「金额」「备注」被覆盖" && s.firstDeviceHeader.startsWith("本机"),
+          `「${s.sentence}」 首个设备列=${s.firstDeviceHeader}`,
+        );
+        check(
+          "桌面·金额与备注三方值",
+          s.rowChecks.length === 2 && s.rowChecks.every((r) => r.ok) && s.rowChecks[0].texts.join("|") === "¥38.00|¥42.00|¥45.00",
+          s.rowChecks.map((r) => `${r.field}:${r.texts.join("|")}`).join(" ; "),
+        );
+        await t.shoot("d1440-03-ledger-three-way");
 
-    await t.press('[data-testid="mobile-more-conflict-cue"]');
-    await t.waitFor(SHEET_OPEN, 4000);
-    await sleep(500);
-    let s = await t.evaluate(SHEET_EXPR);
-    const moreGone = await t.evaluate(`!document.querySelector('[data-testid="mobile-more-sheet"]')`);
-    check(
-      "窄屏·抽屉直达且满宽",
-      s.found && moreGone && s.box[0] === 0 && s.box[2] === 390 && s.expanded === 1,
-      s.found ? `box=${s.box.join(",")} 更多已收起=${moreGone}` : "未打开",
-    );
-    check("窄屏·三方对比改为每格自带标签", !s.headerShown && s.cellLabelShown && s.rowChecks.every((r) => r.ok), `表头隐藏=${!s.headerShown} 格内标签=${s.cellLabelShown}`);
-    const narrowOk = (x) => x.overflow.length === 0 && x.hscroll.length === 0 && x.squeeze.length === 0 && x.smallTaps.length === 0 && x.docScrollX === 0;
-    check("窄屏 390·越界/横滑/挤压/热区", narrowOk(s), `越界=${s.overflow.length} 横滑=${s.hscroll.length} 挤压=${s.squeeze.length} tap<24=${s.smallTaps.length}`, [...s.overflow, ...s.hscroll, ...s.squeeze, ...s.smallTaps]);
-    await t.shoot("m390-10-review-sheet");
+        const acceptSel = `[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-accept-toggle"]`;
+        await t.press(acceptSel);
+        await t.waitFor(`document.querySelector('[data-testid="sync-conflicts-unread"]')?.textContent?.trim() === "4 条未读"`);
+        await t.waitFrames(2);
+        s = await t.evaluate(SHEET_EXPR);
+        row = await t.evaluate(ROW_EXPR);
+        const btnText = await t.evaluate(`document.querySelector(${JSON.stringify(acceptSel)})?.textContent?.trim()`);
+        check(
+          "桌面·接受现状",
+          row.unread === "4 条未读" && row.sidebarBadge === "4 条同步冲突未读" && /4 条未读/.test(s.subtitle) && btnText === "标为未读" && row.active === "conflict-accept-toggle" && row.acks.join() === LEDGER_ID,
+          `行「${row.unread}」 角标=${row.sidebarBadge} 按钮=${btnText} 焦点=${row.active} localStorage=${row.acks.join()}`,
+        );
+        await t.shoot("d1440-04-accepted");
 
-    await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-card-toggle"]`);
-    await sleep(300);
-    await t.evaluate(`document.querySelector('[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-field-table"]')?.scrollIntoView({ block: "center" })`);
-    await sleep(200);
-    s = await t.evaluate(SHEET_EXPR);
-    check("窄屏·账目三方值", s.expandedId === LEDGER_ID && s.rowChecks.length === 2 && s.rowChecks.every((r) => r.ok) && narrowOk(s), s.rowChecks.map((r) => `${r.field}:${r.texts.join("|")}`).join(" ; "), [...s.overflow, ...s.squeeze, ...s.smallTaps]);
-    await t.shoot("m390-11-three-way-fields");
+        await t.key("Escape", "Escape", 27);
+        await t.waitFor(`!document.querySelector('[data-testid="conflict-review"]') && document.activeElement?.getAttribute("data-testid") === "sync-conflicts-open"`, 2000, 25);
+        row = await t.evaluate(ROW_EXPR);
+        const closed = await t.evaluate(`!document.querySelector('[data-testid="conflict-review"]')`);
+        check("桌面·Esc 关闭焦点回入口", closed && row.active === "sync-conflicts-open", `closed=${closed} 焦点=${row.active}`);
 
-    await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-accept-toggle"]`);
-    await sleep(300);
-    row = await t.evaluate(ROW_EXPR);
-    check("窄屏·接受现状（触摸）", row.moreBadge === "4" && row.acks.join() === LEDGER_ID, `更多角标=${row.moreBadge} localStorage=${row.acks.join()}`);
+        // 刷新页面：接受状态仍在（localStorage 持久化）
+        await t.reload();
+        await t.waitFor(READY);
+        row = await t.evaluate(ROW_EXPR);
+        check("桌面·刷新后仍是 4 条未读", row.unread === "4 条未读" && row.sidebarBadge === "4 条同步冲突未读", `行「${row.unread}」 角标=${row.sidebarBadge}`);
+        await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
+        await t.shoot("d1440-05-after-reload-persisted");
 
-    // 360 复核
-    await t.cmd("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: "portraitPrimary", angle: 0 } });
-    await sleep(450);
-    s = await t.evaluate(SHEET_EXPR);
-    check("窄屏 360·越界/横滑/挤压/热区", s.box[2] === 360 && narrowOk(s), `box=${s.box.join(",")} 越界=${s.overflow.length} 横滑=${s.hscroll.length} 挤压=${s.squeeze.length} tap<24=${s.smallTaps.length}`, [...s.overflow, ...s.hscroll, ...s.squeeze, ...s.smallTaps]);
-    await t.shoot("m360-12-review-sheet");
-    await t.close();
-  }
-  {
-    const t = await openTarget({ width: 390, height: 844, mobile: true, dark: true });
-    await t.goto(REAL);
-    await resetAcks(t);
-    await t.reload();
-    await t.waitFor(READY);
-    await t.press('[data-testid="sync-conflicts-open"]');
-    await t.waitFor(SHEET_OPEN);
-    await sleep(400);
-    const s = await t.evaluate(SHEET_EXPR);
-    check("窄屏深色·抽屉", s.found && s.overflow.length === 0 && s.squeeze.length === 0, `越界=${s.overflow.length} 挤压=${s.squeeze.length}`);
-    await t.shoot("m390-13-review-sheet-dark");
-    await t.close();
-  }
+        await t.press('[data-testid="sidebar-conflict-cue"]');
+        await t.waitFor(SHEET_OPEN);
+        await t.waitFrames(2);
+        s = await t.evaluate(SHEET_EXPR);
+        const unreadView = s.cards;
+        await t.press('[data-testid="conflict-filter-accepted"]');
+        await t.waitFor(`document.querySelectorAll('[data-testid="conflict-review"] [data-testid^="conflict-card-conf"]').length === 1`);
+        s = await t.evaluate(SHEET_EXPR);
+        const acceptedView = `${s.cards}:${s.states.join()}`;
+        await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-accept-toggle"]`);
+        await t.waitFor(`document.querySelector('[data-testid="sync-conflicts-unread"]')?.textContent?.trim() === "5 条未读"`);
+        // Let the preview RPC (80ms simulated latency) finish Sync.ReopenConflicts before clicking accept-all,
+        // otherwise the delayed reopen handler deletes LEDGER_ID from localStorage right after accept-all writes it.
+        await sleep(140);
+        row = await t.evaluate(ROW_EXPR);
+        check("桌面·侧栏直达 / 筛选 / 标为未读", unreadView === 4 && acceptedView === "1:accepted" && row.unread === "5 条未读", `未读视图=${unreadView} 已接受视图=${acceptedView} 撤销后「${row.unread}」`);
+        await t.press('[data-testid="conflict-accept-all"]');
+        await t.waitFor(
+          `document.querySelector('[data-testid="sync-conflicts-unread"]')?.textContent?.trim() === "全部已接受现状" && Object.keys(JSON.parse(localStorage.getItem(${JSON.stringify(ACK_KEY)}) || "{}").accepted || {}).length === 5 && document.activeElement?.getAttribute("data-testid") === "conflict-list"`,
+          4000,
+          25,
+        );
+        await t.waitFrames(2);
+        row = await t.evaluate(ROW_EXPR);
+        s = await t.evaluate(SHEET_EXPR);
+        check(
+          "桌面·全部接受现状",
+          row.unread === "全部已接受现状" && row.sidebarBadge === null && row.sidebarCue === null && row.acks.length === 5 && s.states.every((x) => x === "accepted") && row.active === "conflict-list",
+          `行「${row.unread}」 角标=${row.sidebarBadge} 已接受=${row.acks.length} 焦点=${row.active}`,
+        );
+        check(
+          "桌面·抽屉无障碍结构 / 溢出",
+          s.a11y.headingSkips === 0 && s.a11y.nested === 0 && s.a11y.bareSvg === 0 && s.a11y.h1 === 1 && s.overflow.length === 0 && s.docScrollX === 0,
+          `跳级=${s.a11y.headingSkips} 嵌套=${s.a11y.nested} svg=${s.a11y.bareSvg} h1=${s.a11y.h1} 越界=${s.overflow.length}`,
+          s.overflow,
+        );
+        await t.shoot("d1440-06-all-accepted");
+      } finally {
+        await t.close();
+      }
+      return local;
+    },
 
-  // ---------------- D) 演示数据集：与 Go 一致不参与同步 ----------------
-  {
-    const t = await openTarget({ width: 1440, height: 900 });
-    await t.goto("/#/settings");
-    await t.waitFor(`document.querySelector('[data-testid="sync-conflicts-row"][data-phase="demo"]')`);
-    const row = await t.evaluate(ROW_EXPR);
-    check("演示数据集·不参与同步", row.phase === "demo" && /演示数据集不参与同步/.test(row.status) && row.sidebarBadge === null && !row.openBtn, `phase=${row.phase} 「${row.status}」`);
-    await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
-    await t.shoot("d1440-14-demo-dataset");
-    await t.close();
-  }
+    // ---------------- B) 桌面深色 ----------------
+    async () => {
+      const local = [];
+      const check = (name, ok, detail = "", sample = []) => local.push({ name, ok: Boolean(ok), detail, sample });
+      const t = await openTarget({ width: 1440, height: 900, dark: true });
+      try {
+        await t.goto(REAL);
+        await t.waitFor(READY);
+        await t.press('[data-testid="sync-conflicts-open"]');
+        await t.waitFor(SHEET_OPEN);
+        await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-card-toggle"]`);
+        await t.waitFor(`document.querySelector('[data-testid="conflict-card-${LEDGER_ID}"][data-expanded="true"]')`);
+        await t.waitFrames(2);
+        const s = await t.evaluate(SHEET_EXPR);
+        check("深色·抽屉", s.found && s.expandedId === LEDGER_ID && s.overflow.length === 0, `expanded=${s.expandedId} 越界=${s.overflow.length}`);
+        await t.shoot("d1440-07-review-sheet-dark");
+      } finally {
+        await t.close();
+      }
+      return local;
+    },
+
+    // ---------------- C) 窄屏 390 / 360 ----------------
+    async () => {
+      const local = [];
+      const check = (name, ok, detail = "", sample = []) => local.push({ name, ok: Boolean(ok), detail, sample });
+      const t = await openTarget({ width: 390, height: 844, mobile: true });
+      try {
+        await t.goto(REAL);
+        await t.waitFor(READY);
+        let row = await t.evaluate(ROW_EXPR);
+        check("窄屏·「更多」角标", row.moreBadge === "5" && row.scrollX === 0, `badge=${row.moreBadge} scrollX=${row.scrollX}`);
+        await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
+        await t.shoot("m390-08-settings-conflict-row");
+
+        await t.press('[data-testid="mobile-tab-more"]');
+        await t.waitFor(`document.querySelector('[data-testid="mobile-more-conflict-cue"]')`);
+        await t.waitFrames(2);
+        const more = await t.evaluate(`(() => { const b = document.querySelector('[data-testid="mobile-more-badge-settings"]'); const cue = document.querySelector('[data-testid="mobile-more-conflict-cue"]'); const r = cue?.getBoundingClientRect(); return { badge: b?.textContent?.trim() || null, cue: cue?.textContent?.trim() || null, cueH: r ? Math.round(r.height) : 0, cueInView: r ? r.left >= 0 && r.right <= innerWidth + 0.5 : false }; })()`);
+        check("窄屏·更多抽屉角标与直达", more.badge === "5" && more.cue && more.cueH >= 44 && more.cueInView, `设置格=${more.badge} 直达「${more.cue}」 高=${more.cueH}`);
+        await t.shoot("m390-09-more-sheet-badge");
+
+        await t.press('[data-testid="mobile-more-conflict-cue"]');
+        await t.waitFor(`${SHEET_OPEN} && !document.querySelector('[data-testid="mobile-more-sheet"]')`, 4000, 30);
+        await t.waitFrames(2);
+        let s = await t.evaluate(SHEET_EXPR);
+        const moreGone = await t.evaluate(`!document.querySelector('[data-testid="mobile-more-sheet"]')`);
+        check(
+          "窄屏·抽屉直达且满宽",
+          s.found && moreGone && s.box[0] === 0 && s.box[2] === 390 && s.expanded === 1,
+          s.found ? `box=${s.box.join(",")} 更多已收起=${moreGone}` : "未打开",
+        );
+        check("窄屏·三方对比改为每格自带标签", !s.headerShown && s.cellLabelShown && s.rowChecks.every((r) => r.ok), `表头隐藏=${!s.headerShown} 格内标签=${s.cellLabelShown}`);
+        const narrowOk = (x) => x.overflow.length === 0 && x.hscroll.length === 0 && x.squeeze.length === 0 && x.smallTaps.length === 0 && x.docScrollX === 0;
+        check("窄屏 390·越界/横滑/挤压/热区", narrowOk(s), `越界=${s.overflow.length} 横滑=${s.hscroll.length} 挤压=${s.squeeze.length} tap<24=${s.smallTaps.length}`, [...s.overflow, ...s.hscroll, ...s.squeeze, ...s.smallTaps]);
+        await t.shoot("m390-10-review-sheet");
+
+        await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-card-toggle"]`);
+        await t.waitFor(`document.querySelector('[data-testid="conflict-card-${LEDGER_ID}"][data-expanded="true"]')`);
+        await t.evaluate(`document.querySelector('[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-field-table"]')?.scrollIntoView({ block: "center" })`);
+        await t.waitFrames(2);
+        s = await t.evaluate(SHEET_EXPR);
+        check("窄屏·账目三方值", s.expandedId === LEDGER_ID && s.rowChecks.length === 2 && s.rowChecks.every((r) => r.ok) && narrowOk(s), s.rowChecks.map((r) => `${r.field}:${r.texts.join("|")}`).join(" ; "), [...s.overflow, ...s.squeeze, ...s.smallTaps]);
+        await t.shoot("m390-11-three-way-fields");
+
+        await t.press(`[data-testid="conflict-card-${LEDGER_ID}"] [data-testid="conflict-accept-toggle"]`);
+        await t.waitFor(`document.querySelector('[data-testid="mobile-tab-more-badge"]')?.textContent?.trim() === "4"`);
+        row = await t.evaluate(ROW_EXPR);
+        check("窄屏·接受现状（触摸）", row.moreBadge === "4" && row.acks.join() === LEDGER_ID, `更多角标=${row.moreBadge} localStorage=${row.acks.join()}`);
+
+        await t.cmd("Emulation.setDeviceMetricsOverride", { width: 360, height: 780, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: "portraitPrimary", angle: 0 } });
+        await t.waitFor(`document.documentElement.clientWidth === 360`, 2000, 20);
+        await t.waitFrames(2);
+        s = await t.evaluate(SHEET_EXPR);
+        check("窄屏 360·越界/横滑/挤压/热区", s.box[2] === 360 && narrowOk(s), `box=${s.box.join(",")} 越界=${s.overflow.length} 横滑=${s.hscroll.length} 挤压=${s.squeeze.length} tap<24=${s.smallTaps.length}`, [...s.overflow, ...s.hscroll, ...s.squeeze, ...s.smallTaps]);
+        await t.shoot("m360-12-review-sheet");
+      } finally {
+        await t.close();
+      }
+      return local;
+    },
+
+    // ---------------- C2) 窄屏深色 ----------------
+    async () => {
+      const local = [];
+      const check = (name, ok, detail = "", sample = []) => local.push({ name, ok: Boolean(ok), detail, sample });
+      const t = await openTarget({ width: 390, height: 844, mobile: true, dark: true });
+      try {
+        await t.goto(REAL);
+        await t.waitFor(READY);
+        await t.press('[data-testid="sync-conflicts-open"]');
+        await t.waitFor(SHEET_OPEN);
+        await t.waitFrames(2);
+        const s = await t.evaluate(SHEET_EXPR);
+        check("窄屏深色·抽屉", s.found && s.overflow.length === 0 && s.squeeze.length === 0, `越界=${s.overflow.length} 挤压=${s.squeeze.length}`);
+        await t.shoot("m390-13-review-sheet-dark");
+      } finally {
+        await t.close();
+      }
+      return local;
+    },
+
+    // ---------------- D) 演示数据集：与 Go 一致不参与同步 ----------------
+    async () => {
+      const local = [];
+      const check = (name, ok, detail = "", sample = []) => local.push({ name, ok: Boolean(ok), detail, sample });
+      const t = await openTarget({ width: 1440, height: 900 });
+      try {
+        await t.goto("/#/settings");
+        await t.waitFor(`document.querySelector('[data-testid="sync-conflicts-row"][data-phase="demo"]')`);
+        const row = await t.evaluate(ROW_EXPR);
+        check("演示数据集·不参与同步", row.phase === "demo" && /演示数据集不参与同步/.test(row.status) && row.sidebarBadge === null && !row.openBtn, `phase=${row.phase} 「${row.status}」`);
+        await t.evaluate(`document.getElementById("settings-sync-conflicts")?.scrollIntoView({ block: "center" })`);
+        await t.shoot("d1440-14-demo-dataset");
+      } finally {
+        await t.close();
+      }
+      return local;
+    },
+  ], 3);
+  checks.push(...checksA, ...checksB, ...checksC1, ...checksC2, ...checksD);
 } finally {
   cdp.close();
   if (srv) srv.server.close();
 }
 
-check("控制台错误", totalErrors === 0, `${totalErrors}`, errorSamples);
+checks.push({ name: "控制台错误", ok: totalErrors === 0, detail: `${totalErrors}`, sample: errorSamples });
 
 console.log(`=== Yunshu Conflict Review Audit @ ${baseUrl} ===`);
 for (const c of checks) {
