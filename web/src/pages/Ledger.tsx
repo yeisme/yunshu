@@ -47,6 +47,7 @@ import {
   isEditableTarget,
   type DroppedCsvPayload,
 } from "@/lib/shortcuts";
+import { getLogicalShortcutKey } from "@/lib/ime";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -494,12 +495,13 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
       if (document.querySelector('[role="dialog"], [role="alertdialog"]')) return;
       if (visibleLedgerRows.length === 0) return;
 
-      if (e.key === "j" && !e.shiftKey) {
+      const logicalKey = getLogicalShortcutKey(e);
+      if (logicalKey === "j" && !e.shiftKey) {
         e.preventDefault();
         setFocusedEntryId((prev) => stepVimRowCursor(visibleLedgerRows, prev, "next"));
         return;
       }
-      if (e.key === "k" && !e.shiftKey) {
+      if (logicalKey === "k" && !e.shiftKey) {
         e.preventDefault();
         setFocusedEntryId((prev) => stepVimRowCursor(visibleLedgerRows, prev, "prev"));
         return;
@@ -509,7 +511,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
       if (!visibleMatch) return;
       const targetRow = list.find((r) => r.entry_id === visibleMatch.entry_id) ?? visibleMatch;
 
-      if (e.key === "Enter") {
+      if (logicalKey === "Enter") {
         if (
           e.target instanceof HTMLElement &&
           e.target.closest("button, a, [role='button'], [role='menuitem'], [data-row]")
@@ -518,7 +520,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         }
         e.preventDefault();
         setInspectTarget(targetRow);
-      } else if (e.key === "e" && !e.shiftKey) {
+      } else if (logicalKey === "e" && !e.shiftKey) {
         e.preventDefault();
         setEditTarget(targetRow);
       }
@@ -1908,8 +1910,9 @@ function PendingQueue({
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.metaKey || e.ctrlKey || e.altKey) return;
       if (isEditableTarget(e.target)) return;
-      const lower = e.key.toLowerCase();
-      if (lower === "z" || (e.key === "Escape" && onCancelDeferred)) {
+      const logicalKey = getLogicalShortcutKey(e);
+      const lower = logicalKey.toLowerCase();
+      if (lower === "z" || (logicalKey === "Escape" && onCancelDeferred)) {
         if (onCancelDeferred) {
           e.preventDefault();
           onCancelDeferred();

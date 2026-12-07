@@ -75,6 +75,7 @@ import { useCategories } from "@/lib/categories";
 import { looksLikeQuickCapture, toCreateEntryRequest } from "@/lib/quick-capture";
 import { EMPTY_LEDGER_ROWS, useLedgerRead } from "@/lib/ledger-page";
 import { useWorkspace } from "@/lib/go";
+import { isImeComposing } from "@/lib/ime";
 import { useTheme } from "@/lib/theme";
 import { useIsMobile } from "@/lib/use-mobile";
 import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
@@ -1206,7 +1207,10 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                   <CommandInput
                     value={inputValue}
                     onValueChange={changeInput}
-                    placeholder="搜商户、@账户、#分类、$外币、>命令…"
+                    onKeyDown={(e) => {
+                      if (isImeComposing(e)) e.stopPropagation();
+                    }}
+                    placeholder="搜商户、大于500、待确认、有凭证、命令…"
                     aria-label="全局搜索输入框"
                     data-testid="global-search-input"
                   />
@@ -1224,46 +1228,75 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
               <CommandInput
                 value={inputValue}
                 onValueChange={changeInput}
-                placeholder="搜商户、>500、待确认、@账户、#分类、$外币、>命令…"
+                onKeyDown={(e) => {
+                  if (isImeComposing(e)) e.stopPropagation();
+                }}
+                placeholder="搜商户、大于500、待确认、有凭证、命令…（中文输入法直输）"
                 aria-label="全局搜索输入框"
                 data-testid="global-search-input"
               />
             )}
 
-            {/* 作用域筛选胶囊 */}
+            {/* 作用域筛选胶囊 + 中文免符号快捷筛选 */}
             <div
               data-testid="search-scope-pills"
               role="group"
               aria-label="检索作用域"
-              className="flex flex-wrap items-center gap-1 border-b border-border/70 px-2.5 py-1.5"
+              className="flex flex-wrap items-center justify-between gap-1.5 border-b border-border/70 px-2.5 py-1.5"
             >
-              {SEARCH_SCOPES.map((s) => {
-                const active = effectiveScope === s.id;
-                return (
+              <div className="flex flex-wrap items-center gap-1">
+                {SEARCH_SCOPES.map((s) => {
+                  const active = effectiveScope === s.id;
+                  return (
+                    <button
+                      key={s.id}
+                      type="button"
+                      aria-pressed={active}
+                      data-testid={`search-scope-${s.id}`}
+                      onClick={() => {
+                        bumpQuery(n => n + 1);
+                        setScope(s.id);
+                        if (queryPred.scopePrefix && s.id !== queryPred.scopePrefix) {
+                          setInputValue("");
+                          setDebouncedQuery("");
+                        }
+                      }}
+                      className={cn(
+                        "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                        active
+                          ? "border-primary/50 bg-primary/10 text-primary"
+                          : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
+                      )}
+                    >
+                      {s.label}
+                    </button>
+                  );
+                })}
+              </div>
+              <div className="hidden flex-wrap items-center gap-1 sm:flex" data-testid="search-ime-quick-chips">
+                {(
+                  [
+                    { label: "大于500", token: "大于500" },
+                    { label: "待确认", token: "待确认" },
+                    { label: "有凭证", token: "有凭证" },
+                    { label: "外币", token: "外币" },
+                  ] as const
+                ).map((chip) => (
                   <button
-                    key={s.id}
+                    key={chip.token}
                     type="button"
-                    aria-pressed={active}
-                    data-testid={`search-scope-${s.id}`}
+                    data-testid={`search-quick-chip-${chip.token}`}
                     onClick={() => {
-                      bumpQuery(n => n + 1);
-                      setScope(s.id);
-                      if (queryPred.scopePrefix && s.id !== queryPred.scopePrefix) {
-                        setInputValue("");
-                        setDebouncedQuery("");
-                      }
+                      const next = inputValue.trim() ? `${inputValue.trim()} ${chip.token}` : chip.token;
+                      changeInput(next);
+                      setDebouncedQuery(next);
                     }}
-                    className={cn(
-                      "shrink-0 rounded-full border px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
-                      active
-                        ? "border-primary/50 bg-primary/10 text-primary"
-                        : "border-transparent bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground",
-                    )}
+                    className="shrink-0 rounded-full border border-border/70 bg-card px-2 py-0.5 text-[11px] text-muted-foreground transition-colors hover:border-primary/35 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                   >
-                    {s.label}
+                    + {chip.label}
                   </button>
-                );
-              })}
+                ))}
+              </div>
             </div>
 
             <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">

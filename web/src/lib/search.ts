@@ -18,6 +18,7 @@ import { recognizeBrand } from "@/lib/brands";
 import type { ManagedCategory } from "@/lib/categories";
 import { cadenceText, PERIOD_TEXT, type BillingPeriod, type Subscription } from "@/lib/derive/subscriptions";
 import { addDays, addMonths, money, PENDING_REASON, timeHM } from "@/lib/format";
+import { normalizeSearchInput } from "@/lib/ime";
 import {
   VENTURE_KIND_LABEL,
   VENTURE_STATUS_META,
@@ -737,7 +738,7 @@ export interface SearchPredicates {
  * - 作用域前缀：`@账户`、`#分类`、`$外币/币种/金额`、`!状态/凭证`、`>命令`（不与 `>500` 冲突）
  */
 export function parseSearchPredicates(rawQuery: string): SearchPredicates {
-  const trimmed = rawQuery.trim();
+  const trimmed = normalizeSearchInput(rawQuery);
   const res: SearchPredicates = { textTerms: [] };
   if (!trimmed) return res;
 

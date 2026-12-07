@@ -3,6 +3,7 @@ import { Bot, Calendar, CreditCard, Hash, Sparkles, Split, Tag, Wand2 } from "lu
 import { QuickEntry } from "@/mygo";
 import { Button } from "@/components/ui/button";
 import { money } from "@/lib/format";
+import { isImeComposing, normalizeQuickEntryInput } from "@/lib/ime";
 import { cn } from "@/lib/utils";
 
 export interface NLPQuickDraft {
@@ -45,7 +46,7 @@ function shiftDateISO(baseDate: string, deltaDays: number): string {
  * - 零网络请求，M3 后端上线后支持可选切换到后端本地/AI 解析引擎。
  */
 export function parseQuickEntryLocal(text: string, todayISO: string): NLPQuickDraft {
-  const trimmed = text.trim();
+  const trimmed = normalizeQuickEntryInput(text).trim();
   let working = trimmed;
 
   // 1. 提取 #标签
@@ -252,6 +253,11 @@ export function NLPQuickEntryBar({
           size={1}
           value={text}
           onChange={(e) => setText(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === "Enter" && isImeComposing(e)) {
+              e.preventDefault();
+            }
+          }}
           placeholder="一句话快记：如「昨晚海底捞 AA 240 招行卡 #聚餐」或「地铁 6 微信」…"
           aria-label="一句话自然语言快记"
           data-testid="nlp-quick-input"

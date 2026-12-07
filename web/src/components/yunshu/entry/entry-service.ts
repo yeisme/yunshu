@@ -20,6 +20,7 @@ import {
   formatMinorDecimal,
 } from "@/lib/fx";
 import { ICONS } from "@/lib/icons";
+import { normalizeNumericInput } from "@/lib/ime";
 import {
   resolveManagedCategoryName,
   useCategoryProjectedRows,
@@ -169,7 +170,7 @@ export type ParseYuanResult = { ok: true; minor: number } | { ok: false; error: 
  * - 最多两位小数
  */
 export function parseYuanToMinor(raw: string): ParseYuanResult {
-  const trimmed = raw.trim();
+  const trimmed = normalizeNumericInput(raw).trim();
   if (!trimmed) {
     return { ok: false, error: "请输入金额" };
   }
@@ -224,10 +225,11 @@ export function formatMinorForInput(minor: number, currency = "CNY"): string {
 
 /** 输入时即时千分位格式化（保留用户输入中的小数点与尾部数字，不破坏正常输入）。 */
 export function formatYuanTyping(raw: string): string {
-  const cleaned = raw.replace(/[¥￥,\s]/g, "");
+  const normalizedInput = normalizeNumericInput(raw);
+  const cleaned = normalizedInput.replace(/[¥￥,\s]/g, "");
   if (!cleaned) return "";
   // 允许用户先输错以便触发明确校验提示（如负号或非数字），仅对合法数字前缀加千分位
-  if (!/^\d*(?:\.\d*)?$/.test(cleaned)) return raw;
+  if (!/^\d*(?:\.\d*)?$/.test(cleaned)) return normalizedInput;
   const dotIdx = cleaned.indexOf(".");
   if (dotIdx === -1) {
     const normalized = cleaned.replace(/^0+(?=\d)/, "");
