@@ -1,4 +1,4 @@
-package syncclient
+package kdf
 
 import (
 	"encoding/binary"
@@ -24,13 +24,13 @@ func Argon2idKey(password, salt []byte, timeCost, memoryKiB uint32, threads uint
 
 func argon2idDerive(password, salt, secret, aad []byte, timeCost, memoryKiB uint32, threads uint8, keyLen uint32) []byte {
 	if timeCost == 0 {
-		panic("syncclient: argon2id timeCost must be >= 1")
+		panic("kdf: argon2id timeCost must be >= 1")
 	}
 	if threads == 0 {
-		panic("syncclient: argon2id threads must be >= 1")
+		panic("kdf: argon2id threads must be >= 1")
 	}
 	if keyLen == 0 {
-		panic("syncclient: argon2id keyLen must be >= 1")
+		panic("kdf: argon2id keyLen must be >= 1")
 	}
 
 	p := uint32(threads)

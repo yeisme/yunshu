@@ -17,7 +17,7 @@ import (
 	"strings"
 	"sync"
 
-	"yunshu/internal/syncclient"
+	"yunshu/internal/kdf"
 )
 
 const (
@@ -114,7 +114,7 @@ func deriveVaultKey(passphrase string, params KDFParams) ([]byte, error) {
 	if err != nil {
 		return nil, fmt.Errorf("%w: decode salt: %v", ErrVaultTampered, err)
 	}
-	return syncclient.Argon2idKey([]byte(passphrase), salt, params.Time, params.MemoryKiB, params.Parallelism, params.KeyLen), nil
+	return kdf.Argon2idKey([]byte(passphrase), salt, params.Time, params.MemoryKiB, params.Parallelism, params.KeyLen), nil
 }
 
 func encryptVaultBytes(passphrase string, plaintext []byte, updatedAt string) (encryptedVaultFile, error) {
@@ -126,7 +126,7 @@ func encryptVaultBytes(passphrase string, plaintext []byte, updatedAt string) (e
 	if err != nil {
 		return encryptedVaultFile{}, err
 	}
-	defer syncclient.ZeroBytes(key)
+	defer kdf.ZeroBytes(key)
 
 	block, err := aes.NewCipher(key)
 	if err != nil {
@@ -159,7 +159,7 @@ func decryptVaultBytes(passphrase string, env encryptedVaultFile) ([]byte, error
 	if err != nil {
 		return nil, err
 	}
-	defer syncclient.ZeroBytes(key)
+	defer kdf.ZeroBytes(key)
 
 	nonce, err := base64.StdEncoding.DecodeString(strings.TrimSpace(env.NonceB64))
 	if err != nil {

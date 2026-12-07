@@ -13,7 +13,7 @@ import (
 	"sync"
 	"time"
 
-	"yunshu/internal/syncclient"
+	"yunshu/internal/kdf"
 )
 
 var vaultMu sync.Mutex
@@ -169,7 +169,7 @@ func loadAndDecryptVault(dir, passphrase string) (vaultSecretPayload, error) {
 	if err != nil {
 		return vaultSecretPayload{}, err
 	}
-	defer syncclient.ZeroBytes(plain)
+	defer kdf.ZeroBytes(plain)
 
 	var secret vaultSecretPayload
 	if err := json.Unmarshal(plain, &secret); err != nil {
@@ -189,7 +189,7 @@ func persistVaultAndIndex(dir, passphrase string, secret vaultSecretPayload) err
 	if err != nil || len(privBytes) != ed25519.PrivateKeySize {
 		return fmt.Errorf("%w: invalid vault ed25519 private key", ErrVaultTampered)
 	}
-	defer syncclient.ZeroBytes(privBytes)
+	defer kdf.ZeroBytes(privBytes)
 
 	pubBytes, err := base64.StdEncoding.DecodeString(strings.TrimSpace(secret.Ed25519PubB64))
 	if err != nil || len(pubBytes) != ed25519.PublicKeySize {
@@ -200,7 +200,7 @@ func persistVaultAndIndex(dir, passphrase string, secret vaultSecretPayload) err
 	if err != nil {
 		return fmt.Errorf("marshal vault payload: %w", err)
 	}
-	defer syncclient.ZeroBytes(plainVault)
+	defer kdf.ZeroBytes(plainVault)
 
 	env, err := encryptVaultBytes(passphrase, plainVault, secret.UpdatedAt)
 	if err != nil {
@@ -325,7 +325,7 @@ func InitializeVault(dir, passphrase string, policy AgentAccessPolicy, now time.
 	if err != nil {
 		return VaultStatus{}, err
 	}
-	defer syncclient.ZeroBytes(priv)
+	defer kdf.ZeroBytes(priv)
 
 	nowStr := formatInstant(now)
 	policy.VaultInitialized = true

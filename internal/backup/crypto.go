@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"strings"
 
-	"yunshu/internal/syncclient"
+	"yunshu/internal/kdf"
 )
 
 const (
@@ -65,7 +65,7 @@ func deriveKey(mnemonic string, p KDFParams) ([]byte, error) {
 	}
 	// Normalize spaces so a copied mnemonic with line wrapping derives the same key.
 	password := []byte(NormalizeMnemonic(mnemonic))
-	key := syncclient.Argon2idKey(password, salt, p.Time, p.MemoryKiB, p.Parallelism, p.KeyLen)
+	key := kdf.Argon2idKey(password, salt, p.Time, p.MemoryKiB, p.Parallelism, p.KeyLen)
 	return key, nil
 }
 

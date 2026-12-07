@@ -370,6 +370,19 @@ func (Attachments) SearchMemos(query string) ([]app.EntityMemo, error) {
 	return shared.SearchEntityMemos(query)
 }
 
+// AttachRemoteURL attaches remote URL evidence in either "archive" (SSRF-safe download into local vault)
+// or "link" (lightweight remote reference) mode.
+func (Attachments) AttachRemoteURL(req desktop.AttachRemoteURLRequest) (store.AttachmentItem, error) {
+	logCall("Attachments.AttachRemoteURL")
+	return shared.AttachRemoteURL(req)
+}
+
+// PromoteRemoteAttachment downloads and archives an existing remote_link attachment into the local vault.
+func (Attachments) PromoteRemoteAttachment(linkID string) (store.AttachmentItem, error) {
+	logCall("Attachments.PromoteRemoteAttachment")
+	return shared.PromoteRemoteAttachment(linkID)
+}
+
 // ---- Entity Appearance & Icon Cache bindings (v15 / v0.7.0) ----
 
 // Appearance exposes entity visual appearance customization and offline icon URL vault caching.
@@ -456,6 +469,13 @@ func (AgentAuth) ListPendingConfirmations() ([]app.PendingConfirmationItem, erro
 func (AgentAuth) RejectPendingConfirmation(tokenID, reason string) error {
 	logCall("AgentAuth.RejectPendingConfirmation")
 	return shared.RejectPendingAgentConfirmation(tokenID, reason)
+}
+
+// GetUsageStats aggregates agent key counts, policy flags, 7-day call & entry-write metrics,
+// pending review count, daily series, per-key usage breakdown, and recent agent/CLI/MCP activity.
+func (AgentAuth) GetUsageStats(days int) (desktop.AgentUsageStats, error) {
+	logCall("AgentAuth.GetUsageStats")
+	return shared.GetUsageStats(days)
 }
 
 // Budgets exposes monthly and recurring CNY budgets for the active dataset.

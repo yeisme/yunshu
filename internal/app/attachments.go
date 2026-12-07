@@ -38,25 +38,28 @@ type AttachRequest struct {
 
 // AttachmentItem represents an active (or newly removed) attachment link and its blob metadata.
 type AttachmentItem struct {
-	LinkID       string  `json:"link_id"`
-	BlobID       string  `json:"blob_id"`
-	EntityType   string  `json:"entity_type"`
-	EntityID     string  `json:"entity_id"`
-	Role         string  `json:"role"`
-	Caption      string  `json:"caption"`
-	SortOrder    int     `json:"sort_order"`
-	CreatedAt    string  `json:"created_at"`
-	RemovedAt    *string `json:"removed_at,omitempty"`
-	SHA256       string  `json:"sha256"`
-	MimeType     string  `json:"mime_type"`
-	Ext          string  `json:"ext"`
-	ByteSize     int64   `json:"byte_size"`
-	Width        *int    `json:"width"`
-	Height       *int    `json:"height"`
-	OrigFilename string  `json:"orig_filename"`
-	ExifStripped bool    `json:"exif_stripped"`
-	HasThumb     bool    `json:"has_thumb"`
-	AuditID      string  `json:"audit_id,omitempty"`
+	LinkID         string  `json:"link_id"`
+	BlobID         string  `json:"blob_id"`
+	EntityType     string  `json:"entity_type"`
+	EntityID       string  `json:"entity_id"`
+	Role           string  `json:"role"`
+	Caption        string  `json:"caption"`
+	SortOrder      int     `json:"sort_order"`
+	CreatedAt      string  `json:"created_at"`
+	RemovedAt      *string `json:"removed_at,omitempty"`
+	SourceURL      string  `json:"source_url,omitempty"`
+	StorageMode    string  `json:"storage_mode"`
+	RemoteProvider string  `json:"remote_provider,omitempty"`
+	SHA256         string  `json:"sha256"`
+	MimeType       string  `json:"mime_type"`
+	Ext            string  `json:"ext"`
+	ByteSize       int64   `json:"byte_size"`
+	Width          *int    `json:"width"`
+	Height         *int    `json:"height"`
+	OrigFilename   string  `json:"orig_filename"`
+	ExifStripped   bool    `json:"exif_stripped"`
+	HasThumb       bool    `json:"has_thumb"`
+	AuditID        string  `json:"audit_id,omitempty"`
 }
 
 // AttachmentDataURL delivers the sanitized attachment bytes (or thumbnail) encoded as a data URL.
@@ -134,25 +137,28 @@ func mapVaultError(err error) error {
 
 func toAppAttachmentItem(in store.AttachmentItem) AttachmentItem {
 	return AttachmentItem{
-		LinkID:       in.LinkID,
-		BlobID:       in.BlobID,
-		EntityType:   in.EntityType,
-		EntityID:     in.EntityID,
-		Role:         in.Role,
-		Caption:      in.Caption,
-		SortOrder:    in.SortOrder,
-		CreatedAt:    in.CreatedAt,
-		RemovedAt:    in.RemovedAt,
-		SHA256:       in.SHA256,
-		MimeType:     in.MimeType,
-		Ext:          in.Ext,
-		ByteSize:     in.ByteSize,
-		Width:        in.Width,
-		Height:       in.Height,
-		OrigFilename: in.OrigFilename,
-		ExifStripped: in.ExifStripped,
-		HasThumb:     in.HasThumb,
-		AuditID:      in.AuditID,
+		LinkID:         in.LinkID,
+		BlobID:         in.BlobID,
+		EntityType:     in.EntityType,
+		EntityID:       in.EntityID,
+		Role:           in.Role,
+		Caption:        in.Caption,
+		SortOrder:      in.SortOrder,
+		CreatedAt:      in.CreatedAt,
+		RemovedAt:      in.RemovedAt,
+		SourceURL:      in.SourceURL,
+		StorageMode:    in.StorageMode,
+		RemoteProvider: in.RemoteProvider,
+		SHA256:         in.SHA256,
+		MimeType:       in.MimeType,
+		Ext:            in.Ext,
+		ByteSize:       in.ByteSize,
+		Width:          in.Width,
+		Height:         in.Height,
+		OrigFilename:   in.OrigFilename,
+		ExifStripped:   in.ExifStripped,
+		HasThumb:       in.HasThumb,
+		AuditID:        in.AuditID,
 	}
 }
 
