@@ -44,7 +44,27 @@ import {
 } from "@/components/yunshu/settings/AgentAccessSection";
 import { SpatialCard, SpatialSegmentedControl } from "@/components/yunshu/spatial";
 import { useWorkspace } from "@/lib/go";
+import { useTopbarSubnav, type TopbarSubnavItem } from "@/lib/topbar-slot";
 import { cn } from "@/lib/utils";
+
+const EMPTY_SUBNAV: readonly TopbarSubnavItem[] = [];
+
+function useIsDesktopLg(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return isDesktop;
+}
 
 export type AgentsHubTab = "overview" | "keys" | "connect";
 
@@ -150,10 +170,17 @@ function normalizeUsageStats(raw: Partial<AgentUsageStats>, days: number, now: D
   }
 
   const series: AgentDailyUsage[] = [];
-  for (let offset = safeDays - 1; offset >= 0; offset -= 1) {
-    const dayDate = new Date(now.getTime() - offset * 24 * 60 * 60 * 1000);
-    const ymd = formatShanghaiYmd(dayDate);
-    series.push(byDate.get(ymd) ?? { date: ymd, calls: 0, entries_written: 0 });
+  if (byDate.size >= safeDays) {
+    const sortedDates = Array.from(byDate.keys()).sort();
+    for (const ymd of sortedDates.slice(-safeDays)) {
+      series.push(byDate.get(ymd)!);
+    }
+  } else {
+    for (let offset = safeDays - 1; offset >= 0; offset -= 1) {
+      const dayDate = new Date(now.getTime() - offset * 24 * 60 * 60 * 1000);
+      const ymd = formatShanghaiYmd(dayDate);
+      series.push(byDate.get(ymd) ?? { date: ymd, calls: 0, entries_written: 0 });
+    }
   }
 
   return {
@@ -704,49 +731,79 @@ export function AgentsOverviewPanel({
               </p>
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full border-collapse text-left text-xs">
-                <thead>
-                  <tr className="border-b border-border text-[11px] text-muted-foreground">
-                    <th className="py-2 pr-3 font-medium">密钥名称</th>
-                    <th className="px-2 py-2 font-medium">渠道</th>
-                    <th className="px-2 py-2 font-medium">状态</th>
-                    <th className="px-2 py-2 text-right font-medium">调用</th>
-                    <th className="px-2 py-2 text-right font-medium">写入</th>
-                    <th className="py-2 pl-2 text-right font-medium">最近使用</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-border-hairline">
-                  {stats.by_key.map((row) => {
-                    const st = keyStatusBadge(row.status);
-                    return (
-                      <tr key={row.key_id} className="hover:bg-muted/35">
-                        <td className="max-w-[140px] truncate py-2.5 pr-3 font-medium text-foreground">
+            <>
+              <ul className="divide-y divide-border-hairline sm:hidden">
+                {stats.by_key.map((row) => {
+                  const st = keyStatusBadge(row.status);
+                  return (
+                    <li key={row.key_id} className="flex flex-col gap-1.5 py-2.5 text-xs">
+                      <div className="flex flex-wrap items-center justify-between gap-1.5">
+                        <span className="min-w-0 flex-1 truncate font-medium text-foreground">
                           {row.name}
-                        </td>
-                        <td className="px-2 py-2.5">
+                        </span>
+                        <div className="flex shrink-0 items-center gap-1">
                           <Badge variant="outline" className="text-[11px]">
                             {channelBadgeLabel(row.channel)}
                           </Badge>
-                        </td>
-                        <td className="px-2 py-2.5">
                           <Badge variant="outline" className={cn("text-[11px]", st.className)}>
                             {st.label}
                           </Badge>
-                        </td>
-                        <td className="num px-2 py-2.5 text-right text-foreground">{row.calls}</td>
-                        <td className="num px-2 py-2.5 text-right font-medium text-foreground">
-                          {row.entries_written}
-                        </td>
-                        <td className="num py-2.5 pl-2 text-right text-[11px] text-muted-foreground">
-                          {formatShortTimestamp(row.last_used_at)}
-                        </td>
-                      </tr>
-                    );
-                  })}
-                </tbody>
-              </table>
-            </div>
+                        </div>
+                      </div>
+                      <div className="num flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
+                        <span>
+                          调用 {row.calls} · 写入 {row.entries_written}
+                        </span>
+                        <span>{formatShortTimestamp(row.last_used_at)}</span>
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
+              <div className="hidden overflow-x-auto sm:block">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-border text-[11px] text-muted-foreground">
+                      <th className="py-2 pr-3 font-medium whitespace-nowrap">密钥名称</th>
+                      <th className="px-2 py-2 font-medium whitespace-nowrap">渠道</th>
+                      <th className="px-2 py-2 font-medium whitespace-nowrap">状态</th>
+                      <th className="px-2 py-2 text-right font-medium whitespace-nowrap">调用</th>
+                      <th className="px-2 py-2 text-right font-medium whitespace-nowrap">写入</th>
+                      <th className="py-2 pl-2 text-right font-medium whitespace-nowrap">最近使用</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border-hairline">
+                    {stats.by_key.map((row) => {
+                      const st = keyStatusBadge(row.status);
+                      return (
+                        <tr key={row.key_id} className="hover:bg-muted/35">
+                          <td className="max-w-[160px] truncate py-2.5 pr-3 font-medium text-foreground">
+                            {row.name}
+                          </td>
+                          <td className="px-2 py-2.5 whitespace-nowrap">
+                            <Badge variant="outline" className="text-[11px]">
+                              {channelBadgeLabel(row.channel)}
+                            </Badge>
+                          </td>
+                          <td className="px-2 py-2.5 whitespace-nowrap">
+                            <Badge variant="outline" className={cn("text-[11px]", st.className)}>
+                              {st.label}
+                            </Badge>
+                          </td>
+                          <td className="num px-2 py-2.5 text-right text-foreground whitespace-nowrap">{row.calls}</td>
+                          <td className="num px-2 py-2.5 text-right font-medium text-foreground whitespace-nowrap">
+                            {row.entries_written}
+                          </td>
+                          <td className="num py-2.5 pl-2 text-right text-[11px] text-muted-foreground whitespace-nowrap">
+                            {formatShortTimestamp(row.last_used_at)}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            </>
           )}
         </SpatialCard>
 
@@ -979,8 +1036,11 @@ export function AgentsConnectPanel({
  * - 快速接入（connect）：MCP / CLI / dsh+DeepSeek+飞书模板 / SQLite 安全 Schema 一键复制
  */
 export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTab }) {
-  const { version } = useWorkspace();
+  const { info, version } = useWorkspace();
   const [tab, setTab] = useState<AgentsHubTab>(() => initialTab ?? parseAgentsTabFromHash());
+  const isDesktopLg = useIsDesktopLg();
+  const [topbarSlotMounted, setTopbarSlotMounted] = useState(false);
+  const [createKeyTriggerSeq, setCreateKeyTriggerSeq] = useState(0);
   const [usage, setUsage] = useState<AgentUsageLoadResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [loadError, setLoadError] = useState<string | null>(null);
@@ -1010,14 +1070,16 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     setLoading(true);
     setLoadError(null);
     try {
-      const res = await fetchAgentUsageStats(14);
+      const parsedAsOf = info?.as_of ? new Date(info.as_of) : undefined;
+      const now = parsedAsOf && !Number.isNaN(parsedAsOf.getTime()) ? parsedAsOf : undefined;
+      const res = await fetchAgentUsageStats(14, now ? { now } : {});
       setUsage(res);
     } catch (err) {
       setLoadError(formatUserError(err, "读取 Agent 运行监控").inlineText);
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [info?.as_of]);
 
   useEffect(() => {
     void loadOverview();
@@ -1032,6 +1094,12 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     return () => window.removeEventListener("hashchange", syncHash);
   }, [initialTab]);
 
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("yunshu:hub-subtab", { detail: { route: "agents", tab } }),
+    );
+  }, [tab]);
+
   const handleTabChange = useCallback((next: AgentsHubTab) => {
     setTab(next);
     if (typeof window !== "undefined") {
@@ -1041,6 +1109,35 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
       }
     }
   }, []);
+
+  const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
+    () => [
+      { id: "overview", label: "运行监控", icon: Bot, testId: "agents-tab-overview" },
+      { id: "keys", label: "密钥与权限", icon: KeyRound, testId: "agents-tab-keys" },
+      { id: "connect", label: "快速接入", icon: Plug, testId: "agents-tab-connect" },
+    ],
+    [],
+  );
+
+  useTopbarSubnav(
+    isDesktopLg ? subnavItems : EMPTY_SUBNAV,
+    tab,
+    (next) => handleTabChange(next as AgentsHubTab),
+    "Agent 与连接模块切换",
+  );
+
+  useEffect(() => {
+    if (!isDesktopLg) {
+      setTopbarSlotMounted(false);
+      return;
+    }
+    const check = () => {
+      setTopbarSlotMounted(Boolean(document.querySelector('[data-testid="topbar-subnav-slot"]')));
+    };
+    check();
+    const raf = window.requestAnimationFrame(check);
+    return () => window.cancelAnimationFrame(raf);
+  }, [isDesktopLg, tab]);
 
   // 触发 AgentAccessSection 内的「签发新 Key」按钮（供自定义事件 yunshu:open-create-agent-key 调用）
   const tryClickCreateKeyButton = useCallback((): boolean => {
@@ -1056,6 +1153,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
   useEffect(() => {
     const onOpenCreateKey = () => {
       pendingCreateTriggerRef.current = true;
+      setCreateKeyTriggerSeq((n) => n + 1);
       handleTabChange("keys");
     };
     window.addEventListener(OPEN_CREATE_AGENT_KEY_EVENT, onOpenCreateKey);
@@ -1078,10 +1176,10 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
         window.setTimeout(tick, 75);
       } else {
         pendingCreateTriggerRef.current = false;
-        const onboarding = keysContainerRef.current?.querySelector<HTMLElement>(
-          '[data-testid="agent-vault-onboarding"]',
+        const fallbackTarget = keysContainerRef.current?.querySelector<HTMLElement>(
+          '[data-testid="agent-vault-onboarding"], [data-testid="agent-policy-card"]',
         );
-        onboarding?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        fallbackTarget?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
     };
     const raf = window.requestAnimationFrame(tick);
@@ -1089,7 +1187,7 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
       cancelled = true;
       window.cancelAnimationFrame(raf);
     };
-  }, [tab, tryClickCreateKeyButton]);
+  }, [tab, createKeyTriggerSeq, tryClickCreateKeyButton]);
 
   const pendingBadgeCount =
     usage?.stats.pending_review_count ??
@@ -1104,54 +1202,59 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     window.dispatchEvent(new CustomEvent(OPEN_CREATE_AGENT_KEY_EVENT));
   }, []);
 
+  const showInlineSegment = !isDesktopLg || !topbarSlotMounted;
+
   return (
-    <div className="flex flex-col gap-5" data-testid="agents-hub-page">
+    <div className="flex flex-col gap-4" data-testid="agents-hub-page">
       <div className="sr-only" role="status" aria-live="polite">
         {announcement}
       </div>
 
-      {/* 顶部控制条：分段切换 + 快捷审阅/签发入口（由顶栏持有唯一一级标题） */}
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-3">
-          <SpatialSegmentedControl
-            ariaLabel="Agent 与连接模块切换"
-            data-testid="agents-tab"
-            value={tab}
-            onChange={handleTabChange}
-            options={[
-              { value: "overview", label: "运行监控", icon: Bot },
-              { value: "keys", label: "密钥与权限", icon: KeyRound },
-              { value: "connect", label: "快速接入", icon: Plug },
-            ]}
-          />
-        </div>
+      {/* 顶部控制条：桌面端分段由 56px 顶栏单行插槽承载，页内仅保留紧凑次级「待人类审阅队列」胶囊；窄屏保留内联分段切换 */}
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-3",
+          showInlineSegment ? "justify-between" : "justify-end",
+        )}
+      >
+        {showInlineSegment && (
+          <div
+            className={
+              isDesktopLg
+                ? "flex flex-wrap items-center gap-3"
+                : "flex flex-wrap items-center gap-3 lg:hidden"
+            }
+          >
+            <SpatialSegmentedControl
+              ariaLabel="Agent 与连接模块切换"
+              data-testid="agents-tab"
+              value={tab}
+              onChange={handleTabChange}
+              options={[
+                { value: "overview", label: "运行监控", icon: Bot },
+                { value: "keys", label: "密钥与权限", icon: KeyRound },
+                { value: "connect", label: "快速接入", icon: Plug },
+              ]}
+            />
+          </div>
+        )}
 
-        <div className="flex flex-wrap items-center gap-2">
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            data-testid="agents-open-inbox-btn"
-            onClick={openInbox}
-          >
-            <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            待人类审阅队列
-            {pendingBadgeCount > 0 && (
-              <Badge variant="secondary" className="num text-[11px]">
-                {pendingBadgeCount}
-              </Badge>
-            )}
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            data-testid="agents-quick-create-key-btn"
-            onClick={triggerCreateKeyEvent}
-          >
-            <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-            签发新 Key
-          </Button>
-        </div>
+        <Button
+          type="button"
+          size="sm"
+          variant="outline"
+          data-testid="agents-open-inbox-btn"
+          onClick={openInbox}
+          className="rounded-full"
+        >
+          <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+          待人类审阅队列
+          {pendingBadgeCount > 0 && (
+            <Badge variant="secondary" className="num text-[11px]">
+              {pendingBadgeCount}
+            </Badge>
+          )}
+        </Button>
       </div>
 
       {tab === "overview" && (

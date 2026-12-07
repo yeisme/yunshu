@@ -989,7 +989,7 @@ try {
   const SAFE_LANDSCAPE = { top: 0, bottom: 21, left: 47, right: 47 };
   const SAFE_OVERLAYS = [
     { name: "账目详情抽屉", route: "ledger", open: ['[data-testid^="entry-card-"]'], root: '[data-slot="sheet-content"]', shot: "m390-18-safe-area-entry-sheet" },
-    { name: "记一笔表单", route: "ledger", open: ['[data-testid="ledger-create-entry-btn"]'], root: '[data-slot="dialog-content"]', shot: "m390-19-safe-area-entry-form" },
+    { name: "记一笔表单", route: "ledger", open: ['[data-testid="topbar-primary-cta"]'], root: '[data-slot="dialog-content"]', shot: "m390-19-safe-area-entry-form" },
     { name: "退订确认", route: "subs", open: ['[data-testid^="sub-card-actions-"]', '[data-testid^="sub-card-cancel-"]'], keyboardFirst: true, root: '[data-slot="dialog-content"]', shot: "m390-20-safe-area-cancel-dialog" },
     { name: "更多抽屉", route: "overview", open: ['[data-testid="mobile-tab-more"]'], root: '[data-testid="mobile-more-sheet"]' },
     { name: "全局搜索", route: "overview", open: ['[data-testid="mobile-search-orb"]'], root: '[data-slot="dialog-content"]' },
@@ -1146,7 +1146,7 @@ try {
           {
             const errStart = t.errors.length;
             await t.evaluate(`window.scrollTo(0, 0)`);
-            const hasCreate = await tap(t, '[data-testid="ledger-create-entry-btn"]');
+            const hasCreate = await tap(t, '[data-testid="topbar-primary-cta"]');
             let form = { found: false };
             if (hasCreate) {
               await waitOverlayOpen(t, '[data-slot="dialog-content"]');

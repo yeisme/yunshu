@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight, Bot, Compass, CreditCard, Database, Eye, FileUp, History, ImagePlus, KeyRound,
-  Keyboard, Landmark, LayoutGrid, List, Palette, Paperclip, Plus, Repeat, Scale,
-  SlidersHorizontal, Tag, Target, Terminal, type LucideIcon,
+  ArrowRight, Bot, CalendarSync, Compass, CreditCard, Database, Eye, FileUp, History, ImagePlus, KeyRound,
+  Keyboard, Landmark, LayoutGrid, List, Palette, Paperclip, Plus, ReceiptText, Repeat, Scale,
+  Settings, SlidersHorizontal, Tag, Target, Terminal, TrendingUp, Wallet, type LucideIcon,
 } from "lucide-react";
 import {
   Attachments, BalanceSheet, Goals, Ledger, Planner,
@@ -34,7 +34,7 @@ import {
   buildSavedSubscriptionSearchItems, buildSubscriptionSearchItems, clearRecentVisits, ledgerFastSearchPlan,
   parseSearchPredicates, readRecentVisits, readSearchViewStyle, recordRecentVisit,
   SEARCH_CATEGORY_LABEL, SEARCH_COMMANDS, SEARCH_SCOPES, SEARCH_SUGGESTIONS, searchGroupedItems,
-  writeSearchViewStyle, type RecentVisitItem, type SearchCategory, type SearchItem, type SearchScope, type SearchViewStyle,
+  writeSearchViewStyle, type PageNavIcon, type RecentVisitItem, type SearchCategory, type SearchItem, type SearchScope, type SearchViewStyle,
 } from "@/lib/search";
 import {
   EVENT_OPEN_ACCOUNT_SWITCHER, EVENT_OPEN_IMPORT, EVENT_OPEN_QUICK_ENTRY, EVENT_OPEN_SHORTCUTS,
@@ -74,6 +74,38 @@ const CATEGORY_SQUIRCLE: Record<SearchCategory, { icon: LucideIcon; cls: string 
   goal: { icon: Target, cls: "bg-positive/14 text-positive" },
   page: { icon: Compass, cls: "bg-[color-mix(in_oklab,var(--chart-3)_15%,transparent)] text-[var(--chart-3)]" },
 };
+
+const PAGE_ICON_SQUIRCLE: Record<PageNavIcon, { icon: LucideIcon; cls: string }> = {
+  LayoutGrid: { icon: LayoutGrid, cls: "bg-primary/14 text-primary ring-1 ring-inset ring-primary/15" },
+  ReceiptText: { icon: ReceiptText, cls: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--chart-2)_22%,transparent)]" },
+  Wallet: { icon: Wallet, cls: "bg-positive/14 text-positive ring-1 ring-inset ring-positive/20" },
+  TrendingUp: { icon: TrendingUp, cls: "bg-[color-mix(in_oklab,var(--chart-4)_15%,transparent)] text-[var(--chart-4)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--chart-4)_22%,transparent)]" },
+  CalendarSync: { icon: CalendarSync, cls: "bg-warning-bg text-warning ring-1 ring-inset ring-warning/20" },
+  Compass: { icon: Compass, cls: "bg-[color-mix(in_oklab,var(--chart-5)_14%,transparent)] text-[var(--chart-5)] ring-1 ring-inset ring-[color-mix(in_oklab,var(--chart-5)_22%,transparent)]" },
+  Bot: { icon: Bot, cls: "bg-info-bg text-info-text ring-1 ring-inset ring-info/20" },
+  Settings: { icon: Settings, cls: "bg-muted text-foreground ring-1 ring-inset ring-border" },
+};
+
+const PAGE_ROUTE_ICON_KEY: Record<string, PageNavIcon> = {
+  "/overview": "LayoutGrid",
+  "/today": "LayoutGrid",
+  "/ledger": "ReceiptText",
+  "/accounts": "Wallet",
+  "/balance": "Wallet",
+  "/investments": "TrendingUp",
+  "/recurring": "CalendarSync",
+  "/subs": "CalendarSync",
+  "/goals": "CalendarSync",
+  "/planning": "Compass",
+  "/categories": "Compass",
+  "/agents": "Bot",
+  "/settings": "Settings",
+};
+
+function resolvePageSquircle(route: string, pageIcon?: PageNavIcon): { icon: LucideIcon; cls: string } {
+  const key = pageIcon ?? PAGE_ROUTE_ICON_KEY[route];
+  return key ? PAGE_ICON_SQUIRCLE[key] : CATEGORY_SQUIRCLE.page;
+}
 
 const ACTION_SQUIRCLE: Record<string, { icon: LucideIcon; cls: string }> = {
   "cmd:open-agents": { icon: Bot, cls: "bg-primary/14 text-primary" },
@@ -119,7 +151,10 @@ function ItemGlyph({ item }: { item: SearchItem }) {
   ) {
     return <BrandIcon merchant={item.merchantName} categoryId={item.categoryId} size="sm" decorative />;
   }
-  if (item.kind === "page" && item.route === "/agents") return <SquircleBadge icon={Bot} cls="bg-primary/14 text-primary" />;
+  if (item.kind === "page") {
+    const pageSpec = resolvePageSquircle(item.route, item.pageIcon);
+    return <SquircleBadge icon={pageSpec.icon} cls={pageSpec.cls} />;
+  }
   if (item.kind === "command" && item.commandId) return <QuickActionGlyph id={item.commandId} />;
   const spec = CATEGORY_SQUIRCLE[item.kind];
   return <SquircleBadge icon={spec.icon} cls={spec.cls} />;
@@ -1016,7 +1051,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                       <>
                         <CommandGroup heading="最近访问" data-testid="search-group-recent">
                           {recentVisits.map((r) => {
-                            const spec = CATEGORY_SQUIRCLE[r.kind];
+                            const spec = r.kind === "page" ? resolvePageSquircle(r.route) : CATEGORY_SQUIRCLE[r.kind];
                             return (
                               <CommandItem
                                 key={`recent:${r.id}`}

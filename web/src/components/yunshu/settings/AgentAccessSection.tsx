@@ -127,6 +127,21 @@ export function formatAuditActionLabel(action: string): string {
       return "轮换 Agent Key";
     case "agent_auth.key.revoke":
       return "永久吊销 Agent Key";
+    case "entry.record":
+    case "entry.create":
+      return "写入待审记账草稿";
+    case "attachment.attach":
+      return "归档远程发票凭证";
+    case "ledger.query":
+      return "检索账本流水";
+    case "cashflow.summary":
+      return "汇总月度现金流";
+    case "subscription.inspect":
+      return "巡检订阅续费计划";
+    case "budget.analyze":
+      return "分析分类预算执行";
+    case "balance.snapshot":
+      return "读取净值与账户快照";
     default:
       return action;
   }
@@ -701,6 +716,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                   活跃 Key {status.active_key_count} 个 · 更新于 {formatShortTime(status.policy.updated_at)}
                 </span>
               </div>
+
+              {status.read_only && (
+                <div
+                  data-testid="agent-vault-readonly-notice"
+                  className="rounded-md border border-info/30 bg-info-bg px-3 py-2 text-xs text-info-text"
+                >
+                  当前为演示沙盒只读示例密钥（隔离临时保险箱）。切换至真实账本后即可初始化本地主密码并签发您自己的 MCP / CLI Key。
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">

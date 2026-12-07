@@ -528,6 +528,17 @@ describe("v2.2 Agent-First search pages, commands & view style", () => {
     expect(Boolean(agentsPage)).toBe(true);
     expect(agentsPage!.title).toBe("Agent 与连接");
     expect(SEARCH_PAGES.some((p) => p.route === "/ventures")).toBe(false);
+    expect(pages.map((p) => [p.route, p.pageIcon])).toEqual([
+      ["/overview", "LayoutGrid"],
+      ["/ledger", "ReceiptText"],
+      ["/accounts", "Wallet"],
+      ["/investments", "TrendingUp"],
+      ["/recurring", "CalendarSync"],
+      ["/planning", "Compass"],
+      ["/agents", "Bot"],
+      ["/settings", "Settings"],
+    ]);
+    expect(new Set(pages.map((p) => p.pageIcon)).size).toBe(8);
 
     const commands = buildCommandSearchItems();
     const openAgents = commands.find((c) => c.id === "cmd:open-agents");

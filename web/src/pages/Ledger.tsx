@@ -7,12 +7,14 @@ import {
   Bot,
   CalendarDays,
   ChartColumnBig,
+  Check,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
   ClockAlert,
   FileUp,
   List,
+  Minus,
   Paperclip,
   Plus,
   ReceiptText,
@@ -1057,10 +1059,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
               <FileUp className="size-4" aria-hidden="true" />
               导入账单
             </Button>
-            <Button type="button" size="sm" className="max-md:h-10" onClick={() => setCreateOpen(true)} data-testid="ledger-create-entry-btn">
-              <Plus className="size-4" aria-hidden="true" />
-              记一笔
-            </Button>
           </div>
         </div>
         <EmptyState
@@ -1230,16 +1228,6 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           >
             <FileUp className="size-4" aria-hidden="true" />
             导入账单
-          </Button>
-          <Button
-            type="button"
-            size="sm"
-            className="max-md:h-10"
-            onClick={() => setCreateOpen(true)}
-            data-testid="ledger-create-entry-btn"
-          >
-            <Plus className="size-4" aria-hidden="true" />
-            记一笔
           </Button>
         </div>
       </div>
@@ -2033,15 +2021,30 @@ function PendingQueue({
       action={
         <div className="flex flex-wrap items-center gap-2">
           <label className="inline-flex min-h-8 cursor-pointer items-center gap-2 rounded-md border border-border bg-card px-2.5 text-xs font-medium text-foreground select-none hover:bg-muted/40 max-md:min-h-10">
-            <input
-              ref={selectAllRef}
-              type="checkbox"
-              checked={allVisibleSelected}
-              onChange={toggleAllVisible}
-              aria-label={`全选当前显示的 ${visible.length} 笔待确认账目`}
-              data-testid="pending-select-all"
-              className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] max-md:size-6"
-            />
+            <span className="relative inline-flex size-4 shrink-0 items-center justify-center max-md:size-6">
+              <input
+                ref={selectAllRef}
+                type="checkbox"
+                checked={allVisibleSelected}
+                onChange={toggleAllVisible}
+                aria-label={`全选当前显示的 ${visible.length} 笔待确认账目`}
+                data-testid="pending-select-all"
+                className="peer size-4 cursor-pointer appearance-none rounded-[5px] border border-muted-foreground/75 bg-card transition-colors hover:border-primary checked:border-primary checked:bg-primary indeterminate:border-primary indeterminate:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background max-md:size-6"
+              />
+              {allVisibleSelected ? (
+                <Check
+                  className="pointer-events-none absolute size-3 text-primary-foreground max-md:size-4"
+                  strokeWidth={2.75}
+                  aria-hidden="true"
+                />
+              ) : someVisibleSelected ? (
+                <Minus
+                  className="pointer-events-none absolute size-3 text-primary-foreground max-md:size-4"
+                  strokeWidth={2.75}
+                  aria-hidden="true"
+                />
+              ) : null}
+            </span>
             <span>全选（{visible.length}）</span>
           </label>
           {canToggle && (
@@ -2161,14 +2164,23 @@ function PendingQueue({
               >
                 {/* 手机：整个 44×44 的 label 都是勾选热区，checkbox 本体 24px（WCAG 2.5.8），与右侧行按钮之间留 4px 间隔 */}
                 <label className="flex size-8 shrink-0 cursor-pointer items-center justify-center rounded hover:bg-muted/60 max-md:size-11">
-                  <input
-                    type="checkbox"
-                    checked={checked}
-                    onChange={() => toggleOne(row.entry_id)}
-                    aria-label={`选择待确认账目 ${label} ${money(row.amount_minor, row.currency)}`}
-                    data-testid={`pending-checkbox-${row.entry_id}`}
-                    className="size-4 cursor-pointer rounded border-border accent-[var(--ring)] max-md:size-6"
-                  />
+                  <span className="relative inline-flex size-4 shrink-0 items-center justify-center max-md:size-6">
+                    <input
+                      type="checkbox"
+                      checked={checked}
+                      onChange={() => toggleOne(row.entry_id)}
+                      aria-label={`选择待确认账目 ${label} ${money(row.amount_minor, row.currency)}`}
+                      data-testid={`pending-checkbox-${row.entry_id}`}
+                      className="peer size-4 cursor-pointer appearance-none rounded-[5px] border border-muted-foreground/75 bg-card transition-colors hover:border-primary checked:border-primary checked:bg-primary focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-1 focus-visible:ring-offset-background max-md:size-6"
+                    />
+                    {checked && (
+                      <Check
+                        className="pointer-events-none absolute size-3 text-primary-foreground max-md:size-4"
+                        strokeWidth={2.75}
+                        aria-hidden="true"
+                      />
+                    )}
+                  </span>
                 </label>
                 <button
                   type="button"

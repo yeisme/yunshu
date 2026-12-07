@@ -29,9 +29,10 @@ fi
 echo "构建 windows/${ARCH}（LANG=${LANG}）"
 GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu build -o "$stage/yunshu-cli.exe" .
 GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -o "$stage/yunshu-mcp.exe" .
-# mygo 成功后会替换整个目标目录，再把两个独立命令行工具放到桌面程序旁。
+# mygo 成功后会替换整个目标目录，再把两个独立命令行工具与离线字体开源许可证放到桌面程序旁。
 node_modules/.bin/mygo build -platform "windows/${ARCH}"
 mv "$stage/yunshu-cli.exe" "$stage/yunshu-mcp.exe" "$out/"
+cp ../THIRD_PARTY_FONT_LICENSES.md "$out/THIRD_PARTY_FONT_LICENSES.md"
 
 echo "产物大小（字节）与 SHA-256"
 for artifact in "$out"/*; do

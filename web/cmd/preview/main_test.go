@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/planning"
@@ -350,5 +351,116 @@ func TestPreviewServerIsolatedProfilesBackupVerifyAndRemoteAttachment(t *testing
 	rec, env = postRPC(t, h, "AgentAuth", "GetUsageStats", `[14]`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("AgentAuth.GetUsageStats = %d %+v", rec.Code, env)
+	}
+}
+
+func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
+	restore := agentauth.SetKDFParamsForTest(1024, 1, 1)
+	t.Cleanup(restore)
+
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler()
+
+	// 1. AgentAuth.Status returns initialized isolated demo vault with >= 2 active realistic keys (read-only).
+	rec, env := postRPC(t, h, "AgentAuth", "Status", `[]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AgentAuth.Status(demo) = %d %+v", rec.Code, env)
+	}
+	var status agentauth.VaultStatus
+	if err := json.Unmarshal(env.Result, &status); err != nil {
+		t.Fatalf("decode AgentAuth.Status: %v", err)
+	}
+	if !status.VaultInitialized || !status.IndexValid || !status.ReadOnly {
+		t.Fatalf("unexpected demo vault posture: %+v", status)
+	}
+	if status.ActiveKeyCount < 2 || len(status.Keys) < 2 {
+		t.Fatalf("expected >= 2 active demo keys, got active=%d len=%d", status.ActiveKeyCount, len(status.Keys))
+	}
+	names := map[string]agentauth.AgentKeySummary{}
+	for _, k := range status.Keys {
+		names[k.Name] = k
+		if k.Status != agentauth.KeyStatusActive {
+			t.Fatalf("expected active demo key %q, got status=%q", k.Name, k.Status)
+		}
+		if k.UseCount <= 0 || k.LastUsedAt == "" {
+			t.Fatalf("expected demo key %q to include usage counts & last_used_at, got %+v", k.Name, k)
+		}
+	}
+	if _, ok := names["飞书 · DeepSeek 记账助手 (dsh)"]; !ok {
+		t.Fatalf("missing Feishu DeepSeek demo key in %+v", status.Keys)
+	}
+	if _, ok := names["Claude Desktop · 财务分析 MCP"]; !ok {
+		t.Fatalf("missing Claude Desktop MCP demo key in %+v", status.Keys)
+	}
+
+	// 2. AgentAuth.ListKeys also returns >= 2 active keys.
+	rec, env = postRPC(t, h, "AgentAuth", "ListKeys", `[]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AgentAuth.ListKeys(demo) = %d %+v", rec.Code, env)
+	}
+	var listed []agentauth.AgentKeySummary
+	if err := json.Unmarshal(env.Result, &listed); err != nil || len(listed) < 2 {
+		t.Fatalf("AgentAuth.ListKeys = %+v (err=%v)", listed, err)
+	}
+
+	// 3. AgentAuth.GetUsageStats(14) returns vibrant 14-day series (18-26 calls), per-key stats, and audit summaries.
+	rec, env = postRPC(t, h, "AgentAuth", "GetUsageStats", `[14]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AgentAuth.GetUsageStats(14) = %d %+v", rec.Code, env)
+	}
+	var stats desktop.AgentUsageStats
+	if err := json.Unmarshal(env.Result, &stats); err != nil {
+		t.Fatalf("decode AgentAuth.GetUsageStats: %v", err)
+	}
+	if stats.ActiveKeys < 2 || len(stats.ByKey) < 2 {
+		t.Fatalf("expected >= 2 active keys in stats, got active=%d by_key=%d", stats.ActiveKeys, len(stats.ByKey))
+	}
+	if len(stats.DailySeries) != 14 {
+		t.Fatalf("DailySeries len = %d, want 14", len(stats.DailySeries))
+	}
+	var totalCalls14d, totalWrites14d int64
+	activeDays := 0
+	for _, day := range stats.DailySeries {
+		totalCalls14d += day.Calls
+		totalWrites14d += day.EntriesWritten
+		if day.Calls > 0 {
+			activeDays++
+		}
+	}
+	if totalCalls14d < 18 || totalCalls14d > 26 {
+		t.Fatalf("14d demo calls = %d, want in [18, 26]", totalCalls14d)
+	}
+	if totalWrites14d < 8 || activeDays < 10 {
+		t.Fatalf("expected distributed 14d demo activity, got writes=%d activeDays=%d", totalWrites14d, activeDays)
+	}
+	if stats.TotalCalls7d <= 0 || stats.EntriesWritten7d <= 0 {
+		t.Fatalf("expected positive 7d totals, got calls=%d writes=%d", stats.TotalCalls7d, stats.EntriesWritten7d)
+	}
+	if len(stats.RecentActivity) < 18 {
+		t.Fatalf("expected >= 18 recent audit activity rows, got %d", len(stats.RecentActivity))
+	}
+	if !strings.Contains(stats.RecentActivity[0].Summary, "·") {
+		t.Fatalf("expected descriptive summary in recent activity, got %+v", stats.RecentActivity[0])
+	}
+
+	// 4. Tamper-evident audit chain remains valid and demo writes remain blocked with 403.
+	rec, env = postRPC(t, h, "Audit", "VerifyChain", `[]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Audit.VerifyChain = %d %+v", rec.Code, env)
+	}
+	var chain struct {
+		Valid bool `json:"valid"`
+		Count int  `json:"count"`
+	}
+	if err := json.Unmarshal(env.Result, &chain); err != nil || !chain.Valid || chain.Count < 24 {
+		t.Fatalf("Audit.VerifyChain = %+v (err=%v)", chain, err)
+	}
+	rec, env = postRPC(t, h, "AgentAuth", "CreateKey", `[{"passphrase":"demo-passphrase-123","name":"Blocked","channel":"mcp","scopes":["R"]}]`)
+	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
+		t.Fatalf("AgentAuth.CreateKey(demo) = %d %+v, want 403 %s", rec.Code, env, app.CodePermissionDenied)
 	}
 }

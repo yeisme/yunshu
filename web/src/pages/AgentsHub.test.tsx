@@ -200,7 +200,37 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
       .split(/\r?\n/)
       .filter((line) => line.includes(bareToken) && !line.includes("focus-visible:"));
     expect(badLines).toEqual([]);
+    expect(src.includes("useTopbarSubnav")).toBe(true);
     expect(OPEN_CREATE_AGENT_KEY_EVENT).toBe("yunshu:open-create-agent-key");
+  });
+
+  test("fetchAgentUsageStats preserves full 14-day backend daily_series anchored at demo as_of date", async () => {
+    const demoSeries = Array.from({ length: 14 }, (_, i) => ({
+      date: `2026-11-${String(17 + i).padStart(2, "0")}`,
+      calls: (i % 3) + 1,
+      entries_written: i % 2 === 0 ? 1 : 0,
+    }));
+    const result = await fetchAgentUsageStats(14, {
+      now: FIXED_NOW, // 2026-12-07 (7 days after demo as_of 2026-11-30)
+      agentAuth: {
+        getUsageStats: async () => ({
+          active_keys: 2,
+          paused_keys: 0,
+          revoked_keys: 0,
+          kill_switch: false,
+          require_mcp_key: true,
+          require_cli_key: false,
+          total_calls_7d: 14,
+          entries_written_7d: 7,
+          pending_review_count: 5,
+          daily_series: demoSeries,
+          by_key: [],
+          recent_activity: [],
+        }),
+        status: async () => makeSampleVault(false),
+      } as never,
+    });
+    expect(result.stats.daily_series).toEqual(demoSeries);
   });
 
   test("fetchAgentUsageStats uses native AgentAuth.getUsageStats(14) when available", async () => {
@@ -378,6 +408,7 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(overviewHtml.includes('data-testid="agents-tab-keys"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-tab-connect"')).toBe(true);
     expect(overviewHtml.includes('data-testid="agents-open-inbox-btn"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-quick-create-key-btn"')).toBe(false);
 
     const keysHtml = renderToStaticMarkup(
       <ThemeProvider>

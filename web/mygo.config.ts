@@ -17,6 +17,8 @@ export default defineConfig({
   out: "build",
   // mygo 用此 PNG 生成 Windows EXE 的图标资源和 NSIS 安装器的 ICO。
   icon: "resources/icon.png",
+  // 打包离线字体第三方开源许可证声明至 macOS .app/Contents/Resources/ 与 Windows 发行目录。
+  resources: ["../THIRD_PARTY_FONT_LICENSES.md"],
   resourcesExclude: ["icon-dev.png", "icons"],
   windows: {
     displayName: "云枢",

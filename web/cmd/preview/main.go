@@ -2,6 +2,9 @@ package main
 
 import (
 	"context"
+	"crypto/sha256"
+	"database/sql"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"flag"
@@ -23,6 +26,7 @@ import (
 	"time"
 	"unicode"
 
+	"yunshu/internal/agentauth"
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/importsvc"
@@ -106,11 +110,34 @@ type previewServer struct {
 	demo     *ledger.Dataset
 	plan     *planning.Service
 	tmpDir   string
+	vaultDir string
 	st       *store.Store
 	importer *importsvc.Importer
 	desktop  *desktop.Service
 	clock    func() time.Time
 	direct   map[string]any
+}
+
+func validateIsolatedVaultDir(vaultDir string) error {
+	cleanCandidate, err := filepath.Abs(strings.TrimSpace(vaultDir))
+	if err != nil {
+		return fmt.Errorf("invalid preview vault directory: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(cleanCandidate)); err == nil {
+		cleanCandidate = filepath.Join(resolved, filepath.Base(cleanCandidate))
+	}
+	if base, err := os.UserConfigDir(); err == nil && strings.TrimSpace(base) != "" {
+		realDir, err := filepath.Abs(filepath.Join(base, "Yunshu"))
+		if err == nil {
+			if resolved, rerr := filepath.EvalSymlinks(filepath.Dir(realDir)); rerr == nil {
+				realDir = filepath.Join(resolved, filepath.Base(realDir))
+			}
+			if filepath.Clean(cleanCandidate) == filepath.Clean(realDir) {
+				return errors.New("refusing to open live user agent vault directory in preview server")
+			}
+		}
+	}
+	return nil
 }
 
 func validateIsolatedDBPath(dbPath string) error {
@@ -158,6 +185,7 @@ func newPreviewServer(cfg previewConfig) (*previewServer, error) {
 		"LedgerEnvelope":    previewLedgerEnvelope{s},
 		"Profiles":          previewProfiles{s},
 		"Store":             previewStore{s},
+		"AgentAuth":         previewAgentAuth{s},
 	}
 	if err := s.resetStore(cfg.initialDataset, cfg.seedDemo); err != nil {
 		return nil, err
@@ -174,7 +202,12 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 		return err
 	}
 	dbPath := filepath.Join(tmpDir, "yunshu.db")
+	vaultDir := filepath.Join(tmpDir, "agent-vault")
 	if err := validateIsolatedDBPath(dbPath); err != nil {
+		_ = os.RemoveAll(tmpDir)
+		return err
+	}
+	if err := validateIsolatedVaultDir(vaultDir); err != nil {
 		_ = os.RemoveAll(tmpDir)
 		return err
 	}
@@ -189,6 +222,11 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 			_ = os.RemoveAll(tmpDir)
 			return err
 		}
+		if err := seedDemoAgentSandbox(st, vaultDir, s.demo.AsOf()); err != nil {
+			_ = st.Close()
+			_ = os.RemoveAll(tmpDir)
+			return err
+		}
 		// Materialize one real verified SQLite snapshot inside tmpDir/backups so
 		// Settings backup list + PRAGMA integrity_check/foreign_key_check work end-to-end.
 		if _, err := st.Backup(store.DefaultBackupDir(dbPath)); err != nil {
@@ -198,11 +236,11 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 		}
 	}
 	if s.cfg.isolateVaultEnv {
-		_ = os.Setenv("YUNSHU_AGENT_VAULT_DIR", filepath.Join(tmpDir, "agent-vault"))
+		_ = os.Setenv("YUNSHU_AGENT_VAULT_DIR", vaultDir)
 	}
 	s.mu.Lock()
 	oldStore, oldDir := s.st, s.tmpDir
-	s.st, s.tmpDir, s.dataset, s.plan, s.importer = st, tmpDir, dataset, planning.DefaultDemo(), importsvc.NewImporter(st)
+	s.st, s.tmpDir, s.vaultDir, s.dataset, s.plan, s.importer = st, tmpDir, vaultDir, dataset, planning.DefaultDemo(), importsvc.NewImporter(st)
 	s.mu.Unlock()
 	if oldStore != nil {
 		_ = oldStore.Close()
@@ -216,7 +254,7 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 func (s *previewServer) Close() {
 	s.mu.Lock()
 	st, dir := s.st, s.tmpDir
-	s.st, s.tmpDir = nil, ""
+	s.st, s.tmpDir, s.vaultDir = nil, "", ""
 	s.mu.Unlock()
 	if st != nil {
 		_ = st.Close()
@@ -603,6 +641,494 @@ func (p previewProfiles) SwitchProfile(profileID string) (profiles.ProfileRecord
 }
 
 type previewStore struct{ s *previewServer }
+
+const demoAgentVaultPassphrase = "yunshu-demo-sandbox-vault-2026"
+
+type demoAgentAuditSeed struct {
+	dayOffset   int
+	hour        int
+	minute      int
+	useFeishu   bool
+	action      string
+	permission  string
+	resourceRef string
+	summary     string
+}
+
+func seedDemoAgentSandbox(st *store.Store, vaultDir string, asOf time.Time) error {
+	base := asOf.In(model.Shanghai)
+	today := time.Date(base.Year(), base.Month(), base.Day(), 0, 0, 0, 0, model.Shanghai)
+
+	if _, err := agentauth.InitializeVault(vaultDir, demoAgentVaultPassphrase, agentauth.AgentAccessPolicy{
+		RequireMCPKey: true,
+		RequireCLIKey: false,
+		KillSwitch:    false,
+	}, today.AddDate(0, 0, -20).Add(10*time.Hour)); err != nil {
+		return fmt.Errorf("seed demo agent vault: %w", err)
+	}
+
+	feishuKey, err := agentauth.CreateKey(vaultDir, demoAgentVaultPassphrase, agentauth.CreateKeyRequest{
+		Name:            "飞书 · DeepSeek 记账助手 (dsh)",
+		Channel:         agentauth.ChannelCLI,
+		Scopes:          []string{agentauth.ScopeRead, agentauth.ScopeDraft},
+		AllowedCommands: []string{"ledger.add", "ledger.list", "ledger.attach"},
+		AllowSensitive:  false,
+		AllowRender:     false,
+	}, today.AddDate(0, 0, -18).Add(11*time.Hour+15*time.Minute))
+	if err != nil {
+		return fmt.Errorf("seed demo feishu agent key: %w", err)
+	}
+
+	claudeKey, err := agentauth.CreateKey(vaultDir, demoAgentVaultPassphrase, agentauth.CreateKeyRequest{
+		Name:           "Claude Desktop · 财务分析 MCP",
+		Channel:        agentauth.ChannelMCP,
+		Scopes:         []string{agentauth.ScopeRead, agentauth.ScopeDraft},
+		AllowedTools:   []string{"yunshu.ledger.query", "yunshu.cashflow.summary", "yunshu.subscription.inspect", "yunshu.budget.analyze"},
+		AllowSensitive: false,
+		AllowRender:    true,
+	}, today.AddDate(0, 0, -16).Add(15*time.Hour+30*time.Minute))
+	if err != nil {
+		return fmt.Errorf("seed demo claude agent key: %w", err)
+	}
+
+	events := []demoAgentAuditSeed{
+		{-13, 9, 20, true, app.ActionEntryRecord, "D", "led_demo_ag_01", "飞书发票抽取 · 星巴克 ¥42.00（待审草稿）"},
+		{-12, 14, 10, false, "ledger.query", "R", "ledger_2026_11", "查询近 30 日餐饮与通勤支出明细"},
+		{-11, 12, 35, true, app.ActionEntryRecord, "D", "led_demo_ag_02", "飞书群账单 · 盒马鲜生 ¥128.50（待审草稿）"},
+		{-11, 12, 36, true, "attachment.attach", "D", "att_demo_ag_02", "归档飞书电子小票至本地凭证库（已清 EXIF）"},
+		{-10, 19, 5, false, "subscription.inspect", "R", "sub_demo_icloud", "核对本月待续费订阅与周期账单"},
+		{-9, 8, 45, true, app.ActionEntryRecord, "D", "led_demo_ag_03", "飞书截图识别 · 滴滴出行 ¥36.80（待审草稿）"},
+		{-9, 20, 15, false, "budget.analyze", "R", "bud_demo_dining", "分析餐饮与咖啡月度预算消耗节奏"},
+		{-8, 10, 5, true, app.ActionEntryRecord, "D", "led_demo_ag_04", "飞书消息抽取 · 瑞幸咖啡 ¥19.90（待审草稿）"},
+		{-7, 17, 40, true, app.ActionEntryRecord, "D", "led_demo_ag_05", "飞书报销单 · 山姆会员店 ¥318.00（待审草稿）"},
+		{-7, 17, 41, true, "attachment.attach", "D", "att_demo_ag_05", "抓取归档山姆电子发票原图"},
+		{-6, 11, 20, false, "cashflow.summary", "R", "cashflow_2026_11", "汇总本月现金流瀑布与自由结余"},
+		{-6, 18, 30, true, app.ActionEntryRecord, "D", "led_demo_ag_06", "飞书发票抽取 · 全家便利店 ¥24.50（待审草稿）"},
+		{-5, 12, 50, true, app.ActionEntryRecord, "D", "led_demo_ag_07", "飞书机器人 · 美团外卖 ¥58.00（待审草稿）"},
+		{-5, 21, 15, false, "ledger.query", "R", "ledger_pending", "检查待人工复核队列与缺凭证记录"},
+		{-4, 15, 10, true, app.ActionEntryRecord, "D", "led_demo_ag_08", "飞书群消息 · 京东超市 ¥169.00（待审草稿）"},
+		{-4, 20, 40, false, "balance.snapshot", "R", "acc_demo_cmb", "读取多账户实时余额与净值结构"},
+		{-3, 14, 25, true, app.ActionEntryRecord, "D", "led_demo_ag_09", "飞书票据识别 · 喜茶 ¥29.00（待审草稿）"},
+		{-3, 14, 26, true, "attachment.attach", "D", "att_demo_ag_09", "归档飞书聊天小票截图（SHA-256 校验通过）"},
+		{-2, 10, 30, false, "budget.analyze", "R", "bud_demo_overall", "生成近 7 日预算偏差与异常消费摘要"},
+		{-2, 19, 45, true, app.ActionEntryRecord, "D", "led_demo_ag_10", "飞书自动记账 · Apple iCloud+ ¥68.00（待审草稿）"},
+		{-1, 9, 50, true, app.ActionEntryRecord, "D", "led_demo_ag_11", "飞书发票抽取 · 太平洋咖啡 ¥38.00（待审草稿）"},
+		{-1, 16, 20, false, "subscription.inspect", "R", "sub_demo_apple", "对比近两期固定订阅扣款波动"},
+		{0, 11, 15, true, app.ActionEntryRecord, "D", "led_demo_ag_12", "飞书消息识别 · 顺丰同城急送 ¥26.00（待审草稿）"},
+		{0, 14, 30, false, "cashflow.summary", "R", "cashflow_mtd", "实时汇总本月已确认支出与储蓄率"},
+	}
+
+	ctx := context.Background()
+	return st.WithTx(ctx, func(tx *sql.Tx) error {
+		w := app.SQLAuditWriter{}
+		hashOf := func(tag string) string {
+			sum := sha256.Sum256([]byte(tag))
+			return "sha256:" + hex.EncodeToString(sum[:])
+		}
+		vaultLifecycle := []app.AuditRecord{
+			{
+				ActorID:        "local-user",
+				ActorType:      "user",
+				Entrypoint:     "webview",
+				Action:         desktop.AuditActionAgentAuthInit,
+				PermissionUsed: "C",
+				ResourceRefs:   []string{"agent_vault"},
+				EvidenceRefs:   []string{"初始化演示沙盒加密保险箱"},
+				AfterHash:      hashOf("demo-vault-init"),
+				OccurredAt:     today.AddDate(0, 0, -20).Add(10 * time.Hour).Format(time.RFC3339),
+			},
+			{
+				ActorID:        "local-user",
+				ActorType:      "user",
+				Entrypoint:     "webview",
+				Action:         desktop.AuditActionAgentAuthKeyCreate,
+				PermissionUsed: "C",
+				ResourceRefs:   []string{"agent_key:" + feishuKey.Key.KeyID},
+				EvidenceRefs:   []string{"签发飞书 · DeepSeek 记账助手 (dsh) 密钥"},
+				AfterHash:      hashOf("demo-key-feishu"),
+				OccurredAt:     today.AddDate(0, 0, -18).Add(11*time.Hour + 15*time.Minute).Format(time.RFC3339),
+			},
+			{
+				ActorID:        "local-user",
+				ActorType:      "user",
+				Entrypoint:     "webview",
+				Action:         desktop.AuditActionAgentAuthKeyCreate,
+				PermissionUsed: "C",
+				ResourceRefs:   []string{"agent_key:" + claudeKey.Key.KeyID},
+				EvidenceRefs:   []string{"签发 Claude Desktop · 财务分析 MCP 密钥"},
+				AfterHash:      hashOf("demo-key-claude"),
+				OccurredAt:     today.AddDate(0, 0, -16).Add(15*time.Hour + 30*time.Minute).Format(time.RFC3339),
+			},
+		}
+		for _, rec := range vaultLifecycle {
+			if _, err := w.Append(ctx, tx, rec); err != nil {
+				return err
+			}
+		}
+
+		for i, ev := range events {
+			actorID := claudeKey.Key.KeyID
+			entrypoint := "mcp"
+			if ev.useFeishu {
+				actorID = feishuKey.Key.KeyID
+				entrypoint = "cli"
+			}
+			ts := today.AddDate(0, 0, ev.dayOffset).Add(time.Duration(ev.hour)*time.Hour + time.Duration(ev.minute)*time.Minute)
+			if _, err := w.Append(ctx, tx, app.AuditRecord{
+				ActorID:        actorID,
+				ActorType:      "agent",
+				Entrypoint:     entrypoint,
+				Action:         ev.action,
+				PermissionUsed: ev.permission,
+				ResourceRefs:   []string{ev.resourceRef},
+				EvidenceRefs:   []string{ev.summary},
+				AfterHash:      hashOf(fmt.Sprintf("demo-agent-event-%02d-%s", i, ev.resourceRef)),
+				OccurredAt:     ts.Format(time.RFC3339),
+			}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+type previewAgentAuth struct{ s *previewServer }
+
+func (a previewAgentAuth) activeNow() time.Time {
+	a.s.mu.RLock()
+	ds, clk := a.s.dataset, a.s.clock
+	a.s.mu.RUnlock()
+	if ds == desktop.DatasetDemo {
+		return a.s.demo.AsOf().In(model.Shanghai)
+	}
+	return clk().In(model.Shanghai)
+}
+
+func (a previewAgentAuth) vaultDir() string {
+	a.s.mu.RLock()
+	defer a.s.mu.RUnlock()
+	return a.s.vaultDir
+}
+
+func (a previewAgentAuth) Status() (agentauth.VaultStatus, error) {
+	dir := a.vaultDir()
+	if dir == "" {
+		return agentauth.VaultStatus{Keys: []agentauth.AgentKeySummary{}, IndexValid: true, ReadOnly: a.s.Dataset() == desktop.DatasetDemo}, nil
+	}
+	st, err := agentauth.Status(dir, a.activeNow())
+	if err != nil {
+		return agentauth.VaultStatus{}, app.MapError(err)
+	}
+	if a.s.Dataset() == desktop.DatasetDemo {
+		st.ReadOnly = true
+	}
+	if len(st.Keys) > 0 {
+		if db, serr := a.s.Store(); serr == nil && db != nil {
+			type keyUsageAgg struct {
+				calls      int64
+				lastUsedAt string
+			}
+			agg := map[string]keyUsageAgg{}
+			_ = db.WithReadTx(context.Background(), func(tx *sql.Tx) error {
+				rows, qerr := tx.Query(`
+					SELECT actor_id, COUNT(*), COALESCE(MAX(occurred_at), '')
+					FROM audit_events
+					WHERE actor_type = 'agent' OR entrypoint IN ('cli', 'mcp')
+					GROUP BY actor_id`)
+				if qerr != nil {
+					return qerr
+				}
+				defer rows.Close()
+				for rows.Next() {
+					var actorID, lastUsed string
+					var count int64
+					if err := rows.Scan(&actorID, &count, &lastUsed); err == nil {
+						agg[strings.TrimSpace(actorID)] = keyUsageAgg{calls: count, lastUsedAt: lastUsed}
+					}
+				}
+				return rows.Err()
+			})
+			for i := range st.Keys {
+				hit, ok := agg[st.Keys[i].KeyID]
+				if !ok {
+					hit, ok = agg[strings.TrimSpace(st.Keys[i].Name)]
+				}
+				if ok {
+					if hit.calls > st.Keys[i].UseCount {
+						st.Keys[i].UseCount = hit.calls
+					}
+					if hit.lastUsedAt != "" && (st.Keys[i].LastUsedAt == "" || hit.lastUsedAt > st.Keys[i].LastUsedAt) {
+						st.Keys[i].LastUsedAt = hit.lastUsedAt
+					}
+				}
+			}
+		}
+	}
+	return st, nil
+}
+
+func (a previewAgentAuth) ListKeys() ([]agentauth.AgentKeySummary, error) {
+	st, err := a.Status()
+	if err != nil {
+		return nil, err
+	}
+	return st.Keys, nil
+}
+
+func previewClampUsageDays(days int) int {
+	if days == 0 {
+		return 14
+	}
+	if days < 1 {
+		return 1
+	}
+	if days > 90 {
+		return 90
+	}
+	return days
+}
+
+func previewParseAuditTime(raw string) (time.Time, string) {
+	s := strings.TrimSpace(raw)
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		sh := t.In(model.Shanghai)
+		return sh, sh.Format(time.DateOnly)
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		sh := t.In(model.Shanghai)
+		return sh, sh.Format(time.DateOnly)
+	}
+	if len(s) >= 10 {
+		if t, err := time.ParseInLocation(time.DateOnly, s[:10], model.Shanghai); err == nil {
+			return t, s[:10]
+		}
+	}
+	return time.Time{}, ""
+}
+
+func previewInferAuditEntity(action, resourceRefsJSON string) (entityType, entityID string) {
+	var refs []string
+	if strings.TrimSpace(resourceRefsJSON) != "" {
+		_ = json.Unmarshal([]byte(resourceRefsJSON), &refs)
+	}
+	if len(refs) > 0 {
+		entityID = strings.TrimSpace(refs[0])
+	}
+	switch {
+	case strings.HasPrefix(entityID, "led_"):
+		entityType = "entry"
+	case strings.HasPrefix(entityID, "sub_"):
+		entityType = "subscription"
+	case strings.HasPrefix(entityID, "acc_"):
+		entityType = "account"
+	case strings.HasPrefix(entityID, "att_"):
+		entityType = "attachment"
+	case strings.HasPrefix(entityID, "bud_"):
+		entityType = "budget"
+	default:
+		if prefix, _, ok := strings.Cut(strings.TrimSpace(action), "."); ok && prefix != "" {
+			entityType = prefix
+		} else {
+			entityType = "agent"
+		}
+	}
+	return entityType, entityID
+}
+
+func previewIsAgentWriteAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case app.ActionEntryRecord, "entry.create", app.ActionEntryReverse:
+		return true
+	default:
+		return false
+	}
+}
+
+func (a previewAgentAuth) GetUsageStats(days int) (desktop.AgentUsageStats, error) {
+	days = previewClampUsageDays(days)
+	now := a.activeNow()
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, model.Shanghai)
+
+	series := make([]desktop.AgentDailyUsage, days)
+	dateIndex := make(map[string]int, days)
+	for i := 0; i < days; i++ {
+		d := today.AddDate(0, 0, -(days - 1 - i)).Format(time.DateOnly)
+		series[i] = desktop.AgentDailyUsage{Date: d}
+		dateIndex[d] = i
+	}
+
+	out := desktop.AgentUsageStats{
+		DailySeries:    series,
+		ByKey:          []desktop.AgentKeyUsage{},
+		RecentActivity: []desktop.AgentActivityItem{},
+	}
+
+	vaultStatus, err := a.Status()
+	if err != nil {
+		return desktop.AgentUsageStats{}, err
+	}
+	out.KillSwitch = vaultStatus.Policy.KillSwitch
+	out.RequireMCPKey = vaultStatus.Policy.RequireMCPKey
+	out.RequireCLIKey = vaultStatus.Policy.RequireCLIKey
+
+	keyIndexByID := make(map[string]int, len(vaultStatus.Keys))
+	keyIndexByName := make(map[string]int, len(vaultStatus.Keys))
+	keyLastTime := make([]time.Time, len(vaultStatus.Keys))
+	out.ByKey = make([]desktop.AgentKeyUsage, 0, len(vaultStatus.Keys))
+	for i, k := range vaultStatus.Keys {
+		switch k.Status {
+		case agentauth.KeyStatusActive:
+			out.ActiveKeys++
+		case agentauth.KeyStatusPaused:
+			out.PausedKeys++
+		case agentauth.KeyStatusRevoked:
+			out.RevokedKeys++
+		}
+		out.ByKey = append(out.ByKey, desktop.AgentKeyUsage{
+			KeyID:      k.KeyID,
+			Name:       k.Name,
+			Channel:    k.Channel,
+			Status:     k.Status,
+			Calls:      k.UseCount,
+			LastUsedAt: k.LastUsedAt,
+		})
+		keyIndexByID[k.KeyID] = i
+		if name := strings.TrimSpace(k.Name); name != "" {
+			if _, dup := keyIndexByName[name]; !dup {
+				keyIndexByName[name] = i
+			}
+		}
+		if t, _ := previewParseAuditTime(k.LastUsedAt); !t.IsZero() {
+			keyLastTime[i] = t
+		}
+	}
+
+	st, err := a.s.Store()
+	if err != nil || st == nil {
+		return out, nil
+	}
+
+	type rawAuditRow struct {
+		rowID        int64
+		actorID      string
+		actorType    string
+		entrypoint   string
+		action       string
+		resourceRefs string
+		evidenceRefs string
+		occurredAt   string
+		ts           time.Time
+		day          string
+	}
+	var auditRows []rawAuditRow
+
+	ctx := context.Background()
+	if err := st.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ledger_entries WHERE status = 'pending'`).Scan(&out.PendingReviewCount); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT rowid, actor_id, actor_type, entrypoint, action, resource_refs, evidence_refs, occurred_at
+			FROM audit_events
+			WHERE actor_type = 'agent' OR entrypoint IN ('cli', 'mcp')
+			ORDER BY rowid DESC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r rawAuditRow
+			if err := rows.Scan(&r.rowID, &r.actorID, &r.actorType, &r.entrypoint, &r.action, &r.resourceRefs, &r.evidenceRefs, &r.occurredAt); err != nil {
+				return err
+			}
+			r.ts, r.day = previewParseAuditTime(r.occurredAt)
+			auditRows = append(auditRows, r)
+		}
+		return rows.Err()
+	}); err != nil {
+		return desktop.AgentUsageStats{}, app.MapError(err)
+	}
+
+	sort.Slice(auditRows, func(i, j int) bool {
+		if !auditRows[i].ts.Equal(auditRows[j].ts) {
+			return auditRows[i].ts.After(auditRows[j].ts)
+		}
+		return auditRows[i].rowID > auditRows[j].rowID
+	})
+
+	window7dStart := today.AddDate(0, 0, -6).Format(time.DateOnly)
+	todayStr := today.Format(time.DateOnly)
+	keyAuditCalls := make([]int64, len(out.ByKey))
+
+	for _, r := range auditRows {
+		isWrite := previewIsAgentWriteAction(r.action)
+
+		if r.day != "" {
+			if idx, ok := dateIndex[r.day]; ok {
+				out.DailySeries[idx].Calls++
+				if isWrite {
+					out.DailySeries[idx].EntriesWritten++
+				}
+			}
+			if r.day >= window7dStart && r.day <= todayStr {
+				out.TotalCalls7d++
+				if isWrite {
+					out.EntriesWritten7d++
+				}
+			}
+		}
+
+		trimmedActor := strings.TrimSpace(r.actorID)
+		keyIdx, matched := keyIndexByID[trimmedActor]
+		if !matched {
+			keyIdx, matched = keyIndexByID[strings.TrimPrefix(trimmedActor, "agent_key:")]
+		}
+		if !matched {
+			keyIdx, matched = keyIndexByName[trimmedActor]
+		}
+		actorLabel := trimmedActor
+		if matched {
+			actorLabel = out.ByKey[keyIdx].Name
+			keyAuditCalls[keyIdx]++
+			if isWrite {
+				out.ByKey[keyIdx].EntriesWritten++
+			}
+			if !r.ts.IsZero() && (keyLastTime[keyIdx].IsZero() || r.ts.After(keyLastTime[keyIdx])) {
+				keyLastTime[keyIdx] = r.ts
+				out.ByKey[keyIdx].LastUsedAt = r.occurredAt
+			}
+		}
+
+		if len(out.RecentActivity) < 25 {
+			entityType, entityID := previewInferAuditEntity(r.action, r.resourceRefs)
+			var evidence []string
+			if strings.TrimSpace(r.evidenceRefs) != "" {
+				_ = json.Unmarshal([]byte(r.evidenceRefs), &evidence)
+			}
+			summary := fmt.Sprintf("%s · %s (%s)", actorLabel, r.action, r.entrypoint)
+			if len(evidence) > 0 && strings.TrimSpace(evidence[0]) != "" && evidence[0] != r.action {
+				summary = fmt.Sprintf("%s · %s", actorLabel, strings.TrimSpace(evidence[0]))
+			} else if entityID != "" {
+				summary = fmt.Sprintf("%s · %s (%s/%s)", r.action, entityID, r.entrypoint, actorLabel)
+			}
+			out.RecentActivity = append(out.RecentActivity, desktop.AgentActivityItem{
+				Action:     r.action,
+				EntityType: entityType,
+				EntityID:   entityID,
+				CreatedAt:  r.occurredAt,
+				Summary:    summary,
+			})
+		}
+	}
+
+	for i := range out.ByKey {
+		if keyAuditCalls[i] > out.ByKey[i].Calls {
+			out.ByKey[i].Calls = keyAuditCalls[i]
+		}
+	}
+
+	return out, nil
+}
 
 func (ps previewStore) ListBackups() ([]desktop.StoreBackupRecord, error) {
 	st, err := ps.s.Store()
