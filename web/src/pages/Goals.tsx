@@ -8,6 +8,8 @@ import {
   CalendarRange,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleCheck,
   CircleHelp,
   Coins,
@@ -581,8 +583,8 @@ function GoalCard({
   return (
     <article
       className={cn(
-        "flex flex-col gap-4 border-r border-b border-border p-6 transition-colors max-md:p-4",
-        highlighted && "bg-muted/30 ring-1 ring-inset ring-primary/35",
+        "ys-goal-stage-card flex flex-col gap-4 p-6 max-md:p-4",
+        highlighted && "ring-2 ring-primary/45",
       )}
       data-testid={`goal-card-${g.goal_id}`}
     >
@@ -837,6 +839,212 @@ function GoalCard({
         )}
       </div>
     </article>
+  );
+}
+
+/**
+ * 目标悬浮 3D 愿景舞台（v2.1）：
+ * 放大呈现当前聚焦目标，后方隐约露出的相邻目标卡片支持悬停微清晰探头与点击切换。
+ */
+function GoalFloatingStage({
+  goals,
+  asOf,
+  dataset,
+  onFocusGoal,
+  onEditGoal,
+}: {
+  goals: readonly Goal[];
+  asOf: string;
+  dataset?: string;
+  onFocusGoal: (goalId: string) => void;
+  onEditGoal: (goal: Goal) => void;
+}) {
+  const [activeIdx, setActiveIdx] = useState(0);
+  const safeIdx = Math.min(activeIdx, Math.max(0, goals.length - 1));
+
+  useEffect(() => {
+    if (activeIdx >= goals.length && goals.length > 0) {
+      setActiveIdx(goals.length - 1);
+    }
+  }, [activeIdx, goals.length]);
+
+  const activeGoal = goals[safeIdx];
+  if (!activeGoal || goals.length < 2) return null;
+
+  const goTo = (next: number) => {
+    const clamped = Math.max(0, Math.min(goals.length - 1, next));
+    setActiveIdx(clamped);
+    const target = goals[clamped];
+    if (target) onFocusGoal(target.goal_id);
+  };
+
+  return (
+    <section
+      aria-label="核心目标悬浮舞台"
+      data-testid="goals-floating-stage"
+      className="flex flex-col gap-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-foreground">愿景聚焦卡组</span>
+          <span className="num rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+            {safeIdx + 1} / {goals.length}
+          </span>
+        </div>
+        <span className="text-xs text-muted-foreground">点击两侧悬浮卡片或左右箭头切换，快速检视目标达成节奏</span>
+      </div>
+
+      <div className="ys-goal-stage relative min-h-[16.5rem] overflow-x-clip py-2 max-md:min-h-[18.5rem]">
+        {goals.map((g, idx) => {
+          const offset = idx - safeIdx;
+          const abs = Math.abs(offset);
+          if (abs > 2) return null;
+          const isActive = offset === 0;
+          const isPeek = abs >= 1 && abs <= 2;
+          const tier = TIER[g.feasibility.tier] ?? TIER.insufficient_data!;
+          const Icon = CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
+          const p = g.progress;
+          const currency = g.currency || "CNY";
+          const hasTarget = g.target_amount_minor != null;
+          const daysLeft = daysBetween(asOf, g.funds_needed_by);
+          const tx = offset * 124;
+          const tz = -abs * 68;
+          const rotY = -offset * 7;
+          const scale = Math.max(0.82, 1 - abs * 0.085);
+          const opacity = Math.max(0.35, 1 - abs * 0.28);
+          const blurPx = abs === 0 ? 0 : abs === 1 ? 0.8 : 1.8;
+
+          return (
+            <div
+              key={`${dataset ?? "demo"}:stage:${g.goal_id}`}
+              data-active={isActive ? "true" : "false"}
+              data-peek={isPeek ? "true" : "false"}
+              data-testid={isActive ? "goals-stage-active" : `goals-stage-peek-${g.goal_id}`}
+              onClick={!isActive ? () => goTo(idx) : undefined}
+              aria-hidden={!isActive || undefined}
+              style={{
+                transform: `translate3d(calc(-50% + ${tx}px), ${abs * 8}px, ${tz}px) rotateY(${rotY}deg) scale(${scale})`,
+                opacity,
+                zIndex: 30 - abs * 8,
+                filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
+              }}
+              className="ys-goal-deck-card overflow-hidden p-6 max-md:p-4"
+            >
+              {isActive && <span key={`gloss-${g.goal_id}`} className="ys-ticket-specular" aria-hidden="true" />}
+              <div className="relative z-[1] flex h-full flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted">
+                      <Icon className="size-5 text-foreground" strokeWidth={1.75} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-base font-semibold tracking-tight text-foreground">{g.name}</div>
+                      <div className="num mt-0.5 text-xs text-muted-foreground">
+                        优先级 #{g.priority_rank} · 到位 {g.funds_needed_by} · 还剩 {daysLeft} 天
+                      </div>
+                    </div>
+                  </div>
+                  <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", tier.cls)}>
+                    {tier.label}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <GoalProgressRing
+                      pct={p.pct}
+                      paidPct={p.need_minor ? p.paid_minor / p.need_minor : 0}
+                      tone={tier.tone}
+                      sublabel="已达成"
+                    />
+                    <div className="grid grid-cols-2 gap-x-5 gap-y-1.5 text-sm">
+                      <span className="text-muted-foreground">目标总额</span>
+                      <MoneyCell minor={hasTarget ? p.need_minor : null} currency={currency} whole className="font-semibold" />
+                      <span className="text-muted-foreground">累计已存</span>
+                      <MoneyCell minor={p.total_minor} currency={currency} whole />
+                      <span className="text-muted-foreground">每月需存</span>
+                      <span className="num text-right font-medium text-foreground">
+                        {hasTarget ? `${money(g.required_monthly.pmt_minor, currency, { whole: true })}/月` : "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {isActive && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="goals-stage-locate"
+                        onClick={() => {
+                          onFocusGoal(g.goal_id);
+                          const el = document.querySelector(`[data-testid="goal-card-${g.goal_id}"]`);
+                          el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        }}
+                      >
+                        展开试算卡片
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onEditGoal(g)}
+                      >
+                        <PenLine className="size-3.5" aria-hidden="true" />
+                        编辑
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          data-testid="goals-stage-prev"
+          disabled={safeIdx <= 0}
+          onClick={() => goTo(safeIdx - 1)}
+          aria-label="上一张目标卡片"
+          className="ys-deck-nav-btn left-1 sm:left-2"
+        >
+          <ChevronLeft className="size-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-testid="goals-stage-next"
+          disabled={safeIdx >= goals.length - 1}
+          onClick={() => goTo(safeIdx + 1)}
+          aria-label="下一张目标卡片"
+          className="ys-deck-nav-btn right-1 sm:right-2"
+        >
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-center gap-0.5" role="tablist" aria-label="切换聚焦目标">
+        {goals.map((g, idx) => (
+          <button
+            key={g.goal_id}
+            type="button"
+            role="tab"
+            aria-selected={idx === safeIdx}
+            aria-label={`聚焦目标 ${g.name}`}
+            onClick={() => goTo(idx)}
+            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:min-w-10"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "block h-2 rounded-full transition-all",
+                idx === safeIdx ? "w-6 bg-primary" : "w-2 bg-muted-foreground/35 hover:bg-muted-foreground/60",
+              )}
+            />
+          </button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -1429,8 +1637,16 @@ export default function GoalsPage() {
                         </Section>
                       </div>
 
-                      <div id="goals-active" className="scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card max-md:scroll-mt-24" data-testid="goals-grid">
-                        <div className="-mr-px -mb-px grid lg:grid-cols-2 2xl:grid-cols-3">
+                      <GoalFloatingStage
+                        goals={activePlannerGoals}
+                        asOf={asOf}
+                        dataset={info?.dataset}
+                        onFocusGoal={setHighlightedGoalId}
+                        onEditGoal={(g) => openEditSnapshot(plannerGoalToSnapshot(g, persistedById.get(g.goal_id)))}
+                      />
+
+                      <div id="goals-active" className="scroll-mt-28 max-md:scroll-mt-24" data-testid="goals-grid">
+                        <div data-bento-grid="true" className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
                           {activePlannerGoals.map((g) => {
                             const snap = plannerGoalToSnapshot(g, persistedById.get(g.goal_id));
                             return (

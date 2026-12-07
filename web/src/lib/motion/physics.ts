@@ -105,6 +105,9 @@ export interface FanGeometry {
 }
 export const FAN_MOBILE: FanGeometry = { cardW: 156, cardH: 224, rotStep: 7, txStep: 22, tyQuad: 5, scaleStep: 0.05, originY: 1.32 };
 export const FAN_DESKTOP: FanGeometry = { cardW: 184, cardH: 256, rotStep: 7.5, txStep: 40, tyQuad: 5, scaleStep: 0.045, originY: 1.32 };
+/** v2.1 大画幅 3D 景深悬浮叠卡舞台几何（约 1.8×~2.1× 面积，后排 2~3 张卡清晰露边） */
+export const FAN_STAGE_DESKTOP: FanGeometry = { cardW: 252, cardH: 334, rotStep: 8.5, txStep: 86, tyQuad: 10, scaleStep: 0.085, originY: 1.32 };
+export const FAN_STAGE_WIDE: FanGeometry = { cardW: 292, cardH: 372, rotStep: 9, txStep: 112, tyQuad: 12, scaleStep: 0.09, originY: 1.32 };
 
 export interface FanPose {
   tx: number;
@@ -113,6 +116,12 @@ export interface FanPose {
   scale: number;
   opacity: number;
   z: number;
+}
+
+export interface FanStagePose3D extends FanPose {
+  tz: number;
+  rotY: number;
+  blurPx: number;
 }
 
 export function fanPose(f: number, g: FanGeometry): FanPose {
@@ -128,9 +137,36 @@ export function fanPose(f: number, g: FanGeometry): FanPose {
   };
 }
 
+export function fanStagePose3D(f: number, g: FanGeometry): FanStagePose3D {
+  const a = Math.abs(f);
+  const clamped = Math.min(a, 3.2);
+  const rot = (Math.max(-2.4, Math.min(2.4, f)) + (a > 2.4 ? Math.sign(f) * (a - 2.4) * 0.4 : 0)) * g.rotStep;
+  const rotY = Math.max(-16, Math.min(16, -f * 7.5));
+  const tz = -Math.round(clamped * 48);
+  const scale = Math.max(0.72, 1 - g.scaleStep * Math.min(a, 3));
+  const opacity = a <= 0.05 ? 1 : Math.max(0, Math.min(0.92, 1.02 - a * 0.25));
+  const blurPx = a <= 0.85 ? 0 : Math.min(1.8, (a - 0.85) * 0.75);
+  return {
+    tx: f * g.txStep,
+    ty: g.tyQuad * Math.min(a, 2.8) * Math.min(a, 2.8),
+    tz,
+    rot,
+    rotY,
+    scale,
+    opacity: Number(opacity.toFixed(3)),
+    blurPx: Number(blurPx.toFixed(2)),
+    z: 100 - Math.round(a * 12),
+  };
+}
+
 export function fanCssTransform(f: number, g: FanGeometry): string {
   const p = fanPose(f, g);
   return `translate3d(${p.tx.toFixed(2)}px, ${p.ty.toFixed(2)}px, 0) rotate(${p.rot.toFixed(3)}deg) scale(${p.scale.toFixed(4)})`;
+}
+
+export function fanStageCssTransform3D(f: number, g: FanGeometry): string {
+  const p = fanStagePose3D(f, g);
+  return `translate3d(${p.tx.toFixed(2)}px, ${p.ty.toFixed(2)}px, ${p.tz.toFixed(1)}px) rotateY(${p.rotY.toFixed(2)}deg) rotate(${p.rot.toFixed(3)}deg) scale(${p.scale.toFixed(4)})`;
 }
 
 /** f 处卡片轴对齐包围盒相对卡片中心的最大横向伸展（px）。附录 C：mobile 176.5 / desktop 240.5。 */

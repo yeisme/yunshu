@@ -96,7 +96,7 @@ export function SpatialAccountsGrid({
               )}
             </div>
 
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3" data-bento-grid="true">
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-4" data-bento-grid="true">
               {list.map((acct) => {
                 const isCard = acct.account_type === "card";
                 const cur = (acct.currency || "CNY").toUpperCase();

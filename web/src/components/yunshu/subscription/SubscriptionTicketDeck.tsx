@@ -1,11 +1,18 @@
 import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
-import { OctagonAlert } from "lucide-react";
+import { ChevronLeft, ChevronRight, OctagonAlert } from "lucide-react";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
 import { AnimatedAmount, IconTile } from "@/components/yunshu/motion";
 import { ambientForMerchant } from "@/lib/ambient";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
-import { FAN_DESKTOP, FAN_MOBILE, computeFanScale, fanCssTransform, fanPose } from "@/lib/motion/physics";
+import {
+  FAN_MOBILE,
+  FAN_STAGE_DESKTOP,
+  FAN_STAGE_WIDE,
+  computeFanScale,
+  fanStageCssTransform3D,
+  fanStagePose3D,
+} from "@/lib/motion/physics";
 import { useMotionMode } from "@/lib/motion/use-motion";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { billingPeriodLabel } from "./subscription-service";
@@ -40,23 +47,24 @@ function Avatar({ ticket }: { ticket: DeckTicket }) {
 function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean; masked: boolean }) {
   return (
     <span className="ys-ticket ys-ticket-vertical grid grid-rows-[62%_1fr] text-center">
-      <span className="flex min-w-0 flex-col items-center justify-center gap-1 px-2">
-        <IconTile size={56}>
+      {center && <span className="ys-ticket-specular" aria-hidden="true" />}
+      <span className="flex min-w-0 flex-col items-center justify-center gap-1.5 px-4">
+        <IconTile size={68}>
           <Avatar ticket={ticket} />
         </IconTile>
-        <span data-field="merchant" className="max-w-full truncate text-base font-semibold">
+        <span data-field="merchant" className="max-w-full truncate text-base font-semibold tracking-tight">
           {ticket.merchant_name}
         </span>
-        <span data-field="plan" className="max-w-full truncate text-xs">
+        <span data-field="plan" className="max-w-full truncate text-xs opacity-80">
           {planLabel(ticket)}
         </span>
-        <span data-field="date" className="num text-xs">
+        <span data-field="date" className="num rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-xs font-medium">
           {dateLabel(ticket.date)}
         </span>
       </span>
-      <span className="relative flex min-w-0 flex-col items-center justify-center gap-0.5 px-1">
-        <span className="ys-perf-h absolute inset-x-2 top-0" />
-        <span data-field="amount" className="num max-w-full truncate text-base font-semibold">
+      <span className="relative flex min-w-0 flex-col items-center justify-center gap-1 px-3">
+        <span className="ys-perf-h absolute inset-x-3 top-0" />
+        <span data-field="amount" className="num max-w-full truncate text-xl font-semibold tracking-tight">
           {center && ticket.amount_minor != null && (currencyExponent(ticket.currency) ?? 2) === 2 ? (
             <AnimatedAmount minor={ticket.amount_minor} currency={ticket.currency} split="deck" />
           ) : (
@@ -65,7 +73,7 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
         </span>
         <span
           data-field="kind"
-          className="inline-flex items-center gap-0.5 text-xs"
+          className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-xs font-medium"
           data-alert={ticket.kind === "after_cancel" || undefined}
         >
           <span hidden={ticket.kind !== "after_cancel"}>
@@ -73,7 +81,7 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
           </span>
           <span>{kindLabel(ticket)}</span>
         </span>
-        <span data-field="foreign" hidden={ticket.currency === "CNY"} className="text-[11px]">
+        <span data-field="foreign" hidden={ticket.currency === "CNY"} className="text-[11px] opacity-75">
           外币 · 不折算
         </span>
       </span>
@@ -120,8 +128,8 @@ export function SubscriptionTicketDeck({
   const { masked } = usePrivacy();
   const mode = useMotionMode();
   const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current);
-  const start = Math.max(0, selected - 2);
-  const mounted = tickets.slice(start, selected + 3);
+  const start = Math.max(0, selected - 3);
+  const mounted = tickets.slice(start, selected + 4);
   const merchants = useMemo(() => [...new Map(tickets.map((t) => [t.subscription_id, t])).values()], [tickets]);
   useLayoutEffect(() => {
     const el = stage.current!;
@@ -133,7 +141,7 @@ export function SubscriptionTicketDeck({
     const avatars = new Map(Array.from(icons.current!.children, (node) => [(node as HTMLElement).dataset.id!, node]));
     let geometry = FAN_MOBILE;
     function paint({ index, settled }: ScrubFrame) {
-      const reach = settled ? 2 : 2.6;
+      const reach = settled ? 3 : 3.4;
       for (const [i, node] of previews)
         if (Math.abs(i - index) > reach || settled) {
           node.remove();
@@ -159,22 +167,24 @@ export function SubscriptionTicketDeck({
           previews.set(i, node);
         }
         const offset = i - index;
-        const pose = fanPose(offset, geometry);
-        node.style.transform = fanCssTransform(offset, geometry);
+        const pose = fanStagePose3D(offset, geometry);
+        node.style.transform = fanStageCssTransform3D(offset, geometry);
         node.style.opacity = String(pose.opacity);
         node.style.zIndex = String(pose.z);
+        node.style.filter = pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : "";
         node.dataset.offset = String(Math.round(offset));
+        node.dataset.peek = Math.abs(offset) >= 0.5 && Math.abs(offset) <= 2.6 ? "true" : "false";
       }
     }
     function measure(width: number) {
-      const preset = width >= 480 ? FAN_DESKTOP : FAN_MOBILE;
-      geometry = mode === "expressive" ? preset : { ...preset, rotStep: 4 };
-      const scale = computeFanScale(width, preset);
-      step.current = Math.max(72, preset.cardW * scale * 0.55);
+      const preset = width >= 640 ? FAN_STAGE_WIDE : width >= 440 ? FAN_STAGE_DESKTOP : FAN_MOBILE;
+      geometry = mode === "expressive" ? preset : { ...preset, rotStep: 4.5 };
+      const scale = computeFanScale(width, preset, 12);
+      step.current = Math.max(84, preset.cardW * scale * 0.52);
       el.style.setProperty("--fan-scale", String(scale));
       el.style.setProperty("--card-w", preset.cardW + "px");
       el.style.setProperty("--card-h", preset.cardH + "px");
-      el.style.setProperty("--deck-h", Math.ceil((preset.cardH + 34) * scale + 16) + "px");
+      el.style.setProperty("--deck-h", Math.ceil((preset.cardH + 46) * scale + 20) + "px");
       paint(channel.get());
     }
     measure(el.getBoundingClientRect().width);
@@ -213,22 +223,24 @@ export function SubscriptionTicketDeck({
           const i = start + j,
             f = i - selected,
             center = f === 0;
-          const pose = fanPose(f, FAN_MOBILE);
+          const pose = fanStagePose3D(f, FAN_STAGE_DESKTOP);
           const props = {
             className: "ys-deck-card ys-ticket-shadow focus-visible:outline-ring",
             "data-offset": f,
             "data-index": i,
+            "data-peek": Math.abs(f) >= 1 && Math.abs(f) <= 2 ? "true" : "false",
             style: {
-              transform: fanCssTransform(f, FAN_MOBILE),
+              transform: fanStageCssTransform3D(f, FAN_STAGE_DESKTOP),
               opacity: pose.opacity,
               zIndex: pose.z,
+              filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
               "--card-hue": ambientForMerchant(t.merchant_name).h,
             } as CSSProperties,
           };
           const face = <Face ticket={t} center={center} masked={masked} />;
           return center ? (
             <button
-              key="center"
+              key={`center-${t.key}`}
               type="button"
               {...props}
               data-testid="subs-ticket-center"
@@ -254,6 +266,38 @@ export function SubscriptionTicketDeck({
           );
         })}
       </div>
+      {tickets.length > 1 && (
+        <>
+          <button
+            type="button"
+            data-testid="subs-deck-prev"
+            disabled={selected <= 0}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (selected > 0) gesture.settle(selected - 1);
+            }}
+            aria-label="上一张订阅卡"
+            className="ys-deck-nav-btn left-2 sm:left-3"
+          >
+            <ChevronLeft className="size-4" aria-hidden="true" />
+          </button>
+          <button
+            type="button"
+            data-testid="subs-deck-next"
+            disabled={selected >= tickets.length - 1}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={(e) => {
+              e.stopPropagation();
+              if (selected < tickets.length - 1) gesture.settle(selected + 1);
+            }}
+            aria-label="下一张订阅卡"
+            className="ys-deck-nav-btn right-2 sm:right-3"
+          >
+            <ChevronRight className="size-4" aria-hidden="true" />
+          </button>
+        </>
+      )}
       {/* Only avatars are cached. Entering drag previews reuse the customized icon without mounting offstage tickets. */}
       <div hidden aria-hidden="true" ref={icons}>
         {merchants.map((t) => (

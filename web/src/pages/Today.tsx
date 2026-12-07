@@ -1531,7 +1531,7 @@ export default function TodayPage() {
       ) : (
         <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
       )}
-      <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
+      <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr] min-[1680px]:grid-cols-[68fr_32fr]">
         <div className="today-main min-w-0">
           <div id="today-overview" className="scroll-mt-28 max-md:scroll-mt-24">
             <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />

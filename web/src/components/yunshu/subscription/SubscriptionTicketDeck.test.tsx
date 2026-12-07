@@ -34,14 +34,17 @@ function render(selected: number) {
     </ThemeProvider>,
   );
 }
-test("center is the only interactive ticket; the rest window is clipped to two neighbors each side", () => {
+test("center is the only interactive ticket card; 3D stage renders up to three peeking neighbors each side plus nav controls", () => {
   const html = render(4);
-  expect((html.match(/class="ys-deck-card /g) ?? []).length).toBe(5);
-  expect((html.match(/<button /g) ?? []).length).toBe(1);
+  expect((html.match(/class="ys-deck-card /g) ?? []).length).toBe(7);
+  expect((html.match(/data-testid="subs-ticket-center"/g) ?? []).length).toBe(1);
+  expect(html.includes('data-testid="subs-deck-prev"')).toBe(true);
+  expect(html.includes('data-testid="subs-deck-next"')).toBe(true);
+  expect(html.includes('class="ys-ticket-specular"')).toBe(true);
   expect(html.includes('aria-label="打开 Merchant 4 详情，12月10日 周四，USD 12.34"')).toBe(true);
   expect(html.includes("已退订仍预计扣费")).toBe(true);
   expect(html.includes("touch-pan-y")).toBe(true);
-  expect((render(0).match(/class="ys-deck-card /g) ?? []).length).toBe(3);
+  expect((render(0).match(/class="ys-deck-card /g) ?? []).length).toBe(4);
   expect(render(0).includes("金额不定")).toBe(true);
   expect(ticketAmount({ amount_minor: 500, currency: "JPY" }, false)).toBe("JPY 500");
   expect(ticketAmount(tickets[0]!, true)).toBe("••••");

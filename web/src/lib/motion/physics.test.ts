@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import {
-  SPRINGS, FAN_MOBILE, FAN_DESKTOP, stepSpring, advanceSpring, isSpringAtRest, rubberBand,
+  SPRINGS, FAN_MOBILE, FAN_DESKTOP, FAN_STAGE_DESKTOP, FAN_STAGE_WIDE, stepSpring, advanceSpring, isSpringAtRest, rubberBand,
   clampWithRubber, projectRelease, nearestDetent, magneticPull, estimateVelocity, fanPose,
-  fanCssTransform, fanReach, computeFanScale, indexToDay, dayToIndex, easeOutQuart, lerpMinor,
+  fanCssTransform, fanStagePose3D, fanStageCssTransform3D, fanReach, computeFanScale, indexToDay, dayToIndex, easeOutQuart, lerpMinor,
 } from "./physics";
 
 test("Appendix B springs converge at the same rate across frame rates and cap stalled frames", () => {
@@ -54,6 +54,16 @@ test("Appendix C fan reach and scale fit both stage geometries", () => {
   expect(computeFanScale(600, FAN_DESKTOP)).toBe(1);
   expect(fanPose(-3, FAN_MOBILE)).toEqual({ tx: -66, ty: 45, rot: -17.5, scale: 0.875, opacity: 0, z: 70 });
   expect(fanCssTransform(0, FAN_MOBILE)).toBe("translate3d(0.00px, 0.00px, 0) rotate(0.000deg) scale(1.0000)");
+  const center3D = fanStagePose3D(0, FAN_STAGE_WIDE);
+  const peek1 = fanStagePose3D(1, FAN_STAGE_WIDE);
+  const peek2 = fanStagePose3D(2, FAN_STAGE_WIDE);
+  expect(FAN_STAGE_DESKTOP.cardW > FAN_DESKTOP.cardW).toBe(true);
+  expect(FAN_STAGE_WIDE.cardW > FAN_STAGE_DESKTOP.cardW).toBe(true);
+  expect(center3D.opacity).toBe(1);
+  expect(center3D.blurPx).toBe(0);
+  expect(peek1.opacity > 0.7 && peek1.tz < 0 && peek1.rotY < 0).toBe(true);
+  expect(peek2.opacity > 0.4 && peek2.blurPx > 0).toBe(true);
+  expect(fanStageCssTransform3D(1, FAN_STAGE_DESKTOP).includes("rotateY(")).toBe(true);
 });
 
 test("piecewise index and day mapping clamps, round-trips and favors first duplicate", () => {

@@ -1449,10 +1449,10 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
       </KpiStrip>
       </div>
 
-      <div id="ledger-trends" className="grid scroll-mt-28 gap-4 xl:grid-cols-5 max-md:scroll-mt-24">
+      <div id="ledger-trends" className="grid scroll-mt-28 gap-4 xl:grid-cols-5 2xl:grid-cols-12 max-md:scroll-mt-24">
         {/* xl 两卡等高：每日图卡的内容区 flex-1 + 图表 fill，跟随右侧 Top 8 卡拉伸，不在图下留空 */}
         <Section
-          className={cn("xl:col-span-3", PHONE_CARD)}
+          className={cn("xl:col-span-3 2xl:col-span-7", PHONE_CARD)}
           contentClassName="flex flex-1 flex-col"
           title={`近 ${dailyWindowDays} 天每日`}
           icon={ChartColumnBig}
@@ -1492,7 +1492,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
           />}
         </Section>
         <Section
-          className={cn("xl:col-span-2", PHONE_CARD)}
+          className={cn("xl:col-span-2 2xl:col-span-5", PHONE_CARD)}
           title="商户 Top 8 · 对比前 30 天"
           icon={Store}
           description={

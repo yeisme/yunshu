@@ -10,6 +10,8 @@ import {
   LayoutGrid,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
   Plus,
   ReceiptText,
   RotateCcw,
@@ -49,6 +51,11 @@ import {
   type ThemeChoice,
 } from "@/lib/theme";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
+import {
+  useDockedInspectorReservePx,
+  useWideViewport,
+  useWorkspaceLayoutPrefs,
+} from "@/lib/workspace-layout";
 import {
   EVENT_KEYMAP_MODE_CHANGED,
   EVENT_OPEN_ACCOUNT_SWITCHER,
@@ -676,6 +683,17 @@ export default function App() {
   }, [route]);
 
   const { info, scopeKey, setDataset } = useWorkspace();
+  const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
+  const isWideViewport = useWideViewport();
+  const dockedReservePx = useDockedInspectorReservePx();
+  const sidebarCollapsed = layoutPrefs.sidebarCollapsed;
+  const activeDockReserve = isWideViewport ? dockedReservePx : 0;
+
+  useEffect(() => {
+    const rawPlat = (info?.platform || (typeof navigator !== "undefined" ? navigator.platform : "")).toLowerCase();
+    const detected = rawPlat.includes("win") ? "windows" : rawPlat.includes("mac") || rawPlat.includes("darwin") ? "macos" : "linux";
+    document.documentElement.dataset.platform = detected;
+  }, [info?.platform]);
   const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
@@ -990,121 +1008,185 @@ export default function App() {
       >
         跳到正文
       </a>
-      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r border-sidebar-border bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
-        <div className="app-titlebar-drag mb-5 flex items-center justify-between gap-2 px-2">
-          <div className="flex items-center gap-2.5">
-            <YunshuMark size="sm" />
-            <span className="text-[15px] font-semibold tracking-tight text-foreground">云枢</span>
-          </div>
-          <span className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-            2.0
-          </span>
-        </div>
-        <nav className="relative flex flex-col gap-1" aria-label="主导航">
-          <span ref={sidebarIndicator} hidden className="ys-nav-indicator" data-testid="sidebar-nav-indicator" aria-hidden="true" />
-          {NAV.filter((n) => n.route !== "settings").map((n) => {
-            const Icon = n.icon;
-            const active = route === n.route;
-            return (
-              <button
-                key={n.route}
-                type="button"
-                onClick={() => go(n.route)}
-                aria-current={active ? "page" : undefined}
-                data-testid={`nav-${n.route}`}
-                className={cn(
-                  "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 text-sm transition-all",
-                  active
-                    ? "font-medium text-foreground"
-                    : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
-                )}
-              >
-                <Icon
-                  className={cn(
-                    "size-[18px] shrink-0 transition-colors",
-                    active ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
-                  )}
-                  strokeWidth={active ? 2 : 1.7}
-                  aria-hidden="true"
-                />
-                <span className="truncate">{n.label}</span>
-              </button>
-            );
-          })}
-        </nav>
-
-        <div className="mt-auto flex flex-col gap-1.5 border-t border-sidebar-border pt-3">
-          <button
-            type="button"
-            onClick={() => go("settings")}
-            aria-current={route === "settings" ? "page" : undefined}
-            data-testid="nav-settings"
+      <aside
+        data-collapsed={sidebarCollapsed ? "true" : undefined}
+        className={cn(
+          "yunshu-sidebar sticky top-0 hidden h-svh shrink-0 flex-col p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] transition-[width] duration-200 md:flex",
+          sidebarCollapsed
+            ? "w-[calc(4.75rem+env(safe-area-inset-left))]"
+            : "w-[calc(14.75rem+env(safe-area-inset-left))]",
+        )}
+      >
+        <div
+          data-testid="sidebar-floating-capsule"
+          className={cn(
+            "ys-sidebar-capsule flex h-full w-full flex-col py-3.5 [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain",
+            sidebarCollapsed ? "items-center px-2" : "px-3",
+          )}
+        >
+          <div
             className={cn(
-              "ys-nav-pill group/nav relative flex h-9 cursor-pointer items-center gap-2.5 rounded-[10px] border border-transparent px-2.5 text-sm transition-all",
-              route === "settings"
-                ? "font-medium text-foreground"
-                : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+              "app-titlebar-drag mb-4 flex items-center gap-2",
+              sidebarCollapsed ? "flex-col justify-center gap-2" : "justify-between px-1.5",
             )}
           >
-            <Settings2
-              className={cn(
-                "size-[17px] shrink-0",
-                route === "settings" ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
+            <div className="flex items-center gap-2.5">
+              <YunshuMark size="sm" />
+              {!sidebarCollapsed && (
+                <span className="text-[15px] font-semibold tracking-tight text-foreground">云枢</span>
               )}
-              strokeWidth={1.75}
-              aria-hidden="true"
-            />
-            <span className="truncate">设置</span>
-            {unreadConflicts > 0 && (
-              <span
-                data-testid="sidebar-settings-conflict-badge"
-                className="num ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background"
+            </div>
+            <div className="app-titlebar-no-drag flex items-center gap-1">
+              {!sidebarCollapsed && (
+                <span className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
+                  2.1
+                </span>
+              )}
+              <button
+                type="button"
+                data-testid="sidebar-collapse-toggle"
+                onClick={() => updateLayoutPrefs({ sidebarCollapsed: !sidebarCollapsed })}
+                aria-label={sidebarCollapsed ? "展开左侧导航胶囊" : "折叠为图标导航胶囊"}
+                title={sidebarCollapsed ? "展开导航栏" : "折叠为紧凑胶囊"}
+                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
-                {unreadConflicts}
-                <span className="sr-only"> 条同步冲突未读</span>
-              </span>
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <PanelLeftClose className="size-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <nav
+            className={cn("relative flex flex-col gap-1", sidebarCollapsed && "w-full items-center")}
+            aria-label="主导航"
+          >
+            <span ref={sidebarIndicator} hidden className="ys-nav-indicator" data-testid="sidebar-nav-indicator" aria-hidden="true" />
+            {NAV.filter((n) => n.route !== "settings").map((n) => {
+              const Icon = n.icon;
+              const active = route === n.route;
+              return (
+                <button
+                  key={n.route}
+                  type="button"
+                  onClick={() => go(n.route)}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={sidebarCollapsed ? n.label : undefined}
+                  title={sidebarCollapsed ? n.label : undefined}
+                  data-testid={`nav-${n.route}`}
+                  className={cn(
+                    "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                    sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
+                    active
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+                  )}
+                >
+                  <Icon
+                    className={cn(
+                      "size-[18px] shrink-0 transition-colors",
+                      active ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
+                    )}
+                    strokeWidth={active ? 2 : 1.7}
+                    aria-hidden="true"
+                  />
+                  {!sidebarCollapsed && <span className="truncate">{n.label}</span>}
+                </button>
+              );
+            })}
+          </nav>
+
+          <div
+            className={cn(
+              "mt-auto flex flex-col gap-1.5 border-t border-border-hairline pt-3",
+              sidebarCollapsed && "w-full items-center",
             )}
-          </button>
-          {unreadConflicts > 0 && (
+          >
             <button
               type="button"
-              data-testid="sidebar-conflict-cue"
-              onClick={conflicts.openReview}
-              className="flex min-h-9 items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
-            >
-              <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
-            </button>
-          )}
-          {authSession.status === "offline_degraded" && (
-            <button
-              type="button"
-              data-testid="sidebar-offline-sync-cue"
               onClick={() => go("settings")}
-              className="flex min-h-9 items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+              aria-current={route === "settings" ? "page" : undefined}
+              aria-label={sidebarCollapsed ? "设置" : undefined}
+              title={sidebarCollapsed ? "设置" : undefined}
+              data-testid="nav-settings"
+              className={cn(
+                "ys-nav-pill group/nav relative flex h-9 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
+                route === "settings"
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+              )}
             >
-              <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">同步离线 · 本地只读</span>
+              <Settings2
+                className={cn(
+                  "size-[17px] shrink-0",
+                  route === "settings" ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
+                )}
+                strokeWidth={1.75}
+                aria-hidden="true"
+              />
+              {!sidebarCollapsed && <span className="truncate">设置</span>}
+              {unreadConflicts > 0 && (
+                <span
+                  data-testid="sidebar-settings-conflict-badge"
+                  className={cn(
+                    "num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background",
+                    sidebarCollapsed ? "absolute -top-0.5 -right-0.5" : "ml-auto",
+                  )}
+                >
+                  {unreadConflicts}
+                  <span className="sr-only"> 条同步冲突未读</span>
+                </span>
+              )}
             </button>
-          )}
-          <div className="px-1 pt-1">
-            <SyncProxyStatusIndicator
-              variant="menu"
-              testId="sidebar-proxy-indicator"
-              onOpenSettings={openSyncProxySettings}
-            />
-            <WorkspaceAccountMenu
-              open={accountMenuOpen}
-              onOpenChange={setAccountMenuOpen}
-              onNavigateSettings={navigateSettingsSection}
-              onOpenAppearance={() => setAppearanceOpen(true)}
-              onOpenShortcuts={() => setShortcutHelpOpen(true)}
-              data-testid="sidebar-runtime-status"
-            />
+            {!sidebarCollapsed && unreadConflicts > 0 && (
+              <button
+                type="button"
+                data-testid="sidebar-conflict-cue"
+                onClick={conflicts.openReview}
+                className="flex min-h-9 items-center gap-1.5 rounded-xl border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+              >
+                <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
+              </button>
+            )}
+            {!sidebarCollapsed && authSession.status === "offline_degraded" && (
+              <button
+                type="button"
+                data-testid="sidebar-offline-sync-cue"
+                onClick={() => go("settings")}
+                className="flex min-h-9 items-center gap-1.5 rounded-xl border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+              >
+                <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
+                <span className="truncate">同步离线 · 本地只读</span>
+              </button>
+            )}
+            {!sidebarCollapsed && (
+              <div className="px-0.5 pt-1">
+                <SyncProxyStatusIndicator
+                  variant="menu"
+                  testId="sidebar-proxy-indicator"
+                  onOpenSettings={openSyncProxySettings}
+                />
+                <WorkspaceAccountMenu
+                  open={accountMenuOpen}
+                  onOpenChange={setAccountMenuOpen}
+                  onNavigateSettings={navigateSettingsSection}
+                  onOpenAppearance={() => setAppearanceOpen(true)}
+                  onOpenShortcuts={() => setShortcutHelpOpen(true)}
+                  data-testid="sidebar-runtime-status"
+                />
+              </div>
+            )}
           </div>
         </div>
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className="ys-main-dock-aware flex min-w-0 flex-1 flex-col"
+        style={activeDockReserve > 0 ? { paddingRight: `${activeDockReserve}px` } : undefined}
+      >
         {/* UI-SPATIAL-V2 单层 56px 磨砂空间顶栏：彻底告别三层堆叠与遮挡 FAB */}
         <header
           className={cn(
@@ -1195,7 +1277,11 @@ export default function App() {
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1360px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
+          data-canvas-mode={layoutPrefs.wideCanvasMode}
+          className={cn(
+            "mx-auto w-full flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]",
+            layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
+          )}
         >
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
           {!info && route !== "settings" && <Skeleton className="h-96 w-full rounded-2xl" />}

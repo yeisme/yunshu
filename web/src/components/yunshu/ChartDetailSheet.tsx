@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -13,6 +13,8 @@ import {
   Minimize2,
   PanelRight,
   PictureInPicture2,
+  Pin,
+  PinOff,
   ShieldCheck,
   type LucideIcon,
 } from "lucide-react";
@@ -31,6 +33,11 @@ import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { resolveCategoryTokens } from "@/lib/category-palette";
 import { useIsMobile } from "@/lib/use-mobile";
+import {
+  publishDockedInspectorWidth,
+  useWideViewport,
+  useWorkspaceLayoutPrefs,
+} from "@/lib/workspace-layout";
 import { cn } from "@/lib/utils";
 
 export type InspectorMode = "docked" | "floating";
@@ -291,6 +298,9 @@ export function ChartDetailSheet({
   className,
 }: ChartDetailSheetProps) {
   const isMobile = useIsMobile();
+  const isWideViewport = useWideViewport();
+  const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
+  const dockInstanceId = useId();
   const openerRef = useRef<HTMLElement | null>(null);
   const contentRef = useRef<HTMLDivElement | null>(null);
   const wasOpenRef = useRef(false);
@@ -345,6 +355,20 @@ export function ChartDetailSheet({
   const sheetSide = isMobile ? "bottom" : "right";
   const activeCustomWidthPx = isMobile ? null : prefs.widthPx;
   const isWideOrCustom = prefs.widthPx != null;
+  const sideBySideActive =
+    open && !isMobile && !isFloating && dismissible && isWideViewport && layoutPrefs.inspectorSideBySide;
+  const effectiveDockWidth = activeCustomWidthPx ?? DEFAULT_TIER_WIDTH[size];
+
+  useEffect(() => {
+    if (sideBySideActive) {
+      publishDockedInspectorWidth(dockInstanceId, effectiveDockWidth);
+    } else {
+      publishDockedInspectorWidth(dockInstanceId, null);
+    }
+    return () => {
+      publishDockedInspectorWidth(dockInstanceId, null);
+    };
+  }, [sideBySideActive, dockInstanceId, effectiveDockWidth]);
 
   const handleToggleWidth = () => {
     if (isWideOrCustom) {
@@ -442,8 +466,8 @@ export function ChartDetailSheet({
     breakdownMagnitudes.filter((n) => n != null).length >= 2;
 
   const genericBody = payload ? (
-    <div className="flex flex-col gap-4">
-      <div className="flex items-start justify-between gap-3 rounded-lg border border-border bg-muted/20 p-4">
+    <div className="flex flex-col gap-3.5">
+      <div className="ys-inspector-section flex items-start justify-between gap-3 p-4">
         <div className="flex min-w-0 flex-col gap-1">
           <span className="flex items-center gap-1.5 text-xs text-muted-foreground">
             <BarChart3 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
@@ -476,7 +500,7 @@ export function ChartDetailSheet({
         </span>
       </div>
 
-      <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 rounded-lg border border-border p-4 text-sm">
+      <dl className="ys-inspector-section grid grid-cols-[auto_1fr] gap-x-4 gap-y-2.5 p-4 text-sm">
         <dt className="flex items-center gap-1.5 text-muted-foreground">
           <CalendarDays className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
           时间
@@ -504,7 +528,7 @@ export function ChartDetailSheet({
             <BarChart3 className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
             构成与明细
           </h3>
-          <ul className="divide-y divide-border rounded-lg border border-border text-sm">
+          <ul className="ys-inspector-section divide-y divide-border-hairline text-sm">
             {payload.breakdown.map((item, idx) => {
               const mag = breakdownMagnitudes[idx];
               const pct = showBreakdownBars && mag != null ? Math.min(100, Math.round((mag / breakdownTotal) * 100)) : null;
@@ -604,6 +628,7 @@ export function ChartDetailSheet({
   return (
     <Sheet
       open={open}
+      modal={!sideBySideActive}
       onOpenChange={(next) => {
         if (!next && open) onClose();
       }}
@@ -615,6 +640,8 @@ export function ChartDetailSheet({
         customWidthPx={activeCustomWidthPx}
         floating={isFloating}
         floatingOffset={floatingOffset}
+        hideOverlay={sideBySideActive}
+        data-side-by-side={sideBySideActive ? "true" : undefined}
         preventOutsideClose={!dismissible}
         className={cn("gap-0", resizing && "transition-none", className)}
         onCloseAutoFocus={(event) => {
@@ -695,6 +722,35 @@ export function ChartDetailSheet({
                   )}
                   {!isMobile && (
                     <div className="flex shrink-0 items-center gap-1" role="group" aria-label="检视面板视图控制">
+                      {isWideViewport && !isFloating && dismissible && (
+                        <Button
+                          type="button"
+                          size="icon-sm"
+                          variant="ghost"
+                          onClick={() =>
+                            updateLayoutPrefs({
+                              inspectorSideBySide: !layoutPrefs.inspectorSideBySide,
+                            })
+                          }
+                          aria-label={
+                            layoutPrefs.inspectorSideBySide
+                              ? "切换为遮罩聚焦浮层"
+                              : "宽屏并排固定（无暗幕让位）"
+                          }
+                          title={
+                            layoutPrefs.inspectorSideBySide
+                              ? "已开启宽屏并排 · 点击切为遮罩聚焦"
+                              : "切换为宽屏并排让位"
+                          }
+                          data-testid="sheet-toggle-side-by-side"
+                        >
+                          {layoutPrefs.inspectorSideBySide ? (
+                            <Pin className="size-3.5 text-primary" aria-hidden="true" />
+                          ) : (
+                            <PinOff className="size-3.5" aria-hidden="true" />
+                          )}
+                        </Button>
+                      )}
                       <Button
                         type="button"
                         size="icon-sm"
@@ -715,8 +771,8 @@ export function ChartDetailSheet({
                         size="icon-sm"
                         variant="ghost"
                         onClick={handleToggleMode}
-                        aria-label={isFloating ? "贴靠右侧边栏" : "弹出为浮窗"}
-                        title={isFloating ? "贴靠右侧边栏" : "弹出为浮窗"}
+                        aria-label={isFloating ? "停靠右侧悬浮卡片" : "弹出为居中独立浮窗"}
+                        title={isFloating ? "停靠右侧悬浮卡片" : "弹出为居中独立浮窗"}
                         data-testid="sheet-toggle-mode"
                       >
                         {isFloating ? (
@@ -765,7 +821,7 @@ export function ChartDetailSheet({
             </section>
           )}
         </div>
-        <SheetFooter className="shrink-0 border-t border-border bg-popover p-4">{resolvedActions}</SheetFooter>
+        <SheetFooter className="shrink-0 border-t border-border-hairline bg-popover/85 p-4 backdrop-blur-sm">{resolvedActions}</SheetFooter>
       </SheetContent>
     </Sheet>
   );
