@@ -18,6 +18,7 @@ import {
   NativeStackedBar,
   NativeWaterfallChart,
   buildSvgPolylinePath,
+  computeIntegerBarScale,
 } from "./NativeSvgCharts";
 
 function assertSafeSvgMarkup(html: string) {
@@ -99,6 +100,62 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
     assertSafeSvgMarkup(horizontalHtml);
     expect(horizontalHtml.includes("餐饮")).toBe(true);
     expect(horizontalHtml.includes("房租")).toBe(true);
+  });
+
+  test("NativeBarChart integerTicks produces whole-number Y-axis ticks without fractional labels", () => {
+    expect(computeIntegerBarScale(0, 0)).toEqual({ domainBottom: 0, domainTop: 1, ticks: [0, 1] });
+    expect(computeIntegerBarScale(0, 1)).toEqual({ domainBottom: 0, domainTop: 1, ticks: [0, 1] });
+    expect(computeIntegerBarScale(0, 3)).toEqual({ domainBottom: 0, domainTop: 3, ticks: [0, 1, 2, 3] });
+    expect(computeIntegerBarScale(0, 5)).toEqual({ domainBottom: 0, domainTop: 6, ticks: [0, 2, 4, 6] });
+    expect(computeIntegerBarScale(0, 12)).toEqual({ domainBottom: 0, domainTop: 15, ticks: [0, 5, 10, 15] });
+    expect(computeIntegerBarScale(-3, 5)).toEqual({ domainBottom: -5, domainTop: 5, ticks: [-5, 0, 5] });
+
+    const extractYTicks = (markup: string): string[] =>
+      [...markup.matchAll(/data-axis="y-tick"[^>]*>([^<]+)</g)].map((m) => m[1]!);
+
+    const singleMaxHtml = renderToStaticMarkup(
+      <NativeBarChart
+        integerTicks
+        orientation="vertical"
+        ariaLabel="近14日写入"
+        data={[
+          { label: "11-29", value: 0 },
+          { label: "11-30", value: 1 },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(singleMaxHtml);
+    expect(extractYTicks(singleMaxHtml)).toEqual(["0", "1"]);
+    expect(singleMaxHtml.includes(">0.5<")).toBe(false);
+
+    const fiveMaxHtml = renderToStaticMarkup(
+      <NativeBarChart
+        integerTicks
+        orientation="vertical"
+        ariaLabel="近14日调用"
+        data={[
+          { label: "11-29", value: 2 },
+          { label: "11-30", value: 5 },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(fiveMaxHtml);
+    expect(extractYTicks(fiveMaxHtml)).toEqual(["0", "2", "4", "6"]);
+    expect(fiveMaxHtml.includes(">2.5<")).toBe(false);
+
+    const allZeroHtml = renderToStaticMarkup(
+      <NativeBarChart
+        integerTicks
+        orientation="vertical"
+        ariaLabel="全零计数"
+        data={[
+          { label: "11-29", value: 0 },
+          { label: "11-30", value: 0 },
+        ]}
+      />,
+    );
+    assertSafeSvgMarkup(allZeroHtml);
+    expect(extractYTicks(allZeroHtml)).toEqual(["0", "1"]);
   });
 
   test("NativeStackedBar renders proportional segments with accessible interactive legend controls", () => {

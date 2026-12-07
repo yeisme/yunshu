@@ -61,9 +61,14 @@ describe("AgentWorkflowTemplatesCard", () => {
     expect(html.includes('data-testid="agent-workflow-tabs"')).toBe(true);
     expect(html.includes('data-testid="agent-workflow-panel-feishu-deepseek"')).toBe(true);
     expect(html.includes('data-testid="agent-workflow-copy-feishu-deepseek"')).toBe(true);
+    expect(html.includes("overflow-x-auto")).toBe(true);
+    expect(html.includes("min-w-0")).toBe(true);
     expect(html.includes("飞书 + DeepSeek")).toBe(true);
     expect(html.includes("<h1")).toBe(false);
     expect(html.includes('data-slot="card"')).toBe(false);
+
+    const claudeHtml = renderToStaticMarkup(<AgentWorkflowTemplatesCard defaultWorkflow="claude" />);
+    expect(claudeHtml.includes("Cursor")).toBe(true);
 
     const src = readFileSync(
       fileURLToPath(new URL("./AgentWorkflowTemplatesCard.tsx", import.meta.url)),

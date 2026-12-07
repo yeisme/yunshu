@@ -2,10 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Activity,
   Bot,
-  Check,
   Clock,
-  Code2,
-  Copy,
   Database,
   Inbox,
   KeyRound,
@@ -15,8 +12,6 @@ import {
   ShieldAlert,
   ShieldCheck,
   ShieldOff,
-  Terminal,
-  Workflow,
 } from "lucide-react";
 import {
   AgentAuth,
@@ -35,7 +30,10 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeBarChart, type BarDatum } from "@/components/yunshu/charts/NativeSvgCharts";
 import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
-import { AgentWorkflowTemplatesCard } from "@/components/yunshu/agent/AgentWorkflowTemplatesCard";
+import {
+  AgentWorkflowTemplatesCard,
+  buildAgentWorkflowTemplates,
+} from "@/components/yunshu/agent/AgentWorkflowTemplatesCard";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import {
   AgentAccessSection,
@@ -394,69 +392,13 @@ export async function fetchAgentUsageStats(
   };
 }
 
+const DEFAULT_CONNECT_TEMPLATES = buildAgentWorkflowTemplates();
+
 export const CONNECT_SNIPPETS = {
-  mcpConfig: `{
-  "mcpServers": {
-    "yunshu": {
-      "command": "yunshu-mcp",
-      "args": [],
-      "env": {
-        "YUNSHU_MCP_TOKEN": "ys_mcp_在此粘贴已签发密钥"
-      }
-    }
-  }
-}`,
-  cliCommands: `# 1. 注入只读/草稿级 CLI 密钥（明文仅签发时展示一次）
-export YUNSHU_CLI_TOKEN="ys_cli_在此粘贴已签发密钥"
-
-# 2. 写入一笔待人工复核的记账草稿（金额强制整数分，¥42.50 = 4250）
-yunshu ledger add --merchant "星巴克" --amount-minor 4250 --currency CNY --direction expense --status pending
-
-# 3. 查询近期流水
-yunshu ledger list --limit 20 --status pending
-
-# 4. 为账目挂接远程凭证并抓取落盘（自动清 EXIF / 防外链过期）
-yunshu ledger attach --url "https://open.feishu.cn/drive/file/demo" --entry-id led_xxx --role receipt --mode archive
-
-# 5. 查看活跃订阅与续费计划
-yunshu subscription list --status active`,
-  feishuDeepSeekWorkflow: `# 外部 Agent 自动记账工作流（dsh + DeepSeek + 飞书 -> 云书待审队列）
-# 阶段 1：通过 dsh 拉取飞书群/机器人收到的账单文本与发票截图外链
-dsh feishu messages list --chat-id "oc_xxx" --since "24h" --format json > /tmp/feishu_bills.json
-
-# 阶段 2：调用 DeepSeek 结构化抽取商户、整数分金额、日期与凭证 URL（严格 JSON 输出）
-deepseek extract --schema yunshu_draft_v1 --input /tmp/feishu_bills.json --output /tmp/drafts.json
-
-# 阶段 3：经 yunshu-mcp 或 yunshu CLI 写入「待审草稿」并归档飞书凭证（永不越权直入已确认账本）
-jq -c '.items[]' /tmp/drafts.json | while read -r row; do
-  ENTRY_ID=$(yunshu ledger add \\
-    --merchant "$(echo "$row" | jq -r '.merchant')" \\
-    --amount-minor "$(echo "$row" | jq -r '.amount_minor')" \\
-    --date "$(echo "$row" | jq -r '.business_date')" \\
-    --status pending --json | jq -r '.entry_id')
-  URL=$(echo "$row" | jq -r '.evidence_url // empty')
-  if [ -n "$URL" ]; then
-    yunshu ledger attach --entry-id "$ENTRY_ID" --role receipt --url "$URL" --mode archive
-  fi
-done
-
-# 阶段 4：打开云书「Agent 与连接 -> 待人类审阅队列」，真人核对摘要后一键确认入账`,
-  sqliteSchema: `-- 1. 核心账目表：金额一律使用整数最小货币单位（如人民币“分”），严禁浮点 REAL
-SELECT entry_id, business_date, merchant_name, amount_minor, currency, status, revision
-FROM ledger_entries
-WHERE status IN ('confirmed', 'pending')
-ORDER BY occurred_at_epoch_ms DESC
-LIMIT 20;
-
--- 2. 审计日志（audit_events / audit_log）：仅追加 Append-Only + SHA-256 哈希链，禁止 UPDATE / DELETE
-SELECT audit_id, entrypoint, actor_id, action, event_hash, occurred_at
-FROM audit_events
-ORDER BY occurred_at DESC
-LIMIT 20;
-
--- 3. WAL 安全只读连接规范（外部脚本仅限只读 URI；任何写入必须经 yunshu CLI 或 yunshu-mcp）
--- sqlite3 "file:$HOME/.yunshu/yunshu.db?mode=ro"
--- PRAGMA journal_mode=WAL; PRAGMA busy_timeout=5000; PRAGMA foreign_keys=ON;`,
+  mcpConfig: DEFAULT_CONNECT_TEMPLATES[0]!.snippet,
+  codexConfig: DEFAULT_CONNECT_TEMPLATES[1]!.snippet,
+  feishuDeepSeekWorkflow: DEFAULT_CONNECT_TEMPLATES[2]!.snippet,
+  cliAndSqlite: DEFAULT_CONNECT_TEMPLATES[3]!.snippet,
 } as const;
 
 function keyStatusBadge(status: string): { label: string; className: string } {
@@ -701,6 +643,7 @@ export function AgentsOverviewPanel({
           data={barData}
           orientation="vertical"
           height={210}
+          integerTicks
           color={chartMetric === "entries_written" ? "var(--primary)" : "var(--chart-2)"}
           showPeakBadge={hasAnyChartActivity}
           formatValue={(v) => (chartMetric === "entries_written" ? `${Math.round(v)} 笔` : `${Math.round(v)} 次`)}
@@ -710,8 +653,8 @@ export function AgentsOverviewPanel({
       </SpatialCard>
 
       {/* 下半部：按密钥活动表 + 最近写入审计轨迹 */}
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        <SpatialCard className="flex flex-col gap-3" data-testid="agents-by-key-table">
+      <div className="grid grid-cols-1 gap-4 xl:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
+        <SpatialCard className="flex min-w-0 flex-col gap-3" data-testid="agents-by-key-table">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <KeyRound className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -764,11 +707,11 @@ export function AgentsOverviewPanel({
                 <table className="w-full border-collapse text-left text-xs">
                   <thead>
                     <tr className="border-b border-border text-[11px] text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium whitespace-nowrap">密钥名称</th>
-                      <th className="px-2 py-2 font-medium whitespace-nowrap">渠道</th>
-                      <th className="px-2 py-2 font-medium whitespace-nowrap">状态</th>
-                      <th className="px-2 py-2 text-right font-medium whitespace-nowrap">调用</th>
-                      <th className="px-2 py-2 text-right font-medium whitespace-nowrap">写入</th>
+                      <th className="min-w-[220px] py-2 pr-3 font-medium whitespace-nowrap">密钥名称</th>
+                      <th className="px-1.5 py-2 font-medium whitespace-nowrap">渠道</th>
+                      <th className="px-1.5 py-2 font-medium whitespace-nowrap">状态</th>
+                      <th className="px-1.5 py-2 text-right font-medium whitespace-nowrap">调用</th>
+                      <th className="px-1.5 py-2 text-right font-medium whitespace-nowrap">写入</th>
                       <th className="py-2 pl-2 text-right font-medium whitespace-nowrap">最近使用</th>
                     </tr>
                   </thead>
@@ -777,21 +720,24 @@ export function AgentsOverviewPanel({
                       const st = keyStatusBadge(row.status);
                       return (
                         <tr key={row.key_id} className="hover:bg-muted/35">
-                          <td className="max-w-[160px] truncate py-2.5 pr-3 font-medium text-foreground">
+                          <td
+                            title={row.name}
+                            className="min-w-[220px] max-w-[340px] truncate py-2.5 pr-3 font-medium text-foreground"
+                          >
                             {row.name}
                           </td>
-                          <td className="px-2 py-2.5 whitespace-nowrap">
+                          <td className="px-1.5 py-2.5 whitespace-nowrap">
                             <Badge variant="outline" className="text-[11px]">
                               {channelBadgeLabel(row.channel)}
                             </Badge>
                           </td>
-                          <td className="px-2 py-2.5 whitespace-nowrap">
+                          <td className="px-1.5 py-2.5 whitespace-nowrap">
                             <Badge variant="outline" className={cn("text-[11px]", st.className)}>
                               {st.label}
                             </Badge>
                           </td>
-                          <td className="num px-2 py-2.5 text-right text-foreground whitespace-nowrap">{row.calls}</td>
-                          <td className="num px-2 py-2.5 text-right font-medium text-foreground whitespace-nowrap">
+                          <td className="num px-1.5 py-2.5 text-right text-foreground whitespace-nowrap">{row.calls}</td>
+                          <td className="num px-1.5 py-2.5 text-right font-medium text-foreground whitespace-nowrap">
                             {row.entries_written}
                           </td>
                           <td className="num py-2.5 pl-2 text-right text-[11px] text-muted-foreground whitespace-nowrap">
@@ -807,7 +753,7 @@ export function AgentsOverviewPanel({
           )}
         </SpatialCard>
 
-        <SpatialCard className="flex flex-col gap-3" data-testid="agents-recent-activity">
+        <SpatialCard className="flex min-w-0 flex-col gap-3" data-testid="agents-recent-activity">
           <div className="flex items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <Clock className="size-4 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -858,173 +804,113 @@ export function AgentsOverviewPanel({
   );
 }
 
-interface CopyableCardProps {
-  id: string;
-  icon: typeof Terminal;
-  title: string;
-  subtitle: string;
-  badge: string;
-  code: string;
-  footerHint: string;
-  copied: boolean;
-  onCopy: (id: string, text: string) => void;
-}
-
-function CopyableSetupCard({
-  id,
-  icon: Icon,
-  title,
-  subtitle,
-  badge,
-  code,
-  footerHint,
-  copied,
-  onCopy,
-}: CopyableCardProps) {
-  return (
-    <SpatialCard className="flex flex-col gap-3" data-testid={`agents-connect-card-${id}`}>
-      <div className="flex flex-wrap items-start justify-between gap-2">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <span className="mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-xl border border-border bg-muted/50 text-foreground">
-            <Icon className="size-4" strokeWidth={1.75} aria-hidden="true" />
-          </span>
-          <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <h3 className="text-sm font-semibold text-foreground">{title}</h3>
-              <Badge variant="secondary" className="text-[11px]">
-                {badge}
-              </Badge>
-            </div>
-            <p className="mt-0.5 text-xs leading-5 text-muted-foreground">{subtitle}</p>
-          </div>
-        </div>
-        <Button
-          type="button"
-          size="xs"
-          variant="outline"
-          data-testid={`agents-copy-btn-${id}`}
-          onClick={() => onCopy(id, code)}
-        >
-          {copied ? (
-            <>
-              <Check className="size-3 text-positive" aria-hidden="true" />
-              已复制
-            </>
-          ) : (
-            <>
-              <Copy className="size-3" aria-hidden="true" />
-              一键复制
-            </>
-          )}
-        </Button>
-      </div>
-
-      <pre className="overflow-x-auto rounded-xl border border-border-hairline bg-muted/40 p-3.5 font-mono text-[11px] leading-5 text-foreground">
-        <code>{code}</code>
-      </pre>
-
-      <p className="text-[11px] leading-4 text-muted-foreground">{footerHint}</p>
-    </SpatialCard>
-  );
-}
+const SECURITY_REFERENCE_ITEMS = [
+  {
+    id: "token",
+    icon: KeyRound,
+    title: "令牌与环境变量规范",
+    detail: "统一通过 YUNSHU_AGENT_KEY 注入已签发密钥（ys_mcp_ / ys_cli_），明文仅签发时展示一次，切勿写入版本库。",
+  },
+  {
+    id: "review",
+    icon: Inbox,
+    title: "草稿隔离与人类复核",
+    detail: "外部 Agent 写入默认进入 pending 草稿，高风险变更须通过二次确认令牌并在待人类审阅队列中核对入账。",
+  },
+  {
+    id: "sqlite",
+    icon: Database,
+    title: "整数分与只读 WAL 约束",
+    detail: "金额严格采用整数最小货币单位 amount_minor；外部分析仅允许只读打开 yunshu.db，禁止直接改写账目或审计表。",
+  },
+] as const;
 
 export function AgentsConnectPanel({
   onAnnounce,
   onOpenInbox,
+  onGoKeys,
+  pendingCount = 0,
 }: {
   onAnnounce?: (msg: string) => void;
   onOpenInbox?: () => void;
+  onGoKeys?: () => void;
+  pendingCount?: number;
 }) {
-  const [copiedId, setCopiedId] = useState<string | null>(null);
-  const timerRef = useRef<number | null>(null);
-
-  useEffect(() => {
-    return () => {
-      if (timerRef.current != null) window.clearTimeout(timerRef.current);
-    };
-  }, []);
-
-  const handleCopy = useCallback(
-    async (id: string, text: string) => {
-      try {
-        if (navigator.clipboard?.writeText) {
-          await navigator.clipboard.writeText(text);
-        }
-        setCopiedId(id);
-        onAnnounce?.("配置片段已复制到剪贴板");
-        if (timerRef.current != null) window.clearTimeout(timerRef.current);
-        timerRef.current = window.setTimeout(() => setCopiedId(null), 2000);
-      } catch {
-        onAnnounce?.("复制失败，请手动选中代码片段复制");
-      }
-    },
-    [onAnnounce],
-  );
-
   return (
-    <div className="flex flex-col gap-4" data-testid="agents-connect-panel">
-      <AgentWorkflowTemplatesCard />
-      <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
-        <CopyableSetupCard
-          id="mcp"
-          icon={Plug}
-          title="Claude Desktop / Cursor / Codex（yunshu-mcp）"
-          subtitle="标准 MCP stdio 协议接入，按 Key 权限隔离只读/草稿工具与脱敏策略"
-          badge="MCP JSON"
-          code={CONNECT_SNIPPETS.mcpConfig}
-          footerHint="写入 claude_desktop_config.json 或项目 .cursor/mcp.json 后重启客户端即可发现云书工具集。"
-          copied={copiedId === "mcp"}
-          onCopy={handleCopy}
-        />
-
-        <CopyableSetupCard
-          id="cli"
-          icon={Terminal}
-          title="yunshu CLI 常用记账与凭证命令"
-          subtitle="适合自动化脚本、定时任务与终端工作流直接操作本地账本"
-          badge="CLI"
-          code={CONNECT_SNIPPETS.cliCommands}
-          footerHint="所有命令支持 --json 机器可读输出；开启 CLI 强制鉴权后需设置 YUNSHU_CLI_TOKEN。"
-          copied={copiedId === "cli"}
-          onCopy={handleCopy}
-        />
-      </div>
-
-      <CopyableSetupCard
-        id="feishu-deepseek"
-        icon={Workflow}
-        title="dsh + DeepSeek + 飞书 外部 Agent 记账工作流模板"
-        subtitle="多源飞书消息与发票截图 -> DeepSeek 结构化抽取 -> yunshu-mcp / yunshu CLI 写入草稿 -> 云书人类审阅队列确认"
-        badge="端到端模板"
-        code={CONNECT_SNIPPETS.feishuDeepSeekWorkflow}
-        footerHint="默认强制写入 pending 草稿并自动抓取归档远程发票，避免外链失效或模型幻觉污染正式账本。"
-        copied={copiedId === "feishu-deepseek"}
-        onCopy={handleCopy}
+    <div className="flex min-w-0 flex-col gap-4" data-testid="agents-connect-panel">
+      <AgentWorkflowTemplatesCard
+        onCopy={(tpl) => onAnnounce?.(`已复制 ${tpl.tabLabel} 接入模板`)}
       />
 
-      <CopyableSetupCard
-        id="sqlite"
-        icon={Database}
-        title="SQLite 安全 Schema 速查"
-        subtitle="整数分金额不变量、防篡改审计链与 WAL 并发只读约束"
-        badge="Schema 约束"
-        code={CONNECT_SNIPPETS.sqliteSchema}
-        footerHint="严禁直接 UPDATE ledger_entries 或删改 audit_events / audit_log；外部写入务必经 yunshu CLI 或 MCP 工具。"
-        copied={copiedId === "sqlite"}
-        onCopy={handleCopy}
-      />
-
-      {onOpenInbox && (
-        <SpatialCard variant="well" padding="compact" className="flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2 text-xs text-muted-foreground">
-            <Code2 className="size-4 shrink-0 text-primary" strokeWidth={1.75} aria-hidden="true" />
-            <span>完成外部 Agent 接入后，可在「待人类审阅队列」集中核对或驳回外部提交的写操作。</span>
+      <SpatialCard
+        padding="default"
+        className="flex min-w-0 flex-col gap-3.5"
+        data-testid="agents-connect-security-ref"
+      >
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex min-w-0 items-start gap-2.5">
+            <span
+              className="mt-0.5 grid size-8 shrink-0 place-items-center rounded-xl bg-positive/12 text-positive"
+              aria-hidden="true"
+            >
+              <ShieldCheck className="size-4" strokeWidth={1.8} />
+            </span>
+            <div className="min-w-0">
+              <h3 className="text-sm font-semibold text-foreground">安全边界与密钥速查</h3>
+              <p className="mt-0.5 text-xs text-muted-foreground">
+                本地优先主权约定：统一经 yunshu-mcp 或 yunshu CLI 写入并落盘审计链
+              </p>
+            </div>
           </div>
-          <Button type="button" size="xs" variant="outline" onClick={onOpenInbox}>
-            查看待审队列
-          </Button>
-        </SpatialCard>
-      )}
+
+          <div className="flex flex-wrap items-center gap-2">
+            {onGoKeys && (
+              <Button
+                type="button"
+                size="xs"
+                variant="outline"
+                data-testid="agents-connect-go-keys-btn"
+                onClick={onGoKeys}
+              >
+                <KeyRound className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                管理密钥
+              </Button>
+            )}
+            {onOpenInbox && (
+              <Button
+                type="button"
+                size="xs"
+                variant={pendingCount > 0 ? "default" : "outline"}
+                data-testid="agents-connect-open-inbox-btn"
+                onClick={onOpenInbox}
+              >
+                <Inbox className="size-3" strokeWidth={1.75} aria-hidden="true" />
+                待人类审阅队列
+                {pendingCount > 0 && (
+                  <Badge variant="secondary" className="num text-[11px]">
+                    {pendingCount}
+                  </Badge>
+                )}
+              </Button>
+            )}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 divide-y divide-border-hairline rounded-xl border border-border-hairline bg-muted/20 sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+          {SECURITY_REFERENCE_ITEMS.map((item) => {
+            const Icon = item.icon;
+            return (
+              <div key={item.id} className="flex min-w-0 items-start gap-2.5 px-3.5 py-3">
+                <Icon className="mt-0.5 size-4 shrink-0 text-primary" strokeWidth={1.8} aria-hidden="true" />
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-foreground">{item.title}</p>
+                  <p className="mt-1 text-xs leading-5 text-muted-foreground">{item.detail}</p>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+      </SpatialCard>
     </div>
   );
 }
@@ -1110,13 +996,23 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     }
   }, []);
 
+  const pendingBadgeCount =
+    usage?.stats.pending_review_count ??
+    pendingItems.filter((item) => item.state === "pending").length;
+
   const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
     () => [
-      { id: "overview", label: "运行监控", icon: Bot, testId: "agents-tab-overview" },
+      {
+        id: "overview",
+        label: "运行监控",
+        icon: Bot,
+        badge: pendingBadgeCount > 0 ? pendingBadgeCount : undefined,
+        testId: "agents-tab-overview",
+      },
       { id: "keys", label: "密钥与权限", icon: KeyRound, testId: "agents-tab-keys" },
       { id: "connect", label: "快速接入", icon: Plug, testId: "agents-tab-connect" },
     ],
-    [],
+    [pendingBadgeCount],
   );
 
   useTopbarSubnav(
@@ -1136,7 +1032,11 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     };
     check();
     const raf = window.requestAnimationFrame(check);
-    return () => window.cancelAnimationFrame(raf);
+    const timer = window.setTimeout(check, 50);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      window.clearTimeout(timer);
+    };
   }, [isDesktopLg, tab]);
 
   // 触发 AgentAccessSection 内的「签发新 Key」按钮（供自定义事件 yunshu:open-create-agent-key 调用）
@@ -1189,10 +1089,6 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     };
   }, [tab, createKeyTriggerSeq, tryClickCreateKeyButton]);
 
-  const pendingBadgeCount =
-    usage?.stats.pending_review_count ??
-    pendingItems.filter((item) => item.state === "pending").length;
-
   const openInbox = useCallback(() => {
     setInboxOpen(true);
     void loadPending();
@@ -1210,52 +1106,45 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
         {announcement}
       </div>
 
-      {/* 顶部控制条：桌面端分段由 56px 顶栏单行插槽承载，页内仅保留紧凑次级「待人类审阅队列」胶囊；窄屏保留内联分段切换 */}
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-3",
-          showInlineSegment ? "justify-between" : "justify-end",
-        )}
-      >
-        {showInlineSegment && (
-          <div
-            className={
-              isDesktopLg
-                ? "flex flex-wrap items-center gap-3"
-                : "flex flex-wrap items-center gap-3 lg:hidden"
-            }
-          >
-            <SpatialSegmentedControl
-              ariaLabel="Agent 与连接模块切换"
-              data-testid="agents-tab"
-              value={tab}
-              onChange={handleTabChange}
-              options={[
-                { value: "overview", label: "运行监控", icon: Bot },
-                { value: "keys", label: "密钥与权限", icon: KeyRound },
-                { value: "connect", label: "快速接入", icon: Plug },
-              ]}
-            />
-          </div>
-        )}
-
-        <Button
-          type="button"
-          size="sm"
-          variant="outline"
-          data-testid="agents-open-inbox-btn"
-          onClick={openInbox}
-          className="rounded-full"
-        >
-          <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-          待人类审阅队列
-          {pendingBadgeCount > 0 && (
-            <Badge variant="secondary" className="num text-[11px]">
-              {pendingBadgeCount}
-            </Badge>
+      {/* 窄屏或独立挂载时呈现内联分段切换与待审触发；桌面端由 56px 顶栏单行插槽 + 各分页内上下文承接，避免空白占位行 */}
+      {showInlineSegment && (
+        <div
+          data-testid="agents-inline-subnav-row"
+          className={cn(
+            "flex flex-wrap items-center justify-between gap-3",
+            !isDesktopLg && "lg:hidden",
           )}
-        </Button>
-      </div>
+        >
+          <SpatialSegmentedControl
+            ariaLabel="Agent 与连接模块切换"
+            data-testid="agents-tab"
+            value={tab}
+            onChange={handleTabChange}
+            options={[
+              { value: "overview", label: "运行监控", icon: Bot },
+              { value: "keys", label: "密钥与权限", icon: KeyRound },
+              { value: "connect", label: "快速接入", icon: Plug },
+            ]}
+          />
+
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            data-testid="agents-open-inbox-btn"
+            onClick={openInbox}
+            className="rounded-full"
+          >
+            <Inbox className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+            待人类审阅队列
+            {pendingBadgeCount > 0 && (
+              <Badge variant="secondary" className="num text-[11px]">
+                {pendingBadgeCount}
+              </Badge>
+            )}
+          </Button>
+        </div>
+      )}
 
       {tab === "overview" && (
         <>
@@ -1304,7 +1193,12 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
       )}
 
       {tab === "connect" && (
-        <AgentsConnectPanel onAnnounce={setAnnouncement} onOpenInbox={openInbox} />
+        <AgentsConnectPanel
+          onAnnounce={setAnnouncement}
+          onOpenInbox={openInbox}
+          onGoKeys={() => handleTabChange("keys")}
+          pendingCount={pendingBadgeCount}
+        />
       )}
 
       <AgentInboxDrawer

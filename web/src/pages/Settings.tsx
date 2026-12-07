@@ -25,7 +25,7 @@ import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard"
 import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
 import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
 import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
-import { AppearanceSection, PolicySection, readExtendedTheme } from "@/components/yunshu/settings/PolicySection";
+import { AppearanceSection, PolicySection, readExtendedTheme, useResolvedThemeMode } from "@/components/yunshu/settings/PolicySection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
 import { ShortcutReferenceCard } from "@/components/yunshu/settings/ShortcutReferenceCard";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
@@ -215,6 +215,7 @@ function SettingsContent({
 
   const rawTheme = useTheme();
   const extTheme = readExtendedTheme(rawTheme);
+  const resolvedTheme = useResolvedThemeMode(extTheme.resolved);
   const { info, version, scopeKey, refresh: refreshWorkspace } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
   const cutoff = today.data?.meta.as_of;
@@ -430,7 +431,7 @@ function SettingsContent({
             className={cn("inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-muted/40 px-2.5 text-foreground transition-colors hover:bg-muted", FOCUS_RING)}
           >
             <span className="inline-block size-2.5 shrink-0 rounded-full border border-border/60" style={{ backgroundColor: extTheme.accentOption.token }} aria-hidden="true" />
-            <span className="font-medium">{extTheme.resolved === "dark" ? "深色" : "浅色"}</span>
+            <span className="font-medium">{resolvedTheme === "dark" ? "深色" : "浅色"}</span>
             <span className="text-muted-foreground">· {FONT_LABELS[rawTheme.fontFamily]}</span>
           </button>
           <button

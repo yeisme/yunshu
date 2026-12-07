@@ -141,7 +141,7 @@ const MOBILE_PRIMARY: readonly Route[] = ["overview", "ledger", "accounts", "rec
 
 function useRoute(): [Route, (r: Route) => void] {
   const read = (): Route => {
-    const raw = location.hash.replace(/^#\/?/, "").split("?")[0] ?? "";
+    const raw = (location.hash.replace(/^#\/?/, "").split("?")[0] ?? "").replace(/\/+$/, "");
     return ROUTE_ALIASES[raw] ?? "overview";
   };
   const [route, setRoute] = useState<Route>(read);
@@ -655,11 +655,25 @@ export default function App() {
   const sidebarIndicator = useRef<HTMLSpanElement>(null);
   const previousRoute = useRef(route);
 
+  const { info, scopeKey, setDataset } = useWorkspace();
+  const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
+  const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
+  const isWideViewport = useWideViewport();
+  const dockedReservePx = useDockedInspectorReservePx();
+  const sidebarCollapsed = layoutPrefs.sidebarCollapsed;
+  const activeDockReserve = isWideViewport ? dockedReservePx : 0;
+
   useLayoutEffect(() => {
     const indicator = sidebarIndicator.current;
     const nav = indicator?.parentElement;
-    const active = nav?.querySelector<HTMLElement>('[aria-current="page"]');
-    if (!indicator || !nav || !active) return;
+    if (!indicator || !nav) return;
+    const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!active) {
+      indicator.hidden = true;
+      nav.style.removeProperty("--nav-y");
+      nav.style.removeProperty("--nav-h");
+      return;
+    }
     const measure = () => {
       const height = active.offsetHeight;
       if (!height) {
@@ -674,7 +688,7 @@ export default function App() {
     const observer = new ResizeObserver(measure);
     observer.observe(nav);
     return () => observer.disconnect();
-  }, [route]);
+  }, [route, sidebarCollapsed]);
 
   useEffect(() => {
     if (previousRoute.current === route) return;
@@ -687,14 +701,6 @@ export default function App() {
     );
     return () => animation.cancel();
   }, [route]);
-
-  const { info, scopeKey, setDataset } = useWorkspace();
-  const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
-  const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
-  const isWideViewport = useWideViewport();
-  const dockedReservePx = useDockedInspectorReservePx();
-  const sidebarCollapsed = layoutPrefs.sidebarCollapsed;
-  const activeDockReserve = isWideViewport ? dockedReservePx : 0;
 
   useEffect(() => {
     const rawPlat = (info?.platform || (typeof navigator !== "undefined" ? navigator.platform : "")).toLowerCase();
@@ -1112,8 +1118,11 @@ export default function App() {
             </div>
             <div className="app-titlebar-no-drag flex items-center gap-1">
               {!sidebarCollapsed && (
-                <span className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                  2.2
+                <span
+                  data-testid="sidebar-version-badge"
+                  className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
+                >
+                  2.2.1
                 </span>
               )}
               <button
@@ -1141,7 +1150,15 @@ export default function App() {
             className={cn("relative flex flex-col gap-1", sidebarCollapsed && "w-full items-center")}
             aria-label="主导航"
           >
-            <span ref={sidebarIndicator} hidden className="ys-nav-indicator" data-testid="sidebar-nav-indicator" aria-hidden="true" />
+            {route !== "settings" && (
+              <span
+                ref={sidebarIndicator}
+                hidden
+                className="ys-nav-indicator"
+                data-testid="sidebar-nav-indicator"
+                aria-hidden="true"
+              />
+            )}
             {NAV.filter((n) => n.route !== "settings").map((n) => {
               const Icon = n.icon;
               const active = route === n.route;
@@ -1190,7 +1207,7 @@ export default function App() {
               title={sidebarCollapsed ? "设置" : route === "settings" ? "设置（点击回到顶部）" : undefined}
               data-testid="nav-settings"
               className={cn(
-                "ys-nav-pill group/nav relative flex h-9 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
                 sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
                 route === "settings"
                   ? "font-medium text-foreground"
@@ -1199,10 +1216,10 @@ export default function App() {
             >
               <Settings2
                 className={cn(
-                  "size-[17px] shrink-0",
+                  "size-[18px] shrink-0 transition-colors",
                   route === "settings" ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
                 )}
-                strokeWidth={1.75}
+                strokeWidth={route === "settings" ? 2 : 1.7}
                 aria-hidden="true"
               />
               {!sidebarCollapsed && <span className="truncate">设置</span>}

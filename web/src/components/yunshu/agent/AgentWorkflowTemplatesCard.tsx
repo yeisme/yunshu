@@ -96,8 +96,10 @@ export function buildAgentWorkflowTemplates(
 
   const cliSqliteSnippet = [
     "# 原生 yunshu CLI 常用指令（均走同一份 SQLite 账本与审计日志）",
-    `yunshu --db ${dbPath} ledger add --amount-minor 6800 --currency CNY --direction expense --merchant "盒马鲜生"`,
-    `yunshu --db ${dbPath} ledger attach --entry "<entry_id>" --url "https://s3.example.com/bill.pdf" --mode link --role invoice`,
+    `yunshu --db ${dbPath} ledger add \\`,
+    '  --amount-minor 6800 --currency CNY --direction expense --merchant "盒马鲜生"',
+    `yunshu --db ${dbPath} ledger attach \\`,
+    '  --entry "<entry_id>" --url "https://s3.example.com/bill.pdf" --mode link --role invoice',
     `yunshu --db ${dbPath} subscription list --json`,
     "",
     "# 只读 SQLite 直查示例（禁止绕过应用层直接写表；所有金额均为整数分 amount_minor）",
@@ -112,8 +114,8 @@ export function buildAgentWorkflowTemplates(
     {
       id: "claude",
       tabLabel: "Claude MCP",
-      title: "Claude Desktop / Claude Code (MCP)",
-      subtitle: "将配置粘贴至 claude_desktop_config.json 或项目 .mcp.json，即刻获得 68 项本地记账与分析工具。",
+      title: "Claude Desktop / Cursor / Claude Code (MCP)",
+      subtitle: "将配置粘贴至 claude_desktop_config.json、.cursor/mcp.json 或项目 .mcp.json，即刻获得 68 项本地记账与分析工具。",
       badge: "Stdio 本地直连",
       icon: Bot,
       languageLabel: "JSON",
@@ -172,6 +174,7 @@ export interface AgentWorkflowTemplatesCardProps {
   dbPath?: string;
   mcpBinaryPath?: string;
   defaultWorkflow?: AgentWorkflowId;
+  onCopy?: (template: AgentWorkflowTemplate) => void;
   className?: string;
 }
 
@@ -184,6 +187,7 @@ export function AgentWorkflowTemplatesCard({
   dbPath,
   mcpBinaryPath,
   defaultWorkflow = "claude",
+  onCopy,
   className,
 }: AgentWorkflowTemplatesCardProps) {
   const [activeId, setActiveId] = useState<AgentWorkflowId>(defaultWorkflow);
@@ -210,6 +214,7 @@ export function AgentWorkflowTemplatesCard({
         await navigator.clipboard.writeText(active.snippet);
       }
       setCopiedId(active.id);
+      onCopy?.(active);
       if (typeof window !== "undefined") {
         if (timerRef.current != null) window.clearTimeout(timerRef.current);
         timerRef.current = window.setTimeout(() => setCopiedId(null), 1800);
@@ -226,7 +231,7 @@ export function AgentWorkflowTemplatesCard({
     <SpatialCard
       padding="default"
       data-testid="agent-workflow-templates-card"
-      className={cn("flex flex-col gap-4", className)}
+      className={cn("flex min-w-0 flex-col gap-4", className)}
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 items-start gap-2.5">
@@ -258,7 +263,7 @@ export function AgentWorkflowTemplatesCard({
       <div
         role="tabpanel"
         data-testid={`agent-workflow-panel-${active.id}`}
-        className="flex flex-col gap-3 rounded-xl border border-border-hairline bg-muted/20 p-4"
+        className="flex min-w-0 flex-col gap-3 rounded-xl border border-border-hairline bg-muted/20 p-4"
       >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex min-w-0 flex-1 items-start gap-2.5">
@@ -298,14 +303,14 @@ export function AgentWorkflowTemplatesCard({
           </Button>
         </div>
 
-        <div className="overflow-hidden rounded-xl border border-border-hairline bg-card">
-          <div className="flex items-center justify-between border-b border-border-hairline bg-muted/35 px-3 py-1.5 text-[11px] text-muted-foreground">
+        <div className="min-w-0 overflow-hidden rounded-xl border border-border-hairline bg-card">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border-hairline bg-muted/35 px-3 py-1.5 text-[11px] text-muted-foreground">
             <span className="font-mono font-medium">{active.languageLabel}</span>
             <span>通用安全路径 · 按需替换密钥与数据库位置</span>
           </div>
           <pre
             data-testid={`agent-workflow-code-${active.id}`}
-            className="overflow-x-auto p-3.5 font-mono text-xs leading-5 text-foreground"
+            className="max-w-full overflow-x-auto p-3.5 font-mono text-xs leading-5 text-foreground"
           >
             <code>{active.snippet}</code>
           </pre>
