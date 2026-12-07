@@ -12,6 +12,7 @@ import {
   isFontPresetId,
 } from "@/components/yunshu/settings/FontSettingsCard";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { DEFAULT_MCP_BINARY_PATH } from "@/components/yunshu/agent/AgentWorkflowTemplatesCard";
 import AgentsHubPage, {
   AgentsConnectPanel,
   AgentsOverviewPanel,
@@ -333,9 +334,21 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(result.stats.recent_activity.some((a) => a.entity_id === "led_ui")).toBe(false);
   });
 
-  test("AgentsOverviewPanel renders 4 KPI cards, 14-day NativeBarChart, key table, audit trail, and Kill Switch alert", () => {
+  test("AgentsOverviewPanel renders 4 KPI cards, integer-tick 14-day bar chart, widened key table, audit trail, and Kill Switch alert", () => {
+    const sampleVault = makeSampleVault(true);
+    sampleVault.keys = [
+      {
+        ...sampleVault.keys[0]!,
+        name: "Claude Desktop · 财务分析 MCP",
+      },
+      {
+        ...sampleVault.keys[1]!,
+        name: "飞书 · DeepSeek 记账助手 (dsh)",
+      },
+      sampleVault.keys[2]!,
+    ];
     const stats = buildFallbackUsageStats({
-      vault: makeSampleVault(true),
+      vault: sampleVault,
       auditEvents: makeSampleAuditEvents(),
       pendingItems: makeSamplePending(),
       days: 14,
@@ -363,35 +376,54 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     expect(html.includes("已熔断阻断")).toBe(true);
     expect(html.includes("agents-14d-chart-card")).toBe(true);
     expect(html.includes("<svg")).toBe(true);
+    // Max daily writes is 1 in sample audit events; integerTicks must avoid 0.5 fractional Y ticks
+    expect(html.includes(">0.5<")).toBe(false);
+    expect(html.includes('data-axis="y-tick"')).toBe(true);
     expect(html.includes("agents-by-key-table")).toBe(true);
-    expect(html.includes("Claude 记账助手")).toBe(true);
+    expect(html.includes("Claude Desktop · 财务分析 MCP")).toBe(true);
+    expect(html.includes("飞书 · DeepSeek 记账助手 (dsh)")).toBe(true);
+    expect(html.includes("max-w-[160px]")).toBe(false);
+    expect(html.includes("min-w-[220px]")).toBe(true);
     expect(html.includes("agents-recent-activity")).toBe(true);
     expect(html.includes("agents-kpi-open-inbox-btn")).toBe(true);
   });
 
-  test("AgentsConnectPanel renders valid MCP JSON, CLI commands, dsh+DeepSeek+Feishu workflow, and SQLite schema", () => {
+  test("AgentsConnectPanel uses AgentWorkflowTemplatesCard as single showcase without duplicate cards and includes concise security reference", () => {
     const parsedMcp = JSON.parse(CONNECT_SNIPPETS.mcpConfig) as {
-      mcpServers: { yunshu: { command: string; env: { YUNSHU_MCP_TOKEN: string } } };
+      mcpServers: { yunshu: { command: string; env: { YUNSHU_AGENT_KEY: string } } };
     };
-    expect(parsedMcp.mcpServers.yunshu.command).toBe("yunshu-mcp");
-    expect(CONNECT_SNIPPETS.cliCommands.includes("ledger add")).toBe(true);
-    expect(CONNECT_SNIPPETS.cliCommands.includes("ledger list")).toBe(true);
-    expect(CONNECT_SNIPPETS.cliCommands.includes("ledger attach --url")).toBe(true);
-    expect(CONNECT_SNIPPETS.cliCommands.includes("subscription list")).toBe(true);
+    expect(parsedMcp.mcpServers.yunshu.command).toBe(DEFAULT_MCP_BINARY_PATH);
+    expect(typeof parsedMcp.mcpServers.yunshu.env.YUNSHU_AGENT_KEY).toBe("string");
+    expect(CONNECT_SNIPPETS.codexConfig.includes("codex mcp add yunshu")).toBe(true);
     expect(CONNECT_SNIPPETS.feishuDeepSeekWorkflow.includes("dsh")).toBe(true);
     expect(CONNECT_SNIPPETS.feishuDeepSeekWorkflow.includes("DeepSeek")).toBe(true);
     expect(CONNECT_SNIPPETS.feishuDeepSeekWorkflow.includes("飞书")).toBe(true);
-    expect(CONNECT_SNIPPETS.sqliteSchema.includes("ledger_entries")).toBe(true);
-    expect(CONNECT_SNIPPETS.sqliteSchema.includes("audit_log")).toBe(true);
-    expect(CONNECT_SNIPPETS.sqliteSchema.includes("WAL")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliAndSqlite.includes("ledger add")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliAndSqlite.includes("ledger attach")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliAndSqlite.includes("sqlite3 -readonly")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliAndSqlite.includes("ledger_entries")).toBe(true);
 
-    const html = renderToStaticMarkup(<AgentsConnectPanel onOpenInbox={() => undefined} />);
+    const html = renderToStaticMarkup(
+      <AgentsConnectPanel
+        onOpenInbox={() => undefined}
+        onGoKeys={() => undefined}
+        pendingCount={25}
+      />,
+    );
     expect(html.includes("agents-connect-panel")).toBe(true);
-    expect(html.includes("agents-connect-card-mcp")).toBe(true);
-    expect(html.includes("agents-connect-card-cli")).toBe(true);
-    expect(html.includes("agents-connect-card-feishu-deepseek")).toBe(true);
-    expect(html.includes("agents-connect-card-sqlite")).toBe(true);
-    expect(html.includes("agents-copy-btn-mcp")).toBe(true);
+    expect(html.includes('data-testid="agent-workflow-templates-card"')).toBe(true);
+    expect(html.includes('data-testid="agents-connect-security-ref"')).toBe(true);
+    expect(html.includes('data-testid="agents-connect-go-keys-btn"')).toBe(true);
+    expect(html.includes('data-testid="agents-connect-open-inbox-btn"')).toBe(true);
+    expect(html.includes("25")).toBe(true);
+    expect(html.includes("overflow-x-auto")).toBe(true);
+    // Duplicate cards below AgentWorkflowTemplatesCard must be eliminated
+    expect(html.includes("agents-connect-card-mcp")).toBe(false);
+    expect(html.includes("agents-connect-card-cli")).toBe(false);
+    expect(html.includes("agents-connect-card-feishu-deepseek")).toBe(false);
+    expect(html.includes("agents-connect-card-sqlite")).toBe(false);
+    // Single flat security reference strip, zero nested Card slots
+    expect(html.includes('data-slot="card"')).toBe(false);
   });
 
   test("AgentsHubPage renders segmented tabs with required test IDs and mounts keys/connect tabs without h1", () => {

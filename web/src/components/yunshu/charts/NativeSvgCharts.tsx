@@ -37,6 +37,79 @@ function defaultNumberFormat(value: number): string {
   return Number.isInteger(value) ? value.toLocaleString("zh-CN") : value.toFixed(2);
 }
 
+function formatIntegerAxis(value: number): string {
+  if (!Number.isFinite(value)) return "";
+  const rounded = Math.round(value);
+  if (rounded === 0) return "0";
+  const abs = Math.abs(rounded);
+  if (abs >= 10000) {
+    const w = rounded / 10000;
+    return Number.isInteger(w) ? `${w}万` : `${w.toFixed(abs >= 100000 ? 0 : 1)}万`;
+  }
+  if (abs >= 1000) {
+    const k = rounded / 1000;
+    return Number.isInteger(k) ? `${k}k` : `${k.toFixed(1)}k`;
+  }
+  return String(rounded);
+}
+
+export interface IntegerBarScale {
+  readonly domainBottom: number;
+  readonly domainTop: number;
+  readonly ticks: readonly number[];
+}
+
+/**
+ * 为计数型柱状图计算整齐的整数 Y 轴刻度（杜绝 0 / 0.5 / 1 等小数刻度）：
+ * - 全零数据时返回 [0, 1]，避免重复 0 刻度重叠；
+ * - 从 {1, 2, 5} × 10^k（以及 k>=1 时的 2.5 × 10^k）选最小整数步长，保证 2~5 条网格线。
+ */
+export function computeIntegerBarScale(
+  rawMin: number,
+  rawMax: number,
+  maxIntervals = 4,
+): IntegerBarScale {
+  const safeMin = Number.isFinite(rawMin) ? Math.min(0, rawMin) : 0;
+  const safeMax = Number.isFinite(rawMax) ? Math.max(0, rawMax) : 0;
+  const floorMin = Math.floor(safeMin);
+  const ceilMax = safeMax > 0 ? Math.ceil(safeMax) : floorMin < 0 ? 0 : 1;
+  const limit = Math.max(1, Math.round(maxIntervals));
+
+  let step = 1;
+  let bottom = floorMin;
+  let top = ceilMax;
+
+  for (let exp = 0; exp < 12; exp += 1) {
+    const base = 10 ** exp;
+    const multipliers = exp === 0 ? [1, 2, 5] : [1, 2, 2.5, 5];
+    let found = false;
+    for (const m of multipliers) {
+      const candidate = Math.round(m * base);
+      if (candidate < 1) continue;
+      const candBottom = Math.floor(floorMin / candidate) * candidate;
+      const candTop = Math.ceil(ceilMax / candidate) * candidate;
+      const intervals = (candTop - candBottom) / candidate;
+      if (intervals >= 1 && intervals <= limit) {
+        step = candidate;
+        bottom = candBottom;
+        top = candTop;
+        found = true;
+        break;
+      }
+    }
+    if (found) break;
+  }
+
+  const ticks: number[] = [];
+  for (let v = bottom; v <= top; v += step) {
+    ticks.push(v);
+  }
+  if (ticks.length === 0) {
+    return { domainBottom: 0, domainTop: 1, ticks: [0, 1] };
+  }
+  return { domainBottom: bottom, domainTop: top, ticks };
+}
+
 function defaultCompactAxis(value: number): string {
   if (!Number.isFinite(value)) return "";
   if (value === 0) return "0";
@@ -620,6 +693,8 @@ export interface NativeBarChartProps {
   showPeakBadge?: boolean;
   /** 峰值截断压缩阈值：当最大值 >= breakAxisRatio * 非零中位数时启用断轴压缩与峰值徽标，默认 2.8 */
   breakAxisRatio?: number;
+  /** 计数型柱状图强制使用整数 Y 轴刻度（避免 0 / 0.5 / 1 等小数刻度） */
+  integerTicks?: boolean;
   selectedId?: string | null;
   formatValue?: (value: number) => string;
   onBarClick?: (item: BarDatum, index: number) => void;
@@ -636,6 +711,7 @@ export function NativeBarChart({
   negativeColor = NEGATIVE_COLOR,
   showPeakBadge = true,
   breakAxisRatio = 2.8,
+  integerTicks = false,
   selectedId = null,
   formatValue = defaultNumberFormat,
   onBarClick,
@@ -802,11 +878,21 @@ export function NativeBarChart({
   const innerH = Math.max(40, height - padTop - padBottom);
   const hasNeg = data.some((d) => d.value < 0);
   const hasPos = data.some((d) => d.value > 0);
-  const maxPos = Math.max(0, ...data.map((d) => Math.min(d.value, stats.compressedCap)));
-  const minNeg = Math.min(0, ...data.map((d) => Math.max(d.value, -stats.compressedCap)));
-  const domainTop = hasPos ? Math.max(maxPos, 1) : 0;
-  const domainBottom = hasNeg ? Math.min(minNeg, -1) : 0;
+  const effectiveCap =
+    integerTicks && stats.hasAxisBreak
+      ? Math.max(1, Math.ceil(stats.compressedCap))
+      : stats.compressedCap;
+  const maxPos = Math.max(0, ...data.map((d) => Math.min(d.value, effectiveCap)));
+  const minNeg = Math.min(0, ...data.map((d) => Math.max(d.value, -effectiveCap)));
+  const intScale = integerTicks ? computeIntegerBarScale(minNeg, maxPos) : null;
+  const domainTop = intScale ? intScale.domainTop : hasPos ? Math.max(maxPos, 1) : 0;
+  const domainBottom = intScale ? intScale.domainBottom : hasNeg ? Math.min(minNeg, -1) : 0;
   const domainSpan = domainTop - domainBottom || 1;
+  const yTicks = intScale
+    ? intScale.ticks
+    : domainTop === domainBottom
+      ? [domainBottom]
+      : [domainBottom, (domainBottom + domainTop) / 2, domainTop];
   const yAt = (v: number) => padTop + ((domainTop - v) / domainSpan) * innerH;
   const zeroY = yAt(0);
   const slotW = innerW / data.length;
@@ -844,10 +930,10 @@ export function NativeBarChart({
         onMouseLeave={() => setHoverIdx(null)}
       >
         {/* 水平参考线 */}
-        {[domainBottom, (domainBottom + domainTop) / 2, domainTop].map((tick, idx) => {
+        {yTicks.map((tick, idx) => {
           const y = yAt(tick);
           return (
-            <g key={idx}>
+            <g key={`${tick}-${idx}`}>
               <line
                 x1={padLeft}
                 x2={width - padRight}
@@ -862,17 +948,18 @@ export function NativeBarChart({
                 textAnchor="end"
                 fill="var(--muted-foreground)"
                 fontSize={11}
+                data-axis="y-tick"
                 className="num"
               >
-                {defaultCompactAxis(tick)}
+                {integerTicks ? formatIntegerAxis(tick) : defaultCompactAxis(tick)}
               </text>
             </g>
           );
         })}
 
         {data.map((item, idx) => {
-          const clamped = Math.max(-stats.compressedCap, Math.min(stats.compressedCap, item.value));
-          const isBroken = stats.hasAxisBreak && Math.abs(item.value) > stats.compressedCap;
+          const clamped = Math.max(-effectiveCap, Math.min(effectiveCap, item.value));
+          const isBroken = stats.hasAxisBreak && Math.abs(item.value) > effectiveCap;
           const x = padLeft + idx * slotW + (slotW - barW) / 2;
           const valY = yAt(clamped);
           const barY = Math.min(zeroY, valY);

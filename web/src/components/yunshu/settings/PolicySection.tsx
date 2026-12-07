@@ -162,106 +162,134 @@ export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExt
 }
 
 /**
- * 小型界面缩略预览：全部使用 style.css 语义变量派生（零硬编码色、零渐变、零发光）。
- * - light：在浅色宿主下直接取 --background/--sidebar/--muted；在深色宿主下通过 --text-on-accent 与 color-mix 派生真实浅色缩略。
- * - dark：通过 .dark 类作用域原生复用深色令牌。
- * - system：左右 50/50 浅深分屏，居中 1px 发丝线分隔。
+ * 读取当前真实 DOM 解析主题（兼容外部直接切换 `<html class="dark">` 与系统跟随模式）。
  */
-function ThemeMiniPreview({ mode, hostDark }: { mode: ThemeChoice; hostDark: boolean }) {
-  const lightCanvas = hostDark ? "var(--text-on-accent)" : "var(--background)";
-  const lightSidebar = hostDark ? "var(--foreground)" : "var(--sidebar)";
-  const lightMuted = hostDark
-    ? "color-mix(in oklab, var(--text-on-accent) 91%, var(--background))"
-    : "var(--muted)";
-  const lightBorder = hostDark
-    ? "color-mix(in oklab, var(--text-on-accent) 82%, var(--background))"
-    : "var(--border)";
-  const lightInk = hostDark ? "var(--card)" : "var(--series-1)";
-  const lightInkMuted = hostDark ? "var(--text-subtle)" : "var(--series-3)";
+export function readDomResolvedTheme(fallback: "light" | "dark"): "light" | "dark" {
+  if (typeof document === "undefined") return fallback;
+  const classList = document.documentElement?.classList;
+  if (!classList || typeof classList.contains !== "function") return fallback;
+  return classList.contains("dark") ? "dark" : "light";
+}
 
-  const renderLightHalf = (halfOnly: boolean) => (
-    <div
-      className="flex h-full min-w-0 flex-1 overflow-hidden"
-      style={{ backgroundColor: lightCanvas }}
-    >
+/**
+ * 同步真实解析主题：响应 ThemeProvider、外部 `.dark` 类切换以及系统深浅色偏好变更。
+ */
+export function useResolvedThemeMode(fallbackResolved: "light" | "dark"): "light" | "dark" {
+  const [resolved, setResolved] = useState<"light" | "dark">(() =>
+    fallbackResolved === "dark" ? "dark" : readDomResolvedTheme(fallbackResolved),
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      setResolved(readDomResolvedTheme(fallbackResolved));
+    };
+    sync();
+
+    if (typeof document === "undefined" || !document.documentElement) return;
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      try {
+        observer = new MutationObserver(sync);
+        observer.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["class"],
+        });
+      } catch {
+        observer = null;
+      }
+    }
+
+    let mq: MediaQueryList | null = null;
+    const onMedia = () => sync();
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      try {
+        mq = window.matchMedia("(prefers-color-scheme: dark)");
+        mq.addEventListener?.("change", onMedia);
+      } catch {
+        mq = null;
+      }
+    }
+
+    return () => {
+      observer?.disconnect();
+      mq?.removeEventListener?.("change", onMedia);
+    };
+  }, [fallbackResolved]);
+
+  return resolved;
+}
+
+/**
+ * macOS System Settings 风格主题缩略窗预览：
+ * - 全部色彩来自 web/src/style.css 的 `.ys-theme-thumb-light` / `.ys-theme-thumb-dark` / `.ys-theme-thumb-split` 作用域令牌；
+ * - 完全隔离宿主 `<html class="dark">`，确保浅色恒亮宣纸、深色恒深黑曜、跟随系统恒 50/50 浅深对半切分。
+ */
+export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
+  const renderPane = (tone: "light" | "dark", halfOnly: boolean) => {
+    const toneClass = tone === "light" ? "ys-theme-thumb-light" : "ys-theme-thumb-dark";
+    const showSidebar = !halfOnly || tone === "light";
+    return (
       <div
-        className="flex w-[30%] shrink-0 flex-col gap-1 border-r p-1.5"
-        style={{ backgroundColor: lightSidebar, borderColor: lightBorder }}
+        data-testid={`theme-thumb-pane-${mode}-${tone}`}
+        className={cn("ys-theme-thumb-pane", toneClass)}
       >
-        <span className="h-1.5 w-2.5 rounded-[1px]" style={{ backgroundColor: lightInk }} />
-        <span className="mt-0.5 h-1 w-full rounded-[1px]" style={{ backgroundColor: "var(--ring)" }} />
-        <span className="h-1 w-4/5 rounded-[1px]" style={{ backgroundColor: lightInkMuted }} />
-        <span className="h-1 w-3/5 rounded-[1px]" style={{ backgroundColor: lightInkMuted }} />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
-        <div className="flex items-center justify-between gap-1">
-          <span className="h-1.5 w-8 rounded-[1px]" style={{ backgroundColor: lightInk }} />
-          {!halfOnly && <span className="h-1.5 w-3 rounded-full" style={{ backgroundColor: lightMuted }} />}
-        </div>
-        <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
-          <span
-            className="h-3.5 rounded-[2px] border"
-            style={{ backgroundColor: lightMuted, borderColor: lightBorder }}
-          />
-          {!halfOnly && (
-            <span
-              className="h-3.5 rounded-[2px] border"
-              style={{ backgroundColor: lightMuted, borderColor: lightBorder }}
-            />
-          )}
-        </div>
-        <div className="mt-auto flex h-3.5 items-end gap-0.5">
-          <span className="h-[45%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />
-          <span className="h-[72%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />
-          <span className="h-[95%] flex-1 rounded-t-[1px]" style={{ backgroundColor: "var(--ring)" }} />
-          {!halfOnly && <span className="h-[60%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />}
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderDarkHalf = (halfOnly: boolean) => (
-    <div className="dark flex h-full min-w-0 flex-1 overflow-hidden bg-background">
-      {!halfOnly && (
-        <div className="flex w-[30%] shrink-0 flex-col gap-1 border-r border-border bg-sidebar p-1.5">
-          <span className="h-1.5 w-2.5 rounded-[1px] bg-series-1" />
-          <span className="mt-0.5 h-1 w-full rounded-[1px] bg-ring" />
-          <span className="h-1 w-4/5 rounded-[1px] bg-series-3" />
-          <span className="h-1 w-3/5 rounded-[1px] bg-series-3" />
-        </div>
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
-        <div className="flex items-center justify-between gap-1">
-          <span className="h-1.5 w-8 rounded-[1px] bg-series-1" />
-          <span className="h-1.5 w-3 rounded-full bg-muted" />
-        </div>
-        <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
-          <span className="h-3.5 rounded-[2px] border border-border bg-muted" />
-          {!halfOnly && <span className="h-3.5 rounded-[2px] border border-border bg-muted" />}
-        </div>
-        <div className="mt-auto flex h-3.5 items-end gap-0.5">
-          <span className="h-[55%] flex-1 rounded-t-[1px] bg-series-3" />
-          <span className="h-[88%] flex-1 rounded-t-[1px] bg-ring" />
-          <span className="h-[68%] flex-1 rounded-t-[1px] bg-series-3" />
-          {!halfOnly && <span className="h-[48%] flex-1 rounded-t-[1px] bg-series-3" />}
+        {showSidebar && (
+          <div className="ys-theme-thumb-sidebar">
+            <div className="ys-theme-thumb-dots">
+              <span className="ys-theme-thumb-dot" data-dot="close" />
+              <span className="ys-theme-thumb-dot" data-dot="min" />
+              <span className="ys-theme-thumb-dot" data-dot="max" />
+            </div>
+            <span className="ys-theme-thumb-nav-active" />
+            <span className="ys-theme-thumb-nav-line w-4/5" />
+            <span className="ys-theme-thumb-nav-line w-3/5" />
+          </div>
+        )}
+        <div className="ys-theme-thumb-body">
+          <div className="ys-theme-thumb-topbar">
+            <span className="ys-theme-thumb-title" />
+            {!halfOnly && <span className="ys-theme-thumb-pill" />}
+          </div>
+          <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
+            <span className="ys-theme-thumb-card" />
+            {!halfOnly && <span className="ys-theme-thumb-card" />}
+          </div>
+          <div className="mt-auto flex h-3.5 items-end gap-0.5">
+            {tone === "light" ? (
+              <>
+                <span className="ys-theme-thumb-bar h-[46%]" />
+                <span className="ys-theme-thumb-bar h-[72%]" />
+                <span className="ys-theme-thumb-bar-accent h-[94%]" />
+                {!halfOnly && <span className="ys-theme-thumb-bar h-[60%]" />}
+              </>
+            ) : (
+              <>
+                <span className="ys-theme-thumb-bar h-[56%]" />
+                <span className="ys-theme-thumb-bar-accent h-[88%]" />
+                <span className="ys-theme-thumb-bar h-[68%]" />
+                {!halfOnly && <span className="ys-theme-thumb-bar h-[48%]" />}
+              </>
+            )}
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div
       aria-hidden="true"
-      className="flex h-[70px] w-full overflow-hidden rounded-md border border-border"
+      data-testid={`theme-thumb-${mode}`}
+      className="ys-theme-thumb"
     >
-      {mode === "light" && renderLightHalf(false)}
-      {mode === "dark" && renderDarkHalf(false)}
+      {mode === "light" && renderPane("light", false)}
+      {mode === "dark" && renderPane("dark", false)}
       {mode === "system" && (
-        <>
-          {renderLightHalf(true)}
-          <span className="w-px shrink-0 bg-border-hairline" />
-          {renderDarkHalf(true)}
-        </>
+        <div className="ys-theme-thumb-split" data-testid="theme-thumb-split">
+          {renderPane("light", true)}
+          <span className="ys-theme-thumb-seam" />
+          {renderPane("dark", true)}
+        </div>
       )}
     </div>
   );
@@ -440,6 +468,7 @@ export function AppearanceSection({
     setDensity,
     resetAppearance,
   } = readExtendedTheme(rawTheme);
+  const effectiveResolved = useResolvedThemeMode(resolved);
   const [localLiveMessage, setLocalLiveMessage] = useState("");
   const [hexDraft, setHexDraft] = useState(customAccentHex);
 
@@ -462,7 +491,7 @@ export function AppearanceSection({
     setChoice(next);
     const label =
       next === "system"
-        ? `跟随系统（当前${resolved === "dark" ? "深色" : "浅色"}）`
+        ? `跟随系统（当前${effectiveResolved === "dark" ? "深色" : "浅色"}）`
         : next === "dark"
           ? "深色（手动固定）"
           : "浅色（手动固定）";
@@ -533,8 +562,8 @@ export function AppearanceSection({
 
   const themeModeSummary =
     choice === "system"
-      ? `跟随系统 · 当前${resolved === "dark" ? "深色" : "浅色"}`
-      : resolved === "dark"
+      ? `跟随系统 · 当前${effectiveResolved === "dark" ? "深色" : "浅色"}`
+      : effectiveResolved === "dark"
         ? "深色 · 手动固定"
         : "浅色 · 手动固定";
 
@@ -585,8 +614,8 @@ export function AppearanceSection({
             </span>
             <span className="text-xs leading-5 text-muted-foreground">
               {choice === "system"
-                ? `跟随系统偏好（目前为${resolved === "dark" ? "深色" : "浅色"}）`
-                : `已固定为${resolved === "dark" ? "深色" : "浅色"}界面`}
+                ? `跟随系统偏好（目前为${effectiveResolved === "dark" ? "深色" : "浅色"}）`
+                : `已固定为${effectiveResolved === "dark" ? "深色" : "浅色"}界面`}
             </span>
           </div>
 
@@ -616,7 +645,7 @@ export function AppearanceSection({
                       : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
                   )}
                 >
-                  <ThemeMiniPreview mode={opt.key} hostDark={resolved === "dark"} />
+                  <ThemeMiniPreview mode={opt.key} />
                   <span className="flex items-center justify-between gap-1 px-0.5">
                     <span className="flex items-center gap-1.5 text-xs font-medium text-foreground max-md:gap-1 max-md:whitespace-nowrap">
                       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
