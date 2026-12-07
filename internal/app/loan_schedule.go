@@ -202,18 +202,24 @@ func (a *App) PreviewLoanSchedule(ctx context.Context, r LoanScheduleRequest) (L
 		return out, invalidField("prepayment_minor")
 	}
 	if r.PrepaymentMinor > 0 {
+		if r.PrepaymentMode == "shorten_term" {
+			r.PrepaymentMode = "reduce_term"
+		}
 		if r.PrepaymentMode != "reduce_term" && r.PrepaymentMode != "reduce_payment" {
 			return out, invalidField("prepayment_mode")
 		}
 		if r.PrepaymentMonth <= r.PaidMonths || r.PrepaymentMonth >= r.TotalMonths {
 			return out, invalidField("prepayment_month")
 		}
-	} else if r.PrepaymentMode != "" || r.PrepaymentMonth != 0 {
-		return out, invalidField("prepayment_minor")
+	} else {
+		// Prepayment is disabled when prepayment_minor == 0; ignore UI default mode/month.
+		r.PrepaymentMode = ""
+		r.PrepaymentMonth = 0
 	}
 	baseline := r
 	baseline.PrepaymentMinor = 0
 	baseline.PrepaymentMonth = 0
+	baseline.PrepaymentMode = ""
 	rows, total, err := loanRows(ctx, baseline, start, nil)
 	if err != nil {
 		return out, err

@@ -30,8 +30,8 @@ func TestMCPV22InitializeVersionAndRetiredToolsDenied(t *testing.T) {
 	if err := json.Unmarshal(raw, &ir); err != nil {
 		t.Fatalf("decode initializeResult: %v", err)
 	}
-	if ir.ServerInfo.Name != serverName || ir.ServerInfo.Version != "2.2.0" {
-		t.Fatalf("serverInfo = %+v, want version 2.2.0", ir.ServerInfo)
+	if ir.ServerInfo.Name != serverName || ir.ServerInfo.Version != "2.2.1" {
+		t.Fatalf("serverInfo = %+v, want version 2.2.1", ir.ServerInfo)
 	}
 
 	// Retired v2.1 tools must be absent from catalog and return YUNSHU_PERMISSION_DENIED.

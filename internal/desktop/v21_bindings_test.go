@@ -67,4 +67,30 @@ func TestV21BindingsEndToEnd(t *testing.T) {
 	if err != nil || len(schedule.Schedule) != 2 {
 		t.Fatal(schedule, err)
 	}
+	bps := int64(345)
+	zeroPrepaySchedule, err := svc.PreviewLoanSchedule(app.LoanScheduleRequest{
+		Method:          "equal_installment",
+		PrincipalMinor:  100_000_000,
+		AnnualRateBps:   &bps,
+		TotalMonths:     360,
+		StartDate:       "2026-11-30",
+		PrepaymentMinor: 0,
+		PrepaymentMode:  "shorten_term",
+	})
+	if err != nil || len(zeroPrepaySchedule.Schedule) != 360 {
+		t.Fatalf("demo PreviewLoanSchedule(prepayment_minor=0, shorten_term) = len %d err=%v", len(zeroPrepaySchedule.Schedule), err)
+	}
+	demoCenter, err := svc.MonthlyCenter("2026-11")
+	if err != nil {
+		t.Fatalf("demo MonthlyCenter(2026-11): %v", err)
+	}
+	if demoCenter.TotalIncomeMinor == nil || *demoCenter.TotalIncomeMinor != 2_400_000 {
+		t.Fatalf("demo MonthlyCenter income = %v, want 2400000", demoCenter.TotalIncomeMinor)
+	}
+	if demoCenter.FixedExpenseMinor == nil || *demoCenter.FixedExpenseMinor <= 0 || demoCenter.DiscretionaryExpenseMinor == nil || *demoCenter.DiscretionaryExpenseMinor <= 0 {
+		t.Fatalf("demo MonthlyCenter expenses should be positive: fixed=%v disc=%v", demoCenter.FixedExpenseMinor, demoCenter.DiscretionaryExpenseMinor)
+	}
+	if demoCenter.NetSavingsMinor == nil || demoCenter.SavingsRate == nil || len(demoCenter.Waterfall) != 4 {
+		t.Fatalf("demo MonthlyCenter missing savings/waterfall: %+v", demoCenter)
+	}
 }

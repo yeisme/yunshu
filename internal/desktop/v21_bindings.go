@@ -43,13 +43,18 @@ func (s *Service) PreviewLoanSchedule(req app.LoanScheduleRequest) (app.LoanSche
 		return s.newApp(nil).PreviewLoanSchedule(context.Background(), req)
 	}
 	if s.rt.Dataset() == DatasetDemo {
+		if req.PrincipalMinor > 0 && req.AnnualRateBps != nil && req.TotalMonths > 0 {
+			req.LiabilityID = ""
+			return s.newApp(nil).PreviewLoanSchedule(context.Background(), req)
+		}
 		return app.LoanScheduleResult{}, app.NewError(app.CodeNotFound, false, "演示数据中没有此负债")
 	}
 	return Query(s, (*app.App).PreviewLoanSchedule, req)
 }
 func (s *Service) MonthlyCenter(month string) (app.CashflowMonthlyCenter, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.CashflowMonthlyCenter{Month: month, Currency: "CNY", Waterfall: []app.CashflowBucket{}, CategoryBudgets: []app.BudgetProgress{}, Anomalies: []app.CashflowCategoryAnomaly{}, Warnings: []string{}}, nil
+	a, err := s.ledgerPageApp()
+	if err != nil {
+		return app.CashflowMonthlyCenter{}, err
 	}
-	return Query(s, (*app.App).CashflowMonthlyCenter, month)
+	return a.CashflowMonthlyCenter(context.Background(), month)
 }
