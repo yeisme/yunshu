@@ -1,0 +1,464 @@
+import { describe, expect, test } from "bun:test";
+import { readFileSync } from "node:fs";
+import { fileURLToPath } from "node:url";
+import { renderToStaticMarkup } from "react-dom/server";
+import type { AgentKeySummary, AuditEntry, PendingConfirmationItem, VaultStatus } from "@/mygo";
+import { WorkspaceProvider } from "@/lib/go";
+import { PrivacyProvider } from "@/lib/privacy";
+import { ThemeProvider } from "@/lib/theme";
+import {
+  FONT_PRESETS,
+  FontSettingsCard,
+  isFontPresetId,
+} from "@/components/yunshu/settings/FontSettingsCard";
+import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import AgentsHubPage, {
+  AgentsConnectPanel,
+  AgentsOverviewPanel,
+  CONNECT_SNIPPETS,
+  OPEN_CREATE_AGENT_KEY_EVENT,
+  buildFallbackUsageStats,
+  fetchAgentUsageStats,
+  type AgentUsageStats,
+} from "./AgentsHub";
+
+const FIXED_NOW = new Date("2026-12-07T08:00:00Z"); // 2026-12-07 16:00 Asia/Shanghai
+
+function makeSampleKeys(): AgentKeySummary[] {
+  return [
+    {
+      key_id: "key_mcp_1",
+      name: "Claude 记账助手",
+      key_prefix: "ys_mcp_9a1b",
+      channel: "mcp",
+      scopes: ["R", "D"],
+      allow_sensitive: false,
+      allow_render: false,
+      enabled: true,
+      status: "active",
+      created_at: "2026-11-20T08:00:00+08:00",
+      last_used_at: "2026-12-07T14:20:00+08:00",
+      use_count: 19,
+    },
+    {
+      key_id: "key_cli_2",
+      name: "飞书同步脚本",
+      key_prefix: "ys_cli_4f2c",
+      channel: "cli",
+      scopes: ["R", "D"],
+      allow_sensitive: false,
+      allow_render: false,
+      enabled: false,
+      status: "paused",
+      created_at: "2026-11-25T10:00:00+08:00",
+      last_used_at: "2026-12-04T09:15:00+08:00",
+      use_count: 6,
+    },
+    {
+      key_id: "key_old_3",
+      name: "已废弃旧密钥",
+      key_prefix: "ys_mcp_0001",
+      channel: "both",
+      scopes: ["R"],
+      allow_sensitive: false,
+      allow_render: false,
+      enabled: false,
+      status: "revoked",
+      created_at: "2026-10-01T10:00:00+08:00",
+      revoked_at: "2026-11-01T10:00:00+08:00",
+      use_count: 2,
+    },
+  ];
+}
+
+function makeSampleVault(killSwitch = false): VaultStatus {
+  return {
+    vault_dir: "/tmp/yunshu-vault",
+    vault_initialized: true,
+    index_valid: true,
+    read_only: false,
+    legacy_token_count: 0,
+    policy: {
+      vault_initialized: true,
+      require_mcp_key: true,
+      require_cli_key: false,
+      kill_switch: killSwitch,
+      updated_at: "2026-12-07T10:00:00+08:00",
+    },
+    active_key_count: 1,
+    keys: makeSampleKeys(),
+  };
+}
+
+function makeSampleAuditEvents(): AuditEntry[] {
+  return [
+    {
+      audit_id: "aud_1",
+      trace_id: "tr_1",
+      actor_id: "key_mcp_1",
+      actor_type: "agent",
+      entrypoint: "mcp",
+      action: "ledger.draft",
+      permission_used: "D",
+      resource_refs: ["entry:led_001"],
+      evidence_refs: [],
+      event_hash: "h1",
+      occurred_at: "2026-12-07T14:10:00+08:00",
+    },
+    {
+      audit_id: "aud_2",
+      trace_id: "tr_2",
+      actor_id: "key_mcp_1",
+      actor_type: "agent",
+      entrypoint: "mcp",
+      action: "ledger.query",
+      permission_used: "R",
+      resource_refs: ["ledger:2026-12"],
+      evidence_refs: [],
+      event_hash: "h2",
+      occurred_at: "2026-12-06T12:00:00+08:00",
+    },
+    {
+      audit_id: "aud_3",
+      trace_id: "tr_3",
+      actor_id: "key_cli_2",
+      actor_type: "agent",
+      entrypoint: "cli",
+      action: "ledger.add",
+      permission_used: "D",
+      resource_refs: ["entry:led_002"],
+      evidence_refs: [],
+      event_hash: "h3",
+      occurred_at: "2026-12-02T09:00:00+08:00",
+    },
+    // Older than 7d but within 14d
+    {
+      audit_id: "aud_4",
+      trace_id: "tr_4",
+      actor_id: "key_cli_2",
+      actor_type: "agent",
+      entrypoint: "cli",
+      action: "entry.create",
+      permission_used: "D",
+      resource_refs: ["entry:led_000"],
+      evidence_refs: [],
+      event_hash: "h4",
+      occurred_at: "2026-11-28T09:00:00+08:00",
+    },
+    // Non-agent UI event must be ignored
+    {
+      audit_id: "aud_ui_ignored",
+      trace_id: "tr_ui",
+      actor_id: "owner",
+      actor_type: "user",
+      entrypoint: "desktop",
+      action: "ledger.update",
+      permission_used: "C",
+      resource_refs: ["entry:led_ui"],
+      evidence_refs: [],
+      event_hash: "h5",
+      occurred_at: "2026-12-07T15:00:00+08:00",
+    },
+  ];
+}
+
+function makeSamplePending(): PendingConfirmationItem[] {
+  return [
+    {
+      token_id: "tok_1",
+      action: "yunshu.ledger.confirm",
+      target_id: "led_001",
+      summary: "确认星巴克 ¥42.50 消费草稿",
+      digest_sha256: "abcdef1234567890abcdef1234567890",
+      expires_at: "2026-12-08T14:00:00+08:00",
+      state: "pending",
+      created_at: "2026-12-07T14:10:00+08:00",
+    },
+    {
+      token_id: "tok_2",
+      action: "yunshu.ledger.confirm",
+      target_id: "led_old",
+      summary: "已过期请求",
+      digest_sha256: "1234567890abcdef1234567890abcdef",
+      expires_at: "2026-12-01T14:00:00+08:00",
+      state: "expired",
+      created_at: "2026-11-30T14:10:00+08:00",
+    },
+  ];
+}
+
+describe("AgentsHub standalone v2.2 flagship module", () => {
+  test("source satisfies strict audit rules: zero h1, zero hex colors, zero bare outline suppression", () => {
+    const src = readFileSync(
+      fileURLToPath(new URL("./AgentsHub.tsx", import.meta.url)),
+      "utf8",
+    );
+    expect(/<h1[\s>]/i.test(src)).toBe(false);
+    expect(/#[\da-f]{3,8}\b/i.test(src)).toBe(false);
+    const bareToken = ["outline", "none"].join("-");
+    const badLines = src
+      .split(/\r?\n/)
+      .filter((line) => line.includes(bareToken) && !line.includes("focus-visible:"));
+    expect(badLines).toEqual([]);
+    expect(OPEN_CREATE_AGENT_KEY_EVENT).toBe("yunshu:open-create-agent-key");
+  });
+
+  test("fetchAgentUsageStats uses native AgentAuth.getUsageStats(14) when available", async () => {
+    const nativePayload: AgentUsageStats = {
+      active_keys: 2,
+      paused_keys: 1,
+      revoked_keys: 0,
+      kill_switch: false,
+      require_mcp_key: true,
+      require_cli_key: true,
+      total_calls_7d: 48,
+      entries_written_7d: 14,
+      pending_review_count: 3,
+      daily_series: [
+        { date: "2026-12-06", calls: 8, entries_written: 3 },
+        { date: "2026-12-07", calls: 12, entries_written: 5 },
+      ],
+      by_key: [
+        {
+          key_id: "k1",
+          name: "Codex MCP",
+          channel: "mcp",
+          status: "active",
+          calls: 36,
+          entries_written: 11,
+          last_used_at: "2026-12-07T14:00:00+08:00",
+        },
+      ],
+      recent_activity: [
+        {
+          action: "ledger.draft",
+          entity_type: "entry",
+          entity_id: "led_900",
+          created_at: "2026-12-07T14:00:00+08:00",
+          summary: "写入草稿：星巴克 ¥38.00",
+        },
+      ],
+    };
+
+    const result = await fetchAgentUsageStats(14, {
+      now: FIXED_NOW,
+      agentAuth: {
+        getUsageStats: async (days: number) => {
+          expect(days).toBe(14);
+          return nativePayload;
+        },
+        status: async () => makeSampleVault(false),
+      } as never,
+    });
+
+    expect(result.source).toBe("native");
+    expect(result.stats.active_keys).toBe(2);
+    expect(result.stats.entries_written_7d).toBe(14);
+    expect(result.stats.pending_review_count).toBe(3);
+    expect(result.stats.daily_series.length).toBe(14);
+    expect(result.stats.daily_series[13]).toEqual({
+      date: "2026-12-07",
+      calls: 12,
+      entries_written: 5,
+    });
+    expect(result.stats.daily_series[0]).toEqual({
+      date: "2026-11-24",
+      calls: 0,
+      entries_written: 0,
+    });
+  });
+
+  test("fetchAgentUsageStats gracefully falls back to status/listKeys + Audit when getUsageStats is unbound", async () => {
+    const result = await fetchAgentUsageStats(14, {
+      now: FIXED_NOW,
+      callRpc: async () => {
+        throw new Error("AgentAuth.GetUsageStats is not bound");
+      },
+      agentAuth: {
+        status: async () => makeSampleVault(true),
+        listPendingConfirmations: async () => makeSamplePending(),
+      } as never,
+      audit: {
+        listEvents: async ({ entrypoint }: { entrypoint?: string }) => {
+          const all = makeSampleAuditEvents();
+          return {
+            items: entrypoint ? all.filter((e) => e.entrypoint === entrypoint) : all,
+            total: all.length,
+          };
+        },
+      } as never,
+    });
+
+    expect(result.source).toBe("fallback");
+    expect(result.stats.active_keys).toBe(1);
+    expect(result.stats.paused_keys).toBe(1);
+    expect(result.stats.revoked_keys).toBe(1);
+    expect(result.stats.kill_switch).toBe(true);
+    expect(result.stats.pending_review_count).toBe(1);
+    expect(result.stats.total_calls_7d).toBe(3);
+    expect(result.stats.entries_written_7d).toBe(2);
+    expect(result.stats.daily_series.length).toBe(14);
+    expect(result.stats.by_key.length).toBe(3);
+    expect(result.stats.recent_activity.length).toBe(4);
+    expect(result.stats.recent_activity.some((a) => a.entity_id === "led_ui")).toBe(false);
+  });
+
+  test("AgentsOverviewPanel renders 4 KPI cards, 14-day NativeBarChart, key table, audit trail, and Kill Switch alert", () => {
+    const stats = buildFallbackUsageStats({
+      vault: makeSampleVault(true),
+      auditEvents: makeSampleAuditEvents(),
+      pendingItems: makeSamplePending(),
+      days: 14,
+      now: FIXED_NOW,
+    });
+
+    const html = renderToStaticMarkup(
+      <AgentsOverviewPanel
+        stats={stats}
+        source="fallback"
+        onOpenInbox={() => undefined}
+        onGoKeys={() => undefined}
+        onTriggerCreateKey={() => undefined}
+        onRefresh={() => undefined}
+      />,
+    );
+
+    expect(html.includes("<h1")).toBe(false);
+    expect(html.includes("agents-overview-panel")).toBe(true);
+    expect(html.includes("agents-overview-kill-banner")).toBe(true);
+    expect(html.includes("活跃连接密钥")).toBe(true);
+    expect(html.includes("近 7 日 Agent 写入")).toBe(true);
+    expect(html.includes("待人类审阅队列")).toBe(true);
+    expect(html.includes("全局安全熔断状态")).toBe(true);
+    expect(html.includes("已熔断阻断")).toBe(true);
+    expect(html.includes("agents-14d-chart-card")).toBe(true);
+    expect(html.includes("<svg")).toBe(true);
+    expect(html.includes("agents-by-key-table")).toBe(true);
+    expect(html.includes("Claude 记账助手")).toBe(true);
+    expect(html.includes("agents-recent-activity")).toBe(true);
+    expect(html.includes("agents-kpi-open-inbox-btn")).toBe(true);
+  });
+
+  test("AgentsConnectPanel renders valid MCP JSON, CLI commands, dsh+DeepSeek+Feishu workflow, and SQLite schema", () => {
+    const parsedMcp = JSON.parse(CONNECT_SNIPPETS.mcpConfig) as {
+      mcpServers: { yunshu: { command: string; env: { YUNSHU_MCP_TOKEN: string } } };
+    };
+    expect(parsedMcp.mcpServers.yunshu.command).toBe("yunshu-mcp");
+    expect(CONNECT_SNIPPETS.cliCommands.includes("ledger add")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliCommands.includes("ledger list")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliCommands.includes("ledger attach --url")).toBe(true);
+    expect(CONNECT_SNIPPETS.cliCommands.includes("subscription list")).toBe(true);
+    expect(CONNECT_SNIPPETS.feishuDeepSeekWorkflow.includes("dsh")).toBe(true);
+    expect(CONNECT_SNIPPETS.feishuDeepSeekWorkflow.includes("DeepSeek")).toBe(true);
+    expect(CONNECT_SNIPPETS.feishuDeepSeekWorkflow.includes("飞书")).toBe(true);
+    expect(CONNECT_SNIPPETS.sqliteSchema.includes("ledger_entries")).toBe(true);
+    expect(CONNECT_SNIPPETS.sqliteSchema.includes("audit_log")).toBe(true);
+    expect(CONNECT_SNIPPETS.sqliteSchema.includes("WAL")).toBe(true);
+
+    const html = renderToStaticMarkup(<AgentsConnectPanel onOpenInbox={() => undefined} />);
+    expect(html.includes("agents-connect-panel")).toBe(true);
+    expect(html.includes("agents-connect-card-mcp")).toBe(true);
+    expect(html.includes("agents-connect-card-cli")).toBe(true);
+    expect(html.includes("agents-connect-card-feishu-deepseek")).toBe(true);
+    expect(html.includes("agents-connect-card-sqlite")).toBe(true);
+    expect(html.includes("agents-copy-btn-mcp")).toBe(true);
+  });
+
+  test("AgentsHubPage renders segmented tabs with required test IDs and mounts keys/connect tabs without h1", () => {
+    const overviewHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <WorkspaceProvider>
+          <AgentsHubPage initialTab="overview" />
+        </WorkspaceProvider>
+      </ThemeProvider>,
+    );
+    expect(overviewHtml.includes("<h1")).toBe(false);
+    expect(overviewHtml.includes('data-testid="agents-hub-page"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-tab-overview"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-tab-keys"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-tab-connect"')).toBe(true);
+    expect(overviewHtml.includes('data-testid="agents-open-inbox-btn"')).toBe(true);
+
+    const keysHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <WorkspaceProvider>
+          <AgentsHubPage initialTab="keys" />
+        </WorkspaceProvider>
+      </ThemeProvider>,
+    );
+    expect(keysHtml.includes('data-testid="agents-keys-panel"')).toBe(true);
+    expect(keysHtml.includes('data-testid="agent-access-section"')).toBe(true);
+
+    const connectHtml = renderToStaticMarkup(
+      <ThemeProvider>
+        <WorkspaceProvider>
+          <AgentsHubPage initialTab="connect" />
+        </WorkspaceProvider>
+      </ThemeProvider>,
+    );
+    expect(connectHtml.includes('data-testid="agents-connect-panel"')).toBe(true);
+  });
+});
+
+describe("FontSettingsCard & Right Floating Inspector Polish", () => {
+  test("FontSettingsCard renders all 4 offline SIL OFL 1.1 fonts, live tabular preview, and license compliance badge", () => {
+    expect(FONT_PRESETS.map((p) => p.id)).toEqual([
+      "source-sans",
+      "lxgw-wenkai",
+      "source-serif",
+      "system",
+    ]);
+    expect(isFontPresetId("lxgw-wenkai")).toBe(true);
+    expect(isFontPresetId("comic-sans")).toBe(false);
+
+    const html = renderToStaticMarkup(
+      <FontSettingsCard value="lxgw-wenkai" onChange={() => undefined} />,
+    );
+    expect(html.includes('data-testid="font-settings-card"')).toBe(true);
+    expect(html.includes("思源黑体 + Inter")).toBe(true);
+    expect(html.includes("霞鹜文楷 + Inter")).toBe(true);
+    expect(html.includes("思源宋体 + Inter")).toBe(true);
+    expect(html.includes("系统原生")).toBe(true);
+    expect(html.includes("¥12,480.50")).toBe(true);
+    expect(html.includes("SIL OFL 1.1")).toBe(true);
+    expect(html.includes('data-active-font="lxgw-wenkai"')).toBe(true);
+    expect(html.includes('data-testid="font-preset-lxgw-wenkai"')).toBe(true);
+    expect(html.includes('aria-checked="true"')).toBe(true);
+  });
+
+  test("FontSettingsCard, ChartDetailSheet, EntryDetailDrawer, and Evidence TSX satisfy strict static audit rules", () => {
+    const bareToken = ["outline", "none"].join("-");
+    const ownedTsx = [
+      "../components/yunshu/settings/FontSettingsCard.tsx",
+      "../components/yunshu/ChartDetailSheet.tsx",
+      "../components/yunshu/entry/EntryDetailDrawer.tsx",
+      "../components/yunshu/evidence/EvidencePasteDropzone.tsx",
+      "../components/yunshu/evidence/EvidenceGallery.tsx",
+    ];
+    for (const rel of ownedTsx) {
+      const src = readFileSync(fileURLToPath(new URL(rel, import.meta.url)), "utf8");
+      expect(/#[\da-f]{3,8}\b/i.test(src)).toBe(false);
+      const bareLines = src
+        .split(/\r?\n/)
+        .filter((line) => line.includes(bareToken) && !line.includes("focus-visible:"));
+      expect(bareLines).toEqual([]);
+    }
+    // Verify ChartDetailSheet accepts optional hero & footer slots cleanly (type + runtime smoke)
+    const closedMarkup = renderToStaticMarkup(
+      <ThemeProvider>
+        <PrivacyProvider>
+          <ChartDetailSheet
+            open={false}
+            onClose={() => undefined}
+            title="账目详情"
+            hero={<div data-testid="custom-hero">Hero</div>}
+            footer={<div data-testid="custom-footer">Footer</div>}
+          >
+            <div>Body</div>
+          </ChartDetailSheet>
+        </PrivacyProvider>
+      </ThemeProvider>,
+    );
+    expect(typeof closedMarkup).toBe("string");
+  });
+});

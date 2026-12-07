@@ -1,4 +1,12 @@
-import { useEffect, useId, useRef, useState, type PointerEvent as ReactPointerEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useRef,
+  useState,
+  type CSSProperties,
+  type PointerEvent as ReactPointerEvent,
+  type ReactNode,
+} from "react";
 import {
   AlertTriangle,
   BarChart3,
@@ -213,6 +221,10 @@ export interface ChartDetailSheetProps {
   subtitle?: string;
   /** 可选头部前置视觉标识（如品牌图标或分类图标） */
   headerLeading?: ReactNode;
+  /** 可选顶部 Hero 横幅插槽（品牌色金额卡 / 摘要横幅，与头部柔光自然衔接） */
+  hero?: ReactNode;
+  /** 可选头部微醺品牌色 token（如 OKLCH 品牌主色），仅做极轻表面晕染，不写死渐变 */
+  heroWashColor?: string;
   /** 抽屉宽度三档：sm=384px（确认类） / md=448px（详情，默认） / lg=640px（复杂表单/月报） */
   size?: OverlayWidthTier;
   /** 点击遮罩是否允许关闭（详情类默认 true；高风险确认类传 false） */
@@ -235,7 +247,10 @@ export interface ChartDetailSheetProps {
     onPrev: () => void;
     onNext: () => void;
   };
+  /** 底部操作栏（向后兼容旧属性；若同时传入 footer 则优先渲染 footer） */
   actions?: ReactNode;
+  /** 可选毛玻璃吸底操作栏插槽（优先于 actions） */
+  footer?: ReactNode;
   className?: string;
 }
 
@@ -286,6 +301,8 @@ export function ChartDetailSheet({
   title,
   subtitle,
   headerLeading,
+  hero,
+  heroWashColor,
   size = "md",
   dismissible = true,
   payload,
@@ -295,6 +312,7 @@ export function ChartDetailSheet({
   hideEvidenceSection = false,
   navigation,
   actions,
+  footer,
   className,
 }: ChartDetailSheetProps) {
   const isMobile = useIsMobile();
@@ -613,7 +631,8 @@ export function ChartDetailSheet({
   const resolvedEvidenceSummary =
     evidenceSummary ?? (payload ? `数据核验 · ${payload.statusLabel}` : "来源与核验信息");
 
-  const resolvedActions =
+  const resolvedFooter =
+    footer ??
     actions ?? (
       <div className="flex w-full items-center justify-between gap-2">
         <span className="text-[11px] text-muted-foreground">
@@ -624,6 +643,16 @@ export function ChartDetailSheet({
         </Button>
       </div>
     );
+
+  const headerWashStyle: CSSProperties | undefined = heroWashColor
+    ? {
+        backgroundColor: `color-mix(in oklab, ${heroWashColor} 9%, var(--popover))`,
+      }
+    : hero
+      ? {
+          backgroundColor: "color-mix(in oklab, var(--primary) 5%, var(--popover))",
+        }
+      : undefined;
 
   return (
     <Sheet
@@ -680,8 +709,10 @@ export function ChartDetailSheet({
 
         <SheetHeader
           onPointerDown={handleFloatingHeaderPointerDown}
+          style={headerWashStyle}
+          data-has-hero={hero ? "true" : undefined}
           className={cn(
-            "shrink-0 border-b border-border p-6 pr-12 max-md:p-4 max-md:pr-12",
+            "shrink-0 border-b border-border-hairline px-5 py-4 pr-12 max-md:px-4 max-md:py-3.5 max-md:pr-12",
             isFloating && (draggingFloating ? "cursor-grabbing select-none" : "cursor-grab select-none"),
           )}
         >
@@ -792,12 +823,20 @@ export function ChartDetailSheet({
           </div>
         </SheetHeader>
         <div className="min-h-0 flex-1 overflow-y-auto">
+          {hero && (
+            <div
+              data-slot="inspector-hero"
+              className="px-5 pt-4 pb-1 max-md:px-4 max-md:pt-3.5"
+            >
+              {hero}
+            </div>
+          )}
           {/* 窄屏抽屉满宽：内边距与页面主区一致收到 16px，把宽度留给图表与指标 */}
-          <section className="p-6 max-md:p-4" aria-label="明细与分析">
+          <section className={cn("p-5 max-md:p-4", hero && "pt-3.5 max-md:pt-3")} aria-label="明细与分析">
             {children ?? genericBody}
           </section>
           {!hideEvidenceSection && resolvedEvidence && (
-            <section className="border-t border-border bg-muted/15 px-6 py-4 max-md:px-4" aria-label="来源与核验">
+            <section className="border-t border-border-hairline bg-muted/15 px-5 py-4 max-md:px-4" aria-label="来源与核验">
               <button
                 type="button"
                 aria-expanded={evidenceOpen}
@@ -821,7 +860,12 @@ export function ChartDetailSheet({
             </section>
           )}
         </div>
-        <SheetFooter className="shrink-0 border-t border-border-hairline bg-popover/85 p-4 backdrop-blur-sm">{resolvedActions}</SheetFooter>
+        <SheetFooter
+          data-slot="inspector-footer"
+          className="sticky bottom-0 z-10 shrink-0 border-t border-border-hairline bg-popover/90 px-5 py-3.5 supports-backdrop-filter:backdrop-blur-md max-md:px-4"
+        >
+          {resolvedFooter}
+        </SheetFooter>
       </SheetContent>
     </Sheet>
   );

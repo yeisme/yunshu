@@ -1,23 +1,38 @@
 import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
 import {
   EVIDENCE_MAX_BYTES,
   arrayBufferToBase64,
   attachEntityEvidence,
+  attachRemoteEntityEvidence,
   evidenceRoleLabel,
   extractEvidenceFiles,
+  extractRemoteEvidenceURL,
   fileToBase64,
+  getAttachmentRemoteProvider,
+  getAttachmentSourceURL,
   getEntityMemo,
+  inferRemoteProvider,
+  isRemoteLinkAttachment,
   listEntityEvidence,
   normalizeEntityMemoInput,
   normalizeMimeType,
+  promoteRemoteEntityEvidence,
   readEntityEvidenceDataURL,
+  remoteProviderLabel,
   removeEntityEvidence,
   resetDemoEvidenceStore,
   searchEntityMemos,
   shortSha256Digest,
   upsertEntityMemo,
   validateEvidenceFile,
+  validateRemoteEvidenceURL,
+  type AttachRemoteURLRequest,
+  type HybridAttachmentItem,
 } from "./evidence-service";
+import { EvidencePasteDropzone } from "./EvidencePasteDropzone";
+import { EvidenceGallery } from "./EvidenceGallery";
 
 describe("evidence-service", () => {
   test("validates MIME types and 20 MiB client size limit", () => {
@@ -159,5 +174,255 @@ describe("evidence-service", () => {
     const hits = await searchEntityMemos("ORD20261127", "demo");
     expect(hits.length).toBe(1);
     expect(hits[0]?.entity_id).toBe("led_demo_0459");
+  });
+
+  test("infers remote providers and validates http(s) URLs strictly", () => {
+    expect(inferRemoteProvider("https://open.feishu.cn/drive/file/abc.png")).toBe("feishu");
+    expect(inferRemoteProvider("https://img.larkoffice.com/invoice.pdf")).toBe("feishu");
+    expect(inferRemoteProvider("https://my-bucket.s3.us-east-1.amazonaws.com/bill.jpg")).toBe("s3");
+    expect(inferRemoteProvider("https://assets.r2.cloudflarestorage.com/bill.png")).toBe("s3");
+    expect(inferRemoteProvider("https://bills.oss-cn-hangzhou.aliyuncs.com/inv.pdf")).toBe("oss");
+    expect(inferRemoteProvider("https://cvws.icloud-content.com/receipt.png")).toBe("icloud");
+    expect(inferRemoteProvider("https://dav.example.com/receipts/a.jpg")).toBe("webdav");
+    expect(inferRemoteProvider("https://cdn.example.org/order.png")).toBe("url");
+
+    expect(remoteProviderLabel("feishu")).toBe("飞书");
+    expect(remoteProviderLabel("s3")).toBe("S3");
+    expect(remoteProviderLabel("oss")).toBe("OSS");
+    expect(remoteProviderLabel("url")).toBe("外链");
+
+    expect(validateRemoteEvidenceURL("").ok).toBe(false);
+    expect(validateRemoteEvidenceURL("javascript:alert(1)").ok).toBe(false);
+    expect(validateRemoteEvidenceURL("file:///etc/passwd").ok).toBe(false);
+    expect(validateRemoteEvidenceURL("data:image/png;base64,abc").ok).toBe(false);
+    expect(validateRemoteEvidenceURL("https://open.feishu.cn/with space.png").ok).toBe(false);
+
+    const valid = validateRemoteEvidenceURL("https://open.feishu.cn/drive/receipt-01.png");
+    expect(valid.ok).toBe(true);
+    if (valid.ok) {
+      expect(valid.provider).toBe("feishu");
+      expect(valid.filename).toBe("receipt-01.png");
+    }
+  });
+
+  test("extractRemoteEvidenceURL detects single http(s) clipboard URLs and ignores prose", () => {
+    const makeDT = (map: Record<string, string>) =>
+      ({
+        getData: (type: string) => map[type] ?? "",
+      }) as unknown as DataTransfer;
+
+    expect(
+      extractRemoteEvidenceURL(
+        makeDT({ "text/uri-list": "# comment\nhttps://bills.oss-cn-shanghai.aliyuncs.com/a.pdf\n" }),
+      ),
+    ).toBe("https://bills.oss-cn-shanghai.aliyuncs.com/a.pdf");
+
+    expect(
+      extractRemoteEvidenceURL(makeDT({ "text/plain": "  https://open.feishu.cn/file/123  " })),
+    ).toBe("https://open.feishu.cn/file/123");
+
+    expect(extractRemoteEvidenceURL(makeDT({ "text/plain": "今天在星巴克花了 42 元" }))).toBe(null);
+    expect(
+      extractRemoteEvidenceURL(
+        makeDT({ "text/plain": "https://example.com/a.png\nhttps://example.com/b.png" }),
+      ),
+    ).toBe(null);
+    expect(extractRemoteEvidenceURL(makeDT({ "text/plain": "javascript:alert(1)" }))).toBe(null);
+  });
+
+  test("attachRemoteEntityEvidence & promoteRemoteEntityEvidence wire real RPC adapter and demo vault lifecycle", async () => {
+    // 1) Real mode -> generated Attachments.attachRemoteURL & promoteRemoteAttachment
+    let capturedAttach: AttachRemoteURLRequest | null = null;
+    let capturedPromote: string | null = null;
+    const mockItem: HybridAttachmentItem = {
+      link_id: "att_real_remote_1",
+      blob_id: "",
+      entity_type: "entry",
+      entity_id: "led_real_1",
+      role: "invoice",
+      caption: "飞书发票",
+      sort_order: 0,
+      created_at: "2026-12-07T10:00:00+08:00",
+      source_url: "https://open.feishu.cn/drive/inv.pdf",
+      storage_mode: "remote_link",
+      remote_provider: "feishu",
+      sha256: "",
+      mime_type: "application/pdf",
+      ext: "pdf",
+      byte_size: 0,
+      width: null,
+      height: null,
+      orig_filename: "inv.pdf",
+      exif_stripped: false,
+      has_thumb: false,
+    };
+
+    const attachedReal = await attachRemoteEntityEvidence(
+      {
+        entity_type: "entry",
+        entity_id: "led_real_1",
+        role: "invoice",
+        url: "https://open.feishu.cn/drive/inv.pdf",
+        mode: "link",
+        caption: "飞书发票",
+      },
+      "real",
+      {
+        attachments: {
+          attachRemoteURL: async (req: AttachRemoteURLRequest) => {
+            capturedAttach = req;
+            return mockItem;
+          },
+          promoteRemoteAttachment: async (linkID: string) => {
+            capturedPromote = linkID;
+            return { ...mockItem, storage_mode: "local", blob_id: "blb_promoted_1", byte_size: 4096 };
+          },
+        } as never,
+      },
+    );
+    expect(capturedAttach).toEqual({
+      entity_type: "entry",
+      entity_id: "led_real_1",
+      role: "invoice",
+      url: "https://open.feishu.cn/drive/inv.pdf",
+      mode: "link",
+      provider: "feishu",
+      caption: "飞书发票",
+      sort_order: undefined,
+      orig_filename: undefined,
+    });
+    expect(isRemoteLinkAttachment(attachedReal)).toBe(true);
+    expect(getAttachmentRemoteProvider(attachedReal)).toBe("feishu");
+    expect(getAttachmentSourceURL(attachedReal)).toBe("https://open.feishu.cn/drive/inv.pdf");
+
+    const promotedReal = await promoteRemoteEntityEvidence("att_real_remote_1", "real", {
+      attachments: {
+        promoteRemoteAttachment: async (linkID: string) => {
+          capturedPromote = linkID;
+          return { ...mockItem, storage_mode: "local", blob_id: "blb_promoted_1", byte_size: 4096 };
+        },
+      } as never,
+    });
+    expect(capturedPromote === "att_real_remote_1").toBe(true);
+    expect(isRemoteLinkAttachment(promotedReal)).toBe(false);
+
+    // 2) Real mode fallback to mygo-runtime call() when method not yet on generated Attachments
+    const rpcCalls: Array<{ method: string; args: unknown[] }> = [];
+    await attachRemoteEntityEvidence(
+      {
+        entity_type: "entry",
+        entity_id: "led_real_2",
+        role: "receipt",
+        url: "https://bucket.s3.amazonaws.com/receipt.png",
+        mode: "archive",
+      },
+      "real",
+      {
+        attachments: {} as never,
+        callRpc: async <T,>(method: string, args: unknown[]): Promise<T> => {
+          rpcCalls.push({ method, args });
+          return { ...mockItem, storage_mode: "local", remote_provider: "s3" } as T;
+        },
+      },
+    );
+    expect(rpcCalls[0]?.method).toBe("Attachments.AttachRemoteURL");
+
+    // 3) Demo mode lifecycle: link -> promote -> readable local dataURL
+    resetDemoEvidenceStore();
+    const demoLink = await attachRemoteEntityEvidence(
+      {
+        entity_type: "entry",
+        entity_id: "led_demo_remote",
+        role: "receipt",
+        url: "https://bills.oss-cn-hangzhou.aliyuncs.com/receipt.png",
+        mode: "link",
+        caption: "OSS 外链小票",
+      },
+      "demo",
+    );
+    expect(isRemoteLinkAttachment(demoLink)).toBe(true);
+    expect(demoLink.remote_provider).toBe("oss");
+    expect(demoLink.byte_size).toBe(0);
+
+    const demoPromoted = await promoteRemoteEntityEvidence(demoLink.link_id, "demo");
+    expect(isRemoteLinkAttachment(demoPromoted)).toBe(false);
+    expect(demoPromoted.exif_stripped).toBe(true);
+    expect(demoPromoted.byte_size > 0).toBe(true);
+
+    const data = await readEntityEvidenceDataURL(demoPromoted.link_id, true, "demo");
+    expect(data.data_url.startsWith("data:image/png;base64,")).toBe(true);
+  });
+
+  test("EvidencePasteDropzone & EvidenceGallery render dual-mode remote controls and safe external link actions", () => {
+    const localHtml = renderToStaticMarkup(
+      createElement(EvidencePasteDropzone, {
+        entityType: "entry",
+        entityID: "led_1",
+        dataset: "demo",
+      }),
+    );
+    expect(localHtml.includes("本地文件")).toBe(true);
+    expect(localHtml.includes("远程链接")).toBe(true);
+    expect(localHtml.includes("evidence-paste-dropzone-mode-local")).toBe(true);
+    expect(localHtml.includes("evidence-paste-dropzone-mode-remote")).toBe(true);
+
+    const remoteHtml = renderToStaticMarkup(
+      createElement(EvidencePasteDropzone, {
+        entityType: "entry",
+        entityID: "led_1",
+        dataset: "demo",
+        initialMode: "remote",
+      }),
+    );
+    expect(remoteHtml.includes("evidence-paste-dropzone-remote-url")).toBe(true);
+    expect(remoteHtml.includes("抓取并本地落盘（推荐，防失效）")).toBe(true);
+    expect(remoteHtml.includes("仅存远程外链引用")).toBe(true);
+    expect(remoteHtml.includes("evidence-paste-dropzone-remote-mode-archive")).toBe(true);
+    expect(remoteHtml.includes("evidence-paste-dropzone-remote-mode-link")).toBe(true);
+
+    const remoteItem: HybridAttachmentItem = {
+      link_id: "att_feishu_1",
+      blob_id: "",
+      entity_type: "entry",
+      entity_id: "led_1",
+      role: "receipt",
+      caption: "飞书报销单截图",
+      sort_order: 0,
+      created_at: "2026-12-07T10:00:00+08:00",
+      source_url: "https://open.feishu.cn/drive/file/demo-receipt.png",
+      storage_mode: "remote_link",
+      remote_provider: "feishu",
+      sha256: "",
+      mime_type: "image/png",
+      ext: "png",
+      byte_size: 0,
+      width: null,
+      height: null,
+      orig_filename: "demo-receipt.png",
+      exif_stripped: false,
+      has_thumb: false,
+    };
+    const unsafeItem: HybridAttachmentItem = {
+      ...remoteItem,
+      link_id: "att_xss_1",
+      source_url: "javascript:alert(1)",
+      remote_provider: "url",
+    };
+
+    const galleryHtml = renderToStaticMarkup(
+      createElement(EvidenceGallery, {
+        items: [remoteItem, unsafeItem],
+        dataset: "demo",
+      }),
+    );
+    expect(galleryHtml.includes('data-storage-mode="remote_link"')).toBe(true);
+    expect(galleryHtml.includes("飞书 · 外链")).toBe(true);
+    expect(galleryHtml.includes('rel="noopener noreferrer"')).toBe(true);
+    expect(galleryHtml.includes("转存本地档案")).toBe(true);
+    expect(galleryHtml.includes("evidence-promote-btn-att_feishu_1")).toBe(true);
+    expect(galleryHtml.includes("evidence-remote-open-att_feishu_1")).toBe(true);
+    // Unsafe javascript: URL must NOT render an anchor link
+    expect(galleryHtml.includes("evidence-remote-open-att_xss_1")).toBe(false);
+    expect(galleryHtml.includes("javascript:")).toBe(false);
   });
 });
