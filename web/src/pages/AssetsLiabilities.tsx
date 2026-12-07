@@ -25,7 +25,7 @@ import {
   type Liability,
   type NetWorthPoint,
 } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { useEntityAppearances } from "@/lib/appearance-service";
 import { deriveWallet } from "@/lib/derive/wallet";
 import { useAccounts } from "@/components/yunshu/account/account-service";
@@ -241,7 +241,7 @@ export default function AssetsLiabilitiesPage() {
       Accounts.listAccountBalances("").catch(() => null),
     ]);
     return { snap, balances };
-  }, [version, balanceTick]);
+  }, [version, balanceTick], { cacheKey: "balance.bundle" });
   const sheet = {
     data: sheetBundle.data?.snap,
     loading: sheetBundle.loading,
@@ -256,7 +256,7 @@ export default function AssetsLiabilitiesPage() {
   const accountAppearances = useEntityAppearances("account", version);
   const exposures = sheet.data?.currency_exposure;
   const snapshots = useGo(() => exposures?.some((row) => row.fx_snapshot_id)
-    ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures]);
+    ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures], { cacheKey: "balance.fx-snapshots" });
   const wallet = useMemo(() => deriveWallet(accounts.items, sheet.data?.assets ?? [], sheet.data?.liabilities ?? [],
     exposures, snapshots.data ?? []), [accounts.items, sheet.data, exposures, snapshots.data]);
   useEntityAppearances("asset", version);
@@ -343,6 +343,7 @@ export default function AssetsLiabilitiesPage() {
     });
 
   const handleWriteSuccess = (msg: string) => {
+    invalidateQueryCache();
     setFeedback(msg);
     setDrill(null);
     setBalanceTick((t) => t + 1);

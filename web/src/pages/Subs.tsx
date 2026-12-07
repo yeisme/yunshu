@@ -25,7 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { BalanceSheet, FX, Ledger, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { isPreview } from "@/lib/mygo-preview";
 import { readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, addMonths, money, mmdd, relDays, daysBetween } from "@/lib/format";
@@ -52,7 +52,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { Section } from "@/components/yunshu/Section";
-import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { KpiCell, KpiStrip } from "@/components/yunshu/KpiCard";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import {
@@ -527,7 +526,7 @@ function SubDetail({
 
 export default function SubsPage() {
   const { info, version, scopeKey } = useWorkspace();
-  const today = useGo(() => Ledger.today(), [version]);
+  const today = useGo(() => Ledger.today(), [version], { cacheKey: "ledger.today" });
   const cutoff = today.data?.meta.as_of ?? (today.error ? info?.as_of : undefined);
   const asOf = cutoff?.slice(0, 10) ?? "";
   const entries = useLedgerRead(cutoff ? JSON.stringify([scopeKey, cutoff]) : null, async signal => {
@@ -542,7 +541,7 @@ export default function SubsPage() {
   });
   const persisted = useSubscriptionSnapshots(info?.dataset, version);
   const accounts = useAccounts(info?.dataset, version);
-  const balance = useGo(() => BalanceSheet.snapshot(), [version]);
+  const balance = useGo(() => BalanceSheet.snapshot(), [version], { cacheKey: "balance.snapshot" });
   useEntityAppearances("account", version);
   useEntityAppearances("subscription", version);
   // 窄屏（< md）把生命周期清单从表格换成触屏列表；只渲染其中一套 DOM
@@ -626,7 +625,7 @@ export default function SubsPage() {
   const deck = useMemo(() => buildDeckTickets(ofKind, asOf, snapshotById), [ofKind, asOf, snapshotById]);
   const month = useMemo(() => buildMonthSplit(ofKind, asOf), [ofKind, asOf]);
   const needsFx = deck.tickets.some(t => t.account_id && t.currency !== "CNY" && t.amount_minor != null);
-  const fx = useGo(() => needsFx ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [version, needsFx]);
+  const fx = useGo(() => needsFx ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [version, needsFx], { cacheKey: "subs.fx" });
   const coverage = useMemo(() => {
     const rates = new Map<string, NonNullable<typeof fx.data>[number]>();
     const cutoff = Date.parse(asOf + "T23:59:59.999+08:00");
@@ -684,6 +683,7 @@ export default function SubsPage() {
   };
 
   const handleRefreshAll = () => {
+    invalidateQueryCache();
     entries.reload();
     today.reload();
     persisted.reload();
@@ -941,17 +941,6 @@ export default function SubsPage() {
 
   return (
     <div className="grid gap-4" data-testid="subs-page">
-      {/* 页顶操作条：新增订阅入口 + 审计口径说明 */}
-      <PageToolbar
-        lead="统一管理周期订阅与下次扣费提醒，暂停或退订后仍保留历史扣费记录。"
-        actions={
-          <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={() => openCreate()} data-testid="subs-create-btn">
-            <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-            新建订阅
-          </Button>
-        }
-      />
-
       {/* 常驻 aria-live 行内播报区 */}
       <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
         {liveMsg && (
@@ -1455,6 +1444,17 @@ export default function SubsPage() {
                   );
                 })}
               </div>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                className="max-md:h-10"
+                onClick={() => openCreate()}
+                data-testid="subs-create-btn"
+              >
+                <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                新建订阅
+              </Button>
             </div>
           </div>
 

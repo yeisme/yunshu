@@ -17,7 +17,7 @@ import {
   X,
 } from "lucide-react";
 import { Ledger, type EntryRow, type WriteResult } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { isPreview } from "@/lib/mygo-preview";
 import { useSessionImportedEntries } from "@/lib/import-preview";
@@ -78,7 +78,15 @@ import {
   type TrendViewMode,
 } from "@/components/yunshu/category";
 
-type CategoriesTab = "analytics" | "manage" | "rules";
+export type CategoriesTab = "analytics" | "manage" | "rules";
+
+export interface CategoriesPageProps {
+  /** 由 PlanningHub 顶栏单行导航统一控制当前分区，避免双重 Tab 栏。 */
+  controlledTab?: CategoriesTab;
+  onTabChange?: (next: CategoriesTab) => void;
+  embeddedInHub?: boolean;
+}
+
 const AUTO_ANALYTICS_ROW_LIMIT = 2000;
 const EMPTY_PAGE_ANCHORS: readonly PageAnchorItem[] = [];
 
@@ -99,16 +107,29 @@ interface FeedbackState {
  * - 完整分类生命周期管理（新建 / 编辑 / 排序 / 归档与恢复 / 合并迁移 + 审计轨迹）
  * - 未归类快速清理与商户规则闭环
  */
-export default function CategoriesPage() {
+export default function CategoriesPage({
+  controlledTab,
+  onTabChange,
+  embeddedInHub = false,
+}: CategoriesPageProps = {}) {
   const { info, version, scopeKey } = useWorkspace();
-  const [activeTab, setActiveTab] = useState<CategoriesTab>(() => {
+  const [internalTab, setInternalTab] = useState<CategoriesTab>(() => {
     const req = sessionStorage.getItem("yunshu.categoriesTab");
     if (req === "manage" || req === "rules" || req === "analytics") {
       return req;
     }
     return "analytics";
   });
-  useEffect(() => { sessionStorage.removeItem("yunshu.categoriesTab"); }, []);
+  const activeTab = controlledTab ?? internalTab;
+  const setActiveTab = (next: CategoriesTab) => {
+    setInternalTab(next);
+    onTabChange?.(next);
+  };
+  useEffect(() => {
+    if (!embeddedInHub) {
+      sessionStorage.removeItem("yunshu.categoriesTab");
+    }
+  }, [embeddedInHub]);
   const [rangeKey, setRangeKey] = useState<CategoryRangeKey>("6m");
   const [direction, setDirection] = useState<CategoryDirectionFilter>("expense");
   const [structureMode, setStructureMode] = useState<StructureViewMode>("bars");
@@ -189,7 +210,7 @@ export default function CategoriesPage() {
     rules: null,
   });
 
-  const todayRes = useGo(() => Ledger.today(), [version]);
+  const todayRes = useGo(() => Ledger.today(), [version], { cacheKey: "ledger.today" });
   const cutoff = todayRes.data?.meta.as_of;
   const asOf = cutoff?.slice(0, 10) ?? "2026-11-30";
   // Include the comparison period and the six-month trend even for the MTD tab.
@@ -266,6 +287,7 @@ export default function CategoriesPage() {
   };
 
   const reloadAll = () => {
+    invalidateQueryCache();
     period.reload();
     uncategorized.reload();
     rowsRes.reload();
@@ -363,9 +385,17 @@ export default function CategoriesPage() {
         {liveAnnouncement}
       </div>
 
-      {/* 1. 顶部三分区发丝线 Tab 栏 + 全局操作
-          窄屏：操作区折到 Tab 下一行，发丝线改由 Tablist 自己画（紧贴 Tab 下沿），不再落在操作区底部 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border max-md:border-b-0 max-md:gap-0">
+      {/* 1. 顶部分区发丝线 Tab 栏（嵌入 PlanningHub 时由顶栏单行导航接管，仅保留精简筛选操作条） */}
+      {(!embeddedInHub || activeTab !== "manage") && (
+      <div
+        className={cn(
+          "flex flex-wrap items-center gap-3",
+          embeddedInHub
+            ? "justify-end"
+            : "justify-between border-b border-border max-md:border-b-0 max-md:gap-0",
+        )}
+      >
+        {!embeddedInHub && (
         <div
           role="tablist"
           aria-label="分类工作台分区"
@@ -413,9 +443,15 @@ export default function CategoriesPage() {
             );
           })}
         </div>
+        )}
 
         {/* 窄屏：操作区独占一整行；第一行 = 方向切换 + 新建分类（靠右），第二行 = 时间区间分段控件铺满（order 只改视觉，DOM/键盘序仍是 方向 → 区间 → 新建） */}
-        <div className="flex flex-wrap items-center gap-2 pb-2 max-md:w-full max-md:pt-2.5 max-md:empty:hidden">
+        <div
+          className={cn(
+            "flex flex-wrap items-center gap-2 max-md:w-full max-md:empty:hidden",
+            embeddedInHub ? "pb-0" : "pb-2 max-md:pt-2.5",
+          )}
+        >
           {activeTab === "analytics" && (
             <>
               <ToggleGroup
@@ -481,6 +517,7 @@ export default function CategoriesPage() {
           )}
         </div>
       </div>
+      )}
 
       {/* 行内异步写反馈条 */}
       {feedback && (

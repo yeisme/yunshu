@@ -1,6 +1,20 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Profiles, Workspace, type WorkspaceInfo } from "@/mygo";
 import { logger } from "@/lib/logger";
+import {
+  buildQueryKey,
+  defaultQueryCache,
+  invalidateQueryCache,
+  syncQueryCacheVersion,
+  useVersionedQuery,
+} from "@/lib/query-cache";
+
+export {
+  defaultQueryCache,
+  invalidateQueryCache,
+  syncQueryCacheVersion,
+  useVersionedQuery,
+};
 
 export interface GoState<T> {
   data: T | null;
@@ -9,34 +23,137 @@ export interface GoState<T> {
   reload: () => void;
 }
 
+export interface UseGoOptions {
+  /** 显式 SWR 缓存命名空间（缺省时按调用签名与依赖自动推导，按 workspace scopeKey/version 自动失效）。 */
+  cacheKey?: string;
+  /** 为 false 时绕过内存 SWR 缓存，直接发 RPC。默认 true。 */
+  cache?: boolean;
+  /** 同版本 SWR 命中后是否在后台静默 revalidate，默认 true（保障 0.1ms 首帧渲染与跨页写后新鲜度）。 */
+  revalidateOnMount?: boolean;
+}
+
 type ReadState<T> = Omit<GoState<T>, "reload">;
+
+interface ScopedLoadOptions {
+  cacheKey?: string | null;
+  force?: boolean;
+  revalidate?: boolean;
+}
+
+const boundFnIds = new WeakMap<Function, number>();
+let nextBoundFnId = 1;
+
+function deriveCallSignature(call: () => Promise<unknown>): string {
+  // mygo-runtime bind() 返回的对象带有 .with 且是模块级单例，使用 WeakMap 避免共用函数体碰撞。
+  if (typeof (call as { with?: unknown }).with === "function") {
+    let id = boundFnIds.get(call);
+    if (id === undefined) {
+      id = nextBoundFnId++;
+      boundFnIds.set(call, id);
+    }
+    return `bound#${id}`;
+  }
+  return `fn:${Function.prototype.toString.call(call).replace(/\s+/g, " ").trim().slice(0, 240)}`;
+}
+
+function normalizeDepForKey(value: unknown, depth = 0): unknown {
+  if (depth > 3) return "[depth]";
+  if (value === null || value === undefined) return value;
+  const kind = typeof value;
+  if (kind === "string" || kind === "number" || kind === "boolean") return value;
+  if (Array.isArray(value)) {
+    return value.slice(0, 32).map((item) => normalizeDepForKey(item, depth + 1));
+  }
+  if (kind === "object") {
+    const out: Record<string, unknown> = {};
+    for (const key of Object.keys(value as Record<string, unknown>).slice(0, 32).sort()) {
+      out[key] = normalizeDepForKey((value as Record<string, unknown>)[key], depth + 1);
+    }
+    return out;
+  }
+  return `[${kind}]`;
+}
 
 // A mounted hook can outlive several workspaces. Mask its snapshot during render, before effect cleanup.
 export function createScopedRead<T>() {
   const empty: ReadState<T> = { data: null, error: null, loading: true };
   let state = empty;
   let owner: string | null = null;
+  let ownerCacheKey: string | null = null;
   let generation = 0;
+  let cachedSnapSig: string | null = null;
+  let cachedSnapData: T | undefined;
+  let cachedSnap: ReadState<T> | null = null;
   const listeners = new Set<() => void>();
   function publish(next: ReadState<T>) {
     state = next;
     for (const listener of listeners) listener();
   }
   return {
-    snapshot: (scope: string | null) => owner === scope ? state : empty,
+    snapshot: (scope: string | null, cacheKey?: string | null): ReadState<T> => {
+      if (scope !== null && cacheKey && (owner !== scope || ownerCacheKey !== cacheKey)) {
+        const peek = defaultQueryCache.peekSnapshot<T>(cacheKey, scope);
+        if (peek.isFresh && peek.data !== undefined) {
+          const sig = `${scope}\u0000${cacheKey}`;
+          if (cachedSnap && cachedSnapSig === sig && Object.is(cachedSnapData, peek.data)) {
+            return cachedSnap;
+          }
+          cachedSnapSig = sig;
+          cachedSnapData = peek.data;
+          cachedSnap = { data: peek.data, error: null, loading: false };
+          return cachedSnap;
+        }
+      }
+      return owner === scope ? state : empty;
+    },
     subscribe(listener: () => void) {
       listeners.add(listener);
       return () => { listeners.delete(listener); };
     },
     cancel() { generation++; },
-    async load(scope: string, call: () => Promise<T>) {
+    async load(scope: string, call: () => Promise<T>, options?: ScopedLoadOptions) {
+      const cacheKey = options?.cacheKey ?? null;
+      const force = Boolean(options?.force);
+      const revalidate = options?.revalidate ?? true;
+
       if (owner !== scope) state = empty;
       owner = scope;
+      ownerCacheKey = cacheKey;
       const request = ++generation;
+
+      if (cacheKey && scope !== "standalone") {
+        defaultQueryCache.syncVersion(scope);
+      }
+
+      if (cacheKey && !force && defaultQueryCache.has(cacheKey, scope)) {
+        const cached = defaultQueryCache.get<T>(cacheKey, scope);
+        if (cached !== undefined) {
+          publish({ data: cached, error: null, loading: false });
+          if (!revalidate) return;
+          const started = performance.now();
+          try {
+            const fresh = await defaultQueryCache.fetch(cacheKey, scope, call, { force: true });
+            if (request !== generation) return;
+            const duration = Math.round(performance.now() - started);
+            if (duration > 500) logger.warn("rpc", "slow_rpc", "Go 数据读取耗时 " + duration + " ms", { duration_ms: duration });
+            publish({ data: fresh, error: null, loading: false });
+          } catch (reason) {
+            if (request !== generation) return;
+            const error = reason instanceof Error ? reason : new Error(String(reason));
+            logger.error("rpc", "rpc_failed", error.message || "Go 接口调用失败", {
+              duration_ms: Math.round(performance.now() - started), error_code: error.name || "RPC_ERROR",
+            });
+          }
+          return;
+        }
+      }
+
       const started = performance.now();
       publish({ ...state, loading: true, error: null });
       try {
-        const data = await call();
+        const data = cacheKey
+          ? await defaultQueryCache.fetch(cacheKey, scope, call, { force })
+          : await call();
         if (request !== generation) return;
         const duration = Math.round(performance.now() - started);
         if (duration > 500) logger.warn("rpc", "slow_rpc", "Go 数据读取耗时 " + duration + " ms", { duration_ms: duration });
@@ -53,20 +170,43 @@ export function createScopedRead<T>() {
   };
 }
 
-export function useGo<T>(call: () => Promise<T>, deps: unknown[]): GoState<T> {
+export function useGo<T>(call: () => Promise<T>, deps: unknown[], options?: UseGoOptions): GoState<T> {
   const workspace = useContext(WorkspaceContext);
   const scope = workspace ? workspace.scopeKey : "standalone";
+  const cacheEnabled = options?.cache !== false && (workspace !== null || Boolean(options?.cacheKey));
+  const cacheNamespace = options?.cacheKey ?? (cacheEnabled ? deriveCallSignature(call) : null);
+  const resolvedCacheKey = cacheEnabled && cacheNamespace
+    ? buildQueryKey(cacheNamespace, normalizeDepForKey(deps))
+    : null;
+  const revalidateOnMount = options?.revalidateOnMount ?? true;
+
   const [read] = useState(createScopedRead<T>);
-  const snapshot = useCallback(() => read.snapshot(scope), [read, scope]);
+  const snapshot = useCallback(() => read.snapshot(scope, resolvedCacheKey), [read, scope, resolvedCacheKey]);
   const state = useSyncExternalStore(read.subscribe, snapshot, snapshot);
   const [tick, setTick] = useState(0);
+  const handledTickRef = useRef(0);
+  const cacheKeyRef = useRef<string | null>(resolvedCacheKey);
+  cacheKeyRef.current = resolvedCacheKey;
+
   useEffect(() => {
     if (scope === null) return;
-    void read.load(scope, call);
+    const force = tick !== handledTickRef.current;
+    handledTickRef.current = tick;
+    void read.load(scope, call, {
+      cacheKey: resolvedCacheKey,
+      force,
+      revalidate: revalidateOnMount,
+    });
     return read.cancel;
     // The caller supplies the dependencies of its RPC.
-  }, [read, scope, ...deps, tick]);
-  const reload = useCallback(() => setTick(t => t + 1), []);
+  }, [read, scope, resolvedCacheKey, revalidateOnMount, ...deps, tick]);
+
+  const reload = useCallback(() => {
+    if (cacheKeyRef.current) {
+      invalidateQueryCache(cacheKeyRef.current);
+    }
+    setTick(t => t + 1);
+  }, []);
   return { ...state, reload };
 }
 
@@ -93,6 +233,7 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
   const queue = useRef(Promise.resolve());
   const update = useCallback((dataset?: string) => {
     const visit = ++generation.current;
+    invalidateQueryCache();
     setState(last => ({ ...last, info: null, scopeKey: null, profileId: null }));
     // Serialize native mutations as well as publication. An older SetDataset must
     // never finish on the native side after a newer selection was published.
@@ -102,8 +243,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
         const [info, profiles] = await Promise.all([read, Profiles.listProfiles().catch(() => null)]);
         // Older bridges can lack the profiles binding. Each visit still gets an isolated read generation.
         const profileId = profiles?.active_profile_id ?? null;
-        if (visit === generation.current) setState({ info, profileId, version: visit,
-          scopeKey: workspaceScopeKey(profileId ?? "", info.dataset, visit) });
+        if (visit === generation.current) {
+          const nextScopeKey = workspaceScopeKey(profileId ?? "", info.dataset, visit);
+          syncQueryCacheVersion(nextScopeKey);
+          setState({ info, profileId, version: visit, scopeKey: nextScopeKey });
+        }
       };
       if (!dataset) return publish(Workspace.info());
       try {
@@ -116,6 +260,11 @@ export function WorkspaceProvider({ children }: { children: ReactNode }) {
     queue.current = task.catch(() => {});
     return task;
   }, []);
+  useEffect(() => {
+    if (state.scopeKey) {
+      syncQueryCacheVersion(state.scopeKey);
+    }
+  }, [state.scopeKey, state.version]);
   useEffect(() => {
     void update(new URLSearchParams(location.search).get("dataset") || undefined).catch(() => {});
     return () => { generation.current++; };
