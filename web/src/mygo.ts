@@ -4,33 +4,6 @@ import { bind } from "mygo-runtime";
 
 // ---- Types ----
 
-export interface AASplit {
-  people_count: number;
-  my_share_minor: number;
-  receivable_minor: number;
-}
-
-export interface AIConfigSaveRequest {
-  idempotency_key: string;
-  enabled: boolean;
-  provider: string;
-  base_url: string;
-  model: string;
-  api_key?: string;
-}
-
-export interface AIConfigView {
-  audit_id: string;
-  event_hash: string;
-  change_id: string;
-  idempotent_replay: boolean;
-  enabled: boolean;
-  provider: string;
-  base_url: string;
-  model: string;
-  has_api_key: boolean;
-}
-
 export interface AccountBalanceItem {
   opening_balance_minor?: number;
   opening_balance_date?: string;
@@ -186,6 +159,20 @@ export interface AgentAccessPolicy {
   updated_at?: string;
 }
 
+export interface AgentActivityItem {
+  action: string;
+  entity_type: string;
+  entity_id: string;
+  created_at: string;
+  summary: string;
+}
+
+export interface AgentDailyUsage {
+  date: string;
+  calls: number;
+  entries_written: number;
+}
+
 export interface AgentKeySummary {
   key_id: string;
   name: string;
@@ -206,75 +193,35 @@ export interface AgentKeySummary {
   revoked_at?: string;
 }
 
+export interface AgentKeyUsage {
+  key_id: string;
+  name: string;
+  channel: string;
+  status: string;
+  calls: number;
+  entries_written: number;
+  last_used_at?: string;
+}
+
+export interface AgentUsageStats {
+  active_keys: number;
+  paused_keys: number;
+  revoked_keys: number;
+  kill_switch: boolean;
+  require_mcp_key: boolean;
+  require_cli_key: boolean;
+  total_calls_7d: number;
+  entries_written_7d: number;
+  pending_review_count: number;
+  daily_series: AgentDailyUsage[];
+  by_key: AgentKeyUsage[];
+  recent_activity: AgentActivityItem[];
+}
+
 export interface AllocationBucket {
   asset_class: string;
   value_minor: number;
   ratio: number;
-}
-
-export interface AnnualCategoryRank {
-  category_id: string;
-  category_name: string;
-  expense_minor: number;
-  share_bp: number;
-  entry_count: number;
-}
-
-export interface AnnualMerchantRank {
-  merchant: string;
-  expense_minor: number;
-  entry_count: number;
-}
-
-export interface AnnualMonthPoint {
-  month: string;
-  income_minor: number;
-  expense_minor: number;
-  net_minor: number;
-  savings_rate_bp: number;
-}
-
-export interface AnnualReviewPNGExport {
-  year: number;
-  theme: string;
-  filename: string;
-  mime_type: string;
-  width: number;
-  height: number;
-  byte_size: number;
-  data_base64: string;
-  warnings: string[];
-}
-
-export interface AnnualReviewReport {
-  year: number;
-  as_of: string;
-  total_income_minor: number;
-  total_expense_minor: number;
-  reimbursed_minor: number;
-  net_expense_after_reimb_minor: number;
-  side_venture_tax_rate_bp: number;
-  estimated_side_tax_minor: number;
-  net_savings_minor: number;
-  savings_rate_bp: number;
-  active_months: number;
-  estimated_fx_count: number;
-  net_worth_minor: number;
-  achieved_goals: string[];
-  monthly_series: AnnualMonthPoint[];
-  top_categories: AnnualCategoryRank[];
-  top_merchants: AnnualMerchantRank[];
-  ventures: AnnualVentureSummary;
-  markdown: string;
-}
-
-export interface AnnualVentureSummary {
-  venture_count: number;
-  total_revenue_minor: number;
-  total_cost_minor: number;
-  total_net_minor: number;
-  top_venture_name: string;
-  top_venture_revenue_minor: number;
 }
 
 export interface AppEntryRow {
@@ -389,6 +336,18 @@ export interface AssetWriteResult {
   idempotent_replay?: boolean;
 }
 
+export interface AttachRemoteURLRequest {
+  entity_type: string;
+  entity_id: string;
+  role: string;
+  url: string;
+  mode?: string;
+  provider?: string;
+  caption?: string;
+  sort_order?: number;
+  orig_filename?: string;
+}
+
 export interface AttachRequest {
   entity_type: string;
   entity_id: string;
@@ -426,6 +385,9 @@ export interface AttachmentItem {
   sort_order: number;
   created_at: string;
   removed_at?: string;
+  source_url?: string;
+  storage_mode: string;
+  remote_provider?: string;
   sha256: string;
   mime_type: string;
   ext: string;
@@ -616,6 +578,26 @@ export interface CacheIconURLResult {
   mime_type: string;
 }
 
+export interface CalendarDayRollup {
+  date: string;
+  expense_minor: number;
+  income_minor: number;
+  refund_minor: number;
+  count: number;
+  pending_count: number;
+}
+
+export interface CalendarMonthSummary {
+  month: string;
+  days: CalendarDayRollup[];
+  total_expense_minor: number;
+  total_income_minor: number;
+  total_refund_minor: number;
+  total_count: number;
+  total_pending_count: number;
+  as_of: string;
+}
+
 export interface CashflowBucket {
   kind: string;
   amount_minor: number | null;
@@ -666,6 +648,29 @@ export interface CashflowResult {
   days: CashflowDay[];
   events: CashflowEvent[];
   safe_to_spend: SafeToSpend;
+}
+
+export interface CategoryMonthlyFastItem {
+  category_id: string;
+  category_name: string;
+  kind: string;
+  expense_minor: number;
+  income_minor: number;
+  refund_minor: number;
+  confirmed_count: number;
+  pending_count: number;
+  share_bp: number;
+}
+
+export interface CategoryMonthlyFastSummary {
+  month: string;
+  items: CategoryMonthlyFastItem[];
+  total_expense_minor: number;
+  total_income_minor: number;
+  total_refund_minor: number;
+  total_count: number;
+  pending_count: number;
+  as_of: string;
 }
 
 export interface CategoryShare {
@@ -845,31 +850,6 @@ export interface ConfirmationTicket {
   status: string;
 }
 
-export interface ConflictFieldChoice {
-  field: string;
-  side: string;
-}
-
-export interface ConflictRecord {
-  conflict_id: string;
-  entity_type: string;
-  entity_id: string;
-  base_revision: number;
-  server_revision: number;
-  resolved_revision: number;
-  local_device_id: string;
-  remote_device_id: string;
-  winner_device_id: string;
-  conflicting_fields: FieldConflict[];
-  local_snapshot: unknown;
-  remote_snapshot: unknown;
-  merged_snapshot: unknown;
-  audit_id: string;
-  resolution: string;
-  status: string;
-  created_at: string;
-}
-
 export interface CoordinateAllocation {
   goal_id: string;
   priority: number;
@@ -1003,16 +983,6 @@ export interface CreateAgentKeyRequest {
   expires_at?: string;
 }
 
-export interface CreateVentureInput {
-  name: string;
-  kind: string;
-  started_on: string;
-  ended_on: string | null;
-  status: string;
-  revenue_target_minor: number | null;
-  notes: string | null;
-}
-
 export interface CurrencyExposureItem {
   currency: string;
   asset_count: number;
@@ -1081,18 +1051,6 @@ export interface DiagnosticsStatus {
   ring_count: number;
   platform: string;
   go_version: string;
-}
-
-export interface DiscoveredHub {
-  hub_url: string;
-  host_name: string;
-  ip: string;
-  port: number;
-  version: string;
-  fingerprint: string;
-  latency_ms: number;
-  network_kind: string;
-  source: string;
 }
 
 export interface EntityAppearance {
@@ -1501,20 +1459,6 @@ export interface EnvelopeMtdPayload {
   error: Error | null;
 }
 
-export interface EnvelopeReimbursementBasisResult {
-  request_id: string;
-  state: string;
-  data: ReimbursementBasisResult | null;
-  as_of: string;
-  timezone: string;
-  data_scope: string;
-  coverage: Coverage;
-  formula: string;
-  refs: string[];
-  warnings: string[];
-  error: Error | null;
-}
-
 export interface EnvelopeReviewPayload {
   request_id: string;
   state: string;
@@ -1698,6 +1642,30 @@ export interface FXSnapshotWriteResult {
   snapshot: FXRateSnapshot;
 }
 
+export interface FastSearchRequest {
+  query?: string;
+  status?: string;
+  direction?: string;
+  month?: string;
+  from?: string;
+  to?: string;
+  account_id?: string;
+  category_id?: string;
+  min_minor?: number;
+  max_minor?: number;
+  has_evidence?: boolean;
+  limit?: number;
+  offset?: number;
+}
+
+export interface FastSearchResult {
+  rows: AppEntryRow[];
+  total_count: number;
+  has_more: boolean;
+  used_fts: boolean;
+  as_of: string;
+}
+
 export interface Feasibility {
   tier: string;
   label: string;
@@ -1708,16 +1676,6 @@ export interface Feasibility {
   avg_ratio: number | null;
   required_return_capacity: number | null;
   bucket: string;
-}
-
-export interface FieldConflict {
-  field: string;
-  base_value: unknown;
-  local_value: unknown;
-  remote_value: unknown;
-  winner: string;
-  winning_value: unknown;
-  losing_value: unknown;
 }
 
 export interface Goal {
@@ -1854,51 +1812,6 @@ export interface HealthPoint {
   label: string;
   d: string;
   metrics: HealthMetrics;
-}
-
-export interface HubDevice {
-  device_id: string;
-  device_name: string;
-  platform: string;
-  status: string;
-  created_at: string;
-  last_seen_at?: string;
-  revoked_at?: string;
-  current: boolean;
-}
-
-export interface HubHealthProbe {
-  reachable: boolean;
-  hub_url: string;
-  version?: string;
-  latency_ms: number;
-  error?: string;
-}
-
-export interface HubSession {
-  session_id: string;
-  device_id: string;
-  device_name?: string;
-  status: string;
-  created_at: string;
-  expires_at: string;
-  revoked_at?: string;
-  current: boolean;
-}
-
-export interface HubStatus {
-  running: boolean;
-  listen_addr: string;
-  bound_addr: string;
-  hub_db_path: string;
-  auto_start: boolean;
-  reachable_urls: string[];
-  device_count: number;
-  user_count: number;
-  push_count: number;
-  pull_count: number;
-  started_at: string;
-  last_error?: string;
 }
 
 export interface ImportDraft {
@@ -2281,16 +2194,6 @@ export interface LiabilityWriteResult {
   idempotent_replay?: boolean;
 }
 
-export interface LinkSubjectInput {
-  venture_id: string;
-  subject_kind: string;
-  subject_id: string;
-  role: string;
-  share_bp: number;
-  attribution: string;
-  note: string | null;
-}
-
 export interface ListAccountsPayload {
   items: AccountSnapshot[];
   total: number;
@@ -2330,19 +2233,6 @@ export interface ListPlanningTasksQuery {
   include_archived?: boolean;
 }
 
-export interface ListReimbursementClaimsPayload {
-  items: ReimbursementClaimSnapshot[];
-  total: number;
-  in_transit_receivable_minor: number;
-  currency: string;
-}
-
-export interface ListReimbursementClaimsQuery {
-  status?: string;
-  currency?: string;
-  limit?: number;
-}
-
 export interface ListSubscriptionsPayload {
   items: SubscriptionSnapshot[];
   total: number;
@@ -2351,17 +2241,6 @@ export interface ListSubscriptionsPayload {
 export interface ListSubscriptionsQuery {
   lifecycle_status?: string;
   account_id?: string;
-  limit?: number;
-}
-
-export interface ListVenturesPayload {
-  items: VentureSnapshot[];
-  total: number;
-}
-
-export interface ListVenturesQuery {
-  status?: string;
-  kind?: string;
   limit?: number;
 }
 
@@ -2468,11 +2347,6 @@ export interface MtdPayload {
   entry_count: number;
 }
 
-export interface NLPParseRequest {
-  text: string;
-  use_ai?: boolean;
-}
-
 export interface NetWorthChange {
   delta_minor: number;
   savings_minor: number;
@@ -2494,49 +2368,9 @@ export interface NetWorthPoint {
   checkin_ids?: string[];
 }
 
-export interface OverrideConflictResult {
-  conflict_id: string;
-  entity_type: string;
-  entity_id: string;
-  resolved_revision: number;
-  status: string;
-  audit_id: string;
-  conflict: ConflictRecord;
-}
-
 export interface Pace {
   v_minor: number;
   source: string;
-}
-
-export interface PairingCodeSession {
-  code: string;
-  formatted: string;
-  hub_url: string;
-  fingerprint: string;
-  created_at: string;
-  expires_at: string;
-  used: boolean;
-}
-
-export interface PairingInfo {
-  running: boolean;
-  uri: string;
-  payload: PairingPayload;
-}
-
-export interface PairingPayload {
-  v: number;
-  hub_url: string;
-  hub_name?: string;
-  fingerprint?: string;
-  issued_at?: string;
-}
-
-export interface PairingQRCode {
-  uri: string;
-  size: number;
-  modules: boolean[][];
 }
 
 export interface PendingConfirmationItem {
@@ -2565,17 +2399,6 @@ export interface PendingItem {
   currency: string;
   direction?: string;
   pending_reason: string;
-}
-
-export interface PendingPairingRequest {
-  request_id: string;
-  code: string;
-  device_name: string;
-  client_ip: string;
-  fingerprint: string;
-  state: string;
-  created_at: string;
-  expires_at: string;
 }
 
 export interface PendingQueue {
@@ -2774,16 +2597,6 @@ export interface ProxyTestResult {
 
 export type ProxyType = string;
 
-export interface PushPullResult {
-  pushed_count: number;
-  pulled_count: number;
-  conflict_count: number;
-  server_seq: number;
-  cursor_seq: number;
-  synced_at: string;
-  conflicts: ConflictRecord[];
-}
-
 /** QuickCaptureDraft is a deterministic, date-only draft awaiting confirmation. */
 export interface QuickCaptureDraft {
   input: string;
@@ -2842,16 +2655,6 @@ export interface QuoteSnapshotRow {
   recorded_at: string;
 }
 
-export interface RealtimeStatus {
-  running: boolean;
-  connected: boolean;
-  last_event_at?: string;
-  last_cursor: number;
-  last_error?: string;
-  reconnect_attempts: number;
-  auto_push_enabled: boolean;
-}
-
 /** ReceiptOCRFieldConfidence reports per-field extraction confidence in [0, 1]. */
 export interface ReceiptOCRFieldConfidence {
   total_confidence: number;
@@ -2881,158 +2684,6 @@ export interface ReceiptOCRResult {
   warnings: string[];
 }
 
-export interface ReimbursementBasisQuery {
-  period?: string;
-  basis?: string;
-  currency?: string;
-}
-
-export interface ReimbursementBasisResult {
-  period: string;
-  basis: string;
-  currency: string;
-  gross_spend_minor: number | null;
-  reimbursable_minor: number | null;
-  net_personal_spend_minor: number | null;
-  gross_income_minor: number | null;
-  settled_income_excluded_minor: number | null;
-  net_personal_income_minor: number | null;
-  in_transit_receivable_minor: number | null;
-  active_claim_count: number;
-  settled_claim_count: number;
-  refluxed_claim_count: number;
-  confirmed_expense_count: number;
-}
-
-export interface ReimbursementClaimCreateRequest {
-  idempotency_key: string;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  title: string;
-  counterparty?: string;
-  currency?: string;
-}
-
-export interface ReimbursementClaimItemSnapshot {
-  claim_id: string;
-  entry_id: string;
-  claimed_minor: number;
-  fx_snapshot_id?: string;
-  added_at: string;
-  audit_id: string;
-  removed_at?: string;
-  removed_audit_id?: string;
-  entry_currency?: string;
-  entry_merchant?: string;
-  entry_business_date?: string;
-}
-
-export interface ReimbursementClaimSnapshot {
-  claim_id: string;
-  title: string;
-  counterparty?: string;
-  currency: string;
-  status: string;
-  submitted_on?: string;
-  revision: number;
-  created_at: string;
-  updated_at: string;
-  claimed_minor: number;
-  settled_minor: number;
-  remaining_minor: number;
-  items: ReimbursementClaimItemSnapshot[];
-  settlements: ReimbursementSettlementSnapshot[];
-}
-
-export interface ReimbursementItemAddRequest {
-  idempotency_key: string;
-  expected_revision: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  entry_id: string;
-  claimed_minor: number;
-  fx_snapshot_id?: string;
-}
-
-export interface ReimbursementItemRemoveRequest {
-  idempotency_key: string;
-  expected_revision: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  entry_id: string;
-  added_at?: string;
-}
-
-export interface ReimbursementSettlementRequest {
-  idempotency_key: string;
-  expected_revision: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  entry_id: string;
-  settled_minor: number;
-  settled_on?: string;
-  fx_snapshot_id?: string;
-}
-
-export interface ReimbursementSettlementSnapshot {
-  settlement_id: string;
-  claim_id: string;
-  entry_id: string;
-  settled_minor: number;
-  fx_snapshot_id?: string;
-  settled_on: string;
-  audit_id: string;
-  created_at: string;
-  entry_direction?: string;
-  entry_currency?: string;
-}
-
-export interface ReimbursementTransitionRequest {
-  idempotency_key: string;
-  expected_revision: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  target_status: string;
-  submitted_on?: string;
-}
-
-export interface ReimbursementWriteResult {
-  claim_id: string;
-  settlement_id?: string;
-  status: string;
-  revision: number;
-  audit_id: string;
-  before_hash?: string;
-  after_hash: string;
-  prev_event_hash?: string;
-  event_hash: string;
-  change_id: string;
-  change_seq: number;
-  occurred_at: string;
-  idempotent_replay: boolean;
-  claim: ReimbursementClaimSnapshot;
-}
-
 export interface RelayRequest {
   method: string;
   url: string;
@@ -3047,41 +2698,10 @@ export interface RelayResponse {
   body: string;
 }
 
-export interface RenderChartExport {
-  view: string;
-  period: string;
-  theme: string;
-  format: string;
-  filename: string;
-  mime_type: string;
-  width: number;
-  height: number;
-  byte_size: number;
-  data_base64: string;
-  warnings: string[];
-}
-
-export type RenderView = string;
-
 export interface RequiredMonthly {
   n: number;
   pmt_minor: number;
   pmt_r2_minor: number;
-}
-
-export interface Result {
-  direction: string;
-  amount_minor: number | null;
-  currency: string;
-  business_date: string;
-  merchant_name: string | null;
-  account_id: string | null;
-  category_id: string | null;
-  tag_names: string[];
-  aa_split?: AASplit;
-  confidence: number;
-  tokens_matched: string[];
-  engine: string;
 }
 
 export interface ReviewPayload {
@@ -3135,21 +2755,6 @@ export interface SaveProxyProfileRequest {
   password?: string;
   clear_password?: boolean;
   set_active?: boolean;
-}
-
-export interface ScanLANRequest {
-  subnets?: string[];
-  ports?: number[];
-  timeout_ms?: number;
-}
-
-export interface ScanLANResult {
-  scanned_hosts: number;
-  scanned_ports: number[];
-  subnets: string[];
-  duration_ms: number;
-  hubs: DiscoveredHub[];
-  rejected_cidrs?: string[];
 }
 
 export interface SetAgentKeyEnabledRequest {
@@ -3211,24 +2816,6 @@ export interface SourceCoverage {
   sources: Source[];
 }
 
-export interface Status {
-  configured: boolean;
-  authenticated: boolean;
-  e2e_unlocked: boolean;
-  server_url: string;
-  user_id: string;
-  email: string;
-  device_id: string;
-  device_name: string;
-  cursor_seq: number;
-  server_seq: number;
-  pending_changes: number;
-  conflict_count: number;
-  last_synced_at: string | null;
-  token_custody: string;
-  last_error?: string;
-}
-
 /** StoreArchiveListItem describes one .ysarchive.zip bundle in the managed archive directory. */
 export interface StoreArchiveListItem {
   archive_file: string;
@@ -3280,6 +2867,31 @@ export interface StoreArchiveVerifyResult {
   attachment_count: number;
   row_counts: Record<string, number>;
   checked_at: string;
+}
+
+export interface StoreAttachmentItem {
+  link_id: string;
+  blob_id: string;
+  entity_type: string;
+  entity_id: string;
+  role: string;
+  caption: string;
+  sort_order: number;
+  created_at: string;
+  removed_at?: string;
+  source_url?: string;
+  storage_mode: string;
+  remote_provider?: string;
+  sha256: string;
+  mime_type: string;
+  ext: string;
+  byte_size: number;
+  width: number | null;
+  height: number | null;
+  orig_filename: string;
+  exif_stripped: boolean;
+  has_thumb: boolean;
+  audit_id?: string;
 }
 
 /** StoreBackupRecord describes a persisted SQLite backup snapshot and its manifest. */
@@ -3353,6 +2965,36 @@ export interface SubscriptionChargeLink {
   booked_amount_minor: number;
   currency: string;
   booked_at: string;
+}
+
+export interface SubscriptionForecastItem {
+  subscription_id: string;
+  merchant_name: string;
+  plan_name: string | null;
+  price_minor: number | null;
+  currency: string;
+  billing_period: string;
+  next_renewal_at: string | null;
+  lifecycle_status: string;
+  days_until_renewal: number | null;
+  monthly_equivalent_minor: number | null;
+}
+
+export interface SubscriptionForecastSummary {
+  as_of: string;
+  active_count: number;
+  trial_count: number;
+  pending_end_count: number;
+  unknown_price_count: number;
+  monthly_equivalent_minor: number;
+  annual_equivalent_minor: number;
+  due_in_7d_minor: number;
+  due_in_7d_count: number;
+  due_in_30d_minor: number;
+  due_in_30d_count: number;
+  due_in_90d_minor: number;
+  due_in_90d_count: number;
+  upcoming: SubscriptionForecastItem[];
 }
 
 export interface SubscriptionSnapshot {
@@ -3578,17 +3220,6 @@ export interface UpdateProxySettingsRequest {
   proxy_for_lan_hub: boolean;
 }
 
-export interface UpdateVentureInput {
-  venture_id: string;
-  name: string;
-  kind: string;
-  started_on: string;
-  ended_on: string | null;
-  status: string;
-  revenue_target_minor: number | null;
-  notes: string | null;
-}
-
 export interface ValuationCheckinRequest {
   asset_id: string;
   market_value_minor: number;
@@ -3634,275 +3265,6 @@ export interface VaultStatus {
   index_valid: boolean;
   tamper_error?: string;
   read_only: boolean;
-}
-
-export interface VentureLifetimeSummary {
-  venture_id: string;
-  name: string;
-  kind: string;
-  status: string;
-  started_on: string;
-  total_revenue_minor: number;
-  total_cost_minor: number;
-  total_net_minor: number;
-  current_month_revenue_minor: number;
-  prev_month_revenue_minor: number;
-  avg_monthly_revenue_minor: number;
-  best_month: string;
-  best_month_revenue_minor: number;
-  share_bp: number;
-  margin_bp: number;
-  revenue_target_minor: number | null;
-  target_progress_bp: number;
-  paid_back: boolean;
-}
-
-export interface VentureLinkItem {
-  link_id: string;
-  subject_kind: string;
-  subject_id: string;
-  label: string;
-  role: string;
-  share_bp: number;
-  attribution: string;
-  source_amount_minor: number;
-  allocated_minor: number;
-  contribution: string;
-  disclosure: string;
-  note: string | null;
-}
-
-export interface VentureLinkRecord {
-  link_id: string;
-  venture_id: string;
-  subject_kind: string;
-  subject_id: string;
-  role: string;
-  share_bp: number;
-  attribution: string;
-  note: string | null;
-}
-
-export interface VentureLinkRequest {
-  idempotency_key: string;
-  expected_revision: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  subject_kind: string;
-  subject_id: string;
-  role: string;
-  share_bp: number | null;
-  attribution: string;
-  note?: string;
-}
-
-export interface VentureLinkSnapshot {
-  link_id: string;
-  venture_id: string;
-  subject_kind: string;
-  subject_id: string;
-  role: string;
-  share_bp: number;
-  attribution: string;
-  note: string | null;
-}
-
-export interface VentureLinkWriteResult {
-  venture_id: string;
-  link_id: string;
-  revision: number;
-  audit_id: string;
-  before_hash?: string;
-  after_hash: string;
-  prev_event_hash?: string;
-  event_hash: string;
-  change_id: string;
-  change_seq: number;
-  occurred_at: string;
-  idempotent_replay: boolean;
-  link: VentureLinkSnapshot | null;
-  venture: VentureSnapshot;
-}
-
-export interface VentureMonthSlice {
-  venture_id: string;
-  name: string;
-  kind: string;
-  revenue_minor: number;
-  cost_minor: number;
-  net_minor: number;
-  output_count: number;
-  unit_label: string;
-}
-
-export interface VentureMonthlyOutput {
-  venture_id: string;
-  month: string;
-  output_count: number;
-  unit_label: string;
-  note: string | null;
-  updated_at: string;
-}
-
-export interface VentureMonthlyPoint {
-  month: string;
-  revenue_minor: number;
-  cost_minor: number;
-  net_minor: number;
-  cumulative_net_minor: number;
-  output_count: number;
-  unit_label: string;
-  cost_per_output_minor: number | null;
-}
-
-export interface VenturePnL {
-  venture_id: string;
-  venture_name: string;
-  kind: string;
-  status: string;
-  from: string;
-  to: string;
-  currency: string;
-  revenue_minor: number;
-  cost_minor: number;
-  entry_cost_minor: number;
-  subscription_cost_minor: number;
-  asset_amort_minor: number;
-  net_minor: number;
-  payback_bp: number | null;
-  revenue_target_minor: number | null;
-  target_progress_bp: number | null;
-  output_count: number;
-  unit_cost_minor: number | null;
-  unit_revenue_minor: number | null;
-  estimated_fx_count: number;
-  links: VentureLinkItem[];
-  assumptions: string[];
-}
-
-export interface VenturePnLSummary {
-  from: string;
-  to: string;
-  currency: string;
-  total_revenue_minor: number;
-  total_cost_minor: number;
-  total_net_minor: number;
-  paid_back_count: number;
-  venture_count: number;
-  items: VenturePnL[];
-}
-
-export interface VenturePortfolioAnalytics {
-  anchor_month: string;
-  months: number;
-  grand_total_revenue_minor: number;
-  grand_total_cost_minor: number;
-  grand_total_net_minor: number;
-  current_month_revenue_minor: number;
-  prev_month_revenue_minor: number;
-  best_month: string;
-  best_month_revenue_minor: number;
-  estimated_fx_count: number;
-  monthly_series: VenturePortfolioMonth[];
-  venture_totals: VentureLifetimeSummary[];
-}
-
-export interface VenturePortfolioMonth {
-  month: string;
-  total_revenue_minor: number;
-  total_cost_minor: number;
-  total_net_minor: number;
-  cumulative_revenue_minor: number;
-  cumulative_net_minor: number;
-  by_venture: VentureMonthSlice[];
-}
-
-export interface VentureRecord {
-  venture_id: string;
-  name: string;
-  kind: string;
-  started_on: string;
-  ended_on: string | null;
-  status: string;
-  revenue_target_minor: number | null;
-  notes: string | null;
-  created_at: string;
-}
-
-export interface VentureSnapshot {
-  venture_id: string;
-  name: string;
-  kind: string;
-  started_on: string;
-  ended_on: string | null;
-  status: string;
-  revenue_target_minor: number | null;
-  notes: string | null;
-  created_at: string;
-  revision: number;
-  updated_at: string | null;
-}
-
-export interface VentureUnlinkRequest {
-  idempotency_key: string;
-  expected_revision: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-}
-
-export interface VentureWriteRequest {
-  idempotency_key: string;
-  expected_revision?: number;
-  actor_type?: string;
-  actor_id?: string;
-  entrypoint?: string;
-  trace_id?: string;
-  reason?: string;
-  evidence_refs?: string[];
-  name?: string;
-  kind?: string;
-  started_on?: string;
-  ended_on?: string;
-  status?: string;
-  revenue_target_minor?: number;
-  notes?: string;
-  clear_ended_on?: boolean;
-  clear_revenue_target?: boolean;
-  clear_notes?: boolean;
-}
-
-export interface VentureWriteResult {
-  venture_id: string;
-  status: string;
-  revision: number;
-  audit_id: string;
-  before_hash?: string;
-  after_hash: string;
-  prev_event_hash?: string;
-  event_hash: string;
-  change_id: string;
-  change_seq: number;
-  occurred_at: string;
-  idempotent_replay: boolean;
-  venture: VentureSnapshot;
-}
-
-export interface ViewSpec {
-  view: RenderView;
-  title: string;
-  subtitle: string;
-  description: string;
-  supports_period: boolean;
-  supports_months: boolean;
-  supports_account_filter: boolean;
 }
 
 export interface WealthBridge {
@@ -3980,65 +3342,13 @@ export interface WriteResult {
 
 // ---- Services ----
 
-/** Ventures exposes Venture P&L CRUD, subject linking, and P&L calculations to the frontend. */
-export const Ventures = {
-  /** ArchiveVenture marks a venture as ended and sets ended_on if unset. */
-  archiveVenture: bind<[string], VentureRecord>("Ventures.ArchiveVenture", (ventureID: string) => [ventureID]),
-  /** ArchiveVentureRecord transitions a venture to status="ended" atomically (never deleting the row). */
-  archiveVentureRecord: bind<[string, VentureWriteRequest], VentureWriteResult>("Ventures.ArchiveVentureRecord", (ventureID: string, req: VentureWriteRequest) => [ventureID, req]),
-  /** CreateVenture creates a new venture with a vn_ ID. */
-  createVenture: bind<[CreateVentureInput], VentureRecord>("Ventures.CreateVenture", (input: CreateVentureInput) => [input]),
-  /** CreateVentureRecord creates a new venture atomically with idempotency, audit, and changelog. */
-  createVentureRecord: bind<[VentureWriteRequest], VentureWriteResult>("Ventures.CreateVentureRecord", (req: VentureWriteRequest) => [req]),
-  /** GetVenture returns one venture snapshot with its current optimistic-locking revision. */
-  getVenture: bind<[string], VentureSnapshot>("Ventures.GetVenture", (ventureID: string) => [ventureID]),
-  /** LinkSubject links an entry, subscription, or asset to a venture with explicit share_bp (0..10000). */
-  linkSubject: bind<[string, string, string, string, number], VentureLinkRecord>("Ventures.LinkSubject", (ventureID: string, subjectKind: string, subjectID: string, role: string, shareBp: number) => [ventureID, subjectKind, subjectID, role, shareBp]),
-  /** LinkSubjectDetail links a subject to a venture with explicit attribution and note. */
-  linkSubjectDetail: bind<[LinkSubjectInput], VentureLinkRecord>("Ventures.LinkSubjectDetail", (input: LinkSubjectInput) => [input]),
-  /**
-   * LinkVentureSubject attaches/updates a subject link on a venture with explicit share_bp
-   * (cross-venture sum <= 10000 bp), optimistic locking, audit, and changelog.
-   */
-  linkVentureSubject: bind<[string, VentureLinkRequest], VentureLinkWriteResult>("Ventures.LinkVentureSubject", (ventureID: string, req: VentureLinkRequest) => [ventureID, req]),
-  /** ListMonthlyOutputs returns persisted monthly output records for one venture. */
-  listMonthlyOutputs: bind<[string], VentureMonthlyOutput[]>("Ventures.ListMonthlyOutputs", (ventureID: string) => [ventureID]),
-  /** ListVentureLinks lists all subject links for a venture. */
-  listVentureLinks: bind<[string], VentureLinkRecord[]>("Ventures.ListVentureLinks", (ventureID: string) => [ventureID]),
-  /** ListVentureSnapshots returns persisted ventures with their current optimistic-locking revisions. */
-  listVentureSnapshots: bind<[ListVenturesQuery], ListVenturesPayload>("Ventures.ListVentureSnapshots", (q: ListVenturesQuery) => [q]),
-  /** ListVentures returns all ventures. */
-  listVentures: bind<[], VentureRecord[]>("Ventures.ListVentures", () => []),
-  /** SetMonthlyOutput persists monthly output counts for one venture and calendar month. */
-  setMonthlyOutput: bind<[string, string, number, string, string], VentureMonthlyOutput>("Ventures.SetMonthlyOutput", (ventureID: string, month: string, outputCount: number, unitLabel: string, note: string) => [ventureID, month, outputCount, unitLabel, note]),
-  /** UnlinkSubject removes a subject link from a venture. */
-  unlinkSubject: bind<[string, string, string], void>("Ventures.UnlinkSubject", (ventureID: string, subjectKind: string, subjectID: string) => [ventureID, subjectKind, subjectID]),
-  /**
-   * UnlinkVentureSubject detaches a subject link from a venture atomically with optimistic
-   * locking, audit, and changelog.
-   */
-  unlinkVentureSubject: bind<[string, string, string, VentureUnlinkRequest], VentureLinkWriteResult>("Ventures.UnlinkVentureSubject", (ventureID: string, subjectKind: string, subjectID: string, req: VentureUnlinkRequest) => [ventureID, subjectKind, subjectID, req]),
-  /** UpdateVenture updates an existing venture. */
-  updateVenture: bind<[UpdateVentureInput], VentureRecord>("Ventures.UpdateVenture", (input: UpdateVentureInput) => [input]),
-  /** UpdateVentureRecord edits a non-ended venture with optimistic revision locking, audit, and changelog. */
-  updateVentureRecord: bind<[string, VentureWriteRequest], VentureWriteResult>("Ventures.UpdateVentureRecord", (ventureID: string, req: VentureWriteRequest) => [ventureID, req]),
-  /** VentureMonthlyPnL returns a trailing monthly P&L + cumulative net + persisted output series. */
-  ventureMonthlyPnL: bind<[string, number, string], VentureMonthlyPoint[]>("Ventures.VentureMonthlyPnL", (ventureID: string, months: number, anchorMonth: string) => [ventureID, months, anchorMonth]),
-  /** VenturePnLAll computes P&L across all ventures for inclusive dates [from, to]. */
-  venturePnLAll: bind<[string, string], VenturePnLSummary>("Ventures.VenturePnLAll", (from: string, to: string) => [from, to]),
-  /** VenturePnLOf computes P&L for one venture across inclusive dates [from, to]. */
-  venturePnLOf: bind<[string, string, string], VenturePnL>("Ventures.VenturePnLOf", (ventureID: string, from: string, to: string) => [ventureID, from, to]),
-  /** VenturePnLOfWithOutput computes P&L for one venture with a manually recorded output count. */
-  venturePnLOfWithOutput: bind<[string, string, string, number], VenturePnL>("Ventures.VenturePnLOfWithOutput", (ventureID: string, from: string, to: string, outputCount: number) => [ventureID, from, to, outputCount]),
-  /** VenturePortfolioAnalytics returns portfolio-wide multi-month and lifetime analytics across all ventures. */
-  venturePortfolioAnalytics: bind<[number, string], VenturePortfolioAnalytics>("Ventures.VenturePortfolioAnalytics", (months: number, anchorMonth: string) => [months, anchorMonth]),
-} as const;
-
 /**
  * Ledger preserves the legacy Meta and list payloads. Business rules live in
  * internal/ledger; this adapter does not compute totals.
  */
 export const Ledger = {
+  /** CalendarMonth returns one month's daily expense/income/refund totals and entry/pending counts. */
+  calendarMonth: bind<[string], CalendarMonthSummary>("Ledger.CalendarMonth", (month: string) => [month]),
   /**
    * CategoryBreakdown is aggregation §7 for the current month to date, with deltas against the
    * same span last month only when that span is comparable.
@@ -4088,6 +3398,8 @@ export const Ledger = {
    */
   recordEntrySettlement: bind<[string, EntrySettlementWriteRequest], EntrySettlementWriteResult>("Ledger.RecordEntrySettlement", (entryID: string, req: EntrySettlementWriteRequest) => [entryID, req]),
   saveEntrySplits: bind<[string, EntrySplitsSaveRequest], EntrySplitsSaveResult>("Ledger.SaveEntrySplits", (entryID: string, req: EntrySplitsSaveRequest) => [entryID, req]),
+  /** SearchFast runs O(log N) FTS5 + SQL filtered ledger search returning top K rows + exact count. */
+  searchFast: bind<[FastSearchRequest], FastSearchResult>("Ledger.SearchFast", (req: FastSearchRequest) => [req]),
   /** Today is GET /ui/today (ui-contract §2): one call for everything the today page shows. */
   today: bind<[], TodayScreen>("Ledger.Today", () => []),
   /**
@@ -4102,6 +3414,12 @@ export const Ledger = {
   voidEntry: bind<[string, WriteRequest], WriteResult>("Ledger.VoidEntry", (entryID: string, req: WriteRequest) => [entryID, req]),
   /** WeeklyExpense is aggregation §5 for every Monday-based week touching the current month. */
   weeklyExpense: bind<[], WeekPoint[]>("Ledger.WeeklyExpense", () => []),
+} as const;
+
+/** Categories exposes fast SQL category summary projections. */
+export const Categories = {
+  /** MonthlySummaryFast aggregates one month's per-category expense/income totals via SQL GROUP BY. */
+  monthlySummaryFast: bind<[string], CategoryMonthlyFastSummary>("Categories.MonthlySummaryFast", (month: string) => [month]),
 } as const;
 
 /**
@@ -4120,6 +3438,8 @@ export const Subscriptions = {
    * and changelog in one SQLite transaction.
    */
   createSubscription: bind<[SubscriptionWriteRequest], SubscriptionWriteResult>("Subscriptions.CreateSubscription", (req: SubscriptionWriteRequest) => [req]),
+  /** ForecastFast computes active subscription monthly/annual run-rate and 7/30/90-day upcoming renewals. */
+  forecastFast: bind<[string], SubscriptionForecastSummary>("Subscriptions.ForecastFast", (asOf: string) => [asOf]),
   /** GetSubscription returns the current persisted snapshot of one subscription. */
   getSubscription: bind<[string], SubscriptionSnapshot>("Subscriptions.GetSubscription", (subscriptionID: string) => [subscriptionID]),
   listChargeLinks: bind<[string], SubscriptionChargeLink[]>("Subscriptions.ListChargeLinks", (subscriptionID: string) => [subscriptionID]),
@@ -4191,12 +3511,6 @@ export const Investments = {
   voidTrade: bind<[string, WriteRequest], InvestmentTradeResult>("Investments.VoidTrade", (tradeID: string, req: WriteRequest) => [tradeID, req]),
 } as const;
 
-export const QuickEntry = {
-  getAIConfig: bind<[], AIConfigView>("QuickEntry.GetAIConfig", () => []),
-  parseText: bind<[NLPParseRequest], Result>("QuickEntry.ParseText", (req: NLPParseRequest) => [req]),
-  saveAIConfig: bind<[AIConfigSaveRequest], AIConfigView>("QuickEntry.SaveAIConfig", (req: AIConfigSaveRequest) => [req]),
-} as const;
-
 export const Tags = {
   listTags: bind<[boolean], TagItem[]>("Tags.ListTags", (includeArchived: boolean) => [includeArchived]),
   setEntryTags: bind<[string, string[], string], TagBrief[]>("Tags.SetEntryTags", (entryID: string, tagIDs: string[], idempotencyKey: string) => [entryID, tagIDs, idempotencyKey]),
@@ -4226,26 +3540,6 @@ export const Rules = {
   updateRule: bind<[string, ClassificationRuleWriteRequest], ClassificationRuleWriteResult>("Rules.UpdateRule", (ruleID: string, req: ClassificationRuleWriteRequest) => [ruleID, req]),
 } as const;
 
-/** Reimbursements exposes audited reimbursement claim & settlement flows backed by internal/desktop. */
-export const Reimbursements = {
-  /** AddItem attaches an expense slice onto a draft claim. */
-  addItem: bind<[string, ReimbursementItemAddRequest], ReimbursementWriteResult>("Reimbursements.AddItem", (claimID: string, req: ReimbursementItemAddRequest) => [claimID, req]),
-  /** BasisSummary computes gross vs net_of_reimbursement spend and isolated in-transit receivables. */
-  basisSummary: bind<[ReimbursementBasisQuery], EnvelopeReimbursementBasisResult>("Reimbursements.BasisSummary", (q: ReimbursementBasisQuery) => [q]),
-  /** CreateClaim creates a draft reimbursement claim. */
-  createClaim: bind<[ReimbursementClaimCreateRequest], ReimbursementWriteResult>("Reimbursements.CreateClaim", (req: ReimbursementClaimCreateRequest) => [req]),
-  /** GetClaim returns one reimbursement claim snapshot. */
-  getClaim: bind<[string], ReimbursementClaimSnapshot>("Reimbursements.GetClaim", (claimID: string) => [claimID]),
-  /** ListClaims lists persisted claims (or demo claims in demo mode) with in-transit receivable total. */
-  listClaims: bind<[ListReimbursementClaimsQuery], ListReimbursementClaimsPayload>("Reimbursements.ListClaims", (q: ListReimbursementClaimsQuery) => [q]),
-  /** RecordSettlement records an immutable settlement link and updates claim status. */
-  recordSettlement: bind<[string, ReimbursementSettlementRequest], ReimbursementWriteResult>("Reimbursements.RecordSettlement", (claimID: string, req: ReimbursementSettlementRequest) => [claimID, req]),
-  /** RemoveItem tombstones an active item on a draft claim. */
-  removeItem: bind<[string, ReimbursementItemRemoveRequest], ReimbursementWriteResult>("Reimbursements.RemoveItem", (claimID: string, req: ReimbursementItemRemoveRequest) => [claimID, req]),
-  /** TransitionClaim moves a claim along its lifecycle (submit, reject, write off). */
-  transitionClaim: bind<[string, ReimbursementTransitionRequest], ReimbursementWriteResult>("Reimbursements.TransitionClaim", (claimID: string, req: ReimbursementTransitionRequest) => [claimID, req]),
-} as const;
-
 /** FX exposes immutable exchange-rate snapshots and explicit reporting-currency conversion. */
 export const FX = {
   /** ConvertCurrentMonth converts confirmed current-month expenses and refunds. */
@@ -4268,12 +3562,19 @@ export const FX = {
 export const Attachments = {
   /** Attach validates, sanitizes (stripping EXIF/GPS/XMP), deduplicates, and links an attachment to an entity. */
   attach: bind<[AttachRequest], AttachmentItem>("Attachments.Attach", (req: AttachRequest) => [req]),
+  /**
+   * AttachRemoteURL attaches remote URL evidence in either "archive" (SSRF-safe download into local vault)
+   * or "link" (lightweight remote reference) mode.
+   */
+  attachRemoteURL: bind<[AttachRemoteURLRequest], StoreAttachmentItem>("Attachments.AttachRemoteURL", (req: AttachRemoteURLRequest) => [req]),
   /** GetMemo returns the structured memo for (entityType, entityID), or null when none exists. */
   getMemo: bind<[string, string], EntityMemo | null>("Attachments.GetMemo", (entityType: string, entityID: string) => [entityType, entityID]),
   /** List returns active (non-removed) attachments for (entityType, entityID). */
   list: bind<[string, string], AttachmentItem[]>("Attachments.List", (entityType: string, entityID: string) => [entityType, entityID]),
   /** ListEntitySummaries returns grouped active attachment summaries keyed by entity_id for entityType. */
   listEntitySummaries: bind<[string], Record<string, EntityAttachmentSummary>>("Attachments.ListEntitySummaries", (entityType: string) => [entityType]),
+  /** PromoteRemoteAttachment downloads and archives an existing remote_link attachment into the local vault. */
+  promoteRemoteAttachment: bind<[string], StoreAttachmentItem>("Attachments.PromoteRemoteAttachment", (linkID: string) => [linkID]),
   /** ReadDataURL returns a data URL for an active attachment link (or its thumbnail when thumb=true). */
   readDataURL: bind<[string, boolean], AttachmentDataURL>("Attachments.ReadDataURL", (linkID: string, thumb: boolean) => [linkID, thumb]),
   /** Remove soft-removes an active attachment link (sets removed_at and appends an audit event). */
@@ -4300,6 +3601,11 @@ export const Appearance = {
 export const AgentAuth = {
   /** CreateKey issues a new fine-grained MCP/CLI key and returns the plaintext once. */
   createKey: bind<[CreateAgentKeyRequest], IssuedKeyResult>("AgentAuth.CreateKey", (req: CreateAgentKeyRequest) => [req]),
+  /**
+   * GetUsageStats aggregates agent key counts, policy flags, 7-day call & entry-write metrics,
+   * pending review count, daily series, per-key usage breakdown, and recent agent/CLI/MCP activity.
+   */
+  getUsageStats: bind<[number], AgentUsageStats>("AgentAuth.GetUsageStats", (days: number) => [days]),
   /** InitializeVault initializes the Argon2id + AES-256-GCM encrypted agent vault with an owner passphrase. */
   initializeVault: bind<[InitializeAgentVaultRequest], VaultStatus>("AgentAuth.InitializeVault", (req: InitializeAgentVaultRequest) => [req]),
   /** ListPendingConfirmations lists pending/expired MCP agent confirmation tokens for the desktop inbox. */
@@ -4341,14 +3647,6 @@ export const Budgets = {
   disableBudget: bind<[string], void>("Budgets.DisableBudget", (budgetID: string) => [budgetID]),
   listBudgets: bind<[], BudgetItem[]>("Budgets.ListBudgets", () => []),
   upsertBudget: bind<[BudgetUpsertRequest], BudgetItem>("Budgets.UpsertBudget", (req: BudgetUpsertRequest) => [req]),
-} as const;
-
-/** AnnualReview exposes annual financial review aggregation and Markdown export. */
-export const AnnualReview = {
-  build: bind<[number], AnnualReviewReport>("AnnualReview.Build", (year: number) => [year]),
-  exportPNG: bind<[number, string], AnnualReviewPNGExport>("AnnualReview.ExportPNG", (year: number, theme: string) => [year, theme]),
-  listViews: bind<[], ViewSpec[]>("AnnualReview.ListViews", () => []),
-  renderChart: bind<[string, string, string, string, boolean], RenderChartExport>("AnnualReview.RenderChart", (view: string, period: string, theme: string, format: string, redact: boolean) => [view, period, theme, format, redact]),
 } as const;
 
 /** Tasks exposes cross-module planning tasks and subtasks for timeline progress tracking. */
@@ -4499,103 +3797,16 @@ export const AgentWriteService = {
 } as const;
 
 /**
- * Sync exposes E2E-encrypted synchronization bindings to the webview frontend:
- * Sync.Status, Sync.PushPull, Sync.Conflicts, Sync.AcceptConflicts, and Sync.ReopenConflicts.
- */
-export const Sync = {
-  /**
-   * AcceptConflicts marks the specified recorded sync conflicts as "accepted" in SQLite
-   * and records an immutable audit event.
-   */
-  acceptConflicts: bind<[string[]], number>("Sync.AcceptConflicts", (ids: string[]) => [ids]),
-  /** Conflicts returns all recorded field-level LWW sync conflict records ordered newest-first. */
-  conflicts: bind<[], ConflictRecord[]>("Sync.Conflicts", () => []),
-  /** ListDevices returns all devices registered under the authenticated Sync Hub account. */
-  listDevices: bind<[], HubDevice[]>("Sync.ListDevices", () => []),
-  /** ListSessions returns active and revoked sessions registered under the authenticated Sync Hub account. */
-  listSessions: bind<[], HubSession[]>("Sync.ListSessions", () => []),
-  /**
-   * OverrideConflictFields applies explicit per-field user choices ("local" | "remote")
-   * on a recorded or accepted sync conflict and records an outgoing update + audit event.
-   */
-  overrideConflictFields: bind<[string, ConflictFieldChoice[]], OverrideConflictResult>("Sync.OverrideConflictFields", (conflictID: string, choices: ConflictFieldChoice[]) => [conflictID, choices]),
-  /**
-   * PushPull runs a complete bidirectional E2E-encrypted sync round-trip and returns
-   * pushed count, pulled count, and conflict count.
-   */
-  pushPull: bind<[], PushPullResult>("Sync.PushPull", () => []),
-  /** RealtimeStatus returns current SSE realtime sync connection status. */
-  realtimeStatus: bind<[], RealtimeStatus>("Sync.RealtimeStatus", () => []),
-  /**
-   * ReopenConflicts marks the specified accepted sync conflicts back to "recorded" in SQLite
-   * and records an immutable audit event.
-   */
-  reopenConflicts: bind<[string[]], number>("Sync.ReopenConflicts", (ids: string[]) => [ids]),
-  /** RevokeDevice revokes a registered device on the configured Sync Hub. */
-  revokeDevice: bind<[string], void>("Sync.RevokeDevice", (deviceID: string) => [deviceID]),
-  /** RevokeSession revokes an authenticated session on the configured Sync Hub. */
-  revokeSession: bind<[string], void>("Sync.RevokeSession", (sessionID: string) => [sessionID]),
-  /** StartRealtime starts SSE realtime sync watching and write-triggered push. */
-  startRealtime: bind<[], RealtimeStatus>("Sync.StartRealtime", () => []),
-  /**
-   * Status returns the local and (when authenticated) remote synchronization status,
-   * cursor sequence, pending changelog count, and conflict count.
-   */
-  status: bind<[], Status>("Sync.Status", () => []),
-  /** StopRealtime stops the SSE realtime sync watcher. */
-  stopRealtime: bind<[], RealtimeStatus>("Sync.StopRealtime", () => []),
-} as const;
-
-/** SyncHub exposes the built-in E2E-encrypted LAN Sync Hub host lifecycle controls. */
-export const SyncHub = {
-  /** ApprovePairing approves a pending peer device pairing request. */
-  approvePairing: bind<[string], PendingPairingRequest>("SyncHub.ApprovePairing", (requestID: string) => [requestID]),
-  /** CreatePairingCode generates a single-use 6-digit pairing code valid for 5 minutes. */
-  createPairingCode: bind<[], PairingCodeSession>("SyncHub.CreatePairingCode", () => []),
-  /** ListPendingPairings returns pending/processed device pairing requests awaiting host approval. */
-  listPendingPairings: bind<[], PendingPairingRequest[]>("SyncHub.ListPendingPairings", () => []),
-  /** PairingQR validates a yunshu-sync://v1 pairing URI and encodes it offline as a QR matrix. */
-  pairingQR: bind<[string], PairingQRCode>("SyncHub.PairingQR", (uri: string) => [uri]),
-  /** PairingURI returns the shareable LAN pairing URI for connecting peer devices to this Sync Hub. */
-  pairingURI: bind<[], PairingInfo>("SyncHub.PairingURI", () => []),
-  /** ParsePairingURI validates and decodes a yunshu-sync://v1 pairing URI pasted on a client device. */
-  parsePairingURI: bind<[string], PairingPayload>("SyncHub.ParsePairingURI", (raw: string) => [raw]),
-  /** RejectPairing rejects a pending peer device pairing request. */
-  rejectPairing: bind<[string], PendingPairingRequest>("SyncHub.RejectPairing", (requestID: string) => [requestID]),
-  /** ScanLAN scans allowlisted private/CGNAT /24 subnets and ports for online Yunshu Sync Hubs. */
-  scanLAN: bind<[ScanLANRequest], ScanLANResult>("SyncHub.ScanLAN", (req: ScanLANRequest) => [req]),
-  /** SetAutoStart persists whether the embedded LAN Sync Hub should automatically start on app launch. */
-  setAutoStart: bind<[boolean, string], HubStatus>("SyncHub.SetAutoStart", (enabled: boolean, addr: string) => [enabled, addr]),
-  /** Start starts the embedded E2E-encrypted LAN Sync Hub on addr (default 0.0.0.0:8787). */
-  start: bind<[string], HubStatus>("SyncHub.Start", (addr: string) => [addr]),
-  /** Status returns the current running state, reachable LAN/Tailscale URLs, and counters of the embedded Sync Hub. */
-  status: bind<[], HubStatus>("SyncHub.Status", () => []),
-  /** Stop gracefully stops the embedded LAN Sync Hub. */
-  stop: bind<[], HubStatus>("SyncHub.Stop", () => []),
-  /** SubmitPairingCode submits a 6-digit pairing code for host device approval. */
-  submitPairingCode: bind<[string, string, string], PendingPairingRequest>("SyncHub.SubmitPairingCode", (code: string, deviceName: string, clientIP: string) => [code, deviceName, clientIP]),
-  /** TestConnection probes a target Sync Hub URL's /healthz endpoint and reports reachability and latency. */
-  testConnection: bind<[string], HubHealthProbe>("SyncHub.TestConnection", (hubURL: string) => [hubURL]),
-} as const;
-
-/**
  * SyncProxy exposes native proxy profile management, LAN bypass rules, connectivity probing,
- * and allowlisted auth/sync-state relay requests over the configured proxy transport.
+ * and allowlisted HTTP relay requests over the configured proxy transport.
  */
 export const SyncProxy = {
-  /** Config returns the sanitized native proxy configuration without plaintext passwords. */
   config: bind<[], ProxyConfigView>("SyncProxy.Config", () => []),
-  /** DeleteProfile removes a saved proxy profile by ID and updates any active transport. */
   deleteProfile: bind<[string], ProxyConfigView>("SyncProxy.DeleteProfile", (id: string) => [id]),
-  /** PingAllProfiles concurrently probes all configured proxy profiles and returns per-profile latency and status. */
   pingAllProfiles: bind<[string], ProxyProfileProbeResult[]>("SyncProxy.PingAllProfiles", (targetURL: string) => [targetURL]),
-  /** RelayAuthRequest executes an allowlisted GET/POST auth or sync-state HTTP request over the configured proxy transport. */
   relayAuthRequest: bind<[RelayRequest], RelayResponse>("SyncProxy.RelayAuthRequest", (req: RelayRequest) => [req]),
-  /** SaveProfile creates or updates a proxy profile, persisting it atomically without leaking credentials. */
   saveProfile: bind<[SaveProxyProfileRequest], ProxyConfigView>("SyncProxy.SaveProfile", (req: SaveProxyProfileRequest) => [req]),
-  /** TestConnection probes target reachability and reports route decision ("direct_bypass" | "proxy" | "direct") and latency. */
   testConnection: bind<[TestProxyRequest], ProxyTestResult>("SyncProxy.TestConnection", (req: TestProxyRequest) => [req]),
-  /** UpdateSettings validates and persists global proxy routing settings and active profile selection. */
   updateSettings: bind<[UpdateProxySettingsRequest], ProxyConfigView>("SyncProxy.UpdateSettings", (req: UpdateProxySettingsRequest) => [req]),
 } as const;
 

@@ -306,9 +306,9 @@ describe("evidence-service", () => {
     expect(capturedPromote === "att_real_remote_1").toBe(true);
     expect(isRemoteLinkAttachment(promotedReal)).toBe(false);
 
-    // 2) Real mode fallback to mygo-runtime call() when method not yet on generated Attachments
-    const rpcCalls: Array<{ method: string; args: unknown[] }> = [];
-    await attachRemoteEntityEvidence(
+    // 2) Real mode calls Attachments.attachRemoteURL directly for archive mode too
+    const archiveCalls: AttachRemoteURLRequest[] = [];
+    const archivedReal = await attachRemoteEntityEvidence(
       {
         entity_type: "entry",
         entity_id: "led_real_2",
@@ -318,14 +318,18 @@ describe("evidence-service", () => {
       },
       "real",
       {
-        attachments: {} as never,
-        callRpc: async <T,>(method: string, args: unknown[]): Promise<T> => {
-          rpcCalls.push({ method, args });
-          return { ...mockItem, storage_mode: "local", remote_provider: "s3" } as T;
-        },
+        attachments: {
+          attachRemoteURL: async (req: AttachRemoteURLRequest) => {
+            archiveCalls.push(req);
+            return { ...mockItem, storage_mode: "local", remote_provider: "s3" };
+          },
+          promoteRemoteAttachment: async () => mockItem,
+        } as never,
       },
     );
-    expect(rpcCalls[0]?.method).toBe("Attachments.AttachRemoteURL");
+    expect(archiveCalls[0]?.mode).toBe("archive");
+    expect(archiveCalls[0]?.provider).toBe("s3");
+    expect(archivedReal.storage_mode).toBe("local");
 
     // 3) Demo mode lifecycle: link -> promote -> readable local dataURL
     resetDemoEvidenceStore();

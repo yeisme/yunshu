@@ -15,7 +15,7 @@ import {
 } from "lucide-react";
 import { Rules, type CategoryShare, type ClassificationRuleSnapshot, type EntryRow } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { CATEGORY_KIND_LABEL, useCategories } from "@/lib/categories";
 import { deriveRules } from "@/lib/derive/settings";
 import { money, mmdd } from "@/lib/format";

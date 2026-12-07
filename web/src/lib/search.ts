@@ -3,6 +3,7 @@ import type {
   AssetValuation,
   EntityAttachmentSummary,
   EntryRow,
+  FastSearchRequest,
   LedgerPageQuery,
   SubscriptionSnapshot,
   Goal,
@@ -842,6 +843,61 @@ export function ledgerSearchPlan(raw: string, scope: SearchScope) {
     pred.minMinor == null && pred.maxMinor == null && (!pred.monthPrefix || !!q.from) &&
     (active === "entry" || active === "all" || !!pred.statusFilter || !!pred.hasEvidenceOnly);
   return { query: q, exactTotal };
+}
+
+export interface LedgerFastSearchPlan {
+  request: FastSearchRequest;
+  entryId?: string;
+  exactTotal: boolean;
+}
+
+/**
+ * Translates a Command Palette query + active scope into a v2.2 SQLite FTS5 `Ledger.searchFast`
+ * request with exact SQL amount/status/month/evidence filters (O(log N) on 50K+ entries).
+ */
+export function ledgerFastSearchPlan(raw: string, scope: SearchScope): LedgerFastSearchPlan | null {
+  const pred = parseSearchPredicates(raw);
+  const active = pred.scopePrefix ?? scope;
+  if ((!raw.trim() && scope === "all") || ["account", "category", "command"].includes(active)) return null;
+
+  const request: FastSearchRequest = { limit: 60 };
+  if (pred.statusFilter) request.status = pred.statusFilter;
+  if (pred.hasEvidenceOnly) request.has_evidence = true;
+  if (pred.monthPrefix && /^\d{4}-(0[1-9]|1[0-2])$/.test(pred.monthPrefix)) {
+    request.month = pred.monthPrefix;
+  }
+  if (pred.minMinor != null) request.min_minor = pred.minMinor;
+  if (pred.maxMinor != null) request.max_minor = pred.maxMinor;
+
+  let entryId: string | undefined;
+  let hasClientOnlyTerm = false;
+  const ftsTerms: string[] = [];
+  for (const term of pred.textTerms) {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(term)) {
+      request.from = term;
+      request.to = term;
+    } else if (term.startsWith("ent_") || term.startsWith("led_")) {
+      entryId = term;
+    } else if (Object.entries(PENDING_REASON).some(([k, v]) => k.includes(term) || v.includes(term))) {
+      hasClientOnlyTerm = true;
+    } else {
+      ftsTerms.push(term);
+    }
+  }
+  if (ftsTerms.length > 0) {
+    request.query = ftsTerms.join(" ");
+  }
+
+  const exactTotal =
+    !entryId &&
+    !hasClientOnlyTerm &&
+    !pred.foreignOnly &&
+    !pred.unsettledOnly &&
+    !pred.currencyFilter &&
+    (!pred.monthPrefix || Boolean(request.month)) &&
+    (active === "entry" || active === "all" || Boolean(pred.statusFilter) || Boolean(pred.hasEvidenceOnly));
+
+  return { request, entryId, exactTotal };
 }
 
 function isEntryUnsettled(entry: EntryRow): boolean {

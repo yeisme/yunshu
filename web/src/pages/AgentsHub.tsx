@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { call } from "mygo-runtime";
 import {
   Activity,
   Bot,
@@ -22,7 +21,11 @@ import {
 import {
   AgentAuth,
   Audit,
+  type AgentActivityItem,
+  type AgentDailyUsage,
   type AgentKeySummary,
+  type AgentKeyUsage,
+  type AgentUsageStats,
   type AuditEntry,
   type PendingConfirmationItem,
   type VaultStatus,
@@ -46,44 +49,7 @@ export type AgentsHubTab = "overview" | "keys" | "connect";
 
 export const OPEN_CREATE_AGENT_KEY_EVENT = "yunshu:open-create-agent-key";
 
-export interface AgentDailyUsage {
-  date: string;
-  calls: number;
-  entries_written: number;
-}
-
-export interface AgentKeyUsage {
-  key_id: string;
-  name: string;
-  channel: string;
-  status: string;
-  calls: number;
-  entries_written: number;
-  last_used_at?: string;
-}
-
-export interface AgentActivityItem {
-  action: string;
-  entity_type: string;
-  entity_id: string;
-  created_at: string;
-  summary: string;
-}
-
-export interface AgentUsageStats {
-  active_keys: number;
-  paused_keys: number;
-  revoked_keys: number;
-  kill_switch: boolean;
-  require_mcp_key?: boolean;
-  require_cli_key?: boolean;
-  total_calls_7d: number;
-  entries_written_7d: number;
-  pending_review_count: number;
-  daily_series: AgentDailyUsage[];
-  by_key: AgentKeyUsage[];
-  recent_activity: AgentActivityItem[];
-}
+export type { AgentActivityItem, AgentDailyUsage, AgentKeyUsage, AgentUsageStats };
 
 export interface AgentUsageLoadResult {
   stats: AgentUsageStats;
@@ -92,8 +58,7 @@ export interface AgentUsageLoadResult {
   vaultInitialized: boolean;
 }
 
-type OptionalAgentAuthExt = typeof AgentAuth & {
-  getUsageStats?: (days: number) => Promise<AgentUsageStats>;
+type AgentAuthDeps = Pick<typeof AgentAuth, "getUsageStats" | "status" | "listPendingConfirmations"> & {
   listKeys?: () => Promise<AgentKeySummary[]>;
 };
 
@@ -105,9 +70,8 @@ type OptionalAuditExt = typeof Audit & {
 };
 
 export interface FetchAgentUsageDeps {
-  agentAuth?: OptionalAgentAuthExt;
+  agentAuth?: Partial<AgentAuthDeps>;
   audit?: OptionalAuditExt;
-  callRpc?: <T>(method: string, args: unknown[]) => Promise<T>;
   now?: Date;
 }
 
@@ -169,14 +133,6 @@ function isLedgerWriteAction(action: string): boolean {
   );
 }
 
-function isUnboundRpcError(err: unknown): boolean {
-  const text = String(err ?? "");
-  return (
-    /is not bound|was not recorded|method not found|unknown method|not implemented/i.test(text) ||
-    text.includes("mygo runtime")
-  );
-}
-
 function normalizeUsageStats(raw: Partial<AgentUsageStats>, days: number, now: Date): AgentUsageStats {
   const safeDays = Math.max(1, Math.min(90, Math.round(days || 14)));
   const byDate = new Map<string, AgentDailyUsage>();
@@ -204,8 +160,8 @@ function normalizeUsageStats(raw: Partial<AgentUsageStats>, days: number, now: D
     paused_keys: Number.isFinite(raw.paused_keys) ? Math.max(0, Math.round(raw.paused_keys!)) : 0,
     revoked_keys: Number.isFinite(raw.revoked_keys) ? Math.max(0, Math.round(raw.revoked_keys!)) : 0,
     kill_switch: Boolean(raw.kill_switch),
-    require_mcp_key: raw.require_mcp_key,
-    require_cli_key: raw.require_cli_key,
+    require_mcp_key: Boolean(raw.require_mcp_key),
+    require_cli_key: Boolean(raw.require_cli_key),
     total_calls_7d: Number.isFinite(raw.total_calls_7d)
       ? Math.max(0, Math.round(raw.total_calls_7d!))
       : 0,
@@ -322,8 +278,8 @@ export function buildFallbackUsageStats(params: {
     paused_keys: pausedKeys,
     revoked_keys: revokedKeys,
     kill_switch: Boolean(params.vault?.policy?.kill_switch),
-    require_mcp_key: params.vault?.policy?.require_mcp_key,
-    require_cli_key: params.vault?.policy?.require_cli_key,
+    require_mcp_key: Boolean(params.vault?.policy?.require_mcp_key),
+    require_cli_key: Boolean(params.vault?.policy?.require_cli_key),
     total_calls_7d: totalCalls7d,
     entries_written_7d: entriesWritten7d,
     pending_review_count: pendingReviewCount,
@@ -334,41 +290,34 @@ export function buildFallbackUsageStats(params: {
 }
 
 /**
- * 优先调用 v2.2 `AgentAuth.getUsageStats(14)` / `AgentAuth.GetUsageStats`，
- * 若尚未绑定则无感回退至 `AgentAuth.status()` / `listKeys` + `Audit.listEvents()`，
- * 确保后端合并前后均可完整运行。
+ * 直接调用 v2.2 真实绑定 `AgentAuth.getUsageStats(14)`；
+ * 若遇到异常或单测降级注入，则安全回退至 `AgentAuth.status()` + `Audit.listEvents()`，避免白屏。
  */
 export async function fetchAgentUsageStats(
   days = 14,
   deps: FetchAgentUsageDeps = {},
 ): Promise<AgentUsageLoadResult> {
-  const agentAuth: OptionalAgentAuthExt = deps.agentAuth ?? (AgentAuth as OptionalAgentAuthExt);
+  const agentAuth: Partial<AgentAuthDeps> = deps.agentAuth ?? AgentAuth;
   const audit: OptionalAuditExt = deps.audit ?? (Audit as OptionalAuditExt);
-  const callRpc = deps.callRpc ?? call;
   const now = deps.now ?? new Date();
 
   const vaultPromise = agentAuth.status?.().catch(() => null) ?? Promise.resolve(null);
 
-  // 1) 优先尝试生成后的 AgentAuth.getUsageStats(days) 或运行时直接调用 AgentAuth.GetUsageStats
-  try {
-    let nativeStats: AgentUsageStats | null = null;
-    if (typeof agentAuth.getUsageStats === "function") {
-      nativeStats = await agentAuth.getUsageStats(days);
-    } else if (typeof callRpc === "function") {
-      nativeStats = await callRpc<AgentUsageStats>("AgentAuth.GetUsageStats", [days]);
-    }
-    if (nativeStats && typeof nativeStats === "object") {
-      const vault = await vaultPromise;
-      return {
-        stats: normalizeUsageStats(nativeStats, days, now),
-        source: "native",
-        readOnly: Boolean(vault?.read_only),
-        vaultInitialized: Boolean(vault?.vault_initialized),
-      };
-    }
-  } catch (err) {
-    if (!isUnboundRpcError(err)) {
-      // 其他后端异常同样安全降级至 fallback，避免页面白屏
+  // 1) 直接调用生成的 v2.2 绑定 AgentAuth.getUsageStats(days)
+  if (typeof agentAuth.getUsageStats === "function") {
+    try {
+      const nativeStats = await agentAuth.getUsageStats(days);
+      if (nativeStats && typeof nativeStats === "object") {
+        const vault = await vaultPromise;
+        return {
+          stats: normalizeUsageStats(nativeStats, days, now),
+          source: "native",
+          readOnly: Boolean(vault?.read_only),
+          vaultInitialized: Boolean(vault?.vault_initialized),
+        };
+      }
+    } catch {
+      // 安全降级至 fallback，避免页面白屏
     }
   }
 
@@ -1046,14 +995,10 @@ export default function AgentsHubPage({ initialTab }: { initialTab?: AgentsHubTa
     setPendingLoading(true);
     setPendingError(null);
     try {
-      const items = (await AgentAuth.listPendingConfirmations?.()) ?? [];
+      const items = (await AgentAuth.listPendingConfirmations()) ?? [];
       setPendingItems(items);
     } catch (err) {
-      if (isUnboundRpcError(err)) {
-        setPendingItems([]);
-      } else {
-        setPendingError(formatUserError(err, "读取待确认请求").inlineText);
-      }
+      setPendingError(formatUserError(err, "读取待确认请求").inlineText);
     } finally {
       setPendingLoading(false);
     }

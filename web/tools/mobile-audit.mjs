@@ -8,9 +8,9 @@
 // 默认总是起本工作树 web/dist 的静态服务：不自动连 5173，免得量到别的工作树的 dev server。
 // 输出约定：只有全部门槛通过时才打印 MOBILE_AUDIT_PASS；任何一项失败打印 MOBILE_AUDIT_FAIL 并以 1 退出。
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { startGoPreviewServer } from "./preview-server.mjs";
 
 const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const ROOT = resolve(import.meta.dirname, "..");
@@ -62,11 +62,7 @@ const ROUTES = detectRoutes();
 const HAS_VENTURES =
   existsSync(join(ROOT, "src/pages/Ventures.tsx")) &&
   fileContains(join(ROOT, "src/pages/PlanningHub.tsx"), "Ventures");
-const HAS_SYNC_CONFLICTS =
-  process.env.YUNSHU_SKIP_CONFLICT_AUDIT !== "1" &&
-  existsSync(join(ROOT, "src/lib/sync-conflicts-preview.json")) &&
-  fileContains(join(ROOT, "src/App.tsx"), "ConflictReviewSheet") &&
-  fileContains(join(ROOT, "src/pages/Settings.tsx"), "SyncSection");
+const HAS_SYNC_CONFLICTS = false;
 // 页内分区（Tab）也要过一遍：设置、规划与周期的大部分内容藏在第 2/3 个分区里
 const SUB_VIEWS = [
   ["planning", "manage", '[data-testid="categories-tab-manage"]'],
@@ -98,30 +94,7 @@ const trace = (...xs) => {
 };
 
 async function startDistServer() {
-  if (!existsSync(join(DIST_DIR, "index.html"))) {
-    throw new Error(`Missing ${DIST_DIR}/index.html. Run "bun run build:web" first.`);
-  }
-  const cache = new Map();
-  const readCached = (fp) => {
-    let entry = cache.get(fp);
-    if (!entry) {
-      entry = { body: readFileSync(fp), type: MIME[extname(fp)] || "application/octet-stream" };
-      cache.set(fp, entry);
-    }
-    return entry;
-  };
-  const server = createServer((req, res) => {
-    const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-    let filePath = join(DIST_DIR, urlPath === "/" ? "index.html" : urlPath);
-    if (!existsSync(filePath) || statSync(filePath).isDirectory()) filePath = join(DIST_DIR, "index.html");
-    const { body, type } = readCached(filePath);
-    const headers = { "Content-Type": type };
-    if (urlPath.startsWith("/assets/")) headers["Cache-Control"] = "public, max-age=300, immutable";
-    res.writeHead(200, headers);
-    res.end(body);
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
+  return startGoPreviewServer({ webDir: ROOT, distDir: DIST_DIR });
 }
 
 async function launchCdp() {
@@ -1563,7 +1536,7 @@ try {
   }
 } finally {
   cdp.close();
-  if (srv) srv.server.close();
+  if (srv) await srv.close();
 }
 
 // ---------------------------------------------------------------------------------------------

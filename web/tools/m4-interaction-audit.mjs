@@ -3,9 +3,9 @@
 // 用法：node tools/m4-interaction-audit.mjs [--base http://127.0.0.1:5173] [--dark] [--verbose]
 // 只有全部检查通过（且 0 console.error / 未捕获异常）才打印 M4_INTERACTION_AUDIT_PASS 并以 0 退出；否则打印 M4_INTERACTION_AUDIT_FAIL 并以 1 退出。
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { startGoPreviewServer } from "./preview-server.mjs";
 
 const MAC_CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const LINUX_CHROME = ["/usr/bin/google-chrome", "/usr/bin/chromium", "/usr/bin/chromium-browser"];
@@ -82,21 +82,7 @@ function parseCliArgs(argv) {
 }
 
 async function startDistServer() {
-  if (!existsSync(join(DIST_DIR, "index.html"))) {
-    throw new Error(`Missing ${DIST_DIR}/index.html. Run "bun run build:web" first.`);
-  }
-  const server = createServer((req, res) => {
-    const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-    let filePath = join(DIST_DIR, urlPath === "/" ? "index.html" : urlPath);
-    if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
-      filePath = join(DIST_DIR, "index.html");
-    }
-    res.writeHead(200, { "Content-Type": MIME[extname(filePath)] || "application/octet-stream" });
-    res.end(readFileSync(filePath));
-  });
-  await new Promise((res) => server.listen(0, "127.0.0.1", res));
-  const addr = server.address();
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
+  return startGoPreviewServer({ webDir: ROOT, distDir: DIST_DIR });
 }
 
 async function launchCdp(chromeBin) {
@@ -303,19 +289,24 @@ async function openSession(cdp, baseUrl, dark) {
   };
 
   const press = async (selector) => {
-    const pt = await evaluate(`(() => {
-      const el = document.querySelector(${JSON.stringify(selector)});
-      if (!el) return null;
-      el.scrollIntoView({ block: "center", inline: "nearest" });
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return null;
-      const x = r.left + r.width / 2;
-      const y = r.top + r.height / 2;
-      const hit = document.elementFromPoint(x, y);
-      return { x, y, hittable: Boolean(hit && (hit === el || el.contains(hit))) };
-    })()`);
+    const locate = () =>
+      evaluate(`(() => {
+        const el = document.querySelector(${JSON.stringify(selector)});
+        if (!el) return null;
+        el.scrollIntoView({ block: "center", inline: "nearest" });
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return null;
+        const x = r.left + r.width / 2;
+        const y = r.top + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        return { x, y, hittable: Boolean(hit && (hit === el || el.contains(hit))) };
+      })()`);
+    let pt = await locate();
     if (!pt || !pt.hittable) return false;
-    await sleep(40);
+    await sleep(60);
+    // Re-measure right before clicking so async RPC layout settles don't shift coordinates mid-click.
+    pt = (await locate()) ?? pt;
+    if (!pt || !pt.hittable) return false;
     await cmd("Input.dispatchMouseEvent", { type: "mouseMoved", x: pt.x, y: pt.y });
     await cmd("Input.dispatchMouseEvent", { type: "mousePressed", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
     await cmd("Input.dispatchMouseEvent", { type: "mouseReleased", x: pt.x, y: pt.y, button: "left", clickCount: 1 });
@@ -1037,7 +1028,7 @@ try {
   record("0. 会话启动/执行", false, fatalErr.message);
 } finally {
   if (cdp) cdp.close();
-  if (srv) srv.server.close();
+  if (srv) await srv.close();
 }
 
 console.log(`=== Yunshu M4 Interaction CDP Audit (${dark ? "dark" : "light"}) @ ${baseUrl} ===`);

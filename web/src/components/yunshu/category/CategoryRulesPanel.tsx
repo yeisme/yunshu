@@ -10,7 +10,7 @@ import {
   TriangleAlert,
 } from "lucide-react";
 import { Rules, type ClassificationRuleSnapshot, type EntryRow, type WriteResult } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   categoryCompatibleWithDirection,
   type CategoryKind,

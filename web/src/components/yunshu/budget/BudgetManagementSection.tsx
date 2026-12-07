@@ -8,7 +8,7 @@ import { SvgStackedRatioBar, type SvgStackedSegment } from "@/components/yunshu/
 import type { ManagedCategory } from "@/lib/categories";
 import { money } from "@/lib/format";
 import { useGo } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { Budgets, type BudgetItem, type BudgetProgress } from "@/mygo";
 import { BudgetFormDialog } from "./BudgetFormDialog";

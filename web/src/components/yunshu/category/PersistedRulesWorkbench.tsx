@@ -17,7 +17,7 @@ import {
   type ClassificationRuleSnapshot,
   type ClassificationRuleWriteRequest,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import type { ManagedCategory } from "@/lib/categories";
 import { mmdd, money } from "@/lib/format";
 import {

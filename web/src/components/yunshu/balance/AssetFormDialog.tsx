@@ -16,7 +16,7 @@ import {
 } from "@/mygo";
 import { useGo } from "@/lib/go";
 import { SUPPORTED_FX_CURRENCIES } from "@/lib/fx";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {

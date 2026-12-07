@@ -41,6 +41,12 @@ export default defineConfig({
     // The app loads this address during `mygo dev` (devUrl in mygo.json).
     port: 5173,
     strictPort: true,
+    proxy: {
+      "/api": {
+        target: process.env.YUNSHU_PREVIEW_API || "http://127.0.0.1:18421",
+        changeOrigin: true,
+      },
+    },
     // The development app and the packaged builds are not the page's.
     watch: { ignored: ["**/.mygo/**", "**/build/**"] },
   },

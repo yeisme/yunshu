@@ -25,7 +25,7 @@ import {
 } from "@/mygo";
 import { deriveHistory } from "@/lib/derive/settings";
 import { money, mmdd, percent, timeHM, PENDING_REASON } from "@/lib/format";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { useWorkspace } from "@/lib/go";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";

@@ -5,8 +5,17 @@ import type {
   PendingQueue,
   PlanningTask,
   SubscriptionSnapshot,
-  VentureRecord,
 } from "@/mygo";
+
+export interface VentureRecord {
+  venture_id: string;
+  name: string;
+  status: string;
+  started_on?: string | null;
+  ended_on?: string | null;
+  revenue_target_minor?: number | null;
+  [key: string]: unknown;
+}
 import { addDays } from "@/lib/format";
 import { computeTaskStats, type TaskStats } from "@/lib/timeline-tasks";
 

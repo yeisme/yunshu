@@ -268,13 +268,13 @@ describe("AgentsHub standalone v2.2 flagship module", () => {
     });
   });
 
-  test("fetchAgentUsageStats gracefully falls back to status/listKeys + Audit when getUsageStats is unbound", async () => {
+  test("fetchAgentUsageStats gracefully falls back to status/listKeys + Audit when getUsageStats fails", async () => {
     const result = await fetchAgentUsageStats(14, {
       now: FIXED_NOW,
-      callRpc: async () => {
-        throw new Error("AgentAuth.GetUsageStats is not bound");
-      },
       agentAuth: {
+        getUsageStats: async () => {
+          throw new Error("AgentAuth.GetUsageStats unavailable");
+        },
         status: async () => makeSampleVault(true),
         listPendingConfirmations: async () => makeSamplePending(),
       } as never,

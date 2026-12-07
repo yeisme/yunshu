@@ -8,6 +8,7 @@ import {
   buildGoalSearchItems,
   buildLiabilitySearchItems,
   buildPageSearchItems,
+  ledgerFastSearchPlan,
   ledgerSearchPlan,
   parseSearchPredicates,
   readSearchViewStyle,
@@ -544,5 +545,37 @@ describe("v2.2 Agent-First search pages, commands & view style", () => {
     expect(readSearchViewStyle()).toBe("list");
     expect(writeSearchViewStyle("cards")).toBe("cards");
     expect(writeSearchViewStyle("list")).toBe("list");
+  });
+
+  test("ledgerFastSearchPlan translates FTS5 query, amount bounds, status, month, evidence, and entry IDs", () => {
+    expect(ledgerFastSearchPlan("", "all")).toBe(null);
+    expect(ledgerFastSearchPlan(">agent", "all")).toBe(null);
+    expect(ledgerFastSearchPlan("@招行", "all")).toBe(null);
+    expect(ledgerFastSearchPlan("星巴克", "all")).toEqual({
+      request: { limit: 60, query: "星巴克" },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan(">500", "all")).toEqual({
+      request: { limit: 60, min_minor: 50000 },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan("待确认", "all")).toEqual({
+      request: { limit: 60, status: "pending" },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan("!凭证 2026-11", "all")).toEqual({
+      request: { limit: 60, has_evidence: true, month: "2026-11" },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan("2026-11-28", "all")?.request).toEqual({
+      limit: 60,
+      from: "2026-11-28",
+      to: "2026-11-28",
+    });
+    expect(ledgerFastSearchPlan("led_demo_001", "all")?.entryId).toBe("led_demo_001");
   });
 });

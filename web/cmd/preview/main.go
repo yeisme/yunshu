@@ -8,6 +8,8 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"maps"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -27,6 +29,7 @@ import (
 	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
+	"yunshu/internal/profiles"
 	"yunshu/internal/store"
 )
 
@@ -41,6 +44,7 @@ var (
 var serviceRoutes = map[string]map[string]string{
 	"Ledger":        {"CreateEntry": "w:RecordEntry", "UpdateEntry": "w:EditEntry", "VoidEntry": "w:VoidEntry", "ConfirmEntries": "w:ConfirmEntries"},
 	"Categories":    {"MonthlySummaryFast": "CategoriesMonthlySummaryFast", "ListCategories": "r:ListCategories", "GetCategory": "r:GetCategory", "CreateCategory": "w:CreateCategory", "UpdateCategory": "w:UpdateCategory", "ArchiveCategory": "w:ArchiveCategory", "RestoreCategory": "w:RestoreCategory", "MergeCategory": "w:MergeCategory", "ReorderCategories": "w:ReorderCategories"},
+	"Category":      {"List": "r:ListCategories", "Get": "r:GetCategory", "Create": "w:CreateCategory", "Update": "w:UpdateCategory", "Archive": "w:ArchiveCategory", "Restore": "w:RestoreCategory", "Merge": "w:MergeCategory", "Reorder": "w:ReorderCategories"},
 	"Subscriptions": {"ListSubscriptions": "r:ListSubscriptions", "GetSubscription": "r:GetSubscription", "CreateSubscription": "w:CreateSubscription", "UpdateSubscription": "w:EditSubscription", "PauseSubscription": "w:PauseSubscription", "CancelSubscription": "w:CancelSubscription", "ForecastFast": "SubscriptionsForecastFast"},
 	"Goals":         {"ListGoals": "r:ListGoals", "GetGoal": "r:GetGoal", "CreateGoal": "w:CreateGoal", "UpdateGoal": "w:EditGoal", "ArchiveGoal": "w:ArchiveGoal"},
 	"Accounts":      {"ListAccounts": "r:ListAccounts", "GetAccount": "r:GetAccount", "CreateAccount": "w:CreateAccount", "UpdateAccount": "w:EditAccount", "DisableAccount": "w:DisableAccount"},
@@ -63,7 +67,7 @@ var serviceRoutes = map[string]map[string]string{
 var desktopFallbackServices = map[string]bool{
 	"Ledger": true, "Subscriptions": true, "Accounts": true, "Transfers": true,
 	"Cashflow": true, "Investments": true, "Tags": true, "FX": true,
-	"Attachments": true, "Appearance": true, "AgentAuth": true, "Profiles": true,
+	"Attachments": true, "Appearance": true, "AgentAuth": true,
 	"Budgets": true, "Tasks": true, "Planner": true, "BalanceSheet": true,
 	"SyncProxy": true, "Diagnostics": true, "Store": true,
 }
@@ -92,6 +96,7 @@ type PersonalBrief struct {
 type previewConfig struct {
 	distDir, initialDataset string
 	seedDemo, useWallClock  bool
+	isolateVaultEnv         bool
 }
 
 type previewServer struct {
@@ -106,6 +111,31 @@ type previewServer struct {
 	desktop  *desktop.Service
 	clock    func() time.Time
 	direct   map[string]any
+}
+
+func validateIsolatedDBPath(dbPath string) error {
+	cleanCandidate, err := filepath.Abs(strings.TrimSpace(dbPath))
+	if err != nil {
+		return fmt.Errorf("invalid preview database path: %w", err)
+	}
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(cleanCandidate)); err == nil {
+		cleanCandidate = filepath.Join(resolved, filepath.Base(cleanCandidate))
+	}
+	userPath, err := store.UserDBPath()
+	if err != nil {
+		return nil
+	}
+	cleanUser, err := filepath.Abs(userPath)
+	if err != nil {
+		return nil
+	}
+	if resolved, err := filepath.EvalSymlinks(filepath.Dir(cleanUser)); err == nil {
+		cleanUser = filepath.Join(resolved, filepath.Base(cleanUser))
+	}
+	if filepath.Clean(cleanCandidate) == filepath.Clean(cleanUser) {
+		return errors.New("refusing to open live user database in preview server")
+	}
+	return nil
 }
 
 func newPreviewServer(cfg previewConfig) (*previewServer, error) {
@@ -126,6 +156,8 @@ func newPreviewServer(cfg previewConfig) (*previewServer, error) {
 		"Workspace":         previewWorkspace{s},
 		"WorkspaceEnvelope": previewWorkspaceEnvelope{s},
 		"LedgerEnvelope":    previewLedgerEnvelope{s},
+		"Profiles":          previewProfiles{s},
+		"Store":             previewStore{s},
 	}
 	if err := s.resetStore(cfg.initialDataset, cfg.seedDemo); err != nil {
 		return nil, err
@@ -142,9 +174,9 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 		return err
 	}
 	dbPath := filepath.Join(tmpDir, "yunshu.db")
-	if userPath, err := store.UserDBPath(); err == nil && filepath.Clean(dbPath) == filepath.Clean(userPath) {
+	if err := validateIsolatedDBPath(dbPath); err != nil {
 		_ = os.RemoveAll(tmpDir)
-		return errors.New("refusing to open live user database in preview server")
+		return err
 	}
 	st, err := store.OpenStore(dbPath)
 	if err != nil {
@@ -157,6 +189,16 @@ func (s *previewServer) resetStore(dataset string, seed bool) error {
 			_ = os.RemoveAll(tmpDir)
 			return err
 		}
+		// Materialize one real verified SQLite snapshot inside tmpDir/backups so
+		// Settings backup list + PRAGMA integrity_check/foreign_key_check work end-to-end.
+		if _, err := st.Backup(store.DefaultBackupDir(dbPath)); err != nil {
+			_ = st.Close()
+			_ = os.RemoveAll(tmpDir)
+			return err
+		}
+	}
+	if s.cfg.isolateVaultEnv {
+		_ = os.Setenv("YUNSHU_AGENT_VAULT_DIR", filepath.Join(tmpDir, "agent-vault"))
 	}
 	s.mu.Lock()
 	oldStore, oldDir := s.st, s.tmpDir
@@ -494,10 +536,104 @@ func (s *previewServer) handleStatic(w http.ResponseWriter, r *http.Request) {
 	}
 	full := filepath.Join(s.cfg.distDir, strings.TrimPrefix(filepath.Clean("/"+r.URL.Path), "/"))
 	if info, err := os.Stat(full); err == nil && !info.IsDir() {
+		if strings.HasPrefix(r.URL.Path, "/assets/") || strings.HasPrefix(r.URL.Path, "/fonts/") {
+			w.Header().Set("Cache-Control", "public, max-age=300, immutable")
+		}
+		if strings.HasSuffix(full, ".woff2") {
+			w.Header().Set("Content-Type", "font/woff2")
+		}
 		http.ServeFile(w, r, full)
 		return
 	}
 	http.ServeFile(w, r, indexPath)
+}
+
+type previewProfiles struct{ s *previewServer }
+
+func (p previewProfiles) manager() *profiles.Manager {
+	p.s.mu.RLock()
+	dir, clk := p.s.tmpDir, p.s.clock
+	p.s.mu.RUnlock()
+	return profiles.NewManager(filepath.Join(dir, "profiles"), filepath.Join(dir, "yunshu.db"), clk)
+}
+
+func (p previewProfiles) ListProfiles() (profiles.ProfilesState, error) {
+	return p.manager().List()
+}
+
+func (p previewProfiles) CreateProfile(name, icon string) (profiles.ProfileRecord, error) {
+	return p.manager().Create(name, icon)
+}
+
+func (p previewProfiles) RenameProfile(profileID, name, icon string) (profiles.ProfileRecord, error) {
+	return p.manager().Rename(profileID, name, icon)
+}
+
+func (p previewProfiles) ArchiveProfile(profileID string) (profiles.ProfileRecord, error) {
+	return p.manager().Archive(profileID)
+}
+
+func (p previewProfiles) UpdateProfileSharing(id, shareMode, shareRole string) (profiles.ProfileRecord, error) {
+	rec, err := p.manager().UpdateProfileSharing(id, shareMode, shareRole)
+	if err != nil {
+		return profiles.ProfileRecord{}, app.MapError(err)
+	}
+	return rec, nil
+}
+
+func (p previewProfiles) SwitchProfile(profileID string) (profiles.ProfileRecord, error) {
+	return p.manager().SetActiveWith(profileID, func(rec profiles.ProfileRecord) error {
+		if err := validateIsolatedDBPath(rec.DBPath); err != nil {
+			return err
+		}
+		next, err := store.OpenStore(rec.DBPath)
+		if err != nil {
+			return err
+		}
+		p.s.mu.Lock()
+		old := p.s.st
+		p.s.st = next
+		p.s.importer = importsvc.NewImporter(next)
+		p.s.mu.Unlock()
+		if old != nil && old != next {
+			_ = old.Close()
+		}
+		return nil
+	})
+}
+
+type previewStore struct{ s *previewServer }
+
+func (ps previewStore) ListBackups() ([]desktop.StoreBackupRecord, error) {
+	st, err := ps.s.Store()
+	if err != nil || st == nil {
+		return []desktop.StoreBackupRecord{}, nil
+	}
+	entries, err := store.ListBackups(st.Path())
+	if err != nil {
+		return nil, app.NewError(model.CodeStorageUnavailable, true, err.Error())
+	}
+	out := make([]desktop.StoreBackupRecord, 0, len(entries))
+	for _, entry := range entries {
+		rowCounts := entry.RowCounts
+		if rowCounts == nil {
+			rowCounts = map[string]int64{}
+		}
+		out = append(out, desktop.StoreBackupRecord{
+			File:          entry.File,
+			Path:          entry.Path,
+			CreatedAt:     entry.CreatedAt.In(model.Shanghai).Format(time.RFC3339),
+			Bytes:         entry.Bytes,
+			SchemaVersion: entry.SchemaVersion,
+			SHA256:        entry.SHA256,
+			AppVersion:    entry.AppVersion,
+			Kind:          entry.Kind,
+			RowCounts:     rowCounts,
+			DomainCounts:  maps.Clone(entry.DomainCounts),
+			AuditHeadHash: entry.AuditHeadHash,
+		})
+	}
+	return out, nil
 }
 
 type previewWorkspace struct{ s *previewServer }
@@ -615,25 +751,44 @@ func (l previewLedgerEnvelope) Entries(from, to, status string, limit int) model
 	})
 }
 
+func resolveStaticDir(staticFlag, distFlag string) string {
+	if strings.TrimSpace(staticFlag) != "" {
+		return strings.TrimSpace(staticFlag)
+	}
+	return strings.TrimSpace(distFlag)
+}
+
 func main() {
 	defaultAddr := os.Getenv("YUNSHU_PREVIEW_ADDR")
 	if defaultAddr == "" {
 		defaultAddr = "127.0.0.1:18421"
 	}
 	addr := flag.String("addr", defaultAddr, "HTTP listen address")
-	distDir := flag.String("dist", "./dist", "directory containing built frontend static files")
+	staticDir := flag.String("static", "", "directory containing built frontend static files")
+	distDir := flag.String("dist", "./dist", "directory containing built frontend static files (legacy alias for --static)")
 	dataset := flag.String("dataset", desktop.DatasetDemo, "initial dataset: demo or real")
 	seed := flag.Bool("seed", true, "seed isolated preview SQLite DB with demo ledger data")
 	wallClock := flag.Bool("wall-clock", false, "use current wall clock instead of demo reference date")
 	flag.Parse()
 
-	srv, err := newPreviewServer(previewConfig{distDir: *distDir, initialDataset: *dataset, seedDemo: *seed, useWallClock: *wallClock})
+	resolvedStatic := resolveStaticDir(*staticDir, *distDir)
+	srv, err := newPreviewServer(previewConfig{
+		distDir:         resolvedStatic,
+		initialDataset:  *dataset,
+		seedDemo:        *seed,
+		useWallClock:    *wallClock,
+		isolateVaultEnv: strings.TrimSpace(os.Getenv("YUNSHU_AGENT_VAULT_DIR")) == "",
+	})
 	if err != nil {
 		log.Fatal(err)
 	}
 	defer srv.Close()
 
-	httpSrv := &http.Server{Addr: *addr, Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
+	ln, err := net.Listen("tcp", *addr)
+	if err != nil {
+		log.Fatal(err)
+	}
+	httpSrv := &http.Server{Handler: srv.Handler(), ReadHeaderTimeout: 10 * time.Second}
 	go func() {
 		sigCh := make(chan os.Signal, 1)
 		signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM)
@@ -643,8 +798,8 @@ func main() {
 		_ = httpSrv.Shutdown(ctx)
 	}()
 
-	log.Printf("yunshu preview server listening on http://%s (dataset=%s, dist=%s, isolated_db=true)", *addr, *dataset, *distDir)
-	if err := httpSrv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+	log.Printf("yunshu preview server listening on http://%s (dataset=%s, static=%s, isolated_db=true)", ln.Addr().String(), *dataset, resolvedStatic)
+	if err := httpSrv.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)
 	}
 }

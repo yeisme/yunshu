@@ -3,7 +3,7 @@ import { BookOpen, BriefcaseBusiness, House, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { Profiles, type ProfileRecord, type ProfilesState } from "@/mygo";
 
 const icons = [

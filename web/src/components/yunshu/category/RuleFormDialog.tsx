@@ -16,7 +16,7 @@ import {
   type ClassificationRuleWriteRequest,
   type ClassificationRuleWriteResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import type { ManagedCategory } from "@/lib/categories";
 import { mmdd, money } from "@/lib/format";
 import {
@@ -261,7 +261,7 @@ export function RuleFormDialog({
   };
 
   const submit = async () => {
-    if (busyRef.current || busy || readOnlyDemo) return;
+    if (busyRef.current || busy) return;
     setApiError(null);
     const check = validateRuleInput({
       matcher_type: matcherType,
@@ -275,6 +275,17 @@ export function RuleFormDialog({
       return;
     }
     setFieldErrors({});
+    if (readOnlyDemo) {
+      setApiError({
+        code: "YUNSHU_PERMISSION_DENIED",
+        message: DEMO_READONLY_RULE_HINT,
+        isRevisionConflict: false,
+        isPermissionDenied: true,
+        isShareExceeded: false,
+        retryable: false,
+      });
+      return;
+    }
     setBusy(true);
     busyRef.current = true;
 
@@ -761,7 +772,7 @@ export function RuleFormDialog({
               type="submit"
               size="sm"
               className="max-sm:h-11"
-              disabled={busy || readOnlyDemo}
+              disabled={busy}
               aria-busy={busy}
               data-testid="rule-form-submit"
             >

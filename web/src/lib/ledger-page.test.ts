@@ -1,7 +1,6 @@
 import { expect, test } from "bun:test";
-import type { EntryRow, LedgerPageQuery } from "@/mygo";
+import type { EntryRow, LedgerPageQuery, LedgerSummary } from "@/mygo";
 import { detailQueries, ledgerTableQuery, mergeLedgerRows, readLedgerMatches, sortedLedgerGroups } from "./ledger-page";
-import { filterPreviewLedger, previewEntriesPage, previewEntriesSummary } from "./preview-ledger-page";
 
 const asOf = "2026-11-30T23:00:00+08:00";
 function entry(id: string, extra: Partial<EntryRow> = {}): EntryRow {
@@ -13,12 +12,51 @@ function entry(id: string, extra: Partial<EntryRow> = {}): EntryRow {
   };
 }
 const signal = () => new AbortController().signal;
-function previewReader(rows: EntryRow[], calls: LedgerPageQuery[]) {
+
+function mockLedgerReader(rows: EntryRow[], calls: LedgerPageQuery[]) {
   return async (query: LedgerPageQuery) => {
     calls.push(query);
     const cutoff = query.as_of ?? asOf;
-    const matches = filterPreviewLedger(rows, query, cutoff, () => "acct");
-    return previewEntriesPage(matches, query, cutoff);
+    const kw = (query.keyword ?? "").trim().toLowerCase();
+    const filtered = rows.filter((r) => {
+      if (query.status && query.status !== "all" && r.status !== query.status) return false;
+      if (query.has_evidence && (r.attachment_count ?? 0) <= 0) return false;
+      if (query.from && r.business_date < query.from) return false;
+      if (query.to && r.business_date > query.to) return false;
+      if (kw) {
+        const hay = [
+          r.merchant_name ?? "",
+          r.category_name ?? "",
+          r.currency,
+          (r.amount_minor / 100).toFixed(2),
+          r.settlement_amount_minor != null ? (r.settlement_amount_minor / 100).toFixed(2) : "",
+        ]
+          .join(" ")
+          .toLowerCase();
+        if (!hay.includes(kw)) return false;
+      }
+      return true;
+    });
+
+    const desc = query.desc ?? true;
+    const sorted = [...filtered].sort((a, b) => {
+      const cmp =
+        query.sort === "amount_minor"
+          ? a.amount_minor - b.amount_minor || a.entry_id.localeCompare(b.entry_id)
+          : a.occurred_at.localeCompare(b.occurred_at) || a.entry_id.localeCompare(b.entry_id);
+      return desc ? -cmp : cmp;
+    });
+
+    const start = query.cursor ? Number(query.cursor) : 0;
+    const size = query.page_size ?? 200;
+    const slice = sorted.slice(start, start + size);
+    const nextOffset = start + slice.length;
+    return {
+      as_of: cutoff,
+      rows: slice,
+      total: sorted.length,
+      next_cursor: nextOffset < sorted.length ? String(nextOffset) : null,
+    };
   };
 }
 
@@ -28,7 +66,7 @@ test("table filters and global amount order survive the cursor boundary and pin 
   const scope = { from: "2026-11-30", to: "2026-11-30", has_evidence: true, account_id: "acct" };
   const query = ledgerTableQuery(scope, "  餐饮  ", "confirmed", "amount_minor", false);
   const calls: LedgerPageQuery[] = [];
-  const all = await readLedgerMatches(query, signal(), previewReader(rows, calls));
+  const all = await readLedgerMatches(query, signal(), mockLedgerReader(rows, calls));
   expect(calls.length).toBe(2);
   expect(calls[1]).toEqual({ ...calls[0], cursor: calls[1]?.cursor, as_of: asOf });
   expect(Boolean(calls[1]?.cursor)).toBe(true);
@@ -39,7 +77,7 @@ test("table filters and global amount order survive the cursor boundary and pin 
 
 test("same-millisecond entries remain distinct, stable and deduplicated by entry ID", async () => {
   const rows = Array.from({ length: 202 }, (_, i) => entry(String(i).padStart(3, "0")));
-  const all = await readLedgerMatches({}, signal(), previewReader(rows, []));
+  const all = await readLedgerMatches({}, signal(), mockLedgerReader(rows, []));
   expect(all.map(r => r.entry_id)).toEqual(rows.map(r => r.entry_id).reverse());
   const overlap = [{ ...all[199]!, revision: 2 }, ...all.slice(200)];
   const merged = mergeLedgerRows(all.slice(0, 200), overlap);
@@ -50,7 +88,7 @@ test("same-millisecond entries remain distinct, stable and deduplicated by entry
 test("an empty keyword result terminates after one read; clearing filters recovers the whole scope", async () => {
   const rows = [entry("e1", { currency: "USD", settlement_amount_minor: 6468, settlement_currency: "CNY" })];
   const calls: LedgerPageQuery[] = [];
-  const read = previewReader(rows, calls);
+  const read = mockLedgerReader(rows, calls);
   expect(await readLedgerMatches(ledgerTableQuery({}, "没有这家店", "all"), signal(), read)).toEqual([]);
   expect(calls.length).toBe(1);
   for (const term of ["88.00", "64.68", "USD", ""]) {
@@ -58,14 +96,13 @@ test("an empty keyword result terminates after one read; clearing filters recove
   }
 });
 
-test("group totals use settled expenses and refunds across pages, leave unknown totals null", () => {
-  const rows = Array.from({ length: 52 }, (_, i) => entry(String(i), { amount_minor: 100 }));
-  rows.push(entry("refund", { direction: "refund", amount_minor: 500 }),
-    entry("foreign", { currency: "USD", settlement_currency: "CNY", settlement_amount_minor: 730 }),
-    entry("missing", { currency: "JPY", category_id: null, category_name: "未归类" }));
-  const summary = previewEntriesSummary(rows, {}, asOf, [], null);
-  const groups = sortedLedgerGroups(summary.groups, "amount_minor", true);
-  expect(groups.map(g => [g.category_id, g.count, g.total_minor])).toEqual([["food", 54, 5430], ["uncategorized", 1, null]]);
+test("group sorting orders known totals before unknown null totals", () => {
+  const groups: LedgerSummary["groups"] = [
+    { category_id: "uncategorized", category_name: "未归类", count: 1, total_minor: null },
+    { category_id: "food", category_name: "餐饮", count: 54, total_minor: 5430 },
+  ];
+  const sorted = sortedLedgerGroups(groups, "amount_minor", true);
+  expect(sorted.map(g => [g.category_id, g.count, g.total_minor])).toEqual([["food", 54, 5430], ["uncategorized", 1, null]]);
 });
 
 test("entry drilldown reads all related month, category and merchant records including leap-day history", () => {
