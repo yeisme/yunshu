@@ -566,9 +566,6 @@ export function resolveChartClickIndex<T>(
   return null;
 }
 
-/** @deprecated 仅保留给尚未退场的 AnnualReviewPanel.tsx 兼容编译 */
-export const resolveRechartsClickIndex = resolveChartClickIndex;
-
 /**
  * 统一管理：
  * 1. 触发外部 onPointSelect(index, payload) 与旧回调

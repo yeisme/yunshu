@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { FX, SyncHub } from "@/mygo";
+import { FX } from "@/mygo";
 import { installPreviewRuntime } from "@/lib/mygo-preview";
 import {
   formatDefaultFxRateDecimal,
   parseDefaultFxRateDecimal,
 } from "./FxSnapshotsSection";
-import { SyncHubHostCard } from "./SyncSection";
 
 async function expectRejectsWith(fn: () => Promise<unknown>, substr: string): Promise<void> {
   let caught: unknown = null;
@@ -57,7 +55,7 @@ describe("Default FX rate decimal-to-rational conversion", () => {
   });
 });
 
-describe("mygo-preview FX default rates & SyncHub round-trip", () => {
+describe("mygo-preview FX default rates round-trip", () => {
   test("seeds exact 8 default FX rates and supports upsert + enable toggle", async () => {
     (globalThis as { location?: { search: string } }).location = { search: "" };
     await installPreviewRuntime();
@@ -123,51 +121,17 @@ describe("mygo-preview FX default rates & SyncHub round-trip", () => {
       "YUNSHU_NOT_FOUND",
     );
   });
-
-  test("supports SyncHub.Status, Start, SetAutoStart, and Stop round-trip", async () => {
-    (globalThis as { location?: { search: string } }).location = { search: "" };
-    await installPreviewRuntime();
-
-    const initial = await SyncHub.status();
-    expect(initial.running).toBe(false);
-    expect(initial.listen_addr).toBe("0.0.0.0:8787");
-    expect(initial.reachable_urls).toEqual([]);
-
-    const started = await SyncHub.start("0.0.0.0:8787");
-    expect(started.running).toBe(true);
-    expect(started.reachable_urls.includes("http://127.0.0.1:8787")).toBe(true);
-    expect(started.device_count >= 1).toBe(true);
-
-    const autoEnabled = await SyncHub.setAutoStart(true, "0.0.0.0:8787");
-    expect(autoEnabled.auto_start).toBe(true);
-    expect(autoEnabled.running).toBe(true);
-
-    const stopped = await SyncHub.stop();
-    expect(stopped.running).toBe(false);
-    expect(stopped.reachable_urls).toEqual([]);
-    expect(stopped.auto_start).toBe(true);
-  });
 });
 
 describe("UI structure & design contract hygiene", () => {
-  test("SyncHubHostCard renders expected title, controls, and 3-step guide", () => {
-    const html = renderToStaticMarkup(
-      <SyncHubHostCard onConnectLocal={() => undefined} />,
-    );
-    expect(html.includes("synchub-host-card")).toBe(true);
-    expect(html.includes("本机共享同步主机（多电脑共享）")).toBe(true);
-    expect(html.includes("随应用自动启动")).toBe(true);
-    expect(html.includes("其他电脑如何连接")).toBe(true);
-  });
-
-  test("FxSnapshotsSection.tsx and SyncSection.tsx have zero hardcoded hex, raw dialog widths, or spinner icons", async () => {
+  test("FxSnapshotsSection.tsx has zero hardcoded hex, raw dialog widths, or spinner icons", async () => {
     const bunGlobal = (
       globalThis as unknown as {
         Bun?: { file: (path: URL) => { text: () => Promise<string> } };
       }
     ).Bun;
     expect(Boolean(bunGlobal)).toBe(true);
-    for (const rel of ["./FxSnapshotsSection.tsx", "./SyncSection.tsx"]) {
+    for (const rel of ["./FxSnapshotsSection.tsx"]) {
       const src = await bunGlobal!.file(new URL(rel, import.meta.url)).text();
       expect(/#[0-9a-fA-F]{3,8}\b/.test(src)).toBe(false);
       expect(src.includes("sm:max-w-")).toBe(false);

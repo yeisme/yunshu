@@ -1,12 +1,12 @@
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
+  Bot,
   CalendarClock,
   Check,
   ChevronDown,
   Compass,
   Eye,
   EyeOff,
-  GitMerge,
   LayoutGrid,
   Monitor,
   Moon,
@@ -20,7 +20,6 @@ import {
   Sun,
   TrendingUp,
   WalletCards,
-  WifiOff,
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "radix-ui";
@@ -29,16 +28,17 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
+import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
 import {
   EVENT_OPEN_CREATE_ASSET,
+  EVENT_OPEN_CREATE_GOAL,
   EVENT_OPEN_CREATE_SUB,
-  EVENT_OPEN_SYNC_PROXY,
 } from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
-import { SyncProxyStatusIndicator } from "@/components/yunshu/SyncProxyStatusIndicator";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { PageAnchorProvider } from "@/lib/page-anchors";
+import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
 import { readMotionMode } from "@/lib/motion/use-motion";
 import {
   ACCENT_PRESETS,
@@ -80,15 +80,11 @@ import {
   type KeymapActionId,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
-import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
-import { useSyncConflicts } from "@/components/yunshu/sync/conflict-context";
 
-// 审阅抽屉按需加载：首次打开才拉这块（字段标签表、三方对比视图），常驻主包的只有未读计数
 const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
 const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
-const ConflictReviewSheet = lazy(() => import("@/components/yunshu/sync/ConflictReviewSheet"));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
@@ -96,9 +92,10 @@ const LedgerPage = lazy(() => import("@/pages/Ledger"));
 const InvestmentsPage = lazy(() => import("@/pages/Investments"));
 const RecurringHubPage = lazy(() => import("@/pages/RecurringHub"));
 const PlanningHubPage = lazy(() => import("@/pages/PlanningHub"));
+const AgentsHubPage = lazy(() => import("@/pages/AgentsHub"));
 const SettingsPage = lazy(() => import("@/pages/Settings"));
 
-type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "settings";
+type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "agents" | "settings";
 
 const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
   { route: "overview", label: "总览", icon: LayoutGrid, group: "主视图" },
@@ -107,6 +104,7 @@ const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = 
   { route: "investments", label: "投资", icon: TrendingUp, group: "主视图" },
   { route: "recurring", label: "周期与目标", icon: CalendarClock, group: "主视图" },
   { route: "planning", label: "规划与工具", icon: Compass, group: "主视图" },
+  { route: "agents", label: "Agent 与连接", icon: Bot, group: "连接" },
   { route: "settings", label: "设置", icon: Settings2, group: "系统" },
 ];
 
@@ -117,6 +115,7 @@ const TITLE: Record<Route, string> = {
   investments: "投资",
   recurring: "周期与目标",
   planning: "规划与工具",
+  agents: "Agent 与连接",
   settings: "设置",
 };
 
@@ -132,8 +131,8 @@ const ROUTE_ALIASES: Record<string, Route> = {
   goals: "recurring",
   planning: "planning",
   categories: "planning",
-  ventures: "planning",
-  shock: "planning",
+  agents: "agents",
+  agent: "agents",
   settings: "settings",
 };
 
@@ -702,7 +701,6 @@ export default function App() {
     const detected = rawPlat.includes("win") ? "windows" : rawPlat.includes("mac") || rawPlat.includes("darwin") ? "macos" : "linux";
     document.documentElement.dataset.platform = detected;
   }, [info?.platform]);
-  const { session: authSession } = useAuth();
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
@@ -714,14 +712,42 @@ export default function App() {
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const conflicts = useSyncConflicts();
-  const unreadConflicts = conflicts.unreadCount;
-  const [reviewMounted, setReviewMounted] = useState(false);
+  const [hubSubtabs, setHubSubtabs] = useState<Record<string, string>>({});
   const [pendingLedgerAccountId, setPendingLedgerAccountId] = useState<string | undefined>(undefined);
   const [scrollState, setScrollState] = useState({ scrollY: 0, scrollProgress: 0 });
+
   useEffect(() => {
-    if (conflicts.reviewOpen) setReviewMounted(true);
-  }, [conflicts.reviewOpen]);
+    const onHubSubtab = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ route?: string; tab?: string }> | undefined)?.detail;
+      if (detail?.route && detail?.tab) {
+        setHubSubtabs((prev) =>
+          prev[detail.route!] === detail.tab ? prev : { ...prev, [detail.route!]: detail.tab! },
+        );
+      }
+    };
+    window.addEventListener("yunshu:hub-subtab", onHubSubtab);
+    return () => window.removeEventListener("yunshu:hub-subtab", onHubSubtab);
+  }, []);
+
+  const scrollToPageTop = useCallback(() => {
+    const reduced =
+      readMotionMode() === "reduced" ||
+      (typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  }, []);
+
+  const onSidebarNavClick = useCallback(
+    (target: Route) => {
+      if (target === route) {
+        scrollToPageTop();
+        return;
+      }
+      go(target);
+    },
+    [route, go, scrollToPageTop],
+  );
 
   useEffect(() => {
     let rafId = 0;
@@ -804,20 +830,7 @@ export default function App() {
     };
     window.setTimeout(tryScroll, 60);
   }, [route]);
-  // 从「更多」抽屉直达：先收起 vaul 抽屉，等它退场后再开审阅抽屉，避免两层遮罩同时抢焦点与 pointer-events
-  const openConflictsFromMore = () => {
-    setMoreOpen(false);
-    window.setTimeout(conflicts.openReview, 360);
-  };
-
-  const openSyncProxySettings = useCallback(() => {
-    navigateSettingsSection("sync-proxy-panel");
-    if (route === "settings") {
-      window.dispatchEvent(new CustomEvent(EVENT_OPEN_SYNC_PROXY, { detail: { focus: "sync" } }));
-    }
-  }, [navigateSettingsSection, route]);
-
-  // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏行为不变。
+  // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏同页再点平滑回顶。
   const goMobile = (r: Route) => {
     setMoreOpen(false);
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -1012,9 +1025,50 @@ export default function App() {
     };
   }, []);
 
+  const recurringSubtab = hubSubtabs.recurring ?? "subs";
+  const topbarCta: { label: string; onClick: () => void } | null =
+    route === "settings" || (route === "recurring" && recurringSubtab === "loans")
+      ? null
+      : route === "accounts"
+        ? {
+            label: "添加账户",
+            onClick: () => window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_ASSET)),
+          }
+        : route === "investments"
+          ? {
+              label: "添加持仓",
+              onClick: () => window.dispatchEvent(new CustomEvent("yunshu:open-create-investment")),
+            }
+          : route === "recurring" && recurringSubtab === "goals"
+            ? {
+                label: "新建目标",
+                onClick: () => window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_GOAL)),
+              }
+            : route === "recurring"
+              ? {
+                  label: "新建订阅",
+                  onClick: () => window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_SUB)),
+                }
+              : route === "agents"
+                ? {
+                    label: "签发密钥",
+                    onClick: () => window.dispatchEvent(new CustomEvent("yunshu:open-create-agent-key")),
+                  }
+                : {
+                    label: "记一笔",
+                    onClick: () => {
+                      sessionStorage.setItem("yunshu.openCreate", "1");
+                      window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+                      if (route !== "overview" && route !== "ledger") {
+                        go("ledger");
+                      }
+                    },
+                  };
+
   return (
     <PrivacyProvider>
     <PageAnchorProvider>
+    <TopbarSubnavProvider>
     <div className="yunshu-shell flex min-h-svh bg-background">
       <ThemeStatusLive />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
@@ -1059,7 +1113,7 @@ export default function App() {
             <div className="app-titlebar-no-drag flex items-center gap-1">
               {!sidebarCollapsed && (
                 <span className="rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
-                  2.1
+                  2.2
                 </span>
               )}
               <button
@@ -1095,10 +1149,10 @@ export default function App() {
                 <button
                   key={n.route}
                   type="button"
-                  onClick={() => go(n.route)}
+                  onClick={() => onSidebarNavClick(n.route)}
                   aria-current={active ? "page" : undefined}
                   aria-label={sidebarCollapsed ? n.label : undefined}
-                  title={sidebarCollapsed ? n.label : undefined}
+                  title={sidebarCollapsed ? n.label : active ? `${n.label}（点击回到顶部）` : undefined}
                   data-testid={`nav-${n.route}`}
                   className={cn(
                     "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
@@ -1130,10 +1184,10 @@ export default function App() {
           >
             <button
               type="button"
-              onClick={() => go("settings")}
+              onClick={() => onSidebarNavClick("settings")}
               aria-current={route === "settings" ? "page" : undefined}
               aria-label={sidebarCollapsed ? "设置" : undefined}
-              title={sidebarCollapsed ? "设置" : undefined}
+              title={sidebarCollapsed ? "设置" : route === "settings" ? "设置（点击回到顶部）" : undefined}
               data-testid="nav-settings"
               className={cn(
                 "ys-nav-pill group/nav relative flex h-9 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
@@ -1152,48 +1206,9 @@ export default function App() {
                 aria-hidden="true"
               />
               {!sidebarCollapsed && <span className="truncate">设置</span>}
-              {unreadConflicts > 0 && (
-                <span
-                  data-testid="sidebar-settings-conflict-badge"
-                  className={cn(
-                    "num inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background",
-                    sidebarCollapsed ? "absolute -top-0.5 -right-0.5" : "ml-auto",
-                  )}
-                >
-                  {unreadConflicts}
-                  <span className="sr-only"> 条同步冲突未读</span>
-                </span>
-              )}
             </button>
-            {!sidebarCollapsed && unreadConflicts > 0 && (
-              <button
-                type="button"
-                data-testid="sidebar-conflict-cue"
-                onClick={conflicts.openReview}
-                className="flex min-h-9 items-center gap-1.5 rounded-xl border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
-              >
-                <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
-              </button>
-            )}
-            {!sidebarCollapsed && authSession.status === "offline_degraded" && (
-              <button
-                type="button"
-                data-testid="sidebar-offline-sync-cue"
-                onClick={() => go("settings")}
-                className="flex min-h-9 items-center gap-1.5 rounded-xl border border-warning/40 bg-warning-bg px-2.5 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
-              >
-                <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-                <span className="truncate">同步离线 · 本地只读</span>
-              </button>
-            )}
             {!sidebarCollapsed && (
               <div className="px-0.5 pt-1">
-                <SyncProxyStatusIndicator
-                  variant="menu"
-                  testId="sidebar-proxy-indicator"
-                  onOpenSettings={openSyncProxySettings}
-                />
                 <WorkspaceAccountMenu
                   open={accountMenuOpen}
                   onOpenChange={setAccountMenuOpen}
@@ -1233,9 +1248,12 @@ export default function App() {
             <span className="max-sm:hidden">
               <DemoDataBanner />
             </span>
+            <div className="app-titlebar-no-drag hidden min-w-0 lg:flex">
+              <TopbarSubnavSlot />
+            </div>
           </div>
 
-          {/* 居中命令与一句话快记触发器 */}
+          {/* 居中全局命令与搜索触发器 */}
           <div className="app-titlebar-no-drag hidden flex-1 justify-center md:flex">
             <button
               type="button"
@@ -1245,7 +1263,7 @@ export default function App() {
             >
               <span className="flex min-w-0 items-center gap-2 truncate">
                 <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
-                <span className="truncate">搜索或输入「午饭 45 招行卡」…</span>
+                <span className="truncate">搜索账目、账户、Agent 或命令…</span>
               </span>
               <kbd
                 data-testid="topbar-search-kbd"
@@ -1257,46 +1275,16 @@ export default function App() {
           </div>
 
           <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
-            {route !== "settings" && (
+            {topbarCta && (
               <Button
                 type="button"
                 size="sm"
                 data-testid="topbar-primary-cta"
-                aria-label={
-                  route === "accounts"
-                    ? "添加账户"
-                    : route === "investments"
-                      ? "添加持仓"
-                      : route === "recurring"
-                        ? "新建周期"
-                        : "记一笔"
-                }
-                onClick={() => {
-                  if (route === "accounts") {
-                    window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_ASSET));
-                  } else if (route === "recurring") {
-                    window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_SUB));
-                  } else if (route === "investments") {
-                    window.dispatchEvent(new CustomEvent("yunshu:open-create-investment"));
-                  } else {
-                    sessionStorage.setItem("yunshu.openCreate", "1");
-                    window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
-                    if (route !== "overview" && route !== "ledger") {
-                      go("ledger");
-                    }
-                  }
-                }}
+                aria-label={topbarCta.label}
+                onClick={topbarCta.onClick}
               >
                 <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
-                <span className="max-sm:hidden">
-                  {route === "accounts"
-                    ? "添加账户"
-                    : route === "investments"
-                      ? "添加持仓"
-                      : route === "recurring"
-                        ? "新建周期"
-                        : "记一笔"}
-                </span>
+                <span className="max-sm:hidden">{topbarCta.label}</span>
               </Button>
             )}
             <PrivacyToggleButton />
@@ -1328,6 +1316,7 @@ export default function App() {
                 {route === "investments" && <InvestmentsPage />}
                 {route === "recurring" && <RecurringHubPage />}
                 {route === "planning" && <PlanningHubPage />}
+                {route === "agents" && <AgentsHubPage />}
               </Suspense>
             </AppErrorBoundary>
           )}
@@ -1345,7 +1334,6 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
-        moreBadge={unreadConflicts}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
         onOpenSearch={() => setSearchOpen(true)}
@@ -1356,39 +1344,8 @@ export default function App() {
         items={NAV}
         route={route}
         onNavigate={goMobile}
-        badges={{ settings: unreadConflicts }}
       >
-        {unreadConflicts > 0 && (
-          <button
-            type="button"
-            data-testid="mobile-more-conflict-cue"
-            onClick={openConflictsFromMore}
-            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
-          >
-            <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">{unreadConflicts} 条同步冲突待审阅 · 查看谁覆盖了哪个字段</span>
-          </button>
-        )}
-        {authSession.status === "offline_degraded" && (
-          <button
-            type="button"
-            onClick={() => goMobile("settings")}
-            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
-          >
-            <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">同步离线 · 本地只读 · 去设置处理</span>
-          </button>
-        )}
         <MobilePrivacyDrawerButton />
-        <SyncProxyStatusIndicator
-          variant="menu"
-          testId="mobile-proxy-indicator"
-          className="mt-2.5 min-h-11 rounded-lg px-3"
-          onOpenSettings={() => {
-            setMoreOpen(false);
-            openSyncProxySettings();
-          }}
-        />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
           <WorkspaceAccountMenu
             compact
@@ -1424,16 +1381,13 @@ export default function App() {
           <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
             {pendingChord}
           </kbd>
-          <span className="text-muted-foreground">→ 等待目标键 (o/l/a/i/s/p/,)</span>
+          <span className="text-muted-foreground">→ 等待目标键 (o/l/a/i/s/p/k/,)</span>
         </div>
       )}
+      <DesktopScrollTopButton />
       <GlobalDropImportOverlay />
-      {reviewMounted && (
-        <Suspense fallback={null}>
-          <ConflictReviewSheet />
-        </Suspense>
-      )}
     </div>
+    </TopbarSubnavProvider>
     </PageAnchorProvider>
     </PrivacyProvider>
   );

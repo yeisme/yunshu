@@ -100,6 +100,7 @@ export interface GoToSequenceSpec {
     | "investments"
     | "recurring"
     | "planning"
+    | "agents"
     | "settings";
   label: string;
 }
@@ -115,8 +116,8 @@ export const GO_TO_SEQUENCES: readonly GoToSequenceSpec[] = [
   { key: "g", route: "recurring", label: "周期与目标" },
   { key: "p", route: "planning", label: "规划与工具" },
   { key: "c", route: "planning", label: "规划与工具" },
-  { key: "v", route: "planning", label: "规划与工具" },
-  { key: "r", route: "planning", label: "规划与工具" },
+  { key: "k", route: "agents", label: "Agent 与连接" },
+  { key: "m", route: "agents", label: "Agent 与连接" },
   { key: ",", route: "settings", label: "设置" },
 ] as const;
 
@@ -162,10 +163,10 @@ const BASE_SHORTCUT_GROUPS: ShortcutGroup[] = [
   {
     title: "全局导航与 Go-To 和弦",
     items: [
-      { keys: ["⌘", "1–7"], label: "切换六大主视图与设置", note: "按左侧栏顺序" },
+      { keys: ["⌘", "1–7"], label: "切换七大主视图（含 Agent 与连接）", note: "按左侧栏顺序" },
       { keys: ["g", "o / l / a / i"], label: "前往总览 / 流水 / 账户与净值 / 投资", note: "900ms 内连续按键" },
-      { keys: ["g", "s / p / ,"], label: "前往周期与目标 / 规划与工具 / 设置" },
-      { keys: ["⌘", "K"], label: "全局命令面板、搜索与一句话快记" },
+      { keys: ["g", "s / p / k / ,"], label: "前往周期与目标 / 规划与工具 / Agent 与连接 / 设置" },
+      { keys: ["⌘", "K"], label: "全局命令面板与快速搜索" },
       { keys: ["?"], label: "打开 / 关闭快捷键参考" },
     ],
   },
@@ -206,7 +207,7 @@ const BASE_SHORTCUT_GROUPS: ShortcutGroup[] = [
   },
   {
     title: "图表分析抽屉与浮层",
-    routes: ["today", "ledger", "categories", "ventures", "balance", "shock", "subs"],
+    routes: ["overview", "ledger", "planning", "accounts", "recurring", "agents"],
     items: [
       { keys: ["←", "→"], label: "切换到上一项 / 下一项明细" },
       { keys: ["Esc"], label: "关闭当前弹窗或抽屉" },

@@ -352,22 +352,11 @@ export function LedgerDailyChart({
               return (
                 <g
                   key={d.date}
-                  role="button"
-                  tabIndex={insideButton ? -1 : 0}
-                  aria-label={`${d.date}：${d.state === "gap" ? "缺口" : money(d.confirmed_minor)}`}
-                  className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  className="cursor-pointer"
                   onMouseEnter={() => setHoveredIdx(idx)}
-                  onFocus={() => setHoveredIdx(idx)}
-                  onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
                   onClick={(e) => {
                     if (insideButton) e.stopPropagation();
                     activateDay(idx);
-                  }}
-                  onKeyDown={(e) => {
-                    if (e.key === "Enter" || e.key === " ") {
-                      e.preventDefault();
-                      activateDay(idx);
-                    }
                   }}
                 >
                   <rect

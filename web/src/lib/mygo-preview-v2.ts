@@ -1,5 +1,3 @@
-import { parseQuickEntryLocal } from "@/components/yunshu/entry/NLPQuickEntryBar";
-
 type Handler = (args: unknown[]) => unknown;
 
 /**
@@ -600,7 +598,15 @@ export function createPreviewV2Handlers(): Record<string, Handler> {
     }),
     "QuickEntry.ParseText": ([rawReq]) => {
       const req = (rawReq ?? {}) as Record<string, unknown>;
-      return parseQuickEntryLocal(String(req.text ?? ""), "2026-11-30");
+      return {
+        raw_text: String(req.text ?? ""),
+        merchant_name: String(req.text ?? "").trim() || "手动记录",
+        amount_minor: null,
+        currency: "CNY",
+        direction: "expense",
+        business_date: "2026-11-30",
+        tag_names: [],
+      };
     },
     "QuickEntry.GetAIConfig": () => ({ ...aiConfig }),
     "QuickEntry.SaveAIConfig": ([rawReq]) => {

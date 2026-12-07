@@ -251,22 +251,11 @@ export function CategoryParetoChart({
           return (
             <g
               key={r.categoryId}
-              role="button"
-              tabIndex={insideButton ? -1 : 0}
-              aria-label={`${r.name}：${money(r.amountMinor, suite.currency)}，累计占比 ${r.cumPct.toFixed(1)}%`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               onMouseEnter={() => setHoveredIdx(idx)}
-              onFocus={() => setHoveredIdx(idx)}
-              onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
               onClick={(e) => {
                 if (insideButton) e.stopPropagation();
                 drill.triggerAt(idx);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  drill.triggerAt(idx);
-                }
               }}
             >
               <rect

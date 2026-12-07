@@ -76,7 +76,6 @@ import { LifecycleGantt } from "@/components/yunshu/charts/LifecycleGantt";
 import { ForecastBars, ForecastLegend } from "@/components/yunshu/charts/ForecastBars";
 import { SubscriptionCalendarView } from "@/components/yunshu/charts/SubscriptionCalendarView";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
-import { SubscriptionVentureSection, VentureSubscriptionTags } from "@/components/yunshu/VentureAttributionControl";
 import { Sparkline } from "@/components/yunshu/charts/Sparkline";
 import { SvgStackedRatioBar, type SvgStackedSegment } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
 import { SubscriptionChargeCharts } from "@/components/yunshu/charts/SubscriptionChargeCharts";
@@ -316,7 +315,6 @@ function SubListRow({
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="flex flex-wrap items-center gap-x-1.5 gap-y-1">
               <span className={cn("min-w-0 truncate text-sm font-medium", isEnded && "text-muted-foreground line-through")}>{s.merchant_name}</span>
-              <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
             </span>
             <span className="truncate text-xs text-muted-foreground">{[s.plan_name, cadenceText(s)].filter(Boolean).join(" · ")}</span>
           </span>
@@ -505,11 +503,9 @@ function SubDetail({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <StatusChip s={s} asOf={asOf} />
-          <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
         </div>
         <SubFacts s={s} />
         {s.note && <p className="text-xs text-muted-foreground">{s.note}{s.declared ? " · 演示档案" : ""}</p>}
-        <SubscriptionVentureSection subscription={s} />
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <span className="text-xs text-muted-foreground">{chargeLabel} · 待确认不计入</span>
@@ -1059,7 +1055,6 @@ export default function SubsPage() {
                         <div className="flex min-w-0 flex-1 flex-col">
                           <span className="flex items-center gap-1.5 text-xs font-medium leading-4">
                             <span className="num truncate">{s.merchant_name} · {mmdd(f.date)}</span>
-                            <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
                           </span>
                           <span className="num truncate text-xs leading-4 text-muted-foreground">
                             {what}
@@ -1538,7 +1533,6 @@ export default function SubsPage() {
                               <span className={cn("truncate font-medium", isEnded && "text-muted-foreground line-through")}>
                                 {s.merchant_name}
                               </span>
-                              <VentureSubscriptionTags subscriptionIdOrName={s.subscription_id} />
                             </span>
                             <span className="truncate text-xs text-muted-foreground">{s.plan_name ?? cadenceText(s)}</span>
                           </span>

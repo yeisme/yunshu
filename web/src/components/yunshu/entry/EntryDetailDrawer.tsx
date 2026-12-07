@@ -55,7 +55,6 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
-import { EntryVentureSection } from "@/components/yunshu/VentureAttributionControl";
 import {
   EntityMemoEditor,
   EvidenceGallery,
@@ -969,10 +968,7 @@ export function EntryDetailDrawer({
             </div>
           )}
 
-          {/* 7. 事业分摊 */}
-          <EntryVentureSection row={liveRow} />
-
-          {/* 8. 默认折叠的来源与版本核验（彻底隐藏原始技术标识） */}
+          {/* 7. 默认折叠的来源与版本核验（彻底隐藏原始技术标识） */}
           <CollapsibleSourceDisclosure
             entryId={liveRow.entry_id}
             sourceLabel={

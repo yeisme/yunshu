@@ -44,7 +44,6 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { VentureEntryTags } from "@/components/yunshu/VentureAttributionControl";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
@@ -253,7 +252,6 @@ function PhoneEntryRow({
                 #{t.name}
               </span>
             ))}
-            <VentureEntryTags entryId={r.entry_id} />
           </span>
         </span>
         <EntryAmountDisplay row={r} className="text-sm" />
@@ -398,7 +396,6 @@ export function EntryLedgerTable({
                   #{t.name}
                 </span>
               ))}
-              <VentureEntryTags entryId={r.entry_id} />
             </span>
           );
         },

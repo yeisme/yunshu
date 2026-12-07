@@ -130,7 +130,7 @@ function AgentsHubCalloutCard({ compact = false }: { compact?: boolean }) {
     <SpatialCard
       padding="default"
       data-testid="settings-agents-callout"
-      className={cn("flex flex-wrap items-center justify-between gap-3", compact && "p-5")}
+      className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", compact && "p-5")}
     >
       <div className="flex min-w-0 flex-1 items-start gap-3">
         <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/14 text-primary">
@@ -459,6 +459,7 @@ function SettingsContent({
             role="tablist"
             aria-label="设置分区"
             data-testid="settings-tablist"
+            data-mobile-scroll="settings-tablist"
             data-horizontal-scroll="true"
             className="flex flex-row gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-2 lg:pb-2"
           >

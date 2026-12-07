@@ -402,21 +402,10 @@ export function CategoryQuadrantScatter({
             return (
               <g
                 key={p.categoryId}
-                role="button"
-                tabIndex={insideButton ? -1 : 0}
-                aria-label={`${p.name}，${p.quadrantLabel}，${p.entryCount} 笔，单笔均价 ${money(p.avgTicketMinor, suite.currency)}`}
-                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                className="cursor-pointer"
                 opacity={isDimmed ? 0.42 : 1}
                 onMouseEnter={() => setHoveredId(p.categoryId)}
-                onFocus={() => setHoveredId(p.categoryId)}
-                onBlur={() => setHoveredId((cur) => (cur === p.categoryId ? null : cur))}
                 onClick={() => onSelectCategory(p.categoryId)}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    onSelectCategory(p.categoryId);
-                  }
-                }}
               >
                 <circle
                   cx={Number(cx.toFixed(1))}
