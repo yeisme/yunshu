@@ -135,7 +135,7 @@ export function SubscriptionTicketHero({
           <SubscriptionTicketDeck {...control} onOpen={onOpen} />
           {tickets.length > 1 && tickets.length <= 12 && (
             <div
-              className="flex items-center justify-center gap-0.5"
+              className="flex flex-wrap items-center justify-center gap-0.5"
               role="tablist"
               aria-label="切换订阅票根"
               data-testid="subs-deck-dots"
@@ -154,7 +154,7 @@ export function SubscriptionTicketHero({
                       channel.index(idx, true);
                       commit(idx);
                     }}
-                    className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:min-w-8"
+                    className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-0.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-8 max-md:min-w-6"
                   >
                     <span
                       aria-hidden="true"
