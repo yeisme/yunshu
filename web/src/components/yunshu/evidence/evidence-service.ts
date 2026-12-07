@@ -1,11 +1,12 @@
-import { call } from "mygo-runtime";
 import {
   Attachments,
+  type AttachRemoteURLRequest as GeneratedAttachRemoteURLRequest,
   type AttachRequest,
   type AttachmentDataURL,
   type AttachmentItem,
   type EntityMemo,
   type EntityMemoUpsertRequest,
+  type StoreAttachmentItem,
 } from "@/mygo";
 import { formatBackupSize, shortSha256 } from "@/lib/backup";
 
@@ -22,26 +23,10 @@ export interface RemoteAttachmentFields {
 export type HybridAttachmentItem = AttachmentItem & RemoteAttachmentFields;
 
 /** Matches backend `desktop.AttachRemoteURLRequest` (#282). */
-export interface AttachRemoteURLRequest {
-  entity_type: string;
-  entity_id: string;
-  role: string;
-  url: string;
-  mode?: RemoteEvidenceAttachMode;
-  provider?: string;
-  caption?: string;
-  sort_order?: number;
-  orig_filename?: string;
-}
-
-type AttachmentsWithRemote = typeof Attachments & {
-  attachRemoteURL?: (req: AttachRemoteURLRequest) => Promise<HybridAttachmentItem>;
-  promoteRemoteAttachment?: (linkID: string) => Promise<HybridAttachmentItem>;
-};
+export type AttachRemoteURLRequest = GeneratedAttachRemoteURLRequest;
 
 export interface RemoteEvidenceAdapterDeps {
-  attachments?: AttachmentsWithRemote;
-  callRpc?: <T>(method: string, args: unknown[]) => Promise<T>;
+  attachments?: Pick<typeof Attachments, "attachRemoteURL" | "promoteRemoteAttachment">;
 }
 
 export const EVIDENCE_MAX_BYTES = 20 * 1024 * 1024; // 20 MiB
@@ -508,6 +493,7 @@ function ensureDemoSeeded(): void {
       caption: "双十一订单截图",
       sort_order: 0,
       created_at: "2026-11-27T18:20:00+08:00",
+      storage_mode: "local",
       sha256: "a4c9f82e1d3b5079c8412f6e9a01b2c3d4e5f60718293a4b5c6d7e8f90123456",
       mime_type: "image/png",
       ext: "png",
@@ -533,6 +519,7 @@ function ensureDemoSeeded(): void {
       caption: "增值税电子普通发票",
       sort_order: 1,
       created_at: "2026-11-27T18:22:00+08:00",
+      storage_mode: "local",
       sha256: "f7b2e19c8d04a56b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a01",
       mime_type: "application/pdf",
       ext: "pdf",
@@ -626,6 +613,7 @@ export async function attachEntityEvidence(
     caption: (req.caption ?? "").trim(),
     sort_order: req.sort_order ?? 0,
     created_at: new Date().toISOString(),
+    storage_mode: "local",
     sha256: simpleHexHash(`${req.orig_filename ?? linkID}:${rawBase64.slice(0, 64)}`),
     mime_type: mime,
     ext,
@@ -676,12 +664,9 @@ export async function attachRemoteEntityEvidence(
   }
 
   if (isRealDataset(dataset)) {
-    const api: AttachmentsWithRemote = deps.attachments ?? (Attachments as AttachmentsWithRemote);
-    if (typeof api.attachRemoteURL === "function") {
-      return api.attachRemoteURL(payload);
-    }
-    const rpc = deps.callRpc ?? call;
-    return rpc<HybridAttachmentItem>("Attachments.AttachRemoteURL", [payload]);
+    const api = deps.attachments ?? Attachments;
+    const item: StoreAttachmentItem = await api.attachRemoteURL(payload);
+    return item as HybridAttachmentItem;
   }
 
   ensureDemoSeeded();
@@ -743,12 +728,9 @@ export async function promoteRemoteEntityEvidence(
   }
 
   if (isRealDataset(dataset)) {
-    const api: AttachmentsWithRemote = deps.attachments ?? (Attachments as AttachmentsWithRemote);
-    if (typeof api.promoteRemoteAttachment === "function") {
-      return api.promoteRemoteAttachment(cleanId);
-    }
-    const rpc = deps.callRpc ?? call;
-    return rpc<HybridAttachmentItem>("Attachments.PromoteRemoteAttachment", [cleanId]);
+    const api = deps.attachments ?? Attachments;
+    const item: StoreAttachmentItem = await api.promoteRemoteAttachment(cleanId);
+    return item as HybridAttachmentItem;
   }
 
   ensureDemoSeeded();

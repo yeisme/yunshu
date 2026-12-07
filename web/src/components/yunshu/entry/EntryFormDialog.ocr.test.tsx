@@ -1,6 +1,5 @@
 import { describe, expect, test } from "bun:test";
 import { Importer, type ReceiptOCRResult } from "@/mygo";
-import { installPreviewRuntime } from "@/lib/mygo-preview";
 import {
   applyReceiptOcrBlankOnly,
   formatReceiptMinorForInput,
@@ -165,32 +164,34 @@ describe("EntryFormDialog offline Apple Vision receipt OCR prefill", () => {
     expect(partialPatch.skippedFields).toEqual(["金额"]);
   });
 
-  test("degrades gracefully when supported is false or browser preview fallback runs", async () => {
-    const g = globalThis as Record<string, unknown>;
-    const prevMygo = g.mygo;
-    const prevLocation = g.location;
-    try {
-      delete g.mygo;
-      g.location = { search: "" };
-      await installPreviewRuntime();
+  test("degrades gracefully when supported is false on non-macOS backends", async () => {
+    await withMockMygo(
+      async () => ({
+        supported: false,
+        engine: "unsupported",
+        raw_text: "",
+        lines: [],
+        amount_minor: null,
+        currency: "CNY",
+        merchant_name: "",
+        occurred_date: "",
+        confidence: 0,
+        warnings: ["当前运行环境不支持 Apple Vision OCR，请手动核对录入"],
+      }),
+      async () => {
+        const unsupportedRes = await Importer.recognizeReceiptBase64("data:image/png;base64,iVBORw0KGgo=");
+        expect(unsupportedRes.supported).toBe(false);
+        expect(unsupportedRes.engine).toBe("unsupported");
+        expect(unsupportedRes.amount_minor).toBe(null);
+        expect((unsupportedRes.warnings[0] ?? "").includes("Apple Vision OCR")).toBe(true);
 
-      const previewRes = await Importer.recognizeReceiptBase64("data:image/png;base64,iVBORw0KGgo=");
-      expect(previewRes.supported).toBe(false);
-      expect(previewRes.engine).toBe("unsupported");
-      expect(previewRes.amount_minor).toBe(null);
-      expect((previewRes.warnings[0] ?? "").includes("Apple Vision OCR")).toBe(true);
-
-      const patch = applyReceiptOcrBlankOnly(makeBlankFormState(), previewRes);
-      expect(patch.filledFields).toEqual([]);
-      expect(patch.nextAmountInput).toBe(undefined);
-      expect(patch.nextMerchant).toBe(undefined);
-      expect(patch.nextBusinessDate).toBe(undefined);
-    } finally {
-      if (prevMygo === undefined) delete g.mygo;
-      else g.mygo = prevMygo;
-      if (prevLocation === undefined) delete g.location;
-      else g.location = prevLocation;
-    }
+        const patch = applyReceiptOcrBlankOnly(makeBlankFormState(), unsupportedRes);
+        expect(patch.filledFields).toEqual([]);
+        expect(patch.nextAmountInput).toBe(undefined);
+        expect(patch.nextMerchant).toBe(undefined);
+        expect(patch.nextBusinessDate).toBe(undefined);
+      },
+    );
   });
 
   test("ignores invalid OCR dates and unsupported currencies cleanly", () => {

@@ -2,8 +2,8 @@
 // 用法：node tools/a11y-audit.mjs [--base http://127.0.0.1:5173] [--dark]
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { startGoPreviewServer } from "./preview-server.mjs";
 
 const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const ROOT = resolve(import.meta.dirname, "..");
@@ -99,21 +99,7 @@ function auditStaticBareOutlineNone() {
 }
 
 async function startDistServer() {
-  if (!existsSync(join(DIST_DIR, "index.html"))) {
-    throw new Error(`Missing ${DIST_DIR}/index.html. Run "bun run build:web" first.`);
-  }
-  const server = createServer((req, res) => {
-    const urlPath = (req.url || "/").split("?")[0];
-    let filePath = join(DIST_DIR, urlPath === "/" ? "index.html" : urlPath);
-    if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
-      filePath = join(DIST_DIR, "index.html");
-    }
-    res.writeHead(200, { "Content-Type": MIME[extname(filePath)] || "application/octet-stream" });
-    res.end(readFileSync(filePath));
-  });
-  await new Promise((res) => server.listen(0, "127.0.0.1", res));
-  const addr = server.address();
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
+  return startGoPreviewServer({ webDir: ROOT, distDir: DIST_DIR });
 }
 
 async function launchCdp() {
@@ -510,7 +496,7 @@ try {
   );
 } finally {
   cdp.close();
-  if (srv) srv.server.close();
+  if (srv) await srv.close();
 }
 
 console.log(`A11Y AUDIT (${dark ? "dark" : "light"}) @ ${baseUrl}`);

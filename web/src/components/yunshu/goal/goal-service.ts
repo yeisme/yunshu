@@ -5,7 +5,7 @@ import {
   type GoalWriteRequest,
   type GoalWriteResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   isValidCurrencyCode,
   isValidYmd,

@@ -13,7 +13,7 @@ import {
   type WriteRequest,
   type WriteResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   computeEffectiveRational,
   convertMinorBigInt,

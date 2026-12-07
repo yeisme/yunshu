@@ -3,7 +3,7 @@ import { Button } from "@/components/ui/button";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { TicketSplitBar } from "@/components/yunshu/motion";
 import { ThemeProvider } from "@/lib/theme";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 import { Budgets, type BudgetProgress, type BudgetStatusReport } from "@/mygo";
 

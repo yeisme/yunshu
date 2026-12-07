@@ -20,7 +20,7 @@ import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { useAuth } from "@/lib/auth-context";
 import { mmdd, timeHM } from "@/lib/format";
 import { useGo, useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   EVENT_KEYMAP_MODE_CHANGED,
   KEYMAP_MODE_STORAGE_KEY,

@@ -13,6 +13,8 @@ import (
 	"yunshu/internal/app"
 	"yunshu/internal/desktop"
 	"yunshu/internal/planning"
+	"yunshu/internal/profiles"
+	"yunshu/internal/store"
 )
 
 type rpcEnvelope struct {
@@ -246,6 +248,8 @@ func TestPreviewServerAllCoreServicesDispatch(t *testing.T) {
 		{"Attachments", "ListEntitySummaries", `["entry"]`},
 		{"Appearance", "List", `[""]`},
 		{"AgentAuth", "Status", `[]`},
+		{"AgentAuth", "GetUsageStats", `[14]`},
+		{"Profiles", "ListProfiles", `[]`},
 		{"Budgets", "ListBudgets", `[]`},
 		{"Tasks", "ListTasks", `[{}]`},
 		{"Planner", "Simulate", `["goal_trip",200000,0]`},
@@ -263,5 +267,88 @@ func TestPreviewServerAllCoreServicesDispatch(t *testing.T) {
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s.%s failed: status=%d code=%s err=%s", tc.service, tc.method, rec.Code, env.Code, env.Error)
 		}
+	}
+}
+
+func TestValidateIsolatedDBPathRefusesUserDBAndStaticFlagAlias(t *testing.T) {
+	userPath, err := store.UserDBPath()
+	if err != nil {
+		t.Skipf("store.UserDBPath unavailable: %v", err)
+	}
+	if err := validateIsolatedDBPath(userPath); err == nil {
+		t.Fatalf("expected validateIsolatedDBPath(%q) to refuse live user database", userPath)
+	}
+	tempPath := filepath.Join(t.TempDir(), "yunshu.db")
+	if err := validateIsolatedDBPath(tempPath); err != nil {
+		t.Fatalf("expected temp DB path to be accepted, got %v", err)
+	}
+	if got := resolveStaticDir("./web/dist", "./dist"); got != "./web/dist" {
+		t.Fatalf("resolveStaticDir(--static, --dist) = %q, want ./web/dist", got)
+	}
+	if got := resolveStaticDir("", "./dist"); got != "./dist" {
+		t.Fatalf("resolveStaticDir('', --dist) = %q, want ./dist", got)
+	}
+}
+
+func TestPreviewServerIsolatedProfilesBackupVerifyAndRemoteAttachment(t *testing.T) {
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer srv.Close()
+	h := srv.Handler()
+
+	// 1. Demo mode exposes the seeded temp SQLite snapshot for read-only Verify while blocking writes.
+	rec, env := postRPC(t, h, "Store", "ListBackups", `[]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Store.ListBackups(demo) = %d %+v", rec.Code, env)
+	}
+	var backups []desktop.StoreBackupRecord
+	if err := json.Unmarshal(env.Result, &backups); err != nil || len(backups) == 0 {
+		t.Fatalf("expected >= 1 seeded backup in demo preview, got %+v (err=%v)", backups, err)
+	}
+	verifyBody, _ := json.Marshal([]string{backups[0].Path})
+	rec, env = postRPC(t, h, "Store", "Verify", string(verifyBody))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Store.Verify(demo) = %d %+v", rec.Code, env)
+	}
+	var verifyRes desktop.StoreVerifyResult
+	if err := json.Unmarshal(env.Result, &verifyRes); err != nil || !verifyRes.OK {
+		t.Fatalf("Store.Verify decoded = %+v (err=%v)", verifyRes, err)
+	}
+	rec, env = postRPC(t, h, "Store", "Backup", `[""]`)
+	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
+		t.Fatalf("Store.Backup(demo) = %d %+v, want 403", rec.Code, env)
+	}
+
+	// 2. Profiles stay strictly isolated inside preview tmpDir (never live UserDBPath).
+	rec, env = postRPC(t, h, "Profiles", "ListProfiles", `[]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Profiles.ListProfiles = %d %+v", rec.Code, env)
+	}
+	var profState profiles.ProfilesState
+	if err := json.Unmarshal(env.Result, &profState); err != nil || len(profState.Profiles) == 0 {
+		t.Fatalf("Profiles.ListProfiles decoded = %+v (err=%v)", profState, err)
+	}
+	if userPath, err := store.UserDBPath(); err == nil {
+		for _, p := range profState.Profiles {
+			if filepath.Clean(p.DBPath) == filepath.Clean(userPath) {
+				t.Fatalf("preview profile leaked live UserDBPath %q", p.DBPath)
+			}
+		}
+	}
+
+	// 3. Switch to real isolated mode and verify Attachments.AttachRemoteURL (link mode) + AgentAuth.GetUsageStats.
+	rec, env = postRPC(t, h, "Workspace", "SetDataset", `["real"]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Workspace.SetDataset(real) = %d %+v", rec.Code, env)
+	}
+	rec, env = postRPC(t, h, "Attachments", "AttachRemoteURL", `[{"entity_type":"entry","entity_id":"ent_demo_remote_1","role":"receipt","url":"https://open.feishu.cn/drive/file/demo-receipt.png","mode":"link"}]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Attachments.AttachRemoteURL = %d %+v", rec.Code, env)
+	}
+	rec, env = postRPC(t, h, "AgentAuth", "GetUsageStats", `[14]`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("AgentAuth.GetUsageStats = %d %+v", rec.Code, env)
 	}
 }

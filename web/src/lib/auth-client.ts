@@ -11,7 +11,29 @@
  */
 
 import { isMyGo } from "mygo-runtime";
-import { SyncProxy, type HubDevice, type HubSession, type RelayResponse } from "@/mygo";
+import { SyncProxy, type RelayResponse } from "@/mygo";
+
+export interface HubDevice {
+  device_id: string;
+  device_name: string;
+  platform: string;
+  status: string;
+  created_at: string;
+  last_seen_at?: string;
+  revoked_at?: string;
+  current: boolean;
+}
+
+export interface HubSession {
+  session_id: string;
+  device_id: string;
+  device_name?: string;
+  status: string;
+  created_at: string;
+  expires_at: string;
+  revoked_at?: string;
+  current: boolean;
+}
 import { normalizeEmailInput, wrapNewDataKey } from "./auth-crypto";
 import {
   clearSessionTokens,
@@ -20,7 +42,6 @@ import {
   storeSessionTokens,
   type RefreshCustodyMode,
 } from "./auth-vault";
-import { isPreview } from "./mygo-preview";
 
 export type AuthFieldKey = "email" | "password" | "confirmPassword" | "deviceName" | "token" | "ackNoRecovery";
 
@@ -406,7 +427,7 @@ function isRelayableEndpoint(endpoint: string): boolean {
 }
 
 async function shouldUseNativeProxyRelay(endpoint: string, proxyProfileId?: string): Promise<boolean> {
-  if (!isMyGo() || isPreview()) return false;
+  if (!isMyGo()) return false;
   if (!isRelayableEndpoint(endpoint)) return false;
   if (proxyProfileId && proxyProfileId.trim()) return true;
   try {

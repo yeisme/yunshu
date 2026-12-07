@@ -6,13 +6,13 @@ import type {
   PendingQueue,
   PlanningTask,
   SubscriptionSnapshot,
-  VentureRecord,
 } from "@/mygo";
 import {
   bucketTimelineNodes,
   buildTimelineNodes,
   GOALS_TAB_STORAGE_KEY,
   navigateToPlanningTimeline,
+  type VentureRecord,
 } from "./timeline-events";
 
 function makeGoal(overrides: Partial<Goal> = {}): Goal {

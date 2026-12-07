@@ -34,7 +34,6 @@ import {
   type WriteResult,
 } from "@/mygo";
 import { invalidateQueryCache, useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, money, mmdd } from "@/lib/format";
 import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
@@ -42,7 +41,7 @@ import { useIsMobile } from "@/lib/use-mobile";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
 import { ledgerStatusAmount, type LedgerDay } from "@/lib/derive/ledger";
-import { formatCurrencyAmount, hasCnySettlement } from "@/lib/fx";
+import { formatCurrencyAmount } from "@/lib/fx";
 import {
   consumeDroppedCsv,
   EVENT_OPEN_IMPORT,
@@ -51,7 +50,7 @@ import {
   type DroppedCsvPayload,
 } from "@/lib/shortcuts";
 import { getLogicalShortcutKey } from "@/lib/ime";
-import { DatePicker, daysInMonth, getLocalTodayIso } from "@/components/ui/date-picker";
+import { DatePicker, getLocalTodayIso } from "@/components/ui/date-picker";
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
@@ -97,87 +96,19 @@ const PENDING_VIRTUAL_VIEWPORT_HEIGHT = 420;
 const PENDING_VIRTUAL_OVERSCAN = 8;
 const LedgerTable = memo(EntryLedgerTable);
 
-function normalizeCalendarMonthPayload(payload: unknown): LedgerCalendarDaySummary[] | null {
-  const raw = Array.isArray(payload)
-    ? payload
-    : payload && typeof payload === "object" && Array.isArray((payload as { days?: unknown }).days)
-      ? (payload as { days: unknown[] }).days
-      : null;
-  if (!raw) return null;
-  return raw
-    .filter(
-      (item): item is Record<string, unknown> =>
-        Boolean(item && typeof item === "object" && typeof (item as { date?: unknown }).date === "string"),
-    )
-    .map((item) => ({
-      date: String(item.date),
-      expense_minor: Number(item.expense_minor ?? 0) || 0,
-      income_minor: Number(item.income_minor ?? 0) || 0,
-      count: Number(item.count ?? 0) || 0,
-      pending_count: Number(item.pending_count ?? 0) || 0,
-    }));
-}
-
-function aggregateCalendarMonthDays(rows: readonly EntryRow[]): LedgerCalendarDaySummary[] {
-  const byDate = new Map<string, { expense: number; income: number; count: number; pending: number }>();
-  for (const row of rows) {
-    if (row.status === "voided" || row.status === "excluded") continue;
-    const date = row.business_date;
-    if (!date) continue;
-    let bucket = byDate.get(date);
-    if (!bucket) {
-      bucket = { expense: 0, income: 0, count: 0, pending: 0 };
-      byDate.set(date, bucket);
-    }
-    bucket.count += 1;
-    if (row.status === "pending") {
-      bucket.pending += 1;
-      continue;
-    }
-    const minor = hasCnySettlement(row) ? row.settlement_amount_minor! : row.amount_minor;
-    if (!Number.isSafeInteger(minor)) continue;
-    if (row.direction === "expense") {
-      bucket.expense += Math.abs(minor);
-    } else if (row.direction === "income" || row.direction === "refund") {
-      bucket.income += Math.abs(minor);
-    }
-  }
-  return Array.from(byDate.entries())
-    .sort(([a], [b]) => a.localeCompare(b))
-    .map(([date, agg]) => ({
-      date,
-      expense_minor: agg.expense,
-      income_minor: agg.income,
-      count: agg.count,
-      pending_count: agg.pending,
-    }));
-}
-
 async function loadLedgerCalendarMonth(
   month: string,
-  cutoff: string | undefined,
   signal: AbortSignal,
 ): Promise<LedgerCalendarDaySummary[]> {
-  const optionalRpc = (Ledger as unknown as { calendarMonth?: (m: string) => Promise<unknown> }).calendarMonth;
-  if (typeof optionalRpc === "function") {
-    try {
-      const payload = await optionalRpc(month);
-      signal.throwIfAborted();
-      const normalized = normalizeCalendarMonthPayload(payload);
-      if (normalized) return normalized;
-    } catch {
-      if (signal.aborted) throw new DOMException("Aborted", "AbortError");
-      // 后端尚未启用 calendarMonth 时优雅降级为当月流水聚合
-    }
-  }
-  const match = month.match(/^(\d{4})-(\d{2})$/);
-  const year = match ? Number(match[1]) : Number(getLocalTodayIso().slice(0, 4));
-  const mon = match ? Number(match[2]) : Number(getLocalTodayIso().slice(5, 7));
-  const lastDay = daysInMonth(year, mon);
-  const from = `${year}-${mon < 10 ? `0${mon}` : mon}-01`;
-  const to = `${year}-${mon < 10 ? `0${mon}` : mon}-${lastDay < 10 ? `0${lastDay}` : lastDay}`;
-  const monthRows = await readLedgerMatches({ from, to, as_of: cutoff }, signal);
-  return aggregateCalendarMonthDays(monthRows);
+  const payload = await Ledger.calendarMonth(month);
+  signal.throwIfAborted();
+  return (payload.days ?? []).map((item) => ({
+    date: item.date,
+    expense_minor: item.expense_minor,
+    income_minor: item.income_minor,
+    count: item.count,
+    pending_count: item.pending_count,
+  }));
 }
 
 /**
@@ -523,14 +454,18 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
     ? readKey("pending-full") : null, signal => readLedgerMatches({ status: "pending", as_of: cutoff }, signal));
   const pending = pendingFull.data ?? pendingPreview.data?.rows ?? EMPTY_LEDGER_ROWS;
 
-  const needHistory = Boolean(summary?.total) && (createOpen || editTarget != null || (importOpen && isPreview()));
-  const history = useLedgerRead(needHistory ? readKey("form-history") : null, signal => readLedgerMatches({ as_of: cutoff }, signal), "form-history");
+  const needHistory = Boolean(summary?.total) && (createOpen || editTarget != null);
+  const history = useLedgerRead(
+    needHistory ? readKey("form-history") : null,
+    async () => (await Ledger.queryEntriesPage({ page_size: 200, as_of: cutoff })).rows,
+    "form-history",
+  );
   const confirmed = useLedgerRead(accountChartsOpen ? readKey("confirmed") : null, signal =>
     readLedgerMatches({ status: "confirmed", as_of: cutoff }, signal));
   const activeCalendarMonth = calendarMonth || (asOf ? asOf.slice(0, 7) : getLocalTodayIso().slice(0, 7));
   const calendarDays = useLedgerRead(
     viewMode === "calendar" ? readKey(["calendar-month", activeCalendarMonth]) : null,
-    (signal) => loadLedgerCalendarMonth(activeCalendarMonth, cutoff, signal),
+    (signal) => loadLedgerCalendarMonth(activeCalendarMonth, signal),
   );
   const detail = useLedgerRead(inspectTarget ? readKey(inspectTarget.entry_id) : null, async signal => {
     const matches = await Promise.all(detailQueries(inspectTarget!).map(q => readLedgerMatches({ ...q, as_of: cutoff }, signal)));
@@ -820,7 +755,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
 
   const saveMerchantPermanentRule = async () => {
     if (!merchantRuleOffer || ruleBusy != null) return;
-    if (isReadOnlyDemoRulesMode(info?.dataset, isPreview())) {
+    if (isReadOnlyDemoRulesMode(info?.dataset, false)) {
       announceResult({ tone: "error", text: DEMO_READONLY_RULE_HINT });
       return;
     }
@@ -1058,7 +993,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
         initialPastedFile={createPrefill?.pastedFile ?? null}
         autoFocusEvidence={createPrefill?.focusEvidence ?? false}
       />
-      {importOpen && (summary.total === 0 || !isPreview() || !!history.data) && (
+      {importOpen && (
         <Suspense fallback={null}>
           <ImportWizardDialog
             open

@@ -1,6 +1,5 @@
 import { FlaskConical } from "lucide-react";
 import { useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 
 /** A deliberately prominent disclosure for the generated, non-personal dataset. */
@@ -21,9 +20,7 @@ export function DemoDataBanner() {
         </span>
       </TooltipTrigger>
       <TooltipContent side="bottom" className="max-w-72">
-        {isPreview()
-          ? "浏览器回放固定种子演示快照，仅用于功能预览"
-          : "固定种子生成，仅用于功能预览，与本地 SQLite 账本隔离"}
+        固定种子生成，仅用于功能预览，与本地 SQLite 账本隔离
       </TooltipContent>
     </Tooltip>
   );

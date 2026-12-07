@@ -15,7 +15,6 @@ import {
   Budgets,
   Ledger,
   Subscriptions,
-  Ventures,
   type Goal,
   type PlanningSubtask,
   type PlanningTask,
@@ -169,7 +168,6 @@ export function PlanningTimelineView({
   };
 
   // Cross-module Go feeds scoped inside PlanningTimelineView
-  const venturesState = useGo(() => Ventures.listVentures(), [dataset, version]);
   const subsState = useGo(() => Subscriptions.listSubscriptions({}), [dataset, version]);
   const budgetsState = useGo(() => Budgets.listBudgets(), [dataset, version]);
   const budgetStatusState = useGo(() => Budgets.budgetStatus(activeMonth), [dataset, version, activeMonth]);
@@ -177,7 +175,6 @@ export function PlanningTimelineView({
 
   const tasksCtrl = useTimelineTasks(dataset, safeAsOf, version);
 
-  const ventures = venturesState.data ?? [];
   const subscriptions = subsState.data?.items ?? [];
   const budgets = budgetsState.data ?? [];
   const budgetStatus = budgetStatusState.data ?? null;
@@ -185,7 +182,7 @@ export function PlanningTimelineView({
 
   useEffect(() => {
     if (!tasksCtrl.isLocalMode) return;
-    if (venturesState.loading || subsState.loading) return;
+    if (subsState.loading) return;
     seedDemoTimelineTasksIfEmpty(
       dataset,
       {
@@ -194,7 +191,7 @@ export function PlanningTimelineView({
           name: g.name,
           targetDate: g.funds_needed_by || g.target_date,
         })),
-        ventureIds: ventures.map((v) => ({ id: v.venture_id, name: v.name })),
+        ventureIds: [],
         subscriptionIds: subscriptions.map((s) => ({
           id: s.subscription_id,
           name: s.merchant_name,
@@ -211,10 +208,8 @@ export function PlanningTimelineView({
     safeAsOf,
     activeMonth,
     goals,
-    ventures,
     subscriptions,
     pendingQueue,
-    venturesState.loading,
     subsState.loading,
   ]);
 
@@ -227,7 +222,7 @@ export function PlanningTimelineView({
     () =>
       buildTimelineNodes({
         goals,
-        ventures,
+        ventures: [],
         subscriptions,
         budgets,
         budgetStatus,
@@ -235,7 +230,7 @@ export function PlanningTimelineView({
         tasks: tasksCtrl.tasks,
         asOfYmd: safeAsOf,
       }),
-    [goals, ventures, subscriptions, budgets, budgetStatus, pendingQueue, tasksCtrl.tasks, safeAsOf],
+    [goals, subscriptions, budgets, budgetStatus, pendingQueue, tasksCtrl.tasks, safeAsOf],
   );
 
   const overallTaskStats = useMemo(

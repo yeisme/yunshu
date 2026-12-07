@@ -87,7 +87,6 @@ import {
 import type { EntryRow } from "@/mygo";
 import { money } from "@/lib/format";
 import { ICONS } from "@/lib/icons";
-import { isPreview } from "@/lib/mygo-preview";
 
 export type CategoryKind = "expense" | "income" | "transfer";
 export type CategoryStatus = "active" | "archived";
@@ -467,7 +466,7 @@ export async function syncCategoriesFromBackend(dataset?: string): Promise<boole
   const key = toDatasetKey(dataset);
   const bucket = buckets[key];
   const rt = getRuntime();
-  if (!rt?.call || rt.preview || isPreview()) {
+  if (!rt?.call) {
     bucket.backendBound = false;
     return false;
   }

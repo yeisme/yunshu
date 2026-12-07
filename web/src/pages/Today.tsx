@@ -20,7 +20,6 @@ import {
   EntrySettlementDialog,
   EntryVoidDialog,
   useMergedEntryRows,
-  usePreviewCreatedEntries,
 } from "@/components/yunshu/entry";
 import { TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
@@ -1235,7 +1234,7 @@ export default function TodayPage() {
   const dayPage = useLedgerRead(day ? readKey(day) : null,
     signal => readLedgerMatches({ from: day, to: day, as_of: asOf }, signal));
   const history = useLedgerRead(createOpen || editTarget ? readKey("form") : null,
-    signal => readLedgerMatches({ as_of: asOf }, signal));
+    async () => (await Ledger.queryEntriesPage({ page_size: 200, as_of: asOf })).rows);
   const neighbors = useLedgerRead(inspectTarget ? readKey(inspectTarget.entry_id) : null, async signal => {
     const pages = await Promise.all(detailQueries(inspectTarget!).map(q => readLedgerMatches({ ...q, as_of: asOf }, signal)));
     return mergeLedgerRows(...pages);
@@ -1247,15 +1246,11 @@ export default function TodayPage() {
   const baseRows = useMemo(() => mergeLedgerRows(data?.recent_entries ?? [], entries.data?.rows ?? [],
     fxEntries.data ?? [], neighbors.data ?? [], history.data ?? []), [data, entries.data, fxEntries.data, neighbors.data, history.data]);
   const allEntries = useMergedEntryRows(baseRows, info?.dataset);
-  const previewCreated = usePreviewCreatedEntries(info?.dataset);
   const recentRows = useMemo(() => {
     const base = data?.recent_entries ?? [];
     const byId = new Map(allEntries.map((r) => [r.entry_id, r]));
-    const updatedBase = base.map((r) => byId.get(r.entry_id) ?? r);
-    const seen = new Set(updatedBase.map((r) => r.entry_id));
-    const newlyCreated = previewCreated.filter((r) => !seen.has(r.entry_id));
-    return [...newlyCreated, ...updatedBase];
-  }, [data?.recent_entries, allEntries, previewCreated]);
+    return base.map((r) => byId.get(r.entry_id) ?? r);
+  }, [data?.recent_entries, allEntries]);
   // The queue may reload before the ledger. The committed write also carries the resulting status and revision.
   const receiptStatus = (id: string) => {
     const write = lastWrite.current;
@@ -1269,9 +1264,9 @@ export default function TodayPage() {
   };
   const mergedData = useMemo<LedgerTodayPayload | null>(() => {
     if (!data) return null;
-    const pending = mergePendingQueue(data.pending, allEntries, previewCreated);
+    const pending = mergePendingQueue(data.pending, allEntries, EMPTY_LEDGER_ROWS);
     return pending === data.pending ? data : { ...data, pending };
-  }, [data, allEntries, previewCreated]);
+  }, [data, allEntries]);
   const onboarding = deriveTodayOnboarding({
     dataset: info?.dataset,
     todayState: state,

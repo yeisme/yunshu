@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { renderToStaticMarkup } from "react-dom/server";
 import { AgentAuth, Appearance, Audit } from "@/mygo";
-import { installPreviewRuntime } from "@/lib/mygo-preview";
+import { createHttpRpcRuntime } from "@/lib/go-rpc";
 import {
   AGENT_KEY_PRESETS,
   buildCliEnvSnippet,
@@ -148,19 +148,51 @@ describe("AgentAccessSection rendering states & helpers", () => {
   });
 });
 
-describe("Browser preview stubs for Appearance.* and AgentAuth.*", () => {
-  test("executes Appearance and AgentAuth lifecycle end-to-end in preview runtime", async () => {
+describe("HTTP RPC transport wiring for Appearance.*, AgentAuth.*, and Audit.*", () => {
+  test("routes Appearance, AgentAuth, and Audit calls over POST /api/rpc/{Service}/{Method}", async () => {
     const g = globalThis as Record<string, unknown>;
     const prevMygo = g.mygo;
-    const prevLocation = g.location;
-    delete g.mygo;
-    g.location = { search: "" };
+    const calls: string[] = [];
+
+    const fetchImpl = (async (input: RequestInfo | URL) => {
+      const path = String(input);
+      calls.push(path);
+      if (path.endsWith("/Appearance/Upsert")) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              appearance_id: "app_1",
+              entity_type: "account",
+              entity_id: "acc_1",
+              icon_mode: "brand",
+              icon_value: "alipay",
+              card_style: "minimal",
+              updated_at: "2026-12-07T00:00:00Z",
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (path.endsWith("/AgentAuth/CreateKey")) {
+        return new Response(
+          JSON.stringify({
+            result: {
+              plaintext_key: "ys_mcp_real_rpc_test_key",
+              key: { key_id: "key_1", status: "active" },
+            },
+          }),
+          { status: 200 },
+        );
+      }
+      if (path.endsWith("/Audit/ListEvents")) {
+        return new Response(JSON.stringify({ result: { items: [], total: 0 } }), { status: 200 });
+      }
+      return new Response(JSON.stringify({ result: null }), { status: 200 });
+    }) as typeof fetch;
 
     try {
-      await installPreviewRuntime();
+      g.mygo = createHttpRpcRuntime({ fetchImpl });
 
-      // Appearance.*
-      expect(await Appearance.get("account", "acc_1")).toBe(null);
       const saved = await Appearance.upsert({
         entity_type: "account",
         entity_id: "acc_1",
@@ -169,27 +201,6 @@ describe("Browser preview stubs for Appearance.* and AgentAuth.*", () => {
         card_style: "minimal",
       });
       expect(saved.icon_value).toBe("alipay");
-      expect((await Appearance.get("account", "acc_1"))?.card_style).toBe("minimal");
-      expect((await Appearance.list("account")).length).toBe(1);
-      const cached = await Appearance.cacheIconURL({
-        url: "https://example.com/icon.png",
-        entity_type: "account",
-        entity_id: "acc_1",
-      });
-      expect(cached.data_url.startsWith("data:image/svg+xml")).toBe(true);
-
-      // AgentAuth.*
-      const before = await AgentAuth.status();
-      expect(before.vault_initialized).toBe(false);
-
-      const inited = await AgentAuth.initializeVault({
-        passphrase: "owner-passphrase-2026",
-        require_mcp_key: true,
-        require_cli_key: false,
-        kill_switch: false,
-      });
-      expect(inited.vault_initialized).toBe(true);
-      expect(inited.policy.require_mcp_key).toBe(true);
 
       const issued = await AgentAuth.createKey({
         passphrase: "owner-passphrase-2026",
@@ -199,44 +210,18 @@ describe("Browser preview stubs for Appearance.* and AgentAuth.*", () => {
         allow_sensitive: false,
         allow_render: true,
       });
-      expect(issued.plaintext_key.startsWith("ys_mcp_")).toBe(true);
-      expect(issued.key.status).toBe("active");
-
-      const paused = await AgentAuth.setKeyEnabled({
-        passphrase: "owner-passphrase-2026",
-        key_id: issued.key.key_id,
-        enabled: false,
-      });
-      expect(paused.status).toBe("paused");
-
-      const rotated = await AgentAuth.rotateKey({
-        passphrase: "owner-passphrase-2026",
-        key_id: issued.key.key_id,
-      });
-      expect(rotated.plaintext_key.startsWith("ys_mcp_")).toBe(true);
-      expect(rotated.plaintext_key !== issued.plaintext_key).toBe(true);
-
-      const policy = await AgentAuth.updatePolicy({
-        passphrase: "owner-passphrase-2026",
-        require_mcp_key: true,
-        require_cli_key: true,
-        kill_switch: true,
-      });
-      expect(policy.kill_switch).toBe(true);
-
-      const revoked = await AgentAuth.revokeKey({
-        passphrase: "owner-passphrase-2026",
-        key_id: issued.key.key_id,
-      });
-      expect(revoked.status).toBe("revoked");
+      expect(issued.plaintext_key).toBe("ys_mcp_real_rpc_test_key");
 
       const audits = await Audit.listEvents({ action_prefix: "agent_auth.", limit: 10 });
-      expect(audits.items.length >= 5).toBe(true);
+      expect(audits.total).toBe(0);
+      expect(calls).toEqual([
+        "/api/rpc/Appearance/Upsert",
+        "/api/rpc/AgentAuth/CreateKey",
+        "/api/rpc/Audit/ListEvents",
+      ]);
     } finally {
       if (prevMygo === undefined) delete g.mygo;
       else g.mygo = prevMygo;
-      if (prevLocation === undefined) delete g.location;
-      else g.location = prevLocation;
     }
   });
 });

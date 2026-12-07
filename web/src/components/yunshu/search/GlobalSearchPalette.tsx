@@ -31,7 +31,7 @@ import { EMPTY_LEDGER_ROWS, useLedgerRead } from "@/lib/ledger-page";
 import {
   buildAccountSearchItems, buildAssetSearchItems, buildCategorySearchItems, buildCommandSearchItems,
   buildEntrySearchItems, buildGoalSearchItems, buildLiabilitySearchItems, buildPageSearchItems,
-  buildSavedSubscriptionSearchItems, buildSubscriptionSearchItems, clearRecentVisits, ledgerSearchPlan,
+  buildSavedSubscriptionSearchItems, buildSubscriptionSearchItems, clearRecentVisits, ledgerFastSearchPlan,
   parseSearchPredicates, readRecentVisits, readSearchViewStyle, recordRecentVisit,
   SEARCH_CATEGORY_LABEL, SEARCH_COMMANDS, SEARCH_SCOPES, SEARCH_SUGGESTIONS, searchGroupedItems,
   writeSearchViewStyle, type RecentVisitItem, type SearchCategory, type SearchItem, type SearchScope, type SearchViewStyle,
@@ -509,7 +509,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   });
   const [recentVisits, setRecentVisits] = useState<RecentVisitItem[]>(() => readRecentVisits(recentKey));
   const [selectedEntry, setSelectedEntry] = useState<EntryRow | null>(null);
-  const [more, setMore] = useState<{ key: string; cursor: string; asOf: string; matches: SearchItem[]; count: number; scanned: number } | null>(null);
+  const [more, setMore] = useState<{ key: string; offset: number; matches: SearchItem[]; count: number; scanned: number } | null>(null);
 
   const thumbCacheRef = useRef<Map<string, string>>(new Map());
   const openerRef = useRef<HTMLElement | null>(null);
@@ -523,11 +523,27 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
   };
 
   const ready = open && inputValue === debouncedQuery;
-  const plan = useMemo(() => ledgerSearchPlan(debouncedQuery, scope), [debouncedQuery, scope]);
+  const plan = useMemo(() => ledgerFastSearchPlan(debouncedQuery, scope), [debouncedQuery, scope]);
   const requestKey = JSON.stringify([scopeKey, scope, debouncedQuery, queryGeneration]);
   const previous = more?.key === requestKey ? more : null;
-  const result = useLedgerRead(ready && plan ? JSON.stringify([requestKey, previous?.cursor]) : null, () =>
-    Ledger.queryEntriesPage({ ...plan!.query, cursor: previous?.cursor, as_of: previous?.asOf }),
+  const result = useLedgerRead(
+    ready && plan ? JSON.stringify([requestKey, previous?.offset ?? 0]) : null,
+    async () => {
+      if (plan!.entryId) {
+        const res = await Ledger.queryEntriesPage({ entry_ids: [plan!.entryId], page_size: 10 });
+        return {
+          rows: res.rows,
+          total_count: res.total,
+          has_more: false,
+          used_fts: false,
+          as_of: res.as_of,
+        };
+      }
+      return Ledger.searchFast({
+        ...plan!.request,
+        offset: previous?.offset ?? 0,
+      });
+    },
   );
   const page = ready ? result.data : undefined;
   const entries = page?.rows ?? EMPTY_LEDGER_ROWS;
@@ -727,7 +743,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                   ...group,
                   totalMatches:
                     plan?.exactTotal && page
-                      ? page.total
+                      ? page.total_count
                       : group.totalMatches + (previous ? previous.count - previous.matches.length : 0),
                 }
               : group,
@@ -1114,22 +1130,22 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                   </>
                 )}
 
-                {page?.next_cursor && !result.loading && (
+                {page?.has_more && !result.loading && (
                   <CommandItem
                     value="search:more"
                     onSelect={() => {
                       const group = groupedResults.find((g) => g.kind === "entry");
+                      const scanned = (previous?.scanned ?? 0) + page.rows.length;
                       setMore({
                         key: requestKey,
-                        cursor: page.next_cursor!,
-                        asOf: page.as_of,
+                        offset: scanned,
                         matches: group?.items ?? [],
                         count: group?.totalMatches ?? 0,
-                        scanned: (previous?.scanned ?? 0) + page.rows.length,
+                        scanned,
                       });
                     }}
                   >
-                    继续检索账目（已检索 {(previous?.scanned ?? 0) + page.rows.length} / {page.total}）
+                    继续检索账目（已检索 {(previous?.scanned ?? 0) + page.rows.length} / {page.total_count}）
                   </CommandItem>
                 )}
 
@@ -1139,7 +1155,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
                   </CommandItem>
                 )}
 
-                {showFilteredView && !result.error && !page?.next_cursor && !isLoading && groupedResults.length === 0 && memoEntries.length === 0 && (
+                {showFilteredView && !result.error && !page?.has_more && !isLoading && groupedResults.length === 0 && memoEntries.length === 0 && (
                   <div className="flex flex-col items-center gap-3 px-4 py-7 text-center" data-testid="search-empty-state">
                     <div className="flex flex-col gap-1">
                       <p className="text-sm font-medium text-foreground">

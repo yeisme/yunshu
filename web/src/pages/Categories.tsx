@@ -16,11 +16,9 @@ import {
   Wallet,
   X,
 } from "lucide-react";
-import { Ledger, type EntryRow, type WriteResult } from "@/mygo";
+import { Categories, Ledger, type EntryRow, type WriteResult } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
-import { isPreview } from "@/lib/mygo-preview";
-import { useSessionImportedEntries } from "@/lib/import-preview";
 import {
   syncCategoriesFromBackend,
   useCategories,
@@ -213,6 +211,12 @@ export default function CategoriesPage({
   const todayRes = useGo(() => Ledger.today(), [version], { cacheKey: "ledger.today" });
   const cutoff = todayRes.data?.meta.as_of;
   const asOf = cutoff?.slice(0, 10) ?? "2026-11-30";
+  const activeMonth = asOf.slice(0, 7);
+  const fastMonthlySummary = useGo(
+    () => (cutoff ? Categories.monthlySummaryFast(activeMonth) : Promise.resolve(null)),
+    [version, activeMonth, cutoff],
+    { cacheKey: "categories.monthly-fast" },
+  );
   // Include the comparison period and the six-month trend even for the MTD tab.
   const months = rangeKey === "12m" ? 24 : rangeKey === "6m" ? 12 : 6;
   const from = rangeKey === "all" ? undefined : addMonths(asOf, 1 - months, 1);
@@ -238,9 +242,10 @@ export default function CategoriesPage({
     const pages = await Promise.all(detailQueries(inspectEntry!).map(q => readLedgerMatches({ ...q, as_of: cutoff }, signal)));
     return mergeLedgerRows(...pages);
   });
-  const formHistory = useLedgerRead(!fullHistory && (createEntryOpen || editEntryTarget || voidEntryTarget) ? readKey("form-history") : null,
-    signal => readLedgerMatches({ as_of: cutoff }, signal));
-  const sessionImported = useSessionImportedEntries(info?.dataset);
+  const formHistory = useLedgerRead(
+    !fullHistory && (createEntryOpen || editEntryTarget || voidEntryTarget) ? readKey("form-history") : null,
+    async () => (await Ledger.queryEntriesPage({ page_size: 200, as_of: cutoff })).rows,
+  );
 
   useEffect(() => {
     void syncCategoriesFromBackend(info?.dataset);
@@ -249,23 +254,13 @@ export default function CategoriesPage({
   const { categories, auditLog } = useCategories(info?.dataset);
 
   const rawRows = rowsRes.data;
-  const importedCombined = useMemo(() => {
-    const base = rawRows ?? EMPTY_LEDGER_ROWS;
-    if (!isPreview() || sessionImported.length === 0) return base;
-    const seen = new Set(base.map((r) => r.entry_id));
-    return [...sessionImported.filter((r) => !seen.has(r.entry_id)), ...base];
-  }, [rawRows, sessionImported]);
-
-  const allRows = useMergedEntryRows(importedCombined, info?.dataset);
+  const allRows = useMergedEntryRows(rawRows ?? EMPTY_LEDGER_ROWS, info?.dataset);
   const categoryRows = useMemo(() => categoryDetail.data ? mergeLedgerRows(allRows, categoryDetail.data) : allRows, [allRows, categoryDetail.data]);
   const formRows = fullHistory ? (rowsRes.data ? allRows : undefined) : formHistory.data;
   usePageAnchors(rowsRes.data ? pageAnchors : EMPTY_PAGE_ANCHORS, `categories-${activeTab}`);
 
   const sources = todayRes.data?.data.source_coverage.sources ?? [];
-  const loadedFrom =
-    isPreview() && (info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? Infinity) <= 60
-      ? (allRows.map((r) => r.business_date).sort()[0] ?? null)
-      : null;
+  const loadedFrom: string | null = null;
 
   const suite = useMemo(
     () =>
@@ -555,7 +550,12 @@ export default function CategoriesPage({
 
       {/* 2. Tab 1：分类多维图表分析 */}
       {needsOptIn ? <div role="tabpanel" id="categories-panel-analytics" aria-labelledby="categories-tab-analytics" data-testid="categories-panel-analytics" className="flex flex-wrap items-center gap-3 text-sm">
-        <span>统计与对照区间共有 {activeCount} 笔已确认或待确认流水</span>
+        <span>
+          统计与对照区间共有 {activeCount} 笔已确认或待确认流水
+          {fastMonthlySummary.data
+            ? `（当月 SQL 快速聚合：${fastMonthlySummary.data.total_count} 笔 · 支出 ${money(fastMonthlySummary.data.total_expense_minor)} · ${fastMonthlySummary.data.items.length} 个分类）`
+            : ""}
+        </span>
         <Button size="sm" variant="outline" onClick={() => setRequestedPeriod(periodKey)}>加载完整分类图表</Button>
       </div> : !rowsRes.data && <div aria-busy="true"><Skeleton className="h-28 w-full" /></div>}
       {activeTab === "analytics" && rowsRes.data && (

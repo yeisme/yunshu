@@ -9,7 +9,6 @@ import {
   type EntityAppearance,
   type EntityAppearanceUpsertRequest,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
 
 export type EntityAppearanceType =
   | "account"
@@ -161,11 +160,8 @@ export function validateIconURL(
 }
 
 // ---------------------------------------------------------------------------
-// 统一前端外观缓存 + 预览模式 localStorage 持久化
+// 统一前端外观内存缓存
 // ---------------------------------------------------------------------------
-
-const STORAGE_KEY = "yunshu:v07:appearances";
-const PREVIEW_BLOB_KEY = "yunshu:v07:appearance-blobs";
 
 const memoryCache = new Map<string, EntityAppearance>();
 const attachmentDataUrlCache = new Map<string, string>();
@@ -195,83 +191,15 @@ function cacheKey(entityType: string, entityID: string): string {
   return `${entityType}:${entityID}`;
 }
 
-function readStorageJSON<T>(key: string): T | null {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return null;
-    const raw = window.localStorage.getItem(key);
-    if (!raw) return null;
-    return JSON.parse(raw) as T;
-  } catch {
-    return null;
-  }
-}
-
-function writeStorageJSON(key: string, value: unknown): void {
-  try {
-    if (typeof window === "undefined" || !window.localStorage) return;
-    window.localStorage.setItem(key, JSON.stringify(value));
-  } catch {
-    // 忽略配额不足或隐私模式限制
-  }
-}
-
-let previewHydrated = false;
-function ensurePreviewHydrated() {
-  if (previewHydrated) return;
-  previewHydrated = true;
-  const saved = readStorageJSON<Record<string, EntityAppearance>>(STORAGE_KEY);
-  if (saved && typeof saved === "object") {
-    for (const [k, v] of Object.entries(saved)) {
-      if (v && typeof v === "object" && v.entity_type && v.entity_id) {
-        memoryCache.set(k, v);
-      }
-    }
-  }
-  const savedBlobs = readStorageJSON<Record<string, string>>(PREVIEW_BLOB_KEY);
-  if (savedBlobs && typeof savedBlobs === "object") {
-    for (const [k, v] of Object.entries(savedBlobs)) {
-      if (typeof v === "string" && v.startsWith("data:")) {
-        attachmentDataUrlCache.set(k, v);
-      }
-    }
-  }
-}
-
-function persistPreviewCache() {
-  const obj: Record<string, EntityAppearance> = {};
-  for (const [k, v] of memoryCache.entries()) {
-    obj[k] = v;
-  }
-  writeStorageJSON(STORAGE_KEY, obj);
-}
-
-function persistPreviewBlobs() {
-  const obj: Record<string, string> = {};
-  for (const [k, v] of attachmentDataUrlCache.entries()) {
-    if (v.length <= 200_000) obj[k] = v;
-  }
-  writeStorageJSON(PREVIEW_BLOB_KEY, obj);
-}
-
 export function getCachedAppearance(
   entityType: string,
   entityID: string | null | undefined,
 ): EntityAppearance | null {
   if (!entityID) return null;
-  if (isPreview()) ensurePreviewHydrated();
   return memoryCache.get(cacheKey(entityType, entityID)) ?? null;
 }
 
 export async function listAppearances(entityType: string): Promise<EntityAppearance[]> {
-  if (isPreview()) {
-    ensurePreviewHydrated();
-    loadedTypes.add(entityType);
-    const out: EntityAppearance[] = [];
-    for (const item of memoryCache.values()) {
-      if (!entityType || item.entity_type === entityType) out.push(item);
-    }
-    return out;
-  }
   const rows = await Appearance.list(entityType);
   for (const row of rows ?? []) {
     memoryCache.set(cacheKey(row.entity_type, row.entity_id), row);
@@ -286,10 +214,6 @@ export async function getAppearance(
   entityID: string,
 ): Promise<EntityAppearance | null> {
   if (!entityID) return null;
-  if (isPreview()) {
-    ensurePreviewHydrated();
-    return memoryCache.get(cacheKey(entityType, entityID)) ?? null;
-  }
   const row = await Appearance.get(entityType, entityID);
   if (row) {
     memoryCache.set(cacheKey(row.entity_type, row.entity_id), row);
@@ -301,23 +225,6 @@ export async function getAppearance(
 export async function upsertAppearance(
   req: EntityAppearanceUpsertRequest,
 ): Promise<EntityAppearance> {
-  if (isPreview()) {
-    ensurePreviewHydrated();
-    const now = new Date().toISOString();
-    const record: EntityAppearance = {
-      appearance_id: `app_preview_${req.entity_type}_${req.entity_id}`,
-      entity_type: req.entity_type,
-      entity_id: req.entity_id,
-      icon_mode: normalizeIconMode(req.icon_mode),
-      icon_value: req.icon_value ?? "",
-      card_style: normalizeCardStyle(req.card_style),
-      updated_at: now,
-    };
-    memoryCache.set(cacheKey(req.entity_type, req.entity_id), record);
-    persistPreviewCache();
-    emitChange();
-    return record;
-  }
   const saved = await Appearance.upsert(req);
   memoryCache.set(cacheKey(saved.entity_type, saved.entity_id), saved);
   emitChange();
@@ -332,19 +239,6 @@ export async function cacheIconURLToVault(
   const checked = validateIconURL(url);
   if (!checked.ok) {
     throw new Error(checked.error);
-  }
-  if (isPreview()) {
-    ensurePreviewHydrated();
-    const linkId = `lnk_preview_url_${Date.now().toString(36)}`;
-    // 浏览器预览下无法绕过 CORS 抓取外站图片，回退将原 HTTPS URL 记录为可渲染预览
-    attachmentDataUrlCache.set(linkId, checked.url);
-    emitChange();
-    return {
-      blob_id: `blob_preview_${Date.now().toString(36)}`,
-      link_id: linkId,
-      data_url: checked.url,
-      mime_type: "image/png",
-    };
   }
   const res = await Appearance.cacheIconURL({
     url: checked.url,
@@ -389,14 +283,6 @@ export async function uploadIconAttachment(
     throw new Error("图标文件请控制在 2 MB 以内");
   }
   const dataUrl = await readFileAsDataURL(file);
-  if (isPreview()) {
-    ensurePreviewHydrated();
-    const linkId = `lnk_preview_icon_${Date.now().toString(36)}`;
-    attachmentDataUrlCache.set(linkId, dataUrl);
-    persistPreviewBlobs();
-    emitChange();
-    return { link_id: linkId, data_url: dataUrl };
-  }
   const commaIdx = dataUrl.indexOf(",");
   const base64 = commaIdx >= 0 ? dataUrl.slice(commaIdx + 1) : dataUrl;
   const item = await Attachments.attach({
@@ -414,7 +300,6 @@ export async function uploadIconAttachment(
 
 export function getCachedAttachmentDataUrl(linkId: string | null | undefined): string | null {
   if (!linkId) return null;
-  if (isPreview()) ensurePreviewHydrated();
   return attachmentDataUrlCache.get(linkId) ?? null;
 }
 
@@ -422,7 +307,6 @@ export async function resolveAttachmentDataUrl(linkId: string): Promise<string |
   if (!linkId) return null;
   const cached = getCachedAttachmentDataUrl(linkId);
   if (cached) return cached;
-  if (isPreview()) return null;
   const existing = inflightAttachmentReads.get(linkId);
   if (existing) return existing;
   const promise = Attachments.readDataURL(linkId, true)
@@ -462,7 +346,6 @@ export function useEntityAppearances(entityType: EntityAppearanceType, workspace
   }, [entityType, workspaceVersion, tick]);
 
   const byId = new Map<string, EntityAppearance>();
-  if (isPreview()) ensurePreviewHydrated();
   for (const item of memoryCache.values()) {
     if (item.entity_type === entityType) {
       byId.set(item.entity_id, item);
@@ -482,10 +365,6 @@ export function useEntityAppearance(
 
   useEffect(() => {
     if (!entityID) return;
-    if (isPreview()) {
-      ensurePreviewHydrated();
-      return;
-    }
     if (!loadedTypes.has(entityType) && !memoryCache.has(cacheKey(entityType, entityID))) {
       void getAppearance(entityType, entityID).catch(() => {});
     }
@@ -513,6 +392,5 @@ export function __resetAppearanceCacheForTest() {
   attachmentDataUrlCache.clear();
   loadedTypes.clear();
   inflightAttachmentReads.clear();
-  previewHydrated = false;
   emitChange();
 }

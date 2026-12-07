@@ -220,7 +220,11 @@ function SettingsContent({
   const entries = useLedgerRead(
     needsRows && cutoff ? JSON.stringify([scopeKey, activeCategory, cutoff]) : null,
     async (signal) => {
-      if (activeCategory === "advanced") return readLedgerMatches({ as_of: cutoff }, signal);
+      if (activeCategory === "advanced") {
+        const page = await Ledger.queryEntriesPage({ page_size: 200, as_of: cutoff });
+        signal.throwIfAborted();
+        return page.rows;
+      }
       const pages = await Promise.all(
         ["confirmed", "pending"].map((status) => readLedgerMatches({ status, as_of: cutoff }, signal)),
       );

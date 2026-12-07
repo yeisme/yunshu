@@ -7,7 +7,6 @@ import {
   type PlanningTaskUpdateRequest,
 } from "@/mygo";
 import { addDays } from "@/lib/format";
-import { isPreview } from "@/lib/mygo-preview";
 
 export type TaskSubjectKind = "goal" | "venture" | "subscription" | "budget" | "standalone";
 export type TaskPriority = "high" | "normal" | "low";
@@ -281,7 +280,7 @@ export function cycleTaskPriority(current: string): TaskPriority {
 }
 
 export function shouldUseLocalTaskStore(dataset: string): boolean {
-  return isPreview() || dataset !== "real";
+  return dataset !== "real";
 }
 
 // ---- Local / Demo / Preview Store ----

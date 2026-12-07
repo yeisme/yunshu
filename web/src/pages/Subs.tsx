@@ -24,9 +24,8 @@ import {
   TrendingUp,
   X,
 } from "lucide-react";
-import { BalanceSheet, FX, Ledger, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
+import { BalanceSheet, FX, Ledger, Subscriptions, type EntryRow, type SubscriptionSnapshot } from "@/mygo";
 import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
 import { readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, addMonths, money, mmdd, relDays, daysBetween } from "@/lib/format";
 import {
@@ -536,6 +535,11 @@ export default function SubsPage() {
     return [...confirmed, ...pending];
   });
   const persisted = useSubscriptionSnapshots(info?.dataset, version);
+  const fastForecast = useGo(
+    () => (asOf ? Subscriptions.forecastFast(asOf) : Promise.resolve(null)),
+    [version, asOf],
+    { cacheKey: "subs.forecast-fast" },
+  );
   const accounts = useAccounts(info?.dataset, version);
   const balance = useGo(() => BalanceSheet.snapshot(), [version], { cacheKey: "balance.snapshot" });
   useEntityAppearances("account", version);
@@ -834,7 +838,7 @@ export default function SubsPage() {
   const from = addMonths(monthStart, -5, 1);
   const rangeEnd = addDays(addMonths(monthStart, 3, 1), -1);
   const sel = rows.find((s) => s.subscription_id === selected) ?? null;
-  const truncated = isPreview() && (info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? entries.data.length) <= 60;
+  const truncated = false;
 
   // 订阅 / 固定账单 / 全部：桌面放在区块标题右侧；窄屏挪进内容区首行、拉成等分满宽的分段控件（36px 高）
   const kindToggle = (
@@ -888,16 +892,22 @@ export default function SubsPage() {
     .slice(0, 6);
   const visibleReminders = remindersExpanded ? reminders : reminders.slice(0, 3);
 
+  const effectiveDue30dMinor =
+    fcSubs.predicted_minor > 0 ? fcSubs.predicted_minor : (fastForecast.data?.due_in_30d_minor ?? 0);
   const compactKpis = [
     {
       label: subsOnly.some(s => s.currency !== "CNY") ? "30 天预计扣费 · CNY" : "30 天预计扣费",
       icon: CalendarClock,
-      value: fcSubs.predicted_minor > 0 ? money(fcSubs.predicted_minor) : "—",
+      value: effectiveDue30dMinor > 0 ? money(effectiveDue30dMinor) : "—",
       unit: undefined as string | undefined,
-      unknown: fcSubs.predicted_minor === 0,
+      unknown: effectiveDue30dMinor === 0,
       primary: true,
       badge: <Badge variant="outline" className="h-5 px-1.5 text-xs text-muted-foreground">不计入合计</Badge>,
-      summary: fcSubs.prev_actual_minor > 0 ? `实扣 ${money(fcSubs.prev_actual_minor)}` : "近 30 天无扣费",
+      summary: fcSubs.prev_actual_minor > 0
+        ? `实扣 ${money(fcSubs.prev_actual_minor)}`
+        : fastForecast.data && fastForecast.data.due_in_30d_count > 0
+          ? `30 天内 ${fastForecast.data.due_in_30d_count} 笔续费`
+          : "近 30 天无扣费",
     },
     {
       label: "试用将转正",
