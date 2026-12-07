@@ -22,7 +22,7 @@ function assertSafeSvgMarkup(html: string) {
 }
 
 describe("Zero-Dependency Native SVG Chart Primitives", () => {
-  test("source has zero echarts/recharts imports, zero hardcoded hex colors, and zero bare outline-none", () => {
+  test("source has zero echarts/recharts imports, zero hardcoded hex colors, and zero bare outline suppression", () => {
     const src = readFileSync(
       fileURLToPath(new URL("./NativeSvgCharts.tsx", import.meta.url)),
       "utf8",
