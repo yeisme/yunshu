@@ -202,8 +202,8 @@ func TestWALCheckpointAndRestoreSidecarCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if journal, sync := walPragmas(t, st); !strings.EqualFold(journal, "wal") || sync != 2 {
-		t.Fatalf("production default journal_mode=%s synchronous=%d, want wal/2", journal, sync)
+	if journal, sync := walPragmas(t, st); !strings.EqualFold(journal, "wal") || sync != 1 {
+		t.Fatalf("production default journal_mode=%s synchronous=%d, want wal/1", journal, sync)
 	}
 
 	// A second raw handle switches the file to WAL and stays open, so SQLite
@@ -223,8 +223,8 @@ func TestWALCheckpointAndRestoreSidecarCheck(t *testing.T) {
 	if _, err = st.CountEntries(); err != nil {
 		t.Fatal(err)
 	}
-	if journal, sync := walPragmas(t, st); journal != "wal" || sync != 2 {
-		t.Fatalf("Store handle sees journal_mode=%s synchronous=%d, want wal/2", journal, sync)
+	if journal, sync := walPragmas(t, st); journal != "wal" || sync != 1 {
+		t.Fatalf("Store handle sees journal_mode=%s synchronous=%d, want wal/1", journal, sync)
 	}
 
 	a := app.New(st, app.WithClock(benchClock))

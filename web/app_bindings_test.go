@@ -6,7 +6,6 @@ import (
 	"yunshu/internal/app"
 )
 
-func intPtr(v int) *int       { return &v }
 func int64Ptr(v int64) *int64 { return &v }
 func strPtr(v string) *string { return &v }
 
@@ -28,14 +27,6 @@ func TestS3BindingsEndToEndAndDemoIsolation(t *testing.T) {
 		TargetDate:     "2027-01-01",
 	}); app.ErrorCode(err) != app.CodePermissionDenied {
 		t.Fatalf("demo CreateGoal: got %v", err)
-	}
-	if _, err := (Ventures{}).CreateVentureRecord(app.VentureWriteRequest{
-		IdempotencyKey: "demo-vn-1",
-		Name:           "DemoVenture",
-		Kind:           "content",
-		StartedOn:      "2026-11-01",
-	}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo CreateVentureRecord: got %v", err)
 	}
 	if _, err := (Accounts{}).CreateAccount(app.AccountWriteRequest{
 		IdempotencyKey: "demo-acct-1",
@@ -113,59 +104,6 @@ func TestS3BindingsEndToEndAndDemoIsolation(t *testing.T) {
 	})
 	if err != nil || goalArch.Status != "cancelled" || goalArch.Revision != 2 {
 		t.Fatalf("Goals.ArchiveGoal: %+v err=%v", goalArch, err)
-	}
-
-	// Venture create -> link -> share cap reject -> unlink -> archive
-	v1, err := (Ventures{}).CreateVentureRecord(app.VentureWriteRequest{
-		IdempotencyKey: "web-vn-1",
-		Name:           "视频事业",
-		Kind:           "content",
-		StartedOn:      "2026-06-01",
-	})
-	if err != nil || v1.Revision != 1 {
-		t.Fatalf("Ventures.CreateVentureRecord v1: %+v err=%v", v1, err)
-	}
-	v2, err := (Ventures{}).CreateVentureRecord(app.VentureWriteRequest{
-		IdempotencyKey: "web-vn-2",
-		Name:           "写作事业",
-		Kind:           "content",
-		StartedOn:      "2026-07-01",
-	})
-	if err != nil || v2.Revision != 1 {
-		t.Fatalf("Ventures.CreateVentureRecord v2: %+v err=%v", v2, err)
-	}
-	linked, err := (Ventures{}).LinkVentureSubject(v1.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "web-vn-link-1",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        sub.SubscriptionID,
-		Role:             "cost",
-		ShareBp:          intPtr(7000),
-	})
-	if err != nil || linked.Revision != 2 {
-		t.Fatalf("Ventures.LinkVentureSubject: %+v err=%v", linked, err)
-	}
-	if _, err := (Ventures{}).LinkVentureSubject(v2.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "web-vn-link-exceed",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        sub.SubscriptionID,
-		Role:             "cost",
-		ShareBp:          intPtr(4000),
-	}); app.ErrorCode(err) != app.CodeVentureShareExceeded {
-		t.Fatalf("expected YUNSHU_VENTURE_SHARE_EXCEEDED, got %v", err)
-	}
-	if _, err := (Ventures{}).UnlinkVentureSubject(v1.VentureID, "subscription", sub.SubscriptionID, app.VentureUnlinkRequest{
-		IdempotencyKey:   "web-vn-unlink-1",
-		ExpectedRevision: 2,
-	}); err != nil {
-		t.Fatalf("Ventures.UnlinkVentureSubject: %v", err)
-	}
-	if _, err := (Ventures{}).ArchiveVentureRecord(v1.VentureID, app.VentureWriteRequest{
-		IdempotencyKey:   "web-vn-arch-1",
-		ExpectedRevision: 3,
-	}); err != nil {
-		t.Fatalf("Ventures.ArchiveVentureRecord: %v", err)
 	}
 
 	// Disable account last

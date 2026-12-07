@@ -3,8 +3,6 @@ package desktop
 import (
 	"context"
 	"errors"
-	"os"
-	"path/filepath"
 	"testing"
 
 	"yunshu/internal/app"
@@ -161,11 +159,7 @@ func TestDesktopGoalsPlannerDemoIsolationAndRealBaselineLifecycle(t *testing.T) 
 func TestDesktopShockRunwayDemoIsolationAndRealSQLite(t *testing.T) {
 	st := openTestStore(t)
 	svc, rt, _ := newTestService(t, st)
-	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "mock", "plan.json"))
-	if err != nil {
-		t.Fatalf("read plan.json: %v", err)
-	}
-	demoSvc := planning.NewDemo(raw)
+	demoSvc := planning.DefaultDemo()
 
 	// Demo mode delegates directly to demoSvc.
 	rt.setDataset(DatasetDemo)

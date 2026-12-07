@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -19,7 +20,11 @@ var (
 	ErrPlanningTaskInvalid  = errors.New(model.CodeInvalidArgument)
 )
 
-const MaxPlanningTaskTitleRunes = 160
+const (
+	MaxPlanningTaskTitleRunes = 160
+	planningTaskColumns       = `task_id, subject_kind, subject_id, title, notes, due_date, priority, starred, done, completed_at, target_amount_minor, status, sort_order, created_at, updated_at`
+	planningSubtaskColumns    = `subtask_id, task_id, title, done, status, sort_order, created_at, updated_at`
+)
 
 // PlanningSubtask represents a checklist item nested under a PlanningTask.
 type PlanningSubtask struct {
@@ -92,24 +97,12 @@ type PlanningSubtaskCreateRequest struct {
 	Title string `json:"title"`
 }
 
-// ValidPlanningSubjectKind reports whether kind is a supported planning_tasks subject_kind.
 func ValidPlanningSubjectKind(kind string) bool {
-	switch kind {
-	case "goal", "venture", "subscription", "budget", "standalone":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"goal", "venture", "subscription", "budget", "standalone"}, kind)
 }
 
-// ValidPlanningPriority reports whether priority is a supported planning_tasks priority.
 func ValidPlanningPriority(priority string) bool {
-	switch priority {
-	case "high", "normal", "low":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"high", "normal", "low"}, priority)
 }
 
 func newPlanningID(prefix string) string {
@@ -146,45 +139,24 @@ func normalizePlanningDueDate(raw *string) (*string, error) {
 	return &s, nil
 }
 
-const planningTaskColumns = `task_id, subject_kind, subject_id, title, notes, due_date, priority, starred, done, completed_at, target_amount_minor, status, sort_order, created_at, updated_at`
-const planningSubtaskColumns = `subtask_id, task_id, title, done, status, sort_order, created_at, updated_at`
-
 func scanPlanningTask(row interface{ Scan(...any) error }) (PlanningTask, error) {
 	var t PlanningTask
-	var dueDate, completedAt sql.NullString
-	var targetMinor sql.NullInt64
 	var starredInt, doneInt int
 	if err := row.Scan(
 		&t.TaskID, &t.SubjectKind, &t.SubjectID, &t.Title, &t.Notes,
-		&dueDate, &t.Priority, &starredInt, &doneInt, &completedAt,
-		&targetMinor, &t.Status, &t.SortOrder, &t.CreatedAt, &t.UpdatedAt,
+		&t.DueDate, &t.Priority, &starredInt, &doneInt, &t.CompletedAt,
+		&t.TargetAmountMinor, &t.Status, &t.SortOrder, &t.CreatedAt, &t.UpdatedAt,
 	); err != nil {
 		return PlanningTask{}, err
 	}
-	t.Starred = starredInt != 0
-	t.Done = doneInt != 0
-	if dueDate.Valid {
-		v := dueDate.String
-		t.DueDate = &v
-	}
-	if completedAt.Valid {
-		v := completedAt.String
-		t.CompletedAt = &v
-	}
-	if targetMinor.Valid {
-		v := targetMinor.Int64
-		t.TargetAmountMinor = &v
-	}
-	t.Subtasks = []PlanningSubtask{}
+	t.Starred, t.Done, t.Subtasks = starredInt != 0, doneInt != 0, []PlanningSubtask{}
 	return t, nil
 }
 
 func scanPlanningSubtask(row interface{ Scan(...any) error }) (PlanningSubtask, error) {
 	var s PlanningSubtask
 	var doneInt int
-	if err := row.Scan(
-		&s.SubtaskID, &s.TaskID, &s.Title, &doneInt, &s.Status, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt,
-	); err != nil {
+	if err := row.Scan(&s.SubtaskID, &s.TaskID, &s.Title, &doneInt, &s.Status, &s.SortOrder, &s.CreatedAt, &s.UpdatedAt); err != nil {
 		return PlanningSubtask{}, err
 	}
 	s.Done = doneInt != 0
@@ -196,6 +168,14 @@ func boolToInt(b bool) int {
 		return 1
 	}
 	return 0
+}
+
+func loadPlanningSubtaskTx(ctx context.Context, tx *sql.Tx, taskID, subtaskID string) (PlanningSubtask, error) {
+	sub, err := scanPlanningSubtask(tx.QueryRowContext(ctx, `SELECT `+planningSubtaskColumns+` FROM planning_subtasks WHERE subtask_id = ? AND task_id = ?`, subtaskID, taskID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return PlanningSubtask{}, ErrPlanningTaskNotFound
+	}
+	return sub, err
 }
 
 // GetPlanningTaskTx loads one planning task and its subtasks (active only unless includeArchivedSubtasks).
@@ -215,8 +195,7 @@ func GetPlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, includeAr
 	if !includeArchivedSubtasks {
 		subQuery += ` AND status = 'active'`
 	}
-	subQuery += ` ORDER BY sort_order ASC, created_at ASC, subtask_id ASC`
-	rows, err := tx.QueryContext(ctx, subQuery, taskID)
+	rows, err := tx.QueryContext(ctx, subQuery+` ORDER BY sort_order ASC, created_at ASC, subtask_id ASC`, taskID)
 	if err != nil {
 		return PlanningTask{}, err
 	}
@@ -237,8 +216,6 @@ func ListPlanningTasksTx(ctx context.Context, tx *sql.Tx, q ListPlanningTasksQue
 	if kind != "" && !ValidPlanningSubjectKind(kind) {
 		return nil, fmt.Errorf("%w: 无效的 subject_kind %q", ErrPlanningTaskInvalid, q.SubjectKind)
 	}
-	subjectID := strings.TrimSpace(q.SubjectID)
-
 	var conds []string
 	var args []any
 	if !q.IncludeArchived {
@@ -248,11 +225,10 @@ func ListPlanningTasksTx(ctx context.Context, tx *sql.Tx, q ListPlanningTasksQue
 		conds = append(conds, `subject_kind = ?`)
 		args = append(args, kind)
 	}
-	if subjectID != "" {
+	if subjectID := strings.TrimSpace(q.SubjectID); subjectID != "" {
 		conds = append(conds, `subject_id = ?`)
 		args = append(args, subjectID)
 	}
-
 	where := ""
 	if len(conds) > 0 {
 		where = " WHERE " + strings.Join(conds, " AND ")
@@ -273,28 +249,22 @@ func ListPlanningTasksTx(ctx context.Context, tx *sql.Tx, q ListPlanningTasksQue
 		indexByID[t.TaskID] = len(tasks)
 		tasks = append(tasks, t)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	if len(tasks) == 0 {
-		return tasks, nil
+	if err := rows.Err(); err != nil || len(tasks) == 0 {
+		return tasks, err
 	}
 
 	subQuery := `SELECT ` + planningSubtaskColumns + ` FROM planning_subtasks`
-	// Reuse the parent filters without binding one SQL parameter per task.
 	if where != "" {
 		subQuery += ` WHERE task_id IN (SELECT task_id FROM planning_tasks` + where + `)`
 		if !q.IncludeArchived {
 			subQuery += ` AND status = 'active'`
 		}
 	}
-	subQuery += ` ORDER BY task_id, sort_order, created_at, subtask_id`
-	subRows, err := tx.QueryContext(ctx, subQuery, args...)
+	subRows, err := tx.QueryContext(ctx, subQuery+` ORDER BY task_id, sort_order, created_at, subtask_id`, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer subRows.Close()
-
 	for subRows.Next() {
 		sub, err := scanPlanningSubtask(subRows)
 		if err != nil {
@@ -328,48 +298,31 @@ func CreatePlanningTaskTx(ctx context.Context, tx *sql.Tx, req PlanningTaskCreat
 	if err != nil {
 		return PlanningTask{}, err
 	}
-	if req.TargetAmountMinor != nil && *req.TargetAmountMinor < 0 {
-		return PlanningTask{}, fmt.Errorf("%w: 目标金额不能为负数", ErrPlanningTaskInvalid)
-	}
 	var targetCopy *int64
 	if req.TargetAmountMinor != nil {
+		if *req.TargetAmountMinor < 0 {
+			return PlanningTask{}, fmt.Errorf("%w: 目标金额不能为负数", ErrPlanningTaskInvalid)
+		}
 		v := *req.TargetAmountMinor
 		targetCopy = &v
 	}
 
 	subjectID := strings.TrimSpace(req.SubjectID)
-	notes := strings.TrimSpace(req.Notes)
-
 	var maxOrder int
 	if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), -1) FROM planning_tasks WHERE status = 'active' AND subject_kind = ? AND subject_id = ?`, kind, subjectID).Scan(&maxOrder); err != nil {
 		return PlanningTask{}, err
 	}
-
 	task := PlanningTask{
-		TaskID:            newPlanningID("tsk_"),
-		SubjectKind:       kind,
-		SubjectID:         subjectID,
-		Title:             title,
-		Notes:             notes,
-		DueDate:           dueDate,
-		Priority:          priority,
-		Starred:           req.Starred,
-		Done:              false,
-		CompletedAt:       nil,
-		TargetAmountMinor: targetCopy,
-		Status:            "active",
-		SortOrder:         maxOrder + 1,
-		CreatedAt:         nowStr,
-		UpdatedAt:         nowStr,
-		Subtasks:          []PlanningSubtask{},
+		TaskID: newPlanningID("tsk_"), SubjectKind: kind, SubjectID: subjectID,
+		Title: title, Notes: strings.TrimSpace(req.Notes), DueDate: dueDate, Priority: priority,
+		Starred: req.Starred, TargetAmountMinor: targetCopy, Status: "active",
+		SortOrder: maxOrder + 1, CreatedAt: nowStr, UpdatedAt: nowStr, Subtasks: []PlanningSubtask{},
 	}
-
 	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO planning_tasks (`+planningTaskColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		INSERT INTO planning_tasks (`+planningTaskColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		task.TaskID, task.SubjectKind, task.SubjectID, task.Title, task.Notes,
 		nullable(task.DueDate), task.Priority, boolToInt(task.Starred), boolToInt(task.Done),
-		nullable(task.CompletedAt), nullableInt64Ptr(task.TargetAmountMinor), task.Status,
+		nullable(task.CompletedAt), nullablePtr(task.TargetAmountMinor), task.Status,
 		task.SortOrder, task.CreatedAt, task.UpdatedAt,
 	); err != nil {
 		return PlanningTask{}, err
@@ -386,7 +339,6 @@ func UpdatePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 	if before.Status == "archived" {
 		return PlanningTask{}, fmt.Errorf("%w: 已归档的任务不可编辑", ErrPlanningTaskInvalid)
 	}
-
 	after := before
 	if req.SubjectKind != nil || req.SubjectID != nil {
 		nextKind := before.SubjectKind
@@ -407,15 +359,12 @@ func UpdatePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 				return PlanningTask{}, fmt.Errorf("%w: 非 standalone 任务的 subject_id 不能为空", ErrPlanningTaskInvalid)
 			}
 		}
-		after.SubjectKind = nextKind
-		after.SubjectID = nextID
+		after.SubjectKind, after.SubjectID = nextKind, nextID
 	}
 	if req.Title != nil {
-		title, err := validatePlanningTitle(*req.Title)
-		if err != nil {
+		if after.Title, err = validatePlanningTitle(*req.Title); err != nil {
 			return PlanningTask{}, err
 		}
-		after.Title = title
 	}
 	if req.Notes != nil {
 		after.Notes = strings.TrimSpace(*req.Notes)
@@ -423,11 +372,9 @@ func UpdatePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 	if req.ClearDueDate {
 		after.DueDate = nil
 	} else if req.DueDate != nil {
-		dueDate, err := normalizePlanningDueDate(req.DueDate)
-		if err != nil {
+		if after.DueDate, err = normalizePlanningDueDate(req.DueDate); err != nil {
 			return PlanningTask{}, err
 		}
-		after.DueDate = dueDate
 	}
 	if req.Priority != nil {
 		priority := strings.ToLower(strings.TrimSpace(*req.Priority))
@@ -447,8 +394,7 @@ func UpdatePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 			}
 			after.Done = true
 		} else {
-			after.Done = false
-			after.CompletedAt = nil
+			after.Done, after.CompletedAt = false, nil
 		}
 	}
 	if req.ClearTarget {
@@ -468,7 +414,7 @@ func UpdatePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 		WHERE task_id = ?`,
 		after.SubjectKind, after.SubjectID, after.Title, after.Notes, nullable(after.DueDate), after.Priority,
 		boolToInt(after.Starred), boolToInt(after.Done), nullable(after.CompletedAt),
-		nullableInt64Ptr(after.TargetAmountMinor), after.UpdatedAt, after.TaskID,
+		nullablePtr(after.TargetAmountMinor), after.UpdatedAt, after.TaskID,
 	); err != nil {
 		return PlanningTask{}, err
 	}
@@ -478,19 +424,13 @@ func UpdatePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 // ArchivePlanningTaskTx soft-archives a task (never physically deletes) inside tx.
 func ArchivePlanningTaskTx(ctx context.Context, tx *sql.Tx, taskID, nowStr string) (PlanningTask, error) {
 	before, err := GetPlanningTaskTx(ctx, tx, taskID, true)
-	if err != nil {
-		return PlanningTask{}, err
-	}
-	if before.Status == "archived" {
-		return before, nil
+	if err != nil || before.Status == "archived" {
+		return before, err
 	}
 	after := before
-	after.Status = "archived"
-	after.UpdatedAt = nowStr
-	if _, err := tx.ExecContext(ctx, `UPDATE planning_tasks SET status = 'archived', updated_at = ? WHERE task_id = ?`, after.UpdatedAt, after.TaskID); err != nil {
-		return PlanningTask{}, err
-	}
-	return after, nil
+	after.Status, after.UpdatedAt = "archived", nowStr
+	_, err = tx.ExecContext(ctx, `UPDATE planning_tasks SET status = 'archived', updated_at = ? WHERE task_id = ?`, after.UpdatedAt, after.TaskID)
+	return after, err
 }
 
 // ClearCompletedPlanningTasksTx soft-archives all done=1 active tasks in the requested scope inside tx.
@@ -499,20 +439,17 @@ func ClearCompletedPlanningTasksTx(ctx context.Context, tx *sql.Tx, subjectKind,
 	if kind != "" && !ValidPlanningSubjectKind(kind) {
 		return nil, fmt.Errorf("%w: 无效的 subject_kind %q", ErrPlanningTaskInvalid, subjectKind)
 	}
-	sid := strings.TrimSpace(subjectID)
-
 	conds := []string{`status = 'active'`, `done = 1`}
 	var args []any
 	if kind != "" {
 		conds = append(conds, `subject_kind = ?`)
 		args = append(args, kind)
 	}
-	if sid != "" {
+	if sid := strings.TrimSpace(subjectID); sid != "" {
 		conds = append(conds, `subject_id = ?`)
 		args = append(args, sid)
 	}
 	where := strings.Join(conds, " AND ")
-
 	rows, err := tx.QueryContext(ctx, `SELECT `+planningTaskColumns+` FROM planning_tasks WHERE `+where+` ORDER BY sort_order ASC, created_at ASC, task_id ASC`, args...)
 	if err != nil {
 		return nil, err
@@ -525,22 +462,14 @@ func ClearCompletedPlanningTasksTx(ctx context.Context, tx *sql.Tx, subjectKind,
 		if err != nil {
 			return nil, err
 		}
-		t.Status = "archived"
-		t.UpdatedAt = nowStr
+		t.Status, t.UpdatedAt = "archived", nowStr
 		archived = append(archived, t)
 	}
-	if err := rows.Err(); err != nil {
-		return nil, err
+	if err := rows.Err(); err != nil || len(archived) == 0 {
+		return archived, err
 	}
-	if len(archived) == 0 {
-		return archived, nil
-	}
-
-	updateArgs := append([]any{nowStr}, args...)
-	if _, err := tx.ExecContext(ctx, `UPDATE planning_tasks SET status = 'archived', updated_at = ? WHERE `+where, updateArgs...); err != nil {
-		return nil, err
-	}
-	return archived, nil
+	_, err = tx.ExecContext(ctx, `UPDATE planning_tasks SET status = 'archived', updated_at = ? WHERE `+where, append([]any{nowStr}, args...)...)
+	return archived, err
 }
 
 // AddPlanningSubtaskTx creates a new active subtask under taskID inside tx.
@@ -561,29 +490,17 @@ func AddPlanningSubtaskTx(ctx context.Context, tx *sql.Tx, taskID string, req Pl
 		return PlanningSubtask{}, err
 	}
 	sub := PlanningSubtask{
-		SubtaskID: newPlanningID("subt_"),
-		TaskID:    task.TaskID,
-		Title:     title,
-		Done:      false,
-		Status:    "active",
-		SortOrder: maxOrder + 1,
-		CreatedAt: nowStr,
-		UpdatedAt: nowStr,
+		SubtaskID: newPlanningID("subt_"), TaskID: task.TaskID, Title: title,
+		Status: "active", SortOrder: maxOrder + 1, CreatedAt: nowStr, UpdatedAt: nowStr,
 	}
-	if _, err := tx.ExecContext(ctx, `
-		INSERT INTO planning_subtasks (`+planningSubtaskColumns+`)
-		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
-		sub.SubtaskID, sub.TaskID, sub.Title, boolToInt(sub.Done), sub.Status, sub.SortOrder, sub.CreatedAt, sub.UpdatedAt,
-	); err != nil {
-		return PlanningSubtask{}, err
-	}
-	return sub, nil
+	_, err = tx.ExecContext(ctx, `INSERT INTO planning_subtasks (`+planningSubtaskColumns+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		sub.SubtaskID, sub.TaskID, sub.Title, 0, sub.Status, sub.SortOrder, sub.CreatedAt, sub.UpdatedAt)
+	return sub, err
 }
 
 // TogglePlanningSubtaskTx flips done on an active subtask belonging to taskID inside tx.
 func TogglePlanningSubtaskTx(ctx context.Context, tx *sql.Tx, taskID, subtaskID, nowStr string) (PlanningSubtask, error) {
-	taskID = strings.TrimSpace(taskID)
-	subtaskID = strings.TrimSpace(subtaskID)
+	taskID, subtaskID = strings.TrimSpace(taskID), strings.TrimSpace(subtaskID)
 	if taskID == "" || subtaskID == "" {
 		return PlanningSubtask{}, fmt.Errorf("%w: task_id 和 subtask_id 必填", ErrPlanningTaskInvalid)
 	}
@@ -597,10 +514,7 @@ func TogglePlanningSubtaskTx(ctx context.Context, tx *sql.Tx, taskID, subtaskID,
 	if parentStatus == "archived" {
 		return PlanningSubtask{}, fmt.Errorf("%w: 已归档的任务不能切换子任务状态", ErrPlanningTaskInvalid)
 	}
-	before, err := scanPlanningSubtask(tx.QueryRowContext(ctx, `SELECT `+planningSubtaskColumns+` FROM planning_subtasks WHERE subtask_id = ? AND task_id = ?`, subtaskID, taskID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return PlanningSubtask{}, ErrPlanningTaskNotFound
-	}
+	before, err := loadPlanningSubtaskTx(ctx, tx, taskID, subtaskID)
 	if err != nil {
 		return PlanningSubtask{}, err
 	}
@@ -608,48 +522,38 @@ func TogglePlanningSubtaskTx(ctx context.Context, tx *sql.Tx, taskID, subtaskID,
 		return PlanningSubtask{}, fmt.Errorf("%w: 已归档的子任务不可切换状态", ErrPlanningTaskInvalid)
 	}
 	after := before
-	after.Done = !before.Done
-	after.UpdatedAt = nowStr
-	if _, err := tx.ExecContext(ctx, `UPDATE planning_subtasks SET done = ?, updated_at = ? WHERE subtask_id = ? AND task_id = ?`, boolToInt(after.Done), after.UpdatedAt, subtaskID, taskID); err != nil {
-		return PlanningSubtask{}, err
-	}
-	return after, nil
+	after.Done, after.UpdatedAt = !before.Done, nowStr
+	_, err = tx.ExecContext(ctx, `UPDATE planning_subtasks SET done = ?, updated_at = ? WHERE subtask_id = ? AND task_id = ?`, boolToInt(after.Done), after.UpdatedAt, subtaskID, taskID)
+	return after, err
 }
 
 // ArchivePlanningSubtaskTx soft-archives a subtask belonging to taskID inside tx.
 func ArchivePlanningSubtaskTx(ctx context.Context, tx *sql.Tx, taskID, subtaskID, nowStr string) (PlanningSubtask, error) {
-	taskID = strings.TrimSpace(taskID)
-	subtaskID = strings.TrimSpace(subtaskID)
+	taskID, subtaskID = strings.TrimSpace(taskID), strings.TrimSpace(subtaskID)
 	if taskID == "" || subtaskID == "" {
 		return PlanningSubtask{}, fmt.Errorf("%w: task_id 和 subtask_id 必填", ErrPlanningTaskInvalid)
 	}
-	before, err := scanPlanningSubtask(tx.QueryRowContext(ctx, `SELECT `+planningSubtaskColumns+` FROM planning_subtasks WHERE subtask_id = ? AND task_id = ?`, subtaskID, taskID))
-	if errors.Is(err, sql.ErrNoRows) {
-		return PlanningSubtask{}, ErrPlanningTaskNotFound
-	}
-	if err != nil {
-		return PlanningSubtask{}, err
-	}
-	if before.Status == "archived" {
-		return before, nil
+	before, err := loadPlanningSubtaskTx(ctx, tx, taskID, subtaskID)
+	if err != nil || before.Status == "archived" {
+		return before, err
 	}
 	after := before
-	after.Status = "archived"
-	after.UpdatedAt = nowStr
-	if _, err := tx.ExecContext(ctx, `UPDATE planning_subtasks SET status = 'archived', updated_at = ? WHERE subtask_id = ? AND task_id = ?`, after.UpdatedAt, subtaskID, taskID); err != nil {
-		return PlanningSubtask{}, err
-	}
-	return after, nil
+	after.Status, after.UpdatedAt = "archived", nowStr
+	_, err = tx.ExecContext(ctx, `UPDATE planning_subtasks SET status = 'archived', updated_at = ? WHERE subtask_id = ? AND task_id = ?`, after.UpdatedAt, subtaskID, taskID)
+	return after, err
 }
 
-func nullableInt64Ptr(v *int64) any {
-	if v == nil {
-		return nil
-	}
-	return *v
+func withTaskTx[R any](ctx context.Context, s *Store, fn func(tx *sql.Tx, nowStr string) (R, error)) (R, error) {
+	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
+	var out R
+	err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		var err error
+		out, err = fn(tx, nowStr)
+		return err
+	})
+	return out, err
 }
 
-// ListTasks queries planning tasks and their nested subtasks from the store.
 func (s *Store) ListTasks(ctx context.Context, q ListPlanningTasksQuery) ([]PlanningTask, error) {
 	var tasks []PlanningTask
 	err := s.WithReadTx(ctx, func(tx *sql.Tx) error {
@@ -657,89 +561,50 @@ func (s *Store) ListTasks(ctx context.Context, q ListPlanningTasksQuery) ([]Plan
 		tasks, err = ListPlanningTasksTx(ctx, tx, q)
 		return err
 	})
-	if err != nil {
-		return nil, err
-	}
-	return tasks, nil
+	return tasks, err
 }
 
-// CreateTask persists a new planning task using the store clock.
 func (s *Store) CreateTask(ctx context.Context, req PlanningTaskCreateRequest) (PlanningTask, error) {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	var task PlanningTask
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		task, err = CreatePlanningTaskTx(ctx, tx, req, nowStr)
-		return err
+	return withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) (PlanningTask, error) {
+		return CreatePlanningTaskTx(ctx, tx, req, nowStr)
 	})
-	return task, err
 }
 
-// UpdateTask updates an existing active planning task using the store clock.
 func (s *Store) UpdateTask(ctx context.Context, taskID string, req PlanningTaskUpdateRequest) (PlanningTask, error) {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	var task PlanningTask
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		task, err = UpdatePlanningTaskTx(ctx, tx, taskID, req, nowStr)
-		return err
+	return withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) (PlanningTask, error) {
+		return UpdatePlanningTaskTx(ctx, tx, taskID, req, nowStr)
 	})
-	return task, err
 }
 
-// ArchiveTask soft-archives a planning task.
 func (s *Store) ArchiveTask(ctx context.Context, taskID string) error {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := ArchivePlanningTaskTx(ctx, tx, taskID, nowStr)
-		return err
+	_, err := withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) (PlanningTask, error) {
+		return ArchivePlanningTaskTx(ctx, tx, taskID, nowStr)
 	})
+	return err
 }
 
-// ClearCompletedTasks soft-archives completed active tasks matching (subjectKind, subjectID).
 func (s *Store) ClearCompletedTasks(ctx context.Context, subjectKind, subjectID string) (int, error) {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	var count int
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		archived, err := ClearCompletedPlanningTasksTx(ctx, tx, subjectKind, subjectID, nowStr)
-		if err != nil {
-			return err
-		}
-		count = len(archived)
-		return nil
+	archived, err := withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) ([]PlanningTask, error) {
+		return ClearCompletedPlanningTasksTx(ctx, tx, subjectKind, subjectID, nowStr)
 	})
-	return count, err
+	return len(archived), err
 }
 
-// AddSubtask creates a subtask under an active planning task.
 func (s *Store) AddSubtask(ctx context.Context, taskID string, req PlanningSubtaskCreateRequest) (PlanningSubtask, error) {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	var sub PlanningSubtask
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		sub, err = AddPlanningSubtaskTx(ctx, tx, taskID, req, nowStr)
-		return err
+	return withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) (PlanningSubtask, error) {
+		return AddPlanningSubtaskTx(ctx, tx, taskID, req, nowStr)
 	})
-	return sub, err
 }
 
-// ToggleSubtask flips the done state of a subtask under taskID.
 func (s *Store) ToggleSubtask(ctx context.Context, taskID, subtaskID string) (PlanningSubtask, error) {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	var sub PlanningSubtask
-	err := s.WithTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		sub, err = TogglePlanningSubtaskTx(ctx, tx, taskID, subtaskID, nowStr)
-		return err
+	return withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) (PlanningSubtask, error) {
+		return TogglePlanningSubtaskTx(ctx, tx, taskID, subtaskID, nowStr)
 	})
-	return sub, err
 }
 
-// ArchiveSubtask soft-archives a subtask under taskID.
 func (s *Store) ArchiveSubtask(ctx context.Context, taskID, subtaskID string) error {
-	nowStr := s.now().In(model.Shanghai).Format(time.RFC3339)
-	return s.WithTx(ctx, func(tx *sql.Tx) error {
-		_, err := ArchivePlanningSubtaskTx(ctx, tx, taskID, subtaskID, nowStr)
-		return err
+	_, err := withTaskTx(ctx, s, func(tx *sql.Tx, nowStr string) (PlanningSubtask, error) {
+		return ArchivePlanningSubtaskTx(ctx, tx, taskID, subtaskID, nowStr)
 	})
+	return err
 }

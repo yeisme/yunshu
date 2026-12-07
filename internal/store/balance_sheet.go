@@ -72,137 +72,63 @@ type ValuationHistoryRow struct {
 const assetSelectCols = `
 	asset_id, asset_type, account_id,
 	coalesce(asset_class, CASE asset_type WHEN 'cash' THEN 'cash' WHEN 'security' THEN 'mixed' WHEN 'property' THEN 'self_use' ELSE 'cash' END),
-	quantity_decimal,
-	market_value_minor, currency, valuation_status, valuation_at, valuation_source_id,
-	name, liquidity, cost_minor, valuation_source, stale_after_days,
-	goal_id, auto_inflow_minor, note, archived_at`
-
-func scanAssetRow(scanner interface{ Scan(...any) error }) (AssetRow, error) {
-	var a AssetRow
-	var qty, valAt, valSrcID, goalID, archivedAt sql.NullString
-	var mv, cost, autoInflow sql.NullInt64
-	var staleDays sql.NullInt64
-	if err := scanner.Scan(
-		&a.AssetID, &a.AssetType, &a.AccountID, &a.AssetClass, &qty,
-		&mv, &a.Currency, &a.ValuationStatus, &valAt, &valSrcID,
-		&a.Name, &a.Liquidity, &cost, &a.ValuationSource, &staleDays,
-		&goalID, &autoInflow, &a.Note, &archivedAt,
-	); err != nil {
-		return AssetRow{}, err
-	}
-	if qty.Valid {
-		v := qty.String
-		a.QuantityDecimal = &v
-	}
-	if mv.Valid {
-		v := mv.Int64
-		a.MarketValueMinor = &v
-	}
-	if valAt.Valid {
-		v := valAt.String
-		a.ValuationAt = &v
-	}
-	if valSrcID.Valid {
-		v := valSrcID.String
-		a.ValuationSourceID = &v
-	}
-	if cost.Valid {
-		v := cost.Int64
-		a.CostMinor = &v
-	}
-	if staleDays.Valid {
-		v := int(staleDays.Int64)
-		a.StaleAfterDays = &v
-	}
-	if goalID.Valid {
-		v := goalID.String
-		a.GoalID = &v
-	}
-	if autoInflow.Valid {
-		v := autoInflow.Int64
-		a.AutoInflowMinor = &v
-	}
-	if archivedAt.Valid {
-		v := archivedAt.String
-		a.ArchivedAt = &v
-	}
-	return a, nil
-}
+	quantity_decimal, market_value_minor, currency, valuation_status, valuation_at, valuation_source_id,
+	name, liquidity, cost_minor, valuation_source, stale_after_days, goal_id, auto_inflow_minor, note, archived_at`
 
 const liabilitySelectCols = `
 	liability_id, account_id, liability_type, principal_minor, billed_minor,
 	unbilled_minor, unbilled_known, repayment, currency, link_status,
-	due_on, name, short_term_minor, annual_rate_bps, apr_bps,
-	note, archived_at`
+	due_on, name, short_term_minor, annual_rate_bps, apr_bps, note, archived_at`
+
+func scanAssetRow(scanner interface{ Scan(...any) error }) (AssetRow, error) {
+	var a AssetRow
+	err := scanner.Scan(
+		&a.AssetID, &a.AssetType, &a.AccountID, &a.AssetClass, &a.QuantityDecimal,
+		&a.MarketValueMinor, &a.Currency, &a.ValuationStatus, &a.ValuationAt, &a.ValuationSourceID,
+		&a.Name, &a.Liquidity, &a.CostMinor, &a.ValuationSource, &a.StaleAfterDays,
+		&a.GoalID, &a.AutoInflowMinor, &a.Note, &a.ArchivedAt,
+	)
+	return a, err
+}
 
 func scanLiabilityRow(scanner interface{ Scan(...any) error }) (LiabilityRow, error) {
 	var l LiabilityRow
-	var acctID, repay, dueOn, archivedAt sql.NullString
-	var principal, billed, unbilled, shortTerm, annualBps, aprBps sql.NullInt64
 	var unbilledKnown int
-	if err := scanner.Scan(
-		&l.LiabilityID, &acctID, &l.LiabilityType, &principal, &billed,
-		&unbilled, &unbilledKnown, &repay, &l.Currency, &l.LinkStatus,
-		&dueOn, &l.Name, &shortTerm, &annualBps, &aprBps,
-		&l.Note, &archivedAt,
-	); err != nil {
-		return LiabilityRow{}, err
-	}
+	err := scanner.Scan(
+		&l.LiabilityID, &l.AccountID, &l.LiabilityType, &l.PrincipalMinor, &l.BilledMinor,
+		&l.UnbilledMinor, &unbilledKnown, &l.RepaymentJSON, &l.Currency, &l.LinkStatus,
+		&l.DueOn, &l.Name, &l.ShortTermMinor, &l.AnnualRateBps, &l.AprBps,
+		&l.Note, &l.ArchivedAt,
+	)
 	l.UnbilledKnown = unbilledKnown != 0
-	if acctID.Valid {
-		v := acctID.String
-		l.AccountID = &v
+	return l, err
+}
+
+func scanValuationHistoryRows(rows *sql.Rows) ([]ValuationHistoryRow, error) {
+	defer rows.Close()
+	out := []ValuationHistoryRow{}
+	for rows.Next() {
+		var h ValuationHistoryRow
+		if err := rows.Scan(
+			&h.ValuationID, &h.AssetID, &h.MarketValueMinor, &h.Currency,
+			&h.CNYEquivalentMinor, &h.FXRateNum, &h.FXRateDen,
+			&h.ValuationAt, &h.ValuationSource, &h.Note, &h.RecordedAt,
+		); err != nil {
+			return nil, err
+		}
+		out = append(out, h)
 	}
-	if principal.Valid {
-		v := principal.Int64
-		l.PrincipalMinor = &v
-	}
-	if billed.Valid {
-		v := billed.Int64
-		l.BilledMinor = &v
-	}
-	if unbilled.Valid {
-		v := unbilled.Int64
-		l.UnbilledMinor = &v
-	}
-	if repay.Valid {
-		v := repay.String
-		l.RepaymentJSON = &v
-	}
-	if dueOn.Valid {
-		v := dueOn.String
-		l.DueOn = &v
-	}
-	if shortTerm.Valid {
-		v := shortTerm.Int64
-		l.ShortTermMinor = &v
-	}
-	if annualBps.Valid {
-		v := annualBps.Int64
-		l.AnnualRateBps = &v
-	}
-	if aprBps.Valid {
-		v := aprBps.Int64
-		l.AprBps = &v
-	}
-	if archivedAt.Valid {
-		v := archivedAt.String
-		l.ArchivedAt = &v
-	}
-	return l, nil
+	return out, rows.Err()
 }
 
 // AccountExistsInLedgerTx verifies that accountID exists in ledger_accounts (syncing from `account` if present there).
 func AccountExistsInLedgerTx(ctx context.Context, tx *sql.Tx, accountID string) (bool, error) {
 	var exists bool
-	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ledger_accounts WHERE account_id = ?)`, accountID).Scan(&exists); err != nil {
-		return false, err
-	}
-	if exists {
-		return true, nil
+	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ledger_accounts WHERE account_id = ?)`, accountID).Scan(&exists); err != nil || exists {
+		return exists, err
 	}
 	var name, acctType, cur, status string
-	var inst, src sql.NullString
+	var inst, src *string
 	err := tx.QueryRowContext(ctx, `SELECT name, account_type, institution, currency, status, source_id FROM account WHERE account_id = ?`, accountID).
 		Scan(&name, &acctType, &inst, &cur, &status, &src)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -211,23 +137,12 @@ func AccountExistsInLedgerTx(ctx context.Context, tx *sql.Tx, accountID string) 
 	if err != nil {
 		return false, err
 	}
-	if _, err := tx.ExecContext(ctx, `
+	_, err = tx.ExecContext(ctx, `
 		INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id)
-		VALUES (?, ?, ?, ?, ?, ?, ?)
-		ON CONFLICT(account_id) DO NOTHING`,
-		accountID, name, acctType, nullable(nullStrPtr(inst)), cur, status, nullable(nullStrPtr(src)),
-	); err != nil {
-		return false, err
-	}
-	return true, nil
-}
-
-func nullStrPtr(s sql.NullString) *string {
-	if !s.Valid {
-		return nil
-	}
-	v := s.String
-	return &v
+		VALUES (?, ?, ?, ?, ?, ?, ?) ON CONFLICT(account_id) DO NOTHING`,
+		accountID, name, acctType, nullable(inst), cur, status, nullable(src),
+	)
+	return err == nil, err
 }
 
 // EnsureDefaultAssetAccountTx returns an active ledger account ID for assets (preferring matching currency),
@@ -238,12 +153,10 @@ func EnsureDefaultAssetAccountTx(ctx context.Context, tx *sql.Tx, currency strin
 	}
 	var existingID string
 	err := tx.QueryRowContext(ctx, `
-		SELECT account_id FROM ledger_accounts
-		WHERE status = 'active'
+		SELECT account_id FROM ledger_accounts WHERE status = 'active'
 		ORDER BY CASE WHEN currency = ? THEN 0 ELSE 1 END,
 		         CASE WHEN account_id = 'acct_default_assets' THEN 0 ELSE 1 END,
-		         account_id ASC
-		LIMIT 1`, currency,
+		         account_id ASC LIMIT 1`, currency,
 	).Scan(&existingID)
 	if err == nil && existingID != "" {
 		return existingID, nil
@@ -260,21 +173,16 @@ func EnsureDefaultAssetAccountTx(ctx context.Context, tx *sql.Tx, currency strin
 	if clash {
 		accountID = "acct_asset_" + model.NewRequestID()
 	}
-
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO account(account_id, name, account_type, institution, currency, status)
-		VALUES (?, '默认资产账户', 'other', NULL, ?, 'active')
-		ON CONFLICT(account_id) DO NOTHING`,
-		accountID, currency,
-	); err != nil {
+		VALUES (?, '默认资产账户', 'other', NULL, ?, 'active') ON CONFLICT(account_id) DO NOTHING`,
+		accountID, currency); err != nil {
 		return "", err
 	}
 	if _, err := tx.ExecContext(ctx, `
 		INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id)
-		VALUES (?, '默认资产账户', 'other', NULL, ?, 'active', NULL)
-		ON CONFLICT(account_id) DO NOTHING`,
-		accountID, currency,
-	); err != nil {
+		VALUES (?, '默认资产账户', 'other', NULL, ?, 'active', NULL) ON CONFLICT(account_id) DO NOTHING`,
+		accountID, currency); err != nil {
 		return "", err
 	}
 	return accountID, nil
@@ -301,36 +209,36 @@ func ListActiveAssetRowsTx(ctx context.Context, tx *sql.Tx) ([]AssetRow, error) 
 	return out, rows.Err()
 }
 
+func assetRowArgs(a AssetRow) []any {
+	return []any{
+		a.AssetType, a.AccountID, a.AssetClass, nullable(a.QuantityDecimal),
+		nullablePtr(a.MarketValueMinor), a.Currency, a.ValuationStatus, nullable(a.ValuationAt), nullable(a.ValuationSourceID),
+		a.Name, a.Liquidity, nullablePtr(a.CostMinor), a.ValuationSource, nullablePtr(a.StaleAfterDays),
+		nullable(a.GoalID), nullablePtr(a.AutoInflowMinor), a.Note, nullable(a.ArchivedAt),
+	}
+}
+
 func InsertAssetRowTx(ctx context.Context, tx *sql.Tx, a AssetRow) error {
+	args := append([]any{a.AssetID}, assetRowArgs(a)...)
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO assets(
 			asset_id, asset_type, account_id, asset_class, quantity_decimal,
 			market_value_minor, currency, valuation_status, valuation_at, valuation_source_id,
 			name, liquidity, cost_minor, valuation_source, stale_after_days,
 			goal_id, auto_inflow_minor, note, archived_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		a.AssetID, a.AssetType, a.AccountID, a.AssetClass, nullable(a.QuantityDecimal),
-		nullableInt64Store(a.MarketValueMinor), a.Currency, a.ValuationStatus, nullable(a.ValuationAt), nullable(a.ValuationSourceID),
-		a.Name, a.Liquidity, nullableInt64Store(a.CostMinor), a.ValuationSource, nullableIntStore(a.StaleAfterDays),
-		nullable(a.GoalID), nullableInt64Store(a.AutoInflowMinor), a.Note, nullable(a.ArchivedAt),
-	)
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
 	return err
 }
 
 func UpdateAssetRowTx(ctx context.Context, tx *sql.Tx, a AssetRow) error {
+	args := append(assetRowArgs(a), a.AssetID)
 	_, err := tx.ExecContext(ctx, `
 		UPDATE assets SET
 			asset_type = ?, account_id = ?, asset_class = ?, quantity_decimal = ?,
 			market_value_minor = ?, currency = ?, valuation_status = ?, valuation_at = ?, valuation_source_id = ?,
 			name = ?, liquidity = ?, cost_minor = ?, valuation_source = ?, stale_after_days = ?,
 			goal_id = ?, auto_inflow_minor = ?, note = ?, archived_at = ?
-		WHERE asset_id = ?`,
-		a.AssetType, a.AccountID, a.AssetClass, nullable(a.QuantityDecimal),
-		nullableInt64Store(a.MarketValueMinor), a.Currency, a.ValuationStatus, nullable(a.ValuationAt), nullable(a.ValuationSourceID),
-		a.Name, a.Liquidity, nullableInt64Store(a.CostMinor), a.ValuationSource, nullableIntStore(a.StaleAfterDays),
-		nullable(a.GoalID), nullableInt64Store(a.AutoInflowMinor), a.Note, nullable(a.ArchivedAt),
-		a.AssetID,
-	)
+		WHERE asset_id = ?`, args...)
 	return err
 }
 
@@ -360,44 +268,39 @@ func ListActiveLiabilityRowsTx(ctx context.Context, tx *sql.Tx) ([]LiabilityRow,
 	return out, rows.Err()
 }
 
-func InsertLiabilityRowTx(ctx context.Context, tx *sql.Tx, l LiabilityRow) error {
+func liabilityRowArgs(l LiabilityRow) []any {
 	unbilledKnownInt := 0
 	if l.UnbilledKnown {
 		unbilledKnownInt = 1
 	}
+	return []any{
+		nullable(l.AccountID), l.LiabilityType, nullablePtr(l.PrincipalMinor), nullablePtr(l.BilledMinor),
+		nullablePtr(l.UnbilledMinor), unbilledKnownInt, nullable(l.RepaymentJSON), l.Currency, l.LinkStatus,
+		nullable(l.DueOn), l.Name, nullablePtr(l.ShortTermMinor), nullablePtr(l.AnnualRateBps), nullablePtr(l.AprBps),
+		l.Note, nullable(l.ArchivedAt),
+	}
+}
+
+func InsertLiabilityRowTx(ctx context.Context, tx *sql.Tx, l LiabilityRow) error {
+	args := append([]any{l.LiabilityID}, liabilityRowArgs(l)...)
 	_, err := tx.ExecContext(ctx, `
 		INSERT INTO liabilities(
 			liability_id, account_id, liability_type, principal_minor, billed_minor,
 			unbilled_minor, unbilled_known, repayment, currency, link_status,
-			due_on, name, short_term_minor, annual_rate_bps, apr_bps,
-			note, archived_at
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		l.LiabilityID, nullable(l.AccountID), l.LiabilityType, nullableInt64Store(l.PrincipalMinor), nullableInt64Store(l.BilledMinor),
-		nullableInt64Store(l.UnbilledMinor), unbilledKnownInt, nullable(l.RepaymentJSON), l.Currency, l.LinkStatus,
-		nullable(l.DueOn), l.Name, nullableInt64Store(l.ShortTermMinor), nullableInt64Store(l.AnnualRateBps), nullableInt64Store(l.AprBps),
-		l.Note, nullable(l.ArchivedAt),
-	)
+			due_on, name, short_term_minor, annual_rate_bps, apr_bps, note, archived_at
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`, args...)
 	return err
 }
 
 func UpdateLiabilityRowTx(ctx context.Context, tx *sql.Tx, l LiabilityRow) error {
-	unbilledKnownInt := 0
-	if l.UnbilledKnown {
-		unbilledKnownInt = 1
-	}
+	args := append(liabilityRowArgs(l), l.LiabilityID)
 	_, err := tx.ExecContext(ctx, `
 		UPDATE liabilities SET
 			account_id = ?, liability_type = ?, principal_minor = ?, billed_minor = ?,
 			unbilled_minor = ?, unbilled_known = ?, repayment = ?, currency = ?, link_status = ?,
 			due_on = ?, name = ?, short_term_minor = ?, annual_rate_bps = ?, apr_bps = ?,
 			note = ?, archived_at = ?
-		WHERE liability_id = ?`,
-		nullable(l.AccountID), l.LiabilityType, nullableInt64Store(l.PrincipalMinor), nullableInt64Store(l.BilledMinor),
-		nullableInt64Store(l.UnbilledMinor), unbilledKnownInt, nullable(l.RepaymentJSON), l.Currency, l.LinkStatus,
-		nullable(l.DueOn), l.Name, nullableInt64Store(l.ShortTermMinor), nullableInt64Store(l.AnnualRateBps), nullableInt64Store(l.AprBps),
-		l.Note, nullable(l.ArchivedAt),
-		l.LiabilityID,
-	)
+		WHERE liability_id = ?`, args...)
 	return err
 }
 
@@ -414,7 +317,7 @@ func InsertValuationHistoryTx(ctx context.Context, tx *sql.Tx, h ValuationHistor
 			valuation_at, valuation_source, note, recorded_at
 		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		h.ValuationID, h.AssetID, h.MarketValueMinor, h.Currency,
-		nullableInt64Store(h.CNYEquivalentMinor), nullableInt64Store(h.FXRateNum), nullableInt64Store(h.FXRateDen),
+		nullablePtr(h.CNYEquivalentMinor), nullablePtr(h.FXRateNum), nullablePtr(h.FXRateDen),
 		h.ValuationAt, h.ValuationSource, h.Note, h.RecordedAt,
 	)
 	return err
@@ -427,42 +330,15 @@ func ListValuationHistoryTx(ctx context.Context, tx *sql.Tx, assetID string) ([]
 		       valuation_at, valuation_source, note, recorded_at
 		FROM asset_valuation_history`
 	var args []any
-	if strings.TrimSpace(assetID) != "" {
+	if trimmed := strings.TrimSpace(assetID); trimmed != "" {
 		query += ` WHERE asset_id = ?`
-		args = append(args, strings.TrimSpace(assetID))
+		args = append(args, trimmed)
 	}
-	query += ` ORDER BY valuation_at DESC, recorded_at DESC, rowid DESC`
-	rows, err := tx.QueryContext(ctx, query, args...)
+	rows, err := tx.QueryContext(ctx, query+` ORDER BY valuation_at DESC, recorded_at DESC, rowid DESC`, args...)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []ValuationHistoryRow{}
-	for rows.Next() {
-		var h ValuationHistoryRow
-		var cny, num, den sql.NullInt64
-		if err := rows.Scan(
-			&h.ValuationID, &h.AssetID, &h.MarketValueMinor, &h.Currency,
-			&cny, &num, &den,
-			&h.ValuationAt, &h.ValuationSource, &h.Note, &h.RecordedAt,
-		); err != nil {
-			return nil, err
-		}
-		if cny.Valid {
-			v := cny.Int64
-			h.CNYEquivalentMinor = &v
-		}
-		if num.Valid {
-			v := num.Int64
-			h.FXRateNum = &v
-		}
-		if den.Valid {
-			v := den.Int64
-			h.FXRateDen = &v
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
+	return scanValuationHistoryRows(rows)
 }
 
 // ListActiveAssetValuationHistoryTx returns chronological valuation check-ins for all non-archived assets.
@@ -474,38 +350,11 @@ func ListActiveAssetValuationHistoryTx(ctx context.Context, tx *sql.Tx) ([]Valua
 		FROM asset_valuation_history h
 		JOIN assets a ON a.asset_id = h.asset_id
 		WHERE a.archived_at IS NULL
-		ORDER BY substr(h.valuation_at, 1, 10) ASC, h.recorded_at ASC, h.rowid ASC`,
-	)
+		ORDER BY substr(h.valuation_at, 1, 10) ASC, h.recorded_at ASC, h.rowid ASC`)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []ValuationHistoryRow{}
-	for rows.Next() {
-		var h ValuationHistoryRow
-		var cny, num, den sql.NullInt64
-		if err := rows.Scan(
-			&h.ValuationID, &h.AssetID, &h.MarketValueMinor, &h.Currency,
-			&cny, &num, &den,
-			&h.ValuationAt, &h.ValuationSource, &h.Note, &h.RecordedAt,
-		); err != nil {
-			return nil, err
-		}
-		if cny.Valid {
-			v := cny.Int64
-			h.CNYEquivalentMinor = &v
-		}
-		if num.Valid {
-			v := num.Int64
-			h.FXRateNum = &v
-		}
-		if den.Valid {
-			v := den.Int64
-			h.FXRateDen = &v
-		}
-		out = append(out, h)
-	}
-	return out, rows.Err()
+	return scanValuationHistoryRows(rows)
 }
 
 // LoadBalanceSheetCashflowFactsTx computes average monthly CNY income and expense
@@ -522,9 +371,7 @@ func LoadBalanceSheetCashflowFactsTx(ctx context.Context, tx *sql.Tx, asOf time.
 		FROM ledger_entries e`+activeSettlementJoin("e.entry_id")+`
 		WHERE e.status = 'confirmed'
 		  AND e.direction IN ('income', 'expense', 'refund')
-		  AND e.business_date >= ? AND e.business_date <= ?`,
-		startMonth, endDate,
-	)
+		  AND e.business_date >= ? AND e.business_date <= ?`, startMonth, endDate)
 	if err != nil {
 		return 0, 0, err
 	}
@@ -535,17 +382,17 @@ func LoadBalanceSheetCashflowFactsTx(ctx context.Context, tx *sql.Tx, asOf time.
 	for rows.Next() {
 		var bdate, dir, cur string
 		var amt int64
-		var sCur sql.NullString
-		var sAmt sql.NullInt64
+		var sCur *string
+		var sAmt *int64
 		if err := rows.Scan(&bdate, &dir, &amt, &cur, &sCur, &sAmt); err != nil {
 			return 0, 0, err
 		}
-		cnyAmt := int64(0)
+		var cnyAmt int64
 		switch {
 		case cur == "CNY":
 			cnyAmt = amt
-		case sCur.Valid && sCur.String == "CNY" && sAmt.Valid:
-			cnyAmt = sAmt.Int64
+		case sCur != nil && *sCur == "CNY" && sAmt != nil:
+			cnyAmt = *sAmt
 		default:
 			continue
 		}
@@ -569,7 +416,6 @@ func LoadBalanceSheetCashflowFactsTx(ctx context.Context, tx *sql.Tx, asOf time.
 		incomeMinor = max(0, totalIncome/n)
 		expenseMinor = max(0, totalExpense/n)
 	}
-
 	if incomeMinor == 0 || expenseMinor == 0 {
 		recs, err := ListActiveRecurringCashflowsTx(ctx, tx)
 		if err != nil {
@@ -592,10 +438,9 @@ func LoadBalanceSheetCashflowFactsTx(ctx context.Context, tx *sql.Tx, asOf time.
 			return 0, 0, err
 		}
 		for _, sub := range subs {
-			if sub.Currency != "CNY" || sub.PriceMinor == nil {
-				continue
+			if sub.Currency == "CNY" && sub.PriceMinor != nil {
+				recExp += recurringMonthlyMinor(*sub.PriceMinor, sub.BillingPeriod)
 			}
-			recExp += subscriptionMonthlyMinor(*sub.PriceMinor, sub.BillingPeriod)
 		}
 		if incomeMinor == 0 {
 			incomeMinor = recInc
@@ -622,27 +467,7 @@ func recurringMonthlyMinor(amount int64, cadence string) int64 {
 	}
 }
 
-func subscriptionMonthlyMinor(amount int64, period string) int64 {
-	switch period {
-	case "weekly":
-		return amount * 52 / 12
-	case "quarterly":
-		return amount / 3
-	case "yearly", "annual":
-		return amount / 12
-	default:
-		return amount
-	}
-}
-
-func nullableInt64Store(v *int64) any {
-	if v == nil {
-		return nil
-	}
-	return *v
-}
-
-func nullableIntStore(v *int) any {
+func nullablePtr[T any](v *T) any {
 	if v == nil {
 		return nil
 	}

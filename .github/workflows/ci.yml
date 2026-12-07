@@ -19,7 +19,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [web, internal, app, cmd/yunshu, cmd/yunshu-mcp, server]
+        module: [web, internal, cmd/yunshu, cmd/yunshu-mcp]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,14 +33,10 @@ jobs:
             web/go.sum
             internal/go.mod
             internal/go.sum
-            app/go.mod
-            app/go.sum
             cmd/yunshu/go.mod
             cmd/yunshu/go.sum
             cmd/yunshu-mcp/go.mod
             cmd/yunshu-mcp/go.sum
-            server/go.mod
-            server/go.sum
       - name: Build, vet, and test with race detector
         working-directory: ${{ matrix.module }}
         run: go build ./... && go vet ./... && go test -race ./...
@@ -144,7 +140,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        module: [internal, web, app, cmd/yunshu, cmd/yunshu-mcp, server]
+        module: [internal, web, cmd/yunshu, cmd/yunshu-mcp]
     steps:
       - uses: actions/checkout@v7
         with:

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -19,6 +18,18 @@ const (
 	ActionClassificationRuleApply  = "rule.apply"
 
 	rulePreviewSampleLimit = 8
+
+	classificationRuleSelectSQL = `
+		SELECT r.rule_id, r.matcher_type, r.matcher_value, r.category_id,
+		       COALESCE(c.name, r.category_id), COALESCE(c.kind, 'expense'),
+		       r.priority, r.enabled, r.confirmed_count, r.created_by, r.revision, r.created_at, r.updated_at
+		FROM classification_rule r
+		LEFT JOIN category c ON c.category_id = r.category_id`
+
+	classificationRuleOrderSQL = `
+		ORDER BY r.enabled DESC, r.priority ASC,
+		         CASE r.matcher_type WHEN 'merchant_exact' THEN 0 WHEN 'source_exact' THEN 1 ELSE 2 END ASC,
+		         r.created_at ASC, r.rule_id ASC`
 )
 
 // ClassificationRuleSnapshot is the persisted state of a classification rule
@@ -41,17 +52,10 @@ type ClassificationRuleSnapshot struct {
 
 func (s ClassificationRuleSnapshot) toStoreRecord() store.ClassificationRuleRecord {
 	return store.ClassificationRuleRecord{
-		RuleID:         s.RuleID,
-		MatcherType:    s.MatcherType,
-		MatcherValue:   s.MatcherValue,
-		CategoryID:     s.CategoryID,
-		Priority:       s.Priority,
-		Enabled:        s.Enabled,
-		ConfirmedCount: s.ConfirmedCount,
-		CreatedBy:      s.CreatedBy,
-		Revision:       s.Revision,
-		CreatedAt:      s.CreatedAt,
-		UpdatedAt:      s.UpdatedAt,
+		RuleID: s.RuleID, MatcherType: s.MatcherType, MatcherValue: s.MatcherValue,
+		CategoryID: s.CategoryID, Priority: s.Priority, Enabled: s.Enabled,
+		ConfirmedCount: s.ConfirmedCount, CreatedBy: s.CreatedBy, Revision: s.Revision,
+		CreatedAt: s.CreatedAt, UpdatedAt: s.UpdatedAt,
 	}
 }
 
@@ -87,6 +91,13 @@ type ClassificationRuleWriteRequest struct {
 	Priority     *int   `json:"priority,omitempty"`
 	Enabled      *bool  `json:"enabled,omitempty"`
 	CreatedBy    string `json:"created_by,omitempty"`
+}
+
+func (r ClassificationRuleWriteRequest) writeMeta() writeActorFields {
+	return writeActorFields{
+		IdempotencyKey: r.IdempotencyKey, ExpectedRevision: r.ExpectedRevision,
+		ActorType: r.ActorType, ActorID: r.ActorID, Entrypoint: r.Entrypoint, TraceID: r.TraceID,
+	}
 }
 
 // ClassificationRuleWriteResult is the durable receipt returned by rule write operations.
@@ -187,18 +198,33 @@ type ClassificationRuleApplyResult struct {
 	Rule             ClassificationRuleSnapshot `json:"rule"`
 }
 
+func buildRuleWriteResult(snap ClassificationRuleSnapshot, c committedAudit, nowStr string) ClassificationRuleWriteResult {
+	return ClassificationRuleWriteResult{
+		RuleID: snap.RuleID, Revision: snap.Revision,
+		AuditID: c.Audit.AuditID, BeforeHash: c.Audit.BeforeHash, AfterHash: c.Audit.AfterHash,
+		PrevEventHash: c.Audit.PrevEventHash, EventHash: c.Audit.EventHash,
+		ChangeID: c.ChangeID, ChangeSeq: c.ChangeSeq, OccurredAt: nowStr, Rule: snap,
+	}
+}
+
+func scanClassificationRuleSnapshot(scanner interface{ Scan(...any) error }) (ClassificationRuleSnapshot, error) {
+	var s ClassificationRuleSnapshot
+	var enabled int
+	if err := scanner.Scan(
+		&s.RuleID, &s.MatcherType, &s.MatcherValue, &s.CategoryID,
+		&s.CategoryName, &s.CategoryKind,
+		&s.Priority, &enabled, &s.ConfirmedCount, &s.CreatedBy, &s.Revision, &s.CreatedAt, &s.UpdatedAt,
+	); err != nil {
+		return ClassificationRuleSnapshot{}, err
+	}
+	s.Enabled = enabled != 0
+	return s, nil
+}
+
 func loadActiveCategoryMeta(ctx context.Context, tx *sql.Tx, categoryID string) (string, string, error) {
 	var name, kind, status string
-	err := tx.QueryRowContext(ctx, `
-		SELECT name, kind, status
-		FROM category
-		WHERE category_id = ?`, categoryID,
-	).Scan(&name, &kind, &status)
-	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", NewError(CodeNotFound, false, fmt.Sprintf("找不到分类 %s", categoryID)).WithDetail("category_id", categoryID)
-	}
-	if err != nil {
-		return "", "", err
+	if err := tx.QueryRowContext(ctx, `SELECT name, kind, status FROM category WHERE category_id = ?`, categoryID).Scan(&name, &kind, &status); err != nil {
+		return "", "", mapNotFoundErr(err, fmt.Sprintf("找不到分类 %s", categoryID), "category_id", categoryID)
 	}
 	if status != "active" {
 		return "", "", NewError(CodeInvalidArgument, false, fmt.Sprintf("分类 %s 已归档，不可用于归类规则", categoryID)).WithDetail("category_id", categoryID)
@@ -207,72 +233,36 @@ func loadActiveCategoryMeta(ctx context.Context, tx *sql.Tx, categoryID string) 
 }
 
 func loadClassificationRuleSnapshot(ctx context.Context, tx *sql.Tx, ruleID string) (ClassificationRuleSnapshot, error) {
-	var s ClassificationRuleSnapshot
-	var enabled int
-	var catName, catKind sql.NullString
-	err := tx.QueryRowContext(ctx, `
-		SELECT r.rule_id, r.matcher_type, r.matcher_value, r.category_id,
-		       COALESCE(c.name, r.category_id), COALESCE(c.kind, 'expense'),
-		       r.priority, r.enabled, r.confirmed_count, r.created_by, r.revision, r.created_at, r.updated_at
-		FROM classification_rule r
-		LEFT JOIN category c ON c.category_id = r.category_id
-		WHERE r.rule_id = ?`, ruleID,
-	).Scan(
-		&s.RuleID, &s.MatcherType, &s.MatcherValue, &s.CategoryID,
-		&catName, &catKind,
-		&s.Priority, &enabled, &s.ConfirmedCount, &s.CreatedBy, &s.Revision, &s.CreatedAt, &s.UpdatedAt,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return ClassificationRuleSnapshot{}, NewError(CodeNotFound, false, fmt.Sprintf("找不到归类规则 %s", ruleID)).WithDetail("rule_id", ruleID)
-	}
+	snap, err := scanClassificationRuleSnapshot(tx.QueryRowContext(ctx, classificationRuleSelectSQL+` WHERE r.rule_id = ?`, ruleID))
 	if err != nil {
-		return ClassificationRuleSnapshot{}, err
+		return ClassificationRuleSnapshot{}, mapNotFoundErr(err, fmt.Sprintf("找不到归类规则 %s", ruleID), "rule_id", ruleID)
 	}
-	s.Enabled = enabled != 0
-	if catName.Valid {
-		s.CategoryName = catName.String
-	}
-	if catKind.Valid {
-		s.CategoryKind = catKind.String
-	}
-	return s, nil
+	return snap, nil
 }
 
-func loadClassificationRuleSnapshots(ctx context.Context, tx *sql.Tx, includeDisabled bool) ([]ClassificationRuleSnapshot, error) {
-	query := `
-		SELECT r.rule_id, r.matcher_type, r.matcher_value, r.category_id,
-		       COALESCE(c.name, r.category_id), COALESCE(c.kind, 'expense'),
-		       r.priority, r.enabled, r.confirmed_count, r.created_by, r.revision, r.created_at, r.updated_at
-		FROM classification_rule r
-		LEFT JOIN category c ON c.category_id = r.category_id`
-	if !includeDisabled {
-		query += ` WHERE r.enabled = 1`
-	}
-	query += `
-		ORDER BY r.enabled DESC, r.priority ASC,
-		         CASE r.matcher_type WHEN 'merchant_exact' THEN 0 WHEN 'source_exact' THEN 1 ELSE 2 END ASC,
-		         r.created_at ASC, r.rule_id ASC`
-	rows, err := tx.QueryContext(ctx, query)
+func queryClassificationRuleSnapshots(ctx context.Context, tx *sql.Tx, whereClause, limitClause string, args ...any) ([]ClassificationRuleSnapshot, error) {
+	rows, err := tx.QueryContext(ctx, classificationRuleSelectSQL+whereClause+classificationRuleOrderSQL+limitClause, args...)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-
 	out := []ClassificationRuleSnapshot{}
 	for rows.Next() {
-		var s ClassificationRuleSnapshot
-		var enabled int
-		if err := rows.Scan(
-			&s.RuleID, &s.MatcherType, &s.MatcherValue, &s.CategoryID,
-			&s.CategoryName, &s.CategoryKind,
-			&s.Priority, &enabled, &s.ConfirmedCount, &s.CreatedBy, &s.Revision, &s.CreatedAt, &s.UpdatedAt,
-		); err != nil {
+		s, err := scanClassificationRuleSnapshot(rows)
+		if err != nil {
 			return nil, err
 		}
-		s.Enabled = enabled != 0
 		out = append(out, s)
 	}
 	return out, rows.Err()
+}
+
+func loadClassificationRuleSnapshots(ctx context.Context, tx *sql.Tx, includeDisabled bool) ([]ClassificationRuleSnapshot, error) {
+	where := ""
+	if !includeDisabled {
+		where = ` WHERE r.enabled = 1`
+	}
+	return queryClassificationRuleSnapshots(ctx, tx, where, "")
 }
 
 func isUncategorizedID(catID *string) bool {
@@ -300,6 +290,21 @@ func rulesPotentiallyOverlap(a, b store.ClassificationRuleRecord) bool {
 	default:
 		return false
 	}
+}
+
+func boolToInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nonEmptyNullString(ns sql.NullString) *string {
+	if !ns.Valid || strings.TrimSpace(ns.String) == "" {
+		return nil
+	}
+	v := ns.String
+	return &v
 }
 
 // ListClassificationRules lists persisted classification rules filtered optionally by
@@ -337,46 +342,14 @@ func (a *App) ListClassificationRules(ctx context.Context, q ListClassificationR
 	}
 
 	out := ListClassificationRulesPayload{Items: []ClassificationRuleSnapshot{}}
-	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		querySQL := `
-			SELECT r.rule_id, r.matcher_type, r.matcher_value, r.category_id,
-			       COALESCE(c.name, r.category_id), COALESCE(c.kind, 'expense'),
-			       r.priority, r.enabled, r.confirmed_count, r.created_by, r.revision, r.created_at, r.updated_at
-			FROM classification_rule r
-			LEFT JOIN category c ON c.category_id = r.category_id` + whereClause + `
-			ORDER BY r.enabled DESC, r.priority ASC,
-			         CASE r.matcher_type WHEN 'merchant_exact' THEN 0 WHEN 'source_exact' THEN 1 ELSE 2 END ASC,
-			         r.created_at ASC, r.rule_id ASC
-			LIMIT ?`
-		argsWithLimit := append(append([]any{}, args...), limit)
-		rows, err := tx.QueryContext(ctx, querySQL, argsWithLimit...)
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		items, err := queryClassificationRuleSnapshots(ctx, tx, whereClause, ` LIMIT ?`, append(append([]any{}, args...), limit)...)
 		if err != nil {
 			return err
 		}
-		defer rows.Close()
-		for rows.Next() {
-			var s ClassificationRuleSnapshot
-			var enabled int
-			if err := rows.Scan(
-				&s.RuleID, &s.MatcherType, &s.MatcherValue, &s.CategoryID,
-				&s.CategoryName, &s.CategoryKind,
-				&s.Priority, &enabled, &s.ConfirmedCount, &s.CreatedBy, &s.Revision, &s.CreatedAt, &s.UpdatedAt,
-			); err != nil {
-				return err
-			}
-			s.Enabled = enabled != 0
-			out.Items = append(out.Items, s)
-		}
-		if err := rows.Err(); err != nil {
-			return err
-		}
-		countSQL := `SELECT COUNT(*) FROM classification_rule r` + whereClause
-		if err := tx.QueryRowContext(ctx, countSQL, args...).Scan(&out.Total); err != nil {
-			return err
-		}
-		return nil
-	})
-	if err != nil {
+		out.Items = items
+		return tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM classification_rule r`+whereClause, args...).Scan(&out.Total)
+	}); err != nil {
 		return ListClassificationRulesPayload{}, MapError(err)
 	}
 	return out, nil
@@ -385,14 +358,7 @@ func (a *App) ListClassificationRules(ctx context.Context, q ListClassificationR
 // CreateClassificationRule validates and persists a new classification rule with
 // idempotency, hash-chained audit event, and immutable changelog in one transaction.
 func (a *App) CreateClassificationRule(ctx context.Context, req ClassificationRuleWriteRequest) (ClassificationRuleWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return ClassificationRuleWriteResult{}, err
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
-	if err != nil {
-		return ClassificationRuleWriteResult{}, err
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(req.writeMeta(), false, "")
 	if err != nil {
 		return ClassificationRuleWriteResult{}, err
 	}
@@ -404,9 +370,9 @@ func (a *App) CreateClassificationRule(ctx context.Context, req ClassificationRu
 	if matcherValue == "" {
 		return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, "matcher_value 不能为空").WithDetail("field", "matcher_value")
 	}
-	categoryID := strings.TrimSpace(req.CategoryID)
-	if categoryID == "" {
-		return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, "category_id 必填").WithDetail("field", "category_id")
+	categoryID, err := requireEntityID("category_id", req.CategoryID)
+	if err != nil {
+		return ClassificationRuleWriteResult{}, err
 	}
 	priority := 100
 	if req.Priority != nil {
@@ -415,10 +381,7 @@ func (a *App) CreateClassificationRule(ctx context.Context, req ClassificationRu
 		}
 		priority = *req.Priority
 	}
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
+	enabled := req.Enabled == nil || *req.Enabled
 	createdBy := strings.TrimSpace(req.CreatedBy)
 	if createdBy == "" {
 		createdBy = "user"
@@ -442,139 +405,59 @@ func (a *App) CreateClassificationRule(ctx context.Context, req ClassificationRu
 		Reason       string   `json:"reason"`
 		EvidenceRefs []string `json:"evidence_refs"`
 	}{
-		Action:       ActionClassificationRuleCreate,
-		ActorType:    actor.Type,
-		ActorID:      actor.ID,
-		Entrypoint:   actor.Entrypoint,
-		MatcherType:  matcherType,
-		MatcherValue: matcherValue,
-		CategoryID:   categoryID,
-		Priority:     priority,
-		Enabled:      enabled,
-		CreatedBy:    createdBy,
-		Reason:       reason,
-		EvidenceRefs: req.EvidenceRefs,
+		Action: ActionClassificationRuleCreate, ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		MatcherType: matcherType, MatcherValue: matcherValue, CategoryID: categoryID, Priority: priority,
+		Enabled: enabled, CreatedBy: createdBy, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
 
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	var result ClassificationRuleWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[ClassificationRuleWriteResult](ctx, tx, ActionClassificationRuleCreate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		catName, catKind, err := loadActiveCategoryMeta(ctx, tx, categoryID)
-		if err != nil {
-			return err
-		}
-
-		ruleID := "rule_" + model.NewRequestID()
-		enabledInt := 0
-		if enabled {
-			enabledInt = 1
-		}
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO classification_rule(
-				rule_id, matcher_type, matcher_value, category_id, priority, enabled, confirmed_count, created_by, revision, created_at, updated_at
-			) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
-			ruleID, matcherType, matcherValue, categoryID, priority, enabledInt, createdBy, nowStr, nowStr,
-		); err != nil {
-			return err
-		}
-
-		snap := ClassificationRuleSnapshot{
-			RuleID:         ruleID,
-			MatcherType:    matcherType,
-			MatcherValue:   matcherValue,
-			CategoryID:     categoryID,
-			CategoryName:   catName,
-			CategoryKind:   catKind,
-			Priority:       priority,
-			Enabled:        enabled,
-			ConfirmedCount: 0,
-			CreatedBy:      createdBy,
-			Revision:       1,
-			CreatedAt:      nowStr,
-			UpdatedAt:      nowStr,
-		}
-
-		afterHash := HashSnapshot(snap)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionClassificationRuleCreate,
-			PermissionUsed: "D",
-			ResourceRefs:   []string{ruleID},
-			EvidenceRefs:   req.EvidenceRefs,
-			IdempotencyKey: key,
-			BeforeHash:     "",
-			AfterHash:      afterHash,
-			OccurredAt:     nowStr,
+	return runIdempotentTx(ctx, a, ActionClassificationRuleCreate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *ClassificationRuleWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (ClassificationRuleWriteResult, error) {
+			catName, catKind, err := loadActiveCategoryMeta(ctx, tx, categoryID)
+			if err != nil {
+				return ClassificationRuleWriteResult{}, err
+			}
+			ruleID := "rule_" + model.NewRequestID()
+			if _, err := tx.ExecContext(ctx, `
+				INSERT INTO classification_rule(
+					rule_id, matcher_type, matcher_value, category_id, priority, enabled, confirmed_count, created_by, revision, created_at, updated_at
+				) VALUES (?, ?, ?, ?, ?, ?, 0, ?, 1, ?, ?)`,
+				ruleID, matcherType, matcherValue, categoryID, priority, boolToInt(enabled), createdBy, w.nowStr, w.nowStr,
+			); err != nil {
+				return ClassificationRuleWriteResult{}, err
+			}
+			snap := ClassificationRuleSnapshot{
+				RuleID: ruleID, MatcherType: matcherType, MatcherValue: matcherValue,
+				CategoryID: categoryID, CategoryName: catName, CategoryKind: catKind,
+				Priority: priority, Enabled: enabled, CreatedBy: createdBy,
+				Revision: 1, CreatedAt: w.nowStr, UpdatedAt: w.nowStr,
+			}
+			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionClassificationRuleCreate, Permission: "D", EntityType: "classification_rule", EntityID: ruleID,
+				Op: "create", Revision: 1, EvidenceRefs: req.EvidenceRefs, AfterHash: HashSnapshot(snap),
+				ChangePayload: struct {
+					After  ClassificationRuleSnapshot `json:"after"`
+					Reason string                     `json:"reason,omitempty"`
+				}{After: snap, Reason: reason},
+			})
+			if err != nil {
+				return ClassificationRuleWriteResult{}, err
+			}
+			return buildRuleWriteResult(snap, c, w.nowStr), nil
 		})
-		if err != nil {
-			return err
-		}
-
-		changePayload := struct {
-			After  ClassificationRuleSnapshot `json:"after"`
-			Reason string                     `json:"reason,omitempty"`
-		}{After: snap, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "classification_rule", ruleID, "create", 1, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = ClassificationRuleWriteResult{
-			RuleID:           ruleID,
-			Revision:         snap.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Rule:             snap,
-		}
-
-		return saveIdempotency(ctx, tx, ActionClassificationRuleCreate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return ClassificationRuleWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // UpdateClassificationRule updates mutable fields of a classification rule using
 // optimistic revision locking, audit chain, and changelog in one transaction.
 func (a *App) UpdateClassificationRule(ctx context.Context, ruleID string, req ClassificationRuleWriteRequest) (ClassificationRuleWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return ClassificationRuleWriteResult{}, err
-	}
-	ruleID = strings.TrimSpace(ruleID)
-	if ruleID == "" {
-		return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, "rule_id 必填").WithDetail("field", "rule_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	id, err := requireEntityID("rule_id", ruleID)
 	if err != nil {
 		return ClassificationRuleWriteResult{}, err
 	}
-	if req.ExpectedRevision <= 0 {
-		return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, "更新归类规则必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(req.writeMeta(), true, "更新归类规则必须提供正整数 expected_revision")
 	if err != nil {
 		return ClassificationRuleWriteResult{}, err
 	}
-
 	matcherType := strings.TrimSpace(req.MatcherType)
 	if matcherType != "" && !store.ValidClassificationMatcherType(matcherType) {
 		return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的匹配类型 matcher_type: %q", req.MatcherType)).WithDetail("field", "matcher_type")
@@ -606,149 +489,82 @@ func (a *App) UpdateClassificationRule(ctx context.Context, ruleID string, req C
 		Reason           string   `json:"reason"`
 		EvidenceRefs     []string `json:"evidence_refs"`
 	}{
-		Action:           ActionClassificationRuleUpdate,
-		RuleID:           ruleID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		MatcherType:      matcherType,
-		MatcherValue:     req.MatcherValue,
-		CategoryID:       categoryID,
-		Priority:         req.Priority,
-		Enabled:          req.Enabled,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
+		Action: ActionClassificationRuleUpdate, RuleID: id, ExpectedRevision: req.ExpectedRevision,
+		ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		MatcherType: matcherType, MatcherValue: req.MatcherValue, CategoryID: categoryID,
+		Priority: req.Priority, Enabled: req.Enabled, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
 
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	var result ClassificationRuleWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[ClassificationRuleWriteResult](ctx, tx, ActionClassificationRuleUpdate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := loadClassificationRuleSnapshot(ctx, tx, ruleID)
-		if err != nil {
-			return err
-		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).
-				WithDetail("rule_id", ruleID)
-		}
-
-		after := before
-		if matcherType != "" {
-			after.MatcherType = matcherType
-		}
-		if req.MatcherValue != "" {
-			after.MatcherValue = req.MatcherValue
-		}
-		after.MatcherValue = store.NormalizeClassificationMatcherValue(after.MatcherType, after.MatcherValue)
-		if after.MatcherValue == "" {
-			return NewError(CodeInvalidArgument, false, "matcher_value 不能为空").WithDetail("field", "matcher_value")
-		}
-		if categoryID != "" && categoryID != before.CategoryID {
-			catName, catKind, err := loadActiveCategoryMeta(ctx, tx, categoryID)
+	return runIdempotentTx(ctx, a, ActionClassificationRuleUpdate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *ClassificationRuleWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (ClassificationRuleWriteResult, error) {
+			before, err := loadClassificationRuleSnapshot(ctx, tx, id)
 			if err != nil {
-				return err
+				return ClassificationRuleWriteResult{}, err
 			}
-			after.CategoryID = categoryID
-			after.CategoryName = catName
-			after.CategoryKind = catKind
-		}
-		if req.Priority != nil {
-			after.Priority = *req.Priority
-		}
-		if req.Enabled != nil {
-			after.Enabled = *req.Enabled
-		}
-		if after.MatcherType == before.MatcherType &&
-			after.MatcherValue == before.MatcherValue &&
-			after.CategoryID == before.CategoryID &&
-			after.Priority == before.Priority &&
-			after.Enabled == before.Enabled {
-			return NewError(CodeInvalidArgument, false, "未修改任何规则属性").WithDetail("rule_id", ruleID)
-		}
+			if err := checkExpectedRevision("rule_id", id, before.Revision, req.ExpectedRevision); err != nil {
+				return ClassificationRuleWriteResult{}, err
+			}
+			after := before
+			if matcherType != "" {
+				after.MatcherType = matcherType
+			}
+			if req.MatcherValue != "" {
+				after.MatcherValue = req.MatcherValue
+			}
+			after.MatcherValue = store.NormalizeClassificationMatcherValue(after.MatcherType, after.MatcherValue)
+			if after.MatcherValue == "" {
+				return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, "matcher_value 不能为空").WithDetail("field", "matcher_value")
+			}
+			if categoryID != "" && categoryID != before.CategoryID {
+				catName, catKind, err := loadActiveCategoryMeta(ctx, tx, categoryID)
+				if err != nil {
+					return ClassificationRuleWriteResult{}, err
+				}
+				after.CategoryID, after.CategoryName, after.CategoryKind = categoryID, catName, catKind
+			}
+			if req.Priority != nil {
+				after.Priority = *req.Priority
+			}
+			if req.Enabled != nil {
+				after.Enabled = *req.Enabled
+			}
+			if after.MatcherType == before.MatcherType && after.MatcherValue == before.MatcherValue &&
+				after.CategoryID == before.CategoryID && after.Priority == before.Priority && after.Enabled == before.Enabled {
+				return ClassificationRuleWriteResult{}, NewError(CodeInvalidArgument, false, "未修改任何规则属性").WithDetail("rule_id", id)
+			}
 
-		after.Revision = before.Revision + 1
-		after.UpdatedAt = nowStr
+			after.Revision, after.UpdatedAt = before.Revision+1, w.nowStr
+			res, err := tx.ExecContext(ctx, `
+				UPDATE classification_rule
+				SET matcher_type = ?, matcher_value = ?, category_id = ?, priority = ?, enabled = ?, revision = revision + 1, updated_at = ?
+				WHERE rule_id = ? AND revision = ?`,
+				after.MatcherType, after.MatcherValue, after.CategoryID, after.Priority, boolToInt(after.Enabled), w.nowStr, id, req.ExpectedRevision,
+			)
+			if err != nil {
+				return ClassificationRuleWriteResult{}, err
+			}
+			if n, err := res.RowsAffected(); err != nil {
+				return ClassificationRuleWriteResult{}, err
+			} else if n != 1 {
+				return ClassificationRuleWriteResult{}, NewError(CodeRevisionConflict, false, "并发编辑导致版本冲突").WithDetail("rule_id", id)
+			}
 
-		enabledInt := 0
-		if after.Enabled {
-			enabledInt = 1
-		}
-		res, err := tx.ExecContext(ctx, `
-			UPDATE classification_rule
-			SET matcher_type = ?, matcher_value = ?, category_id = ?, priority = ?, enabled = ?, revision = revision + 1, updated_at = ?
-			WHERE rule_id = ? AND revision = ?`,
-			after.MatcherType, after.MatcherValue, after.CategoryID, after.Priority, enabledInt, nowStr, ruleID, req.ExpectedRevision,
-		)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n != 1 {
-			return NewError(CodeRevisionConflict, false, "并发编辑导致版本冲突").WithDetail("rule_id", ruleID)
-		}
-
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionClassificationRuleUpdate,
-			PermissionUsed:   "D",
-			ResourceRefs:     []string{ruleID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
+			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionClassificationRuleUpdate, Permission: "D", EntityType: "classification_rule", EntityID: id,
+				Op: "update", Revision: after.Revision, ExpectedRevision: req.ExpectedRevision,
+				EvidenceRefs: req.EvidenceRefs, BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+				ChangePayload: struct {
+					Before ClassificationRuleSnapshot `json:"before"`
+					After  ClassificationRuleSnapshot `json:"after"`
+					Reason string                     `json:"reason,omitempty"`
+				}{Before: before, After: after, Reason: reason},
+			})
+			if err != nil {
+				return ClassificationRuleWriteResult{}, err
+			}
+			return buildRuleWriteResult(after, c, w.nowStr), nil
 		})
-		if err != nil {
-			return err
-		}
-
-		changePayload := struct {
-			Before ClassificationRuleSnapshot `json:"before"`
-			After  ClassificationRuleSnapshot `json:"after"`
-			Reason string                     `json:"reason,omitempty"`
-		}{Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "classification_rule", ruleID, "update", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = ClassificationRuleWriteResult{
-			RuleID:           ruleID,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Rule:             after,
-		}
-
-		return saveIdempotency(ctx, tx, ActionClassificationRuleUpdate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return ClassificationRuleWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // PreviewClassificationRule performs a read-only dry-run of an existing or draft rule
@@ -763,10 +579,10 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 	}
 
 	var out ClassificationRulePreviewResult
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		ruleID := strings.TrimSpace(req.RuleID)
 		var candidate ClassificationRuleSnapshot
-		needCategoryCheck := false
+		needCategoryCheck := ruleID == ""
 
 		if ruleID != "" {
 			existing, err := loadClassificationRuleSnapshot(ctx, tx, ruleID)
@@ -784,27 +600,17 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 				candidate.CategoryID = cid
 				needCategoryCheck = true
 			}
-			if req.Priority != nil {
-				candidate.Priority = *req.Priority
-			}
 		} else {
 			candidate = ClassificationRuleSnapshot{
-				RuleID:       "rule_preview_draft",
-				MatcherType:  strings.TrimSpace(req.MatcherType),
-				MatcherValue: req.MatcherValue,
-				CategoryID:   strings.TrimSpace(req.CategoryID),
-				Priority:     100,
-				Enabled:      true,
-				CreatedBy:    "user",
-				Revision:     1,
-				CreatedAt:    a.now().In(model.Shanghai).Format(time.RFC3339Nano),
+				RuleID: "rule_preview_draft", MatcherType: strings.TrimSpace(req.MatcherType),
+				MatcherValue: req.MatcherValue, CategoryID: strings.TrimSpace(req.CategoryID),
+				Priority: 100, Enabled: true, CreatedBy: "user", Revision: 1,
+				CreatedAt: a.now().In(model.Shanghai).Format(time.RFC3339Nano),
 			}
-			if req.Priority != nil {
-				candidate.Priority = *req.Priority
-			}
-			needCategoryCheck = true
 		}
-
+		if req.Priority != nil {
+			candidate.Priority = *req.Priority
+		}
 		if !store.ValidClassificationMatcherType(candidate.MatcherType) {
 			return NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的匹配类型 matcher_type: %q", candidate.MatcherType)).WithDetail("field", "matcher_type")
 		}
@@ -820,8 +626,7 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 			if err != nil {
 				return err
 			}
-			candidate.CategoryName = catName
-			candidate.CategoryKind = catKind
+			candidate.CategoryName, candidate.CategoryKind = catName, catKind
 		}
 		candidate.Enabled = true
 
@@ -829,11 +634,9 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 		if err != nil {
 			return err
 		}
-
 		peerByID := make(map[string]ClassificationRuleSnapshot, len(enabledSnaps))
 		evalRecords := make([]store.ClassificationRuleRecord, 0, len(enabledSnaps)+1)
-		candRec := candidate.toStoreRecord()
-		replaced := false
+		candRec, replaced := candidate.toStoreRecord(), false
 		for _, s := range enabledSnaps {
 			if s.RuleID == candidate.RuleID {
 				evalRecords = append(evalRecords, candRec)
@@ -850,13 +653,9 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 		conflictPeerIDs := make(map[string]struct{})
 		candSpec := store.ClassificationMatcherSpecificity(candRec.MatcherType)
 		for _, peer := range enabledSnaps {
-			if peer.RuleID == candidate.RuleID {
-				continue
-			}
-			if peer.Priority == candRec.Priority &&
+			if peer.RuleID != candidate.RuleID && peer.Priority == candRec.Priority &&
 				store.ClassificationMatcherSpecificity(peer.MatcherType) == candSpec &&
-				peer.CategoryID != candRec.CategoryID &&
-				rulesPotentiallyOverlap(candRec, peer.toStoreRecord()) {
+				peer.CategoryID != candRec.CategoryID && rulesPotentiallyOverlap(candRec, peer.toStoreRecord()) {
 				conflictPeerIDs[peer.RuleID] = struct{}{}
 			}
 		}
@@ -868,41 +667,26 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 			FROM ledger_entries e
 			LEFT JOIN category c ON c.category_id = e.category_id
 			WHERE e.status != 'voided'
-			ORDER BY e.occurred_at_epoch_ms DESC, e.entry_id DESC`,
-		)
+			ORDER BY e.occurred_at_epoch_ms DESC, e.entry_id DESC`)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 
 		samples := make([]ClassificationRulePreviewSample, 0, rulePreviewSampleLimit)
-		matchedTotal := 0
-		pendingRewrite := 0
-		conflictEntryCount := 0
-
+		matchedTotal, pendingRewrite, conflictEntryCount := 0, 0, 0
 		for rows.Next() {
 			var entryID, businessDate, merchant, sourceID, currency, direction, status, curCatName string
 			var amountMinor int64
 			var curCatID sql.NullString
-			if err := rows.Scan(
-				&entryID, &businessDate, &merchant, &sourceID,
-				&amountMinor, &currency, &direction, &status,
-				&curCatID, &curCatName,
-			); err != nil {
+			if err := rows.Scan(&entryID, &businessDate, &merchant, &sourceID, &amountMinor, &currency, &direction, &status, &curCatID, &curCatName); err != nil {
 				return err
 			}
-
 			if !store.RuleMatchesEntry(candRec, merchant, sourceID) {
 				continue
 			}
 			matchedTotal++
-
-			var curCatPtr *string
-			if curCatID.Valid && strings.TrimSpace(curCatID.String) != "" {
-				v := curCatID.String
-				curCatPtr = &v
-			}
-
+			curCatPtr := nonEmptyNullString(curCatID)
 			matchRes := store.MatchClassificationRule(evalRecords, merchant, sourceID)
 			if matchRes.Conflict {
 				conflictEntryCount++
@@ -912,33 +696,20 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 					}
 				}
 			}
-
 			eligible := status != "excluded" &&
 				(status == "pending" || isUncategorizedID(curCatPtr)) &&
 				(curCatPtr == nil || *curCatPtr != candidate.CategoryID) &&
 				categoryCompatibleWithDirection(candidate.CategoryKind, direction)
-
 			willRewrite := eligible && !matchRes.Conflict && matchRes.Matched && matchRes.Rule != nil && matchRes.Rule.RuleID == candidate.RuleID
 			if willRewrite {
 				pendingRewrite++
 			}
-
 			if len(samples) < rulePreviewSampleLimit {
 				samples = append(samples, ClassificationRulePreviewSample{
-					EntryID:             entryID,
-					BusinessDate:        businessDate,
-					MerchantName:        merchant,
-					SourceID:            sourceID,
-					AmountMinor:         amountMinor,
-					Currency:            currency,
-					Direction:           direction,
-					Status:              status,
-					CurrentCategoryID:   curCatPtr,
-					CurrentCategoryName: curCatName,
-					TargetCategoryID:    candidate.CategoryID,
-					WillRewrite:         willRewrite,
-					Conflict:            matchRes.Conflict,
-					ConflictRuleIDs:     matchRes.ConflictRuleIDs,
+					EntryID: entryID, BusinessDate: businessDate, MerchantName: merchant, SourceID: sourceID,
+					AmountMinor: amountMinor, Currency: currency, Direction: direction, Status: status,
+					CurrentCategoryID: curCatPtr, CurrentCategoryName: curCatName, TargetCategoryID: candidate.CategoryID,
+					WillRewrite: willRewrite, Conflict: matchRes.Conflict, ConflictRuleIDs: matchRes.ConflictRuleIDs,
 				})
 			}
 		}
@@ -950,12 +721,8 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 		for id := range conflictPeerIDs {
 			if peer, ok := peerByID[id]; ok {
 				conflictPeers = append(conflictPeers, ClassificationRuleConflictPeer{
-					RuleID:       peer.RuleID,
-					MatcherType:  peer.MatcherType,
-					MatcherValue: peer.MatcherValue,
-					CategoryID:   peer.CategoryID,
-					CategoryName: peer.CategoryName,
-					Priority:     peer.Priority,
+					RuleID: peer.RuleID, MatcherType: peer.MatcherType, MatcherValue: peer.MatcherValue,
+					CategoryID: peer.CategoryID, CategoryName: peer.CategoryName, Priority: peer.Priority,
 				})
 			}
 		}
@@ -965,24 +732,14 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 			}
 			return strings.Compare(x.RuleID, y.RuleID)
 		})
-
-		storedRuleID := ruleID
 		out = ClassificationRulePreviewResult{
-			RuleID:             storedRuleID,
-			MatcherType:        candidate.MatcherType,
-			MatcherValue:       candidate.MatcherValue,
-			CategoryID:         candidate.CategoryID,
-			CategoryName:       candidate.CategoryName,
-			Priority:           candidate.Priority,
-			MatchedTotal:       matchedTotal,
-			PendingRewrite:     pendingRewrite,
-			ConflictEntryCount: conflictEntryCount,
-			ConflictRules:      conflictPeers,
-			Samples:            samples,
+			RuleID: ruleID, MatcherType: candidate.MatcherType, MatcherValue: candidate.MatcherValue,
+			CategoryID: candidate.CategoryID, CategoryName: candidate.CategoryName, Priority: candidate.Priority,
+			MatchedTotal: matchedTotal, PendingRewrite: pendingRewrite, ConflictEntryCount: conflictEntryCount,
+			ConflictRules: conflictPeers, Samples: samples,
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return ClassificationRulePreviewResult{}, MapError(err)
 	}
 	return out, nil
@@ -992,26 +749,21 @@ func (a *App) PreviewClassificationRule(ctx context.Context, req ClassificationR
 // entries that are currently pending or uncategorized, skipping conflicted matches without
 // guessing, incrementing confirmed_count, and recording audit_events + changelog.
 func (a *App) ApplyClassificationRule(ctx context.Context, ruleID string, req ClassificationRuleApplyRequest) (ClassificationRuleApplyResult, error) {
-	if err := a.requireStore(); err != nil {
-		return ClassificationRuleApplyResult{}, err
-	}
-	ruleID = strings.TrimSpace(ruleID)
-	if ruleID == "" {
-		return ClassificationRuleApplyResult{}, NewError(CodeInvalidArgument, false, "rule_id 必填").WithDetail("field", "rule_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	id, err := requireEntityID("rule_id", ruleID)
 	if err != nil {
 		return ClassificationRuleApplyResult{}, err
 	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(writeActorFields{
+		IdempotencyKey: req.IdempotencyKey, ActorType: req.ActorType,
+		ActorID: req.ActorID, Entrypoint: req.Entrypoint, TraceID: req.TraceID,
+	}, false, "")
 	if err != nil {
 		return ClassificationRuleApplyResult{}, err
 	}
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
-		reason = fmt.Sprintf("应用归类规则 %s", ruleID)
+		reason = fmt.Sprintf("应用归类规则 %s", id)
 	}
-
 	inputHash := HashSnapshot(struct {
 		Action           string   `json:"action"`
 		RuleID           string   `json:"rule_id"`
@@ -1022,268 +774,180 @@ func (a *App) ApplyClassificationRule(ctx context.Context, ruleID string, req Cl
 		Reason           string   `json:"reason"`
 		EvidenceRefs     []string `json:"evidence_refs"`
 	}{
-		Action:           ActionClassificationRuleApply,
-		RuleID:           ruleID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
+		Action: ActionClassificationRuleApply, RuleID: id, ExpectedRevision: req.ExpectedRevision,
+		ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	traceID := actor.TraceID
-	if traceID == "" {
-		traceID = "trace_" + model.NewRequestID()
+	if w.actor.TraceID == "" {
+		w.actor.TraceID = "trace_" + model.NewRequestID()
 	}
 
-	var result ClassificationRuleApplyResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[ClassificationRuleApplyResult](ctx, tx, ActionClassificationRuleApply, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
+	return runIdempotentTx(ctx, a, ActionClassificationRuleApply, w.key, w.actor, inputHash, w.nowStr,
+		func(r *ClassificationRuleApplyResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (ClassificationRuleApplyResult, error) {
+			beforeRule, err := loadClassificationRuleSnapshot(ctx, tx, id)
+			if err != nil {
+				return ClassificationRuleApplyResult{}, err
+			}
+			if !beforeRule.Enabled {
+				return ClassificationRuleApplyResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("规则 %s 已禁用，无法执行应用", id)).WithDetail("rule_id", id)
+			}
+			if req.ExpectedRevision > 0 {
+				if err := checkExpectedRevision("rule_id", id, beforeRule.Revision, req.ExpectedRevision); err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+			}
+			_, catKind, err := loadActiveCategoryMeta(ctx, tx, beforeRule.CategoryID)
+			if err != nil {
+				return ClassificationRuleApplyResult{}, err
+			}
+			enabledSnaps, err := loadClassificationRuleSnapshots(ctx, tx, false)
+			if err != nil {
+				return ClassificationRuleApplyResult{}, err
+			}
+			evalRecords := make([]store.ClassificationRuleRecord, len(enabledSnaps))
+			for i, s := range enabledSnaps {
+				evalRecords[i] = s.toStoreRecord()
+			}
+			targetRec := beforeRule.toStoreRecord()
 
-		beforeRule, err := loadClassificationRuleSnapshot(ctx, tx, ruleID)
-		if err != nil {
-			return err
-		}
-		if !beforeRule.Enabled {
-			return NewError(CodeInvalidArgument, false, fmt.Sprintf("规则 %s 已禁用，无法执行应用", ruleID)).WithDetail("rule_id", ruleID)
-		}
-		if req.ExpectedRevision > 0 && beforeRule.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, beforeRule.Revision)).
-				WithDetail("rule_id", ruleID)
-		}
-		_, catKind, err := loadActiveCategoryMeta(ctx, tx, beforeRule.CategoryID)
-		if err != nil {
-			return err
-		}
-
-		enabledSnaps, err := loadClassificationRuleSnapshots(ctx, tx, false)
-		if err != nil {
-			return err
-		}
-		evalRecords := make([]store.ClassificationRuleRecord, len(enabledSnaps))
-		for i, s := range enabledSnaps {
-			evalRecords[i] = s.toStoreRecord()
-		}
-		targetRec := beforeRule.toStoreRecord()
-
-		rows, err := tx.QueryContext(ctx, `
-			SELECT entry_id, COALESCE(merchant_name, ''), source_id, direction, status, category_id
-			FROM ledger_entries
-			WHERE status IN ('pending', 'confirmed')
-			ORDER BY occurred_at_epoch_ms ASC, entry_id ASC`,
-		)
-		if err != nil {
-			return err
-		}
-		var toUpdateIDs []string
-		conflictEntryIDs := []string{}
-		for rows.Next() {
-			var entryID, merchant, sourceID, direction, status string
-			var curCatID sql.NullString
-			if err := rows.Scan(&entryID, &merchant, &sourceID, &direction, &status, &curCatID); err != nil {
+			rows, err := tx.QueryContext(ctx, `
+				SELECT entry_id, COALESCE(merchant_name, ''), source_id, direction, status, category_id
+				FROM ledger_entries WHERE status IN ('pending', 'confirmed')
+				ORDER BY occurred_at_epoch_ms ASC, entry_id ASC`)
+			if err != nil {
+				return ClassificationRuleApplyResult{}, err
+			}
+			var toUpdateIDs []string
+			conflictEntryIDs := []string{}
+			for rows.Next() {
+				var entryID, merchant, sourceID, direction, status string
+				var curCatID sql.NullString
+				if err := rows.Scan(&entryID, &merchant, &sourceID, &direction, &status, &curCatID); err != nil {
+					rows.Close()
+					return ClassificationRuleApplyResult{}, err
+				}
+				if !store.RuleMatchesEntry(targetRec, merchant, sourceID) {
+					continue
+				}
+				curCatPtr := nonEmptyNullString(curCatID)
+				if (status != "pending" && !isUncategorizedID(curCatPtr)) ||
+					(curCatPtr != nil && *curCatPtr == beforeRule.CategoryID) ||
+					!categoryCompatibleWithDirection(catKind, direction) {
+					continue
+				}
+				matchRes := store.MatchClassificationRule(evalRecords, merchant, sourceID)
+				if matchRes.Conflict {
+					conflictEntryIDs = append(conflictEntryIDs, entryID)
+					continue
+				}
+				if matchRes.Matched && matchRes.Rule != nil && matchRes.Rule.RuleID == id {
+					toUpdateIDs = append(toUpdateIDs, entryID)
+				}
+			}
+			if err := rows.Err(); err != nil {
 				rows.Close()
-				return err
+				return ClassificationRuleApplyResult{}, err
 			}
-			if !store.RuleMatchesEntry(targetRec, merchant, sourceID) {
-				continue
-			}
-			var curCatPtr *string
-			if curCatID.Valid && strings.TrimSpace(curCatID.String) != "" {
-				v := curCatID.String
-				curCatPtr = &v
-			}
-			if status != "pending" && !isUncategorizedID(curCatPtr) {
-				continue
-			}
-			if curCatPtr != nil && *curCatPtr == beforeRule.CategoryID {
-				continue
-			}
-			if !categoryCompatibleWithDirection(catKind, direction) {
-				continue
-			}
-
-			matchRes := store.MatchClassificationRule(evalRecords, merchant, sourceID)
-			if matchRes.Conflict {
-				conflictEntryIDs = append(conflictEntryIDs, entryID)
-				continue
-			}
-			if !matchRes.Matched || matchRes.Rule == nil || matchRes.Rule.RuleID != ruleID {
-				continue
-			}
-			toUpdateIDs = append(toUpdateIDs, entryID)
-		}
-		if err := rows.Err(); err != nil {
 			rows.Close()
-			return err
-		}
-		rows.Close()
 
-		updatedEntryIDs := make([]string, 0, len(toUpdateIDs))
-		auditIDs := make([]string, 0, len(toUpdateIDs)+1)
-		changeIDs := make([]string, 0, len(toUpdateIDs)+1)
+			updatedEntryIDs := make([]string, 0, len(toUpdateIDs))
+			auditIDs := make([]string, 0, len(toUpdateIDs)+1)
+			changeIDs := make([]string, 0, len(toUpdateIDs)+1)
 
-		for idx, entryID := range toUpdateIDs {
-			beforeEntry, err := loadEntrySnapshot(ctx, tx, entryID)
-			if err != nil {
-				return err
-			}
-			afterEntry := beforeEntry
-			cat := beforeRule.CategoryID
-			afterEntry.CategoryID = &cat
-			afterEntry.Revision = beforeEntry.Revision + 1
-			afterEntry.UpdatedAt = &nowStr
+			for idx, entryID := range toUpdateIDs {
+				beforeEntry, err := loadEntrySnapshot(ctx, tx, entryID)
+				if err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				afterEntry := beforeEntry
+				cat := beforeRule.CategoryID
+				afterEntry.CategoryID, afterEntry.Revision, afterEntry.UpdatedAt = &cat, beforeEntry.Revision+1, &w.nowStr
+				if _, err := tx.ExecContext(ctx, `UPDATE ledger_entries SET category_id = ? WHERE entry_id = ?`, cat, entryID); err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				res, err := tx.ExecContext(ctx, `UPDATE ledger_entry_metadata SET revision = revision + 1, updated_at = ? WHERE entry_id = ? AND revision = ?`,
+					w.nowStr, entryID, beforeEntry.Revision)
+				if err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				if n, err := res.RowsAffected(); err != nil {
+					return ClassificationRuleApplyResult{}, err
+				} else if n != 1 {
+					return ClassificationRuleApplyResult{}, NewError(CodeRevisionConflict, false, fmt.Sprintf("账目 %s 并发版本冲突", entryID)).WithDetail("entry_id", entryID)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE review_queue SET revision = ?, updated_at = ? WHERE draft_id = ? AND status IN ('pending','approved')`,
+					afterEntry.Revision, w.nowStr, entryID); err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
 
-			if _, err := tx.ExecContext(ctx, `UPDATE ledger_entries SET category_id = ? WHERE entry_id = ?`, cat, entryID); err != nil {
-				return err
-			}
-			res, err := tx.ExecContext(ctx, `
-				UPDATE ledger_entry_metadata
-				SET revision = revision + 1, updated_at = ?
-				WHERE entry_id = ? AND revision = ?`,
-				nowStr, entryID, beforeEntry.Revision,
-			)
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil {
-				return err
-			} else if n != 1 {
-				return NewError(CodeRevisionConflict, false, fmt.Sprintf("账目 %s 并发版本冲突", entryID)).WithDetail("entry_id", entryID)
-			}
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE review_queue
-				SET revision = ?, updated_at = ?
-				WHERE draft_id = ? AND status IN ('pending','approved')`,
-				afterEntry.Revision, nowStr, entryID,
-			); err != nil {
-				return err
-			}
-
-			perm := "D"
-			if beforeEntry.Status == "confirmed" {
-				perm = "C"
-			}
-			entryAuditKey := fmt.Sprintf("%s#entry:%d:%s", key, idx, entryID)
-			evidence := append([]string{beforeEntry.LineageID, ruleID}, req.EvidenceRefs...)
-			auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-				TraceID:          traceID,
-				ActorID:          actor.ID,
-				ActorType:        actor.Type,
-				Entrypoint:       actor.Entrypoint,
-				Action:           ActionClassificationRuleApply,
-				PermissionUsed:   perm,
-				ResourceRefs:     []string{entryID, ruleID},
-				EvidenceRefs:     evidence,
-				IdempotencyKey:   entryAuditKey,
-				ExpectedRevision: beforeEntry.Revision,
-				BeforeHash:       HashSnapshot(beforeEntry),
-				AfterHash:        HashSnapshot(afterEntry),
-				OccurredAt:       nowStr,
-			})
-			if err != nil {
-				return err
+				perm := "D"
+				if beforeEntry.Status == "confirmed" {
+					perm = "C"
+				}
+				c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+					Action: ActionClassificationRuleApply, Permission: perm, EntityType: "ledger_entry", EntityID: entryID,
+					Op: "update", Revision: afterEntry.Revision, ExpectedRevision: beforeEntry.Revision,
+					AuditKey:     fmt.Sprintf("%s#entry:%d:%s", w.key, idx, entryID),
+					ResourceRefs: []string{entryID, id},
+					EvidenceRefs: append([]string{beforeEntry.LineageID, id}, req.EvidenceRefs...),
+					BeforeHash:   HashSnapshot(beforeEntry), AfterHash: HashSnapshot(afterEntry),
+					ChangePayload: struct {
+						RuleID string        `json:"rule_id"`
+						Before EntrySnapshot `json:"before"`
+						After  EntrySnapshot `json:"after"`
+						Reason string        `json:"reason,omitempty"`
+					}{RuleID: id, Before: beforeEntry, After: afterEntry, Reason: reason},
+				})
+				if err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				updatedEntryIDs = append(updatedEntryIDs, entryID)
+				auditIDs = append(auditIDs, c.Audit.AuditID)
+				changeIDs = append(changeIDs, c.ChangeID)
 			}
 
-			entryChangePayload := struct {
-				RuleID string        `json:"rule_id"`
-				Before EntrySnapshot `json:"before"`
-				After  EntrySnapshot `json:"after"`
-				Reason string        `json:"reason,omitempty"`
-			}{RuleID: ruleID, Before: beforeEntry, After: afterEntry, Reason: reason}
-			changeID, _, err := appendChangelog(ctx, tx, "ledger_entry", entryID, "update", afterEntry.Revision, entryChangePayload, auditEntry.AuditID, key, actor, nowStr)
-			if err != nil {
-				return err
+			afterRule := beforeRule
+			if len(updatedEntryIDs) > 0 {
+				if _, err := tx.ExecContext(ctx, `UPDATE classification_rule SET confirmed_count = confirmed_count + ?, updated_at = ? WHERE rule_id = ?`,
+					len(updatedEntryIDs), w.nowStr, id); err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				if afterRule, err = loadClassificationRuleSnapshot(ctx, tx, id); err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+					Action: ActionClassificationRuleApply, Permission: "D", EntityType: "classification_rule", EntityID: id,
+					Op: "update", Revision: afterRule.Revision, ExpectedRevision: beforeRule.Revision,
+					EvidenceRefs: append([]string{id}, req.EvidenceRefs...),
+					BeforeHash:   HashSnapshot(beforeRule), AfterHash: HashSnapshot(afterRule),
+					ChangePayload: struct {
+						UpdatedCount     int                        `json:"updated_count"`
+						SkippedConflict  int                        `json:"skipped_conflict"`
+						UpdatedEntryIDs  []string                   `json:"updated_entry_ids"`
+						ConflictEntryIDs []string                   `json:"conflict_entry_ids,omitempty"`
+						Before           ClassificationRuleSnapshot `json:"before"`
+						After            ClassificationRuleSnapshot `json:"after"`
+						Reason           string                     `json:"reason,omitempty"`
+					}{
+						UpdatedCount: len(updatedEntryIDs), SkippedConflict: len(conflictEntryIDs),
+						UpdatedEntryIDs: updatedEntryIDs, ConflictEntryIDs: conflictEntryIDs,
+						Before: beforeRule, After: afterRule, Reason: reason,
+					},
+				})
+				if err != nil {
+					return ClassificationRuleApplyResult{}, err
+				}
+				auditIDs = append(auditIDs, c.Audit.AuditID)
+				changeIDs = append(changeIDs, c.ChangeID)
 			}
 
-			updatedEntryIDs = append(updatedEntryIDs, entryID)
-			auditIDs = append(auditIDs, auditEntry.AuditID)
-			changeIDs = append(changeIDs, changeID)
-		}
-
-		afterRule := beforeRule
-		if len(updatedEntryIDs) > 0 {
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE classification_rule
-				SET confirmed_count = confirmed_count + ?, updated_at = ?
-				WHERE rule_id = ?`, len(updatedEntryIDs), nowStr, ruleID,
-			); err != nil {
-				return err
-			}
-			afterRule, err = loadClassificationRuleSnapshot(ctx, tx, ruleID)
-			if err != nil {
-				return err
-			}
-			ruleEvidence := append([]string{ruleID}, req.EvidenceRefs...)
-			ruleAudit, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-				TraceID:          traceID,
-				ActorID:          actor.ID,
-				ActorType:        actor.Type,
-				Entrypoint:       actor.Entrypoint,
-				Action:           ActionClassificationRuleApply,
-				PermissionUsed:   "D",
-				ResourceRefs:     []string{ruleID},
-				EvidenceRefs:     ruleEvidence,
-				IdempotencyKey:   key,
-				ExpectedRevision: beforeRule.Revision,
-				BeforeHash:       HashSnapshot(beforeRule),
-				AfterHash:        HashSnapshot(afterRule),
-				OccurredAt:       nowStr,
-			})
-			if err != nil {
-				return err
-			}
-			ruleChangePayload := struct {
-				UpdatedCount     int                        `json:"updated_count"`
-				SkippedConflict  int                        `json:"skipped_conflict"`
-				UpdatedEntryIDs  []string                   `json:"updated_entry_ids"`
-				ConflictEntryIDs []string                   `json:"conflict_entry_ids,omitempty"`
-				Before           ClassificationRuleSnapshot `json:"before"`
-				After            ClassificationRuleSnapshot `json:"after"`
-				Reason           string                     `json:"reason,omitempty"`
-			}{
-				UpdatedCount:     len(updatedEntryIDs),
-				SkippedConflict:  len(conflictEntryIDs),
-				UpdatedEntryIDs:  updatedEntryIDs,
-				ConflictEntryIDs: conflictEntryIDs,
-				Before:           beforeRule,
-				After:            afterRule,
-				Reason:           reason,
-			}
-			ruleChangeID, _, err := appendChangelog(ctx, tx, "classification_rule", ruleID, "update", afterRule.Revision, ruleChangePayload, ruleAudit.AuditID, key, actor, nowStr)
-			if err != nil {
-				return err
-			}
-			auditIDs = append(auditIDs, ruleAudit.AuditID)
-			changeIDs = append(changeIDs, ruleChangeID)
-		}
-
-		result = ClassificationRuleApplyResult{
-			RuleID:           ruleID,
-			CategoryID:       beforeRule.CategoryID,
-			UpdatedCount:     len(updatedEntryIDs),
-			SkippedConflict:  len(conflictEntryIDs),
-			UpdatedEntryIDs:  updatedEntryIDs,
-			ConflictEntryIDs: conflictEntryIDs,
-			AuditIDs:         auditIDs,
-			ChangeIDs:        changeIDs,
-			ConfirmedCount:   afterRule.ConfirmedCount,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Rule:             afterRule,
-		}
-
-		return saveIdempotency(ctx, tx, ActionClassificationRuleApply, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return ClassificationRuleApplyResult{}, MapError(err)
-	}
-	return result, nil
+			return ClassificationRuleApplyResult{
+				RuleID: id, CategoryID: beforeRule.CategoryID,
+				UpdatedCount: len(updatedEntryIDs), SkippedConflict: len(conflictEntryIDs),
+				UpdatedEntryIDs: updatedEntryIDs, ConflictEntryIDs: conflictEntryIDs,
+				AuditIDs: auditIDs, ChangeIDs: changeIDs, ConfirmedCount: afterRule.ConfirmedCount,
+				OccurredAt: w.nowStr, Rule: afterRule,
+			}, nil
+		})
 }

@@ -3,7 +3,6 @@ package app
 import (
 	"context"
 	"database/sql"
-	"errors"
 	"fmt"
 	"regexp"
 	"strings"
@@ -59,6 +58,13 @@ type CategoryWriteRequest struct {
 	TargetCategoryID string `json:"target_category_id,omitempty"`
 }
 
+func (r CategoryWriteRequest) writeMeta() writeActorFields {
+	return writeActorFields{
+		IdempotencyKey: r.IdempotencyKey, ExpectedRevision: r.ExpectedRevision,
+		ActorType: r.ActorType, ActorID: r.ActorID, Entrypoint: r.Entrypoint, TraceID: r.TraceID,
+	}
+}
+
 // CategoryWriteResult is the durable receipt returned by category write operations.
 type CategoryWriteResult struct {
 	CategoryID             string           `json:"category_id"`
@@ -110,19 +116,22 @@ type ListCategoriesPayload struct {
 	Total int                `json:"total"`
 }
 
-func validCategoryKind(kind string) bool {
-	switch kind {
-	case "expense", "income", "transfer":
-		return true
-	default:
-		return false
+func buildCategoryWriteResult(snap CategorySnapshot, c committedAudit, nowStr string) CategoryWriteResult {
+	return CategoryWriteResult{
+		CategoryID: snap.CategoryID, Status: snap.Status, Revision: snap.Revision,
+		AuditID: c.Audit.AuditID, BeforeHash: c.Audit.BeforeHash, AfterHash: c.Audit.AfterHash,
+		PrevEventHash: c.Audit.PrevEventHash, EventHash: c.Audit.EventHash,
+		ChangeID: c.ChangeID, ChangeSeq: c.ChangeSeq, OccurredAt: nowStr, Category: snap,
 	}
+}
+
+func validCategoryKind(kind string) bool {
+	return kind == "expense" || kind == "income" || kind == "transfer"
 }
 
 func validateCategoryName(raw string) (string, error) {
 	name := strings.TrimSpace(raw)
-	n := utf8.RuneCountInString(name)
-	if n < 1 || n > 64 {
+	if n := utf8.RuneCountInString(name); n < 1 || n > 64 {
 		return "", NewError(CodeInvalidArgument, false, "分类名称长度需为 1 到 64 个字符").WithDetail("field", "name")
 	}
 	return name, nil
@@ -134,11 +143,6 @@ func categoryRevisionInTx(ctx context.Context, tx *sql.Tx, categoryID string) (i
 	return rev, err
 }
 
-// categoryEntryTotalsSQL computes, in one pass over ledger_entries grouped by
-// category_id, what used to be three correlated subqueries per category: the
-// non-voided count, the confirmed count and the confirmed signed total
-// (refunds negative). Callers add a WHERE on category_id, served by
-// idx_ledger_category (schema v7), so the grouping reads index order.
 const categoryEntryTotalsSQL = `
 	SELECT category_id,
 	       COUNT(CASE WHEN status != 'voided' THEN 1 END) AS entry_count,
@@ -146,7 +150,6 @@ const categoryEntryTotalsSQL = `
 	       SUM(CASE WHEN status = 'confirmed' THEN CASE WHEN direction = 'refund' THEN -amount_minor ELSE amount_minor END END) AS confirmed_total_minor
 	FROM ledger_entries`
 
-// categorySnapshotSQL takes the category ID twice: aggregate filter, then row.
 const categorySnapshotSQL = `
 	SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
 	       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0)
@@ -162,18 +165,13 @@ func loadCategorySnapshot(ctx context.Context, tx *sql.Tx, categoryID string) (C
 		&s.CategoryID, &s.Name, &s.Kind, &isSystem, &s.SortOrder, &s.Status,
 		&s.EntryCount, &s.ConfirmedEntryCount, &s.ConfirmedTotalMinor,
 	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return CategorySnapshot{}, NewError(CodeNotFound, false, fmt.Sprintf("找不到分类 %s", categoryID)).WithDetail("category_id", categoryID)
-	}
 	if err != nil {
-		return CategorySnapshot{}, err
+		return CategorySnapshot{}, mapNotFoundErr(err, fmt.Sprintf("找不到分类 %s", categoryID), "category_id", categoryID)
 	}
-	rev, err := categoryRevisionInTx(ctx, tx, categoryID)
-	if err != nil {
+	if s.Revision, err = categoryRevisionInTx(ctx, tx, categoryID); err != nil {
 		return CategorySnapshot{}, err
 	}
 	s.IsSystem = isSystem != 0
-	s.Revision = rev
 	return s, nil
 }
 
@@ -182,25 +180,21 @@ func (a *App) GetCategory(ctx context.Context, categoryID string) (CategorySnaps
 	if err := a.requireStore(); err != nil {
 		return CategorySnapshot{}, err
 	}
-	categoryID = strings.TrimSpace(categoryID)
-	if categoryID == "" {
-		return CategorySnapshot{}, NewError(CodeInvalidArgument, false, "category_id 必填").WithDetail("field", "category_id")
+	id, err := requireEntityID("category_id", categoryID)
+	if err != nil {
+		return CategorySnapshot{}, err
 	}
 	var snap CategorySnapshot
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		snap, err = loadCategorySnapshot(ctx, tx, categoryID)
+		snap, err = loadCategorySnapshot(ctx, tx, id)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return CategorySnapshot{}, MapError(err)
 	}
 	return snap, nil
 }
 
-// listCategoriesSQL builds the ListCategories statement for a validated kind
-// filter. Entry aggregates come from one categoryEntryTotalsSQL scan; NULL
-// category_id rows can never join, so the scan skips them via the index.
 func listCategoriesSQL(kind string, includeArchived bool) (string, []any) {
 	var conds []string
 	var args []any
@@ -237,7 +231,7 @@ func (a *App) ListCategories(ctx context.Context, q ListCategoriesQuery) (ListCa
 	}
 
 	out := ListCategoriesPayload{Items: []CategorySnapshot{}}
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		querySQL, args := listCategoriesSQL(kind, q.IncludeArchived)
 		rows, err := tx.QueryContext(ctx, querySQL, args...)
 		if err != nil {
@@ -261,8 +255,7 @@ func (a *App) ListCategories(ctx context.Context, q ListCategoriesQuery) (ListCa
 		}
 		out.Total = len(out.Items)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return ListCategoriesPayload{}, MapError(err)
 	}
 	return out, nil
@@ -272,14 +265,7 @@ func (a *App) ListCategories(ctx context.Context, q ListCategoriesQuery) (ListCa
 // in sync, and writes hash-chained audit_events + changelog + app_idempotency
 // atomically in one SQLite transaction.
 func (a *App) CreateCategory(ctx context.Context, req CategoryWriteRequest) (CategoryWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return CategoryWriteResult{}, err
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
-	if err != nil {
-		return CategoryWriteResult{}, err
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(req.writeMeta(), false, "")
 	if err != nil {
 		return CategoryWriteResult{}, err
 	}
@@ -315,159 +301,73 @@ func (a *App) CreateCategory(ctx context.Context, req CategoryWriteRequest) (Cat
 		Reason       string   `json:"reason"`
 		EvidenceRefs []string `json:"evidence_refs"`
 	}{
-		Action:       ActionCategoryCreate,
-		ActorType:    actor.Type,
-		ActorID:      actor.ID,
-		Entrypoint:   actor.Entrypoint,
-		CategoryID:   customID,
-		Name:         name,
-		Kind:         kind,
-		SortOrder:    req.SortOrder,
-		Reason:       reason,
-		EvidenceRefs: req.EvidenceRefs,
+		Action: ActionCategoryCreate, ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		CategoryID: customID, Name: name, Kind: kind, SortOrder: req.SortOrder, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
 
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-
-	var result CategoryWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[CategoryWriteResult](ctx, tx, ActionCategoryCreate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		var nameExists bool
-		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE lower(trim(name)) = lower(?))`, name).Scan(&nameExists); err != nil {
-			return err
-		}
-		if nameExists {
-			return NewError(CodeDuplicate, false, fmt.Sprintf("已存在同名分类: %s", name)).WithDetail("field", "name")
-		}
-
-		catID := customID
-		if catID != "" {
-			var idExists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id = ?)`, catID).Scan(&idExists); err != nil {
-				return err
+	return runIdempotentTx(ctx, a, ActionCategoryCreate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *CategoryWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (CategoryWriteResult, error) {
+			var nameExists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE lower(trim(name)) = lower(?))`, name).Scan(&nameExists); err != nil {
+				return CategoryWriteResult{}, err
 			}
-			if idExists {
-				return NewError(CodeDuplicate, false, fmt.Sprintf("分类 ID 已存在: %s", catID)).WithDetail("category_id", catID)
+			if nameExists {
+				return CategoryWriteResult{}, NewError(CodeDuplicate, false, fmt.Sprintf("已存在同名分类: %s", name)).WithDetail("field", "name")
 			}
-		} else {
-			catID = "cat_usr_" + model.NewRequestID()
-		}
 
-		var sortOrder int
-		if req.SortOrder != nil {
-			sortOrder = *req.SortOrder
-		} else {
-			if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), 0) + 1 FROM category WHERE kind = ?`, kind).Scan(&sortOrder); err != nil {
-				return err
+			catID := customID
+			if catID != "" {
+				var idExists bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id = ?)`, catID).Scan(&idExists); err != nil {
+					return CategoryWriteResult{}, err
+				}
+				if idExists {
+					return CategoryWriteResult{}, NewError(CodeDuplicate, false, fmt.Sprintf("分类 ID 已存在: %s", catID)).WithDetail("category_id", catID)
+				}
+			} else {
+				catID = "cat_usr_" + model.NewRequestID()
 			}
-		}
 
-		// 1. Business writes: category + legacy ledger_categories catalogue sync.
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO category(category_id, name, kind, is_system, sort_order, status)
-			VALUES(?, ?, ?, 0, ?, 'active')`,
-			catID, name, kind, sortOrder,
-		); err != nil {
-			return err
-		}
-		if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO ledger_categories(category_id) VALUES(?)`, catID); err != nil {
-			return err
-		}
+			var sortOrder int
+			if req.SortOrder != nil {
+				sortOrder = *req.SortOrder
+			} else if err := tx.QueryRowContext(ctx, `SELECT COALESCE(MAX(sort_order), 0) + 1 FROM category WHERE kind = ?`, kind).Scan(&sortOrder); err != nil {
+				return CategoryWriteResult{}, err
+			}
 
-		snap := CategorySnapshot{
-			CategoryID:          catID,
-			Name:                name,
-			Kind:                kind,
-			IsSystem:            false,
-			SortOrder:           sortOrder,
-			Status:              "active",
-			Revision:            1,
-			EntryCount:          0,
-			ConfirmedEntryCount: 0,
-			ConfirmedTotalMinor: 0,
-		}
+			if _, err := tx.ExecContext(ctx, `INSERT INTO category(category_id, name, kind, is_system, sort_order, status) VALUES(?, ?, ?, 0, ?, 'active')`, catID, name, kind, sortOrder); err != nil {
+				return CategoryWriteResult{}, err
+			}
+			if _, err := tx.ExecContext(ctx, `INSERT OR IGNORE INTO ledger_categories(category_id) VALUES(?)`, catID); err != nil {
+				return CategoryWriteResult{}, err
+			}
 
-		// 2. Audit write (same sql.Tx).
-		afterHash := HashSnapshot(snap)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionCategoryCreate,
-			PermissionUsed: "D",
-			ResourceRefs:   []string{catID},
-			EvidenceRefs:   req.EvidenceRefs,
-			IdempotencyKey: key,
-			BeforeHash:     "",
-			AfterHash:      afterHash,
-			OccurredAt:     nowStr,
+			snap := CategorySnapshot{CategoryID: catID, Name: name, Kind: kind, SortOrder: sortOrder, Status: "active", Revision: 1}
+			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionCategoryCreate, Permission: "D", EntityType: "category", EntityID: catID,
+				Op: "create", Revision: 1, EvidenceRefs: req.EvidenceRefs, AfterHash: HashSnapshot(snap),
+				ChangePayload: struct {
+					After  CategorySnapshot `json:"after"`
+					Reason string           `json:"reason,omitempty"`
+				}{After: snap, Reason: reason},
+			})
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			return buildCategoryWriteResult(snap, c, w.nowStr), nil
 		})
-		if err != nil {
-			return err
-		}
-
-		// 3. Changelog write (same sql.Tx).
-		changePayload := struct {
-			After  CategorySnapshot `json:"after"`
-			Reason string           `json:"reason,omitempty"`
-		}{After: snap, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "category", catID, "create", 1, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = CategoryWriteResult{
-			CategoryID:       catID,
-			Status:           snap.Status,
-			Revision:         snap.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Category:         snap,
-		}
-
-		// 4. Durable idempotency receipt (same sql.Tx).
-		return saveIdempotency(ctx, tx, ActionCategoryCreate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return CategoryWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // UpdateCategory updates mutable category fields (name and/or sort_order) with
 // optimistic concurrency control (expected_revision), hash-chained audit logging,
 // changelog recording, and idempotency in one SQLite transaction.
 func (a *App) UpdateCategory(ctx context.Context, categoryID string, req CategoryWriteRequest) (CategoryWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return CategoryWriteResult{}, err
-	}
-	categoryID = strings.TrimSpace(categoryID)
-	if categoryID == "" {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "category_id 必填").WithDetail("field", "category_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	catID, err := requireEntityID("category_id", categoryID)
 	if err != nil {
 		return CategoryWriteResult{}, err
 	}
-	if req.ExpectedRevision <= 0 {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "更新分类必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(req.writeMeta(), true, "更新分类必须提供正整数 expected_revision")
 	if err != nil {
 		return CategoryWriteResult{}, err
 	}
@@ -477,8 +377,7 @@ func (a *App) UpdateCategory(ctx context.Context, categoryID string, req Categor
 	}
 	var trimmedName string
 	if req.Name != "" {
-		trimmedName, err = validateCategoryName(req.Name)
-		if err != nil {
+		if trimmedName, err = validateCategoryName(req.Name); err != nil {
 			return CategoryWriteResult{}, err
 		}
 	}
@@ -503,398 +402,144 @@ func (a *App) UpdateCategory(ctx context.Context, categoryID string, req Categor
 		Reason           string   `json:"reason"`
 		EvidenceRefs     []string `json:"evidence_refs"`
 	}{
-		Action:           ActionCategoryUpdate,
-		CategoryID:       categoryID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		Name:             trimmedName,
-		Kind:             kind,
-		SortOrder:        req.SortOrder,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
+		Action: ActionCategoryUpdate, CategoryID: catID, ExpectedRevision: req.ExpectedRevision,
+		ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		Name: trimmedName, Kind: kind, SortOrder: req.SortOrder, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
 
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-
-	var result CategoryWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[CategoryWriteResult](ctx, tx, ActionCategoryUpdate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := loadCategorySnapshot(ctx, tx, categoryID)
-		if err != nil {
-			return err
-		}
-		if kind != "" && kind != before.Kind {
-			return NewError(CodeInvalidArgument, false, fmt.Sprintf("不允许修改分类方向（当前 %s，请求 %s）", before.Kind, kind)).WithDetail("field", "kind")
-		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).WithDetail("category_id", categoryID)
-		}
-
-		nextName := before.Name
-		if trimmedName != "" {
-			nextName = trimmedName
-		}
-		nextSort := before.SortOrder
-		if req.SortOrder != nil {
-			nextSort = *req.SortOrder
-		}
-		if nextName == before.Name && nextSort == before.SortOrder {
-			return NewError(CodeInvalidArgument, false, "未修改任何分类属性").WithDetail("category_id", categoryID)
-		}
-
-		if strings.ToLower(nextName) != strings.ToLower(before.Name) || nextName != before.Name {
-			var dup bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id != ? AND lower(trim(name)) = lower(?))`, categoryID, nextName).Scan(&dup); err != nil {
-				return err
+	return runIdempotentTx(ctx, a, ActionCategoryUpdate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *CategoryWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (CategoryWriteResult, error) {
+			before, err := loadCategorySnapshot(ctx, tx, catID)
+			if err != nil {
+				return CategoryWriteResult{}, err
 			}
-			if dup {
-				return NewError(CodeDuplicate, false, fmt.Sprintf("已存在同名分类: %s", nextName)).WithDetail("field", "name")
+			if kind != "" && kind != before.Kind {
+				return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不允许修改分类方向（当前 %s，请求 %s）", before.Kind, kind)).WithDetail("field", "kind")
 			}
-		}
+			if err := checkExpectedRevision("category_id", catID, before.Revision, req.ExpectedRevision); err != nil {
+				return CategoryWriteResult{}, err
+			}
+			nextName, nextSort := before.Name, before.SortOrder
+			if trimmedName != "" {
+				nextName = trimmedName
+			}
+			if req.SortOrder != nil {
+				nextSort = *req.SortOrder
+			}
+			if nextName == before.Name && nextSort == before.SortOrder {
+				return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "未修改任何分类属性").WithDetail("category_id", catID)
+			}
+			if strings.ToLower(nextName) != strings.ToLower(before.Name) || nextName != before.Name {
+				var dup bool
+				if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM category WHERE category_id != ? AND lower(trim(name)) = lower(?))`, catID, nextName).Scan(&dup); err != nil {
+					return CategoryWriteResult{}, err
+				}
+				if dup {
+					return CategoryWriteResult{}, NewError(CodeDuplicate, false, fmt.Sprintf("已存在同名分类: %s", nextName)).WithDetail("field", "name")
+				}
+			}
 
-		// 1. Business write.
-		if _, err := tx.ExecContext(ctx, `UPDATE category SET name = ?, sort_order = ? WHERE category_id = ?`, nextName, nextSort, categoryID); err != nil {
-			return err
-		}
-
-		after := before
-		after.Name = nextName
-		after.SortOrder = nextSort
-		after.Revision = before.Revision + 1
-
-		// 2. Audit write.
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionCategoryUpdate,
-			PermissionUsed:   "D",
-			ResourceRefs:     []string{categoryID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
+			if _, err := tx.ExecContext(ctx, `UPDATE category SET name = ?, sort_order = ? WHERE category_id = ?`, nextName, nextSort, catID); err != nil {
+				return CategoryWriteResult{}, err
+			}
+			after := before
+			after.Name, after.SortOrder, after.Revision = nextName, nextSort, before.Revision+1
+			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionCategoryUpdate, Permission: "D", EntityType: "category", EntityID: catID,
+				Op: "update", Revision: after.Revision, ExpectedRevision: req.ExpectedRevision,
+				EvidenceRefs: req.EvidenceRefs, BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+				ChangePayload: struct {
+					Before CategorySnapshot `json:"before"`
+					After  CategorySnapshot `json:"after"`
+					Reason string           `json:"reason,omitempty"`
+				}{Before: before, After: after, Reason: reason},
+			})
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			return buildCategoryWriteResult(after, c, w.nowStr), nil
 		})
-		if err != nil {
-			return err
-		}
+}
 
-		// 3. Changelog write.
-		changePayload := struct {
-			Before CategorySnapshot `json:"before"`
-			After  CategorySnapshot `json:"after"`
-			Reason string           `json:"reason,omitempty"`
-		}{Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "category", categoryID, "update", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = CategoryWriteResult{
-			CategoryID:       categoryID,
-			Status:           after.Status,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Category:         after,
-		}
-
-		// 4. Durable idempotency receipt.
-		return saveIdempotency(ctx, tx, ActionCategoryUpdate, key, actor, inputHash, result, nowStr)
-	})
+func (a *App) setCategoryStatus(
+	ctx context.Context,
+	categoryID string,
+	req CategoryWriteRequest,
+	action, targetStatus, revErrMsg, alreadyErrMsg string,
+	forbidSystem bool,
+) (CategoryWriteResult, error) {
+	catID, err := requireEntityID("category_id", categoryID)
 	if err != nil {
-		return CategoryWriteResult{}, MapError(err)
+		return CategoryWriteResult{}, err
 	}
-	return result, nil
+	w, err := a.prepareWrite(req.writeMeta(), true, revErrMsg)
+	if err != nil {
+		return CategoryWriteResult{}, err
+	}
+	reason := strings.TrimSpace(req.Reason)
+	inputHash := HashSnapshot(struct {
+		Action           string   `json:"action"`
+		CategoryID       string   `json:"category_id"`
+		ExpectedRevision int      `json:"expected_revision"`
+		ActorType        string   `json:"actor_type"`
+		ActorID          string   `json:"actor_id"`
+		Entrypoint       string   `json:"entrypoint"`
+		Reason           string   `json:"reason"`
+		EvidenceRefs     []string `json:"evidence_refs"`
+	}{
+		Action: action, CategoryID: catID, ExpectedRevision: req.ExpectedRevision,
+		ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		Reason: reason, EvidenceRefs: req.EvidenceRefs,
+	})
+
+	return runIdempotentTx(ctx, a, action, w.key, w.actor, inputHash, w.nowStr,
+		func(r *CategoryWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (CategoryWriteResult, error) {
+			before, err := loadCategorySnapshot(ctx, tx, catID)
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			if forbidSystem && before.IsSystem {
+				return CategoryWriteResult{}, NewError(CodePermissionDenied, false, "系统内置分类不可归档").WithDetail("category_id", catID)
+			}
+			if err := checkExpectedRevision("category_id", catID, before.Revision, req.ExpectedRevision); err != nil {
+				return CategoryWriteResult{}, err
+			}
+			if before.Status == targetStatus {
+				return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, alreadyErrMsg).WithDetail("category_id", catID)
+			}
+			if _, err := tx.ExecContext(ctx, `UPDATE category SET status = ? WHERE category_id = ?`, targetStatus, catID); err != nil {
+				return CategoryWriteResult{}, err
+			}
+			after := before
+			after.Status, after.Revision = targetStatus, before.Revision+1
+			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: action, Permission: "D", EntityType: "category", EntityID: catID,
+				Op: "status_change", Revision: after.Revision, ExpectedRevision: req.ExpectedRevision,
+				EvidenceRefs: req.EvidenceRefs, BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+				ChangePayload: struct {
+					Before CategorySnapshot `json:"before"`
+					After  CategorySnapshot `json:"after"`
+					Reason string           `json:"reason,omitempty"`
+				}{Before: before, After: after, Reason: reason},
+			})
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			return buildCategoryWriteResult(after, c, w.nowStr), nil
+		})
 }
 
 // ArchiveCategory transitions a custom active category to status="archived"
 // without ever physically deleting it. System categories cannot be archived.
 func (a *App) ArchiveCategory(ctx context.Context, categoryID string, req CategoryWriteRequest) (CategoryWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return CategoryWriteResult{}, err
-	}
-	categoryID = strings.TrimSpace(categoryID)
-	if categoryID == "" {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "category_id 必填").WithDetail("field", "category_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
-	if err != nil {
-		return CategoryWriteResult{}, err
-	}
-	if req.ExpectedRevision <= 0 {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "归档分类必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
-	if err != nil {
-		return CategoryWriteResult{}, err
-	}
-	reason := strings.TrimSpace(req.Reason)
-
-	inputHash := HashSnapshot(struct {
-		Action           string   `json:"action"`
-		CategoryID       string   `json:"category_id"`
-		ExpectedRevision int      `json:"expected_revision"`
-		ActorType        string   `json:"actor_type"`
-		ActorID          string   `json:"actor_id"`
-		Entrypoint       string   `json:"entrypoint"`
-		Reason           string   `json:"reason"`
-		EvidenceRefs     []string `json:"evidence_refs"`
-	}{
-		Action:           ActionCategoryArchive,
-		CategoryID:       categoryID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
-	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-
-	var result CategoryWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[CategoryWriteResult](ctx, tx, ActionCategoryArchive, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := loadCategorySnapshot(ctx, tx, categoryID)
-		if err != nil {
-			return err
-		}
-		if before.IsSystem {
-			return NewError(CodePermissionDenied, false, "系统内置分类不可归档").WithDetail("category_id", categoryID)
-		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).WithDetail("category_id", categoryID)
-		}
-		if before.Status == "archived" {
-			return NewError(CodeInvalidArgument, false, "分类已处于归档状态").WithDetail("category_id", categoryID)
-		}
-
-		// 1. Business state change (never physical delete).
-		if _, err := tx.ExecContext(ctx, `UPDATE category SET status = 'archived' WHERE category_id = ?`, categoryID); err != nil {
-			return err
-		}
-
-		after := before
-		after.Status = "archived"
-		after.Revision = before.Revision + 1
-
-		// 2. Audit write.
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionCategoryArchive,
-			PermissionUsed:   "D",
-			ResourceRefs:     []string{categoryID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
-		})
-		if err != nil {
-			return err
-		}
-
-		// 3. Changelog write.
-		changePayload := struct {
-			Before CategorySnapshot `json:"before"`
-			After  CategorySnapshot `json:"after"`
-			Reason string           `json:"reason,omitempty"`
-		}{Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "category", categoryID, "status_change", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = CategoryWriteResult{
-			CategoryID:       categoryID,
-			Status:           after.Status,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Category:         after,
-		}
-
-		// 4. Durable idempotency receipt.
-		return saveIdempotency(ctx, tx, ActionCategoryArchive, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return CategoryWriteResult{}, MapError(err)
-	}
-	return result, nil
+	return a.setCategoryStatus(ctx, categoryID, req, ActionCategoryArchive, "archived", "归档分类必须提供正整数 expected_revision", "分类已处于归档状态", true)
 }
 
 // RestoreCategory transitions an archived category back to status="active".
 func (a *App) RestoreCategory(ctx context.Context, categoryID string, req CategoryWriteRequest) (CategoryWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return CategoryWriteResult{}, err
-	}
-	categoryID = strings.TrimSpace(categoryID)
-	if categoryID == "" {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "category_id 必填").WithDetail("field", "category_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
-	if err != nil {
-		return CategoryWriteResult{}, err
-	}
-	if req.ExpectedRevision <= 0 {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "恢复分类必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
-	if err != nil {
-		return CategoryWriteResult{}, err
-	}
-	reason := strings.TrimSpace(req.Reason)
-
-	inputHash := HashSnapshot(struct {
-		Action           string   `json:"action"`
-		CategoryID       string   `json:"category_id"`
-		ExpectedRevision int      `json:"expected_revision"`
-		ActorType        string   `json:"actor_type"`
-		ActorID          string   `json:"actor_id"`
-		Entrypoint       string   `json:"entrypoint"`
-		Reason           string   `json:"reason"`
-		EvidenceRefs     []string `json:"evidence_refs"`
-	}{
-		Action:           ActionCategoryRestore,
-		CategoryID:       categoryID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
-	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-
-	var result CategoryWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[CategoryWriteResult](ctx, tx, ActionCategoryRestore, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := loadCategorySnapshot(ctx, tx, categoryID)
-		if err != nil {
-			return err
-		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).WithDetail("category_id", categoryID)
-		}
-		if before.Status == "active" {
-			return NewError(CodeInvalidArgument, false, "分类已处于启用状态").WithDetail("category_id", categoryID)
-		}
-
-		// 1. Business state change.
-		if _, err := tx.ExecContext(ctx, `UPDATE category SET status = 'active' WHERE category_id = ?`, categoryID); err != nil {
-			return err
-		}
-
-		after := before
-		after.Status = "active"
-		after.Revision = before.Revision + 1
-
-		// 2. Audit write.
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionCategoryRestore,
-			PermissionUsed:   "D",
-			ResourceRefs:     []string{categoryID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
-		})
-		if err != nil {
-			return err
-		}
-
-		// 3. Changelog write.
-		changePayload := struct {
-			Before CategorySnapshot `json:"before"`
-			After  CategorySnapshot `json:"after"`
-			Reason string           `json:"reason,omitempty"`
-		}{Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "category", categoryID, "status_change", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = CategoryWriteResult{
-			CategoryID:       categoryID,
-			Status:           after.Status,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Category:         after,
-		}
-
-		// 4. Durable idempotency receipt.
-		return saveIdempotency(ctx, tx, ActionCategoryRestore, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return CategoryWriteResult{}, MapError(err)
-	}
-	return result, nil
+	return a.setCategoryStatus(ctx, categoryID, req, ActionCategoryRestore, "active", "恢复分类必须提供正整数 expected_revision", "分类已处于启用状态", false)
 }
 
 // MergeCategory atomically migrates all non-voided ledger entries from
@@ -917,19 +562,11 @@ func (a *App) MergeCategory(ctx context.Context, sourceCategoryID string, req Ca
 	if sourceCategoryID == targetCategoryID {
 		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "源分类与目标分类不能相同").WithDetail("field", "target_category_id")
 	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
-	if err != nil {
-		return CategoryWriteResult{}, err
-	}
-	if req.ExpectedRevision <= 0 {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "合并分类必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(req.writeMeta(), true, "合并分类必须提供正整数 expected_revision")
 	if err != nil {
 		return CategoryWriteResult{}, err
 	}
 	reason := strings.TrimSpace(req.Reason)
-
 	inputHash := HashSnapshot(struct {
 		Action           string   `json:"action"`
 		SourceCategoryID string   `json:"source_category_id"`
@@ -941,280 +578,171 @@ func (a *App) MergeCategory(ctx context.Context, sourceCategoryID string, req Ca
 		Reason           string   `json:"reason"`
 		EvidenceRefs     []string `json:"evidence_refs"`
 	}{
-		Action:           ActionCategoryMerge,
-		SourceCategoryID: sourceCategoryID,
-		TargetCategoryID: targetCategoryID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
+		Action: ActionCategoryMerge, SourceCategoryID: sourceCategoryID, TargetCategoryID: targetCategoryID,
+		ExpectedRevision: req.ExpectedRevision, ActorType: w.actor.Type, ActorID: w.actor.ID,
+		Entrypoint: w.actor.Entrypoint, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	traceID := actor.TraceID
-	if traceID == "" {
-		traceID = "trace_" + model.NewRequestID()
+	if w.actor.TraceID == "" {
+		w.actor.TraceID = "trace_" + model.NewRequestID()
 	}
 
-	var result CategoryWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[CategoryWriteResult](ctx, tx, ActionCategoryMerge, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
+	return runIdempotentTx(ctx, a, ActionCategoryMerge, w.key, w.actor, inputHash, w.nowStr,
+		func(r *CategoryWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (CategoryWriteResult, error) {
+			sourceBefore, err := loadCategorySnapshot(ctx, tx, sourceCategoryID)
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			targetSnap, err := loadCategorySnapshot(ctx, tx, targetCategoryID)
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			if targetSnap.Status != "active" {
+				return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("目标分类未启用: %s", targetCategoryID)).WithDetail("target_category_id", targetCategoryID)
+			}
+			if sourceBefore.Kind != targetSnap.Kind {
+				return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("仅支持同方向分类合并（%s ≠ %s）", sourceBefore.Kind, targetSnap.Kind)).WithDetail("target_category_id", targetCategoryID)
+			}
+			if err := checkExpectedRevision("category_id", sourceCategoryID, sourceBefore.Revision, req.ExpectedRevision); err != nil {
+				return CategoryWriteResult{}, err
+			}
 
-		sourceBefore, err := loadCategorySnapshot(ctx, tx, sourceCategoryID)
-		if err != nil {
-			return err
-		}
-		targetSnap, err := loadCategorySnapshot(ctx, tx, targetCategoryID)
-		if err != nil {
-			return err
-		}
-		if targetSnap.Status != "active" {
-			return NewError(CodeInvalidArgument, false, fmt.Sprintf("目标分类未启用: %s", targetCategoryID)).WithDetail("target_category_id", targetCategoryID)
-		}
-		if sourceBefore.Kind != targetSnap.Kind {
-			return NewError(CodeInvalidArgument, false, fmt.Sprintf("仅支持同方向分类合并（%s ≠ %s）", sourceBefore.Kind, targetSnap.Kind)).WithDetail("target_category_id", targetCategoryID)
-		}
-		if sourceBefore.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, sourceBefore.Revision)).WithDetail("category_id", sourceCategoryID)
-		}
-
-		// Collect all non-voided entry IDs belonging to sourceCategoryID before mutating.
-		rows, err := tx.QueryContext(ctx, `
-			SELECT entry_id
-			FROM ledger_entries
-			WHERE category_id = ? AND status != 'voided'
-			ORDER BY occurred_at_epoch_ms ASC, entry_id ASC`,
-			sourceCategoryID,
-		)
-		if err != nil {
-			return err
-		}
-		var entryIDs []string
-		for rows.Next() {
-			var id string
-			if err := rows.Scan(&id); err != nil {
+			rows, err := tx.QueryContext(ctx, `
+				SELECT entry_id FROM ledger_entries
+				WHERE category_id = ? AND status != 'voided'
+				ORDER BY occurred_at_epoch_ms ASC, entry_id ASC`, sourceCategoryID)
+			if err != nil {
+				return CategoryWriteResult{}, err
+			}
+			var entryIDs []string
+			for rows.Next() {
+				var id string
+				if err := rows.Scan(&id); err != nil {
+					rows.Close()
+					return CategoryWriteResult{}, err
+				}
+				entryIDs = append(entryIDs, id)
+			}
+			if err := rows.Err(); err != nil {
 				rows.Close()
-				return err
+				return CategoryWriteResult{}, err
 			}
-			entryIDs = append(entryIDs, id)
-		}
-		if err := rows.Err(); err != nil {
 			rows.Close()
-			return err
-		}
-		rows.Close()
 
-		migratedCount := 0
-		migratedConfirmedCount := 0
-		for idx, entryID := range entryIDs {
-			before, err := loadEntrySnapshot(ctx, tx, entryID)
-			if err != nil {
-				return err
-			}
-			t, err := time.Parse(time.RFC3339Nano, before.OccurredAt)
-			if err != nil {
-				return err
-			}
-			epochMS := t.UnixMilli()
+			migratedCount, migratedConfirmedCount := 0, 0
+			for idx, entryID := range entryIDs {
+				before, err := loadEntrySnapshot(ctx, tx, entryID)
+				if err != nil {
+					return CategoryWriteResult{}, err
+				}
+				t, err := time.Parse(time.RFC3339Nano, before.OccurredAt)
+				if err != nil {
+					return CategoryWriteResult{}, err
+				}
+				after := before
+				tgt := targetCategoryID
+				after.CategoryID, after.Revision, after.UpdatedAt = &tgt, before.Revision+1, &w.nowStr
+				me := after.toModelEntry(t.UnixMilli())
+				after.DedupeKey = store.DedupeKey(after.SourceID, me)
+				me.DedupeKey = after.DedupeKey
+				matchFP := store.MatchFingerprint(me)
 
-			after := before
-			tgt := targetCategoryID
-			after.CategoryID = &tgt
-			after.Revision = before.Revision + 1
-			after.UpdatedAt = &nowStr
-			me := after.toModelEntry(epochMS)
-			after.DedupeKey = store.DedupeKey(after.SourceID, me)
-			me.DedupeKey = after.DedupeKey
-			matchFP := store.MatchFingerprint(me)
+				if _, err := tx.ExecContext(ctx, `UPDATE ledger_entries SET category_id = ?, dedupe_key = ?, match_fingerprint = ? WHERE entry_id = ?`,
+					targetCategoryID, after.DedupeKey, matchFP, entryID); err != nil {
+					return CategoryWriteResult{}, err
+				}
+				res, err := tx.ExecContext(ctx, `UPDATE ledger_entry_metadata SET revision = revision + 1, updated_at = ? WHERE entry_id = ? AND revision = ?`,
+					w.nowStr, entryID, before.Revision)
+				if err != nil {
+					return CategoryWriteResult{}, err
+				}
+				if n, err := res.RowsAffected(); err != nil {
+					return CategoryWriteResult{}, err
+				} else if n != 1 {
+					return CategoryWriteResult{}, NewError(CodeRevisionConflict, false, fmt.Sprintf("合并迁移账目 %s 时发生并发版本冲突", entryID)).WithDetail("entry_id", entryID)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE review_queue SET revision = ?, updated_at = ? WHERE draft_id = ? AND status IN ('pending','approved')`,
+					after.Revision, w.nowStr, entryID); err != nil {
+					return CategoryWriteResult{}, err
+				}
 
-			// 1a. Business update on entry + metadata + review_queue.
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE ledger_entries
-				SET category_id = ?, dedupe_key = ?, match_fingerprint = ?
-				WHERE entry_id = ?`,
-				targetCategoryID, after.DedupeKey, matchFP, entryID,
-			); err != nil {
-				return err
-			}
-			res, err := tx.ExecContext(ctx, `
-				UPDATE ledger_entry_metadata
-				SET revision = revision + 1, updated_at = ?
-				WHERE entry_id = ? AND revision = ?`,
-				nowStr, entryID, before.Revision,
-			)
-			if err != nil {
-				return err
-			}
-			if n, err := res.RowsAffected(); err != nil {
-				return err
-			} else if n != 1 {
-				return NewError(CodeRevisionConflict, false, fmt.Sprintf("合并迁移账目 %s 时发生并发版本冲突", entryID)).WithDetail("entry_id", entryID)
-			}
-			if _, err := tx.ExecContext(ctx, `
-				UPDATE review_queue
-				SET revision = ?, updated_at = ?
-				WHERE draft_id = ? AND status IN ('pending','approved')`,
-				after.Revision, nowStr, entryID,
-			); err != nil {
-				return err
+				perm := "D"
+				if before.Status == "confirmed" {
+					perm = "C"
+					migratedConfirmedCount++
+				}
+				migratedCount++
+				if _, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+					Action: ActionEntryEdit, Permission: perm, EntityType: "ledger_entry", EntityID: entryID,
+					Op: "update", Revision: after.Revision, ExpectedRevision: before.Revision,
+					AuditKey:     fmt.Sprintf("%s#merge:%d:%s", w.key, idx, entryID),
+					ResourceRefs: []string{entryID, sourceCategoryID, targetCategoryID},
+					EvidenceRefs: append([]string{before.LineageID}, req.EvidenceRefs...),
+					BeforeHash:   HashSnapshot(before), AfterHash: HashSnapshot(after),
+					ChangePayload: struct {
+						Before           EntrySnapshot `json:"before"`
+						After            EntrySnapshot `json:"after"`
+						SourceCategoryID string        `json:"source_category_id"`
+						TargetCategoryID string        `json:"target_category_id"`
+						Reason           string        `json:"reason,omitempty"`
+					}{Before: before, After: after, SourceCategoryID: sourceCategoryID, TargetCategoryID: targetCategoryID, Reason: reason},
+				}); err != nil {
+					return CategoryWriteResult{}, err
+				}
 			}
 
-			// 1b. Per-entry hash-chained audit write (confirmed entries record permission_used="C").
-			perm := "D"
-			if before.Status == "confirmed" {
-				perm = "C"
-				migratedConfirmedCount++
+			catOp := "update"
+			sourceAfter := sourceBefore
+			if !sourceBefore.IsSystem && sourceBefore.Status == "active" {
+				if _, err := tx.ExecContext(ctx, `UPDATE category SET status = 'archived' WHERE category_id = ?`, sourceCategoryID); err != nil {
+					return CategoryWriteResult{}, err
+				}
+				sourceAfter.Status = "archived"
+				catOp = "status_change"
 			}
-			migratedCount++
+			sourceAfter.Revision = sourceBefore.Revision + 1
+			sourceAfter.EntryCount, sourceAfter.ConfirmedEntryCount, sourceAfter.ConfirmedTotalMinor = 0, 0, 0
 
-			entryEvidence := append([]string{before.LineageID}, req.EvidenceRefs...)
-			entryAuditKey := fmt.Sprintf("%s#merge:%d:%s", key, idx, entryID)
-			entryAudit, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-				TraceID:          traceID,
-				ActorID:          actor.ID,
-				ActorType:        actor.Type,
-				Entrypoint:       actor.Entrypoint,
-				Action:           ActionEntryEdit,
-				PermissionUsed:   perm,
-				ResourceRefs:     []string{entryID, sourceCategoryID, targetCategoryID},
-				EvidenceRefs:     entryEvidence,
-				IdempotencyKey:   entryAuditKey,
-				ExpectedRevision: before.Revision,
-				BeforeHash:       HashSnapshot(before),
-				AfterHash:        HashSnapshot(after),
-				OccurredAt:       nowStr,
+			catPerm := "D"
+			if migratedConfirmedCount > 0 {
+				catPerm = "C"
+			}
+			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionCategoryMerge, Permission: catPerm, EntityType: "category", EntityID: sourceCategoryID,
+				Op: catOp, Revision: sourceAfter.Revision, ExpectedRevision: req.ExpectedRevision,
+				ResourceRefs: []string{sourceCategoryID, targetCategoryID}, EvidenceRefs: req.EvidenceRefs,
+				BeforeHash: HashSnapshot(sourceBefore), AfterHash: HashSnapshot(sourceAfter),
+				ChangePayload: struct {
+					Before                 CategorySnapshot `json:"before"`
+					After                  CategorySnapshot `json:"after"`
+					TargetCategoryID       string           `json:"target_category_id"`
+					MigratedEntryCount     int              `json:"migrated_entry_count"`
+					MigratedConfirmedCount int              `json:"migrated_confirmed_count"`
+					Reason                 string           `json:"reason,omitempty"`
+				}{
+					Before: sourceBefore, After: sourceAfter, TargetCategoryID: targetCategoryID,
+					MigratedEntryCount: migratedCount, MigratedConfirmedCount: migratedConfirmedCount, Reason: reason,
+				},
 			})
 			if err != nil {
-				return err
+				return CategoryWriteResult{}, err
 			}
-
-			// 1c. Per-entry changelog write.
-			entryChangePayload := struct {
-				Before           EntrySnapshot `json:"before"`
-				After            EntrySnapshot `json:"after"`
-				SourceCategoryID string        `json:"source_category_id"`
-				TargetCategoryID string        `json:"target_category_id"`
-				Reason           string        `json:"reason,omitempty"`
-			}{
-				Before:           before,
-				After:            after,
-				SourceCategoryID: sourceCategoryID,
-				TargetCategoryID: targetCategoryID,
-				Reason:           reason,
-			}
-			if _, _, err := appendChangelog(ctx, tx, "ledger_entry", entryID, "update", after.Revision, entryChangePayload, entryAudit.AuditID, key, actor, nowStr); err != nil {
-				return err
-			}
-		}
-
-		// 2. Archive source category if non-system and active.
-		archived := false
-		sourceAfter := sourceBefore
-		if !sourceBefore.IsSystem && sourceBefore.Status == "active" {
-			if _, err := tx.ExecContext(ctx, `UPDATE category SET status = 'archived' WHERE category_id = ?`, sourceCategoryID); err != nil {
-				return err
-			}
-			sourceAfter.Status = "archived"
-			archived = true
-		}
-		sourceAfter.Revision = sourceBefore.Revision + 1
-		sourceAfter.EntryCount = 0
-		sourceAfter.ConfirmedEntryCount = 0
-		sourceAfter.ConfirmedTotalMinor = 0
-
-		// 3. Category-level audit write.
-		catPerm := "D"
-		if migratedConfirmedCount > 0 {
-			catPerm = "C"
-		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          traceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionCategoryMerge,
-			PermissionUsed:   catPerm,
-			ResourceRefs:     []string{sourceCategoryID, targetCategoryID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       HashSnapshot(sourceBefore),
-			AfterHash:        HashSnapshot(sourceAfter),
-			OccurredAt:       nowStr,
+			res := buildCategoryWriteResult(sourceAfter, c, w.nowStr)
+			res.TargetCategoryID = targetCategoryID
+			res.MigratedEntryCount = migratedCount
+			res.MigratedConfirmedCount = migratedConfirmedCount
+			return res, nil
 		})
-		if err != nil {
-			return err
-		}
-
-		// 4. Category-level changelog write.
-		catOp := "update"
-		if archived {
-			catOp = "status_change"
-		}
-		catChangePayload := struct {
-			Before                 CategorySnapshot `json:"before"`
-			After                  CategorySnapshot `json:"after"`
-			TargetCategoryID       string           `json:"target_category_id"`
-			MigratedEntryCount     int              `json:"migrated_entry_count"`
-			MigratedConfirmedCount int              `json:"migrated_confirmed_count"`
-			Reason                 string           `json:"reason,omitempty"`
-		}{
-			Before:                 sourceBefore,
-			After:                  sourceAfter,
-			TargetCategoryID:       targetCategoryID,
-			MigratedEntryCount:     migratedCount,
-			MigratedConfirmedCount: migratedConfirmedCount,
-			Reason:                 reason,
-		}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "category", sourceCategoryID, catOp, sourceAfter.Revision, catChangePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = CategoryWriteResult{
-			CategoryID:             sourceCategoryID,
-			Status:                 sourceAfter.Status,
-			Revision:               sourceAfter.Revision,
-			AuditID:                auditEntry.AuditID,
-			BeforeHash:             auditEntry.BeforeHash,
-			AfterHash:              auditEntry.AfterHash,
-			PrevEventHash:          auditEntry.PrevEventHash,
-			EventHash:              auditEntry.EventHash,
-			ChangeID:               changeID,
-			ChangeSeq:              changeSeq,
-			OccurredAt:             nowStr,
-			IdempotentReplay:       false,
-			Category:               sourceAfter,
-			TargetCategoryID:       targetCategoryID,
-			MigratedEntryCount:     migratedCount,
-			MigratedConfirmedCount: migratedConfirmedCount,
-		}
-
-		// 5. Durable idempotency receipt.
-		return saveIdempotency(ctx, tx, ActionCategoryMerge, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return CategoryWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // ReorderCategories atomically updates sort_order for a batch of categories in
 // a single SQLite transaction with per-item expected_revision checks, linked
 // audit_events, changelog entries, and idempotency protection.
 func (a *App) ReorderCategories(ctx context.Context, req CategoryReorderRequest) ([]CategoryWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return nil, err
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	w, err := a.prepareWrite(writeActorFields{
+		IdempotencyKey: req.IdempotencyKey, ActorType: req.ActorType,
+		ActorID: req.ActorID, Entrypoint: req.Entrypoint, TraceID: req.TraceID,
+	}, false, "")
 	if err != nil {
 		return nil, err
 	}
@@ -1235,18 +763,9 @@ func (a *App) ReorderCategories(ctx context.Context, req CategoryReorderRequest)
 			return nil, NewError(CodeInvalidArgument, false, fmt.Sprintf("分类 %s 的 sort_order 不能为负数", id)).WithDetail("category_id", id)
 		}
 		seen[id] = true
-		cleaned[i] = CategoryReorderItem{
-			CategoryID:       id,
-			ExpectedRevision: item.ExpectedRevision,
-			SortOrder:        item.SortOrder,
-		}
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
-	if err != nil {
-		return nil, err
+		cleaned[i] = CategoryReorderItem{CategoryID: id, ExpectedRevision: item.ExpectedRevision, SortOrder: item.SortOrder}
 	}
 	reason := strings.TrimSpace(req.Reason)
-
 	inputHash := HashSnapshot(struct {
 		Action       string                `json:"action"`
 		Items        []CategoryReorderItem `json:"items"`
@@ -1256,110 +775,54 @@ func (a *App) ReorderCategories(ctx context.Context, req CategoryReorderRequest)
 		Reason       string                `json:"reason"`
 		EvidenceRefs []string              `json:"evidence_refs"`
 	}{
-		Action:       ActionCategoryReorder,
-		Items:        cleaned,
-		ActorType:    actor.Type,
-		ActorID:      actor.ID,
-		Entrypoint:   actor.Entrypoint,
-		Reason:       reason,
-		EvidenceRefs: req.EvidenceRefs,
+		Action: ActionCategoryReorder, Items: cleaned, ActorType: w.actor.Type,
+		ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	traceID := actor.TraceID
-	if traceID == "" {
-		traceID = "trace_" + model.NewRequestID()
+	if w.actor.TraceID == "" {
+		w.actor.TraceID = "trace_" + model.NewRequestID()
 	}
 
-	var results []CategoryWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[[]CategoryWriteResult](ctx, tx, ActionCategoryReorder, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			for i := range saved {
-				saved[i].IdempotentReplay = true
+	return runIdempotentTx(ctx, a, ActionCategoryReorder, w.key, w.actor, inputHash, w.nowStr,
+		func(saved *[]CategoryWriteResult) {
+			for i := range *saved {
+				(*saved)[i].IdempotentReplay = true
 			}
-			results = saved
-			return nil
-		}
-
-		batch := make([]CategoryWriteResult, 0, len(cleaned))
-		for idx, item := range cleaned {
-			before, err := loadCategorySnapshot(ctx, tx, item.CategoryID)
-			if err != nil {
-				return err
+		},
+		func(tx *sql.Tx) ([]CategoryWriteResult, error) {
+			batch := make([]CategoryWriteResult, 0, len(cleaned))
+			for idx, item := range cleaned {
+				before, err := loadCategorySnapshot(ctx, tx, item.CategoryID)
+				if err != nil {
+					return nil, err
+				}
+				if before.Revision != item.ExpectedRevision {
+					return nil, NewError(CodeRevisionConflict, false, fmt.Sprintf("分类 %s 版本冲突：期望 revision=%d，当前 revision=%d", item.CategoryID, item.ExpectedRevision, before.Revision)).WithDetail("category_id", item.CategoryID)
+				}
+				if _, err := tx.ExecContext(ctx, `UPDATE category SET sort_order = ? WHERE category_id = ?`, item.SortOrder, item.CategoryID); err != nil {
+					return nil, err
+				}
+				after := before
+				after.SortOrder, after.Revision = item.SortOrder, before.Revision+1
+				auditKey := w.key
+				if len(cleaned) > 1 {
+					auditKey = fmt.Sprintf("%s#%d:%s", w.key, idx, item.CategoryID)
+				}
+				c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+					Action: ActionCategoryReorder, Permission: "D", EntityType: "category", EntityID: item.CategoryID,
+					Op: "update", Revision: after.Revision, ExpectedRevision: item.ExpectedRevision,
+					AuditKey: auditKey, EvidenceRefs: req.EvidenceRefs,
+					BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+					ChangePayload: struct {
+						Before CategorySnapshot `json:"before"`
+						After  CategorySnapshot `json:"after"`
+						Reason string           `json:"reason,omitempty"`
+					}{Before: before, After: after, Reason: reason},
+				})
+				if err != nil {
+					return nil, err
+				}
+				batch = append(batch, buildCategoryWriteResult(after, c, w.nowStr))
 			}
-			if before.Revision != item.ExpectedRevision {
-				return NewError(CodeRevisionConflict, false, fmt.Sprintf("分类 %s 版本冲突：期望 revision=%d，当前 revision=%d", item.CategoryID, item.ExpectedRevision, before.Revision)).WithDetail("category_id", item.CategoryID)
-			}
-
-			// 1. Business update.
-			if _, err := tx.ExecContext(ctx, `UPDATE category SET sort_order = ? WHERE category_id = ?`, item.SortOrder, item.CategoryID); err != nil {
-				return err
-			}
-
-			after := before
-			after.SortOrder = item.SortOrder
-			after.Revision = before.Revision + 1
-
-			// 2. Per-item hash-chained audit write.
-			auditKey := key
-			if len(cleaned) > 1 {
-				auditKey = fmt.Sprintf("%s#%d:%s", key, idx, item.CategoryID)
-			}
-			auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-				TraceID:          traceID,
-				ActorID:          actor.ID,
-				ActorType:        actor.Type,
-				Entrypoint:       actor.Entrypoint,
-				Action:           ActionCategoryReorder,
-				PermissionUsed:   "D",
-				ResourceRefs:     []string{item.CategoryID},
-				EvidenceRefs:     req.EvidenceRefs,
-				IdempotencyKey:   auditKey,
-				ExpectedRevision: item.ExpectedRevision,
-				BeforeHash:       HashSnapshot(before),
-				AfterHash:        HashSnapshot(after),
-				OccurredAt:       nowStr,
-			})
-			if err != nil {
-				return err
-			}
-
-			// 3. Per-item changelog write.
-			changePayload := struct {
-				Before CategorySnapshot `json:"before"`
-				After  CategorySnapshot `json:"after"`
-				Reason string           `json:"reason,omitempty"`
-			}{Before: before, After: after, Reason: reason}
-			changeID, changeSeq, err := appendChangelog(ctx, tx, "category", item.CategoryID, "update", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-			if err != nil {
-				return err
-			}
-
-			batch = append(batch, CategoryWriteResult{
-				CategoryID:       item.CategoryID,
-				Status:           after.Status,
-				Revision:         after.Revision,
-				AuditID:          auditEntry.AuditID,
-				BeforeHash:       auditEntry.BeforeHash,
-				AfterHash:        auditEntry.AfterHash,
-				PrevEventHash:    auditEntry.PrevEventHash,
-				EventHash:        auditEntry.EventHash,
-				ChangeID:         changeID,
-				ChangeSeq:        changeSeq,
-				OccurredAt:       nowStr,
-				IdempotentReplay: false,
-				Category:         after,
-			})
-		}
-
-		results = batch
-		// 4. Durable batch idempotency receipt.
-		return saveIdempotency(ctx, tx, ActionCategoryReorder, key, actor, inputHash, results, nowStr)
-	})
-	if err != nil {
-		return nil, MapError(err)
-	}
-	return results, nil
+			return batch, nil
+		})
 }

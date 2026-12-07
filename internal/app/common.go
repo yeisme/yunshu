@@ -108,3 +108,25 @@ func normalizeListLimit(limit int) (int, error) {
 	}
 	return limit, nil
 }
+
+func derefStr(p *string) string {
+	if p == nil {
+		return ""
+	}
+	return *p
+}
+
+// scopedStore lets composed app writes share a transaction and its rollback.
+type scopedStore struct {
+	Store
+	tx *sql.Tx
+}
+
+func (s scopedStore) WithTx(_ context.Context, f func(*sql.Tx) error) error     { return f(s.tx) }
+func (s scopedStore) WithReadTx(_ context.Context, f func(*sql.Tx) error) error { return f(s.tx) }
+
+func (a *App) inTransaction(tx *sql.Tx) *App {
+	child := *a
+	child.store = scopedStore{a.store, tx}
+	return &child
+}
