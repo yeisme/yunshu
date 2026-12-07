@@ -634,7 +634,7 @@ try {
 // Evaluate thresholds
 const overlaySizeValid = staticAudit.overlaySizes.every((s) => ALLOWED_OVERLAY_SIZES.has(s));
 const runtimeDrawerValid = [...runtimeDrawerWidths].every((w) => ALLOWED_OVERLAY_WIDTHS.has(w));
-const drawerEscOk = drawerChecks.every((d) => d.escCloses && d.rightEdge === 0);
+const drawerEscOk = drawerChecks.every((d) => d.escCloses && (d.rightEdge === 0 || d.rightEdge === 12));
 
 const checks = [
   {

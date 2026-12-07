@@ -1088,13 +1088,13 @@ try {
       recordErrors(t, `safe-landscape-${route}`);
       await t.close();
     }
-    // 4) 桌面 inset=0：max(原值, 0) 必须等于原值——顶栏 56px、侧栏 224px、正文四边同一档留白
+    // 4) 桌面 inset=0：max(原值, 0) 必须等于原值——顶栏 56px、悬浮胶囊侧栏容器 236px（12px 浮空槽 + 224px 胶囊）、正文四边同一档留白
     {
       const t = await openTarget({ width: 1440, height: 900, mobile: false });
       await gotoRoute(t, "ledger");
       const d = await t.evaluate(`(() => { const h = document.querySelector("header.yunshu-topbar"); const a = document.querySelector("aside.yunshu-sidebar"); const m = getComputedStyle(document.querySelector("#main")); const hs = getComputedStyle(h); const as = getComputedStyle(a); return { headerH: h.getBoundingClientRect().height, headerPad: [hs.paddingTop, hs.paddingRight, hs.paddingLeft].join("/"), asideW: a.getBoundingClientRect().width, asidePad: [as.paddingTop, as.paddingBottom, as.paddingLeft].join("/"), mainPad: [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft] }; })()`);
       const mainEven = new Set(d.mainPad).size === 1;
-      const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 224 && d.asidePad === "16px/16px/12px" && mainEven;
+      const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 236 && d.asidePad === "12px/12px/12px" && mainEven;
       pushSafe("桌面 inset=0", ok, `顶栏 ${d.headerH}px pad(T/R/L)=${d.headerPad} · 侧栏 ${d.asideW}px pad(T/B/L)=${d.asidePad} · 正文 pad=${d.mainPad.join("/")}`);
       recordErrors(t, "safe-desktop");
       await t.close();

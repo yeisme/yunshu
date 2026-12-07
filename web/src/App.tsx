@@ -72,6 +72,13 @@ import {
   triggerPasteQuickEntry,
   type KeymapMode,
 } from "@/lib/shortcuts";
+import { getLogicalShortcutKey } from "@/lib/ime";
+import {
+  formatKeyBinding,
+  matchesKeyBinding,
+  useKeymapConfig,
+  type KeymapActionId,
+} from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
 import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
@@ -684,6 +691,7 @@ export default function App() {
 
   const { info, scopeKey, setDataset } = useWorkspace();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
+  const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
   const isWideViewport = useWideViewport();
   const dockedReservePx = useDockedInspectorReservePx();
   const sidebarCollapsed = layoutPrefs.sidebarCollapsed;
@@ -863,41 +871,70 @@ export default function App() {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const editable = isEditableTarget(e.target);
 
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && !editable) {
-        const lower = e.key.toLowerCase();
-        if (lower === "d") {
-          e.preventDefault();
-          clearChord();
-          const nextDataset = info?.dataset === "demo" ? "real" : "demo";
-          void setDataset(nextDataset);
-          return;
-        }
-        if (lower === "a") {
-          e.preventDefault();
-          clearChord();
-          setAccountMenuOpen((v) => !v);
-          return;
-        }
-        if (lower === "v") {
-          e.preventDefault();
-          clearChord();
-          void readClipboardImageFile().then((pastedFile) => {
-            triggerPasteQuickEntry(pastedFile, route === "ledger", () => go("ledger"));
-          });
-          return;
-        }
+      // 1. 输入焦点内仍允许的全局命令（⌘K / Ctrl+K 搜索、⌘\ / Ctrl+\ 折叠左侧胶囊）
+      if (matchesKeyBinding(e, keyBindings["open-search"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        setSearchOpen((open) => !open);
+        return;
+      }
+      if (matchesKeyBinding(e, keyBindings["toggle-sidebar"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        updateLayoutPrefs({ sidebarCollapsed: !layoutPrefs.sidebarCollapsed });
+        return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
-        const lower = e.key.toLowerCase();
-        if (lower === "k") {
-          e.preventDefault();
-          clearChord();
-          setSearchOpen(open => !open);
-          return;
+      if (editable) return;
+
+      // 2. 非输入焦点：工作区与快记快捷键（跨平台 + 支持自定义录制与中文 IME 物理键兜底）
+      if (matchesKeyBinding(e, keyBindings["toggle-dataset"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        const nextDataset = info?.dataset === "demo" ? "real" : "demo";
+        void setDataset(nextDataset);
+        return;
+      }
+      if (matchesKeyBinding(e, keyBindings["open-account-switcher"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        setAccountMenuOpen((v) => !v);
+        return;
+      }
+      if (matchesKeyBinding(e, keyBindings["paste-quick-entry"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        void readClipboardImageFile().then((pastedFile) => {
+          triggerPasteQuickEntry(pastedFile, route === "ledger", () => go("ledger"));
+        });
+        return;
+      }
+      if (matchesKeyBinding(e, keyBindings["quick-entry"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        sessionStorage.setItem("yunshu.openCreate", "1");
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+        if (route !== "overview" && route !== "ledger") {
+          go("ledger");
         }
-        if (e.key >= "1" && e.key <= "9" && !editable) {
-          const item = NAV[Number(e.key) - 1];
+        return;
+      }
+      if (matchesKeyBinding(e, keyBindings["import-csv"], keymapPlatform)) {
+        e.preventDefault();
+        clearChord();
+        sessionStorage.setItem("yunshu.openImport", "1");
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
+        if (route !== "ledger") {
+          go("ledger");
+        }
+        return;
+      }
+
+      // 3. 1–7 主视图直达（macOS ⌘1..7 / Windows Alt+1..7 / 支持自定义覆盖）
+      for (let i = 0; i < NAV.length && i < 7; i++) {
+        const navActionId = `nav-${i + 1}` as KeymapActionId;
+        if (matchesKeyBinding(e, keyBindings[navActionId], keymapPlatform)) {
+          const item = NAV[i];
           if (item) {
             e.preventDefault();
             clearChord();
@@ -905,50 +942,33 @@ export default function App() {
           }
           return;
         }
-        if (lower === "n" && !editable) {
-          e.preventDefault();
-          clearChord();
-          sessionStorage.setItem("yunshu.openCreate", "1");
-          window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
-          if (route !== "overview" && route !== "ledger") {
-            go("ledger");
-          }
-          return;
-        }
-        if (lower === "i" && !editable) {
-          e.preventDefault();
-          clearChord();
-          sessionStorage.setItem("yunshu.openImport", "1");
-          window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
-          if (route !== "ledger") {
-            go("ledger");
-          }
-          return;
-        }
       }
 
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "?" && !editable) {
+      // 4. 快捷键帮助（? 或中文全角 ？）
+      if (matchesKeyBinding(e, keyBindings["open-shortcuts"], keymapPlatform)) {
         e.preventDefault();
         clearChord();
         setShortcutHelpOpen((v) => !v);
         return;
       }
 
-      // 两键 Go-To 和弦与 Vim `/` 全局搜索（仅在非输入焦点且无打开模态框时生效）
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && !editable) {
+      // 5. 两键 Go-To 和弦与 Vim `/`（支持中文输入法按「、」和物理键位兜底；精简模式关闭单键和弦）
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
         const hasOpenDialog = Boolean(document.querySelector('[role="dialog"][data-state="open"]'));
         if (hasOpenDialog) {
           if (pendingChordRef.current) clearChord();
           return;
         }
-        if (keymapMode === "vim" && e.key === "/") {
+        const logicalKey = getLogicalShortcutKey(e);
+        if ((keymapConfig.preset === "vim" || keymapMode === "vim") && logicalKey === "/") {
           e.preventDefault();
           clearChord();
           setSearchOpen(true);
           return;
         }
+        if (keymapConfig.preset === "compact") return;
         if (pendingChordRef.current === "g") {
-          const nextRoute = resolveGoToChordRoute(e.key);
+          const nextRoute = resolveGoToChordRoute(logicalKey);
           if (nextRoute) {
             e.preventDefault();
             clearChord();
@@ -960,7 +980,7 @@ export default function App() {
           }
           return;
         }
-        if (e.key.toLowerCase() === "g" && !e.shiftKey) {
+        if (logicalKey === "g" && !e.shiftKey) {
           pendingChordRef.current = "g";
           setPendingChord("g");
           chordTimerRef.current = window.setTimeout(() => {
@@ -982,7 +1002,7 @@ export default function App() {
       window.removeEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
       window.removeEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     };
-  }, [go, route, info?.dataset, setDataset, keymapMode]);
+  }, [go, route, info?.dataset, setDataset, keymapMode, keymapConfig.preset, keyBindings, keymapPlatform, layoutPrefs.sidebarCollapsed, updateLayoutPrefs]);
 
   useEffect(() => {
     return () => {
@@ -1047,7 +1067,11 @@ export default function App() {
                 data-testid="sidebar-collapse-toggle"
                 onClick={() => updateLayoutPrefs({ sidebarCollapsed: !sidebarCollapsed })}
                 aria-label={sidebarCollapsed ? "展开左侧导航胶囊" : "折叠为图标导航胶囊"}
-                title={sidebarCollapsed ? "展开导航栏" : "折叠为紧凑胶囊"}
+                title={
+                  sidebarCollapsed
+                    ? `展开导航栏 (${formatKeyBinding(keyBindings["toggle-sidebar"], keymapPlatform)})`
+                    : `折叠为紧凑胶囊 (${formatKeyBinding(keyBindings["toggle-sidebar"], keymapPlatform)})`
+                }
                 className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
                 {sidebarCollapsed ? (
@@ -1223,7 +1247,12 @@ export default function App() {
                 <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
                 <span className="truncate">搜索或输入「午饭 45 招行卡」…</span>
               </span>
-              <kbd className="ys-kbd shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]">⌘K</kbd>
+              <kbd
+                data-testid="topbar-search-kbd"
+                className="ys-kbd shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]"
+              >
+                {formatKeyBinding(keyBindings["open-search"], keymapPlatform)}
+              </kbd>
             </button>
           </div>
 

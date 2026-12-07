@@ -8,6 +8,7 @@ import {
   Coins,
   Database,
   FileDown,
+  Keyboard,
   Palette,
   RefreshCw,
   Shield,
@@ -49,6 +50,7 @@ import { AnnualReviewPanel } from "@/components/yunshu/AnnualReviewPanel";
 import { RenderGalleryDialog } from "@/components/yunshu/render/RenderGalleryDialog";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
 import { SyncSection } from "@/components/yunshu/settings/SyncSection";
+import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
 import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
 import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
@@ -216,6 +218,7 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
       return [
         { id: "settings-sync-anchor", label: "同步诊断", icon: RefreshCw },
         { id: "settings-appearance-anchor", label: "外观偏好", icon: Palette },
+        { id: "settings-keymap-anchor", label: "布局与快捷键", icon: Keyboard },
         { id: "settings-accounts-anchor", label: "账户管理", icon: Wallet },
         { id: "settings-fx-anchor", label: "汇率快照", icon: Coins },
         { id: "settings-sources", label: "数据来源", icon: Database },
@@ -630,6 +633,11 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
           {/* 常用 · 2：外观 */}
           <div id="settings-appearance-anchor" className="scroll-mt-28 pt-6 max-md:scroll-mt-24">
             <AppearanceSection onAnnounce={setLiveAnnouncement} />
+          </div>
+
+          {/* 常用 · 2.5：宽屏工作区布局与跨平台快捷键录制 */}
+          <div id="settings-keymap-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
+            <KeymapSection onAnnounce={setLiveAnnouncement} />
           </div>
 
           {/* 常用 · 3：账户管理（新增 / 编辑 / 停用 + 消费分析下钻） */}

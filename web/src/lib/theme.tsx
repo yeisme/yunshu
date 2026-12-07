@@ -9,6 +9,12 @@ import {
   useState,
   type ReactNode,
 } from "react";
+import {
+  detectKeymapPlatform,
+  matchesKeyBinding,
+  readKeymapConfig,
+  resolveEffectiveBindings,
+} from "./keymap";
 
 export type ThemeChoice = "light" | "dark" | "system";
 export type AccentPresetId = "blue" | "cyan" | "green" | "amber" | "purple" | "ink" | "pine" | "terracotta";
@@ -496,13 +502,14 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
     setAnnouncement("已恢复默认外观设置");
   }, []);
 
-  // 全局快捷键：⌘⇧L / Ctrl+Shift+L 循环切换 light → dark → system（输入框聚焦时忽略）
+  // 全局快捷键：按平台与自定义键位循环切换 light → dark → system（输入框聚焦时忽略）
   useEffect(() => {
+    const platform = detectKeymapPlatform();
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.repeat) return;
-      if (!(e.metaKey || e.ctrlKey) || !e.shiftKey || e.altKey) return;
-      if (e.key.toLowerCase() !== "l" && e.code !== "KeyL") return;
       if (isEditableTarget(e.target)) return;
+      const binding = resolveEffectiveBindings(readKeymapConfig(), platform)["cycle-theme"];
+      if (!matchesKeyBinding(e, binding, platform)) return;
       e.preventDefault();
       cycleTheme();
     };
