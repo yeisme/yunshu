@@ -3,11 +3,12 @@ import {
   useCallback,
   useContext,
   useEffect,
-  useMemo,
   useRef,
   useState,
   type ComponentType,
+  type Dispatch,
   type ReactNode,
+  type SetStateAction,
 } from "react";
 import { cn } from "@/lib/utils";
 
@@ -15,6 +16,7 @@ import { cn } from "@/lib/utils";
  * macOS 56px 顶栏单行内联二级导航插槽（v2.2）：
  * - 页面组件通过 `useTopbarSubnav(items, activeId, onChange)` 声明当前页面的二级标签；
  * - 顶栏中通过 `<TopbarSubnavSlot />` 就地渲染紧凑苹果风分段控制器，避免双重工具栏占用首屏垂直空间。
+ * - State 与 Setter 拆分为独立 Context，保证 `useTopbarSubnav` 仅依赖稳定 setter，绝不触发重渲染循环。
  */
 
 export interface TopbarSubnavItem {
@@ -26,30 +28,61 @@ export interface TopbarSubnavItem {
   readonly testId?: string;
 }
 
-interface TopbarSubnavState {
+export interface TopbarSubnavState {
   readonly items: readonly TopbarSubnavItem[];
   readonly activeId: string;
   readonly onChange: (id: string) => void;
   readonly ariaLabel: string;
+  readonly fingerprint: string;
 }
 
-interface TopbarSubnavContextValue {
-  readonly state: TopbarSubnavState | null;
-  readonly setState: (next: TopbarSubnavState | null) => void;
-}
+type TopbarSubnavSetter = Dispatch<SetStateAction<TopbarSubnavState | null>>;
 
-const TopbarSubnavContext = createContext<TopbarSubnavContextValue | null>(null);
+export const TopbarSubnavStateContext = createContext<TopbarSubnavState | null>(null);
+export const TopbarSubnavSetterContext = createContext<TopbarSubnavSetter | null>(null);
 
 export function TopbarSubnavProvider({ children }: { children: ReactNode }) {
   const [state, setState] = useState<TopbarSubnavState | null>(null);
-  const value = useMemo<TopbarSubnavContextValue>(() => ({ state, setState }), [state]);
-  return <TopbarSubnavContext.Provider value={value}>{children}</TopbarSubnavContext.Provider>;
+  return (
+    <TopbarSubnavSetterContext.Provider value={setState}>
+      <TopbarSubnavStateContext.Provider value={state}>
+        {children}
+      </TopbarSubnavStateContext.Provider>
+    </TopbarSubnavSetterContext.Provider>
+  );
 }
 
-function itemsFingerprint(items: readonly TopbarSubnavItem[]): string {
+export function itemsFingerprint(items: readonly TopbarSubnavItem[]): string {
   return items
     .map((it) => `${it.id}\u0001${it.label}\u0001${it.badge ?? ""}\u0001${it.disabled ? "1" : "0"}\u0001${it.testId ?? ""}`)
     .join("\u0002");
+}
+
+/** 幂等比对下一帧顶栏导航状态：内容未变时原样返回 prev，避免触发多余提交。 */
+export function reconcileTopbarSubnavState(
+  prev: TopbarSubnavState | null,
+  next: Omit<TopbarSubnavState, "fingerprint"> | null,
+): TopbarSubnavState | null {
+  if (!next || next.items.length === 0) {
+    return prev === null ? prev : null;
+  }
+  const fingerprint = itemsFingerprint(next.items);
+  if (
+    prev &&
+    prev.fingerprint === fingerprint &&
+    prev.activeId === next.activeId &&
+    prev.ariaLabel === next.ariaLabel &&
+    prev.onChange === next.onChange
+  ) {
+    return prev;
+  }
+  return {
+    items: next.items,
+    activeId: next.activeId,
+    onChange: next.onChange,
+    ariaLabel: next.ariaLabel,
+    fingerprint,
+  };
 }
 
 /**
@@ -62,7 +95,7 @@ export function useTopbarSubnav(
   onChange: (id: string) => void,
   ariaLabel = "页面二级视图切换",
 ): void {
-  const ctx = useContext(TopbarSubnavContext);
+  const setState = useContext(TopbarSubnavSetterContext);
   const onChangeRef = useRef(onChange);
   onChangeRef.current = onChange;
 
@@ -75,31 +108,32 @@ export function useTopbarSubnav(
   }, []);
 
   useEffect(() => {
-    if (!ctx) return;
+    if (!setState) return;
     if (itemsRef.current.length === 0) {
-      ctx.setState(null);
+      setState((prev) => reconcileTopbarSubnavState(prev, null));
       return;
     }
-    ctx.setState({
-      items: itemsRef.current,
-      activeId,
-      onChange: stableOnChange,
-      ariaLabel,
-    });
-  }, [ctx, fingerprint, activeId, stableOnChange, ariaLabel]);
+    setState((prev) =>
+      reconcileTopbarSubnavState(prev, {
+        items: itemsRef.current,
+        activeId,
+        onChange: stableOnChange,
+        ariaLabel,
+      }),
+    );
+  }, [setState, fingerprint, activeId, stableOnChange, ariaLabel]);
 
   useEffect(() => {
-    if (!ctx) return;
+    if (!setState) return;
     return () => {
-      ctx.setState(null);
+      setState((prev) => reconcileTopbarSubnavState(prev, null));
     };
-  }, [ctx]);
+  }, [setState]);
 }
 
 /** 渲染在 56px 顶栏内部的单行分段导航胶囊；无注册项时返回 null。 */
 export function TopbarSubnavSlot({ className }: { className?: string }) {
-  const ctx = useContext(TopbarSubnavContext);
-  const state = ctx?.state ?? null;
+  const state = useContext(TopbarSubnavStateContext);
 
   if (!state || state.items.length === 0) return null;
 

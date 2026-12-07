@@ -31,6 +31,7 @@ import {
   PlannerEnvelope,
   type CoordinateGoalInput,
   type CoordinateResult,
+  type EnvelopeCoordinateResult,
   type Goal,
   type GoalSnapshot,
   type Profile,
@@ -166,6 +167,39 @@ function useSimulate(goalId: string, pace: number) {
   return res;
 }
 
+export type CoordinateSummaryViewState =
+  | { status: "ready"; data: CoordinateResult }
+  | { status: "empty"; reason: string }
+  | { status: "error"; error: string };
+
+const DEFAULT_COORDINATE_EMPTY_REASON =
+  "当前暂缺足够的月度收支基线或可分配结余，向右拖动月结余试算滑杆或补充收支基线后即可查看贷款月供与多目标冲突推演。";
+
+/** 将 PlannerEnvelope.coordinate 响应映射为可稳定渲染的三态视图，杜绝 state:"empty" 卡在无限骨架屏。 */
+export function resolveCoordinateEnvelopeState(
+  env: EnvelopeCoordinateResult | null | undefined,
+): CoordinateSummaryViewState {
+  if (!env) {
+    return { status: "empty", reason: DEFAULT_COORDINATE_EMPTY_REASON };
+  }
+  if (env.error) {
+    return {
+      status: "error",
+      error: formatUserError(env.error.message, "多目标统筹试算").inlineText,
+    };
+  }
+  if (env.state === "empty" || !env.data || env.data.state === "empty") {
+    const reasons = env.data?.feasibility?.reasons?.filter((r) => r.trim().length > 0) ?? [];
+    const warnings = (env.warnings ?? []).filter((w) => /[\u4e00-\u9fff]/.test(w));
+    const reason =
+      reasons.join("；") ||
+      warnings.join("；") ||
+      DEFAULT_COORDINATE_EMPTY_REASON;
+    return { status: "empty", reason };
+  }
+  return { status: "ready", data: env.data };
+}
+
 /**
  * 多目标共享资金池统筹面板（接入 PlannerEnvelope.coordinate，只读试算）：
  * 支持优先级上移/下移、启用开关、可支配结余试算，实时展示买房/买车月供联动、DTI、应急金与目标冲突延迟。
@@ -188,8 +222,9 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
     Object.fromEntries(goals.map((g) => [g.goal_id, true])),
   );
   const [surplusDeltaYuan, setSurplusDeltaYuan] = useState(0);
-  const [result, setResult] = useState<CoordinateResult | null>(null);
-  const [coordErr, setCoordErr] = useState<string | null>(null);
+  const [coordState, setCoordState] = useState<
+    { status: "loading" } | CoordinateSummaryViewState
+  >({ status: "loading" });
 
   useEffect(() => {
     setOrder(initialOrder);
@@ -228,18 +263,14 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       }).then(
         (env) => {
           if (!alive) return;
-          if (env.error || !env.data) {
-            setCoordErr(formatUserError(env.error?.message, "多目标统筹试算").inlineText);
-            setResult(null);
-          } else {
-            setCoordErr(null);
-            setResult(env.data);
-          }
+          setCoordState(resolveCoordinateEnvelopeState(env));
         },
         (e: unknown) => {
           if (!alive) return;
-          setCoordErr(formatUserError(e, "多目标统筹试算").inlineText);
-          setResult(null);
+          setCoordState({
+            status: "error",
+            error: formatUserError(e, "多目标统筹试算").inlineText,
+          });
         },
       );
     }, 80);
@@ -249,6 +280,10 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       clearTimeout(timer);
     };
   }, [order, enabled, effectiveIncomeMinor, goalById, profile.expense_minor, profile.debt_service_minor]);
+
+  const result = coordState.status === "ready" ? coordState.data : null;
+  const coordErr = coordState.status === "error" ? coordState.error : null;
+  const coordEmptyReason = coordState.status === "empty" ? coordState.reason : null;
 
   const move = (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
@@ -435,6 +470,22 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
             <p className="text-xs text-negative" role="alert">
               {coordErr}
             </p>
+          ) : coordEmptyReason ? (
+            <div
+              role="status"
+              data-testid="coordinate-empty-state"
+              className="flex flex-col gap-2.5"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <SlidersHorizontal className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <span>暂缺多目标统筹基线</span>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">{coordEmptyReason}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+                <span className="num">已勾选 {order.filter((id) => enabled[id] !== false).length} / {order.length} 项目标</span>
+                <span className="num">当前试算池余 {money(poolAfterLoans, "CNY", { whole: true })}/月</span>
+              </div>
+            </div>
           ) : !result ? (
             <Skeleton className="h-36 bg-background/70" />
           ) : (
@@ -1037,7 +1088,7 @@ function GoalFloatingStage({
               aria-hidden="true"
               className={cn(
                 "block h-2 rounded-full transition-all",
-                idx === safeIdx ? "w-6 bg-primary" : "w-2 bg-muted-foreground/35 hover:bg-muted-foreground/60",
+                idx === safeIdx ? "w-6 bg-primary" : "w-2 bg-foreground/35 hover:bg-foreground/60",
               )}
             />
           </button>
@@ -1277,11 +1328,18 @@ export default function GoalsPage() {
 
   // 真实模式下 Planner.goals() 已直接返回 SQLite 中的全量目标与进度计算结果；
   // 演示模式继续保留本地会话态编辑覆盖，保证预览交互完整。
-  const activePlannerGoals = effectiveGoals
-    .filter((g) => !isGoalArchivedStatus(g.status || "active"))
-    .sort((a, b) => a.priority_rank - b.priority_rank);
+  const activePlannerGoals = useMemo(
+    () =>
+      effectiveGoals
+        .filter((g) => !isGoalArchivedStatus(g.status || "active"))
+        .sort((a, b) => a.priority_rank - b.priority_rank),
+    [effectiveGoals],
+  );
 
-  const archivedPersistedGoals = allSnapshots.filter((g) => isGoalArchivedStatus(g.status));
+  const archivedPersistedGoals = useMemo(
+    () => allSnapshots.filter((g) => isGoalArchivedStatus(g.status)),
+    [allSnapshots],
+  );
 
   const handleRefreshAll = () => {
     invalidateQueryCache();
@@ -1344,31 +1402,18 @@ export default function GoalsPage() {
           })}
         </div>
 
-        {activeTab === "planner" && s && (
+        {activeTab === "planner" && s && isReal && !isRealEmpty && (
           <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
-            {isReal && !isRealEmpty && (
-              <Button
-                type="button"
-                size="sm"
-                variant="ghost"
-                className="h-8 text-xs text-muted-foreground hover:text-foreground max-md:h-9"
-                onClick={() => setBaselineDialogOpen(true)}
-                data-testid="goals-toolbar-baseline-btn"
-              >
-                <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
-              </Button>
-            )}
             <Button
               type="button"
               size="sm"
-              variant="outline"
-              className="h-8 text-xs max-md:h-9"
-              onClick={openCreate}
-              data-testid="goals-create-btn"
+              variant="ghost"
+              className="h-8 text-xs text-muted-foreground hover:text-foreground max-md:h-9"
+              onClick={() => setBaselineDialogOpen(true)}
+              data-testid="goals-toolbar-baseline-btn"
             >
-              <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              新建目标
+              <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
             </Button>
           </div>
         )}

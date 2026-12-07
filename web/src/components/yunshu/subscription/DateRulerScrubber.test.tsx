@@ -56,5 +56,7 @@ test("ruler exposes ticket index, native amount and business countdown; reuses a
   expect(html.includes('aria-valuenow="1"')).toBe(true);
   expect(html.includes('aria-valuetext="12月10日 周四 · Claude · USD 124.99 · 6 天后"')).toBe(true);
   expect(html.includes('data-mobile-scroll="subs-date-ruler"')).toBe(true);
+  expect(html.includes('data-surface="paper"')).toBe(true);
+  expect(html.includes('data-surface="sky"')).toBe(false);
   expect((html.match(/class="ys-ruler-tick"/g) ?? []).length).toBe(41);
 });

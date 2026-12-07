@@ -355,6 +355,16 @@ describe("evidence-service", () => {
 
     const data = await readEntityEvidenceDataURL(demoPromoted.link_id, true, "demo");
     expect(data.data_url.startsWith("data:image/png;base64,")).toBe(true);
+
+    // Demo seeded receipt ("双十一订单截图") must be a real miniature receipt PNG (>= 160x120), never a 4x4 blank square
+    const seededReceipt = await readEntityEvidenceDataURL("att_demo_001", true, "demo");
+    expect(seededReceipt.data_url.startsWith("data:image/png;base64,")).toBe(true);
+    const pngBytes = Buffer.from(seededReceipt.data_url.slice("data:image/png;base64,".length), "base64");
+    expect(pngBytes.readUInt32BE(0)).toBe(0x89504e47);
+    const pngWidth = pngBytes.readUInt32BE(16);
+    const pngHeight = pngBytes.readUInt32BE(20);
+    expect(pngWidth >= 160).toBe(true);
+    expect(pngHeight >= 120).toBe(true);
   });
 
   test("EvidencePasteDropzone & EvidenceGallery render dual-mode remote controls and safe external link actions", () => {
@@ -367,6 +377,8 @@ describe("evidence-service", () => {
     );
     expect(localHtml.includes("本地文件")).toBe(true);
     expect(localHtml.includes("远程链接")).toBe(true);
+    expect(localHtml.includes("支持 ⌘V 截图粘贴与远程链接")).toBe(true);
+    expect(localHtml.includes("演示内存预览 · 支持 ⌘V 粘贴")).toBe(false);
     expect(localHtml.includes("evidence-paste-dropzone-mode-local")).toBe(true);
     expect(localHtml.includes("evidence-paste-dropzone-mode-remote")).toBe(true);
 
@@ -428,5 +440,43 @@ describe("evidence-service", () => {
     // Unsafe javascript: URL must NOT render an anchor link
     expect(galleryHtml.includes("evidence-remote-open-att_xss_1")).toBe(false);
     expect(galleryHtml.includes("javascript:")).toBe(false);
+
+    // Local image attachment with missing blob renders refined receipt/image fallback instead of blank box
+    const missingThumbReceipt: HybridAttachmentItem = {
+      link_id: "att_missing_receipt",
+      blob_id: "",
+      entity_type: "entry",
+      entity_id: "led_1",
+      role: "receipt",
+      caption: "双十一订单截图",
+      sort_order: 0,
+      created_at: "2026-12-07T10:00:00+08:00",
+      storage_mode: "local",
+      sha256: "",
+      mime_type: "image/png",
+      ext: "png",
+      byte_size: 0,
+      width: null,
+      height: null,
+      orig_filename: "order.png",
+      exif_stripped: true,
+      has_thumb: false,
+    };
+    const missingThumbOther: HybridAttachmentItem = {
+      ...missingThumbReceipt,
+      link_id: "att_missing_photo",
+      role: "other",
+      caption: "补充附图",
+    };
+    const fallbackHtml = renderToStaticMarkup(
+      createElement(EvidenceGallery, {
+        items: [missingThumbReceipt, missingThumbOther],
+        dataset: "demo",
+      }),
+    );
+    expect(fallbackHtml.includes('data-testid="evidence-thumb-fallback-att_missing_receipt"')).toBe(true);
+    expect(fallbackHtml.includes("票据凭证")).toBe(true);
+    expect(fallbackHtml.includes('data-testid="evidence-thumb-fallback-att_missing_photo"')).toBe(true);
+    expect(fallbackHtml.includes("图片凭证")).toBe(true);
   });
 });

@@ -35,8 +35,8 @@ export interface AllocationCompareItem {
 }
 
 const CLASSES: { key: keyof NetWorthPoint; label: string; note: string; icon: LucideIcon }[] = [
-  { key: "cash_minor", label: "现金类", note: "活期、货币基金", icon: Wallet },
-  { key: "fixed_minor", label: "固收", note: "定期、短债", icon: Landmark },
+  { key: "cash_minor", label: "现金类", note: "活期 · 货基", icon: Wallet },
+  { key: "fixed_minor", label: "固收", note: "定期 · 短债", icon: Landmark },
   { key: "equity_minor", label: "权益", note: "指数基金", icon: TrendingUp },
   { key: "locked_minor", label: "锁定", note: "公积金", icon: Lock },
   { key: "self_use_minor", label: "自用", note: "按摊销余额", icon: Home },
@@ -384,7 +384,7 @@ export function AllocationCompare({
                   className={cn(
                     "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                     highlightedClass === v.key && "bg-muted/60 ring-1 ring-primary/40",
-                    compact ? "grid-cols-[5.5rem_1fr_auto]" : "grid-cols-[6.75rem_1fr_auto]",
+                    compact ? "grid-cols-[6rem_1fr_auto]" : "grid-cols-[7.25rem_1fr_auto]",
                     "max-md:grid-cols-[minmax(0,1fr)_auto] max-md:gap-y-2",
                   )}
                 >
@@ -436,7 +436,7 @@ export function AllocationCompare({
       <div
         className={cn(
           "grid items-center gap-2.5 px-1.5 text-[11px] text-muted-foreground",
-          compact ? "grid-cols-[5.5rem_1fr_auto]" : "grid-cols-[6.75rem_1fr_auto]",
+          compact ? "grid-cols-[6rem_1fr_auto]" : "grid-cols-[7.25rem_1fr_auto]",
           "max-md:grid-cols-1 max-md:[&>span]:hidden",
         )}
         aria-hidden="true"

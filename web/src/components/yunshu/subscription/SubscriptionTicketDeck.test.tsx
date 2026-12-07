@@ -110,7 +110,17 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
       />
     </ThemeProvider>,
   );
-  for (const text of ["subs-ticket-empty", "subs-ambient-glow", "本月已扣", "subs-month-split", "¥1.00", "另有 2 项周期未知"])
+  for (const text of [
+    "subs-ticket-empty",
+    "subs-ambient-glow",
+    "本月已扣",
+    "subs-month-split",
+    "subs-month-settled-pill",
+    "subs-month-track-CNY",
+    "¥1.00",
+    "¥0.00",
+    "另有 2 项周期未知",
+  ])
     expect(html.includes(text)).toBe(true);
   expect(html.includes("ys-ambient-sky")).toBe(false);
   expect(html.includes('role="slider"')).toBe(false);
@@ -124,7 +134,16 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
         month={{
           month: "2026-12",
           pending_count: 0,
-          byCurrency: [],
+          byCurrency: [
+            {
+              currency: "CNY",
+              paid_minor: 5000,
+              paid_count: 2,
+              forecast_minor: 3000,
+              forecast_count: 1,
+              variable_count: 0,
+            },
+          ],
         }}
         coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
         coverageStatus="ready"
@@ -133,5 +152,9 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
     </ThemeProvider>,
   );
   expect(nonEmptyHero.includes('data-testid="subs-deck-counter"')).toBe(true);
+  expect(nonEmptyHero.includes('data-testid="subs-deck-dots"')).toBe(true);
+  expect(nonEmptyHero.includes("bg-foreground/35")).toBe(true);
+  expect(nonEmptyHero.includes('data-surface="paper"')).toBe(true);
+  expect(nonEmptyHero.includes("ys-hatch-future")).toBe(true);
   expect(nonEmptyHero.includes("1 / 9")).toBe(true);
 });

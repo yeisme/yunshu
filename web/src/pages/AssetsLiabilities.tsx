@@ -586,11 +586,36 @@ export default function AssetsLiabilitiesPage() {
                   ) : undefined
                 }
                 conclusion={
-                  s.net_worth_series.length >= 2
-                    ? `区间变化：结余 ${money(ch.savings_minor, "CNY", { whole: true, sign: true })} · 市值 ${money(ch.market_minor, "CNY", { whole: true, sign: true })}`
-                    : "首期快照基准"
+                  s.net_worth_series.length >= 2 ? (
+                    <span className="leading-snug">
+                      区间变化：
+                      <span className="inline-block whitespace-nowrap">
+                        结余{" "}
+                        <span className="num whitespace-nowrap">
+                          {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
+                        </span>
+                      </span>
+                      {" · "}
+                      <span className="inline-block whitespace-nowrap">
+                        市值{" "}
+                        <span className="num whitespace-nowrap">
+                          {money(ch.market_minor, "CNY", { whole: true, sign: true })}
+                        </span>
+                      </span>
+                    </span>
+                  ) : (
+                    "首期快照基准"
+                  )
                 }
-                footnote={`折旧 ${money(-ch.depreciation_minor, "CNY", { whole: true })} · 资产 − 负债，自用资产计入净值`}
+                footnote={
+                  <>
+                    折旧{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(-ch.depreciation_minor, "CNY", { whole: true })}
+                    </span>{" "}
+                    · 资产 − 负债，自用资产计入净值
+                  </>
+                }
               />
               <KpiCell
                 className="border-b xl:border-r xl:border-b-0"
@@ -604,7 +629,14 @@ export default function AssetsLiabilitiesPage() {
                     </Badge>
                   ) : undefined
                 }
-                conclusion={`其中可随时动用 ${money(now.liquid_minor, "CNY", { whole: true })}`}
+                conclusion={
+                  <span>
+                    其中可随时动用{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(now.liquid_minor, "CNY", { whole: true })}
+                    </span>
+                  </span>
+                }
                 footnote={
                   staleAssets.length > 0
                     ? `${staleAssets.map((x) => `${x.name}过期 ${x.stale_days} 天`).join("、")}，按最后一次估值算`
@@ -618,7 +650,18 @@ export default function AssetsLiabilitiesPage() {
                 value={money(now.liabilities_minor, "CNY", { whole: true })}
                 badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
                 conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
-                footnote={`短期负债 ${money(now.short_term_minor, "CNY", { whole: true })} · 月供 ${money(now.debt_service_minor)}`}
+                footnote={
+                  <>
+                    短期负债{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(now.short_term_minor, "CNY", { whole: true })}
+                    </span>{" "}
+                    · 月供{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(now.debt_service_minor)}
+                    </span>
+                  </>
+                }
               />
               <KpiCell
                 label="四项健康指标"

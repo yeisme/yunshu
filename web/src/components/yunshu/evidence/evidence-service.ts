@@ -444,9 +444,9 @@ export interface QueuedEvidenceFile {
 
 // ---- Demo-mode in-memory preview store (isolated from real SQLite) ----
 
-// 1x1 valid PNG pixel placeholder for browser demo preview
+// Crisp 240×180 miniature Taobao order receipt PNG for demo preview (replaces 4×4 blank pixel)
 const DEMO_SAMPLE_PNG_BASE64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAAQAAAAECAYAAACp8Z5+AAAADklEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==";
+  "iVBORw0KGgoAAAANSUhEUgAAAPAAAAC0CAYAAACqnKHoAAAFAElEQVR42u3cv2oUXRzH4VyDVyAWlt6EnYVJ7T2INgGxsLax00LBTmwEe3sLKwsLOzGIRQKyRiUqaLKygrC77vzbf+f8znm+8Gk0vsq+eZjJ7szsfP70cSwpZjteBAlgSQBLAlgCWBLAkgCWBLAEsCSA/+vD+7dS9gHcAPZo97yUfTmB3kmN1zeESsBcFWBwVSLkKgDDK4iDAnbaLKfTwQH7Hy1HYYAlgCMBPh0dteabRwBnhrcLLcyqHXG2gJfFOxTx2cnXogII4KwBL/t1NeAtEfFof2+rARwEcKl4S0C8bbTrxlw94CGnxqucRsML7yYQA7wERqfRZeM9+3ESBjHAWwSsvAFP4M636OtOv4xWCmCAlQjwqni7EAMMsJYAvAjvIsQAAyyn0ABHBPzz1YukgbsewN7EqhBwarwQ938nOtW70D5GWtOFHOv+eoB9FuxCjgKuhYYXZpdSBgYsuZnB7YQSwG7oF8CFApYABlgCGGAJYAlggCWAAZYABlgqFvD45FgqPoAlgAGWAAZYAhhgAVwx4HO3L/vmEMDRAE/gzuebRAAHALwIbx/EV/auVVXEb/KrD29kHcCJANeGNyLi3PGuihjgDrxtiAEGGGCn0PA6hQY4FWDJm1jehZYA9jmwAAZYAhhgCWCAJYAlgGMBNqtgAJsBDLAZwACbAQywAQywGcAAmwEMsBnA3ft1eNCaGcAZAu6CC7IBnCngoXiHIL5w8ZKmMoDDAAYWYoA3DLgJ57en92YaihjU+IgjvCYA98DbhtgRGN6Urw3APfE2IXYaDW/K1wjgDQO2mHMEBtgg9jMwwGYAJ3kT6/6jJyEygH2MFBQvxAC7kMMR2AAu81JKM4DdzGAGsNsJDWA39JsBDLAZwAAbwACbAQywGcAAmwFsBnB9gA+Pf7dmBnCGgLvggmwAZwp4KN4hiD0qxwAOCtjzrgzgDQNuBPrs8WwDEXto3dgjdjxSJxHgebwtiB2B4fVQu5wAN+FtQOw0Gl6PlS0YsEHsCAyw+RkYYIDNu9DexOoN2MPrDOCgHyN5AqUBHPxCDngN4OCXUpoB7GYGM4DdTmgAu6HfDGCAzQAG2AAG2AxggM0ABtgMYDOAK/wc+PuoNTOAc7wSqwMuyAZwrtdCD8Q7BHGtD7fzpEqAwwOuHS/EAG/+fuAmoM8fzDYQMbjlIM75NQK4D94WxI7A8HqoXU6Am/A2IHYaDa/HyhYM2MYQOwIDbH4GBhhg8y60N7H6As71yZQefgewj5E6AEfFCzHALuRwBDaAy7iU0gxgNzOYAex2QgPYDf1mAANsBjDABjDAZgADbAYwwGYAd+zN65cz+T2/F+X3ADZzBAbYDGCAzQAG2AAG2AxggG3bO9o9HzqAVwR8687dpFmdcFeFDHAGeCEGGOAlAeeCF2J4l0HsCOwIDLEjsJ+B4QUYYO9Cm3ehAQbYfA4MsBnAAJsBDLAZwGYAAzy36zf3/7bo1xb9+qI/3/bf7vq1pr+r7c+3/Zv7/Nva/rur/F19/762rwUYYIABBhhggAEGGGCAAa4J8LYRAwxwKrwH7wAGGGBHX4ABBhjgtQL2ebCVjLdowC7oMD//BgcMscEbHLDTaSvttHmCtyrA04hhtohoU+NNDni6yQsw/8JIOfYP7HSp3GQDeBqyFKXUXrIDDLSALQiwJIAlgCUBLAlgSQBLAEsCWBLAEsCSsu8Ph8MMPjsHn3oAAAAASUVORK5CYII=";
 const DEMO_SAMPLE_PDF_BASE64 =
   "JVBERi0xLjQKMSAwIG9iago8PAovVHlwZSAvQ2F0YWxvZwo+PgplbmRvY2oKdHJhaWxlcgo8PAovUm9vdCAxIDAgUgo+Pg==";
 
@@ -773,20 +773,24 @@ export async function readEntityEvidenceDataURL(
   }
   ensureDemoSeeded();
   const entry = demoStore.blobs.get(linkID);
-  if (!entry || entry.item.removed_at) {
+  if (entry && !entry.item.removed_at) {
+    return {
+      link_id: entry.item.link_id,
+      blob_id: entry.item.blob_id,
+      mime_type: entry.item.mime_type,
+      orig_filename: entry.item.orig_filename,
+      sha256: entry.item.sha256,
+      byte_size: entry.item.byte_size,
+      exif_stripped: entry.item.exif_stripped,
+      is_thumb: thumb && entry.item.has_thumb,
+      data_url: entry.dataUrl,
+    };
+  }
+  try {
+    return await Attachments.readDataURL(linkID, thumb);
+  } catch {
     throw new Error("YUNSHU_NOT_FOUND: 未找到该演示附件");
   }
-  return {
-    link_id: entry.item.link_id,
-    blob_id: entry.item.blob_id,
-    mime_type: entry.item.mime_type,
-    orig_filename: entry.item.orig_filename,
-    sha256: entry.item.sha256,
-    byte_size: entry.item.byte_size,
-    exif_stripped: entry.item.exif_stripped,
-    is_thumb: thumb && entry.item.has_thumb,
-    data_url: entry.dataUrl,
-  };
 }
 
 export async function removeEntityEvidence(

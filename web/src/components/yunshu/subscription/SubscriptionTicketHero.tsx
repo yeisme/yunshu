@@ -1,11 +1,11 @@
 import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { CSSProperties } from "react";
-import { AnimatedAmount, TicketSplitBar } from "@/components/yunshu/motion";
+import { AnimatedAmount } from "@/components/yunshu/motion";
 import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
 import { currencyExponent } from "@/lib/fx";
 import { relDays } from "@/lib/format";
 import { usePrivacy } from "@/lib/privacy";
+import { cn } from "@/lib/utils";
 import { AccountCoverageStrip } from "./AccountCoverageStrip";
 import { DateRulerScrubber } from "./DateRulerScrubber";
 import { SubscriptionTicketDeck, ticketAmount } from "./SubscriptionTicketDeck";
@@ -61,6 +61,9 @@ export function SubscriptionTicketHero({
   const commit = (i: number) => setKey(tickets[i]?.key ?? null);
   const control = { tickets, channel, selected, onCommit: commit };
   const variable = month.byCurrency.reduce((sum, row) => sum + row.variable_count, 0);
+  const allMonthSettled =
+    month.byCurrency.length > 0 &&
+    month.byCurrency.every((row) => row.forecast_minor === 0 && row.forecast_count === 0);
 
   return (
     <section
@@ -130,6 +133,41 @@ export function SubscriptionTicketHero({
             </div>
           </div>
           <SubscriptionTicketDeck {...control} onOpen={onOpen} />
+          {tickets.length > 1 && tickets.length <= 12 && (
+            <div
+              className="flex items-center justify-center gap-0.5"
+              role="tablist"
+              aria-label="切换订阅票根"
+              data-testid="subs-deck-dots"
+            >
+              {tickets.map((t, idx) => {
+                const active = idx === selected;
+                return (
+                  <button
+                    key={t.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={`切换到第 ${idx + 1} 张：${t.merchant_name}`}
+                    onClick={() => {
+                      channel.stop();
+                      channel.index(idx, true);
+                      commit(idx);
+                    }}
+                    className="inline-flex min-h-6 min-w-6 cursor-pointer items-center justify-center rounded-full px-1 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-10 max-md:min-w-8"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className={cn(
+                        "block h-1.5 rounded-full transition-all",
+                        active ? "w-5 bg-primary" : "w-1.5 bg-foreground/35 hover:bg-foreground/60",
+                      )}
+                    />
+                  </button>
+                );
+              })}
+            </div>
+          )}
           <DateRulerScrubber {...control} asOf={asOf} />
         </>
       ) : (
@@ -140,61 +178,70 @@ export function SubscriptionTicketHero({
           未来 30 天没有预计扣费
         </div>
       )}
-      <div className="ys-ticket grid gap-2.5 p-4 sm:p-5" data-testid="subs-month-split">
-        <p className="text-xs font-semibold text-muted-foreground">{Number(month.month.slice(5))}月 · 月结</p>
-        {month.byCurrency.length === 0 && <p className="text-sm">本月暂无已扣或预计扣费</p>}
+      <div className="ys-ticket grid gap-3 p-4 sm:p-5" data-testid="subs-month-split">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <p className="text-xs font-semibold text-muted-foreground">{Number(month.month.slice(5))}月 · 月结</p>
+          {allMonthSettled && (
+            <span
+              data-testid="subs-month-settled-pill"
+              className="inline-flex items-center rounded-full border border-positive/25 bg-positive-bg px-2 py-0.5 text-[11px] font-medium text-positive"
+            >
+              本月待扣已结清
+            </span>
+          )}
+        </div>
+        {month.byCurrency.length === 0 && <p className="text-sm text-muted-foreground">本月暂无已扣或预计扣费</p>}
         {month.byCurrency.slice(0, 2).map((row) => {
           const standard = (currencyExponent(row.currency) ?? 2) === 2;
+          const totalMinor = Math.max(0, row.paid_minor) + Math.max(0, row.forecast_minor);
+          const paidPct = totalMinor > 0 ? Math.min(100, Math.max(0, (row.paid_minor / totalMinor) * 100)) : 0;
+          const hasPendingForecast = row.forecast_minor > 0 || row.forecast_count > 0;
           return (
-            <div className="grid min-w-0 gap-1" key={row.currency}>
-              <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
-                <span>本月已扣</span>
-                {standard ? (
-                  <AnimatedAmount
-                    minor={row.paid_minor}
-                    currency={row.currency}
-                    split="ticket"
-                    className="font-semibold"
-                  />
-                ) : (
-                  <strong className="num text-xl">
-                    {ticketAmount({ amount_minor: row.paid_minor, currency: row.currency }, masked)}
-                  </strong>
-                )}
-                <span>{row.paid_count} 笔</span>
+            <div className="grid min-w-0 gap-2" key={row.currency}>
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
+                <div className="flex flex-wrap items-baseline gap-x-2 text-xs">
+                  <span className="text-muted-foreground">本月已扣</span>
+                  {standard ? (
+                    <AnimatedAmount
+                      minor={row.paid_minor}
+                      currency={row.currency}
+                      split="ticket"
+                      className="font-semibold text-foreground"
+                    />
+                  ) : (
+                    <strong className="num text-xl text-foreground">
+                      {ticketAmount({ amount_minor: row.paid_minor, currency: row.currency }, masked)}
+                    </strong>
+                  )}
+                  <span className="num text-muted-foreground">{row.paid_count} 笔</span>
+                </div>
+                <p className="num text-xs text-muted-foreground">
+                  预计待扣{" "}
+                  <span className={cn("font-medium whitespace-nowrap", hasPendingForecast ? "text-foreground" : "text-muted-foreground")}>
+                    {ticketAmount({ amount_minor: row.forecast_minor, currency: row.currency }, masked)}
+                  </span>{" "}
+                  · {row.forecast_count} 笔 · {hasPendingForecast ? "不计入已发生" : "已全部结清"}
+                </p>
               </div>
-              <p className="text-xs">
-                预计待扣 {ticketAmount({ amount_minor: row.forecast_minor, currency: row.currency }, masked)} ·{" "}
-                {row.forecast_count} 笔 · 不计入已发生
-              </p>
-              {standard ? (
-                <div className="[&_.ys-split-wrap+div]:hidden">
-                  <TicketSplitBar
-                    role="group"
-                    size="sm"
-                    doneMinor={row.paid_minor}
-                    restMinor={row.forecast_minor}
-                    currency={row.currency}
-                    labels={{ done: "已扣", rest: "预计待扣" }}
-                    ariaLabel={row.currency + " 已扣与预计待扣"}
+              <div
+                role="group"
+                aria-label={`${row.currency} 已扣与预计待扣`}
+                data-testid={`subs-month-track-${row.currency}`}
+                className="flex h-2 w-full overflow-hidden rounded-full bg-muted ring-1 ring-border-hairline"
+              >
+                {paidPct > 0 && (
+                  <div
+                    className={cn(
+                      "h-full transition-[width] duration-200",
+                      hasPendingForecast ? "bg-primary" : "bg-positive",
+                    )}
+                    style={{ width: `${paidPct}%` }}
                   />
-                </div>
-              ) : (
-                <div
-                  className="ys-split"
-                  role="group"
-                  aria-label={row.currency + " 已扣与预计待扣"}
-                  data-size="sm"
-                  style={
-                    {
-                      "--split-at": (100 * row.paid_minor) / (row.paid_minor + row.forecast_minor || 1) + "%",
-                    } as CSSProperties
-                  }
-                >
-                  <div className="ys-split-done" />
-                  <div className="ys-split-rest ys-hatch-future" />
-                </div>
-              )}
+                )}
+                {hasPendingForecast && paidPct < 100 && (
+                  <div className="ys-hatch-future h-full flex-1 border-l border-border/70" />
+                )}
+              </div>
             </div>
           );
         })}

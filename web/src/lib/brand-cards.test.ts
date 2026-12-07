@@ -158,6 +158,66 @@ describe("Brand-Colored Full-Card OKLCH Palette", () => {
     expect(recipe.watermark.style.pointerEvents).toBe("none");
   });
 
+  test("audited Chinese & global retail/payment/transit merchants accurately match brand hues with WCAG AA >= 4.5:1 contrast", () => {
+    const audited: ReadonlyArray<{
+      merchant: string;
+      expectedKey: string;
+      hueRange: readonly [number, number];
+      lightCard?: boolean;
+    }> = [
+      { merchant: "淘宝", expectedKey: "taobao", hueRange: [30, 45] },
+      { merchant: "淘宝网", expectedKey: "taobao", hueRange: [30, 45] },
+      { merchant: "天猫", expectedKey: "tmall", hueRange: [18, 30] },
+      { merchant: "天猫超市", expectedKey: "tmall", hueRange: [18, 30] },
+      { merchant: "京东", expectedKey: "jd", hueRange: [22, 35] },
+      { merchant: "美团", expectedKey: "meituan", hueRange: [72, 95] },
+      { merchant: "拼多多", expectedKey: "pinduoduo", hueRange: [20, 35] },
+      { merchant: "星巴克", expectedKey: "starbucks", hueRange: [152, 172] },
+      { merchant: "盒马", expectedKey: "hema", hueRange: [245, 265] },
+      { merchant: "支付宝", expectedKey: "alipay", hueRange: [248, 268] },
+      { merchant: "微信", expectedKey: "wechat", hueRange: [142, 162] },
+      { merchant: "微信支付", expectedKey: "wechat", hueRange: [142, 162] },
+      { merchant: "顺丰", expectedKey: "sf-express", hueRange: [240, 275] },
+      { merchant: "滴滴", expectedKey: "didi", hueRange: [40, 56] },
+      { merchant: "阿里云", expectedKey: "alibabacloud", hueRange: [38, 52] },
+      { merchant: "网易云音乐", expectedKey: "neteasecloudmusic", hueRange: [18, 32] },
+      { merchant: "中国移动", expectedKey: "china-mobile", hueRange: [225, 250] },
+      { merchant: "Apple", expectedKey: "icloud", hueRange: [230, 255], lightCard: true },
+      { merchant: "Netflix", expectedKey: "netflix", hueRange: [18, 32] },
+      { merchant: "自如", expectedKey: "ziroom", hueRange: [38, 54] },
+    ];
+
+    for (const item of audited) {
+      const theme = resolveBrandCardTheme(item.merchant);
+      expect(theme.brandKey).toBe(item.expectedKey);
+      expect(theme.isLightCard).toBe(Boolean(item.lightCard));
+      expect(theme.brandHue >= item.hueRange[0] && theme.brandHue <= item.hueRange[1]).toBe(true);
+      assertPureOklchTheme(item.merchant);
+      // 淘宝绝不能落回绿色色相区间
+      if (item.expectedKey === "taobao") {
+        expect(theme.brandHue < 100).toBe(true);
+      }
+      // 顺丰速运保持低彩度黑曜石质感
+      if (item.expectedKey === "sf-express") {
+        const parsed = parseOklch(theme.surfaceColor);
+        expect(parsed !== null && parsed.c < 0.025).toBe(true);
+      }
+    }
+
+    // 微信读书仍准确命中独立蓝色卡片，不被微信绿抢占
+    expect(resolveBrandCardTheme("微信读书").brandKey).toBe("weread");
+    // 品牌库其他商户自动继承真实品牌色相（如小红书红、山姆蓝、抖音黑曜石）
+    const xhs = resolveBrandCardTheme("小红书");
+    expect(xhs.brandHue >= 15 && xhs.brandHue <= 35).toBe(true);
+    assertPureOklchTheme("小红书");
+    const sams = resolveBrandCardTheme("山姆会员商店");
+    expect(sams.brandHue >= 230 && sams.brandHue <= 260).toBe(true);
+    assertPureOklchTheme("山姆会员商店");
+    const douyin = resolveBrandCardTheme("抖音商城");
+    expect((parseOklch(douyin.surfaceColor)?.c ?? 1) < 0.025).toBe(true);
+    assertPureOklchTheme("抖音商城");
+  });
+
   test("oklchContrastRatio math matches WCAG 2.1 canonical white-on-black (~21:1) and equal-color (1:1)", () => {
     const whiteBlack = oklchContrastRatio("oklch(1 0 0)", "oklch(0 0 0)");
     expect(whiteBlack > 20.9 && whiteBlack <= 21.01).toBe(true);

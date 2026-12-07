@@ -524,7 +524,7 @@ export function EvidencePasteDropzone({
           {mode === "local"
             ? realMode
               ? "自动清 EXIF/GPS · 支持 ⌘V 粘贴截图或链接"
-              : "演示内存预览 · 支持 ⌘V 粘贴"
+              : "支持 ⌘V 截图粘贴与远程链接"
             : "支持飞书 / S3 / OSS / 外链直连"}
         </span>
       </div>

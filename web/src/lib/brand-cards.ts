@@ -329,6 +329,189 @@ const CURATED_BRAND_CARDS: readonly CuratedBrandSpec[] = [
     pillBg: [0.2, 0.012, 86, 0.08],
     angle: 145,
   },
+  // —— 国内高频消费 / 支付 / 出行 / 居住品牌卡（v2.2.1 精调，WCAG AA >= 4.5:1 白字对比度） ——
+  {
+    key: "taobao",
+    name: "淘宝",
+    aliases: ["taobao", "淘宝", "淘宝网", "淘宝购物"],
+    isLightCard: false,
+    surface: [0.515, 0.184, 37],
+    start: [0.545, 0.194, 39.5],
+    end: [0.375, 0.142, 31],
+    ink: [0.99, 0.003, 37],
+    mutedInk: [0.972, 0.01, 37, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "tmall",
+    name: "天猫",
+    aliases: ["tmall", "天猫", "天猫超市", "天猫国际"],
+    isLightCard: false,
+    surface: [0.475, 0.194, 23],
+    start: [0.518, 0.208, 24],
+    end: [0.325, 0.142, 19],
+    ink: [0.99, 0.003, 23],
+    mutedInk: [0.97, 0.01, 23, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "jd",
+    name: "京东",
+    aliases: ["jd", "jdcom", "京东", "京东商城", "京东到家", "京东白条"],
+    isLightCard: false,
+    surface: [0.48, 0.19, 29],
+    start: [0.52, 0.202, 30],
+    end: [0.335, 0.142, 25],
+    ink: [0.99, 0.003, 29],
+    mutedInk: [0.97, 0.01, 29, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "meituan",
+    name: "美团",
+    aliases: ["meituan", "美团", "美团外卖", "美团单车", "美团买菜", "美团优选"],
+    isLightCard: false,
+    surface: [0.495, 0.122, 82],
+    start: [0.525, 0.132, 85],
+    end: [0.365, 0.092, 74],
+    ink: [0.99, 0.004, 82],
+    mutedInk: [0.972, 0.01, 82, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "pinduoduo",
+    name: "拼多多",
+    aliases: ["pinduoduo", "pdd", "拼多多", "多多买菜"],
+    isLightCard: false,
+    surface: [0.485, 0.188, 28],
+    start: [0.525, 0.2, 29.5],
+    end: [0.34, 0.14, 23],
+    ink: [0.99, 0.003, 28],
+    mutedInk: [0.97, 0.01, 28, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "starbucks",
+    name: "星巴克",
+    aliases: ["starbucks", "星巴克", "星巴克咖啡"],
+    isLightCard: false,
+    surface: [0.435, 0.098, 162],
+    start: [0.48, 0.108, 160],
+    end: [0.28, 0.068, 166],
+    ink: [0.99, 0.003, 162],
+    mutedInk: [0.968, 0.01, 162, 0.94],
+    pillBg: [1, 0, 0, 0.16],
+    angle: 145,
+  },
+  {
+    key: "hema",
+    name: "盒马",
+    aliases: ["hema", "freshippo", "盒马", "盒马鲜生"],
+    isLightCard: false,
+    surface: [0.485, 0.174, 255],
+    start: [0.525, 0.182, 251],
+    end: [0.35, 0.132, 260],
+    ink: [0.99, 0.003, 255],
+    mutedInk: [0.97, 0.01, 255, 0.94],
+    pillBg: [1, 0, 0, 0.16],
+    angle: 145,
+  },
+  {
+    key: "alipay",
+    name: "支付宝",
+    aliases: ["alipay", "支付宝", "蚂蚁", "余额宝"],
+    isLightCard: false,
+    surface: [0.48, 0.184, 259],
+    start: [0.522, 0.192, 255],
+    end: [0.345, 0.142, 264],
+    ink: [0.99, 0.003, 259],
+    mutedInk: [0.97, 0.01, 259, 0.94],
+    pillBg: [1, 0, 0, 0.16],
+    angle: 145,
+  },
+  {
+    key: "wechat",
+    name: "微信",
+    aliases: ["wechat", "微信", "微信支付", "财付通", "wechatpay", "weixin", "零钱通"],
+    isLightCard: false,
+    surface: [0.48, 0.144, 151],
+    start: [0.512, 0.152, 149],
+    end: [0.33, 0.102, 156],
+    ink: [0.99, 0.004, 151],
+    mutedInk: [0.972, 0.01, 151, 0.94],
+    pillBg: [1, 0, 0, 0.16],
+    angle: 145,
+  },
+  {
+    key: "sf-express",
+    name: "顺丰速运",
+    aliases: ["sfexpress", "顺丰", "顺丰速运", "顺丰快递"],
+    isLightCard: false,
+    surface: [0.255, 0.01, 260],
+    start: [0.315, 0.014, 255],
+    end: [0.185, 0.008, 265],
+    ink: [0.99, 0.003, 260],
+    mutedInk: [0.945, 0.008, 260, 0.9],
+    pillBg: [1, 0, 0, 0.15],
+    angle: 148,
+  },
+  {
+    key: "didi",
+    name: "滴滴出行",
+    aliases: ["didi", "滴滴", "滴滴出行", "滴滴快车", "花小猪"],
+    isLightCard: false,
+    surface: [0.508, 0.158, 48],
+    start: [0.538, 0.168, 50],
+    end: [0.37, 0.118, 41],
+    ink: [0.99, 0.003, 48],
+    mutedInk: [0.972, 0.01, 48, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "ziroom",
+    name: "自如",
+    aliases: ["ziroom", "自如", "自如租房", "自如房租"],
+    isLightCard: false,
+    surface: [0.508, 0.166, 45],
+    start: [0.538, 0.176, 47],
+    end: [0.37, 0.122, 39],
+    ink: [0.99, 0.004, 45],
+    mutedInk: [0.972, 0.01, 45, 0.94],
+    pillBg: [1, 0, 0, 0.17],
+    angle: 145,
+  },
+  {
+    key: "luckin",
+    name: "瑞幸咖啡",
+    aliases: ["luckin", "luckincoffee", "瑞幸", "瑞幸咖啡"],
+    isLightCard: false,
+    surface: [0.405, 0.148, 264],
+    start: [0.46, 0.162, 260],
+    end: [0.28, 0.112, 268],
+    ink: [0.99, 0.003, 264],
+    mutedInk: [0.968, 0.01, 264, 0.94],
+    pillBg: [1, 0, 0, 0.16],
+    angle: 145,
+  },
+  {
+    key: "state-grid",
+    name: "国家电网",
+    aliases: ["stategrid", "国家电网", "网上国网", "电费"],
+    isLightCard: false,
+    surface: [0.45, 0.096, 187],
+    start: [0.49, 0.104, 185],
+    end: [0.31, 0.072, 192],
+    ink: [0.99, 0.003, 187],
+    mutedInk: [0.968, 0.01, 187, 0.94],
+    pillBg: [1, 0, 0, 0.16],
+    angle: 145,
+  },
 ];
 
 function fmt(n: number, digits = 3): string {
@@ -469,35 +652,66 @@ function buildCuratedTheme(spec: CuratedBrandSpec, displayName: string): BrandCa
   };
 }
 
+/** 将品牌库 6 位 sRGB 字符串转为 OKLCH 色相与彩度，让未入精调表的已识别品牌也能忠实继承其品牌主色相。 */
+function brandHexToOklchHueChroma(rawHex: string | null | undefined): { hue: number; chroma: number } | null {
+  const clean = (rawHex ?? "").trim();
+  if (!/^[0-9a-f]{6}$/i.test(clean)) return null;
+  const toLinear = (v: number) => (v <= 0.04045 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4));
+  const r = toLinear(parseInt(clean.slice(0, 2), 16) / 255);
+  const g = toLinear(parseInt(clean.slice(2, 4), 16) / 255);
+  const b = toLinear(parseInt(clean.slice(4, 6), 16) / 255);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+  const a = 1.9779984951 * l - 2.428592205 * m + 0.4505937099 * s;
+  const bVal = 0.0259040371 * l + 0.7827717662 * m - 0.808675766 * s;
+  const chroma = Math.hypot(a, bVal);
+  const hue = (((Math.atan2(bVal, a) * 180) / Math.PI) + 360) % 360;
+  return { hue: Math.round(hue * 10) / 10, chroma };
+}
+
 /**
  * 为任意未知或未入精调表的商户构造确定性 OKLCH 品牌卡色板：
- * 通过限制深色卡明度上界并做数学对比度校核，确保任意色相 0..360 均满足 WCAG AA >= 4.5:1。
+ * - 若商户已命中 brands.ts 品牌库，优先从其官方品牌色提取真实 OKLCH 色相与彩度（中性黑标走黑曜石）；
+ * - 通过限制深色卡明度上界并做数学对比度校核，确保任意色相 0..360 均满足 WCAG AA >= 4.5:1。
  */
-function buildDeterministicFallbackTheme(merchantName: string, brandKey: string | null): BrandCardTheme {
+function buildDeterministicFallbackTheme(
+  merchantName: string,
+  brandKey: string | null,
+  brandHex?: string | null,
+): BrandCardTheme {
   const trimmed = merchantName.trim();
   const normalized = normalizeMerchant(trimmed);
+  const fromBrand = brandHexToOklchHueChroma(brandHex);
+  const isNeutralDarkBrand = fromBrand != null && fromBrand.chroma < 0.025;
   const hash = fnv1a32(normalized || "yunshu-default");
   // 将色相均匀分布在 12 个视觉舒适区段，避免沉闷泥黄集中
-  const rawHue = hash % 360;
+  const rawHue = isNeutralDarkBrand ? 260 : fromBrand ? fromBrand.hue : hash % 360;
   const brandHue = Math.round(rawHue * 10) / 10;
   // 黄绿区段（75°..135°）在相同 L 下相对亮度更高，略压明度确保稳健 >= 5.5:1
-  const isBrightHue = brandHue >= 70 && brandHue <= 145;
-  let baseL = isBrightHue ? 0.42 : 0.445;
-  const chroma = isBrightHue ? 0.095 : 0.118;
+  const isBrightHue = !isNeutralDarkBrand && brandHue >= 70 && brandHue <= 145;
+  let baseL = isNeutralDarkBrand ? 0.255 : isBrightHue ? 0.43 : 0.455;
+  const chroma = isNeutralDarkBrand
+    ? 0.012
+    : fromBrand
+      ? Math.min(isBrightHue ? 0.11 : 0.165, Math.max(0.06, fromBrand.chroma * 0.82))
+      : isBrightHue
+        ? 0.095
+        : 0.118;
 
   const inkColor = formatOklch(DEFAULT_LIGHT_INK[0], DEFAULT_LIGHT_INK[1], brandHue);
   // 数学保底循环：保证起点色标（最亮处）与主文字对比度稳超 5.0:1
-  let startL = Math.min(0.5, baseL + 0.045);
+  let startL = Math.min(0.51, baseL + 0.045);
   while (oklchContrastRatio(inkColor, formatOklch(startL, chroma, brandHue)) < 5.0 && startL > 0.25) {
     startL -= 0.015;
     baseL = Math.min(baseL, startL - 0.02);
   }
-  const endL = Math.max(0.24, baseL - 0.13);
+  const endL = Math.max(0.18, baseL - (isNeutralDarkBrand ? 0.075 : 0.135));
 
   const startCss = formatOklch(startL, chroma, (brandHue + 354) % 360);
   const endCss = formatOklch(endL, chroma * 0.78, (brandHue + 8) % 360);
   const surfaceColor = formatOklch(baseL, chroma, brandHue);
-  const mutedInkColor = formatOklch(0.945, 0.014, brandHue, 0.88);
+  const mutedInkColor = formatOklch(0.96, 0.012, brandHue, 0.92);
   const pillBg = formatOklch(1, 0, brandHue, 0.16);
   const borderColor = formatOklch(1, 0, brandHue, 0.16);
   const watermarkColor = formatOklch(DEFAULT_LIGHT_INK[0], DEFAULT_LIGHT_INK[1], brandHue, 0.12);
@@ -529,6 +743,11 @@ const CURATED_LOOKUP = CURATED_BRAND_CARDS.map((spec) => ({
 }));
 
 function matchCuratedSpec(merchantName: string): CuratedBrandSpec | null {
+  const normalized = normalizeMerchant(merchantName);
+  if (normalized && (normalized.includes("天猫") || normalized.includes("tmall"))) {
+    return CURATED_BY_KEY.get("tmall") ?? null;
+  }
+
   const recognized = recognizeBrand(merchantName);
   if (recognized.brand) {
     if (recognized.brand.key === "apple" || recognized.brand.key === "applemusic") {
@@ -541,7 +760,6 @@ function matchCuratedSpec(merchantName: string): CuratedBrandSpec | null {
     if (direct) return direct;
   }
 
-  const normalized = normalizeMerchant(merchantName);
   if (!normalized) return null;
 
   for (const { spec, tokens } of CURATED_LOOKUP) {
@@ -578,7 +796,7 @@ export function resolveBrandCardTheme(merchantName: string): BrandCardTheme {
     return buildCuratedTheme(curated, raw || curated.name);
   }
   const recognized = recognizeBrand(raw);
-  return buildDeterministicFallbackTheme(raw, recognized.brand?.key ?? null);
+  return buildDeterministicFallbackTheme(raw, recognized.brand?.key ?? null, recognized.brand?.hex);
 }
 
 /** 提取商户干净单字首符（用于无官方矢量时的透明单色字标兜底）。 */
