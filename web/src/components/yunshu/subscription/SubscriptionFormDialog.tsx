@@ -16,6 +16,7 @@ import type {
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -790,17 +791,18 @@ export function SubscriptionFormDialog({
                 <label htmlFor={renewalId} className="text-xs font-medium text-foreground">
                   下次扣费日（可选）
                 </label>
-                <Input
+                <DatePicker
                   id={renewalId}
-                  type="date"
                   value={nextRenewalAt}
                   disabled={busy}
+                  clearable
+                  placeholder="选择下次扣费日"
+                  aria-label="下次扣费日"
                   aria-invalid={Boolean(fieldErrors.nextRenewalAt)}
-                  aria-describedby={fieldErrors.nextRenewalAt ? renewalErrId : undefined}
                   data-testid="sub-renewal-input"
-                  className={cn("num h-10 text-sm max-md:text-base max-sm:h-11", fieldErrors.nextRenewalAt && "border-negative")}
-                  onChange={(e) => {
-                    setNextRenewalAt(e.target.value);
+                  className={cn("w-full", fieldErrors.nextRenewalAt && "[&>button]:border-negative")}
+                  onValueChange={(next) => {
+                    setNextRenewalAt(next);
                     resetIdempotency();
                     if (fieldErrors.nextRenewalAt || fieldErrors.general) {
                       setFieldErrors((p) => ({ ...p, nextRenewalAt: undefined, general: undefined }));

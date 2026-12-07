@@ -23,6 +23,7 @@ import {
   MOTION_OPTIONS,
   normalizeHexColor,
   useTheme,
+  type FontFamilyChoice,
   type ThemeChoice,
 } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
@@ -76,6 +77,8 @@ interface ExtendedThemeShape {
   setCustomAccentHex?: (hex: string) => void;
   density?: string;
   setDensity?: (density: string) => void;
+  fontFamily?: FontFamilyChoice;
+  setFontFamily?: (font: FontFamilyChoice) => void;
   resetAppearance?: () => void;
 }
 
@@ -91,6 +94,8 @@ export interface ResolvedExtendedTheme {
   density: DensityChoice;
   densityLabel: string;
   setDensity: ((density: DensityChoice) => void) | null;
+  fontFamily: FontFamilyChoice;
+  setFontFamily: ((font: FontFamilyChoice) => void) | null;
   resetAppearance: (() => void) | null;
 }
 
@@ -124,6 +129,16 @@ export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExt
   const density: DensityChoice = ext.density === "compact" ? "compact" : "comfortable";
   const setDensity =
     typeof ext.setDensity === "function" ? (d: DensityChoice) => ext.setDensity?.(d) : null;
+  const fontFamily: FontFamilyChoice =
+    ext.fontFamily === "lxgw-wenkai" ||
+    ext.fontFamily === "source-serif" ||
+    ext.fontFamily === "system"
+      ? ext.fontFamily
+      : "source-sans";
+  const setFontFamily =
+    typeof ext.setFontFamily === "function"
+      ? (f: FontFamilyChoice) => ext.setFontFamily?.(f)
+      : null;
   const resetAppearance =
     typeof ext.resetAppearance === "function" ? () => ext.resetAppearance?.() : null;
   const densityLabel = DENSITY_OPTIONS.find((d) => d.key === density)?.label ?? "舒适";
@@ -140,6 +155,8 @@ export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExt
     density,
     densityLabel,
     setDensity,
+    fontFamily,
+    setFontFamily,
     resetAppearance,
   };
 }
@@ -408,7 +425,7 @@ export function AppearanceSection({
   onAnnounce?: (message: string) => void;
 }) {
   const rawTheme = useTheme();
-  const { motion, setMotion, paper, setPaper } = rawTheme;
+  const { motion, setMotion, paper, setPaper, fontFamily } = rawTheme;
   const {
     choice,
     resolved,
@@ -506,7 +523,13 @@ export function AppearanceSection({
     nextEl?.focus();
   };
 
-  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable" || motion !== "expressive" || paper !== "on";
+  const isCustomized =
+    choice !== "system" ||
+    accent !== "blue" ||
+    density !== "comfortable" ||
+    motion !== "expressive" ||
+    paper !== "on" ||
+    fontFamily !== "source-sans";
 
   const themeModeSummary =
     choice === "system"
@@ -516,8 +539,8 @@ export function AppearanceSection({
         : "浅色 · 手动固定";
 
   return (
-    <section id="settings-appearance" className="pb-6" data-testid="appearance-section">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+    <section id="settings-appearance" className="flex flex-col gap-2" data-testid="appearance-section">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
         <div className="flex flex-col gap-0.5">
           <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
             <Palette className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -549,7 +572,7 @@ export function AppearanceSection({
         </div>
       </div>
 
-      <div className="divide-y divide-border border-t border-border">
+      <div className="divide-y divide-border-hairline border-t border-border-hairline">
         {/* 行 1：主题可视化预览块 */}
         <div
           id="settings-theme-row"

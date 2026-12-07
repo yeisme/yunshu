@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type FormEvent } from "react";
 import { ArrowDownLeft, ArrowUpRight, Coins } from "lucide-react";
 import { Investments } from "@/mygo";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import {
   Dialog,
   DialogContent,
@@ -210,11 +211,15 @@ export function InvestmentTradeDialog({
               <label htmlFor={`${idPrefix}-date`} className="text-xs text-muted-foreground">
                 交易日期
               </label>
-              <Input
+              <DatePicker
                 id={`${idPrefix}-date`}
-                type="date"
                 value={tradeDate}
-                onChange={(e) => setTradeDate(e.target.value)}
+                disabled={busy}
+                placeholder="选择交易日期"
+                aria-label="交易日期"
+                data-testid="investment-trade-date-input"
+                className="w-full"
+                onValueChange={setTradeDate}
               />
             </div>
             <div className="flex flex-col gap-1.5">

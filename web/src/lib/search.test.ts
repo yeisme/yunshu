@@ -7,10 +7,15 @@ import {
   buildEntrySearchItems,
   buildGoalSearchItems,
   buildLiabilitySearchItems,
+  buildPageSearchItems,
   ledgerSearchPlan,
   parseSearchPredicates,
+  readSearchViewStyle,
+  SEARCH_COMMANDS,
+  SEARCH_PAGES,
   SEARCH_SCOPES,
   searchGroupedItems,
+  writeSearchViewStyle,
   type SearchItem,
 } from "./search";
 import type {
@@ -513,4 +518,31 @@ test("ledger candidates use bounded filters and only report exact server counts"
   expect(ledgerSearchPlan(">500", "all")).toEqual({ query: { page_size: 100, sort: "amount_minor", desc: true }, exactTotal: false });
   expect(ledgerSearchPlan("星巴克", "all")?.query.keyword).toBe("星巴克");
   expect(ledgerSearchPlan("missing_evidence", "entry")?.query.keyword).toBe(undefined);
+});
+
+describe("v2.2 Agent-First search pages, commands & view style", () => {
+  test("indexes /agents page and cmd:open-agents while retiring venture/reimbursement entries", () => {
+    const pages = buildPageSearchItems();
+    const agentsPage = pages.find((p) => p.route === "/agents");
+    expect(Boolean(agentsPage)).toBe(true);
+    expect(agentsPage!.title).toBe("Agent 与连接");
+    expect(SEARCH_PAGES.some((p) => p.route === "/ventures")).toBe(false);
+
+    const commands = buildCommandSearchItems();
+    const openAgents = commands.find((c) => c.id === "cmd:open-agents");
+    expect(Boolean(openAgents)).toBe(true);
+    expect(openAgents!.route).toBe("/agents");
+    expect(SEARCH_COMMANDS.some((c) => c.id === "cmd:create-agent-key")).toBe(true);
+
+    const hits = searchGroupedItems([...pages, ...commands], "mcp");
+    const ids = hits.flatMap((g) => g.items.map((x) => x.id));
+    expect(ids.includes("page:/agents")).toBe(true);
+    expect(ids.includes("cmd:open-agents")).toBe(true);
+  });
+
+  test("persists list / cards view style preference safely", () => {
+    expect(readSearchViewStyle()).toBe("list");
+    expect(writeSearchViewStyle("cards")).toBe("cards");
+    expect(writeSearchViewStyle("list")).toBe("list");
+  });
 });
