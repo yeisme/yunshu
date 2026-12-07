@@ -18,6 +18,7 @@ import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
 import { BackupSection } from "@/components/yunshu/settings/BackupSection";
+import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard";
 import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
 import { ExportSection } from "@/components/yunshu/settings/ExportSection";
 import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard";
@@ -26,6 +27,7 @@ import { CoverageSection, HistorySection } from "@/components/yunshu/settings/Hi
 import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
 import { AppearanceSection, PolicySection, readExtendedTheme } from "@/components/yunshu/settings/PolicySection";
 import { RulesSection } from "@/components/yunshu/settings/RulesSection";
+import { ShortcutReferenceCard } from "@/components/yunshu/settings/ShortcutReferenceCard";
 import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
 import { SpatialCard } from "@/components/yunshu/spatial";
 import { cn } from "@/lib/utils";
@@ -533,6 +535,7 @@ function SettingsContent({
               <SpatialCard padding="default">
                 <KeymapSection onAnnounce={setLiveAnnouncement} />
               </SpatialCard>
+              <ShortcutReferenceCard />
             </div>
           )}
 
@@ -687,6 +690,7 @@ function SettingsContent({
                   )}
                 </div>
               </SpatialCard>
+              <AboutLicenseCard />
             </div>
           )}
 

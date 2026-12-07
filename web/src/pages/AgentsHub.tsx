@@ -35,6 +35,7 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { NativeBarChart, type BarDatum } from "@/components/yunshu/charts/NativeSvgCharts";
 import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
+import { AgentWorkflowTemplatesCard } from "@/components/yunshu/agent/AgentWorkflowTemplatesCard";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import {
   AgentAccessSection,
@@ -905,6 +906,7 @@ export function AgentsConnectPanel({
 
   return (
     <div className="flex flex-col gap-4" data-testid="agents-connect-panel">
+      <AgentWorkflowTemplatesCard />
       <div className="grid grid-cols-1 gap-4 xl:grid-cols-2">
         <CopyableSetupCard
           id="mcp"

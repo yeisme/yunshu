@@ -21,9 +21,11 @@ import {
   EntryVoidDialog,
   useMergedEntryRows,
 } from "@/components/yunshu/entry";
-import { TodayOnboarding } from "@/components/yunshu/onboarding";
+import { RealLedgerOnboardingCard, TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
+  Accounts,
+  AgentAuth,
   FX,
   Ledger,
   LedgerEnvelope,
@@ -1126,6 +1128,16 @@ export default function TodayPage() {
   const [cashflowHorizon, setCashflowHorizon] = useState<30 | 90>(30);
   const cashflow = useGo(() => Planner.forecastCashflow(cashflowHorizon), [version, cashflowHorizon], { cacheKey: "today.cashflow" });
   const today = useGo(() => LedgerEnvelope.today(), [version], { cacheKey: "today.envelope" });
+  const onboardingAccounts = useGo(
+    () => (info?.dataset && info.dataset !== "demo" ? Accounts.listAccounts({ status: "active" }) : Promise.resolve({ items: [], total: 0 })),
+    [version, info?.dataset],
+    { cacheKey: "today.onboarding-accounts" },
+  );
+  const onboardingAgentStatus = useGo(
+    () => (info?.dataset && info.dataset !== "demo" ? AgentAuth.status().catch(() => null) : Promise.resolve(null)),
+    [version, info?.dataset],
+    { cacheKey: "today.onboarding-agent-status" },
+  );
   const entries = useGo(() => Ledger.queryEntriesPage({ status: "pending", page_size: 50 }), [version], { cacheKey: "today.pending-page" });
   const valuations = useGo(async () => {
     if (info?.dataset !== "demo") return 0;
@@ -1417,6 +1429,25 @@ export default function TodayPage() {
             知道了
           </Button>
         </div>
+      )}
+      {info && info.dataset !== "demo" && !onboardingAccounts.loading && (
+        <RealLedgerOnboardingCard
+          accountsCount={onboardingAccounts.data?.total ?? onboardingAccounts.data?.items.length ?? 0}
+          entriesCount={info.datasets.find((d) => d.key === "real")?.entry_count ?? allEntries.length}
+          agentKeysCount={(onboardingAgentStatus.data?.keys ?? []).filter((k) => k.status === "active").length}
+          isDemo={false}
+          onNavigateAgents={() => {
+            window.location.hash = "#/agents";
+          }}
+          onOpenImport={() => {
+            sessionStorage.setItem("yunshu.openImport", "1");
+            window.location.hash = "#/ledger";
+          }}
+          onOpenNewAccount={() => {
+            window.location.hash = "#/accounts";
+          }}
+          onSwitchDemo={() => setDataset("demo")}
+        />
       )}
       {onboarding.visible ? (
         <TodayOnboarding
