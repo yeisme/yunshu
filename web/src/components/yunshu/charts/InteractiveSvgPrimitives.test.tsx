@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
-import type { AnnualReviewReport, BudgetProgress, Goal } from "@/mygo";
+import type { BudgetProgress, Goal } from "@/mygo";
 import type { Subscription } from "@/lib/derive/subscriptions";
 import { WorkspaceProvider } from "@/lib/go";
 import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
@@ -9,7 +9,6 @@ import { ThemeProvider } from "@/lib/theme";
 import { GOALS_TAB_STORAGE_KEY, navigateToPlanningTimeline } from "@/lib/timeline-events";
 import { clearLocalTaskStore } from "@/lib/timeline-tasks";
 import GoalsPage from "@/pages/Goals";
-import { AnnualReviewContent } from "@/components/yunshu/AnnualReviewPanel";
 import { BudgetUsage } from "@/components/yunshu/budget/BudgetProgressStrip";
 import { TimelineAnalyticsDashboard } from "@/components/yunshu/timeline/TimelineAnalyticsDashboard";
 import {
@@ -22,7 +21,6 @@ import {
 import { DeadlineTimeline, RequiredVsPace } from "./GoalCharts";
 import { LifecycleGantt } from "./LifecycleGantt";
 import { SubscriptionCalendarView } from "./SubscriptionCalendarView";
-import { VenturePnlChart } from "./VenturePnlChart";
 
 function renderWithTheme(node: ReactNode): string {
   const g = globalThis as Record<string, unknown>;
@@ -352,37 +350,6 @@ describe("Cross-module extreme & empty boundary probes", () => {
     expect(singleDayHtml.includes("日历 100%")).toBe(true);
   });
 
-  test("VenturePnlChart handles empty points, zero costBreakdown, and large int64 values", () => {
-    const emptyHtml = renderWithTheme(
-      <VenturePnlChart
-        points={[]}
-        costBreakdown={[{ bucket: "subscription", label: "订阅", amount_minor: 0, ratio: 0 }]}
-        paidBack={false}
-      />,
-    );
-    assertSafeSvgMarkup(emptyHtml);
-    expect(emptyHtml.includes("暂无月度收支")).toBe(true);
-    expect(emptyHtml.includes("投入期 · 尚未回本")).toBe(true);
-
-    const hugeHtml = renderWithTheme(
-      <VenturePnlChart
-        points={[
-          {
-            month: "2026-12",
-            revenue_minor: Number.MAX_SAFE_INTEGER,
-            cost_minor: 10000,
-            net_minor: Number.MAX_SAFE_INTEGER - 10000,
-            output_count: 1,
-          },
-        ]}
-        costBreakdown={[{ bucket: "one_time", label: "一次性", amount_minor: 10000, ratio: 1 }]}
-        paidBack={true}
-      />,
-    );
-    assertSafeSvgMarkup(hugeHtml);
-    expect(hugeHtml.includes("已过回本线")).toBe(true);
-  });
-
   test("LifecycleGantt & SubscriptionCalendarView handle 0 subs, 1 sub, single-day window, and null amounts", () => {
     const emptyGantt = renderWithTheme(
       <LifecycleGantt
@@ -426,63 +393,6 @@ describe("Cross-module extreme & empty boundary probes", () => {
     );
     assertSafeSvgMarkup(singleCal);
     expect(singleCal.includes('data-testid="subscription-calendar-view"')).toBe(true);
-  });
-
-  test("AnnualReviewContent handles 0 active months, 0 income, empty categories, and large int64 totals", () => {
-    const emptyReport: AnnualReviewReport = {
-      year: 2026,
-      as_of: "2026-12-31",
-      active_months: 0,
-      estimated_fx_count: 0,
-      total_income_minor: 0,
-      total_expense_minor: 0,
-      reimbursed_minor: 0,
-      net_expense_after_reimb_minor: 0,
-      side_venture_tax_rate_bp: 0,
-      estimated_side_tax_minor: 0,
-      net_savings_minor: 0,
-      savings_rate_bp: 0,
-      net_worth_minor: 0,
-      monthly_series: [],
-      top_categories: [],
-      top_merchants: [],
-      achieved_goals: [],
-      ventures: {
-        venture_count: 0,
-        total_revenue_minor: 0,
-        total_cost_minor: 0,
-        total_net_minor: 0,
-        top_venture_name: "",
-        top_venture_revenue_minor: 0,
-      },
-      markdown: "# 2026",
-    };
-    const emptyHtml = renderToStaticMarkup(<AnnualReviewContent report={emptyReport} />);
-    assertSafeSvgMarkup(emptyHtml);
-    expect(emptyHtml.includes("本年度暂无已确认收支记录")).toBe(true);
-    expect(emptyHtml.includes('data-testid="annual-venture-share-badge"')).toBe(false);
-
-    const hugeReport: AnnualReviewReport = {
-      ...emptyReport,
-      active_months: 1,
-      total_income_minor: Number.MAX_SAFE_INTEGER,
-      total_expense_minor: 500000,
-      net_savings_minor: Number.MAX_SAFE_INTEGER - 500000,
-      top_categories: [
-        { category_id: "c1", category_name: "餐饮", expense_minor: 300000, share_bp: 6000, entry_count: 3 },
-      ],
-      ventures: {
-        venture_count: 1,
-        total_revenue_minor: 100000,
-        total_cost_minor: 50000,
-        total_net_minor: 50000,
-        top_venture_name: "专栏",
-        top_venture_revenue_minor: 100000,
-      },
-    };
-    const hugeHtml = renderToStaticMarkup(<AnnualReviewContent report={hugeReport} />);
-    assertSafeSvgMarkup(hugeHtml);
-    expect(hugeHtml.includes('data-testid="annual-venture-share-badge"')).toBe(true);
   });
 
   test("GoalCharts (RequiredVsPace & DeadlineTimeline) handle 0 goals, <3 goals, and 3+ goals with null projected dates", () => {

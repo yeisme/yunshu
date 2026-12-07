@@ -165,14 +165,9 @@ export function SubscriptionChargeCharts({
                 return (
                   <g
                     key={point.entry_id}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`${point.date} ${chargeStatus(point)} ${money(point.amount_minor, currency)}`}
-                    className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    className="cursor-pointer"
                     opacity={isDimmed ? 0.45 : 1}
                     onMouseEnter={() => setActiveCharge(point)}
-                    onFocus={() => setActiveCharge(point)}
-                    onBlur={() => setActiveCharge((cur) => (cur?.entry_id === point.entry_id ? null : cur))}
                   >
                     <rect
                       x={Number(x.toFixed(1))}
@@ -317,13 +312,8 @@ export function SubscriptionChargeCharts({
                 return (
                   <g
                     key={`${pt.date}-${idx}`}
-                    role="button"
-                    tabIndex={0}
-                    aria-label={`截至 ${pt.date} 累计已确认 ${money(pt.total_minor, currency)}`}
-                    className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    className="cursor-pointer"
                     onMouseEnter={() => setActiveCum(pt)}
-                    onFocus={() => setActiveCum(pt)}
-                    onBlur={() => setActiveCum((cur) => (cur?.date === pt.date ? null : cur))}
                   >
                     {(elapsed.length <= 12 || isHovered) && (
                       <circle

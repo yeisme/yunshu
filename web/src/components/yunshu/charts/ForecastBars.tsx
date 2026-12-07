@@ -270,22 +270,11 @@ export function ForecastBars({
           return (
             <g
               key={d.date}
-              role="button"
-              tabIndex={insideButton ? -1 : 0}
-              aria-label={`${mmdd(d.date)} 预计 ${money(d.renewal + d.trial_convert + d.after_cancel + d.manual)}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               onMouseEnter={() => setHoveredIdx(idx)}
-              onFocus={() => setHoveredIdx(idx)}
-              onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
               onClick={(e) => {
                 if (insideButton) e.stopPropagation();
                 drill.triggerAt(idx);
-              }}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  drill.triggerAt(idx);
-                }
               }}
             >
               {/* 悬停背景热区 */}

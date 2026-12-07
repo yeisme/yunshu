@@ -308,24 +308,13 @@ export function CashFlowSankeyChart({
           return (
             <g
               key={pos.node.name}
-              role="button"
-              tabIndex={insideButton ? -1 : 0}
-              aria-label={`${pos.node.name}：${money(pos.node.valueMinor)}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               opacity={isDimmed ? 0.48 : 1}
               onMouseEnter={() => {
                 setHoverEdgeKey(null);
                 setHoverNodeName(pos.node.name);
               }}
-              onFocus={() => setHoverNodeName(pos.node.name)}
-              onBlur={() => setHoverNodeName((cur) => (cur === pos.node.name ? null : cur))}
               onClick={() => activateNode(pos)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  activateNode(pos);
-                }
-              }}
             >
               <rect
                 x={Number(pos.x.toFixed(1))}

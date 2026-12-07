@@ -859,22 +859,11 @@ export function NetWorthChart({
                 width={Number(Math.max(4, rw).toFixed(1))}
                 height={innerH}
                 fill="transparent"
-                role="button"
-                tabIndex={insideButton ? -1 : 0}
-                aria-label={`${r.date} 净值 ${money(r.raw.nw_minor, "CNY", { whole: true })}`}
-                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                className="cursor-pointer"
                 onMouseEnter={() => setHoveredIdx(idx)}
-                onFocus={() => setHoveredIdx(idx)}
-                onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
                 onClick={(e) => {
                   if (insideButton) e.stopPropagation();
                   activatePoint(idx);
-                }}
-                onKeyDown={(e) => {
-                  if (e.key === "Enter" || e.key === " ") {
-                    e.preventDefault();
-                    activatePoint(idx);
-                  }
                 }}
               />
             </g>

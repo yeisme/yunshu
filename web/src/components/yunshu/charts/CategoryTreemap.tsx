@@ -193,21 +193,10 @@ export function CategoryTreemap({
           return (
             <g
               key={rect.row.category_id}
-              role="button"
-              tabIndex={insideButton ? -1 : 0}
-              aria-label={`${rect.row.name}：${money(rect.row.amount_minor)}，占比 ${percent(rect.row.share, 1)}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               opacity={isDimmed ? 0.55 : 1}
               onMouseEnter={() => setHoverIdx(rect.index)}
-              onFocus={() => setHoverIdx(rect.index)}
-              onBlur={() => setHoverIdx((cur) => (cur === rect.index ? null : cur))}
               onClick={() => drill.triggerAt(rect.index)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter" || e.key === " ") {
-                  e.preventDefault();
-                  drill.triggerAt(rect.index);
-                }
-              }}
             >
               <rect
                 x={Number(rx.toFixed(1))}

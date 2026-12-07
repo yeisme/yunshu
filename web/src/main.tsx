@@ -5,10 +5,10 @@ import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { ThemeProvider } from "@/lib/theme";
 import { WorkspaceProvider } from "@/lib/go";
 import { AuthProvider } from "@/lib/auth-context";
-import { SyncConflictsProvider } from "@/components/yunshu/sync/conflict-context";
 import { installPreviewRuntime } from "@/lib/mygo-preview";
 import { logger } from "@/lib/logger";
 import App from "./App";
+import "@/styles/fonts.css";
 import "./style.css";
 
 // 全局未捕获异常与 Promise 拒绝监听：脱敏记录至客户端环形日志并上报诊断面板。
@@ -36,9 +36,7 @@ createRoot(document.getElementById("root")!).render(
         <TooltipProvider delayDuration={200}>
           <WorkspaceProvider>
             <AuthProvider>
-              <SyncConflictsProvider>
-                <App />
-              </SyncConflictsProvider>
+              <App />
             </AuthProvider>
           </WorkspaceProvider>
         </TooltipProvider>

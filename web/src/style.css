@@ -445,14 +445,6 @@ html[data-density="compact"] {
   }
 }
 
-/* Recharts 3 的图表根 svg 可以聚焦（←→ 逐点看提示）；shadcn ChartContainer 把它的轮廓藏了，键盘聚焦时补回来 */
-.recharts-surface:focus-visible,
-.recharts-wrapper:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus-ring-color) !important;
-  outline-offset: var(--focus-ring-offset);
-  border-radius: 4px;
-}
-
 /* 跳到正文：只在键盘聚焦时可见（Tab 第一下） */
 .skip-link {
   position: fixed;
@@ -730,37 +722,6 @@ html[data-density="compact"] [data-testid="settings-page"] .py-4 {
 .today-block:last-child {
   border-bottom: 0;
 }
-.today-kpi-strip {
-  margin-top: 1rem;
-}
-.today-kpi-cell {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  gap: 0.35rem;
-  padding: 0 1rem;
-}
-.today-kpi-cell:first-child {
-  padding-left: 0;
-}
-.today-kpi-cell:last-child {
-  padding-right: 0;
-}
-.today-number {
-  font-size: 1.65rem;
-  font-weight: 600;
-  line-height: 1;
-  transition: opacity 200ms ease, color 200ms ease;
-}
-.today-ring {
-  display: flex;
-  min-width: 0;
-  flex-direction: column;
-  align-items: center;
-}
-.today-ring-progress {
-  transition: stroke-dasharray 260ms ease-out, stroke 200ms ease;
-}
 /* 行在 divide-y 列表里：不圆角，分隔发丝线才能笔直到头；悬停是整行矩形（Linear 式） */
 .today-entry-row {
   transition: background-color 120ms ease, opacity 120ms ease;
@@ -972,32 +933,10 @@ html {
   will-change: transform;
 }
 
-.ys-proxy-dot {
-  display: inline-block;
-  width: 0.5rem;
-  height: 0.5rem;
-  border-radius: 9999px;
-  background-color: var(--muted-foreground);
-  transition: background-color var(--m-in) var(--m-ease), transform var(--m-in) var(--m-ease);
-}
-.ys-proxy-dot[data-state="ok"] {
-  background-color: var(--state-positive);
-}
-.ys-proxy-dot[data-state="bypass"] {
-  background-color: var(--state-info-text);
-}
-.ys-proxy-dot[data-state="warn"] {
-  background-color: var(--state-warning);
-}
-.ys-proxy-dot[data-state="error"] {
-  background-color: var(--state-negative);
-}
-
 @media (prefers-reduced-motion: reduce) {
   .ys-dock-panel,
   .ys-toast-enter,
-  .ys-undo-progress,
-  .ys-proxy-dot {
+  .ys-undo-progress {
     animation: none !important;
     transition: none !important;
     transform: none !important;
@@ -1431,48 +1370,6 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   pointer-events: none;
   animation: ys-stamp-impress 360ms var(--ease-out-quart) 150ms both;
 }
-
-/* —— 漆盘顶幕：两层平涂漆面做 opacity 交叉（零渐变）；变量只写在 .ys-ambient-sky，不触发子树重算 —— */
-.ys-ambient-hero {
-  position: relative;
-  isolation: isolate;
-  overflow: clip;
-  border-radius: var(--radius-xl);
-  background-color: oklch(var(--sky-l) 0 0);
-  color: var(--sky-ink);
-  box-shadow: inset 0 0 0 1px var(--sky-hairline), inset 0 1px 0 var(--sky-hairline);
-}
-.ys-ambient-hero::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-  z-index: -1;
-  pointer-events: none;
-  background-image: var(--grain-url);
-  background-size: 160px 160px;
-  opacity: 0.06;
-}
-.ys-ambient-hero :focus-visible { outline-color: var(--sky-ink); }
-.ys-ambient-sky {
-  position: absolute;
-  inset: 0;
-  z-index: -2;
-  pointer-events: none;
-}
-.ys-ambient-sky::before,
-.ys-ambient-sky::after {
-  content: "";
-  position: absolute;
-  inset: 0;
-}
-.ys-ambient-sky::before { background-color: oklch(var(--sky-l) var(--ambient-a-c, 0) var(--ambient-a-h, 60)); }
-.ys-ambient-sky::after {
-  background-color: oklch(var(--sky-l) var(--ambient-b-c, 0) var(--ambient-b-h, 60));
-  opacity: var(--ambient-mix, 0);
-}
-.dark .ys-ambient-sky::before { background-color: oklch(var(--sky-l) var(--ambient-a-cd, 0) var(--ambient-a-h, 60)); }
-.dark .ys-ambient-sky::after { background-color: oklch(var(--sky-l) var(--ambient-b-cd, 0) var(--ambient-b-h, 60)); }
-.ys-ambient-sky[data-settling="true"]::after { transition: opacity var(--m-reveal) var(--ease-out-quart); }
 
 /* —— 扇形票根卡组（v2.1 · 3D 透视放大舞台 + 悬停探头 + 切换高光扫过） —— */
 .ys-deck {
@@ -2003,43 +1900,6 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   background-color: var(--primary);
 }
 
-/* —— 今日 · 撕页台历 —— */
-.ys-desk-cal {
-  position: relative;
-  display: inline-grid;
-  width: 3rem;
-  min-height: 3.5rem;
-  grid-template-rows: auto 1fr;
-  overflow: hidden;
-  border-radius: 10px;
-  background-color: var(--paper);
-  color: var(--paper-ink);
-  box-shadow:
-    inset 0 0 0 1px var(--paper-edge),
-    0 1px 1px var(--paper-shadow-near),
-    0 6px 12px -8px var(--paper-shadow-far);
-  transition: transform var(--m-press) var(--m-ease);
-}
-.ys-desk-cal-band {
-  background-color: var(--seal-ink);
-  color: var(--seal-on);
-  text-align: center;
-}
-.ys-desk-cal::after {
-  content: "";
-  position: absolute;
-  right: 0;
-  bottom: 0;
-  width: 0.625rem;
-  height: 0.625rem;
-  background-color: var(--paper-deep);
-  box-shadow: -1px -1px 2px var(--paper-shadow-near);
-  clip-path: polygon(100% 0, 0 100%, 100% 100%);
-  transform: scale(0.6);
-  transform-origin: 100% 100%;
-  transition: transform var(--m-snap) var(--ease-spring-snap);
-}
-
 /* —— 今日 · 回执行（伪元素画撕边，不与 .today-entry-row:hover 的 background 冲突） —— */
 .ys-receipt {
   position: relative;
@@ -2218,14 +2078,12 @@ html[data-motion="subtle"] .ys-stamp-wrap[data-animate="true"] .ys-stamp {
   html[data-motion="subtle"] .ys-stub-row:hover .ys-stub-tear { transform: translate3d(2px, 0, 0); }
   html:not([data-motion="reduced"]) .ys-cal-cell:hover .ys-tile-stack > .ys-icon-tile:nth-last-child(2) { transform: translate(-7px, -3px) rotate(-12deg); }
   html:not([data-motion="reduced"]) .ys-cal-cell:hover .ys-tile-stack > .ys-icon-tile:nth-last-child(3) { transform: translate(7px, -4px) rotate(11deg); }
-  html:not([data-motion="reduced"]) .ys-desk-cal:hover::after { transform: scale(1.15); }
 }
 @media (prefers-reduced-motion: no-preference) {
   html:not([data-motion="reduced"]) .ys-stub-row:active .ys-stub-tear { transform: translate3d(3px, 0, 0) rotate(1.6deg); }
   html:not([data-motion="reduced"]) button.ys-cal-cell:active { transform: scale(0.96); }
   html:not([data-motion="reduced"]) .ys-dock-orb:active,
   html:not([data-motion="reduced"]) .ys-dock-tab:active { transform: scale(0.94); }
-  html:not([data-motion="reduced"]) .ys-desk-cal:active { transform: translate3d(0, 1px, 0); }
   html:not([data-motion="reduced"]) .ys-ticket[data-stamping="true"] { animation: ys-paper-thud var(--m-stamp) linear; }
 }
 
@@ -2449,8 +2307,9 @@ input[type="number"] {
   transition: padding-right var(--m-panel) var(--m-ease);
 }
 
-/* Windows 平台字体栈与精致细滚动条 */
-html[data-platform="windows"] {
+/* Windows 平台系统字体栈（不覆盖用户通过 data-font 选定的离线商用字体）与精致细滚动条 */
+html[data-platform="windows"]:not([data-font]),
+html[data-platform="windows"][data-font="system"] {
   --font-sans: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", "PingFang SC", system-ui, sans-serif;
 }
 html[data-platform="windows"] *::-webkit-scrollbar {

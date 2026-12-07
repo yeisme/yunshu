@@ -600,22 +600,11 @@ export function CategoryMonthlyTrendChart({
                       width={Number(Math.max(4, rw).toFixed(1))}
                       height={innerH}
                       fill="transparent"
-                      role="button"
-                      tabIndex={insideButton ? -1 : 0}
-                      aria-label={`${String(row.month)} 分类趋势对比`}
-                      className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                      className="cursor-pointer"
                       onMouseEnter={() => setHoveredMonthIdx(rIdx)}
-                      onFocus={() => setHoveredMonthIdx(rIdx)}
-                      onBlur={() => setHoveredMonthIdx((cur) => (cur === rIdx ? null : cur))}
                       onClick={(e) => {
                         if (insideButton) e.stopPropagation();
                         activateMonth(rIdx);
-                      }}
-                      onKeyDown={(e) => {
-                        if (e.key === "Enter" || e.key === " ") {
-                          e.preventDefault();
-                          activateMonth(rIdx);
-                        }
                       }}
                     />
                   </g>
@@ -702,22 +691,11 @@ export function CategoryMonthlyTrendChart({
                 return (
                   <g
                     key={String(row.month)}
-                    role="button"
-                    tabIndex={insideButton ? -1 : 0}
-                    aria-label={`${String(row.month)} ${covered ? money(row.totalMinor as number | null, suite.currency) : "缺口"}`}
-                    className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    className="cursor-pointer"
                     onMouseEnter={() => setHoveredMonthIdx(rIdx)}
-                    onFocus={() => setHoveredMonthIdx(rIdx)}
-                    onBlur={() => setHoveredMonthIdx((cur) => (cur === rIdx ? null : cur))}
                     onClick={(e) => {
                       if (insideButton) e.stopPropagation();
                       activateMonth(rIdx);
-                    }}
-                    onKeyDown={(e) => {
-                      if (e.key === "Enter" || e.key === " ") {
-                        e.preventDefault();
-                        activateMonth(rIdx);
-                      }
                     }}
                   >
                     <rect

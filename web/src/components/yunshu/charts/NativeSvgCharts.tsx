@@ -588,15 +588,9 @@ export function NativeAreaLineChart({
               width={safeCoord(Math.max(4, rw))}
               height={geometry.innerH}
               fill="transparent"
-              tabIndex={0}
-              role="button"
-              aria-label={`${pt.label}：${pt.value != null ? formatValue(pt.value) : "无数据"}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               onMouseEnter={() => setActiveIdx(idx)}
-              onFocus={() => setActiveIdx(idx)}
-              onBlur={() => setActiveIdx((cur) => (cur === idx ? null : cur))}
               onClick={() => onPointClick?.(pt, idx)}
-              onKeyDown={(e) => onActivateKey(e, () => onPointClick?.(pt, idx))}
             />
           );
         })}
@@ -743,16 +737,10 @@ export function NativeBarChart({
             return (
               <g
                 key={item.id ?? `${item.label}-${idx}`}
-                role="button"
-                tabIndex={0}
-                aria-label={`${item.label}：${formatValue(item.value)}`}
-                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                className="cursor-pointer"
                 opacity={isDimmed ? 0.48 : 1}
                 onMouseEnter={() => setHoverIdx(idx)}
-                onFocus={() => setHoverIdx(idx)}
-                onBlur={() => setHoverIdx((cur) => (cur === idx ? null : cur))}
                 onClick={() => onBarClick?.(item, idx)}
-                onKeyDown={(e) => onActivateKey(e, () => onBarClick?.(item, idx))}
               >
                 <text
                   x={labelW - 8}
@@ -898,16 +886,10 @@ export function NativeBarChart({
           return (
             <g
               key={item.id ?? `${item.label}-${idx}`}
-              role="button"
-              tabIndex={0}
-              aria-label={`${item.label}：${formatValue(item.value)}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               opacity={isDimmed ? 0.45 : 1}
               onMouseEnter={() => setHoverIdx(idx)}
-              onFocus={() => setHoverIdx(idx)}
-              onBlur={() => setHoverIdx((cur) => (cur === idx ? null : cur))}
               onClick={() => onBarClick?.(item, idx)}
-              onKeyDown={(e) => onActivateKey(e, () => onBarClick?.(item, idx))}
             >
               <rect
                 x={safeCoord(x)}
@@ -1070,15 +1052,9 @@ export function NativeStackedBar({
                 height={height}
                 fill={fill}
                 opacity={isDimmed ? 0.45 : 1}
-                role="button"
-                tabIndex={0}
-                aria-label={`${seg.label}：${formatValue(seg.value)}`}
-                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                className="cursor-pointer"
                 onMouseEnter={() => setHoverId(seg.id)}
-                onFocus={() => setHoverId(seg.id)}
-                onBlur={() => setHoverId((cur) => (cur === seg.id ? null : cur))}
                 onClick={() => onSelectSegment?.(seg)}
-                onKeyDown={(e) => onActivateKey(e, () => onSelectSegment?.(seg))}
               />
             );
           })}
@@ -1325,16 +1301,10 @@ export function NativeWaterfallChart({
           return (
             <g
               key={bar.step.id ?? `${bar.step.label}-${idx}`}
-              role="button"
-              tabIndex={0}
-              aria-label={`${bar.step.label}：${formatValue(bar.delta)}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               opacity={isDimmed ? 0.48 : 1}
               onMouseEnter={() => setHoverIdx(idx)}
-              onFocus={() => setHoverIdx(idx)}
-              onBlur={() => setHoverIdx((cur) => (cur === idx ? null : cur))}
               onClick={() => onStepClick?.(bar.step, idx)}
-              onKeyDown={(e) => onActivateKey(e, () => onStepClick?.(bar.step, idx))}
             >
               <rect
                 x={safeCoord(x)}
@@ -1480,15 +1450,9 @@ export function NativeDonutChart({
                 strokeDashoffset={safeCoord(dashOffset)}
                 transform={`rotate(-90 ${cx} ${cy})`}
                 opacity={isDimmed ? 0.45 : 1}
-                role="button"
-                tabIndex={0}
-                aria-label={`${seg.label}：${formatValue(seg.value)}（${(fraction * 100).toFixed(1)}%）`}
-                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring transition-[stroke-width,opacity] duration-150"
+                className="cursor-pointer transition-[stroke-width,opacity] duration-150"
                 onMouseEnter={() => setHoverIdx(idx)}
-                onFocus={() => setHoverIdx(idx)}
-                onBlur={() => setHoverIdx((cur) => (cur === idx ? null : cur))}
                 onClick={() => onSegmentClick?.(seg, idx)}
-                onKeyDown={(e) => onActivateKey(e, () => onSegmentClick?.(seg, idx))}
               />
             );
           })}
@@ -1733,16 +1697,10 @@ export function NativeDumbbellChart({
           return (
             <g
               key={row.item.id}
-              role="button"
-              tabIndex={0}
-              aria-label={`${row.item.label}：截止 ${row.item.deadlineDate}，预测 ${row.item.projectedDate ?? "未定"}`}
-              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              className="cursor-pointer"
               opacity={isDimmed ? 0.45 : 1}
               onMouseEnter={() => setHoverIdx(idx)}
-              onFocus={() => setHoverIdx(idx)}
-              onBlur={() => setHoverIdx((cur) => (cur === idx ? null : cur))}
               onClick={() => onItemClick?.(row.item, idx)}
-              onKeyDown={(e) => onActivateKey(e, () => onItemClick?.(row.item, idx))}
             >
               <line
                 x1={trackLeft}
