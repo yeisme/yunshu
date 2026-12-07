@@ -246,8 +246,18 @@ export function WorkspaceAccountMenu({
           collisionPadding={12}
           data-slot="workspace-account-popover"
           data-testid="workspace-account-popover"
+          onPointerDownOutside={(event) => {
+            if (event.target instanceof Element && event.target.closest('[data-slot="account-select-popover"]')) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (event.target instanceof Element && event.target.closest('[data-slot="account-select-popover"]')) {
+              event.preventDefault();
+            }
+          }}
           onCloseAutoFocus={(event) => { if (managing) event.preventDefault(); }}
-          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-lg"
+          className="ys-spatial-sheet z-[65] max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl bg-popover p-3.5 text-popover-foreground"
         >
           <div className="flex flex-col gap-3">
             {/* 1. 数据集一键切换 */}
@@ -387,7 +397,6 @@ export function WorkspaceAccountMenu({
                 noneLabel="不固定默认账户"
                 placeholder="选择常用支付账户"
                 size="sm"
-                portal={false}
                 data-testid="workspace-default-account-select"
                 aria-label="默认支付账户"
                 onValueChange={(nextId) => {

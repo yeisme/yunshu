@@ -109,11 +109,25 @@ function SheetContent({
         data-detached={side === "right" && !isFloating ? "true" : undefined}
         style={resolvedStyle}
         onPointerDownOutside={(event) => {
-          if (preventOutsideClose || hideOverlay) event.preventDefault()
+          const isFloatingPortal =
+            event.target instanceof Element &&
+            Boolean(
+              event.target.closest(
+                '[data-slot="select-content"], [data-slot="account-select-popover"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-radix-popper-content-wrapper]',
+              ),
+            )
+          if (preventOutsideClose || hideOverlay || isFloatingPortal) event.preventDefault()
           onPointerDownOutside?.(event)
         }}
         onInteractOutside={(event) => {
-          if (preventOutsideClose || hideOverlay) event.preventDefault()
+          const isFloatingPortal =
+            event.target instanceof Element &&
+            Boolean(
+              event.target.closest(
+                '[data-slot="select-content"], [data-slot="account-select-popover"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-radix-popper-content-wrapper]',
+              ),
+            )
+          if (preventOutsideClose || hideOverlay || isFloatingPortal) event.preventDefault()
           onInteractOutside?.(event)
         }}
         className={cn(

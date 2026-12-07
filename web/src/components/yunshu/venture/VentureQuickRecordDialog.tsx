@@ -816,7 +816,6 @@ export function VentureQuickRecordForm({
               noneLabel="不指定账户"
               placeholder="不指定账户"
               disabled={busy}
-              portal={false}
               data-testid="venture-quick-account-select"
               onValueChange={setAccountValue}
             />

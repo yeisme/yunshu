@@ -153,11 +153,12 @@ export function AccountSelect({
     <Popover.Content
       align="start"
       sideOffset={6}
-      collisionPadding={12}
+      avoidCollisions
+      collisionPadding={16}
       data-slot="account-select-popover"
       data-testid={testId ? `${testId}-popover` : "account-select-popover"}
       onWheel={(e) => e.stopPropagation()}
-      className="z-50 w-[max(var(--radix-popover-trigger-width),17.5rem)] max-w-[24rem] overflow-hidden rounded-xl border border-border bg-popover p-0 text-popover-foreground shadow-lg"
+      className="ys-spatial-sheet z-[75] w-[max(var(--radix-popover-trigger-width),17.5rem)] max-w-[24rem] overflow-hidden rounded-xl bg-popover p-0 text-popover-foreground"
     >
       <Command shouldFilter={false} className="rounded-xl bg-transparent p-0">
         <CommandInput
@@ -269,7 +270,7 @@ export function AccountSelect({
 
   return (
     <>
-      <Popover.Root open={open} onOpenChange={handleOpenChange}>
+      <Popover.Root open={open} onOpenChange={handleOpenChange} modal={portal}>
         <Popover.Trigger asChild>
           <button
             id={id}

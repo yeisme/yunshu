@@ -127,9 +127,12 @@ export function SpatialAmountInput({
   label,
   value,
   onChange,
+  onBlur,
   currency = "CNY",
   placeholder = "0.00",
   error,
+  errorId,
+  errorTestId,
   hint,
   disabled,
   autoFocus,
@@ -139,9 +142,12 @@ export function SpatialAmountInput({
   label: string;
   value: string;
   onChange: (value: string) => void;
+  onBlur?: () => void;
   currency?: string;
   placeholder?: string;
   error?: string;
+  errorId?: string;
+  errorTestId?: string;
   hint?: string;
   disabled?: boolean;
   autoFocus?: boolean;
@@ -173,20 +179,27 @@ export function SpatialAmountInput({
           id={id}
           type="text"
           inputMode="decimal"
+          autoComplete="off"
           value={value}
           onChange={(e) => onChange(e.target.value)}
+          onBlur={onBlur}
           placeholder={placeholder}
           disabled={disabled}
           autoFocus={autoFocus}
           data-testid={testId}
           aria-invalid={Boolean(error)}
+          aria-describedby={error && errorId ? errorId : undefined}
           className="num w-full min-w-0 rounded-md bg-transparent text-3xl leading-none font-semibold tracking-tight text-foreground focus-visible:ring-2 focus-visible:ring-ring/40 focus-visible:outline-none placeholder:text-muted-foreground/45 disabled:opacity-50"
         />
         <span className="shrink-0 rounded-md bg-muted px-2 py-0.5 font-mono text-[11px] font-medium text-muted-foreground">
           {currency.toUpperCase()}
         </span>
       </div>
-      {error && <p className="text-xs text-destructive">{error}</p>}
+      {error && (
+        <p id={errorId} role="alert" data-testid={errorTestId} className="text-xs text-destructive">
+          {error}
+        </p>
+      )}
     </div>
   );
 }
