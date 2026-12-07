@@ -2,12 +2,14 @@ import { useEffect, useMemo, useState } from "react";
 import {
   ArrowDownRight,
   ArrowUpRight,
-  Building2,
   Coins,
+  Landmark,
   PieChart,
   Plus,
   RefreshCw,
+  ShieldCheck,
   TrendingUp,
+  type LucideIcon,
 } from "lucide-react";
 import {
   BalanceSheet,
@@ -23,6 +25,7 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { LoadError } from "@/components/yunshu/EmptyState";
+import { YunshuIcon, type YunshuIconTone } from "@/components/yunshu/YunshuIcon";
 import {
   SpatialCard,
   SpatialEmptyState,
@@ -43,6 +46,33 @@ const ALLOC_BAR_COLORS: Record<string, string> = {
   cash: "bg-chart-5",
   locked: "bg-chart-4",
 };
+
+export interface HoldingIconMeta {
+  readonly kind: "deposit" | "fixed_income" | "equity" | "mixed" | "other";
+  readonly icon: LucideIcon;
+  readonly tone: YunshuIconTone;
+}
+
+const DEPOSIT_NAME_RE = /定期|存款|存单|国债/i;
+
+/** 按持仓大类与品种特征映射到可辨识的 Soft Duotone Squircle 图标，告别同质化建筑图标。 */
+export function resolveHoldingIconMeta(
+  holding: Pick<AssetValuation, "asset_class" | "name">,
+): HoldingIconMeta {
+  if (DEPOSIT_NAME_RE.test(holding.name ?? "")) {
+    return { kind: "deposit", icon: Landmark, tone: "info" };
+  }
+  switch (holding.asset_class) {
+    case "fixed_income":
+      return { kind: "fixed_income", icon: ShieldCheck, tone: "positive" };
+    case "equity":
+      return { kind: "equity", icon: TrendingUp, tone: "accent" };
+    case "mixed":
+      return { kind: "mixed", icon: PieChart, tone: "warning" };
+    default:
+      return { kind: "other", icon: Coins, tone: "neutral" };
+  }
+}
 
 /**
  * 独立「投资与持仓」旗舰页（#/investments）
@@ -210,16 +240,6 @@ export default function InvestmentsPage() {
                 type="button"
                 variant="outline"
                 size="sm"
-                data-testid="investments-create-instrument-btn"
-                onClick={() => setInstrumentDialogOpen(true)}
-              >
-                <Plus className="size-3.5" aria-hidden="true" />
-                添加标的
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
                 disabled={refreshingQuotes}
                 data-testid="investments-refresh-quotes-btn"
                 onClick={async () => {
@@ -365,15 +385,22 @@ export default function InvestmentsPage() {
               const pnlRatio =
                 pnl != null && h.cost_minor && h.cost_minor > 0 ? pnl / h.cost_minor : null;
 
+              const iconMeta = resolveHoldingIconMeta(h);
+
               return (
                 <div
                   key={h.asset_id}
                   className="flex flex-wrap items-center justify-between gap-3 py-3.5"
                 >
                   <div className="flex min-w-0 items-center gap-3">
-                    <div className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-muted text-foreground">
-                      <Building2 className="size-4" aria-hidden="true" />
-                    </div>
+                    <span data-holding-icon={iconMeta.kind} className="shrink-0">
+                      <YunshuIcon
+                        icon={iconMeta.icon}
+                        tone={iconMeta.tone}
+                        size="lg"
+                        decorative
+                      />
+                    </span>
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
                         <span className="truncate text-sm font-semibold text-foreground">

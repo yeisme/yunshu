@@ -114,13 +114,13 @@ export function DateRulerScrubber({
       ].join(" · ")}
       data-testid="subs-date-ruler"
       data-mobile-scroll="subs-date-ruler"
-      className="touch-pan-y cursor-grab focus-visible:outline-ring"
+      className="touch-pan-y cursor-grab focus-visible:outline-ring [&_.ys-ruler-label]:font-medium"
       onKeyDown={keyDown}
       {...gesture.events}
     >
       <div inert aria-hidden="true" className="pointer-events-none">
         <DetentRuler
-          surface="sky"
+          surface="paper"
           value={0}
           min={-5}
           max={5}

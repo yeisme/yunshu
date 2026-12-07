@@ -5,6 +5,7 @@ import {
   FileText,
   ImageIcon,
   Link2,
+  ReceiptText,
   ShieldCheck,
   Trash2,
 } from "lucide-react";
@@ -193,6 +194,17 @@ function RemoteEvidenceCard({
   );
 }
 
+function isRenderableImageUrl(raw: string | null | undefined): raw is string {
+  const trimmed = (raw ?? "").trim();
+  if (!trimmed) return false;
+  if (trimmed.startsWith("data:")) {
+    // Reject empty data URLs like "data:image/png;base64,"
+    const commaIdx = trimmed.indexOf(",");
+    return commaIdx > 5 && trimmed.slice(commaIdx + 1).trim().length > 0;
+  }
+  return trimmed.startsWith("blob:") || trimmed.startsWith("https://") || trimmed.startsWith("http://");
+}
+
 function EvidenceThumbCard({
   item,
   index,
@@ -207,11 +219,17 @@ function EvidenceThumbCard({
   onOpen: (index: number) => void;
 }) {
   const isPdf = item.mime_type === "application/pdf";
+  const isReceiptLike =
+    item.role === "receipt" || item.role === "invoice" || item.role === "payment_proof";
   const cacheKey = `${dataset || "default"}:${item.link_id}:${item.has_thumb ? "t" : "f"}`;
-  const [thumbUrl, setThumbUrl] = useState<string | null>(() =>
-    isPdf ? null : thumbMemoryCache.get(cacheKey) ?? null,
+  const [thumbUrl, setThumbUrl] = useState<string | null>(() => {
+    if (isPdf) return null;
+    const cached = thumbMemoryCache.get(cacheKey);
+    return isRenderableImageUrl(cached) ? cached : null;
+  });
+  const [thumbFailed, setThumbFailed] = useState<boolean>(
+    () => !isPdf && item.byte_size === 0 && !item.blob_id && !isRenderableImageUrl(thumbMemoryCache.get(cacheKey)),
   );
-  const [thumbFailed, setThumbFailed] = useState(false);
 
   const sourceUrl = getAttachmentSourceURL(item);
   const providerTag = sourceUrl
@@ -219,28 +237,46 @@ function EvidenceThumbCard({
     : null;
 
   useEffect(() => {
-    if (isPdf) return;
-    const cached = thumbMemoryCache.get(cacheKey);
-    if (cached) {
-      setThumbUrl(cached);
+    if (isPdf) {
+      setThumbUrl(null);
+      setThumbFailed(false);
       return;
     }
+    const cached = thumbMemoryCache.get(cacheKey);
+    if (isRenderableImageUrl(cached)) {
+      setThumbUrl(cached);
+      setThumbFailed(false);
+      return;
+    }
+    setThumbUrl(null);
+    setThumbFailed(false);
     let alive = true;
     readEntityEvidenceDataURL(item.link_id, item.has_thumb, dataset).then(
       (res) => {
-        if (alive) {
-          thumbMemoryCache.set(cacheKey, res.data_url);
-          setThumbUrl(res.data_url);
+        if (!alive) return;
+        const url = res?.data_url;
+        if (isRenderableImageUrl(url)) {
+          thumbMemoryCache.set(cacheKey, url);
+          setThumbUrl(url);
+          setThumbFailed(false);
+        } else {
+          setThumbUrl(null);
+          setThumbFailed(true);
         }
       },
       () => {
-        if (alive) setThumbFailed(true);
+        if (alive) {
+          setThumbUrl(null);
+          setThumbFailed(true);
+        }
       },
     );
     return () => {
       alive = false;
     };
   }, [cacheKey, dataset, isPdf, item.has_thumb, item.link_id]);
+
+  const FallbackGlyph = isReceiptLike ? ReceiptText : ImageIcon;
 
   return (
     <button
@@ -254,7 +290,7 @@ function EvidenceThumbCard({
         compact ? "min-h-24" : "min-h-28",
       )}
     >
-      <div className="relative aspect-[4/3] w-full overflow-hidden bg-muted/50">
+      <div className="relative aspect-[4/3] w-full overflow-hidden bg-muted/40">
         {isPdf ? (
           <div className="flex size-full flex-col items-center justify-center gap-1 px-2 text-center">
             <FileText className="size-6 text-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -262,17 +298,30 @@ function EvidenceThumbCard({
               PDF
             </span>
           </div>
-        ) : thumbUrl ? (
+        ) : thumbUrl && !thumbFailed ? (
           <img
             src={thumbUrl}
             alt={item.caption || item.orig_filename || "凭证缩略图"}
             loading="lazy"
             decoding="async"
+            onError={() => {
+              thumbMemoryCache.delete(cacheKey);
+              setThumbUrl(null);
+              setThumbFailed(true);
+            }}
             className="size-full object-cover transition-transform duration-200 ease-out group-hover:scale-[1.025] motion-reduce:transition-none"
           />
         ) : thumbFailed ? (
-          <div className="flex size-full items-center justify-center text-muted-foreground">
-            <ImageIcon className="size-5" aria-hidden="true" />
+          <div
+            data-testid={`evidence-thumb-fallback-${item.link_id}`}
+            className="flex size-full flex-col items-center justify-center gap-1.5 px-2.5 text-center"
+          >
+            <span className="flex size-9 items-center justify-center rounded-xl border border-border bg-card text-muted-foreground shadow-xs">
+              <FallbackGlyph className="size-4" strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <span className="max-w-full truncate text-[11px] font-medium text-muted-foreground">
+              {isReceiptLike ? "票据凭证" : "图片凭证"}
+            </span>
           </div>
         ) : (
           <Skeleton className="size-full rounded-none" />

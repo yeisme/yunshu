@@ -641,7 +641,7 @@ export function EntryDetailDrawer({
       footer={footerActions}
     >
       {liveRow && analytics && (
-        <div className="flex flex-col gap-3.5" data-testid="entry-detail-body">
+        <div className="flex flex-col gap-3.5 pb-6" data-testid="entry-detail-body">
           {/* 1. 侧边栏内即时写反馈条 */}
           {inlineFeedback && (
             <div

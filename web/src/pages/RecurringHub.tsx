@@ -1,5 +1,6 @@
 import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, CalendarClock, Repeat, Sparkles, Target } from "lucide-react";
+import type { LoanScheduleRequest } from "@/mygo";
 import { BalanceSheet, type Liability, type LoanScheduleResult } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Input } from "@/components/ui/input";
@@ -55,6 +56,36 @@ function minorToYuanInput(minor: number | null | undefined): string {
   const whole = Math.floor(minor / 100);
   const cents = minor % 100;
   return cents === 0 ? String(whole) : `${whole}.${String(cents).padStart(2, "0")}`;
+}
+
+export interface BuildLoanScheduleParams {
+  liabilityId: string;
+  method: "equal_installment" | "equal_principal";
+  principalMinor: number;
+  annualRateBps: number;
+  totalMonths: number;
+  startDate: string;
+  prepayMinor: number;
+  prepayMonth: number;
+  prepayMode: "shorten_term" | "reduce_payment";
+}
+
+/** 仅当提前还款金额 > 0 时才携带 prepayment_* 字段，避免初始 0 元状态触发参数校验报错。 */
+export function buildLoanScheduleRequest(params: BuildLoanScheduleParams): LoanScheduleRequest {
+  const req: LoanScheduleRequest = {
+    liability_id: params.liabilityId !== "custom" ? params.liabilityId : undefined,
+    method: params.method,
+    principal_minor: params.principalMinor,
+    annual_rate_bps: params.annualRateBps,
+    total_months: params.totalMonths,
+    start_date: params.startDate,
+  };
+  if (params.prepayMinor > 0) {
+    req.prepayment_minor = params.prepayMinor;
+    req.prepayment_month = params.prepayMonth;
+    req.prepayment_mode = params.prepayMode;
+  }
+  return req;
 }
 
 function LoanAmortizationPanel() {
@@ -125,17 +156,19 @@ function LoanAmortizationPanel() {
       setError(null);
       const startDate =
         balanceSheet?.meta?.as_of?.slice(0, 10) || new Date().toISOString().slice(0, 10);
-      BalanceSheet.previewLoanSchedule({
-        liability_id: selectedLiabilityId !== "custom" ? selectedLiabilityId : undefined,
-        method,
-        principal_minor: principalMinor,
-        annual_rate_bps: annualRateBps,
-        total_months: totalMonths,
-        start_date: startDate,
-        prepayment_minor: prepayMinor > 0 ? prepayMinor : undefined,
-        prepayment_month: prepayMinor > 0 ? prepayMonth : undefined,
-        prepayment_mode: prepayMode,
-      })
+      BalanceSheet.previewLoanSchedule(
+        buildLoanScheduleRequest({
+          liabilityId: selectedLiabilityId,
+          method,
+          principalMinor,
+          annualRateBps,
+          totalMonths,
+          startDate,
+          prepayMinor,
+          prepayMonth,
+          prepayMode,
+        }),
+      )
         .then((res) => {
           if (reqId === seqRef.current) {
             setResult(res);
@@ -171,6 +204,10 @@ function LoanAmortizationPanel() {
     result && result.original_months > result.actual_months
       ? result.original_months - result.actual_months
       : 0;
+  const parsedPrepayForUi = prepayStr.trim()
+    ? parseDisplayAmountToMinor(prepayStr, "CNY")
+    : { ok: true as const, minor: 0 };
+  const prepayActive = parsedPrepayForUi.ok && (parsedPrepayForUi.minor ?? 0) > 0;
 
   return (
     <div className="flex flex-col gap-5" data-testid="loan-amortization-panel">
@@ -281,35 +318,51 @@ function LoanAmortizationPanel() {
         </SpatialCard>
 
         <SpatialCard variant="hero" padding="hero" className="flex flex-col justify-between gap-4 lg:col-span-7">
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">首期月供</span>
-              <span className="num text-xl font-semibold tracking-tight text-foreground">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:divide-x sm:divide-border-hairline">
+            <div className="flex min-w-0 flex-col gap-1 sm:pr-4">
+              <span className="text-xs font-medium text-muted-foreground">首期月供</span>
+              <span className="num text-xl leading-tight font-semibold tracking-tight whitespace-nowrap text-foreground">
                 {firstPaymentMinor != null ? money(firstPaymentMinor, "CNY") : "—"}
               </span>
+              <span className="text-[11px] text-muted-foreground">
+                {method === "equal_installment" ? "等额本息 · 逐月固定" : "等额本金 · 逐月递减"}
+              </span>
             </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">累计总利息</span>
-              <span className="num text-xl font-semibold tracking-tight text-foreground">
+            <div className="flex min-w-0 flex-col gap-1 sm:px-4">
+              <span className="text-xs font-medium text-muted-foreground">累计总利息</span>
+              <span className="num text-xl leading-tight font-semibold tracking-tight whitespace-nowrap text-foreground">
                 {result ? money(result.total_interest_minor, "CNY") : "—"}
               </span>
+              <span className="num text-[11px] text-muted-foreground">
+                {result ? `共 ${result.actual_months} 期还清` : "输入本金后自动试算"}
+              </span>
             </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">提前还款省息</span>
-              <span className="num text-xl font-semibold tracking-tight text-positive">
+            <div className="flex min-w-0 flex-col gap-1 sm:pl-4">
+              <span className="text-xs font-medium text-muted-foreground">提前还款省息</span>
+              <span
+                className={
+                  result && result.interest_saved_minor > 0
+                    ? "num text-xl leading-tight font-semibold tracking-tight whitespace-nowrap text-positive"
+                    : "num text-xl leading-tight font-semibold tracking-tight whitespace-nowrap text-muted-foreground"
+                }
+              >
                 {result ? money(result.interest_saved_minor, "CNY") : "—"}
               </span>
-              {savedMonths > 0 && (
+              {savedMonths > 0 ? (
                 <span className="num inline-flex items-center gap-1 text-[11px] font-medium text-positive">
-                  <Sparkles className="size-3" aria-hidden="true" />
+                  <Sparkles className="size-3 shrink-0" aria-hidden="true" />
                   缩短 {savedMonths} 期
+                </span>
+              ) : (
+                <span className="text-[11px] text-muted-foreground">
+                  {prepayActive ? "月供已按策略重算" : "未启用提前还款"}
                 </span>
               )}
             </div>
           </div>
 
           {error && (
-            <p className="rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative">
+            <p role="alert" className="rounded-xl border border-negative/30 bg-negative-bg px-3 py-2 text-xs text-negative">
               试算失败：{error}
             </p>
           )}
@@ -321,33 +374,33 @@ function LoanAmortizationPanel() {
               <>
                 <table className="w-full text-left text-xs">
                   <thead>
-                    <tr className="border-b border-border-hairline text-muted-foreground">
-                      <th className="py-2 pr-3 font-medium">期数 / 日期</th>
-                      <th className="py-2 pr-3 text-right font-medium">当期月供</th>
-                      <th className="py-2 pr-3 text-right font-medium">偿还本金</th>
-                      <th className="py-2 pr-3 text-right font-medium">支付利息</th>
-                      <th className="py-2 text-right font-medium">剩余本金</th>
+                    <tr className="border-b border-border-hairline text-[11px] text-muted-foreground">
+                      <th className="py-2 pr-3 font-medium whitespace-nowrap">期数 / 日期</th>
+                      <th className="py-2 pr-3 text-right font-medium whitespace-nowrap">当期月供</th>
+                      <th className="py-2 pr-3 text-right font-medium whitespace-nowrap">偿还本金</th>
+                      <th className="py-2 pr-3 text-right font-medium whitespace-nowrap">支付利息</th>
+                      <th className="py-2 text-right font-medium whitespace-nowrap">剩余本金</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border-hairline">
                     {visibleRows.map((r) => (
-                      <tr key={r.month_index}>
-                        <td className="num py-2 pr-3 text-muted-foreground">
-                          第 {r.month_index} 期
+                      <tr key={r.month_index} className="transition-colors hover:bg-muted/35">
+                        <td className="num py-2.5 pr-3 whitespace-nowrap text-foreground">
+                          <span className="font-medium">第 {r.month_index} 期</span>
                           {r.due_date ? (
-                            <span className="ml-1.5 text-[11px] opacity-75">{r.due_date}</span>
+                            <span className="ml-1.5 text-[11px] text-muted-foreground">{r.due_date}</span>
                           ) : null}
                         </td>
-                        <td className="num py-2 pr-3 text-right font-medium text-foreground">
+                        <td className="num py-2.5 pr-3 text-right font-semibold whitespace-nowrap text-foreground">
                           {money(r.payment_minor, "CNY")}
                         </td>
-                        <td className="num py-2 pr-3 text-right text-foreground">
+                        <td className="num py-2.5 pr-3 text-right whitespace-nowrap text-foreground">
                           {money(r.principal_minor, "CNY")}
                         </td>
-                        <td className="num py-2 pr-3 text-right text-muted-foreground">
+                        <td className="num py-2.5 pr-3 text-right whitespace-nowrap text-muted-foreground">
                           {money(r.interest_minor, "CNY")}
                         </td>
-                        <td className="num py-2 text-right text-muted-foreground">
+                        <td className="num py-2.5 text-right whitespace-nowrap text-muted-foreground">
                           {money(r.remaining_principal_minor, "CNY")}
                         </td>
                       </tr>
@@ -359,7 +412,7 @@ function LoanAmortizationPanel() {
                     <button
                       type="button"
                       onClick={() => setShowAll((v) => !v)}
-                      className="cursor-pointer text-xs font-medium text-primary hover:underline"
+                      className="cursor-pointer rounded-md px-2 py-1 text-xs font-medium text-primary hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                     >
                       {showAll ? "收起明细" : `展开全部 ${rows.length} 期摊还计划`}
                     </button>

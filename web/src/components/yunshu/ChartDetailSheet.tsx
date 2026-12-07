@@ -673,6 +673,9 @@ export function ChartDetailSheet({
         data-side-by-side={sideBySideActive ? "true" : undefined}
         preventOutsideClose={!dismissible}
         className={cn("gap-0", resizing && "transition-none", className)}
+        onOpenAutoFocus={(event) => {
+          event.preventDefault();
+        }}
         onCloseAutoFocus={(event) => {
           event.preventDefault();
           const target = openerRef.current;
