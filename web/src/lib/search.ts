@@ -19,11 +19,8 @@ import type { ManagedCategory } from "@/lib/categories";
 import { cadenceText, PERIOD_TEXT, type BillingPeriod, type Subscription } from "@/lib/derive/subscriptions";
 import { addDays, addMonths, money, PENDING_REASON, timeHM } from "@/lib/format";
 import { normalizeSearchInput } from "@/lib/ime";
-import {
-  VENTURE_KIND_LABEL,
-  VENTURE_STATUS_META,
-  type VenturePnl,
-} from "@/lib/ventures";
+
+export type SearchViewStyle = "list" | "cards";
 
 export type SearchCategory =
   | "command"
@@ -32,7 +29,6 @@ export type SearchCategory =
   | "asset"
   | "liability"
   | "entry"
-  | "venture"
   | "subscription"
   | "goal"
   | "page";
@@ -56,7 +52,6 @@ export const SEARCH_CATEGORY_LABEL: Record<SearchCategory, string> = {
   asset: "资产",
   liability: "负债",
   entry: "账目",
-  venture: "事业",
   subscription: "订阅",
   goal: "目标",
   page: "页面跳转",
@@ -129,15 +124,30 @@ export interface CommandSearchSpec {
 
 export const SEARCH_PAGES: PageNavSpec[] = [
   { route: "/overview", label: "总览", subtitle: "本月已确认支出、预算进度、日趋势与待处理队列", keywords: "overview today 总览 今日 本月支出 覆盖率 待处理 最近账目" },
-  { route: "/ledger", label: "流水", subtitle: "一句话快记、全部流水、待确认队列、拆分标签与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入 拆分 标签" },
+  { route: "/ledger", label: "流水", subtitle: "全部流水、待确认队列、拆分标签、远程凭证与导入 CSV", keywords: "ledger 账本 流水 明细 导出 导入 csv 待确认 不计入 拆分 标签 凭证" },
   { route: "/accounts", label: "账户与净值", subtitle: "实时余额、成对转账、信用卡一键还款、净值曲线与健康指标", keywords: "accounts balance 账户 资产 负债 净值 转账 还款 校准 健康指标 流动性 公积金 房贷" },
   { route: "/investments", label: "投资", subtitle: "股票/ETF/基金持仓、买卖分红、浮盈亏与手动行情刷新", keywords: "investments 投资 持仓 股票 基金 etf 盈亏 分红 行情 收益" },
   { route: "/recurring", label: "周期与目标", subtitle: "订阅一键扣款、房贷分期摊还计划表与储蓄目标", keywords: "recurring subs goals 订阅 周期 续费 房贷 分期 摊还 目标 储蓄" },
-  { route: "/planning", label: "规划与工具", subtitle: "月度现金流瀑布、分类预算、副业损益与压力测试", keywords: "planning categories ventures shock 规划 现金流 分类 预算 事业 副业 压力测试 跑道" },
-  { route: "/settings", label: "设置", subtitle: "局域网同步、可选 AI 增强、外观主题与数据备份", keywords: "settings 设置 同步 ai ollama 来源 规则 历史 主题 深浅色 备份" },
+  { route: "/planning", label: "规划与工具", subtitle: "月度现金流瀑布、分类预算与收支分析", keywords: "planning categories 规划 现金流 分类 预算 收支分析" },
+  { route: "/agents", label: "Agent 与连接", subtitle: "MCP / CLI 加密密钥管理、14 日写入监控、工作流模板与待审队列", keywords: "agents agent mcp cli 密钥 连接 监控 审阅 飞书 deepseek dsh" },
+  { route: "/settings", label: "设置", subtitle: "外观与离线字体、快捷键、账户汇率、本地备份与核算口径", keywords: "settings 设置 外观 字体 快捷键 账户 汇率 来源 规则 历史 主题 深浅色 备份" },
 ];
 
 export const SEARCH_COMMANDS: CommandSearchSpec[] = [
+  {
+    id: "cmd:open-agents",
+    title: "打开 Agent 与连接中心",
+    subtitle: "查看 MCP / CLI 密钥、14 日写入监控、工作流模板与待人类审阅队列",
+    keywords: "agent agents mcp cli 连接 密钥 监控 审阅 飞书 deepseek open",
+    route: "/agents",
+  },
+  {
+    id: "cmd:create-agent-key",
+    title: "签发新 Agent Key（MCP / CLI）",
+    subtitle: "前往 Agent 与连接中心签发最小权限 MCP 或 CLI 密钥",
+    keywords: "agent mcp cli key 密钥 签发 创建 新建 create token",
+    route: "/agents",
+  },
   {
     id: "cmd:toggle-dataset",
     title: "切换真实 / 演示数据",
@@ -163,7 +173,7 @@ export const SEARCH_COMMANDS: CommandSearchSpec[] = [
   {
     id: "cmd:open-fx",
     title: "录入汇率快照",
-    subtitle: "前往设置 → 汇率快照，录入或查看多币种折算参考",
+    subtitle: "前往设置 → 账户与汇率，录入或查看多币种折算参考",
     keywords: "录入 汇率 快照 外币 多币种 fx usd hkd jpy",
     route: "/settings",
     settingsAnchor: "settings-fx",
@@ -171,9 +181,9 @@ export const SEARCH_COMMANDS: CommandSearchSpec[] = [
   {
     id: "cmd:open-account-switcher",
     title: "打开工作区与账户切换器",
-    subtitle: "设置默认支付账户、查看云同步身份与数据集状态",
+    subtitle: "设置默认支付账户与本地多账本切换",
     shortcut: "⌘⇧A",
-    keywords: "工作区 切换器 默认账户 身份 云同步 workspace switcher",
+    keywords: "工作区 切换器 默认账户 账本 workspace switcher",
   },
   {
     id: "action:quick-entry",
@@ -213,7 +223,7 @@ export const SEARCH_COMMANDS: CommandSearchSpec[] = [
   {
     id: "action:diagnostics",
     title: "诊断与运行日志",
-    subtitle: "前往设置 → 高级查看脱敏结构化日志与审计链",
+    subtitle: "前往设置 → 规则与口径查看脱敏结构化日志与审计链",
     keywords: "诊断 日志 审计 导出 diagnostics logs audit",
     route: "/settings",
   },
@@ -558,41 +568,6 @@ export function buildEntrySearchItems(
       sortTimeMs: Date.parse(r.occurred_at || r.business_date + "T00:00:00+08:00"),
       // Date.parse truncates RFC3339Nano. Normalize the remaining six digits once per index build.
       sortSubMs: Number(r.occurred_at?.match(/\.\d{3}(\d{1,6})/)?.[1]?.padEnd(6, "0") ?? 0),
-    };
-  });
-}
-
-export function buildVentureSearchItems(items: VenturePnl[]): SearchItem[] {
-  return items.map((pnl) => {
-    const statusMeta = VENTURE_STATUS_META[pnl.venture.status];
-    const kindLabel = VENTURE_KIND_LABEL[pnl.venture.kind];
-    const netText = money(pnl.total_net_minor, "CNY", { sign: true, whole: true });
-    const linkNames = pnl.links.map((l) => l.subject_label).join(" ");
-    return {
-      id: `venture:${pnl.venture.venture_id}`,
-      kind: "venture",
-      title: pnl.venture.name,
-      subtitle: `${kindLabel} · ${statusMeta.label}${pnl.venture.notes ? ` · ${pnl.venture.notes}` : ""}`,
-      keywords: [
-        pnl.venture.name,
-        kindLabel,
-        statusMeta.label,
-        pnl.venture.notes ?? "",
-        pnl.venture.output_unit ?? "",
-        linkNames,
-        amountSearchTokens(pnl.total_net_minor),
-        amountSearchTokens(pnl.total_revenue_minor),
-        amountSearchTokens(pnl.total_cost_minor),
-      ]
-        .filter(Boolean)
-        .join(" ")
-        .toLowerCase(),
-      amountText: netText,
-      amountMinor: pnl.total_net_minor,
-      currency: "CNY",
-      statusLabel: pnl.paid_back ? "已回本" : statusMeta.label,
-      statusTone: pnl.total_net_minor >= 0 ? "positive" : "negative",
-      route: "/ventures",
     };
   });
 }
@@ -953,7 +928,7 @@ function matchesPredicates(item: SearchItem, pred: SearchPredicates, activeScope
 }
 
 const kindBoost: Record<SearchCategory, number> = {
-  command: 8, account: 7, category: 7, page: 6, asset: 5, liability: 5, venture: 5, goal: 4, subscription: 3, entry: 1,
+  command: 8, account: 7, category: 7, page: 6, asset: 5, liability: 5, goal: 4, subscription: 3, entry: 1,
 };
 
 function scoreItem(item: SearchItem, pred: SearchPredicates, activeScope: SearchScope, terms: { text: string; numeric: string | null }[]): number {
@@ -992,7 +967,6 @@ const DEFAULT_GROUP_ORDER: SearchCategory[] = [
   "asset",
   "liability",
   "entry",
-  "venture",
   "subscription",
   "goal",
   "page",
@@ -1067,7 +1041,29 @@ export function searchGroupedItems(
 // ---- 最近访问（localStorage，每数据集最多置顶 5 条） ----
 
 const RECENT_STORAGE_KEY = "yunshu:global-search-recent:v1";
+const VIEW_STYLE_STORAGE_KEY = "yunshu:global-search-view:v1";
 const MAX_RECENT = 5;
+
+export function readSearchViewStyle(): SearchViewStyle {
+  if (typeof window === "undefined") return "list";
+  try {
+    return window.localStorage.getItem(VIEW_STYLE_STORAGE_KEY) === "cards" ? "cards" : "list";
+  } catch {
+    return "list";
+  }
+}
+
+export function writeSearchViewStyle(style: SearchViewStyle): SearchViewStyle {
+  const next: SearchViewStyle = style === "cards" ? "cards" : "list";
+  if (typeof window !== "undefined") {
+    try {
+      window.localStorage.setItem(VIEW_STYLE_STORAGE_KEY, next);
+    } catch {
+      // ignore storage failures
+    }
+  }
+  return next;
+}
 
 export function readRecentVisits(dataset: string): RecentVisitItem[] {
   if (typeof window === "undefined") return [];
