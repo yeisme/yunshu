@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Calculator, CalendarClock, Repeat, Sparkles, Target } from "lucide-react";
 import { BalanceSheet, type Liability, type LoanScheduleResult } from "@/mygo";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -16,7 +16,27 @@ import {
 } from "@/components/yunshu/spatial";
 import { parseDisplayAmountToMinor } from "@/components/yunshu/balance/balance-service";
 import { useGo, useWorkspace } from "@/lib/go";
+import { useTopbarSubnav, type TopbarSubnavItem } from "@/lib/topbar-slot";
 import { money } from "@/lib/format";
+
+const EMPTY_SUBNAV: readonly TopbarSubnavItem[] = [];
+
+function useIsDesktopLg(): boolean {
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const sync = () => setIsDesktop(mq.matches);
+    sync();
+    mq.addEventListener("change", sync);
+    return () => mq.removeEventListener("change", sync);
+  }, []);
+  return isDesktop;
+}
 
 const SubsPage = lazy(() => import("@/pages/Subs"));
 const GoalsPage = lazy(() => import("@/pages/Goals"));
@@ -39,7 +59,7 @@ function minorToYuanInput(minor: number | null | undefined): string {
 
 function LoanAmortizationPanel() {
   const { version } = useWorkspace();
-  const { data: balanceSheet } = useGo(() => BalanceSheet.snapshot(), [version]);
+  const { data: balanceSheet } = useGo(() => BalanceSheet.snapshot(), [version], { cacheKey: "balance.snapshot" });
   const loanLiabilities = useMemo<Liability[]>(
     () =>
       (balanceSheet?.liabilities ?? []).filter(
@@ -357,6 +377,8 @@ function LoanAmortizationPanel() {
 /** 统一「周期与目标」旗舰页（#/recurring）：订阅票据 + 房贷/分期摊还 + 储蓄目标 */
 export default function RecurringHubPage() {
   const [tab, setTab] = useState<RecurringTab>(parseTabFromHash);
+  const isDesktopLg = useIsDesktopLg();
+  const [topbarSlotMounted, setTopbarSlotMounted] = useState(false);
 
   useEffect(() => {
     const sync = () => setTab(parseTabFromHash());
@@ -364,29 +386,68 @@ export default function RecurringHubPage() {
     return () => window.removeEventListener("hashchange", sync);
   }, []);
 
-  const handleTab = (next: RecurringTab) => {
+  useEffect(() => {
+    window.dispatchEvent(
+      new CustomEvent("yunshu:hub-subtab", { detail: { route: "recurring", tab } }),
+    );
+  }, [tab]);
+
+  const handleTab = useCallback((next: RecurringTab) => {
     setTab(next);
     const desired = next === "subs" ? "#/recurring" : `#/recurring?tab=${next}`;
     if (location.hash !== desired) {
       history.replaceState(null, "", desired);
     }
-  };
+  }, []);
+
+  const subnavItems = useMemo<readonly TopbarSubnavItem[]>(
+    () => [
+      { id: "subs", label: "订阅与周期账", icon: Repeat, testId: "recurring-segment-subs" },
+      { id: "loans", label: "账单与分期计划", icon: CalendarClock, testId: "recurring-segment-loans" },
+      { id: "goals", label: "储蓄目标", icon: Target, testId: "recurring-segment-goals" },
+    ],
+    [],
+  );
+
+  useTopbarSubnav(
+    isDesktopLg ? subnavItems : EMPTY_SUBNAV,
+    tab,
+    (next) => handleTab(next as RecurringTab),
+    "周期与目标模块切换",
+  );
+
+  useEffect(() => {
+    if (!isDesktopLg) {
+      setTopbarSlotMounted(false);
+      return;
+    }
+    const check = () => {
+      setTopbarSlotMounted(Boolean(document.querySelector('[data-testid="topbar-subnav-slot"]')));
+    };
+    check();
+    const raf = window.requestAnimationFrame(check);
+    return () => window.cancelAnimationFrame(raf);
+  }, [isDesktopLg, tab]);
+
+  const showInlineSegment = !isDesktopLg || !topbarSlotMounted;
 
   return (
     <div className="flex flex-col gap-5" data-testid="recurring-hub-page">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <SpatialSegmentedControl
-          ariaLabel="周期与目标模块切换"
-          data-testid="recurring-segment"
-          value={tab}
-          onChange={handleTab}
-          options={[
-            { value: "subs", label: "订阅与周期账", icon: Repeat },
-            { value: "loans", label: "账单与分期计划", icon: CalendarClock },
-            { value: "goals", label: "储蓄目标", icon: Target },
-          ]}
-        />
-      </div>
+      {showInlineSegment && (
+        <div className={isDesktopLg ? "flex flex-wrap items-center justify-between gap-3" : "flex flex-wrap items-center justify-between gap-3 lg:hidden"}>
+          <SpatialSegmentedControl
+            ariaLabel="周期与目标模块切换"
+            data-testid="recurring-segment"
+            value={tab}
+            onChange={handleTab}
+            options={[
+              { value: "subs", label: "订阅与周期账", icon: Repeat },
+              { value: "loans", label: "账单与分期计划", icon: CalendarClock },
+              { value: "goals", label: "储蓄目标", icon: Target },
+            ]}
+          />
+        </div>
+      )}
 
       <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
         {tab === "subs" && <SubsPage />}

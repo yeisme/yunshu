@@ -36,7 +36,7 @@ import {
   type Profile,
   type SimulateResult,
 } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { ICONS } from "@/lib/icons";
 import { daysBetween, money, percent } from "@/lib/format";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
@@ -65,7 +65,6 @@ import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { RubberStamp } from "@/components/yunshu/motion/MotionPrimitives";
 import { Section } from "@/components/yunshu/Section";
-import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
 import { SvgPaceCurve } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
 import { PlanningTimelineView } from "@/components/yunshu/timeline";
@@ -1101,7 +1100,7 @@ export default function GoalsPage() {
     timeline: null,
   });
 
-  const goals = useGo(() => Planner.goals(), [version]);
+  const goals = useGo(() => Planner.goals(), [version], { cacheKey: "planner.goals" });
   const persisted = useGoalSnapshots(info?.dataset, version);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
 
@@ -1285,6 +1284,7 @@ export default function GoalsPage() {
   const archivedPersistedGoals = allSnapshots.filter((g) => isGoalArchivedStatus(g.status));
 
   const handleRefreshAll = () => {
+    invalidateQueryCache();
     goals.reload();
     persisted.reload();
   };
@@ -1343,6 +1343,35 @@ export default function GoalsPage() {
             );
           })}
         </div>
+
+        {activeTab === "planner" && s && (
+          <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
+            {isReal && !isRealEmpty && (
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                className="h-8 text-xs text-muted-foreground hover:text-foreground max-md:h-9"
+                onClick={() => setBaselineDialogOpen(true)}
+                data-testid="goals-toolbar-baseline-btn"
+              >
+                <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
+              </Button>
+            )}
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              className="h-8 text-xs max-md:h-9"
+              onClick={openCreate}
+              data-testid="goals-create-btn"
+            >
+              <Plus className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              新建目标
+            </Button>
+          </div>
+        )}
       </div>
 
       {activeTab === "timeline" ? (
@@ -1379,32 +1408,6 @@ export default function GoalsPage() {
             <LoadError error={goals.error} onRetry={goals.reload} />
           ) : (
             <>
-              {/* 页顶工具行：与账本 / 事业 / 订阅同一节奏，新建入口统一在右上 */}
-              <PageToolbar
-                lead="把人生的几件大事放进同一张画布——从一场远行到安顿一个家，看清每月结余如何稳步托举你的生活愿景。"
-                actions={
-                  <div className="flex items-center gap-2">
-                    {isReal && !isRealEmpty && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="max-md:h-10"
-                        onClick={() => setBaselineDialogOpen(true)}
-                        data-testid="goals-toolbar-baseline-btn"
-                      >
-                        <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                        {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
-                      </Button>
-                    )}
-                    <Button type="button" size="sm" variant="outline" className="max-md:h-10" onClick={openCreate} data-testid="goals-create-btn">
-                      <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                      新建目标
-                    </Button>
-                  </div>
-                }
-              />
-
               {/* 常驻 aria-live 行内播报区 */}
               <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
                 {liveMsg && (
