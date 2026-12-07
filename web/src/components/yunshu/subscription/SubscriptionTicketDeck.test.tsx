@@ -114,4 +114,24 @@ test("hero replaces heavy opaque ambient sky with restrained radial ambient glow
     expect(html.includes(text)).toBe(true);
   expect(html.includes("ys-ambient-sky")).toBe(false);
   expect(html.includes('role="slider"')).toBe(false);
+
+  const nonEmptyHero = renderToStaticMarkup(
+    <ThemeProvider>
+      <SubscriptionTicketHero
+        asOf="2026-12-10"
+        tickets={tickets}
+        excludedUnknownCycle={0}
+        month={{
+          month: "2026-12",
+          pending_count: 0,
+          byCurrency: [],
+        }}
+        coverage={{ rows: [], unlinkedByCurrency: {}, unlinkedCount: 0 }}
+        coverageStatus="ready"
+        onOpen={() => {}}
+      />
+    </ThemeProvider>,
+  );
+  expect(nonEmptyHero.includes('data-testid="subs-deck-counter"')).toBe(true);
+  expect(nonEmptyHero.includes("1 / 9")).toBe(true);
 });

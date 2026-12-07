@@ -105,41 +105,47 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
     boxShadow: `inset 0 1px 0 ${theme.borderColor}, inset 0 0 0 1px ${theme.borderColor}`,
   };
 
+  const pillStyle: CSSProperties = {
+    backgroundColor: theme.pillBg,
+    color: theme.inkColor,
+    boxShadow: `inset 0 0 0 1px ${theme.borderColor}`,
+  };
+
   return (
     <span
       data-slot="brand-ticket-face"
       data-brand-card={theme.brandKey ?? "fallback"}
       data-light-card={theme.isLightCard ? "true" : "false"}
-      className="ys-ticket ys-ticket-vertical relative grid grid-rows-[62%_1fr] overflow-hidden text-center"
+      className="ys-ticket ys-ticket-vertical relative grid grid-rows-[61%_1fr] overflow-hidden text-center"
       style={surfaceStyle}
     >
       <MonochromeGlyph recipe={recipe} kind="watermark" />
       {center && <span className="ys-ticket-specular" aria-hidden="true" />}
-      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1.5 px-4">
+      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1.5 px-5 pt-4 pb-3">
         <MonochromeGlyph recipe={recipe} kind="hero" />
         <span
           data-field="merchant"
-          className="max-w-full truncate text-base font-semibold tracking-tight"
+          className="max-w-full truncate text-base leading-snug font-semibold tracking-tight"
           style={{ color: theme.inkColor }}
         >
           {ticket.merchant_name}
         </span>
         <span
           data-field="plan"
-          className="max-w-full truncate text-xs"
+          className="max-w-full truncate text-xs leading-tight"
           style={{ color: theme.mutedInkColor }}
         >
           {planLabel(ticket)}
         </span>
         <span
           data-field="date"
-          className="num rounded-full px-2.5 py-0.5 text-xs font-medium"
-          style={{ backgroundColor: theme.pillBg, color: theme.inkColor }}
+          className="num mt-0.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+          style={pillStyle}
         >
           {dateLabel(ticket.date)}
         </span>
       </span>
-      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1 px-3">
+      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1.5 px-4 pt-3 pb-3.5">
         <span
           className="absolute inset-x-4 top-0 border-t border-dashed"
           style={{ borderColor: theme.borderColor }}
@@ -147,7 +153,7 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
         />
         <span
           data-field="amount"
-          className="num max-w-full truncate text-xl font-semibold tracking-tight"
+          className="num max-w-full truncate text-xl leading-none font-semibold tracking-tight"
           style={{ color: theme.inkColor }}
         >
           {center && ticket.amount_minor != null && (currencyExponent(ticket.currency) ?? 2) === 2 ? (
@@ -158,8 +164,8 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
         </span>
         <span
           data-field="kind"
-          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium"
-          style={{ backgroundColor: theme.pillBg, color: theme.inkColor }}
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+          style={pillStyle}
           data-alert={ticket.kind === "after_cancel" || undefined}
         >
           <span hidden={ticket.kind !== "after_cancel"}>
@@ -239,7 +245,10 @@ function paintPreview(el: HTMLElement, t: DeckTicket, masked: boolean) {
     if (node) {
       node.textContent = value;
       node.style.color = name === "plan" ? theme.mutedInkColor : theme.inkColor;
-      if (name === "date") node.style.backgroundColor = theme.pillBg;
+      if (name === "date") {
+        node.style.backgroundColor = theme.pillBg;
+        node.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
+      }
     }
   }
   const kind = el.querySelector<HTMLElement>('[data-field="kind"]');
@@ -249,6 +258,7 @@ function paintPreview(el: HTMLElement, t: DeckTicket, masked: boolean) {
     kind.toggleAttribute("data-alert", t.kind === "after_cancel");
     kind.style.backgroundColor = theme.pillBg;
     kind.style.color = theme.inkColor;
+    kind.style.boxShadow = `inset 0 0 0 1px ${theme.borderColor}`;
   }
   const foreign = el.querySelector<HTMLElement>('[data-field="foreign"]');
   if (foreign) {
@@ -381,7 +391,7 @@ export function SubscriptionTicketDeck({
           const pose = fanStagePose3D(f, FAN_STAGE_DESKTOP);
           const brandTheme = resolveBrandCardRecipe(t.merchant_name).theme;
           const props = {
-            className: "ys-deck-card ys-ticket-shadow focus-visible:outline-ring",
+            className: "ys-deck-card ys-ticket-shadow focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-card",
             "data-offset": f,
             "data-index": i,
             "data-peek": Math.abs(f) >= 1 && Math.abs(f) <= 2 ? "true" : "false",

@@ -646,7 +646,7 @@ export function ChartDetailSheet({
 
   const headerWashStyle: CSSProperties | undefined = heroWashColor
     ? {
-        backgroundColor: `color-mix(in oklab, ${heroWashColor} 9%, var(--popover))`,
+        backgroundColor: `color-mix(in oklab, ${heroWashColor} 7%, var(--popover))`,
       }
     : hero
       ? {
@@ -717,7 +717,14 @@ export function ChartDetailSheet({
           )}
         >
           <div className="flex items-start gap-3">
-            {headerLeading && <div className="shrink-0">{headerLeading}</div>}
+            {headerLeading && (
+              <div
+                data-slot="inspector-header-emblem"
+                className="mt-0.5 shrink-0 rounded-xl ring-1 ring-border-hairline"
+              >
+                {headerLeading}
+              </div>
+            )}
             <div className="flex min-w-0 flex-1 flex-col gap-1">
               <div className="flex items-center justify-between gap-2">
                 <SheetTitle className="truncate text-base font-semibold">{resolvedTitle}</SheetTitle>
@@ -826,7 +833,7 @@ export function ChartDetailSheet({
           {hero && (
             <div
               data-slot="inspector-hero"
-              className="px-5 pt-4 pb-1 max-md:px-4 max-md:pt-3.5"
+              className="px-5 pt-4 pb-1.5 max-md:px-4 max-md:pt-3.5"
             >
               {hero}
             </div>
@@ -836,7 +843,7 @@ export function ChartDetailSheet({
             {children ?? genericBody}
           </section>
           {!hideEvidenceSection && resolvedEvidence && (
-            <section className="border-t border-border-hairline bg-muted/15 px-5 py-4 max-md:px-4" aria-label="来源与核验">
+            <section className="border-t border-border-hairline bg-muted/12 px-5 py-3.5 max-md:px-4" aria-label="来源与核验">
               <button
                 type="button"
                 aria-expanded={evidenceOpen}
@@ -862,7 +869,7 @@ export function ChartDetailSheet({
         </div>
         <SheetFooter
           data-slot="inspector-footer"
-          className="sticky bottom-0 z-10 shrink-0 border-t border-border-hairline bg-popover/90 px-5 py-3.5 supports-backdrop-filter:backdrop-blur-md max-md:px-4"
+          className="sticky bottom-0 z-10 shrink-0 border-t border-border-hairline bg-popover/92 px-5 py-3.5 shadow-xs supports-backdrop-filter:backdrop-blur-md max-md:px-4"
         >
           {resolvedFooter}
         </SheetFooter>
