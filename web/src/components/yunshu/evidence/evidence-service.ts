@@ -1,3 +1,4 @@
+import { call } from "mygo-runtime";
 import {
   Attachments,
   type AttachRequest,
@@ -7,6 +8,41 @@ import {
   type EntityMemoUpsertRequest,
 } from "@/mygo";
 import { formatBackupSize, shortSha256 } from "@/lib/backup";
+
+export type EvidenceStorageMode = "local" | "remote_link";
+export type RemoteEvidenceAttachMode = "archive" | "link";
+export type RemoteEvidenceProvider = "feishu" | "s3" | "oss" | "icloud" | "webdav" | "url";
+
+export interface RemoteAttachmentFields {
+  source_url?: string;
+  storage_mode?: EvidenceStorageMode | string;
+  remote_provider?: RemoteEvidenceProvider | string;
+}
+
+export type HybridAttachmentItem = AttachmentItem & RemoteAttachmentFields;
+
+/** Matches backend `desktop.AttachRemoteURLRequest` (#282). */
+export interface AttachRemoteURLRequest {
+  entity_type: string;
+  entity_id: string;
+  role: string;
+  url: string;
+  mode?: RemoteEvidenceAttachMode;
+  provider?: string;
+  caption?: string;
+  sort_order?: number;
+  orig_filename?: string;
+}
+
+type AttachmentsWithRemote = typeof Attachments & {
+  attachRemoteURL?: (req: AttachRemoteURLRequest) => Promise<HybridAttachmentItem>;
+  promoteRemoteAttachment?: (linkID: string) => Promise<HybridAttachmentItem>;
+};
+
+export interface RemoteEvidenceAdapterDeps {
+  attachments?: AttachmentsWithRemote;
+  callRpc?: <T>(method: string, args: unknown[]) => Promise<T>;
+}
 
 export const EVIDENCE_MAX_BYTES = 20 * 1024 * 1024; // 20 MiB
 
@@ -133,6 +169,167 @@ export function extractEvidenceFiles(data: DataTransfer | null | undefined): Fil
     }
   }
   return out;
+}
+
+const REMOTE_PROVIDER_LABELS: Record<RemoteEvidenceProvider, string> = {
+  feishu: "飞书",
+  s3: "S3",
+  oss: "OSS",
+  icloud: "iCloud",
+  webdav: "WebDAV",
+  url: "外链",
+};
+
+/** 推断远程凭证来源提供商（与 Go store.InferRemoteProvider 规则保持一致） */
+export function inferRemoteProvider(rawUrl: string): RemoteEvidenceProvider {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return "url";
+  try {
+    const parsed = new URL(trimmed);
+    const host = parsed.hostname.toLowerCase().replace(/\.$/, "");
+    const path = parsed.pathname.toLowerCase();
+    if (
+      host === "feishu.cn" ||
+      host.endsWith(".feishu.cn") ||
+      host === "larksuite.com" ||
+      host.endsWith(".larksuite.com") ||
+      host === "larkoffice.com" ||
+      host.endsWith(".larkoffice.com") ||
+      host.endsWith(".feishucdn.com")
+    ) {
+      return "feishu";
+    }
+    if (
+      host.includes(".oss-") ||
+      host.endsWith(".aliyuncs.com") ||
+      host.includes("oss.aliyuncs.com")
+    ) {
+      return "oss";
+    }
+    if (
+      host.endsWith(".amazonaws.com") ||
+      host.startsWith("s3.") ||
+      host.includes(".s3.") ||
+      host.endsWith(".r2.cloudflarestorage.com")
+    ) {
+      return "s3";
+    }
+    if (
+      host === "icloud.com" ||
+      host.endsWith(".icloud.com") ||
+      host.endsWith(".icloud-content.com") ||
+      host.endsWith(".apple-cloudkit.com")
+    ) {
+      return "icloud";
+    }
+    if (
+      host.startsWith("dav.") ||
+      host.startsWith("webdav.") ||
+      host.includes(".webdav.") ||
+      path === "/dav" ||
+      path.startsWith("/dav/") ||
+      path.startsWith("/webdav/") ||
+      path.includes("/remote.php/dav")
+    ) {
+      return "webdav";
+    }
+    return "url";
+  } catch {
+    return "url";
+  }
+}
+
+export function remoteProviderLabel(
+  provider?: string | null,
+  sourceUrl?: string | null,
+): string {
+  const normalized = (provider ?? "").trim().toLowerCase() as RemoteEvidenceProvider;
+  if (normalized && normalized in REMOTE_PROVIDER_LABELS) {
+    return REMOTE_PROVIDER_LABELS[normalized];
+  }
+  if (sourceUrl) {
+    return REMOTE_PROVIDER_LABELS[inferRemoteProvider(sourceUrl)];
+  }
+  return REMOTE_PROVIDER_LABELS.url;
+}
+
+export function validateRemoteEvidenceURL(raw: string):
+  | {
+      ok: true;
+      url: string;
+      provider: RemoteEvidenceProvider;
+      host: string;
+      filename: string;
+    }
+  | { ok: false; error: string } {
+  const trimmed = raw.trim();
+  if (!trimmed) {
+    return { ok: false, error: "请输入远程凭证链接（支持 https:// 或 http://）" };
+  }
+  if (/\s/.test(trimmed)) {
+    return { ok: false, error: "链接中不能包含空格或换行，请检查后重试" };
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(trimmed);
+  } catch {
+    return { ok: false, error: "远程链接格式无效，请输入完整的 http:// 或 https:// 地址" };
+  }
+  if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+    return { ok: false, error: "仅支持 http:// 或 https:// 协议的远程凭证链接" };
+  }
+  if (!parsed.hostname) {
+    return { ok: false, error: "远程链接缺少有效主机名" };
+  }
+  const provider = inferRemoteProvider(parsed.toString());
+  const rawSeg = parsed.pathname.split("/").filter(Boolean).pop() ?? "";
+  let filename = rawSeg;
+  try {
+    filename = decodeURIComponent(rawSeg);
+  } catch {
+    filename = rawSeg;
+  }
+  return {
+    ok: true,
+    url: parsed.toString(),
+    provider,
+    host: parsed.hostname,
+    filename: filename || parsed.hostname,
+  };
+}
+
+/** 从剪贴板 DataTransfer 中提取单个合法的 http(s) 远程凭证 URL（纯文本多行或非 URL 不误判） */
+export function extractRemoteEvidenceURL(data: DataTransfer | null | undefined): string | null {
+  if (!data || typeof data.getData !== "function") return null;
+  const uriList = (data.getData("text/uri-list") || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .find((line) => line.length > 0 && !line.startsWith("#"));
+  const plain = (data.getData("text/plain") || "").trim();
+  const candidate = uriList || plain;
+  if (!candidate || /[\r\n\s]/.test(candidate)) return null;
+  if (!/^https?:\/\//i.test(candidate)) return null;
+  const checked = validateRemoteEvidenceURL(candidate);
+  return checked.ok ? checked.url : null;
+}
+
+export function isRemoteLinkAttachment(item: AttachmentItem): boolean {
+  return (item as HybridAttachmentItem).storage_mode === "remote_link";
+}
+
+export function getAttachmentSourceURL(item: AttachmentItem): string | null {
+  const raw = (item as HybridAttachmentItem).source_url;
+  if (!raw || typeof raw !== "string") return null;
+  const checked = validateRemoteEvidenceURL(raw);
+  return checked.ok ? checked.url : null;
+}
+
+export function getAttachmentRemoteProvider(item: AttachmentItem): RemoteEvidenceProvider {
+  const ext = item as HybridAttachmentItem;
+  const raw = (ext.remote_provider ?? "").trim().toLowerCase() as RemoteEvidenceProvider;
+  if (raw && raw in REMOTE_PROVIDER_LABELS) return raw;
+  const sourceUrl = getAttachmentSourceURL(item);
+  return sourceUrl ? inferRemoteProvider(sourceUrl) : "url";
 }
 
 export function arrayBufferToBase64(input: ArrayBuffer | Uint8Array): string {
@@ -269,7 +466,7 @@ const DEMO_SAMPLE_PDF_BASE64 =
   "JVBERi0xLjQKMSAwIG9iago8PAovVHlwZSAvQ2F0YWxvZwo+PgplbmRvY2oKdHJhaWxlcgo8PAovUm9vdCAxIDAgUgo+Pg==";
 
 interface DemoBlobEntry {
-  item: AttachmentItem;
+  item: HybridAttachmentItem;
   dataUrl: string;
 }
 
@@ -445,6 +642,143 @@ export async function attachEntityEvidence(
     : `data:${mime};base64,${rawBase64}`;
   demoStore.blobs.set(linkID, { item, dataUrl });
   return item;
+}
+
+/**
+ * 附加远程 URL 凭证（支持 archive 抓取本地落盘 与 link 仅存外链引用两种模式）。
+ * 优先走 `Attachments.attachRemoteURL`（#282），次选 `mygo-runtime` 直接调用 `Attachments.AttachRemoteURL`，
+ * 演示模式写入隔离内存库。
+ */
+export async function attachRemoteEntityEvidence(
+  req: AttachRemoteURLRequest,
+  dataset?: string | null,
+  deps: RemoteEvidenceAdapterDeps = {},
+): Promise<HybridAttachmentItem> {
+  const checked = validateRemoteEvidenceURL(req.url);
+  if (!checked.ok) {
+    throw new Error(checked.error);
+  }
+  const mode: RemoteEvidenceAttachMode = req.mode === "link" ? "link" : "archive";
+  const provider = (req.provider ?? "").trim().toLowerCase() || checked.provider;
+  const payload: AttachRemoteURLRequest = {
+    entity_type: req.entity_type.trim(),
+    entity_id: req.entity_id.trim(),
+    role: req.role || "receipt",
+    url: checked.url,
+    mode,
+    provider,
+    caption: (req.caption ?? "").trim() || undefined,
+    sort_order: req.sort_order,
+    orig_filename: (req.orig_filename ?? "").trim() || undefined,
+  };
+  if (!payload.entity_type || !payload.entity_id) {
+    throw new Error("缺少实体标识，无法附加远程凭证");
+  }
+
+  if (isRealDataset(dataset)) {
+    const api: AttachmentsWithRemote = deps.attachments ?? (Attachments as AttachmentsWithRemote);
+    if (typeof api.attachRemoteURL === "function") {
+      return api.attachRemoteURL(payload);
+    }
+    const rpc = deps.callRpc ?? call;
+    return rpc<HybridAttachmentItem>("Attachments.AttachRemoteURL", [payload]);
+  }
+
+  ensureDemoSeeded();
+  const id = ++demoStore.seq;
+  const linkID = `att_demo_remote_${id}`;
+  const isLinkOnly = mode === "link";
+  const isPdfUrl = /\.pdf(?:$|\?)/i.test(checked.url);
+  const mime = isLinkOnly
+    ? isPdfUrl
+      ? "application/pdf"
+      : "image/png"
+    : isPdfUrl
+      ? "application/pdf"
+      : "image/png";
+  const ext = isPdfUrl ? "pdf" : "png";
+  const item: HybridAttachmentItem = {
+    link_id: linkID,
+    blob_id: isLinkOnly ? "" : `blb_demo_remote_${id}`,
+    entity_type: payload.entity_type,
+    entity_id: payload.entity_id,
+    role: payload.role,
+    caption: payload.caption ?? "",
+    sort_order: payload.sort_order ?? 0,
+    created_at: new Date().toISOString(),
+    source_url: checked.url,
+    storage_mode: isLinkOnly ? "remote_link" : "local",
+    remote_provider: provider,
+    sha256: isLinkOnly ? "" : simpleHexHash(`remote:${checked.url}:${id}`),
+    mime_type: mime,
+    ext,
+    byte_size: isLinkOnly ? 0 : 64512,
+    width: isLinkOnly || isPdfUrl ? null : 1200,
+    height: isLinkOnly || isPdfUrl ? null : 900,
+    orig_filename: payload.orig_filename || checked.filename,
+    exif_stripped: !isLinkOnly && !isPdfUrl,
+    has_thumb: !isLinkOnly && !isPdfUrl,
+    audit_id: `aud_demo_remote_${id}`,
+  };
+  const dataUrl = isLinkOnly
+    ? ""
+    : isPdfUrl
+      ? `data:application/pdf;base64,${DEMO_SAMPLE_PDF_BASE64}`
+      : `data:image/png;base64,${DEMO_SAMPLE_PNG_BASE64}`;
+  demoStore.blobs.set(linkID, { item, dataUrl });
+  return item;
+}
+
+/**
+ * 一键将 `storage_mode === "remote_link"` 的外链凭证转存为本地档案（#282 `Attachments.PromoteRemoteAttachment`）。
+ */
+export async function promoteRemoteEntityEvidence(
+  linkID: string,
+  dataset?: string | null,
+  deps: RemoteEvidenceAdapterDeps = {},
+): Promise<HybridAttachmentItem> {
+  const cleanId = linkID.trim();
+  if (!cleanId) {
+    throw new Error("缺少凭证标识，无法转存本地档案");
+  }
+
+  if (isRealDataset(dataset)) {
+    const api: AttachmentsWithRemote = deps.attachments ?? (Attachments as AttachmentsWithRemote);
+    if (typeof api.promoteRemoteAttachment === "function") {
+      return api.promoteRemoteAttachment(cleanId);
+    }
+    const rpc = deps.callRpc ?? call;
+    return rpc<HybridAttachmentItem>("Attachments.PromoteRemoteAttachment", [cleanId]);
+  }
+
+  ensureDemoSeeded();
+  const existing = demoStore.blobs.get(cleanId);
+  if (!existing || existing.item.removed_at) {
+    throw new Error("YUNSHU_NOT_FOUND: 远程凭证不存在或已移除");
+  }
+  if (existing.item.storage_mode !== "remote_link") {
+    return existing.item;
+  }
+  const sourceUrl = existing.item.source_url ?? "";
+  const isPdf = existing.item.mime_type === "application/pdf" || /\.pdf(?:$|\?)/i.test(sourceUrl);
+  const promoted: HybridAttachmentItem = {
+    ...existing.item,
+    blob_id: `blb_demo_promoted_${++demoStore.seq}`,
+    storage_mode: "local",
+    sha256: simpleHexHash(`promoted:${cleanId}:${sourceUrl}`),
+    mime_type: isPdf ? "application/pdf" : "image/png",
+    ext: isPdf ? "pdf" : "png",
+    byte_size: isPdf ? 112640 : 64512,
+    width: isPdf ? null : 1200,
+    height: isPdf ? null : 900,
+    exif_stripped: !isPdf,
+    has_thumb: !isPdf,
+  };
+  const dataUrl = isPdf
+    ? `data:application/pdf;base64,${DEMO_SAMPLE_PDF_BASE64}`
+    : `data:image/png;base64,${DEMO_SAMPLE_PNG_BASE64}`;
+  demoStore.blobs.set(cleanId, { item: promoted, dataUrl });
+  return promoted;
 }
 
 export async function readEntityEvidenceDataURL(
