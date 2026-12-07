@@ -406,18 +406,19 @@ export function EntryDetailDrawer({
           background: brandTheme.bgGradient,
           color: brandTheme.inkColor,
           borderColor: brandTheme.borderColor,
+          boxShadow: `inset 0 1px 0 ${brandTheme.borderColor}`,
         }}
-        className="relative overflow-hidden rounded-2xl border p-4 shadow-xs"
+        className="relative overflow-hidden rounded-2xl border p-5 shadow-xs"
       >
         {/* 角落品牌单色水印 */}
         {brandSilhouette && (
           <div
             aria-hidden="true"
             style={{ color: brandTheme.watermarkColor }}
-            className="pointer-events-none absolute -right-4 -bottom-5 select-none"
+            className="pointer-events-none absolute -right-3 -bottom-4 opacity-90 select-none"
           >
             {brandSilhouette.kind === "path" && brandSilhouette.path ? (
-              <svg viewBox={brandSilhouette.viewBox} className="size-24 fill-current">
+              <svg viewBox={brandSilhouette.viewBox} className="size-28 fill-current">
                 <path d={brandSilhouette.path} />
               </svg>
             ) : (
@@ -428,12 +429,13 @@ export function EntryDetailDrawer({
           </div>
         )}
 
-        <div className="relative z-10 flex flex-col gap-2.5">
+        <div className="relative z-10 flex flex-col gap-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span
               style={{
                 backgroundColor: brandTheme.pillBg,
                 color: brandTheme.inkColor,
+                boxShadow: `inset 0 0 0 1px ${brandTheme.borderColor}`,
               }}
               className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
             >
@@ -458,7 +460,13 @@ export function EntryDetailDrawer({
             </div>
           </div>
 
-          <div className="flex flex-col gap-1">
+          <div className="flex flex-col gap-1.5">
+            <span
+              style={{ color: brandTheme.mutedInkColor }}
+              className="text-[11px] font-medium tracking-wide"
+            >
+              {settledCnyMinor != null ? "人民币结算金额" : "入账金额"}
+            </span>
             {settledCnyMinor != null ? (
               <>
                 <MoneyCell
@@ -658,7 +666,7 @@ export function EntryDetailDrawer({
 
           {/* 2. 模块化 2×2 元数据 Bento 卡片网格（分类支持行内直接调整） */}
           <div className="grid grid-cols-2 gap-2.5" data-testid="entry-detail-meta-grid">
-            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-2.5">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Tag className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 分类
@@ -705,7 +713,7 @@ export function EntryDetailDrawer({
               )}
             </div>
 
-            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-2.5">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Wallet className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 账户
@@ -715,7 +723,7 @@ export function EntryDetailDrawer({
               </span>
             </div>
 
-            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-2.5">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <CalendarDays className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 发生时间
@@ -725,7 +733,7 @@ export function EntryDetailDrawer({
               </span>
             </div>
 
-            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-2.5">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <DirIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 交易方向

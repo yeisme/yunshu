@@ -29,6 +29,7 @@ export function SubscriptionTicketHero({
   onOpen: (id: string) => void;
 }) {
   const glowStopRef = useRef<SVGStopElement>(null);
+  const glowMidStopRef = useRef<SVGStopElement>(null);
   const glowId = useId();
   const [key, setKey] = useState<string | null>(null);
   const selected = Math.max(
@@ -48,6 +49,7 @@ export function SubscriptionTicketHero({
       const t = themes[pos];
       if (t) {
         glowStopRef.current.setAttribute("stop-color", t.surfaceColor);
+        glowMidStopRef.current?.setAttribute("stop-color", t.surfaceColor);
       }
     });
     channel.index(selected, true);
@@ -74,17 +76,18 @@ export function SubscriptionTicketHero({
         className="pointer-events-none absolute inset-0 -z-10 size-full"
       >
         <defs>
-          <radialGradient id={glowId} cx="50%" cy="38%" r="58%">
+          <radialGradient id={glowId} cx="50%" cy="36%" r="58%">
             <stop
               ref={glowStopRef}
               offset="0%"
               stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
-              stopOpacity={0.18}
+              stopOpacity={0.14}
             />
             <stop
-              offset="55%"
+              ref={glowMidStopRef}
+              offset="52%"
               stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
-              stopOpacity={0.05}
+              stopOpacity={0.04}
             />
             <stop offset="100%" stopColor="var(--card)" stopOpacity={0} />
           </radialGradient>
@@ -96,23 +99,35 @@ export function SubscriptionTicketHero({
       {ticket ? (
         <>
           <div className="flex items-start justify-between gap-2">
-            <div>
-              <p className="num text-xl font-semibold text-foreground">{relDays(ticket.dayOffset)}</p>
+            <div className="flex flex-col gap-0.5">
+              <p className="num text-xl leading-tight font-semibold tracking-tight text-foreground">
+                {relDays(ticket.dayOffset)}
+              </p>
               <p className="text-xs text-muted-foreground">{dateLabel(ticket.date)}</p>
             </div>
-            {selected !== 0 && (
-              <button
-                type="button"
-                className="min-h-8 rounded-md px-2 text-xs text-muted-foreground underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                onClick={() => {
-                  channel.stop();
-                  channel.index(0, true);
-                  commit(0);
-                }}
-              >
-                回到最近
-              </button>
-            )}
+            <div className="flex items-center gap-2">
+              {tickets.length > 1 && (
+                <span
+                  data-testid="subs-deck-counter"
+                  className="num inline-flex min-h-7 items-center rounded-full border border-border-hairline bg-muted/45 px-2.5 text-[11px] font-medium text-muted-foreground"
+                >
+                  {selected + 1} / {tickets.length}
+                </span>
+              )}
+              {selected !== 0 && (
+                <button
+                  type="button"
+                  className="min-h-8 cursor-pointer rounded-lg border border-border-hairline bg-card/85 px-2.5 text-xs font-medium text-muted-foreground transition-colors hover:bg-muted/60 hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+                  onClick={() => {
+                    channel.stop();
+                    channel.index(0, true);
+                    commit(0);
+                  }}
+                >
+                  回到最近
+                </button>
+              )}
+            </div>
           </div>
           <SubscriptionTicketDeck {...control} onOpen={onOpen} />
           <DateRulerScrubber {...control} asOf={asOf} />
@@ -125,8 +140,8 @@ export function SubscriptionTicketHero({
           未来 30 天没有预计扣费
         </div>
       )}
-      <div className="ys-ticket grid gap-2 p-4" data-testid="subs-month-split">
-        <p className="text-xs font-medium">{Number(month.month.slice(5))}月 · 月结</p>
+      <div className="ys-ticket grid gap-2.5 p-4 sm:p-5" data-testid="subs-month-split">
+        <p className="text-xs font-semibold text-muted-foreground">{Number(month.month.slice(5))}月 · 月结</p>
         {month.byCurrency.length === 0 && <p className="text-sm">本月暂无已扣或预计扣费</p>}
         {month.byCurrency.slice(0, 2).map((row) => {
           const standard = (currencyExponent(row.currency) ?? 2) === 2;
