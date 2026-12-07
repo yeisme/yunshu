@@ -104,31 +104,6 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	claimRes, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{
-		IdempotencyKey: "v06-mcp-claim",
-		Title:          "北京出差",
-		Counterparty:   strp("云枢公司"),
-		Currency:       "CNY",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	addedRes, err := a.AddReimbursementItem(ctx, claimRes.ClaimID, app.ReimbursementItemAddRequest{
-		IdempotencyKey:   "v06-mcp-claim-item",
-		ExpectedRevision: claimRes.Revision,
-		EntryID:          expRec.EntryID,
-		ClaimedMinor:     150000,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.TransitionReimbursementClaim(ctx, claimRes.ClaimID, app.ReimbursementTransitionRequest{
-		IdempotencyKey:   "v06-mcp-claim-submit",
-		ExpectedRevision: addedRes.Revision,
-		TargetStatus:     "submitted",
-	}); err != nil {
-		t.Fatal(err)
-	}
 
 	if _, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{
 		IdempotencyKey:    "v06-mcp-fx-seed",
@@ -244,7 +219,7 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 	listResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": "list", "method": "tools/list"})
 	rawList, _ := json.Marshal(listResp.Result)
 	var tlr toolsListResult
-	if err := json.Unmarshal(rawList, &tlr); err != nil || len(tlr.Tools) != 53+expectedV20Count("RD") {
+	if err := json.Unmarshal(rawList, &tlr); err != nil || len(tlr.Tools) != 49+expectedV20Count("RD") {
 		t.Fatalf("tools/list under R+D policy catalog mismatch, got %d (err=%v)", len(tlr.Tools), err)
 	}
 
@@ -259,15 +234,6 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 	}
 	if len(cfEnv.Data.Events) == 0 || !cfEnv.Data.Events[0].Label.Untrusted {
 		t.Fatalf("cashflow event label must be marked untrusted_text: %+v", cfEnv.Data.Events)
-	}
-
-	reimbListResp := sendRPC(t, srv, map[string]any{
-		"jsonrpc": "2.0", "id": "rl", "method": "tools/call",
-		"params": map[string]any{"name": toolReimbursementList, "arguments": map[string]any{"status": "in_transit"}},
-	})
-	_, reimbListEnv := decodeToolCallEnvelope[reimbursementListData](t, reimbListResp)
-	if reimbListEnv.Data.Total != 1 || !reimbListEnv.Data.Items[0].Title.Untrusted {
-		t.Fatalf("reimbursement.list unexpected: %+v", reimbListEnv.Data)
 	}
 
 	fxListResp := sendRPC(t, srv, map[string]any{
@@ -343,45 +309,6 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 		t.Fatalf("quick_capture input/tokens must be untrusted_text: %+v", qcEnv.Data)
 	}
 
-	// reimbursement.draft_settlement creates draft without settling claim!
-	settleDraftResp := sendRPC(t, srv, map[string]any{
-		"jsonrpc": "2.0", "id": "rds", "method": "tools/call",
-		"params": map[string]any{
-			"name": toolReimbursementDraftSettle,
-			"arguments": map[string]any{
-				"claim_id":        claimRes.ClaimID,
-				"entry_id":        incRec.EntryID,
-				"settled_minor":   150000,
-				"idempotency_key": "v06-rds-1",
-			},
-		},
-	})
-	_, settleDraftEnv := decodeToolCallEnvelope[reimbursementDraftSettlementData](t, settleDraftResp)
-	if settleDraftEnv.Data.Status != "pending" || settleDraftEnv.Data.ClaimBalanceMinor != 150000 || !settleDraftEnv.Data.RequiredConfirmation.Required {
-		t.Fatalf("reimbursement.draft_settlement unexpected: %+v", settleDraftEnv.Data)
-	}
-	claimAfter, err := a.GetReimbursementClaim(ctx, claimRes.ClaimID)
-	if err != nil || claimAfter.Status != "submitted" || claimAfter.SettledMinor != 0 {
-		t.Fatalf("D-level draft_settlement must NOT auto-settle claim: %+v (err=%v)", claimAfter, err)
-	}
-
-	// Exceeding claim balance fails with YUNSHU_REIMBURSEMENT_EXCEEDED.
-	exceedResp := sendRPC(t, srv, map[string]any{
-		"jsonrpc": "2.0", "id": "rds-exceed", "method": "tools/call",
-		"params": map[string]any{
-			"name": toolReimbursementDraftSettle,
-			"arguments": map[string]any{
-				"claim_id":        claimRes.ClaimID,
-				"entry_id":        incRec.EntryID,
-				"settled_minor":   999999,
-				"idempotency_key": "v06-rds-exceed",
-			},
-		},
-	})
-	if errEnv := decodeErrorEnvelope(t, exceedResp); errEnv.Error.Code != app.CodeReimbursementExceeded {
-		t.Fatalf("expected YUNSHU_REIMBURSEMENT_EXCEEDED, got %+v", errEnv.Error)
-	}
-
 	// fx.draft_snapshot creates draft without adding confirmed fx_rate_snapshot!
 	fxDraftResp := sendRPC(t, srv, map[string]any{
 		"jsonrpc": "2.0", "id": "fxd", "method": "tools/call",
@@ -444,7 +371,6 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 		args map[string]any
 	}{
 		{toolCashflowForecast, map[string]any{}},
-		{toolReimbursementList, map[string]any{}},
 		{toolFXList, map[string]any{}},
 		{toolBalanceSnapshot, map[string]any{}},
 		{toolGoalsList, map[string]any{}},
@@ -466,7 +392,7 @@ func TestMCPV06All12NewToolsRoundTripAndPermissions(t *testing.T) {
 		args map[string]any
 	}{
 		{toolQuickCaptureDraft, map[string]any{"text": "瑞幸 18", "idempotency_key": "d1"}},
-		{toolReimbursementDraftSettle, map[string]any{"claim_id": "rc_1", "entry_id": "led_1", "settled_minor": 100, "idempotency_key": "d2"}},
+		{toolAttachEvidenceURL, map[string]any{"entity_id": "led_1", "url": "https://cdn.example.com/r.png", "mode": "link"}},
 		{toolFXDraftSnapshot, map[string]any{"base_currency": "USD", "quote_currency": "CNY", "rate_num": 725, "rate_den": 100, "rate_ref": "x", "rate_timestamp": "2026-11-25T09:00:00+08:00", "stale_after_seconds": 60, "idempotency_key": "d3"}},
 		{toolArchiveExport, map[string]any{"idempotency_key": "d4"}},
 	} {

@@ -21,9 +21,6 @@ import (
 	"yunshu/internal/model"
 )
 
-// agentTokenRecord deliberately stores only a sha256 digest. The plaintext is
-// printed once by pair and is never persisted by Yunshu.
-// Retained for backward compatibility when v2 encrypted vault is not initialized.
 type agentTokenRecord struct {
 	TokenID   string   `json:"token_id"`
 	Name      string   `json:"name"`
@@ -87,19 +84,16 @@ func saveAgentTokenFile(path string, f agentTokenFile) error {
 	}
 	tmpName := tmp.Name()
 	defer os.Remove(tmpName)
-	if err := tmp.Chmod(0600); err != nil {
-		tmp.Close()
-		return err
+	if err := tmp.Chmod(0600); err == nil {
+		_, err = tmp.Write(data)
 	}
-	if _, err := tmp.Write(data); err != nil {
-		tmp.Close()
-		return err
+	if err == nil {
+		err = tmp.Sync()
 	}
-	if err := tmp.Sync(); err != nil {
-		tmp.Close()
-		return err
+	if cErr := tmp.Close(); err == nil {
+		err = cErr
 	}
-	if err := tmp.Close(); err != nil {
+	if err != nil {
 		return err
 	}
 	return os.Rename(tmpName, path)
@@ -121,31 +115,28 @@ func tokenDigest(token string) string {
 func normalizeTokenScopes(raw string) ([]string, error) {
 	seen := map[string]bool{}
 	for _, part := range strings.Split(raw, ",") {
-		part = strings.ToUpper(strings.TrimSpace(part))
-		if part == "" {
+		p := strings.ToUpper(strings.TrimSpace(part))
+		if p == "" {
 			continue
 		}
-		if part != "R" && part != "D" && part != "C" {
-			return nil, fmt.Errorf("scope %q is not allowed, use R, D, or C", part)
+		if p != "R" && p != "D" && p != "C" {
+			return nil, fmt.Errorf("scope %q is not allowed, use R, D, or C", p)
 		}
-		seen[part] = true
+		seen[p] = true
 	}
-	if len(seen) == 0 {
+	var out []string
+	for _, lvl := range []string{"R", "D", "C"} {
+		if seen[lvl] {
+			out = append(out, lvl)
+		}
+	}
+	if len(out) == 0 {
 		return nil, errors.New("at least one scope is required")
 	}
-	levels := []string{}
-	for _, level := range []string{"R", "D", "C"} {
-		if seen[level] {
-			levels = append(levels, level)
-		}
-	}
-	return levels, nil
+	return out, nil
 }
 
 func splitCSVFlags(raw string) []string {
-	if strings.TrimSpace(raw) == "" {
-		return nil
-	}
 	var out []string
 	for _, part := range strings.Split(raw, ",") {
 		if v := strings.TrimSpace(part); v != "" {
@@ -160,14 +151,13 @@ func resolveAuthPassphrase(passphrase, passphraseEnv string) (string, error) {
 		return passphrase, nil
 	}
 	if envName := strings.TrimSpace(passphraseEnv); envName != "" {
-		val := os.Getenv(envName)
-		if val == "" {
-			return "", fmt.Errorf("passphrase env %q is empty", envName)
+		if v := os.Getenv(envName); v != "" {
+			return v, nil
 		}
-		return val, nil
+		return "", fmt.Errorf("passphrase env %q is empty", envName)
 	}
-	if val := os.Getenv("YUNSHU_AGENT_VAULT_PASSPHRASE"); val != "" {
-		return val, nil
+	if v := os.Getenv("YUNSHU_AGENT_VAULT_PASSPHRASE"); v != "" {
+		return v, nil
 	}
 	return "", errors.New("owner passphrase is required (pass --passphrase, --passphrase-env, or set YUNSHU_AGENT_VAULT_PASSPHRASE)")
 }
@@ -180,18 +170,23 @@ func encodeAuthJSON(stdout io.Writer, v any) int {
 	return cli.ExitOK
 }
 
-func authExitCodeForErr(err error) int {
+func authFail(stderr io.Writer, err error) int {
+	fmt.Fprintln(stderr, err)
 	switch {
-	case errors.Is(err, agentauth.ErrInvalidPassphrase),
-		errors.Is(err, agentauth.ErrVaultTampered),
-		errors.Is(err, agentauth.ErrKillSwitchActive),
-		errors.Is(err, agentauth.ErrAuthRequired),
-		errors.Is(err, agentauth.ErrTokenInvalid),
-		errors.Is(err, agentauth.ErrChannelMismatch):
+	case errors.Is(err, agentauth.ErrInvalidPassphrase), errors.Is(err, agentauth.ErrVaultTampered),
+		errors.Is(err, agentauth.ErrKillSwitchActive), errors.Is(err, agentauth.ErrAuthRequired),
+		errors.Is(err, agentauth.ErrTokenInvalid), errors.Is(err, agentauth.ErrChannelMismatch):
 		return cli.ExitPermissionDenied
 	default:
 		return cli.ExitInvalidInput
 	}
+}
+
+func authReply(stdout, stderr io.Writer, v any, err error) int {
+	if err != nil {
+		return authFail(stderr, err)
+	}
+	return encodeAuthJSON(stdout, v)
 }
 
 func runAuthCommand(_ context.Context, args []string, stdout, stderr io.Writer) int {
@@ -208,89 +203,57 @@ func runAuthCommand(_ context.Context, args []string, stdout, stderr io.Writer) 
 		}
 		return cli.ExitOK
 	}
-	switch args[0] {
-	case "init":
-		return authInit(args[1:], stdout, stderr)
-	case "status":
-		return authStatus(args[1:], stdout, stderr)
-	case "pair":
-		return authPair(args[1:], stdout, stderr)
-	case "pause":
-		return authToggleEnabled(args[1:], false, stdout, stderr)
-	case "resume":
-		return authToggleEnabled(args[1:], true, stdout, stderr)
-	case "rotate":
-		return authRotate(args[1:], stdout, stderr)
-	case "revoke":
-		return authRevoke(args[1:], stdout, stderr)
-	case "policy":
-		return authPolicy(args[1:], stdout, stderr)
-	case "scopes":
-		return authScopes(args[1:], stdout, stderr)
-	case "export-config":
-		return authExportConfig(args[1:], stdout, stderr)
-	default:
-		fmt.Fprintf(stderr, "unknown auth command %q\n", args[0])
-		return cli.ExitInvalidInput
+	table := map[string]func([]string, io.Writer, io.Writer) int{
+		"init": authInit, "status": authStatus, "pair": authPair, "rotate": authRotate,
+		"pause":         func(a []string, o, e io.Writer) int { return authToggleEnabled(a, false, o, e) },
+		"resume":        func(a []string, o, e io.Writer) int { return authToggleEnabled(a, true, o, e) },
+		"revoke":        authRevoke,
+		"policy":        authPolicy,
+		"scopes":        authScopes,
+		"export-config": authExportConfig,
 	}
+	if fn, ok := table[args[0]]; ok {
+		return fn(args[1:], stdout, stderr)
+	}
+	fmt.Fprintf(stderr, "unknown auth command %q\n", args[0])
+	return cli.ExitInvalidInput
+}
+
+func authFlagSet(name string, stderr io.Writer) *flag.FlagSet {
+	fs := flag.NewFlagSet(name, flag.ContinueOnError)
+	fs.SetOutput(stderr)
+	return fs
 }
 
 func authInit(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth init", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	passphrase := fs.String("passphrase", "", "owner master passphrase")
-	passphraseEnv := fs.String("passphrase-env", "", "env var containing owner master passphrase")
-	requireMCP := fs.Bool("require-mcp-key", true, "require API key for MCP sessions")
-	requireCLI := fs.Bool("require-cli-key", false, "require API key for CLI commands")
-	killSwitch := fs.Bool("kill-switch", false, "enable global agent kill switch")
-	if err := fs.Parse(args); err != nil {
+	fs := authFlagSet("yunshu auth init", stderr)
+	passF, passEnv := fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	reqMCP, reqCLI, kill := fs.Bool("require-mcp-key", true, ""), fs.Bool("require-cli-key", false, ""), fs.Bool("kill-switch", false, "")
+	if fs.Parse(args) != nil {
 		return cli.ExitInvalidInput
 	}
-	pass, err := resolveAuthPassphrase(*passphrase, *passphraseEnv)
+	pass, err := resolveAuthPassphrase(*passF, *passEnv)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
-	st, err := agentauth.InitializeVault("", pass, agentauth.AgentAccessPolicy{
-		RequireMCPKey: *requireMCP,
-		RequireCLIKey: *requireCLI,
-		KillSwitch:    *killSwitch,
-	}, time.Now().UTC())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return authExitCodeForErr(err)
-	}
-	return encodeAuthJSON(stdout, st)
+	st, err := agentauth.InitializeVault("", pass, agentauth.AgentAccessPolicy{RequireMCPKey: *reqMCP, RequireCLIKey: *reqCLI, KillSwitch: *kill}, time.Now().UTC())
+	return authReply(stdout, stderr, st, err)
 }
 
 func authStatus(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth status", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	if err := fs.Parse(args); err != nil {
+	if authFlagSet("yunshu auth status", stderr).Parse(args) != nil {
 		return cli.ExitInvalidInput
 	}
 	st, err := agentauth.Status("", time.Now().UTC())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
-	}
-	return encodeAuthJSON(stdout, st)
+	return authReply(stdout, stderr, st, err)
 }
 
 func authPair(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth pair", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	name := fs.String("name", "", "agent identity name")
-	channel := fs.String("channel", agentauth.ChannelMCP, "key channel: mcp|cli|both")
-	scope := fs.String("scopes", "R", "comma-separated scopes: R,D,C")
-	accounts := fs.String("accounts", "", "comma-separated allowed account IDs")
-	tools := fs.String("tools", "", "comma-separated allowed MCP tool names")
-	commands := fs.String("commands", "", "comma-separated allowed CLI command groups")
-	expires := fs.String("expires", "", "optional RFC3339 expiration timestamp")
-	allowSensitive := fs.Bool("allow-sensitive", false, "allow returning sensitive fields")
-	noRender := fs.Bool("no-render", false, "disallow chart rendering tools")
-	passphrase := fs.String("passphrase", "", "owner master passphrase")
-	passphraseEnv := fs.String("passphrase-env", "", "env var containing owner master passphrase")
+	fs := authFlagSet("yunshu auth pair", stderr)
+	name, channel, scope := fs.String("name", "", ""), fs.String("channel", agentauth.ChannelMCP, ""), fs.String("scopes", "R", "")
+	accounts, tools, commands, expires := fs.String("accounts", "", ""), fs.String("tools", "", ""), fs.String("commands", "", ""), fs.String("expires", "", "")
+	allowSens, noRender := fs.Bool("allow-sensitive", false, ""), fs.Bool("no-render", false, "")
+	passF, passEnv := fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*name) == "" {
 		if err == nil {
 			fmt.Fprintln(stderr, "--name is required")
@@ -299,189 +262,113 @@ func authPair(args []string, stdout, stderr io.Writer) int {
 	}
 	scopes, err := normalizeTokenScopes(*scope)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
-
-	st, stErr := agentauth.Status("", time.Now().UTC())
-	if stErr == nil && (st.VaultInitialized || !st.IndexValid) {
-		pass, pErr := resolveAuthPassphrase(*passphrase, *passphraseEnv)
-		if pErr != nil {
-			fmt.Fprintln(stderr, pErr)
-			return cli.ExitInvalidInput
+	if st, stErr := agentauth.Status("", time.Now().UTC()); stErr == nil && (st.VaultInitialized || !st.IndexValid) {
+		pass, err := resolveAuthPassphrase(*passF, *passEnv)
+		if err != nil {
+			return authFail(stderr, err)
 		}
-		issued, cErr := agentauth.CreateKey("", pass, agentauth.CreateKeyRequest{
-			Name:            strings.TrimSpace(*name),
-			Channel:         strings.TrimSpace(*channel),
-			Scopes:          scopes,
-			AllowedTools:    splitCSVFlags(*tools),
-			AllowedCommands: splitCSVFlags(*commands),
-			AccountIDs:      splitCSVFlags(*accounts),
-			AllowSensitive:  *allowSensitive,
-			AllowRender:     !*noRender,
-			ExpiresAt:       strings.TrimSpace(*expires),
+		issued, err := agentauth.CreateKey("", pass, agentauth.CreateKeyRequest{
+			Name: strings.TrimSpace(*name), Channel: strings.TrimSpace(*channel), Scopes: scopes,
+			AllowedTools: splitCSVFlags(*tools), AllowedCommands: splitCSVFlags(*commands), AccountIDs: splitCSVFlags(*accounts),
+			AllowSensitive: *allowSens, AllowRender: !*noRender, ExpiresAt: strings.TrimSpace(*expires),
 		}, time.Now().UTC())
-		if cErr != nil {
-			fmt.Fprintln(stderr, cErr)
-			return authExitCodeForErr(cErr)
-		}
-		return encodeAuthJSON(stdout, map[string]any{
-			"key_id":        issued.Key.KeyID,
-			"token_id":      issued.Key.KeyID,
-			"name":          issued.Key.Name,
-			"key_prefix":    issued.Key.KeyPrefix,
-			"channel":       issued.Key.Channel,
-			"scopes":        issued.Key.Scopes,
-			"allow_render":  issued.Key.AllowRender,
-			"plaintext_key": issued.PlaintextKey,
-			"token":         issued.PlaintextKey,
-			"key":           issued.Key,
-			"stored":        "salted-sha256-vault-v2",
-		})
+		return authReply(stdout, stderr, map[string]any{
+			"key_id": issued.Key.KeyID, "token_id": issued.Key.KeyID, "name": issued.Key.Name, "key_prefix": issued.Key.KeyPrefix,
+			"channel": issued.Key.Channel, "scopes": issued.Key.Scopes, "allow_render": issued.Key.AllowRender,
+			"plaintext_key": issued.PlaintextKey, "token": issued.PlaintextKey, "key": issued.Key, "stored": "salted-sha256-vault-v2",
+		}, err)
 	}
-
-	// Legacy fallback when encrypted v2 vault is not initialized.
 	path, err := agentTokenPath()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	tokenID, err := randomOpaque("ytok_", 12)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	plaintext, err := randomOpaque("yst_", 32)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	f, err := loadAgentTokenFile(path)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
-	f.Tokens = append(f.Tokens, agentTokenRecord{
-		TokenID: tokenID, Name: strings.TrimSpace(*name), TokenHash: tokenDigest(plaintext),
-		Scopes: scopes, CreatedAt: time.Now().UTC().Format(time.RFC3339),
-	})
-	if err := saveAgentTokenFile(path, f); err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+	f.Tokens = append(f.Tokens, agentTokenRecord{TokenID: tokenID, Name: strings.TrimSpace(*name), TokenHash: tokenDigest(plaintext), Scopes: scopes, CreatedAt: time.Now().UTC().Format(time.RFC3339)})
+	return authReply(stdout, stderr, map[string]any{"token_id": tokenID, "name": strings.TrimSpace(*name), "scopes": scopes, "token": plaintext, "stored": "sha256-only"}, saveAgentTokenFile(path, f))
+}
+
+func parseAuthIDPass(cmd string, args []string, stderr io.Writer) (string, string, bool) {
+	fs := authFlagSet(cmd, stderr)
+	id, pF, pEnv := fs.String("id", "", ""), fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
+		if err == nil {
+			fmt.Fprintln(stderr, "--id is required")
+		}
+		return "", "", false
 	}
-	result := map[string]any{"token_id": tokenID, "name": strings.TrimSpace(*name), "scopes": scopes, "token": plaintext, "stored": "sha256-only"}
-	return encodeAuthJSON(stdout, result)
+	p, err := resolveAuthPassphrase(*pF, *pEnv)
+	if err != nil {
+		fmt.Fprintln(stderr, err)
+		return "", "", false
+	}
+	return strings.TrimSpace(*id), p, true
 }
 
 func authToggleEnabled(args []string, enabled bool, stdout, stderr io.Writer) int {
-	cmdName := "yunshu auth pause"
+	cmd := "yunshu auth pause"
 	if enabled {
-		cmdName = "yunshu auth resume"
+		cmd = "yunshu auth resume"
 	}
-	fs := flag.NewFlagSet(cmdName, flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	id := fs.String("id", "", "key id")
-	passphrase := fs.String("passphrase", "", "owner master passphrase")
-	passphraseEnv := fs.String("passphrase-env", "", "env var containing owner master passphrase")
-	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
-		if err == nil {
-			fmt.Fprintln(stderr, "--id is required")
-		}
+	id, pass, ok := parseAuthIDPass(cmd, args, stderr)
+	if !ok {
 		return cli.ExitInvalidInput
 	}
-	pass, err := resolveAuthPassphrase(*passphrase, *passphraseEnv)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
-	}
-	sum, err := agentauth.SetKeyEnabled("", pass, strings.TrimSpace(*id), enabled, time.Now().UTC())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return authExitCodeForErr(err)
-	}
-	return encodeAuthJSON(stdout, sum)
+	sum, err := agentauth.SetKeyEnabled("", pass, id, enabled, time.Now().UTC())
+	return authReply(stdout, stderr, sum, err)
 }
 
 func authRotate(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth rotate", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	id := fs.String("id", "", "key id")
-	passphrase := fs.String("passphrase", "", "owner master passphrase")
-	passphraseEnv := fs.String("passphrase-env", "", "env var containing owner master passphrase")
-	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
-		if err == nil {
-			fmt.Fprintln(stderr, "--id is required")
-		}
+	id, pass, ok := parseAuthIDPass("yunshu auth rotate", args, stderr)
+	if !ok {
 		return cli.ExitInvalidInput
 	}
-	pass, err := resolveAuthPassphrase(*passphrase, *passphraseEnv)
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
-	}
-	issued, err := agentauth.RotateKey("", pass, strings.TrimSpace(*id), time.Now().UTC())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return authExitCodeForErr(err)
-	}
-	return encodeAuthJSON(stdout, map[string]any{
-		"key_id":        issued.Key.KeyID,
-		"key_prefix":    issued.Key.KeyPrefix,
-		"plaintext_key": issued.PlaintextKey,
-		"token":         issued.PlaintextKey,
-		"key":           issued.Key,
-	})
+	issued, err := agentauth.RotateKey("", pass, id, time.Now().UTC())
+	return authReply(stdout, stderr, map[string]any{"key_id": issued.Key.KeyID, "key_prefix": issued.Key.KeyPrefix, "plaintext_key": issued.PlaintextKey, "token": issued.PlaintextKey, "key": issued.Key}, err)
 }
 
 func authRevoke(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth revoke", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	id := fs.String("id", "", "token or key id")
-	passphrase := fs.String("passphrase", "", "owner master passphrase")
-	passphraseEnv := fs.String("passphrase-env", "", "env var containing owner master passphrase")
+	fs := authFlagSet("yunshu auth revoke", stderr)
+	id, passF, passEnv := fs.String("id", "", ""), fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*id) == "" {
 		if err == nil {
 			fmt.Fprintln(stderr, "--id is required")
 		}
 		return cli.ExitInvalidInput
 	}
-
-	st, stErr := agentauth.Status("", time.Now().UTC())
-	if stErr == nil && (st.VaultInitialized || !st.IndexValid) {
-		pass, pErr := resolveAuthPassphrase(*passphrase, *passphraseEnv)
-		if pErr != nil {
-			fmt.Fprintln(stderr, pErr)
-			return cli.ExitInvalidInput
+	tid := strings.TrimSpace(*id)
+	if st, stErr := agentauth.Status("", time.Now().UTC()); stErr == nil && (st.VaultInitialized || !st.IndexValid) {
+		pass, err := resolveAuthPassphrase(*passF, *passEnv)
+		if err != nil {
+			return authFail(stderr, err)
 		}
-		sum, rErr := agentauth.RevokeKey("", pass, strings.TrimSpace(*id), time.Now().UTC())
-		if rErr != nil {
-			fmt.Fprintln(stderr, rErr)
-			return authExitCodeForErr(rErr)
-		}
-		return encodeAuthJSON(stdout, map[string]any{
-			"key_id":   sum.KeyID,
-			"token_id": sum.KeyID,
-			"revoked":  true,
-			"key":      sum,
-		})
+		sum, err := agentauth.RevokeKey("", pass, tid, time.Now().UTC())
+		return authReply(stdout, stderr, map[string]any{"key_id": sum.KeyID, "token_id": sum.KeyID, "revoked": true, "key": sum}, err)
 	}
-
-	// Legacy fallback when encrypted v2 vault is not initialized.
 	path, err := agentTokenPath()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	f, err := loadAgentTokenFile(path)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	found := false
 	for i := range f.Tokens {
-		if f.Tokens[i].TokenID == strings.TrimSpace(*id) {
-			f.Tokens[i].RevokedAt = time.Now().UTC().Format(time.RFC3339)
-			found = true
+		if f.Tokens[i].TokenID == tid {
+			f.Tokens[i].RevokedAt, found = time.Now().UTC().Format(time.RFC3339), true
 		}
 	}
 	if !found {
@@ -489,55 +376,43 @@ func authRevoke(args []string, stdout, stderr io.Writer) int {
 		return cli.ExitInvalidInput
 	}
 	if err := saveAgentTokenFile(path, f); err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
-	_ = json.NewEncoder(stdout).Encode(map[string]any{"token_id": strings.TrimSpace(*id), "revoked": true})
+	_ = json.NewEncoder(stdout).Encode(map[string]any{"token_id": tid, "revoked": true})
 	return cli.ExitOK
 }
 
 func authPolicy(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth policy", flag.ContinueOnError)
-	fs.SetOutput(stderr)
-	requireMCP := fs.Bool("require-mcp-key", false, "require API key for MCP sessions")
-	requireCLI := fs.Bool("require-cli-key", false, "require API key for CLI commands")
-	killSwitch := fs.Bool("kill-switch", false, "enable global agent kill switch")
-	passphrase := fs.String("passphrase", "", "owner master passphrase")
-	passphraseEnv := fs.String("passphrase-env", "", "env var containing owner master passphrase")
-	if err := fs.Parse(args); err != nil {
+	fs := authFlagSet("yunshu auth policy", stderr)
+	reqMCP, reqCLI, kill := fs.Bool("require-mcp-key", false, ""), fs.Bool("require-cli-key", false, ""), fs.Bool("kill-switch", false, "")
+	passF, passEnv := fs.String("passphrase", "", ""), fs.String("passphrase-env", "", "")
+	if fs.Parse(args) != nil {
 		return cli.ExitInvalidInput
 	}
 	st, err := agentauth.Status("", time.Now().UTC())
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	if !st.VaultInitialized {
-		fmt.Fprintln(stderr, agentauth.ErrVaultNotInitialized)
-		return cli.ExitInvalidInput
+		return authFail(stderr, agentauth.ErrVaultNotInitialized)
 	}
-	pass, err := resolveAuthPassphrase(*passphrase, *passphraseEnv)
+	pass, err := resolveAuthPassphrase(*passF, *passEnv)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	next := st.Policy
 	fs.Visit(func(f *flag.Flag) {
 		switch f.Name {
 		case "require-mcp-key":
-			next.RequireMCPKey = *requireMCP
+			next.RequireMCPKey = *reqMCP
 		case "require-cli-key":
-			next.RequireCLIKey = *requireCLI
+			next.RequireCLIKey = *reqCLI
 		case "kill-switch":
-			next.KillSwitch = *killSwitch
+			next.KillSwitch = *kill
 		}
 	})
 	updated, err := agentauth.UpdatePolicy("", pass, next, time.Now().UTC())
-	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return authExitCodeForErr(err)
-	}
-	return encodeAuthJSON(stdout, updated)
+	return authReply(stdout, stderr, updated, err)
 }
 
 func authScopes(args []string, stdout, stderr io.Writer) int {
@@ -545,46 +420,24 @@ func authScopes(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "usage: yunshu auth scopes list")
 		return cli.ExitInvalidInput
 	}
-	st, stErr := agentauth.Status("", time.Now().UTC())
-	if stErr == nil && st.VaultInitialized {
+	if st, err := agentauth.Status("", time.Now().UTC()); err == nil && st.VaultInitialized {
 		tokens := make([]map[string]any, 0, len(st.Keys))
 		for _, k := range st.Keys {
-			item := map[string]any{
-				"token_id":        k.KeyID,
-				"key_id":          k.KeyID,
-				"name":            k.Name,
-				"key_prefix":      k.KeyPrefix,
-				"channel":         k.Channel,
-				"scopes":          k.Scopes,
-				"status":          k.Status,
-				"allow_render":    k.AllowRender,
-				"created_at":      k.CreatedAt,
-				"expires_at":      k.ExpiresAt,
-				"allow_sensitive": k.AllowSensitive,
-			}
+			item := map[string]any{"token_id": k.KeyID, "key_id": k.KeyID, "name": k.Name, "key_prefix": k.KeyPrefix, "channel": k.Channel, "scopes": k.Scopes, "status": k.Status, "allow_render": k.AllowRender, "created_at": k.CreatedAt, "expires_at": k.ExpiresAt, "allow_sensitive": k.AllowSensitive}
 			if k.RevokedAt != "" {
 				item["revoked_at"] = k.RevokedAt
 			}
 			tokens = append(tokens, item)
 		}
-		return encodeAuthJSON(stdout, map[string]any{
-			"scopes":            []string{"R", "D", "C"},
-			"vault_initialized": true,
-			"policy":            st.Policy,
-			"tokens":            tokens,
-			"keys":              st.Keys,
-		})
+		return encodeAuthJSON(stdout, map[string]any{"scopes": []string{"R", "D", "C"}, "vault_initialized": true, "policy": st.Policy, "tokens": tokens, "keys": st.Keys})
 	}
-
 	path, err := agentTokenPath()
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	f, err := loadAgentTokenFile(path)
 	if err != nil {
-		fmt.Fprintln(stderr, err)
-		return cli.ExitInvalidInput
+		return authFail(stderr, err)
 	}
 	tokens := make([]map[string]any, 0, len(f.Tokens))
 	for _, rec := range f.Tokens {
@@ -599,8 +452,7 @@ func authScopes(args []string, stdout, stderr io.Writer) int {
 }
 
 func authExportConfig(args []string, stdout, stderr io.Writer) int {
-	fs := flag.NewFlagSet("yunshu auth export-config", flag.ContinueOnError)
-	fs.SetOutput(stderr)
+	fs := authFlagSet("yunshu auth export-config", stderr)
 	client := fs.String("client", "", "codex|claude|dsh")
 	if err := fs.Parse(args); err != nil || strings.TrimSpace(*client) == "" {
 		if err == nil {
@@ -608,24 +460,21 @@ func authExportConfig(args []string, stdout, stderr io.Writer) int {
 		}
 		return cli.ExitInvalidInput
 	}
-	mcpCommand := strings.TrimSpace(os.Getenv("YUNSHU_MCP_COMMAND"))
-	if mcpCommand == "" {
-		mcpCommand = "yunshu-mcp"
+	mcpCmd := strings.TrimSpace(os.Getenv("YUNSHU_MCP_COMMAND"))
+	if mcpCmd == "" {
+		mcpCmd = "yunshu-mcp"
 		if bin, err := os.Executable(); err == nil && filepath.Base(bin) == "yunshu" && filepath.Base(filepath.Dir(bin)) == "yunshu" {
-			mcpCommand = filepath.Join(filepath.Dir(bin), "..", "yunshu-mcp", "yunshu-mcp")
+			mcpCmd = filepath.Join(filepath.Dir(bin), "..", "yunshu-mcp", "yunshu-mcp")
 		}
 	}
-	// The exported snippets point at an environment variable by name. They do
-	// not contain a token value and therefore remain safe to paste into config.
-	ref := "YUNSHU_MCP_TOKEN"
-	clientName := strings.ToLower(strings.TrimSpace(*client))
-	switch clientName {
+	const ref = "YUNSHU_MCP_TOKEN"
+	switch strings.ToLower(strings.TrimSpace(*client)) {
 	case "codex":
-		fmt.Fprintf(stdout, "# Yunshu MCP; endpoint=stdio://yunshu; transport=stdio; token_ref=%s\n[mcp_servers.yunshu]\ncommand = %q\nargs = [\"--token-env\", %q, \"--role\", \"agent\"]\nenv_vars = [%q]\n", ref, mcpCommand, ref, ref)
+		fmt.Fprintf(stdout, "# Yunshu MCP; endpoint=stdio://yunshu; transport=stdio; token_ref=%s\n[mcp_servers.yunshu]\ncommand = %q\nargs = [\"--token-env\", %q, \"--role\", \"agent\"]\nenv_vars = [%q]\n", ref, mcpCmd, ref, ref)
 	case "claude":
-		fmt.Fprintf(stdout, "{\n  \"mcpServers\": {\n    \"yunshu\": {\n      \"command\": %q,\n      \"args\": [\"--token-env\", %q, \"--role\", \"agent\"],\n      \"env\": {\n        %q: \"${%s}\"\n      },\n      \"transport\": \"stdio\",\n      \"endpoint\": \"stdio://yunshu\",\n      \"token_ref\": %q\n    }\n  }\n}\n", mcpCommand, ref, ref, ref, ref)
+		fmt.Fprintf(stdout, "{\n  \"mcpServers\": {\n    \"yunshu\": {\n      \"command\": %q,\n      \"args\": [\"--token-env\", %q, \"--role\", \"agent\"],\n      \"env\": {\n        %q: \"${%s}\"\n      },\n      \"transport\": \"stdio\",\n      \"endpoint\": \"stdio://yunshu\",\n      \"token_ref\": %q\n    }\n  }\n}\n", mcpCmd, ref, ref, ref, ref)
 	case "dsh":
-		fmt.Fprintf(stdout, "{\n  \"mcp_servers\": {\n    \"yunshu\": {\n      \"endpoint\": \"stdio://yunshu\",\n      \"transport\": \"stdio\",\n      \"command\": %q,\n      \"args\": [\"--token-env\", %q, \"--role\", \"agent\"],\n      \"token_ref\": %q\n    }\n  }\n}\n", mcpCommand, ref, ref)
+		fmt.Fprintf(stdout, "{\n  \"mcp_servers\": {\n    \"yunshu\": {\n      \"endpoint\": \"stdio://yunshu\",\n      \"transport\": \"stdio\",\n      \"command\": %q,\n      \"args\": [\"--token-env\", %q, \"--role\", \"agent\"],\n      \"token_ref\": %q\n    }\n  }\n}\n", mcpCmd, ref, ref)
 	default:
 		fmt.Fprintf(stderr, "unsupported client %q (use codex, claude, or dsh)\n", *client)
 		return cli.ExitInvalidInput
@@ -633,9 +482,6 @@ func authExportConfig(args []string, stdout, stderr io.Writer) int {
 	return cli.ExitOK
 }
 
-// enforceCLIAgentAuth checks agentauth CLI policy gates (KillSwitch, RequireCLIKey,
-// Ed25519 signature integrity, channel, AllowedCommands, and AllowRender) for all
-// CLI commands except `version`, `auth`, and help.
 func enforceCLIAgentAuth(remaining []string, jsonOut bool, stdout, stderr io.Writer, now time.Time) (int, *agentauth.AuthenticateResult) {
 	if len(remaining) == 0 {
 		return cli.ExitOK, nil
@@ -651,32 +497,20 @@ func enforceCLIAgentAuth(remaining []string, jsonOut bool, stdout, stderr io.Wri
 	authRes, err := agentauth.Authenticate("", rawToken, agentauth.ChannelCLI, now)
 	if err != nil {
 		code := app.CodePermissionDenied
-		switch {
-		case errors.Is(err, agentauth.ErrAuthRequired), errors.Is(err, agentauth.ErrTokenInvalid):
+		if errors.Is(err, agentauth.ErrAuthRequired) || errors.Is(err, agentauth.ErrTokenInvalid) {
 			code = app.CodeAuthInvalidToken
-		case errors.Is(err, agentauth.ErrKillSwitchActive),
-			errors.Is(err, agentauth.ErrVaultTampered),
-			errors.Is(err, agentauth.ErrChannelMismatch):
-			code = app.CodePermissionDenied
 		}
 		emitCLIAuthError(code, err.Error(), jsonOut, stdout, stderr, now)
 		return cli.ExitPermissionDenied, nil
 	}
-
-	if authRes.Authenticated {
-		if len(authRes.AllowedCommands) > 0 && !cliCommandAllowed(authRes.AllowedCommands, remaining) {
-			emitCLIAuthError(app.CodePermissionDenied, fmt.Sprintf("agent key does not permit CLI command %q", cmd), jsonOut, stdout, stderr, now)
-			return cli.ExitPermissionDenied, nil
-		}
-		if cmd == "render" && !authRes.AllowRender {
-			emitCLIAuthError(app.CodePermissionDenied, "agent key does not permit render commands (allow_render=false)", jsonOut, stdout, stderr, now)
-			return cli.ExitPermissionDenied, nil
-		}
+	if authRes.Authenticated && len(authRes.AllowedCommands) > 0 && !cliCommandAllowed(authRes.AllowedCommands, remaining) {
+		emitCLIAuthError(app.CodePermissionDenied, fmt.Sprintf("agent key does not permit CLI command %q", cmd), jsonOut, stdout, stderr, now)
+		return cli.ExitPermissionDenied, nil
 	}
 	return cli.ExitOK, &authRes
 }
 
-func cliCommandAllowed(allowed []string, remaining []string) bool {
+func cliCommandAllowed(allowed, remaining []string) bool {
 	if len(remaining) == 0 {
 		return true
 	}
@@ -686,8 +520,7 @@ func cliCommandAllowed(allowed []string, remaining []string) bool {
 		sub = cmd + " " + strings.ToLower(strings.TrimSpace(remaining[1]))
 	}
 	for _, item := range allowed {
-		norm := strings.ToLower(strings.TrimSpace(item))
-		if norm == "*" || norm == cmd || (sub != "" && norm == sub) {
+		if norm := strings.ToLower(strings.TrimSpace(item)); norm == "*" || norm == cmd || (sub != "" && norm == sub) {
 			return true
 		}
 	}
@@ -702,12 +535,7 @@ func emitCLIAuthError(code, msg string, jsonOut bool, stdout, stderr io.Writer, 
 		stderr = os.Stderr
 	}
 	if jsonOut {
-		env := model.ErrorEnvelope[any](now.In(model.Shanghai), "cli.auth", "cli-v1", model.Error{
-			Code:      code,
-			Message:   msg,
-			Retryable: false,
-		})
-		_ = json.NewEncoder(stdout).Encode(env)
+		_ = json.NewEncoder(stdout).Encode(model.ErrorEnvelope[any](now.In(model.Shanghai), "cli.auth", "cli-v1", model.Error{Code: code, Message: msg}))
 		return
 	}
 	fmt.Fprintf(stderr, "error [%s]: %s\n", code, msg)

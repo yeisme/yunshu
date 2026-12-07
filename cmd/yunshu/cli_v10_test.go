@@ -140,14 +140,6 @@ func TestV10BudgetAndAnnualFormats(t *testing.T) {
 	if !strings.HasPrefix(md, "# 2024 年度财务年鉴") {
 		t.Fatal(md)
 	}
-	for view, period := range map[string]string{"annual_review": "2024", "budget_health": "2026-01"} {
-		path := filepath.Join(t.TempDir(), view+".svg")
-		run(0, "render", view, "--period", period, "--format", "svg", "--out", path)
-		data, err := os.ReadFile(path)
-		if err != nil || !bytes.Contains(data, []byte("<svg")) {
-			t.Fatalf("%s: %v", view, err)
-		}
-	}
 	t.Setenv("YUNSHU_CLI_TOKEN", "invalid")
 	run(cli.ExitPermissionDenied, "budget", "set", "--scope", "overall", "--limit-minor", "1")
 	t.Setenv("YUNSHU_CLI_TOKEN", "")

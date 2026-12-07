@@ -7,6 +7,8 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
+	"sort"
 	"strings"
 	"time"
 
@@ -72,6 +74,50 @@ type RotateAgentKeyRequest struct {
 type RevokeAgentKeyRequest struct {
 	Passphrase string `json:"passphrase"`
 	KeyID      string `json:"key_id"`
+}
+
+// AgentDailyUsage aggregates agent/CLI/MCP audit activity for one Asia/Shanghai calendar date.
+type AgentDailyUsage struct {
+	Date           string `json:"date"`
+	Calls          int64  `json:"calls"`
+	EntriesWritten int64  `json:"entries_written"`
+}
+
+// AgentKeyUsage summarizes status and observed usage counters for one issued agent key.
+type AgentKeyUsage struct {
+	KeyID          string `json:"key_id"`
+	Name           string `json:"name"`
+	Channel        string `json:"channel"`
+	Status         string `json:"status"`
+	Calls          int64  `json:"calls"`
+	EntriesWritten int64  `json:"entries_written"`
+	LastUsedAt     string `json:"last_used_at,omitempty"`
+}
+
+// AgentActivityItem projects one recent audit_events row attributed to an agent, CLI, or MCP actor.
+type AgentActivityItem struct {
+	Action     string `json:"action"`
+	EntityType string `json:"entity_type"`
+	EntityID   string `json:"entity_id"`
+	CreatedAt  string `json:"created_at"`
+	Summary    string `json:"summary"`
+}
+
+// AgentUsageStats aggregates key vault posture, 7-day throughput, pending review queue,
+// daily time-series, per-key breakdown, and recent agent/CLI/MCP activity.
+type AgentUsageStats struct {
+	ActiveKeys         int                 `json:"active_keys"`
+	PausedKeys         int                 `json:"paused_keys"`
+	RevokedKeys        int                 `json:"revoked_keys"`
+	KillSwitch         bool                `json:"kill_switch"`
+	RequireMCPKey      bool                `json:"require_mcp_key"`
+	RequireCLIKey      bool                `json:"require_cli_key"`
+	TotalCalls7d       int64               `json:"total_calls_7d"`
+	EntriesWritten7d   int64               `json:"entries_written_7d"`
+	PendingReviewCount int64               `json:"pending_review_count"`
+	DailySeries        []AgentDailyUsage   `json:"daily_series"`
+	ByKey              []AgentKeyUsage     `json:"by_key"`
+	RecentActivity     []AgentActivityItem `json:"recent_activity"`
 }
 
 // ListPendingAgentConfirmations returns the real workspace's review queue.
@@ -281,6 +327,287 @@ func (s *Service) RevokeAgentKey(req RevokeAgentKeyRequest) (agentauth.AgentKeyS
 		return agentauth.AgentKeySummary{}, err
 	}
 	return sum, nil
+}
+
+func clampUsageStatsDays(days int) int {
+	if days == 0 {
+		return 14
+	}
+	if days < 1 {
+		return 1
+	}
+	if days > 90 {
+		return 90
+	}
+	return days
+}
+
+func parseAuditTimestamp(raw string) (time.Time, string) {
+	s := strings.TrimSpace(raw)
+	if t, err := time.Parse(time.RFC3339Nano, s); err == nil {
+		sh := t.In(model.Shanghai)
+		return sh, sh.Format(time.DateOnly)
+	}
+	if t, err := time.Parse(time.RFC3339, s); err == nil {
+		sh := t.In(model.Shanghai)
+		return sh, sh.Format(time.DateOnly)
+	}
+	if len(s) >= 10 {
+		if t, err := time.ParseInLocation(time.DateOnly, s[:10], model.Shanghai); err == nil {
+			return t, s[:10]
+		}
+	}
+	return time.Time{}, ""
+}
+
+func isAgentEntryWriteAction(action string) bool {
+	switch strings.ToLower(strings.TrimSpace(action)) {
+	case app.ActionEntryRecord, "entry.create", app.ActionEntryReverse:
+		return true
+	default:
+		return false
+	}
+}
+
+func inferAuditEntity(action, resourceRefsJSON string) (entityType, entityID string) {
+	var refs []string
+	if strings.TrimSpace(resourceRefsJSON) != "" {
+		_ = json.Unmarshal([]byte(resourceRefsJSON), &refs)
+	}
+	if len(refs) > 0 {
+		entityID = strings.TrimSpace(refs[0])
+	}
+	switch {
+	case strings.HasPrefix(entityID, "led_"):
+		entityType = "entry"
+	case strings.HasPrefix(entityID, "sub_"):
+		entityType = "subscription"
+	case strings.HasPrefix(entityID, "goal_"):
+		entityType = "goal"
+	case strings.HasPrefix(entityID, "acc_"):
+		entityType = "account"
+	case strings.HasPrefix(entityID, "att_"), strings.HasPrefix(entityID, "blb_"):
+		entityType = "attachment"
+	case strings.HasPrefix(entityID, "mem_"):
+		entityType = "memo"
+	case strings.HasPrefix(entityID, "bud_"):
+		entityType = "budget"
+	case strings.HasPrefix(entityID, "tsk_"):
+		entityType = "task"
+	case strings.HasPrefix(entityID, "ins_"), strings.HasPrefix(entityID, "trd_"):
+		entityType = "investment"
+	case strings.HasPrefix(entityID, "cat_"):
+		entityType = "category"
+	case strings.HasPrefix(entityID, "tag_"):
+		entityType = "tag"
+	case strings.HasPrefix(entityID, "rule_"):
+		entityType = "rule"
+	case strings.HasPrefix(entityID, "agent_key:"):
+		entityType = "agent_key"
+		entityID = strings.TrimPrefix(entityID, "agent_key:")
+	case entityID == "agent_vault":
+		entityType = "agent_vault"
+	default:
+		if prefix, _, ok := strings.Cut(strings.TrimSpace(action), "."); ok && prefix != "" {
+			entityType = prefix
+		} else {
+			entityType = "audit"
+		}
+	}
+	return entityType, entityID
+}
+
+// GetUsageStats aggregates agent key counts, policy flags, 7-day call & entry-write
+// metrics, pending review count, daily time-series (default 14 days, clamped 1..90),
+// per-key usage breakdown, and the latest 25 agent/CLI/MCP audit activity items.
+func (s *Service) GetUsageStats(days int) (AgentUsageStats, error) {
+	days = clampUsageStatsDays(days)
+	now := s.now().In(model.Shanghai)
+	today := time.Date(now.Year(), now.Month(), now.Day(), 0, 0, 0, 0, model.Shanghai)
+
+	series := make([]AgentDailyUsage, days)
+	dateIndex := make(map[string]int, days)
+	for i := 0; i < days; i++ {
+		d := today.AddDate(0, 0, -(days - 1 - i)).Format(time.DateOnly)
+		series[i] = AgentDailyUsage{Date: d}
+		dateIndex[d] = i
+	}
+
+	out := AgentUsageStats{
+		DailySeries:    series,
+		ByKey:          []AgentKeyUsage{},
+		RecentActivity: []AgentActivityItem{},
+	}
+	if s.rt.Dataset() == DatasetDemo {
+		return out, nil
+	}
+
+	// 1. Load vault key posture & policy (uninitialized vault is valid and yields zeros).
+	dir, err := agentauth.ResolveVaultDir("")
+	if err != nil {
+		return AgentUsageStats{}, mapAgentAuthError(err)
+	}
+	vaultStatus, err := agentauth.Status(dir, now)
+	if err != nil {
+		return AgentUsageStats{}, mapAgentAuthError(err)
+	}
+	out.KillSwitch = vaultStatus.Policy.KillSwitch
+	out.RequireMCPKey = vaultStatus.Policy.RequireMCPKey
+	out.RequireCLIKey = vaultStatus.Policy.RequireCLIKey
+
+	keyIndexByID := make(map[string]int, len(vaultStatus.Keys))
+	keyIndexByName := make(map[string]int, len(vaultStatus.Keys))
+	keyLastTime := make([]time.Time, len(vaultStatus.Keys))
+	out.ByKey = make([]AgentKeyUsage, 0, len(vaultStatus.Keys))
+	for i, k := range vaultStatus.Keys {
+		switch k.Status {
+		case agentauth.KeyStatusActive:
+			out.ActiveKeys++
+		case agentauth.KeyStatusPaused:
+			out.PausedKeys++
+		case agentauth.KeyStatusRevoked:
+			out.RevokedKeys++
+		}
+		out.ByKey = append(out.ByKey, AgentKeyUsage{
+			KeyID:      k.KeyID,
+			Name:       k.Name,
+			Channel:    k.Channel,
+			Status:     k.Status,
+			Calls:      k.UseCount,
+			LastUsedAt: k.LastUsedAt,
+		})
+		keyIndexByID[k.KeyID] = i
+		if name := strings.TrimSpace(k.Name); name != "" {
+			if _, dup := keyIndexByName[name]; !dup {
+				keyIndexByName[name] = i
+			}
+		}
+		if t, _ := parseAuditTimestamp(k.LastUsedAt); !t.IsZero() {
+			keyLastTime[i] = t
+		}
+	}
+
+	st, err := s.rt.Store()
+	if err != nil {
+		return AgentUsageStats{}, app.NewError(model.CodeStorageUnavailable, true, err.Error())
+	}
+	if st == nil {
+		return out, nil
+	}
+
+	type rawAuditRow struct {
+		rowID        int64
+		actorID      string
+		actorType    string
+		entrypoint   string
+		action       string
+		resourceRefs string
+		occurredAt   string
+		ts           time.Time
+		day          string
+	}
+	var auditRows []rawAuditRow
+
+	ctx := context.Background()
+	if err := st.WithReadTx(ctx, func(tx *sql.Tx) error {
+		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM ledger_entries WHERE status = 'pending'`).Scan(&out.PendingReviewCount); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `
+			SELECT rowid, actor_id, actor_type, entrypoint, action, resource_refs, occurred_at
+			FROM audit_events
+			WHERE actor_type = 'agent' OR entrypoint IN ('cli', 'mcp')
+			ORDER BY rowid DESC`)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var r rawAuditRow
+			if err := rows.Scan(&r.rowID, &r.actorID, &r.actorType, &r.entrypoint, &r.action, &r.resourceRefs, &r.occurredAt); err != nil {
+				return err
+			}
+			r.ts, r.day = parseAuditTimestamp(r.occurredAt)
+			auditRows = append(auditRows, r)
+		}
+		return rows.Err()
+	}); err != nil {
+		return AgentUsageStats{}, app.MapError(err)
+	}
+
+	// Sort newest-first by parsed timestamp (falling back to rowid DESC) so mixed RFC3339 offsets order cleanly.
+	sort.Slice(auditRows, func(i, j int) bool {
+		if !auditRows[i].ts.Equal(auditRows[j].ts) {
+			return auditRows[i].ts.After(auditRows[j].ts)
+		}
+		return auditRows[i].rowID > auditRows[j].rowID
+	})
+
+	window7dStart := today.AddDate(0, 0, -6).Format(time.DateOnly)
+	todayStr := today.Format(time.DateOnly)
+	keyAuditCalls := make([]int64, len(out.ByKey))
+
+	for _, r := range auditRows {
+		isWrite := isAgentEntryWriteAction(r.action)
+
+		if r.day != "" {
+			if idx, ok := dateIndex[r.day]; ok {
+				out.DailySeries[idx].Calls++
+				if isWrite {
+					out.DailySeries[idx].EntriesWritten++
+				}
+			}
+			if r.day >= window7dStart && r.day <= todayStr {
+				out.TotalCalls7d++
+				if isWrite {
+					out.EntriesWritten7d++
+				}
+			}
+		}
+
+		// Attribute to matching key by key_id or key name.
+		trimmedActor := strings.TrimSpace(r.actorID)
+		keyIdx, matched := keyIndexByID[trimmedActor]
+		if !matched {
+			keyIdx, matched = keyIndexByID[strings.TrimPrefix(trimmedActor, "agent_key:")]
+		}
+		if !matched {
+			keyIdx, matched = keyIndexByName[trimmedActor]
+		}
+		if matched {
+			keyAuditCalls[keyIdx]++
+			if isWrite {
+				out.ByKey[keyIdx].EntriesWritten++
+			}
+			if !r.ts.IsZero() && (keyLastTime[keyIdx].IsZero() || r.ts.After(keyLastTime[keyIdx])) {
+				keyLastTime[keyIdx] = r.ts
+				out.ByKey[keyIdx].LastUsedAt = r.occurredAt
+			}
+		}
+
+		if len(out.RecentActivity) < 25 {
+			entityType, entityID := inferAuditEntity(r.action, r.resourceRefs)
+			summary := fmt.Sprintf("%s (%s/%s)", r.action, r.entrypoint, trimmedActor)
+			if entityID != "" {
+				summary = fmt.Sprintf("%s · %s (%s/%s)", r.action, entityID, r.entrypoint, trimmedActor)
+			}
+			out.RecentActivity = append(out.RecentActivity, AgentActivityItem{
+				Action:     r.action,
+				EntityType: entityType,
+				EntityID:   entityID,
+				CreatedAt:  r.occurredAt,
+				Summary:    summary,
+			})
+		}
+	}
+
+	for i := range out.ByKey {
+		if keyAuditCalls[i] > out.ByKey[i].Calls {
+			out.ByKey[i].Calls = keyAuditCalls[i]
+		}
+	}
+
+	return out, nil
 }
 
 func (s *Service) recordAgentAuthAudit(action, resourceRef string, meta map[string]any) error {

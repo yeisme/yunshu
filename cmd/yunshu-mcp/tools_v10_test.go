@@ -88,10 +88,7 @@ func TestV10BudgetAndAnnualToolResponses(t *testing.T) {
 			CategoryName UntrustedText `json:"category_name"`
 		} `json:"top_categories"`
 		AchievedGoals []UntrustedText `json:"achieved_goals"`
-		Ventures      struct {
-			TopVentureName UntrustedText `json:"top_venture_name"`
-		}
-		Markdown UntrustedText
+		Markdown      UntrustedText
 	}
 	for _, sensitive := range []bool{false, true} {
 		srv.policy.AllowSensitive = sensitive
@@ -105,7 +102,7 @@ func TestV10BudgetAndAnnualToolResponses(t *testing.T) {
 		if sensitive {
 			want = merchant
 		}
-		if d.TopMerchants[0].Merchant != markUntrusted("merchant", want) || len(d.TopCategories) != 1 || d.TopCategories[0].CategoryName != markUntrusted("category_name", categoryName) || !slices.Equal(d.AchievedGoals, []UntrustedText{markUntrusted("goal_name", goalName)}) || !d.Ventures.TopVentureName.Untrusted || !d.Markdown.Untrusted || !strings.Contains(d.Markdown.Value, goalName) {
+		if d.TopMerchants[0].Merchant != markUntrusted("merchant", want) || len(d.TopCategories) != 1 || d.TopCategories[0].CategoryName != markUntrusted("category_name", categoryName) || !slices.Equal(d.AchievedGoals, []UntrustedText{markUntrusted("goal_name", goalName)}) || !d.Markdown.Untrusted || !strings.Contains(d.Markdown.Value, goalName) {
 			t.Fatal(d)
 		}
 		wire, err := json.Marshal(resp.Result)
@@ -139,21 +136,6 @@ func TestV10ToolValidationPermissionsAndViews(t *testing.T) {
 	for _, tool := range []string{"yunshu.backup.restore", "yunshu.archive.restore"} {
 		if err := decodeErrorEnvelope(t, callV10Tool(t, srv, tool, nil)).Error; err.Code != app.CodePermissionDenied {
 			t.Fatal(err)
-		}
-	}
-	chart, _ := lookupTool(toolRenderChart)
-	props := chart.def.InputSchema["properties"].(map[string]any)
-	enum := props["view"].(map[string]any)["enum"].([]string)
-	if len(enum) != 10 {
-		t.Fatal(enum)
-	}
-	for view, period := range map[string]string{"annual_review": "2026", "budget_health": "2026-11"} {
-		if !slices.Contains(enum, view) {
-			t.Fatalf("view %s missing from tools/list schema", view)
-		}
-		_, env := decodeToolCallEnvelope[renderChartData](t, callV10Tool(t, srv, toolRenderChart, map[string]any{"view": view, "period": period, "format": "svg"}))
-		if env.Data == nil || env.Data.View != view || !strings.Contains(env.Data.SVG, "<svg") {
-			t.Fatal(env)
 		}
 	}
 	noRead := DefaultLocalPolicy()

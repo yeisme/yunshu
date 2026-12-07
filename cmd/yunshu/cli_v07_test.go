@@ -4,9 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -205,77 +203,5 @@ func TestV07AuthLifecycleAndCLIGates(t *testing.T) {
 	code, out, errOut = runCLIForV07Test(t, dbPath, "auth", "scopes", "list")
 	if code != 0 || !strings.Contains(out, cliPair.KeyID) || strings.Contains(out, rotated.PlaintextKey) {
 		t.Fatalf("auth scopes list failed or leaked secret: code=%d out=%s stderr=%s", code, out, errOut)
-	}
-}
-
-func TestV07RenderCLIListSVGAndPNG(t *testing.T) {
-	vaultDir := t.TempDir()
-	dbPath := filepath.Join(t.TempDir(), "v07_render.db")
-	t.Setenv("YUNSHU_AGENT_VAULT_DIR", vaultDir)
-	t.Setenv("YUNSHU_CLI_TOKEN", "")
-	t.Setenv("YUNSHU_AGENT_KEY", "")
-
-	// Seed a confirmed ledger entry so charts have real data.
-	code, out, errOut := runCLIForV07Test(t, dbPath, "ledger", "add", "--amount", "128.5", "--date", "2026-11-24", "--merchant", "星巴克", "--yes", "--json")
-	if code != 0 {
-		t.Fatalf("seed ledger add failed: code=%d out=%s stderr=%s", code, out, errOut)
-	}
-	var addEnv model.Envelope[app.WriteResult]
-	if err := json.Unmarshal([]byte(out), &addEnv); err != nil || addEnv.Data == nil {
-		t.Fatalf("decode add envelope: err=%v out=%s", err, out)
-	}
-	if code, _, errOut := runCLIForV07Test(t, dbPath, "ledger", "confirm", addEnv.Data.EntryID, "--yes"); code != 0 {
-		t.Fatalf("seed confirm failed: code=%d stderr=%s", code, errOut)
-	}
-
-	// 1. render list --json
-	code, out, errOut = runCLIForV07Test(t, dbPath, "render", "list", "--json")
-	if code != 0 {
-		t.Fatalf("render list failed: code=%d stderr=%s", code, errOut)
-	}
-	var listEnv model.Envelope[struct {
-		Views []map[string]any `json:"views"`
-		Total int              `json:"total"`
-	}]
-	if err := json.Unmarshal([]byte(out), &listEnv); err != nil || listEnv.Data == nil || listEnv.Data.Total != 10 {
-		t.Fatalf("expected 10 views from render list, got err=%v out=%s", err, out)
-	}
-
-	// 2. render monthly_overview --format svg --out <path> --json
-	svgOut := filepath.Join(t.TempDir(), "overview.svg")
-	code, out, errOut = runCLIForV07Test(t, dbPath, "render", "monthly_overview", "--period", "2026-11", "--format", "svg", "--theme", "dark", "--width", "1080", "--out", svgOut, "--redact", "--json")
-	if code != 0 {
-		t.Fatalf("render svg failed: code=%d out=%s stderr=%s", code, out, errOut)
-	}
-	var svgEnv model.Envelope[cliRenderOutput]
-	if err := json.Unmarshal([]byte(out), &svgEnv); err != nil || svgEnv.Data == nil {
-		t.Fatalf("decode svg render envelope: err=%v out=%s", err, out)
-	}
-	if svgEnv.Data.Format != "svg" || svgEnv.Data.MimeType != "image/svg+xml" || svgEnv.Data.Path != svgOut || svgEnv.Data.Bytes <= 0 {
-		t.Fatalf("unexpected svg render metadata: %+v", svgEnv.Data)
-	}
-	svgBytes, err := os.ReadFile(svgOut)
-	if err != nil || !strings.Contains(string(svgBytes), "<svg") {
-		t.Fatalf("expected valid SVG file at %s, err=%v", svgOut, err)
-	}
-
-	// 3. render monthly_overview --format png (default temp path) on darwin
-	if runtime.GOOS == "darwin" {
-		code, out, errOut = runCLIForV07Test(t, dbPath, "render", "monthly_overview", "--period", "2026-11", "--format", "png", "--json")
-		if code != 0 {
-			t.Fatalf("render png failed on darwin: code=%d out=%s stderr=%s", code, out, errOut)
-		}
-		var pngEnv model.Envelope[cliRenderOutput]
-		if err := json.Unmarshal([]byte(out), &pngEnv); err != nil || pngEnv.Data == nil {
-			t.Fatalf("decode png render envelope: err=%v out=%s", err, out)
-		}
-		defer os.Remove(pngEnv.Data.Path)
-		if pngEnv.Data.Format != "png" || pngEnv.Data.MimeType != "image/png" || pngEnv.Data.Bytes <= 0 {
-			t.Fatalf("unexpected png render metadata: %+v", pngEnv.Data)
-		}
-		pngBytes, err := os.ReadFile(pngEnv.Data.Path)
-		if err != nil || len(pngBytes) < 8 || string(pngBytes[:8]) != "\x89PNG\r\n\x1a\n" {
-			t.Fatalf("expected valid PNG magic header at %s, err=%v len=%d", pngEnv.Data.Path, err, len(pngBytes))
-		}
 	}
 }

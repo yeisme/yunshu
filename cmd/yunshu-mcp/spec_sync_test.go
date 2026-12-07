@@ -29,6 +29,15 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 	if len(want) != 62 {
 		t.Fatalf("v1.3 spec count %d", len(want))
 	}
+	// v2.2 retires render, sync conflicts, reimbursement, and quick.parse tools and adds attach_evidence_url.
+	for _, retired := range []string{
+		"yunshu.conflicts.list", "yunshu.conflicts.accept",
+		"yunshu.reimbursement.list", "yunshu.reimbursement.draft_settlement", "yunshu.reimbursement.confirm_settlement",
+		"yunshu.render.views", "yunshu.render.chart",
+	} {
+		delete(want, retired)
+	}
+	want[toolAttachEvidenceURL] = "D"
 	for name, level := range expectedV20Permissions {
 		if _, ok := want[name]; ok {
 			t.Fatalf("duplicate tool %s", name)
@@ -64,7 +73,7 @@ func TestSpecToolCatalogMatchesCode(t *testing.T) {
 		names = append(names, name)
 	}
 	sort.Strings(names)
-	if len(names) != 62+len(expectedV20Permissions) {
+	if len(names) != len(want) {
 		t.Fatalf("unexpected combined MCP catalog size, got %d (%v)", len(names), names)
 	}
 }

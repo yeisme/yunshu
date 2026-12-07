@@ -6,6 +6,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+
 	"yunshu/internal/app"
 	"yunshu/internal/store"
 )
@@ -15,19 +16,12 @@ func TestV20CLICommands(t *testing.T) {
 	db := filepath.Join(t.TempDir(), "ledger.db")
 	t.Setenv("YUNSHU_DB", db)
 	cmd := func(args ...string) string { return run(0, append(args, "--json")...) }
-	quick := []string{"quick", "昨日 咖啡 3人AA 30 #出差"}
-	parsed := cliV10Data[app.NLPParseResult](t, cmd(append(quick, "--dry-run")...))
-	if parsed.AmountMinor == nil || *parsed.AmountMinor != 3000 {
-		t.Fatal(parsed)
-	}
-	booked := cliV10Data[app.QuickBooking](t, cmd(append(quick, "--yes", "--idempotency-key", "booking")...))
-	if booked.Entry.Status != "confirmed" || len(booked.Tags) != 1 || len(booked.Splits) != 2 || !booked.Splits[1].IsAAReceivable {
-		t.Fatal(booked)
-	}
-	replay := cliV10Data[app.QuickBooking](t, cmd(append(quick, "--yes", "--idempotency-key", "booking")...))
-	if !replay.IdempotentReplay || replay.Entry.EntryID != booked.Entry.EntryID {
-		t.Fatal(replay)
-	}
+
+	// Seed a ledger entry so default account exists.
+	rec := cliV10Data[app.WriteResult](t, cmd("ledger", "add", "--amount", "30.00", "--date", "2025-12-01", "--merchant", "咖啡", "--yes"))
+	cmd("ledger", "confirm", rec.EntryID, "--yes")
+
+	cmd("tags", "add", "--name", "出差", "--yes")
 	cmd("tags", "add", "--name", "学习", "--yes")
 	if tags := cliV10Data[[]app.TagItem](t, cmd("tags", "list")); len(tags) != 2 {
 		t.Fatal(tags)
@@ -45,12 +39,12 @@ func TestV20CLICommands(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	st.Close()
+	_ = st.Close()
 	r := cliV10Data[app.AccountReconcileResult](t, cmd("account", "reconcile", "--account-id", acct.AccountID, "--actual-balance-minor", "0", "--as-of-date", "2025-12-01", "--yes"))
 	if r.Account.ComputedBalanceMinor == nil || *r.Account.ComputedBalanceMinor != 0 {
 		t.Fatal(r)
 	}
-	transfer := []string{"account", "transfer", "--from-account-id", acct.AccountID, "--to-account-id", booked.Entry.AccountID, "--amount-minor", "50", "--business-date", "2025-12-02"}
+	transfer := []string{"account", "transfer", "--from-account-id", acct.AccountID, "--to-account-id", rec.Entry.AccountID, "--amount-minor", "50", "--business-date", "2025-12-02"}
 	if !strings.Contains(cmd(transfer...), "dry_run") {
 		t.Fatal("missing preview")
 	}

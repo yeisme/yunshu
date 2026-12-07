@@ -2,6 +2,7 @@ package desktop
 
 import (
 	"bytes"
+	"context"
 	"encoding/base64"
 	"image"
 	"image/color"
@@ -13,6 +14,7 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
+	"yunshu/internal/store"
 )
 
 func makeDesktopTestPNGDataURL(t *testing.T) string {
@@ -193,5 +195,64 @@ func TestDesktopListEntityAttachmentSummaries(t *testing.T) {
 	}
 	if got := entrySummaries["led_d_pdf"]; got.Count != 1 || got.FirstLinkID != pdfOnly.LinkID || got.FirstThumbLinkID != "" || got.HasImage {
 		t.Fatalf("unexpected PDF-only entry summary: %+v", got)
+	}
+}
+
+func TestDesktopRemoteEvidenceLinkAndDemoAndSSRFGuards(t *testing.T) {
+	st := openTestStore(t)
+	svc, rt, _ := newTestService(t, st)
+
+	// Demo mode blocks remote URL attach & promote.
+	rt.setDataset(DatasetDemo)
+	if _, err := svc.AttachRemoteURL(AttachRemoteURLRequest{
+		EntityType: "entry", EntityID: "led_demo_1", Role: "receipt", URL: "https://open.feishu.cn/file/a.png", Mode: "link",
+	}); app.ErrorCode(err) != model.CodePermissionDenied {
+		t.Fatalf("demo AttachRemoteURL err = %v", err)
+	}
+	if _, err := svc.PromoteRemoteAttachment("att_demo_1"); app.ErrorCode(err) != model.CodePermissionDenied {
+		t.Fatalf("demo PromoteRemoteAttachment err = %v", err)
+	}
+
+	// Real mode: link creation, SSRF rejection on archive, missing link promote, and intact audit chain.
+	rt.setDataset(DatasetReal)
+	linked, err := svc.AttachRemoteURL(AttachRemoteURLRequest{
+		EntityType: "entry",
+		EntityID:   "led_rem_1",
+		Role:       "receipt",
+		URL:        "https://open.feishu.cn/open-apis/drive/v1/medias/receipt.png",
+		Mode:       "link",
+		Caption:    "Feishu link",
+	})
+	if err != nil {
+		t.Fatalf("AttachRemoteURL link: %v", err)
+	}
+	if linked.StorageMode != store.StorageModeRemoteLink || linked.RemoteProvider != "feishu" || linked.SourceURL == "" {
+		t.Fatalf("unexpected linked item: %+v", linked)
+	}
+
+	// SSRF loopback must return CodeInvalidArgument.
+	if _, err := svc.AttachRemoteURL(AttachRemoteURLRequest{
+		EntityType: "entry",
+		EntityID:   "led_rem_1",
+		Role:       "receipt",
+		URL:        "http://127.0.0.1:8080/internal.png",
+		Mode:       "archive",
+	}); app.ErrorCode(err) != model.CodeInvalidArgument {
+		t.Fatalf("expected CodeInvalidArgument for SSRF loopback, got %v", err)
+	}
+
+	// Missing link on PromoteRemoteAttachment returns CodeNotFound.
+	if _, err := svc.PromoteRemoteAttachment("att_missing"); app.ErrorCode(err) != model.CodeNotFound {
+		t.Fatalf("expected CodeNotFound for missing link, got %v", err)
+	}
+
+	// Audit chain must remain 100% valid.
+	a, err := svc.ReadApp()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rep, err := a.VerifyAuditChain(context.Background())
+	if err != nil || !rep.Valid {
+		t.Fatalf("VerifyAuditChain = (%+v, %v)", rep, err)
 	}
 }
