@@ -1,7 +1,5 @@
 import { useMemo, useState } from "react";
-import { CartesianGrid, Cell, ReferenceLine, Scatter, ScatterChart, XAxis, YAxis, ZAxis } from "recharts";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -25,15 +23,11 @@ import {
 import { layoutScatterLabels, roundedMedian, type ScatterLabelSlot } from "./chart-math";
 import { ChartTooltipCard, ChartTooltipRow, toggleChipClass } from "./primitives";
 
-const scatterConfig = {
-  avgYuan: { label: "单笔均价", color: "var(--series-accent)" },
-} satisfies ChartConfig;
-
 type ScatterScaleMode = "log" | "linear";
 
 const LOG_TICKS_YUAN = [10, 30, 100, 300, 1000, 3000, 10000, 30000] as const;
 
-/** 与 <ScatterChart> 的 margin / 轴宽 / 高度保持一致，窄屏标签避让据此估算气泡像素位置 */
+/** 绘图区边距与轴宽（窄屏标签避让与原生 SVG 坐标共用同一几何） */
 const PLOT = { height: 265, marginTop: 22, marginRight: 24, marginLeft: 4, marginBottom: 10, yAxisWidth: 56, xAxisHeight: 30 };
 
 const bubbleRadius = (size: number) => Math.max(5.5, Math.min(13, Math.sqrt(size / Math.PI)));
@@ -63,6 +57,7 @@ export function CategoryQuadrantScatter({
   const [scaleChoice, setScaleChoice] = useState<ScatterScaleMode | null>(null);
   const [excludeTop, setExcludeTop] = useState(false);
   const [kbFocused, setKbFocused] = useState(false);
+  const [hoveredId, setHoveredId] = useState<string | null>(null);
 
   const topAvgPoint = useMemo(() => {
     if (allPoints.length < 4) return null;
@@ -177,28 +172,31 @@ export function CategoryQuadrantScatter({
       : null;
 
   const xMax = Math.ceil(maxCount * 1.18);
+  const svgW = wrapWidth > 120 ? wrapWidth : 560;
+  const plot = {
+    x0: PLOT.marginLeft + PLOT.yAxisWidth,
+    x1: svgW - PLOT.marginRight,
+    y0: PLOT.marginTop,
+    y1: PLOT.height - PLOT.marginBottom - PLOT.xAxisHeight,
+  };
+  const maxTotal = Math.max(1, ...data.map((d) => d.totalYuan));
+  const yLo = yDomain[0];
+  const ySpan = Math.max(1e-6, yDomain[1] - yDomain[0]);
+  const xAt = (count: number) => plot.x0 + (count / Math.max(1, xMax)) * (plot.x1 - plot.x0);
+  const yAt = (plotY: number) => plot.y1 - ((plotY - yLo) / ySpan) * (plot.y1 - plot.y0);
+  const radiusOf = (totalYuan: number) => bubbleRadius(90 + (420 - 90) * (totalYuan / maxTotal));
 
-  // 窄屏标签避让：用与 <ScatterChart> 一致的几何估出每个气泡的像素位置（估算误差由 PAD 吸收）
   let labelLayout: Map<string, ScatterLabelSlot | null> | null = null;
-  if (isMobile && wrapWidth > 0) {
-    const plot = {
-      x0: PLOT.marginLeft + PLOT.yAxisWidth,
-      x1: wrapWidth - PLOT.marginRight,
-      y0: PLOT.marginTop,
-      y1: PLOT.height - PLOT.marginBottom - PLOT.xAxisHeight,
-    };
-    const maxTotal = Math.max(1, ...data.map((d) => d.totalYuan));
-    const yLo = yDomain[0];
-    const ySpan = Math.max(1e-6, yDomain[1] - yDomain[0]);
+  if (isMobile) {
     labelLayout = layoutScatterLabels(
       [...data]
         .sort((a, b) => b.totalYuan - a.totalYuan)
         .map((d) => ({
           id: d.categoryId,
           name: d.name,
-          cx: plot.x0 + (d.entryCount / xMax) * (plot.x1 - plot.x0),
-          cy: plot.y1 - ((d.plotY - yLo) / ySpan) * (plot.y1 - plot.y0),
-          r: bubbleRadius(90 + (420 - 90) * (d.totalYuan / maxTotal)),
+          cx: xAt(d.entryCount),
+          cy: yAt(d.plotY),
+          r: radiusOf(d.totalYuan),
         })),
       plot,
     );
@@ -210,6 +208,8 @@ export function CategoryQuadrantScatter({
   };
 
   const kbPoint = kbFocused ? points[drill.activeIndex] ?? null : null;
+  const hoveredPoint = hoveredId ? data.find((d) => d.categoryId === hoveredId) ?? null : null;
+  const xTicks = [0, Math.round(xMax * 0.25), Math.round(xMax * 0.5), Math.round(xMax * 0.75), xMax];
 
   return (
     <div
@@ -281,6 +281,15 @@ export function CategoryQuadrantScatter({
         </div>
       )}
 
+      {hoveredPoint && (
+        <ChartTooltipCard title={hoveredPoint.name} value={money(hoveredPoint.totalMinor, suite.currency)}>
+          <ChartTooltipRow label="象限" value={hoveredPoint.quadrantLabel} color={pointColor(hoveredPoint)} swatch="dot" />
+          <ChartTooltipRow label="笔数" value={`${hoveredPoint.entryCount} 笔`} />
+          <ChartTooltipRow label="单笔均价" value={money(hoveredPoint.avgTicketMinor, suite.currency)} />
+          <ChartTooltipRow label="占比" value={percent(hoveredPoint.share, 1)} />
+        </ChartTooltipCard>
+      )}
+
       {/* 象限语义微标（4 角结构一目了然） */}
       <div className="relative">
         <div
@@ -298,94 +307,142 @@ export function CategoryQuadrantScatter({
           <span>{isMobile ? "习惯" : "高频小额 · 习惯"}</span>
         </div>
 
-        <ChartContainer config={scatterConfig} className="aspect-auto h-[265px] w-full">
-          <ScatterChart
-            accessibilityLayer={false}
-            margin={{ top: PLOT.marginTop, right: PLOT.marginRight, left: PLOT.marginLeft, bottom: PLOT.marginBottom }}
-          >
-            <CartesianGrid stroke={t.grid} strokeDasharray="3 3" />
-            <XAxis
-              type="number"
-              dataKey="entryCount"
-              name="笔数"
-              domain={[0, xMax]}
-              tickLine={false}
-              axisLine={false}
-              tick={{ fontSize: 11, fill: t.muted }}
-              tickFormatter={(v: number) => `${v}笔`}
+        <svg
+          role="img"
+          aria-label="分类消费频次与客单价四象限散点图"
+          viewBox={`0 0 ${svgW} ${PLOT.height}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => setHoveredId(null)}
+        >
+          {yTicks.map((tv, idx) => {
+            const y = yAt(tv);
+            const yuanVal = scaleMode === "log" ? Math.round(10 ** tv) : tv;
+            return (
+              <g key={`y-${idx}`}>
+                <line
+                  x1={plot.x0}
+                  x2={plot.x1}
+                  y1={Number(y.toFixed(1))}
+                  y2={Number(y.toFixed(1))}
+                  stroke={t.grid}
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={plot.x0 - 8}
+                  y={Number((y + 3.5).toFixed(1))}
+                  textAnchor="end"
+                  fill={t.muted}
+                  fontSize={11}
+                  className="num"
+                >
+                  {formatChartMoneyAxis(Math.round(yuanVal * 100))}
+                </text>
+              </g>
+            );
+          })}
+
+          {xTicks.map((xv, idx) => {
+            const x = xAt(xv);
+            return (
+              <g key={`x-${idx}`}>
+                <line
+                  x1={Number(x.toFixed(1))}
+                  x2={Number(x.toFixed(1))}
+                  y1={plot.y0}
+                  y2={plot.y1}
+                  stroke={t.grid}
+                  strokeDasharray="3 3"
+                />
+                <text
+                  x={Number(x.toFixed(1))}
+                  y={PLOT.height - 8}
+                  textAnchor="middle"
+                  fill={t.muted}
+                  fontSize={11}
+                  className="num"
+                >
+                  {xv}笔
+                </text>
+              </g>
+            );
+          })}
+
+          {medianCount != null && (
+            <line
+              x1={Number(xAt(medianCount).toFixed(1))}
+              x2={Number(xAt(medianCount).toFixed(1))}
+              y1={plot.y0}
+              y2={plot.y1}
+              stroke={t.referenceSafe}
+              strokeDasharray="4 4"
             />
-            <YAxis
-              type="number"
-              dataKey="plotY"
-              name="单笔均价"
-              width={PLOT.yAxisWidth}
-              domain={yDomain}
-              ticks={yTicks}
-              tickLine={false}
-              axisLine={false}
-              tick={{ fontSize: 11, fill: t.muted }}
-              tickFormatter={(v: number) => formatChartMoneyAxis((scaleMode === "log" ? Math.round(10 ** v) : v) * 100)}
+          )}
+          {medianPlotY != null && (
+            <line
+              x1={plot.x0}
+              x2={plot.x1}
+              y1={Number(yAt(medianPlotY).toFixed(1))}
+              y2={Number(yAt(medianPlotY).toFixed(1))}
+              stroke={t.referenceSafe}
+              strokeDasharray="4 4"
             />
-            <ZAxis type="number" dataKey="totalYuan" range={[90, 420]} name="总金额" />
-            {medianCount != null && <ReferenceLine x={medianCount} stroke={t.referenceSafe} strokeDasharray="4 4" />}
-            {medianPlotY != null && <ReferenceLine y={medianPlotY} stroke={t.referenceSafe} strokeDasharray="4 4" />}
-            <ChartTooltip
-              cursor={{ strokeDasharray: "3 3", stroke: t.grid }}
-              content={({ active, payload }) => {
-                const p = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
-                if (!p) return null;
-                return (
-                  <ChartTooltipCard title={p.name} value={money(p.totalMinor, suite.currency)}>
-                    <ChartTooltipRow label="象限" value={p.quadrantLabel} color={pointColor(p)} swatch="dot" />
-                    <ChartTooltipRow label="笔数" value={`${p.entryCount} 笔`} />
-                    <ChartTooltipRow label="单笔均价" value={money(p.avgTicketMinor, suite.currency)} />
-                    <ChartTooltipRow label="占比" value={percent(p.share, 1)} />
-                  </ChartTooltipCard>
-                );
-              }}
-            />
-            <Scatter
-              data={data}
-              isAnimationActive={false}
-              cursor="pointer"
-              onClick={(_, idx) => {
-                const p = data[idx];
-                if (p) onSelectCategory(p.categoryId);
-              }}
-              shape={(props: unknown) => {
-                const s = props as { cx?: number; cy?: number; size?: number; payload?: (typeof data)[number] };
-                if (s.cx == null || s.cy == null || !s.payload) return <g />;
-                const r = bubbleRadius(s.size ?? 120);
-                const placeLeft = s.payload.entryCount > xMax * 0.72;
-                // 窄屏：用避让布局给的偏移，找不到位置的气泡不写名字；桌面沿用左 / 右二选一
-                const label: ScatterLabelSlot | null = labelLayout
-                  ? (labelLayout.get(s.payload.categoryId) ?? null)
-                  : { dx: placeLeft ? -r - 4 : r + 4, dy: 3.5, anchor: placeLeft ? "end" : "start" };
-                return (
-                  <g>
-                    <circle cx={s.cx} cy={s.cy} r={r} fill={pointColor(s.payload)} fillOpacity={0.86} stroke="var(--card)" strokeWidth={1.5} />
-                    {label && (
-                      <text
-                        x={s.cx + label.dx}
-                        y={s.cy + label.dy}
-                        textAnchor={label.anchor}
-                        fontSize={11}
-                        fontWeight={500}
-                        fill="var(--foreground)"
-                      >
-                        {s.payload.name}
-                      </text>
-                    )}
-                  </g>
-                );
-              }}
-            >
-              {data.map((p) => (
-                <Cell key={p.categoryId} fill={pointColor(p)} />
-              ))}
-            </Scatter>
-          </ScatterChart>
-        </ChartContainer>
+          )}
+
+          {data.map((p) => {
+            const cx = xAt(p.entryCount);
+            const cy = yAt(p.plotY);
+            const r = radiusOf(p.totalYuan);
+            const placeLeft = p.entryCount > xMax * 0.72;
+            const label: ScatterLabelSlot | null = labelLayout
+              ? (labelLayout.get(p.categoryId) ?? null)
+              : { dx: placeLeft ? -r - 4 : r + 4, dy: 3.5, anchor: placeLeft ? "end" : "start" };
+            const isActive = hoveredId === p.categoryId;
+            const isDimmed = hoveredId != null && !isActive;
+
+            return (
+              <g
+                key={p.categoryId}
+                role="button"
+                tabIndex={insideButton ? -1 : 0}
+                aria-label={`${p.name}，${p.quadrantLabel}，${p.entryCount} 笔，单笔均价 ${money(p.avgTicketMinor, suite.currency)}`}
+                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                opacity={isDimmed ? 0.42 : 1}
+                onMouseEnter={() => setHoveredId(p.categoryId)}
+                onFocus={() => setHoveredId(p.categoryId)}
+                onBlur={() => setHoveredId((cur) => (cur === p.categoryId ? null : cur))}
+                onClick={() => onSelectCategory(p.categoryId)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    onSelectCategory(p.categoryId);
+                  }
+                }}
+              >
+                <circle
+                  cx={Number(cx.toFixed(1))}
+                  cy={Number(cy.toFixed(1))}
+                  r={Number((isActive ? r + 2 : r).toFixed(1))}
+                  fill={pointColor(p)}
+                  fillOpacity={0.86}
+                  stroke="var(--card)"
+                  strokeWidth={1.5}
+                />
+                {label && (
+                  <text
+                    x={Number((cx + label.dx).toFixed(1))}
+                    y={Number((cy + label.dy).toFixed(1))}
+                    textAnchor={label.anchor}
+                    fontSize={11}
+                    fontWeight={500}
+                    fill="var(--foreground)"
+                  >
+                    {p.name}
+                  </text>
+                )}
+              </g>
+            );
+          })}
+        </svg>
       </div>
 
       {/* 四象限标签速览（点击气泡名也可下钻，兼顾键盘直达） */}

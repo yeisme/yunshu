@@ -1,19 +1,19 @@
 import { useState } from "react";
-import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { money, monthLabel } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import type { MonthlyPnlPoint, VenturePnl } from "@/lib/ventures";
 import { SvgStackedRatioBar, type SvgStackedSegment } from "./InteractiveSvgPrimitives";
+import { buildSvgPolylinePath } from "./NativeSvgCharts";
 import {
   ChartEmptyState,
   ChartInteractiveLegend,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
   formatChartMoneyAxis,
-  resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
@@ -21,13 +21,6 @@ import {
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
-
-const config = {
-  revenue: { label: "收入（按比例计入）", color: "var(--state-positive)" },
-  cost: { label: "支出（按比例计入）", color: "var(--state-negative)" },
-  net: { label: "当月净盈亏", color: "var(--primary)" },
-  cumNet: { label: "累计净盈亏", color: "var(--series-accent)" },
-} satisfies ChartConfig;
 
 const COST_BUCKET_COLOR: Record<string, string> = {
   subscription: "var(--series-1)",
@@ -71,6 +64,7 @@ export function VenturePnlChart({
   const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
   const [focusMode, setFocusMode] = useState<VenturePnlFocusMode>("all");
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const toggleSeries = (key: string) =>
     setHiddenSeries((prev) => {
@@ -231,12 +225,24 @@ export function VenturePnlChart({
     100,
   );
   const scale = computeNiceScale(-maxYuan, maxYuan, { symmetric: true });
-  // 窄容器（手机）：Y 轴刻度收窄、右侧少留白，给柱子更多宽度
-  const narrow = width > 0 && width < 430;
-  const yAxisW = narrow ? 48 : 58;
-  const rightPad = narrow ? 8 : 16;
-  const xInterval = computeTickInterval(data.length, width, 42, yAxisW + 10);
-  const activeLabel = data[drill.activeIndex]?.label;
+  const plotWidth = width > 120 ? width : 580;
+  const narrow = plotWidth < 430;
+  const padL = narrow ? 50 : 60;
+  const padR = narrow ? 8 : 16;
+  const padT = 12;
+  const padB = 26;
+  const innerW = Math.max(60, plotWidth - padL - padR);
+  const innerH = Math.max(60, height - padT - padB);
+  const [domMin, domMax] = scale.domain;
+  const domSpan = domMax - domMin || 1;
+  const yAt = (yuan: number) => padT + ((domMax - yuan) / domSpan) * innerH;
+  const zeroY = yAt(0);
+  const slotW = innerW / Math.max(1, data.length);
+  const barW = Math.max(6, Math.min(26, slotW * 0.58));
+  const xInterval = computeTickInterval(data.length, plotWidth, 42, padL + 10);
+  const hoveredRow = hoveredIdx != null ? data[hoveredIdx] ?? null : null;
+  const cumPts = data.map((d, i) => ({ x: padL + i * slotW + slotW / 2, y: yAt(d.cumNet) }));
+  const cumLine = buildSvgPolylinePath(cumPts, true);
 
   const legendItems =
     focusMode === "net"
@@ -307,129 +313,180 @@ export function VenturePnlChart({
         unit={unit}
         right={<span>{narrow ? "点按柱子查看单月" : "零轴居中 · 点击或 ←→ + Enter 查单月"}</span>}
       />
-      <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
-        <ComposedChart
-          data={data}
-          accessibilityLayer={false}
-          stackOffset="sign"
-          margin={{ top: 10, right: rightPad, left: 4, bottom: 0 }}
-          barCategoryGap="28%"
-          onClick={(state, event) => {
-            if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: yAxisW + 4, rightPadPx: rightPad });
-            if (idx != null) drill.triggerAt(idx);
-          }}
+      {hoveredRow && (
+        <ChartTooltipCard
+          title={hoveredRow.month}
+          value={money(hoveredRow.net_minor, "CNY", { sign: true })}
+          subtitle={
+            hoveredRow.output_count != null && hoveredRow.output_count > 0
+              ? `产出 ${hoveredRow.output_count} ${outputUnit ?? "期"} · 单期支出 ${money(Math.round(hoveredRow.cost_minor / hoveredRow.output_count))}`
+              : "未记录产出数，无法计算单期成本"
+          }
         >
-          <CartesianGrid vertical={false} stroke={theme.grid} strokeDasharray="3 3" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} tickMargin={8} interval={xInterval} minTickGap={16} />
-          <YAxis
-            domain={scale.domain}
-            ticks={scale.ticks}
-            tickLine={false}
-            axisLine={false}
-            width={yAxisW}
-            tickFormatter={(v: number) => (v === 0 ? "¥0" : formatChartMoneyAxis(v * 100))}
-          />
-          <ReferenceLine y={0} stroke={theme.fg} strokeOpacity={0.45} strokeWidth={1.25} />
-          {activeLabel && (
-            <ReferenceLine x={activeLabel} stroke={theme.accentSafe} strokeOpacity={0.28} strokeWidth={1} />
-          )}
-          <ChartTooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.55 }}
-            content={({ active, payload }) => {
-              const p = active && payload?.[0] ? (payload[0].payload as MonthlyPnlPoint) : null;
-              if (!p) return null;
-              return (
-                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="mb-1 font-medium">{p.month}</div>
-                  <div className="num flex items-center justify-between gap-4 text-positive">
-                    <span>收入</span>
-                    <span>+{money(p.revenue_minor)}</span>
-                  </div>
-                  <div className="num flex items-center justify-between gap-4 text-negative">
-                    <span>支出</span>
-                    <span>−{money(p.cost_minor)}</span>
-                  </div>
-                  <div className="num mt-1 flex items-center justify-between gap-4 border-t pt-1 font-medium">
-                    <span>当月净盈亏</span>
-                    <span className={p.net_minor >= 0 ? "text-positive" : "text-negative"}>
-                      {money(p.net_minor, "CNY", { sign: true })}
-                    </span>
-                  </div>
-                  <div className="mt-1 text-[11px] text-muted-foreground">
-                    {p.output_count != null && p.output_count > 0
-                      ? `产出 ${p.output_count} ${outputUnit ?? "期"} · 单期支出 ${money(Math.round(p.cost_minor / p.output_count))}`
-                      : "未记录产出数，无法计算单期成本"}
-                  </div>
-                </div>
-              );
-            }}
-          />
-          {showRevenue && (
-            <Bar
-              dataKey="revenue"
-              stackId="pnl"
-              fill={theme.positiveSafe}
-              radius={[3, 3, 0, 0]}
-              maxBarSize={26}
-              isAnimationActive={false}
-              cursor="pointer"
-              onClick={(item, idx, e) => {
-                e?.stopPropagation?.();
-                const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-                drill.triggerAt(targetIdx);
+          <ChartTooltipRow label="收入" value={`+${money(hoveredRow.revenue_minor)}`} color={theme.positiveSafe} swatch="dot" />
+          <ChartTooltipRow label="支出" value={`−${money(hoveredRow.cost_minor)}`} color={theme.negativeSafe} swatch="dot" />
+        </ChartTooltipCard>
+      )}
+      <svg
+        role="img"
+        aria-label="事业月度损益对称柱状图"
+        viewBox={`0 0 ${plotWidth} ${height}`}
+        className="block h-auto w-full overflow-visible"
+        onMouseLeave={() => setHoveredIdx(null)}
+      >
+        {scale.ticks.map((tickVal, idx) => {
+          const y = yAt(tickVal);
+          return (
+            <g key={idx}>
+              <line
+                x1={padL}
+                x2={plotWidth - padR}
+                y1={Number(y.toFixed(1))}
+                y2={Number(y.toFixed(1))}
+                stroke={theme.grid}
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 8}
+                y={Number((y + 3.5).toFixed(1))}
+                textAnchor="end"
+                fill={theme.muted}
+                fontSize={11}
+                className="num"
+              >
+                {tickVal === 0 ? "¥0" : formatChartMoneyAxis(Math.round(tickVal * 100))}
+              </text>
+            </g>
+          );
+        })}
+
+        <line
+          x1={padL}
+          x2={plotWidth - padR}
+          y1={Number(zeroY.toFixed(1))}
+          y2={Number(zeroY.toFixed(1))}
+          stroke={theme.fg}
+          strokeOpacity={0.45}
+          strokeWidth={1.25}
+        />
+
+        {data.map((entry, idx) => {
+          const slotX = padL + idx * slotW;
+          const barX = slotX + (slotW - barW) / 2;
+          const showTick = idx % (xInterval + 1) === 0 || idx === data.length - 1;
+          const isFocused = hoveredIdx === idx || drill.activeIndex === idx;
+
+          const revY = yAt(entry.revenue);
+          const revH = entry.revenue > 0 ? Math.max(2, zeroY - revY) : 0;
+
+          const costY = yAt(entry.cost);
+          const costH = entry.cost < 0 ? Math.max(2, costY - zeroY) : 0;
+
+          const netY = yAt(entry.net);
+          const netTop = Math.min(zeroY, netY);
+          const netH = entry.net !== 0 ? Math.max(2, Math.abs(netY - zeroY)) : 0;
+
+          return (
+            <g
+              key={entry.month}
+              role="button"
+              tabIndex={insideButton ? -1 : 0}
+              aria-label={`${entry.month} 当月净盈亏 ${money(entry.net_minor, "CNY", { sign: true })}`}
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onFocus={() => setHoveredIdx(idx)}
+              onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+              onClick={(e) => {
+                if (insideButton) e.stopPropagation();
+                drill.triggerAt(idx);
               }}
-            />
-          )}
-          {showCost && (
-            <Bar
-              dataKey="cost"
-              stackId="pnl"
-              fill={theme.negativeSafe}
-              radius={[3, 3, 0, 0]}
-              maxBarSize={26}
-              isAnimationActive={false}
-              cursor="pointer"
-              onClick={(item, idx, e) => {
-                e?.stopPropagation?.();
-                const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-                drill.triggerAt(targetIdx);
-              }}
-            />
-          )}
-          {showMonthlyNet && (
-            <Bar
-              dataKey="net"
-              maxBarSize={26}
-              radius={[3, 3, 0, 0]}
-              isAnimationActive={false}
-              cursor="pointer"
-              onClick={(item, idx, e) => {
-                e?.stopPropagation?.();
-                const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-                drill.triggerAt(targetIdx);
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  drill.triggerAt(idx);
+                }
               }}
             >
-              {data.map((entry) => (
-                <Cell
-                  key={entry.month}
+              <rect
+                x={Number(slotX.toFixed(1))}
+                y={padT}
+                width={Number(slotW.toFixed(1))}
+                height={innerH}
+                fill={isFocused ? "var(--muted)" : "transparent"}
+                fillOpacity={isFocused ? 0.5 : 0}
+              />
+
+              {showRevenue && revH > 0 && (
+                <rect
+                  x={Number(barX.toFixed(1))}
+                  y={Number(revY.toFixed(1))}
+                  width={Number(barW.toFixed(1))}
+                  height={Number(revH.toFixed(1))}
+                  rx={3}
+                  fill={theme.positiveSafe}
+                />
+              )}
+
+              {showCost && costH > 0 && (
+                <rect
+                  x={Number(barX.toFixed(1))}
+                  y={Number(zeroY.toFixed(1))}
+                  width={Number(barW.toFixed(1))}
+                  height={Number(costH.toFixed(1))}
+                  rx={3}
+                  fill={theme.negativeSafe}
+                />
+              )}
+
+              {showMonthlyNet && netH > 0 && (
+                <rect
+                  x={Number(barX.toFixed(1))}
+                  y={Number(netTop.toFixed(1))}
+                  width={Number(barW.toFixed(1))}
+                  height={Number(netH.toFixed(1))}
+                  rx={3}
                   fill={entry.net_minor >= 0 ? theme.positiveSafe : theme.negativeSafe}
                 />
-              ))}
-            </Bar>
-          )}
-          {showCumNet && (
-            <Line
-              dataKey="cumNet"
-              type="monotone"
+              )}
+
+              {showTick && (
+                <text
+                  x={Number((slotX + slotW / 2).toFixed(1))}
+                  y={height - 6}
+                  textAnchor="middle"
+                  fill={theme.muted}
+                  fontSize={11}
+                  className="num"
+                >
+                  {entry.label}
+                </text>
+              )}
+            </g>
+          );
+        })}
+
+        {showCumNet && cumLine && (
+          <g pointerEvents="none">
+            <path
+              d={cumLine}
+              fill="none"
               stroke={theme.accentSafe}
               strokeWidth={2}
-              dot={{ r: 2.5, fill: theme.accentSafe }}
-              isAnimationActive={false}
+              strokeLinecap="round"
+              strokeLinejoin="round"
             />
-          )}
-        </ComposedChart>
-      </ChartContainer>
+            {cumPts.map((pt, idx) => (
+              <circle
+                key={idx}
+                cx={Number(pt.x.toFixed(1))}
+                cy={Number(pt.y.toFixed(1))}
+                r={idx === hoveredIdx ? 4 : 2.5}
+                fill={theme.accentSafe}
+              />
+            ))}
+          </g>
+        )}
+      </svg>
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         {showRevenue && (
           <span className="inline-flex items-center gap-1.5">

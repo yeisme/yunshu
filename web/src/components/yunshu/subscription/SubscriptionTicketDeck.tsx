@@ -1,8 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, type CSSProperties, type KeyboardEvent } from "react";
+import { useLayoutEffect, useRef, type CSSProperties, type KeyboardEvent } from "react";
 import { ChevronLeft, ChevronRight, OctagonAlert } from "lucide-react";
-import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
-import { AnimatedAmount, IconTile } from "@/components/yunshu/motion";
-import { ambientForMerchant } from "@/lib/ambient";
+import { AnimatedAmount } from "@/components/yunshu/motion";
+import { resolveBrandCardRecipe, type BrandCardRecipe } from "@/lib/brand-cards";
 import type { DeckTicket } from "@/lib/derive/subscription-deck";
 import { currencyExponent, formatCurrencyAmount } from "@/lib/fx";
 import {
@@ -25,46 +24,132 @@ export function ticketAmount(ticket: Pick<DeckTicket, "amount_minor" | "currency
       ? "金额不定"
       : formatCurrencyAmount(ticket.amount_minor, ticket.currency);
 }
+
 function kindLabel(t: DeckTicket) {
   if (t.kind === "after_cancel") return "已退订仍预计扣费";
   if (t.amount_minor == null) return "金额不定";
   if (t.price_up) return "涨价首期";
   return t.kind === "trial_convert" ? "试用转正" : t.kind === "manual" ? "需手动续" : "自动续费";
 }
+
 const planLabel = (t: DeckTicket) => [t.plan_name, billingPeriodLabel(t.billing_period)].filter(Boolean).join(" · ");
-function Avatar({ ticket }: { ticket: DeckTicket }) {
+
+function MonochromeGlyph({
+  recipe,
+  kind,
+}: {
+  recipe: BrandCardRecipe;
+  kind: "hero" | "watermark";
+}) {
+  const { silhouette } = recipe;
+  const isHero = kind === "hero";
+  const layer = isHero ? recipe.heroIcon : recipe.watermark;
+
   return (
-    <EntityAvatar
-      key={ticket.subscription_id}
-      entityType="subscription"
-      entityId={ticket.subscription_id}
-      fallbackQuery={ticket.merchant_name}
-      size="lg"
-      decorative
-    />
+    <span
+      data-slot={isHero ? "brand-hero-icon" : "brand-watermark"}
+      data-brand-icon-kind={silhouette.kind}
+      data-icon-size={layer.sizePx}
+      aria-hidden="true"
+      className={
+        isHero
+          ? "relative z-1 grid shrink-0 place-items-center bg-transparent select-none"
+          : "pointer-events-none select-none"
+      }
+      style={layer.style}
+    >
+      {silhouette.kind === "path" && silhouette.path ? (
+        <svg
+          viewBox={silhouette.viewBox}
+          width={isHero ? 68 : layer.sizePx}
+          height={isHero ? 68 : layer.sizePx}
+          fill="currentColor"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <path d={silhouette.path} />
+        </svg>
+      ) : (
+        <svg
+          viewBox="0 0 24 24"
+          width={isHero ? 68 : layer.sizePx}
+          height={isHero ? 68 : layer.sizePx}
+          fill="currentColor"
+          aria-hidden="true"
+          focusable="false"
+        >
+          <text
+            x="12"
+            y="16.5"
+            textAnchor="middle"
+            fontSize="14"
+            fontWeight="700"
+            fill="currentColor"
+          >
+            {silhouette.monogram}
+          </text>
+        </svg>
+      )}
+    </span>
   );
 }
+
 function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean; masked: boolean }) {
+  const recipe = resolveBrandCardRecipe(ticket.merchant_name);
+  const { theme } = recipe;
+
+  const surfaceStyle: CSSProperties = {
+    backgroundImage: theme.bgGradient,
+    backgroundColor: theme.surfaceColor,
+    color: theme.inkColor,
+    boxShadow: `inset 0 1px 0 ${theme.borderColor}, inset 0 0 0 1px ${theme.borderColor}`,
+  };
+
   return (
-    <span className="ys-ticket ys-ticket-vertical grid grid-rows-[62%_1fr] text-center">
+    <span
+      data-slot="brand-ticket-face"
+      data-brand-card={theme.brandKey ?? "fallback"}
+      data-light-card={theme.isLightCard ? "true" : "false"}
+      className="ys-ticket ys-ticket-vertical relative grid grid-rows-[62%_1fr] overflow-hidden text-center"
+      style={surfaceStyle}
+    >
+      <MonochromeGlyph recipe={recipe} kind="watermark" />
       {center && <span className="ys-ticket-specular" aria-hidden="true" />}
-      <span className="flex min-w-0 flex-col items-center justify-center gap-1.5 px-4">
-        <IconTile size={68}>
-          <Avatar ticket={ticket} />
-        </IconTile>
-        <span data-field="merchant" className="max-w-full truncate text-base font-semibold tracking-tight">
+      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1.5 px-4">
+        <MonochromeGlyph recipe={recipe} kind="hero" />
+        <span
+          data-field="merchant"
+          className="max-w-full truncate text-base font-semibold tracking-tight"
+          style={{ color: theme.inkColor }}
+        >
           {ticket.merchant_name}
         </span>
-        <span data-field="plan" className="max-w-full truncate text-xs opacity-80">
+        <span
+          data-field="plan"
+          className="max-w-full truncate text-xs"
+          style={{ color: theme.mutedInkColor }}
+        >
           {planLabel(ticket)}
         </span>
-        <span data-field="date" className="num rounded-full bg-foreground/[0.06] px-2.5 py-0.5 text-xs font-medium">
+        <span
+          data-field="date"
+          className="num rounded-full px-2.5 py-0.5 text-xs font-medium"
+          style={{ backgroundColor: theme.pillBg, color: theme.inkColor }}
+        >
           {dateLabel(ticket.date)}
         </span>
       </span>
-      <span className="relative flex min-w-0 flex-col items-center justify-center gap-1 px-3">
-        <span className="ys-perf-h absolute inset-x-3 top-0" />
-        <span data-field="amount" className="num max-w-full truncate text-xl font-semibold tracking-tight">
+      <span className="relative z-1 flex min-w-0 flex-col items-center justify-center gap-1 px-3">
+        <span
+          className="absolute inset-x-4 top-0 border-t border-dashed"
+          style={{ borderColor: theme.borderColor }}
+          aria-hidden="true"
+        />
+        <span
+          data-field="amount"
+          className="num max-w-full truncate text-xl font-semibold tracking-tight"
+          style={{ color: theme.inkColor }}
+        >
           {center && ticket.amount_minor != null && (currencyExponent(ticket.currency) ?? 2) === 2 ? (
             <AnimatedAmount minor={ticket.amount_minor} currency={ticket.currency} split="deck" />
           ) : (
@@ -73,7 +158,8 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
         </span>
         <span
           data-field="kind"
-          className="inline-flex items-center gap-1 rounded-full bg-foreground/[0.05] px-2.5 py-0.5 text-xs font-medium"
+          className="inline-flex items-center gap-1 rounded-full px-2.5 py-0.5 text-xs font-medium"
+          style={{ backgroundColor: theme.pillBg, color: theme.inkColor }}
           data-alert={ticket.kind === "after_cancel" || undefined}
         >
           <span hidden={ticket.kind !== "after_cancel"}>
@@ -81,7 +167,12 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
           </span>
           <span>{kindLabel(ticket)}</span>
         </span>
-        <span data-field="foreign" hidden={ticket.currency === "CNY"} className="text-[11px] opacity-75">
+        <span
+          data-field="foreign"
+          hidden={ticket.currency === "CNY"}
+          className="text-[11px]"
+          style={{ color: theme.mutedInkColor }}
+        >
           外币 · 不折算
         </span>
       </span>
@@ -89,22 +180,82 @@ function Face({ ticket, center, masked }: { ticket: DeckTicket; center: boolean;
   );
 }
 
-function paintPreview(el: HTMLElement, t: DeckTicket, avatar: Element | undefined, masked: boolean) {
-  el.querySelector(".ys-icon-tile")?.replaceChildren(...(avatar ? [avatar.cloneNode(true)] : []));
+function updateMonochromeSvg(host: Element | null, recipe: BrandCardRecipe, sizePx: number) {
+  if (!host) return;
+  const svg = host.querySelector("svg");
+  if (!svg) return;
+  const { silhouette } = recipe;
+  svg.setAttribute("viewBox", silhouette.viewBox);
+  svg.setAttribute("width", String(sizePx));
+  svg.setAttribute("height", String(sizePx));
+  svg.replaceChildren();
+  const ns = "http://www.w3.org/2000/svg";
+  if (silhouette.kind === "path" && silhouette.path) {
+    const pathEl = document.createElementNS(ns, "path");
+    pathEl.setAttribute("d", silhouette.path);
+    svg.appendChild(pathEl);
+  } else {
+    const textEl = document.createElementNS(ns, "text");
+    textEl.setAttribute("x", "12");
+    textEl.setAttribute("y", "16.5");
+    textEl.setAttribute("text-anchor", "middle");
+    textEl.setAttribute("font-size", "14");
+    textEl.setAttribute("font-weight", "700");
+    textEl.setAttribute("fill", "currentColor");
+    textEl.textContent = silhouette.monogram;
+    svg.appendChild(textEl);
+  }
+}
+
+function paintPreview(el: HTMLElement, t: DeckTicket, masked: boolean) {
+  const recipe = resolveBrandCardRecipe(t.merchant_name);
+  const { theme } = recipe;
+  const face = el.querySelector<HTMLElement>('[data-slot="brand-ticket-face"]');
+  if (face) {
+    face.style.backgroundImage = theme.bgGradient;
+    face.style.backgroundColor = theme.surfaceColor;
+    face.style.color = theme.inkColor;
+    face.style.boxShadow = `inset 0 1px 0 ${theme.borderColor}, inset 0 0 0 1px ${theme.borderColor}`;
+    face.dataset.brandCard = theme.brandKey ?? "fallback";
+    face.dataset.lightCard = theme.isLightCard ? "true" : "false";
+  }
+
+  const heroHost = el.querySelector<HTMLElement>('[data-slot="brand-hero-icon"]');
+  if (heroHost) heroHost.style.color = theme.inkColor;
+  updateMonochromeSvg(heroHost, recipe, 68);
+
+  const wmHost = el.querySelector<HTMLElement>('[data-slot="brand-watermark"]');
+  if (wmHost) wmHost.style.color = theme.inkColor;
+  updateMonochromeSvg(wmHost, recipe, recipe.watermark.sizePx);
+
   const fields = {
     merchant: t.merchant_name,
     plan: planLabel(t),
     date: dateLabel(t.date),
     amount: ticketAmount(t, masked),
   };
-  for (const [name, value] of Object.entries(fields))
-    el.querySelector('[data-field="' + name + '"]')!.textContent = value;
-  const kind = el.querySelector<HTMLElement>('[data-field="kind"]')!;
-  kind.lastElementChild!.textContent = kindLabel(t);
-  kind.firstElementChild!.toggleAttribute("hidden", t.kind !== "after_cancel");
-  kind.toggleAttribute("data-alert", t.kind === "after_cancel");
-  el.querySelector('[data-field="foreign"]')!.toggleAttribute("hidden", t.currency === "CNY");
-  el.style.setProperty("--card-hue", String(ambientForMerchant(t.merchant_name).h));
+  for (const [name, value] of Object.entries(fields)) {
+    const node = el.querySelector<HTMLElement>('[data-field="' + name + '"]');
+    if (node) {
+      node.textContent = value;
+      node.style.color = name === "plan" ? theme.mutedInkColor : theme.inkColor;
+      if (name === "date") node.style.backgroundColor = theme.pillBg;
+    }
+  }
+  const kind = el.querySelector<HTMLElement>('[data-field="kind"]');
+  if (kind) {
+    if (kind.lastElementChild) kind.lastElementChild.textContent = kindLabel(t);
+    kind.firstElementChild?.toggleAttribute("hidden", t.kind !== "after_cancel");
+    kind.toggleAttribute("data-alert", t.kind === "after_cancel");
+    kind.style.backgroundColor = theme.pillBg;
+    kind.style.color = theme.inkColor;
+  }
+  const foreign = el.querySelector<HTMLElement>('[data-field="foreign"]');
+  if (foreign) {
+    foreign.toggleAttribute("hidden", t.currency === "CNY");
+    foreign.style.color = theme.mutedInkColor;
+  }
+  el.style.setProperty("--card-hue", String(theme.brandHue));
 }
 
 export interface TicketControlProps {
@@ -113,6 +264,7 @@ export interface TicketControlProps {
   channel: ScrubChannel;
   onCommit: (index: number) => void;
 }
+
 export function SubscriptionTicketDeck({
   tickets,
   selected,
@@ -122,7 +274,6 @@ export function SubscriptionTicketDeck({
 }: TicketControlProps & { onOpen: (id: string) => void }) {
   const stage = useRef<HTMLDivElement>(null);
   const fan = useRef<HTMLDivElement>(null);
-  const icons = useRef<HTMLDivElement>(null);
   const step = useRef(86);
   const focusAfter = useRef(false);
   const { masked } = usePrivacy();
@@ -130,7 +281,7 @@ export function SubscriptionTicketDeck({
   const gesture = useScrubGesture(channel, "index", selected, onCommit, () => step.current);
   const start = Math.max(0, selected - 3);
   const mounted = tickets.slice(start, selected + 4);
-  const merchants = useMemo(() => [...new Map(tickets.map((t) => [t.subscription_id, t])).values()], [tickets]);
+
   useLayoutEffect(() => {
     const el = stage.current!;
     const root = fan.current!;
@@ -138,8 +289,8 @@ export function SubscriptionTicketDeck({
       Array.from(root.children, (node) => [Number((node as HTMLElement).dataset.index), node as HTMLElement]),
     );
     const previews = new Map<number, HTMLElement>();
-    const avatars = new Map(Array.from(icons.current!.children, (node) => [(node as HTMLElement).dataset.id!, node]));
     let geometry = FAN_MOBILE;
+
     function paint({ index, settled }: ScrubFrame) {
       const reach = settled ? 3 : 3.4;
       for (const [i, node] of previews)
@@ -162,7 +313,7 @@ export function SubscriptionTicketDeck({
           node.setAttribute("aria-hidden", "true");
           node.appendChild(face.cloneNode(true));
           const ticket = tickets[i]!;
-          paintPreview(node, ticket, avatars.get(ticket.subscription_id)?.firstElementChild ?? undefined, masked);
+          paintPreview(node, ticket, masked);
           root.appendChild(node);
           previews.set(i, node);
         }
@@ -176,6 +327,7 @@ export function SubscriptionTicketDeck({
         node.dataset.peek = Math.abs(offset) >= 0.5 && Math.abs(offset) <= 2.6 ? "true" : "false";
       }
     }
+
     function measure(width: number) {
       const preset = width >= 640 ? FAN_STAGE_WIDE : width >= 440 ? FAN_STAGE_DESKTOP : FAN_MOBILE;
       geometry = mode === "expressive" ? preset : { ...preset, rotStep: 4.5 };
@@ -187,6 +339,7 @@ export function SubscriptionTicketDeck({
       el.style.setProperty("--deck-h", Math.ceil((preset.cardH + 46) * scale + 20) + "px");
       paint(channel.get());
     }
+
     measure(el.getBoundingClientRect().width);
     const observer = new ResizeObserver(([entry]) => {
       if (entry) measure(entry.contentRect.width);
@@ -203,6 +356,7 @@ export function SubscriptionTicketDeck({
       for (const node of previews.values()) node.remove();
     };
   }, [tickets, selected, channel, mode, masked]);
+
   function keyDown(e: KeyboardEvent) {
     const index = { ArrowLeft: selected - 1, ArrowRight: selected + 1, Home: 0, End: tickets.length - 1 }[e.key];
     if (index == null) return;
@@ -211,6 +365,7 @@ export function SubscriptionTicketDeck({
     focusAfter.current = target !== selected;
     gesture.settle(target);
   }
+
   return (
     <div
       ref={stage}
@@ -224,6 +379,7 @@ export function SubscriptionTicketDeck({
             f = i - selected,
             center = f === 0;
           const pose = fanStagePose3D(f, FAN_STAGE_DESKTOP);
+          const brandTheme = resolveBrandCardRecipe(t.merchant_name).theme;
           const props = {
             className: "ys-deck-card ys-ticket-shadow focus-visible:outline-ring",
             "data-offset": f,
@@ -234,7 +390,7 @@ export function SubscriptionTicketDeck({
               opacity: pose.opacity,
               zIndex: pose.z,
               filter: pose.blurPx > 0 ? `blur(${pose.blurPx}px)` : undefined,
-              "--card-hue": ambientForMerchant(t.merchant_name).h,
+              "--card-hue": brandTheme.brandHue,
             } as CSSProperties,
           };
           const face = <Face ticket={t} center={center} masked={masked} />;
@@ -298,14 +454,6 @@ export function SubscriptionTicketDeck({
           </button>
         </>
       )}
-      {/* Only avatars are cached. Entering drag previews reuse the customized icon without mounting offstage tickets. */}
-      <div hidden aria-hidden="true" ref={icons}>
-        {merchants.map((t) => (
-          <span key={t.subscription_id} data-id={t.subscription_id}>
-            <Avatar ticket={t} />
-          </span>
-        ))}
-      </div>
     </div>
   );
 }

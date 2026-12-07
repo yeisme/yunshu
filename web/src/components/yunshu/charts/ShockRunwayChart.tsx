@@ -1,16 +1,16 @@
 import { useState } from "react";
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { ShockResult } from "@/mygo";
 import { money } from "@/lib/format";
+import { buildSvgPolylinePath } from "./NativeSvgCharts";
 import {
   ChartEmptyState,
   ChartInteractiveLegend,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   computeTickInterval,
   formatChartMoneyAxis,
-  resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
@@ -18,11 +18,6 @@ import {
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
-
-const config = {
-  liquid: { label: "推演后可用资产", color: "var(--series-accent)" },
-  baseline: { label: "锁定基准剩余资产", color: "var(--series-3)" },
-} satisfies ChartConfig;
 
 export interface ShockBaselineSnapshot {
   label: string;
@@ -39,10 +34,7 @@ export interface TrajectoryPoint {
 }
 
 /**
- * 依据后端 ShockResult 生成最多 24 个月的可动用资产走势点：
- * - 中断期内（1..incomeStopMonths）每月消耗 rigid_monthly_minor
- * - 恢复后：若后端算出有限 runway_months > N，则按精确余额斜率消耗至见底；
- *   若后端返回 runway_months == null（恢复后不净消耗），则保持水平线并标明「恢复后不再净消耗」，不编造结余增长。
+ * 依据后端 ShockResult 生成最多 24 个月的可动用资产走势点。
  */
 export function buildShockTrajectory(result: ShockResult, incomeStopMonths: number): TrajectoryPoint[] {
   const horizon = 24;
@@ -107,8 +99,9 @@ export function ShockRunwayChart({
   onPointSelect?: ChartPointSelectHandler<TrajectoryPoint>;
 }) {
   const theme = useAccessibleChartTheme();
-  const [wrapRef, width] = useContainerWidth<HTMLDivElement>();
+  const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
   const [hiddenSeries, setHiddenSeries] = useState<Set<string>>(() => new Set());
   const toggleSeries = (key: string) =>
     setHiddenSeries((prev) => {
@@ -176,6 +169,7 @@ export function ShockRunwayChart({
     );
   }
 
+  const width = measuredW > 120 ? measuredW : 600;
   const maxYuan = Math.max(
     100,
     ...data.map((d) => Math.max(d.liquid, showBaseline && d.baselineLiquid != null ? d.baselineLiquid : 0)),
@@ -186,28 +180,37 @@ export function ShockRunwayChart({
     result.runway_months != null && result.runway_months <= 24 ? Math.ceil(result.runway_months) : null;
   const strokeColor =
     result.runway_months != null && result.runway_months < 6 ? theme.negativeSafe : theme.accentSafe;
-  const labelsClose = depletedMonth != null && incomeStopMonths > 0 && Math.abs(depletedMonth - incomeStopMonths) <= 7;
-  // 窄容器（手机）：Y 轴刻度只需 ~44px，右侧留白 8px，把宽度还给绘图区（62px 轴宽在 310px 容器里要吃掉 1/5）
-  const narrow = width > 0 && width < 430;
-  const yAxisW = narrow ? 46 : 62;
-  const rightPad = narrow ? 8 : 20;
-  const xInterval = computeTickInterval(data.length, width, 46, yAxisW + 10);
-  const activePoint = points[drill.activeIndex];
+  const narrow = width < 430;
+  const padL = narrow ? 48 : 62;
+  const padR = narrow ? 10 : 20;
+  const padT = 22;
+  const padB = 26;
+  const innerW = Math.max(60, width - padL - padR);
+  const innerH = Math.max(60, height - padT - padB);
+  const [domMin, domMax] = scale.domain;
+  const domSpan = domMax - domMin || 1;
+  const xAt = (idx: number) => padL + (idx / Math.max(1, data.length - 1)) * innerW;
+  const yAt = (yuan: number) => padT + ((domMax - yuan) / domSpan) * innerH;
+  const zeroY = yAt(0);
+  const xInterval = computeTickInterval(data.length, width, 46, padL + 10);
+  const hitW = Math.max(10, innerW / Math.max(1, data.length));
 
-  const stopPosition = labelsClose
-    ? incomeStopMonths >= 17
-      ? "insideBottomLeft"
-      : incomeStopMonths <= 2
-        ? "insideBottomRight"
-        : "insideBottomLeft"
-    : incomeStopMonths >= 17
-      ? "insideTopLeft"
-      : "insideTopRight";
+  const liquidPts = data.map((d, i) => ({ x: xAt(i), y: yAt(d.liquid) }));
+  const liquidLine = buildSvgPolylinePath(liquidPts, false);
+  const liquidArea =
+    liquidPts.length >= 2
+      ? `${liquidLine} L ${liquidPts[liquidPts.length - 1]!.x.toFixed(1)} ${zeroY.toFixed(1)} L ${liquidPts[0]!.x.toFixed(1)} ${zeroY.toFixed(1)} Z`
+      : "";
 
-  const depletedPosition =
-    depletedMonth != null && depletedMonth >= 17
-      ? "insideTopLeft"
-      : "insideTopRight";
+  const basePts = showBaseline
+    ? data
+        .map((d, i) => (d.baselineLiquid != null ? { x: xAt(i), y: yAt(d.baselineLiquid) } : null))
+        .filter((p): p is { x: number; y: number } => p !== null)
+    : [];
+  const baseLine = buildSvgPolylinePath(basePts, false);
+
+  const focusedIdx = hoveredIdx ?? (drill.activeIndex >= 0 ? drill.activeIndex : null);
+  const hoveredPt = hoveredIdx != null ? data[hoveredIdx] ?? null : null;
 
   return (
     <div
@@ -230,108 +233,210 @@ export function ShockRunwayChart({
         unit={unit}
         right={<span>{narrow ? "点按曲线查看单月" : "横轴：未来 24 个月 · 点击或 ←→ + Enter 查单月"}</span>}
       />
-      <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
-        <ComposedChart
-          data={data}
-          accessibilityLayer={false}
-          margin={{ top: 20, right: rightPad, left: 4, bottom: 0 }}
-          onClick={(state, event) => {
-            if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: yAxisW + 4, rightPadPx: rightPad });
-            if (idx != null) drill.triggerAt(idx);
-          }}
+
+      {hoveredPt && (
+        <ChartTooltipCard
+          title={hoveredPt.month === 0 ? "冲击起始点" : `第 ${hoveredPt.month} 个月末`}
+          value={money(hoveredPt.liquid_minor, "CNY", { whole: true })}
+          subtitle={PHASE_TEXT[hoveredPt.phase]}
         >
-          <CartesianGrid vertical={false} stroke={theme.grid} strokeDasharray="3 3" />
-          <XAxis dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={16} tickMargin={8} />
-          <YAxis
-            tickLine={false}
-            axisLine={false}
-            width={yAxisW}
-            domain={scale.domain}
-            ticks={scale.ticks}
-            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
-          />
-          <ReferenceLine y={0} stroke={theme.fg} strokeOpacity={0.35} strokeWidth={1.25} />
-          {activePoint && (
-            <ReferenceLine x={activePoint.label} stroke={theme.accentSafe} strokeOpacity={0.28} strokeWidth={1} />
+          {showBaseline && hoveredPt.baseline_minor != null && (
+            <ChartTooltipRow label="基准方案" value={money(hoveredPt.baseline_minor, "CNY", { whole: true })} />
           )}
-          <ChartTooltip
-            cursor={{ stroke: theme.neutralSafe, strokeDasharray: "3 3" }}
-            content={({ active, payload }) => {
-              const pt = active && payload?.[0] ? (payload[0].payload as TrajectoryPoint & { baseline_minor: number | null }) : null;
-              if (!pt) return null;
-              return (
-                <div className="rounded-lg border bg-popover px-3 py-2 text-xs shadow-md">
-                  <div className="mb-1 font-medium">{pt.month === 0 ? "冲击起始点" : `第 ${pt.month} 个月末`}</div>
-                  <div className="num flex items-center justify-between gap-4">
-                    <span className="text-muted-foreground">当前可动用资产</span>
-                    <span className="font-semibold">{money(pt.liquid_minor, "CNY", { whole: true })}</span>
-                  </div>
-                  {showBaseline && pt.baseline_minor != null && (
-                    <div className="num mt-0.5 flex items-center justify-between gap-4 text-muted-foreground">
-                      <span>基准方案</span>
-                      <span>{money(pt.baseline_minor, "CNY", { whole: true })}</span>
-                    </div>
-                  )}
-                  <p className="mt-1 max-w-56 text-[11px] text-muted-foreground">{PHASE_TEXT[pt.phase]}</p>
-                </div>
-              );
-            }}
-          />
-          {incomeStopMonths > 0 && (
-            <ReferenceLine
-              x={`${incomeStopMonths}月`}
+        </ChartTooltipCard>
+      )}
+
+      <svg
+        role="img"
+        aria-label="未来 24 个月可动用资产走势图"
+        viewBox={`0 0 ${width} ${height}`}
+        className="block h-auto w-full overflow-visible"
+        onMouseLeave={() => setHoveredIdx(null)}
+      >
+        {scale.ticks.map((tickVal, idx) => {
+          const y = yAt(tickVal);
+          return (
+            <g key={idx}>
+              <line
+                x1={padL}
+                x2={width - padR}
+                y1={Number(y.toFixed(1))}
+                y2={Number(y.toFixed(1))}
+                stroke={theme.grid}
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 8}
+                y={Number((y + 3.5).toFixed(1))}
+                textAnchor="end"
+                fill={theme.muted}
+                fontSize={11}
+                className="num"
+              >
+                {formatChartMoneyAxis(Math.round(tickVal * 100))}
+              </text>
+            </g>
+          );
+        })}
+
+        <line
+          x1={padL}
+          x2={width - padR}
+          y1={Number(zeroY.toFixed(1))}
+          y2={Number(zeroY.toFixed(1))}
+          stroke={theme.fg}
+          strokeOpacity={0.35}
+          strokeWidth={1.25}
+        />
+
+        {incomeStopMonths > 0 && incomeStopMonths <= 24 && (
+          <g>
+            <line
+              x1={Number(xAt(incomeStopMonths).toFixed(1))}
+              x2={Number(xAt(incomeStopMonths).toFixed(1))}
+              y1={padT}
+              y2={padT + innerH}
               stroke={theme.warningSafe}
               strokeDasharray="4 4"
-              label={{
-                value: `中断结束 (${incomeStopMonths}月)`,
-                position: stopPosition,
-                dy: labelsClose ? -10 : 4,
-                dx: incomeStopMonths >= 17 ? -4 : 4,
-                fill: theme.warningSafe,
-                fontSize: 11,
-              }}
             />
-          )}
-          {depletedMonth != null && depletedMonth <= 24 && (
-            <ReferenceLine
-              x={depletedMonth === 0 ? "现在" : `${depletedMonth}月`}
+            <text
+              x={Number((xAt(incomeStopMonths) + (incomeStopMonths >= 17 ? -4 : 4)).toFixed(1))}
+              y={padT + 12}
+              textAnchor={incomeStopMonths >= 17 ? "end" : "start"}
+              fill={theme.warningSafe}
+              fontSize={11}
+            >
+              中断结束 ({incomeStopMonths}月)
+            </text>
+          </g>
+        )}
+
+        {depletedMonth != null && depletedMonth <= 24 && (
+          <g>
+            <line
+              x1={Number(xAt(depletedMonth).toFixed(1))}
+              x2={Number(xAt(depletedMonth).toFixed(1))}
+              y1={padT}
+              y2={padT + innerH}
               stroke={theme.negativeSafe}
               strokeDasharray="3 3"
-              label={{
-                value: `见底 ${result.depletion_date ?? ""}`,
-                position: depletedPosition,
-                dy: 4,
-                dx: depletedMonth >= 17 ? -4 : 4,
-                fill: theme.negativeSafe,
-                fontSize: 11,
-              }}
             />
-          )}
-          {showBaseline && (
-            <Line
-              type="linear"
-              dataKey="baselineLiquid"
-              stroke={theme.series3Safe}
-              strokeWidth={1.75}
-              strokeDasharray="5 4"
-              dot={false}
-              isAnimationActive={false}
+            <text
+              x={Number((xAt(depletedMonth) + (depletedMonth >= 17 ? -4 : 4)).toFixed(1))}
+              y={padT + 26}
+              textAnchor={depletedMonth >= 17 ? "end" : "start"}
+              fill={theme.negativeSafe}
+              fontSize={11}
+            >
+              见底 {result.depletion_date ?? ""}
+            </text>
+          </g>
+        )}
+
+        {showBaseline && baseLine && (
+          <path
+            d={baseLine}
+            fill="none"
+            stroke={theme.series3Safe}
+            strokeWidth={1.75}
+            strokeDasharray="5 4"
+          />
+        )}
+
+        {!hiddenSeries.has("liquid") && (
+          <>
+            {liquidArea && (
+              <path
+                d={liquidArea}
+                fill={strokeColor}
+                fillOpacity={theme.dark ? 0.16 : 0.12}
+              />
+            )}
+            {liquidLine && (
+              <path
+                d={liquidLine}
+                fill="none"
+                stroke={strokeColor}
+                strokeWidth={2.25}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+              />
+            )}
+          </>
+        )}
+
+        {focusedIdx != null && (
+          <>
+            <line
+              x1={Number(xAt(focusedIdx).toFixed(1))}
+              x2={Number(xAt(focusedIdx).toFixed(1))}
+              y1={padT}
+              y2={padT + innerH}
+              stroke={theme.accentSafe}
+              strokeOpacity={0.35}
+              strokeDasharray="3 3"
             />
-          )}
-          {!hiddenSeries.has("liquid") && (
-            <Area
-              type="linear"
-              dataKey="liquid"
-              stroke={strokeColor}
-              strokeWidth={2.25}
-              fill={strokeColor}
-              fillOpacity={theme.dark ? 0.16 : 0.12}
-              isAnimationActive={false}
-            />
-          )}
-        </ComposedChart>
-      </ChartContainer>
+            {!hiddenSeries.has("liquid") && (
+              <circle
+                cx={Number(xAt(focusedIdx).toFixed(1))}
+                cy={Number(yAt(data[focusedIdx]!.liquid).toFixed(1))}
+                r={4.5}
+                fill="var(--card)"
+                stroke={strokeColor}
+                strokeWidth={2}
+              />
+            )}
+          </>
+        )}
+
+        {data.map((d, idx) => {
+          const cx = xAt(idx);
+          const showTick = idx % (xInterval + 1) === 0 || idx === data.length - 1;
+          const rx = Math.max(padL, cx - hitW / 2);
+          const rw = Math.min(width - padR - rx, hitW);
+          return (
+            <g key={d.month}>
+              {showTick && (
+                <text
+                  x={Number(cx.toFixed(1))}
+                  y={height - 6}
+                  textAnchor="middle"
+                  fill={theme.muted}
+                  fontSize={11}
+                  className="num"
+                >
+                  {d.label}
+                </text>
+              )}
+              <rect
+                x={Number(rx.toFixed(1))}
+                y={padT}
+                width={Number(Math.max(4, rw).toFixed(1))}
+                height={innerH}
+                fill="transparent"
+                role="button"
+                tabIndex={insideButton ? -1 : 0}
+                aria-label={`${d.label} 可动用资产 ${money(d.liquid_minor, "CNY", { whole: true })}`}
+                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onFocus={() => setHoveredIdx(idx)}
+                onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+                onClick={(e) => {
+                  if (insideButton) e.stopPropagation();
+                  drill.triggerAt(idx);
+                }}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter" || e.key === " ") {
+                    e.preventDefault();
+                    drill.triggerAt(idx);
+                  }
+                }}
+              />
+            </g>
+          );
+        })}
+      </svg>
+
       <div className="flex flex-wrap items-center gap-4 text-xs text-muted-foreground">
         <span>横轴：未来 24 个月</span>
         <span>纵轴：可动用流动资产余额（{unit}）</span>

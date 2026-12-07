@@ -1,11 +1,11 @@
-import { useMemo } from "react";
-import type { EChartsCoreOption } from "echarts/core";
+import { useMemo, useState } from "react";
 import type { EntryRow } from "@/mygo";
 import { buildCashFlowSankey, type SankeyNodeItem } from "@/lib/cashflow-sankey";
 import { money } from "@/lib/format";
-import { EChart } from "./EChart";
 import {
   ChartEmptyState,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   useAccessibleChartTheme,
   useChartDrilldown,
@@ -14,6 +14,25 @@ import {
   type ChartDrilldownPayload,
 } from "./shared";
 
+interface PositionedNode {
+  readonly node: SankeyNodeItem;
+  readonly index: number;
+  readonly col: number;
+  readonly x: number;
+  readonly y: number;
+  readonly h: number;
+}
+
+interface PositionedLink {
+  readonly source: PositionedNode;
+  readonly target: PositionedNode;
+  readonly valueMinor: number;
+  readonly sy: number;
+  readonly ty: number;
+  readonly thickness: number;
+}
+
+/** 纯原生 SVG 资金流向桑基图（收入 → 账户 → 支出分类，三次贝塞尔流带 + 邻接高亮 + 下钻）。 */
 export function CashFlowSankeyChart({
   entries,
   height = 290,
@@ -26,10 +45,13 @@ export function CashFlowSankeyChart({
   onSelectCategoryId?: (categoryId: string) => void;
 }) {
   const t = useAccessibleChartTheme();
-  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
+  const [hoverNodeName, setHoverNodeName] = useState<string | null>(null);
+  const [hoverEdgeKey, setHoverEdgeKey] = useState<string | null>(null);
 
   const model = useMemo(() => buildCashFlowSankey(entries, { topN: 8 }), [entries]);
+  const width = measuredW > 120 ? measuredW : 640;
 
   const buildPayload = (node: SankeyNodeItem): ChartDrilldownPayload<SankeyNodeItem> => {
     const incoming = model.links
@@ -84,57 +106,87 @@ export function CashFlowSankeyChart({
     ariaLabel: "资金流向桑基图",
   });
 
-  const option = useMemo<EChartsCoreOption>(() => {
-    const layerColor = (layer: SankeyNodeItem["layer"]) => {
-      if (layer === "income") return t.positiveSafe;
-      if (layer === "account") return t.accentSafe;
-      if (layer === "reserve") return t.neutralSafe;
-      return t.series1Safe;
-    };
-    return {
-      tooltip: {
-        trigger: "item",
-        backgroundColor: t.surface,
-        borderColor: t.grid,
-        textStyle: { color: t.fg, fontSize: 12 },
-        extraCssText: "border-radius:8px;border-width:1px",
-        formatter: (params: { dataType?: string; data?: { name?: string; value?: number; source?: string; target?: string } }) => {
-          const valMinor = Math.round((params.data?.value ?? 0) * 100);
-          if (params.dataType === "edge" && params.data?.source && params.data?.target) {
-            return `${params.data.source} → ${params.data.target}<br/><b>${money(valMinor)}</b>`;
-          }
-          return `${params.data?.name ?? ""}<br/><b>${money(valMinor)}</b>`;
-        },
-      },
-      series: [
-        {
-          type: "sankey",
-          left: 8,
-          right: 120,
-          top: 12,
-          bottom: 12,
-          nodeWidth: 12,
-          nodeGap: 10,
-          draggable: false,
-          emphasis: { focus: "adjacency" },
-          lineStyle: { color: "source", curveness: 0.45, opacity: t.dark ? 0.32 : 0.25 },
-          label: { color: t.fg, fontSize: 11 },
-          data: model.nodes.map((n) => ({
-            name: n.name,
-            value: Math.round(n.valueMinor) / 100,
-            itemStyle: { color: layerColor(n.layer), borderColor: t.surface, borderWidth: 1 },
-          })),
-          links: model.links.map((l) => ({
-            source: l.source,
-            target: l.target,
-            value: Math.round(l.valueMinor) / 100,
-          })),
-        },
-      ],
-    };
-  }, [model, t]);
+  const layout = useMemo(() => {
+    if (model.mode === "empty" || model.links.length === 0) return null;
 
-  if (model.mode === "empty" || model.links.length === 0) {
+    const nodeWidth = 12;
+    const nodeGap = 10;
+    const padTop = 12;
+    const padBottom = 12;
+    const padLeft = 8;
+    const labelReserveRight = Math.min(136, Math.round(width * 0.24));
+    const innerH = Math.max(80, height - padTop - padBottom);
+    const hasIncomeCol = model.nodes.some((n) => n.layer === "income");
+
+    const colOf = (layer: SankeyNodeItem["layer"]): number => {
+      if (!hasIncomeCol) {
+        return layer === "account" ? 0 : 1;
+      }
+      if (layer === "income") return 0;
+      if (layer === "account") return 1;
+      return 2;
+    };
+
+    const colCount = hasIncomeCol ? 3 : 2;
+    const colSpanW = Math.max(120, width - padLeft - labelReserveRight - nodeWidth);
+    const colX = (col: number) =>
+      colCount <= 1 ? padLeft : padLeft + (col / (colCount - 1)) * colSpanW;
+
+    const columns: { node: SankeyNodeItem; index: number }[][] = Array.from(
+      { length: colCount },
+      () => [],
+    );
+    model.nodes.forEach((node, index) => {
+      columns[colOf(node.layer)]!.push({ node, index });
+    });
+
+    const nodeMap = new Map<string, PositionedNode>();
+    const positionedNodes: PositionedNode[] = [];
+
+    columns.forEach((colItems, col) => {
+      const totalVal = colItems.reduce((s, it) => s + Math.max(1, it.node.valueMinor), 0);
+      const availH = Math.max(24, innerH - Math.max(0, colItems.length - 1) * nodeGap);
+      let cursorY = padTop;
+      const x = colX(col);
+
+      colItems.forEach(({ node, index }) => {
+        const rawH = totalVal > 0 ? (Math.max(1, node.valueMinor) / totalVal) * availH : availH;
+        const h = Math.max(6, rawH);
+        const pos: PositionedNode = { node, index, col, x, y: cursorY, h };
+        positionedNodes.push(pos);
+        nodeMap.set(node.name, pos);
+        cursorY += h + nodeGap;
+      });
+    });
+
+    const outOffset = new Map<string, number>();
+    const inOffset = new Map<string, number>();
+    const links: PositionedLink[] = [];
+
+    for (const l of model.links) {
+      const src = nodeMap.get(l.source);
+      const dst = nodeMap.get(l.target);
+      if (!src || !dst || l.valueMinor <= 0) continue;
+      const srcFrac = Math.min(1, l.valueMinor / Math.max(1, src.node.valueMinor));
+      const dstFrac = Math.min(1, l.valueMinor / Math.max(1, dst.node.valueMinor));
+      const srcH = Math.max(2, srcFrac * src.h);
+      const dstH = Math.max(2, dstFrac * dst.h);
+      const thickness = Math.max(2, Math.min(srcH, dstH));
+
+      const sUsed = outOffset.get(src.node.name) ?? 0;
+      const tUsed = inOffset.get(dst.node.name) ?? 0;
+      const sy = src.y + Math.min(src.h - thickness / 2, sUsed + thickness / 2);
+      const ty = dst.y + Math.min(dst.h - thickness / 2, tUsed + thickness / 2);
+      outOffset.set(src.node.name, sUsed + thickness);
+      inOffset.set(dst.node.name, tUsed + thickness);
+
+      links.push({ source: src, target: dst, valueMinor: l.valueMinor, sy, ty, thickness });
+    }
+
+    return { nodes: positionedNodes, links, nodeWidth, colCount };
+  }, [model, width, height]);
+
+  if (!layout || model.mode === "empty" || model.links.length === 0) {
     return (
       <div ref={wrapRef}>
         <ChartEmptyState
@@ -145,6 +197,26 @@ export function CashFlowSankeyChart({
       </div>
     );
   }
+
+  const layerColor = (layer: SankeyNodeItem["layer"]) => {
+    if (layer === "income") return t.positiveSafe;
+    if (layer === "account") return t.accentSafe;
+    if (layer === "reserve") return t.neutralSafe;
+    return t.series1Safe;
+  };
+
+  const hoveredNode = hoverNodeName ? model.nodes.find((n) => n.name === hoverNodeName) ?? null : null;
+  const hoveredEdge = hoverEdgeKey
+    ? layout.links.find((l) => `${l.source.node.name}->${l.target.node.name}` === hoverEdgeKey) ?? null
+    : null;
+
+  const activateNode = (pos: PositionedNode) => {
+    if (pos.node.categoryId && onSelectCategoryId && pos.node.layer === "expense") {
+      onSelectCategoryId(pos.node.categoryId);
+      return;
+    }
+    drill.triggerAt(pos.index);
+  };
 
   return (
     <div ref={wrapRef} className="flex flex-col gap-2" data-testid="cashflow-sankey-chart">
@@ -158,24 +230,127 @@ export function CashFlowSankeyChart({
           </span>
         }
       />
-      <EChart
-        option={option}
-        height={height}
-        ariaLabel="资金流向桑基图，点击节点查看流入与流出构成"
-        onChartClick={(params) => {
-          const p = params as { dataType?: string; data?: { name?: string } };
-          if (p?.dataType !== "node" || !p.data?.name) return;
-          const idx = model.nodes.findIndex((n) => n.name === p.data?.name);
-          if (idx >= 0) {
-            const node = model.nodes[idx]!;
-            if (node.categoryId && onSelectCategoryId && node.layer === "expense") {
-              onSelectCategoryId(node.categoryId);
-              return;
+
+      {hoveredEdge ? (
+        <ChartTooltipCard
+          title={`${hoveredEdge.source.node.name} → ${hoveredEdge.target.node.name}`}
+          value={money(hoveredEdge.valueMinor)}
+        />
+      ) : hoveredNode ? (
+        <ChartTooltipCard
+          title={hoveredNode.name}
+          value={money(hoveredNode.valueMinor)}
+          subtitle={hoveredNode.layer === "expense" ? "点击查看分类深度分析" : "点击查看流入流出明细"}
+        >
+          <ChartTooltipRow
+            label="层级"
+            value={
+              hoveredNode.layer === "income"
+                ? "收入来源"
+                : hoveredNode.layer === "account"
+                  ? "资金账户"
+                  : hoveredNode.layer === "reserve"
+                    ? "净差额平衡"
+                    : "支出分类"
             }
-            drill.triggerAt(idx);
-          }
+          />
+        </ChartTooltipCard>
+      ) : null}
+
+      <svg
+        role="img"
+        aria-label="资金流向桑基图，点击节点查看流入与流出构成"
+        viewBox={`0 0 ${width} ${height}`}
+        className="block h-auto w-full overflow-visible"
+        onMouseLeave={() => {
+          setHoverNodeName(null);
+          setHoverEdgeKey(null);
         }}
-      />
+      >
+        {/* 贝塞尔资金流带 */}
+        {layout.links.map((link) => {
+          const key = `${link.source.node.name}->${link.target.node.name}`;
+          const x0 = link.source.x + layout.nodeWidth;
+          const x1 = link.target.x;
+          const midX = (x0 + x1) / 2;
+          const d = `M ${x0.toFixed(1)} ${link.sy.toFixed(1)} C ${midX.toFixed(1)} ${link.sy.toFixed(1)}, ${midX.toFixed(1)} ${link.ty.toFixed(1)}, ${x1.toFixed(1)} ${link.ty.toFixed(1)}`;
+          const isAdjacent =
+            hoverNodeName != null &&
+            (link.source.node.name === hoverNodeName || link.target.node.name === hoverNodeName);
+          const isFocused = hoverEdgeKey === key || isAdjacent;
+          const isDimmed = (hoverNodeName != null || hoverEdgeKey != null) && !isFocused;
+
+          return (
+            <path
+              key={key}
+              d={d}
+              fill="none"
+              stroke={layerColor(link.source.node.layer)}
+              strokeWidth={Number(link.thickness.toFixed(1))}
+              strokeOpacity={isFocused ? (t.dark ? 0.52 : 0.44) : isDimmed ? 0.08 : t.dark ? 0.28 : 0.22}
+              className="cursor-pointer transition-[stroke-opacity] duration-150"
+              onMouseEnter={() => {
+                setHoverNodeName(null);
+                setHoverEdgeKey(key);
+              }}
+              onClick={() => activateNode(link.target)}
+            />
+          );
+        })}
+
+        {/* 节点矩形与标签 */}
+        {layout.nodes.map((pos) => {
+          const fill = layerColor(pos.node.layer);
+          const isLastCol = pos.col === layout.colCount - 1;
+          const labelX = isLastCol ? pos.x + layout.nodeWidth + 8 : pos.x + layout.nodeWidth + 6;
+          const isDimmed = hoverNodeName != null && hoverNodeName !== pos.node.name;
+
+          return (
+            <g
+              key={pos.node.name}
+              role="button"
+              tabIndex={insideButton ? -1 : 0}
+              aria-label={`${pos.node.name}：${money(pos.node.valueMinor)}`}
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              opacity={isDimmed ? 0.48 : 1}
+              onMouseEnter={() => {
+                setHoverEdgeKey(null);
+                setHoverNodeName(pos.node.name);
+              }}
+              onFocus={() => setHoverNodeName(pos.node.name)}
+              onBlur={() => setHoverNodeName((cur) => (cur === pos.node.name ? null : cur))}
+              onClick={() => activateNode(pos)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  activateNode(pos);
+                }
+              }}
+            >
+              <rect
+                x={Number(pos.x.toFixed(1))}
+                y={Number(pos.y.toFixed(1))}
+                width={layout.nodeWidth}
+                height={Number(pos.h.toFixed(1))}
+                rx={3}
+                fill={fill}
+                stroke={t.surface}
+                strokeWidth={1}
+              />
+              <text
+                x={Number(labelX.toFixed(1))}
+                y={Number((pos.y + pos.h / 2 + 4).toFixed(1))}
+                textAnchor="start"
+                fill={t.fg}
+                fontSize={11}
+                fontWeight={500}
+              >
+                {pos.node.name.length > 10 ? `${pos.node.name.slice(0, 9)}…` : pos.node.name}
+              </text>
+            </g>
+          );
+        })}
+      </svg>
       {drill.sheetElement}
     </div>
   );

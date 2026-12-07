@@ -1,13 +1,13 @@
-import { useMemo, useState, type KeyboardEvent } from "react";
-import { Bar, BarChart, CartesianGrid, Cell, LabelList, Line, LineChart, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip } from "@/components/ui/chart";
+import { useMemo, useState } from "react";
 import { subscriptionChargeHistory, type PriceChange, type Subscription } from "@/lib/derive/subscriptions";
 import { addDays, daysBetween, mmdd, money, moneyLabel } from "@/lib/format";
-import { ChartEmptyState, formatChartMoneyAxis, useAccessibleChartTheme } from "./shared";
-
-const chartClass = "aspect-auto w-full min-w-0 [&_.recharts-surface:focus-visible]:outline-2 [&_.recharts-surface:focus-visible]:-outline-offset-2 [&_.recharts-surface:focus-visible]:outline-ring";
-const axis = { tickLine: false, axisLine: false, tick: { fontSize: 11 } };
-const chartMargin = { top: 15, right: 15, bottom: 0, left: 0 };
+import {
+  ChartEmptyState,
+  computeNiceScale,
+  formatChartMoneyAxis,
+  useAccessibleChartTheme,
+  useContainerWidth,
+} from "./shared";
 
 type ChargePoint = ReturnType<typeof subscriptionChargeHistory>["trend"][number];
 type CumulativePoint = ReturnType<typeof subscriptionChargeHistory>["cumulative"][number];
@@ -21,116 +21,213 @@ function chargeStatus(point: ChargePoint) {
   return point.status === "confirmed" ? "已确认" : "待确认 · 不计入累计";
 }
 
-function useChartTooltipInteraction() {
-  // 抽屉自动聚焦首图时保持图面干净，方向键和指针仍可查看数据。
-  const [enabled, setEnabled] = useState(false);
-  return {
-    enabled,
-    events: {
-      onPointerMove: () => setEnabled(true),
-      onPointerDown: () => setEnabled(true),
-      onKeyDown: (event: KeyboardEvent) => {
-        if (event.key === "ArrowLeft" || event.key === "ArrowRight") setEnabled(true);
-      },
-      onBlur: () => setEnabled(false),
-    },
-  };
-}
-
-export function SubscriptionChargeCharts({ sub, asOf, chargeLabel }: { sub: Subscription; asOf: string; chargeLabel: string }) {
+export function SubscriptionChargeCharts({
+  sub,
+  asOf,
+  chargeLabel,
+}: {
+  sub: Subscription;
+  asOf: string;
+  chargeLabel: string;
+}) {
   const theme = useAccessibleChartTheme();
-  const trendTooltip = useChartTooltipInteraction();
-  const cumulativeTooltip = useChartTooltipInteraction();
+  const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
   const [activeCharge, setActiveCharge] = useState<ChargePoint | null>(null);
-  const { from, trend, cumulative, confirmedTotal, confirmedCount } = useMemo(() => subscriptionChargeHistory(sub, asOf), [sub, asOf]);
+  const [activeCum, setActiveCum] = useState<CumulativePoint | null>(null);
+
+  const { from, trend, cumulative, confirmedTotal, confirmedCount } = useMemo(
+    () => subscriptionChargeHistory(sub, asOf),
+    [sub, asOf],
+  );
   const { currency } = sub;
   const unit = currency === "CNY" ? "元" : currency;
   const firstConfirmed = cumulative[0]?.date;
   const lastConfirmed = cumulative.at(-1)?.date;
-  const elapsed = firstConfirmed ? cumulative.map((point) => ({ ...point, day: daysBetween(firstConfirmed, point.date) })) : [];
-  const dates = new Map(trend.map((point) => [point.entry_id, point.date]));
-  const tickMoney = (minor: number) => currency === "CNY" && (minor % 100 === 0 || Math.abs(minor) >= 1_000_000)
-    ? formatChartMoneyAxis(minor)
-    : moneyLabel(minor, currency);
+  const elapsed = firstConfirmed
+    ? cumulative.map((point) => ({ ...point, day: daysBetween(firstConfirmed, point.date) }))
+    : [];
+  const tickMoney = (minor: number) =>
+    currency === "CNY" && (minor % 100 === 0 || Math.abs(minor) >= 1_000_000)
+      ? formatChartMoneyAxis(minor)
+      : moneyLabel(minor, currency);
   const hasChange = trend.some((point) => point.change);
 
   if (sub.charges.length === 0) {
     return <ChartEmptyState reason="账本里还没有扣费记录" detail="首笔扣费入账后显示金额与累计支出。" />;
   }
 
+  const chartW = measuredW > 120 ? measuredW - 24 : 360;
+
+  // 1) 扣费金额趋势柱图几何
+  const barH = 156;
+  const barPadL = 56;
+  const barPadR = 12;
+  const barPadT = 18;
+  const barPadB = 24;
+  const barPlotW = Math.max(40, chartW - barPadL - barPadR);
+  const barPlotH = Math.max(40, barH - barPadT - barPadB);
+  const maxTrendMinor = Math.max(100, ...trend.map((p) => p.amount_minor));
+  const barScale = computeNiceScale(0, maxTrendMinor, { tickCount: 4, includeZero: true });
+  const barMax = barScale.domain[1] || 1;
+  const barYAt = (minor: number) => barPadT + barPlotH - (minor / barMax) * barPlotH;
+  const slotW = barPlotW / Math.max(1, trend.length);
+  const barW = Math.max(6, Math.min(25, slotW * 0.62));
+  const barStep = Math.max(1, Math.ceil(trend.length / Math.max(2, Math.floor(barPlotW / 48))));
+
+  // 2) 累计支出阶梯折线几何
+  const cumH = 118;
+  const cumPadL = 56;
+  const cumPadR = 12;
+  const cumPadT = 14;
+  const cumPadB = 24;
+  const cumPlotW = Math.max(40, chartW - cumPadL - cumPadR);
+  const cumPlotH = Math.max(36, cumH - cumPadT - cumPadB);
+  const maxCumMinor = Math.max(100, ...elapsed.map((p) => p.total_minor));
+  const cumScale = computeNiceScale(0, maxCumMinor, { tickCount: 3, includeZero: true });
+  const cumMax = cumScale.domain[1] || 1;
+  const minDay = elapsed[0]?.day ?? 0;
+  const maxDay = Math.max(minDay + 1, elapsed.at(-1)?.day ?? 1);
+  const cumXAt = (day: number) => cumPadL + ((day - minDay) / (maxDay - minDay)) * cumPlotW;
+  const cumYAt = (minor: number) => cumPadT + cumPlotH - (minor / cumMax) * cumPlotH;
+
+  // stepAfter 阶梯路径
+  const stepPath = elapsed
+    .map((pt, idx) => {
+      const x = Number(cumXAt(pt.day).toFixed(1));
+      const y = Number(cumYAt(pt.total_minor).toFixed(1));
+      if (idx === 0) return `M ${x} ${y}`;
+      const prevY = Number(cumYAt(elapsed[idx - 1]!.total_minor).toFixed(1));
+      return `L ${x} ${prevY} L ${x} ${y}`;
+    })
+    .join(" ");
+
   return (
-    <div className="grid min-w-0 gap-4">
+    <div ref={wrapRef} className="grid min-w-0 gap-4">
       <figure className="min-w-0 rounded-lg border border-border p-3">
         <figcaption className="mb-2">
           <h3 className="text-sm font-semibold">扣费金额趋势</h3>
-          <p className="num mt-0.5 text-xs text-muted-foreground">{from} 至 {asOf} · {trend.length} 笔{chargeLabel} · {unit}</p>
+          <p className="num mt-0.5 text-xs text-muted-foreground">
+            {from} 至 {asOf} · {trend.length} 笔{chargeLabel} · {unit}
+          </p>
         </figcaption>
         {trend.length === 0 ? (
           <ChartEmptyState reason="近 12 个月没有扣费记录" detail="较早的扣费可在全部明细中查看。" />
         ) : trend.length === 1 && trend[0] ? (
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1 rounded-md bg-muted px-3 py-2">
-            <span className="num text-xs text-muted-foreground">{trend[0].date} · {chargeStatus(trend[0])}</span>
+            <span className="num text-xs text-muted-foreground">
+              {trend[0].date} · {chargeStatus(trend[0])}
+            </span>
             <span className="num font-semibold">{money(trend[0].amount_minor, currency)}</span>
             {trend[0].change && <span className="num basis-full text-xs">{changeText(trend[0].change, currency)}</span>}
           </div>
         ) : (
           <>
-            <ChartContainer config={{}} className={chartClass} style={{ height: 156 }} {...trendTooltip.events}>
-              <BarChart
-                data={trend}
-                margin={chartMargin}
-                title="扣费金额趋势，按扣费顺序"
-                onMouseMove={(state) => {
-                  const rawIdx = (state as { activeTooltipIndex?: unknown } | undefined)?.activeTooltipIndex;
-                  const idx = typeof rawIdx === "number" ? rawIdx : Number(rawIdx);
-                  if (Number.isInteger(idx) && idx >= 0 && idx < trend.length) {
-                    setActiveCharge(trend[idx] ?? null);
-                  }
-                }}
-                onMouseLeave={() => setActiveCharge(null)}
-              >
-                <CartesianGrid vertical={false} stroke={theme.grid} />
-                <XAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} dataKey="entry_id" height={25} tickMargin={7} minTickGap={16} interval="preserveStartEnd"
-                  tickFormatter={(id: string) => mmdd(dates.get(id) ?? "")} />
-                <YAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} width={57} tickCount={4} allowDecimals={false} tickFormatter={tickMoney} />
-                <ChartTooltip cursor={trendTooltip.enabled && { fill: "var(--muted)" }} content={({ active, payload }) => {
-                  const point = trendTooltip.enabled && active ? payload?.[0]?.payload as ChargePoint | undefined : undefined;
-                  return point && (
-                    <div className="rounded-md border border-border bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-sm">
-                      <p className="num">{point.date} · {chargeStatus(point)}</p>
-                      <p className="num font-semibold">{money(point.amount_minor, currency)}</p>
-                      {point.change && <p className="num mt-1">{changeText(point.change, currency)}</p>}
-                    </div>
-                  );
-                }} />
-                <Bar dataKey="amount_minor" radius={[3, 3, 0, 0]} maxBarSize={25} minPointSize={1} isAnimationActive={false}>
-                  {trend.map((point) => (
-                    <Cell key={point.entry_id}
+            <svg
+              role="img"
+              aria-label="扣费金额趋势，按扣费顺序"
+              viewBox={`0 0 ${chartW} ${barH}`}
+              className="block h-auto w-full overflow-visible"
+              onMouseLeave={() => setActiveCharge(null)}
+            >
+              {barScale.ticks.map((tickVal, idx) => {
+                const y = barYAt(tickVal);
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={barPadL}
+                      x2={chartW - barPadR}
+                      y1={Number(y.toFixed(1))}
+                      y2={Number(y.toFixed(1))}
+                      stroke={theme.grid}
+                    />
+                    <text
+                      x={barPadL - 6}
+                      y={Number((y + 3.5).toFixed(1))}
+                      textAnchor="end"
+                      fill={theme.muted}
+                      fontSize={11}
+                      className="num"
+                    >
+                      {tickMoney(Math.round(tickVal))}
+                    </text>
+                  </g>
+                );
+              })}
+
+              {trend.map((point, idx) => {
+                const x = barPadL + idx * slotW + (slotW - barW) / 2;
+                const y = barYAt(point.amount_minor);
+                const h = Math.max(2, barPadT + barPlotH - y);
+                const isActive = activeCharge?.entry_id === point.entry_id;
+                const isDimmed = activeCharge != null && !isActive;
+                const up = point.change ? point.change.to_minor > point.change.from_minor : false;
+
+                return (
+                  <g
+                    key={point.entry_id}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`${point.date} ${chargeStatus(point)} ${money(point.amount_minor, currency)}`}
+                    className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    opacity={isDimmed ? 0.45 : 1}
+                    onMouseEnter={() => setActiveCharge(point)}
+                    onFocus={() => setActiveCharge(point)}
+                    onBlur={() => setActiveCharge((cur) => (cur?.entry_id === point.entry_id ? null : cur))}
+                  >
+                    <rect
+                      x={Number(x.toFixed(1))}
+                      y={Number(y.toFixed(1))}
+                      width={Number(barW.toFixed(1))}
+                      height={Number(h.toFixed(1))}
+                      rx={3}
                       fill={point.status === "confirmed" ? theme.series1Safe : "transparent"}
                       stroke={point.status === "pending" ? theme.warningSafe : undefined}
-                      strokeWidth={point.status === "pending" ? 1.5 : undefined} />
-                  ))}
-                  {hasChange && <LabelList dataKey="change" content={({ value, viewBox }) => {
-                    if (!value || !viewBox || !("x" in viewBox)) return null;
-                    const change = value as unknown as PriceChange;
-                    const up = change.to_minor > change.from_minor;
-                    const { x = 0, y = 0, width = 0 } = viewBox;
-                    return <path data-price-change={up ? "up" : "down"} aria-hidden="true"
-                      transform={`translate(${x + width / 2} ${y - 8})`}
-                      d={up ? "M0 -4 L4 3 H-4 Z" : "M-4 -3 H4 L0 4 Z"}
-                      fill={up ? theme.negativeSafe : theme.positiveSafe} />;
-                  }} />}
-                </Bar>
-              </BarChart>
-            </ChartContainer>
-            <ul className="flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="扣费图例">
-              <li className="flex items-center gap-1.5"><span className="size-2.5 rounded-xs" style={{ background: theme.series1Safe }} aria-hidden="true" />已确认</li>
-              <li className="flex items-center gap-1.5"><span className="size-2.5 rounded-xs border-[1.5px]" style={{ borderColor: theme.warningSafe }} aria-hidden="true" />待确认</li>
+                      strokeWidth={point.status === "pending" ? 1.5 : undefined}
+                    />
+                    {hasChange && point.change && (
+                      <path
+                        data-price-change={up ? "up" : "down"}
+                        aria-hidden="true"
+                        transform={`translate(${Number((x + barW / 2).toFixed(1))} ${Number((y - 8).toFixed(1))})`}
+                        d={up ? "M0 -4 L4 3 H-4 Z" : "M-4 -3 H4 L0 4 Z"}
+                        fill={up ? theme.negativeSafe : theme.positiveSafe}
+                      />
+                    )}
+                    {(idx % barStep === 0 || idx === trend.length - 1) && (
+                      <text
+                        x={Number((x + barW / 2).toFixed(1))}
+                        y={barH - 6}
+                        textAnchor="middle"
+                        fill={theme.muted}
+                        fontSize={11}
+                        className="num"
+                      >
+                        {mmdd(point.date)}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+
+            <ul className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-xs text-muted-foreground" aria-label="扣费图例">
+              <li className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-xs" style={{ background: theme.series1Safe }} aria-hidden="true" />
+                已确认
+              </li>
+              <li className="flex items-center gap-1.5">
+                <span className="size-2.5 rounded-xs border-[1.5px]" style={{ borderColor: theme.warningSafe }} aria-hidden="true" />
+                待确认
+              </li>
               {trend.some(({ change }) => change && change.to_minor > change.from_minor) && (
-                <li className="flex items-center gap-1"><span className="text-negative" aria-hidden="true">▲</span>涨价</li>
+                <li className="flex items-center gap-1">
+                  <span className="text-negative" aria-hidden="true">▲</span>涨价
+                </li>
               )}
               {trend.some(({ change }) => change && change.to_minor < change.from_minor) && (
-                <li className="flex items-center gap-1"><span className="text-positive" aria-hidden="true">▼</span>降价</li>
+                <li className="flex items-center gap-1">
+                  <span className="text-positive" aria-hidden="true">▼</span>降价
+                </li>
               )}
             </ul>
             <div role="status" aria-live="polite" className="mt-1.5 flex min-h-6 flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
@@ -150,40 +247,115 @@ export function SubscriptionChargeCharts({ sub, asOf, chargeLabel }: { sub: Subs
         <figcaption className="mb-2">
           <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-1">
             <h3 className="text-sm font-semibold">累计支出</h3>
-            {firstConfirmed && <span className="num text-xl leading-none font-semibold tracking-tight">{money(confirmedTotal, currency)}</span>}
+            {firstConfirmed && (
+              <span className="num text-xl leading-none font-semibold tracking-tight">
+                {money(confirmedTotal, currency)}
+              </span>
+            )}
           </div>
-          <p className="mt-1 text-xs text-muted-foreground">{chargeLabel} · 已确认 {confirmedCount} 笔 · 待确认不计入</p>
-          {firstConfirmed && <p className="num mt-0.5 text-xs text-muted-foreground">
-            {firstConfirmed}{firstConfirmed !== lastConfirmed && ` 至 ${lastConfirmed}`} · {unit}
-          </p>}
+          <p className="mt-1 text-xs text-muted-foreground">
+            {chargeLabel} · 已确认 {confirmedCount} 笔 · 待确认不计入
+          </p>
+          {firstConfirmed && (
+            <p className="num mt-0.5 text-xs text-muted-foreground">
+              {firstConfirmed}
+              {firstConfirmed !== lastConfirmed && ` 至 ${lastConfirmed}`} · {unit}
+            </p>
+          )}
         </figcaption>
         {!firstConfirmed ? (
           <ChartEmptyState reason="还没有已确认扣费" />
         ) : elapsed.length > 1 ? (
-          <ChartContainer config={{}} className={chartClass} style={{ height: 118 }} {...cumulativeTooltip.events}>
-            <LineChart data={elapsed} margin={chartMargin} title="累计已确认扣费，按实际日期">
-              <CartesianGrid vertical={false} stroke={theme.grid} />
-              <XAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} dataKey="day" type="number" scale="linear" domain={["dataMin", "dataMax"]}
-                ticks={elapsed.map((point) => point.day)} height={24} tickMargin={6} minTickGap={14} interval="preserveStartEnd"
-                tickFormatter={(day: number) => {
-                  const date = addDays(firstConfirmed, day);
-                  return (elapsed.at(-1)?.day ?? 0) >= 365 ? date.slice(2) : mmdd(date);
-                }} />
-              <YAxis {...axis} tick={{ fill: theme.muted, fontSize: 11 }} width={57} tickCount={3} allowDecimals={false} tickFormatter={tickMoney} />
-              <ChartTooltip cursor={cumulativeTooltip.enabled} content={({ active, payload }) => {
-                const point = cumulativeTooltip.enabled && active ? payload?.[0]?.payload as CumulativePoint | undefined : undefined;
-                return point && (
-                  <div className="rounded-md border border-border bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-sm">
-                    <p className="num">截至 {point.date} · 已确认</p>
-                    <p className="num font-semibold">{money(point.total_minor, currency)}</p>
-                  </div>
+          <>
+            <svg
+              role="img"
+              aria-label="累计已确认扣费，按实际日期"
+              viewBox={`0 0 ${chartW} ${cumH}`}
+              className="block h-auto w-full overflow-visible"
+              onMouseLeave={() => setActiveCum(null)}
+            >
+              {cumScale.ticks.map((tickVal, idx) => {
+                const y = cumYAt(tickVal);
+                return (
+                  <g key={idx}>
+                    <line
+                      x1={cumPadL}
+                      x2={chartW - cumPadR}
+                      y1={Number(y.toFixed(1))}
+                      y2={Number(y.toFixed(1))}
+                      stroke={theme.grid}
+                    />
+                    <text
+                      x={cumPadL - 6}
+                      y={Number((y + 3.5).toFixed(1))}
+                      textAnchor="end"
+                      fill={theme.muted}
+                      fontSize={11}
+                      className="num"
+                    >
+                      {tickMoney(Math.round(tickVal))}
+                    </text>
+                  </g>
                 );
-              }} />
-              <Line dataKey="total_minor" type="stepAfter" stroke={theme.accentSafe} strokeWidth={2}
-                connectNulls={false} dot={elapsed.length <= 12 ? { r: 2, fill: theme.accentSafe, strokeWidth: 0 } : false}
-                activeDot={{ r: 4 }} isAnimationActive={false} />
-            </LineChart>
-          </ChartContainer>
+              })}
+
+              <path
+                d={stepPath}
+                fill="none"
+                stroke={theme.accentSafe}
+                strokeWidth={2}
+                strokeLinejoin="round"
+              />
+
+              {elapsed.map((pt, idx) => {
+                const x = cumXAt(pt.day);
+                const y = cumYAt(pt.total_minor);
+                const isFirstOrLast = idx === 0 || idx === elapsed.length - 1;
+                const dateText = (elapsed.at(-1)?.day ?? 0) >= 365 ? addDays(firstConfirmed, pt.day).slice(2) : mmdd(pt.date);
+                const isHovered = activeCum?.date === pt.date;
+
+                return (
+                  <g
+                    key={`${pt.date}-${idx}`}
+                    role="button"
+                    tabIndex={0}
+                    aria-label={`截至 ${pt.date} 累计已确认 ${money(pt.total_minor, currency)}`}
+                    className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                    onMouseEnter={() => setActiveCum(pt)}
+                    onFocus={() => setActiveCum(pt)}
+                    onBlur={() => setActiveCum((cur) => (cur?.date === pt.date ? null : cur))}
+                  >
+                    {(elapsed.length <= 12 || isHovered) && (
+                      <circle
+                        cx={Number(x.toFixed(1))}
+                        cy={Number(y.toFixed(1))}
+                        r={isHovered ? 4 : 2.5}
+                        fill={theme.accentSafe}
+                      />
+                    )}
+                    {isFirstOrLast && (
+                      <text
+                        x={Number(x.toFixed(1))}
+                        y={cumH - 6}
+                        textAnchor={idx === 0 ? "start" : "end"}
+                        fill={theme.muted}
+                        fontSize={11}
+                        className="num"
+                      >
+                        {dateText}
+                      </text>
+                    )}
+                  </g>
+                );
+              })}
+            </svg>
+            {activeCum && (
+              <div role="status" aria-live="polite" className="mt-1 flex items-center justify-between text-xs text-muted-foreground">
+                <span className="num">截至 {activeCum.date} · 已确认</span>
+                <span className="num font-semibold text-foreground">{money(activeCum.total_minor, currency)}</span>
+              </div>
+            )}
+          </>
         ) : null}
       </figure>
     </div>

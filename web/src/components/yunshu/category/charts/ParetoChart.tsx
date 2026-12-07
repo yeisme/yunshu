@@ -1,6 +1,4 @@
 import { useMemo, useState } from "react";
-import { Bar, CartesianGrid, Cell, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -11,13 +9,13 @@ import { resolveCategoryColorIndex } from "@/lib/category-palette";
 import { money, percent } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
+import { buildSvgPolylinePath } from "@/components/yunshu/charts/NativeSvgCharts";
 import {
   ChartEmptyState,
   ChartSparseSummary,
   ChartUnitBar,
   computeNiceScale,
   formatChartMoneyAxis,
-  resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
@@ -25,11 +23,6 @@ import {
 } from "@/components/yunshu/charts/shared";
 import { deltaTone } from "./chart-math";
 import { ChartTooltipCard, ChartTooltipRow, DELTA_TEXT_CLASS } from "./primitives";
-
-const paretoConfig = {
-  amount: { label: "分类金额", color: "var(--series-1)" },
-  cumPct: { label: "累计占比", color: "var(--series-accent)" },
-} satisfies ChartConfig;
 
 /** 帕累托集中度曲线：单类金额柱 + 累计占比折线 + 80% 参考线，下方附结构特征速览。 */
 export function CategoryParetoChart({
@@ -40,10 +33,11 @@ export function CategoryParetoChart({
   onSelectCategory: (categoryId: string) => void;
 }) {
   const t = useAccessibleChartTheme();
-  const [wrapRef] = useContainerWidth<HTMLDivElement>();
+  const [wrapRef, measuredW] = useContainerWidth<HTMLDivElement>();
   const insideButton = useInsideButton(wrapRef);
   const isMobile = useIsMobile();
   const [kbFocused, setKbFocused] = useState(false);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
 
   const items = useMemo(() => suite.breakdown.filter((i) => i.amountMinor > 0).slice(0, 10), [suite.breakdown]);
 
@@ -127,6 +121,23 @@ export function CategoryParetoChart({
   const maxYuan = Math.max(100, ...data.map((d) => d.yuan));
   const yScale = computeNiceScale(0, maxYuan, { tickCount: 4, includeZero: true });
   const kbItem = kbFocused ? data[drill.activeIndex] ?? null : null;
+  const hoveredItem = hoveredIdx != null ? data[hoveredIdx] ?? null : null;
+
+  const plotW = measuredW > 120 ? measuredW : 560;
+  const plotH = isMobile ? 280 : 250;
+  const padL = 52;
+  const padR = 40;
+  const padT = 18;
+  const padB = isMobile ? 54 : 28;
+  const innerW = Math.max(60, plotW - padL - padR);
+  const innerH = Math.max(60, plotH - padT - padB);
+  const yMax = yScale.domain[1] || 100;
+  const yLeftAt = (yuan: number) => padT + innerH - (yuan / yMax) * innerH;
+  const yRightAt = (pct: number) => padT + innerH - (pct / 100) * innerH;
+  const slotW = innerW / Math.max(1, data.length);
+  const barW = Math.max(8, Math.min(26, slotW * 0.62));
+  const cumPts = data.map((d, i) => ({ x: padL + i * slotW + slotW / 2, y: yRightAt(d.cumPct) }));
+  const cumLine = buildSvgPolylinePath(cumPts, true);
 
   return (
     <div
@@ -157,99 +168,161 @@ export function CategoryParetoChart({
         </div>
       )}
 
-      <ChartContainer config={paretoConfig} className="aspect-auto h-[250px] w-full max-md:h-[280px]">
-        <ComposedChart
-          data={data}
-          accessibilityLayer={false}
-          margin={{ top: 18, right: 8, left: 0, bottom: 4 }}
-          barCategoryGap="26%"
-          onClick={(state, event) => {
-            if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, data, "shortName", event, { leftAxisPx: 54, rightPadPx: 42 });
-            if (idx != null) drill.triggerAt(idx);
-          }}
-        >
-          <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
-          {/* 窄屏：绘图区只剩 ~200px / 10 根柱，横排类名必然互相覆盖 → 斜放 40° 并留出 50px 轴高；桌面保持原样 */}
-          <XAxis
-            dataKey="shortName"
-            tickLine={false}
-            axisLine={false}
-            interval={0}
-            tickMargin={6}
-            tick={{ fontSize: 11, fill: t.muted }}
-            {...(isMobile ? { angle: -40, textAnchor: "end" as const, height: 50, tickMargin: 4 } : {})}
-          />
-          <YAxis
-            yAxisId="left"
-            tickLine={false}
-            axisLine={false}
-            width={52}
-            domain={yScale.domain}
-            ticks={yScale.ticks}
-            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
-          />
-          <YAxis
-            yAxisId="right"
-            orientation="right"
-            tickLine={false}
-            axisLine={false}
-            width={38}
-            domain={[0, 100]}
-            ticks={[0, 50, 80, 100]}
-            tickFormatter={(v: number) => `${v}%`}
-          />
-          <ReferenceLine yAxisId="right" y={80} stroke={t.referenceSafe} strokeDasharray="4 4" />
-          <ChartTooltip
-            cursor={{ fill: "var(--muted)", opacity: 0.55 }}
-            content={({ active, payload }) => {
-              const r = active && payload?.[0] ? (payload[0].payload as (typeof data)[number]) : null;
-              if (!r) return null;
-              return (
-                <ChartTooltipCard title={r.name} value={money(r.amountMinor, suite.currency)}>
-                  <ChartTooltipRow label="笔数" value={`${r.entryCount} 笔`} />
-                  <ChartTooltipRow label="占比" value={percent(r.share, 1)} />
-                  <ChartTooltipRow label="累计占比" value={`${r.cumPct.toFixed(1)}%`} color={t.accentSafe} swatch="dot" />
-                </ChartTooltipCard>
-              );
-            }}
-          />
-          <Bar
-            yAxisId="left"
-            dataKey="yuan"
-            radius={[3, 3, 0, 0]}
-            maxBarSize={26}
-            isAnimationActive={false}
-            cursor="pointer"
-            onClick={(item, idx, e) => {
-              e?.stopPropagation?.();
-              const targetIdx = typeof item?.originalDataIndex === "number" ? item.originalDataIndex : idx;
-              drill.triggerAt(targetIdx);
-            }}
-          >
-            {data.map((r) => (
-              <Cell
-                key={r.categoryId}
-                fill={
-                  r.categoryId === UNCATEGORIZED_ID
-                    ? t.warningSafe
-                    : (t.categories[resolveCategoryColorIndex(r.categoryId, r.iconKey)] ?? t.series1Safe)
+      {hoveredItem && (
+        <ChartTooltipCard title={hoveredItem.name} value={money(hoveredItem.amountMinor, suite.currency)}>
+          <ChartTooltipRow label="笔数" value={`${hoveredItem.entryCount} 笔`} />
+          <ChartTooltipRow label="占比" value={percent(hoveredItem.share, 1)} />
+          <ChartTooltipRow label="累计占比" value={`${hoveredItem.cumPct.toFixed(1)}%`} color={t.accentSafe} swatch="dot" />
+        </ChartTooltipCard>
+      )}
+
+      <svg
+        role="img"
+        aria-label="分类帕累托集中度曲线"
+        viewBox={`0 0 ${plotW} ${plotH}`}
+        className="block h-auto w-full overflow-visible"
+        onMouseLeave={() => setHoveredIdx(null)}
+      >
+        {yScale.ticks.map((tickVal, idx) => {
+          const y = yLeftAt(tickVal);
+          return (
+            <g key={idx}>
+              <line
+                x1={padL}
+                x2={plotW - padR}
+                y1={Number(y.toFixed(1))}
+                y2={Number(y.toFixed(1))}
+                stroke={t.grid}
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 8}
+                y={Number((y + 3.5).toFixed(1))}
+                textAnchor="end"
+                fill={t.muted}
+                fontSize={11}
+                className="num"
+              >
+                {formatChartMoneyAxis(Math.round(tickVal * 100))}
+              </text>
+            </g>
+          );
+        })}
+
+        {[0, 50, 80, 100].map((pct) => {
+          const y = yRightAt(pct);
+          return (
+            <text
+              key={pct}
+              x={plotW - padR + 8}
+              y={Number((y + 3.5).toFixed(1))}
+              textAnchor="start"
+              fill={t.muted}
+              fontSize={11}
+              className="num"
+            >
+              {pct}%
+            </text>
+          );
+        })}
+
+        <line
+          x1={padL}
+          x2={plotW - padR}
+          y1={Number(yRightAt(80).toFixed(1))}
+          y2={Number(yRightAt(80).toFixed(1))}
+          stroke={t.referenceSafe}
+          strokeDasharray="4 4"
+        />
+
+        {data.map((r, idx) => {
+          const slotX = padL + idx * slotW;
+          const barX = slotX + (slotW - barW) / 2;
+          const yTop = yLeftAt(r.yuan);
+          const h = Math.max(2, padT + innerH - yTop);
+          const fill =
+            r.categoryId === UNCATEGORIZED_ID
+              ? t.warningSafe
+              : (t.categories[resolveCategoryColorIndex(r.categoryId, r.iconKey)] ?? t.series1Safe);
+          const isFocused = hoveredIdx === idx;
+          const labelX = slotX + slotW / 2;
+          const labelY = padT + innerH + 16;
+
+          return (
+            <g
+              key={r.categoryId}
+              role="button"
+              tabIndex={insideButton ? -1 : 0}
+              aria-label={`${r.name}：${money(r.amountMinor, suite.currency)}，累计占比 ${r.cumPct.toFixed(1)}%`}
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+              onMouseEnter={() => setHoveredIdx(idx)}
+              onFocus={() => setHoveredIdx(idx)}
+              onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+              onClick={(e) => {
+                if (insideButton) e.stopPropagation();
+                drill.triggerAt(idx);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" || e.key === " ") {
+                  e.preventDefault();
+                  drill.triggerAt(idx);
                 }
+              }}
+            >
+              <rect
+                x={Number(slotX.toFixed(1))}
+                y={padT}
+                width={Number(slotW.toFixed(1))}
+                height={innerH}
+                fill={isFocused ? "var(--muted)" : "transparent"}
+                fillOpacity={isFocused ? 0.55 : 0}
+              />
+              <rect
+                x={Number(barX.toFixed(1))}
+                y={Number(yTop.toFixed(1))}
+                width={Number(barW.toFixed(1))}
+                height={Number(h.toFixed(1))}
+                rx={3}
+                fill={fill}
+              />
+              <text
+                x={Number(labelX.toFixed(1))}
+                y={Number(labelY.toFixed(1))}
+                textAnchor={isMobile ? "end" : "middle"}
+                transform={isMobile ? `rotate(-40 ${labelX.toFixed(1)} ${labelY.toFixed(1)})` : undefined}
+                fill={t.muted}
+                fontSize={11}
+              >
+                {r.shortName}
+              </text>
+            </g>
+          );
+        })}
+
+        {cumLine && (
+          <g pointerEvents="none">
+            <path
+              d={cumLine}
+              fill="none"
+              stroke={t.accentSafe}
+              strokeWidth={2}
+              strokeLinecap="round"
+              strokeLinejoin="round"
+            />
+            {cumPts.map((pt, idx) => (
+              <circle
+                key={idx}
+                cx={Number(pt.x.toFixed(1))}
+                cy={Number(pt.y.toFixed(1))}
+                r={idx === hoveredIdx ? 4.5 : 3}
+                fill={t.accentSafe}
+                stroke="var(--card)"
+                strokeWidth={1.5}
               />
             ))}
-          </Bar>
-          <Line
-            yAxisId="right"
-            type="monotone"
-            dataKey="cumPct"
-            stroke={t.accentSafe}
-            strokeWidth={2}
-            isAnimationActive={false}
-            dot={{ r: 3, fill: t.accentSafe, stroke: "var(--card)", strokeWidth: 1.5 }}
-            activeDot={{ r: 4.5, fill: t.accentSafe }}
-          />
-        </ComposedChart>
-      </ChartContainer>
+          </g>
+        )}
+      </svg>
 
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-xs text-muted-foreground">
         <span className="num">

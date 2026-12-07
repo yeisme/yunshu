@@ -52,7 +52,7 @@ export function toggleChipClass(active: boolean): string {
 }
 
 /**
- * Shell for every Recharts tooltip in the category charts: one surface, one 12px scale, a title
+ * Shell for every SVG tooltip in the category charts: one surface, one 12px scale, a title
  * line with its headline figure, then aligned key/value rows under a hairline.
  */
 export function ChartTooltipCard({
