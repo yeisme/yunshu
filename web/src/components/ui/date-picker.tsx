@@ -882,7 +882,7 @@ export function DatePicker({
       data-slot="date-picker-content"
       data-testid={`${testId}-popover`}
       onWheel={(e) => e.stopPropagation()}
-      className="ys-spatial-sheet z-[75] rounded-xl bg-popover p-0 text-popover-foreground outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
+      className="ys-spatial-sheet z-[75] rounded-xl bg-popover p-0 text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
     >
       <CalendarPanel
         mode="single"
@@ -1033,7 +1033,7 @@ export function DateRangePicker({
       data-slot="date-range-picker-content"
       data-testid={`${testId}-popover`}
       onWheel={(e) => e.stopPropagation()}
-      className="ys-spatial-sheet z-[75] rounded-xl bg-popover p-0 text-popover-foreground outline-none data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
+      className="ys-spatial-sheet z-[75] rounded-xl bg-popover p-0 text-popover-foreground outline-none focus-visible:ring-2 focus-visible:ring-ring data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95 data-[state=closed]:animate-out data-[state=closed]:fade-out-0 data-[state=closed]:zoom-out-95"
     >
       <CalendarPanel
         mode="range"

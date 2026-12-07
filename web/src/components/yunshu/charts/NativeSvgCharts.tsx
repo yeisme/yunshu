@@ -591,7 +591,7 @@ export function NativeAreaLineChart({
               tabIndex={0}
               role="button"
               aria-label={`${pt.label}：${pt.value != null ? formatValue(pt.value) : "无数据"}`}
-              className="cursor-pointer outline-none"
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
               onMouseEnter={() => setActiveIdx(idx)}
               onFocus={() => setActiveIdx(idx)}
               onBlur={() => setActiveIdx((cur) => (cur === idx ? null : cur))}
@@ -746,7 +746,7 @@ export function NativeBarChart({
                 role="button"
                 tabIndex={0}
                 aria-label={`${item.label}：${formatValue(item.value)}`}
-                className="cursor-pointer outline-none"
+                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                 opacity={isDimmed ? 0.48 : 1}
                 onMouseEnter={() => setHoverIdx(idx)}
                 onFocus={() => setHoverIdx(idx)}
@@ -901,7 +901,7 @@ export function NativeBarChart({
               role="button"
               tabIndex={0}
               aria-label={`${item.label}：${formatValue(item.value)}`}
-              className="cursor-pointer outline-none"
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
               opacity={isDimmed ? 0.45 : 1}
               onMouseEnter={() => setHoverIdx(idx)}
               onFocus={() => setHoverIdx(idx)}
@@ -1073,7 +1073,7 @@ export function NativeStackedBar({
                 role="button"
                 tabIndex={0}
                 aria-label={`${seg.label}：${formatValue(seg.value)}`}
-                className="cursor-pointer outline-none"
+                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                 onMouseEnter={() => setHoverId(seg.id)}
                 onFocus={() => setHoverId(seg.id)}
                 onBlur={() => setHoverId((cur) => (cur === seg.id ? null : cur))}
@@ -1328,7 +1328,7 @@ export function NativeWaterfallChart({
               role="button"
               tabIndex={0}
               aria-label={`${bar.step.label}：${formatValue(bar.delta)}`}
-              className="cursor-pointer outline-none"
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
               opacity={isDimmed ? 0.48 : 1}
               onMouseEnter={() => setHoverIdx(idx)}
               onFocus={() => setHoverIdx(idx)}
@@ -1483,7 +1483,7 @@ export function NativeDonutChart({
                 role="button"
                 tabIndex={0}
                 aria-label={`${seg.label}：${formatValue(seg.value)}（${(fraction * 100).toFixed(1)}%）`}
-                className="cursor-pointer outline-none transition-[stroke-width,opacity] duration-150"
+                className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring transition-[stroke-width,opacity] duration-150"
                 onMouseEnter={() => setHoverIdx(idx)}
                 onFocus={() => setHoverIdx(idx)}
                 onBlur={() => setHoverIdx((cur) => (cur === idx ? null : cur))}
@@ -1736,7 +1736,7 @@ export function NativeDumbbellChart({
               role="button"
               tabIndex={0}
               aria-label={`${row.item.label}：截止 ${row.item.deadlineDate}，预测 ${row.item.projectedDate ?? "未定"}`}
-              className="cursor-pointer outline-none"
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
               opacity={isDimmed ? 0.45 : 1}
               onMouseEnter={() => setHoverIdx(idx)}
               onFocus={() => setHoverIdx(idx)}
@@ -1969,7 +1969,7 @@ export function NativeSparkline({
                   fill="transparent"
                   tabIndex={0}
                   aria-label={`${labels?.[pt.idx] ?? `第${pt.idx + 1}点`}：${formatValue(pt.value)}`}
-                  className="cursor-pointer outline-none"
+                  className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
                   onMouseEnter={() => setHover(pt.idx)}
                   onFocus={() => setHover(pt.idx)}
                   onBlur={() => setHover(null)}
@@ -2183,7 +2183,7 @@ export function NativeCalendarHeatmap({
               tabIndex={0}
               data-date={cell.date}
               aria-label={`${cell.date}：支出 ${formatValue(cell.record.expenseMinor ?? 0)}，收入 ${formatValue(cell.record.incomeMinor ?? 0)}`}
-              className="cursor-pointer outline-none"
+              className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
               onMouseEnter={() => setHoverDate(cell.date)}
               onFocus={() => setHoverDate(cell.date)}
               onBlur={() => setHoverDate((cur) => (cur === cell.date ? null : cur))}

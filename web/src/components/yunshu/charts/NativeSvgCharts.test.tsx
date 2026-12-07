@@ -22,7 +22,7 @@ function assertSafeSvgMarkup(html: string) {
 }
 
 describe("Zero-Dependency Native SVG Chart Primitives", () => {
-  test("source has zero echarts/recharts imports and zero hardcoded hex colors", () => {
+  test("source has zero echarts/recharts imports, zero hardcoded hex colors, and zero bare outline-none", () => {
     const src = readFileSync(
       fileURLToPath(new URL("./NativeSvgCharts.tsx", import.meta.url)),
       "utf8",
@@ -30,6 +30,10 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
     expect(src.includes("echarts")).toBe(false);
     expect(src.includes("recharts")).toBe(false);
     expect(/#[\da-f]{3,8}\b/i.test(src)).toBe(false);
+    const bareOutlineLines = src
+      .split(/\r?\n/)
+      .filter((line) => line.includes("outline-none") && !line.includes("focus-visible:"));
+    expect(bareOutlineLines).toEqual([]);
   });
 
   test("NativeAreaLineChart renders smooth & linear paths, axis labels, and empty fallback safely", () => {
