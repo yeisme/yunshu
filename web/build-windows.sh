@@ -12,11 +12,14 @@ set -euo pipefail
 cd "$(dirname "$0")"
 
 export PATH="/opt/homebrew/bin:$HOME/.bun/bin:$PATH"
-: "${LANG:=en_US.UTF-8}"
-export LANG
-export LC_ALL="${LC_ALL:-en_US.UTF-8}"
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+export CGO_ENABLED=0
 
 ARCH="${1:-amd64}"
+out="build/windows-${ARCH}"
+mkdir -p build
+stage=$(mktemp -d "$PWD/build/.windows-tools.XXXXXX")
+trap 'rm -rf "$stage"' EXIT
 
 if ! command -v makensis >/dev/null 2>&1; then
   echo "缺少 makensis，安装 NSIS 安装包需要它：brew install makensis" >&2
@@ -24,8 +27,15 @@ if ! command -v makensis >/dev/null 2>&1; then
 fi
 
 echo "构建 windows/${ARCH}（LANG=${LANG}）"
+GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu build -o "$stage/yunshu-cli.exe" .
+GOOS=windows GOARCH="$ARCH" go -C ../cmd/yunshu-mcp build -o "$stage/yunshu-mcp.exe" .
+# mygo 成功后会替换整个目标目录，再把两个独立命令行工具放到桌面程序旁。
 node_modules/.bin/mygo build -platform "windows/${ARCH}"
+mv "$stage/yunshu-cli.exe" "$stage/yunshu-mcp.exe" "$out/"
 
-echo
-echo "产物："
-ls -la "build/windows-${ARCH}/"
+echo "产物大小（字节）与 SHA-256"
+for artifact in "$out"/*; do
+  [[ -f "$artifact" ]] || continue
+  wc -c "$artifact"
+  shasum -a 256 "$artifact"
+done

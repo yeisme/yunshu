@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"runtime"
 
 	"github.com/egoist/mygo"
 )
@@ -33,22 +35,19 @@ var trayIconPNG = []byte{
 }
 
 func formatTrayMinorYuan(minor int64) string {
+	yuan, fen := minor/100, minor%100
 	sign := ""
 	if minor < 0 {
 		sign = "-"
-		minor = -minor
+		yuan, fen = -yuan, -fen // Split first so MinInt64 also fits.
 	}
-	return fmt.Sprintf("%s¥%d.%02d", sign, minor/100, minor%100)
+	return fmt.Sprintf("%s¥%d.%02d", sign, yuan, fen)
 }
 
-func buildTrayMenu(win *mygo.Window) *mygo.Menu {
-	statusText := "云枢 · 本地个人财务"
-	if today, err := (Ledger{}).Today(); err == nil {
-		if today.Data.Mtd.TotalMinor != nil {
-			statusText = fmt.Sprintf("本月支出 %s · 待确认 %d 笔", formatTrayMinorYuan(*today.Data.Mtd.TotalMinor), today.Data.Pending.Count)
-		} else {
-			statusText = fmt.Sprintf("本月支出 暂无 · 待确认 %d 笔", today.Data.Pending.Count)
-		}
+func trayOptionsForPlatform(goos string, win *mygo.Window) mygo.TrayOptions {
+	modifier := "CmdOrCtrl"
+	if goos == "windows" {
+		modifier = "Alt"
 	}
 
 	dispatchToWindow := func(script string) {
@@ -62,10 +61,21 @@ func buildTrayMenu(win *mygo.Window) *mygo.Menu {
 		}
 	}
 
-	return mygo.NewMenu([]*mygo.MenuItem{
+	// Ledger consumes the pending action on mount, or the event if already open.
+	openLedgerAction := func(pendingKey, event string) {
+		dispatchToWindow(fmt.Sprintf(`
+			sessionStorage.setItem(%q, '1');
+			if (window.location.hash.replace(/^#\/?/, '').split('?')[0] === 'ledger') {
+				window.dispatchEvent(new CustomEvent(%q));
+			} else {
+				window.location.hash = '#/ledger';
+			}`, pendingKey, event))
+	}
+
+	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{
 			ID:       "tray.status",
-			Label:    statusText,
+			Label:    "云枢 · 本地个人财务",
 			Disabled: true,
 		},
 		mygo.Separator(),
@@ -82,24 +92,24 @@ func buildTrayMenu(win *mygo.Window) *mygo.Menu {
 		{
 			ID:          "tray.quick_entry",
 			Label:       "快速记账",
-			Accelerator: "CmdOrCtrl+N",
+			Accelerator: modifier + "+N",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				dispatchToWindow("window.location.hash='#/ledger'; window.dispatchEvent(new CustomEvent('yunshu:open-quick-entry'));")
+				openLedgerAction("yunshu.openCreate", "yunshu:open-quick-entry")
 			},
 		},
 		{
 			ID:          "tray.import_csv",
 			Label:       "导入 CSV",
-			Accelerator: "CmdOrCtrl+I",
+			Accelerator: modifier + "+I",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				dispatchToWindow("window.location.hash='#/ledger'; window.dispatchEvent(new CustomEvent('yunshu:open-import'));")
+				openLedgerAction("yunshu.openImport", "yunshu:open-import")
 			},
 		},
 		{
 			ID:    "tray.today",
 			Label: "查看今日概览",
 			Click: func(_ *mygo.MenuItem, _ *mygo.Window) {
-				dispatchToWindow("window.location.hash='#/today';")
+				dispatchToWindow("window.location.hash='#/overview';")
 			},
 		},
 		{
@@ -124,17 +134,31 @@ func buildTrayMenu(win *mygo.Window) *mygo.Menu {
 			},
 		},
 	})
+	return mygo.TrayOptions{
+		ID:             "yunshu.menubar",
+		Icon:           trayIconPNG,
+		IconIsTemplate: goos == "darwin",
+		ToolTip:        "云枢",
+		Menu:           menu,
+	}
 }
 
 func setupTray(win *mygo.Window) (*mygo.Tray, error) {
-	if len(trayIconPNG) == 0 {
-		return nil, fmt.Errorf("tray icon resource missing")
+	opts := trayOptionsForPlatform(runtime.GOOS, win)
+	if runtime.GOOS == "windows" {
+		// The packaged EXE supplies a color icon for light and dark taskbars.
+		if exe, err := os.Executable(); err == nil {
+			if icon, err := mygo.Shell.FileIcon(exe, 32); err == nil {
+				opts.Icon = icon
+			}
+		}
 	}
-	return mygo.NewTray(mygo.TrayOptions{
-		ID:             "yunshu.menubar",
-		Icon:           trayIconPNG,
-		IconIsTemplate: true,
-		ToolTip:        "云枢",
-		Menu:           buildTrayMenu(win),
-	})
+	if today, err := (Ledger{}).Today(); err == nil {
+		amount := "暂无"
+		if minor := today.Data.Mtd.TotalMinor; minor != nil {
+			amount = formatTrayMinorYuan(*minor)
+		}
+		opts.Menu.ItemByID("tray.status").Label = fmt.Sprintf("本月支出 %s · 待确认 %d 笔", amount, today.Data.Pending.Count)
+	}
+	return mygo.NewTray(opts)
 }

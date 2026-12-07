@@ -5,6 +5,7 @@ import (
 	"log"
 	"log/slog"
 	"os"
+	"runtime"
 	"strings"
 	"time"
 
@@ -117,20 +118,7 @@ func main() {
 	mygo.BindAs("Store", StoreService{})
 
 	mygo.App.WhenReady(func() {
-		win := mygo.NewWindow(mygo.WindowOptions{
-			Title:                "云枢",
-			Width:                1280,
-			Height:               840,
-			MinWidth:             400,
-			MinHeight:            560,
-			TitleBarStyle:        mygo.TitleBarHiddenInset,
-			TrafficLightPosition: &mygo.Point{X: 16, Y: 16},
-			BackgroundColor:      "light-dark(#fcfbfa, #17171a)", // --background in src/style.css
-			// Opens where the user left it last time.
-			StateKey: "main",
-			// The frontend: devUrl during `mygo dev`, frontendDist embedded by `mygo build` otherwise.
-			URL: "/",
-		})
+		win := mygo.NewWindow(windowOptionsForPlatform(runtime.GOOS))
 		if _, err := setupTray(win); err != nil {
 			obs.Default().Logger("tray").Warn("tray_init_failed", slog.String("error", err.Error()))
 		}
@@ -138,6 +126,25 @@ func main() {
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)
 	}
+}
+
+func windowOptionsForPlatform(goos string) mygo.WindowOptions {
+	opts := mygo.WindowOptions{
+		Title:           "云枢",
+		Width:           1360,
+		Height:          860,
+		MinWidth:        400,
+		MinHeight:       560,
+		BackgroundColor: "light-dark(#f6f5f1, #0b0d11)",
+		TitleBarStyle:   mygo.TitleBarDefault,
+		StateKey:        "main",
+		URL:             "/",
+	}
+	if goos == "darwin" {
+		opts.TitleBarStyle = mygo.TitleBarHiddenInset
+		opts.TrafficLightPosition = &mygo.Point{X: 16, Y: 16}
+	}
+	return opts
 }
 
 // shellStore is the desktop.Runtime store for the web shell: the SQLite handle
