@@ -1197,10 +1197,18 @@ func TestCategoryAggregateQueryPlansUseIdxLedgerCategory(t *testing.T) {
 	}
 	check("category snapshot", explain(app.CategorySnapshotSQLForTest, "cat_food", "cat_food"), "SEARCH ledger_entries USING INDEX idx_ledger_category (category_id=?)")
 
-	// Without the v7 index the replaced statement rescans the ledger once per
+	// Without the v7/v22 indexes the replaced statement rescans the ledger once per
 	// category (the O(categories x entries) shape); the rewrite scans it once.
 	if err := s.WithTx(context.Background(), func(tx *sql.Tx) error {
-		_, err := tx.Exec(`DROP INDEX idx_ledger_category`)
+		_, err := tx.Exec(`
+			DROP INDEX IF EXISTS idx_ledger_category;
+			DROP INDEX IF EXISTS idx_ledger_cat_status_date;
+			DROP INDEX IF EXISTS idx_ledger_status_date_amt;
+			DROP INDEX IF EXISTS idx_ledger_status_occurred;
+			DROP INDEX IF EXISTS idx_ledger_occurred_amt;
+			DROP INDEX IF EXISTS idx_ledger_amt_status;
+			DROP INDEX IF EXISTS idx_ledger_dir_status_date;
+			DROP INDEX IF EXISTS idx_ledger_date_status_dir_amt`)
 		return err
 	}); err != nil {
 		t.Fatal(err)

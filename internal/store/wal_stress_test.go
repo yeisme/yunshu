@@ -58,7 +58,7 @@ func stressWAL(t *testing.T, n int) {
 	writer := app.New(cli, app.WithClock(benchClock))
 	importer := store.NewImporter(openPerformanceStore(t, path))
 	previews := walImportPreviews(t, importer, n)
-	if journal, synchronous := walPragmas(t, cli); journal != "wal" || synchronous != 2 {
+	if journal, synchronous := walPragmas(t, cli); journal != "wal" || synchronous != 1 {
 		t.Fatalf("journal=%s synchronous=%d", journal, synchronous)
 	}
 	reads := []func() error{

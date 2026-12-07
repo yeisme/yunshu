@@ -83,41 +83,17 @@ type PlanningSubtaskCreateRequest struct {
 	Title string `json:"title"`
 }
 
-func toAppPlanningSubtask(s store.PlanningSubtask) PlanningSubtask {
-	return PlanningSubtask{
-		SubtaskID: s.SubtaskID,
-		TaskID:    s.TaskID,
-		Title:     s.Title,
-		Done:      s.Done,
-		Status:    s.Status,
-		SortOrder: s.SortOrder,
-		CreatedAt: s.CreatedAt,
-		UpdatedAt: s.UpdatedAt,
-	}
-}
-
 func toAppPlanningTask(t store.PlanningTask) PlanningTask {
 	subs := make([]PlanningSubtask, len(t.Subtasks))
 	for i, s := range t.Subtasks {
-		subs[i] = toAppPlanningSubtask(s)
+		subs[i] = PlanningSubtask(s)
 	}
 	return PlanningTask{
-		TaskID:            t.TaskID,
-		SubjectKind:       t.SubjectKind,
-		SubjectID:         t.SubjectID,
-		Title:             t.Title,
-		Notes:             t.Notes,
-		DueDate:           t.DueDate,
-		Priority:          t.Priority,
-		Starred:           t.Starred,
-		Done:              t.Done,
-		CompletedAt:       t.CompletedAt,
-		TargetAmountMinor: t.TargetAmountMinor,
-		Status:            t.Status,
-		SortOrder:         t.SortOrder,
-		CreatedAt:         t.CreatedAt,
-		UpdatedAt:         t.UpdatedAt,
-		Subtasks:          subs,
+		TaskID: t.TaskID, SubjectKind: t.SubjectKind, SubjectID: t.SubjectID,
+		Title: t.Title, Notes: t.Notes, DueDate: t.DueDate, Priority: t.Priority,
+		Starred: t.Starred, Done: t.Done, CompletedAt: t.CompletedAt,
+		TargetAmountMinor: t.TargetAmountMinor, Status: t.Status, SortOrder: t.SortOrder,
+		CreatedAt: t.CreatedAt, UpdatedAt: t.UpdatedAt, Subtasks: subs,
 	}
 }
 
@@ -150,28 +126,34 @@ func validateTaskDueDate(raw *string) (*string, error) {
 	return &valid, nil
 }
 
+func requireTaskAndSubtaskID(taskID, subtaskID string) (string, string, error) {
+	t, s := strings.TrimSpace(taskID), strings.TrimSpace(subtaskID)
+	if t == "" || s == "" {
+		return "", "", NewError(CodeInvalidArgument, false, "task_id 和 subtask_id 必填").WithDetail("field", "subtask_id")
+	}
+	return t, s, nil
+}
+
 // GetTask returns a single planning task and its subtasks.
 func (a *App) GetTask(ctx context.Context, taskID string, includeArchived bool) (PlanningTask, error) {
 	if err := a.requireStore(); err != nil {
 		return PlanningTask{}, err
 	}
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		return PlanningTask{}, NewError(CodeInvalidArgument, false, "task_id 必填").WithDetail("field", "task_id")
+	id, err := requireEntityID("task_id", taskID)
+	if err != nil {
+		return PlanningTask{}, err
 	}
 	var task store.PlanningTask
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		task, err = store.GetPlanningTaskTx(ctx, tx, taskID, includeArchived)
-		if err != nil {
+		if task, err = store.GetPlanningTaskTx(ctx, tx, id, includeArchived); err != nil {
 			return err
 		}
 		if !includeArchived && task.Status != "active" {
 			return store.ErrPlanningTaskNotFound
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return PlanningTask{}, MapError(err)
 	}
 	return toAppPlanningTask(task), nil
@@ -187,16 +169,13 @@ func (a *App) ListTasks(ctx context.Context, q ListPlanningTasksQuery) ([]Planni
 		return []PlanningTask{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的 subject_kind: %q", q.SubjectKind)).WithDetail("field", "subject_kind")
 	}
 	var items []store.PlanningTask
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		items, err = store.ListPlanningTasksTx(ctx, tx, store.ListPlanningTasksQuery{
-			SubjectKind:     kind,
-			SubjectID:       strings.TrimSpace(q.SubjectID),
-			IncludeArchived: q.IncludeArchived,
+			SubjectKind: kind, SubjectID: strings.TrimSpace(q.SubjectID), IncludeArchived: q.IncludeArchived,
 		})
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return []PlanningTask{}, MapError(err)
 	}
 	out := make([]PlanningTask, len(items))
@@ -236,24 +215,18 @@ func (a *App) CreateTask(ctx context.Context, req PlanningTaskCreateRequest) (Pl
 
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
 	var saved PlanningTask
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		created, err := store.CreatePlanningTaskTx(ctx, tx, store.PlanningTaskCreateRequest{
-			SubjectKind:       kind,
-			SubjectID:         strings.TrimSpace(req.SubjectID),
-			Title:             title,
-			Notes:             strings.TrimSpace(req.Notes),
-			DueDate:           dueDate,
-			Priority:          priority,
-			Starred:           req.Starred,
-			TargetAmountMinor: req.TargetAmountMinor,
+			SubjectKind: kind, SubjectID: strings.TrimSpace(req.SubjectID), Title: title,
+			Notes: strings.TrimSpace(req.Notes), DueDate: dueDate, Priority: priority,
+			Starred: req.Starred, TargetAmountMinor: req.TargetAmountMinor,
 		}, nowStr)
 		if err != nil {
 			return err
 		}
 		saved = toAppPlanningTask(created)
 		return a.recordPlanningChange(ctx, tx, "planning_task.create", "planning_task", saved.TaskID, "", saved, nowStr)
-	})
-	if err != nil {
+	}); err != nil {
 		return PlanningTask{}, MapError(err)
 	}
 	return saved, nil
@@ -264,11 +237,13 @@ func (a *App) UpdateTask(ctx context.Context, taskID string, req PlanningTaskUpd
 	if err := a.requireStore(); err != nil {
 		return PlanningTask{}, err
 	}
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		return PlanningTask{}, NewError(CodeInvalidArgument, false, "task_id 必填").WithDetail("field", "task_id")
+	id, err := requireEntityID("task_id", taskID)
+	if err != nil {
+		return PlanningTask{}, err
 	}
-	var storeReq store.PlanningTaskUpdateRequest
+	storeReq := store.PlanningTaskUpdateRequest{
+		ClearDueDate: req.ClearDueDate, Starred: req.Starred, Done: req.Done, ClearTarget: req.ClearTarget,
+	}
 	if req.SubjectKind != nil {
 		kind := strings.ToLower(strings.TrimSpace(*req.SubjectKind))
 		if !store.ValidPlanningSubjectKind(kind) {
@@ -291,7 +266,6 @@ func (a *App) UpdateTask(ctx context.Context, taskID string, req PlanningTaskUpd
 		notes := strings.TrimSpace(*req.Notes)
 		storeReq.Notes = &notes
 	}
-	storeReq.ClearDueDate = req.ClearDueDate
 	if !req.ClearDueDate && req.DueDate != nil {
 		dueDate, err := validateTaskDueDate(req.DueDate)
 		if err != nil {
@@ -310,26 +284,22 @@ func (a *App) UpdateTask(ctx context.Context, taskID string, req PlanningTaskUpd
 		}
 		storeReq.Priority = &p
 	}
-	storeReq.Starred = req.Starred
-	storeReq.Done = req.Done
-	storeReq.ClearTarget = req.ClearTarget
 	if !req.ClearTarget && req.TargetAmountMinor != nil {
 		if *req.TargetAmountMinor < 0 {
 			return PlanningTask{}, NewError(CodeInvalidArgument, false, "目标金额不能为负数").WithDetail("field", "target_amount_minor")
 		}
-		v := *req.TargetAmountMinor
-		storeReq.TargetAmountMinor = &v
+		storeReq.TargetAmountMinor = cloneInt64Ptr(req.TargetAmountMinor)
 	}
 
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
 	var saved PlanningTask
-	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		beforeRaw, err := store.GetPlanningTaskTx(ctx, tx, taskID, false)
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		beforeRaw, err := store.GetPlanningTaskTx(ctx, tx, id, false)
 		if err != nil {
 			return err
 		}
 		before := toAppPlanningTask(beforeRaw)
-		afterRaw, err := store.UpdatePlanningTaskTx(ctx, tx, taskID, storeReq, nowStr)
+		afterRaw, err := store.UpdatePlanningTaskTx(ctx, tx, id, storeReq, nowStr)
 		if err != nil {
 			return err
 		}
@@ -339,8 +309,7 @@ func (a *App) UpdateTask(ctx context.Context, taskID string, req PlanningTaskUpd
 			action = "planning_task.relink"
 		}
 		return a.recordPlanningChange(ctx, tx, action, "planning_task", saved.TaskID, HashSnapshot(before), saved, nowStr)
-	})
-	if err != nil {
+	}); err != nil {
 		return PlanningTask{}, MapError(err)
 	}
 	return saved, nil
@@ -351,28 +320,23 @@ func (a *App) ArchiveTask(ctx context.Context, taskID string) error {
 	if err := a.requireStore(); err != nil {
 		return err
 	}
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		return NewError(CodeInvalidArgument, false, "task_id 必填").WithDetail("field", "task_id")
+	id, err := requireEntityID("task_id", taskID)
+	if err != nil {
+		return err
 	}
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
-	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		beforeRaw, err := store.GetPlanningTaskTx(ctx, tx, taskID, true)
-		if err != nil {
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		beforeRaw, err := store.GetPlanningTaskTx(ctx, tx, id, true)
+		if err != nil || beforeRaw.Status == "archived" {
 			return err
 		}
-		if beforeRaw.Status == "archived" {
-			return nil
-		}
-		before := toAppPlanningTask(beforeRaw)
-		afterRaw, err := store.ArchivePlanningTaskTx(ctx, tx, taskID, nowStr)
+		afterRaw, err := store.ArchivePlanningTaskTx(ctx, tx, id, nowStr)
 		if err != nil {
 			return err
 		}
 		after := toAppPlanningTask(afterRaw)
-		return a.recordPlanningChange(ctx, tx, "planning_task.archive", "planning_task", after.TaskID, HashSnapshot(before), after, nowStr)
-	})
-	if err != nil {
+		return a.recordPlanningChange(ctx, tx, "planning_task.archive", "planning_task", after.TaskID, HashSnapshot(toAppPlanningTask(beforeRaw)), after, nowStr)
+	}); err != nil {
 		return MapError(err)
 	}
 	return nil
@@ -389,7 +353,7 @@ func (a *App) ClearCompletedTasks(ctx context.Context, subjectKind, subjectID st
 	}
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
 	var count int
-	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		archived, err := store.ClearCompletedPlanningTasksTx(ctx, tx, kind, strings.TrimSpace(subjectID), nowStr)
 		if err != nil {
 			return err
@@ -404,8 +368,7 @@ func (a *App) ClearCompletedTasks(ctx context.Context, subjectKind, subjectID st
 		}
 		count = len(archived)
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return 0, MapError(err)
 	}
 	return count, nil
@@ -416,9 +379,9 @@ func (a *App) AddSubtask(ctx context.Context, taskID string, req PlanningSubtask
 	if err := a.requireStore(); err != nil {
 		return PlanningSubtask{}, err
 	}
-	taskID = strings.TrimSpace(taskID)
-	if taskID == "" {
-		return PlanningSubtask{}, NewError(CodeInvalidArgument, false, "task_id 必填").WithDetail("field", "task_id")
+	id, err := requireEntityID("task_id", taskID)
+	if err != nil {
+		return PlanningSubtask{}, err
 	}
 	title, err := validateTaskTitle(req.Title)
 	if err != nil {
@@ -426,15 +389,14 @@ func (a *App) AddSubtask(ctx context.Context, taskID string, req PlanningSubtask
 	}
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
 	var saved PlanningSubtask
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		created, err := store.AddPlanningSubtaskTx(ctx, tx, taskID, store.PlanningSubtaskCreateRequest{Title: title}, nowStr)
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		created, err := store.AddPlanningSubtaskTx(ctx, tx, id, store.PlanningSubtaskCreateRequest{Title: title}, nowStr)
 		if err != nil {
 			return err
 		}
-		saved = toAppPlanningSubtask(created)
+		saved = PlanningSubtask(created)
 		return a.recordPlanningChange(ctx, tx, "planning_subtask.create", "planning_subtask", saved.SubtaskID, "", saved, nowStr)
-	})
-	if err != nil {
+	}); err != nil {
 		return PlanningSubtask{}, MapError(err)
 	}
 	return saved, nil
@@ -445,24 +407,22 @@ func (a *App) ToggleSubtask(ctx context.Context, taskID, subtaskID string) (Plan
 	if err := a.requireStore(); err != nil {
 		return PlanningSubtask{}, err
 	}
-	taskID = strings.TrimSpace(taskID)
-	subtaskID = strings.TrimSpace(subtaskID)
-	if taskID == "" || subtaskID == "" {
-		return PlanningSubtask{}, NewError(CodeInvalidArgument, false, "task_id 和 subtask_id 必填").WithDetail("field", "subtask_id")
+	tid, sid, err := requireTaskAndSubtaskID(taskID, subtaskID)
+	if err != nil {
+		return PlanningSubtask{}, err
 	}
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
 	var saved PlanningSubtask
-	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		afterRaw, err := store.TogglePlanningSubtaskTx(ctx, tx, taskID, subtaskID, nowStr)
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		afterRaw, err := store.TogglePlanningSubtaskTx(ctx, tx, tid, sid, nowStr)
 		if err != nil {
 			return err
 		}
-		saved = toAppPlanningSubtask(afterRaw)
+		saved = PlanningSubtask(afterRaw)
 		before := saved
 		before.Done = !saved.Done
 		return a.recordPlanningChange(ctx, tx, "planning_subtask.toggle", "planning_subtask", saved.SubtaskID, HashSnapshot(before), saved, nowStr)
-	})
-	if err != nil {
+	}); err != nil {
 		return PlanningSubtask{}, MapError(err)
 	}
 	return saved, nil
@@ -473,29 +433,27 @@ func (a *App) ArchiveSubtask(ctx context.Context, taskID, subtaskID string) erro
 	if err := a.requireStore(); err != nil {
 		return err
 	}
-	taskID = strings.TrimSpace(taskID)
-	subtaskID = strings.TrimSpace(subtaskID)
-	if taskID == "" || subtaskID == "" {
-		return NewError(CodeInvalidArgument, false, "task_id 和 subtask_id 必填").WithDetail("field", "subtask_id")
+	tid, sid, err := requireTaskAndSubtaskID(taskID, subtaskID)
+	if err != nil {
+		return err
 	}
 	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339)
-	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		var curStatus string
-		if err := tx.QueryRowContext(ctx, `SELECT status FROM planning_subtasks WHERE subtask_id = ? AND task_id = ?`, subtaskID, taskID).Scan(&curStatus); err == nil && curStatus == "archived" {
+		if err := tx.QueryRowContext(ctx, `SELECT status FROM planning_subtasks WHERE subtask_id = ? AND task_id = ?`, sid, tid).Scan(&curStatus); err == nil && curStatus == "archived" {
 			return nil
 		} else if err != nil && err != sql.ErrNoRows {
 			return err
 		}
-		afterRaw, err := store.ArchivePlanningSubtaskTx(ctx, tx, taskID, subtaskID, nowStr)
+		afterRaw, err := store.ArchivePlanningSubtaskTx(ctx, tx, tid, sid, nowStr)
 		if err != nil {
 			return err
 		}
-		after := toAppPlanningSubtask(afterRaw)
+		after := PlanningSubtask(afterRaw)
 		before := after
 		before.Status = "active"
 		return a.recordPlanningChange(ctx, tx, "planning_subtask.archive", "planning_subtask", after.SubtaskID, HashSnapshot(before), after, nowStr)
-	})
-	if err != nil {
+	}); err != nil {
 		return MapError(err)
 	}
 	return nil
@@ -506,7 +464,6 @@ func (a *App) recordPlanningChange(ctx context.Context, tx *sql.Tx, action, enti
 	if err != nil {
 		return err
 	}
-	key := defaultIdempotencyKey(action, "")
 	op, rev := "create", 1
 	if beforeHash != "" {
 		op = "update"
@@ -519,21 +476,11 @@ func (a *App) recordPlanningChange(ctx context.Context, tx *sql.Tx, action, enti
 		}
 		rev = prevRev + 1
 	}
-	audit, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-		Action:         action,
-		ActorID:        actor.ID,
-		ActorType:      actor.Type,
-		Entrypoint:     actor.Entrypoint,
-		ResourceRefs:   []string{entityType + ":" + entityID},
-		PermissionUsed: "C",
-		IdempotencyKey: key,
-		BeforeHash:     beforeHash,
-		AfterHash:      HashSnapshot(after),
-		OccurredAt:     nowStr,
+	w := preparedWrite{key: defaultIdempotencyKey(action, ""), actor: actor, nowStr: nowStr}
+	_, err = a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+		Action: action, Permission: "C", EntityType: entityType, EntityID: entityID,
+		Op: op, Revision: rev, ResourceRefs: []string{entityType + ":" + entityID},
+		BeforeHash: beforeHash, AfterHash: HashSnapshot(after), ChangePayload: after,
 	})
-	if err != nil {
-		return err
-	}
-	_, _, err = appendChangelog(ctx, tx, entityType, entityID, op, rev, after, audit.AuditID, key, actor, nowStr)
 	return err
 }

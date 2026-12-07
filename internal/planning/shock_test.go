@@ -4,8 +4,6 @@ import (
 	"encoding/json"
 	"errors"
 	"math"
-	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -17,13 +15,9 @@ import (
 
 func loadDemoPlanningService(t *testing.T) *Service {
 	t.Helper()
-	raw, err := os.ReadFile(filepath.Join("..", "..", "web", "mock", "plan.json"))
-	if err != nil {
-		t.Fatalf("read demo plan.json: %v", err)
-	}
-	svc := NewDemo(raw)
+	svc := DefaultDemo()
 	if svc.err != nil {
-		t.Fatalf("NewDemo: %v", svc.err)
+		t.Fatalf("DefaultDemo: %v", svc.err)
 	}
 	return svc
 }

@@ -30,19 +30,46 @@ func TestPerformancePragmas(t *testing.T) {
 	for _, path := range []string{filepath.Join(t.TempDir(), "perf.db"), ":memory:"} {
 		s := openPerformanceStore(t, path)
 		err := s.WithReadTx(t.Context(), func(tx *sql.Tx) error {
-			var tempStore, cacheSize int
+			var tempStore, cacheSize, busyTimeout int
 			if err := tx.QueryRow(`PRAGMA temp_store`).Scan(&tempStore); err != nil {
 				return err
 			}
 			if tempStore != 2 {
 				t.Errorf("%s temp_store = %d, want 2", path, tempStore)
 			}
+			if err := tx.QueryRow(`PRAGMA cache_size`).Scan(&cacheSize); err != nil {
+				return err
+			}
+			if cacheSize != -65536 {
+				t.Errorf("%s cache_size = %d, want -65536", path, cacheSize)
+			}
+			if err := tx.QueryRow(`PRAGMA busy_timeout`).Scan(&busyTimeout); err != nil {
+				return err
+			}
+			if busyTimeout != 5000 {
+				t.Errorf("%s busy_timeout = %d, want 5000", path, busyTimeout)
+			}
 			if path != ":memory:" {
-				if err := tx.QueryRow(`PRAGMA cache_size`).Scan(&cacheSize); err != nil {
+				var journal string
+				var synchronous int
+				var mmapSize int64
+				if err := tx.QueryRow(`PRAGMA journal_mode`).Scan(&journal); err != nil {
 					return err
 				}
-				if cacheSize != -16384 {
-					t.Errorf("%s cache_size = %d, want -16384", path, cacheSize)
+				if !strings.EqualFold(journal, "wal") {
+					t.Errorf("%s journal_mode = %q, want wal", path, journal)
+				}
+				if err := tx.QueryRow(`PRAGMA synchronous`).Scan(&synchronous); err != nil {
+					return err
+				}
+				if synchronous != 1 {
+					t.Errorf("%s synchronous = %d, want 1 (NORMAL)", path, synchronous)
+				}
+				if err := tx.QueryRow(`PRAGMA mmap_size`).Scan(&mmapSize); err != nil {
+					return err
+				}
+				if mmapSize < 0 {
+					t.Errorf("%s mmap_size = %d, want >= 0", path, mmapSize)
 				}
 			}
 			return nil
@@ -60,6 +87,13 @@ func TestPerformanceIndexesOnOpenAndReopen(t *testing.T) {
 		"idx_ledger_status_cur_date":        "status,currency,business_date",
 		"idx_planning_tasks_due_prio":       "status,due_date,priority",
 		"idx_category_budgets_active_month": "enabled,month,scope",
+		"idx_ledger_status_date_amt":        "status,business_date,occurred_at_epoch_ms,amount_minor",
+		"idx_ledger_status_occurred":        "status,occurred_at_epoch_ms,entry_id,amount_minor",
+		"idx_ledger_occurred_amt":           "occurred_at_epoch_ms,entry_id,amount_minor",
+		"idx_ledger_amt_status":             "amount_minor,status,business_date",
+		"idx_ledger_cat_status_date":        "category_id,status,business_date",
+		"idx_ledger_dir_status_date":        "direction,status,business_date",
+		"idx_ledger_date_status_dir_amt":    "business_date,status,direction,category_id,amount_minor,currency",
 	}
 	for pass := range 2 {
 		s := openPerformanceStore(t, path)
@@ -139,17 +173,27 @@ func TestPlanningListAndDateRangePlans(t *testing.T) {
 	}
 	seedPlanningList(t, s)
 	err = s.WithReadTx(t.Context(), func(tx *sql.Tx) error {
-		for _, tc := range []struct{ query, index string }{
-			{`SELECT amount_minor FROM ledger_entries WHERE status = 'confirmed' AND direction = 'expense' AND business_date BETWEEN ? AND ?`, "idx_ledger_status_dir_date"},
-			{`SELECT task_id FROM planning_tasks WHERE status = 'active' AND due_date BETWEEN ? AND ? ORDER BY due_date, priority`, "idx_planning_tasks_due_prio"},
+		for _, tc := range []struct {
+			query   string
+			indexes []string
+		}{
+			{`SELECT amount_minor FROM ledger_entries WHERE status = 'confirmed' AND direction = 'expense' AND business_date BETWEEN ? AND ?`, []string{"idx_ledger_status_dir_date", "idx_ledger_dir_status_date"}},
+			{`SELECT task_id FROM planning_tasks WHERE status = 'active' AND due_date BETWEEN ? AND ? ORDER BY due_date, priority`, []string{"idx_planning_tasks_due_prio"}},
 		} {
 			var id, parent, unused int
 			var detail string
 			if err := tx.QueryRow("EXPLAIN QUERY PLAN "+tc.query, "2026-11-10", "2026-11-16").Scan(&id, &parent, &unused, &detail); err != nil {
 				return err
 			}
-			if !strings.HasPrefix(detail, "SEARCH ") || !strings.Contains(detail, "INDEX "+tc.index+" (") {
-				t.Errorf("plan = %s, want indexed search with %s", detail, tc.index)
+			matched := false
+			for _, idx := range tc.indexes {
+				if strings.Contains(detail, "INDEX "+idx+" (") {
+					matched = true
+					break
+				}
+			}
+			if !strings.HasPrefix(detail, "SEARCH ") || !matched {
+				t.Errorf("plan = %s, want indexed search with one of %v", detail, tc.indexes)
 			}
 			t.Log(detail)
 		}

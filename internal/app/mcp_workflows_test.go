@@ -158,70 +158,12 @@ func TestMCPV13NewCLevelWorkflowsAndConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	claim, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{
-		IdempotencyKey: "v13-app-claim",
-		Title:          "报销单",
-		Currency:       "CNY",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimAdd, err := a.AddReimbursementItem(ctx, claim.ClaimID, app.ReimbursementItemAddRequest{
-		IdempotencyKey:   "v13-app-claim-add",
-		ExpectedRevision: claim.Revision,
-		EntryID:          expRec.EntryID,
-		ClaimedMinor:     12000,
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claimSub, err := a.TransitionReimbursementClaim(ctx, claim.ClaimID, app.ReimbursementTransitionRequest{
-		IdempotencyKey:   "v13-app-claim-sub",
-		ExpectedRevision: claimAdd.Revision,
-		TargetStatus:     "submitted",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	// Stage v06 drafts (reimbursement_settlement + fx_snapshot).
-	sdID := "sd_v13_app_1"
+	// Stage v06 draft (fx_snapshot).
 	fxdID := "fxd_v13_app_1"
 	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
 		if err := app.EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
 			return err
 		}
-		aud, err := (&app.SQLAuditWriter{}).Append(ctx, tx, app.AuditRecord{
-			TraceID:        sdID,
-			ActorID:        "mcp-agent",
-			ActorType:      "agent",
-			Entrypoint:     "mcp",
-			Action:         "reimbursement.draft_settlement",
-			PermissionUsed: "D",
-			ResourceRefs:   []string{sdID, claim.ClaimID},
-			IdempotencyKey: "v13-sd-audit",
-			AfterHash:      "sha256:sd",
-			OccurredAt:     nowStr,
-		})
-		if err != nil {
-			return err
-		}
-		sdPayload, _ := json.Marshal(map[string]any{
-			"claim_id":          claim.ClaimID,
-			"entry_id":          incRec.EntryID,
-			"settled_minor":     12000,
-			"settled_on":        "2026-11-24",
-			"expected_revision": claimSub.Revision,
-			"reason":            "报销回款",
-		})
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO v06_workflow_drafts(draft_id, kind, target_id, base_revision, state, idempotency_key, input_hash, payload_json, result_json, audit_id, created_at, updated_at)
-			VALUES (?, 'reimbursement_settlement', ?, ?, 'pending', 'v13-sd-1', 'h1', ?, '{}', ?, ?, ?)`,
-			sdID, claim.ClaimID, claimSub.Revision, string(sdPayload), aud.AuditID, nowStr, nowStr,
-		); err != nil {
-			return err
-		}
-
 		audFX, err := (&app.SQLAuditWriter{}).Append(ctx, tx, app.AuditRecord{
 			TraceID:        fxdID,
 			ActorID:        "mcp-agent",
@@ -257,9 +199,9 @@ func TestMCPV13NewCLevelWorkflowsAndConflicts(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. ConfirmReimbursementSettlement: missing token, wrong action, revision conflict, happy path, replay rejection.
-	if _, err := a.ConfirmReimbursementSettlement(ctx, app.ConfirmReimbursementSettlementRequest{
-		SettlementDraftID: sdID, ExpectedRevision: claimSub.Revision,
+	// 1. ConfirmFXSnapshot: missing token, revision conflict, happy path, replay rejection.
+	if _, err := a.ConfirmFXSnapshot(ctx, app.ConfirmFXSnapshotRequest{
+		FXDraftID: fxdID, ExpectedRevision: 1,
 	}); app.ErrorCode(err) != app.CodeConfirmationRequired {
 		t.Fatalf("expected CodeConfirmationRequired, got %v", err)
 	}
@@ -270,36 +212,11 @@ func TestMCPV13NewCLevelWorkflowsAndConflicts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := a.ConfirmReimbursementSettlement(ctx, app.ConfirmReimbursementSettlementRequest{
-		SettlementDraftID: sdID, ConfirmationToken: fxTok.Token, ExpectedRevision: claimSub.Revision,
-	}); app.ErrorCode(err) != app.CodeAuthInvalidToken {
-		t.Fatalf("wrong action token must return CodeAuthInvalidToken, got %v", err)
-	}
-	sdTok, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
-		Action: app.ActionConfirmReimbursementSettlement, TargetID: sdID, ExpectedRevision: claimSub.Revision,
-		ActorType: "user", ActorID: "owner", Entrypoint: "cli",
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := a.ConfirmReimbursementSettlement(ctx, app.ConfirmReimbursementSettlementRequest{
-		SettlementDraftID: sdID, ConfirmationToken: sdTok.Token, ExpectedRevision: claimSub.Revision + 1,
+	if _, err := a.ConfirmFXSnapshot(ctx, app.ConfirmFXSnapshotRequest{
+		FXDraftID: fxdID, ConfirmationToken: fxTok.Token, ExpectedRevision: 2,
 	}); app.ErrorCode(err) != app.CodeRevisionConflict {
 		t.Fatalf("revision mismatch must return CodeRevisionConflict, got %v", err)
 	}
-	sdRes, err := a.ConfirmReimbursementSettlement(ctx, app.ConfirmReimbursementSettlementRequest{
-		SettlementDraftID: sdID, ConfirmationToken: sdTok.Token, ExpectedRevision: claimSub.Revision,
-	})
-	if err != nil || sdRes.Status != "settled" || sdRes.Revision != claimSub.Revision+1 {
-		t.Fatalf("ConfirmReimbursementSettlement failed: res=%+v err=%v", sdRes, err)
-	}
-	if _, err := a.ConfirmReimbursementSettlement(ctx, app.ConfirmReimbursementSettlementRequest{
-		SettlementDraftID: sdID, ConfirmationToken: sdTok.Token, ExpectedRevision: claimSub.Revision,
-	}); app.ErrorCode(err) != app.CodeAuthInvalidToken {
-		t.Fatalf("reused token must fail with CodeAuthInvalidToken, got %v", err)
-	}
-
-	// 2. ConfirmFXSnapshot: happy path + replay rejection.
 	fxRes, err := a.ConfirmFXSnapshot(ctx, app.ConfirmFXSnapshotRequest{
 		FXDraftID: fxdID, ConfirmationToken: fxTok.Token, ExpectedRevision: 1,
 	})

@@ -20,17 +20,16 @@ import (
 
 const (
 	// Canonical C-level confirmation actions matching spec/agent-api.md §3.
-	ActionConfirmLedger                  = "yunshu.ledger.confirm"
-	ActionReverseLedger                  = "yunshu.ledger.reverse"
-	ActionConfirmSubscriptionChange      = "yunshu.subscriptions.confirm_change"
-	ActionConfirmAnomalyTriage           = "yunshu.anomalies.confirm_triage"
-	ActionConfirmReimbursementSettlement = "yunshu.reimbursement.confirm_settlement"
-	ActionConfirmFXSnapshot              = "yunshu.fx.confirm_snapshot"
-	ActionConfirmAmortizationApply       = "yunshu.amortization.confirm_apply"
-	ActionConfirmInvestmentReconcile     = "yunshu.investments.confirm_reconcile"
-	ActionConfirmationTokenIssued        = "confirmation.token_issued"
-	ActionConfirmationRejected           = "confirmation.rejected"
-	CodeConflict                         = "YUNSHU_CONFLICT"
+	ActionConfirmLedger              = "yunshu.ledger.confirm"
+	ActionReverseLedger              = "yunshu.ledger.reverse"
+	ActionConfirmSubscriptionChange  = "yunshu.subscriptions.confirm_change"
+	ActionConfirmAnomalyTriage       = "yunshu.anomalies.confirm_triage"
+	ActionConfirmFXSnapshot          = "yunshu.fx.confirm_snapshot"
+	ActionConfirmAmortizationApply   = "yunshu.amortization.confirm_apply"
+	ActionConfirmInvestmentReconcile = "yunshu.investments.confirm_reconcile"
+	ActionConfirmationTokenIssued    = "confirmation.token_issued"
+	ActionConfirmationRejected       = "confirmation.rejected"
+	CodeConflict                     = "YUNSHU_CONFLICT"
 
 	// Default TTL for one-time human confirmation tokens.
 	DefaultConfirmationTokenTTL = 10 * time.Minute
@@ -115,9 +114,6 @@ func BuildConfirmationEntryInfo(action, targetID string, expectedRevision int) C
 	case ActionConfirmAnomalyTriage:
 		uiURI = "ui://anomalies/triage/" + placeholder
 		cliCmd = fmt.Sprintf("yunshu anomaly confirm %s --confirm <token>", placeholder)
-	case ActionConfirmReimbursementSettlement:
-		uiURI = "ui://reimbursements/settlement-drafts/" + placeholder
-		cliCmd = fmt.Sprintf("yunshu settlement confirm %s --confirm <token>", placeholder)
 	case ActionConfirmFXSnapshot:
 		uiURI = "ui://fx/drafts/" + placeholder
 		cliCmd = fmt.Sprintf("yunshu fx confirm %s --confirm <token>", placeholder)
@@ -160,7 +156,6 @@ func validConfirmAction(action string) bool {
 		ActionReverseLedger,
 		ActionConfirmSubscriptionChange,
 		ActionConfirmAnomalyTriage,
-		ActionConfirmReimbursementSettlement,
 		ActionConfirmFXSnapshot,
 		ActionConfirmAmortizationApply,
 		ActionConfirmInvestmentReconcile:
@@ -284,40 +279,6 @@ func computeConfirmTargetSummaryTx(ctx context.Context, tx *sql.Tx, action, targ
 			Anomaly     model.EventCase `json:"anomaly"`
 		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, Anomaly: anom})
 		return anom.Revision, sum, nil
-
-	case ActionConfirmReimbursementSettlement:
-		if err := EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
-			return 0, "", err
-		}
-		draft, err := loadV06WorkflowDraftTx(ctx, tx, targetID, v06DraftKindSettlement)
-		if err != nil {
-			return 0, "", err
-		}
-		if draft.State != "pending" {
-			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("报销结清草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("settlement_draft_id", targetID)
-		}
-		var payload v06SettlementDraftPayload
-		if err := json.Unmarshal([]byte(draft.PayloadJSON), &payload); err != nil {
-			return 0, "", err
-		}
-		claimID := strings.TrimSpace(payload.ClaimID)
-		if claimID == "" {
-			claimID = draft.TargetID
-		}
-		claim, err := loadReimbursementClaimSnapshot(ctx, tx, claimID)
-		if err != nil {
-			return 0, "", err
-		}
-		if claim.Revision != draft.BaseRevision {
-			return claim.Revision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("报销单 %s 在预览后已变更（草稿基于 revision=%d，当前 revision=%d），请重新预览", claimID, draft.BaseRevision, claim.Revision)).WithDetail("claim_id", claimID)
-		}
-		sum := HashSnapshot(struct {
-			DraftID     string                     `json:"draft_id"`
-			TargetID    string                     `json:"target_id"`
-			PayloadJSON string                     `json:"payload_json"`
-			Claim       ReimbursementClaimSnapshot `json:"claim"`
-		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, Claim: claim})
-		return claim.Revision, sum, nil
 
 	case ActionConfirmFXSnapshot:
 		if err := EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
@@ -719,11 +680,7 @@ func (a *App) ListPendingConfirmations(ctx context.Context) ([]PendingConfirmati
 				}
 			}
 			items = append(items, item)
-			action := item.Action
-			if action == "yunshu.settlement.confirm" {
-				action = ActionConfirmReimbursementSettlement
-			}
-			issued[[2]string{action, item.TargetID}] = true
+			issued[[2]string{item.Action, item.TargetID}] = true
 		}
 		if err := rows.Err(); err != nil {
 			return err
@@ -761,7 +718,6 @@ var inboxDraftActions = map[string]string{
 	"anomaly_triage":       ActionConfirmAnomalyTriage,
 	"amortization_apply":   ActionConfirmAmortizationApply,
 	"investment_reconcile": ActionConfirmInvestmentReconcile,
-	v06DraftKindSettlement: ActionConfirmReimbursementSettlement,
 	v06DraftKindFX:         ActionConfirmFXSnapshot,
 }
 
@@ -906,12 +862,7 @@ func (a *App) rejectInboxDraftTx(ctx context.Context, tx *sql.Tx, tokenID string
 	if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET state='rejected',updated_at=? WHERE draft_id=? AND state='pending'`, rec.OccurredAt, id); err != nil {
 		return err
 	}
-	alternateAction := d.Action
-	// The legacy CLI used a different action for settlement drafts.
-	if d.Action == ActionConfirmReimbursementSettlement {
-		alternateAction = "yunshu.settlement.confirm"
-	}
 	_, err = tx.ExecContext(ctx, `UPDATE app_confirmation_tokens SET consumed_at=?, consumed_audit_id=?
-   WHERE target_id=? AND action IN (?, ?) AND consumed_at IS NULL`, rec.OccurredAt, audit.AuditID, id, d.Action, alternateAction)
+   WHERE target_id=? AND action=? AND consumed_at IS NULL`, rec.OccurredAt, audit.AuditID, id, d.Action)
 	return err
 }

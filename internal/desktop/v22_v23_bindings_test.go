@@ -35,17 +35,11 @@ func TestV22V23Bindings(t *testing.T) {
 	if _, err = s.UpsertTag(app.TagUpsertRequest{IdempotencyKey: "tag", Name: "示例"}); err != nil {
 		t.Fatal(err)
 	}
-	if p, err := s.ParseText(app.NLPParseRequest{Text: "午餐 20元"}); err != nil || p.AmountMinor == nil || *p.AmountMinor != 2000 {
-		t.Fatal(p, err)
-	}
 	rt.setDataset(DatasetDemo)
 	if tags, err := s.ListTags(false); err != nil || len(tags) != 0 {
 		t.Fatal(tags, err)
 	}
 	if _, err := s.RefreshQuotes(nil); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatal(err)
-	}
-	if _, err := s.SaveAIConfig(app.AIConfigSaveRequest{}); app.ErrorCode(err) != app.CodePermissionDenied {
 		t.Fatal(err)
 	}
 }

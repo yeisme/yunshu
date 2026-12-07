@@ -1,17 +1,12 @@
 package main
 
 import (
-	_ "embed"
-
 	"yunshu/internal/app"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
 )
 
-//go:embed mock/plan.json
-var planJSON []byte
-
-var planningService = planning.NewDemo(planJSON)
+var planningService = planning.DefaultDemo()
 
 type Planner struct{}
 type BalanceSheet struct{}

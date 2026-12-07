@@ -222,7 +222,6 @@ func TestCommandsAndQueriesUseInjectedClock(t *testing.T) {
 // -race to check the sync cache, client-log limiter and runtime access.
 func TestServiceConcurrentBindings(t *testing.T) {
 	svc, rt, _ := newTestService(t, openTestStore(t))
-	svc.SetSyncClient(newMemorySyncClient(t, rt))
 
 	const workers = 8
 	var wg sync.WaitGroup
@@ -238,9 +237,6 @@ func TestServiceConcurrentBindings(t *testing.T) {
 				}
 				if _, err := Query(svc, (*app.App).ListAccounts, app.ListAccountsQuery{}); err != nil {
 					errs <- fmt.Errorf("ListAccounts: %w", err)
-				}
-				if _, err := svc.SyncStatus(); err != nil {
-					errs <- fmt.Errorf("SyncStatus: %w", err)
 				}
 				_ = svc.LogClientEvent(ClientLogEvent{Event: "race"})
 				_ = svc.DiagnosticsStatus()

@@ -9,12 +9,43 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
+	"yunshu/internal/planning"
 )
+
+func recordConfirmedEntry(t *testing.T, a *app.App, key, occurredAt, direction, currency string, amountMinor int64, merchant string) string {
+	t.Helper()
+	ctx := context.Background()
+	var catID *string
+	if direction == "expense" {
+		catID = strp("cat_food")
+	}
+	res, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: key + "-rec",
+		OccurredAt:     occurredAt,
+		AmountMinor:    amountMinor,
+		Currency:       currency,
+		Direction:      direction,
+		MerchantName:   strp(merchant),
+		CategoryID:     catID,
+	})
+	if err != nil {
+		t.Fatalf("RecordEntry %s failed: %v", key, err)
+	}
+	conf, err := a.ConfirmEntries(ctx, []string{res.EntryID}, app.WriteRequest{
+		IdempotencyKey:    key + "-confirm",
+		ExpectedRevisions: map[string]int{res.EntryID: res.Revision},
+		EvidenceRefs:      []string{"receipt:" + key},
+	})
+	if err != nil || len(conf) != 1 || conf[0].Status != "confirmed" {
+		t.Fatalf("ConfirmEntries %s failed: %+v err=%v", key, conf, err)
+	}
+	return res.EntryID
+}
 
 func TestAnnualReviewPopulated(t *testing.T) {
 	ctx := context.Background()
 	clock := fixedClock
-	a, _ := openTestApp(t, app.WithClock(func() time.Time { return clock }))
+	a, st := openTestApp(t, app.WithClock(func() time.Time { return clock }))
 	cat, err := a.CreateCategory(ctx, app.CategoryWriteRequest{IdempotencyKey: "ar-cat", Name: "工作室", Kind: "expense"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,17 +81,15 @@ func TestAnnualReviewPopulated(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordConfirmedEntry(t, a, "ar-transfer", "2026-06-01T10:00:00+08:00", "transfer", "CNY", 88888, "内部转账")
-	vn, err := a.CreateVenture(ctx, app.VentureWriteRequest{IdempotencyKey: "ar-venture", Name: "插画工作室", Kind: "content", StartedOn: "2026-01-01"})
+	vsvc := planning.NewVentureService(st)
+	vn, err := vsvc.CreateVenture(planning.CreateVentureInput{Name: "插画工作室", Kind: "content", StartedOn: "2026-01-01"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	shareBp := 10000
-	link, err := a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{IdempotencyKey: "ar-revenue", ExpectedRevision: vn.Revision, SubjectKind: "entry", SubjectID: income, ShareBp: &shareBp, Role: "revenue"})
-	if err != nil {
+	if _, err := vsvc.LinkSubject(vn.VentureID, "entry", income, "revenue", 10000); err != nil {
 		t.Fatal(err)
 	}
-	_, err = a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{IdempotencyKey: "ar-cost", ExpectedRevision: link.Revision, SubjectKind: "entry", SubjectID: settled, ShareBp: &shareBp, Role: "cost"})
-	if err != nil {
+	if _, err := vsvc.LinkSubject(vn.VentureID, "entry", settled, "cost", 10000); err != nil {
 		t.Fatal(err)
 	}
 	goal, err := a.CreateGoal(ctx, app.GoalWriteRequest{IdempotencyKey: "ar-goal", Name: "应急金", TargetDate: "2027-05-01"})
@@ -131,45 +160,5 @@ func TestAnnualReviewDisabledFX(t *testing.T) {
 	}
 	if _, err := a.BuildAnnualReview(ctx, 2026); app.ErrorCode(err) != app.CodeCurrencyMixed {
 		t.Fatalf("missing FX: %v", err)
-	}
-}
-
-func TestAnnualReviewConfirmedSettlementRecoveries(t *testing.T) {
-	a, _ := openTestApp(t)
-	ctx := t.Context()
-	expense := recordConfirmedEntry(t, a, "travel", "2025-11-01T12:00:00+08:00", "expense", "USD", 200, "Trip")
-	claim, err := a.CreateReimbursementClaim(ctx, app.ReimbursementClaimCreateRequest{IdempotencyKey: "trip", Title: "Trip", Currency: "USD"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim, err = a.AddReimbursementItem(ctx, claim.ClaimID, app.ReimbursementItemAddRequest{IdempotencyKey: "trip-item", ExpectedRevision: claim.Revision, EntryID: expense, ClaimedMinor: 200})
-	if err != nil {
-		t.Fatal(err)
-	}
-	claim, err = a.TransitionReimbursementClaim(ctx, claim.ClaimID, app.ReimbursementTransitionRequest{IdempotencyKey: "trip-submit", ExpectedRevision: claim.Revision, TargetStatus: "submitted"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	transfer := recordConfirmedEntry(t, a, "payment", "2025-12-31T12:00:00+08:00", "transfer", "USD", 200, "Bank")
-	if _, err := a.RecordEntrySettlement(ctx, transfer, app.EntrySettlementWriteRequest{IdempotencyKey: "payment-fx", Reason: "statement", EntrySettlementInput: app.EntrySettlementInput{SettlementCurrency: "CNY", SettlementAmountMinor: 1500, SettlementMode: "actual_billed", SettlementDate: "2025-12-31"}}); err != nil {
-		t.Fatal(err)
-	}
-	pending := budgetEntry(t, a, "pending-payment", "2026-11-01T12:00:00+08:00", "USD", "income", 50, nil, false)
-	for _, tc := range []struct {
-		id, day      string
-		settledMinor int64
-	}{{transfer, "2025-12-31", 20}, {transfer, "2026-01-01", 100}, {pending, "2026-11-01", 50}} {
-		claim, err = a.RecordReimbursementSettlement(ctx, claim.ClaimID, app.ReimbursementSettlementRequest{IdempotencyKey: "settle-" + tc.day, ExpectedRevision: claim.Revision, EntryID: tc.id, SettledOn: tc.day, SettledMinor: tc.settledMinor})
-		if err != nil {
-			t.Fatal(err)
-		}
-	}
-	r, err := a.BuildAnnualReview(ctx, 2025)
-	if err != nil || r.ReimbursedMinor != 150 || r.TotalExpenseMinor != 1440 || r.NetExpenseAfterReimbMinor != 1290 {
-		t.Fatalf("2025: %+v %v", r, err)
-	}
-	r, err = a.BuildAnnualReview(ctx, 2026)
-	if err != nil || r.ReimbursedMinor != 750 || r.NetExpenseAfterReimbMinor != 0 || r.SideVentureTaxRateBp != 0 || r.EstimatedSideTaxMinor != 0 || !strings.Contains(r.Markdown, "已收回报销款 ¥7.50，扣除报销后支出 ¥0.00") || strings.Contains(r.Markdown, "参考税额为") {
-		t.Fatalf("2026: %+v %v", r, err)
 	}
 }

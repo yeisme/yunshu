@@ -30,8 +30,8 @@ func TestOpenStoreEnablesWALAndSynchronousFullOnFileDB(t *testing.T) {
 		t.Fatal(err)
 	}
 	journal, synchronous := readJournalAndSync(t, s.db)
-	if !strings.EqualFold(journal, "wal") || synchronous != 2 {
-		t.Fatalf("file OpenStore got journal_mode=%q synchronous=%d, want wal/2", journal, synchronous)
+	if !strings.EqualFold(journal, "wal") || synchronous != 1 {
+		t.Fatalf("file OpenStore got journal_mode=%q synchronous=%d, want wal/1", journal, synchronous)
 	}
 
 	// Write a row, verify checkpointTruncate empties -wal cleanly.
@@ -155,8 +155,8 @@ func TestWALBackupRestoreAndArchiveRoundtripLeavesNoStaleSidecars(t *testing.T) 
 	}
 	defer reopened.Close()
 	journal, synchronous := readJournalAndSync(t, reopened.db)
-	if !strings.EqualFold(journal, "wal") || synchronous != 2 {
-		t.Fatalf("reopened restored DB got journal_mode=%q synchronous=%d, want wal/2", journal, synchronous)
+	if !strings.EqualFold(journal, "wal") || synchronous != 1 {
+		t.Fatalf("reopened restored DB got journal_mode=%q synchronous=%d, want wal/1", journal, synchronous)
 	}
 	if n, err := reopened.CountEntries(); err != nil || n != 1 {
 		t.Fatalf("reopened entries = %d (%v), want 1", n, err)

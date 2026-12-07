@@ -64,7 +64,6 @@ type WorkspaceStatus struct {
 type Service struct {
 	rt        Runtime
 	logs      func() *obs.Manager
-	sync      syncCache
 	clientLog clientLogLimiter
 }
 

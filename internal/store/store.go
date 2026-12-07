@@ -32,6 +32,9 @@ var schemaV22 string
 //go:embed migration_v22.sql
 var migrationV22 string
 
+//go:embed schema_v22_perf.sql
+var schemaV22Perf string
+
 //go:embed schema_v23.sql
 var schemaV23 string
 
@@ -212,14 +215,14 @@ func OpenStore(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)&_txlock=immediate"
+	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)&_pragma=cache_size(-65536)&_txlock=immediate"
 	if path != ":memory:" {
 		var err error
 		path, err = filepath.Abs(path)
 		if err != nil {
 			return nil, err
 		}
-		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_pragma=cache_size(-16384)&_pragma=temp_store(2)&_txlock=immediate")
+		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(1)&_pragma=temp_store(2)&_pragma=cache_size(-65536)&_pragma=mmap_size(268435456)&_txlock=immediate")
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {

@@ -8,6 +8,8 @@ import (
 	"log/slog"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +27,22 @@ var (
 	syncProxyRegistryMu sync.Mutex
 	syncProxyRegistry   = map[*Service]proxyStoreEntry{}
 )
+
+func (s *Service) resolveSyncHubDir() string {
+	if envDir := strings.TrimSpace(os.Getenv("YUNSHU_SYNC_HUB_DIR")); envDir != "" {
+		return envDir
+	}
+	if st, err := s.rt.Store(); err == nil && st != nil {
+		p := strings.TrimSpace(st.Path())
+		if p != "" && p != memoryStorePath {
+			return filepath.Dir(p)
+		}
+	}
+	if cfgDir, err := os.UserConfigDir(); err == nil && strings.TrimSpace(cfgDir) != "" {
+		return filepath.Join(cfgDir, "Yunshu")
+	}
+	return "."
+}
 
 func (s *Service) proxyStore() *netproxy.Store {
 	dir := s.resolveSyncHubDir()
@@ -62,7 +80,6 @@ func (s *Service) UpdateSyncProxySettings(req netproxy.UpdateProxySettingsReques
 		}
 		return netproxy.ProxyConfigView{}, app.NewError(code, false, err.Error())
 	}
-	s.applyProxyConfigToSyncClient(cfg)
 	s.logs().Logger("sync").Info("sync_proxy_settings_updated",
 		slog.String("event", "sync_proxy_settings_updated"),
 		slog.Bool("enabled", cfg.Enabled),
@@ -81,7 +98,6 @@ func (s *Service) SaveSyncProxyProfile(req netproxy.SaveProxyProfileRequest) (ne
 	if err != nil {
 		return netproxy.ProxyConfigView{}, app.NewError(app.CodeInvalidArgument, false, netproxy.SanitizeError(err))
 	}
-	s.applyProxyConfigToSyncClient(cfg)
 	s.logs().Logger("sync").Info("sync_proxy_profile_saved",
 		slog.String("event", "sync_proxy_profile_saved"),
 		slog.String("profile_id", saved.ID),
@@ -101,7 +117,6 @@ func (s *Service) DeleteSyncProxyProfile(profileID string) (netproxy.ProxyConfig
 		}
 		return netproxy.ProxyConfigView{}, app.NewError(code, false, err.Error())
 	}
-	s.applyProxyConfigToSyncClient(cfg)
 	s.logs().Logger("sync").Info("sync_proxy_profile_deleted",
 		slog.String("event", "sync_proxy_profile_deleted"),
 		slog.String("profile_id", strings.TrimSpace(profileID)),

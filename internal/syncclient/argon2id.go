@@ -464,3 +464,10 @@ func (s *blake2bState) compress(block *[128]byte, final bool) {
 		s.h[i] ^= v[i] ^ v[i+8]
 	}
 }
+
+// ZeroBytes overwrites sensitive key bytes in place.
+func ZeroBytes(b []byte) {
+	for i := range b {
+		b[i] = 0
+	}
+}

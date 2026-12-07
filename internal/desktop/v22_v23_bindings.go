@@ -41,25 +41,6 @@ func (s *Service) RefreshQuotes(instrumentIDs []string) (app.QuoteRefreshResult,
 	}
 	return a.RefreshInvestmentQuotesWithProxy(context.Background(), instrumentIDs, s.resolveSyncHubDir())
 }
-func (s *Service) ParseText(req app.NLPParseRequest) (app.NLPParseResult, error) {
-	a, err := s.ledgerPageApp()
-	if err != nil {
-		var zero app.NLPParseResult
-		return zero, err
-	}
-	return a.ParseQuickEntryText(context.Background(), req)
-}
-func (s *Service) GetAIConfig() (app.AIConfigView, error) {
-	a, err := s.ledgerPageApp()
-	if err != nil {
-		var zero app.AIConfigView
-		return zero, err
-	}
-	return a.GetAIConfig(context.Background())
-}
-func (s *Service) SaveAIConfig(req app.AIConfigSaveRequest) (app.AIConfigView, error) {
-	return Command(s, (*app.App).SaveAIConfig, req)
-}
 func (s *Service) SaveEntrySplits(entryID string, req app.EntrySplitsSaveRequest) (app.EntrySplitsSaveResult, error) {
 	return CommandOn(s, (*app.App).SaveEntrySplits, entryID, req)
 }
