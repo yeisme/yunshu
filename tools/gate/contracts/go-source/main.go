@@ -2,6 +2,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -70,10 +71,14 @@ func main() {
 	}
 	c := check{positions: token.NewFileSet()}
 	modules := []string{"internal"}
+	optional := map[string]bool{"app": true, "server": true}
 	if os.Args[1] == "money" {
 		modules = []string{"app", "cmd/yunshu", "cmd/yunshu-mcp", "internal", "server", "web"}
 	}
 	for _, module := range modules {
+		if _, err := os.Stat(module); errors.Is(err, os.ErrNotExist) && optional[module] {
+			continue
+		}
 		if err := c.read(module); err != nil {
 			fmt.Fprintln(os.Stderr, err)
 			os.Exit(1)

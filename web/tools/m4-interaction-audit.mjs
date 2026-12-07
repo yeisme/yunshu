@@ -100,49 +100,57 @@ async function startDistServer() {
 }
 
 async function launchCdp(chromeBin) {
-  const profileDir = `/tmp/yunshu-m4-${process.pid}-${Date.now()}`;
-  mkdirSync(profileDir, { recursive: true });
-  const chrome = spawn(
-    chromeBin,
-    [
-      "--headless=new",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--hide-scrollbars",
-      "--force-color-profile=srgb",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
+  let profileDir = null;
+  let chrome = null;
+  let wsUrl = process.env.YUNSHU_CHROME_WS || null;
+  if (!wsUrl) {
+    profileDir = `/tmp/yunshu-m4-${process.pid}-${Date.now()}`;
+    mkdirSync(profileDir, { recursive: true });
+    chrome = spawn(
+      chromeBin,
+      [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--force-color-profile=srgb",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "about:blank",
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
 
-  const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
-    let stderrBuf = "";
-    const timer = setTimeout(() => {
-      rejectUrl(new Error(`Timed out waiting for Chrome DevTools WS URL. stderr: ${stderrBuf.slice(-400)}`));
-    }, 15000);
-    chrome.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
+    wsUrl = await new Promise((resolveUrl, rejectUrl) => {
+      let stderrBuf = "";
+      const timer = setTimeout(() => {
+        rejectUrl(new Error(`Timed out waiting for Chrome DevTools WS URL. stderr: ${stderrBuf.slice(-400)}`));
+      }, 15000);
+      chrome.stderr.on("data", (chunk) => {
+        stderrBuf += chunk.toString("utf8");
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[1]);
+        }
+      });
+      chrome.once("exit", (code, signal) => {
         clearTimeout(timer);
-        resolveUrl(m[1]);
-      }
+        rejectUrl(new Error(`Chrome exited early (code=${code}, signal=${signal}). stderr: ${stderrBuf.slice(-400)}`));
+      });
+    }).catch((err) => {
+      try {
+        chrome.kill();
+      } catch {}
+      try {
+        rmSync(profileDir, { recursive: true, force: true });
+      } catch {}
+      throw err;
     });
-    chrome.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      rejectUrl(new Error(`Chrome exited early (code=${code}, signal=${signal}). stderr: ${stderrBuf.slice(-400)}`));
-    });
-  }).catch((err) => {
-    try {
-      chrome.kill();
-    } catch {}
-    try {
-      rmSync(profileDir, { recursive: true, force: true });
-    } catch {}
-    throw err;
-  });
+  }
 
   const ws = new WebSocket(wsUrl);
   await new Promise((res, rej) => {
@@ -191,6 +199,7 @@ async function launchCdp(chromeBin) {
       try {
         ws.close();
       } catch {}
+      if (!chrome) return;
       try {
         chrome.kill();
       } catch {}
@@ -207,10 +216,23 @@ async function launchCdp(chromeBin) {
   };
 }
 
+let createLock = Promise.resolve();
 async function openSession(cdp, baseUrl, dark) {
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-  const cmd = (method, params = {}, timeoutMs = 20000) => cdp.send(method, params, sessionId, timeoutMs);
+  let releaseLock;
+  const prevLock = createLock;
+  createLock = new Promise((r) => { releaseLock = r; });
+  await prevLock;
+  let browserContextId;
+  let targetId;
+  let sessionId;
+  try {
+    ({ browserContextId } = await cdp.send("Target.createBrowserContext", { disposeOnDetach: true }));
+    ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", browserContextId, newWindow: true }));
+    ({ sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true }));
+  } finally {
+    releaseLock();
+  }
+  const cmd = (method, params = {}, timeoutMs = 45000) => cdp.send(method, params, sessionId, timeoutMs);
 
   const errors = [];
   const onMsg = (m) => {
@@ -253,21 +275,31 @@ async function openSession(cdp, baseUrl, dark) {
     return false;
   };
 
+  const waitFrames = (n = 2) =>
+    evaluate(`(async () => { for (let i = 0; i < ${n}; i++) await new Promise((r) => requestAnimationFrame(r)); })()`, true);
+
+  let booted = false;
   const goto = async (hashPath) => {
-    const url = `${baseUrl}${hashPath}`;
-    const nav = await cmd("Page.navigate", { url });
-    if (nav?.errorText) {
-      throw new Error(`Navigation failed (${nav.errorText}) for ${url}`);
+    const hash = hashPath.startsWith("/#") ? hashPath.slice(1) : hashPath;
+    if (!booted) {
+      const url = `${baseUrl}${hashPath}`;
+      const nav = await cmd("Page.navigate", { url });
+      if (nav?.errorText) {
+        throw new Error(`Navigation failed (${nav.errorText}) for ${url}`);
+      }
+      booted = true;
+    } else {
+      await evaluate(`location.hash = ${JSON.stringify(hash)}`);
     }
     const ready = await waitFor(
-      `document.querySelector('#main') && document.querySelector('#main').children.length > 0 && !document.querySelector('#main [aria-busy="true"]')`,
+      `location.hash === ${JSON.stringify(hash)} && document.querySelector('#main') && document.querySelector('#main').children.length > 0 && !document.querySelector('#main [aria-busy="true"]')`,
       7000,
-      80,
+      35,
     );
     if (!ready) {
-      throw new Error(`Target failed to render #main within timeout at ${url}`);
+      throw new Error(`Target failed to render #main within timeout at ${baseUrl}${hashPath}`);
     }
-    await sleep(200);
+    await waitFrames(2);
   };
 
   const press = async (selector) => {
@@ -323,10 +355,11 @@ async function openSession(cdp, baseUrl, dark) {
   const close = async () => {
     const idx = cdp.listeners.indexOf(onMsg);
     if (idx >= 0) cdp.listeners.splice(idx, 1);
-    await cdp.send("Target.closeTarget", { targetId });
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+    await cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
   };
 
-  return { cmd, evaluate, waitFor, goto, press, dispatchKey, focusNonEditable, close, errors };
+  return { cmd, evaluate, waitFrames, waitFor, goto, press, dispatchKey, focusNonEditable, close, errors };
 }
 
 const checks = [];
@@ -364,609 +397,645 @@ if (!baseUrl) {
 }
 
 let cdp = null;
-let session = null;
+const allErrors = [];
+const slotChecks = new Array(8).fill(null);
+const recordAt = (idx, name, ok, detail = "") => {
+  slotChecks[idx] = { name, ok: Boolean(ok), detail };
+};
 
 try {
   cdp = await launchCdp(chromeBin);
-  session = await openSession(cdp, baseUrl, dark);
 
-  // 用例 1：隐私遮罩 (privacy-toggle-btn)
-  try {
-    await session.goto("/#/today");
-    await session.evaluate(`localStorage.removeItem("yunshu:privacy-mask")`);
-    await session.cmd("Page.reload", { ignoreCache: false });
-    const reloaded = await session.waitFor(
-      `document.querySelector('[data-testid="today-workbench"]') && document.querySelector('[data-testid="privacy-toggle-btn"]')`,
-      7000,
-    );
-    await sleep(200);
+  // Run independent interaction journeys across 3 parallel isolated BrowserContexts
+  await Promise.all([
+    // Lane A: Cases 1, 2, 3 (all on /#/today)
+    (async () => {
+      const session = await openSession(cdp, baseUrl, dark);
+      try {
+        // 用例 1：隐私遮罩 (privacy-toggle-btn) — fresh isolated BrowserContext guarantees clean localStorage
+        try {
+          await session.goto("/#/today");
+          const reloaded = await session.waitFor(
+            `document.querySelector('[data-testid="today-workbench"]') && document.querySelector('[data-testid="privacy-toggle-btn"]')`,
+            7000,
+          );
+          await session.waitFrames(2);
 
-    const before = await session.evaluate(`(() => {
-      const btn = document.querySelector('[data-testid="privacy-toggle-btn"]');
-      const kpiText = document.querySelector('[data-testid="today-kpi-strip"]')?.textContent || "";
-      const maskedNodes = document.querySelectorAll('[data-privacy-masked="true"]').length;
-      return {
-        pressed: btn?.getAttribute("aria-pressed"),
-        maskedNodes,
-        hasYen: /[¥￥]/.test(kpiText) || [...document.querySelectorAll('[data-testid="today-recent"] .num')].some((el) => /[¥￥]/.test(el.textContent || "")),
-      };
-    })()`);
+          const before = await session.evaluate(`(() => {
+            const btn = document.querySelector('[data-testid="privacy-toggle-btn"]');
+            const kpiText = document.querySelector('[data-testid="today-kpi-strip"]')?.textContent || "";
+            const maskedNodes = document.querySelectorAll('[data-privacy-masked="true"]').length;
+            return {
+              pressed: btn?.getAttribute("aria-pressed"),
+              maskedNodes,
+              hasYen: /[¥￥]/.test(kpiText) || [...document.querySelectorAll('[data-testid="today-recent"] .num')].some((el) => /[¥￥]/.test(el.textContent || "")),
+            };
+          })()`);
 
-    const clickedOn = await session.press('[data-testid="privacy-toggle-btn"]');
-    await session.waitFor(`document.querySelector('[data-testid="privacy-toggle-btn"]')?.getAttribute("aria-pressed") === "true"`, 2000);
-    await sleep(100);
+          const clickedOn = await session.press('[data-testid="privacy-toggle-btn"]');
+          await session.waitFor(`document.querySelector('[data-testid="privacy-toggle-btn"]')?.getAttribute("aria-pressed") === "true"`, 2000);
+          await session.waitFrames(2);
 
-    const maskedState = await session.evaluate(`(() => {
-      const btn = document.querySelector('[data-testid="privacy-toggle-btn"]');
-      const maskedEls = [...document.querySelectorAll('[data-privacy-masked="true"]')];
-      const allBullets = maskedEls.length > 0 && maskedEls.every((el) => (el.textContent || "").trim() === "••••");
-      const kpiText = document.querySelector('[data-testid="today-kpi-strip"]')?.textContent || "";
-      return {
-        pressed: btn?.getAttribute("aria-pressed"),
-        maskedCount: maskedEls.length,
-        allBullets,
-        kpiHasBullets: kpiText.includes("••••"),
-      };
-    })()`);
+          const maskedState = await session.evaluate(`(() => {
+            const btn = document.querySelector('[data-testid="privacy-toggle-btn"]');
+            const maskedEls = [...document.querySelectorAll('[data-privacy-masked="true"]')];
+            const allBullets = maskedEls.length > 0 && maskedEls.every((el) => (el.textContent || "").trim() === "••••");
+            const kpiText = document.querySelector('[data-testid="today-kpi-strip"]')?.textContent || "";
+            return {
+              pressed: btn?.getAttribute("aria-pressed"),
+              maskedCount: maskedEls.length,
+              allBullets,
+              kpiHasBullets: kpiText.includes("••••"),
+            };
+          })()`);
 
-    const clickedOff = await session.press('[data-testid="privacy-toggle-btn"]');
-    await session.waitFor(`document.querySelector('[data-testid="privacy-toggle-btn"]')?.getAttribute("aria-pressed") === "false"`, 2000);
-    await sleep(100);
+          const clickedOff = await session.press('[data-testid="privacy-toggle-btn"]');
+          await session.waitFor(`document.querySelector('[data-testid="privacy-toggle-btn"]')?.getAttribute("aria-pressed") === "false"`, 2000);
+          await session.waitFrames(2);
 
-    const restoredState = await session.evaluate(`(() => {
-      const btn = document.querySelector('[data-testid="privacy-toggle-btn"]');
-      const maskedCount = document.querySelectorAll('[data-privacy-masked="true"]').length;
-      const kpiText = document.querySelector('[data-testid="today-kpi-strip"]')?.textContent || "";
-      return {
-        pressed: btn?.getAttribute("aria-pressed"),
-        maskedCount,
-        kpiHasYen: /[¥￥]/.test(kpiText),
-        kpiStillBullets: kpiText.includes("••••"),
-      };
-    })()`);
+          const restoredState = await session.evaluate(`(() => {
+            const btn = document.querySelector('[data-testid="privacy-toggle-btn"]');
+            const maskedCount = document.querySelectorAll('[data-privacy-masked="true"]').length;
+            const kpiText = document.querySelector('[data-testid="today-kpi-strip"]')?.textContent || "";
+            return {
+              pressed: btn?.getAttribute("aria-pressed"),
+              maskedCount,
+              kpiHasYen: /[¥￥]/.test(kpiText),
+              kpiStillBullets: kpiText.includes("••••"),
+            };
+          })()`);
 
-    const ok =
-      reloaded &&
-      clickedOn &&
-      clickedOff &&
-      before.pressed === "false" &&
-      before.maskedNodes === 0 &&
-      before.hasYen &&
-      maskedState.pressed === "true" &&
-      maskedState.maskedCount > 0 &&
-      maskedState.allBullets &&
-      maskedState.kpiHasBullets &&
-      restoredState.pressed === "false" &&
-      restoredState.maskedCount === 0 &&
-      restoredState.kpiHasYen &&
-      !restoredState.kpiStillBullets;
+          const ok =
+            reloaded &&
+            clickedOn &&
+            clickedOff &&
+            before.pressed === "false" &&
+            before.maskedNodes === 0 &&
+            before.hasYen &&
+            maskedState.pressed === "true" &&
+            maskedState.maskedCount > 0 &&
+            maskedState.allBullets &&
+            maskedState.kpiHasBullets &&
+            restoredState.pressed === "false" &&
+            restoredState.maskedCount === 0 &&
+            restoredState.kpiHasYen &&
+            !restoredState.kpiStillBullets;
 
-    record(
-      "1. 隐私遮罩 (privacy-toggle-btn)",
-      ok,
-      `maskedCount=${maskedState.maskedCount} kpiBullets=${maskedState.kpiHasBullets} restoredYen=${restoredState.kpiHasYen}`,
-    );
-  } catch (err) {
-    record("1. 隐私遮罩 (privacy-toggle-btn)", false, err.message);
-  }
+          recordAt(
+            0,
+            "1. 隐私遮罩 (privacy-toggle-btn)",
+            ok,
+            `maskedCount=${maskedState.maskedCount} kpiBullets=${maskedState.kpiHasBullets} restoredYen=${restoredState.kpiHasYen}`,
+          );
+        } catch (err) {
+          recordAt(0, "1. 隐私遮罩 (privacy-toggle-btn)", false, err.message);
+        }
 
-  // 用例 2：快捷键帮助窗 (?)
-  try {
-    await session.focusNonEditable();
-    await session.dispatchKey({
-      key: "?",
-      code: "Slash",
-      vk: 191,
-      modifiers: 8,
-      text: "?",
-      unmodifiedText: "?",
-    });
-    const opened = await session.waitFor(`document.querySelector('[data-testid="shortcut-help-dialog"]')`, 2500);
-    await sleep(120);
-    const info = await session.evaluate(`(() => {
-      const dlg = document.querySelector('[data-testid="shortcut-help-dialog"]');
-      if (!dlg) return { found: false, kbdCount: 0, sections: 0 };
-      return {
-        found: true,
-        kbdCount: dlg.querySelectorAll("kbd").length,
-        sections: dlg.querySelectorAll("section").length,
-      };
-    })()`);
+        // 用例 2：快捷键帮助窗 (?)
+        try {
+          await session.focusNonEditable();
+          await session.dispatchKey({
+            key: "?",
+            code: "Slash",
+            vk: 191,
+            modifiers: 8,
+            text: "?",
+            unmodifiedText: "?",
+          });
+          const opened = await session.waitFor(`document.querySelector('[data-testid="shortcut-help-dialog"]')`, 2500);
+          await session.waitFrames(2);
+          const info = await session.evaluate(`(() => {
+            const dlg = document.querySelector('[data-testid="shortcut-help-dialog"]');
+            if (!dlg) return { found: false, kbdCount: 0, sections: 0 };
+            return {
+              found: true,
+              kbdCount: dlg.querySelectorAll("kbd").length,
+              sections: dlg.querySelectorAll("section").length,
+            };
+          })()`);
 
-    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
-    const closed = await session.waitFor(`!document.querySelector('[data-testid="shortcut-help-dialog"]')`, 2500);
+          await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+          const closed = await session.waitFor(`!document.querySelector('[data-testid="shortcut-help-dialog"]')`, 2500);
 
-    const ok = opened && info.found && info.kbdCount >= 10 && info.sections >= 4 && closed;
-    record(
-      "2. 快捷键帮助窗 (?)",
-      ok,
-      `opened=${opened} sections=${info.sections} kbd=${info.kbdCount} escClosed=${closed}`,
-    );
-  } catch (err) {
-    record("2. 快捷键帮助窗 (?)", false, err.message);
-  }
+          const ok = opened && info.found && info.kbdCount >= 10 && info.sections >= 4 && closed;
+          recordAt(
+            1,
+            "2. 快捷键帮助窗 (?)",
+            ok,
+            `opened=${opened} sections=${info.sections} kbd=${info.kbdCount} escClosed=${closed}`,
+          );
+        } catch (err) {
+          recordAt(1, "2. 快捷键帮助窗 (?)", false, err.message);
+        }
 
-  // 用例 3：⌘K 命令面板与谓词/快捷操作
-  try {
-    await session.focusNonEditable();
-    // 使用 Ctrl+K (modifiers=2) 触发应用内 (e.metaKey || e.ctrlKey) && key === "k"
-    await session.dispatchKey({ key: "k", code: "KeyK", vk: 75, modifiers: 2 });
-    const opened = await session.waitFor(`document.querySelector('[data-testid="global-search-dialog"]')`, 2500);
-    const actionsLoaded = await session.waitFor(
-      `document.querySelectorAll('[data-testid="search-group-actions"] [data-slot="command-item"]').length === 6`,
-      4000,
-    );
+        // 用例 3：⌘K 命令面板与谓词/快捷操作
+        try {
+          await session.focusNonEditable();
+          await session.dispatchKey({ key: "k", code: "KeyK", vk: 75, modifiers: 2 });
+          const opened = await session.waitFor(`document.querySelector('[data-testid="global-search-dialog"]')`, 2500);
+          const actionsLoaded = await session.waitFor(
+            `document.querySelectorAll('[data-testid="search-group-actions"] [data-slot="command-item"]').length === 6`,
+            4000,
+          );
 
-    const initialInfo = await session.evaluate(`(() => {
-      const group = document.querySelector('[data-testid="search-group-actions"]');
-      const items = group ? [...group.querySelectorAll('[data-slot="command-item"]')] : [];
-      const ids = items.map((el) => el.getAttribute("data-testid"));
-      return {
-        actionCount: items.length,
-        hasQuickEntry: ids.includes("search-item-action:quick-entry"),
-        hasPasteQuickEntry: ids.includes("search-item-action:paste-quick-entry"),
-        hasImportCsv: ids.includes("search-item-action:import-csv"),
-        hasPrivacyMask: ids.includes("search-item-action:privacy-mask"),
-      };
-    })()`);
+          const initialInfo = await session.evaluate(`(() => {
+            const group = document.querySelector('[data-testid="search-group-actions"]');
+            const items = group ? [...group.querySelectorAll('[data-slot="command-item"]')] : [];
+            const ids = items.map((el) => el.getAttribute("data-testid"));
+            return {
+              actionCount: items.length,
+              hasQuickEntry: ids.includes("search-item-action:quick-entry"),
+              hasPasteQuickEntry: ids.includes("search-item-action:paste-quick-entry"),
+              hasImportCsv: ids.includes("search-item-action:import-csv"),
+              hasPrivacyMask: ids.includes("search-item-action:privacy-mask"),
+            };
+          })()`);
 
-    // 谓词检索 >500
-    await session.evaluate(`(() => {
-      const input = document.querySelector('[data-testid="global-search-input"]');
-      if (input) { input.focus(); input.select(); }
-    })()`);
-    await session.cmd("Input.insertText", { text: ">500" });
-    await sleep(240);
-    const gt500Ready = await session.waitFor(
-      `!document.querySelector('[data-testid="global-search-loading"]') && document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]').length > 0`,
-      3000,
-    );
-    const gt500Info = await session.evaluate(`(() => {
-      const items = [...document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]')];
-      const empty = Boolean(document.querySelector('[data-testid="search-empty-state"]'));
-      return { count: items.length, empty };
-    })()`);
+          await session.evaluate(`(() => {
+            const input = document.querySelector('[data-testid="global-search-input"]');
+            if (input) { input.focus(); input.select(); }
+          })()`);
+          await session.cmd("Input.insertText", { text: ">500" });
+          await sleep(180);
+          const gt500Ready = await session.waitFor(
+            `!document.querySelector('[data-testid="global-search-loading"]') && document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]').length > 0`,
+            3000,
+          );
+          const gt500Info = await session.evaluate(`(() => {
+            const items = [...document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]')];
+            const empty = Boolean(document.querySelector('[data-testid="search-empty-state"]'));
+            return { count: items.length, empty };
+          })()`);
 
-    // 谓词检索 待确认
-    await session.evaluate(`(() => {
-      const input = document.querySelector('[data-testid="global-search-input"]');
-      if (input) { input.focus(); input.select(); }
-    })()`);
-    await session.cmd("Input.insertText", { text: "待确认" });
-    await sleep(240);
-    const pendingReady = await session.waitFor(
-      `!document.querySelector('[data-testid="global-search-loading"]') && document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]').length > 0`,
-      3000,
-    );
-    const pendingInfo = await session.evaluate(`(() => {
-      const items = [...document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]')];
-      const empty = Boolean(document.querySelector('[data-testid="search-empty-state"]'));
-      const allPendingLabel = items.length > 0 && items.every((el) => (el.textContent || "").includes("待确认"));
-      return { count: items.length, empty, allPendingLabel };
-    })()`);
+          await session.evaluate(`(() => {
+            const input = document.querySelector('[data-testid="global-search-input"]');
+            if (input) { input.focus(); input.select(); }
+          })()`);
+          await session.cmd("Input.insertText", { text: "待确认" });
+          await sleep(180);
+          const pendingReady = await session.waitFor(
+            `!document.querySelector('[data-testid="global-search-loading"]') && document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]').length > 0`,
+            3000,
+          );
+          const pendingInfo = await session.evaluate(`(() => {
+            const items = [...document.querySelectorAll('[data-testid="search-group-entry"] [data-slot="command-item"]')];
+            const empty = Boolean(document.querySelector('[data-testid="search-empty-state"]'));
+            const allPendingLabel = items.length > 0 && items.every((el) => (el.textContent || "").includes("待确认"));
+            return { count: items.length, empty, allPendingLabel };
+          })()`);
 
-    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
-    const closed = await session.waitFor(`!document.querySelector('[data-testid="global-search-dialog"]')`, 2500);
+          await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+          const closed = await session.waitFor(`!document.querySelector('[data-testid="global-search-dialog"]')`, 2500);
 
-    const ok =
-      opened &&
-      actionsLoaded &&
-      initialInfo.actionCount === 6 &&
-      initialInfo.hasQuickEntry &&
-      initialInfo.hasPasteQuickEntry &&
-      initialInfo.hasImportCsv &&
-      initialInfo.hasPrivacyMask &&
-      gt500Ready &&
-      gt500Info.count > 0 &&
-      !gt500Info.empty &&
-      pendingReady &&
-      pendingInfo.count > 0 &&
-      !pendingInfo.empty &&
-      pendingInfo.allPendingLabel &&
-      closed;
+          const ok =
+            opened &&
+            actionsLoaded &&
+            initialInfo.actionCount === 6 &&
+            initialInfo.hasQuickEntry &&
+            initialInfo.hasPasteQuickEntry &&
+            initialInfo.hasImportCsv &&
+            initialInfo.hasPrivacyMask &&
+            gt500Ready &&
+            gt500Info.count > 0 &&
+            !gt500Info.empty &&
+            pendingReady &&
+            pendingInfo.count > 0 &&
+            !pendingInfo.empty &&
+            pendingInfo.allPendingLabel &&
+            closed;
 
-    record(
-      "3. ⌘K 命令面板与谓词/快捷操作",
-      ok,
-      `actions=${initialInfo.actionCount} >500=${gt500Info.count} 待确认=${pendingInfo.count} escClosed=${closed}`,
-    );
-  } catch (err) {
-    record("3. ⌘K 命令面板与谓词/快捷操作", false, err.message);
-  }
+          recordAt(
+            2,
+            "3. ⌘K 命令面板与谓词/快捷操作",
+            ok,
+            `actions=${initialInfo.actionCount} >500=${gt500Info.count} 待确认=${pendingInfo.count} escClosed=${closed}`,
+          );
+        } catch (err) {
+          recordAt(2, "3. ⌘K 命令面板与谓词/快捷操作", false, err.message);
+        }
+      } finally {
+        allErrors.push(...session.errors);
+        await session.close();
+      }
+    })(),
 
-  // 用例 4：账本待确认键盘分拣与 4 秒延时撤销
-  try {
-    await session.goto("/#/ledger");
-    const ready = await session.waitFor(
-      `document.querySelector('[data-testid="ledger-page"]') && document.querySelectorAll('[data-testid^="pending-row-"]').length > 0`,
-      6000,
-    );
-    const before = await session.evaluate(`(() => {
-      const rows = [...document.querySelectorAll('[data-testid^="pending-row-"]')];
-      const sectionHeading = document.querySelector('#ledger-pending-section h2')?.textContent?.trim() || "";
-      return { count: rows.length, ids: rows.map((r) => r.getAttribute("data-testid")), heading: sectionHeading };
-    })()`);
+    // Lane B: Cases 4 & 6 (both on /#/ledger)
+    (async () => {
+      const session = await openSession(cdp, baseUrl, dark);
+      try {
+        // 用例 4：账本待确认键盘分拣与 4 秒延时撤销
+        try {
+          await session.goto("/#/ledger");
+          const ready = await session.waitFor(
+            `document.querySelector('[data-testid="ledger-page"]') && document.querySelectorAll('[data-testid^="pending-row-"]').length > 0`,
+            6000,
+          );
+          const before = await session.evaluate(`(() => {
+            const rows = [...document.querySelectorAll('[data-testid^="pending-row-"]')];
+            const sectionHeading = document.querySelector('#ledger-pending-section h2')?.textContent?.trim() || "";
+            return { count: rows.length, ids: rows.map((r) => r.getAttribute("data-testid")), heading: sectionHeading };
+          })()`);
 
-    await session.focusNonEditable();
-    await session.dispatchKey({ key: "j", code: "KeyJ", vk: 74, text: "j", unmodifiedText: "j" });
-    const hasFocusRow = await session.waitFor(`Boolean(document.querySelector('[data-kbd-focused="true"]'))`, 2000);
-    const focusedTestId = await session.evaluate(
-      `document.querySelector('[data-kbd-focused="true"]')?.getAttribute("data-testid") || null`,
-    );
+          await session.focusNonEditable();
+          await session.dispatchKey({ key: "j", code: "KeyJ", vk: 74, text: "j", unmodifiedText: "j" });
+          const hasFocusRow = await session.waitFor(`Boolean(document.querySelector('[data-kbd-focused="true"]'))`, 2000);
+          const focusedTestId = await session.evaluate(
+            `document.querySelector('[data-kbd-focused="true"]')?.getAttribute("data-testid") || null`,
+          );
 
-    await session.dispatchKey({ key: "c", code: "KeyC", vk: 67, text: "c", unmodifiedText: "c" });
-    const bannerShown = await session.waitFor(
-      `Boolean(document.querySelector('[data-testid="ledger-deferred-triage-banner"]')) && Boolean(document.querySelector('[data-testid="ledger-deferred-undo-btn"]'))`,
-      1500,
-      40,
-    );
-    const during = await session.evaluate(`(() => {
-      const banner = document.querySelector('[data-testid="ledger-deferred-triage-banner"]');
-      const rowStillVisible = ${JSON.stringify(focusedTestId)} ? Boolean(document.querySelector('[data-testid="' + ${JSON.stringify(focusedTestId)} + '"]')) : true;
-      return {
-        bannerText: banner?.textContent?.replace(/\\s+/g, " ").trim() || "",
-        rowTemporarilyHidden: !rowStillVisible,
-      };
-    })()`);
+          await session.dispatchKey({ key: "c", code: "KeyC", vk: 67, text: "c", unmodifiedText: "c" });
+          const bannerShown = await session.waitFor(
+            `Boolean(document.querySelector('[data-testid="ledger-deferred-triage-banner"]')) && Boolean(document.querySelector('[data-testid="ledger-deferred-undo-btn"]'))`,
+            1500,
+            40,
+          );
+          const during = await session.evaluate(`(() => {
+            const banner = document.querySelector('[data-testid="ledger-deferred-triage-banner"]');
+            const rowStillVisible = ${JSON.stringify(focusedTestId)} ? Boolean(document.querySelector('[data-testid="' + ${JSON.stringify(focusedTestId)} + '"]')) : true;
+            return {
+              bannerText: banner?.textContent?.replace(/\\s+/g, " ").trim() || "",
+              rowTemporarilyHidden: !rowStillVisible,
+            };
+          })()`);
 
-    const clickedUndo = await session.press('[data-testid="ledger-deferred-undo-btn"]');
-    const bannerGone = await session.waitFor(`!document.querySelector('[data-testid="ledger-deferred-triage-banner"]')`, 2000, 40);
-    await sleep(250);
+          const clickedUndo = await session.press('[data-testid="ledger-deferred-undo-btn"]');
+          const bannerGone = await session.waitFor(`!document.querySelector('[data-testid="ledger-deferred-triage-banner"]')`, 2000, 40);
+          await session.waitFor(
+            `${JSON.stringify(focusedTestId)} ? Boolean(document.querySelector('[data-testid="' + ${JSON.stringify(focusedTestId)} + '"]')) : true`,
+            2000,
+            30,
+          );
 
-    const after = await session.evaluate(`(() => {
-      const rowRestored = ${JSON.stringify(focusedTestId)} ? Boolean(document.querySelector('[data-testid="' + ${JSON.stringify(focusedTestId)} + '"]')) : false;
-      const rows = [...document.querySelectorAll('[data-testid^="pending-row-"]')];
-      const sectionHeading = document.querySelector('#ledger-pending-section h2')?.textContent?.trim() || "";
-      return { rowRestored, count: rows.length, heading: sectionHeading };
-    })()`);
+          const after = await session.evaluate(`(() => {
+            const rowRestored = ${JSON.stringify(focusedTestId)} ? Boolean(document.querySelector('[data-testid="' + ${JSON.stringify(focusedTestId)} + '"]')) : false;
+            const rows = [...document.querySelectorAll('[data-testid^="pending-row-"]')];
+            const sectionHeading = document.querySelector('#ledger-pending-section h2')?.textContent?.trim() || "";
+            return { rowRestored, count: rows.length, heading: sectionHeading };
+          })()`);
 
-    const ok =
-      ready &&
-      before.count > 0 &&
-      hasFocusRow &&
-      Boolean(focusedTestId) &&
-      bannerShown &&
-      during.bannerText.includes("4 秒") &&
-      during.rowTemporarilyHidden &&
-      clickedUndo &&
-      bannerGone &&
-      after.rowRestored &&
-      after.count === before.count &&
-      after.heading === before.heading;
+          const ok =
+            ready &&
+            before.count > 0 &&
+            hasFocusRow &&
+            Boolean(focusedTestId) &&
+            bannerShown &&
+            during.bannerText.includes("4 秒") &&
+            during.rowTemporarilyHidden &&
+            clickedUndo &&
+            bannerGone &&
+            after.rowRestored &&
+            after.count === before.count &&
+            after.heading === before.heading;
 
-    record(
-      "4. 账本键盘分拣与 4 秒延时撤销",
-      ok,
-      `focused=${focusedTestId} banner=${bannerShown} undone=${bannerGone} restored=${after.rowRestored} (${after.heading})`,
-    );
-  } catch (err) {
-    record("4. 账本键盘分拣与 4 秒延时撤销", false, err.message);
-  }
+          recordAt(
+            3,
+            "4. 账本键盘分拣与 4 秒延时撤销",
+            ok,
+            `focused=${focusedTestId} banner=${bannerShown} undone=${bannerGone} restored=${after.rowRestored} (${after.heading})`,
+          );
+        } catch (err) {
+          recordAt(3, "4. 账本键盘分拣与 4 秒延时撤销", false, err.message);
+        }
 
-  // 用例 5：资产过期快速盘点弹窗
-  try {
-    await session.goto("/#/balance");
-    const ready = await session.waitFor(
-      `document.querySelector('[data-testid="balance-page"]') && document.querySelector('[data-testid="balance-checkin-btn"]')`,
-      6000,
-    );
-    const clicked = await session.press('[data-testid="balance-checkin-btn"]');
-    const opened = await session.waitFor(
-      `document.querySelector('[data-testid="valuation-checkin-dialog"]') && document.querySelectorAll('[data-testid^="checkin-row-"]').length > 0`,
-      3000,
-    );
-    const info = await session.evaluate(`(() => {
-      const dlg = document.querySelector('[data-testid="valuation-checkin-dialog"]');
-      if (!dlg) return { found: false, rows: 0, hasStale: false };
-      const rows = dlg.querySelectorAll('[data-testid^="checkin-row-"]').length;
-      const hasStale = (dlg.textContent || "").includes("过期");
-      return { found: true, rows, hasStale };
-    })()`);
+        // 用例 6：CSV 导入样本与模板流程（已在 /#/ledger 上）
+        try {
+          const ready = await session.waitFor(
+            `document.querySelector('[data-testid="ledger-page"]') && document.querySelector('[data-testid="ledger-open-import-btn"]')`,
+            6000,
+          );
+          const openedBtn = await session.press('[data-testid="ledger-open-import-btn"]');
+          const step1 = await session.waitFor(
+            `document.querySelector('[data-testid="import-wizard-dialog"]') && document.querySelector('[data-testid="import-use-sample-btn"]')`,
+            3000,
+          );
+          const clickedSample = await session.press('[data-testid="import-use-sample-btn"]');
+          const step2 = await session.waitFor(
+            `document.querySelector('[data-testid="import-step-2"]') && document.querySelector('[data-testid="import-generate-preview-btn"]') && !document.querySelector('[data-testid="import-generate-preview-btn"]').disabled`,
+            4000,
+          );
+          const step2Info = await session.evaluate(`(() => ({
+            hasDate: Boolean(document.querySelector('[data-testid="mapping-select-date"]')),
+            hasAmount: Boolean(document.querySelector('[data-testid="mapping-select-amount"]')),
+            hasMerchant: Boolean(document.querySelector('[data-testid="mapping-select-merchant"]')),
+            hasErr: Boolean(document.querySelector('[data-testid="import-mapping-error"]')),
+          }))()`);
 
-    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
-    const closed = await session.waitFor(`!document.querySelector('[data-testid="valuation-checkin-dialog"]')`, 2500);
+          const clickedPreview = await session.press('[data-testid="import-generate-preview-btn"]');
+          const step3 = await session.waitFor(
+            `document.querySelector('[data-testid="import-step-3"]') && document.querySelector('[data-testid="preview-count-importable"]')`,
+            4000,
+          );
+          const step3Info = await session.evaluate(`(() => {
+            const imp = document.querySelector('[data-testid="preview-count-importable"]')?.textContent || "";
+            const fail = document.querySelector('[data-testid="preview-count-failures"]')?.textContent || "";
+            const dup = document.querySelector('[data-testid="preview-count-duplicates"]')?.textContent || "";
+            const notice = Boolean(document.querySelector('[data-testid="import-pending-notice"]'));
+            return { imp, fail, dup, notice };
+          })()`);
 
-    const ok = ready && clicked && opened && info.found && info.rows > 0 && info.hasStale && closed;
-    record(
-      "5. 资产过期快速盘点弹窗",
-      ok,
-      `rows=${info.rows} hasStale=${info.hasStale} escClosed=${closed}`,
-    );
-  } catch (err) {
-    record("5. 资产过期快速盘点弹窗", false, err.message);
-  }
+          await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+          const closed = await session.waitFor(`!document.querySelector('[data-testid="import-wizard-dialog"]')`, 2500);
 
-  // 用例 6：CSV 导入样本与模板流程
-  try {
-    await session.goto("/#/ledger");
-    const ready = await session.waitFor(
-      `document.querySelector('[data-testid="ledger-page"]') && document.querySelector('[data-testid="ledger-open-import-btn"]')`,
-      6000,
-    );
-    const openedBtn = await session.press('[data-testid="ledger-open-import-btn"]');
-    const step1 = await session.waitFor(
-      `document.querySelector('[data-testid="import-wizard-dialog"]') && document.querySelector('[data-testid="import-use-sample-btn"]')`,
-      3000,
-    );
-    const clickedSample = await session.press('[data-testid="import-use-sample-btn"]');
-    const step2 = await session.waitFor(
-      `document.querySelector('[data-testid="import-step-2"]') && document.querySelector('[data-testid="import-generate-preview-btn"]') && !document.querySelector('[data-testid="import-generate-preview-btn"]').disabled`,
-      4000,
-    );
-    const step2Info = await session.evaluate(`(() => ({
-      hasDate: Boolean(document.querySelector('[data-testid="mapping-select-date"]')),
-      hasAmount: Boolean(document.querySelector('[data-testid="mapping-select-amount"]')),
-      hasMerchant: Boolean(document.querySelector('[data-testid="mapping-select-merchant"]')),
-      hasErr: Boolean(document.querySelector('[data-testid="import-mapping-error"]')),
-    }))()`);
+          const ok =
+            ready &&
+            openedBtn &&
+            step1 &&
+            clickedSample &&
+            step2 &&
+            step2Info.hasDate &&
+            step2Info.hasAmount &&
+            step2Info.hasMerchant &&
+            !step2Info.hasErr &&
+            clickedPreview &&
+            step3 &&
+            step3Info.notice &&
+            closed;
 
-    const clickedPreview = await session.press('[data-testid="import-generate-preview-btn"]');
-    const step3 = await session.waitFor(
-      `document.querySelector('[data-testid="import-step-3"]') && document.querySelector('[data-testid="preview-count-importable"]')`,
-      4000,
-    );
-    const step3Info = await session.evaluate(`(() => {
-      const imp = document.querySelector('[data-testid="preview-count-importable"]')?.textContent || "";
-      const fail = document.querySelector('[data-testid="preview-count-failures"]')?.textContent || "";
-      const dup = document.querySelector('[data-testid="preview-count-duplicates"]')?.textContent || "";
-      const notice = Boolean(document.querySelector('[data-testid="import-pending-notice"]'));
-      return { imp, fail, dup, notice };
-    })()`);
+          recordAt(
+            5,
+            "6. CSV 导入样本与模板流程",
+            ok,
+            `step2=${step2} step3=${step3} notice=${step3Info.notice} escClosed=${closed}`,
+          );
+        } catch (err) {
+          recordAt(5, "6. CSV 导入样本与模板流程", false, err.message);
+        }
+      } finally {
+        allErrors.push(...session.errors);
+        await session.close();
+      }
+    })(),
 
-    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
-    const closed = await session.waitFor(`!document.querySelector('[data-testid="import-wizard-dialog"]')`, 2500);
+    // Lane C: Cases 5, 7, 8 (/balance -> /categories -> /settings)
+    (async () => {
+      const session = await openSession(cdp, baseUrl, dark);
+      try {
+        // 用例 5：资产过期快速盘点弹窗
+        try {
+          await session.goto("/#/balance");
+          const ready = await session.waitFor(
+            `document.querySelector('[data-testid="balance-page"]') && document.querySelector('[data-testid="balance-checkin-btn"]')`,
+            6000,
+          );
+          const clicked = await session.press('[data-testid="balance-checkin-btn"]');
+          const opened = await session.waitFor(
+            `document.querySelector('[data-testid="valuation-checkin-dialog"]') && document.querySelectorAll('[data-testid^="checkin-row-"]').length > 0`,
+            3000,
+          );
+          const info = await session.evaluate(`(() => {
+            const dlg = document.querySelector('[data-testid="valuation-checkin-dialog"]');
+            if (!dlg) return { found: false, rows: 0, hasStale: false };
+            const rows = dlg.querySelectorAll('[data-testid^="checkin-row-"]').length;
+            const hasStale = (dlg.textContent || "").includes("过期");
+            return { found: true, rows, hasStale };
+          })()`);
 
-    const ok =
-      ready &&
-      openedBtn &&
-      step1 &&
-      clickedSample &&
-      step2 &&
-      step2Info.hasDate &&
-      step2Info.hasAmount &&
-      step2Info.hasMerchant &&
-      !step2Info.hasErr &&
-      clickedPreview &&
-      step3 &&
-      step3Info.notice &&
-      closed;
+          await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+          const closed = await session.waitFor(`!document.querySelector('[data-testid="valuation-checkin-dialog"]')`, 2500);
 
-    record(
-      "6. CSV 导入样本与模板流程",
-      ok,
-      `step2=${step2} step3=${step3} notice=${step3Info.notice} escClosed=${closed}`,
-    );
-  } catch (err) {
-    record("6. CSV 导入样本与模板流程", false, err.message);
-  }
+          const ok = ready && clicked && opened && info.found && info.rows > 0 && info.hasStale && closed;
+          recordAt(
+            4,
+            "5. 资产过期快速盘点弹窗",
+            ok,
+            `rows=${info.rows} hasStale=${info.hasStale} escClosed=${closed}`,
+          );
+        } catch (err) {
+          recordAt(4, "5. 资产过期快速盘点弹窗", false, err.message);
+        }
 
-  // 用例 7：持久化归类规则工作台
-  try {
-    await session.goto("/#/categories");
-    const ready = await session.waitFor(
-      `document.querySelector('[data-testid="categories-page"]') && document.querySelector('[data-testid="categories-tab-rules"]')`,
-      6000,
-    );
-    const clickedTab = ready ? await session.press('[data-testid="categories-tab-rules"]') : false;
-    const workbenchReady = clickedTab
-      ? await session.waitFor(
-          `document.querySelector('[data-testid="persisted-rules-workbench"]') && document.querySelector('[data-testid="rules-create-btn"]') && !document.querySelector('[data-testid="persisted-rules-workbench"] [aria-busy="true"]')`,
-          6000,
-        )
-      : false;
+        // 用例 7：持久化归类规则工作台
+        try {
+          await session.goto("/#/categories");
+          const ready = await session.waitFor(
+            `document.querySelector('[data-testid="categories-page"]') && document.querySelector('[data-testid="categories-tab-rules"]')`,
+            6000,
+          );
+          const clickedTab = ready ? await session.press('[data-testid="categories-tab-rules"]') : false;
+          const workbenchReady = clickedTab
+            ? await session.waitFor(
+                `document.querySelector('[data-testid="persisted-rules-workbench"]') && document.querySelector('[data-testid="rules-create-btn"]') && !document.querySelector('[data-testid="persisted-rules-workbench"] [aria-busy="true"]')`,
+                6000,
+              )
+            : false;
 
-    const clickedCreate = workbenchReady ? await session.press('[data-testid="rules-create-btn"]') : false;
-    const dialogOpened = clickedCreate
-      ? await session.waitFor(
-          `document.querySelector('[data-testid="rule-create-dialog"]') && document.querySelector('[data-testid="rule-form-submit"]') && document.querySelector('[data-testid="rule-matcher-value-input"]')`,
-          3000,
-        )
-      : false;
+          const clickedCreate = workbenchReady ? await session.press('[data-testid="rules-create-btn"]') : false;
+          const dialogOpened = clickedCreate
+            ? await session.waitFor(
+                `document.querySelector('[data-testid="rule-create-dialog"]') && document.querySelector('[data-testid="rule-form-submit"]') && document.querySelector('[data-testid="rule-matcher-value-input"]')`,
+                3000,
+              )
+            : false;
 
-    const initialEmpty = dialogOpened
-      ? await session.evaluate(`(document.querySelector('[data-testid="rule-matcher-value-input"]')?.value ?? null) === ""`)
-      : false;
-    const clickedSubmitEmpty = initialEmpty ? await session.press('[data-testid="rule-form-submit"]') : false;
-    const validationShown = clickedSubmitEmpty
-      ? await session.waitFor(
-          `(document.querySelector('[data-testid="rule-matcher-value-error"]') || document.querySelector('[data-testid="rule-category-error"]')) && document.querySelector('[data-testid="rule-create-dialog"]')`,
-          2500,
-        )
-      : false;
-    const validationInfo = await session.evaluate(`(() => ({
-      hasValErr: Boolean(document.querySelector('[data-testid="rule-matcher-value-error"]')),
-      hasCatErr: Boolean(document.querySelector('[data-testid="rule-category-error"]')),
-      dialogStillOpen: Boolean(document.querySelector('[data-testid="rule-create-dialog"]')),
-    }))()`);
+          const initialEmpty = dialogOpened
+            ? await session.evaluate(`(document.querySelector('[data-testid="rule-matcher-value-input"]')?.value ?? null) === ""`)
+            : false;
+          const clickedSubmitEmpty = initialEmpty ? await session.press('[data-testid="rule-form-submit"]') : false;
+          const validationShown = clickedSubmitEmpty
+            ? await session.waitFor(
+                `(document.querySelector('[data-testid="rule-matcher-value-error"]') || document.querySelector('[data-testid="rule-category-error"]')) && document.querySelector('[data-testid="rule-create-dialog"]')`,
+                2500,
+              )
+            : false;
+          const validationInfo = await session.evaluate(`(() => ({
+            hasValErr: Boolean(document.querySelector('[data-testid="rule-matcher-value-error"]')),
+            hasCatErr: Boolean(document.querySelector('[data-testid="rule-category-error"]')),
+            dialogStillOpen: Boolean(document.querySelector('[data-testid="rule-create-dialog"]')),
+          }))()`);
 
-    const categorySelected = await session.evaluate(`(() => {
-      const sel = document.querySelector('[data-testid="rule-category-select"]');
-      const txt = (sel?.textContent || "").trim();
-      return Boolean(txt && txt !== "请选择目标分类");
-    })()`);
+          const categorySelected = await session.evaluate(`(() => {
+            const sel = document.querySelector('[data-testid="rule-category-select"]');
+            const txt = (sel?.textContent || "").trim();
+            return Boolean(txt && txt !== "请选择目标分类");
+          })()`);
 
-    await session.evaluate(`(() => {
-      const input = document.querySelector('[data-testid="rule-matcher-value-input"]');
-      if (input) { input.focus(); input.select(); }
-    })()`);
-    await session.cmd("Input.insertText", { text: "星巴克" });
-    await sleep(100);
+          await session.evaluate(`(() => {
+            const input = document.querySelector('[data-testid="rule-matcher-value-input"]');
+            if (input) { input.focus(); input.select(); }
+          })()`);
+          await session.cmd("Input.insertText", { text: "星巴克" });
+          await session.waitFrames(2);
 
-    const typedValue = await session.evaluate(
-      `document.querySelector('[data-testid="rule-matcher-value-input"]')?.value ?? ""`,
-    );
-    const previewBtnReady = await session.waitFor(
-      `document.querySelector('[data-testid="rule-preview-btn"]') && !document.querySelector('[data-testid="rule-preview-btn"]').disabled`,
-      3000,
-    );
-    const clickedPreview = previewBtnReady ? await session.press('[data-testid="rule-preview-btn"]') : false;
-    const previewReady = clickedPreview
-      ? await session.waitFor(
-          `document.querySelector('[data-testid="rule-preview-matched"]') && /\\d+\\s*笔/.test(document.querySelector('[data-testid="rule-preview-matched"]')?.textContent || "") && !document.querySelector('[data-testid="rule-preview-error"]')`,
-          4000,
-        )
-      : false;
-    const previewInfo = await session.evaluate(`(() => ({
-      matchedText: (document.querySelector('[data-testid="rule-preview-matched"]')?.textContent || "").trim(),
-      hasPreviewErr: Boolean(document.querySelector('[data-testid="rule-preview-error"]')),
-    }))()`);
+          const typedValue = await session.evaluate(
+            `document.querySelector('[data-testid="rule-matcher-value-input"]')?.value ?? ""`,
+          );
+          const previewBtnReady = await session.waitFor(
+            `document.querySelector('[data-testid="rule-preview-btn"]') && !document.querySelector('[data-testid="rule-preview-btn"]').disabled`,
+            3000,
+          );
+          const clickedPreview = previewBtnReady ? await session.press('[data-testid="rule-preview-btn"]') : false;
+          const previewReady = clickedPreview
+            ? await session.waitFor(
+                `document.querySelector('[data-testid="rule-preview-matched"]') && /\\d+\\s*笔/.test(document.querySelector('[data-testid="rule-preview-matched"]')?.textContent || "") && !document.querySelector('[data-testid="rule-preview-error"]')`,
+                4000,
+              )
+            : false;
+          const previewInfo = await session.evaluate(`(() => ({
+            matchedText: (document.querySelector('[data-testid="rule-preview-matched"]')?.textContent || "").trim(),
+            hasPreviewErr: Boolean(document.querySelector('[data-testid="rule-preview-error"]')),
+          }))()`);
 
-    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
-    const closed = await session.waitFor(`!document.querySelector('[data-testid="rule-create-dialog"]')`, 2500);
+          await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+          const closed = await session.waitFor(`!document.querySelector('[data-testid="rule-create-dialog"]')`, 2500);
 
-    const ok =
-      ready &&
-      clickedTab &&
-      workbenchReady &&
-      clickedCreate &&
-      dialogOpened &&
-      initialEmpty &&
-      clickedSubmitEmpty &&
-      validationShown &&
-      validationInfo.dialogStillOpen &&
-      categorySelected &&
-      typedValue === "星巴克" &&
-      previewBtnReady &&
-      clickedPreview &&
-      previewReady &&
-      !previewInfo.hasPreviewErr &&
-      closed;
+          const ok =
+            ready &&
+            clickedTab &&
+            workbenchReady &&
+            clickedCreate &&
+            dialogOpened &&
+            initialEmpty &&
+            clickedSubmitEmpty &&
+            validationShown &&
+            validationInfo.dialogStillOpen &&
+            categorySelected &&
+            typedValue === "星巴克" &&
+            previewBtnReady &&
+            clickedPreview &&
+            previewReady &&
+            !previewInfo.hasPreviewErr &&
+            closed;
 
-    record(
-      "7. 持久化归类规则工作台",
-      ok,
-      `valErr=${validationInfo.hasValErr} matched=${previewInfo.matchedText || "none"} escClosed=${closed}`,
-    );
-  } catch (err) {
-    record("7. 持久化归类规则工作台", false, err.message);
-  }
+          recordAt(
+            6,
+            "7. 持久化归类规则工作台",
+            ok,
+            `valErr=${validationInfo.hasValErr} matched=${previewInfo.matchedText || "none"} escClosed=${closed}`,
+          );
+        } catch (err) {
+          recordAt(6, "7. 持久化归类规则工作台", false, err.message);
+        }
 
-  // 用例 8：设置页备份与恢复 UX (只读演示与校验)
-  try {
-    await session.goto("/#/settings");
-    const tabReady = await session.waitFor(
-      `document.querySelector('[data-testid="settings-tablist"]') && document.querySelector('[data-testid="settings-tab-data"]')`,
-      6000,
-    );
-    const clickedDataTab = tabReady ? await session.press('[data-testid="settings-tab-data"]') : false;
-    const backupReady = clickedDataTab
-      ? await session.waitFor(
-          `document.querySelector('[data-testid="settings-panel-data"]') && document.querySelector('[data-testid="backup-list"]') && document.querySelector('[data-testid="backup-backend-status"]') && document.querySelector('[data-testid="backup-now-btn"]') && document.querySelector('[data-testid="backup-integrity-btn"]') && document.querySelectorAll('[data-testid^="restore-backup-"]').length > 0 && !document.querySelector('[data-testid="settings-data-backup"] [aria-busy="true"]')`,
-          6000,
-        )
-      : false;
+        // 用例 8：设置页备份与恢复 UX (只读演示与校验)
+        try {
+          await session.goto("/#/settings");
+          const tabReady = await session.waitFor(
+            `document.querySelector('[data-testid="settings-tablist"]') && document.querySelector('[data-testid="settings-tab-data"]')`,
+            6000,
+          );
+          const clickedDataTab = tabReady ? await session.press('[data-testid="settings-tab-data"]') : false;
+          const backupReady = clickedDataTab
+            ? await session.waitFor(
+                `document.querySelector('[data-testid="settings-panel-data"]') && document.querySelector('[data-testid="backup-list"]') && document.querySelector('[data-testid="backup-backend-status"]') && document.querySelector('[data-testid="backup-now-btn"]') && document.querySelector('[data-testid="backup-integrity-btn"]') && document.querySelectorAll('[data-testid^="restore-backup-"]').length > 0 && !document.querySelector('[data-testid="settings-data-backup"] [aria-busy="true"]')`,
+                6000,
+              )
+            : false;
 
-    const statusInfo = backupReady
-      ? await session.evaluate(`(() => {
-          const status = document.querySelector('[data-testid="backup-backend-status"]');
-          const nowBtn = document.querySelector('[data-testid="backup-now-btn"]');
-          const statusText = (status?.textContent || "").replace(/\\s+/g, " ").trim();
-          const listCount = document.querySelectorAll('[data-testid="backup-list"] > li').length;
-          return {
-            mode: status?.getAttribute("data-mode") || "",
-            statusText,
-            noLegacyFallback: !statusText.includes("后端未接入"),
-            hasDemoReadOnly: statusText.includes("演示数据") && statusText.includes("只读"),
-            nowDisabled: Boolean(nowBtn?.disabled),
-            listCount,
-          };
-        })()`)
-      : { mode: "", statusText: "", noLegacyFallback: false, hasDemoReadOnly: false, nowDisabled: false, listCount: 0 };
+          const statusInfo = backupReady
+            ? await session.evaluate(`(() => {
+                const status = document.querySelector('[data-testid="backup-backend-status"]');
+                const nowBtn = document.querySelector('[data-testid="backup-now-btn"]');
+                const statusText = (status?.textContent || "").replace(/\\s+/g, " ").trim();
+                const listCount = document.querySelectorAll('[data-testid="backup-list"] > li').length;
+                return {
+                  mode: status?.getAttribute("data-mode") || "",
+                  statusText,
+                  noLegacyFallback: !statusText.includes("后端未接入"),
+                  hasDemoReadOnly: statusText.includes("演示数据") && statusText.includes("只读"),
+                  nowDisabled: Boolean(nowBtn?.disabled),
+                  listCount,
+                };
+              })()`)
+            : { mode: "", statusText: "", noLegacyFallback: false, hasDemoReadOnly: false, nowDisabled: false, listCount: 0 };
 
-    const clickedVerify = backupReady ? await session.press('[data-testid="backup-integrity-btn"]') : false;
-    const verifyReady = clickedVerify
-      ? await session.waitFor(`Boolean(document.querySelector('[data-testid="backup-integrity-result"]'))`, 4000)
-      : false;
-    const verifyInfo = verifyReady
-      ? await session.evaluate(`(() => {
-          const panel = document.querySelector('[data-testid="backup-integrity-result"]');
-          const panelText = (panel?.textContent || "").replace(/\\s+/g, " ").trim();
-          const listText = document.querySelector('[data-testid="backup-list"]')?.textContent || "";
-          return {
-            dataOk: panel?.getAttribute("data-ok") === "true",
-            hasIntegrity: panelText.includes("integrity_check"),
-            hasForeignKey: panelText.includes("foreign_key_check"),
-            hasVerifiedBadge: listText.includes("已校验"),
-          };
-        })()`)
-      : { dataOk: false, hasIntegrity: false, hasForeignKey: false, hasVerifiedBadge: false };
+          const clickedVerify = backupReady ? await session.press('[data-testid="backup-integrity-btn"]') : false;
+          const verifyReady = clickedVerify
+            ? await session.waitFor(`Boolean(document.querySelector('[data-testid="backup-integrity-result"]'))`, 4000)
+            : false;
+          const verifyInfo = verifyReady
+            ? await session.evaluate(`(() => {
+                const panel = document.querySelector('[data-testid="backup-integrity-result"]');
+                const panelText = (panel?.textContent || "").replace(/\\s+/g, " ").trim();
+                const listText = document.querySelector('[data-testid="backup-list"]')?.textContent || "";
+                return {
+                  dataOk: panel?.getAttribute("data-ok") === "true",
+                  hasIntegrity: panelText.includes("integrity_check"),
+                  hasForeignKey: panelText.includes("foreign_key_check"),
+                  hasVerifiedBadge: listText.includes("已校验"),
+                };
+              })()`)
+            : { dataOk: false, hasIntegrity: false, hasForeignKey: false, hasVerifiedBadge: false };
 
-    const clickedRestore = verifyReady ? await session.press('[data-testid^="restore-backup-"]') : false;
-    const dialogReady = clickedRestore
-      ? await session.waitFor(
-          `document.querySelector('[data-testid="restore-confirm-dialog"]') && document.querySelector('[data-testid="restore-confirm-submit"]')`,
-          3000,
-        )
-      : false;
-    const restoreInfo = dialogReady
-      ? await session.evaluate(`(() => {
-          const dlg = document.querySelector('[data-testid="restore-confirm-dialog"]');
-          const submitBtn = document.querySelector('[data-testid="restore-confirm-submit"]');
-          const ackBox = document.querySelector('[data-testid="restore-ack-checkbox"]');
-          const rowCounts = document.querySelector('[data-testid="restore-row-counts"]');
-          const dlgText = (dlg?.textContent || "").replace(/\\s+/g, " ").trim();
-          const rowTables = rowCounts ? rowCounts.querySelectorAll("dt").length : 0;
-          return {
-            hasFileMeta: dlgText.includes("快照文件") && /\\.db\\b/.test(dlgText),
-            hasSchemaSha: dlgText.includes("schema v") && dlgText.includes("SHA-256"),
-            hasRowCounts: dlgText.includes("快照内记录数") && rowTables > 0,
-            rowTables,
-            restoreDisabled: Boolean(submitBtn?.disabled),
-            ackDisabled: Boolean(ackBox?.disabled),
-          };
-        })()`)
-      : { hasFileMeta: false, hasSchemaSha: false, hasRowCounts: false, rowTables: 0, restoreDisabled: false, ackDisabled: false };
+          const clickedRestore = verifyReady ? await session.press('[data-testid^="restore-backup-"]') : false;
+          const dialogReady = clickedRestore
+            ? await session.waitFor(
+                `document.querySelector('[data-testid="restore-confirm-dialog"]') && document.querySelector('[data-testid="restore-confirm-submit"]')`,
+                3000,
+              )
+            : false;
+          const restoreInfo = dialogReady
+            ? await session.evaluate(`(() => {
+                const dlg = document.querySelector('[data-testid="restore-confirm-dialog"]');
+                const submitBtn = document.querySelector('[data-testid="restore-confirm-submit"]');
+                const ackBox = document.querySelector('[data-testid="restore-ack-checkbox"]');
+                const rowCounts = document.querySelector('[data-testid="restore-row-counts"]');
+                const dlgText = (dlg?.textContent || "").replace(/\\s+/g, " ").trim();
+                const rowTables = rowCounts ? rowCounts.querySelectorAll("dt").length : 0;
+                return {
+                  hasFileMeta: dlgText.includes("快照文件") && /\\.db\\b/.test(dlgText),
+                  hasSchemaSha: dlgText.includes("schema v") && dlgText.includes("SHA-256"),
+                  hasRowCounts: dlgText.includes("快照内记录数") && rowTables > 0,
+                  rowTables,
+                  restoreDisabled: Boolean(submitBtn?.disabled),
+                  ackDisabled: Boolean(ackBox?.disabled),
+                };
+              })()`)
+            : { hasFileMeta: false, hasSchemaSha: false, hasRowCounts: false, rowTables: 0, restoreDisabled: false, ackDisabled: false };
 
-    await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
-    const escClosed = await session.waitFor(`!document.querySelector('[data-testid="restore-confirm-dialog"]')`, 2500);
+          await session.dispatchKey({ key: "Escape", code: "Escape", vk: 27 });
+          const escClosed = await session.waitFor(`!document.querySelector('[data-testid="restore-confirm-dialog"]')`, 2500);
 
-    const ok =
-      tabReady &&
-      clickedDataTab &&
-      backupReady &&
-      statusInfo.noLegacyFallback &&
-      statusInfo.mode === "demo" &&
-      statusInfo.hasDemoReadOnly &&
-      statusInfo.nowDisabled &&
-      statusInfo.listCount > 0 &&
-      clickedVerify &&
-      verifyReady &&
-      verifyInfo.dataOk &&
-      verifyInfo.hasIntegrity &&
-      verifyInfo.hasForeignKey &&
-      verifyInfo.hasVerifiedBadge &&
-      clickedRestore &&
-      dialogReady &&
-      restoreInfo.hasFileMeta &&
-      restoreInfo.hasSchemaSha &&
-      restoreInfo.hasRowCounts &&
-      restoreInfo.restoreDisabled &&
-      restoreInfo.ackDisabled &&
-      escClosed;
+          const ok =
+            tabReady &&
+            clickedDataTab &&
+            backupReady &&
+            statusInfo.noLegacyFallback &&
+            statusInfo.mode === "demo" &&
+            statusInfo.hasDemoReadOnly &&
+            statusInfo.nowDisabled &&
+            statusInfo.listCount > 0 &&
+            clickedVerify &&
+            verifyReady &&
+            verifyInfo.dataOk &&
+            verifyInfo.hasIntegrity &&
+            verifyInfo.hasForeignKey &&
+            verifyInfo.hasVerifiedBadge &&
+            clickedRestore &&
+            dialogReady &&
+            restoreInfo.hasFileMeta &&
+            restoreInfo.hasSchemaSha &&
+            restoreInfo.hasRowCounts &&
+            restoreInfo.restoreDisabled &&
+            restoreInfo.ackDisabled &&
+            escClosed;
 
-    record(
-      "8. 设置页备份与恢复 UX",
-      ok,
-      `mode=${statusInfo.mode || "none"} nowDisabled=${statusInfo.nowDisabled} verified=${verifyInfo.dataOk && verifyInfo.hasVerifiedBadge} rowTables=${restoreInfo.rowTables} restoreDisabled=${restoreInfo.restoreDisabled} escClosed=${escClosed}`,
-    );
-  } catch (err) {
-    record("8. 设置页备份与恢复 UX", false, err.message);
-  }
+          recordAt(
+            7,
+            "8. 设置页备份与恢复 UX",
+            ok,
+            `mode=${statusInfo.mode || "none"} nowDisabled=${statusInfo.nowDisabled} verified=${verifyInfo.dataOk && verifyInfo.hasVerifiedBadge} rowTables=${restoreInfo.rowTables} restoreDisabled=${restoreInfo.restoreDisabled} escClosed=${escClosed}`,
+          );
+        } catch (err) {
+          recordAt(7, "8. 设置页备份与恢复 UX", false, err.message);
+        }
+      } finally {
+        allErrors.push(...session.errors);
+        await session.close();
+      }
+    })(),
+  ]);
+
+  for (const c of slotChecks) if (c) checks.push(c);
 
   // 用例 9：运行时 0 console.error 与未捕获异常
   record(
     "9. 运行时控制台与异常检查",
-    session.errors.length === 0,
-    session.errors.length === 0 ? "0 errors" : `${session.errors.length} error(s): ${session.errors[0].slice(0, 160)}`,
+    allErrors.length === 0,
+    allErrors.length === 0 ? "0 errors" : `${allErrors.length} error(s): ${allErrors[0].slice(0, 160)}`,
   );
 } catch (fatalErr) {
   record("0. 会话启动/执行", false, fatalErr.message);
 } finally {
-  if (session) {
-    try {
-      await session.close();
-    } catch {}
-  }
   if (cdp) cdp.close();
   if (srv) srv.server.close();
 }
@@ -977,9 +1046,9 @@ console.log("-------+-----------------------------------+-----------------------
 for (const c of checks) {
   console.log(`${c.ok ? "PASS" : "FAIL"}   | ${c.name.padEnd(33)} | ${c.detail}`);
 }
-if (verbose && session?.errors?.length) {
+if (verbose && allErrors.length) {
   console.log("\n=== Error Samples ===");
-  for (const e of session.errors.slice(0, 10)) console.log(`- ${e}`);
+  for (const e of allErrors.slice(0, 10)) console.log(`- ${e}`);
 }
 
 const allPassed = checks.length === 9 && checks.every((c) => c.ok);

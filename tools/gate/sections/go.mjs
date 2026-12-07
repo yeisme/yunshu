@@ -1,18 +1,31 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import { commandOutput } from "../context.mjs";
 
 export const name = "go";
 export const parallelGroup = 1;
 export const needsBuild = false;
 
-const modules = ["web", "internal", "app", "cmd/yunshu", "cmd/yunshu-mcp", "server"];
+const coreModules = ["web", "internal", "cmd/yunshu", "cmd/yunshu-mcp"];
+const optionalRetiredModules = ["app", "server"];
+
+function activeModules(root) {
+  const mods = [...coreModules];
+  for (const mod of optionalRetiredModules) {
+    if (existsSync(join(root, mod, "go.mod"))) mods.push(mod);
+  }
+  return mods;
+}
 
 export async function run(ctx) {
+  const modules = activeModules(ctx.root);
   const steps = ctx.args.fast ? ["vet"] : ["build", "vet", "test"];
+  const env = { CGO_ENABLED: "0" };
   const items = await Promise.all(modules.map(async (module) => {
     let ok = true;
     let ms = 0;
     const output = [];
-    const fmt = await ctx.run(["gofmt", "-l", "."], { cwd: module });
+    const fmt = await ctx.run(["gofmt", "-l", "."], { cwd: module, env });
     ms += fmt.ms;
     const unformatted = fmt.stdout
       .split("\n")
@@ -28,7 +41,7 @@ export async function run(ctx) {
     }
     for (const step of steps) {
       const command = ["go", step, "./..."];
-      const executed = await ctx.run(command, { cwd: module });
+      const executed = await ctx.run(command, { cwd: module, env });
       if (executed.code !== 0) ok = false;
       ms += executed.ms;
       output.push(commandOutput(command.join(" "), executed));
