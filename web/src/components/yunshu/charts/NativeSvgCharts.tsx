@@ -467,7 +467,7 @@ export function NativeAreaLineChart({
               y={safeCoord(tick.y + 3.5)}
               textAnchor="end"
               fill="var(--muted-foreground)"
-              fontSize={10}
+              fontSize={11}
               className="num"
             >
               {formatAxisValue(tick.value)}
@@ -569,7 +569,7 @@ export function NativeAreaLineChart({
             y={height - 8}
             textAnchor="middle"
             fill="var(--muted-foreground)"
-            fontSize={10}
+            fontSize={11}
           >
             {tick.label}
           </text>
@@ -873,7 +873,7 @@ export function NativeBarChart({
                 y={safeCoord(y + 3.5)}
                 textAnchor="end"
                 fill="var(--muted-foreground)"
-                fontSize={10}
+                fontSize={11}
                 className="num"
               >
                 {defaultCompactAxis(tick)}
@@ -938,7 +938,7 @@ export function NativeBarChart({
                 y={height - 8}
                 textAnchor="middle"
                 fill="var(--muted-foreground)"
-                fontSize={10}
+                fontSize={11}
               >
                 {item.label}
               </text>
@@ -1285,7 +1285,7 @@ export function NativeWaterfallChart({
                 y={safeCoord(y + 3.5)}
                 textAnchor="end"
                 fill="var(--muted-foreground)"
-                fontSize={10}
+                fontSize={11}
                 className="num"
               >
                 {defaultCompactAxis(v)}
@@ -1349,7 +1349,7 @@ export function NativeWaterfallChart({
                 y={safeCoord(Math.max(10, topY - 4))}
                 textAnchor="middle"
                 fill="var(--muted-foreground)"
-                fontSize={10}
+                fontSize={11}
                 className="num"
               >
                 {defaultCompactAxis(bar.delta)}
@@ -1359,7 +1359,7 @@ export function NativeWaterfallChart({
                 y={height - 8}
                 textAnchor="middle"
                 fill="var(--foreground)"
-                fontSize={10}
+                fontSize={11}
               >
                 {bar.step.label}
               </text>
@@ -1704,7 +1704,7 @@ export function NativeDumbbellChart({
                 y={svgH - 8}
                 textAnchor={idx === 0 ? "start" : idx === 2 ? "end" : "middle"}
                 fill="var(--muted-foreground)"
-                fontSize={10}
+                fontSize={11}
                 className="num"
               >
                 {dayNumberToMonthLabel(dayNum)}
@@ -2223,7 +2223,7 @@ export function NativeCalendarHeatmap({
                   textAnchor="middle"
                   fill={strongBg ? "var(--primary-foreground)" : "var(--muted-foreground)"}
                   fillOpacity={strongBg ? 0.9 : 1}
-                  fontSize={9}
+                  fontSize={11}
                   className="num"
                 >
                   {defaultCompactAxis(cell.magnitude)}

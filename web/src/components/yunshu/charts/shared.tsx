@@ -124,7 +124,7 @@ export function useContainerWidth<T extends HTMLElement = HTMLDivElement>() {
   return [ref, width] as const;
 }
 
-/** 计算 Recharts XAxis interval（0 = 全显示，1 = 隔一显示，依此类推），保证窄屏不碰撞 */
+/** 计算横轴刻度步长（0 = 全显示，1 = 隔一显示，依此类推），保证窄屏不碰撞 */
 export function computeTickInterval(count: number, containerWidth: number, minLabelPx = 48, axisReservePx = 68): number {
   if (count <= 2) return 0;
   const plotW = Math.max(160, (containerWidth > 0 ? containerWidth : 520) - axisReservePx);
@@ -322,7 +322,7 @@ export const GAP_PATTERN = {
   partialHtmlStyle: PARTIAL_LAG_HTML_STYLE,
 } as const;
 
-/** Recharts / SVG 通用斜线缺口 <pattern> 定义（斜线 + 琥珀底 tint） */
+/** 原生 SVG 通用斜线缺口 <pattern> 定义（斜线 + 琥珀底 tint） */
 export function GapPatternDef({ id }: { id: string }) {
   const t = useAccessibleChartTheme();
   return (
@@ -347,14 +347,14 @@ export function GapLegendSwatch({ className }: { className?: string }) {
   );
 }
 
-/** 将任意 CSS 颜色（含 oklch）转为标准 #rrggbb 字符串供 Canvas / ECharts 使用 */
+/** 将任意 CSS 颜色（含 oklch）转为标准十六进制颜色字符串供 Canvas 绘图使用 */
 export function resolveCssColorHex(color: string, fallback = "currentColor"): string {
   const c = parseColor(color);
   if (!c) return fallback;
   return mixRgb(c, c, 0);
 }
 
-/** ECharts 热力图缺口斜线画布贴图（用于 CalendarHeatmap 等） */
+/** 热力图缺口斜线画布贴图辅助函数 */
 export function createGapPatternCanvas(strokeColor: string, dark: boolean): HTMLCanvasElement | undefined {
   if (typeof document === "undefined") return undefined;
   const canvas = document.createElement("canvas");
@@ -516,7 +516,7 @@ export function ChartSparseSummary<T>({
   );
 }
 
-// ---- 7. 统一下钻与 Recharts 3 点击/键盘钩子 ----
+// ---- 7. 统一下钻与交互点击/键盘钩子 ----
 
 /** 探测元素是否已被外层 <button> 或 [role=button] 包裹，避免产生非法嵌套按钮 */
 export function useInsideButton(ref: React.RefObject<HTMLElement | null>): boolean {
@@ -527,8 +527,8 @@ export function useInsideButton(ref: React.RefObject<HTMLElement | null>): boole
   return inside;
 }
 
-/** 从 Recharts 3 MouseHandlerDataParam 解析被点击的数据索引（含点击无前置 hover 时的坐标兜底） */
-export function resolveRechartsClickIndex<T>(
+/** 通用图表点击索引解析（保留向后兼容别名供尚未下线的 AnnualReviewPanel 使用，Wave 2C 可随 AnnualReviewPanel 一起移除）。 */
+export function resolveChartClickIndex<T>(
   nextState: unknown,
   data: T[],
   labelKey?: keyof T,
@@ -565,6 +565,9 @@ export function resolveRechartsClickIndex<T>(
   }
   return null;
 }
+
+/** @deprecated 仅保留给尚未退场的 AnnualReviewPanel.tsx 兼容编译 */
+export const resolveRechartsClickIndex = resolveChartClickIndex;
 
 /**
  * 统一管理：

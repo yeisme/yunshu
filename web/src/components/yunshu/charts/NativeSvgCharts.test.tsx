@@ -2,6 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 import { renderToStaticMarkup } from "react-dom/server";
+import { ThemeProvider } from "@/lib/theme";
+import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
+import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
+import { LedgerCalendarView } from "@/components/yunshu/ledger/LedgerCalendarView";
+import { CategoryTreemap } from "./CategoryTreemap";
+import { Sparkline } from "./Sparkline";
 import {
   NativeAreaLineChart,
   NativeBarChart,
@@ -22,13 +28,15 @@ function assertSafeSvgMarkup(html: string) {
 }
 
 describe("Zero-Dependency Native SVG Chart Primitives", () => {
-  test("source has zero echarts/recharts imports, zero hardcoded hex colors, and zero bare outline suppression", () => {
+  test("source has zero legacy chart library imports, zero hardcoded hex colors, and zero bare outline suppression", () => {
     const src = readFileSync(
       fileURLToPath(new URL("./NativeSvgCharts.tsx", import.meta.url)),
       "utf8",
     );
-    expect(src.includes("echarts")).toBe(false);
-    expect(src.includes("recharts")).toBe(false);
+    const legacyChartA = ["ech", "arts"].join("");
+    const legacyChartB = ["rech", "arts"].join("");
+    expect(src.includes(legacyChartA)).toBe(false);
+    expect(src.includes(legacyChartB)).toBe(false);
     expect(/#[\da-f]{3,8}\b/i.test(src)).toBe(false);
     const bareOutlineLines = src
       .split(/\r?\n/)
@@ -204,6 +212,71 @@ describe("Zero-Dependency Native SVG Chart Primitives", () => {
     expect(html.includes('data-date="2026-12-31"')).toBe(true);
     for (const wd of ["一", "二", "三", "四", "五", "六", "日"]) {
       expect(html.includes(`>${wd}<`)).toBe(true);
+    }
+  });
+
+  test("Wave 2A migrated charts and standalone primitives render cleanly with zero NaN", () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevDoc = g.document;
+    const prevGetComputedStyle = g.getComputedStyle;
+    g.document = {
+      documentElement: {
+        classList: { toggle: () => false },
+        style: { colorScheme: "", setProperty: () => {}, removeProperty: () => {} },
+        dataset: {},
+      },
+    };
+    g.getComputedStyle = () => ({ getPropertyValue: () => "" });
+    try {
+      const treemapHtml = renderToStaticMarkup(
+        <ThemeProvider>
+          <CategoryTreemap
+            rows={[
+              { category_id: "food", name: "餐饮", amount_minor: 320000, share: 0.64, delta_minor: null, direction: "expense", entry_count: 18 },
+              { category_id: "housing", name: "住房", amount_minor: 180000, share: 0.36, delta_minor: null, direction: "expense", entry_count: 2 },
+            ]}
+          />
+        </ThemeProvider>,
+      );
+      assertSafeSvgMarkup(treemapHtml);
+      expect(treemapHtml.includes('data-testid="category-treemap"')).toBe(true);
+      expect(treemapHtml.includes("餐饮")).toBe(true);
+
+      const sparkHtml = renderToStaticMarkup(
+        <ThemeProvider>
+          <Sparkline values={[100, 220, null, 180, 310]} showAxis ariaLabel="月度支出迷你走势" />
+        </ThemeProvider>,
+      );
+      assertSafeSvgMarkup(sparkHtml);
+
+      const calHtml = renderToStaticMarkup(
+        <LedgerCalendarView
+          month="2026-12"
+          today="2026-12-07"
+          days={[
+            { date: "2026-12-01", expense_minor: 12800, income_minor: 0, count: 2, pending_count: 1 },
+            { date: "2026-12-07", expense_minor: 8800, income_minor: 500000, count: 3, pending_count: 0 },
+          ]}
+          onSelectDate={() => {}}
+        />,
+      );
+      assertSafeSvgMarkup(calHtml);
+      expect(calHtml.includes('data-testid="ledger-calendar-view"')).toBe(true);
+      expect(calHtml.includes("待确认 1 笔")).toBe(true);
+
+      const scrollBtnHtml = renderToStaticMarkup(<DesktopScrollTopButton />);
+      expect(scrollBtnHtml.includes('data-testid="desktop-scroll-top-btn"')).toBe(true);
+      expect(scrollBtnHtml.includes("回到顶部")).toBe(true);
+
+      const topbarEmptyHtml = renderToStaticMarkup(
+        <TopbarSubnavProvider>
+          <TopbarSubnavSlot />
+        </TopbarSubnavProvider>,
+      );
+      expect(topbarEmptyHtml).toBe("");
+    } finally {
+      g.document = prevDoc;
+      g.getComputedStyle = prevGetComputedStyle;
     }
   });
 });

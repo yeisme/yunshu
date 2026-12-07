@@ -1,7 +1,7 @@
-import { useLayoutEffect, useMemo, useRef, useState } from "react";
+import { useId, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { AnimatedAmount, TicketSplitBar } from "@/components/yunshu/motion";
-import { ambientForMerchant, writeAmbient } from "@/lib/ambient";
+import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import type { CoverageResult, DeckTicket, MonthSplit } from "@/lib/derive/subscription-deck";
 import { currencyExponent } from "@/lib/fx";
 import { relDays } from "@/lib/format";
@@ -28,7 +28,8 @@ export function SubscriptionTicketHero({
   coverageStatus: "ready" | "loading" | "error";
   onOpen: (id: string) => void;
 }) {
-  const sky = useRef<HTMLDivElement>(null);
+  const glowStopRef = useRef<SVGStopElement>(null);
+  const glowId = useId();
   const [key, setKey] = useState<string | null>(null);
   const selected = Math.max(
     0,
@@ -36,50 +37,73 @@ export function SubscriptionTicketHero({
   );
   const ticket = tickets[selected];
   const channel = useMemo(() => createScrubChannel(tickets.map((t) => t.dayOffset)), [tickets]);
-  const tints = useMemo(() => tickets.map((t) => ambientForMerchant(t.merchant_name)), [tickets]);
+  const themes = useMemo(() => tickets.map((t) => resolveBrandCardTheme(t.merchant_name)), [tickets]);
+  const activeTheme = themes[selected] ?? null;
   const { masked } = usePrivacy();
+
   useLayoutEffect(() => {
-    const el = sky.current!;
-    if (!tints.length) el.removeAttribute("style");
-    let timer = 0;
-    const unsubscribe = channel.subscribe(({ index, settled }) => {
-      if (!tints.length) return;
-      const pos = clamp(index, 0, tints.length - 1);
-      writeAmbient(el, "a", tints[Math.floor(pos)]!);
-      writeAmbient(el, "b", tints[Math.ceil(pos)]!);
-      el.style.setProperty("--ambient-mix", String(pos % 1));
-      clearTimeout(timer);
-      if (settled) {
-        el.dataset.settling = "true";
-        timer = window.setTimeout(() => {
-          delete el.dataset.settling;
-        }, 300);
-      } else delete el.dataset.settling;
+    const unsubscribe = channel.subscribe(({ index }) => {
+      if (!themes.length || !glowStopRef.current) return;
+      const pos = clamp(Math.round(index), 0, themes.length - 1);
+      const t = themes[pos];
+      if (t) {
+        glowStopRef.current.setAttribute("stop-color", t.surfaceColor);
+      }
     });
     channel.index(selected, true);
     return () => {
       unsubscribe();
-      clearTimeout(timer);
     };
-  }, [channel, tints, selected]);
+  }, [channel, themes, selected]);
+
   const commit = (i: number) => setKey(tickets[i]?.key ?? null);
   const control = { tickets, channel, selected, onCommit: commit };
   const variable = month.byCurrency.reduce((sum, row) => sum + row.variable_count, 0);
+
   return (
-    <section className="ys-ambient-hero flex min-w-0 flex-col gap-3 p-4 md:p-6" data-testid="subs-ticket-hero">
-      <div className="ys-ambient-sky" aria-hidden="true" ref={sky} />
+    <section
+      className="relative isolate flex min-w-0 flex-col gap-3 overflow-clip rounded-2xl border border-border bg-card p-4 text-foreground shadow-sm md:p-6"
+      data-testid="subs-ticket-hero"
+    >
+      {/* 克制柔光径向环境晕：让高饱和品牌色卡成为视觉主角，取代厚重深蓝纯色幕布 */}
+      <svg
+        aria-hidden="true"
+        data-testid="subs-ambient-glow"
+        viewBox="0 0 800 480"
+        preserveAspectRatio="none"
+        className="pointer-events-none absolute inset-0 -z-10 size-full"
+      >
+        <defs>
+          <radialGradient id={glowId} cx="50%" cy="38%" r="58%">
+            <stop
+              ref={glowStopRef}
+              offset="0%"
+              stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
+              stopOpacity={0.18}
+            />
+            <stop
+              offset="55%"
+              stopColor={activeTheme?.surfaceColor ?? "var(--primary)"}
+              stopOpacity={0.05}
+            />
+            <stop offset="100%" stopColor="var(--card)" stopOpacity={0} />
+          </radialGradient>
+        </defs>
+        <rect x={0} y={0} width={800} height={480} fill={`url(#${glowId})`} />
+      </svg>
+
       <h2 className="sr-only">订阅票根 · 未来 30 天预计扣费</h2>
       {ticket ? (
         <>
           <div className="flex items-start justify-between gap-2">
             <div>
-              <p className="num text-xl font-semibold">{relDays(ticket.dayOffset)}</p>
-              <p className="text-xs">{dateLabel(ticket.date)}</p>
+              <p className="num text-xl font-semibold text-foreground">{relDays(ticket.dayOffset)}</p>
+              <p className="text-xs text-muted-foreground">{dateLabel(ticket.date)}</p>
             </div>
             {selected !== 0 && (
               <button
                 type="button"
-                className="min-h-8 rounded-md px-2 text-xs underline focus-visible:outline-ring"
+                className="min-h-8 rounded-md px-2 text-xs text-muted-foreground underline hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
                 onClick={() => {
                   channel.stop();
                   channel.index(0, true);

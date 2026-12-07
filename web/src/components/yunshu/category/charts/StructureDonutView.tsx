@@ -1,6 +1,5 @@
 import { useState } from "react";
 import { Layers } from "lucide-react";
-import { Cell, Pie, PieChart, Tooltip } from "recharts";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -106,68 +105,87 @@ export function StructureDonutView({
           onDismiss={() => setTappedId(null)}
         />
       )}
+      {focused && !isMobile && (
+        <ChartTooltipCard
+          title={focused.name}
+          value={money(focused.amountMinor, suite.currency)}
+          categoryId={focused.isOtherGroup ? null : focused.id}
+          iconKey={focused.iconKey}
+          icon={focused.isOtherGroup ? Layers : undefined}
+        >
+          <ChartTooltipRow label="占区间总额" value={percent(focused.share, 1)} />
+          <ChartTooltipRow label="已确认笔数" value={`${focused.entryCount} 笔`} />
+        </ChartTooltipCard>
+      )}
       <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
         <div data-slot="chart" className="relative mx-auto flex size-[200px] items-center justify-center">
-          <PieChart width={200} height={200}>
-            <Tooltip
-              wrapperStyle={{ zIndex: 30, pointerEvents: "none" }}
-              content={({ active, payload }) => {
-                const s = active && payload?.[0] ? (payload[0].payload as DonutSlice) : null;
-                if (!s) return null;
+          <svg
+            role="img"
+            aria-label="分类消费环形构成图"
+            viewBox="0 0 200 200"
+            width={200}
+            height={200}
+            className="block size-[200px]"
+            onMouseLeave={() => setHoveredId(null)}
+          >
+            <circle cx={100} cy={100} r={77} fill="none" stroke="var(--muted)" strokeWidth={28} />
+            {(() => {
+              const total = slices.reduce((sum, item) => sum + Math.max(0, item.amountMinor), 0) || 1;
+              const radius = 77;
+              const circumference = 2 * Math.PI * radius;
+              let acc = 0;
+              return slices.map((s, idx) => {
+                const frac = Math.max(0, s.amountMinor) / total;
+                const arcLen = Math.max(0, frac * circumference - (slices.length > 1 ? 2.5 : 0));
+                const offset = -acc;
+                acc += frac * circumference;
+                const isActive = activeId === s.id;
+                const isDimmed = activeId != null && !isActive;
                 return (
-                  <ChartTooltipCard
-                    title={s.name}
-                    value={money(s.amountMinor, suite.currency)}
-                    categoryId={s.isOtherGroup ? null : s.id}
-                    iconKey={s.iconKey}
-                    icon={s.isOtherGroup ? Layers : undefined}
-                  >
-                    <ChartTooltipRow label="占区间总额" value={percent(s.share, 1)} />
-                    <ChartTooltipRow label="已确认笔数" value={`${s.entryCount} 笔`} />
-                  </ChartTooltipCard>
+                  <circle
+                    key={s.id}
+                    cx={100}
+                    cy={100}
+                    r={radius}
+                    fill="none"
+                    stroke={sliceColor(s, idx)}
+                    strokeWidth={isActive ? 31 : 28}
+                    strokeDasharray={`${arcLen.toFixed(2)} ${circumference.toFixed(2)}`}
+                    strokeDashoffset={offset.toFixed(2)}
+                    transform="rotate(-90 100 100)"
+                    opacity={isDimmed ? 0.28 : 1}
+                    role={s.isOtherGroup ? undefined : "button"}
+                    tabIndex={s.isOtherGroup ? undefined : 0}
+                    aria-label={`${s.name}：${money(s.amountMinor, suite.currency)}，占比 ${percent(s.share, 1)}`}
+                    className={cn(
+                      "outline-none transition-[stroke-width,opacity] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
+                      s.isOtherGroup ? "cursor-default" : "cursor-pointer",
+                    )}
+                    onMouseEnter={() => setHoveredId(s.id)}
+                    onFocus={() => setHoveredId(s.id)}
+                    onBlur={() => setHoveredId((cur) => (cur === s.id ? null : cur))}
+                    onClick={() => {
+                      if (isMobile) {
+                        if (tappedId === s.id && !s.isOtherGroup) {
+                          onSelectCategory(s.id);
+                        } else {
+                          setTappedId(s.id);
+                        }
+                        return;
+                      }
+                      if (!s.isOtherGroup) onSelectCategory(s.id);
+                    }}
+                    onKeyDown={(e) => {
+                      if (!s.isOtherGroup && (e.key === "Enter" || e.key === " ")) {
+                        e.preventDefault();
+                        onSelectCategory(s.id);
+                      }
+                    }}
+                  />
                 );
-              }}
-            />
-            <Pie
-              data={slices}
-              dataKey="amountMinor"
-              nameKey="name"
-              cx="50%"
-              cy="50%"
-              innerRadius={62}
-              outerRadius={92}
-              paddingAngle={2}
-              startAngle={90}
-              endAngle={-270}
-              stroke="var(--card)"
-              strokeWidth={2}
-              isAnimationActive={false}
-              onClick={(_, idx) => {
-                const s = slices[idx];
-                if (!s) return;
-                if (isMobile) {
-                  if (tappedId === s.id && !s.isOtherGroup) {
-                    onSelectCategory(s.id);
-                  } else {
-                    setTappedId(s.id);
-                  }
-                  return;
-                }
-                if (!s.isOtherGroup) onSelectCategory(s.id);
-              }}
-            >
-              {slices.map((s, idx) => (
-                <Cell
-                  key={s.id}
-                  fill={sliceColor(s, idx)}
-                  fillOpacity={activeId && activeId !== s.id ? 0.28 : 1}
-                  cursor={s.isOtherGroup ? "default" : "pointer"}
-                  onMouseEnter={() => setHoveredId(s.id)}
-                  onMouseLeave={() => setHoveredId(null)}
-                />
-              ))}
-            </Pie>
-          </PieChart>
+              });
+            })()}
+          </svg>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
             {focused && (
               focused.isOtherGroup ? (

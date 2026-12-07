@@ -1,7 +1,5 @@
-import { useState } from "react";
+import { useId, useState } from "react";
 import { CheckCircle2, Clock } from "lucide-react";
-import { Bar, CartesianGrid, ComposedChart, ReferenceLine, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import type { LedgerDay, MerchantCompare } from "@/lib/derive/ledger";
 import { money, moneyCompact, mmdd } from "@/lib/format";
@@ -23,7 +21,6 @@ import {
   GapPatternDef,
   InteractiveChartLegend,
   MobileChartReadoutBar,
-  resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
@@ -32,11 +29,6 @@ import {
   type ChartDrilldownPayload,
   type ChartPointSelectHandler,
 } from "./shared";
-
-const config = {
-  confirmed: { label: "已确认", color: "var(--series-1)" },
-  pending: { label: "待确认（不计入）", color: "var(--state-warning)" },
-} satisfies ChartConfig;
 
 const DAY_STATE_LABEL: Record<LedgerDay["state"], string> = {
   observed: "有已确认支出",
@@ -75,6 +67,8 @@ export function LedgerDailyChart({
   const insideButton = useInsideButton(wrapRef);
   const series = useInteractiveSeries(LEDGER_SERIES_KEYS);
   const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const hatchId = useId();
   const showConfirmed = !series.isMuted("confirmed");
   const showPending = !series.isMuted("pending");
 
@@ -164,9 +158,34 @@ export function LedgerDailyChart({
     );
   }
 
-  const xInterval = computeTickInterval(data.length, width, 46, 68);
-  const activeDayLabel = data[drill.activeIndex]?.label;
+  const plotWidth = width > 120 ? width : 600;
+  const xInterval = computeTickInterval(data.length, plotWidth, 46, 68);
   const touchedDay = isMobile && touchedIdx != null ? days[touchedIdx] ?? null : null;
+  const hoveredDay = !isMobile && hoveredIdx != null ? days[hoveredIdx] ?? null : null;
+  const padL = 58;
+  const padR = 16;
+  const padT = 10;
+  const padB = 26;
+  const innerW = Math.max(60, plotWidth - padL - padR);
+  const innerH = Math.max(60, height - padT - padB);
+  const [domMin, domMax] = scale.domain;
+  const domSpan = domMax - domMin || 1;
+  const yAt = (yuan: number) => padT + ((domMax - yuan) / domSpan) * innerH;
+  const zeroY = yAt(0);
+  const slotW = innerW / Math.max(1, data.length);
+  const barW = Math.max(4, Math.min(18, slotW * 0.7));
+
+  const activateDay = (idx: number) => {
+    if (isMobile) {
+      if (touchedIdx === idx) {
+        drill.triggerAt(idx);
+      } else {
+        setTouchedIdx(idx);
+      }
+      return;
+    }
+    drill.triggerAt(idx);
+  };
 
   return (
     <div
@@ -221,148 +240,216 @@ export function LedgerDailyChart({
           onDismiss={() => setTouchedIdx(null)}
         />
       )}
-      {ready ? <ChartContainer
-        config={config}
-        className={cn("aspect-auto w-full", fill && "flex-1")}
-        style={fill ? { minHeight: height } : { height }}
-      >
-        <ComposedChart
-          data={data}
-          accessibilityLayer={false}
-          margin={{ top: 10, right: 16, left: 4, bottom: 0 }}
-          stackOffset="sign"
-          barCategoryGap="22%"
-          onClick={(state, event) => {
-            if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, data, "label", event, { leftAxisPx: 62, rightPadPx: 16 });
-            if (idx == null) return;
-            if (isMobile) {
-              if (touchedIdx === idx) {
-                drill.triggerAt(idx);
-              } else {
-                setTouchedIdx(idx);
-              }
-              return;
-            }
-            drill.triggerAt(idx);
-          }}
+      {hoveredDay && (
+        <ChartTooltipCard
+          title={mmdd(hoveredDay.date)}
+          value={
+            hoveredDay.state === "gap"
+              ? "缺口"
+              : hoveredDay.state === "no_record"
+                ? "无记录"
+                : money(hoveredDay.confirmed_minor)
+          }
+          subtitle={
+            hoveredDay.state === "gap"
+              ? "来源未覆盖，不补 0"
+              : hoveredDay.state === "no_record"
+                ? "来源已覆盖，当日无消费"
+                : `${hoveredDay.count} 笔已确认`
+          }
+          icon={CheckCircle2}
         >
-          <defs>
-            <GapPatternDef id="hatch-ledger" />
-          </defs>
-          <CartesianGrid vertical={false} stroke={t.grid} strokeDasharray="3 3" />
-          <XAxis xAxisId="d" dataKey="label" tickLine={false} axisLine={false} interval={xInterval} minTickGap={18} tickMargin={8} />
-          <XAxis xAxisId="gap" dataKey="label" hide />
-          <YAxis
-            tickLine={false}
-            axisLine={false}
-            width={58}
-            domain={scale.domain}
-            ticks={scale.ticks}
-            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
-          />
-          <ChartTooltip
-            cursor={{ fill: "var(--muted)", fillOpacity: 0.45 }}
-            content={({ active, payload }) => {
-              const d = active && payload?.[0] ? (payload[0].payload as LedgerDay) : null;
-              if (!d) return null;
+          {hoveredDay.state === "observed" && showConfirmed && (
+            <ChartTooltipRow
+              icon={CheckCircle2}
+              label="已确认支出"
+              value={money(hoveredDay.confirmed_minor)}
+              color={t.series1Safe}
+              dimmed={series.hoveredKey != null && series.hoveredKey !== "confirmed"}
+            />
+          )}
+          {hoveredDay.pending_minor > 0 && showPending && (
+            <ChartTooltipRow
+              icon={Clock}
+              label="待确认"
+              badge="不计入"
+              value={money(hoveredDay.pending_minor)}
+              color={t.warningSafe}
+              dimmed={series.hoveredKey != null && series.hoveredKey !== "pending"}
+            />
+          )}
+        </ChartTooltipCard>
+      )}
+      {ready ? (
+        <div className={cn("w-full", fill && "flex flex-1 items-end")} style={fill ? { minHeight: height } : { height }}>
+          <svg
+            role="img"
+            aria-label="近 30 天每日支出柱状图"
+            viewBox={`0 0 ${plotWidth} ${height}`}
+            className="block h-auto w-full overflow-visible"
+            onMouseLeave={() => setHoveredIdx(null)}
+          >
+            <defs>
+              <GapPatternDef id={hatchId} />
+            </defs>
+
+            {scale.ticks.map((tickVal, idx) => {
+              const y = yAt(tickVal);
               return (
-                <ChartTooltipCard
-                  title={mmdd(d.date)}
-                  value={d.state === "gap" ? "缺口" : d.state === "no_record" ? "无记录" : money(d.confirmed_minor)}
-                  subtitle={
-                    d.state === "gap"
-                      ? "来源未覆盖，不补 0"
-                      : d.state === "no_record"
-                        ? "来源已覆盖，当日无消费"
-                        : `${d.count} 笔已确认`
-                  }
-                  icon={CheckCircle2}
+                <g key={idx}>
+                  <line
+                    x1={padL}
+                    x2={plotWidth - padR}
+                    y1={Number(y.toFixed(1))}
+                    y2={Number(y.toFixed(1))}
+                    stroke={t.grid}
+                    strokeDasharray={tickVal === 0 ? undefined : "3 3"}
+                  />
+                  <text
+                    x={padL - 8}
+                    y={Number((y + 3.5).toFixed(1))}
+                    textAnchor="end"
+                    fill={t.muted}
+                    fontSize={11}
+                    className="num"
+                  >
+                    {formatChartMoneyAxis(Math.round(tickVal * 100))}
+                  </text>
+                </g>
+              );
+            })}
+
+            {average != null && average > 0 && (
+              <line
+                x1={padL}
+                x2={plotWidth - padR}
+                y1={Number(yAt(average / 100).toFixed(1))}
+                y2={Number(yAt(average / 100).toFixed(1))}
+                stroke={t.referenceSafe}
+                strokeDasharray="5 4"
+              />
+            )}
+
+            {data.map((d, idx) => {
+              const slotX = padL + idx * slotW;
+              const barX = slotX + (slotW - barW) / 2;
+              const isSelected = Boolean(selectedDate && d.date === selectedDate);
+              const isFocused = hoveredIdx === idx || drill.activeIndex === idx;
+              const showTick = idx % (xInterval + 1) === 0 || idx === data.length - 1;
+
+              const confY = yAt(d.confirmed);
+              const confTop = Math.min(zeroY, confY);
+              const confH = d.confirmed !== 0 ? Math.max(2, Math.abs(confY - zeroY)) : 0;
+
+              const pendBaseYuan = Math.max(0, showConfirmed ? d.confirmed : 0);
+              const pendTopY = yAt(pendBaseYuan + d.pending);
+              const pendBottomY = yAt(pendBaseYuan);
+              const pendH = d.pending > 0 ? Math.max(2, pendBottomY - pendTopY) : 0;
+
+              const gapTopY = yAt(d.gap);
+              const gapH = d.state === "gap" ? Math.max(2, zeroY - gapTopY) : 0;
+
+              return (
+                <g
+                  key={d.date}
+                  role="button"
+                  tabIndex={insideButton ? -1 : 0}
+                  aria-label={`${d.date}：${d.state === "gap" ? "缺口" : money(d.confirmed_minor)}`}
+                  className="cursor-pointer outline-none focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring"
+                  onMouseEnter={() => setHoveredIdx(idx)}
+                  onFocus={() => setHoveredIdx(idx)}
+                  onBlur={() => setHoveredIdx((cur) => (cur === idx ? null : cur))}
+                  onClick={(e) => {
+                    if (insideButton) e.stopPropagation();
+                    activateDay(idx);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      activateDay(idx);
+                    }
+                  }}
                 >
-                  {d.state === "observed" && showConfirmed && (
-                    <ChartTooltipRow
-                      icon={CheckCircle2}
-                      label="已确认支出"
-                      value={money(d.confirmed_minor)}
-                      color={t.series1Safe}
-                      dimmed={series.hoveredKey != null && series.hoveredKey !== "confirmed"}
+                  <rect
+                    x={Number(slotX.toFixed(1))}
+                    y={padT}
+                    width={Number(slotW.toFixed(1))}
+                    height={innerH}
+                    fill={isFocused ? "var(--muted)" : "transparent"}
+                    fillOpacity={isFocused ? 0.45 : 0}
+                  />
+
+                  {isSelected && (
+                    <line
+                      x1={Number((slotX + slotW / 2).toFixed(1))}
+                      x2={Number((slotX + slotW / 2).toFixed(1))}
+                      y1={padT}
+                      y2={padT + innerH}
+                      stroke={t.accentSafe}
+                      strokeWidth={2}
                     />
                   )}
-                  {d.pending_minor > 0 && showPending && (
-                    <ChartTooltipRow
-                      icon={Clock}
-                      label="待确认"
-                      badge="不计入"
-                      value={money(d.pending_minor)}
-                      color={t.warningSafe}
-                      dimmed={series.hoveredKey != null && series.hoveredKey !== "pending"}
+
+                  {d.state === "gap" && gapH > 0 && (
+                    <rect
+                      x={Number(barX.toFixed(1))}
+                      y={Number(gapTopY.toFixed(1))}
+                      width={Number(barW.toFixed(1))}
+                      height={Number(gapH.toFixed(1))}
+                      rx={4}
+                      fill={`url(#${hatchId})`}
+                      stroke={t.warningSafe}
+                      strokeOpacity={0.72}
+                      strokeDasharray="3 2"
                     />
                   )}
-                </ChartTooltipCard>
+
+                  {showConfirmed && confH > 0 && (
+                    <rect
+                      x={Number(barX.toFixed(1))}
+                      y={Number(confTop.toFixed(1))}
+                      width={Number(barW.toFixed(1))}
+                      height={Number(confH.toFixed(1))}
+                      rx={4}
+                      fill={t.series1Safe}
+                      fillOpacity={series.getOpacity("confirmed")}
+                    />
+                  )}
+
+                  {showPending && pendH > 0 && (
+                    <rect
+                      x={Number(barX.toFixed(1))}
+                      y={Number(pendTopY.toFixed(1))}
+                      width={Number(barW.toFixed(1))}
+                      height={Number(pendH.toFixed(1))}
+                      rx={4}
+                      fill="transparent"
+                      stroke={t.warningSafe}
+                      strokeOpacity={series.getOpacity("pending")}
+                      strokeDasharray="3 2"
+                    />
+                  )}
+
+                  {showTick && (
+                    <text
+                      x={Number((slotX + slotW / 2).toFixed(1))}
+                      y={height - 6}
+                      textAnchor="middle"
+                      fill={t.muted}
+                      fontSize={11}
+                      className="num"
+                    >
+                      {d.label}
+                    </text>
+                  )}
+                </g>
               );
-            }}
-          />
-          <Bar
-            xAxisId="gap"
-            dataKey="gap"
-            fill="url(#hatch-ledger)"
-            maxBarSize={18}
-            isAnimationActive={false}
-            shape={(props: unknown) => {
-              const p = props as { x: number; y: number; width: number; height: number; payload: LedgerDay };
-              if (p.payload.state !== "gap" || p.height <= 0) return <g />;
-              return (
-                <rect
-                  x={p.x}
-                  y={p.y}
-                  width={Math.max(2, p.width)}
-                  height={p.height}
-                  rx={4}
-                  fill="url(#hatch-ledger)"
-                  stroke={t.warningSafe}
-                  strokeOpacity={0.72}
-                  strokeDasharray="3 2"
-                />
-              );
-            }}
-          />
-          {showConfirmed && (
-            <Bar
-              xAxisId="d"
-              dataKey="confirmed"
-              stackId="s"
-              fill={t.series1Safe}
-              fillOpacity={series.getOpacity("confirmed")}
-              radius={[5, 5, 0, 0]}
-              maxBarSize={18}
-              isAnimationActive={false}
-            />
-          )}
-          {showPending && (
-            <Bar
-              xAxisId="d"
-              dataKey="pending"
-              stackId="s"
-              fill="transparent"
-              stroke={t.warningSafe}
-              strokeOpacity={series.getOpacity("pending")}
-              strokeDasharray="3 2"
-              radius={[5, 5, 0, 0]}
-              maxBarSize={18}
-              isAnimationActive={false}
-            />
-          )}
-          {average != null && average > 0 && (
-            <ReferenceLine xAxisId="d" y={average / 100} stroke={t.referenceSafe} strokeDasharray="5 4" />
-          )}
-          {selectedDate && (
-            <ReferenceLine xAxisId="d" x={mmdd(selectedDate)} stroke={t.accentSafe} strokeWidth={2} />
-          )}
-          {activeDayLabel && (
-            <ReferenceLine xAxisId="d" x={activeDayLabel} stroke={t.accentSafe} strokeOpacity={0.25} strokeWidth={1} />
-          )}
-        </ComposedChart>
-      </ChartContainer> : <div aria-hidden="true" className={cn("w-full", fill && "flex-1")} style={fill ? { minHeight: height } : { height }} />}
+            })}
+          </svg>
+        </div>
+      ) : (
+        <div aria-hidden="true" className={cn("w-full", fill && "flex-1")} style={fill ? { minHeight: height } : { height }} />
+      )}
       {drill.activePayload && (
         <ChartFocusBar
           label={drill.activePayload.title}

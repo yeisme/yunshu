@@ -6,12 +6,24 @@ import { createScrubChannel } from "./scrub-channel";
 import { SubscriptionTicketDeck, ticketAmount } from "./SubscriptionTicketDeck";
 import { SubscriptionTicketHero } from "./SubscriptionTicketHero";
 
+const MERCHANTS = [
+  "iCloud+",
+  "Netflix",
+  "Spotify",
+  "ChatGPT Plus",
+  "Merchant 4",
+  "B站大会员",
+  "阿里云",
+  "Notion AI",
+  "GitHub Copilot",
+] as const;
+
 const tickets: DeckTicket[] = Array.from({ length: 9 }, (_, i) => ({
   key: "shop" + i + ":2026-12-10",
   dayOffset: i + 1,
   subscription_id: "shop" + i,
   currency: "USD",
-  merchant_name: "Merchant " + i,
+  merchant_name: MERCHANTS[i] ?? "Merchant " + i,
   plan_name: "Max",
   billing_period: "weekly",
   date: "2026-12-10",
@@ -21,6 +33,7 @@ const tickets: DeckTicket[] = Array.from({ length: 9 }, (_, i) => ({
   account_id: null,
   is_forecast: true,
 }));
+
 function render(selected: number) {
   return renderToStaticMarkup(
     <ThemeProvider>
@@ -34,6 +47,7 @@ function render(selected: number) {
     </ThemeProvider>,
   );
 }
+
 test("center is the only interactive ticket card; 3D stage renders up to three peeking neighbors each side plus nav controls", () => {
   const html = render(4);
   expect((html.match(/class="ys-deck-card /g) ?? []).length).toBe(7);
@@ -49,7 +63,27 @@ test("center is the only interactive ticket card; 3D stage renders up to three p
   expect(ticketAmount({ amount_minor: 500, currency: "JPY" }, false)).toBe("JPY 500");
   expect(ticketAmount(tickets[0]!, true)).toBe("••••");
 });
-test("empty forecast still shows paid settlement and unknown-cycle disclosure without a slider", () => {
+
+test("deck cards wear full OKLCH brand surface gradients, 84px frameless transparent monochrome hero icons, 220px 12% watermarks, and zero white-box IconTile", () => {
+  const html = render(1); // Netflix center, iCloud+ / Spotify / ChatGPT / B站 peeking
+  // 零白色 IconTile 框体
+  expect(html.includes("ys-icon-tile")).toBe(false);
+  // 全卡面使用 OKLCH 品牌色（Netflix + 邻居品牌各自独立着色）
+  expect(html.includes('data-brand-card="netflix"')).toBe(true);
+  expect(html.includes('data-brand-card="icloud"')).toBe(true);
+  expect(html.includes('data-brand-card="spotify"')).toBe(true);
+  expect(html.includes("oklch(")).toBe(true);
+  // 84px 无边框透明单色主徽标
+  expect(html.includes('data-slot="brand-hero-icon"')).toBe(true);
+  expect(html.includes('data-icon-size="84"')).toBe(true);
+  expect(html.includes("background:transparent")).toBe(true);
+  // 220px 12% 不透明度角落品牌水印
+  expect(html.includes('data-slot="brand-watermark"')).toBe(true);
+  expect(html.includes('data-icon-size="220"')).toBe(true);
+  expect(html.includes("opacity:0.12")).toBe(true);
+});
+
+test("hero replaces heavy opaque ambient sky with restrained radial ambient glow and preserves empty-state disclosure", () => {
   const html = renderToStaticMarkup(
     <ThemeProvider>
       <SubscriptionTicketHero
@@ -76,7 +110,8 @@ test("empty forecast still shows paid settlement and unknown-cycle disclosure wi
       />
     </ThemeProvider>,
   );
-  for (const text of ["subs-ticket-empty", "本月已扣", "subs-month-split", "¥1.00", "另有 2 项周期未知"])
+  for (const text of ["subs-ticket-empty", "subs-ambient-glow", "本月已扣", "subs-month-split", "¥1.00", "另有 2 项周期未知"])
     expect(html.includes(text)).toBe(true);
+  expect(html.includes("ys-ambient-sky")).toBe(false);
   expect(html.includes('role="slider"')).toBe(false);
 });
