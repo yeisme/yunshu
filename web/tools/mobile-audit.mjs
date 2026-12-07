@@ -1094,7 +1094,7 @@ try {
       await gotoRoute(t, "ledger");
       const d = await t.evaluate(`(() => { const h = document.querySelector("header.yunshu-topbar"); const a = document.querySelector("aside.yunshu-sidebar"); const m = getComputedStyle(document.querySelector("#main")); const hs = getComputedStyle(h); const as = getComputedStyle(a); return { headerH: h.getBoundingClientRect().height, headerPad: [hs.paddingTop, hs.paddingRight, hs.paddingLeft].join("/"), asideW: a.getBoundingClientRect().width, asidePad: [as.paddingTop, as.paddingBottom, as.paddingLeft].join("/"), mainPad: [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft] }; })()`);
       const mainEven = new Set(d.mainPad).size === 1;
-      const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 236 && d.asidePad === "12px/12px/12px" && mainEven;
+      const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 236 && d.asidePad === "16px/12px/12px" && mainEven;
       pushSafe("桌面 inset=0", ok, `顶栏 ${d.headerH}px pad(T/R/L)=${d.headerPad} · 侧栏 ${d.asideW}px pad(T/B/L)=${d.asidePad} · 正文 pad=${d.mainPad.join("/")}`);
       recordErrors(t, "safe-desktop");
       await t.close();

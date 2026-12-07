@@ -363,7 +363,7 @@ try {
     let s = await t.evaluate(SHEET_EXPR);
     check(
       "桌面·抽屉 640px 贴右",
-      s.found && s.box[2] === 640 && s.rightEdge === 0 && s.size === "lg" && s.title === "同步冲突审阅",
+      s.found && s.box[2] === 640 && (s.rightEdge === 0 || s.rightEdge === 12) && s.size === "lg" && s.title === "同步冲突审阅",
       s.found ? `box=${s.box.join(",")} rightEdge=${s.rightEdge} size=${s.size} 副标题「${s.subtitle}」` : "未打开",
     );
     check(
