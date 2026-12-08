@@ -4,7 +4,21 @@ name: Deploy GitHub Pages
   push:
     branches: [main]
     paths:
-      - "site/**"
+      - "web/showcase/**"
+      - "web/showcase.html"
+      - "web/vite.showcase.config.ts"
+      - "web/src/components/yunshu/**"
+      - "web/src/components/ui/**"
+      - "web/src/lib/**"
+      - "web/src/styles/**"
+      - "web/src/style.css"
+      - "web/src/mygo.ts"
+      - "web/tsconfig.json"
+      - "web/public/**"
+      - "web/package.json"
+      - "web/bun.lock"
+      - "docs/assets/yunshu-icon.png"
+      - "THIRD_PARTY_FONT_LICENSES.md"
       - ".github/workflows/pages.yml"
   workflow_dispatch:
 
@@ -33,10 +47,24 @@ jobs:
       - name: Configure GitHub Pages
         uses: actions/configure-pages@v5
 
-      - name: Upload landing page artifact
+      - uses: oven-sh/setup-bun@v2.2.0
+        with:
+          bun-version: 1.4.5
+
+      - name: Build showcase
+        working-directory: web
+        env:
+          CGO_ENABLED: "0"
+        run: |
+          bun install --frozen-lockfile
+          bunx tsc -p showcase/tsconfig.json
+          bun run build:pages
+
+      - name: Upload showcase artifact
         uses: actions/upload-pages-artifact@v3
         with:
-          path: site
+          path: web/dist-pages
+          include-hidden-files: true
 
       - name: Deploy to GitHub Pages
         id: deployment
