@@ -48,7 +48,7 @@ func TestPreviewServerPositiveRPCAndStaticServing(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	srv, err := newPreviewServer(previewConfig{distDir: dist, initialDataset: desktop.DatasetDemo, seedDemo: true})
+	srv, err := newPreviewServer(previewConfig{distDir: dist, initialDataset: desktop.DatasetReal, seedLedger: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -65,7 +65,7 @@ func TestPreviewServerPositiveRPCAndStaticServing(t *testing.T) {
 	if err := json.Unmarshal(healthRec.Body.Bytes(), &health); err != nil {
 		t.Fatal(err)
 	}
-	if health["ok"] != true || health["isolated_db"] != true || health["dataset"] != "demo" {
+	if health["ok"] != true || health["isolated_db"] != true || health["dataset"] != "real" {
 		t.Fatalf("unexpected health payload: %+v", health)
 	}
 
@@ -87,7 +87,7 @@ func TestPreviewServerPositiveRPCAndStaticServing(t *testing.T) {
 		t.Fatalf("Workspace.Info = %d %+v", rec.Code, env)
 	}
 	var wsInfo WorkspaceInfo
-	if err := json.Unmarshal(env.Result, &wsInfo); err != nil || wsInfo.Dataset != "demo" {
+	if err := json.Unmarshal(env.Result, &wsInfo); err != nil || wsInfo.Dataset != "real" {
 		t.Fatalf("Workspace.Info decoded = %+v, err=%v", wsInfo, err)
 	}
 
@@ -167,8 +167,8 @@ func TestPreviewServerPositiveRPCAndStaticServing(t *testing.T) {
 	}
 }
 
-func TestPreviewServerNegativeCasesAndDemoReadOnly(t *testing.T) {
-	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+func TestPreviewServerNegativeCasesAndInvalidDataset(t *testing.T) {
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetReal, seedLedger: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -206,12 +206,10 @@ func TestPreviewServerNegativeCasesAndDemoReadOnly(t *testing.T) {
 		t.Fatalf("wrong arg count = %d %+v, want 400 %s", rec.Code, env, app.CodeInvalidArgument)
 	}
 
-	// 6. Demo mode rejects write with 403 YUNSHU_PERMISSION_DENIED.
-	rec, env = postRPC(t, h, "Ledger", "CreateEntry", `[{"idempotency_key":"demo-deny","amount_minor":100}]`)
-	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
-		t.Fatalf("demo write = %d %+v, want 403 %s", rec.Code, env, app.CodePermissionDenied)
+	rec, env = postRPC(t, h, "Workspace", "SetDataset", `["demo"]`)
+	if rec.Code != http.StatusBadRequest || env.Code != app.CodeInvalidArgument {
+		t.Fatalf("retired dataset accepted: %d %+v", rec.Code, env)
 	}
-
 	// 7. Invalid CalendarMonth format -> 400 YUNSHU_INVALID_ARGUMENT.
 	rec, env = postRPC(t, h, "Ledger", "CalendarMonth", `["2026-13"]`)
 	if rec.Code != http.StatusBadRequest || env.Code != app.CodeInvalidArgument {
@@ -220,7 +218,7 @@ func TestPreviewServerNegativeCasesAndDemoReadOnly(t *testing.T) {
 }
 
 func TestPreviewServerAllCoreServicesDispatch(t *testing.T) {
-	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetReal, seedLedger: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -294,17 +292,17 @@ func TestValidateIsolatedDBPathRefusesUserDBAndStaticFlagAlias(t *testing.T) {
 }
 
 func TestPreviewServerIsolatedProfilesBackupVerifyAndRemoteAttachment(t *testing.T) {
-	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetReal, seedLedger: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
 	h := srv.Handler()
 
-	// 1. Demo mode exposes the seeded temp SQLite snapshot for read-only Verify while blocking writes.
+	// Verify the seeded snapshot, then create a backup in the isolated store.
 	rec, env := postRPC(t, h, "Store", "ListBackups", `[]`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("Store.ListBackups(demo) = %d %+v", rec.Code, env)
+		t.Fatalf("Store.ListBackups = %d %+v", rec.Code, env)
 	}
 	var backups []desktop.StoreBackupRecord
 	if err := json.Unmarshal(env.Result, &backups); err != nil || len(backups) == 0 {
@@ -313,15 +311,15 @@ func TestPreviewServerIsolatedProfilesBackupVerifyAndRemoteAttachment(t *testing
 	verifyBody, _ := json.Marshal([]string{backups[0].Path})
 	rec, env = postRPC(t, h, "Store", "Verify", string(verifyBody))
 	if rec.Code != http.StatusOK {
-		t.Fatalf("Store.Verify(demo) = %d %+v", rec.Code, env)
+		t.Fatalf("Store.Verify = %d %+v", rec.Code, env)
 	}
 	var verifyRes desktop.StoreVerifyResult
 	if err := json.Unmarshal(env.Result, &verifyRes); err != nil || !verifyRes.OK {
 		t.Fatalf("Store.Verify decoded = %+v (err=%v)", verifyRes, err)
 	}
 	rec, env = postRPC(t, h, "Store", "Backup", `[""]`)
-	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
-		t.Fatalf("Store.Backup(demo) = %d %+v, want 403", rec.Code, env)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Store.Backup = %d %+v, want 200", rec.Code, env)
 	}
 
 	// 2. Profiles stay strictly isolated inside preview tmpDir (never live UserDBPath).
@@ -341,7 +339,7 @@ func TestPreviewServerIsolatedProfilesBackupVerifyAndRemoteAttachment(t *testing
 		}
 	}
 
-	// 3. Switch to real isolated mode and verify Attachments.AttachRemoteURL (link mode) + AgentAuth.GetUsageStats.
+	// 3. Verify the real workspace binding, then exercise Attachments.AttachRemoteURL (link mode) + AgentAuth.GetUsageStats.
 	rec, env = postRPC(t, h, "Workspace", "SetDataset", `["real"]`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Workspace.SetDataset(real) = %d %+v", rec.Code, env)
@@ -356,27 +354,27 @@ func TestPreviewServerIsolatedProfilesBackupVerifyAndRemoteAttachment(t *testing
 	}
 }
 
-func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
+func TestPreviewServerFixtureAgentKeysAnd14DayUsageStats(t *testing.T) {
 	restore := agentauth.SetKDFParamsForTest(1024, 1, 1)
 	t.Cleanup(restore)
 
-	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetReal, seedLedger: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer srv.Close()
 	h := srv.Handler()
 
-	// 1. AgentAuth.Status returns initialized isolated demo vault with >= 2 active realistic keys (read-only).
+	// 1. AgentAuth.Status returns initialized isolated demo vault with >= 2 active keys.
 	rec, env := postRPC(t, h, "AgentAuth", "Status", `[]`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("AgentAuth.Status(demo) = %d %+v", rec.Code, env)
+		t.Fatalf("AgentAuth.Status = %d %+v", rec.Code, env)
 	}
 	var status agentauth.VaultStatus
 	if err := json.Unmarshal(env.Result, &status); err != nil {
 		t.Fatalf("decode AgentAuth.Status: %v", err)
 	}
-	if !status.VaultInitialized || !status.IndexValid || !status.ReadOnly {
+	if !status.VaultInitialized || !status.IndexValid || status.ReadOnly {
 		t.Fatalf("unexpected demo vault posture: %+v", status)
 	}
 	if status.ActiveKeyCount < 2 || len(status.Keys) < 2 {
@@ -402,7 +400,7 @@ func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
 	// 2. AgentAuth.ListKeys also returns >= 2 active keys.
 	rec, env = postRPC(t, h, "AgentAuth", "ListKeys", `[]`)
 	if rec.Code != http.StatusOK {
-		t.Fatalf("AgentAuth.ListKeys(demo) = %d %+v", rec.Code, env)
+		t.Fatalf("AgentAuth.ListKeys = %d %+v", rec.Code, env)
 	}
 	var listed []agentauth.AgentKeySummary
 	if err := json.Unmarshal(env.Result, &listed); err != nil || len(listed) < 2 {
@@ -457,7 +455,7 @@ func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
 		t.Fatalf("expected descriptive summary in recent activity, got %+v", stats.RecentActivity[0])
 	}
 
-	// 4. Tamper-evident audit chain remains valid and demo writes remain blocked with 403.
+	// 4. Tamper-evident audit chain remains valid and issuing a key requires the correct vault passphrase.
 	rec, env = postRPC(t, h, "Audit", "VerifyChain", `[]`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("Audit.VerifyChain = %d %+v", rec.Code, env)
@@ -469,17 +467,18 @@ func TestPreviewServerDemoSandboxAgentKeysAnd14DayUsageStats(t *testing.T) {
 	if err := json.Unmarshal(env.Result, &chain); err != nil || !chain.Valid || chain.Count < 45 {
 		t.Fatalf("Audit.VerifyChain = %+v (err=%v)", chain, err)
 	}
-	rec, env = postRPC(t, h, "AgentAuth", "CreateKey", `[{"passphrase":"demo-passphrase-123","name":"Blocked","channel":"mcp","scopes":["R"]}]`)
-	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
-		t.Fatalf("AgentAuth.CreateKey(demo) = %d %+v, want 403 %s", rec.Code, env, app.CodePermissionDenied)
+	rec, env = postRPC(t, h, "AgentAuth", "CreateKey", `[{"passphrase":"wrong","name":"Invalid","channel":"mcp","scopes":["R"]}]`)
+	if rec.Code == http.StatusOK {
+		t.Fatal("accepted invalid vault passphrase")
 	}
+
 }
 
-func TestPreviewServerV221P0FixesAndDemoReceipt(t *testing.T) {
+func TestPreviewServerV221P0FixesAndStoredReceipt(t *testing.T) {
 	restore := agentauth.SetKDFParamsForTest(1024, 1, 1)
 	t.Cleanup(restore)
 
-	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetDemo, seedDemo: true})
+	srv, err := newPreviewServer(previewConfig{distDir: t.TempDir(), initialDataset: desktop.DatasetReal, seedLedger: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -536,12 +535,12 @@ func TestPreviewServerV221P0FixesAndDemoReceipt(t *testing.T) {
 		t.Fatalf("expected populated net savings, savings rate & 4-bucket waterfall, got %+v", center)
 	}
 
-	// 3. PlannerEnvelope.Coordinate returns non-empty state ("complete") with multi-goal plan (both default {} and explicit demo input).
+	// 3. PlannerEnvelope.Coordinate returns non-empty state ("complete") with multi-goal plan for explicit inputs and returns empty without inputs.
 	for _, tc := range []struct {
 		name string
 		body string
 	}{
-		{"demo_default_empty_input", `[{}]`},
+		{"empty_input", `[{}]`},
 		{"explicit_demo_goals", `[{"goals":[
 			{"goal_id":"goal_trip","enabled":true,"priority":1,"target_date":"2027-01-15","pace_minor":0},
 			{"goal_id":"goal_house","enabled":true,"priority":2,"target_date":"2029-10-31","pace_minor":0},
@@ -557,10 +556,16 @@ func TestPreviewServerV221P0FixesAndDemoReceipt(t *testing.T) {
 			if err := json.Unmarshal(env.Result, &coordEnv); err != nil {
 				t.Fatalf("decode CoordinateEnvelope: %v", err)
 			}
+			if tc.name == "empty_input" {
+				if coordEnv.State != model.StateEmpty {
+					t.Fatalf("empty input = %+v", coordEnv)
+				}
+				return
+			}
 			if coordEnv.State == model.StateEmpty || coordEnv.Data == nil || coordEnv.Data.State == model.StateEmpty {
 				t.Fatalf("expected non-empty coordinate state for %s, got %+v", tc.name, coordEnv)
 			}
-			if len(coordEnv.Data.Allocation) < 3 || len(coordEnv.Data.LoanImpact.Loans) == 0 {
+			if len(coordEnv.Data.Allocation) < 3 {
 				t.Fatalf("expected rich multi-goal allocation & loan impact for %s, got %+v", tc.name, coordEnv.Data)
 			}
 		})
@@ -589,7 +594,6 @@ func TestPreviewServerV221P0FixesAndDemoReceipt(t *testing.T) {
 	for _, args := range []string{
 		`["` + receiptItem.LinkID + `",true]`,
 		`["` + receiptItem.LinkID + `",false]`,
-		`["att_demo_001",true]`,
 	} {
 		rec, env = postRPC(t, h, "Attachments", "ReadDataURL", args)
 		if rec.Code != http.StatusOK {
@@ -609,10 +613,10 @@ func TestPreviewServerV221P0FixesAndDemoReceipt(t *testing.T) {
 		}
 	}
 
-	// Demo attachment writes remain blocked with 403 YUNSHU_PERMISSION_DENIED.
+	// A real write removes the linked receipt from the temporary store.
 	rec, env = postRPC(t, h, "Attachments", "Remove", `["`+receiptItem.LinkID+`"]`)
-	if rec.Code != http.StatusForbidden || env.Code != app.CodePermissionDenied {
-		t.Fatalf("Attachments.Remove(demo) = %d %+v, want 403 %s", rec.Code, env, app.CodePermissionDenied)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("Attachments.Remove = %d %+v, want 200", rec.Code, env)
 	}
 
 	// 5. AgentAuth.GetUsageStats(14) peak daily writes >= 4.

@@ -6,10 +6,9 @@ import (
 	"yunshu/internal/app"
 )
 
-func TestTasksServiceDemoIsolationAndRealRoundTrip(t *testing.T) {
-	svc, rt, _ := newTestService(t, openTestStore(t))
+func TestTasksServiceRoundTrip(t *testing.T) {
+	svc, _, _ := newTestService(t, openTestStore(t))
 
-	// Create a real-mode task first so we can verify demo mode does not leak it.
 	due := "2026-12-01"
 	target := int64(180000)
 	created, err := svc.CreateTask(app.PlanningTaskCreateRequest{
@@ -25,36 +24,6 @@ func TestTasksServiceDemoIsolationAndRealRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// DatasetDemo: ListTasks returns empty slice without leaking real SQLite records; writes return CodePermissionDenied.
-	rt.setDataset(DatasetDemo)
-	demoList, err := svc.ListTasks(app.ListPlanningTasksQuery{})
-	if err != nil || demoList == nil || len(demoList) != 0 {
-		t.Fatalf("demo ListTasks = %+v, err=%v", demoList, err)
-	}
-	if _, err := svc.CreateTask(app.PlanningTaskCreateRequest{SubjectKind: "standalone", Title: "Blocked"}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo CreateTask = %v, want CodePermissionDenied", err)
-	}
-	if _, err := svc.UpdateTask(created.TaskID, app.PlanningTaskUpdateRequest{ClearTarget: true}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo UpdateTask = %v, want CodePermissionDenied", err)
-	}
-	if err := svc.ArchiveTask(created.TaskID); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo ArchiveTask = %v, want CodePermissionDenied", err)
-	}
-	if _, err := svc.ClearCompletedTasks("goal", "goal_laptop"); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo ClearCompletedTasks = %v, want CodePermissionDenied", err)
-	}
-	if _, err := svc.AddSubtask(created.TaskID, app.PlanningSubtaskCreateRequest{Title: "Sub"}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo AddSubtask = %v, want CodePermissionDenied", err)
-	}
-	if _, err := svc.ToggleSubtask(created.TaskID, "subt_none"); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo ToggleSubtask = %v, want CodePermissionDenied", err)
-	}
-	if err := svc.ArchiveSubtask(created.TaskID, "subt_none"); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo ArchiveSubtask = %v, want CodePermissionDenied", err)
-	}
-
-	// DatasetReal: full round-trip CreateTask -> AddSubtask -> ToggleSubtask -> UpdateTask -> ClearCompletedTasks.
-	rt.setDataset(DatasetReal)
 	sub, err := svc.AddSubtask(created.TaskID, app.PlanningSubtaskCreateRequest{Title: "比价官方教育优惠"})
 	if err != nil {
 		t.Fatal(err)
@@ -88,10 +57,4 @@ func TestTasksServiceDemoIsolationAndRealRoundTrip(t *testing.T) {
 		t.Fatalf("after ClearCompletedTasks = %+v, err=%v", afterClear, err)
 	}
 
-	// DatasetDemo isolation must also hold for IncludeArchived=true and scoped queries when real store has archived tasks.
-	rt.setDataset(DatasetDemo)
-	demoArchived, err := svc.ListTasks(app.ListPlanningTasksQuery{SubjectKind: "goal", SubjectID: "goal_laptop", IncludeArchived: true})
-	if err != nil || demoArchived == nil || len(demoArchived) != 0 {
-		t.Fatalf("demo ListTasks(IncludeArchived=true) = %+v, err=%v", demoArchived, err)
-	}
 }

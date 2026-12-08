@@ -6,9 +6,9 @@ import {
   useState,
   type FormEvent,
 } from "react";
-import { ArrowRightLeft, Lock, ShieldCheck } from "lucide-react";
+import { ArrowRightLeft, ShieldCheck } from "lucide-react";
 import { FX, type FXSnapshotWriteResult } from "@/mygo";
-import { useWorkspace } from "@/lib/go";
+
 import {
   formatRate,
   formatStaleWindow,
@@ -89,7 +89,6 @@ function parsePositiveIntSeconds(raw: string): { ok: true; seconds: number } | {
 /**
  * 录入不可变汇率快照弹窗：
  * - 使用纯字符串 + BigInt 解析汇率，不经由浮点运算
- * - 演示数据模式下明确阻断写入并提示切换至真实账本
  * - 携带固定 idempotency_key 防止重复提交
  */
 export function FxSnapshotDialog({
@@ -99,8 +98,6 @@ export function FxSnapshotDialog({
   initialBaseCurrency = "USD",
   initialQuoteCurrency = "CNY",
 }: FxSnapshotDialogProps) {
-  const { info } = useWorkspace();
-  const isDemo = info?.dataset === "demo";
   const idPrefix = useId();
   const rateInputRef = useRef<HTMLInputElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -159,7 +156,7 @@ export function FxSnapshotDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (busyRef.current || busy || isDemo) return;
+    if (busyRef.current || busy) return;
 
     const nextErrors: FieldErrors = {};
     if (!isValidFxCurrency(baseCurrency) || !isValidFxCurrency(quoteCurrency)) {
@@ -254,21 +251,9 @@ export function FxSnapshotDialog({
         </DialogHeader>
 
         <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-4" noValidate>
-          {isDemo && (
-            <div
-              role="status"
-              data-testid="fx-dialog-demo-guard"
-              className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-bg p-3 text-xs text-warning"
-            >
-              <Lock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-              <span className="leading-relaxed">
-                当前为演示数据模式（只读），不可录入正式汇率快照；请切换到真实账本后再执行写入。
-              </span>
-            </div>
-          )}
 
-          {!isDemo && (
-            <div
+
+          <div
               role="status"
               className="flex items-start gap-2 rounded-lg border border-border bg-muted/35 p-2.5 text-xs text-muted-foreground"
             >
@@ -277,7 +262,6 @@ export function FxSnapshotDialog({
                 确认提交后会写入审计链，并按精确有理数分子/分母存储，避免浮点误差。
               </span>
             </div>
-          )}
 
           <DomainApiErrorAlert error={apiError} testId="fx-dialog-api-error" />
 
@@ -457,7 +441,7 @@ export function FxSnapshotDialog({
             </Button>
             <Button
               type="submit"
-              disabled={busy || isDemo}
+              disabled={busy}
               data-testid="fx-snapshot-submit-btn"
             >
               {busy ? "正在保存…" : "确认并保存快照"}

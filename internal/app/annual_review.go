@@ -10,7 +10,6 @@ import (
 	"strings"
 	"time"
 
-	"yunshu/internal/ledger"
 	"yunshu/internal/model"
 	"yunshu/internal/planning"
 	"yunshu/internal/store"
@@ -462,39 +461,4 @@ func (r AnnualReviewReport) summaryMarkdown() string {
 		}
 	}
 	return b.String()
-}
-
-// DemoAnnualReview uses the same cash-flow aggregation on the desktop's seeded demo ledger.
-func DemoAnnualReview(year int) (AnnualReviewReport, error) {
-	l, err := newAnnualLedger(year)
-	if err != nil {
-		return AnnualReviewReport{}, err
-	}
-	page := ledger.Demo().Entries(fmt.Sprintf("%04d-01-01", year), fmt.Sprintf("%04d-12-31", year), "confirmed", 0)
-	l.report.AsOf = page.Meta.AsOf
-	for _, e := range page.Rows {
-		if e.Direction != "income" && e.Direction != "expense" && e.Direction != "refund" {
-			continue
-		}
-		day, err := time.Parse(time.DateOnly, e.BusinessDate)
-		if err != nil {
-			return AnnualReviewReport{}, err
-		}
-		id := UncategorizedCategoryID
-		if e.CategoryID != nil {
-			id = *e.CategoryID
-		}
-		merchant := ""
-		if e.MerchantName != nil {
-			merchant = *e.MerchantName
-		}
-		if err := l.add(int(day.Month()), e.Direction, id, e.CategoryName, merchant, e.AmountMinor); err != nil {
-			return AnnualReviewReport{}, err
-		}
-	}
-	if err := l.finish(); err != nil {
-		return AnnualReviewReport{}, err
-	}
-	l.report.Markdown = l.report.summaryMarkdown() + "\n数据来源：演示账本。\n"
-	return l.report, nil
 }

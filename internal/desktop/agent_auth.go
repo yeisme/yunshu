@@ -122,9 +122,6 @@ type AgentUsageStats struct {
 
 // ListPendingAgentConfirmations returns the real workspace's review queue.
 func (s *Service) ListPendingAgentConfirmations() ([]app.PendingConfirmationItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []app.PendingConfirmationItem{}, nil
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return nil, err
@@ -142,18 +139,8 @@ func (s *Service) RejectPendingAgentConfirmation(tokenID, reason string) error {
 }
 
 // AgentAuthStatus returns the safe read-only vault status and key metadata.
-// In demo dataset mode, it returns a clean read-only preview status without
-// touching the real vault directory.
 func (s *Service) AgentAuthStatus() (agentauth.VaultStatus, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.VaultStatus{
-			VaultInitialized: false,
-			Keys:             []agentauth.AgentKeySummary{},
-			IndexValid:       true,
-			ReadOnly:         true,
-		}, nil
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.VaultStatus{}, mapAgentAuthError(err)
 	}
@@ -167,10 +154,7 @@ func (s *Service) AgentAuthStatus() (agentauth.VaultStatus, error) {
 // InitializeAgentVault creates the encrypted agent vault, migrates any active
 // legacy agent_tokens.json entries, and records an immutable audit event.
 func (s *Service) InitializeAgentVault(req InitializeAgentVaultRequest) (agentauth.VaultStatus, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.VaultStatus{}, errDemoReadOnly("智能体鉴权配置")
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.VaultStatus{}, mapAgentAuthError(err)
 	}
@@ -196,10 +180,7 @@ func (s *Service) InitializeAgentVault(req InitializeAgentVaultRequest) (agentau
 
 // UpdateAgentPolicy updates the global agent access policy and Kill Switch.
 func (s *Service) UpdateAgentPolicy(req UpdateAgentPolicyRequest) (agentauth.AgentAccessPolicy, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.AgentAccessPolicy{}, errDemoReadOnly("智能体鉴权配置")
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.AgentAccessPolicy{}, mapAgentAuthError(err)
 	}
@@ -224,10 +205,7 @@ func (s *Service) UpdateAgentPolicy(req UpdateAgentPolicyRequest) (agentauth.Age
 // CreateAgentKey issues a new fine-grained agent key and returns its plaintext
 // secret ONCE. Plaintext is never persisted or written to audit logs.
 func (s *Service) CreateAgentKey(req CreateAgentKeyRequest) (agentauth.IssuedKeyResult, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.IssuedKeyResult{}, errDemoReadOnly("智能体密钥签发")
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.IssuedKeyResult{}, mapAgentAuthError(err)
 	}
@@ -262,10 +240,7 @@ func (s *Service) CreateAgentKey(req CreateAgentKeyRequest) (agentauth.IssuedKey
 
 // SetAgentKeyEnabled pauses or resumes an existing agent key.
 func (s *Service) SetAgentKeyEnabled(req SetAgentKeyEnabledRequest) (agentauth.AgentKeySummary, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.AgentKeySummary{}, errDemoReadOnly("智能体密钥状态变更")
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.AgentKeySummary{}, mapAgentAuthError(err)
 	}
@@ -286,10 +261,7 @@ func (s *Service) SetAgentKeyEnabled(req SetAgentKeyEnabledRequest) (agentauth.A
 // RotateAgentKey replaces the secret material of an existing agent key and
 // returns the new plaintext key ONCE.
 func (s *Service) RotateAgentKey(req RotateAgentKeyRequest) (agentauth.IssuedKeyResult, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.IssuedKeyResult{}, errDemoReadOnly("智能体密钥轮换")
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.IssuedKeyResult{}, mapAgentAuthError(err)
 	}
@@ -309,10 +281,7 @@ func (s *Service) RotateAgentKey(req RotateAgentKeyRequest) (agentauth.IssuedKey
 
 // RevokeAgentKey permanently revokes an agent key.
 func (s *Service) RevokeAgentKey(req RevokeAgentKeyRequest) (agentauth.AgentKeySummary, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return agentauth.AgentKeySummary{}, errDemoReadOnly("智能体密钥吊销")
-	}
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return agentauth.AgentKeySummary{}, mapAgentAuthError(err)
 	}
@@ -438,12 +407,9 @@ func (s *Service) GetUsageStats(days int) (AgentUsageStats, error) {
 		ByKey:          []AgentKeyUsage{},
 		RecentActivity: []AgentActivityItem{},
 	}
-	if s.rt.Dataset() == DatasetDemo {
-		return out, nil
-	}
 
 	// 1. Load vault key posture & policy (uninitialized vault is valid and yields zeros).
-	dir, err := agentauth.ResolveVaultDir("")
+	dir, err := s.agentVaultDir()
 	if err != nil {
 		return AgentUsageStats{}, mapAgentAuthError(err)
 	}

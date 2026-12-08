@@ -27,7 +27,6 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
-import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
 import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
 import {
   EVENT_OPEN_CREATE_ASSET,
@@ -689,7 +688,7 @@ export default function App() {
   const sidebarIndicator = useRef<HTMLSpanElement>(null);
   const previousRoute = useRef(route);
 
-  const { info, scopeKey, setDataset } = useWorkspace();
+  const { info, scopeKey } = useWorkspace();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
   const shellPlatform = detectShellPlatform(info?.platform);
@@ -948,13 +947,6 @@ export default function App() {
       if (editable) return;
 
       // 2. 非输入焦点：工作区与快记快捷键（跨平台 + 支持自定义录制与中文 IME 物理键兜底）
-      if (matchesKeyBinding(e, effectiveBindings["toggle-dataset"], shellPlatform)) {
-        e.preventDefault();
-        clearChord();
-        const nextDataset = info?.dataset === "demo" ? "real" : "demo";
-        void setDataset(nextDataset);
-        return;
-      }
       if (matchesKeyBinding(e, effectiveBindings["open-account-switcher"], shellPlatform)) {
         e.preventDefault();
         clearChord();
@@ -1062,7 +1054,7 @@ export default function App() {
       window.removeEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
       window.removeEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     };
-  }, [go, route, info?.dataset, setDataset, keymapMode, keymapConfig.preset, effectiveBindings, shellPlatform, layoutPrefs.sidebarCollapsed, updateLayoutPrefs]);
+  }, [go, route, info?.dataset, keymapMode, keymapConfig.preset, effectiveBindings, shellPlatform, layoutPrefs.sidebarCollapsed, updateLayoutPrefs]);
 
   useEffect(() => {
     return () => {
@@ -1166,7 +1158,7 @@ export default function App() {
                   data-testid="sidebar-version-badge"
                   className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
                 >
-                  2.3.0
+                  1.0.0
                 </span>
               )}
               <button
@@ -1309,7 +1301,6 @@ export default function App() {
               {TITLE[route]}
             </h1>
             <span className="max-sm:hidden">
-              <DemoDataBanner />
             </span>
             <div className="app-titlebar-no-drag hidden min-w-0 lg:flex">
               <TopbarSubnavSlot />

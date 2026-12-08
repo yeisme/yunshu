@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  ArrowRight, Bot, CalendarSync, Compass, CreditCard, Database, Eye, FileUp, History, ImagePlus, KeyRound,
+  ArrowRight, Bot, CalendarSync, Compass, CreditCard, Eye, FileUp, History, ImagePlus, KeyRound,
   Keyboard, Landmark, LayoutGrid, List, Palette, Paperclip, Plus, ReceiptText, Repeat, Scale,
-  Settings, SlidersHorizontal, Tag, Target, Terminal, TrendingUp, Wallet, type LucideIcon,
+  Settings, SlidersHorizontal, Tag, Target, Terminal, TrendingUp, Wallet, type LucideIcon
 } from "lucide-react";
 import {
-  Attachments, BalanceSheet, Goals, Ledger, Planner,
+  Attachments, BalanceSheet, Goals, Ledger,
   type AssetValuation, type EntityAttachmentSummary, type EntityMemo,
-  type EntryRow, type Goal, type GoalSnapshot, type Liability,
+  type EntryRow, type GoalSnapshot, type Liability,
 } from "@/mygo";
 import { Badge } from "@/components/ui/badge";
 import { Command, CommandGroup, CommandInput, CommandItem, CommandList, CommandSeparator, CommandShortcut } from "@/components/ui/command";
@@ -22,19 +22,19 @@ import { goalStatusLabel } from "@/components/yunshu/goal";
 import { listSubscriptions } from "@/components/yunshu/subscription/subscription-service";
 import { resolveBrandCardTheme } from "@/lib/brand-cards";
 import { useCategories } from "@/lib/categories";
-import { deriveSubscriptions, DEMO_PROFILES } from "@/lib/derive/subscriptions";
+import { deriveSubscriptions } from "@/lib/derive/subscriptions";
 import { money } from "@/lib/format";
 import { useWorkspace } from "@/lib/go";
-import { loadGoalVision, readCachedRealGoalVision, rehydrateRealGoalVision, resolveGoalCover, subscribeGoalVision, type GoalVision } from "@/lib/goal-vision-presets";
+import {  readCachedRealGoalVision, rehydrateRealGoalVision, resolveGoalCover, subscribeGoalVision, type GoalVision } from "@/lib/goal-vision-presets";
 import { isImeComposing } from "@/lib/ime";
 import { EMPTY_LEDGER_ROWS, useLedgerRead } from "@/lib/ledger-page";
 import {
   buildAccountSearchItems, buildAssetSearchItems, buildCategorySearchItems, buildCommandSearchItems,
-  buildEntrySearchItems, buildGoalSearchItems, buildLiabilitySearchItems, buildPageSearchItems,
+  buildEntrySearchItems, buildLiabilitySearchItems, buildPageSearchItems,
   buildSavedSubscriptionSearchItems, buildSubscriptionSearchItems, clearRecentVisits, ledgerFastSearchPlan,
   parseSearchPredicates, readRecentVisits, readSearchViewStyle, recordRecentVisit,
   SEARCH_CATEGORY_LABEL, SEARCH_COMMANDS, SEARCH_SCOPES, SEARCH_SUGGESTIONS, searchGroupedItems,
-  writeSearchViewStyle, type PageNavIcon, type RecentVisitItem, type SearchCategory, type SearchItem, type SearchScope, type SearchViewStyle,
+  writeSearchViewStyle, type PageNavIcon, type RecentVisitItem, type SearchCategory, type SearchItem, type SearchScope, type SearchViewStyle
 } from "@/lib/search";
 import {
   EVENT_OPEN_ACCOUNT_SWITCHER, EVENT_OPEN_IMPORT, EVENT_OPEN_QUICK_ENTRY, EVENT_OPEN_SHORTCUTS,
@@ -115,7 +115,6 @@ const ACTION_SQUIRCLE: Record<string, { icon: LucideIcon; cls: string }> = {
   "action:import-csv": { icon: FileUp, cls: "bg-warning-bg text-warning" },
   "action:privacy-mask": { icon: Eye, cls: "bg-muted text-foreground" },
   "action:shortcuts": { icon: Keyboard, cls: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
-  "cmd:toggle-dataset": { icon: Database, cls: "bg-warning-bg text-warning" },
   "cmd:open-accounts": { icon: Landmark, cls: "bg-positive/14 text-positive" },
   "cmd:cycle-theme": { icon: Palette, cls: "bg-[color-mix(in_oklab,var(--chart-3)_15%,transparent)] text-[var(--chart-3)]" },
   "cmd:open-fx": { icon: SlidersHorizontal, cls: "bg-primary/14 text-primary" },
@@ -300,9 +299,8 @@ function SearchPreviewPanel({
     thumbLinkId ? thumbCache.get(`${dataset}:${thumbLinkId}`) ?? null : null,
   );
   const goalId = goalIdFromSearchItem(item);
-  const isReal = dataset === "real";
   const [goalVision, setGoalVision] = useState<GoalVision>(() =>
-    goalId ? (isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId)) : {},
+    goalId ? (readCachedRealGoalVision(goalId)) : {},
   );
 
   useEffect(() => {
@@ -328,14 +326,14 @@ function SearchPreviewPanel({
 
   useEffect(() => {
     if (!goalId) return setGoalVision({});
-    const readVision = () => (isReal ? readCachedRealGoalVision(goalId) : loadGoalVision(dataset, goalId));
+    const readVision = () => (readCachedRealGoalVision(goalId));
     setGoalVision(readVision());
     const unsub = subscribeGoalVision((ds, id) => {
       if (ds === (dataset || "default") && id === goalId) setGoalVision(readVision());
     });
-    if (isReal) void rehydrateRealGoalVision(goalId);
+    void rehydrateRealGoalVision(goalId);
     return unsub;
-  }, [goalId, dataset, isReal]);
+  }, [goalId, dataset]);
 
   if (!item) {
     return (
@@ -512,11 +510,10 @@ export interface GlobalSearchPaletteProps {
 
 /** 多视图富图标全局搜索命令面板（⌘K / Ctrl+K）：支持「列表 | 卡片」双视图、品牌色卡片与 /agents 索引。 */
 export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSearchPaletteProps) {
-  const { info, profileId, scopeKey, version, setDataset } = useWorkspace();
+  const { info, profileId, scopeKey, version } = useWorkspace();
   const { cycleTheme } = useTheme();
-  const dataset = info?.dataset ?? "demo";
+  const dataset = info?.dataset ?? "real";
   const recentKey = profileId === "default" ? dataset : JSON.stringify([profileId ?? scopeKey, dataset]);
-  const isDemo = dataset === "demo";
   const { items: accounts } = useAccounts(dataset, version);
   const { categories: managedCategories } = useCategories(dataset);
   const isMobile = useIsMobile();
@@ -535,12 +532,11 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     assets: AssetValuation[];
     liabilities: Liability[];
     summaries: { goal: Record<string, EntityAttachmentSummary>; asset: Record<string, EntityAttachmentSummary>; liability: Record<string, EntityAttachmentSummary> };
-    goals: Goal[];
     realGoals: GoalSnapshot[];
     asOf: string;
   }>({
     rows: [], subs: [], recentRows: [], assets: [], liabilities: [],
-    summaries: { goal: {}, asset: {}, liability: {} }, goals: [], realGoals: [], asOf: "2026-11-30",
+    summaries: { goal: {}, asset: {}, liability: {} }, realGoals: [], asOf: "2026-11-30",
   });
   const [recentVisits, setRecentVisits] = useState<RecentVisitItem[]>(() => readRecentVisits(recentKey));
   const [selectedEntry, setSelectedEntry] = useState<EntryRow | null>(null);
@@ -640,18 +636,16 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       const m = /^(?:entry:|memo:(?:ledger_entry|entry):)(.+)$/.exec(item.id);
       return m ? [m[1]!] : [];
     });
-    const isReal = dataset === "real";
     void Promise.all([
       Ledger.queryEntriesPage({ page_size: 100 }).catch(() => null),
       recentIds.length ? Ledger.queryEntriesPage({ entry_ids: recentIds, page_size: 5 }).catch(() => null) : Promise.resolve(null),
       BalanceSheet.snapshot().catch(() => null),
-      isReal ? Promise.resolve(null) : Planner.goals().catch(() => null),
-      isReal ? Goals.listGoals({ status: "all", limit: 200 }).catch(() => null) : Promise.resolve(null),
+      Goals.listGoals({ status: "all", limit: 200 }).catch(() => null),
       listSubscriptions(dataset).catch(() => []),
-      isReal ? Attachments.listEntitySummaries("goal").catch(() => ({})) : Promise.resolve({}),
-      isReal ? Attachments.listEntitySummaries("asset").catch(() => ({})) : Promise.resolve({}),
-      isReal ? Attachments.listEntitySummaries("liability").catch(() => ({})) : Promise.resolve({}),
-    ]).then(([entriesRes, recentPage, balanceRes, goalsRes, realGoalsRes, subscriptions, goalSummaries, assetSummaries, liabilitySummaries]) => {
+      Attachments.listEntitySummaries("goal").catch(() => ({})),
+      Attachments.listEntitySummaries("asset").catch(() => ({})),
+      Attachments.listEntitySummaries("liability").catch(() => ({})),
+    ]).then(([entriesRes, recentPage, balanceRes, realGoalsRes, subscriptions, goalSummaries, assetSummaries, liabilitySummaries]) => {
       if (!alive) return;
       setCatalog({
         rows: entriesRes?.rows ?? [],
@@ -660,7 +654,6 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         assets: balanceRes?.assets ?? [],
         liabilities: balanceRes?.liabilities ?? [],
         summaries: { goal: goalSummaries, asset: assetSummaries, liability: liabilitySummaries },
-        goals: goalsRes?.goals ?? [],
         realGoals: realGoalsRes?.items ?? [],
         asOf: (entriesRes?.as_of ?? info?.as_of ?? "2026-11-30").slice(0, 10),
       });
@@ -676,7 +669,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     const derivedSubs = deriveSubscriptions(catalog.rows, {
       asOf: catalog.asOf,
       earliest: null,
-      profiles: isDemo ? DEMO_PROFILES : [],
+      profiles: [],
     }).subs;
     const subItems = new Map(buildSubscriptionSearchItems(derivedSubs).map((item) => [item.id, item]));
     for (const item of catalog.subs) subItems.set(item.id, item);
@@ -687,12 +680,12 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
       ...buildAssetSearchItems(catalog.assets, catalog.summaries.asset),
       ...buildLiabilitySearchItems(catalog.liabilities, catalog.summaries.liability),
       ...buildPageSearchItems(),
-      ...(isDemo ? buildGoalSearchItems(catalog.goals, catalog.summaries.goal) : buildRealGoalSearchItems(catalog.realGoals, catalog.summaries.goal)),
+      ...(buildRealGoalSearchItems(catalog.realGoals, catalog.summaries.goal)),
       ...subItems.values(),
       ...(previous?.matches ?? []),
       ...buildEntrySearchItems(entries),
     ];
-  }, [accounts, managedCategories, catalog, entries, previous, isDemo]);
+  }, [accounts, managedCategories, catalog, entries, previous]);
 
   const itemById = useMemo(
     () => new Map([...buildEntrySearchItems(catalog.recentRows), ...allItems].map((it) => [it.id, it])),
@@ -713,7 +706,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
     const assetMap = new Map(catalog.assets.map((a) => [a.asset_id, a]));
     const liabilityMap = new Map(catalog.liabilities.map((l) => [l.liability_id, l]));
     const goalNameMap = new Map<string, string>(
-      isDemo ? catalog.goals.map((g) => [g.goal_id, g.name]) : catalog.realGoals.map((g) => [g.goal_id, g.name]),
+      catalog.realGoals.map((g) => [g.goal_id, g.name]),
     );
     return (memos.data ?? [])
       .filter((m) => m.entity_type !== "venture" && m.entity_type !== "reimbursement")
@@ -764,7 +757,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         };
         return { item, memo };
       });
-  }, [memos.data, memoRows.data, entries, accounts, catalog, isDemo]);
+  }, [memos.data, memoRows.data, entries, accounts, catalog]);
 
   const memoByItemId = useMemo(() => new Map(memoEntries.map((m) => [m.item.id, m.memo])), [memoEntries]);
   const memoItemById = useMemo(() => new Map(memoEntries.map((m) => [m.item.id, m.item])), [memoEntries]);
@@ -815,7 +808,6 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         navigateTo("/agents?tab=keys");
         window.setTimeout(() => window.dispatchEvent(new CustomEvent("yunshu:open-create-agent-key")), 60);
         return;
-      case "cmd:toggle-dataset": return void setDataset(dataset === "demo" ? "real" : "demo");
       case "cmd:open-accounts":
         sessionStorage.setItem("yunshu.settingsScrollTarget", "settings-accounts");
         return navigateTo("/settings");
@@ -847,7 +839,7 @@ export function GlobalSearchPalette({ open, onOpenChange, onNavigate }: GlobalSe
         sessionStorage.setItem("yunshu.settingsTab", "advanced");
         return navigateTo("/settings");
     }
-  }, [onOpenChange, navigateTo, setDataset, dataset, cycleTheme]);
+  }, [onOpenChange, navigateTo, dataset, cycleTheme]);
 
   const handleSelectItem = useCallback((item: SearchItem) => {
     if (item.kind === "command" && item.commandId) return handleRunAction(item.commandId);

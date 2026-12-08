@@ -97,7 +97,7 @@ const DOMAIN_ERROR_GUIDANCE: Record<string, { message: string; retryable: boolea
     retryable: false,
   },
   YUNSHU_PERMISSION_DENIED: {
-    message: "演示数据模式为只读，请切换到真实数据后再执行写入操作",
+    message: "当前操作缺少写入权限。",
     retryable: false,
   },
   YUNSHU_NOT_FOUND: {

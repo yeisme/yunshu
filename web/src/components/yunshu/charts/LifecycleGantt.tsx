@@ -31,7 +31,6 @@ export interface LifecycleGanttProps {
   onSelect: (id: string) => void;
   /** 统一下钻回调 */
   onPointSelect?: ChartPointSelectHandler<Subscription>;
-  /** 扣费点的说法：真实数据集「真实扣费」、演示数据集「演示扣费」 */
   chargeLabel: string;
 }
 
@@ -82,7 +81,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
       source: "Ledger.Entries 推导周期",
       status: unknown ? "unavailable" : s.charges.some((c) => c.after_cancel) ? "partial" : "observed",
       statusLabel: cadenceText(s),
-      note: `${confirmed.length} 笔已扣${s.declared ? " · 含演示档案声明" : ""}`,
+      note: `${confirmed.length} 笔已扣${s.declared ? " · 含订阅档案" : ""}`,
       breakdown: s.charges.slice(-5).map((c) => ({
         label: `${c.date} · ${c.status === "pending" ? "待确认" : c.after_cancel ? "退订后仍扣" : chargeLabel}`,
         value: money(c.amount_minor),
@@ -313,7 +312,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                   <div className="flex min-w-0 flex-col">
                     <span className="flex items-center gap-1 truncate text-sm font-medium">
                       <span className="truncate">{s.merchant_name}</span>
-                      {s.declared && <span className="shrink-0 rounded bg-muted px-1 text-xs font-normal text-muted-foreground">演示</span>}
+                      {s.declared && <span className="shrink-0 rounded bg-muted px-1 text-xs font-normal text-muted-foreground">已登记</span>}
                     </span>
                     <span className={cn("num truncate text-xs text-muted-foreground", unknown && "text-warning")}>
                       {unknown ? cadenceText(s) : `${cadenceText(s)} · ${price}`}

@@ -23,7 +23,7 @@
     return;
   }
   if (!window.mygo.preview || location.hash !== "#/today" || window.ledgerBenchSeeded !== 50_000) {
-    throw Error("Open the built preview at /?bench50k=1&dataset=demo#/today with ledger-render-bench.js as an init script");
+    throw Error("Open the built preview at /?bench50k=1&dataset=real#/today with ledger-render-bench.js as an init script");
   }
   const rt = window.mygo;
   const original = rt.callWith;

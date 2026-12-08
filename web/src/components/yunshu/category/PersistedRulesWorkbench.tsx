@@ -17,14 +17,12 @@ import {
   type ClassificationRuleSnapshot,
   type ClassificationRuleWriteRequest,
 } from "@/mygo";
-import { isPreview } from "@/lib/go-rpc";
+
 import type { ManagedCategory } from "@/lib/categories";
 import { mmdd, money } from "@/lib/format";
 import {
   buildRuleIdempotencyKey,
-  DEMO_READONLY_RULE_HINT,
   formatRuleApplySummary,
-  isReadOnlyDemoRulesMode,
   matcherTypeLabel,
   sortClassificationRules,
   summarizeRuleConflicts,
@@ -116,7 +114,6 @@ export function PersistedRulesWorkbench({
   const [feedback, setFeedback] = useState<InlineFeedback | null>(null);
 
   const lastCreateSignalRef = useRef(createSignal);
-  const readOnlyDemo = isReadOnlyDemoRulesMode(dataset, isPreview());
 
   const categoryNameMap = useMemo(
     () => new Map(categories.map((c) => [c.category_id, c.name])),
@@ -159,11 +156,7 @@ export function PersistedRulesWorkbench({
 
   const handleToggleRule = async (rule: ClassificationRuleSnapshot) => {
     if (busyRuleId) return;
-    if (readOnlyDemo) {
-      setFeedback({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      onActionError?.(DEMO_READONLY_RULE_HINT);
-      return;
-    }
+
     setBusyRuleId(rule.rule_id);
     setFeedback(null);
     try {
@@ -219,11 +212,7 @@ export function PersistedRulesWorkbench({
 
   const handleConfirmApply = async (rule: ClassificationRuleSnapshot) => {
     if (applyingRuleId) return;
-    if (readOnlyDemo) {
-      setFeedback({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      onActionError?.(DEMO_READONLY_RULE_HINT);
-      return;
-    }
+
     setApplyingRuleId(rule.rule_id);
     setFeedback(null);
     try {
@@ -282,16 +271,7 @@ export function PersistedRulesWorkbench({
         </div>
       )}
 
-      {readOnlyDemo && (
-        <div
-          role="status"
-          data-testid="rules-demo-readonly-banner"
-          className="flex items-center gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2 text-xs text-warning"
-        >
-          <AlertTriangle className="size-4 shrink-0" aria-hidden="true" />
-          <span>{DEMO_READONLY_RULE_HINT}</span>
-        </div>
-      )}
+
 
       {feedback && (
         <div
@@ -441,7 +421,7 @@ export function PersistedRulesWorkbench({
                       size="xs"
                       variant="ghost"
                       className="max-md:h-9"
-                      disabled={readOnlyDemo || busyRuleId != null || isApplying}
+                      disabled={busyRuleId != null || isApplying}
                       data-testid={`rule-toggle-btn-${r.rule_id}`}
                       onClick={() => void handleToggleRule(r)}
                     >
@@ -492,7 +472,7 @@ export function PersistedRulesWorkbench({
                               size="xs"
                               variant="default"
                               className="max-md:h-9"
-                              disabled={readOnlyDemo || isApplying}
+                              disabled={isApplying}
                               data-testid={`rule-apply-confirm-btn-${r.rule_id}`}
                               onClick={() => void handleConfirmApply(r)}
                             >

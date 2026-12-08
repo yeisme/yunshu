@@ -37,26 +37,23 @@ describe("RealLedgerOnboardingCard", () => {
         accountsCount={0}
         entriesCount={0}
         agentKeysCount={0}
-        isDemo={false}
         onNavigateAgents={() => {}}
         onOpenImport={() => {}}
         onOpenNewAccount={() => {}}
-        onSwitchDemo={() => {}}
+        onCreateEntry={() => {}}
       />,
     );
 
     expect(html.includes('data-testid="real-ledger-onboarding-card"')).toBe(true);
-    expect(html.includes("本地优先 · Agent 驱动的个人财富工作台")).toBe(true);
-    expect(html.includes("100% 本机 SQLite 数据主权")).toBe(true);
-    expect(html.includes("0 / 3 已就绪")).toBe(true);
+    expect(html.includes("开始使用本地账本")).toBe(true);
     expect(html.includes('data-testid="onboarding-action-agents"')).toBe(true);
     expect(html.includes('data-testid="onboarding-action-import"')).toBe(true);
     expect(html.includes('data-testid="onboarding-action-account"')).toBe(true);
-    expect(html.includes('data-testid="onboarding-action-demo"')).toBe(true);
-    expect(html.includes("30 秒接入 AI Agent")).toBe(true);
-    expect(html.includes("导入微信 / 支付宝 / 银行账单")).toBe(true);
-    expect(html.includes("建立首张资金账户")).toBe(true);
-    expect(html.includes("体验完整演示沙盒")).toBe(true);
+    expect(html.includes('data-testid="onboarding-action-entry"')).toBe(true);
+    expect(html.includes("接入本地 Agent")).toBe(true);
+    expect(html.includes("导入微信·支付宝·银行 CSV")).toBe(true);
+    expect(html.includes("新建账户")).toBe(true);
+    expect(html.includes("记第一笔账")).toBe(true);
     // Zero nested opaque cards and zero h1
     expect(html.includes('data-slot="card"')).toBe(false);
     expect(html.includes("<h1")).toBe(false);
@@ -68,41 +65,23 @@ describe("RealLedgerOnboardingCard", () => {
         accountsCount={2}
         entriesCount={0}
         agentKeysCount={1}
-        isDemo={false}
         onNavigateAgents={() => {}}
         onOpenImport={() => {}}
         onOpenNewAccount={() => {}}
-        onSwitchDemo={() => {}}
+        onCreateEntry={() => {}}
       />,
     );
-    expect(partialHtml.includes("2 / 3 已就绪")).toBe(true);
-    expect(partialHtml.includes("已签发 1 枚密钥")).toBe(true);
-    expect(partialHtml.includes("已建 2 个账户")).toBe(true);
 
-    const demoHtml = renderToStaticMarkup(
-      <RealLedgerOnboardingCard
-        accountsCount={0}
-        entriesCount={0}
-        agentKeysCount={0}
-        isDemo
-        onNavigateAgents={() => {}}
-        onOpenImport={() => {}}
-        onOpenNewAccount={() => {}}
-        onSwitchDemo={() => {}}
-      />,
-    );
-    expect(demoHtml).toBe("");
-
+    expect(partialHtml.includes("记第一笔账")).toBe(true);
     const populatedHtml = renderToStaticMarkup(
       <RealLedgerOnboardingCard
         accountsCount={2}
         entriesCount={15}
         agentKeysCount={0}
-        isDemo={false}
         onNavigateAgents={() => {}}
         onOpenImport={() => {}}
         onOpenNewAccount={() => {}}
-        onSwitchDemo={() => {}}
+        onCreateEntry={() => {}}
       />,
     );
     expect(populatedHtml).toBe("");
@@ -133,11 +112,11 @@ describe("RealLedgerOnboardingCard", () => {
       onNavigateAgents: () => fired.push("agents"),
       onOpenImport: () => fired.push("import"),
       onOpenNewAccount: () => fired.push("account"),
-      onSwitchDemo: () => fired.push("demo"),
+      onCreateEntry: () => fired.push("entry"),
     });
-    expect(actions.map((a) => a.id)).toEqual(["agents", "import", "account", "demo"]);
+    expect(actions.map((a) => a.id)).toEqual(["account", "entry", "import", "agents"]);
     for (const tile of actions) tile.onClick();
-    expect(fired).toEqual(["agents", "import", "account", "demo"]);
+    expect(fired).toEqual(["account", "entry", "import", "agents"]);
   });
 
   test("source satisfies strict visual, hex, and accessibility contracts", () => {

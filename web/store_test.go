@@ -25,12 +25,11 @@ func testStore(t *testing.T) *Store {
 func installTestStore(t *testing.T, s *Store) {
 	t.Helper()
 	mu.Lock()
-	old, oldKey, oldClock := appStore, current, realClock
+	old, oldClock := appStore, realClock
 	appStore = s
-	current = "real"
 	realClock = func() time.Time { return testAsOf }
 	mu.Unlock()
-	t.Cleanup(func() { mu.Lock(); appStore = old; current = oldKey; realClock = oldClock; mu.Unlock() })
+	t.Cleanup(func() { mu.Lock(); appStore = old; realClock = oldClock; mu.Unlock() })
 }
 
 func importCSV(t *testing.T, s *Store, content string) ImportResult {
@@ -87,29 +86,6 @@ func TestStoreReadFailureIsNotEmpty(t *testing.T) {
 	}
 	if _, err := (Ledger{}).Today(); err == nil {
 		t.Fatal("database error disguised as empty data")
-	}
-}
-
-func TestWorkspaceSwitchDoesNotCopyDemoIntoStore(t *testing.T) {
-	s := testStore(t)
-	installTestStore(t, s)
-	demo, err := (Workspace{}).SetDataset("demo")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if demo.Dataset != "demo" {
-		t.Fatal(demo.Dataset)
-	}
-	real, err := (Workspace{}).SetDataset("real")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if real.Dataset != "real" {
-		t.Fatal(real.Dataset)
-	}
-	m, err := (Ledger{}).MonthSpend()
-	if err != nil || m.TotalMinor != nil {
-		t.Fatalf("demo leaked: %+v %v", m, err)
 	}
 }
 

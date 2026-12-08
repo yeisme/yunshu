@@ -6,7 +6,7 @@ import (
 )
 
 func (s *Service) Portfolio(asOf string) (app.InvestmentPortfolioView, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		var zero app.InvestmentPortfolioView
 		return zero, err
@@ -20,7 +20,7 @@ func (s *Service) RecordTrade(req app.InvestmentTradeRequest) (app.InvestmentTra
 	return Command(s, (*app.App).RecordInvestmentTrade, req)
 }
 func (s *Service) ListTrades(instrumentID string, limit int) ([]app.InvestmentTradeRow, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		var zero []app.InvestmentTradeRow
 		return zero, err
@@ -45,7 +45,7 @@ func (s *Service) SaveEntrySplits(entryID string, req app.EntrySplitsSaveRequest
 	return CommandOn(s, (*app.App).SaveEntrySplits, entryID, req)
 }
 func (s *Service) ListEntrySplits(entryID string) ([]app.EntrySplitRow, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		var zero []app.EntrySplitRow
 		return zero, err
@@ -53,7 +53,7 @@ func (s *Service) ListEntrySplits(entryID string) ([]app.EntrySplitRow, error) {
 	return a.ListEntrySplits(context.Background(), entryID)
 }
 func (s *Service) ListTags(includeArchived bool) ([]app.TagItem, error) {
-	a, err := s.ledgerPageApp()
+	a, err := s.ReadApp()
 	if err != nil {
 		var zero []app.TagItem
 		return zero, err

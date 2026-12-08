@@ -32,7 +32,6 @@ import {
   cadenceText,
   deriveSubscriptions,
   forecastSummary,
-  DEMO_PROFILES,
   type BillingPeriod,
   type Lifecycle,
   type Subscription,
@@ -174,7 +173,7 @@ function toSnapshotFromSub(s: Subscription, persisted?: SubscriptionSnapshot): S
 }
 
 // The legacy cadence detector assumes one currency per input sequence.
-function deriveByCurrency(rows: EntryRow[], asOf: string, earliest: string | null, demo: boolean) {
+function deriveByCurrency(rows: EntryRow[], asOf: string, earliest: string | null) {
   const groups = new Map<string, EntryRow[]>([["CNY", []]]);
   for (const entry of rows) {
     const currency = entry.currency || "CNY";
@@ -184,7 +183,7 @@ function deriveByCurrency(rows: EntryRow[], asOf: string, earliest: string | nul
   }
   const result: ReturnType<typeof deriveSubscriptions> = { subs: [], irregular: [] };
   for (const [currency, group] of groups) {
-    const derived = deriveSubscriptions(group, { asOf, earliest, profiles: demo && currency === "CNY" ? DEMO_PROFILES : [] });
+    const derived = deriveSubscriptions(group, { asOf, earliest });
     result.subs.push(...derived.subs.map(sub => currency === "CNY" ? sub : { ...sub, currency, subscription_id: sub.subscription_id + "-" + currency }));
     result.irregular.push(...derived.irregular);
   }
@@ -528,7 +527,7 @@ function SubDetail({
           <StatusChip s={s} asOf={asOf} />
         </div>
         <SubFacts s={s} />
-        {s.note && <p className="text-xs text-muted-foreground">{s.note}{s.declared ? " · 演示档案" : ""}</p>}
+        {s.note && <p className="text-xs text-muted-foreground">{s.note}</p>}
       </div>
       <div className="flex min-w-0 flex-col gap-2">
         <span className="text-xs text-muted-foreground">{chargeLabel} · 待确认不计入</span>
@@ -605,11 +604,11 @@ export default function SubsPage() {
     return () => window.removeEventListener(EVENT_OPEN_CREATE_SUB, onOpenCreate);
   }, [openCreate]);
 
-  const demo = info?.dataset === "demo";
+
   const earliest = today.data?.data.source_coverage.sources.map((s) => s.coverage_start).filter((d): d is string => !!d).sort()[0] ?? null;
   const derived = useMemo(
-    () => (entries.data ? deriveByCurrency(entries.data, asOf, earliest, demo) : null),
-    [entries.data, asOf, earliest, demo],
+    () => (entries.data ? deriveByCurrency(entries.data, asOf, earliest) : null),
+    [entries.data, asOf, earliest],
   );
 
   // 将持久化 / 预览会话订阅快照与账本推导订阅合并
@@ -776,7 +775,7 @@ export default function SubsPage() {
     );
   }
 
-  const chargeLabel = demo ? "演示扣费" : "真实扣费";
+  const chargeLabel = "实际扣费";
 
   const matchesCadence = (s: Subscription) =>
     cadenceFilter === "all" || s.billing_period === cadenceFilter;

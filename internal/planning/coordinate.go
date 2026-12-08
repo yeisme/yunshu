@@ -448,7 +448,7 @@ func monthsUntil(from, to time.Time) int {
 	return months
 }
 
-func liquidMinor(s planFixture) int64 {
+func liquidMinor(s planSnapshot) int64 {
 	var total int64
 	for _, a := range s.Assets {
 		if a.Liquidity == "liquid" || a.AssetClass == "cash" {

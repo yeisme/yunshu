@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"testing"
 
 	"yunshu/internal/app"
@@ -9,34 +10,10 @@ import (
 func int64Ptr(v int64) *int64 { return &v }
 func strPtr(v string) *string { return &v }
 
-func TestS3BindingsEndToEndAndDemoIsolation(t *testing.T) {
+func TestS3BindingsEndToEnd(t *testing.T) {
 	s := testStore(t)
 	installTestStore(t, s)
 
-	// 1. Demo mode rejects all S3 write bindings with YUNSHU_PERMISSION_DENIED.
-	useDataset(t, "demo")
-	if _, err := (Subscriptions{}).CreateSubscription(app.SubscriptionWriteRequest{
-		IdempotencyKey: "demo-sub-1",
-		MerchantName:   "DemoSub",
-	}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo CreateSubscription: got %v", err)
-	}
-	if _, err := (Goals{}).CreateGoal(app.GoalWriteRequest{
-		IdempotencyKey: "demo-goal-1",
-		Name:           "DemoGoal",
-		TargetDate:     "2027-01-01",
-	}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo CreateGoal: got %v", err)
-	}
-	if _, err := (Accounts{}).CreateAccount(app.AccountWriteRequest{
-		IdempotencyKey: "demo-acct-1",
-		Name:           "DemoAccount",
-		AccountType:    "bank",
-	}); app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo CreateAccount: got %v", err)
-	}
-
-	// 2. Real mode executes full CRUD + status changes across all 4 domain bindings.
 	useDataset(t, "real")
 
 	// Account create -> edit -> disable
@@ -113,5 +90,63 @@ func TestS3BindingsEndToEndAndDemoIsolation(t *testing.T) {
 	})
 	if err != nil || acctDis.Status != "archived" || acctDis.Revision != 3 {
 		t.Fatalf("Accounts.DisableAccount: %+v err=%v", acctDis, err)
+	}
+}
+
+// The desktop category editor must persist its optional fields with the same
+// idempotency and revision checks as the category itself.
+func TestCategoryBindingPersistsEditorFields(t *testing.T) {
+	st := testStore(t)
+	installTestStore(t, st)
+	limit := int64(12500)
+	details := &app.CategoryDetails{IconKey: "coffee", GroupTag: "flexible", MonthlyBudgetMinor: &limit, Note: "每月核对"}
+	req := app.CategoryWriteRequest{IdempotencyKey: "category-editor-create", Name: "咖啡豆", Kind: "expense", Details: details}
+	c := Category{}
+	created, err := c.Create(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	replay, err := c.Create(req)
+	if err != nil || !replay.IdempotentReplay || replay.CategoryID != created.CategoryID {
+		t.Fatal(replay, err)
+	}
+	other := *details
+	other.Note = "不同请求"
+	req.Details = &other
+	if _, err = c.Create(req); app.ErrorCode(err) != app.CodeIdempotencyConflict {
+		t.Fatal(err)
+	}
+	reopened, err := OpenStore(st.Path())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer reopened.Close()
+	installTestStore(t, reopened)
+	list, err := c.List(app.ListCategoriesQuery{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, item := range list.Items {
+		if item.CategoryID == created.CategoryID {
+			found = reflect.DeepEqual(item.Details, details)
+		}
+	}
+	if !found {
+		t.Fatal("category details missing after reopen")
+	}
+	updated, err := c.Update(created.CategoryID, app.CategoryWriteRequest{IdempotencyKey: "category-rename", ExpectedRevision: 1, Name: "咖啡"})
+	if err != nil || !reflect.DeepEqual(updated.Category.Details, details) {
+		t.Fatal(updated, err)
+	}
+	onlyDetails := app.CategoryWriteRequest{IdempotencyKey: "category-details", ExpectedRevision: updated.Revision, Details: &other}
+	changed, err := c.Update(created.CategoryID, onlyDetails)
+	if err != nil || !reflect.DeepEqual(changed.Category.Details, &other) || changed.Category.Name != updated.Category.Name {
+		t.Fatalf("details-only edit = %+v, %v", changed, err)
+	}
+	onlyDetails.IdempotencyKey = "category-unchanged"
+	onlyDetails.ExpectedRevision = changed.Revision
+	if _, err := c.Update(created.CategoryID, onlyDetails); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("unchanged details = %v", err)
 	}
 }

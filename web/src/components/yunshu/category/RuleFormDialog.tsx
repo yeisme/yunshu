@@ -16,13 +16,11 @@ import {
   type ClassificationRuleWriteRequest,
   type ClassificationRuleWriteResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/go-rpc";
+
 import type { ManagedCategory } from "@/lib/categories";
 import { mmdd, money } from "@/lib/format";
 import {
   buildRuleIdempotencyKey,
-  DEMO_READONLY_RULE_HINT,
-  isReadOnlyDemoRulesMode,
   MATCHER_TYPE_OPTIONS,
   matcherTypeLabel,
   summarizeRuleConflicts,
@@ -78,7 +76,6 @@ export interface RuleFormDialogProps {
  * 新建 / 编辑持久化归类规则居中弹窗（size="md" 448px，支持内置实时试跑预览）。
  * - 校验 matcher_value 非空、priority 为非负整数，失败行内提示
  * - 内置「试跑影响预览」调用 Rules.previewRule，展示命中总笔数、将改写笔数、同级冲突与最多 8 条样本
- * - 非预览模式的 demo 数据集展示只读提示并禁用写入提交，禁止静默吞错
  */
 export function RuleFormDialog({
   mode,
@@ -86,7 +83,6 @@ export function RuleFormDialog({
   rule,
   prefill,
   categories,
-  dataset,
   onClose,
   onSaved,
   onRefreshRequested,
@@ -123,7 +119,6 @@ export function RuleFormDialog({
   const [previewResult, setPreviewResult] = useState<ClassificationRulePreviewResult | null>(null);
 
   const isEdit = mode === "edit";
-  const readOnlyDemo = isReadOnlyDemoRulesMode(dataset, isPreview());
 
   const selectableCategories = useMemo(() => {
     const list = [...activeCategories];
@@ -275,17 +270,7 @@ export function RuleFormDialog({
       return;
     }
     setFieldErrors({});
-    if (readOnlyDemo) {
-      setApiError({
-        code: "YUNSHU_PERMISSION_DENIED",
-        message: DEMO_READONLY_RULE_HINT,
-        isRevisionConflict: false,
-        isPermissionDenied: true,
-        isShareExceeded: false,
-        retryable: false,
-      });
-      return;
-    }
+
     setBusy(true);
     busyRef.current = true;
 
@@ -398,16 +383,7 @@ export function RuleFormDialog({
 
         <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate className="flex min-h-0 flex-1 flex-col">
           <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4">
-            {readOnlyDemo && (
-              <div
-                role="status"
-                data-testid="rule-demo-readonly-notice"
-                className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-bg px-3 py-2.5 text-xs text-warning"
-              >
-                <AlertTriangle className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <span>{DEMO_READONLY_RULE_HINT}</span>
-              </div>
-            )}
+
 
             {isEdit && rule && (
               <AuditEditNotice

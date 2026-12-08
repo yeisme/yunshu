@@ -11,8 +11,8 @@ import {
   ArrowRightLeft,
   CheckCircle2,
   Clock,
-  Lock,
-  ShieldCheck,
+
+  ShieldCheck
 } from "lucide-react";
 import {
   FX,
@@ -73,7 +73,6 @@ interface FieldErrors {
  * 补录 / 更新单笔外币账目的人民币结算弹窗：
  * - 支持「填实付人民币（银行入账实付）」与「按当天汇率算（查询或补录当日 FX 快照）」
  * - 纯 BigInt 金额与汇率换算，零浮点误差
- * - 演示数据模式明确只读提示并阻断写入
  */
 export function EntrySettlementDialog({
   open,
@@ -83,7 +82,6 @@ export function EntrySettlementDialog({
   onSettled,
 }: EntrySettlementDialogProps) {
   const { info } = useWorkspace();
-  const isDemo = info?.dataset === "demo";
   const idPrefix = useId();
   const cnyInputRef = useRef<HTMLInputElement | null>(null);
   const openerRef = useRef<HTMLElement | null>(null);
@@ -208,7 +206,7 @@ export function EntrySettlementDialog({
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    if (!entry || busy || isDemo) return;
+    if (!entry || busy) return;
 
     const nextErrors: FieldErrors = {};
     if (modeTab === "actual_billed") {
@@ -327,21 +325,9 @@ export function EntrySettlementDialog({
 
         {entry && (
           <form onSubmit={(e) => void handleSubmit(e)} className="flex flex-col gap-3.5" noValidate>
-            {isDemo && (
-              <div
-                role="status"
-                data-testid="entry-settlement-demo-guard"
-                className="flex items-start gap-2 rounded-lg border border-warning/40 bg-warning-bg p-3 text-xs text-warning"
-              >
-                <Lock className="mt-0.5 size-4 shrink-0" aria-hidden="true" />
-                <span className="leading-relaxed">
-                  当前为演示数据模式（只读），不可保存正式人民币结算；请切换到真实账本后再执行写入。
-                </span>
-              </div>
-            )}
 
-            {!isDemo && (
-              <div
+
+            <div
                 role="status"
                 className="flex items-start gap-2 rounded-lg border border-border bg-muted/35 p-2.5 text-xs text-muted-foreground"
               >
@@ -350,7 +336,6 @@ export function EntrySettlementDialog({
                   推荐填写银行/卡账单实际入账的人民币金额；若暂未出账，也可按发生日汇率快照折算锁定。
                 </span>
               </div>
-            )}
 
             {apiError && (
               <div
@@ -655,7 +640,7 @@ export function EntrySettlementDialog({
                 type="submit"
                 size="sm"
                 className="max-md:h-11 max-md:flex-1"
-                disabled={busy || isDemo || (modeTab === "fx_snapshot" && dateRateLoading)}
+                disabled={busy || (modeTab === "fx_snapshot" && dateRateLoading)}
                 aria-busy={busy}
                 data-testid="settlement-dialog-submit"
               >

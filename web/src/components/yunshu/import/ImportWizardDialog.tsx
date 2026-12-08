@@ -30,7 +30,6 @@ import {
   guessImportMapping,
   isSpreadsheetXlsxFile,
   MAX_XLSX_BYTES,
-  SAMPLE_IMPORT_CSV,
   summarizePreviewCounts,
   validateCsvFile,
   validateCsvText,
@@ -320,9 +319,7 @@ export function ImportWizardDialog({
     }
   };
 
-  const handleUseSample = () => {
-    void processCsvTextWithDetection("示例账单-2026-11.csv", SAMPLE_IMPORT_CSV.length, SAMPLE_IMPORT_CSV);
-  };
+
 
   const handleGeneratePreview = async () => {
     const mappingErr = validateMappingSelection(mapping);
@@ -459,7 +456,6 @@ export function ImportWizardDialog({
             <ImportStepFile
               busy={busy}
               onSelectFile={handleSelectFile}
-              onUseSampleCsv={handleUseSample}
             />
           )}
 

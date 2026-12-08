@@ -11,81 +11,8 @@ import (
 	"yunshu/internal/store"
 )
 
-func demoCashflowSource(asOf time.Time) planning.CashflowSource {
-	sh := asOf.In(model.Shanghai)
-	today := time.Date(sh.Year(), sh.Month(), sh.Day(), 0, 0, 0, 0, model.Shanghai)
-	price1 := int64(3800)
-	price2 := int64(9800)
-	return planning.CashflowSource{
-		DataScope: "cashflow; dataset=demo",
-		Anchors: []planning.BalanceAnchor{
-			{
-				SnapshotID:        "abs_demo_checking",
-				AccountID:         "acct_cmb",
-				AsOf:              sh.Format(time.RFC3339),
-				BalanceMinor:      1485000,
-				Currency:          "CNY",
-				SourceRef:         "demo:checking",
-				StaleAfterSeconds: 7 * 86400,
-			},
-		},
-		Recurring: []planning.RecurringCashflow{
-			{
-				RecurringID: "rcf_demo_rent",
-				Kind:        "expense",
-				Label:       "房租",
-				AmountMinor: 420000,
-				Currency:    "CNY",
-				Cadence:     "monthly",
-				AnchorDate:  today.AddDate(0, 0, 5).Format(time.DateOnly),
-				Status:      "active",
-			},
-			{
-				RecurringID: "rcf_demo_salary",
-				Kind:        "income",
-				Label:       "工资",
-				AmountMinor: 1850000,
-				Currency:    "CNY",
-				Cadence:     "monthly",
-				AnchorDate:  today.AddDate(0, 0, 11).Format(time.DateOnly),
-				Status:      "active",
-			},
-			{
-				RecurringID: "rcf_demo_groceries",
-				Kind:        "expense",
-				Label:       "日常通勤餐饮预留",
-				AmountMinor: 85000,
-				Currency:    "CNY",
-				Cadence:     "biweekly",
-				AnchorDate:  today.AddDate(0, 0, 2).Format(time.DateOnly),
-				Status:      "active",
-			},
-		},
-		Subscriptions: []planning.CashflowSubscription{
-			{
-				SubscriptionID:  "sub_demo_icloud",
-				MerchantName:    "iCloud+",
-				PriceMinor:      &price1,
-				Currency:        "CNY",
-				BillingPeriod:   "monthly",
-				NextRenewalAt:   today.AddDate(0, 0, 7).Format(time.DateOnly) + "T00:00:00+08:00",
-				LifecycleStatus: "active",
-			},
-			{
-				SubscriptionID:  "sub_demo_copilot",
-				MerchantName:    "效率工具年费分摊",
-				PriceMinor:      &price2,
-				Currency:        "CNY",
-				BillingPeriod:   "monthly",
-				NextRenewalAt:   today.AddDate(0, 0, 15).Format(time.DateOnly) + "T00:00:00+08:00",
-				LifecycleStatus: "active",
-			},
-		},
-	}
-}
-
 // ForecastCashflow computes Safe-to-Spend and the 30/90-day cashflow trajectory
-// cleanly for either the demo dataset or persisted real SQLite facts.
+// from persisted SQLite facts.
 func (s *Service) ForecastCashflow(horizonDays int) model.Envelope[planning.CashflowResult] {
 	asOf := s.now().In(model.Shanghai)
 	if horizonDays <= 0 {
@@ -95,9 +22,6 @@ func (s *Service) ForecastCashflow(horizonDays int) model.Envelope[planning.Cash
 		AsOf:        asOf.Format(time.RFC3339Nano),
 		HorizonDays: horizonDays,
 		Currency:    "CNY",
-	}
-	if s.rt.Dataset() == DatasetDemo {
-		return planning.Forecast(demoCashflowSource(asOf), q)
 	}
 
 	st, err := s.rt.Store()

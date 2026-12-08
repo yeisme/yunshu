@@ -218,7 +218,7 @@ describe("prefix syntax & new entity indexers (@account, #category, $fx, >comman
   test("filters commands via > prefix without breaking numeric >500", () => {
     const cmdGroups = searchGroupedItems(allItems, ">切换");
     expect(cmdGroups.every((g) => g.kind === "command")).toBe(true);
-    expect(cmdGroups[0]!.items.some((x) => x.id === "cmd:toggle-dataset")).toBe(true);
+    expect(cmdGroups[0]!.items.some((x) => x.id === "cmd:toggle-dataset")).toBe(false);
 
     const numPred = parseSearchPredicates(">500");
     expect(numPred.scopePrefix).toBe(undefined);

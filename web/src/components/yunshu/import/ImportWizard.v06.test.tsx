@@ -237,7 +237,6 @@ describe("ImportWizard v06 (.xlsx & Apple Card / Wise / Stripe multi-currency)",
       createElement(ImportStepFile, {
         busy: false,
         onSelectFile: () => {},
-        onUseSampleCsv: () => {},
       }),
     );
     expect(html.includes(".xlsx")).toBe(true);

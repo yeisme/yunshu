@@ -11,20 +11,8 @@ import (
 	"yunshu/internal/store"
 )
 
-func TestDesktopForecastCashflowDemoAndRealModes(t *testing.T) {
+func TestDesktopForecastCashflow(t *testing.T) {
 	fixed := time.Date(2026, 11, 29, 9, 0, 0, 0, model.Shanghai)
-
-	// Demo dataset returns deterministic 30d & 90d Safe-to-Spend projections.
-	demoRT := &fakeRuntime{dataset: DatasetDemo, clock: func() time.Time { return fixed }}
-	demoSvc := New(demoRT)
-	demo30 := demoSvc.ForecastCashflow(30)
-	if demo30.State != model.StateComplete || demo30.Data == nil || len(demo30.Data.Days) != 30 || demo30.Data.SafeToSpend.AmountMinor == nil {
-		t.Fatalf("unexpected demo 30d forecast: %+v", demo30)
-	}
-	demo90 := demoSvc.ForecastCashflow(90)
-	if demo90.State != model.StateComplete || demo90.Data == nil || len(demo90.Data.Days) != 90 {
-		t.Fatalf("unexpected demo 90d forecast: %+v", demo90)
-	}
 
 	// Real dataset without balance anchors -> empty / unavailable with nil SafeToSpend.
 	st, err := store.OpenStore(filepath.Join(t.TempDir(), "cashflow_real.db"))

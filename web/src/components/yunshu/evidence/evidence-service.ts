@@ -421,8 +421,8 @@ export function normalizeEntityMemoInput(
 export function formatEvidenceError(err: unknown, action = "操作"): string {
   const raw = err instanceof Error ? err.message : String(err ?? "");
   if (!raw) return `${action}失败，请重试`;
-  if (raw.includes("YUNSHU_PERMISSION_DENIED") || raw.includes("演示数据模式为只读")) {
-    return "当前为演示数据模式，切换至真实账本后将持久化写入本地数据库";
+  if (raw.includes("YUNSHU_PERMISSION_DENIED")) {
+    return "当前操作缺少写入权限。";
   }
   if (raw.includes("20 MiB")) {
     return "文件超过 20 MiB 上限，请压缩后再试";
@@ -442,204 +442,30 @@ export interface QueuedEvidenceFile {
   previewUrl: string | null;
 }
 
-// ---- Demo-mode in-memory preview store (isolated from real SQLite) ----
-
-// Crisp 240×180 miniature Taobao order receipt PNG for demo preview (replaces 4×4 blank pixel)
-const DEMO_SAMPLE_PNG_BASE64 =
-  "iVBORw0KGgoAAAANSUhEUgAAAPAAAAC0CAYAAACqnKHoAAAFAElEQVR42u3cv2oUXRzH4VyDVyAWlt6EnYVJ7T2INgGxsLax00LBTmwEe3sLKwsLOzGIRQKyRiUqaLKygrC77vzbf+f8znm+8Gk0vsq+eZjJ7szsfP70cSwpZjteBAlgSQBLAlgCWBLAkgCWBLAEsCSA/+vD+7dS9gHcAPZo97yUfTmB3kmN1zeESsBcFWBwVSLkKgDDK4iDAnbaLKfTwQH7Hy1HYYAlgCMBPh0dteabRwBnhrcLLcyqHXG2gJfFOxTx2cnXogII4KwBL/t1NeAtEfFof2+rARwEcKl4S0C8bbTrxlw94CGnxqucRsML7yYQA7wERqfRZeM9+3ESBjHAWwSsvAFP4M636OtOv4xWCmCAlQjwqni7EAMMsJYAvAjvIsQAAyyn0ABHBPzz1YukgbsewN7EqhBwarwQ938nOtW70D5GWtOFHOv+eoB9FuxCjgKuhYYXZpdSBgYsuZnB7YQSwG7oF8CFApYABlgCGGAJYAlggCWAAZYABlgqFvD45FgqPoAlgAGWAAZYAhhgAVwx4HO3L/vmEMDRAE/gzuebRAAHALwIbx/EV/auVVXEb/KrD29kHcCJANeGNyLi3PGuihjgDrxtiAEGGGCn0PA6hQY4FWDJm1jehZYA9jmwAAZYAhhgCWCAJYAlgGMBNqtgAJsBDLAZwACbAQywAQywGcAAmwEMsBnA3ft1eNCaGcAZAu6CC7IBnCngoXiHIL5w8ZKmMoDDAAYWYoA3DLgJ57en92YaihjU+IgjvCYA98DbhtgRGN6Urw3APfE2IXYaDW/K1wjgDQO2mHMEBtgg9jMwwGYAJ3kT6/6jJyEygH2MFBQvxAC7kMMR2AAu81JKM4DdzGAGsNsJDWA39JsBDLAZwAAbwACbAQywGcAAmwFsBnB9gA+Pf7dmBnCGgLvggmwAZwp4KN4hiD0qxwAOCtjzrgzgDQNuBPrs8WwDEXto3dgjdjxSJxHgebwtiB2B4fVQu5wAN+FtQOw0Gl6PlS0YsEHsCAyw+RkYYIDNu9DexOoN2MPrDOCgHyN5AqUBHPxCDngN4OCXUpoB7GYGM4DdTmgAu6HfDGCAzQAG2AAG2AxggM0ABtgMYDOAK/wc+PuoNTOAc7wSqwMuyAZwrtdCD8Q7BHGtD7fzpEqAwwOuHS/EAG/+fuAmoM8fzDYQMbjlIM75NQK4D94WxI7A8HqoXU6Am/A2IHYaDa/HyhYM2MYQOwIDbH4GBhhg8y60N7H6As71yZQefgewj5E6AEfFCzHALuRwBDaAy7iU0gxgNzOYAex2QgPYDf1mAANsBjDABjDAZgADbAYwwGYAd+zN65cz+T2/F+X3ADZzBAbYDGCAzQAG2AAG2AxggG3bO9o9HzqAVwR8687dpFmdcFeFDHAGeCEGGOAlAeeCF2J4l0HsCOwIDLEjsJ+B4QUYYO9Cm3ehAQbYfA4MsBnAAJsBDLAZwGYAAzy36zf3/7bo1xb9+qI/3/bf7vq1pr+r7c+3/Zv7/Nva/rur/F19/762rwUYYIABBhhggAEGGGCAAa4J8LYRAwxwKrwH7wAGGGBHX4ABBhjgtQL2ebCVjLdowC7oMD//BgcMscEbHLDTaSvttHmCtyrA04hhtohoU+NNDni6yQsw/8JIOfYP7HSp3GQDeBqyFKXUXrIDDLSALQiwJIAlgCUBLAlgSQBLAEsCWBLAEsCSsu8Ph8MMPjsHn3oAAAAASUVORK5CYII=";
-const DEMO_SAMPLE_PDF_BASE64 =
-  "JVBERi0xLjQKMSAwIG9iago8PAovVHlwZSAvQ2F0YWxvZwo+PgplbmRvY2oKdHJhaWxlcgo8PAovUm9vdCAxIDAgUgo+Pg==";
-
-interface DemoBlobEntry {
-  item: HybridAttachmentItem;
-  dataUrl: string;
-}
-
-const demoStore = {
-  seq: 10,
-  blobs: new Map<string, DemoBlobEntry>(),
-  memos: new Map<string, EntityMemo>(),
-  seeded: false,
-};
-
-function memoKey(entityType: string, entityID: string): string {
-  return `${entityType}:${entityID}`;
-}
-
-function simpleHexHash(input: string): string {
-  let h1 = 0x811c9dc5;
-  let h2 = 0x9e3779b9;
-  for (let i = 0; i < input.length; i++) {
-    const ch = input.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 0x01000193) >>> 0;
-    h2 = Math.imul(h2 ^ (ch + i), 0x85ebca6b) >>> 0;
-  }
-  const part = `${h1.toString(16).padStart(8, "0")}${h2.toString(16).padStart(8, "0")}`;
-  return part.repeat(4).slice(0, 64);
-}
-
-function ensureDemoSeeded(): void {
-  if (demoStore.seeded) return;
-  demoStore.seeded = true;
-
-  const sampleImgLink = "att_demo_001";
-  demoStore.blobs.set(sampleImgLink, {
-    item: {
-      link_id: sampleImgLink,
-      blob_id: "blb_demo_001",
-      entity_type: "entry",
-      entity_id: "led_demo_0460",
-      role: "receipt",
-      caption: "双十一订单截图",
-      sort_order: 0,
-      created_at: "2026-11-27T18:20:00+08:00",
-      storage_mode: "local",
-      sha256: "a4c9f82e1d3b5079c8412f6e9a01b2c3d4e5f60718293a4b5c6d7e8f90123456",
-      mime_type: "image/png",
-      ext: "png",
-      byte_size: 42180,
-      width: 1080,
-      height: 1920,
-      orig_filename: "taobao-order-receipt.png",
-      exif_stripped: true,
-      has_thumb: true,
-      audit_id: "aud_demo_att_1",
-    },
-    dataUrl: `data:image/png;base64,${DEMO_SAMPLE_PNG_BASE64}`,
-  });
-
-  const samplePdfLink = "att_demo_002";
-  demoStore.blobs.set(samplePdfLink, {
-    item: {
-      link_id: samplePdfLink,
-      blob_id: "blb_demo_002",
-      entity_type: "entry",
-      entity_id: "led_demo_0460",
-      role: "invoice",
-      caption: "增值税电子普通发票",
-      sort_order: 1,
-      created_at: "2026-11-27T18:22:00+08:00",
-      storage_mode: "local",
-      sha256: "f7b2e19c8d04a56b7c8d9e0f1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a01",
-      mime_type: "application/pdf",
-      ext: "pdf",
-      byte_size: 138420,
-      width: null,
-      height: null,
-      orig_filename: "electronic-invoice-20261127.pdf",
-      exif_stripped: false,
-      has_thumb: false,
-      audit_id: "aud_demo_att_2",
-    },
-    dataUrl: `data:application/pdf;base64,${DEMO_SAMPLE_PDF_BASE64}`,
-  });
-
-  demoStore.memos.set(memoKey("entry", "led_demo_0460"), {
-    memo_id: "mem_demo_001",
-    entity_type: "entry",
-    entity_id: "led_demo_0460",
-    tags: ["双十一", "家用电器", "可质保"],
-    order_no: "TB2026112700891",
-    warranty_until: "2027-11-27",
-    companion: "家人",
-    location: "上海",
-    external_url: "https://www.taobao.com",
-    vision_story: "",
-    memo_markdown: "含一年官方延保凭证，保留电子发票以备售后。",
-    updated_at: "2026-11-27T18:25:00+08:00",
-    audit_id: "aud_demo_mem_1",
-  });
-}
-
-export function resetDemoEvidenceStore(): void {
-  demoStore.seq = 10;
-  demoStore.blobs.clear();
-  demoStore.memos.clear();
-  demoStore.seeded = false;
-}
-
-export function isRealDataset(dataset?: string | null): boolean {
-  return dataset === "real";
-}
 
 export async function listEntityEvidence(
   entityType: string,
   entityID: string,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<AttachmentItem[]> {
   if (!entityType || !entityID) return [];
-  if (isRealDataset(dataset)) {
-    return Attachments.list(entityType, entityID);
-  }
-  ensureDemoSeeded();
-  const out: AttachmentItem[] = [];
-  for (const entry of demoStore.blobs.values()) {
-    if (
-      !entry.item.removed_at &&
-      entry.item.entity_type === entityType &&
-      entry.item.entity_id === entityID
-    ) {
-      out.push(entry.item);
-    }
-  }
-  return out.sort((a, b) => a.sort_order - b.sort_order || a.created_at.localeCompare(b.created_at));
+  return Attachments.list(entityType, entityID);
 }
 
 export async function attachEntityEvidence(
   req: AttachRequest,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<AttachmentItem> {
-  if (isRealDataset(dataset)) {
-    return Attachments.attach(req);
-  }
-  ensureDemoSeeded();
-  const id = ++demoStore.seq;
-  const rawBase64 = req.data_base64.includes(",")
-    ? req.data_base64.slice(req.data_base64.indexOf(",") + 1)
-    : req.data_base64;
-  const mime = normalizeMimeType(req.mime_type, req.orig_filename) || "image/png";
-  const ext = mime === "application/pdf" ? "pdf" : mime === "image/jpeg" ? "jpg" : mime === "image/webp" ? "webp" : "png";
-  const linkID = `att_demo_${id}`;
-  const approxBytes = Math.max(1, Math.floor((rawBase64.length * 3) / 4));
-  if (approxBytes > EVIDENCE_MAX_BYTES) {
-    throw new Error("文件超过 20 MiB 上限");
-  }
-  const item: AttachmentItem = {
-    link_id: linkID,
-    blob_id: `blb_demo_${id}`,
-    entity_type: req.entity_type,
-    entity_id: req.entity_id,
-    role: req.role || "other",
-    caption: (req.caption ?? "").trim(),
-    sort_order: req.sort_order ?? 0,
-    created_at: new Date().toISOString(),
-    storage_mode: "local",
-    sha256: simpleHexHash(`${req.orig_filename ?? linkID}:${rawBase64.slice(0, 64)}`),
-    mime_type: mime,
-    ext,
-    byte_size: approxBytes,
-    width: mime === "application/pdf" ? null : 1200,
-    height: mime === "application/pdf" ? null : 900,
-    orig_filename: req.orig_filename || `evidence-${id}.${ext}`,
-    exif_stripped: mime !== "application/pdf",
-    has_thumb: mime === "image/png" || mime === "image/jpeg",
-    audit_id: `aud_demo_att_${id}`,
-  };
-  const dataUrl = req.data_base64.startsWith("data:")
-    ? req.data_base64
-    : `data:${mime};base64,${rawBase64}`;
-  demoStore.blobs.set(linkID, { item, dataUrl });
-  return item;
+  return Attachments.attach(req);
 }
 
 /**
  * 附加远程 URL 凭证（支持 archive 抓取本地落盘 与 link 仅存外链引用两种模式）。
  * 优先走 `Attachments.attachRemoteURL`（#282），次选 `mygo-runtime` 直接调用 `Attachments.AttachRemoteURL`，
- * 演示模式写入隔离内存库。
  */
 export async function attachRemoteEntityEvidence(
   req: AttachRemoteURLRequest,
-  dataset?: string | null,
+  _dataset?: string | null,
   deps: RemoteEvidenceAdapterDeps = {},
 ): Promise<HybridAttachmentItem> {
   const checked = validateRemoteEvidenceURL(req.url);
@@ -663,55 +489,9 @@ export async function attachRemoteEntityEvidence(
     throw new Error("缺少实体标识，无法附加远程凭证");
   }
 
-  if (isRealDataset(dataset)) {
-    const api = deps.attachments ?? Attachments;
-    const item: StoreAttachmentItem = await api.attachRemoteURL(payload);
-    return item as HybridAttachmentItem;
-  }
-
-  ensureDemoSeeded();
-  const id = ++demoStore.seq;
-  const linkID = `att_demo_remote_${id}`;
-  const isLinkOnly = mode === "link";
-  const isPdfUrl = /\.pdf(?:$|\?)/i.test(checked.url);
-  const mime = isLinkOnly
-    ? isPdfUrl
-      ? "application/pdf"
-      : "image/png"
-    : isPdfUrl
-      ? "application/pdf"
-      : "image/png";
-  const ext = isPdfUrl ? "pdf" : "png";
-  const item: HybridAttachmentItem = {
-    link_id: linkID,
-    blob_id: isLinkOnly ? "" : `blb_demo_remote_${id}`,
-    entity_type: payload.entity_type,
-    entity_id: payload.entity_id,
-    role: payload.role,
-    caption: payload.caption ?? "",
-    sort_order: payload.sort_order ?? 0,
-    created_at: new Date().toISOString(),
-    source_url: checked.url,
-    storage_mode: isLinkOnly ? "remote_link" : "local",
-    remote_provider: provider,
-    sha256: isLinkOnly ? "" : simpleHexHash(`remote:${checked.url}:${id}`),
-    mime_type: mime,
-    ext,
-    byte_size: isLinkOnly ? 0 : 64512,
-    width: isLinkOnly || isPdfUrl ? null : 1200,
-    height: isLinkOnly || isPdfUrl ? null : 900,
-    orig_filename: payload.orig_filename || checked.filename,
-    exif_stripped: !isLinkOnly && !isPdfUrl,
-    has_thumb: !isLinkOnly && !isPdfUrl,
-    audit_id: `aud_demo_remote_${id}`,
-  };
-  const dataUrl = isLinkOnly
-    ? ""
-    : isPdfUrl
-      ? `data:application/pdf;base64,${DEMO_SAMPLE_PDF_BASE64}`
-      : `data:image/png;base64,${DEMO_SAMPLE_PNG_BASE64}`;
-  demoStore.blobs.set(linkID, { item, dataUrl });
-  return item;
+  const api = deps.attachments ?? Attachments;
+  const item: StoreAttachmentItem = await api.attachRemoteURL(payload);
+  return item as HybridAttachmentItem;
 }
 
 /**
@@ -719,7 +499,7 @@ export async function attachRemoteEntityEvidence(
  */
 export async function promoteRemoteEntityEvidence(
   linkID: string,
-  dataset?: string | null,
+  _dataset?: string | null,
   deps: RemoteEvidenceAdapterDeps = {},
 ): Promise<HybridAttachmentItem> {
   const cleanId = linkID.trim();
@@ -727,167 +507,51 @@ export async function promoteRemoteEntityEvidence(
     throw new Error("缺少凭证标识，无法转存本地档案");
   }
 
-  if (isRealDataset(dataset)) {
-    const api = deps.attachments ?? Attachments;
-    const item: StoreAttachmentItem = await api.promoteRemoteAttachment(cleanId);
-    return item as HybridAttachmentItem;
-  }
-
-  ensureDemoSeeded();
-  const existing = demoStore.blobs.get(cleanId);
-  if (!existing || existing.item.removed_at) {
-    throw new Error("YUNSHU_NOT_FOUND: 远程凭证不存在或已移除");
-  }
-  if (existing.item.storage_mode !== "remote_link") {
-    return existing.item;
-  }
-  const sourceUrl = existing.item.source_url ?? "";
-  const isPdf = existing.item.mime_type === "application/pdf" || /\.pdf(?:$|\?)/i.test(sourceUrl);
-  const promoted: HybridAttachmentItem = {
-    ...existing.item,
-    blob_id: `blb_demo_promoted_${++demoStore.seq}`,
-    storage_mode: "local",
-    sha256: simpleHexHash(`promoted:${cleanId}:${sourceUrl}`),
-    mime_type: isPdf ? "application/pdf" : "image/png",
-    ext: isPdf ? "pdf" : "png",
-    byte_size: isPdf ? 112640 : 64512,
-    width: isPdf ? null : 1200,
-    height: isPdf ? null : 900,
-    exif_stripped: !isPdf,
-    has_thumb: !isPdf,
-  };
-  const dataUrl = isPdf
-    ? `data:application/pdf;base64,${DEMO_SAMPLE_PDF_BASE64}`
-    : `data:image/png;base64,${DEMO_SAMPLE_PNG_BASE64}`;
-  demoStore.blobs.set(cleanId, { item: promoted, dataUrl });
-  return promoted;
+  const api = deps.attachments ?? Attachments;
+  const item: StoreAttachmentItem = await api.promoteRemoteAttachment(cleanId);
+  return item as HybridAttachmentItem;
 }
 
 export async function readEntityEvidenceDataURL(
   linkID: string,
   thumb: boolean,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<AttachmentDataURL> {
-  if (isRealDataset(dataset)) {
-    return Attachments.readDataURL(linkID, thumb);
-  }
-  ensureDemoSeeded();
-  const entry = demoStore.blobs.get(linkID);
-  if (entry && !entry.item.removed_at) {
-    return {
-      link_id: entry.item.link_id,
-      blob_id: entry.item.blob_id,
-      mime_type: entry.item.mime_type,
-      orig_filename: entry.item.orig_filename,
-      sha256: entry.item.sha256,
-      byte_size: entry.item.byte_size,
-      exif_stripped: entry.item.exif_stripped,
-      is_thumb: thumb && entry.item.has_thumb,
-      data_url: entry.dataUrl,
-    };
-  }
-  try {
-    return await Attachments.readDataURL(linkID, thumb);
-  } catch {
-    throw new Error("YUNSHU_NOT_FOUND: 未找到该演示附件");
-  }
+  return Attachments.readDataURL(linkID, thumb);
 }
 
 export async function removeEntityEvidence(
   linkID: string,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<AttachmentItem> {
-  if (isRealDataset(dataset)) {
-    return Attachments.remove(linkID);
-  }
-  ensureDemoSeeded();
-  const entry = demoStore.blobs.get(linkID);
-  if (!entry || entry.item.removed_at) {
-    throw new Error("YUNSHU_NOT_FOUND: 附件不存在或已移除");
-  }
-  const removed: AttachmentItem = {
-    ...entry.item,
-    removed_at: new Date().toISOString(),
-  };
-  demoStore.blobs.set(linkID, { ...entry, item: removed });
-  return removed;
+  return Attachments.remove(linkID);
 }
 
 export async function getEntityMemo(
   entityType: string,
   entityID: string,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<EntityMemo | null> {
   if (!entityType || !entityID) return null;
-  if (isRealDataset(dataset)) {
-    return Attachments.getMemo(entityType, entityID);
-  }
-  ensureDemoSeeded();
-  return demoStore.memos.get(memoKey(entityType, entityID)) ?? null;
+  return Attachments.getMemo(entityType, entityID);
 }
 
 export async function upsertEntityMemo(
   req: EntityMemoUpsertRequest,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<EntityMemo> {
   const checked = normalizeEntityMemoInput(req);
   if (!checked.ok) {
     throw new Error(checked.error);
   }
-  if (isRealDataset(dataset)) {
-    return Attachments.upsertMemo(checked.value);
-  }
-  ensureDemoSeeded();
-  const id = ++demoStore.seq;
-  const key = memoKey(checked.value.entity_type, checked.value.entity_id);
-  const existing = demoStore.memos.get(key);
-  const saved: EntityMemo = {
-    memo_id: existing?.memo_id ?? `mem_demo_${id}`,
-    entity_type: checked.value.entity_type,
-    entity_id: checked.value.entity_id,
-    tags: checked.value.tags ?? [],
-    order_no: checked.value.order_no ?? "",
-    warranty_until: checked.value.warranty_until ?? null,
-    companion: checked.value.companion ?? "",
-    location: checked.value.location ?? "",
-    external_url: checked.value.external_url ?? "",
-    vision_story: checked.value.vision_story ?? "",
-    memo_markdown: checked.value.memo_markdown ?? "",
-    updated_at: new Date().toISOString(),
-    audit_id: `aud_demo_mem_${id}`,
-  };
-  demoStore.memos.set(key, saved);
-  return saved;
+  return Attachments.upsertMemo(checked.value);
 }
 
 export async function searchEntityMemos(
   query: string,
-  dataset?: string | null,
+  _dataset?: string | null,
 ): Promise<EntityMemo[]> {
   const q = query.trim();
   if (!q) return [];
-  if (isRealDataset(dataset)) {
-    return Attachments.searchMemos(q);
-  }
-  ensureDemoSeeded();
-  const lower = q.toLowerCase();
-  const hits: EntityMemo[] = [];
-  for (const memo of demoStore.memos.values()) {
-    const haystack = [
-      ...memo.tags,
-      memo.order_no,
-      memo.warranty_until ?? "",
-      memo.companion,
-      memo.location,
-      memo.external_url,
-      memo.vision_story,
-      memo.memo_markdown,
-    ]
-      .join(" ")
-      .toLowerCase();
-    if (haystack.includes(lower)) {
-      hits.push(memo);
-    }
-  }
-  return hits;
+  return Attachments.searchMemos(q);
 }

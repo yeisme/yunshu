@@ -47,13 +47,13 @@ describe("EvidencePasteDropzone platform-aware paste shortcut hints", () => {
     const winDemoHtml = renderToStaticMarkup(
       <EvidencePasteDropzone entityType="entry" entityID="led_1" dataset="demo" platform="windows" />,
     );
-    expect(winDemoHtml.includes("支持 Ctrl+V 截图粘贴与远程链接")).toBe(true);
+    expect(winDemoHtml.includes("支持 Ctrl+V 粘贴截图或链接")).toBe(true);
     expect(winDemoHtml.includes("⌘")).toBe(false);
 
     const linuxHtml = renderToStaticMarkup(
       <EvidencePasteDropzone entityType="entry" entityID="led_1" dataset="demo" platform="linux" />,
     );
-    expect(linuxHtml.includes("支持 Ctrl+V 截图粘贴与远程链接")).toBe(true);
+    expect(linuxHtml.includes("支持 Ctrl+V 粘贴截图或链接")).toBe(true);
     expect(linuxHtml.includes("按 Ctrl+V 粘贴截图或 https:// 链接")).toBe(true);
     expect(linuxHtml.includes("⌘")).toBe(false);
   });
@@ -66,7 +66,7 @@ describe("EvidencePasteDropzone platform-aware paste shortcut hints", () => {
       const html = renderToStaticMarkup(
         <EvidencePasteDropzone entityType="entry" entityID="led_1" dataset="demo" />,
       );
-      expect(html.includes("支持 Ctrl+V 截图粘贴与远程链接")).toBe(true);
+      expect(html.includes("支持 Ctrl+V 粘贴截图或链接")).toBe(true);
       expect(html.includes("⌘")).toBe(false);
     } finally {
       g.document = prevDoc;

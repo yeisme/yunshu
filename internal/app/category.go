@@ -3,7 +3,9 @@ package app
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"reflect"
 	"regexp"
 	"strings"
 	"time"
@@ -24,32 +26,42 @@ const (
 
 var customCategoryIDPattern = regexp.MustCompile(`^cat_[a-z0-9_]{2,48}$`)
 
+// CategoryDetails retains the optional presentation fields edited with a category.
+type CategoryDetails struct {
+	IconKey            string `json:"icon_key,omitempty"`
+	GroupTag           string `json:"group_tag,omitempty"`
+	MonthlyBudgetMinor *int64 `json:"monthly_budget_minor,omitempty"`
+	Note               string `json:"note,omitempty"`
+}
+
 // CategorySnapshot is the authoritative persisted state of a category along with
 // its changelog-derived revision and non-voided / confirmed entry aggregates.
 type CategorySnapshot struct {
-	CategoryID          string `json:"category_id"`
-	Name                string `json:"name"`
-	Kind                string `json:"kind"`
-	IsSystem            bool   `json:"is_system"`
-	SortOrder           int    `json:"sort_order"`
-	Status              string `json:"status"`
-	Revision            int    `json:"revision"`
-	EntryCount          int    `json:"entry_count"`
-	ConfirmedEntryCount int    `json:"confirmed_entry_count"`
-	ConfirmedTotalMinor int64  `json:"confirmed_total_minor"`
+	Details             *CategoryDetails `json:"details,omitempty"`
+	CategoryID          string           `json:"category_id"`
+	Name                string           `json:"name"`
+	Kind                string           `json:"kind"`
+	IsSystem            bool             `json:"is_system"`
+	SortOrder           int              `json:"sort_order"`
+	Status              string           `json:"status"`
+	Revision            int              `json:"revision"`
+	EntryCount          int              `json:"entry_count"`
+	ConfirmedEntryCount int              `json:"confirmed_entry_count"`
+	ConfirmedTotalMinor int64            `json:"confirmed_total_minor"`
 }
 
 // CategoryWriteRequest carries shared idempotency, optimistic concurrency,
 // actor metadata, and payload fields for Create/Update/Archive/Restore/Merge.
 type CategoryWriteRequest struct {
-	IdempotencyKey   string   `json:"idempotency_key"`
-	ExpectedRevision int      `json:"expected_revision,omitempty"`
-	ActorType        string   `json:"actor_type,omitempty"`
-	ActorID          string   `json:"actor_id,omitempty"`
-	Entrypoint       string   `json:"entrypoint,omitempty"`
-	TraceID          string   `json:"trace_id,omitempty"`
-	Reason           string   `json:"reason,omitempty"`
-	EvidenceRefs     []string `json:"evidence_refs,omitempty"`
+	Details          *CategoryDetails `json:"details,omitempty"`
+	IdempotencyKey   string           `json:"idempotency_key"`
+	ExpectedRevision int              `json:"expected_revision,omitempty"`
+	ActorType        string           `json:"actor_type,omitempty"`
+	ActorID          string           `json:"actor_id,omitempty"`
+	Entrypoint       string           `json:"entrypoint,omitempty"`
+	TraceID          string           `json:"trace_id,omitempty"`
+	Reason           string           `json:"reason,omitempty"`
+	EvidenceRefs     []string         `json:"evidence_refs,omitempty"`
 
 	CategoryID       string `json:"category_id,omitempty"`
 	Name             string `json:"name,omitempty"`
@@ -150,9 +162,15 @@ const categoryEntryTotalsSQL = `
 	       SUM(CASE WHEN status = 'confirmed' THEN CASE WHEN direction = 'refund' THEN -amount_minor ELSE amount_minor END END) AS confirmed_total_minor
 	FROM ledger_entries`
 
+// The audited after-image already stores these fields transactionally. Older
+// categories have no details until edited in the desktop form.
+const categoryDetailsSQL = `COALESCE((SELECT json_extract(ch.payload_json,'$.after.details')
+ FROM changelog ch WHERE ch.entity_type='category' AND ch.entity_id=c.category_id
+ AND json_type(ch.payload_json,'$.after.details')='object' ORDER BY ch.seq DESC LIMIT 1),'null')`
+
 const categorySnapshotSQL = `
 	SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
-	       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0)
+	       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0), ` + categoryDetailsSQL + `
 	FROM category c
 	LEFT JOIN (` + categoryEntryTotalsSQL + `
 	WHERE category_id = ? GROUP BY category_id) t ON t.category_id = c.category_id
@@ -160,15 +178,19 @@ const categorySnapshotSQL = `
 
 func loadCategorySnapshot(ctx context.Context, tx *sql.Tx, categoryID string) (CategorySnapshot, error) {
 	var s CategorySnapshot
+	var details string
 	var isSystem int
 	err := tx.QueryRowContext(ctx, categorySnapshotSQL, categoryID, categoryID).Scan(
 		&s.CategoryID, &s.Name, &s.Kind, &isSystem, &s.SortOrder, &s.Status,
-		&s.EntryCount, &s.ConfirmedEntryCount, &s.ConfirmedTotalMinor,
+		&s.EntryCount, &s.ConfirmedEntryCount, &s.ConfirmedTotalMinor, &details,
 	)
 	if err != nil {
 		return CategorySnapshot{}, mapNotFoundErr(err, fmt.Sprintf("找不到分类 %s", categoryID), "category_id", categoryID)
 	}
 	if s.Revision, err = categoryRevisionInTx(ctx, tx, categoryID); err != nil {
+		return CategorySnapshot{}, err
+	}
+	if err := json.Unmarshal([]byte(details), &s.Details); err != nil {
 		return CategorySnapshot{}, err
 	}
 	s.IsSystem = isSystem != 0
@@ -212,7 +234,7 @@ func listCategoriesSQL(kind string, includeArchived bool) (string, []any) {
 	return `
 		SELECT c.category_id, c.name, c.kind, c.is_system, c.sort_order, c.status,
 		       COALESCE((SELECT MAX(ch.revision) FROM changelog ch WHERE ch.entity_type = 'category' AND ch.entity_id = c.category_id), 1),
-		       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0)
+		       COALESCE(t.entry_count, 0), COALESCE(t.confirmed_entry_count, 0), COALESCE(t.confirmed_total_minor, 0), ` + categoryDetailsSQL + `
 		FROM category c
 		LEFT JOIN (` + categoryEntryTotalsSQL + `
 		WHERE category_id IS NOT NULL GROUP BY category_id) t ON t.category_id = c.category_id` + whereClause + `
@@ -240,11 +262,15 @@ func (a *App) ListCategories(ctx context.Context, q ListCategoriesQuery) (ListCa
 		defer rows.Close()
 		for rows.Next() {
 			var s CategorySnapshot
+			var details string
 			var isSystem int
 			if err := rows.Scan(
 				&s.CategoryID, &s.Name, &s.Kind, &isSystem, &s.SortOrder, &s.Status,
-				&s.Revision, &s.EntryCount, &s.ConfirmedEntryCount, &s.ConfirmedTotalMinor,
+				&s.Revision, &s.EntryCount, &s.ConfirmedEntryCount, &s.ConfirmedTotalMinor, &details,
 			); err != nil {
+				return err
+			}
+			if err := json.Unmarshal([]byte(details), &s.Details); err != nil {
 				return err
 			}
 			s.IsSystem = isSystem != 0
@@ -289,19 +315,23 @@ func (a *App) CreateCategory(ctx context.Context, req CategoryWriteRequest) (Cat
 	}
 	reason := strings.TrimSpace(req.Reason)
 
+	if req.Details != nil && req.Details.MonthlyBudgetMinor != nil && *req.Details.MonthlyBudgetMinor < 0 {
+		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "月度参考上限不能为负数")
+	}
 	inputHash := HashSnapshot(struct {
-		Action       string   `json:"action"`
-		ActorType    string   `json:"actor_type"`
-		ActorID      string   `json:"actor_id"`
-		Entrypoint   string   `json:"entrypoint"`
-		CategoryID   string   `json:"category_id"`
-		Name         string   `json:"name"`
-		Kind         string   `json:"kind"`
-		SortOrder    *int     `json:"sort_order"`
-		Reason       string   `json:"reason"`
-		EvidenceRefs []string `json:"evidence_refs"`
+		Details      *CategoryDetails `json:"details,omitempty"`
+		Action       string           `json:"action"`
+		ActorType    string           `json:"actor_type"`
+		ActorID      string           `json:"actor_id"`
+		Entrypoint   string           `json:"entrypoint"`
+		CategoryID   string           `json:"category_id"`
+		Name         string           `json:"name"`
+		Kind         string           `json:"kind"`
+		SortOrder    *int             `json:"sort_order"`
+		Reason       string           `json:"reason"`
+		EvidenceRefs []string         `json:"evidence_refs"`
 	}{
-		Action: ActionCategoryCreate, ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		Details: req.Details, Action: ActionCategoryCreate, ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
 		CategoryID: customID, Name: name, Kind: kind, SortOrder: req.SortOrder, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
 
@@ -343,7 +373,7 @@ func (a *App) CreateCategory(ctx context.Context, req CategoryWriteRequest) (Cat
 				return CategoryWriteResult{}, err
 			}
 
-			snap := CategorySnapshot{CategoryID: catID, Name: name, Kind: kind, SortOrder: sortOrder, Status: "active", Revision: 1}
+			snap := CategorySnapshot{Details: req.Details, CategoryID: catID, Name: name, Kind: kind, SortOrder: sortOrder, Status: "active", Revision: 1}
 			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
 				Action: ActionCategoryCreate, Permission: "D", EntityType: "category", EntityID: catID,
 				Op: "create", Revision: 1, EvidenceRefs: req.EvidenceRefs, AfterHash: HashSnapshot(snap),
@@ -359,7 +389,7 @@ func (a *App) CreateCategory(ctx context.Context, req CategoryWriteRequest) (Cat
 		})
 }
 
-// UpdateCategory updates mutable category fields (name and/or sort_order) with
+// UpdateCategory updates mutable category fields with
 // optimistic concurrency control (expected_revision), hash-chained audit logging,
 // changelog recording, and idempotency in one SQLite transaction.
 func (a *App) UpdateCategory(ctx context.Context, categoryID string, req CategoryWriteRequest) (CategoryWriteResult, error) {
@@ -384,25 +414,29 @@ func (a *App) UpdateCategory(ctx context.Context, categoryID string, req Categor
 	if req.SortOrder != nil && *req.SortOrder < 0 {
 		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "sort_order 不能为负数").WithDetail("field", "sort_order")
 	}
-	if req.Name == "" && req.SortOrder == nil && kind == "" {
-		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "至少提供一个待修改字段（name 或 sort_order）").WithDetail("field", "name")
+	if req.Name == "" && req.SortOrder == nil && kind == "" && req.Details == nil {
+		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "至少提供一个待修改字段（name、sort_order 或 details）").WithDetail("field", "name")
 	}
 	reason := strings.TrimSpace(req.Reason)
 
+	if req.Details != nil && req.Details.MonthlyBudgetMinor != nil && *req.Details.MonthlyBudgetMinor < 0 {
+		return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "月度参考上限不能为负数")
+	}
 	inputHash := HashSnapshot(struct {
-		Action           string   `json:"action"`
-		CategoryID       string   `json:"category_id"`
-		ExpectedRevision int      `json:"expected_revision"`
-		ActorType        string   `json:"actor_type"`
-		ActorID          string   `json:"actor_id"`
-		Entrypoint       string   `json:"entrypoint"`
-		Name             string   `json:"name"`
-		Kind             string   `json:"kind"`
-		SortOrder        *int     `json:"sort_order"`
-		Reason           string   `json:"reason"`
-		EvidenceRefs     []string `json:"evidence_refs"`
+		Details          *CategoryDetails `json:"details,omitempty"`
+		Action           string           `json:"action"`
+		CategoryID       string           `json:"category_id"`
+		ExpectedRevision int              `json:"expected_revision"`
+		ActorType        string           `json:"actor_type"`
+		ActorID          string           `json:"actor_id"`
+		Entrypoint       string           `json:"entrypoint"`
+		Name             string           `json:"name"`
+		Kind             string           `json:"kind"`
+		SortOrder        *int             `json:"sort_order"`
+		Reason           string           `json:"reason"`
+		EvidenceRefs     []string         `json:"evidence_refs"`
 	}{
-		Action: ActionCategoryUpdate, CategoryID: catID, ExpectedRevision: req.ExpectedRevision,
+		Details: req.Details, Action: ActionCategoryUpdate, CategoryID: catID, ExpectedRevision: req.ExpectedRevision,
 		ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
 		Name: trimmedName, Kind: kind, SortOrder: req.SortOrder, Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
@@ -427,7 +461,7 @@ func (a *App) UpdateCategory(ctx context.Context, categoryID string, req Categor
 			if req.SortOrder != nil {
 				nextSort = *req.SortOrder
 			}
-			if nextName == before.Name && nextSort == before.SortOrder {
+			if nextName == before.Name && nextSort == before.SortOrder && (req.Details == nil || reflect.DeepEqual(before.Details, req.Details)) {
 				return CategoryWriteResult{}, NewError(CodeInvalidArgument, false, "未修改任何分类属性").WithDetail("category_id", catID)
 			}
 			if strings.ToLower(nextName) != strings.ToLower(before.Name) || nextName != before.Name {
@@ -444,6 +478,9 @@ func (a *App) UpdateCategory(ctx context.Context, categoryID string, req Categor
 				return CategoryWriteResult{}, err
 			}
 			after := before
+			if req.Details != nil {
+				after.Details = req.Details
+			}
 			after.Name, after.SortOrder, after.Revision = nextName, nextSort, before.Revision+1
 			c, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
 				Action: ActionCategoryUpdate, Permission: "D", EntityType: "category", EntityID: catID,

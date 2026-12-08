@@ -3,13 +3,11 @@ import { renderToStaticMarkup } from "react-dom/server";
 import type { Goal } from "@/mygo";
 import { resolveAnchorScrollBehavior } from "@/lib/page-anchors";
 import { ThemeProvider } from "@/lib/theme";
+import { useTimelineTasks } from "@/lib/timeline-tasks";
+import { listLocalTasks, clearLocalTaskStore, createLocalTask, updateLocalTask } from "@/lib/timeline-tasks.test-support";
 import {
-  clearLocalTaskStore,
-  createLocalTask,
-  updateLocalTask,
-} from "@/lib/timeline-tasks";
-import {
-  PlanningTimelineView,
+  PlanningTimelineContent,
+  type PlanningTimelineViewProps,
   TIMELINE_LAYOUT_STORAGE_KEY,
 } from "./PlanningTimelineView";
 import {
@@ -69,6 +67,11 @@ function makeGoal(overrides: Partial<Goal> = {}): Goal {
     post_purchase_health: null,
     status: overrides.status ?? "active",
   };
+}
+
+function PlanningTimelineView(props: PlanningTimelineViewProps) {
+  const ctrl = useTimelineTasks(props.dataset ?? "real", props.asOfYmd);
+  return <PlanningTimelineContent {...props} tasksCtrl={{ ...ctrl, loading:false, tasks:listLocalTasks(props.dataset ?? "real") }} />;
 }
 
 describe("PlanningTimelineView", () => {

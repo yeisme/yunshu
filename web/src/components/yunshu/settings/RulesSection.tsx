@@ -15,15 +15,13 @@ import {
 } from "lucide-react";
 import { Rules, type CategoryShare, type ClassificationRuleSnapshot, type EntryRow } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/go-rpc";
+
 import { CATEGORY_KIND_LABEL, useCategories } from "@/lib/categories";
 import { deriveRules } from "@/lib/derive/settings";
 import { money, mmdd } from "@/lib/format";
 import {
   buildRuleIdempotencyKey,
-  DEMO_READONLY_RULE_HINT,
   findMatchingPersistedRule,
-  isReadOnlyDemoRulesMode,
 } from "@/lib/rules";
 import { parseDomainApiError } from "@/components/yunshu/shared/form-utils";
 import { Badge } from "@/components/ui/badge";
@@ -62,17 +60,13 @@ export function RulesSection({
   const [decided, setDecided] = useState<Record<string, "adopted" | "ignored">>({});
   const [showAll, setShowAll] = useState(false);
 
-  const readOnlyDemo = isReadOnlyDemoRulesMode(info?.dataset, isPreview());
   const shown = showAll ? rules : rules.slice(0, 6);
   const countOf = new Map(categories.map((c) => [c.category_id, c.entry_count]));
   const uncategorized = countOf.get("uncategorized") ?? 0;
 
   const handleSaveSuggestionAsRule = async (merchant: string, categoryId: string, categoryName: string) => {
     if (savingMerchant) return;
-    if (readOnlyDemo) {
-      setSuggestionFeedback({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      return;
-    }
+
     setSavingMerchant(merchant);
     setSuggestionFeedback(null);
     try {
@@ -236,7 +230,7 @@ export function RulesSection({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={busy || readOnlyDemo}
+                        disabled={busy}
                         onClick={() => void handleSaveSuggestionAsRule(s.merchant, s.category_id, s.category_name)}
                       >
                         <BookmarkPlus className="size-3.5" aria-hidden="true" />
@@ -258,7 +252,7 @@ export function RulesSection({
                         type="button"
                         size="sm"
                         variant="outline"
-                        disabled={busy || readOnlyDemo}
+                        disabled={busy}
                         data-testid={`settings-save-suggestion-${s.merchant}`}
                         onClick={() => void handleSaveSuggestionAsRule(s.merchant, s.category_id, s.category_name)}
                       >

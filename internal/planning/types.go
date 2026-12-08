@@ -298,18 +298,14 @@ type BalanceSheetScreen struct {
 	WealthBridge     *WealthBridge          `json:"wealth_bridge,omitempty"`
 }
 
-// planFixture mirrors mock/plan.json.
-type planFixture struct {
-	AsOf            string           `json:"as_of"`
-	AssumptionSetID string           `json:"assumption_set_id"`
-	DataNote        string           `json:"data_note"`
-	Profile         Profile          `json:"profile"`
-	Thresholds      Thresholds       `json:"thresholds"`
-	Goals           []Goal           `json:"goals"`
-	Achieved        []AchievedGoal   `json:"achieved"`
-	Assets          []AssetValuation `json:"assets"`
-	Liabilities     []Liability      `json:"liabilities"`
-	NetWorthSeries  []NetWorthPoint  `json:"net_worth_series"`
-	NetWorthChange  NetWorthChange   `json:"net_worth_change"`
-	Health          []HealthPoint    `json:"health"`
+// planSnapshot holds the facts used by planning calculations.
+type planSnapshot struct {
+	AsOf            string  `json:"as_of"`
+	AssumptionSetID string  `json:"assumption_set_id"`
+	DataNote        string  `json:"data_note"`
+	Profile         Profile `json:"profile"`
+
+	Goals    []Goal           `json:"goals"`
+	Achieved []AchievedGoal   `json:"achieved"`
+	Assets   []AssetValuation `json:"assets"`
 }

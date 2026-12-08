@@ -14,15 +14,9 @@ import (
 // The only shell-specific piece is shellStore in main.go.
 
 // shellRuntime adapts this executable's binding state to desktop.Runtime:
-// the dataset selector and clock guarded by mu, the SQLite store from
+// the clock guarded by mu, the SQLite store from
 // shellStore, and Workspace.Info.
 type shellRuntime struct{}
-
-func (shellRuntime) Dataset() string {
-	mu.RLock()
-	defer mu.RUnlock()
-	return current
-}
 
 func (shellRuntime) Clock() func() time.Time {
 	mu.RLock()
@@ -72,6 +66,31 @@ type Categories struct{}
 func (Categories) MonthlySummaryFast(month string) (app.CategoryMonthlyFastSummary, error) {
 	logCall("Categories.MonthlySummaryFast")
 	return shared.CategoriesMonthlySummaryFast(month)
+}
+
+// Category bindings expose the persisted catalogue and audited mutations.
+type Category struct{}
+
+func (Category) List(q app.ListCategoriesQuery) (app.ListCategoriesPayload, error) {
+	return desktop.Query(shared, (*app.App).ListCategories, q)
+}
+func (Category) Create(req app.CategoryWriteRequest) (app.CategoryWriteResult, error) {
+	return desktop.Command(shared, (*app.App).CreateCategory, req)
+}
+func (Category) Update(id string, req app.CategoryWriteRequest) (app.CategoryWriteResult, error) {
+	return desktop.CommandOn(shared, (*app.App).UpdateCategory, id, req)
+}
+func (Category) Archive(id string, req app.CategoryWriteRequest) (app.CategoryWriteResult, error) {
+	return desktop.CommandOn(shared, (*app.App).ArchiveCategory, id, req)
+}
+func (Category) Restore(id string, req app.CategoryWriteRequest) (app.CategoryWriteResult, error) {
+	return desktop.CommandOn(shared, (*app.App).RestoreCategory, id, req)
+}
+func (Category) Merge(id string, req app.CategoryWriteRequest) (app.CategoryWriteResult, error) {
+	return desktop.CommandOn(shared, (*app.App).MergeCategory, id, req)
+}
+func (Category) Reorder(req app.CategoryReorderRequest) ([]app.CategoryWriteResult, error) {
+	return desktop.Command(shared, (*app.App).ReorderCategories, req)
 }
 
 // ---- Ledger entry writes (v61 / v66) ----

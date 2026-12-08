@@ -38,7 +38,7 @@ import {
 import { invalidateQueryCache, useWorkspace } from "@/lib/go";
 import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { addDays, money, mmdd } from "@/lib/format";
-import { buildRuleIdempotencyKey, DEMO_READONLY_RULE_HINT, isReadOnlyDemoRulesMode } from "@/lib/rules";
+import { buildRuleIdempotencyKey } from "@/lib/rules";
 import { useIsMobile } from "@/lib/use-mobile";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { deriveAccountAnalytics } from "@/lib/derive/account-analytics";
@@ -757,10 +757,7 @@ function LedgerView({ initialAccountId, onConsumeInitialAccount }: LedgerPagePro
 
   const saveMerchantPermanentRule = async () => {
     if (!merchantRuleOffer || ruleBusy != null) return;
-    if (isReadOnlyDemoRulesMode(info?.dataset, false)) {
-      announceResult({ tone: "error", text: DEMO_READONLY_RULE_HINT });
-      return;
-    }
+
     const offer = merchantRuleOffer;
     setRuleBusy("persist");
     try {

@@ -21,9 +21,9 @@ import (
 //	Ledger       口径服务：本月支出、同期对比、日/周/月汇总、分类构成、待确认、流水（spec/aggregation.md）
 //	Planner      目标倒推：目标列表与可行性、滑块试算 Simulate（design/plan-v10-goals.md §4–§5）
 //	BalanceSheet 资产负债：估值、负债、净值曲线、四个健康指标（plan-v10 §6）
-//	Workspace    持久化真实账本 / 演示数据
+//	Workspace    本地 SQLite 账本
 //	Importer     CSV 预览与一次决定式提交
-const desktopAppVersion = "2.3.0"
+const desktopAppVersion = "1.0.0"
 
 func main() {
 	mygo.App.SetName(store.AppName)
@@ -38,25 +38,8 @@ func main() {
 		}
 		defer store.Close()
 		setAppStore(store)
-		// YUNSHU_DATASET always wins; otherwise reopen the dataset the user
-		// last chose (preferences.json beside the store), defaulting to demo.
-		initial, err := desktop.ResolveInitialDataset(strings.ToLower(os.Getenv("YUNSHU_DATASET")), store.Path())
-		if err != nil {
+		if _, err := desktop.ResolveInitialDataset(os.Getenv("YUNSHU_DATASET"), store.Path()); err != nil {
 			log.Fatal(err)
-		}
-		mu.Lock()
-		current = initial
-		mu.Unlock()
-		for _, arg := range os.Args[1:] {
-			if arg == "--seed-demo" {
-				if n, err := store.CountEntries(); err != nil {
-					log.Fatal(err)
-				} else if n == 0 {
-					if err := store.Seed(buildReal()); err != nil {
-						log.Fatal(err)
-					}
-				}
-			}
 		}
 	}
 	if len(os.Args) > 1 && runLedgerCommand(os.Args[1:]) {
@@ -70,6 +53,7 @@ func main() {
 	}
 	mygo.Bind(Ledger{})
 	mygo.Bind(Categories{})
+	mygo.Bind(Category{})
 	mygo.Bind(Subscriptions{})
 	mygo.Bind(Goals{})
 	mygo.Bind(Accounts{})
@@ -128,7 +112,7 @@ func main() {
 			opts.URL = "/#/" + initialRoute
 		}
 		win := mygo.NewWindow(opts)
-		if runtime.GOOS == "windows" && !mygo.App.IsPackaged() {
+		if (runtime.GOOS == "windows" || runtime.GOOS == "linux") && !mygo.App.IsPackaged() {
 			_ = win.SetIcon(trayIconColorPNG)
 		}
 		return win

@@ -7,10 +7,10 @@ import { cn } from "@/lib/utils";
 import {
   formatEvidenceError,
   getEntityMemo,
-  isRealDataset,
+
   normalizeEntityMemoInput,
   normalizeMemoTags,
-  upsertEntityMemo,
+  upsertEntityMemo
 } from "./evidence-service";
 
 export interface EntityMemoDraft {
@@ -359,7 +359,7 @@ export function EntityMemoEditor({
       const next = memoToDraft(saved);
       setDraft(next);
       setBaseline(next);
-      setSaveMessage(isRealDataset(dataset) ? "结构化备注已保存" : "已保存至演示内存预览");
+      setSaveMessage("结构化备注已保存");
       onSaved?.(saved);
     } catch (err) {
       setErrorMessage(formatEvidenceError(err, "保存备注"));
@@ -376,7 +376,7 @@ export function EntityMemoEditor({
       <div className="flex items-center justify-between gap-2">
         <span className="text-xs font-semibold text-foreground">结构化标签与备注</span>
         <span className="text-[11px] text-muted-foreground">
-          {loading ? "加载中…" : isRealDataset(dataset) ? "可全局检索" : "演示内存预览"}
+          {loading ? "加载中…" : "可全局检索"}
         </span>
       </div>
 

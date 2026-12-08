@@ -536,24 +536,18 @@ export function isRealBalanceDataset(dataset?: string | null): boolean {
 
 export function canMutateBalanceDataset(
   dataset: string | null | undefined,
-  previewRuntime: boolean,
+  _previewRuntime: boolean,
 ): boolean {
-  return isRealBalanceDataset(dataset) || previewRuntime;
+  return isRealBalanceDataset(dataset);
 }
 
 export function getBalanceWriteNotice(
   dataset: string | null | undefined,
-  previewRuntime: boolean,
+  _previewRuntime: boolean,
 ): { readOnly: boolean; message: string } | null {
   if (isRealBalanceDataset(dataset)) return null;
-  if (previewRuntime) {
-    return {
-      readOnly: false,
-      message: "当前为浏览器演示预览：变更仅写入本地预览内存，真实桌面版会在「真实账本」中持久化至 SQLite 并记入审计链。",
-    };
-  }
   return {
     readOnly: true,
-    message: "当前为演示数据模式（只读），不可写入；请先切换到「真实账本」后再录入或修改资产负债。",
+    message: "本地账本尚未就绪。",
   };
 }

@@ -130,15 +130,10 @@ func TestNewRejectsNilRuntime(t *testing.T) {
 	New(nil)
 }
 
-func TestWriteAppGuardsDemoAndStoreAvailability(t *testing.T) {
+func TestWriteAppGuardsStoreAvailability(t *testing.T) {
 	svc, rt, _ := newTestService(t, nil)
 
-	rt.setDataset(DatasetDemo)
 	_, err := svc.WriteApp()
-	requireAppError(t, err, app.CodePermissionDenied, false, "演示数据模式为只读，请切换到真实数据后再执行写操作")
-
-	rt.setDataset(DatasetReal)
-	_, err = svc.WriteApp()
 	requireAppError(t, err, app.CodeStorageUnavailable, true, storeNotReadyMessage)
 
 	rt.setStore(nil, errors.New("open failed"))
@@ -153,7 +148,7 @@ func TestWriteAppGuardsDemoAndStoreAvailability(t *testing.T) {
 	}
 }
 
-func TestReadAppReportsStoreErrorsAndWorksInDemo(t *testing.T) {
+func TestReadAppReportsStoreErrors(t *testing.T) {
 	svc, rt, _ := newTestService(t, nil)
 
 	_, err := svc.ReadApp()
@@ -164,9 +159,7 @@ func TestReadAppReportsStoreErrorsAndWorksInDemo(t *testing.T) {
 	_, err = svc.ReadApp()
 	requireAppError(t, err, app.CodeStorageUnavailable, true, "SQLite store is not ready")
 
-	// Reads stay available in the demo dataset; only writes are isolated.
 	rt.setStore(openTestStore(t), nil)
-	rt.setDataset(DatasetDemo)
 	if _, err := Query(svc, (*app.App).ListAccounts, app.ListAccountsQuery{}); err != nil {
 		t.Fatalf("demo Query: %v", err)
 	}
@@ -202,26 +195,13 @@ func TestCommandsAndQueriesUseInjectedClock(t *testing.T) {
 		t.Fatalf("GetAccount = %+v, %v", snap, err)
 	}
 
-	// The demo dataset rejects writes after reads succeeded, without touching the store.
-	before, err := Query(svc, (*app.App).ListAccounts, app.ListAccountsQuery{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	rt.setDataset(DatasetDemo)
-	if res, err := Command(svc, (*app.App).CreateAccount, app.AccountWriteRequest{IdempotencyKey: "acct-demo", Name: "Demo", AccountType: "bank"}); res.AccountID != "" || app.ErrorCode(err) != app.CodePermissionDenied {
-		t.Fatalf("demo CreateAccount = %+v, %v", res, err)
-	}
-	after, err := Query(svc, (*app.App).ListAccounts, app.ListAccountsQuery{})
-	if err != nil || after.Total != before.Total {
-		t.Fatalf("accounts after rejected demo write = %d, want %d (%v)", after.Total, before.Total, err)
-	}
 }
 
 // TestServiceConcurrentBindings runs the shared bindings from many goroutines
 // while the dataset flips, as mygo does with concurrent page calls. Run with
 // -race to check the sync cache, client-log limiter and runtime access.
 func TestServiceConcurrentBindings(t *testing.T) {
-	svc, rt, _ := newTestService(t, openTestStore(t))
+	svc, _, _ := newTestService(t, openTestStore(t))
 
 	const workers = 8
 	var wg sync.WaitGroup
@@ -232,7 +212,7 @@ func TestServiceConcurrentBindings(t *testing.T) {
 			defer wg.Done()
 			for i := range 5 {
 				_, err := Command(svc, (*app.App).RecordEntry, app.WriteRequest{IdempotencyKey: fmt.Sprintf("race-%d-%d", w, i), AmountMinor: 100, Currency: "CNY"})
-				if err != nil && app.ErrorCode(err) != app.CodePermissionDenied {
+				if err != nil {
 					errs <- fmt.Errorf("RecordEntry: %w", err)
 				}
 				if _, err := Query(svc, (*app.App).ListAccounts, app.ListAccountsQuery{}); err != nil {
@@ -243,18 +223,6 @@ func TestServiceConcurrentBindings(t *testing.T) {
 			}
 		}()
 	}
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		for i := range 20 {
-			if i%2 == 0 {
-				rt.setDataset(DatasetDemo)
-			} else {
-				rt.setDataset(DatasetReal)
-			}
-		}
-		rt.setDataset(DatasetReal)
-	}()
 	wg.Wait()
 	close(errs)
 	for err := range errs {

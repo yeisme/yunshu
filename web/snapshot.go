@@ -13,44 +13,36 @@ import (
 // Run: go run . snapshot <file>
 func writeSnapshot(path string) error {
 	out := map[string]any{"_comment": "由 Go 服务真实产出，非手写；go run . snapshot 生成"}
-	for _, key := range []string{"real", "demo"} {
-		if _, err := (Workspace{}).SetDataset(key); err != nil {
-			return err
-		}
-		info, err := (Workspace{}).Info()
-		if err != nil {
-			return err
-		}
-		entries, err := (Ledger{}).Entries("", "", "all", 0)
-		if err != nil {
-			return err
-		}
-		method := map[string]any{"Workspace.Info": info, "Ledger.Entries": entries}
-		calls := []struct {
-			name  string
-			value func() (any, error)
-		}{
-			{"Ledger.Today", func() (any, error) { return (Ledger{}).Today() }},
-			{"Ledger.MonthSpend", func() (any, error) { return (Ledger{}).MonthSpend() }},
-			{"Ledger.Compare", func() (any, error) { return (Ledger{}).Compare() }},
-			{"Ledger.DailyExpense", func() (any, error) { return (Ledger{}).DailyExpense() }},
-			{"Ledger.CategoryBreakdown", func() (any, error) { return (Ledger{}).CategoryBreakdown() }},
-			{"Ledger.MonthlyTrend", func() (any, error) { return (Ledger{}).MonthlyTrend() }},
-			{"Ledger.PendingQueue", func() (any, error) { return (Ledger{}).PendingQueue() }},
-			{"Ledger.WeeklyExpense", func() (any, error) { return (Ledger{}).WeeklyExpense() }},
-		}
-		for _, call := range calls {
-			v, err := call.value()
-			if err != nil {
-				return err
-			}
-			method[call.name] = v
-		}
-		out[key] = method
-	}
-	if _, err := (Workspace{}).SetDataset("demo"); err != nil {
+	info, err := (Workspace{}).Info()
+	if err != nil {
 		return err
 	}
+	entries, err := (Ledger{}).Entries("", "", "all", 0)
+	if err != nil {
+		return err
+	}
+	method := map[string]any{"Workspace.Info": info, "Ledger.Entries": entries}
+	calls := []struct {
+		name  string
+		value func() (any, error)
+	}{
+		{"Ledger.Today", func() (any, error) { return (Ledger{}).Today() }},
+		{"Ledger.MonthSpend", func() (any, error) { return (Ledger{}).MonthSpend() }},
+		{"Ledger.Compare", func() (any, error) { return (Ledger{}).Compare() }},
+		{"Ledger.DailyExpense", func() (any, error) { return (Ledger{}).DailyExpense() }},
+		{"Ledger.CategoryBreakdown", func() (any, error) { return (Ledger{}).CategoryBreakdown() }},
+		{"Ledger.MonthlyTrend", func() (any, error) { return (Ledger{}).MonthlyTrend() }},
+		{"Ledger.PendingQueue", func() (any, error) { return (Ledger{}).PendingQueue() }},
+		{"Ledger.WeeklyExpense", func() (any, error) { return (Ledger{}).WeeklyExpense() }},
+	}
+	for _, call := range calls {
+		v, err := call.value()
+		if err != nil {
+			return err
+		}
+		method[call.name] = v
+	}
+	out["real"] = method
 	goals, err := Planner{}.Goals()
 	if err != nil {
 		return err
@@ -72,9 +64,6 @@ func writeSnapshot(path string) error {
 		}
 	}
 	out["Planner.Goals"], out["BalanceSheet.Snapshot"], out["Planner.Simulate"] = goals, sheet, sims
-	if _, err := (Workspace{}).SetDataset("real"); err != nil {
-		return err
-	}
 	b, err := json.MarshalIndent(out, "", "  ")
 	if err != nil {
 		return err

@@ -87,9 +87,6 @@ type StoreArchiveRestoreResult struct {
 
 // AttachAttachment sanitizes, stores, and links an attachment in the real dataset.
 func (s *Service) AttachAttachment(req app.AttachRequest) (app.AttachmentItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.AttachmentItem{}, errDemoReadOnly("上传附件")
-	}
 	if strings.TrimSpace(req.Entrypoint) == "" {
 		req.Entrypoint = "desktop"
 	}
@@ -104,9 +101,6 @@ func (s *Service) AttachAttachment(req app.AttachRequest) (app.AttachmentItem, e
 
 // ListAttachments returns active attachments for (entityType, entityID).
 func (s *Service) ListAttachments(entityType, entityID string) ([]app.AttachmentItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []app.AttachmentItem{}, nil
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return nil, err
@@ -115,11 +109,8 @@ func (s *Service) ListAttachments(entityType, entityID string) ([]app.Attachment
 }
 
 // ListEntityAttachmentSummaries returns grouped active attachment summaries keyed by entity_id
-// for entityType, or an empty map in demo mode.
+// for entityType.
 func (s *Service) ListEntityAttachmentSummaries(entityType string) (map[string]store.EntityAttachmentSummary, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return map[string]store.EntityAttachmentSummary{}, nil
-	}
 	st, err := s.rt.Store()
 	if err != nil {
 		return nil, app.NewError(model.CodeStorageUnavailable, true, err.Error())
@@ -142,9 +133,6 @@ func (s *Service) ListEntityAttachmentSummaries(entityType string) (map[string]s
 
 // ReadAttachmentDataURL returns a data URL for an active attachment link (or its thumbnail).
 func (s *Service) ReadAttachmentDataURL(linkID string, thumb bool) (app.AttachmentDataURL, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.AttachmentDataURL{}, app.NewError(app.CodeNotFound, false, "演示数据模式不包含本地附件文件")
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return app.AttachmentDataURL{}, err
@@ -154,9 +142,6 @@ func (s *Service) ReadAttachmentDataURL(linkID string, thumb bool) (app.Attachme
 
 // RemoveAttachment soft-removes an active attachment link in the real dataset.
 func (s *Service) RemoveAttachment(linkID string) (app.AttachmentItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.AttachmentItem{}, errDemoReadOnly("移除附件")
-	}
 	a, err := s.WriteApp()
 	if err != nil {
 		return app.AttachmentItem{}, err
@@ -189,9 +174,6 @@ func (s *Service) optionalRemoteProxyConfig() *netproxy.ProxyConfig {
 // AttachRemoteURL attaches remote URL evidence in either "archive" (SSRF-safe download
 // into local content-addressed vault) or "link" (lightweight remote reference) mode.
 func (s *Service) AttachRemoteURL(req AttachRemoteURLRequest) (store.AttachmentItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return store.AttachmentItem{}, errDemoReadOnly("附加远程凭证")
-	}
 	st, err := s.rt.Store()
 	if err != nil {
 		return store.AttachmentItem{}, app.NewError(model.CodeStorageUnavailable, true, err.Error())
@@ -224,9 +206,6 @@ func (s *Service) AttachRemoteURL(req AttachRemoteURLRequest) (store.AttachmentI
 
 // PromoteRemoteAttachment downloads and archives an existing remote_link attachment into the local vault.
 func (s *Service) PromoteRemoteAttachment(linkID string) (store.AttachmentItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return store.AttachmentItem{}, errDemoReadOnly("转存远程凭证")
-	}
 	st, err := s.rt.Store()
 	if err != nil {
 		return store.AttachmentItem{}, app.NewError(model.CodeStorageUnavailable, true, err.Error())
@@ -247,9 +226,6 @@ func (s *Service) PromoteRemoteAttachment(linkID string) (store.AttachmentItem, 
 
 // GetEntityMemo fetches the structured memo for (entityType, entityID), or nil if absent.
 func (s *Service) GetEntityMemo(entityType, entityID string) (*app.EntityMemo, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return nil, nil
-	}
 	a, err := s.ReadApp()
 	if err != nil {
 		return nil, err
@@ -259,9 +235,6 @@ func (s *Service) GetEntityMemo(entityType, entityID string) (*app.EntityMemo, e
 
 // UpsertEntityMemo creates or updates structured metadata and markdown notes in the real dataset.
 func (s *Service) UpsertEntityMemo(req app.EntityMemoUpsertRequest) (app.EntityMemo, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return app.EntityMemo{}, errDemoReadOnly("保存备注")
-	}
 	if strings.TrimSpace(req.Entrypoint) == "" {
 		req.Entrypoint = "desktop"
 	}
@@ -276,9 +249,6 @@ func (s *Service) UpsertEntityMemo(req app.EntityMemoUpsertRequest) (app.EntityM
 
 // SearchEntityMemos searches persisted memos matching query.
 func (s *Service) SearchEntityMemos(query string) ([]app.EntityMemo, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []app.EntityMemo{}, nil
-	}
 	return Query(s, (*app.App).SearchEntityMemos, query)
 }
 
@@ -356,9 +326,6 @@ func hashRegularFile(path string) (string, int64, error) {
 // ExportArchiveBundle exports a complete .ysarchive.zip archive containing yunshu.db,
 // manifest.json, and all active attachments.
 func (s *Service) ExportArchiveBundle(destDir string) (StoreArchiveResult, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return StoreArchiveResult{}, errDemoReadOnly("导出完整归档")
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return StoreArchiveResult{}, errStoreNotReady()
@@ -464,11 +431,8 @@ func (s *Service) VerifyArchiveBundle(archivePath string) (StoreArchiveVerifyRes
 }
 
 // ListArchiveBundles lists regular .ysarchive.zip bundles in the managed
-// archives directory, newest first. Demo mode and in-memory stores return empty.
+// archives directory, newest first. In-memory stores return an empty list.
 func (s *Service) ListArchiveBundles() ([]StoreArchiveListItem, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return []StoreArchiveListItem{}, nil
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return nil, errStoreNotReady()
@@ -497,9 +461,6 @@ func (s *Service) ListArchiveBundles() ([]StoreArchiveListItem, error) {
 // pre-restore SQLite checkpoint, installs verified attachments, and atomically
 // replaces the live database.
 func (s *Service) RestoreArchiveBundle(archivePath string) (StoreArchiveRestoreResult, error) {
-	if s.rt.Dataset() == DatasetDemo {
-		return StoreArchiveRestoreResult{}, errDemoReadOnly("恢复完整归档")
-	}
 	st, err := s.rt.Store()
 	if err != nil || st == nil {
 		return StoreArchiveRestoreResult{}, errStoreNotReady()
