@@ -1122,7 +1122,7 @@ export default function App() {
                   data-testid="sidebar-version-badge"
                   className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
                 >
-                  2.2.1
+                  2.2.2
                 </span>
               )}
               <button

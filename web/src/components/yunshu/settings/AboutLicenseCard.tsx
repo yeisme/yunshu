@@ -21,7 +21,7 @@ import { SpatialCard } from "@/components/yunshu/spatial";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
 import { cn } from "@/lib/utils";
 
-export const YUNSHU_COMMERCIAL_VERSION = "2.2.1";
+export const YUNSHU_COMMERCIAL_VERSION = "2.2.2";
 
 export interface BundledFontLicenseEntry {
   readonly id: "inter" | "jetbrains-mono" | "noto-sans-sc" | "lxgw-wenkai" | "noto-serif-sc";
