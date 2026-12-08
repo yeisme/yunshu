@@ -1,4 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { Tooltip } from "radix-ui";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -122,6 +132,51 @@ export function useContainerWidth<T extends HTMLElement = HTMLDivElement>() {
     return () => ro.disconnect();
   }, []);
   return [ref, width] as const;
+}
+
+export interface ContainerSize {
+  width: number;
+  height: number;
+}
+
+export function normalizeContainerSize(width: number, height: number): ContainerSize | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  return {
+    width: Math.max(0, Math.round(width)),
+    height: Math.max(0, Math.round(height)),
+  };
+}
+
+export function observeElementSize(
+  el: Pick<HTMLElement, "getBoundingClientRect">,
+  onSize: (size: ContainerSize) => void,
+): () => void {
+  const emit = (width: number, height: number) => {
+    const next = normalizeContainerSize(width, height);
+    if (next) onSize(next);
+  };
+  const rect = el.getBoundingClientRect();
+  emit(rect.width, rect.height);
+  if (typeof ResizeObserver === "undefined") return () => {};
+  const ro = new ResizeObserver((entries) => {
+    const box = entries[0]?.contentRect;
+    if (!box) return;
+    emit(box.width, box.height);
+  });
+  ro.observe(el as Element);
+  return () => ro.disconnect();
+}
+
+export function useContainerSize<T extends HTMLElement = HTMLDivElement>() {
+  const [el, setEl] = useState<T | null>(null);
+  const [size, setSize] = useState<ContainerSize>({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!el) return;
+    return observeElementSize(el, (next) => {
+      setSize((prev) => (prev.width === next.width && prev.height === next.height ? prev : next));
+    });
+  }, [el]);
+  return [setEl, size] as const;
 }
 
 /** 计算横轴刻度步长（0 = 全显示，1 = 隔一显示，依此类推），保证窄屏不碰撞 */
@@ -390,9 +445,14 @@ export function ChartUnitBar({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground", className)}>
-      <span className="num">单位：{unit}</span>
-      {right ? <div className="flex flex-wrap items-center gap-3">{right}</div> : null}
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-1 text-[11px] text-muted-foreground",
+        className,
+      )}
+    >
+      <span className="num shrink-0">单位：{unit}</span>
+      {right ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">{right}</div> : null}
     </div>
   );
 }
@@ -566,6 +626,18 @@ export function resolveChartClickIndex<T>(
   return null;
 }
 
+const CHART_INTERACTIVE_CONTROL_SELECTOR =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="switch"], [role="tab"], [role="slider"]';
+
+/**
+ * 判断点击目标是否为图表内部的原生交互控件（按钮、滑块、链接等）。
+ * 点击 SVG 绘图区域时返回 false，供容器 mousedown 阻止外层 tabIndex=0 容器吃进鼠标焦点。
+ */
+export function isChartInteractiveControlTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as { closest?: unknown }).closest !== "function") return false;
+  return Boolean((target as Element).closest(CHART_INTERACTIVE_CONTROL_SELECTOR));
+}
+
 /**
  * 统一管理：
  * 1. 触发外部 onPointSelect(index, payload) 与旧回调
@@ -621,6 +693,16 @@ export function useChartDrilldown<T>(
     }
   };
 
+  const handleMouseDown = (e: MouseEvent<HTMLElement>) => {
+    if (insideButton) return;
+    if (isChartInteractiveControlTarget(e.target)) return;
+    // 鼠标点击柱体或画布时不把焦点落到整图外框，仅键盘 Tab 聚焦时展示 :focus-visible 焦点环
+    e.preventDefault();
+    if (typeof document !== "undefined" && document.activeElement === e.currentTarget) {
+      e.currentTarget.blur();
+    }
+  };
+
   const activePayload = count > 0 ? buildPayload?.(clampedIndex) ?? null : null;
   const containerProps = insideButton
     ? {}
@@ -633,6 +715,7 @@ export function useChartDrilldown<T>(
             ? `交互图表，当前聚焦 ${activePayload.time} ${activePayload.value}，方向键切换，回车或空格查看明细`
             : "交互图表，回车或空格查看明细",
         onKeyDown: handleKeyDown,
+        onMouseDown: handleMouseDown,
       };
 
   const sheetElement = !hasExternalHandler ? (
