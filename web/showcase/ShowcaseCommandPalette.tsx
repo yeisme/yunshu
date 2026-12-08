@@ -10,9 +10,9 @@ import {
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { usePrivacy } from "@/lib/privacy";
 import { ACCENT_PRESETS, useTheme } from "@/lib/theme";
-import { accentNames, routes } from "./navigation";
+import { accentNames, routes, showcaseFonts, type ShowcaseFont } from "./navigation";
 
-export function ShowcaseCommandPalette() {
+export function ShowcaseCommandPalette({ onFont }: { onFont: (font: ShowcaseFont) => void }) {
   const [open, setOpen] = useState(false);
   const trigger = useRef<HTMLButtonElement>(null);
   const theme = useTheme();
@@ -81,6 +81,13 @@ export function ShowcaseCommandPalette() {
                 <CommandItem onSelect={() => run(privacy.toggle)}>
                   {privacy.masked ? "显示金额" : "隐藏金额"}
                 </CommandItem>
+              </CommandGroup>
+              <CommandGroup heading="字体">
+                {showcaseFonts.map(([id, label]) => (
+                  <CommandItem key={id} onSelect={() => run(() => onFont(id))}>
+                    字体 · {label}
+                  </CommandItem>
+                ))}
               </CommandGroup>
               <CommandGroup heading="强调色">
                 {ACCENT_PRESETS.map((a) => (

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState, type FormEvent } from "react";
-import { Building2, CreditCard, Landmark, Sparkles, TrendingUp, Wallet } from "lucide-react";
+import { Building2, CreditCard, Landmark, SlidersHorizontal, TrendingUp, Wallet } from "lucide-react";
 import { Accounts, BalanceSheet } from "@/mygo";
 import { SUPPORTED_FX_CURRENCIES } from "@/lib/fx";
 import { isPreview } from "@/lib/go-rpc";
@@ -508,7 +508,7 @@ export function UnifiedAccountWizard({
           {/* 快捷本土模板 */}
           <div className="flex flex-col gap-1.5">
             <span className="flex items-center gap-1 text-[11px] font-medium text-muted-foreground">
-              <Sparkles className="size-3 text-primary" aria-hidden="true" />
+              <SlidersHorizontal className="size-3 text-primary" aria-hidden="true" />
               常用快捷预设
             </span>
             <div className="flex flex-wrap gap-1.5">

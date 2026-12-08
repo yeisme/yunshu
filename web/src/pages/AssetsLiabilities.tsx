@@ -540,8 +540,8 @@ export default function AssetsLiabilitiesPage() {
       {isEmptyRealBook ? (
         <SpatialEmptyState
           icon={Landmark}
-          title="开始建立你的账户与净值全景"
-          description="账户与资产已合一——点选常用账户模板即可 10 秒建卡，消费与转账会自动联动实时余额。"
+          title="添加第一个账户"
+          description="选择账户类型，填入余额。之后的消费与转账会更新账户余额。"
           data-testid="balance-empty-real-state"
           presets={
             <div className="flex flex-wrap items-center justify-center gap-2">

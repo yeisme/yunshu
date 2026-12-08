@@ -206,7 +206,7 @@ function MultiCurrencyTodayCard({
             )}
           </div>
           <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
-            原账目币种与原始金额保持不变；可录入当日汇率快照统一折算，或点击未折算条目单独补录人民币实付结算。
+            原币金额保留。录入当日汇率可统一折算，也可逐笔补录人民币实付金额。
           </p>
         </div>
 

@@ -135,7 +135,7 @@ function mondayWeekdayIndex(year: number, month: number, day: number): number {
   return (jsDay + 6) % 7;
 }
 
-/** 构建 6×7 = 42 格中文月历矩阵（周一为每行首列）。 */
+/** 构建 6×7 = 42 格中文月历（周一为每行首列）。 */
 export function buildCalendarMonthGrid(year: number, month: number): CalendarCell[] {
   const firstOffset = mondayWeekdayIndex(year, month, 1);
   const firstIso = buildIsoDate(year, month, 1) ?? `${year}-${pad2(month)}-01`;

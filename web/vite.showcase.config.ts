@@ -43,15 +43,13 @@ function showcaseEntry(): Plugin {
 export default defineConfig({
   base: process.env.PAGES_BASE ?? "/yunshu/",
   plugins: [
-    // Showcase-specific display copy. Keep the shared provider, chart and desktop sources intact.
+    // The showcase uses four asterisks for masked amounts.
     {
       name: "showcase-display-copy",
       enforce: "pre",
       transform(code, id) {
         if (id.endsWith("/lib/privacy.tsx"))
           return code.replace('PRIVACY_MASK_TEXT = "••••"', 'PRIVACY_MASK_TEXT = "****"');
-        if (id.endsWith("/category/charts/WeekdayHeatmap.tsx"))
-          return code.replace("按全矩阵峰值着色", "按全局峰值着色");
       },
     },
     react(),

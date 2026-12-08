@@ -21,6 +21,7 @@ const pages = [
   ["/", "概览"],
   ["/passes", "票根与卡包"],
   ["/charts", "图表"],
+  ["/planning", "日历与规划"],
   ["/agent", "Agent"],
   ["/download", "下载"],
 ];
@@ -64,7 +65,7 @@ async function audit(mode) {
       overflowX: document.documentElement.scrollWidth > innerWidth,
       unexpectedRequests: performance.getEntriesByType('resource').map(r=>new URL(r.name)).filter(u=>
         u.origin !== location.origin || !u.pathname.startsWith('/yunshu/') || u.pathname.includes('/api/')).map(u=>u.href),
-      forbiddenCopy: document.body.innerText.match(/赋能|闭环|矩阵|壁垒|博物馆级|革命性|新一代|演示数据|v2\\.[23]/)?.[0] ?? null
+      forbiddenCopy: document.body.innerText.match(/赋能|闭环|矩阵|壁垒|博物馆级|革命性|新一代|一站式|演示数据|v2\\.[23]/)?.[0] ?? null
     })`);
     assert.deepEqual(
       { messages, errors, ...metrics },
@@ -99,6 +100,33 @@ async function audit(mode) {
       await checkErrors(route);
       await browser("screenshot", path.join(shots, mode + "-" + (route.slice(1) || "home") + ".png"));
       if (route === "/") {
+        const font = ".instrument-font select";
+        const headingFont = "getComputedStyle(document.querySelector('main h1')).fontFamily";
+        const originalFont = await evaluate(headingFont);
+        for (const [id, family, target] of [
+          ["source-sans", "Yunshu Noto Sans SC", "body"],
+          ["lxgw-wenkai", "Yunshu WenKai", "body"],
+          ["inter", "Inter", "body"],
+          ["mono", "JetBrains Mono", ".spec-strip dd"],
+        ]) {
+          await browser("select", font, id);
+          await wait(`document.body.dataset.font === ${JSON.stringify(id)} &&
+            getComputedStyle(document.querySelector(${JSON.stringify(target)})).fontFamily.includes(${JSON.stringify(family)})`);
+          assert.ok(
+            await evaluate(
+              `document.fonts.load('16px "${family}"').then(faces => faces.length > 0 && faces.every(f => f.status === 'loaded'))`,
+            ),
+          );
+        }
+        await browser("press", "Control+k");
+        await browser("fill", '[role="dialog"] [role="combobox"]', "霞鹜文楷");
+        await browser("press", "Enter");
+        await wait(
+          "document.body.dataset.font === 'lxgw-wenkai' && !document.querySelector('[role=dialog]')",
+        );
+        assert.notEqual(await evaluate(headingFont), originalFont);
+        await browser("select", font, "default");
+        await wait(`${headingFont} === ${JSON.stringify(originalFont)}`);
         const before = await evaluate(
           "getComputedStyle(document.documentElement).getPropertyValue('--accent-user')",
         );
@@ -139,9 +167,9 @@ async function audit(mode) {
         await testAttribute(center, "data-index", "1");
         await browser("press", mode === "dark" ? "Control+k" : "Meta+k");
         await browser("wait", '[role="dialog"]');
-        await browser("fill", '[role="combobox"]', "下载");
+        await browser("fill", '[role="dialog"] [role="combobox"]', "日历与规划");
         await browser("press", "Enter");
-        await wait("location.hash === '#/download' && !document.querySelector('[role=dialog]')");
+        await wait("location.hash === '#/planning' && !document.querySelector('[role=dialog]')");
       } else if (route === "/passes") {
         await click(selector("subs-deck-next"));
         await testAttribute(center, "data-index", "1");
@@ -182,7 +210,47 @@ async function audit(mode) {
           "!document.querySelector('[data-testid=ledger-daily-plot-host]') && document.querySelector('.mask-panel').innerText.includes('****')",
         );
         await click(paused);
+      } else if (route === "/planning") {
+        if (mode === "mobile") {
+          const clipped = await evaluate(`[...document.querySelectorAll('[role=gridcell] .num.truncate')]
+            .filter(el => el.clientWidth && el.scrollWidth > el.clientWidth).map(el => el.textContent)`);
+          assert.deepEqual(clipped, [], "clipped calendar amounts");
+        }
+        const detail = selector("planning-day-detail");
+        await click(selector("ledger-cal-day-2026-12-05"));
+        await wait(`document.querySelector('${detail}').innerText.includes('十二月房租') &&
+          document.querySelector('${detail}').innerText.includes('3,800.00') &&
+          document.querySelector('${detail}').innerText.includes('周末聚餐')`);
+        await click(selector("ledger-cal-day-2026-12-04"));
+        await wait(`document.querySelector('${detail}').innerText.includes('当天没有流水')`);
+        const saved = "document.querySelector('[data-testid=loan-interest-saved]').textContent";
+        const before = await evaluate(saved);
+        assert.equal(before, "¥273,910.45");
+        await evaluate(
+          "document.querySelector('.loan-results').scrollIntoView({behavior:'instant',block:'center'})",
+        );
+        await browser("screenshot", path.join(shots, mode + "-mortgage.png"));
+        await browser("focus", 'input[aria-label="提前还款金额"]');
+        await browser("press", "ArrowRight");
+        await wait(`${saved} !== ${JSON.stringify(before)}`);
+        await click(paused);
+        await wait(`${saved} === '****' && !document.querySelector('.loan-chart svg') &&
+          !document.querySelector('[data-testid=ledger-calendar-view]') && !document.querySelector('main').innerText.includes('¥')`);
+        await click(paused);
+        await browser("wait", selector("ledger-calendar-view"));
       } else if (route === "/agent") {
+        for (const [os, db] of [
+          ["macos", "~/Library/Application Support/Yunshu/yunshu.db"],
+          ["windows", "%APPDATA%\\Yunshu\\yunshu.db"],
+          ["linux", "~/.config/Yunshu/yunshu.db"],
+        ]) {
+          const tab = selector("agent-workflow-platform-" + os);
+          await click(tab);
+          await testAttribute(tab, "aria-pressed", "true");
+          await wait(
+            `document.querySelector('[data-testid=agent-workflow-panel-claude]').innerText.includes(${JSON.stringify(db)})`,
+          );
+        }
         await browser("press", "j");
         await wait("document.querySelector('.entry-row[aria-pressed=true]').innerText.includes('地铁')");
         await browser("press", "k");
@@ -219,7 +287,7 @@ async function audit(mode) {
 }
 try {
   for (const mode of ["light", "dark", "mobile"]) await audit(mode);
-  console.log("PASS · 15 route/viewport checks and interaction checks");
+  console.log("PASS · 18/18 route/viewport checks and interaction checks");
 } finally {
   await server.close();
 }

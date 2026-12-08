@@ -6,6 +6,7 @@ import { preferredDownload } from "./DownloadView";
 const index = [
   ["passes", "票根与卡包", "同日扣费、外币订阅与五张账户卡"],
   ["charts", "原生 SVG 图表", "从九十天的房租尖峰，看到一周的消费节律"],
+  ["planning", "日历与规划", "逐日查看收支，算一算提前还贷能省多少利息"],
   ["agent", "Agent 审阅与连接", "用四个键核对流水，逐笔查看审计记录"],
   ["download", "下载云枢", "macOS、Linux 与 Windows 安装包"],
 ] as const;

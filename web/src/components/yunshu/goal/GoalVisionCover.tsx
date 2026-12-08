@@ -14,7 +14,7 @@ import {
   ImagePlus,
   Images,
   RotateCcw,
-  Sparkles,
+  Bookmark,
   Trash2,
   Upload,
   X,
@@ -688,7 +688,7 @@ function GoalVisionDialog({
             <section className="flex flex-col gap-2">
               <div className="flex items-center justify-between gap-2">
                 <h3 className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
-                  <Sparkles className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                  <Bookmark className="size-3.5 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
                   精选场景画面
                 </h3>
                 <span className="text-[11px] text-muted-foreground">离线矢量 · 高清适配</span>

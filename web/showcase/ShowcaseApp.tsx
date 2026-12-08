@@ -1,4 +1,4 @@
-import { useEffect, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { BookOpen, Eye, EyeOff, Moon, Sun, Waves } from "lucide-react";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
@@ -8,8 +8,9 @@ import { ChartsView } from "./ChartsView";
 import { DownloadView } from "./DownloadView";
 import { HomeView } from "./HomeView";
 import { PassesView } from "./PassesView";
+import { PlanningView } from "./PlanningView";
 import { ShowcaseCommandPalette } from "./ShowcaseCommandPalette";
-import { accentNames, repository, routes } from "./navigation";
+import { accentNames, repository, routes, showcaseFonts, type ShowcaseFont } from "./navigation";
 
 function subscribe(update: () => void) {
   window.addEventListener("hashchange", update);
@@ -24,7 +25,7 @@ function useRoute() {
   return routes.find(([path]) => path === hash.slice(1)) ?? routes[0];
 }
 
-function InstrumentBar() {
+function InstrumentBar({ font, onFont }: { font: ShowcaseFont; onFont: (value: ShowcaseFont) => void }) {
   const theme = useTheme();
   const privacy = usePrivacy();
   return (
@@ -56,6 +57,22 @@ function InstrumentBar() {
             </button>
           ))}
         </div>
+        <label className="instrument-font">
+          字体
+          <select
+            value={font}
+            onChange={(event) => {
+              const option = showcaseFonts.find(([id]) => id === event.target.value);
+              if (option) onFont(option[0]);
+            }}
+          >
+            {showcaseFonts.map(([id, label]) => (
+              <option key={id} value={id}>
+                {label}
+              </option>
+            ))}
+          </select>
+        </label>
         <button
           className="instrument-toggle"
           aria-label="隐私遮罩"
@@ -81,12 +98,21 @@ const views = {
   "/": HomeView,
   "/passes": PassesView,
   "/charts": ChartsView,
+  "/planning": PlanningView,
   "/agent": AgentView,
   "/download": DownloadView,
 };
 
 function Shell() {
   const [path, label] = useRoute();
+  const [font, setFont] = useState<ShowcaseFont>("default");
+  useEffect(() => {
+    // The desktop theme owns html[data-font]. The exhibit and its dialog portals inherit from body.
+    document.body.dataset.font = font;
+    return () => {
+      delete document.body.dataset.font;
+    };
+  }, [font]);
   const theme = useTheme();
   useEffect(() => {
     document.title = label + " · 云枢";
@@ -123,7 +149,7 @@ function Shell() {
             ))}
           </nav>
           <div className="header-tools">
-            <ShowcaseCommandPalette />
+            <ShowcaseCommandPalette onFont={setFont} />
             <button
               aria-label="切换明暗主题"
               onClick={() => theme.setChoice(theme.resolved === "dark" ? "light" : "dark")}
@@ -136,7 +162,7 @@ function Shell() {
           </div>
         </div>
       </header>
-      <InstrumentBar />
+      <InstrumentBar font={font} onFont={setFont} />
       <main className="showcase-main" id="content" tabIndex={-1}>
         <View />
       </main>

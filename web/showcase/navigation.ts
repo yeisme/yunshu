@@ -4,6 +4,7 @@ export const routes = [
   ["/", "概览"],
   ["/passes", "票根与卡包"],
   ["/charts", "图表"],
+  ["/planning", "日历与规划"],
   ["/agent", "Agent"],
   ["/download", "下载"],
 ] as const;
@@ -21,3 +22,12 @@ export const accentNames: Record<AccentPresetId, string> = {
 export const repository = "https://github.com/yeisme/yunshu";
 export const release = repository + "/releases/tag/v1.0.0";
 export const assetUrl = (name: string) => repository + "/releases/download/v1.0.0/" + name;
+
+export const showcaseFonts = [
+  ["default", "默认"],
+  ["source-sans", "思源黑体"],
+  ["lxgw-wenkai", "霞鹜文楷"],
+  ["inter", "Inter"],
+  ["mono", "等宽数字"],
+] as const;
+export type ShowcaseFont = (typeof showcaseFonts)[number][0];

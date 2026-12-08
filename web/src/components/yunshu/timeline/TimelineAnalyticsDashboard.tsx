@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ChevronDown, ChevronRight, Flag, Layers, Sparkles, Star, AlertTriangle } from "lucide-react";
+import { ChevronDown, ChevronRight, Flag, Layers, Star, AlertTriangle } from "lucide-react";
 import {
   SvgDonutChart,
   type SvgDonutSegment,
@@ -176,7 +176,7 @@ export function TimelineAnalyticsDashboard({
             ) : (
               <ChevronDown aria-hidden="true" className="size-4 text-muted-foreground" />
             )}
-            <Sparkles aria-hidden="true" className="size-4 text-primary" />
+            <Layers aria-hidden="true" className="size-4 text-primary" />
             <span>推进总览</span>
           </button>
         </h2>

@@ -34,7 +34,7 @@ import {
 import { CategoryFloatingTooltip, toggleChipClass } from "./primitives";
 import { TrendMatrixView } from "./TrendMatrixView";
 
-/** 多月分类趋势：堆叠金额 / 100% 占比漂移 / 多类折线对比 / 月度热力矩阵 */
+/** 多月分类趋势：堆叠金额 / 100% 占比漂移 / 多类折线对比 / 月度热力表 */
 export type TrendViewMode = "stacked" | "share" | "compare" | "matrix";
 
 const OTHER_BUCKET_KEY = "__other_bucket__";

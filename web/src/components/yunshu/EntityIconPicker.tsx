@@ -8,7 +8,7 @@ import {
   Grid2x2,
   ImageUp,
   Info,
-  Sparkles,
+  SlidersHorizontal,
   type LucideIcon,
 } from "lucide-react";
 import {
@@ -32,7 +32,7 @@ const MODE_TABS: readonly {
   label: string;
   icon: LucideIcon;
 }[] = [
-  { mode: "auto", label: "自动", icon: Sparkles },
+  { mode: "auto", label: "自动", icon: SlidersHorizontal },
   { mode: "preset", label: "预设库", icon: Grid2x2 },
   { mode: "url", label: "链接", icon: Globe },
   { mode: "attachment", label: "本地上传", icon: ImageUp },

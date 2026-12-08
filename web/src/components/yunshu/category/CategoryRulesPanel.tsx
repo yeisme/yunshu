@@ -68,10 +68,10 @@ export interface CategoryRulesPanelProps {
 }
 
 /**
- * 归类覆盖、未归类清理工作台与商户归类规则面板：
+ * 归类覆盖、未归类账目清理与商户归类规则面板：
  * - 升级原设置页静态覆盖条为可交互点击下钻的分类覆盖横条
  * - 直接列出未归类账目并支持一键改分类（经由 updateEntry 写入审计链）
- * - 接入持久化归类规则工作台（SQLite 规则引擎 CRUD + 试跑 + 启停 + 应用）
+ * - 接入已保存的分类规则（SQLite 规则引擎 CRUD + 试跑 + 启停 + 应用）
  * - 展示商户归类规则、冲突提醒与可一键存为永久规则的品牌归类建议
  */
 export function CategoryRulesPanel({
@@ -242,7 +242,7 @@ export function CategoryRulesPanel({
         category_id: categoryId,
         priority: 100,
         enabled: true,
-        reason: `分类规则工作台建议沉淀永久规则（${merchant} → ${categoryName}）`,
+        reason: `保存分类规则（${merchant} → ${categoryName}）`,
       };
       const res = await Rules.createRule({
         ...req,
@@ -395,7 +395,7 @@ export function CategoryRulesPanel({
           )}
         </Section>
 
-        {/* 2. 未归类账目快速清理工作台 */}
+        {/* 2. 未归类账目清理 */}
         <Section
           title={`未归类待清理（${suite.uncategorizedEntries.length} 笔）`}
           icon={ShieldAlert}
@@ -578,7 +578,7 @@ export function CategoryRulesPanel({
         </Section>
       </div>
 
-      {/* 2. 自动归类规则（持久化规则工作台） */}
+      {/* 2. 自动归类规则（已保存的分类规则） */}
       <div className="grid gap-4">
         <Section
           title="自动归类规则"

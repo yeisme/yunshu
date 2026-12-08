@@ -1338,7 +1338,7 @@ export default function GoalsPage() {
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border max-md:border-b-0 max-md:gap-0">
         <div
           role="tablist"
-          aria-label="目标工作台分区"
+          aria-label="目标分区"
           data-testid="goals-tablist"
           className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
         >

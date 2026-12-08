@@ -94,7 +94,7 @@ function AgentsHubCalloutCard({ compact = false }: { compact?: boolean }) {
         <div className="min-w-0">
           <h2 className="text-sm font-semibold text-foreground">Agent 与连接中心</h2>
           <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
-            MCP / CLI 加密密钥保险箱、14 日写入监控、待人类审阅队列与飞书 + DeepSeek 工作流已升级至独立旗舰页面。
+            管理 MCP / CLI 密钥，查看近 14 天的写入记录、待审草稿和飞书接入配置。
           </p>
         </div>
       </div>
