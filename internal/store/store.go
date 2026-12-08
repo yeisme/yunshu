@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -23,7 +24,40 @@ import (
 //go:embed schema.sql
 var schemaSQL string
 
-const schemaVersion = 18
+const schemaVersion = 23
+
+//go:embed schema_v22.sql
+var schemaV22 string
+
+//go:embed migration_v22.sql
+var migrationV22 string
+
+//go:embed schema_v22_perf.sql
+var schemaV22Perf string
+
+//go:embed schema_v23.sql
+var schemaV23 string
+
+//go:embed migration_v23.sql
+var migrationV23 string
+
+//go:embed schema_v21.sql
+var schemaV21 string
+
+//go:embed migration_v21.sql
+var migrationV21 string
+
+//go:embed schema_v20.sql
+var schemaV20 string
+
+//go:embed migration_v20.sql
+var migrationV20 string
+
+//go:embed schema_v19.sql
+var schemaV19 string
+
+//go:embed migration_v19.sql
+var migrationV19 string
 
 //go:embed schema_v18.sql
 var schemaV18 string
@@ -128,6 +162,34 @@ type Store struct {
 	now             func() time.Time
 	backupRetention int
 	closed          bool
+
+	// Only connections used for CSV import track transaction size for WAL fairness.
+	importPacing          atomic.Bool
+	lastImportChanges     int64
+	writeEpoch            uint64
+	datasetVersion        snapshotVersion
+	viewVersion           snapshotVersion
+	viewDay               string
+	viewCache             ReadCache
+	datasetMerchantLabels map[string]string
+	cachedFXCutoffMS      int64
+	cachedDataset         *ledger.Dataset
+}
+
+func (s *Store) bumpWriteEpochLocked() {
+	s.writeEpoch++
+	s.cachedDataset = nil
+	s.datasetMerchantLabels = nil
+	s.viewCache = ReadCache{}
+	if s.importPacing.Load() {
+		s.yieldAfterBulkWriteLocked()
+	}
+}
+
+func (s *Store) bumpWriteEpoch() {
+	s.mu.Lock()
+	s.bumpWriteEpochLocked()
+	s.mu.Unlock()
 }
 
 // UserDBPath deliberately uses the legacy web app name for both executables.
@@ -153,14 +215,14 @@ func OpenStore(path string) (*Store, error) {
 			return nil, err
 		}
 	}
-	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_txlock=immediate"
+	dsn := ":memory:?_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=temp_store(2)&_pragma=cache_size(-65536)&_txlock=immediate"
 	if path != ":memory:" {
 		var err error
 		path, err = filepath.Abs(path)
 		if err != nil {
 			return nil, err
 		}
-		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(2)&_txlock=immediate")
+		dsn = sqliteFileURI(path, "_pragma=foreign_keys(1)&_pragma=busy_timeout(5000)&_pragma=journal_mode(WAL)&_pragma=synchronous(1)&_pragma=temp_store(2)&_pragma=cache_size(-65536)&_pragma=mmap_size(268435456)&_txlock=immediate")
 	}
 	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
@@ -269,6 +331,9 @@ func (s *Store) Close() error {
 		return nil
 	}
 	s.closed = true
+	s.cachedDataset = nil
+	s.datasetMerchantLabels = nil
+	s.viewCache = ReadCache{}
 	chkErr := s.checkpointTruncate(context.Background(), false)
 	closeErr := s.db.Close()
 	return errors.Join(chkErr, closeErr)
@@ -283,6 +348,9 @@ func (s *Store) Migrate(ctx context.Context) error {
 			return err
 		}
 		if done {
+			if err := ensurePerformanceIndexes(ctx, s.db); err != nil {
+				return fmt.Errorf("install performance indexes: %w", err)
+			}
 			// Do not touch retained recovery points on a no-op startup.
 			if upgraded && s.path != ":memory:" {
 				if err := pruneBackups(s.migrationBackupDir(), max(s.retention(), schemaVersion)); err != nil && !os.IsNotExist(err) {
@@ -361,6 +429,14 @@ func insertEntry(tx *sql.Tx, e model.LedgerEntry) (bool, error) {
 	if err := tx.QueryRow(`SELECT source_id FROM lineage_records WHERE lineage_id=?`, e.LineageID).Scan(&e.SourceID); err != nil {
 		return false, err
 	}
+	return insertNormalizedEntry(tx, e, nil, nil)
+}
+
+const insertEntrySQL = `INSERT INTO ledger_entries (` + entryColumns + `) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entry_id) DO NOTHING`
+const insertEntryMetadataSQL = `INSERT INTO ledger_entry_metadata(entry_id,revision,source_refs) VALUES(?,?,?)`
+
+// The caller has validated the entry and resolved its immutable lineage source.
+func insertNormalizedEntry(tx *sql.Tx, e model.LedgerEntry, insert, metadata *sql.Stmt) (bool, error) {
 	if e.ExternalRef != nil {
 		var fingerprint string
 		err := tx.QueryRow(`SELECT match_fingerprint FROM ledger_entries WHERE source_id=? AND external_ref=?`, e.SourceID, *e.ExternalRef).Scan(&fingerprint)
@@ -383,7 +459,11 @@ func insertEntry(tx *sql.Tx, e model.LedgerEntry) (bool, error) {
 			e.CategoryID = nil
 		}
 	}
-	result, err := tx.Exec(`INSERT INTO ledger_entries (`+entryColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(entry_id) DO NOTHING`, e.EntryID, e.OccurredAt, e.BusinessDate, e.AmountMinor, e.Currency, e.Direction, e.AccountID, nullable(e.CategoryID), nullable(e.MerchantName), nullable(e.Note), e.Status, nullable(e.PendingReason), nullable(e.ConfirmedAt), nullable(e.ExcludedReason), e.DedupeKey, nullable(e.ImportBatchID), e.LineageID, nullable(e.ExternalRef), e.SourceID, e.MatchFingerprint, e.OccurredAtEpochMS)
+	execEntry := func(args ...any) (sql.Result, error) { return tx.Exec(insertEntrySQL, args...) }
+	if insert != nil {
+		execEntry = insert.Exec
+	}
+	result, err := execEntry(e.EntryID, e.OccurredAt, e.BusinessDate, e.AmountMinor, e.Currency, e.Direction, e.AccountID, nullable(e.CategoryID), nullable(e.MerchantName), nullable(e.Note), e.Status, nullable(e.PendingReason), nullable(e.ConfirmedAt), nullable(e.ExcludedReason), e.DedupeKey, nullable(e.ImportBatchID), e.LineageID, nullable(e.ExternalRef), e.SourceID, e.MatchFingerprint, e.OccurredAtEpochMS)
 	if err != nil {
 		return false, err
 	}
@@ -398,7 +478,11 @@ func insertEntry(tx *sql.Tx, e model.LedgerEntry) (bool, error) {
 	if e.Revision <= 0 {
 		e.Revision = 1
 	}
-	_, err = tx.Exec(`INSERT INTO ledger_entry_metadata(entry_id,revision,source_refs) VALUES(?,?,?)`, e.EntryID, e.Revision, string(refs))
+	execMetadata := func(args ...any) (sql.Result, error) { return tx.Exec(insertEntryMetadataSQL, args...) }
+	if metadata != nil {
+		execMetadata = metadata.Exec
+	}
+	_, err = execMetadata(e.EntryID, e.Revision, string(refs))
 	return true, err
 }
 func (s *Store) InsertEntry(e model.LedgerEntry) (bool, error) {
@@ -418,7 +502,11 @@ func (s *Store) InsertEntry(e model.LedgerEntry) (bool, error) {
 			return false, err
 		}
 	}
-	return added, tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return false, err
+	}
+	s.bumpWriteEpochLocked()
+	return added, nil
 }
 
 type queryer interface {
@@ -444,6 +532,10 @@ func hasSettlementTable(q queryer) bool {
 }
 
 func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
+	return readEntries(q, normalized, nil)
+}
+
+func readEntries(q queryer, normalized bool, rawLabels map[string]string) ([]model.LedgerEntry, error) {
 	settled := hasSettlementTable(q)
 	cols := `NULL,NULL,NULL,NULL,NULL,NULL,NULL,NULL`
 	join := ``
@@ -505,7 +597,11 @@ func entries(q queryer, normalized bool) ([]model.LedgerEntry, error) {
 				*p.dst = &v
 			}
 		}
-		e.MerchantName = canonicalMerchant(e.MerchantName)
+		rawMerchant := e.MerchantName
+		e.MerchantName = canonicalMerchant(rawMerchant)
+		if rawLabels != nil && rawMerchant != nil && *rawMerchant != *e.MerchantName {
+			rawLabels[e.EntryID] = *rawMerchant
+		}
 		out = append(out, e)
 	}
 	if err := rows.Err(); err != nil {
@@ -618,21 +714,104 @@ func accounts(q queryer, normalized bool) (map[string]model.Account, error) {
 	return out, rows.Err()
 }
 
-// Dataset reads entries, sources and accounts in one SQLite snapshot. A process mutex
-// alone cannot guard against an import committed by the other executable.
+const readCacheLimit = 32
+
+// ReadCache belongs to one Store, database snapshot and business day. Values must
+// be immutable. It is only accessible during the WithCachedReadTx callback.
+// A fixed-size FIFO bounds memory when a client cycles through filters.
+type ReadCache struct {
+	dataset           *ledger.Dataset
+	rawMerchantLabels map[string]string
+	values            map[string]any
+	keys              [readCacheLimit]string
+	next              int
+}
+
+// Dataset returns a previously loaded, immutable snapshot only when its version
+// matches this transaction. Merchant aliases in Dataset are for display; the
+// second result restores original labels for views that group by stored text.
+func (c *ReadCache) Dataset() (*ledger.Dataset, map[string]string) {
+	return c.dataset, c.rawMerchantLabels
+}
+
+func (c *ReadCache) Get(key string) any { return c.values[key] }
+func (c *ReadCache) Put(key string, value any) {
+	if c.values == nil {
+		c.values = make(map[string]any)
+	}
+	if _, exists := c.values[key]; !exists {
+		delete(c.values, c.keys[c.next])
+		c.keys[c.next] = key
+		c.next = (c.next + 1) % len(c.keys)
+	}
+	c.values[key] = value
+}
+
+type snapshotVersion struct {
+	dataVersion, totalChanges int64
+	writeEpoch                uint64
+}
+
+func (s *Store) snapshotVersion(ctx context.Context, tx *sql.Tx) (snapshotVersion, error) {
+	v := snapshotVersion{writeEpoch: s.writeEpoch}
+	err := tx.QueryRowContext(ctx, "SELECT data_version,total_changes() FROM pragma_data_version").Scan(&v.dataVersion, &v.totalChanges)
+	return v, err
+}
+
+// WithCachedReadTx validates freshness on the same connection and transaction
+// that reads the rows. The store mutex protects cache lookup and publication.
+func (s *Store) WithCachedReadTx(ctx context.Context, day string, fn func(*sql.Tx, *ReadCache) error) error {
+	return s.WithReadTx(ctx, func(tx *sql.Tx) error {
+		v, err := s.snapshotVersion(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if s.viewVersion != v || s.viewDay != day {
+			s.viewCache = ReadCache{}
+			s.viewVersion = v
+			s.viewDay = day
+		}
+		if s.datasetVersion == v {
+			s.viewCache.dataset = s.cachedDataset
+			s.viewCache.rawMerchantLabels = s.datasetMerchantLabels
+		}
+		return fn(tx, &s.viewCache)
+	})
+}
+
+// Dataset reads entries, sources and accounts in one SQLite snapshot.
+// Returned *ledger.Dataset snapshots are immutable; callers must treat them as read-only.
+// Rows can be reused across exact instants within the same FX cutoff day.
 func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	tx, err := s.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true})
+	ctx := context.Background()
+	tx, err := s.db.BeginTx(ctx, &sql.TxOptions{ReadOnly: true})
 	if err != nil {
 		return nil, err
 	}
 	defer tx.Rollback()
+	version, err := s.snapshotVersion(ctx, tx)
+	if err != nil {
+		return nil, err
+	}
+	sh := asOf.In(model.Shanghai)
+	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
+	if s.cachedDataset != nil && s.datasetVersion == version && s.cachedFXCutoffMS == endOfDayMS {
+		if err := tx.Commit(); err != nil {
+			return nil, err
+		}
+		if !s.cachedDataset.AsOf().Equal(sh) {
+			s.cachedDataset = s.cachedDataset.WithAsOf(sh)
+		}
+		return s.cachedDataset, nil
+	}
 	v, err := readSchemaVersion(tx)
 	if err != nil {
 		return nil, err
 	}
-	es, err := entries(tx, v >= 3)
+	rawLabels := make(map[string]string)
+	es, err := readEntries(tx, v >= 3, rawLabels)
 	if err != nil {
 		return nil, err
 	}
@@ -644,8 +823,13 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	if err != nil {
 		return nil, err
 	}
-	sh := asOf.In(model.Shanghai)
-	endOfDayMS := time.Date(sh.Year(), sh.Month(), sh.Day(), 23, 59, 59, 999999999, model.Shanghai).UnixMilli()
+	var cats []model.Category
+	if v >= 3 {
+		cats, err = listCategoryNamesTx(ctx, tx, false)
+		if err != nil {
+			return nil, err
+		}
+	}
 	fxRates, err := loadCNYFallbackRates(tx, endOfDayMS)
 	if err != nil {
 		return nil, err
@@ -653,11 +837,15 @@ func (s *Store) Dataset(asOf time.Time) (*ledger.Dataset, error) {
 	if err = tx.Commit(); err != nil {
 		return nil, err
 	}
-	ds, err := ledger.NewSnapshot(asOf, es, ss, as)
+	ds, err := ledger.NewSnapshotFromSeed(model.LedgerSeed{At: sh, Entries: es, Sources: ss, Accounts: as, Categories: cats})
 	if err != nil {
 		return nil, err
 	}
 	ds.SetFXFallbackRates(fxRates)
+	s.datasetVersion = version
+	s.cachedFXCutoffMS = endOfDayMS
+	s.datasetMerchantLabels = rawLabels
+	s.cachedDataset = ds
 	return ds, nil
 }
 
@@ -704,5 +892,9 @@ func (s *Store) Seed(d model.LedgerSeed) error {
 			}
 		}
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }

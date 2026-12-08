@@ -241,160 +241,6 @@ func TestGoalLifecyclePrioritySlotAndArchive(t *testing.T) {
 	}
 }
 
-// 3. 事业：新增 / 编辑 / 归档 / 挂载 / 取消挂载 + share_bp 跨事业之和 <= 100% (10000 bp) 校验。
-func TestVentureLifecycleLinkUnlinkAndShareBpCap(t *testing.T) {
-	a, s := openTestApp(t)
-	ctx := context.Background()
-
-	v1, err := a.CreateVenture(ctx, app.VentureWriteRequest{
-		IdempotencyKey:     "vn-create-1",
-		Name:               "视频创作",
-		Kind:               "content",
-		StartedOn:          "2026-06-01",
-		RevenueTargetMinor: int64p(500000),
-		Notes:              strp("B站数码频道"),
-	})
-	if err != nil {
-		t.Fatalf("CreateVenture v1: %v", err)
-	}
-	v2, err := a.CreateVenture(ctx, app.VentureWriteRequest{
-		IdempotencyKey: "vn-create-2",
-		Name:           "技术专栏",
-		Kind:           "content",
-		StartedOn:      "2026-07-01",
-	})
-	if err != nil {
-		t.Fatalf("CreateVenture v2: %v", err)
-	}
-
-	// Edit v1 (rev 1 -> 2).
-	v1Edit, err := a.EditVenture(ctx, v1.VentureID, app.VentureWriteRequest{
-		IdempotencyKey:   "vn-edit-1",
-		ExpectedRevision: 1,
-		Name:             "视频创作与测评",
-		Reason:           "扩充栏目方向",
-	})
-	if err != nil || v1Edit.Revision != 2 || v1Edit.Venture.Name != "视频创作与测评" {
-		t.Fatalf("EditVenture: %+v err=%v", v1Edit, err)
-	}
-
-	// Missing explicit share_bp must be rejected (no silent 100%).
-	if _, err := a.LinkVentureSubject(ctx, v1.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "vn-link-no-share",
-		ExpectedRevision: 2,
-		SubjectKind:      "subscription",
-		SubjectID:        "sub_bili",
-		Role:             "cost",
-		ShareBp:          nil,
-	}); app.ErrorCode(err) != app.CodeInvalidArgument {
-		t.Fatalf("expected invalid argument when share_bp omitted, got %v", err)
-	}
-
-	// Link sub_bili to v1 at 6000 bp (60%) -> v1 rev 2 -> 3.
-	link1, err := a.LinkVentureSubject(ctx, v1.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "vn-link-v1-6000",
-		ExpectedRevision: 2,
-		SubjectKind:      "subscription",
-		SubjectID:        "sub_bili",
-		Role:             "cost",
-		ShareBp:          intp(6000),
-		Note:             strp("60% 用于投稿与参考"),
-	})
-	if err != nil {
-		t.Fatalf("LinkVentureSubject v1: %v", err)
-	}
-	if link1.Revision != 3 || link1.Link == nil || link1.Link.ShareBp != 6000 || link1.Link.Attribution != "allocated" {
-		t.Fatalf("unexpected link1: %+v", link1)
-	}
-
-	// Attempt to link same sub_bili to v2 at 5000 bp (6000 + 5000 = 11000 > 10000) -> MUST BE REJECTED!
-	auditsBefore := countQuery(t, s, `SELECT count(*) FROM audit_events`)
-	_, err = a.LinkVentureSubject(ctx, v2.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "vn-link-v2-exceed",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        "sub_bili",
-		Role:             "cost",
-		ShareBp:          intp(5000),
-	})
-	if !errors.Is(err, app.ErrVentureShareExceeded) || app.ErrorCode(err) != app.CodeVentureShareExceeded {
-		t.Fatalf("expected YUNSHU_VENTURE_SHARE_EXCEEDED, got %v", err)
-	}
-	if got := countQuery(t, s, `SELECT count(*) FROM audit_events`); got != auditsBefore {
-		t.Fatalf("rejected share_bp breach leaked audit rows: got=%d want=%d", got, auditsBefore)
-	}
-	if got := countQuery(t, s, `SELECT count(*) FROM venture_link WHERE venture_id = ?`, v2.VentureID); got != 0 {
-		t.Fatalf("rejected share_bp breach leaked venture_link rows: %d", got)
-	}
-
-	// Exact boundary 4000 bp on v2 (6000 + 4000 = 10000) MUST SUCCEED!
-	link2, err := a.LinkVentureSubject(ctx, v2.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "vn-link-v2-4000",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        "sub_bili",
-		Role:             "cost",
-		ShareBp:          intp(4000),
-	})
-	if err != nil || link2.Revision != 2 || link2.Link.ShareBp != 4000 {
-		t.Fatalf("exact 10000 bp boundary failed: %+v err=%v", link2, err)
-	}
-
-	// Updating v1's existing link to 7000 bp (7000 + 4000 = 11000 > 10000) MUST BE REJECTED!
-	if _, err := a.LinkVentureSubject(ctx, v1.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "vn-link-v1-bump-exceed",
-		ExpectedRevision: 3,
-		SubjectKind:      "subscription",
-		SubjectID:        "sub_bili",
-		Role:             "cost",
-		ShareBp:          intp(7000),
-	}); !errors.Is(err, app.ErrVentureShareExceeded) {
-		t.Fatalf("expected YUNSHU_VENTURE_SHARE_EXCEEDED on link update, got %v", err)
-	}
-
-	// Unlink from v2 (rev 2 -> 3) frees 4000 bp budget, then bumping v1 to 8000 bp succeeds!
-	unlinked, err := a.UnlinkVentureSubject(ctx, v2.VentureID, "subscription", "sub_bili", app.VentureUnlinkRequest{
-		IdempotencyKey:   "vn-unlink-v2",
-		ExpectedRevision: 2,
-		Reason:           "专栏暂停，释放分摊额度",
-	})
-	if err != nil || unlinked.Revision != 3 || unlinked.Link != nil {
-		t.Fatalf("UnlinkVentureSubject: %+v err=%v", unlinked, err)
-	}
-	if got := countQuery(t, s, `SELECT count(*) FROM venture_link WHERE venture_id = ?`, v2.VentureID); got != 0 {
-		t.Fatalf("link still present after unlink: %d", got)
-	}
-	// v2 itself is STILL present!
-	if got := countQuery(t, s, `SELECT count(*) FROM venture WHERE venture_id = ?`, v2.VentureID); got != 1 {
-		t.Fatalf("venture deleted on unlink: %d", got)
-	}
-
-	v1Bumped, err := a.LinkVentureSubject(ctx, v1.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "vn-link-v1-8000",
-		ExpectedRevision: 3,
-		SubjectKind:      "subscription",
-		SubjectID:        "sub_bili",
-		Role:             "cost",
-		ShareBp:          intp(8000),
-	})
-	if err != nil || v1Bumped.Revision != 4 || v1Bumped.Link.ShareBp != 8000 {
-		t.Fatalf("bump after unlink failed: %+v err=%v", v1Bumped, err)
-	}
-
-	// Archive v2 (status -> ended, ended_on populated, row preserved).
-	archived, err := a.ArchiveVenture(ctx, v2.VentureID, app.VentureWriteRequest{
-		IdempotencyKey:   "vn-archive-v2",
-		ExpectedRevision: 3,
-		Reason:           "项目收尾归档",
-	})
-	if err != nil || archived.Revision != 4 || archived.Status != "ended" || archived.Venture.EndedOn == nil {
-		t.Fatalf("ArchiveVenture: %+v err=%v", archived, err)
-	}
-	if got := countQuery(t, s, `SELECT count(*) FROM venture WHERE venture_id = ? AND status = 'ended'`, v2.VentureID); got != 1 {
-		t.Fatalf("archived venture missing in DB: %d", got)
-	}
-}
-
 // 4. 账户：新增 / 编辑 / 停用（状态变 archived + closed_on，双表同步，不删除，且停用后拒绝新记账）。
 func TestAccountLifecycleDualSyncAndDisableBlocksEntries(t *testing.T) {
 	a, s := openTestApp(t)
@@ -525,38 +371,6 @@ func TestS3IdempotentReplayWritesOnceAcrossAllFourDomains(t *testing.T) {
 		t.Fatalf("goal idempotency conflict expected, got %v", err)
 	}
 
-	// Venture + Link
-	vnReq := app.VentureWriteRequest{
-		IdempotencyKey: "idem-vn-1",
-		Name:           "独立应用",
-		Kind:           "product",
-		StartedOn:      "2026-08-01",
-	}
-	v1, err := a.CreateVenture(ctx, vnReq)
-	if err != nil {
-		t.Fatalf("v1: %v", err)
-	}
-	v2, err := a.CreateVenture(ctx, vnReq)
-	if err != nil || !v2.IdempotentReplay || v2.VentureID != v1.VentureID || v2.AuditID != v1.AuditID {
-		t.Fatalf("venture replay mismatch: first=%+v second=%+v err=%v", v1, v2, err)
-	}
-	linkReq := app.VentureLinkRequest{
-		IdempotencyKey:   "idem-vn-link-1",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        sub1.SubscriptionID,
-		Role:             "cost",
-		ShareBp:          intp(5000),
-	}
-	l1, err := a.LinkVentureSubject(ctx, v1.VentureID, linkReq)
-	if err != nil {
-		t.Fatalf("l1: %v", err)
-	}
-	l2, err := a.LinkVentureSubject(ctx, v1.VentureID, linkReq)
-	if err != nil || !l2.IdempotentReplay || l2.LinkID != l1.LinkID || l2.Revision != l1.Revision || l2.AuditID != l1.AuditID {
-		t.Fatalf("venture link replay mismatch: first=%+v second=%+v err=%v", l1, l2, err)
-	}
-
 	// Account
 	acctReq := app.AccountWriteRequest{
 		IdempotencyKey: "idem-acct-1",
@@ -572,12 +386,12 @@ func TestS3IdempotentReplayWritesOnceAcrossAllFourDomains(t *testing.T) {
 		t.Fatalf("account replay mismatch: first=%+v second=%+v err=%v", a1, a2, err)
 	}
 
-	// Exactly 5 writes total across all 4 domains + link -> 5 audits, 5 changelogs!
-	if got := countQuery(t, s, `SELECT count(*) FROM audit_events`); got != 5 {
-		t.Fatalf("audit_events count = %d, want 5", got)
+	// Exactly 3 writes total across all 3 domains -> 3 audits, 3 changelogs!
+	if got := countQuery(t, s, `SELECT count(*) FROM audit_events`); got != 3 {
+		t.Fatalf("audit_events count = %d, want 3", got)
 	}
-	if got := countQuery(t, s, `SELECT count(*) FROM changelog`); got != 5 {
-		t.Fatalf("changelog count = %d, want 5", got)
+	if got := countQuery(t, s, `SELECT count(*) FROM changelog`); got != 3 {
+		t.Fatalf("changelog count = %d, want 3", got)
 	}
 }
 
@@ -644,56 +458,6 @@ func TestS3RevisionConflictAcrossAllFourDomains(t *testing.T) {
 		t.Fatalf("goal archive expected YUNSHU_REVISION_CONFLICT, got %v", err)
 	}
 
-	vn, err := a.CreateVenture(ctx, app.VentureWriteRequest{
-		IdempotencyKey: "rev-vn-create",
-		Name:           "播客节目",
-		Kind:           "content",
-		StartedOn:      "2026-09-01",
-	})
-	if err != nil {
-		t.Fatalf("vn: %v", err)
-	}
-	if _, err := a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "rev-vn-link-1",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        sub.SubscriptionID,
-		Role:             "cost",
-		ShareBp:          intp(10000),
-	}); err != nil {
-		t.Fatalf("vn link 1: %v", err)
-	}
-	// Venture is now at revision=2; stale revision=1 must conflict on edit/archive/link/unlink!
-	if _, err := a.EditVenture(ctx, vn.VentureID, app.VentureWriteRequest{
-		IdempotencyKey:   "rev-vn-edit-stale",
-		ExpectedRevision: 1,
-		Name:             "过期修改",
-	}); !errors.Is(err, app.ErrRevisionConflict) {
-		t.Fatalf("venture edit expected YUNSHU_REVISION_CONFLICT, got %v", err)
-	}
-	if _, err := a.ArchiveVenture(ctx, vn.VentureID, app.VentureWriteRequest{
-		IdempotencyKey:   "rev-vn-archive-stale",
-		ExpectedRevision: 1,
-	}); !errors.Is(err, app.ErrRevisionConflict) {
-		t.Fatalf("venture archive expected YUNSHU_REVISION_CONFLICT, got %v", err)
-	}
-	if _, err := a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "rev-vn-link-stale",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        sub.SubscriptionID,
-		Role:             "cost",
-		ShareBp:          intp(5000),
-	}); !errors.Is(err, app.ErrRevisionConflict) {
-		t.Fatalf("venture link expected YUNSHU_REVISION_CONFLICT, got %v", err)
-	}
-	if _, err := a.UnlinkVentureSubject(ctx, vn.VentureID, "subscription", sub.SubscriptionID, app.VentureUnlinkRequest{
-		IdempotencyKey:   "rev-vn-unlink-stale",
-		ExpectedRevision: 1,
-	}); !errors.Is(err, app.ErrRevisionConflict) {
-		t.Fatalf("venture unlink expected YUNSHU_REVISION_CONFLICT, got %v", err)
-	}
-
 	acct, err := a.CreateAccount(ctx, app.AccountWriteRequest{
 		IdempotencyKey: "rev-acct-create",
 		Name:           "支付宝余额",
@@ -738,8 +502,6 @@ func TestS3AuditWriteFailureRollsBackBusinessTables(t *testing.T) {
 				table, col = "subscriptions", "subscription_id"
 			case strings.HasPrefix(rec.Action, "goal."):
 				table, col = "goals", "goal_id"
-			case strings.HasPrefix(rec.Action, "venture."):
-				table, col = "venture", "venture_id"
 			case strings.HasPrefix(rec.Action, "account."):
 				table, col = "account", "account_id"
 			}
@@ -768,14 +530,6 @@ func TestS3AuditWriteFailureRollsBackBusinessTables(t *testing.T) {
 		}); !errors.Is(err, app.ErrAuditWriteFailed) {
 			t.Fatalf("CreateGoal expected ErrAuditWriteFailed, got %v", err)
 		}
-		if _, err := a.CreateVenture(ctx, app.VentureWriteRequest{
-			IdempotencyKey: "rb-vn-1",
-			Name:           "应回滚事业",
-			Kind:           "product",
-			StartedOn:      "2026-11-01",
-		}); !errors.Is(err, app.ErrAuditWriteFailed) {
-			t.Fatalf("CreateVenture expected ErrAuditWriteFailed, got %v", err)
-		}
 		if _, err := a.CreateAccount(ctx, app.AccountWriteRequest{
 			IdempotencyKey: "rb-acct-1",
 			Name:           "应回滚账户",
@@ -784,10 +538,10 @@ func TestS3AuditWriteFailureRollsBackBusinessTables(t *testing.T) {
 			t.Fatalf("CreateAccount expected ErrAuditWriteFailed, got %v", err)
 		}
 
-		if len(sawRows) != 4 {
-			t.Fatalf("expected all 4 domains to have written business row in tx before audit hook aborted, got %v", sawRows)
+		if len(sawRows) != 3 {
+			t.Fatalf("expected all 3 domains to have written business row in tx before audit hook aborted, got %v", sawRows)
 		}
-		for _, table := range []string{"subscriptions", "goals", "venture", "venture_link", "account", "ledger_accounts", "audit_events", "changelog", "app_idempotency"} {
+		for _, table := range []string{"subscriptions", "goals", "account", "ledger_accounts", "audit_events", "changelog", "app_idempotency"} {
 			if got := countQuery(t, s, `SELECT count(*) FROM `+table); got != 0 {
 				t.Fatalf("table %s leaked %d rows after audit failure rollback", table, got)
 			}
@@ -890,25 +644,6 @@ func TestCrossDomainContinuousAuditHashChainAndQueries(t *testing.T) {
 	if err != nil {
 		t.Fatalf("goal: %v", err)
 	}
-	vn, err := a.CreateVenture(ctx, app.VentureWriteRequest{
-		IdempotencyKey: "chain-vn-1",
-		Name:           "独立开发",
-		Kind:           "product",
-		StartedOn:      "2026-08-01",
-	})
-	if err != nil {
-		t.Fatalf("vn: %v", err)
-	}
-	if _, err := a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{
-		IdempotencyKey:   "chain-vn-link-1",
-		ExpectedRevision: 1,
-		SubjectKind:      "subscription",
-		SubjectID:        sub.SubscriptionID,
-		Role:             "cost",
-		ShareBp:          intp(8000),
-	}); err != nil {
-		t.Fatalf("link: %v", err)
-	}
 	if _, err := a.CancelSubscription(ctx, sub.SubscriptionID, app.SubscriptionWriteRequest{
 		IdempotencyKey:   "chain-sub-cancel-1",
 		ExpectedRevision: 1,
@@ -922,12 +657,6 @@ func TestCrossDomainContinuousAuditHashChainAndQueries(t *testing.T) {
 	}); err != nil {
 		t.Fatalf("archive goal: %v", err)
 	}
-	if _, err := a.ArchiveVenture(ctx, vn.VentureID, app.VentureWriteRequest{
-		IdempotencyKey:   "chain-vn-archive-1",
-		ExpectedRevision: 2,
-	}); err != nil {
-		t.Fatalf("archive vn: %v", err)
-	}
 	if _, err := a.DisableAccount(ctx, acct.AccountID, app.AccountWriteRequest{
 		IdempotencyKey:   "chain-acct-disable-1",
 		ExpectedRevision: 1,
@@ -936,7 +665,7 @@ func TestCrossDomainContinuousAuditHashChainAndQueries(t *testing.T) {
 	}
 
 	report, err := a.VerifyAuditChain(ctx)
-	if err != nil || !report.Valid || report.Count != 9 {
+	if err != nil || !report.Valid || report.Count != 6 {
 		t.Fatalf("VerifyAuditChain failed: report=%+v err=%v", report, err)
 	}
 
@@ -948,14 +677,6 @@ func TestCrossDomainContinuousAuditHashChainAndQueries(t *testing.T) {
 	goals, err := a.ListGoals(ctx, app.ListGoalsQuery{Status: "all"})
 	if err != nil || goals.Total != 1 || goals.Items[0].Status != "achieved" || goals.Items[0].Revision != 2 {
 		t.Fatalf("ListGoals: %+v err=%v", goals, err)
-	}
-	vns, err := a.ListVentures(ctx, app.ListVenturesQuery{Status: "all"})
-	if err != nil || vns.Total != 1 || vns.Items[0].Status != "ended" || vns.Items[0].Revision != 3 {
-		t.Fatalf("ListVentures: %+v err=%v", vns, err)
-	}
-	links, err := a.ListVentureLinks(ctx, vn.VentureID)
-	if err != nil || len(links) != 1 || links[0].ShareBp != 8000 {
-		t.Fatalf("ListVentureLinks: %+v err=%v", links, err)
 	}
 	accts, err := a.ListAccounts(ctx, app.ListAccountsQuery{Status: "all"})
 	if err != nil || accts.Total != 1 || accts.Items[0].Status != "archived" || accts.Items[0].Revision != 2 {

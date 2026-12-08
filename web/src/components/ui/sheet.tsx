@@ -61,6 +61,7 @@ function SheetContent({
   customWidthPx = null,
   floating = false,
   floatingOffset,
+  hideOverlay = false,
   style,
   showCloseButton = true,
   preventOutsideClose = false,
@@ -73,6 +74,7 @@ function SheetContent({
   customWidthPx?: number | null
   floating?: boolean
   floatingOffset?: { x: number; y: number }
+  hideOverlay?: boolean
   showCloseButton?: boolean
   preventOutsideClose?: boolean
 }) {
@@ -98,26 +100,42 @@ function SheetContent({
 
   return (
     <SheetPortal>
-      <SheetOverlay />
+      {!hideOverlay && <SheetOverlay />}
       <SheetPrimitive.Content
         data-slot="sheet-content"
         data-side={side}
         data-overlay-size={size}
         data-floating={isFloating ? "true" : undefined}
+        data-detached={side === "right" && !isFloating ? "true" : undefined}
         style={resolvedStyle}
         onPointerDownOutside={(event) => {
-          if (preventOutsideClose) event.preventDefault()
+          const isFloatingPortal =
+            event.target instanceof Element &&
+            Boolean(
+              event.target.closest(
+                '[data-slot="select-content"], [data-slot="account-select-popover"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-radix-popper-content-wrapper]',
+              ),
+            )
+          if (preventOutsideClose || hideOverlay || isFloatingPortal) event.preventDefault()
           onPointerDownOutside?.(event)
         }}
         onInteractOutside={(event) => {
-          if (preventOutsideClose) event.preventDefault()
+          const isFloatingPortal =
+            event.target instanceof Element &&
+            Boolean(
+              event.target.closest(
+                '[data-slot="select-content"], [data-slot="account-select-popover"], [data-slot="dropdown-menu-content"], [data-slot="popover-content"], [data-radix-popper-content-wrapper]',
+              ),
+            )
+          if (preventOutsideClose || hideOverlay || isFloatingPortal) event.preventDefault()
           onInteractOutside?.(event)
         }}
         className={cn(
           isFloating
-            ? "ys-floating-inspector fixed z-50 flex max-h-[84vh] flex-col overflow-hidden rounded-2xl border bg-popover/95 text-sm text-popover-foreground shadow-2xl backdrop-blur-xl transition-opacity duration-150 ease-in-out data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
+            ? "ys-floating-inspector ys-inspector-card fixed z-[55] flex max-h-[84vh] flex-col overflow-hidden rounded-[22px] text-sm text-popover-foreground transition-opacity duration-150 ease-in-out data-open:animate-in data-open:fade-in-0 data-open:zoom-in-95 data-closed:animate-out data-closed:fade-out-0 data-closed:zoom-out-95"
             : cn(
-                "fixed z-50 flex flex-col gap-4 bg-popover bg-clip-padding pb-[env(safe-area-inset-bottom)] data-[side=left]:pt-[env(safe-area-inset-top)] data-[side=left]:pl-[env(safe-area-inset-left)] data-[side=right]:pt-[env(safe-area-inset-top)] data-[side=right]:pr-[env(safe-area-inset-right)] data-[side=top]:pt-[env(safe-area-inset-top)] text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[88svh] data-[side=bottom]:overflow-hidden data-[side=bottom]:rounded-t-2xl data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:border-l data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
+                "fixed z-[55] flex flex-col gap-4 bg-popover bg-clip-padding pb-[env(safe-area-inset-bottom)] data-[side=left]:pt-[env(safe-area-inset-top)] data-[side=left]:pl-[env(safe-area-inset-left)] data-[side=right]:pt-[env(safe-area-inset-top)] data-[side=right]:pr-[env(safe-area-inset-right)] data-[side=top]:pt-[env(safe-area-inset-top)] text-sm text-popover-foreground shadow-lg transition duration-200 ease-in-out data-[side=bottom]:inset-x-0 data-[side=bottom]:bottom-0 data-[side=bottom]:h-auto data-[side=bottom]:max-h-[88svh] data-[side=bottom]:overflow-hidden data-[side=bottom]:rounded-t-2xl data-[side=bottom]:border-t data-[side=left]:inset-y-0 data-[side=left]:left-0 data-[side=left]:h-full data-[side=left]:w-full data-[side=left]:border-r data-[side=right]:inset-y-0 data-[side=right]:right-0 data-[side=right]:h-full data-[side=right]:w-full data-[side=right]:border-l sm:data-[side=right]:inset-y-3 sm:data-[side=right]:right-3 sm:data-[side=right]:h-[calc(100svh-1.5rem)] sm:data-[side=right]:overflow-hidden sm:data-[side=right]:rounded-[22px] sm:data-[side=right]:border sm:data-[side=right]:pb-0 sm:data-[side=right]:pt-0 sm:data-[side=right]:pr-0 data-[side=top]:inset-x-0 data-[side=top]:top-0 data-[side=top]:h-auto data-[side=top]:border-b data-open:animate-in data-open:fade-in-0 data-[side=bottom]:data-open:slide-in-from-bottom-10 data-[side=left]:data-open:slide-in-from-left-10 data-[side=right]:data-open:slide-in-from-right-10 data-[side=top]:data-open:slide-in-from-top-10 data-closed:animate-out data-closed:fade-out-0 data-[side=bottom]:data-closed:slide-out-to-bottom-10 data-[side=left]:data-closed:slide-out-to-left-10 data-[side=right]:data-closed:slide-out-to-right-10 data-[side=top]:data-closed:slide-out-to-top-10",
+                side === "right" && "ys-inspector-card",
                 !hasCustomWidth && SHEET_WIDTH[size],
               ),
           className

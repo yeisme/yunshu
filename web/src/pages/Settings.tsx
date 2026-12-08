@@ -1,77 +1,83 @@
 import { useCallback, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import {
-  AlertTriangle,
-  Archive,
-  BookOpen,
-  ChevronDown,
-  ChevronRight,
-  Coins,
-  Database,
-  FileDown,
-  Palette,
-  RefreshCw,
-  Shield,
-  SlidersHorizontal,
-  Tags,
-  Wallet,
+  AlertTriangle, Archive, ArrowUpRight, Bot, ChevronDown, ChevronRight, Database,
+  FileDown, Keyboard, Palette, RefreshCw, SlidersHorizontal, Tags, Wallet, type LucideIcon,
 } from "lucide-react";
-import { Ledger, BalanceSheet, Store, type AssetValuation, type Source } from "@/mygo";
+import { BalanceSheet, Ledger, Store, type AssetValuation, type Source } from "@/mygo";
 import { useGo, useWorkspace } from "@/lib/go";
-import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
-import { useTheme } from "@/lib/theme";
-import {
-  deriveRules,
-  ledgerFreshness,
-  liabilityLinks,
-  valuationFreshness,
-  type FreshnessRow,
-} from "@/lib/derive/settings";
+import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
+import { usePageAnchors } from "@/lib/page-anchors";
+import { useTheme, type FontFamilyChoice } from "@/lib/theme";
+import { deriveRules, ledgerFreshness, liabilityLinks, valuationFreshness, type FreshnessRow } from "@/lib/derive/settings";
 import { backupAgeLabel, backupModeOf, formatBackupTime, newestBackup } from "@/lib/backup";
-import { money, mmdd, percent, timeHM } from "@/lib/format";
-import { Skeleton } from "@/components/ui/skeleton";
+import { mmdd, money, percent, timeHM } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Switch } from "@/components/ui/switch";
-import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
-import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
-import { RulesSection } from "@/components/yunshu/settings/RulesSection";
-import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
-import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
-import { AgentAccessSection } from "@/components/yunshu/settings/AgentAccessSection";
-import {
-  AppearanceSection,
-  PolicySection,
-  readExtendedTheme,
-} from "@/components/yunshu/settings/PolicySection";
-import { ExportSection } from "@/components/yunshu/settings/ExportSection";
-import { AnnualReviewPanel } from "@/components/yunshu/AnnualReviewPanel";
-import { BackupSection } from "@/components/yunshu/settings/BackupSection";
-import { SyncSection } from "@/components/yunshu/settings/SyncSection";
-import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
 import { AccountsSection } from "@/components/yunshu/account";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
+import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
+import { BackupSection } from "@/components/yunshu/settings/BackupSection";
+import { AboutLicenseCard } from "@/components/yunshu/settings/AboutLicenseCard";
+import { DiagnosticsSection } from "@/components/yunshu/settings/DiagnosticsSection";
+import { ExportSection } from "@/components/yunshu/settings/ExportSection";
+import { FontSettingsCard } from "@/components/yunshu/settings/FontSettingsCard";
+import { FxSnapshotsSection } from "@/components/yunshu/settings/FxSnapshotsSection";
+import { CoverageSection, HistorySection } from "@/components/yunshu/settings/HistorySection";
+import { KeymapSection } from "@/components/yunshu/settings/KeymapSection";
+import { AppearanceSection, PolicySection, readExtendedTheme, useResolvedThemeMode } from "@/components/yunshu/settings/PolicySection";
+import { RulesSection } from "@/components/yunshu/settings/RulesSection";
+import { ShortcutReferenceCard } from "@/components/yunshu/settings/ShortcutReferenceCard";
+import { SourcesSection } from "@/components/yunshu/settings/SourcesSection";
+import { SpatialCard } from "@/components/yunshu/spatial";
 import { cn } from "@/lib/utils";
 
-type SettingsTab = "general" | "data" | "advanced";
+export type SettingsCategory = "appearance" | "keymap" | "accounts" | "data" | "advanced";
 
-const SETTINGS_TABS: readonly { id: SettingsTab; label: string; hint: string }[] = [
-  { id: "general", label: "常用", hint: "云端同步账号、外观与数据来源" },
-  { id: "data", label: "数据", hint: "演示模式、账本导出、本地快照备份与恢复" },
-  { id: "advanced", label: "高级", hint: "Agent 授权与密钥安全、归类规则、口径六条与确认历史" },
-] as const;
+interface SettingsCategorySpec {
+  readonly id: SettingsCategory;
+  readonly testIdSuffix: string;
+  readonly label: string;
+  readonly hint: string;
+  readonly icon: LucideIcon;
+  readonly squircleClass: string;
+}
 
-const SOURCE_GROUPS = {
-  ledger: "账单来源",
-  valuation: "资产估值",
-} as const;
+const SETTINGS_CATEGORIES: readonly SettingsCategorySpec[] = [
+  { id: "appearance", testIdSuffix: "general", label: "外观与字体", hint: "主题、强调色、离线商用字体与动效", icon: Palette, squircleClass: "bg-primary/14 text-primary" },
+  { id: "keymap", testIdSuffix: "keymap", label: "布局与快捷键", hint: "宽屏工作区、检视器停靠与自定义快捷键", icon: Keyboard, squircleClass: "bg-[color-mix(in_oklab,var(--chart-2)_14%,transparent)] text-[var(--chart-2)]" },
+  { id: "accounts", testIdSuffix: "accounts", label: "账户与汇率", hint: "资金账户、汇率快照与账单数据源健康度", icon: Wallet, squircleClass: "bg-positive/14 text-positive" },
+  { id: "data", testIdSuffix: "data", label: "数据与备份", hint: "演示模式、SQLite 快照备份与账本导出", icon: Archive, squircleClass: "bg-warning-bg text-warning" },
+  { id: "advanced", testIdSuffix: "advanced", label: "规则与口径", hint: "归类规则、核算口径六条、确认历史与诊断", icon: SlidersHorizontal, squircleClass: "bg-muted text-foreground" },
+];
 
-/** 去除嵌套圆角卡片墙外框，使既有子区块融入 1px 发丝线偏好面板（不修改子组件源码） */
-const FLAT_SECTION_CLS =
+const SOURCE_GROUPS = { ledger: "账单来源", valuation: "资产估值" } as const;
+const FONT_LABELS: Record<FontFamilyChoice, string> = {
+  "source-sans": "思源黑体",
+  "lxgw-wenkai": "霞鹜文楷",
+  "source-serif": "思源宋体",
+  system: "系统原生",
+};
+
+/** 消除子组件内部遗留 `<Card data-slot="card">` 的重复外框与阴影，让外层 SpatialCard 成为唯一卡片层级 */
+const INNER_CARD_RESET =
   "[&>[data-slot=card]]:gap-4 [&>[data-slot=card]]:rounded-none [&>[data-slot=card]]:bg-transparent [&>[data-slot=card]]:py-0 [&>[data-slot=card]]:shadow-none [&>[data-slot=card]]:ring-0 [&>[data-slot=card]>[data-slot=card-header]]:px-0 [&>[data-slot=card]>[data-slot=card-content]]:px-0";
+const HIDE_INNER_HEADER = "[&>[data-slot=card]>[data-slot=card-header]]:hidden";
+const FOCUS_RING = "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring";
 
-const HIDE_CARD_HEADER_CLS = "[&>[data-slot=card]>[data-slot=card-header]]:hidden";
-
-function prefersReducedMotion(): boolean {
-  return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+function DetailList({ items }: { items: readonly { label: string; value: string; num?: boolean; muted?: boolean }[] }) {
+  return (
+    <dl className="ys-inspector-section grid grid-cols-[auto_1fr] gap-2.5 p-4 text-sm">
+      {items.map((it) => (
+        <div key={it.label} className="contents">
+          <dt className="text-muted-foreground">{it.label}</dt>
+          <dd className={cn("text-right", it.num && "num", it.muted ? "text-xs text-muted-foreground" : "font-medium")}>
+            {it.value}
+          </dd>
+        </div>
+      ))}
+    </dl>
+  );
 }
 
 function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElement | null) => void }) {
@@ -93,10 +99,10 @@ function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElemen
   };
 
   return (
-    <section className="pb-4" aria-labelledby="demo-dataset-label">
-      <label htmlFor="demo-dataset-switch" className="flex min-h-11 cursor-pointer items-center justify-between gap-4 py-2">
+    <section aria-labelledby="demo-dataset-label" className="flex flex-col gap-1.5">
+      <label htmlFor="demo-dataset-switch" className="flex min-h-11 cursor-pointer items-center justify-between gap-4">
         <span className="min-w-0">
-          <span id="demo-dataset-label" className="block text-sm font-medium">演示数据</span>
+          <span id="demo-dataset-label" className="block text-sm font-semibold text-foreground">演示数据模式</span>
           <span id="demo-dataset-description" className="mt-1 block text-xs leading-5 text-muted-foreground">
             使用固定种子生成的样本预览功能，与本地真实账本隔离。关闭即返回真实账本。
           </span>
@@ -109,8 +115,10 @@ function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElemen
           aria-describedby="demo-dataset-description"
           aria-disabled={switching}
           checked={info.dataset === "demo"}
-          onCheckedChange={(enabled) => { if (!switching) void changeDataset(enabled); }}
-          className="mr-2 data-[size=default]:h-6"
+          onCheckedChange={(enabled) => {
+            if (!switching) void changeDataset(enabled);
+          }}
+          className="shrink-0 data-[size=default]:h-6"
         />
       </label>
       {switching && <p role="status" className="text-xs text-muted-foreground">正在切换数据集…</p>}
@@ -119,34 +127,67 @@ function DemoDatasetSetting({ switchRef }: { switchRef?: (node: HTMLButtonElemen
   );
 }
 
-/**
- * 设置页：顶部「设置概览」条 + 三分区（常用 / 数据 / 高级）发丝线偏好布局。
- * - 常用：外观可视化配置（置顶）、数据来源状态摘要（异常项直达下钻 + 按需展开完整清单）、同步状态（占位）
- * - 数据：演示模式、导出账本、本地备份与恢复
- * - 高级：归类规则与覆盖、口径六条、确认历史（全部默认收起，按需展开）
- */
+function AgentsHubCalloutCard({ compact = false }: { compact?: boolean }) {
+  return (
+    <SpatialCard
+      padding="default"
+      data-testid="settings-agents-callout"
+      className={cn("flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between", compact && "p-5")}
+    >
+      <div className="flex min-w-0 flex-1 items-start gap-3">
+        <span className="mt-0.5 flex size-9 shrink-0 items-center justify-center rounded-xl bg-primary/14 text-primary">
+          <Bot className="size-4" strokeWidth={1.8} aria-hidden="true" />
+        </span>
+        <div className="min-w-0">
+          <h2 className="text-sm font-semibold text-foreground">Agent 与连接中心</h2>
+          <p className="mt-0.5 text-xs leading-5 text-muted-foreground">
+            MCP / CLI 加密密钥保险箱、14 日写入监控、待人类审阅队列与飞书 + DeepSeek 工作流已升级至独立旗舰页面。
+          </p>
+        </div>
+      </div>
+      <Button
+        type="button"
+        size="sm"
+        variant="outline"
+        data-testid="settings-open-agents-btn"
+        onClick={() => {
+          window.location.hash = "#/agents";
+        }}
+        className="shrink-0"
+      >
+        前往 Agent 与连接
+        <ArrowUpRight className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+      </Button>
+    </SpatialCard>
+  );
+}
+
 export interface SettingsPageProps {
   onOpenLedgerForAccount?: (accountId: string, accountName: string) => void;
 }
 
+/** macOS System Settings × Spatial Cards 双栏偏好设置页。 */
 export default function SettingsPage({ onOpenLedgerForAccount }: SettingsPageProps = {}) {
-  const [activeTab, setActiveTab] = useState<SettingsTab>("general");
+  const [activeCategory, setActiveCategory] = useState<SettingsCategory>("appearance");
   const { info } = useWorkspace();
   const restoreSwitchFocus = useRef(false);
-
   const switchRef = useCallback((node: HTMLButtonElement | null) => {
     if (node && restoreSwitchFocus.current) node.focus({ preventScroll: true });
   }, []);
 
   return (
     <div
-      onFocus={(event) => { restoreSwitchFocus.current = event.target.id === "demo-dataset-switch"; }}
-      onBlur={(event) => { if (event.relatedTarget) restoreSwitchFocus.current = false; }}
+      onFocus={(e) => {
+        restoreSwitchFocus.current = e.target.id === "demo-dataset-switch";
+      }}
+      onBlur={(e) => {
+        if (e.relatedTarget) restoreSwitchFocus.current = false;
+      }}
     >
       <SettingsContent
         key={info?.dataset}
-        activeTab={activeTab}
-        setActiveTab={setActiveTab}
+        activeCategory={activeCategory}
+        setActiveCategory={setActiveCategory}
         switchRef={switchRef}
         onOpenLedgerForAccount={onOpenLedgerForAccount}
       />
@@ -154,76 +195,64 @@ export default function SettingsPage({ onOpenLedgerForAccount }: SettingsPagePro
   );
 }
 
-function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAccount }: {
-  activeTab: SettingsTab;
-  setActiveTab: (tab: SettingsTab) => void;
+function SettingsContent({
+  activeCategory,
+  setActiveCategory,
+  switchRef,
+  onOpenLedgerForAccount,
+}: {
+  activeCategory: SettingsCategory;
+  setActiveCategory: (next: SettingsCategory) => void;
   switchRef: (node: HTMLButtonElement | null) => void;
   onOpenLedgerForAccount?: (accountId: string, accountName: string) => void;
 }) {
   const [sourcesExpanded, setSourcesExpanded] = useState(false);
   const [rulesExpanded, setRulesExpanded] = useState(false);
+  const [exportOpen, setExportOpen] = useState(false);
   const [liveAnnouncement, setLiveAnnouncement] = useState("");
-  const [drill, setDrill] = useState<{
-    title: string;
-    subtitle: string;
-    body: ReactNode;
-    evidence?: ReactNode;
-  } | null>(null);
-
-  const tabRefs = useRef<Record<SettingsTab, HTMLButtonElement | null>>({
-    general: null,
-    data: null,
-    advanced: null,
-  });
+  const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
+  const tabRefs = useRef<Partial<Record<SettingsCategory, HTMLButtonElement | null>>>({});
 
   const rawTheme = useTheme();
   const extTheme = readExtendedTheme(rawTheme);
-  const { info, version, refresh: refreshWorkspace } = useWorkspace();
+  const resolvedTheme = useResolvedThemeMode(extTheme.resolved);
+  const { info, version, scopeKey, refresh: refreshWorkspace } = useWorkspace();
   const today = useGo(() => Ledger.today(), [version]);
-  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
-  const sheet = useGo(() => info?.dataset === "demo" ? BalanceSheet.snapshot() : Promise.resolve(null), [version]);
-  // 快照列表只读一次：概览条「上次备份」与数据分区的 BackupSection 共用同一份状态，备份或恢复后同步刷新。
+  const cutoff = today.data?.meta.as_of;
+  const needsRows = activeCategory === "advanced" || (activeCategory === "data" && exportOpen);
+  const entries = useLedgerRead(
+    needsRows && cutoff ? JSON.stringify([scopeKey, activeCategory, cutoff]) : null,
+    async (signal) => {
+      if (activeCategory === "advanced") {
+        const page = await Ledger.queryEntriesPage({ page_size: 200, as_of: cutoff });
+        signal.throwIfAborted();
+        return page.rows;
+      }
+      const pages = await Promise.all(
+        ["confirmed", "pending"].map((status) => readLedgerMatches({ status, as_of: cutoff }, signal)),
+      );
+      return pages.flat();
+    },
+  );
+  const sheet = useGo(() => (info?.dataset === "demo" ? BalanceSheet.snapshot() : Promise.resolve(null)), [version]);
   const backups = useGo(() => Store.listBackups(), [info?.dataset, version]);
-  // 每次渲染重算（很便宜）：「今天 / 昨天」跨过午夜也要跟着变，不能被 memo 冻住。
-  const lastBackupSummary = (() => {
-    const demo = backupModeOf(info?.dataset) === "demo" ? "演示" : undefined;
-    if (backups.error) return { text: "读取失败", sub: demo };
-    if (!backups.data) return { text: "—", sub: demo };
+
+  usePageAnchors([], `settings-${activeCategory}`);
+
+  const lastBackupText = useMemo(() => {
+    if (backups.error) return "读取失败";
+    if (!backups.data) return "—";
     const latest = newestBackup(backups.data);
-    if (!latest) return { text: "暂无备份", sub: demo };
-    return { text: formatBackupTime(latest.created_at), sub: demo ?? backupAgeLabel(latest.created_at, new Date()) ?? undefined };
-  })();
+    if (!latest) return "暂无备份";
+    const age = backupModeOf(info?.dataset) === "demo" ? "演示" : backupAgeLabel(latest.created_at, new Date());
+    return age ? `${formatBackupTime(latest.created_at)} · ${age}` : formatBackupTime(latest.created_at);
+  }, [backups.data, backups.error, info?.dataset]);
 
-  const rows = entries.data?.rows ?? [];
-  const derivedRules = useMemo(() => deriveRules(rows), [rows]);
-
-  const settingsAnchors = useMemo<readonly PageAnchorItem[]>(() => {
-    if (today.loading && !today.data) return [];
-    if (activeTab === "general") {
-      return [
-        { id: "settings-sync-anchor", label: "同步诊断", icon: RefreshCw },
-        { id: "settings-appearance-anchor", label: "外观偏好", icon: Palette },
-        { id: "settings-accounts-anchor", label: "账户管理", icon: Wallet },
-        { id: "settings-fx-anchor", label: "汇率快照", icon: Coins },
-        { id: "settings-sources", label: "数据来源", icon: Database },
-      ];
-    }
-    if (activeTab === "data") {
-      return [
-        { id: "settings-export", label: "账本导出", icon: FileDown },
-        { id: "settings-backup", label: "备份档案", icon: Archive },
-        { id: "settings-annual-review-anchor", label: "年度财务年鉴", icon: BookOpen },
-      ];
-    }
-    return [
-      { id: "settings-agent-auth-anchor", label: "Agent 授权", icon: Shield },
-      { id: "settings-rules", label: "归类规则", icon: Tags },
-      { id: "settings-policy-anchor", label: "口径六条", icon: SlidersHorizontal },
-      { id: "settings-history", label: "确认历史", icon: Database },
-      { id: "settings-diagnostics-anchor", label: "同步诊断", icon: AlertTriangle },
-    ];
-  }, [activeTab, today.loading, today.data]);
-  usePageAnchors(settingsAnchors, `settings-${activeTab}`);
+  const rows = entries.data ?? EMPTY_LEDGER_ROWS;
+  const derivedRules = useMemo(
+    () => deriveRules(activeCategory === "advanced" ? rows : EMPTY_LEDGER_ROWS),
+    [activeCategory, rows],
+  );
 
   const refresh = () => {
     today.reload();
@@ -232,68 +261,52 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
     setLiveAnnouncement("已刷新数据来源、账目与资产估值状态");
   };
 
-  const switchTab = (next: SettingsTab, announceText?: string) => {
-    setActiveTab(next);
-    const meta = SETTINGS_TABS.find((t) => t.id === next);
-    setLiveAnnouncement(announceText ?? `已切换到${meta?.label ?? next}设置分区`);
-  };
-
-  const jumpToTarget = (
-    tab: SettingsTab,
-    elementId: string,
-    announceText: string,
-    focusSelector?: string,
-  ) => {
-    setActiveTab(tab);
-    setLiveAnnouncement(announceText);
-    requestAnimationFrame(() => {
-      requestAnimationFrame(() => {
-        const container = document.getElementById(elementId);
-        if (!container) return;
-        container.scrollIntoView({
-          behavior: prefersReducedMotion() ? "auto" : "smooth",
-          block: "start",
-        });
-        const focusTarget = focusSelector
-          ? container.querySelector<HTMLElement>(focusSelector)
-          : container;
-        focusTarget?.focus({ preventScroll: true });
-      });
-    });
+  const switchCategory = (next: SettingsCategory, announceText?: string) => {
+    setActiveCategory(next);
+    const meta = SETTINGS_CATEGORIES.find((c) => c.id === next);
+    setLiveAnnouncement(announceText ?? `已切换到${meta?.label ?? next}设置`);
   };
 
   const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, index: number) => {
-    let nextIdx = index;
-    if (e.key === "ArrowRight") nextIdx = (index + 1) % SETTINGS_TABS.length;
-    else if (e.key === "ArrowLeft") nextIdx = (index - 1 + SETTINGS_TABS.length) % SETTINGS_TABS.length;
-    else if (e.key === "Home") nextIdx = 0;
-    else if (e.key === "End") nextIdx = SETTINGS_TABS.length - 1;
-    else return;
+    const n = SETTINGS_CATEGORIES.length;
+    const nextIdx =
+      e.key === "ArrowRight" || e.key === "ArrowDown"
+        ? (index + 1) % n
+        : e.key === "ArrowLeft" || e.key === "ArrowUp"
+          ? (index - 1 + n) % n
+          : e.key === "Home"
+            ? 0
+            : e.key === "End"
+              ? n - 1
+              : -1;
+    if (nextIdx === -1) return;
     e.preventDefault();
-    const nextTab = SETTINGS_TABS[nextIdx]?.id;
-    if (!nextTab) return;
-    switchTab(nextTab);
-    tabRefs.current[nextTab]?.focus();
+    const nextCat = SETTINGS_CATEGORIES[nextIdx]?.id;
+    if (!nextCat) return;
+    switchCategory(nextCat);
+    tabRefs.current[nextCat]?.focus();
   };
 
   if (today.loading && !today.data) {
     return (
-      <div>
-        {activeTab === "data" && <DemoDatasetSetting switchRef={switchRef} />}
-        <div className="flex flex-col gap-4" aria-busy="true">
-          <Skeleton className="h-16 w-full" />
-          <Skeleton className="h-10 w-64" />
-          <Skeleton className="h-72 w-full" />
+      <div className="flex flex-col gap-4" aria-busy="true">
+        {activeCategory === "data" && <DemoDatasetSetting switchRef={switchRef} />}
+        <Skeleton className="h-14 w-full rounded-2xl" />
+        <div className="flex flex-col gap-4 lg:flex-row">
+          <Skeleton className="h-64 w-full rounded-2xl lg:w-56" />
+          <Skeleton className="h-96 flex-1 rounded-2xl" />
         </div>
       </div>
     );
   }
   if (today.error || !today.data) {
     return (
-      <>
-        <DemoDatasetSetting switchRef={switchRef} />
+      <div className="flex flex-col gap-4">
+        <SpatialCard padding="default">
+          <DemoDatasetSetting switchRef={switchRef} />
+        </SpatialCard>
         <LoadError error={today.error} onRetry={refresh} />
-      </>
+      </div>
     );
   }
 
@@ -313,7 +326,6 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
 
   const totalAttentionCount = ledgerStaleRows.length + valuationStaleRows.length;
   const totalSourceItems = ledgerRows.length + valuationRows.length;
-
   const sourceById = new Map(d.source_coverage.sources.map((s) => [s.source_id, s]));
   const assetById = new Map((sheet.data?.assets ?? []).map((a) => [a.asset_id, a]));
 
@@ -326,30 +338,17 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
       title: `${SOURCE_GROUPS.ledger} · ${row.name}`,
       subtitle: "同步状态、覆盖区间与缺口",
       body: source ? (
-        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-          <dt className="text-muted-foreground">状态</dt>
-          <dd className="text-right font-medium">
-            {row.tier_label ?? (source.status === "active" ? "正常" : source.status)}
-          </dd>
-          <dt className="text-muted-foreground">最后成功</dt>
-          <dd className="num text-right">{source.last_success_at ?? "—"}</dd>
-          <dt className="text-muted-foreground">覆盖区间</dt>
-          <dd className="num text-right">
-            {source.coverage_start ?? "—"} → {source.coverage_end ?? "—"}
-          </dd>
-          <dt className="text-muted-foreground">缺口天数</dt>
-          <dd className="num text-right">
-            {row.coverage && row.coverage.gap_days > 0
-              ? `缺 ${row.coverage.gap_days} 天（截至 ${asOf.slice(0, 10)}）`
-              : "缺 0 天"}
-          </dd>
-          <dt className="text-muted-foreground">阈值策略</dt>
-          <dd className="text-right text-xs text-muted-foreground">{row.threshold_why}</dd>
-        </dl>
+        <DetailList
+          items={[
+            { label: "状态", value: row.tier_label ?? (source.status === "active" ? "正常" : source.status) },
+            { label: "最后成功", value: source.last_success_at ?? "—", num: true },
+            { label: "覆盖区间", value: `${source.coverage_start ?? "—"} → ${source.coverage_end ?? "—"}`, num: true },
+            { label: "缺口天数", value: row.coverage && row.coverage.gap_days > 0 ? `缺 ${row.coverage.gap_days} 天（截至 ${asOf.slice(0, 10)}）` : "缺 0 天", num: true },
+            { label: "阈值策略", value: row.threshold_why, muted: true },
+          ]}
+        />
       ) : (
-        <p className="text-sm text-muted-foreground">
-          该来源尚未连接，可在账本页导入 CSV 建立来源覆盖。
-        </p>
+        <p className="text-sm text-muted-foreground">该来源尚未连接，可在账本页导入 CSV 建立来源覆盖。</p>
       ),
       evidence: (
         <p className="text-xs text-muted-foreground">
@@ -368,20 +367,15 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
       title: `${SOURCE_GROUPS.valuation} · ${row.name}`,
       subtitle: "估值新鲜度与阈值",
       body: asset ? (
-        <dl className="grid grid-cols-[auto_1fr] gap-2 text-sm">
-          <dt className="text-muted-foreground">当前估值</dt>
-          <dd className="num text-right font-medium">{money(asset.market_value_minor)}</dd>
-          <dt className="text-muted-foreground">估值来源</dt>
-          <dd className="text-right">{row.kind_label}</dd>
-          <dt className="text-muted-foreground">估值日期</dt>
-          <dd className="num text-right">{asset.valuation_at ?? "—"}</dd>
-          <dt className="text-muted-foreground">超阈值天数</dt>
-          <dd className="num text-right">
-            {overdue > 0 ? `超阈值 ${overdue} 天（已 ${asset.stale_days ?? "—"} 天）` : "缺 0 天（有效期内）"}
-          </dd>
-          <dt className="text-muted-foreground">阈值策略</dt>
-          <dd className="text-right text-xs text-muted-foreground">{row.threshold_why}</dd>
-        </dl>
+        <DetailList
+          items={[
+            { label: "当前估值", value: money(asset.market_value_minor), num: true },
+            { label: "估值来源", value: row.kind_label },
+            { label: "估值日期", value: asset.valuation_at ?? "—", num: true },
+            { label: "超阈值天数", value: overdue > 0 ? `超阈值 ${overdue} 天（已 ${asset.stale_days ?? "—"} 天）` : "缺 0 天（有效期内）", num: true },
+            { label: "阈值策略", value: row.threshold_why, muted: true },
+          ]}
+        />
       ) : (
         <p className="text-sm text-muted-foreground">暂无该资产的估值快照。</p>
       ),
@@ -393,589 +387,398 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
     });
   };
 
-  const themeShortLabel = extTheme.resolved === "dark" ? "深色" : "浅色";
-  const themeSourceHint = extTheme.choice === "system" ? "跟随系统" : "固定";
+  const activeSpec = SETTINGS_CATEGORIES.find((c) => c.id === activeCategory) ?? SETTINGS_CATEGORIES[0]!;
+  const attentionRows = [
+    ...ledgerStaleRows.map((row) => ({
+      key: `src-${row.key}`,
+      testId: `attention-source-${row.key}`,
+      name: row.name,
+      meta: `${SOURCE_GROUPS.ledger} · 覆盖到 ${row.coverage?.end ? mmdd(row.coverage.end) : "—"}`,
+      warn: `（缺 ${row.coverage?.gap_days ?? 0} 天）`,
+      onClick: () => openSourceDetail(sourceById.get(row.key) ?? null, row),
+    })),
+    ...valuationStaleRows.map((row) => {
+      const overdue =
+        row.age_days != null && row.threshold_days != null && row.age_days > row.threshold_days
+          ? Math.max(1, Math.round(row.age_days - row.threshold_days))
+          : 0;
+      return {
+        key: `val-${row.key}`,
+        testId: `attention-valuation-${row.key}`,
+        name: row.name,
+        meta: `${SOURCE_GROUPS.valuation} · 估值于 ${row.last_at ? mmdd(row.last_at) : "—"}`,
+        warn: `（超阈值 ${overdue} 天）`,
+        onClick: () => openValuationDetail(assetById.get(row.key) ?? null, row),
+      };
+    }),
+  ];
+
+  const sourceStatCells = [
+    { label: SOURCE_GROUPS.ledger, primary: `${ledgerHealthyCount}/${connectedLedgerRows.length} 正常`, warn: ledgerStaleRows.length > 0 ? `· ${ledgerStaleRows.length} 滞后` : "" },
+    { label: SOURCE_GROUPS.valuation, primary: valuationRows.length > 0 ? `${valuationHealthyCount}/${valuationRows.length} 有效` : "—", warn: valuationStaleRows.length > 0 ? `· ${valuationStaleRows.length} 过期` : "" },
+    { label: "负债接入", primary: liabilityRows.length > 0 ? `${liabilityRows.length - liabilityUnlinkedCount}/${liabilityRows.length} 已接入` : "—", warn: liabilityUnlinkedCount > 0 ? `· ${liabilityUnlinkedCount} 未接入` : "" },
+  ];
 
   return (
-    <div className="flex flex-col gap-4" data-testid="settings-page">
-      {/* 1. 顶部「设置概览」条：单行 5 项，每项点击跳到对应分区与控件；上方已有顶栏发丝线，只画底线避免双线 */}
-      <nav
-        aria-label="当前设置概览"
-        data-testid="settings-overview-bar"
-        className="grid grid-cols-2 divide-y divide-border border-b border-border sm:grid-cols-3 lg:grid-cols-5 lg:divide-x lg:divide-y-0"
-      >
-        <button
-          type="button"
-          data-testid="overview-item-theme"
-          aria-label={`主题：${themeShortLabel}（${themeSourceHint}），点击跳转到外观主题设置`}
-          onClick={() =>
-            jumpToTarget(
-              "general",
-              "settings-theme-row",
-              "已定位到外观主题设置",
-              `[data-testid="settings-theme-option-${extTheme.choice}"]`,
-            )
-          }
-          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors lg:first:pl-0 hover:bg-muted/50"
-        >
-          <span className="text-xs text-muted-foreground">主题</span>
-          <span className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
-            <span>{themeShortLabel}</span>
-            <span className="text-xs font-normal text-muted-foreground">· {themeSourceHint}</span>
-          </span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="overview-item-accent"
-          aria-label={`强调色：${extTheme.accentOption.label}，点击跳转到强调色设置`}
-          onClick={() =>
-            jumpToTarget(
-              "general",
-              "settings-accent-row",
-              "已定位到强调色设置",
-              extTheme.setAccent ? `[data-testid="settings-accent-option-${extTheme.accent}"]` : undefined,
-            )
-          }
-          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
-        >
-          <span className="text-xs text-muted-foreground">强调色</span>
-          <span className="flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
-            <span
-              className="inline-block size-2.5 shrink-0 rounded-full border border-border/60"
-              style={{ backgroundColor: extTheme.accentOption.token }}
-              aria-hidden="true"
-            />
-            <span className="truncate">{extTheme.accentOption.label}</span>
-          </span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="overview-item-density"
-          aria-label={`界面密度：${extTheme.densityLabel}，点击跳转到界面密度设置`}
-          onClick={() =>
-            jumpToTarget(
-              "general",
-              "settings-density-row",
-              "已定位到界面密度设置",
-              extTheme.setDensity ? `[data-testid="settings-density-option-${extTheme.density}"]` : undefined,
-            )
-          }
-          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
-        >
-          <span className="text-xs text-muted-foreground">密度</span>
-          <span className="truncate text-sm font-medium text-foreground">{extTheme.densityLabel}</span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="overview-item-sources"
-          aria-label={`数据源：账单 ${ledgerHealthyCount}/${connectedLedgerRows.length} 正常，资产估值 ${valuationHealthyCount}/${valuationRows.length} 有效，点击跳转到数据来源`}
-          onClick={() =>
-            jumpToTarget(
-              "general",
-              "settings-sources",
-              "已定位到数据来源状态摘要",
-              '[data-testid="toggle-sources-full"]',
-            )
-          }
-          className="group flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50"
-        >
-          <span className="text-xs text-muted-foreground">数据源</span>
-          <span className="num flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
-            <span>
-              {ledgerHealthyCount}/{connectedLedgerRows.length} 正常
-            </span>
-            {ledgerStaleRows.length > 0 && (
-              <span className="text-xs font-medium text-warning">· {ledgerStaleRows.length} 滞后</span>
-            )}
-          </span>
-        </button>
-
-        <button
-          type="button"
-          data-testid="overview-item-backup"
-          aria-label={`上次备份：${lastBackupSummary.text}${lastBackupSummary.sub ? `（${lastBackupSummary.sub}）` : ""}，点击跳转到备份与恢复`}
-          onClick={() =>
-            jumpToTarget(
-              "data",
-              "settings-backup",
-              "已切换到数据分区并定位到备份与恢复",
-              '[data-testid="backup-integrity-btn"]',
-            )
-          }
-          className="group col-span-2 flex min-h-14 min-w-0 flex-col justify-center gap-0.5 px-3 py-2.5 text-left transition-colors hover:bg-muted/50 sm:col-span-1"
-        >
-          <span className="text-xs text-muted-foreground">上次备份</span>
-          <span className="num flex items-center gap-1.5 truncate text-sm font-medium text-foreground">
-            <span className="truncate">{lastBackupSummary.text}</span>
-            {lastBackupSummary.sub && (
-              <span className="shrink-0 text-xs font-normal text-muted-foreground">
-                {lastBackupSummary.sub}
-              </span>
-            )}
-          </span>
-        </button>
-      </nav>
-
-      {/* 2. 三分区顶部 Tab 栏（常用 / 数据 / 高级）+ 数据截至时间戳 */}
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border">
-        <div
-          role="tablist"
-          aria-label="设置分区"
-          data-testid="settings-tablist"
-          className="-mb-px flex items-center gap-1"
-        >
-          {SETTINGS_TABS.map((tab, idx) => {
-            const active = activeTab === tab.id;
-            const showAttentionDot = tab.id === "general" && totalAttentionCount > 0;
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabRefs.current[tab.id] = el;
-                }}
-                type="button"
-                role="tab"
-                id={`settings-tab-${tab.id}`}
-                aria-selected={active}
-                aria-controls={`settings-panel-${tab.id}`}
-                tabIndex={active ? 0 : -1}
-                aria-label={`${tab.label}（${tab.hint}${showAttentionDot ? `，有 ${totalAttentionCount} 项来源需关注` : ""}）`}
-                data-testid={`settings-tab-${tab.id}`}
-                onClick={() => switchTab(tab.id)}
-                onKeyDown={(e) => handleTabKeyDown(e, idx)}
-                className={cn(
-                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 first:pl-0 text-sm transition-colors",
-                  active
-                    ? "border-ring font-semibold text-foreground"
-                    : "border-transparent font-medium text-muted-foreground hover:text-foreground",
-                )}
-              >
-                {tab.label}
-                {showAttentionDot && (
-                  <span
-                    className="inline-block size-1.5 rounded-full bg-warning"
-                    aria-hidden="true"
-                  />
-                )}
-              </button>
-            );
-          })}
+    <div className="flex flex-col gap-5" data-testid="settings-page">
+      {/* 顶部精炼状态摘要条 */}
+      <SpatialCard padding="default" data-testid="settings-overview-bar" className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 text-xs">
+          <button
+            type="button"
+            data-testid="overview-item-theme"
+            onClick={() => switchCategory("appearance", "已切换到外观与字体设置")}
+            className={cn("inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-muted/40 px-2.5 text-foreground transition-colors hover:bg-muted", FOCUS_RING)}
+          >
+            <span className="inline-block size-2.5 shrink-0 rounded-full border border-border/60" style={{ backgroundColor: extTheme.accentOption.token }} aria-hidden="true" />
+            <span className="font-medium">{resolvedTheme === "dark" ? "深色" : "浅色"}</span>
+            <span className="text-muted-foreground">· {FONT_LABELS[rawTheme.fontFamily]}</span>
+          </button>
+          <button
+            type="button"
+            data-testid="overview-item-sources"
+            onClick={() => switchCategory("accounts", "已切换到账户与数据源状态")}
+            className={cn("num inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-muted/40 px-2.5 text-foreground transition-colors hover:bg-muted", FOCUS_RING)}
+          >
+            <span className="text-muted-foreground">数据源</span>
+            <span className="font-medium">{ledgerHealthyCount}/{connectedLedgerRows.length} 正常</span>
+            {ledgerStaleRows.length > 0 && <span className="font-medium text-warning">· {ledgerStaleRows.length} 滞后</span>}
+          </button>
+          <button
+            type="button"
+            data-testid="overview-item-backup"
+            onClick={() => switchCategory("data", "已切换到数据与备份设置")}
+            className={cn("num inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-lg border border-border-hairline bg-muted/40 px-2.5 text-foreground transition-colors hover:bg-muted", FOCUS_RING)}
+          >
+            <span className="text-muted-foreground">上次备份</span>
+            <span className="font-medium">{lastBackupText}</span>
+          </button>
         </div>
-        <span className="num pb-2 text-xs text-muted-foreground" data-testid="settings-asof">
+        <span className="num text-xs text-muted-foreground" data-testid="settings-asof">
           数据截至 {mmdd(asOf)} {timeHM(asOf)}
         </span>
-      </div>
+      </SpatialCard>
 
-      {/* 3. 分区内容面板 */}
-      {activeTab === "general" && (
-        <div
-          role="tabpanel"
-          id="settings-panel-general"
-          aria-labelledby="settings-tab-general"
-          data-testid="settings-panel-general"
-          className="flex flex-col divide-y divide-border"
-        >
-          {/* 常用 · 1：同步（登录 / 注册 / 忘记密码与多设备状态） */}
-          <div id="settings-sync-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-            <SyncSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
-          </div>
-
-          {/* 常用 · 2：外观 */}
-          <div id="settings-appearance-anchor" className="scroll-mt-28 pt-6 max-md:scroll-mt-24">
-            <AppearanceSection onAnnounce={setLiveAnnouncement} />
-          </div>
-
-          {/* 常用 · 3：账户管理（新增 / 编辑 / 停用 + 消费分析下钻） */}
-          <div id="settings-accounts-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-            <AccountsSection onAnnounce={setLiveAnnouncement} onSelectAccount={onOpenLedgerForAccount} />
-          </div>
-
-          {/* 常用 · 4：汇率快照（多币种折算参考） */}
-          <div id="settings-fx-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-            <FxSnapshotsSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
-          </div>
-
-          {/* 常用 · 5：数据来源状态摘要（异常项置顶直达下钻 + 按需展开完整清单） */}
-          <section id="settings-sources" className="scroll-mt-28 pt-6 max-md:scroll-mt-24" data-testid="settings-sources-summary">
-            <div className="flex flex-wrap items-start justify-between gap-3 pb-4">
-              <div className="flex flex-col gap-0.5">
-                <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
-                  <Database className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  数据来源状态
-                </h2>
-                <p className="text-xs text-muted-foreground">
-                  按账单覆盖与资产估值新鲜度核查；滞后或过期项可直接点按查明细
-                </p>
-              </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={refresh}
-                  data-testid="sources-refresh-btn"
-                  className="max-md:h-9"
-                >
-                  <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                  刷新
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  aria-expanded={sourcesExpanded}
-                  aria-controls="settings-sources-full"
-                  className="max-md:h-9"
-                  data-testid="toggle-sources-full"
-                  onClick={() => {
-                    const next = !sourcesExpanded;
-                    setSourcesExpanded(next);
-                    setLiveAnnouncement(
-                      next
-                        ? `已展开全部 ${totalSourceItems} 项数据来源与资产估值明细`
-                        : "已收起数据来源完整明细，仅保留状态摘要",
-                    );
+      {/* macOS System Settings 双栏主体：左粘性分类栏 + 右 Spatial 卡片内容区 */}
+      <div className="flex flex-col gap-5 lg:flex-row lg:items-start">
+        <nav aria-label="设置分类" className="w-full shrink-0 lg:sticky lg:top-20 lg:w-56">
+          <div
+            role="tablist"
+            aria-label="设置分区"
+            data-testid="settings-tablist"
+            data-mobile-scroll="settings-tablist"
+            data-horizontal-scroll="true"
+            className="flex flex-row gap-1.5 overflow-x-auto pb-1 lg:flex-col lg:overflow-visible lg:rounded-2xl lg:border lg:border-border lg:bg-card lg:p-2 lg:pb-2"
+          >
+            {SETTINGS_CATEGORIES.map((cat, idx) => {
+              const Icon = cat.icon;
+              const active = activeCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  ref={(el) => {
+                    tabRefs.current[cat.id] = el;
                   }}
+                  type="button"
+                  role="tab"
+                  id={`settings-tab-${cat.testIdSuffix}`}
+                  aria-selected={active}
+                  aria-controls={`settings-panel-${cat.testIdSuffix}`}
+                  tabIndex={active ? 0 : -1}
+                  data-testid={`settings-tab-${cat.testIdSuffix}`}
+                  data-category={cat.id}
+                  onClick={() => switchCategory(cat.id)}
+                  onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                  className={cn(
+                    "group flex min-h-10 shrink-0 cursor-pointer items-center gap-2.5 rounded-xl px-3 py-2 text-left text-[13px] whitespace-nowrap transition-colors lg:w-full",
+                    FOCUS_RING,
+                    active
+                      ? "bg-primary/12 font-semibold text-foreground ring-1 ring-primary/25"
+                      : "border border-border-hairline bg-card font-medium text-muted-foreground hover:bg-muted/50 hover:text-foreground lg:border-transparent lg:bg-transparent",
+                  )}
                 >
-                  {sourcesExpanded ? "收起全部明细" : `查看全部（${totalSourceItems} 项）`}
-                  <ChevronDown
-                    className={cn("size-3.5 transition-transform duration-150", sourcesExpanded && "rotate-180")}
-                    strokeWidth={1.75}
-                    aria-hidden="true"
-                  />
-                </Button>
-              </div>
-            </div>
+                  <span className={cn("flex size-7 shrink-0 items-center justify-center rounded-lg", cat.squircleClass)} aria-hidden="true">
+                    <Icon className="size-3.5" strokeWidth={1.85} />
+                  </span>
+                  <span className="min-w-0 flex-1 truncate">{cat.label}</span>
+                  {cat.id === "accounts" && totalAttentionCount > 0 && (
+                    <span className="inline-block size-1.5 shrink-0 rounded-full bg-warning" aria-hidden="true" />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </nav>
 
-            {/* 三格紧凑健康计数条 */}
-            <div className="grid grid-cols-1 divide-y divide-border rounded-lg border border-border sm:grid-cols-3 sm:divide-x sm:divide-y-0">
-              <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
-                <span className="text-xs text-muted-foreground">{SOURCE_GROUPS.ledger}</span>
-                <span className="num text-sm font-medium text-foreground">
-                  {ledgerHealthyCount}/{connectedLedgerRows.length} 正常
-                  {ledgerStaleRows.length > 0 && (
-                    <span className="ml-1.5 text-xs text-warning">· {ledgerStaleRows.length} 滞后</span>
-                  )}
-                </span>
-              </div>
-              <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
-                <span className="text-xs text-muted-foreground">{SOURCE_GROUPS.valuation}</span>
-                <span className="num text-sm font-medium text-foreground">
-                  {valuationRows.length > 0 ? `${valuationHealthyCount}/${valuationRows.length} 有效` : "—"}
-                  {valuationStaleRows.length > 0 && (
-                    <span className="ml-1.5 text-xs text-warning">· {valuationStaleRows.length} 过期</span>
-                  )}
-                </span>
-              </div>
-              <div className="flex flex-col gap-0.5 px-3.5 py-2.5">
-                <span className="text-xs text-muted-foreground">负债接入</span>
-                <span className="num text-sm font-medium text-foreground">
-                  {liabilityRows.length > 0
-                    ? `${liabilityRows.length - liabilityUnlinkedCount}/${liabilityRows.length} 已接入`
-                    : "—"}
-                  {liabilityUnlinkedCount > 0 && (
-                    <span className="ml-1.5 text-xs text-warning">· {liabilityUnlinkedCount} 未接入</span>
-                  )}
-                </span>
-              </div>
+        <div className="flex min-w-0 flex-1 flex-col gap-4">
+          <div className="flex items-center gap-2.5 px-0.5">
+            <span className={cn("flex size-8 shrink-0 items-center justify-center rounded-xl", activeSpec.squircleClass)} aria-hidden="true">
+              <activeSpec.icon className="size-4" strokeWidth={1.85} />
+            </span>
+            <div className="min-w-0">
+              <h2 className="text-base font-semibold text-foreground">{activeSpec.label}</h2>
+              <p className="text-xs text-muted-foreground">{activeSpec.hint}</p>
             </div>
+          </div>
 
-            {/* 未展开完整清单时，直接置顶可点下钻的异常项 */}
-            {!sourcesExpanded && (
-              <div className="mt-3">
-                {totalAttentionCount > 0 ? (
-                  <ul className="divide-y divide-border border-t border-border" data-testid="sources-attention-list">
-                    {ledgerStaleRows.map((row) => {
-                      const gap = row.coverage?.gap_days ?? 0;
-                      const endText = row.coverage?.end ? mmdd(row.coverage.end) : "—";
-                      return (
-                        <li key={row.key}>
-                          <button
-                            type="button"
-                            onClick={() => openSourceDetail(sourceById.get(row.key) ?? null, row)}
-                            data-testid={`attention-source-${row.key}`}
-                            className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/50"
-                          >
-                            <span className="flex min-w-0 items-center gap-2.5">
-                              <AlertTriangle className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
-                              <span className="flex min-w-0 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">{row.name}</span>
-                                <span className="num text-xs text-muted-foreground">
-                                  {SOURCE_GROUPS.ledger} · 覆盖到 {endText}
-                                  <span className="ml-1 font-medium text-warning">（缺 {gap} 天）</span>
-                                </span>
-                              </span>
-                            </span>
-                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                              查明细
-                              <ChevronRight className="size-3.5" aria-hidden="true" />
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                    {valuationStaleRows.map((row) => {
-                      const overdue =
-                        row.age_days != null && row.threshold_days != null && row.age_days > row.threshold_days
-                          ? Math.max(1, Math.round(row.age_days - row.threshold_days))
-                          : 0;
-                      return (
-                        <li key={row.key}>
-                          <button
-                            type="button"
-                            onClick={() => openValuationDetail(assetById.get(row.key) ?? null, row)}
-                            data-testid={`attention-valuation-${row.key}`}
-                            className="-mx-2 flex min-h-11 w-[calc(100%+1rem)] items-center justify-between gap-3 rounded-md px-2 py-2 text-left transition-colors hover:bg-muted/50"
-                          >
-                            <span className="flex min-w-0 items-center gap-2.5">
-                              <AlertTriangle className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
-                              <span className="flex min-w-0 flex-col">
-                                <span className="truncate text-sm font-medium text-foreground">{row.name}</span>
-                                <span className="num text-xs text-muted-foreground">
-                                  {SOURCE_GROUPS.valuation} · 估值于 {row.last_at ? mmdd(row.last_at) : "—"}
-                                  <span className="ml-1 font-medium text-warning">
-                                    （超阈值 {overdue} 天）
+          {activeCategory === "appearance" && (
+            <div role="tabpanel" id="settings-panel-general" aria-labelledby="settings-tab-general" data-testid="settings-panel-general" className="flex flex-col gap-4">
+              <SpatialCard padding="default">
+                <AppearanceSection onAnnounce={setLiveAnnouncement} />
+              </SpatialCard>
+              <FontSettingsCard value={rawTheme.fontFamily} onChange={rawTheme.setFontFamily} className="ys-spatial-card p-5" />
+              <AgentsHubCalloutCard />
+            </div>
+          )}
+
+          {activeCategory === "keymap" && (
+            <div role="tabpanel" id="settings-panel-keymap" aria-labelledby="settings-tab-keymap" data-testid="settings-panel-keymap" className="flex flex-col gap-4">
+              <SpatialCard padding="default">
+                <KeymapSection onAnnounce={setLiveAnnouncement} />
+              </SpatialCard>
+              <ShortcutReferenceCard />
+            </div>
+          )}
+
+          {activeCategory === "accounts" && (
+            <div role="tabpanel" id="settings-panel-accounts" aria-labelledby="settings-tab-accounts" data-testid="settings-panel-accounts" className="flex flex-col gap-4">
+              <SpatialCard padding="default">
+                <AccountsSection onAnnounce={setLiveAnnouncement} onSelectAccount={onOpenLedgerForAccount} />
+              </SpatialCard>
+              <SpatialCard padding="default">
+                <FxSnapshotsSection asOf={asOf} onAnnounce={setLiveAnnouncement} />
+              </SpatialCard>
+              <SpatialCard padding="default" data-testid="settings-sources-summary" className="flex flex-col gap-4">
+                <section id="settings-sources" className="flex flex-col gap-3">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex flex-col gap-0.5">
+                      <h3 className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                        <Database className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                        数据来源状态
+                      </h3>
+                      <p className="text-xs text-muted-foreground">按账单覆盖与资产估值新鲜度核查；滞后或过期项可直接点按查明细</p>
+                    </div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button type="button" size="sm" variant="outline" onClick={refresh} data-testid="sources-refresh-btn" className="max-md:h-9">
+                        <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                        刷新
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        aria-expanded={sourcesExpanded}
+                        aria-controls="settings-sources-full"
+                        data-testid="toggle-sources-full"
+                        className="max-md:h-9"
+                        onClick={() => {
+                          const next = !sourcesExpanded;
+                          setSourcesExpanded(next);
+                          setLiveAnnouncement(next ? `已展开全部 ${totalSourceItems} 项数据来源与资产估值明细` : "已收起数据来源完整明细，仅保留状态摘要");
+                        }}
+                      >
+                        {sourcesExpanded ? "收起全部明细" : `查看全部（${totalSourceItems} 项）`}
+                        <ChevronDown className={cn("size-3.5 transition-transform duration-150", sourcesExpanded && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
+                      </Button>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 divide-y divide-border rounded-xl border border-border-hairline sm:grid-cols-3 sm:divide-x sm:divide-y-0">
+                    {sourceStatCells.map((cell) => (
+                      <div key={cell.label} className="flex flex-col gap-0.5 px-3.5 py-2.5">
+                        <span className="text-xs text-muted-foreground">{cell.label}</span>
+                        <span className="num text-sm font-medium text-foreground">
+                          {cell.primary}
+                          {cell.warn && <span className="ml-1.5 text-xs text-warning">{cell.warn}</span>}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+
+                  {!sourcesExpanded ? (
+                    attentionRows.length > 0 ? (
+                      <ul className="divide-y divide-border-hairline" data-testid="sources-attention-list">
+                        {attentionRows.map((item) => (
+                          <li key={item.key}>
+                            <button
+                              type="button"
+                              onClick={item.onClick}
+                              data-testid={item.testId}
+                              className={cn("flex min-h-11 w-full cursor-pointer items-center justify-between gap-3 rounded-lg px-2 py-2 text-left transition-colors hover:bg-muted/50", FOCUS_RING)}
+                            >
+                              <span className="flex min-w-0 items-center gap-2.5">
+                                <AlertTriangle className="size-4 shrink-0 text-warning" strokeWidth={1.75} aria-hidden="true" />
+                                <span className="flex min-w-0 flex-col">
+                                  <span className="truncate text-sm font-medium text-foreground">{item.name}</span>
+                                  <span className="num text-xs text-muted-foreground">
+                                    {item.meta}
+                                    <span className="ml-1 font-medium text-warning">{item.warn}</span>
                                   </span>
                                 </span>
                               </span>
-                            </span>
-                            <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
-                              查明细
-                              <ChevronRight className="size-3.5" aria-hidden="true" />
-                            </span>
-                          </button>
-                        </li>
-                      );
-                    })}
-                  </ul>
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    已连接的账单来源与资产估值均在有效期内，无滞后或过期项。
-                  </p>
-                )}
-              </div>
-            )}
-
-            {/* 按需展开完整来源清单（复用 SourcesSection，去外框去重标题） */}
-            {sourcesExpanded && (
-              <div
-                id="settings-sources-full"
-                data-testid="settings-sources-full"
-                className={cn("mt-4 border-t border-border pt-4", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}
-              >
-                <SourcesSection
-                  sources={d.source_coverage.sources}
-                  asOf={asOf}
-                  assets={sheet.data?.assets ?? null}
-                  liabilities={sheet.data?.liabilities ?? null}
-                  groupTitles={SOURCE_GROUPS}
-                  onRefresh={refresh}
-                  onSelectSource={openSourceDetail}
-                  onSelectValuation={openValuationDetail}
-                />
-              </div>
-            )}
-          </section>
-        </div>
-      )}
-
-      {activeTab === "data" && (
-        <div
-          role="tabpanel"
-          id="settings-panel-data"
-          aria-labelledby="settings-tab-data"
-          data-testid="settings-panel-data"
-          className="flex flex-col divide-y divide-border"
-        >
-          <DemoDatasetSetting switchRef={switchRef} />
-          <div id="settings-export" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-export">
-            {entries.error ? (
-              <EmptyState
-                variant="sync_failed"
-                layout="banner"
-                title="账目读取失败"
-                description="导出账本需要读取本地账目行；为避免误导，不显示上一次的结果。"
-                onAction={entries.reload}
-              />
-            ) : entries.data ? (
-              <ExportSection
-                rows={rows}
-                asOf={asOf}
-                categories={d.categories}
-                sources={d.source_coverage.sources}
-                dataset={info?.dataset}
-              />
-            ) : (
-              <Skeleton className="h-64 w-full" />
-            )}
-          </div>
-
-          <div id="settings-backup" className={cn("scroll-mt-28 py-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)} data-testid="settings-data-backup">
-            <BackupSection
-              dataset={info?.dataset}
-              backups={backups}
-              onRestored={() => {
-                setLiveAnnouncement("已从快照恢复数据库，正在重新读取全部页面数据");
-                void refreshWorkspace();
-              }}
-            />
-          </div>
-          <div id="settings-annual-review-anchor" className={cn("min-w-0 scroll-mt-28 pt-6 max-md:scroll-mt-24", FLAT_SECTION_CLS)}>
-            <AnnualReviewPanel version={version} />
-          </div>
-        </div>
-      )}
-
-      {activeTab === "advanced" && (
-        <div
-          role="tabpanel"
-          id="settings-panel-advanced"
-          aria-labelledby="settings-tab-advanced"
-          data-testid="settings-panel-advanced"
-          className="flex flex-col gap-2"
-        >
-          <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-            <SlidersHorizontal className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            以下为低频规则、核算口径与审计轨迹，默认收起以减少界面噪音；点按任意一项按需展开。
-          </p>
-
-          <div className="divide-y divide-border border-t border-border">
-            {/* 高级 · 0：Agent 授权与密钥安全控制台 */}
-            <div id="settings-agent-auth-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-              <AgentAccessSection onAnnounce={setLiveAnnouncement} />
-            </div>
-
-            {/* 高级 · 1：归类规则与覆盖（默认折叠） */}
-            <section id="settings-rules" className="scroll-mt-28 py-2 max-md:scroll-mt-24" data-testid="advanced-rules-section">
-              <h2 className="m-0">
-                <button
-                  type="button"
-                  aria-expanded={rulesExpanded}
-                  aria-controls="settings-rules-panel"
-                  data-testid="toggle-rules-section"
-                  onClick={() => {
-                    const next = !rulesExpanded;
-                    setRulesExpanded(next);
-                    setLiveAnnouncement(
-                      next
-                        ? `已展开归类规则与分类覆盖，共 ${derivedRules.rules.length} 条已生效规则`
-                        : "归类规则已收起",
-                    );
-                  }}
-                  className="-mx-2 flex min-h-12 w-[calc(100%+1rem)] items-center justify-between gap-4 rounded-md px-2 py-2.5 text-left transition-colors hover:bg-muted/50"
-                >
-                  <span className="flex min-w-0 flex-1 items-start gap-2.5">
-                    <Tags className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="flex min-w-0 flex-col gap-0.5">
-                      <span className="text-sm font-semibold text-foreground">
-                        {rulesExpanded ? "归类规则与本月覆盖" : "归类规则 · 点此展开"}
-                      </span>
-                      <span className="num truncate text-xs font-normal text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal">
-                        {entries.error
-                          ? "账目读取失败，展开后可重试加载规则"
-                          : `已生效 ${derivedRules.rules.length} 条 · 本月已归类 ${categorizedPct} · 未归类 ${money(catUncMinor)}${derivedRules.unresolved.length > 0 ? ` · ${derivedRules.unresolved.length} 项待手动` : ""}`}
-                      </span>
-                    </span>
-                  </span>
-                  <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
-                    {rulesExpanded ? "收起" : `展开（${derivedRules.rules.length} 条）`}
-                    <ChevronDown
-                      className={cn("size-4 transition-transform duration-150", rulesExpanded && "rotate-180")}
-                      strokeWidth={1.75}
-                      aria-hidden="true"
-                    />
-                  </span>
-                </button>
-              </h2>
-
-              {rulesExpanded && (
-                <div
-                  id="settings-rules-panel"
-                  data-testid="rules-expanded-panel"
-                  className="mt-2 flex flex-col gap-6 border-t border-border pt-4"
-                >
-                  <div className={cn(FLAT_SECTION_CLS, "[&_.border-card]:border-background")}>
-                    <CoverageSection categories={d.categories} />
-                  </div>
-                  <div className={cn("border-t border-border pt-4", FLAT_SECTION_CLS, HIDE_CARD_HEADER_CLS)}>
-                    {entries.error ? (
-                      <EmptyState
-                        variant="sync_failed"
-                        layout="banner"
-                        title="账目读取失败"
-                        description="归类规则与确认历史需要账目行；为避免误导，不显示上一次的结果。"
-                        onAction={entries.reload}
-                      />
-                    ) : entries.loading && !entries.data ? (
-                      <Skeleton className="h-64 w-full" />
+                              <span className="inline-flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                                查明细
+                                <ChevronRight className="size-3.5" aria-hidden="true" />
+                              </span>
+                            </button>
+                          </li>
+                        ))}
+                      </ul>
                     ) : (
-                      <RulesSection rows={rows} categories={d.categories} onDataChanged={refresh} />
-                    )}
-                  </div>
+                      <p className="text-xs text-muted-foreground">已连接的账单来源与资产估值均在有效期内，无滞后或过期项。</p>
+                    )
+                  ) : (
+                    <div id="settings-sources-full" data-testid="settings-sources-full" className={cn("border-t border-border-hairline pt-4", INNER_CARD_RESET, HIDE_INNER_HEADER)}>
+                      <SourcesSection
+                        sources={d.source_coverage.sources}
+                        asOf={asOf}
+                        assets={sheet.data?.assets ?? null}
+                        liabilities={sheet.data?.liabilities ?? null}
+                        groupTitles={SOURCE_GROUPS}
+                        onRefresh={refresh}
+                        onSelectSource={openSourceDetail}
+                        onSelectValuation={openValuationDetail}
+                      />
+                    </div>
+                  )}
+                </section>
+              </SpatialCard>
+            </div>
+          )}
+
+          {activeCategory === "data" && (
+            <div role="tabpanel" id="settings-panel-data" aria-labelledby="settings-tab-data" data-testid="settings-panel-data" className="flex flex-col gap-4">
+              <SpatialCard padding="default">
+                <DemoDatasetSetting switchRef={switchRef} />
+              </SpatialCard>
+              <SpatialCard padding="default" data-testid="settings-data-backup">
+                <div id="settings-backup" className={INNER_CARD_RESET}>
+                  <BackupSection
+                    dataset={info?.dataset}
+                    backups={backups}
+                    onRestored={() => {
+                      setLiveAnnouncement("已从快照恢复数据库，正在重新读取全部页面数据");
+                      void refreshWorkspace();
+                    }}
+                  />
                 </div>
-              )}
-            </section>
-
-            {/* 高级 · 2：口径六条（默认折叠，展开为紧凑列表） */}
-            <div id="settings-policy-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-              <PolicySection d={d} asOf={asOf} />
+              </SpatialCard>
+              <SpatialCard padding="default" data-testid="settings-data-export">
+                <div id="settings-export" className={INNER_CARD_RESET}>
+                  {!exportOpen ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="min-w-0">
+                        <h3 className="text-sm font-semibold text-foreground">账本导出</h3>
+                        <p className="mt-0.5 text-xs text-muted-foreground">导出 CSV / JSON 账本明细与分类结构，支持离线归档与对账</p>
+                      </div>
+                      <Button type="button" size="sm" variant="outline" onClick={() => setExportOpen(true)}>
+                        <FileDown className="size-3.5" aria-hidden="true" />
+                        准备导出账本
+                      </Button>
+                    </div>
+                  ) : entries.error ? (
+                    <EmptyState
+                      variant="sync_failed"
+                      layout="banner"
+                      title="账目读取失败"
+                      description="导出账本需要读取本地账目行；为避免误导，不显示上一次的结果。"
+                      onAction={entries.reload}
+                    />
+                  ) : entries.data ? (
+                    <ExportSection rows={rows} asOf={asOf} categories={d.categories} sources={d.source_coverage.sources} dataset={info?.dataset} />
+                  ) : (
+                    <Skeleton className="h-48 w-full rounded-xl" />
+                  )}
+                </div>
+              </SpatialCard>
+              <AboutLicenseCard />
             </div>
+          )}
 
-            {/* 高级 · 3：确认历史（沿用 HistorySection 默认折叠态并去外框融入） */}
-            <div
-              id="settings-history"
-              data-testid="advanced-history-section"
-              className={cn("scroll-mt-28 py-4 max-md:scroll-mt-24", FLAT_SECTION_CLS, "[&_.ring-card]:ring-background")}
-            >
-              {entries.error ? (
-                <EmptyState
-                  variant="sync_failed"
-                  layout="banner"
-                  title="确认历史暂时不可用"
-                  description="账目行读取失败；请重试后再查看同步与确认记录。"
-                  onAction={entries.reload}
-                />
-              ) : entries.data ? (
-                <HistorySection
-                  rows={rows}
-                  sources={d.source_coverage.sources}
-                  comparison={d.comparison}
-                />
-              ) : (
-                <Skeleton className="h-20 w-full" />
-              )}
+          {activeCategory === "advanced" && (
+            <div role="tabpanel" id="settings-panel-advanced" aria-labelledby="settings-tab-advanced" data-testid="settings-panel-advanced" className="flex flex-col gap-4">
+              <AgentsHubCalloutCard compact />
+              <SpatialCard padding="default">
+                <section id="settings-rules" data-testid="advanced-rules-section">
+                  <h3 className="m-0">
+                    <button
+                      type="button"
+                      aria-expanded={rulesExpanded}
+                      aria-controls="settings-rules-panel"
+                      data-testid="toggle-rules-section"
+                      onClick={() => {
+                        const next = !rulesExpanded;
+                        setRulesExpanded(next);
+                        setLiveAnnouncement(next ? `已展开归类规则与分类覆盖，共 ${derivedRules.rules.length} 条已生效规则` : "归类规则已收起");
+                      }}
+                      className={cn("flex min-h-11 w-full cursor-pointer items-center justify-between gap-4 rounded-lg text-left transition-colors hover:bg-muted/40", FOCUS_RING)}
+                    >
+                      <span className="flex min-w-0 flex-1 items-start gap-2.5">
+                        <Tags className="mt-0.5 size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                        <span className="flex min-w-0 flex-col gap-0.5">
+                          <span className="text-sm font-semibold text-foreground">
+                            {rulesExpanded ? "归类规则与本月覆盖" : "归类规则 · 点此展开"}
+                          </span>
+                          <span className="num truncate text-xs font-normal text-muted-foreground max-md:line-clamp-2 max-md:whitespace-normal">
+                            {entries.loading
+                              ? "正在读取归类规则…"
+                              : entries.error
+                                ? "账目读取失败，展开后可重试加载规则"
+                                : `已生效 ${derivedRules.rules.length} 条 · 本月已归类 ${categorizedPct} · 未归类 ${money(catUncMinor)}${derivedRules.unresolved.length > 0 ? ` · ${derivedRules.unresolved.length} 项待手动` : ""}`}
+                          </span>
+                        </span>
+                      </span>
+                      <span className="inline-flex shrink-0 items-center gap-1 text-xs font-medium text-muted-foreground">
+                        {rulesExpanded ? "收起" : entries.data ? `展开（${derivedRules.rules.length} 条）` : "展开"}
+                        <ChevronDown className={cn("size-4 transition-transform duration-150", rulesExpanded && "rotate-180")} strokeWidth={1.75} aria-hidden="true" />
+                      </span>
+                    </button>
+                  </h3>
+                  {rulesExpanded && (
+                    <div id="settings-rules-panel" data-testid="rules-expanded-panel" className="mt-3 flex flex-col gap-5 border-t border-border-hairline pt-4">
+                      <div className={cn(INNER_CARD_RESET, "[&_.border-card]:border-background")}>
+                        <CoverageSection categories={d.categories} />
+                      </div>
+                      <div className={cn("border-t border-border-hairline pt-4", INNER_CARD_RESET, HIDE_INNER_HEADER)}>
+                        {entries.error ? (
+                          <EmptyState variant="sync_failed" layout="banner" title="账目读取失败" description="归类规则与确认历史需要账目行；为避免误导，不显示上一次的结果。" onAction={entries.reload} />
+                        ) : entries.loading && !entries.data ? (
+                          <Skeleton className="h-48 w-full rounded-xl" />
+                        ) : (
+                          <RulesSection rows={rows} categories={d.categories} onDataChanged={refresh} />
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </section>
+              </SpatialCard>
+              <SpatialCard padding="default">
+                <div id="settings-policy-anchor">
+                  <PolicySection d={d} asOf={asOf} />
+                </div>
+              </SpatialCard>
+              <SpatialCard padding="default">
+                <div id="settings-history" data-testid="advanced-history-section" className={cn(INNER_CARD_RESET, "[&_.ring-card]:ring-background")}>
+                  {entries.error ? (
+                    <EmptyState variant="sync_failed" layout="banner" title="确认历史暂时不可用" description="账目行读取失败；请重试后再查看同步与确认记录。" onAction={entries.reload} />
+                  ) : entries.data ? (
+                    <HistorySection rows={rows} sources={d.source_coverage.sources} comparison={d.comparison} />
+                  ) : (
+                    <Skeleton className="h-20 w-full rounded-xl" />
+                  )}
+                </div>
+              </SpatialCard>
+              <SpatialCard padding="default">
+                <div id="settings-diagnostics-anchor">
+                  <DiagnosticsSection onAnnounce={setLiveAnnouncement} />
+                </div>
+              </SpatialCard>
             </div>
-
-            {/* 高级 · 4：运行日志与脱敏诊断导出（默认折叠） */}
-            <div id="settings-diagnostics-anchor" className="scroll-mt-28 max-md:scroll-mt-24">
-              <DiagnosticsSection onAnnounce={setLiveAnnouncement} />
-            </div>
-          </div>
-
-          {/* 快捷入口提示：数据区备份 */}
-          <div className="mt-2 flex flex-wrap items-center justify-between gap-2 border-t border-border pt-3 text-xs text-muted-foreground">
-            <span className="flex items-center gap-1.5">
-              <Archive className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              导出账本或核验本地 SQLite 快照，请前往「数据」分区。
-            </span>
-            <button
-              type="button"
-              onClick={() => switchTab("data", "已切换到数据分区")}
-              className="rounded-sm text-xs font-medium text-[var(--series-accent)] hover:underline max-md:-ml-1.5 max-md:inline-flex max-md:min-h-9 max-md:items-center max-md:px-1.5"
-            >
-              前往数据分区
-            </button>
-          </div>
+          )}
         </div>
-      )}
-
-      {/* 全局设置交互播报区 */}
-      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-        {liveAnnouncement}
       </div>
+
+      <div className="sr-only" role="status" aria-live="polite" aria-atomic="true">{liveAnnouncement}</div>
 
       <ChartDetailSheet
         open={drill != null}
@@ -983,14 +786,10 @@ function SettingsContent({ activeTab, setActiveTab, switchRef, onOpenLedgerForAc
         title={drill?.title ?? ""}
         subtitle={drill?.subtitle}
         evidence={drill?.evidence}
-        actions={
+        footer={
           <div className="flex w-full items-center justify-between gap-2">
-            <Button size="sm" variant="outline" onClick={refresh}>
-              刷新来源
-            </Button>
-            <Button size="sm" variant="ghost" onClick={() => setDrill(null)}>
-              关闭
-            </Button>
+            <Button size="sm" variant="outline" onClick={refresh}>刷新来源</Button>
+            <Button size="sm" variant="ghost" onClick={() => setDrill(null)}>关闭</Button>
           </div>
         }
       >

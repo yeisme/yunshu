@@ -168,7 +168,7 @@ export function GoalArchiveDialog({
                         idempotencyKeyRef.current = generateDomainIdempotencyKey("goal", "archive");
                       }}
                       className={cn(
-                        "flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors max-sm:min-h-12 max-sm:flex-wrap",
+                        "flex items-center justify-between gap-2 rounded-lg border px-3 py-2 text-left text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-sm:min-h-12 max-sm:flex-wrap",
                         active
                           ? "border-primary/60 bg-primary/10 font-medium text-foreground"
                           : "border-border bg-background text-muted-foreground hover:bg-muted/60",
@@ -192,7 +192,7 @@ export function GoalArchiveDialog({
                 disabled={busy}
                 placeholder="例如：计划取消、已完成购置"
                 data-testid="goal-archive-reason-input"
-                className="h-9 max-sm:h-11 text-sm"
+                className="h-9 max-sm:h-11 md:text-sm max-md:text-base"
                 onChange={(e) => {
                   setReason(e.target.value);
                   idempotencyKeyRef.current = generateDomainIdempotencyKey("goal", "archive");

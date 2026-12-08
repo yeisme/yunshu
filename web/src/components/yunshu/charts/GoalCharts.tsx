@@ -4,7 +4,10 @@ import { addMonths, daysBetween, money, mmdd } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
+  ChartHoverTooltip,
   ChartSparseSummary,
+  ChartTooltipCard,
+  ChartTooltipRow,
   ChartUnitBar,
   computeNiceScale,
   formatChartMoneyAxis,
@@ -151,43 +154,90 @@ export function RequiredVsPace({
         {rows.map(({ g, need, pace }, idx) => {
           const Icon = iconOf(g);
           const short = need - pace;
+          const absShort = Number.isSafeInteger(Math.abs(short)) ? Math.abs(short) : null;
+          const goalCur = g.currency || "CNY";
+          const autoSharePct = pace > 0 ? Math.round((g.progress.auto_inflow_minor / pace) * 100) : 0;
+          const proj = g.projected_date;
+          const timingText =
+            proj == null
+              ? "按当前速度达不成"
+              : proj > g.funds_needed_by
+                ? `晚 ${Math.max(1, daysBetween(g.funds_needed_by, proj))} 天`
+                : `早 ${Math.max(1, daysBetween(proj, g.funds_needed_by))} 天`;
+
           return (
             <li key={g.goal_id}>
-              <button
-                type="button"
-                onMouseEnter={() => onHoverGoal?.(g.goal_id)}
-                onMouseLeave={() => onHoverGoal?.(null)}
-                onFocus={() => onHoverGoal?.(g.goal_id)}
-                onBlur={() => onHoverGoal?.(null)}
-                onClick={() => drill.triggerAt(idx, buildPayload(g))}
-                aria-label={`${g.short_name}：每月需存 ${money(need, "CNY", { whole: true })}，现在速度 ${money(pace, "CNY", { whole: true })}，查看明细`}
-                className={cn(
-                  "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                  highlightedGoalId === g.goal_id && "bg-muted/60 ring-1 ring-primary/40",
-                  narrow ? "grid-cols-[4.75rem_1fr_auto]" : "grid-cols-[6rem_1fr_auto]",
-                )}
+              <ChartHoverTooltip
+                content={
+                  <ChartTooltipCard
+                    title={g.name}
+                    value={g.feasibility.label}
+                    className="min-w-[180px] border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
+                  >
+                    <ChartTooltipRow
+                      label="每月需存"
+                      value={money(need, goalCur, { whole: true })}
+                      color={theme.series3Safe}
+                    />
+                    <ChartTooltipRow
+                      label="当前总速度"
+                      value={money(pace, goalCur, { whole: true })}
+                      color={theme.accentSafe}
+                    />
+                    <ChartTooltipRow
+                      label="公积金自动"
+                      value={
+                        g.progress.auto_inflow_minor > 0
+                          ? `${money(g.progress.auto_inflow_minor, goalCur, { whole: true })}（占 ${autoSharePct}%）`
+                          : "无（0%）"
+                      }
+                    />
+                    <ChartTooltipRow
+                      label={short > 0 ? "月度缺口" : "月度富余"}
+                      value={`${short > 0 ? "差 " : "余 "}${money(absShort, goalCur, { whole: true })}/月`}
+                      color={short > 0 ? theme.negativeSafe : theme.positiveSafe}
+                      swatch="dot"
+                    />
+                    <ChartTooltipRow label="预计偏差" value={timingText} />
+                  </ChartTooltipCard>
+                }
               >
-                <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
-                  <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                  <span className="truncate">{g.short_name}</span>
-                </span>
-                <span className="flex flex-col gap-1" title={`每月需存 ${money(need)} · 现在速度 ${money(pace)}`}>
-                  <span
-                    className="h-2.5 rounded-full"
-                    style={{ width: `${Math.max(1.5, (need / maxScaledMinor) * 100)}%`, backgroundColor: theme.series3Safe }}
-                  />
-                  <span
-                    className="h-2.5 rounded-full"
-                    style={{ width: `${Math.max(1.5, (pace / maxScaledMinor) * 100)}%`, backgroundColor: theme.accentSafe }}
-                  />
-                </span>
-                <span className={cn("flex flex-col items-end", narrow ? "min-w-20" : "min-w-26")}>
-                  <span className="num text-sm font-medium">{money(need, "CNY", { whole: true })}</span>
-                  <span className={cn("num text-[11px] whitespace-nowrap", short > 0 ? "text-negative" : "text-positive")}>
-                    {short > 0 ? `差 ${money(short, "CNY", { whole: true })}` : `余 ${money(-short, "CNY", { whole: true })}`}
+                <button
+                  type="button"
+                  onMouseEnter={() => onHoverGoal?.(g.goal_id)}
+                  onMouseLeave={() => onHoverGoal?.(null)}
+                  onFocus={() => onHoverGoal?.(g.goal_id)}
+                  onBlur={() => onHoverGoal?.(null)}
+                  onClick={() => drill.triggerAt(idx, buildPayload(g))}
+                  aria-label={`${g.short_name}：每月需存 ${money(need, "CNY", { whole: true })}，现在速度 ${money(pace, "CNY", { whole: true })}，查看明细`}
+                  className={cn(
+                    "grid w-full min-h-[44px] items-center gap-2.5 rounded-md px-1.5 py-1.5 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                    highlightedGoalId === g.goal_id && "bg-muted/60 ring-1 ring-primary/40",
+                    narrow ? "grid-cols-[4.75rem_1fr_auto]" : "grid-cols-[6rem_1fr_auto]",
+                  )}
+                >
+                  <span className="flex min-w-0 items-center gap-1.5 text-sm font-medium">
+                    <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                    <span className="truncate">{g.short_name}</span>
                   </span>
-                </span>
-              </button>
+                  <span className="flex flex-col gap-1">
+                    <span
+                      className="h-2.5 rounded-full"
+                      style={{ width: `${Math.max(1.5, (need / maxScaledMinor) * 100)}%`, backgroundColor: theme.series3Safe }}
+                    />
+                    <span
+                      className="h-2.5 rounded-full"
+                      style={{ width: `${Math.max(1.5, (pace / maxScaledMinor) * 100)}%`, backgroundColor: theme.accentSafe }}
+                    />
+                  </span>
+                  <span className={cn("flex flex-col items-end", narrow ? "min-w-20" : "min-w-26")}>
+                    <span className="num text-sm font-medium">{money(need, "CNY", { whole: true })}</span>
+                    <span className={cn("num text-[11px] whitespace-nowrap", short > 0 ? "text-negative" : "text-positive")}>
+                      {short > 0 ? `差 ${money(absShort, "CNY", { whole: true })}` : `余 ${money(absShort, "CNY", { whole: true })}`}
+                    </span>
+                  </span>
+                </button>
+              </ChartHoverTooltip>
             </li>
           );
         })}
@@ -214,8 +264,8 @@ export function RequiredVsPace({
           <span className="font-medium">各目标需存合计 vs 每月可支配结余</span>
           <span className={cn("num text-xs font-medium", totalNeed > surplus ? "text-negative" : "text-positive")}>
             {totalNeed > surplus
-              ? `超出 ${money(totalNeed - surplus, "CNY", { whole: true })}/月`
-              : `还剩 ${money(surplus - totalNeed, "CNY", { whole: true })}/月`}
+              ? `超出 ${money(Number.isSafeInteger(totalNeed - surplus) ? totalNeed - surplus : null, "CNY", { whole: true })}/月`
+              : `还剩 ${money(Number.isSafeInteger(surplus - totalNeed) ? surplus - totalNeed : null, "CNY", { whole: true })}/月`}
           </span>
         </div>
         <div
@@ -236,7 +286,6 @@ export function RequiredVsPace({
                     backgroundColor: theme.series3Safe,
                     opacity: Math.max(0.45, 0.95 - i * 0.2),
                   }}
-                  title={`${g.short_name} ${money(need)}`}
                 />,
               );
               acc.left += w;
@@ -453,76 +502,119 @@ export function DeadlineTimeline({
 
             return (
               <li key={g.goal_id}>
-                <button
-                  type="button"
-                  onMouseEnter={() => onHoverGoal?.(g.goal_id)}
-                  onMouseLeave={() => onHoverGoal?.(null)}
-                  onFocus={() => onHoverGoal?.(g.goal_id)}
-                  onBlur={() => onHoverGoal?.(null)}
-                  onClick={() => drill.triggerAt(idx, buildPayload(g))}
-                  aria-label={`${g.short_name}：资金到位 ${g.funds_needed_by}，预计 ${p ?? "达不成"}（${deltaText}），查看明细`}
-                  className={cn(
-                    "grid w-full min-h-[46px] items-center rounded-md px-1 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
-                    highlightedGoalId === g.goal_id && "bg-muted/60 ring-1 ring-primary/40",
-                    narrow ? "grid-cols-[4.75rem_1fr]" : "grid-cols-[6rem_1fr]",
-                  )}
+                <ChartHoverTooltip
+                  content={(() => {
+                    const pace = g.pace.v_minor + g.progress.auto_inflow_minor;
+                    const short = g.required_monthly.pmt_minor - pace;
+                    const absShort = Number.isSafeInteger(Math.abs(short)) ? Math.abs(short) : null;
+                    const autoSharePct = pace > 0 ? Math.round((g.progress.auto_inflow_minor / pace) * 100) : 0;
+                    const diffDays = p != null ? daysBetween(p, g.funds_needed_by) : null;
+                    const daysLabel =
+                      diffDays == null
+                        ? "按当前速度达不成"
+                        : diffDays >= 0
+                          ? `提前 ${Math.max(1, diffDays)} 天`
+                          : `延后 ${Math.abs(diffDays)} 天（约 ${(g.late_months ?? 0).toFixed(1)} 月）`;
+                    const goalCur = g.currency || "CNY";
+                    return (
+                      <ChartTooltipCard
+                        title={g.name}
+                        value={g.feasibility.label}
+                        className="min-w-[180px] border-0 bg-transparent p-0 shadow-none backdrop-blur-none"
+                      >
+                        <ChartTooltipRow label="资金到位死线" value={g.funds_needed_by} />
+                        <ChartTooltipRow
+                          label="预计达成日"
+                          value={p ?? "达不成"}
+                          color={late || p == null ? theme.negativeSafe : theme.positiveSafe}
+                          swatch="dot"
+                        />
+                        <ChartTooltipRow label="早/晚天数" value={daysLabel} />
+                        <ChartTooltipRow
+                          label={short > 0 ? "月度缺口" : "月度富余"}
+                          value={`${short > 0 ? "差 " : "余 "}${money(absShort, goalCur, { whole: true })}/月`}
+                        />
+                        <ChartTooltipRow
+                          label="公积金自动占比"
+                          value={
+                            g.progress.auto_inflow_minor > 0
+                              ? `${money(g.progress.auto_inflow_minor, goalCur, { whole: true })}（${autoSharePct}%）`
+                              : "无（0%）"
+                          }
+                        />
+                      </ChartTooltipCard>
+                    );
+                  })()}
                 >
-                  <span className="flex min-w-0 items-center gap-1.5 pr-2 text-sm font-medium">
-                    <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
-                    <span className="truncate">{g.short_name}</span>
-                  </span>
-                  <span className="relative h-7">
-                    {b != null && (
-                      <span
-                        className="absolute top-1/2 h-0.5 -translate-y-1/2"
-                        style={{
-                          left: `${leftMost}%`,
-                          width: `${Math.abs(b - a)}%`,
-                          backgroundColor: late ? theme.negativeSafe : theme.positiveSafe,
-                        }}
-                      />
+                  <button
+                    type="button"
+                    onMouseEnter={() => onHoverGoal?.(g.goal_id)}
+                    onMouseLeave={() => onHoverGoal?.(null)}
+                    onFocus={() => onHoverGoal?.(g.goal_id)}
+                    onBlur={() => onHoverGoal?.(null)}
+                    onClick={() => drill.triggerAt(idx, buildPayload(g))}
+                    aria-label={`${g.short_name}：资金到位 ${g.funds_needed_by}，预计 ${p ?? "达不成"}（${deltaText}），查看明细`}
+                    className={cn(
+                      "grid w-full min-h-[46px] items-center rounded-md px-1 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
+                      highlightedGoalId === g.goal_id && "bg-muted/60 ring-1 ring-primary/40",
+                      narrow ? "grid-cols-[4.75rem_1fr]" : "grid-cols-[6rem_1fr]",
                     )}
-                    <span
-                      className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-foreground bg-card"
-                      style={{ left: `${a}%` }}
-                      title={`到位 ${g.funds_needed_by}`}
-                    />
-                    {b != null && (
-                      <span
-                        className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
-                        style={{ left: `${b}%`, backgroundColor: late ? theme.negativeSafe : theme.positiveSafe }}
-                        title={`预计 ${p}`}
-                      />
-                    )}
-                    {placeLeft ? (
-                      <span
-                        className="absolute top-1/2 flex -translate-y-1/2 flex-col items-end rounded bg-card/95 px-1 text-right leading-tight"
-                        style={{ right: `${100 - leftMost + 2.2}%` }}
-                      >
+                  >
+                    <span className="flex min-w-0 items-center gap-1.5 pr-2 text-sm font-medium">
+                      <Icon className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                      <span className="truncate">{g.short_name}</span>
+                    </span>
+                    <span className="relative h-7">
+                      {b != null && (
                         <span
-                          className="num text-[11px] font-medium whitespace-nowrap"
-                          style={{ color: late || p == null ? theme.negativeSafe : theme.positiveSafe }}
-                        >
-                          {deltaText}
-                        </span>
-                        <span className="num text-[11px] whitespace-nowrap text-muted-foreground">{dateText}</span>
-                      </span>
-                    ) : (
+                          className="absolute top-1/2 h-0.5 -translate-y-1/2"
+                          style={{
+                            left: `${leftMost}%`,
+                            width: `${Math.abs(b - a)}%`,
+                            backgroundColor: late ? theme.negativeSafe : theme.positiveSafe,
+                          }}
+                        />
+                      )}
                       <span
-                        className="absolute top-1/2 flex -translate-y-1/2 flex-col items-start rounded bg-card/95 px-1 leading-tight"
-                        style={{ left: `${Math.min(82, rightMost + 2.2)}%` }}
-                      >
+                        className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full border-2 border-foreground bg-card"
+                        style={{ left: `${a}%` }}
+                      />
+                      {b != null && (
                         <span
-                          className="num text-[11px] font-medium whitespace-nowrap"
-                          style={{ color: late || p == null ? theme.negativeSafe : theme.positiveSafe }}
+                          className="absolute top-1/2 size-3 -translate-x-1/2 -translate-y-1/2 rounded-full"
+                          style={{ left: `${b}%`, backgroundColor: late ? theme.negativeSafe : theme.positiveSafe }}
+                        />
+                      )}
+                      {placeLeft ? (
+                        <span
+                          className="absolute top-1/2 flex -translate-y-1/2 flex-col items-end rounded bg-card/95 px-1 text-right leading-tight"
+                          style={{ right: `${100 - leftMost + 2.2}%` }}
                         >
-                          {deltaText}
+                          <span
+                            className="num text-[11px] font-medium whitespace-nowrap"
+                            style={{ color: late || p == null ? theme.negativeSafe : theme.positiveSafe }}
+                          >
+                            {deltaText}
+                          </span>
+                          <span className="num text-[11px] whitespace-nowrap text-muted-foreground">{dateText}</span>
                         </span>
-                        <span className="num text-[11px] whitespace-nowrap text-muted-foreground">{dateText}</span>
-                      </span>
-                    )}
-                  </span>
-                </button>
+                      ) : (
+                        <span
+                          className="absolute top-1/2 flex -translate-y-1/2 flex-col items-start rounded bg-card/95 px-1 leading-tight"
+                          style={{ left: `${Math.min(82, rightMost + 2.2)}%` }}
+                        >
+                          <span
+                            className="num text-[11px] font-medium whitespace-nowrap"
+                            style={{ color: late || p == null ? theme.negativeSafe : theme.positiveSafe }}
+                          >
+                            {deltaText}
+                          </span>
+                          <span className="num text-[11px] whitespace-nowrap text-muted-foreground">{dateText}</span>
+                        </span>
+                      )}
+                    </span>
+                  </button>
+                </ChartHoverTooltip>
               </li>
             );
           })}

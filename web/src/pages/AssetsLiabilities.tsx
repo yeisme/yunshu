@@ -16,15 +16,19 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import {
+  Accounts,
   BalanceSheet,
+  FX,
   type AssetValuation,
   type HealthMetrics,
   type Indicator,
   type Liability,
   type NetWorthPoint,
 } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { useEntityAppearances } from "@/lib/appearance-service";
+import { deriveWallet } from "@/lib/derive/wallet";
+import { useAccounts } from "@/components/yunshu/account/account-service";
 import { ICONS } from "@/lib/icons";
 import { money, percent } from "@/lib/format";
 import { formatRate } from "@/lib/fx";
@@ -50,14 +54,25 @@ import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { ValuationCheckinSheet } from "@/components/yunshu/ValuationCheckinSheet";
 import {
   ASSET_CLASS_LABEL,
+  AccountReconcileDialog,
   AssetFormDialog,
+  InteractiveCardWallet,
+  WalletAmount,
   LIABILITY_TYPE_LABEL,
   LINK_STATUS_LABEL,
   LiabilityFormDialog,
+  SpatialAccountsGrid,
+  TransferDialog,
+  UNIFIED_STARTER_PRESETS,
+  UnifiedAccountWizard,
   VALUATION_SOURCE_LABEL,
   deriveWealthBridgeFallback,
   isRealBalanceDataset,
+  type SpatialAccountBalanceItem,
+  type TransferKind,
+  type UnifiedAccountKind,
 } from "@/components/yunshu/balance";
+import { SpatialEmptyState } from "@/components/yunshu/spatial";
 
 const pick = (m: HealthMetrics, k: "debt_ratio" | "dti" | "emergency_months" | "liquidity_ratio"): Indicator => m[k];
 
@@ -90,7 +105,7 @@ function AssetRow({ a, onOpen }: { a: AssetValuation; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`asset-row-${a.asset_id}`}>
+      <button type="button" onClick={onOpen} className={ROW_BTN}>
         <EntityAvatar
           entityType="asset"
           entityId={a.asset_id}
@@ -164,7 +179,7 @@ function LiabilityRow({ l, onOpen }: { l: Liability; onOpen: () => void }) {
 
   return (
     <li>
-      <button type="button" onClick={onOpen} className={ROW_BTN} data-testid={`liability-row-${l.liability_id}`}>
+      <button type="button" onClick={onOpen} className={ROW_BTN}>
         <EntityAvatar
           entityType="liability"
           entityId={l.liability_id}
@@ -219,7 +234,31 @@ export default function AssetsLiabilitiesPage() {
   const { info, version } = useWorkspace();
   const dataset = info?.dataset;
   const realMode = isRealBalanceDataset(dataset);
-  const sheet = useGo(() => BalanceSheet.snapshot(), [version]);
+  const [balanceTick, setBalanceTick] = useState(0);
+  const sheetBundle = useGo(async () => {
+    const [snap, balances] = await Promise.all([
+      BalanceSheet.snapshot(),
+      Accounts.listAccountBalances("").catch(() => null),
+    ]);
+    return { snap, balances };
+  }, [version, balanceTick], { cacheKey: "balance.bundle" });
+  const sheet = {
+    data: sheetBundle.data?.snap,
+    loading: sheetBundle.loading,
+    error: sheetBundle.error,
+    reload: sheetBundle.reload,
+  };
+  const liveAccountBalances: SpatialAccountBalanceItem[] | null =
+    sheetBundle.data?.balances?.items && sheetBundle.data.balances.items.length > 0
+      ? sheetBundle.data.balances.items
+      : null;
+  const accounts = useAccounts(dataset, version);
+  const accountAppearances = useEntityAppearances("account", version);
+  const exposures = sheet.data?.currency_exposure;
+  const snapshots = useGo(() => exposures?.some((row) => row.fx_snapshot_id)
+    ? FX.listSnapshots("", "CNY") : Promise.resolve([]), [exposures], { cacheKey: "balance.fx-snapshots" });
+  const wallet = useMemo(() => deriveWallet(accounts.items, sheet.data?.assets ?? [], sheet.data?.liabilities ?? [],
+    exposures, snapshots.data ?? []), [accounts.items, sheet.data, exposures, snapshots.data]);
   useEntityAppearances("asset", version);
   useEntityAppearances("liability", version);
   const isMobile = useIsMobile();
@@ -237,11 +276,20 @@ export default function AssetsLiabilitiesPage() {
   const [checkinAssetId, setCheckinAssetId] = useState<string | null>(null);
   const [assetDialog, setAssetDialog] = useState<{ mode: "create" | "edit"; asset?: AssetValuation | null } | null>(null);
   const [liabilityDialog, setLiabilityDialog] = useState<{ mode: "create" | "edit"; liability?: Liability | null } | null>(null);
+  const [wizardState, setWizardState] = useState<{ open: boolean; kind?: UnifiedAccountKind; presetId?: string | null }>({ open: false });
+  const [transferState, setTransferState] = useState<{
+    open: boolean;
+    fromAccountId?: string;
+    toAccountId?: string;
+    amountMinor?: number | null;
+    kind?: TransferKind;
+  }>({ open: false });
+  const [reconcileTarget, setReconcileTarget] = useState<SpatialAccountBalanceItem | null>(null);
   const [feedback, setFeedback] = useState("");
 
   useEffect(() => {
     const onOpenCreate = () => {
-      setAssetDialog({ mode: "create" });
+      setWizardState({ open: true, kind: "cash_account", presetId: null });
     };
     window.addEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
     return () => window.removeEventListener(EVENT_OPEN_CREATE_ASSET, onOpenCreate);
@@ -295,8 +343,10 @@ export default function AssetsLiabilitiesPage() {
     });
 
   const handleWriteSuccess = (msg: string) => {
+    invalidateQueryCache();
     setFeedback(msg);
     setDrill(null);
+    setBalanceTick((t) => t + 1);
     sheet.reload();
   };
 
@@ -311,12 +361,12 @@ export default function AssetsLiabilitiesPage() {
           <dd className="num text-right font-medium">
             {asset.valuation_status === "unavailable"
               ? "缺少汇率快照，暂未折算"
-              : money(asset.market_value_minor)}
+              : <WalletAmount minor={asset.market_value_minor} />}
           </dd>
           {isForeign && asset.original_value_minor != null && (
             <>
               <dt className="text-muted-foreground">原币金额 ({asset.currency})</dt>
-              <dd className="num text-right font-medium">{money(asset.original_value_minor, asset.currency)}</dd>
+              <dd className="num text-right font-medium"><WalletAmount minor={asset.original_value_minor} currency={asset.currency} /></dd>
             </>
           )}
           {isForeign && asset.fx_rate_num && asset.fx_rate_den && (
@@ -328,13 +378,13 @@ export default function AssetsLiabilitiesPage() {
           {isForeign && asset.original_cost_minor != null && (
             <>
               <dt className="text-muted-foreground">原币投入成本 ({asset.currency})</dt>
-              <dd className="num text-right">{money(asset.original_cost_minor, asset.currency)}</dd>
+              <dd className="num text-right"><WalletAmount minor={asset.original_cost_minor} currency={asset.currency} /></dd>
             </>
           )}
           {asset.cost_minor != null && (
             <>
               <dt className="text-muted-foreground">{isForeign ? "折算投入成本 (CNY)" : "投入成本"}</dt>
-              <dd className="num text-right">{money(asset.cost_minor, "CNY")}</dd>
+              <dd className="num text-right"><WalletAmount minor={asset.cost_minor} /></dd>
             </>
           )}
           <dt className="text-muted-foreground">估值来源</dt>
@@ -485,45 +535,41 @@ export default function AssetsLiabilitiesPage() {
       </div>
 
       {isEmptyRealBook ? (
-        <Section
-          size={cardSize}
-          title="开始建立真实资产负债表"
+        <SpatialEmptyState
           icon={Landmark}
-          description="真实账本暂未录入任何资产或负债。录入第一笔资产后，即可开启估值盘点、截图凭据归档、多币种折算与净值瀑布分析。"
-        >
-          <div className="flex flex-col items-center gap-4 py-6 text-center" data-testid="balance-empty-real-state">
-            <EmptyState
-              variant="no_data"
-              icon={Wallet}
-              title="还没有真实资产记录"
-              description="先录入银行活期、基金证券、房产或海外账户资产，也可同时登记信用卡与贷款负债。"
-              layout="compact"
-            />
-            <div className="flex flex-wrap items-center justify-center gap-2.5">
-              <Button
-                type="button"
-                size="sm"
-                onClick={() => setAssetDialog({ mode: "create" })}
-                data-testid="balance-empty-create-asset-btn"
-                className="min-h-11 sm:min-h-9"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                立即录入第一项资产
-              </Button>
-              <Button
-                type="button"
-                size="sm"
-                variant="outline"
-                onClick={() => setLiabilityDialog({ mode: "create" })}
-                data-testid="balance-empty-create-liability-btn"
-                className="min-h-11 sm:min-h-9"
-              >
-                <Plus className="size-4" aria-hidden="true" />
-                录入负债
-              </Button>
+          title="开始建立你的账户与净值全景"
+          description="账户与资产已合一——点选常用账户模板即可 10 秒建卡，消费与转账会自动联动实时余额。"
+          data-testid="balance-empty-real-state"
+          presets={
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {UNIFIED_STARTER_PRESETS.slice(0, 6).map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() =>
+                    setWizardState({ open: true, kind: preset.kind, presetId: preset.id })
+                  }
+                  className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-full border border-border bg-card px-3.5 text-xs font-medium text-foreground shadow-xs transition-all hover:border-primary/40 hover:text-primary"
+                >
+                  <Plus className="size-3.5 text-primary" aria-hidden="true" />
+                  {preset.label}
+                </button>
+              ))}
             </div>
-          </div>
-        </Section>
+          }
+          actions={
+            <Button
+              type="button"
+              size="sm"
+              onClick={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+              data-testid="balance-empty-create-asset-btn"
+              className="min-h-10"
+            >
+              <Plus className="size-4" aria-hidden="true" />
+              添加第一个账户 / 资产
+            </Button>
+          }
+        />
       ) : (
         <>
           {now && (
@@ -540,11 +586,36 @@ export default function AssetsLiabilitiesPage() {
                   ) : undefined
                 }
                 conclusion={
-                  s.net_worth_series.length >= 2
-                    ? `区间变化：结余 ${money(ch.savings_minor, "CNY", { whole: true, sign: true })} · 市值 ${money(ch.market_minor, "CNY", { whole: true, sign: true })}`
-                    : "首期快照基准"
+                  s.net_worth_series.length >= 2 ? (
+                    <span className="leading-snug">
+                      区间变化：
+                      <span className="inline-block whitespace-nowrap">
+                        结余{" "}
+                        <span className="num whitespace-nowrap">
+                          {money(ch.savings_minor, "CNY", { whole: true, sign: true })}
+                        </span>
+                      </span>
+                      {" · "}
+                      <span className="inline-block whitespace-nowrap">
+                        市值{" "}
+                        <span className="num whitespace-nowrap">
+                          {money(ch.market_minor, "CNY", { whole: true, sign: true })}
+                        </span>
+                      </span>
+                    </span>
+                  ) : (
+                    "首期快照基准"
+                  )
                 }
-                footnote={`折旧 ${money(-ch.depreciation_minor, "CNY", { whole: true })} · 资产 − 负债，自用资产计入净值`}
+                footnote={
+                  <>
+                    折旧{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(-ch.depreciation_minor, "CNY", { whole: true })}
+                    </span>{" "}
+                    · 资产 − 负债，自用资产计入净值
+                  </>
+                }
               />
               <KpiCell
                 className="border-b xl:border-r xl:border-b-0"
@@ -558,7 +629,14 @@ export default function AssetsLiabilitiesPage() {
                     </Badge>
                   ) : undefined
                 }
-                conclusion={`其中可随时动用 ${money(now.liquid_minor, "CNY", { whole: true })}`}
+                conclusion={
+                  <span>
+                    其中可随时动用{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(now.liquid_minor, "CNY", { whole: true })}
+                    </span>
+                  </span>
+                }
                 footnote={
                   staleAssets.length > 0
                     ? `${staleAssets.map((x) => `${x.name}过期 ${x.stale_days} 天`).join("、")}，按最后一次估值算`
@@ -572,7 +650,18 @@ export default function AssetsLiabilitiesPage() {
                 value={money(now.liabilities_minor, "CNY", { whole: true })}
                 badge={unlinked.length ? <StatusBadge status="anomaly" reason={null} /> : undefined}
                 conclusion={unlinked.length ? `${unlinked.map((l) => l.name).join("、")}未接入：不知道 ≠ 0` : "全部已接入"}
-                footnote={`短期负债 ${money(now.short_term_minor, "CNY", { whole: true })} · 月供 ${money(now.debt_service_minor)}`}
+                footnote={
+                  <>
+                    短期负债{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(now.short_term_minor, "CNY", { whole: true })}
+                    </span>{" "}
+                    · 月供{" "}
+                    <span className="num whitespace-nowrap">
+                      {money(now.debt_service_minor)}
+                    </span>
+                  </>
+                }
               />
               <KpiCell
                 label="四项健康指标"
@@ -712,6 +801,71 @@ export default function AssetsLiabilitiesPage() {
         </>
       )}
 
+      <section id="balance-wallet" data-testid="balance-wallet" aria-labelledby="balance-wallet-title" className="grid min-w-0 gap-4">
+        <header className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 id="balance-wallet-title" className="text-base font-semibold">账户与实时余额</h2>
+            <p className="text-xs text-muted-foreground">日常资金账户、信用卡与投资账户合一管理，支持成对转账、一键还款与余额校准。</p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="outline"
+              data-testid="accounts-open-transfer-btn"
+              onClick={() => setTransferState({ open: true, kind: "transfer" })}
+            >
+              <ArrowRightLeft className="size-3.5" aria-hidden="true" />
+              转账 / 还款
+            </Button>
+          </div>
+        </header>
+        {accounts.error ? <LoadError error={accounts.error} onRetry={accounts.reload} layout="compact" />
+          : accounts.loading ? <Skeleton className="h-44 w-full rounded-2xl" aria-label="正在读取账户" />
+          : (
+            <>
+              <SpatialAccountsGrid
+                items={
+                  liveAccountBalances ??
+                  wallet.map((w) => ({
+                    account_id: w.account.account_id,
+                    name: w.account.name,
+                    account_type: w.account.account_type,
+                    institution: w.account.institution,
+                    currency: w.account.currency,
+                    last4: w.account.last4,
+                    card_network: w.account.card_network,
+                    status: w.account.status,
+                    computed_balance_minor: w.balanceMinor,
+                    billed_minor: w.statements[0]?.billed_minor ?? null,
+                    unbilled_minor: w.statements[0]?.unbilled_minor ?? null,
+                  }))
+                }
+                onTransferFrom={(acct) =>
+                  setTransferState({
+                    open: true,
+                    kind: "transfer",
+                    fromAccountId: acct.account_id,
+                  })
+                }
+                onRepayCard={(card) =>
+                  setTransferState({
+                    open: true,
+                    kind: "credit_card_repayment",
+                    toAccountId: card.account_id,
+                    amountMinor: card.billed_minor ?? (card.computed_balance_minor != null ? Math.abs(card.computed_balance_minor) : null),
+                  })
+                }
+                onReconcile={(acct) => setReconcileTarget(acct)}
+                onAddAccount={() => setWizardState({ open: true, kind: "cash_account", presetId: null })}
+              />
+              {false && (
+                <InteractiveCardWallet key={dataset} cards={wallet} appearances={accountAppearances.byId} onViewAsset={openAssetDetail} />
+              )}
+            </>
+          )}
+      </section>
+
       <div id="balance-holdings" className="grid scroll-mt-28 gap-4 xl:grid-cols-2 max-md:scroll-mt-24">
         <Section
           size={cardSize}
@@ -737,6 +891,7 @@ export default function AssetsLiabilitiesPage() {
               <Button
                 type="button"
                 size="sm"
+                variant="outline"
                 className="min-h-11 sm:min-h-8"
                 onClick={() => setAssetDialog({ mode: "create" })}
                 data-testid="balance-create-asset-btn"
@@ -861,6 +1016,7 @@ export default function AssetsLiabilitiesPage() {
             <Button
               type="button"
               size="sm"
+              variant="outline"
               className="min-h-11 sm:min-h-8"
               onClick={() => setLiabilityDialog({ mode: "create" })}
               data-testid="balance-create-liability-btn"
@@ -996,6 +1152,47 @@ export default function AssetsLiabilitiesPage() {
         initialAssetId={checkinAssetId}
         onUpdated={() => sheet.reload()}
       />
+
+      <UnifiedAccountWizard
+        open={wizardState.open}
+        dataset={dataset}
+        asOfDate={asOfDate}
+        initialKind={wizardState.kind}
+        initialPresetId={wizardState.presetId}
+        onClose={() => setWizardState({ open: false })}
+        onSuccess={handleWriteSuccess}
+      />
+
+      <TransferDialog
+        open={transferState.open}
+        initialFromAccountId={transferState.fromAccountId}
+        initialToAccountId={transferState.toAccountId}
+        initialAmountMinor={transferState.amountMinor}
+        initialKind={transferState.kind}
+        asOfDate={asOfDate}
+        onClose={() => setTransferState({ open: false })}
+        onSuccess={(msg) => {
+          handleWriteSuccess(msg);
+          accounts.reload();
+        }}
+      />
+
+      {reconcileTarget && (
+        <AccountReconcileDialog
+          open
+          accountId={reconcileTarget.account_id}
+          accountName={reconcileTarget.name}
+          currency={reconcileTarget.currency || "CNY"}
+          currentComputedMinor={reconcileTarget.computed_balance_minor}
+          asOfDate={asOfDate}
+          onClose={() => setReconcileTarget(null)}
+          onSuccess={(msg) => {
+            setReconcileTarget(null);
+            handleWriteSuccess(msg);
+            accounts.reload();
+          }}
+        />
+      )}
 
       <AssetFormDialog
         mode={assetDialog?.mode ?? "create"}

@@ -74,43 +74,6 @@ type FXConvertRequest struct {
 	Items             []model.FXConversionInput `json:"items"`
 }
 
-// ListFXSnapshots returns immutable confirmed FX snapshots, optionally filtered
-// by the exact base and quote currencies.
-func (a *App) ListFXSnapshots(ctx context.Context, baseCurrency, quoteCurrency string) ([]model.FXRateSnapshot, error) {
-	if err := a.requireStore(); err != nil {
-		return []model.FXRateSnapshot{}, err
-	}
-	base := strings.TrimSpace(baseCurrency)
-	if base != "" {
-		var err error
-		base, err = validateSupportedCurrency("base_currency", base)
-		if err != nil {
-			return []model.FXRateSnapshot{}, err
-		}
-	}
-	quote := strings.TrimSpace(quoteCurrency)
-	if quote != "" {
-		var err error
-		quote, err = validateSupportedCurrency("quote_currency", quote)
-		if err != nil {
-			return []model.FXRateSnapshot{}, err
-		}
-	}
-	var snapshots []model.FXRateSnapshot
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		var err error
-		snapshots, err = store.ListFXSnapshotsTx(ctx, tx, base, quote)
-		return err
-	})
-	if err != nil {
-		return []model.FXRateSnapshot{}, MapError(err)
-	}
-	if snapshots == nil {
-		snapshots = []model.FXRateSnapshot{}
-	}
-	return snapshots, nil
-}
-
 func validateSupportedCurrency(field, raw string) (string, error) {
 	code := strings.TrimSpace(raw)
 	if _, ok := model.CurrencyExponent(code); !ok {
@@ -119,43 +82,84 @@ func validateSupportedCurrency(field, raw string) (string, error) {
 	return code, nil
 }
 
+func validateCurrencyPair(baseRaw, quoteRaw string) (string, string, error) {
+	base, err := validateSupportedCurrency("base_currency", baseRaw)
+	if err != nil {
+		return "", "", err
+	}
+	quote, err := validateSupportedCurrency("quote_currency", quoteRaw)
+	if err != nil {
+		return "", "", err
+	}
+	if base == quote {
+		return "", "", NewError(CodeInvalidArgument, false, "base_currency 与 quote_currency 不能相同").WithDetail("field", "quote_currency")
+	}
+	return base, quote, nil
+}
+
+func convertMinorDomainErr(amountMinor int64, from, to string, num, den int64) (int64, error) {
+	val, err := model.ConvertMinor(amountMinor, from, to, num, den)
+	if err != nil {
+		var fxErr *model.FXError
+		if errors.As(err, &fxErr) {
+			return 0, NewError(fxErr.Code, false, fxErr.Message)
+		}
+		return 0, err
+	}
+	return val, nil
+}
+
+// ListFXSnapshots returns immutable confirmed FX snapshots, optionally filtered
+// by the exact base and quote currencies.
+func (a *App) ListFXSnapshots(ctx context.Context, baseCurrency, quoteCurrency string) ([]model.FXRateSnapshot, error) {
+	if err := a.requireStore(); err != nil {
+		return []model.FXRateSnapshot{}, err
+	}
+	base, quote := strings.TrimSpace(baseCurrency), strings.TrimSpace(quoteCurrency)
+	var err error
+	if base != "" {
+		if base, err = validateSupportedCurrency("base_currency", base); err != nil {
+			return []model.FXRateSnapshot{}, err
+		}
+	}
+	if quote != "" {
+		if quote, err = validateSupportedCurrency("quote_currency", quote); err != nil {
+			return []model.FXRateSnapshot{}, err
+		}
+	}
+	var snapshots []model.FXRateSnapshot
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		snapshots, err = store.ListFXSnapshotsTx(ctx, tx, base, quote)
+		return err
+	}); err != nil {
+		return []model.FXRateSnapshot{}, MapError(err)
+	}
+	if snapshots == nil {
+		return []model.FXRateSnapshot{}, nil
+	}
+	return snapshots, nil
+}
+
 // RecordFXSnapshot atomically records a human-confirmed FX snapshot alongside
 // audit_events and changelog entries using the injected App clock.
 func (a *App) RecordFXSnapshot(ctx context.Context, req FXSnapshotWriteRequest) (FXSnapshotWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return FXSnapshotWriteResult{}, err
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	w, err := a.prepareWrite(writeActorFields{
+		IdempotencyKey: req.IdempotencyKey, ActorType: req.ActorType, ActorID: req.ActorID,
+		Entrypoint: normalizeBalanceEntrypoint(req.Entrypoint), TraceID: req.TraceID,
+	}, false, "")
 	if err != nil {
 		return FXSnapshotWriteResult{}, err
 	}
-	entrypointForValidation := req.Entrypoint
-	if strings.TrimSpace(entrypointForValidation) == "desktop" {
-		// Desktop is a shared binding entrypoint. Use the existing native audit
-		// vocabulary for compatibility with the deployed SQLite schema.
-		entrypointForValidation = "native"
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, entrypointForValidation, req.TraceID)
+	baseCurrency, quoteCurrency, err := validateCurrencyPair(req.BaseCurrency, req.QuoteCurrency)
 	if err != nil {
 		return FXSnapshotWriteResult{}, err
-	}
-	baseCurrency, err := validateSupportedCurrency("base_currency", req.BaseCurrency)
-	if err != nil {
-		return FXSnapshotWriteResult{}, err
-	}
-	quoteCurrency, err := validateSupportedCurrency("quote_currency", req.QuoteCurrency)
-	if err != nil {
-		return FXSnapshotWriteResult{}, err
-	}
-	if baseCurrency == quoteCurrency {
-		return FXSnapshotWriteResult{}, NewError(CodeInvalidArgument, false, "base_currency 与 quote_currency 不能相同").WithDetail("field", "quote_currency")
 	}
 	if req.RateNum <= 0 || req.RateDen <= 0 {
 		return FXSnapshotWriteResult{}, NewError(CodeInvalidArgument, false, "rate_num 与 rate_den 必须为正整数").WithDetail("field", "rate_num")
 	}
-	rateRef := strings.TrimSpace(req.RateRef)
-	if rateRef == "" {
-		return FXSnapshotWriteResult{}, NewError(CodeInvalidArgument, false, "rate_ref 必填").WithDetail("field", "rate_ref")
+	rateRef, err := requireEntityID("rate_ref", req.RateRef)
+	if err != nil {
+		return FXSnapshotWriteResult{}, err
 	}
 	if req.StaleAfterSeconds <= 0 {
 		return FXSnapshotWriteResult{}, NewError(CodeInvalidArgument, false, "stale_after_seconds 必须大于 0").WithDetail("field", "stale_after_seconds")
@@ -165,9 +169,7 @@ func (a *App) RecordFXSnapshot(ctx context.Context, req FXSnapshotWriteRequest) 
 	if err != nil {
 		return FXSnapshotWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("rate_timestamp 必须是 RFC3339 时间: %q", req.RateTimestamp)).WithDetail("field", "rate_timestamp")
 	}
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
 	reason := strings.TrimSpace(req.Reason)
-
 	inputHash := HashSnapshot(struct {
 		Action            string   `json:"action"`
 		ActorType         string   `json:"actor_type"`
@@ -183,99 +185,48 @@ func (a *App) RecordFXSnapshot(ctx context.Context, req FXSnapshotWriteRequest) 
 		Reason            string   `json:"reason"`
 		EvidenceRefs      []string `json:"evidence_refs"`
 	}{
-		Action:            ActionFXSnapshotRecord,
-		ActorType:         actor.Type,
-		ActorID:           actor.ID,
-		Entrypoint:        actor.Entrypoint,
-		BaseCurrency:      baseCurrency,
-		QuoteCurrency:     quoteCurrency,
-		RateNum:           req.RateNum,
-		RateDen:           req.RateDen,
-		RateRef:           rateRef,
-		RateTimestamp:     rateTimestampRaw,
-		StaleAfterSeconds: req.StaleAfterSeconds,
-		Reason:            reason,
-		EvidenceRefs:      req.EvidenceRefs,
+		Action: ActionFXSnapshotRecord, ActorType: w.actor.Type, ActorID: w.actor.ID, Entrypoint: w.actor.Entrypoint,
+		BaseCurrency: baseCurrency, QuoteCurrency: quoteCurrency, RateNum: req.RateNum, RateDen: req.RateDen,
+		RateRef: rateRef, RateTimestamp: rateTimestampRaw, StaleAfterSeconds: req.StaleAfterSeconds,
+		Reason: reason, EvidenceRefs: req.EvidenceRefs,
 	})
 
-	var result FXSnapshotWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[FXSnapshotWriteResult](ctx, tx, ActionFXSnapshotRecord, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		snapshotID := "fx_" + model.NewRequestID()
-		snap := model.FXRateSnapshot{
-			SnapshotID:           snapshotID,
-			BaseCurrency:         baseCurrency,
-			QuoteCurrency:        quoteCurrency,
-			RateNum:              req.RateNum,
-			RateDen:              req.RateDen,
-			RateRef:              rateRef,
-			RateTimestamp:        rateTimestampRaw,
-			RateTimestampEpochMS: parsedRateTS.UnixMilli(),
-			StaleAfterSeconds:    req.StaleAfterSeconds,
-			RoundingMode:         "half_away_from_zero",
-			ConfirmedBy:          actor.ID,
-			CreatedAt:            nowStr,
-		}
-
-		afterHash := HashSnapshot(snap)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionFXSnapshotRecord,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{snapshotID},
-			EvidenceRefs:   req.EvidenceRefs,
-			IdempotencyKey: key,
-			BeforeHash:     "",
-			AfterHash:      afterHash,
-			OccurredAt:     nowStr,
+	return runIdempotentTx(ctx, a, ActionFXSnapshotRecord, w.key, w.actor, inputHash, w.nowStr,
+		func(r *FXSnapshotWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (FXSnapshotWriteResult, error) {
+			snapshotID := "fx_" + model.NewRequestID()
+			snap := model.FXRateSnapshot{
+				SnapshotID: snapshotID, BaseCurrency: baseCurrency, QuoteCurrency: quoteCurrency,
+				RateNum: req.RateNum, RateDen: req.RateDen, RateRef: rateRef,
+				RateTimestamp: rateTimestampRaw, RateTimestampEpochMS: parsedRateTS.UnixMilli(),
+				StaleAfterSeconds: req.StaleAfterSeconds, RoundingMode: "half_away_from_zero",
+				ConfirmedBy: w.actor.ID, CreatedAt: w.nowStr,
+			}
+			auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+				TraceID: w.actor.TraceID, ActorID: w.actor.ID, ActorType: w.actor.Type, Entrypoint: w.actor.Entrypoint,
+				Action: ActionFXSnapshotRecord, PermissionUsed: "C", ResourceRefs: []string{snapshotID},
+				EvidenceRefs: req.EvidenceRefs, IdempotencyKey: w.key, AfterHash: HashSnapshot(snap), OccurredAt: w.nowStr,
+			})
+			if err != nil {
+				return FXSnapshotWriteResult{}, err
+			}
+			snap.AuditID = auditEntry.AuditID
+			if err := store.InsertFXSnapshotTx(ctx, tx, snap); err != nil {
+				return FXSnapshotWriteResult{}, err
+			}
+			changeID, changeSeq, err := appendChangelog(ctx, tx, "fx_rate_snapshot", snapshotID, "create", 1, struct {
+				After  model.FXRateSnapshot `json:"after"`
+				Reason string               `json:"reason,omitempty"`
+			}{After: snap, Reason: reason}, auditEntry.AuditID, w.key, w.actor, w.nowStr)
+			if err != nil {
+				return FXSnapshotWriteResult{}, err
+			}
+			return FXSnapshotWriteResult{
+				SnapshotID: snapshotID, AuditID: auditEntry.AuditID, BeforeHash: auditEntry.BeforeHash,
+				AfterHash: auditEntry.AfterHash, PrevEventHash: auditEntry.PrevEventHash, EventHash: auditEntry.EventHash,
+				ChangeID: changeID, ChangeSeq: changeSeq, OccurredAt: w.nowStr, Snapshot: snap,
+			}, nil
 		})
-		if err != nil {
-			return err
-		}
-
-		snap.AuditID = auditEntry.AuditID
-		if err := store.InsertFXSnapshotTx(ctx, tx, snap); err != nil {
-			return err
-		}
-
-		changePayload := struct {
-			After  model.FXRateSnapshot `json:"after"`
-			Reason string               `json:"reason,omitempty"`
-		}{After: snap, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "fx_rate_snapshot", snapshotID, "create", 1, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = FXSnapshotWriteResult{
-			SnapshotID:       snapshotID,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Snapshot:         snap,
-		}
-		return saveIdempotency(ctx, tx, ActionFXSnapshotRecord, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return FXSnapshotWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // LookupSnapshotForDate returns the latest confirmed snapshot for (baseCurrency, quoteCurrency)
@@ -283,11 +234,8 @@ func (a *App) RecordFXSnapshot(ctx context.Context, req FXSnapshotWriteRequest) 
 // relative to endOfBusinessDate. Returns (nil, nil) if missing or stale.
 func (a *App) LookupSnapshotForDate(ctx context.Context, baseCurrency, quoteCurrency, businessDate string) (*model.FXRateSnapshot, error) {
 	res, err := a.LookupDateRate(ctx, baseCurrency, quoteCurrency, businessDate)
-	if err != nil {
+	if err != nil || !res.Found || res.Stale {
 		return nil, err
-	}
-	if !res.Found || res.Stale {
-		return nil, nil
 	}
 	return res.Snapshot, nil
 }
@@ -299,16 +247,9 @@ func (a *App) LookupDateRate(ctx context.Context, baseCurrency, quoteCurrency, b
 	if err := a.requireStore(); err != nil {
 		return model.FXDateRateResult{}, err
 	}
-	base, err := validateSupportedCurrency("base_currency", baseCurrency)
+	base, quote, err := validateCurrencyPair(baseCurrency, quoteCurrency)
 	if err != nil {
 		return model.FXDateRateResult{}, err
-	}
-	quote, err := validateSupportedCurrency("quote_currency", quoteCurrency)
-	if err != nil {
-		return model.FXDateRateResult{}, err
-	}
-	if base == quote {
-		return model.FXDateRateResult{}, NewError(CodeInvalidArgument, false, "base_currency 与 quote_currency 不能相同").WithDetail("field", "quote_currency")
 	}
 	dateStr, endOfDay, err := parseBusinessDate("business_date", businessDate)
 	if err != nil {
@@ -316,22 +257,17 @@ func (a *App) LookupDateRate(ctx context.Context, baseCurrency, quoteCurrency, b
 	}
 
 	out := model.FXDateRateResult{BusinessDate: dateStr}
-	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		snap, stale, err := lookupSnapshotAtCutoffTx(ctx, tx, base, quote, endOfDay)
 		if err != nil {
 			return err
 		}
 		if snap == nil {
 			if quote == "CNY" {
-				def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, base)
-				if err != nil {
+				if def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, base); err != nil {
 					return err
-				}
-				if def != nil {
-					out.Found = true
-					out.Stale = false
-					out.IsDefault = true
-					out.Snapshot = defaultRateAsSnapshot(*def)
+				} else if def != nil {
+					out.Found, out.IsDefault, out.Snapshot = true, true, defaultRateAsSnapshot(*def)
 					return nil
 				}
 			}
@@ -339,16 +275,13 @@ func (a *App) LookupDateRate(ctx context.Context, baseCurrency, quoteCurrency, b
 			out.Warning = &w
 			return nil
 		}
-		out.Found = true
-		out.Stale = stale
-		out.Snapshot = snap
+		out.Found, out.Stale, out.Snapshot = true, stale, snap
 		if stale {
 			w := "fx_stale:" + snap.SnapshotID
 			out.Warning = &w
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return model.FXDateRateResult{}, MapError(err)
 	}
 	return out, nil
@@ -363,8 +296,7 @@ func parseBusinessDate(field, raw string) (string, time.Time, error) {
 	if err != nil || day.Format(time.DateOnly) != s {
 		return "", time.Time{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("%s 必须是 YYYY-MM-DD 日期: %q", field, raw)).WithDetail("field", field)
 	}
-	endOfDay := time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 999999999, model.Shanghai)
-	return s, endOfDay, nil
+	return s, time.Date(day.Year(), day.Month(), day.Day(), 23, 59, 59, 999999999, model.Shanghai), nil
 }
 
 func lookupSnapshotAtCutoffTx(ctx context.Context, tx *sql.Tx, baseCurrency, quoteCurrency string, cutoff time.Time) (*model.FXRateSnapshot, bool, error) {
@@ -376,20 +308,14 @@ func lookupSnapshotAtCutoffTx(ctx context.Context, tx *sql.Tx, baseCurrency, quo
 	if err != nil {
 		return nil, false, err
 	}
-	stale := cutoff.Sub(rateTS) > time.Duration(snap.StaleAfterSeconds)*time.Second
-	return snap, stale, nil
+	return snap, cutoff.Sub(rateTS) > time.Duration(snap.StaleAfterSeconds)*time.Second, nil
 }
 
-// ConvertAmounts applies RFC-4 multi-currency rules cleanly:
-//   - conversion_as_of > as_of -> YUNSHU_INVALID_ARGUMENT
-//   - omitted reporting_currency -> preserves single-currency YUNSHU_CURRENCY_MIXED contract
-//   - explicit reporting_currency -> looks up confirmed snapshots without inverse/triangulation,
-//     rejecting stale snapshots and reporting partial/error without dropping unconverted items.
+// ConvertAmounts applies RFC-4 multi-currency rules cleanly.
 func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.FXConversionReport, error) {
 	if err := a.requireStore(); err != nil {
 		return model.FXConversionReport{}, err
 	}
-
 	asOfTime := a.now().In(model.Shanghai)
 	if raw := strings.TrimSpace(req.AsOf); raw != "" {
 		parsed, err := time.Parse(time.RFC3339Nano, raw)
@@ -398,16 +324,13 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 		}
 		asOfTime = parsed.In(model.Shanghai)
 	}
-
-	convTime := asOfTime
-	convStr := asOfTime.Format(time.RFC3339Nano)
+	convTime, convStr := asOfTime, asOfTime.Format(time.RFC3339Nano)
 	if raw := strings.TrimSpace(req.ConversionAsOf); raw != "" {
 		parsed, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
 			return model.FXConversionReport{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("conversion_as_of 格式无效: %q", req.ConversionAsOf)).WithDetail("field", "conversion_as_of")
 		}
-		convTime = parsed.In(model.Shanghai)
-		convStr = raw
+		convTime, convStr = parsed.In(model.Shanghai), raw
 	}
 	if convTime.After(asOfTime) {
 		return model.FXConversionReport{}, NewError(CodeInvalidArgument, false, "conversion_as_of 不能晚于查询 as_of").WithDetail("field", "conversion_as_of")
@@ -423,22 +346,16 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 	}
 
 	report := model.FXConversionReport{
-		State:             model.StateComplete,
-		ReportingCurrency: reportingCurrency,
-		ConversionAsOf:    convStr,
-		Items:             make([]model.FXConversionItem, 0, len(req.Items)),
-		Refs:              []string{},
-		Warnings:          []string{},
+		State: model.StateComplete, ReportingCurrency: reportingCurrency, ConversionAsOf: convStr,
+		Items: make([]model.FXConversionItem, 0, len(req.Items)), Refs: []string{}, Warnings: []string{},
 	}
-
 	if len(req.Items) == 0 {
 		zero := int64(0)
 		report.TotalMinor = &zero
 		return report, nil
 	}
 
-	seenRefs := map[string]bool{}
-	seenWarnings := map[string]bool{}
+	seenRefs, seenWarnings := map[string]bool{}, map[string]bool{}
 	appendUnique := func(dst *[]string, seen map[string]bool, val string) {
 		if !seen[val] {
 			seen[val] = true
@@ -447,11 +364,25 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 	}
 
 	var runningSum int64
-	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		type fxLookupKey struct {
-			src  string
-			date string
+	applyConverted := func(item *model.FXConversionItem, amount int64, snapID, rateRef string, isDefault bool) error {
+		nextSum, err := checkedAddInt64(runningSum, amount)
+		if err != nil {
+			return err
 		}
+		runningSum = nextSum
+		item.TargetMinor, item.Converted, item.IsDefault = &amount, true, isDefault
+		if snapID != "" {
+			item.SnapshotID, item.RateRef = &snapID, &rateRef
+			appendUnique(&report.Refs, seenRefs, snapID)
+			appendUnique(&report.Refs, seenRefs, "rate_ref:"+rateRef)
+		}
+		report.ConvertedCount++
+		report.Items = append(report.Items, *item)
+		return nil
+	}
+
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		type fxLookupKey struct{ src, date string }
 		type fxLookupVal struct {
 			snap   *model.FXRateSnapshot
 			cutoff time.Time
@@ -465,12 +396,10 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 			if err != nil {
 				return err
 			}
-			itemDate := strings.TrimSpace(in.BusinessDate)
-			itemCutoff := convTime
+			itemDate, itemCutoff := strings.TrimSpace(in.BusinessDate), convTime
 			if itemDate != "" {
 				var endOfDay time.Time
-				itemDate, endOfDay, err = parseBusinessDate("items.business_date", itemDate)
-				if err != nil {
+				if itemDate, endOfDay, err = parseBusinessDate("items.business_date", itemDate); err != nil {
 					return err
 				}
 				if endOfDay.Before(convTime) {
@@ -479,23 +408,12 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 			}
 
 			item := model.FXConversionItem{
-				Ref:            in.Ref,
-				SourceMinor:    in.AmountMinor,
-				SourceCurrency: srcCurrency,
-				TargetCurrency: reportingCurrency,
+				Ref: in.Ref, SourceMinor: in.AmountMinor, SourceCurrency: srcCurrency, TargetCurrency: reportingCurrency,
 			}
-
 			if srcCurrency == reportingCurrency {
-				val := in.AmountMinor
-				nextSum, err := checkedAddInt64(runningSum, val)
-				if err != nil {
+				if err := applyConverted(&item, in.AmountMinor, "", "", false); err != nil {
 					return err
 				}
-				runningSum = nextSum
-				item.TargetMinor = &val
-				item.Converted = true
-				report.ConvertedCount++
-				report.Items = append(report.Items, item)
 				continue
 			}
 
@@ -514,44 +432,24 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 			if snap == nil {
 				if req.UseDefaultRates && reportingCurrency == "CNY" {
 					if !defaultLoaded[srcCurrency] {
-						def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, srcCurrency)
-						if err != nil {
+						if defaultCache[srcCurrency], err = store.FindEnabledDefaultFXRateTx(ctx, tx, srcCurrency); err != nil {
 							return err
 						}
-						defaultCache[srcCurrency] = def
 						defaultLoaded[srcCurrency] = true
 					}
 					if def := defaultCache[srcCurrency]; def != nil {
-						convertedVal, err := model.ConvertMinor(in.AmountMinor, srcCurrency, reportingCurrency, def.RateNum, def.RateDen)
-						if err != nil {
-							var fxErr *model.FXError
-							if errors.As(err, &fxErr) {
-								return NewError(fxErr.Code, false, fxErr.Message)
-							}
-							return err
-						}
-						nextSum, err := checkedAddInt64(runningSum, convertedVal)
+						conv, err := convertMinorDomainErr(in.AmountMinor, srcCurrency, reportingCurrency, def.RateNum, def.RateDen)
 						if err != nil {
 							return err
 						}
-						runningSum = nextSum
-						snapID := "fx_default_" + srcCurrency
-						rateRef := "default_fixed:" + srcCurrency + "/CNY"
-						item.TargetMinor = &convertedVal
-						item.SnapshotID = &snapID
-						item.RateRef = &rateRef
-						item.Converted = true
-						item.IsDefault = true
-						report.ConvertedCount++
-						appendUnique(&report.Refs, seenRefs, snapID)
-						appendUnique(&report.Refs, seenRefs, "rate_ref:"+rateRef)
-						report.Items = append(report.Items, item)
+						if err := applyConverted(&item, conv, "fx_default_"+srcCurrency, "default_fixed:"+srcCurrency+"/CNY", true); err != nil {
+							return err
+						}
 						continue
 					}
 				}
 				w := "fx_missing:" + srcCurrency + "/" + reportingCurrency
 				item.Warning = &w
-				item.Converted = false
 				report.UnconvertedCount++
 				appendUnique(&report.Warnings, seenWarnings, w)
 				report.Items = append(report.Items, item)
@@ -563,59 +461,34 @@ func (a *App) ConvertAmounts(ctx context.Context, req FXConvertRequest) (model.F
 				return err
 			}
 			if cachedVal.cutoff.Sub(rateTS) > time.Duration(snap.StaleAfterSeconds)*time.Second {
-				w := "fx_stale:" + snap.SnapshotID
-				snapID := snap.SnapshotID
-				rateRef := snap.RateRef
-				item.SnapshotID = &snapID
-				item.RateRef = &rateRef
-				item.Warning = &w
-				item.Converted = false
+				w, sid, ref := "fx_stale:"+snap.SnapshotID, snap.SnapshotID, snap.RateRef
+				item.SnapshotID, item.RateRef, item.Warning = &sid, &ref, &w
 				report.UnconvertedCount++
 				appendUnique(&report.Warnings, seenWarnings, w)
 				report.Items = append(report.Items, item)
 				continue
 			}
 
-			convertedVal, err := model.ConvertMinor(in.AmountMinor, srcCurrency, reportingCurrency, snap.RateNum, snap.RateDen)
-			if err != nil {
-				var fxErr *model.FXError
-				if errors.As(err, &fxErr) {
-					return NewError(fxErr.Code, false, fxErr.Message)
-				}
-				return err
-			}
-			nextSum, err := checkedAddInt64(runningSum, convertedVal)
+			conv, err := convertMinorDomainErr(in.AmountMinor, srcCurrency, reportingCurrency, snap.RateNum, snap.RateDen)
 			if err != nil {
 				return err
 			}
-			runningSum = nextSum
-			snapID := snap.SnapshotID
-			rateRef := snap.RateRef
-			item.TargetMinor = &convertedVal
-			item.SnapshotID = &snapID
-			item.RateRef = &rateRef
-			item.Converted = true
-			report.ConvertedCount++
-			appendUnique(&report.Refs, seenRefs, snap.SnapshotID)
-			appendUnique(&report.Refs, seenRefs, "rate_ref:"+snap.RateRef)
-			report.Items = append(report.Items, item)
+			if err := applyConverted(&item, conv, snap.SnapshotID, snap.RateRef, false); err != nil {
+				return err
+			}
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return model.FXConversionReport{}, MapError(err)
 	}
 
 	switch {
 	case report.UnconvertedCount == 0:
-		report.State = model.StateComplete
-		report.TotalMinor = &runningSum
+		report.State, report.TotalMinor = model.StateComplete, &runningSum
 	case report.ConvertedCount > 0:
-		report.State = model.StatePartial
-		report.TotalMinor = nil
+		report.State, report.TotalMinor = model.StatePartial, nil
 	default:
-		report.State = model.StateError
-		report.TotalMinor = nil
+		report.State, report.TotalMinor = model.StateError, nil
 	}
 	return report, nil
 }
@@ -624,12 +497,8 @@ func convertSingleCurrencyOnly(items []model.FXConversionInput, convStr string) 
 	if len(items) == 0 {
 		zero := int64(0)
 		return model.FXConversionReport{
-			State:          model.StateComplete,
-			ConversionAsOf: convStr,
-			TotalMinor:     &zero,
-			Items:          []model.FXConversionItem{},
-			Refs:           []string{},
-			Warnings:       []string{},
+			State: model.StateComplete, ConversionAsOf: convStr, TotalMinor: &zero,
+			Items: []model.FXConversionItem{}, Refs: []string{}, Warnings: []string{},
 		}, nil
 	}
 	firstCurrency, err := validateSupportedCurrency("items.currency", items[0].Currency)
@@ -646,45 +515,26 @@ func convertSingleCurrencyOnly(items []model.FXConversionInput, convStr string) 
 		if cur != firstCurrency {
 			return model.FXConversionReport{}, NewError(CodeCurrencyMixed, false, fmt.Sprintf("查询包含多个币种（%s 与 %s），请指定 reporting_currency 或单币种查询", firstCurrency, cur))
 		}
-		next, err := checkedAddInt64(sum, in.AmountMinor)
-		if err != nil {
+		if sum, err = checkedAddInt64(sum, in.AmountMinor); err != nil {
 			return model.FXConversionReport{}, err
 		}
-		sum = next
 		val := in.AmountMinor
 		outItems = append(outItems, model.FXConversionItem{
-			Ref:            in.Ref,
-			SourceMinor:    in.AmountMinor,
-			SourceCurrency: cur,
-			TargetMinor:    &val,
-			TargetCurrency: firstCurrency,
-			Converted:      true,
+			Ref: in.Ref, SourceMinor: in.AmountMinor, SourceCurrency: cur,
+			TargetMinor: &val, TargetCurrency: firstCurrency, Converted: true,
 		})
 	}
 	return model.FXConversionReport{
-		State:             model.StateComplete,
-		ReportingCurrency: firstCurrency,
-		ConversionAsOf:    convStr,
-		TotalMinor:        &sum,
-		ConvertedCount:    len(outItems),
-		Items:             outItems,
-		Refs:              []string{},
-		Warnings:          []string{},
+		State: model.StateComplete, ReportingCurrency: firstCurrency, ConversionAsOf: convStr,
+		TotalMinor: &sum, ConvertedCount: len(outItems), Items: outItems, Refs: []string{}, Warnings: []string{},
 	}, nil
 }
 
 func defaultRateAsSnapshot(def model.FXDefaultRate) *model.FXRateSnapshot {
 	return &model.FXRateSnapshot{
-		SnapshotID:    "fx_default_" + def.BaseCurrency,
-		BaseCurrency:  def.BaseCurrency,
-		QuoteCurrency: "CNY",
-		RateNum:       def.RateNum,
-		RateDen:       def.RateDen,
-		RateRef:       "default_fixed:" + def.BaseCurrency + "/CNY",
-		RateTimestamp: def.UpdatedAt,
-		RoundingMode:  "half_away_from_zero",
-		ConfirmedBy:   "default_fixed",
-		CreatedAt:     def.UpdatedAt,
+		SnapshotID: "fx_default_" + def.BaseCurrency, BaseCurrency: def.BaseCurrency, QuoteCurrency: "CNY",
+		RateNum: def.RateNum, RateDen: def.RateDen, RateRef: "default_fixed:" + def.BaseCurrency + "/CNY",
+		RateTimestamp: def.UpdatedAt, RoundingMode: "half_away_from_zero", ConfirmedBy: "default_fixed", CreatedAt: def.UpdatedAt,
 	}
 }
 
@@ -694,110 +544,81 @@ func (a *App) ListDefaultFXRates(ctx context.Context) ([]model.FXDefaultRate, er
 		return []model.FXDefaultRate{}, err
 	}
 	var rates []model.FXDefaultRate
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
 		rates, err = store.ListDefaultFXRatesTx(ctx, tx)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return []model.FXDefaultRate{}, MapError(err)
 	}
 	if rates == nil {
-		rates = []model.FXDefaultRate{}
+		return []model.FXDefaultRate{}, nil
 	}
 	return rates, nil
+}
+
+func validateNonCNYBaseCurrency(raw string) (string, error) {
+	base, err := validateSupportedCurrency("base_currency", raw)
+	if err != nil {
+		return "", err
+	}
+	if base == "CNY" {
+		return "", NewError(CodeInvalidArgument, false, "base_currency 不能为 CNY").WithDetail("field", "base_currency")
+	}
+	return base, nil
 }
 
 // UpsertDefaultFXRate creates or updates a default fixed FX rate to CNY and writes
 // an immutable fx.default_rate.upsert audit event + changelog entry.
 func (a *App) UpsertDefaultFXRate(ctx context.Context, req FXDefaultRateUpsertRequest) (model.FXDefaultRate, error) {
-	if err := a.requireStore(); err != nil {
-		return model.FXDefaultRate{}, err
-	}
-	baseCurrency, err := validateSupportedCurrency("base_currency", req.BaseCurrency)
+	baseCurrency, err := validateNonCNYBaseCurrency(req.BaseCurrency)
 	if err != nil {
 		return model.FXDefaultRate{}, err
-	}
-	if baseCurrency == "CNY" {
-		return model.FXDefaultRate{}, NewError(CodeInvalidArgument, false, "base_currency 不能为 CNY").WithDetail("field", "base_currency")
 	}
 	if req.RateNum <= 0 || req.RateDen <= 0 {
 		return model.FXDefaultRate{}, NewError(CodeInvalidArgument, false, "rate_num 与 rate_den 必须为正整数").WithDetail("field", "rate_num")
 	}
-	entrypointForValidation := req.Entrypoint
-	if strings.TrimSpace(entrypointForValidation) == "desktop" {
-		entrypointForValidation = "native"
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, entrypointForValidation, req.TraceID)
+	w, err := a.prepareBalanceWrite("fx-default-upsert-"+baseCurrency, req.IdempotencyKey, req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
 	if err != nil {
 		return model.FXDefaultRate{}, err
 	}
-	key := defaultIdempotencyKey("fx-default-upsert-"+baseCurrency, req.IdempotencyKey)
-	enabled := true
-	if req.Enabled != nil {
-		enabled = *req.Enabled
-	}
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
+	enabled := req.Enabled == nil || *req.Enabled
 
 	var saved model.FXDefaultRate
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		before, err := store.GetDefaultFXRateTx(ctx, tx, baseCurrency)
 		if err != nil {
 			return err
 		}
-		var beforeHash string
+		beforeHash := ""
 		if before != nil {
 			beforeHash = HashSnapshot(*before)
 		}
-
-		rate := model.FXDefaultRate{
-			BaseCurrency:  baseCurrency,
-			QuoteCurrency: "CNY",
-			RateNum:       req.RateNum,
-			RateDen:       req.RateDen,
-			Enabled:       enabled,
-			UpdatedAt:     nowStr,
-		}
-		saved, err = store.UpsertDefaultFXRateTx(ctx, tx, rate)
-		if err != nil {
-			return err
-		}
-
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionFXDefaultRateUpsert,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{"fx_default_rate:" + baseCurrency},
-			IdempotencyKey: key,
-			BeforeHash:     beforeHash,
-			AfterHash:      HashSnapshot(saved),
-			OccurredAt:     nowStr,
+		saved, err = store.UpsertDefaultFXRateTx(ctx, tx, model.FXDefaultRate{
+			BaseCurrency: baseCurrency, QuoteCurrency: "CNY", RateNum: req.RateNum, RateDen: req.RateDen, Enabled: enabled, UpdatedAt: w.nowStr,
 		})
 		if err != nil {
 			return err
 		}
-
 		rev, prevUpdatedAt, err := entityRevisionAndUpdated(ctx, tx, "fx_default_rate", baseCurrency)
 		if err != nil {
 			return err
 		}
-		op := "create"
-		nextRev := 1
+		op, nextRev := "create", 1
 		if prevUpdatedAt != nil || before != nil {
-			op = "update"
-			nextRev = rev + 1
+			op, nextRev = "update", rev+1
 		}
-		payload := struct {
-			Before *model.FXDefaultRate `json:"before,omitempty"`
-			After  model.FXDefaultRate  `json:"after"`
-		}{Before: before, After: saved}
-		_, _, err = appendChangelog(ctx, tx, "fx_default_rate", baseCurrency, op, nextRev, payload, auditEntry.AuditID, key, actor, nowStr)
+		_, err = a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: ActionFXDefaultRateUpsert, Permission: "C", EntityType: "fx_default_rate", EntityID: baseCurrency,
+			Op: op, Revision: nextRev, ResourceRefs: []string{"fx_default_rate:" + baseCurrency},
+			BeforeHash: beforeHash, AfterHash: HashSnapshot(saved),
+			ChangePayload: struct {
+				Before *model.FXDefaultRate `json:"before,omitempty"`
+				After  model.FXDefaultRate  `json:"after"`
+			}{Before: before, After: saved},
+		})
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return model.FXDefaultRate{}, MapError(err)
 	}
 	return saved, nil
@@ -806,25 +627,17 @@ func (a *App) UpsertDefaultFXRate(ctx context.Context, req FXDefaultRateUpsertRe
 // SetDefaultFXRateEnabled enables or disables an existing default fixed FX rate
 // and writes an immutable fx.default_rate.toggle audit event + changelog entry.
 func (a *App) SetDefaultFXRateEnabled(ctx context.Context, baseCurrency string, enabled bool) (model.FXDefaultRate, error) {
-	if err := a.requireStore(); err != nil {
-		return model.FXDefaultRate{}, err
-	}
-	base, err := validateSupportedCurrency("base_currency", baseCurrency)
+	base, err := validateNonCNYBaseCurrency(baseCurrency)
 	if err != nil {
 		return model.FXDefaultRate{}, err
 	}
-	if base == "CNY" {
-		return model.FXDefaultRate{}, NewError(CodeInvalidArgument, false, "base_currency 不能为 CNY").WithDetail("field", "base_currency")
-	}
-	actor, err := a.resolveActorFields("user", "local-user", "native", "")
+	w, err := a.prepareBalanceWrite("fx-default-toggle-"+base, "", "user", "local-user", "native", "")
 	if err != nil {
 		return model.FXDefaultRate{}, err
 	}
-	key := defaultIdempotencyKey("fx-default-toggle-"+base, "")
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
 
 	var saved model.FXDefaultRate
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
 		before, err := store.GetDefaultFXRateTx(ctx, tx, base)
 		if err != nil {
 			return err
@@ -832,38 +645,24 @@ func (a *App) SetDefaultFXRateEnabled(ctx context.Context, baseCurrency string, 
 		if before == nil {
 			return NewError(CodeNotFound, false, fmt.Sprintf("找不到币种 %s 的预设固定汇率", base)).WithDetail("base_currency", base)
 		}
-		saved, err = store.SetDefaultFXRateEnabledTx(ctx, tx, base, enabled, nowStr)
-		if err != nil {
-			return err
-		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionFXDefaultRateToggle,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{"fx_default_rate:" + base},
-			IdempotencyKey: key,
-			BeforeHash:     HashSnapshot(*before),
-			AfterHash:      HashSnapshot(saved),
-			OccurredAt:     nowStr,
-		})
-		if err != nil {
+		if saved, err = store.SetDefaultFXRateEnabledTx(ctx, tx, base, enabled, w.nowStr); err != nil {
 			return err
 		}
 		rev, _, err := entityRevisionAndUpdated(ctx, tx, "fx_default_rate", base)
 		if err != nil {
 			return err
 		}
-		payload := struct {
-			Before model.FXDefaultRate `json:"before"`
-			After  model.FXDefaultRate `json:"after"`
-		}{Before: *before, After: saved}
-		_, _, err = appendChangelog(ctx, tx, "fx_default_rate", base, "update", rev+1, payload, auditEntry.AuditID, key, actor, nowStr)
+		_, err = a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: ActionFXDefaultRateToggle, Permission: "C", EntityType: "fx_default_rate", EntityID: base,
+			Op: "update", Revision: rev + 1, ResourceRefs: []string{"fx_default_rate:" + base},
+			BeforeHash: HashSnapshot(*before), AfterHash: HashSnapshot(saved),
+			ChangePayload: struct {
+				Before model.FXDefaultRate `json:"before"`
+				After  model.FXDefaultRate `json:"after"`
+			}{Before: *before, After: saved},
+		})
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return model.FXDefaultRate{}, MapError(err)
 	}
 	return saved, nil

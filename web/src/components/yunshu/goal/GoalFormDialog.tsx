@@ -12,6 +12,7 @@ import type { GoalSnapshot, GoalWriteRequest, GoalWriteResult } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -685,7 +686,7 @@ export function GoalFormDialog({
                 aria-invalid={Boolean(fieldErrors.name)}
                 aria-describedby={fieldErrors.name ? nameErrId : undefined}
                 data-testid="goal-name-input"
-                className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.name && "border-negative")}
+                className={cn("h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.name && "border-negative")}
                 onChange={(e) => {
                   setName(e.target.value);
                   resetIdempotency();
@@ -727,7 +728,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.targetAmount)}
                   aria-describedby={fieldErrors.targetAmount ? amtErrId : undefined}
                   data-testid="goal-amount-input"
-                  className={cn("num h-9 max-sm:h-11 text-right text-sm", fieldErrors.targetAmount && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 text-right md:text-sm max-md:text-base", fieldErrors.targetAmount && "border-negative")}
                   onChange={(e) => {
                     setAmountInput(formatYuanTyping(e.target.value));
                     resetIdempotency();
@@ -783,18 +784,16 @@ export function GoalFormDialog({
                 <label htmlFor={targetId} className="text-xs font-medium text-foreground">
                   目标死线<span className="text-negative" aria-hidden="true"> *</span>
                 </label>
-                <Input
+                <DatePicker
                   id={targetId}
-                  type="date"
                   value={targetDate}
                   disabled={busy}
-                  aria-required="true"
+                  placeholder="选择目标死线"
+                  aria-label="目标死线"
                   aria-invalid={Boolean(fieldErrors.targetDate)}
-                  aria-describedby={fieldErrors.targetDate ? targetErrId : undefined}
                   data-testid="goal-target-date-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.targetDate && "border-negative")}
-                  onChange={(e) => {
-                    const next = e.target.value;
+                  className={cn("w-full", fieldErrors.targetDate && "[&>button]:border-negative")}
+                  onValueChange={(next) => {
                     setTargetDate(next);
                     if (!fundsNeededBy || fundsNeededBy === targetDate) {
                       setFundsNeededBy(next);
@@ -821,17 +820,17 @@ export function GoalFormDialog({
                 <label htmlFor={fundsId} className="text-xs font-medium text-foreground">
                   资金到位日（默认同死线）
                 </label>
-                <Input
+                <DatePicker
                   id={fundsId}
-                  type="date"
                   value={fundsNeededBy}
                   disabled={busy}
+                  placeholder="选择资金到位日"
+                  aria-label="资金到位日"
                   aria-invalid={Boolean(fieldErrors.fundsNeededBy)}
-                  aria-describedby={fieldErrors.fundsNeededBy ? fundsErrId : undefined}
                   data-testid="goal-funds-date-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.fundsNeededBy && "border-negative")}
-                  onChange={(e) => {
-                    setFundsNeededBy(e.target.value);
+                  className={cn("w-full", fieldErrors.fundsNeededBy && "[&>button]:border-negative")}
+                  onValueChange={(next) => {
+                    setFundsNeededBy(next);
                     resetIdempotency();
                     if (fieldErrors.fundsNeededBy || fieldErrors.fundsNeededReason || fieldErrors.general) {
                       setFieldErrors((p) => ({
@@ -865,7 +864,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.fundsNeededReason)}
                   aria-describedby={fieldErrors.fundsNeededReason ? fundsReasonErrId : undefined}
                   data-testid="goal-funds-reason-input"
-                  className={cn("h-9 max-sm:h-11 text-sm", fieldErrors.fundsNeededReason && "border-negative")}
+                  className={cn("h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.fundsNeededReason && "border-negative")}
                   onChange={(e) => {
                     setFundsNeededReason(e.target.value);
                     resetIdempotency();
@@ -899,7 +898,7 @@ export function GoalFormDialog({
                   aria-invalid={Boolean(fieldErrors.priorityRank)}
                   aria-describedby={fieldErrors.priorityRank ? rankErrId : undefined}
                   data-testid="goal-priority-input"
-                  className={cn("num h-9 max-sm:h-11 text-sm", fieldErrors.priorityRank && "border-negative")}
+                  className={cn("num h-9 max-sm:h-11 md:text-sm max-md:text-base", fieldErrors.priorityRank && "border-negative")}
                   onChange={(e) => {
                     setPriorityInput(e.target.value);
                     resetIdempotency();
@@ -985,7 +984,7 @@ export function GoalFormDialog({
                 disabled={busy}
                 placeholder={isEdit ? "例如：结合收入变化顺延半年" : "例如：2027 年暑期家庭出行预算"}
                 data-testid="goal-reason-input"
-                className="h-9 max-sm:h-11 text-sm"
+                className="h-9 max-sm:h-11 md:text-sm max-md:text-base"
                 onChange={(e) => {
                   setReason(e.target.value);
                   resetIdempotency();

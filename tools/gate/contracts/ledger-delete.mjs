@@ -47,6 +47,18 @@ export const exceptions = [
     // clearStaleOutboxLocked rebuilds stale transport batches from changelog.
     reason: "清理可从 changelog 重建的过期发送批次，保留原始账目与变更历史。",
   },
+  {
+    file: "internal/app/splits_tags_v23.go",
+    sql: "DELETE FROM ledger_entry_splits WHERE entry_id=?",
+    // SaveEntrySplits atomically replaces split allocations for one entry while recording before/after audit + changelog.
+    reason: "单笔拆分明细在同一事务内原子替换并记录 before/after 审计与 changelog，主账目完整保留。",
+  },
+  {
+    file: "internal/app/splits_tags_v23.go",
+    sql: "DELETE FROM ledger_entry_tags WHERE entry_id=?",
+    // SetEntryTags atomically replaces tag association edges for one entry inside an audited mutation.
+    reason: "单笔流水标签关联边在同一事务内原子更新并写入审计与 changelog，账目与标签实体均保留。",
+  },
 ];
 
 const normalize = (text) => text.trim().replace(/\s+/g, " ");

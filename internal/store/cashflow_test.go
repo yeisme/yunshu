@@ -94,4 +94,60 @@ func TestCashflowStoreSnapshotsRecurringAndPlan(t *testing.T) {
 	if _, err := s.db.Exec(`DELETE FROM account_balance_snapshot WHERE snapshot_id = 'abs_1'`); err == nil || !strings.Contains(err.Error(), "immutable") {
 		t.Fatalf("expected immutable DELETE failure, got %v", err)
 	}
+
+	// Verify changelog emission for account_balance_snapshot and recurring_cashflow (create -> update).
+	if err := s.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := RecordBalanceSnapshotTx(ctx, tx, BalanceSnapshotRecord{
+			SnapshotID:        "abs_auto_audit",
+			AccountID:         "acct_bank",
+			AsOf:              "2026-11-30T08:00:00+08:00",
+			AsOfEpochMS:       1795996800000,
+			BalanceMinor:      1200000,
+			Currency:          "CNY",
+			SourceRef:         "manual:bank",
+			StaleAfterSeconds: 86400,
+			CreatedAt:         "2026-11-30T08:00:00+08:00",
+		}); err != nil {
+			return err
+		}
+		return UpsertRecurringCashflowTx(ctx, tx, RecurringCashflowRecord{
+			RecurringID: "rcf_rent",
+			Kind:        "expense",
+			Label:       "房租（涨价后）",
+			AmountMinor: 320000,
+			Currency:    "CNY",
+			Cadence:     "monthly",
+			AnchorDate:  "2026-12-04",
+			Status:      "active",
+			CreatedAt:   "2026-11-29T08:00:00+08:00",
+			UpdatedAt:   "2026-11-30T09:00:00+08:00",
+		})
+	}); err != nil {
+		t.Fatalf("second cashflow tx: %v", err)
+	}
+
+	var absCount int
+	if err := s.db.QueryRow(`SELECT COUNT(*) FROM changelog WHERE entity_type = 'account_balance_snapshot' AND op = 'create' AND revision = 1`).Scan(&absCount); err != nil || absCount != 3 {
+		t.Fatalf("expected 3 account_balance_snapshot changelog rows, got %d (err=%v)", absCount, err)
+	}
+
+	rows, err := s.db.Query(`SELECT op, revision FROM changelog WHERE entity_type = 'recurring_cashflow' AND entity_id = 'rcf_rent' ORDER BY seq ASC`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var ops []string
+	var revs []int
+	for rows.Next() {
+		var op string
+		var rev int
+		if err := rows.Scan(&op, &rev); err != nil {
+			t.Fatal(err)
+		}
+		ops = append(ops, op)
+		revs = append(revs, rev)
+	}
+	if len(ops) != 2 || ops[0] != "create" || revs[0] != 1 || ops[1] != "update" || revs[1] != 2 {
+		t.Fatalf("unexpected recurring_cashflow changelog ops=%v revs=%v", ops, revs)
+	}
 }

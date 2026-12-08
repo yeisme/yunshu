@@ -13,13 +13,14 @@ import {
   type WriteRequest,
   type WriteResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   computeEffectiveRational,
   convertMinorBigInt,
   formatMinorDecimal,
 } from "@/lib/fx";
 import { ICONS } from "@/lib/icons";
+import { normalizeNumericInput } from "@/lib/ime";
 import {
   resolveManagedCategoryName,
   useCategoryProjectedRows,
@@ -169,7 +170,7 @@ export type ParseYuanResult = { ok: true; minor: number } | { ok: false; error: 
  * - 最多两位小数
  */
 export function parseYuanToMinor(raw: string): ParseYuanResult {
-  const trimmed = raw.trim();
+  const trimmed = normalizeNumericInput(raw).trim();
   if (!trimmed) {
     return { ok: false, error: "请输入金额" };
   }
@@ -224,10 +225,11 @@ export function formatMinorForInput(minor: number, currency = "CNY"): string {
 
 /** 输入时即时千分位格式化（保留用户输入中的小数点与尾部数字，不破坏正常输入）。 */
 export function formatYuanTyping(raw: string): string {
-  const cleaned = raw.replace(/[¥￥,\s]/g, "");
+  const normalizedInput = normalizeNumericInput(raw);
+  const cleaned = normalizedInput.replace(/[¥￥,\s]/g, "");
   if (!cleaned) return "";
   // 允许用户先输错以便触发明确校验提示（如负号或非数字），仅对合法数字前缀加千分位
-  if (!/^\d*(?:\.\d*)?$/.test(cleaned)) return raw;
+  if (!/^\d*(?:\.\d*)?$/.test(cleaned)) return normalizedInput;
   const dotIdx = cleaned.indexOf(".");
   if (dotIdx === -1) {
     const normalized = cleaned.replace(/^0+(?=\d)/, "");
@@ -423,20 +425,17 @@ function toDatasetKey(dataset: string | undefined): DatasetKey {
  * 订阅浏览器预览模式下的会话写变更版本，并将新增/编辑/作废/确认合并到基础行列表。
  * 在真实 MyGo 环境下直接原样返回 baseRows（权威数据来自 SQLite）。
  */
+export function mergeSessionEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
+  const bucket = previewBuckets[toDatasetKey(dataset)];
+  if (!bucket.created.length && !Object.keys(bucket.overrides).length) return baseRows;
+  const merged = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
+  const ids = new Set(merged.map((row) => row.entry_id));
+  return [...bucket.created.filter((row) => !ids.has(row.entry_id)).map((row) => bucket.overrides[row.entry_id] ?? row), ...merged];
+}
+
 export function useMergedEntryRows(baseRows: EntryRow[], dataset: string | undefined): EntryRow[] {
-  const version = useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
-  void version;
-  const merged = !isPreview()
-    ? baseRows
-    : (() => {
-        const bucket = previewBuckets[toDatasetKey(dataset)];
-        const mergedBase = baseRows.map((row) => bucket.overrides[row.entry_id] ?? row);
-        const existingIds = new Set(mergedBase.map((r) => r.entry_id));
-        const extraCreated = bucket.created
-          .filter((r) => !existingIds.has(r.entry_id))
-          .map((r) => bucket.overrides[r.entry_id] ?? r);
-        return [...extraCreated, ...mergedBase];
-      })();
+  useSyncExternalStore(subscribePreview, getPreviewVersion, getPreviewVersion);
+  const merged = isPreview() ? mergeSessionEntryRows(baseRows, dataset) : baseRows;
   return useCategoryProjectedRows(merged, dataset);
 }
 

@@ -1,17 +1,17 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { AlertCircle, ArrowRightLeft, Check, ChevronRight, Clock3, FileUp, ListChecks, Minus, Plus, RefreshCw, TrendingDown, TrendingUp, Wallet, type LucideIcon } from "lucide-react";
-import { Line, LineChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
 import { FxSnapshotDialog } from "@/components/yunshu/FxSnapshotDialog";
-import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { AnimatedAmount, useExitGhosts } from "@/components/yunshu/motion";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import { CashflowRunwayStrip } from "@/components/yunshu/CashflowRunwayStrip";
 import { BudgetProgressStrip, readBudgetStatus } from "@/components/yunshu/budget/BudgetProgressStrip";
+import { NativeAreaLineChart, type AreaLinePoint } from "@/components/yunshu/charts/NativeSvgCharts";
 import { ChartFocusBar } from "@/components/yunshu/charts/shared";
 import { DayDetailPanel } from "@/components/yunshu/sidebar/DrilldownAnalyticsPanels";
 import {
@@ -20,16 +20,17 @@ import {
   EntrySettlementDialog,
   EntryVoidDialog,
   useMergedEntryRows,
-  usePreviewCreatedEntries,
 } from "@/components/yunshu/entry";
-import { TodayOnboarding } from "@/components/yunshu/onboarding";
+import { RealLedgerOnboardingCard, TodayOnboarding } from "@/components/yunshu/onboarding";
 import { analyzeSparseSeries, SparseChart, type SparsePoint, type SparseState } from "@/components/yunshu/SparseChart";
 import {
+  Accounts,
+  AgentAuth,
   FX,
   Ledger,
   LedgerEnvelope,
   Planner,
-  Workspace,
+  BalanceSheet,
   type Coverage,
   type DailyPoint,
   type EntryRow,
@@ -37,8 +38,10 @@ import {
   type EnvelopeLedgerTodayPayload,
   type LedgerTodayPayload,
   type ReviewPayload,
+  type WriteResult,
 } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { detailQueries, EMPTY_LEDGER_ROWS, mergeLedgerRows, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { EVENT_OPEN_QUICK_ENTRY } from "@/lib/shortcuts";
@@ -475,7 +478,7 @@ function Metric({
   className,
 }: {
   label: string;
-  value: string;
+  value: ReactNode;
   note: string;
   icon: LucideIcon;
   state: TodayState;
@@ -596,9 +599,8 @@ function KpiStrip({
       <div className="grid grid-cols-1 divide-y divide-border sm:grid-cols-2 sm:divide-y-0">
         <Metric
           primary
-          sensitive
           label="本月已确认支出"
-          value={mtdUnknown ? "—" : mtdDisplay.value}
+          value={readable ? <AnimatedAmount split="kpi" minor={data?.mtd.total_minor} currency={data?.mtd.currency} /> : "—"}
           note={mtdDisplay.note ?? "暂无已确认支出"}
           conclusion={readable && !mtdUnknown ? <PaceLine verdict={pace} /> : undefined}
           icon={Wallet}
@@ -639,30 +641,28 @@ function KpiStrip({
 interface SparkPoint {
   date: string;
   label: string;
-  amount: number | null;
-  cumAmount: number | null;
+  amountMinor: number | null;
+  cumAmountMinor: number | null;
   count: number;
   isToday: boolean;
 }
 
 /**
- * 日支出图（UI-BEAUTY-V1 §E 反噪点 + 逐日精确下钻）：
+ * 日支出图（UI-BEAUTY-V1 §E 反噪点 + 逐日精确下钻，纯原生 SVG）：
  * - too_sparse / sparse / dense+fragmented gaps：走 SparseChart（柱 + 缺口斜线底带 + 文字锚点），消灭锯齿碎线
- * - 连续 dense 无碎片缺口：折线（支持日支出/累计切换）+ 点击/键盘 ←→ + Enter 下钻具体业务日流水
+ * - 连续 dense 无碎片缺口：NativeAreaLineChart（支持日支出/累计切换）+ 点击/键盘 ←→ + Enter 下钻具体业务日流水
  */
 function DailySpendPanel({
   points,
   today,
   state,
   coverage,
-  reducedMotion,
   onSelectDate,
 }: {
   points: DailyPoint[];
   today: string;
   state: TodayState;
   coverage: Coverage;
-  reducedMotion: boolean;
   onSelectDate: (date: string, point?: DailyPoint) => void;
 }) {
   const [lineMode, setLineMode] = useState<"daily" | "cumulative">("daily");
@@ -695,14 +695,23 @@ function DailySpendPanel({
       points.map((point) => ({
         date: point.business_date,
         label: mmdd(point.business_date),
-        amount: point.state === "observed" && point.amount_minor != null ? point.amount_minor / 100 : null,
-        cumAmount: point.cumulative_minor != null ? point.cumulative_minor / 100 : null,
+        amountMinor: point.state === "observed" && point.amount_minor != null ? point.amount_minor : null,
+        cumAmountMinor: point.cumulative_minor ?? null,
         count: point.entry_count,
         isToday: point.business_date === today,
       })),
     [points, today],
   );
   const pointByDate = useMemo(() => new Map(points.map((p) => [p.business_date, p])), [points]);
+  const chartSeriesData = useMemo<AreaLinePoint[]>(
+    () =>
+      lineRows.map((row) => ({
+        label: row.label,
+        value: lineMode === "cumulative" ? row.cumAmountMinor : row.amountMinor,
+        detail: `${row.count} 笔 · 点按查当日`,
+      })),
+    [lineRows, lineMode],
+  );
 
   useEffect(() => {
     const todayIdx = lineRows.findIndex((r) => r.isToday);
@@ -741,16 +750,19 @@ function DailySpendPanel({
 
   const clampedFocusIdx = lineRows.length > 0 ? Math.min(focusIdx, lineRows.length - 1) : 0;
   const focusedPoint = lineRows[clampedFocusIdx];
-  const activeKey = lineMode === "cumulative" ? "cumAmount" : "amount";
   const focusedValMinor = focusedPoint
     ? lineMode === "cumulative"
-      ? focusedPoint.cumAmount != null
-        ? Math.round(focusedPoint.cumAmount * 100)
-        : null
-      : focusedPoint.amount != null
-        ? Math.round(focusedPoint.amount * 100)
-        : null
+      ? focusedPoint.cumAmountMinor
+      : focusedPoint.amountMinor
     : null;
+  const formatSafeMoney = (raw: number) => {
+    const minor = Math.round(raw);
+    return Number.isSafeInteger(minor) ? money(minor) : "—";
+  };
+  const formatSafeAxis = (raw: number) => {
+    const minor = Math.round(raw);
+    return Number.isSafeInteger(minor) ? moneyCompact(minor) : "";
+  };
 
   return (
     <div
@@ -793,69 +805,29 @@ function DailySpendPanel({
             </button>
           ))}
         </div>
-        <span className="text-[11px] text-muted-foreground">单位：元 · ←→ + Enter 查看当日流水</span>
+        <span className="text-[11px] text-muted-foreground">点按或 ←→ + Enter 查看当日流水</span>
       </div>
-      <div className="h-32 w-full min-w-0" aria-label="日支出折线图">
-        <ResponsiveContainer width="100%" height="100%">
-          <LineChart
-            data={lineRows}
-            margin={{ top: 10, right: 8, left: 8, bottom: 2 }}
-            onClick={(chartState) => {
-              const payload = (chartState as { activePayload?: Array<{ payload?: SparkPoint }> } | null)?.activePayload?.[0]?.payload;
-              if (payload) {
-                const idx = lineRows.findIndex((r) => r.date === payload.date);
-                if (idx >= 0) setFocusIdx(idx);
-                onSelectDate(payload.date, pointByDate.get(payload.date));
-              }
-            }}
-          >
-            <XAxis dataKey="label" hide />
-            <YAxis hide domain={[0, "auto"]} />
-            <Tooltip
-              cursor={{ stroke: "var(--border)", strokeWidth: 1 }}
-              content={({ active, payload }) => {
-                const point = active && (payload?.[0]?.payload as SparkPoint | undefined);
-                if (!point) return null;
-                const val = lineMode === "cumulative" ? point.cumAmount : point.amount;
-                if (val == null) return null;
-                return (
-                  <div className="rounded-md border border-border bg-popover px-2.5 py-1.5 text-xs shadow-sm">
-                    <span className="num font-medium">
-                      {point.label} · {lineMode === "cumulative" ? "累计 " : ""}{money(Math.round(val * 100))}
-                    </span>
-                    <span className="ml-2 text-muted-foreground">{point.count} 笔 · 点按查当日</span>
-                  </div>
-                );
-              }}
-            />
-            <Line
-              dataKey={activeKey}
-              type="linear"
-              stroke="var(--series-accent)"
-              strokeWidth={1.75}
-              connectNulls={false}
-              isAnimationActive={!reducedMotion}
-              animationDuration={180}
-              dot={(point: { cx?: number; cy?: number; index?: number; payload?: SparkPoint }) => {
-                const val = lineMode === "cumulative" ? point.payload?.cumAmount : point.payload?.amount;
-                const isFocused = point.index === clampedFocusIdx;
-                return val != null && point.cx != null && point.cy != null ? (
-                  <circle
-                    key={point.payload?.date ?? point.index}
-                    cx={point.cx}
-                    cy={point.cy}
-                    r={isFocused ? 4.5 : point.payload?.isToday ? 3.5 : 2.5}
-                    fill="var(--series-accent)"
-                    stroke="var(--background)"
-                    strokeWidth={1.5}
-                  />
-                ) : (
-                  <g key={point.index} />
-                );
-              }}
-            />
-          </LineChart>
-        </ResponsiveContainer>
+      <div className="w-full min-w-0">
+        <NativeAreaLineChart
+          data={chartSeriesData}
+          curve="linear"
+          seriesLabel={lineMode === "cumulative" ? "本月累计" : "当日支出"}
+          color="var(--series-accent)"
+          height={148}
+          showArea
+          showGrid
+          showZeroLine
+          formatValue={formatSafeMoney}
+          formatAxisValue={formatSafeAxis}
+          onPointClick={(_pt, idx) => {
+            const row = lineRows[idx];
+            if (row) {
+              setFocusIdx(idx);
+              onSelectDate(row.date, pointByDate.get(row.date));
+            }
+          }}
+          ariaLabel="本月每日已确认支出趋势图"
+        />
       </div>
       {focusedPoint && (
         <ChartFocusBar
@@ -986,19 +958,27 @@ function railDate(date: string, asOfDate: string): string {
 
 function PendingQueuePanel({
   pending,
+  statusFor,
   state,
   asOf,
   onSelect,
 }: {
   pending: ReviewPayload | null;
+  statusFor: (id: string) => string | undefined;
   state: TodayState;
   asOf?: string;
   onSelect: (row: EntryRow) => void;
 }) {
   const empty = pending == null || pending.cleared || pending.items.length === 0;
   const asOfDate = asOf?.slice(0, 10) ?? "";
+  const containerRef = useRef<HTMLElement>(null);
+  const ghosts = useExitGhosts({
+    containerRef,
+    ids: pending?.cleared ? [] : (pending?.items ?? []).map((row) => row.entry_id),
+    stampFor: (id) => statusFor(id) === "confirmed" ? "已确认" : null,
+  });
   return (
-    <section className="pt-3.5" data-testid="today-pending">
+    <section ref={containerRef} className="relative pt-3.5" data-testid="today-pending">
       <div className="mb-2 flex items-center justify-between gap-2">
         <div className="flex min-w-0 items-baseline gap-2">
           <h2 className="text-base font-semibold">待处理队列</h2>
@@ -1024,13 +1004,28 @@ function PendingQueuePanel({
           今日无待处理事项
         </div>
       ) : (
-        <div className="divide-y divide-border">
+        <>
+          {pending &&
+            (pending.warnings?.includes("pending_mixed_directions") ||
+              pending.warnings?.includes("pending_mixed_currencies")) && (
+              <p className="mb-1.5 text-xs text-muted-foreground" data-testid="today-pending-mixed-note">
+                {pending.warnings.includes("pending_mixed_directions") &&
+                pending.warnings.includes("pending_mixed_currencies")
+                  ? "含多种方向与币种，不合并总额"
+                  : pending.warnings.includes("pending_mixed_directions")
+                    ? "含多种方向，不合并总额"
+                    : "含多种币种，不合并总额"}
+              </p>
+            )}
+          <div className="divide-y divide-border">
           {pending.items.slice(0, 5).map((item) => (
             <button
               type="button"
               key={item.entry_id}
+              data-testid="today-entry-row"
+              data-ghost-key={item.entry_id}
               onClick={() => onSelect(item)}
-              className="today-entry-row flex min-h-11 w-full items-center gap-2.5 px-1.5 py-1.5 text-left"
+              className="today-entry-row ys-receipt flex min-h-11 w-full items-center gap-2.5 px-1.5 py-1.5 text-left"
             >
               <BrandIcon merchant={item.merchant_name} categoryId={item.category_id} size="sm" />
               <div className="min-w-0 flex-1">
@@ -1048,8 +1043,10 @@ function PendingQueuePanel({
               />
             </button>
           ))}
-        </div>
+          </div>
+        </>
       )}
+      {ghosts}
     </section>
   );
 }
@@ -1094,6 +1091,7 @@ function RecentEntries({
             <button
               type="button"
               key={row.entry_id}
+              data-testid="today-entry-row"
               onClick={() => onSelect(row)}
               className="today-entry-row flex min-h-11 w-full items-center gap-2.5 px-1.5 py-2 text-left"
             >
@@ -1125,56 +1123,27 @@ function RecentEntries({
   );
 }
 
-/** 紧凑工具行（全站唯一 h1 与演示胶囊均收敛于 App 顶栏，本页不重复）。 */
-function TodayToolbar({
-  asOf,
-  timezone,
-  onCreateEntry,
-}: {
-  asOf?: string;
-  timezone?: string;
-  onCreateEntry: () => void;
-}) {
-  return (
-    <PageToolbar
-      lead={
-        <span className="num">
-          {asOf ? `截至 ${mmdd(asOf)} ${timeHM(asOf)} · ${timezone ?? "Asia/Shanghai"}` : "本地账本"}
-        </span>
-      }
-      actions={
-        <>
-          {/* 手机上两个主操作 40px 高（拇指区好点），桌面仍是 sm 的 32px */}
-          <Button
-            type="button"
-            size="sm"
-            variant="outline"
-            className="max-md:h-10 max-md:px-3.5"
-            onClick={() => {
-              sessionStorage.setItem("yunshu.openImport", "1");
-              location.hash = "/ledger";
-            }}
-          >
-            <FileUp className="size-4" aria-hidden="true" />
-            导入 CSV
-          </Button>
-          <Button type="button" size="sm" className="max-md:h-10 max-md:px-3.5" onClick={onCreateEntry} data-testid="today-create-entry-btn">
-            <Wallet className="size-4" aria-hidden="true" />
-            记一笔
-          </Button>
-        </>
-      }
-    />
-  );
-}
-
 export default function TodayPage() {
   const { info, version, setDataset } = useWorkspace();
   const [cashflowHorizon, setCashflowHorizon] = useState<30 | 90>(30);
-  const cashflow = useGo(() => Planner.forecastCashflow(cashflowHorizon), [version, cashflowHorizon]);
-  const today = useGo(() => LedgerEnvelope.today(), [version]);
-  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
-  const brief = useGo(() => Workspace.personalBrief().catch(() => null), [version]);
+  const cashflow = useGo(() => Planner.forecastCashflow(cashflowHorizon), [version, cashflowHorizon], { cacheKey: "today.cashflow" });
+  const today = useGo(() => LedgerEnvelope.today(), [version], { cacheKey: "today.envelope" });
+  const onboardingAccounts = useGo(
+    () => (info?.dataset && info.dataset !== "demo" ? Accounts.listAccounts({ status: "active" }) : Promise.resolve({ items: [], total: 0 })),
+    [version, info?.dataset],
+    { cacheKey: "today.onboarding-accounts" },
+  );
+  const onboardingAgentStatus = useGo(
+    () => (info?.dataset && info.dataset !== "demo" ? AgentAuth.status().catch(() => null) : Promise.resolve(null)),
+    [version, info?.dataset],
+    { cacheKey: "today.onboarding-agent-status" },
+  );
+  const entries = useGo(() => Ledger.queryEntriesPage({ status: "pending", page_size: 50 }), [version], { cacheKey: "today.pending-page" });
+  const valuations = useGo(async () => {
+    if (info?.dataset !== "demo") return 0;
+    const balance = await BalanceSheet.snapshot();
+    return balance.assets.filter(asset => asset.valuation_status === "stale").length;
+  }, [version], { cacheKey: "today.stale-valuations" });
   const [createOpen, setCreateOpen] = useState(false);
   const [fxDialogOpen, setFxDialogOpen] = useState(false);
   const [fxDialogPair, setFxDialogPair] = useState<{ base: string; quote: string }>({ base: "USD", quote: "CNY" });
@@ -1205,11 +1174,12 @@ export default function TodayPage() {
   const [voidTarget, setVoidTarget] = useState<EntryRow | null>(null);
   const [settleTarget, setSettleTarget] = useState<EntryRow | null>(null);
   const [createFeedback, setCreateFeedback] = useState("");
+  const lastWrite = useRef<{ dataset?: string; result: WriteResult } | null>(null);
   const [detail, setDetail] = useState<{
     title: string;
-    subtitle?: string;
+    date: string;
+    isGapDay: boolean;
     dayIndex?: number;
-    body: ReactNode;
     evidence?: ReactNode;
     evidenceSummary?: string;
     actions?: ReactNode;
@@ -1221,14 +1191,16 @@ export default function TodayPage() {
   };
 
   const month = (today.data?.as_of || info?.as_of)?.slice(0, 7);
-  const budget = useGo(() => month ? readBudgetStatus(month) : Promise.resolve(null), [version, month]);
+  const budget = useGo(() => month ? readBudgetStatus(month) : Promise.resolve(null), [version, month], { cacheKey: "today.budget" });
   const reloadLedger = () => {
+    invalidateQueryCache();
     today.reload();
     entries.reload();
     budget.reload();
     setFxReloadTick((n) => n + 1);
   };
-  const handleEntryMutated = (_res: unknown, summary: string) => {
+  const handleEntryMutated = (result: WriteResult, summary: string) => {
+    lastWrite.current = { dataset: info?.dataset, result };
     setCreateFeedback(summary);
     reloadLedger();
   };
@@ -1269,27 +1241,50 @@ export default function TodayPage() {
     };
   }, [isCurrencyMixed, version, fxReloadTick]);
   const reducedMotion = usePrefersReducedMotion();
-  const allEntries = useMergedEntryRows(entries.data?.rows ?? [], info?.dataset);
-  const previewCreated = usePreviewCreatedEntries(info?.dataset);
+  const day = detail?.date;
+  const readKey = (input: unknown) => JSON.stringify([info?.dataset, version, asOf, fxReloadTick, input]);
+  const dayPage = useLedgerRead(day ? readKey(day) : null,
+    signal => readLedgerMatches({ from: day, to: day, as_of: asOf }, signal));
+  const history = useLedgerRead(createOpen || editTarget ? readKey("form") : null,
+    async () => (await Ledger.queryEntriesPage({ page_size: 200, as_of: asOf })).rows);
+  const neighbors = useLedgerRead(inspectTarget ? readKey(inspectTarget.entry_id) : null, async signal => {
+    const pages = await Promise.all(detailQueries(inspectTarget!).map(q => readLedgerMatches({ ...q, as_of: asOf }, signal)));
+    return mergeLedgerRows(...pages);
+  });
+  const fxIds = fxReport?.data?.items.flatMap(item => !item.converted && item.ref ? [item.ref] : []) ?? [];
+  const fxEntries = useLedgerRead(fxIds.length ? readKey(fxIds) : null,
+    signal => readLedgerMatches({ entry_ids: fxIds, as_of: asOf }, signal));
+  const dayRows = useMergedEntryRows(dayPage.data ?? EMPTY_LEDGER_ROWS, info?.dataset).filter(r => r.business_date === day);
+  const baseRows = useMemo(() => mergeLedgerRows(data?.recent_entries ?? [], entries.data?.rows ?? [],
+    fxEntries.data ?? [], neighbors.data ?? [], history.data ?? []), [data, entries.data, fxEntries.data, neighbors.data, history.data]);
+  const allEntries = useMergedEntryRows(baseRows, info?.dataset);
   const recentRows = useMemo(() => {
     const base = data?.recent_entries ?? [];
     const byId = new Map(allEntries.map((r) => [r.entry_id, r]));
-    const updatedBase = base.map((r) => byId.get(r.entry_id) ?? r);
-    const seen = new Set(updatedBase.map((r) => r.entry_id));
-    const newlyCreated = previewCreated.filter((r) => !seen.has(r.entry_id));
-    return [...newlyCreated, ...updatedBase];
-  }, [data?.recent_entries, allEntries, previewCreated]);
+    return base.map((r) => byId.get(r.entry_id) ?? r);
+  }, [data?.recent_entries, allEntries]);
+  // The queue may reload before the ledger. The committed write also carries the resulting status and revision.
+  const receiptStatus = (id: string) => {
+    const write = lastWrite.current;
+    const candidates = [allEntries.find((row) => row.entry_id === id), data?.recent_entries.find((row) => row.entry_id === id),
+      write && write.dataset === info?.dataset && write.result.entry_id === id ? write.result : undefined];
+    let latest: Pick<EntryRow, "status" | "revision"> | undefined;
+    for (const row of candidates) {
+      if (row && (!latest || row.revision >= latest.revision)) latest = row;
+    }
+    return latest?.status;
+  };
   const mergedData = useMemo<LedgerTodayPayload | null>(() => {
     if (!data) return null;
-    const pending = mergePendingQueue(data.pending, allEntries, previewCreated);
+    const pending = mergePendingQueue(data.pending, allEntries, EMPTY_LEDGER_ROWS);
     return pending === data.pending ? data : { ...data, pending };
-  }, [data, allEntries, previewCreated]);
+  }, [data, allEntries]);
   const onboarding = deriveTodayOnboarding({
     dataset: info?.dataset,
     todayState: state,
     confirmedCount: data?.confirmed_count ?? 0,
     pendingCount: data?.pending.count ?? 0,
-    totalEntries: Math.max(allEntries.length, data?.recent_entries.length ?? 0),
+    totalEntries: Math.max(allEntries.length, info?.datasets.find(d => d.key === info.dataset)?.entry_count ?? 0),
     sourceCount: coverage.sources.length,
     demoEntryCount: info?.datasets.find((d) => d.key === "demo")?.entry_count,
     realEntryCount: info?.datasets.find((d) => d.key === "real")?.entry_count,
@@ -1318,29 +1313,13 @@ export default function TodayPage() {
   const openDayDetail = (date: string, point?: DailyPoint) => {
     const dailyList = data?.daily ?? [];
     const dayIndex = dailyList.findIndex((p) => p.business_date === date);
-    const dayRows = allEntries.filter((row) => row.business_date === date);
     const covered = date.length > 0 && isBusinessDateCovered(date, coverage);
     const isGapDay = point?.state === "gap" || !covered;
     setDetail({
       title: `每日分析 · ${date || "未知日期"}`,
       dayIndex: dayIndex >= 0 ? dayIndex : undefined,
-      subtitle: dayRows.length
-        ? `${dayRows.length} 笔记录 · ${isGapDay ? "部分来源未覆盖" : "来源覆盖完整"}`
-        : isGapDay
-          ? "来源未覆盖该业务日"
-          : "已覆盖，当日无消费",
-      body: (
-        <DayDetailPanel
-          date={date}
-          allRows={allEntries}
-          dailyAvgMinor={dailyAvgMinor}
-          isGapDay={isGapDay}
-          onSelectEntry={(row) => {
-            setDetail(null);
-            setInspectTarget(row);
-          }}
-        />
-      ),
+      date,
+      isGapDay,
       evidenceSummary: isGapDay
         ? `覆盖核验 · ${date} 存在来源缺口`
         : `覆盖核验 · 本月已覆盖 ${coverage.covered_days} 天`,
@@ -1378,10 +1357,12 @@ export default function TodayPage() {
     });
   };
 
-  const briefNotes = useMemo(
-    () => [...(brief.data?.top_attention ?? []), ...(brief.data?.warnings ?? [])].filter(Boolean).slice(0, 2),
-    [brief.data],
-  );
+  const pendingCount = mergedData?.pending.count ?? 0;
+  const briefNotes = [
+    pendingCount > 0 && pendingCount + " 笔待确认账目等待核对（不计入统计）",
+    valuations.data && valuations.data + " 项资产估值已过期，建议盘点更新",
+    ...(screen?.warnings ?? []),
+  ].filter(Boolean).slice(0, 2);
 
   const todayAnchors = useMemo<readonly PageAnchorItem[]>(
     () =>
@@ -1412,7 +1393,6 @@ export default function TodayPage() {
       <div className="sr-only" aria-live="polite" aria-atomic="true" data-testid="today-live-region">
         {createFeedback}
       </div>
-      <TodayToolbar asOf={asOf} timezone={screen?.timezone} onCreateEntry={() => setCreateOpen(true)} />
       {budget.error ? <div role="alert" className="flex items-center gap-2 text-xs text-muted-foreground">
         {formatUserError(budget.error, "读取本月预算").title}<Button variant="outline" size="xs" onClick={budget.reload}>重试</Button>
       </div> : month && !budget.loading && <BudgetProgressStrip report={budget.data} onConfigure={() => {
@@ -1426,7 +1406,7 @@ export default function TodayPage() {
           className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-lg border border-border bg-muted/25 px-3.5 py-2 text-xs text-muted-foreground"
         >
           <span className="min-w-0 flex-1 leading-relaxed">{briefNotes.join(" · ")}</span>
-          {(brief.data?.pending_count ?? 0) > 0 && (
+          {pendingCount > 0 && (
             <a
               href="#/ledger"
               className="inline-flex shrink-0 items-center gap-0.5 font-medium text-foreground hover:underline focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
@@ -1449,6 +1429,25 @@ export default function TodayPage() {
             知道了
           </Button>
         </div>
+      )}
+      {info && info.dataset !== "demo" && !onboardingAccounts.loading && (
+        <RealLedgerOnboardingCard
+          accountsCount={onboardingAccounts.data?.total ?? onboardingAccounts.data?.items.length ?? 0}
+          entriesCount={info.datasets.find((d) => d.key === "real")?.entry_count ?? allEntries.length}
+          agentKeysCount={(onboardingAgentStatus.data?.keys ?? []).filter((k) => k.status === "active").length}
+          isDemo={false}
+          onNavigateAgents={() => {
+            window.location.hash = "#/agents";
+          }}
+          onOpenImport={() => {
+            sessionStorage.setItem("yunshu.openImport", "1");
+            window.location.hash = "#/ledger";
+          }}
+          onOpenNewAccount={() => {
+            window.location.hash = "#/accounts";
+          }}
+          onSwitchDemo={() => setDataset("demo")}
+        />
       )}
       {onboarding.visible ? (
         <TodayOnboarding
@@ -1475,7 +1474,7 @@ export default function TodayPage() {
       ) : (
         <CoverageSummaryBanner state={state} error={error} onRetry={today.reload} />
       )}
-      <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr]">
+      <div className="today-split grid min-w-0 grid-cols-1 min-[900px]:grid-cols-[64fr_36fr] min-[1680px]:grid-cols-[68fr_32fr]">
         <div className="today-main min-w-0">
           <div id="today-overview" className="scroll-mt-28 max-md:scroll-mt-24">
             <KpiStrip data={mergedData} state={state} asOf={asOf} missingRanges={missingRanges} coverage={coverage} />
@@ -1497,7 +1496,6 @@ export default function TodayPage() {
               today={todayYmd}
               state={state}
               coverage={coverage}
-              reducedMotion={reducedMotion}
               onSelectDate={openDayDetail}
             />
           </section>
@@ -1512,12 +1510,13 @@ export default function TodayPage() {
         <aside id="today-todo" className="today-side !gap-0 min-w-0 scroll-mt-28 divide-y divide-border max-md:scroll-mt-24">
           <RightRailSummary state={state} coverage={coverage} asOf={asOf} />
           <CoverageRing coverage={coverage} state={state} asOf={asOf} missingRanges={missingRanges} reducedMotion={reducedMotion} />
-          <PendingQueuePanel pending={mergedData?.pending ?? null} state={state} asOf={asOf} onSelect={openEntryDetail} />
+          <PendingQueuePanel key={info?.dataset} pending={mergedData?.pending ?? null} statusFor={receiptStatus} state={state} asOf={asOf} onSelect={openEntryDetail} />
         </aside>
       </div>
+      {history.error && <Button variant="outline" onClick={history.reload}>读取账本失败 · 重试</Button>}
       <EntryFormDialog
         mode="create"
-        open={createOpen}
+        open={createOpen && !!history.data}
         onClose={() => {
           setCreateOpen(false);
           setCreatePrefill(null);
@@ -1530,7 +1529,7 @@ export default function TodayPage() {
       />
       <EntryFormDialog
         mode="edit"
-        open={editTarget != null}
+        open={editTarget != null && !!history.data}
         entry={editTarget}
         onClose={() => setEditTarget(null)}
         existingRows={allEntries}
@@ -1564,7 +1563,7 @@ export default function TodayPage() {
         open={detail != null}
         onClose={() => setDetail(null)}
         title={detail?.title ?? ""}
-        subtitle={detail?.subtitle}
+        subtitle={dayPage.data && detail ? (dayRows.length ? dayRows.length + " 笔记录 · " : "") + (detail.isGapDay ? "部分来源未覆盖" : "来源覆盖完整") : undefined}
         evidence={detail?.evidence}
         evidenceSummary={detail?.evidenceSummary}
         actions={detail?.actions}
@@ -1587,7 +1586,10 @@ export default function TodayPage() {
             : undefined
         }
       >
-        {detail?.body ?? <p className="text-sm text-muted-foreground">暂无明细数据</p>}
+        {dayPage.error ? <Button variant="outline" onClick={dayPage.reload}>读取当日流水失败 · 重试</Button>
+          : dayPage.data && detail ? <DayDetailPanel date={detail.date} allRows={dayRows} dailyAvgMinor={dailyAvgMinor}
+            isGapDay={detail.isGapDay} onSelectEntry={row => { setDetail(null); setInspectTarget(row); }} />
+          : <p role="status">正在读取当日流水…</p>}
       </ChartDetailSheet>
       <FxSnapshotDialog
         open={fxDialogOpen}

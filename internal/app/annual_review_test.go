@@ -9,12 +9,43 @@ import (
 
 	"yunshu/internal/app"
 	"yunshu/internal/model"
+	"yunshu/internal/planning"
 )
+
+func recordConfirmedEntry(t *testing.T, a *app.App, key, occurredAt, direction, currency string, amountMinor int64, merchant string) string {
+	t.Helper()
+	ctx := context.Background()
+	var catID *string
+	if direction == "expense" {
+		catID = strp("cat_food")
+	}
+	res, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: key + "-rec",
+		OccurredAt:     occurredAt,
+		AmountMinor:    amountMinor,
+		Currency:       currency,
+		Direction:      direction,
+		MerchantName:   strp(merchant),
+		CategoryID:     catID,
+	})
+	if err != nil {
+		t.Fatalf("RecordEntry %s failed: %v", key, err)
+	}
+	conf, err := a.ConfirmEntries(ctx, []string{res.EntryID}, app.WriteRequest{
+		IdempotencyKey:    key + "-confirm",
+		ExpectedRevisions: map[string]int{res.EntryID: res.Revision},
+		EvidenceRefs:      []string{"receipt:" + key},
+	})
+	if err != nil || len(conf) != 1 || conf[0].Status != "confirmed" {
+		t.Fatalf("ConfirmEntries %s failed: %+v err=%v", key, conf, err)
+	}
+	return res.EntryID
+}
 
 func TestAnnualReviewPopulated(t *testing.T) {
 	ctx := context.Background()
 	clock := fixedClock
-	a, _ := openTestApp(t, app.WithClock(func() time.Time { return clock }))
+	a, st := openTestApp(t, app.WithClock(func() time.Time { return clock }))
 	cat, err := a.CreateCategory(ctx, app.CategoryWriteRequest{IdempotencyKey: "ar-cat", Name: "工作室", Kind: "expense"})
 	if err != nil {
 		t.Fatal(err)
@@ -50,17 +81,15 @@ func TestAnnualReviewPopulated(t *testing.T) {
 		t.Fatal(err)
 	}
 	recordConfirmedEntry(t, a, "ar-transfer", "2026-06-01T10:00:00+08:00", "transfer", "CNY", 88888, "内部转账")
-	vn, err := a.CreateVenture(ctx, app.VentureWriteRequest{IdempotencyKey: "ar-venture", Name: "插画工作室", Kind: "content", StartedOn: "2026-01-01"})
+	vsvc := planning.NewVentureService(st)
+	vn, err := vsvc.CreateVenture(planning.CreateVentureInput{Name: "插画工作室", Kind: "content", StartedOn: "2026-01-01"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	shareBp := 10000
-	link, err := a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{IdempotencyKey: "ar-revenue", ExpectedRevision: vn.Revision, SubjectKind: "entry", SubjectID: income, ShareBp: &shareBp, Role: "revenue"})
-	if err != nil {
+	if _, err := vsvc.LinkSubject(vn.VentureID, "entry", income, "revenue", 10000); err != nil {
 		t.Fatal(err)
 	}
-	_, err = a.LinkVentureSubject(ctx, vn.VentureID, app.VentureLinkRequest{IdempotencyKey: "ar-cost", ExpectedRevision: link.Revision, SubjectKind: "entry", SubjectID: settled, ShareBp: &shareBp, Role: "cost"})
-	if err != nil {
+	if _, err := vsvc.LinkSubject(vn.VentureID, "entry", settled, "cost", 10000); err != nil {
 		t.Fatal(err)
 	}
 	goal, err := a.CreateGoal(ctx, app.GoalWriteRequest{IdempotencyKey: "ar-goal", Name: "应急金", TargetDate: "2027-05-01"})
@@ -83,6 +112,9 @@ func TestAnnualReviewPopulated(t *testing.T) {
 	if r.Year != 2026 || r.AsOf != clock.Format(time.RFC3339) || r.TotalIncomeMinor != 10000 || r.TotalExpenseMinor != 2200 || r.NetSavingsMinor != 7800 || r.SavingsRateBp != 7800 || r.EstimatedFXCount != 1 || r.ActiveMonths != 3 || r.NetWorthMinor != -9500 {
 		t.Fatalf("annual totals: %+v", r)
 	}
+	if r.ReimbursedMinor != 0 || r.NetExpenseAfterReimbMinor != 2200 || r.SideVentureTaxRateBp != 1000 || r.EstimatedSideTaxMinor != 924 {
+		t.Fatalf("annual net and estimated tax: %+v", r)
+	}
 	if len(r.MonthlySeries) != 12 || r.MonthlySeries[0] != (app.AnnualMonthPoint{Month: "2026-01", IncomeMinor: 10000, ExpenseMinor: 700, NetMinor: 9300, SavingsRateBp: 9300}) || r.MonthlySeries[1].ExpenseMinor != 1555 || r.MonthlySeries[2].ExpenseMinor != -55 || r.MonthlySeries[11].NetMinor != 0 {
 		t.Fatalf("monthly series: %+v", r.MonthlySeries)
 	}
@@ -92,7 +124,7 @@ func TestAnnualReviewPopulated(t *testing.T) {
 	if r.Ventures != (app.AnnualVentureSummary{VentureCount: 1, TotalRevenueMinor: 10000, TotalCostMinor: 755, TotalNetMinor: 9245, TopVentureName: "插画工作室", TopVentureRevenueMinor: 10000}) || len(r.AchievedGoals) != 1 || r.AchievedGoals[0] != "应急金" {
 		t.Fatalf("ventures=%+v goals=%v", r.Ventures, r.AchievedGoals)
 	}
-	for _, text := range []string{"2026 年度财务年鉴", "¥100.00", "¥22.00", "78.00%", "应急金", "默认汇率", "¥-95.00"} {
+	for _, text := range []string{"2026 年度财务年鉴", "¥100.00", "¥22.00", "78.00%", "应急金", "默认汇率", "¥-95.00", "10.00%", "参考税额为 ¥9.24"} {
 		if !strings.Contains(r.Markdown, text) {
 			t.Errorf("missing %q in %s", text, r.Markdown)
 		}

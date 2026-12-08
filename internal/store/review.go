@@ -234,6 +234,8 @@ func reviewSummary(q queryer, c ReviewCommand, now time.Time) ([]reviewSnapshot,
 // ExpireReviews closes due review items without deleting ledger entries. The
 // ledger remains pending and its revision invalidates any outstanding ticket.
 func (s *Store) ExpireReviews() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return 0, err
@@ -272,6 +274,9 @@ func (s *Store) ExpireReviews() (int, error) {
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, err
+	}
+	if len(due) > 0 {
+		s.bumpWriteEpochLocked()
 	}
 	return len(due), nil
 }
@@ -351,6 +356,8 @@ func (s *Store) CommitReview(c ReviewCommand, ticket ReviewTicket, key string) (
 	if strings.TrimSpace(key) == "" {
 		return ReviewReceipt{}, errors.New("YUNSHU_INVALID_ARGUMENT: idempotency key required")
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return ReviewReceipt{}, err
@@ -415,7 +422,11 @@ func (s *Store) CommitReview(c ReviewCommand, ticket ReviewTicket, key string) (
 	if _, err = tx.Exec(`UPDATE review_ticket SET consumed_at=? WHERE ticket_id=?`, stamp, ticket.ID); err != nil {
 		return ReviewReceipt{}, err
 	}
-	return receipt, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return ReviewReceipt{}, err
+	}
+	s.bumpWriteEpochLocked()
+	return receipt, nil
 }
 
 func applyReview(tx *sql.Tx, c ReviewCommand, it ReviewItem, before reviewSnapshot, receipt, ticket, key, now string) error {

@@ -17,6 +17,7 @@ import {
   Plus,
   RotateCcw,
   Scale,
+  Split,
   Store,
   Tag,
   Wallet,
@@ -30,6 +31,7 @@ import type {
   WriteResult,
 } from "@/mygo";
 import { useWorkspace } from "@/lib/go";
+import { resolveBrandCardTheme, resolveBrandSilhouette } from "@/lib/brand-cards";
 import { recognizeBrand } from "@/lib/brands";
 import {
   categoryCompatibleWithDirection,
@@ -53,7 +55,6 @@ import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
-import { EntryVentureSection } from "@/components/yunshu/VentureAttributionControl";
 import {
   EntityMemoEditor,
   EvidenceGallery,
@@ -93,6 +94,8 @@ export interface EntryDetailDrawerProps {
   onSelectEntry?: (next: EntryRow) => void;
   /** 触发编辑弹窗 */
   onEdit?: (row: EntryRow) => void;
+  /** 触发拆分、AA 应收与标签编辑 */
+  onSplitsTags?: (row: EntryRow) => void;
   /** 触发作废二次确认弹窗 */
   onVoid?: (row: EntryRow) => void;
   /** 抽屉内直接完成「确认入账」或「快速改分类」后的回调 */
@@ -151,6 +154,7 @@ export function EntryDetailDrawer({
   onClosed,
   onSelectEntry,
   onEdit,
+  onSplitsTags,
   onVoid,
   onMutated,
   onCreateSimilar,
@@ -250,6 +254,14 @@ export function EntryDetailDrawer({
 
   const brandMatch = useMemo(
     () => (liveRow ? recognizeBrand(liveRow.merchant_name) : null),
+    [liveRow],
+  );
+  const brandTheme = useMemo(
+    () => (liveRow ? resolveBrandCardTheme(liveRow.merchant_name ?? "") : null),
+    [liveRow],
+  );
+  const brandSilhouette = useMemo(
+    () => (liveRow ? resolveBrandSilhouette(liveRow.merchant_name ?? "") : null),
     [liveRow],
   );
   const accountOptions = useMemo(() => deriveAccountOptions(allRows), [allRows]);
@@ -386,6 +398,120 @@ export function EntryDetailDrawer({
   const DirIcon = liveRow ? (DIRECTION_ICON[liveRow.direction] ?? ArrowUpRight) : ArrowUpRight;
   const CatIcon = getCategoryIcon(liveRow?.category_id);
 
+  const heroBanner =
+    liveRow && brandTheme ? (
+      <div
+        data-testid="entry-detail-brand-hero"
+        style={{
+          background: brandTheme.bgGradient,
+          color: brandTheme.inkColor,
+          borderColor: brandTheme.borderColor,
+          boxShadow: `inset 0 1px 0 ${brandTheme.borderColor}`,
+        }}
+        className="relative overflow-hidden rounded-2xl border p-5 shadow-xs"
+      >
+        {/* 角落品牌单色水印 */}
+        {brandSilhouette && (
+          <div
+            aria-hidden="true"
+            style={{ color: brandTheme.watermarkColor }}
+            className="pointer-events-none absolute -right-3 -bottom-4 opacity-90 select-none"
+          >
+            {brandSilhouette.kind === "path" && brandSilhouette.path ? (
+              <svg viewBox={brandSilhouette.viewBox} className="size-28 fill-current">
+                <path d={brandSilhouette.path} />
+              </svg>
+            ) : (
+              <span className="block text-3xl leading-none font-bold opacity-60">
+                {brandSilhouette.monogram}
+              </span>
+            )}
+          </div>
+        )}
+
+        <div className="relative z-10 flex flex-col gap-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span
+              style={{
+                backgroundColor: brandTheme.pillBg,
+                color: brandTheme.inkColor,
+                boxShadow: `inset 0 0 0 1px ${brandTheme.borderColor}`,
+              }}
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-medium"
+            >
+              <DirIcon className="size-3 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+              <span>{directionLabel(liveRow.direction)}</span>
+              <span aria-hidden="true">·</span>
+              <span className="num">
+                {mmdd(liveRow.business_date)} {timeHM(liveRow.occurred_at)}
+              </span>
+            </span>
+
+            <div className="flex flex-wrap items-center justify-end gap-1.5">
+              {isForeignCurrency && settledCnyMinor == null && (
+                <span
+                  data-testid="drawer-unsettled-badge"
+                  className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning"
+                >
+                  待结算
+                </span>
+              )}
+              {renderStatusBadge(liveRow)}
+            </div>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <span
+              style={{ color: brandTheme.mutedInkColor }}
+              className="text-[11px] font-medium tracking-wide"
+            >
+              {settledCnyMinor != null ? "人民币结算金额" : "入账金额"}
+            </span>
+            {settledCnyMinor != null ? (
+              <>
+                <MoneyCell
+                  className={cn(
+                    "text-3xl leading-none font-semibold tracking-tight text-current",
+                    (liveRow.status === "pending" || liveRow.status === "voided") && "opacity-80",
+                    (liveRow.status === "excluded" || liveRow.status === "voided") && "line-through opacity-75",
+                  )}
+                  minor={settledCnyMinor}
+                  currency="CNY"
+                  direction={liveRow.direction as "expense"}
+                />
+                <span
+                  style={{ color: brandTheme.mutedInkColor }}
+                  className="num font-mono text-xs"
+                  data-testid="drawer-original-amount-sub"
+                >
+                  原币 {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })}
+                  {settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
+                </span>
+              </>
+            ) : (
+              <MoneyCell
+                className={cn(
+                  "text-3xl leading-none font-semibold tracking-tight text-current",
+                  (liveRow.status === "pending" || liveRow.status === "voided") && "opacity-80",
+                  (liveRow.status === "excluded" || liveRow.status === "voided") && "line-through opacity-75",
+                )}
+                minor={liveRow.amount_minor}
+                currency={liveRow.currency}
+                direction={liveRow.direction as "expense"}
+              />
+            )}
+          </div>
+
+          <p
+            style={{ color: brandTheme.mutedInkColor }}
+            className="text-xs leading-5 max-md:text-balance"
+          >
+            {statusExplanation(liveRow)}
+          </p>
+        </div>
+      </div>
+    ) : undefined;
+
   const footerActions = liveRow ? (
     <div className="flex w-full items-center justify-between gap-2" data-testid="entry-detail-actions">
       <div className="flex flex-wrap items-center gap-2">
@@ -423,6 +549,24 @@ export function EntryDetailDrawer({
           >
             <PenLine className="size-3.5" aria-hidden="true" />
             编辑
+          </Button>
+        )}
+        {!isVoided && onSplitsTags && (
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="max-md:h-10"
+            disabled={inlineBusy != null}
+            data-testid="drawer-splits-tags-btn"
+            onClick={() => {
+              const target = liveRow;
+              onClose();
+              onSplitsTags(target);
+            }}
+          >
+            <Split className="size-3.5" aria-hidden="true" />
+            拆分/标签
           </Button>
         )}
         {!isVoided && onVoid && (
@@ -492,63 +636,20 @@ export function EntryDetailDrawer({
           ? `${directionLabel(liveRow.direction)} · ${liveRow.business_date} ${timeHM(liveRow.occurred_at)}`
           : undefined
       }
-      actions={footerActions}
+      hero={heroBanner}
+      heroWashColor={brandTheme?.surfaceColor}
+      footer={footerActions}
     >
       {liveRow && analytics && (
-        <div className="flex flex-col gap-4" data-testid="entry-detail-body">
-          {/* 1. 金额与状态主视区 */}
-          <div className="flex flex-col gap-2">
-            <div className="flex items-end justify-between gap-3">
-              <div className="flex flex-col gap-1">
-                {settledCnyMinor != null ? (
-                  <>
-                    <MoneyCell
-                      className="text-3xl leading-none font-semibold tracking-tight"
-                      minor={settledCnyMinor}
-                      currency="CNY"
-                      direction={liveRow.direction as "expense"}
-                      muted={liveRow.status === "pending" || liveRow.status === "voided"}
-                      struck={liveRow.status === "excluded" || liveRow.status === "voided"}
-                    />
-                    <span className="num font-mono text-xs text-muted-foreground" data-testid="drawer-original-amount-sub">
-                      原币 {formatCurrencyAmount(liveRow.amount_minor, liveRow.currency, { symbol: true })}
-                      {settledRateShort && settledRateShort !== "—" ? ` · @${settledRateShort}` : ""}
-                    </span>
-                  </>
-                ) : (
-                  <MoneyCell
-                    className="text-3xl leading-none font-semibold tracking-tight"
-                    minor={liveRow.amount_minor}
-                    currency={liveRow.currency}
-                    direction={liveRow.direction as "expense"}
-                    muted={liveRow.status === "pending" || liveRow.status === "voided"}
-                    struck={liveRow.status === "excluded" || liveRow.status === "voided"}
-                  />
-                )}
-              </div>
-              <div className="flex flex-wrap items-center justify-end gap-1.5">
-                {isForeignCurrency && settledCnyMinor == null && (
-                  <span
-                    data-testid="drawer-unsettled-badge"
-                    className="rounded-md border border-warning/40 bg-warning-bg px-2 py-0.5 text-[11px] font-medium text-warning"
-                  >
-                    待结算
-                  </span>
-                )}
-                {renderStatusBadge(liveRow)}
-              </div>
-            </div>
-            <p className="text-xs leading-5 text-muted-foreground max-md:text-balance">{statusExplanation(liveRow)}</p>
-          </div>
-
-          {/* 2. 侧边栏内即时写反馈条 */}
+        <div className="flex flex-col gap-3.5 pb-6" data-testid="entry-detail-body">
+          {/* 1. 侧边栏内即时写反馈条 */}
           {inlineFeedback && (
             <div
               role={inlineFeedback.tone === "error" ? "alert" : "status"}
               aria-live={inlineFeedback.tone === "error" ? "assertive" : "polite"}
               data-testid="drawer-inline-feedback"
               className={cn(
-                "flex items-start gap-2 rounded-lg border px-3 py-2 text-xs",
+                "flex items-start gap-2 rounded-xl border px-3 py-2 text-xs",
                 inlineFeedback.tone === "success"
                   ? "border-positive/35 bg-positive-bg text-positive"
                   : "border-negative/40 bg-negative-bg text-negative",
@@ -563,9 +664,9 @@ export function EntryDetailDrawer({
             </div>
           )}
 
-          {/* 3. 2×2 图标化核心属性格（分类支持行内直接调整） */}
-          <div className="grid grid-cols-2 overflow-hidden rounded-lg border border-border">
-            <div className="flex min-w-0 flex-col gap-1 border-r border-b border-border p-3">
+          {/* 2. 模块化 2×2 元数据 Bento 卡片网格（分类支持行内直接调整） */}
+          <div className="grid grid-cols-2 gap-2.5" data-testid="entry-detail-meta-grid">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Tag className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 分类
@@ -612,7 +713,7 @@ export function EntryDetailDrawer({
               )}
             </div>
 
-            <div className="flex min-w-0 flex-col gap-1 border-b border-border p-3">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <Wallet className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 账户
@@ -622,7 +723,7 @@ export function EntryDetailDrawer({
               </span>
             </div>
 
-            <div className="flex min-w-0 flex-col gap-1 border-r border-border p-3">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <CalendarDays className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 发生时间
@@ -632,7 +733,7 @@ export function EntryDetailDrawer({
               </span>
             </div>
 
-            <div className="flex min-w-0 flex-col gap-1 p-3">
+            <div className="ys-inspector-section flex min-w-0 flex-col gap-1 px-3.5 py-3">
               <span className="flex items-center gap-1 text-[11px] text-muted-foreground">
                 <DirIcon className="size-3 shrink-0" strokeWidth={1.75} aria-hidden="true" />
                 交易方向
@@ -653,7 +754,7 @@ export function EntryDetailDrawer({
             <section
               aria-label="外币原币与人民币结算"
               data-testid="drawer-fx-settlement-card"
-              className="flex flex-col gap-2.5 rounded-lg border border-border bg-muted/20 p-3"
+              className="ys-inspector-section flex flex-col gap-2.5 p-3.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="flex items-center gap-1.5 text-xs font-semibold text-foreground">
@@ -734,18 +835,18 @@ export function EntryDetailDrawer({
             </div>
           )}
 
-          {/* 3.8 凭证截图仓库与结构化备注 */}
+          {/* 3.8 凭证截图仓库与结构化备注（支持本地文件与远程链接双模） */}
           <section
             aria-label="凭证截图与结构化备注"
             data-testid="entry-detail-evidence-section"
-            className="flex flex-col gap-3"
+            className="ys-inspector-section flex flex-col gap-3 p-3.5"
           >
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-foreground">
-                凭证截图与发票（{attachments.length}）
+                凭证截图与远程外链（{attachments.length}）
               </h3>
               <span className="text-[11px] text-muted-foreground">
-                点击缩略图放大核验
+                支持本地粘贴与外链落盘
               </span>
             </div>
             <EvidenceGallery
@@ -755,6 +856,11 @@ export function EntryDetailDrawer({
               compact
               onRemoved={(removed) =>
                 setAttachments((prev) => prev.filter((item) => item.link_id !== removed.link_id))
+              }
+              onUpdated={(updated) =>
+                setAttachments((prev) =>
+                  prev.map((item) => (item.link_id === updated.link_id ? updated : item)),
+                )
               }
             />
             {!isVoided && (
@@ -817,7 +923,7 @@ export function EntryDetailDrawer({
                   </button>
                 )}
               </div>
-              <ul className="divide-y divide-border rounded-lg border border-border">
+              <ul className="ys-inspector-section divide-y divide-border-hairline overflow-hidden">
                 {analytics.merchant.recentPeers.slice(0, 3).map((peer) => {
                   const interactive = Boolean(onSelectEntry);
                   const content = (
@@ -870,10 +976,7 @@ export function EntryDetailDrawer({
             </div>
           )}
 
-          {/* 7. 事业分摊 */}
-          <EntryVentureSection row={liveRow} />
-
-          {/* 8. 默认折叠的来源与版本核验（彻底隐藏原始技术标识） */}
+          {/* 7. 默认折叠的来源与版本核验（彻底隐藏原始技术标识） */}
           <CollapsibleSourceDisclosure
             entryId={liveRow.entry_id}
             sourceLabel={

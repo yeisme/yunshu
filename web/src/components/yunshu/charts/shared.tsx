@@ -1,4 +1,14 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type CSSProperties,
+  type KeyboardEvent,
+  type MouseEvent,
+  type ReactNode,
+} from "react";
 import { ChevronLeft, ChevronRight, type LucideIcon } from "lucide-react";
 import { Tooltip } from "radix-ui";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
@@ -124,7 +134,52 @@ export function useContainerWidth<T extends HTMLElement = HTMLDivElement>() {
   return [ref, width] as const;
 }
 
-/** 计算 Recharts XAxis interval（0 = 全显示，1 = 隔一显示，依此类推），保证窄屏不碰撞 */
+export interface ContainerSize {
+  width: number;
+  height: number;
+}
+
+export function normalizeContainerSize(width: number, height: number): ContainerSize | null {
+  if (!Number.isFinite(width) || !Number.isFinite(height)) return null;
+  return {
+    width: Math.max(0, Math.round(width)),
+    height: Math.max(0, Math.round(height)),
+  };
+}
+
+export function observeElementSize(
+  el: Pick<HTMLElement, "getBoundingClientRect">,
+  onSize: (size: ContainerSize) => void,
+): () => void {
+  const emit = (width: number, height: number) => {
+    const next = normalizeContainerSize(width, height);
+    if (next) onSize(next);
+  };
+  const rect = el.getBoundingClientRect();
+  emit(rect.width, rect.height);
+  if (typeof ResizeObserver === "undefined") return () => {};
+  const ro = new ResizeObserver((entries) => {
+    const box = entries[0]?.contentRect;
+    if (!box) return;
+    emit(box.width, box.height);
+  });
+  ro.observe(el as Element);
+  return () => ro.disconnect();
+}
+
+export function useContainerSize<T extends HTMLElement = HTMLDivElement>() {
+  const [el, setEl] = useState<T | null>(null);
+  const [size, setSize] = useState<ContainerSize>({ width: 0, height: 0 });
+  useEffect(() => {
+    if (!el) return;
+    return observeElementSize(el, (next) => {
+      setSize((prev) => (prev.width === next.width && prev.height === next.height ? prev : next));
+    });
+  }, [el]);
+  return [setEl, size] as const;
+}
+
+/** 计算横轴刻度步长（0 = 全显示，1 = 隔一显示，依此类推），保证窄屏不碰撞 */
 export function computeTickInterval(count: number, containerWidth: number, minLabelPx = 48, axisReservePx = 68): number {
   if (count <= 2) return 0;
   const plotW = Math.max(160, (containerWidth > 0 ? containerWidth : 520) - axisReservePx);
@@ -322,7 +377,7 @@ export const GAP_PATTERN = {
   partialHtmlStyle: PARTIAL_LAG_HTML_STYLE,
 } as const;
 
-/** Recharts / SVG 通用斜线缺口 <pattern> 定义（斜线 + 琥珀底 tint） */
+/** 原生 SVG 通用斜线缺口 <pattern> 定义（斜线 + 琥珀底 tint） */
 export function GapPatternDef({ id }: { id: string }) {
   const t = useAccessibleChartTheme();
   return (
@@ -347,14 +402,14 @@ export function GapLegendSwatch({ className }: { className?: string }) {
   );
 }
 
-/** 将任意 CSS 颜色（含 oklch）转为标准 #rrggbb 字符串供 Canvas / ECharts 使用 */
+/** 将任意 CSS 颜色（含 oklch）转为标准十六进制颜色字符串供 Canvas 绘图使用 */
 export function resolveCssColorHex(color: string, fallback = "currentColor"): string {
   const c = parseColor(color);
   if (!c) return fallback;
   return mixRgb(c, c, 0);
 }
 
-/** ECharts 热力图缺口斜线画布贴图（用于 CalendarHeatmap 等） */
+/** 热力图缺口斜线画布贴图辅助函数 */
 export function createGapPatternCanvas(strokeColor: string, dark: boolean): HTMLCanvasElement | undefined {
   if (typeof document === "undefined") return undefined;
   const canvas = document.createElement("canvas");
@@ -390,9 +445,14 @@ export function ChartUnitBar({
   className?: string;
 }) {
   return (
-    <div className={cn("flex flex-wrap items-center justify-between gap-2 text-[11px] text-muted-foreground", className)}>
-      <span className="num">单位：{unit}</span>
-      {right ? <div className="flex flex-wrap items-center gap-3">{right}</div> : null}
+    <div
+      className={cn(
+        "flex flex-wrap items-center justify-between gap-x-3 gap-y-1 pr-1 text-[11px] text-muted-foreground",
+        className,
+      )}
+    >
+      <span className="num shrink-0">单位：{unit}</span>
+      {right ? <div className="flex shrink-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">{right}</div> : null}
     </div>
   );
 }
@@ -516,7 +576,7 @@ export function ChartSparseSummary<T>({
   );
 }
 
-// ---- 7. 统一下钻与 Recharts 3 点击/键盘钩子 ----
+// ---- 7. 统一下钻与交互点击/键盘钩子 ----
 
 /** 探测元素是否已被外层 <button> 或 [role=button] 包裹，避免产生非法嵌套按钮 */
 export function useInsideButton(ref: React.RefObject<HTMLElement | null>): boolean {
@@ -527,8 +587,8 @@ export function useInsideButton(ref: React.RefObject<HTMLElement | null>): boole
   return inside;
 }
 
-/** 从 Recharts 3 MouseHandlerDataParam 解析被点击的数据索引（含点击无前置 hover 时的坐标兜底） */
-export function resolveRechartsClickIndex<T>(
+/** 通用图表点击索引解析（保留向后兼容别名供尚未下线的 AnnualReviewPanel 使用，Wave 2C 可随 AnnualReviewPanel 一起移除）。 */
+export function resolveChartClickIndex<T>(
   nextState: unknown,
   data: T[],
   labelKey?: keyof T,
@@ -564,6 +624,18 @@ export function resolveRechartsClickIndex<T>(
     }
   }
   return null;
+}
+
+const CHART_INTERACTIVE_CONTROL_SELECTOR =
+  'button, a[href], input, select, textarea, summary, [role="button"], [role="switch"], [role="tab"], [role="slider"]';
+
+/**
+ * 判断点击目标是否为图表内部的原生交互控件（按钮、滑块、链接等）。
+ * 点击 SVG 绘图区域时返回 false，供容器 mousedown 阻止外层 tabIndex=0 容器吃进鼠标焦点。
+ */
+export function isChartInteractiveControlTarget(target: EventTarget | null): boolean {
+  if (!target || typeof (target as { closest?: unknown }).closest !== "function") return false;
+  return Boolean((target as Element).closest(CHART_INTERACTIVE_CONTROL_SELECTOR));
 }
 
 /**
@@ -621,6 +693,16 @@ export function useChartDrilldown<T>(
     }
   };
 
+  const handleMouseDown = (e: MouseEvent<HTMLElement>) => {
+    if (insideButton) return;
+    if (isChartInteractiveControlTarget(e.target)) return;
+    // 鼠标点击柱体或画布时不把焦点落到整图外框，仅键盘 Tab 聚焦时展示 :focus-visible 焦点环
+    e.preventDefault();
+    if (typeof document !== "undefined" && document.activeElement === e.currentTarget) {
+      e.currentTarget.blur();
+    }
+  };
+
   const activePayload = count > 0 ? buildPayload?.(clampedIndex) ?? null : null;
   const containerProps = insideButton
     ? {}
@@ -633,6 +715,7 @@ export function useChartDrilldown<T>(
             ? `交互图表，当前聚焦 ${activePayload.time} ${activePayload.value}，方向键切换，回车或空格查看明细`
             : "交互图表，回车或空格查看明细",
         onKeyDown: handleKeyDown,
+        onMouseDown: handleMouseDown,
       };
 
   const sheetElement = !hasExternalHandler ? (
@@ -666,6 +749,248 @@ export function useChartDrilldown<T>(
 
 // ---- 6. 交互图例、键盘焦点栏、玻璃浮层提示、渐变与触屏读数条 ----
 
+export type ChartFloatingTooltipPlacement = "auto" | "top" | "bottom";
+
+export interface ChartFloatingTooltipPositionInput {
+  /** 锚点横坐标（与 containerWidth 同坐标系，如 SVG viewBox X）。 */
+  x?: number;
+  /** 锚点纵坐标（与 containerHeight 同坐标系，如 SVG viewBox Y）。 */
+  y?: number;
+  /** 容器或 SVG viewBox 宽度（px）。 */
+  containerWidth?: number;
+  /** 容器或 SVG viewBox 高度（px）。 */
+  containerHeight?: number;
+  /** 直接传入横向百分比（0..100），未传 x 时使用。 */
+  xPct?: number;
+  /** 直接传入纵向百分比（0..100），未传 y 时使用。 */
+  yPct?: number;
+  /** 定位偏好：auto 左右侧跟随点位；top/bottom 柱顶/柱底自动翻转。 */
+  placement?: ChartFloatingTooltipPlacement;
+  /** 始终悬浮在容器顶部外侧（适用于细条形堆叠比例条，避免遮挡条体或下方图例）。 */
+  aboveContainer?: boolean;
+  /** 预估浮层宽度（用于边界夹紧与自动翻边计算，默认 224）。 */
+  estimatedWidth?: number;
+  /** 预估浮层高度（用于上下翻转判断，默认 110）。 */
+  estimatedHeight?: number;
+  /** 与数据点之间的间距（px，默认 12）。 */
+  offset?: number;
+  /** 距离容器边缘的安全留白（px，默认 8）。 */
+  edgePadding?: number;
+}
+
+export interface ChartFloatingTooltipLayout {
+  resolvedSide: "left" | "right" | "top" | "bottom";
+  xPct: number;
+  yPct: number;
+  clampedLeft: number;
+  clampedRight: number;
+  style: CSSProperties;
+}
+
+/** 计算防裁切、自动翻边的图表悬浮浮层坐标与定位样式（纯函数，便于边界单测）。 */
+export function computeFloatingTooltipPosition(
+  input: ChartFloatingTooltipPositionInput,
+): ChartFloatingTooltipLayout {
+  const edgePadding = Math.max(0, input.edgePadding ?? 8);
+  const offset = Math.max(0, input.offset ?? 12);
+  const w =
+    input.containerWidth != null && Number.isFinite(input.containerWidth) && input.containerWidth > 0
+      ? input.containerWidth
+      : 600;
+  const h =
+    input.containerHeight != null && Number.isFinite(input.containerHeight) && input.containerHeight > 0
+      ? input.containerHeight
+      : 220;
+  const maxUsableW = Math.max(120, w - edgePadding * 2);
+  const estW = Math.min(input.estimatedWidth ?? 224, maxUsableW);
+  const estH = Math.max(40, input.estimatedHeight ?? 110);
+
+  const rawXPct =
+    input.xPct != null && Number.isFinite(input.xPct)
+      ? input.xPct
+      : input.x != null && Number.isFinite(input.x)
+        ? (input.x / w) * 100
+        : 50;
+  const xPct = Math.max(0, Math.min(100, rawXPct));
+  const anchorX = (xPct / 100) * w;
+
+  const rawYPct =
+    input.yPct != null && Number.isFinite(input.yPct)
+      ? input.yPct
+      : input.y != null && Number.isFinite(input.y)
+        ? (input.y / h) * 100
+        : 50;
+  const yPct = Math.max(0, Math.min(100, rawYPct));
+  const anchorY = (yPct / 100) * h;
+
+  const computeHorizontalClamped = (pct: number) => {
+    const p = pct / 100;
+    const leftPx = edgePadding + p * Math.max(0, w - edgePadding * 2 - estW);
+    const shiftPx = edgePadding - 2 * edgePadding * p;
+    const leftCss =
+      Math.abs(shiftPx) < 0.05
+        ? `${(p * 100).toFixed(2)}%`
+        : `calc(${(p * 100).toFixed(2)}% + ${shiftPx.toFixed(1)}px)`;
+    return {
+      clampedLeft: Number(leftPx.toFixed(1)),
+      clampedRight: Number((leftPx + estW).toFixed(1)),
+      leftCss,
+      translateX: `translateX(-${(p * 100).toFixed(2)}%)`,
+    };
+  };
+
+  if (input.aboveContainer) {
+    const horiz = computeHorizontalClamped(xPct);
+    return {
+      resolvedSide: "top",
+      xPct,
+      yPct,
+      clampedLeft: horiz.clampedLeft,
+      clampedRight: horiz.clampedRight,
+      style: {
+        left: horiz.leftCss,
+        transform: horiz.translateX,
+      },
+    };
+  }
+
+  const placement = input.placement ?? "auto";
+
+  if (placement === "auto") {
+    const spaceRight = w - anchorX - offset - edgePadding;
+    const spaceLeft = anchorX - offset - edgePadding;
+    if (Math.max(spaceRight, spaceLeft) >= estW) {
+      const side: "left" | "right" =
+        xPct <= 55 && spaceRight >= estW ? "right" : spaceLeft >= estW ? "left" : "right";
+      const py = yPct / 100;
+      const vShiftPx = edgePadding - 2 * edgePadding * py;
+      const topCss =
+        Math.abs(vShiftPx) < 0.05
+          ? `${(py * 100).toFixed(2)}%`
+          : `calc(${(py * 100).toFixed(2)}% + ${vShiftPx.toFixed(1)}px)`;
+      const translateY = `translateY(-${(py * 100).toFixed(2)}%)`;
+
+      if (side === "right") {
+        const leftPx = Math.max(edgePadding, Math.min(anchorX + offset, w - estW - edgePadding));
+        return {
+          resolvedSide: "right",
+          xPct,
+          yPct,
+          clampedLeft: Number(leftPx.toFixed(1)),
+          clampedRight: Number((leftPx + estW).toFixed(1)),
+          style: {
+            left: `clamp(${edgePadding}px, calc(${xPct.toFixed(2)}% + ${offset}px), max(${edgePadding}px, calc(100% - ${Math.round(estW + edgePadding)}px)))`,
+            top: topCss,
+            transform: translateY,
+          },
+        };
+      }
+
+      const rightEdgePx = Math.min(w - edgePadding, Math.max(estW + edgePadding, anchorX - offset));
+      return {
+        resolvedSide: "left",
+        xPct,
+        yPct,
+        clampedLeft: Number((rightEdgePx - estW).toFixed(1)),
+        clampedRight: Number(rightEdgePx.toFixed(1)),
+        style: {
+          right: `clamp(${edgePadding}px, calc(${(100 - xPct).toFixed(2)}% + ${offset}px), max(${edgePadding}px, calc(100% - ${Math.round(estW + edgePadding)}px)))`,
+          top: topCss,
+          transform: translateY,
+        },
+      };
+    }
+
+    // 窄容器无法左右并排时，自动回落到上下悬浮并横向安全夹紧
+    const fallbackSide: "top" | "bottom" = yPct >= 48 ? "top" : "bottom";
+    const horiz = computeHorizontalClamped(xPct);
+    return {
+      resolvedSide: fallbackSide,
+      xPct,
+      yPct,
+      clampedLeft: horiz.clampedLeft,
+      clampedRight: horiz.clampedRight,
+      style:
+        fallbackSide === "top"
+          ? {
+              left: horiz.leftCss,
+              bottom: `calc(${(100 - yPct).toFixed(2)}% + ${offset}px)`,
+              transform: horiz.translateX,
+            }
+          : {
+              left: horiz.leftCss,
+              top: `calc(${yPct.toFixed(2)}% + ${offset}px)`,
+              transform: horiz.translateX,
+            },
+    };
+  }
+
+  const spaceAbove = anchorY - offset - edgePadding;
+  const spaceBelow = h - anchorY - offset - edgePadding;
+  const minVert = Math.min(estH, h * 0.42);
+  const resolvedSide: "top" | "bottom" =
+    placement === "top"
+      ? spaceAbove < minVert && spaceBelow > spaceAbove
+        ? "bottom"
+        : "top"
+      : spaceBelow < minVert && spaceAbove > spaceBelow
+        ? "top"
+        : "bottom";
+
+  const horiz = computeHorizontalClamped(xPct);
+  return {
+    resolvedSide,
+    xPct,
+    yPct,
+    clampedLeft: horiz.clampedLeft,
+    clampedRight: horiz.clampedRight,
+    style:
+      resolvedSide === "top"
+        ? {
+            left: horiz.leftCss,
+            bottom: `calc(${(100 - yPct).toFixed(2)}% + ${offset}px)`,
+            transform: horiz.translateX,
+          }
+        : {
+            left: horiz.leftCss,
+            top: `calc(${yPct.toFixed(2)}% + ${offset}px)`,
+            transform: horiz.translateX,
+          },
+  };
+}
+
+export interface ChartFloatingTooltipProps extends ChartFloatingTooltipPositionInput {
+  children: ReactNode;
+  className?: string;
+  "data-testid"?: string;
+}
+
+/** 零回流、防裁切的图表定位浮层包装器：始终 pointer-events-none，不抢占鼠标事件、不触发布局抖动。 */
+export function ChartFloatingTooltip({
+  children,
+  className,
+  "data-testid": testId,
+  ...positionProps
+}: ChartFloatingTooltipProps) {
+  const layout = computeFloatingTooltipPosition(positionProps);
+  return (
+    <div
+      role="status"
+      aria-live="polite"
+      data-testid={testId}
+      data-tooltip-side={layout.resolvedSide}
+      className={cn(
+        "pointer-events-none absolute z-30 transition-[opacity,transform] duration-150 ease-out",
+        positionProps.aboveContainer && "bottom-full mb-2",
+        className,
+      )}
+      style={layout.style}
+    >
+      {children}
+    </div>
+  );
+}
+
 export interface ChartTooltipCardProps {
   title: ReactNode;
   value?: ReactNode;
@@ -693,7 +1018,7 @@ export function ChartTooltipCard({
   return (
     <div
       className={cn(
-        "min-w-44 rounded-xl border border-border/80 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
+        "pointer-events-none min-w-[180px] max-w-[280px] rounded-xl border border-border/80 bg-popover/95 px-3 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md",
         className,
       )}
     >
@@ -1273,7 +1598,7 @@ export function ChartHoverTooltip({
           <Tooltip.Content
             side="top"
             sideOffset={6}
-            className="z-50 max-w-72 rounded-xl border border-border/80 bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md"
+            className="pointer-events-none z-50 max-w-72 rounded-xl border border-border/80 bg-popover/95 px-2.5 py-2 text-xs text-popover-foreground shadow-lg backdrop-blur-md"
           >
             {content}
             <Tooltip.Arrow className="fill-popover/95" />

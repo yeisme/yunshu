@@ -4,7 +4,6 @@ import (
 	"context"
 	"database/sql"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"math"
 	"slices"
@@ -200,29 +199,65 @@ func normalizeBalanceEntrypoint(ep string) string {
 }
 
 func defaultIdempotencyKey(prefix, raw string) string {
-	trimmed := strings.TrimSpace(raw)
-	if trimmed != "" {
+	if trimmed := strings.TrimSpace(raw); trimmed != "" {
 		return trimmed
 	}
 	return prefix + "-" + model.NewRequestID()
 }
 
-func validAssetClass(c string) bool {
-	switch c {
-	case "cash", "fixed_income", "equity", "mixed", "locked", "self_use":
-		return true
-	default:
-		return false
+func (a *App) prepareBalanceWrite(prefix, rawKey, actorType, actorID, entrypoint, traceID string) (preparedWrite, error) {
+	if err := a.requireStore(); err != nil {
+		return preparedWrite{}, err
 	}
+	actor, err := a.resolveActorFields(actorType, actorID, normalizeBalanceEntrypoint(entrypoint), traceID)
+	if err != nil {
+		return preparedWrite{}, err
+	}
+	now := a.now().In(model.Shanghai)
+	return preparedWrite{
+		key:    defaultIdempotencyKey(prefix, rawKey),
+		actor:  actor,
+		now:    now,
+		nowStr: now.Format(time.RFC3339Nano),
+	}, nil
+}
+
+func (a *App) resolveBalanceActors(actors []store.AuditActor) (resolvedActor, error) {
+	if len(actors) > 0 {
+		return a.resolveActorFields(actors[0].ActorType, actors[0].ActorID, normalizeBalanceEntrypoint(actors[0].Entrypoint), actors[0].TraceID)
+	}
+	return a.resolveActorFields("", "", "", "")
+}
+
+func validateBalanceName(raw, entityLabel string) (string, error) {
+	name := strings.TrimSpace(raw)
+	if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
+		return "", NewError(CodeInvalidArgument, false, entityLabel+"名称长度必须在 1 到 120 个字符之间").WithDetail("field", "name")
+	}
+	return name, nil
+}
+
+func checkNonNegInt64(field string, v *int64) error {
+	if v != nil && *v < 0 {
+		return NewError(CodeInvalidArgument, false, field+" 不能为负数").WithDetail("field", field)
+	}
+	return nil
+}
+
+func cloneInt64Ptr(p *int64) *int64 {
+	if p == nil {
+		return nil
+	}
+	v := *p
+	return &v
+}
+
+func validAssetClass(c string) bool {
+	return slices.Contains([]string{"cash", "fixed_income", "equity", "mixed", "locked", "self_use"}, c)
 }
 
 func validAssetType(t string) bool {
-	switch t {
-	case "security", "cash", "property", "other":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"security", "cash", "property", "other"}, t)
 }
 
 func defaultAssetTypeForClass(c string) string {
@@ -239,21 +274,11 @@ func defaultAssetTypeForClass(c string) string {
 }
 
 func validLiabilityType(t string) bool {
-	switch t {
-	case "mortgage", "auto_loan", "credit_card", "consumer_loan", "bnpl", "other":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"mortgage", "auto_loan", "credit_card", "consumer_loan", "bnpl", "other"}, t)
 }
 
 func validLinkStatus(s string) bool {
-	switch s {
-	case "linked", "manual", "unlinked":
-		return true
-	default:
-		return false
-	}
+	return slices.Contains([]string{"linked", "manual", "unlinked"}, s)
 }
 
 func normalizeValuationDate(raw string, fallback time.Time) (string, error) {
@@ -273,6 +298,39 @@ func normalizeValuationDate(raw string, fallback time.Time) (string, error) {
 		return "", NewError(CodeInvalidArgument, false, fmt.Sprintf("valuation_at 日期格式无效: %q", raw)).WithDetail("field", "valuation_at")
 	}
 	return candidate, nil
+}
+
+func requireLedgerAccountTx(ctx context.Context, tx *sql.Tx, accountID string) error {
+	exists, err := store.AccountExistsInLedgerTx(ctx, tx, accountID)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", accountID)).WithDetail("account_id", accountID)
+	}
+	return nil
+}
+
+func loadActiveAssetTx(ctx context.Context, tx *sql.Tx, assetID, archivedMsg string) (store.AssetRow, error) {
+	row, err := store.GetAssetRowTx(ctx, tx, assetID)
+	if err != nil {
+		return store.AssetRow{}, mapNotFoundErr(err, fmt.Sprintf("找不到资产 %s", assetID), "asset_id", assetID)
+	}
+	if row.ArchivedAt != nil {
+		return store.AssetRow{}, NewError(CodeInvalidArgument, false, archivedMsg).WithDetail("asset_id", assetID)
+	}
+	return row, nil
+}
+
+func loadActiveLiabilityTx(ctx context.Context, tx *sql.Tx, liabilityID, archivedMsg string) (store.LiabilityRow, error) {
+	row, err := store.GetLiabilityRowTx(ctx, tx, liabilityID)
+	if err != nil {
+		return store.LiabilityRow{}, mapNotFoundErr(err, fmt.Sprintf("找不到负债 %s", liabilityID), "liability_id", liabilityID)
+	}
+	if row.ArchivedAt != nil {
+		return store.LiabilityRow{}, NewError(CodeInvalidArgument, false, archivedMsg).WithDetail("liability_id", liabilityID)
+	}
+	return row, nil
 }
 
 func resolveFXForDateTx(ctx context.Context, tx *sql.Tx, currency, dateStr string) (cnyRateNum, cnyRateDen *int64, snap *model.FXRateSnapshot, stale bool, err error) {
@@ -298,9 +356,58 @@ func resolveFXForDateTx(ctx context.Context, tx *sql.Tx, currency, dateStr strin
 	if isStale {
 		return nil, nil, found, true, nil
 	}
-	num := found.RateNum
-	den := found.RateDen
+	num, den := found.RateNum, found.RateDen
 	return &num, &den, found, false, nil
+}
+
+func computeAssetCNYMinorTx(ctx context.Context, tx *sql.Tx, minor int64, currency, dateStr string) (rateNum, rateDen, cnyMinor *int64, err error) {
+	if currency == "CNY" {
+		v := minor
+		return nil, nil, &v, nil
+	}
+	num, den, snap, stale, err := resolveFXForDateTx(ctx, tx, currency, dateStr)
+	if err != nil || snap == nil || stale || num == nil || den == nil {
+		return nil, nil, nil, err
+	}
+	converted, err := model.ConvertMinor(minor, currency, "CNY", *num, *den)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return num, den, &converted, nil
+}
+
+func insertValuationHistoryRowTx(ctx context.Context, tx *sql.Tx, assetID string, mv int64, currency string, cnyMinor, fxNum, fxDen *int64, valDate, source, note, nowStr string) (string, error) {
+	valuationID := "val_" + model.NewRequestID()
+	err := store.InsertValuationHistoryTx(ctx, tx, store.ValuationHistoryRow{
+		ValuationID:        valuationID,
+		AssetID:            assetID,
+		MarketValueMinor:   mv,
+		Currency:           currency,
+		CNYEquivalentMinor: cnyMinor,
+		FXRateNum:          fxNum,
+		FXRateDen:          fxDen,
+		ValuationAt:        valDate,
+		ValuationSource:    source,
+		Note:               note,
+		RecordedAt:         nowStr,
+	})
+	return valuationID, err
+}
+
+func convertLiabilityCNYTx(ctx context.Context, tx *sql.Tx, row store.LiabilityRow, dateStr string) (cnyBal, cnyShort, fxNum, fxDen *int64, err error) {
+	if bal := rawLiabilityBalance(row); bal != nil {
+		fxNum, fxDen, cnyBal, err = computeAssetCNYMinorTx(ctx, tx, *bal, row.Currency, dateStr)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	if row.ShortTermMinor != nil {
+		_, _, cnyShort, err = computeAssetCNYMinorTx(ctx, tx, *row.ShortTermMinor, row.Currency, dateStr)
+		if err != nil {
+			return nil, nil, nil, nil, err
+		}
+	}
+	return cnyBal, cnyShort, fxNum, fxDen, nil
 }
 
 func toPlanningAsset(row store.AssetRow, asOf time.Time, cnyValueMinor *int64, fxNum, fxDen *int64) planning.AssetValuation {
@@ -316,11 +423,9 @@ func toPlanningAsset(row store.AssetRow, asOf time.Time, cnyValueMinor *int64, f
 	var staleDaysPtr *int
 	if row.ValuationAt != nil && len(*row.ValuationAt) >= 10 {
 		if valDay, err := time.ParseInLocation(time.DateOnly, (*row.ValuationAt)[:10], model.Shanghai); err == nil {
-			asOfDay := time.Date(asOf.In(model.Shanghai).Year(), asOf.In(model.Shanghai).Month(), asOf.In(model.Shanghai).Day(), 0, 0, 0, 0, model.Shanghai)
-			days := int(asOfDay.Sub(valDay).Hours() / 24)
-			if days < 0 {
-				days = 0
-			}
+			sh := asOf.In(model.Shanghai)
+			asOfDay := time.Date(sh.Year(), sh.Month(), sh.Day(), 0, 0, 0, 0, model.Shanghai)
+			days := max(0, int(asOfDay.Sub(valDay).Hours()/24))
 			staleDaysPtr = &days
 			if row.StaleAfterDays != nil && days > *row.StaleAfterDays && valStatus == "observed" {
 				valStatus = "stale"
@@ -331,18 +436,11 @@ func toPlanningAsset(row store.AssetRow, asOf time.Time, cnyValueMinor *int64, f
 	if strings.TrimSpace(name) == "" {
 		name = row.AssetID
 	}
-	var origPtr *int64
-	if row.MarketValueMinor != nil {
-		v := *row.MarketValueMinor
-		origPtr = &v
-	}
-	var costMinor, origCostMinor *int64
+	origCostMinor := cloneInt64Ptr(row.CostMinor)
+	var costMinor *int64
 	if row.CostMinor != nil {
-		oc := *row.CostMinor
-		origCostMinor = &oc
 		if row.Currency == "" || row.Currency == "CNY" {
-			c := *row.CostMinor
-			costMinor = &c
+			costMinor = cloneInt64Ptr(row.CostMinor)
 		} else if fxNum != nil && fxDen != nil {
 			if converted, err := model.ConvertMinor(*row.CostMinor, row.Currency, "CNY", *fxNum, *fxDen); err == nil {
 				costMinor = &converted
@@ -367,7 +465,7 @@ func toPlanningAsset(row store.AssetRow, asOf time.Time, cnyValueMinor *int64, f
 		GoalID:             row.GoalID,
 		AutoInflowMinor:    row.AutoInflowMinor,
 		Currency:           row.Currency,
-		OriginalValueMinor: origPtr,
+		OriginalValueMinor: cloneInt64Ptr(row.MarketValueMinor),
 		FXRateNum:          fxNum,
 		FXRateDen:          fxDen,
 		Note:               row.Note,
@@ -379,8 +477,7 @@ func rawLiabilityBalance(row store.LiabilityRow) *int64 {
 		return nil
 	}
 	if row.PrincipalMinor != nil {
-		v := *row.PrincipalMinor
-		return &v
+		return cloneInt64Ptr(row.PrincipalMinor)
 	}
 	if row.BilledMinor != nil || row.UnbilledMinor != nil {
 		var sum int64
@@ -408,8 +505,7 @@ func rateToBpsPtr(bps *int64, rate *float64, field string) (*int64, error) {
 		if *bps < 0 {
 			return nil, NewError(CodeInvalidArgument, false, field+" 不能为负").WithDetail("field", field)
 		}
-		v := *bps
-		return &v, nil
+		return cloneInt64Ptr(bps), nil
 	}
 	if rate != nil {
 		if math.IsNaN(*rate) || math.IsInf(*rate, 0) || *rate < 0 {
@@ -421,40 +517,38 @@ func rateToBpsPtr(bps *int64, rate *float64, field string) (*int64, error) {
 	return nil, nil
 }
 
+func marshalInstallmentJSON(inst *planning.Installment) (*string, error) {
+	if inst == nil {
+		return nil, nil
+	}
+	raw, err := json.Marshal(inst)
+	if err != nil {
+		return nil, err
+	}
+	s := string(raw)
+	return &s, nil
+}
+
 func toPlanningLiability(row store.LiabilityRow, cnyBal, cnyShort *int64, fxNum, fxDen *int64) planning.Liability {
 	origBal := rawLiabilityBalance(row)
-	var origShort *int64
-	if row.LinkStatus != "unlinked" && row.ShortTermMinor != nil {
-		v := *row.ShortTermMinor
-		origShort = &v
-	}
-	var bal, shortTerm *int64
+	var origShort, bal, shortTerm *int64
 	var fxMissing bool
 	if row.LinkStatus != "unlinked" {
+		origShort = cloneInt64Ptr(row.ShortTermMinor)
 		if row.Currency == "" || row.Currency == "CNY" {
 			bal = origBal
 			if cnyBal != nil {
-				v := *cnyBal
-				bal = &v
+				bal = cloneInt64Ptr(cnyBal)
 			}
 			shortTerm = origShort
 			if cnyShort != nil {
-				v := *cnyShort
-				shortTerm = &v
+				shortTerm = cloneInt64Ptr(cnyShort)
 			}
 		} else if cnyBal == nil {
-			bal = nil
-			shortTerm = nil
-			if origBal != nil || origShort != nil {
-				fxMissing = true
-			}
+			fxMissing = origBal != nil || origShort != nil
 		} else {
-			v := *cnyBal
-			bal = &v
-			if cnyShort != nil {
-				sv := *cnyShort
-				shortTerm = &sv
-			}
+			bal = cloneInt64Ptr(cnyBal)
+			shortTerm = cloneInt64Ptr(cnyShort)
 		}
 	}
 	var inst *planning.Installment
@@ -496,12 +590,13 @@ func toPlanningLiability(row store.LiabilityRow, cnyBal, cnyShort *int64, fxNum,
 // CreateAsset persists a new asset in SQLite (auto-resolving/creating an active account if account_id is omitted),
 // appends an initial asset_valuation_history row, and records immutable audit + changelog rows.
 func (a *App) CreateAsset(ctx context.Context, req AssetCreateRequest) (AssetWriteResult, error) {
-	if err := a.requireStore(); err != nil {
+	w, err := a.prepareBalanceWrite("asset-create", req.IdempotencyKey, req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
 		return AssetWriteResult{}, err
 	}
-	name := strings.TrimSpace(req.Name)
-	if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
-		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "资产名称长度必须在 1 到 120 个字符之间").WithDetail("field", "name")
+	name, err := validateBalanceName(req.Name, "资产")
+	if err != nil {
+		return AssetWriteResult{}, err
 	}
 	assetClass := strings.ToLower(strings.TrimSpace(req.AssetClass))
 	if !validAssetClass(assetClass) {
@@ -517,8 +612,8 @@ func (a *App) CreateAsset(ctx context.Context, req AssetCreateRequest) (AssetWri
 	if req.MarketValueMinor < 0 {
 		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "market_value_minor 不能为负数").WithDetail("field", "market_value_minor")
 	}
-	if req.CostMinor != nil && *req.CostMinor < 0 {
-		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "cost_minor 不能为负数").WithDetail("field", "cost_minor")
+	if err := checkNonNegInt64("cost_minor", req.CostMinor); err != nil {
+		return AssetWriteResult{}, err
 	}
 	if req.StaleAfterDays != nil && *req.StaleAfterDays < 0 {
 		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "stale_after_days 不能为负数").WithDetail("field", "stale_after_days")
@@ -530,9 +625,7 @@ func (a *App) CreateAsset(ctx context.Context, req AssetCreateRequest) (AssetWri
 	if _, err := validateSupportedCurrency("currency", currency); err != nil {
 		return AssetWriteResult{}, err
 	}
-
-	asOf := a.now().In(model.Shanghai)
-	valDate, err := normalizeValuationDate(req.ValuationAt, asOf)
+	valDate, err := normalizeValuationDate(req.ValuationAt, w.now)
 	if err != nil {
 		return AssetWriteResult{}, err
 	}
@@ -544,15 +637,8 @@ func (a *App) CreateAsset(ctx context.Context, req AssetCreateRequest) (AssetWri
 	if liquidity == "" {
 		liquidity = "T+1"
 	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, normalizeBalanceEntrypoint(req.Entrypoint), req.TraceID)
-	if err != nil {
-		return AssetWriteResult{}, err
-	}
-	key := defaultIdempotencyKey("asset-create", req.IdempotencyKey)
-	nowStr := asOf.Format(time.RFC3339Nano)
 	note := strings.TrimSpace(req.Note)
-	goalID := trimOptionalString(req.GoalID)
-	qtyDec := trimOptionalString(req.QuantityDecimal)
+	goalID, qtyDec := trimOptionalString(req.GoalID), trimOptionalString(req.QuantityDecimal)
 	reqAccountID := strings.TrimSpace(req.AccountID)
 
 	inputHash := HashSnapshot(struct {
@@ -575,356 +661,224 @@ func (a *App) CreateAsset(ctx context.Context, req AssetCreateRequest) (AssetWri
 		ValuationAt: valDate, Note: note,
 	})
 
-	var result AssetWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[AssetWriteResult](ctx, tx, ActionAssetCreate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
+	return runIdempotentTx(ctx, a, ActionAssetCreate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *AssetWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (AssetWriteResult, error) {
+			accountID := reqAccountID
+			if accountID != "" {
+				if err := requireLedgerAccountTx(ctx, tx, accountID); err != nil {
+					return AssetWriteResult{}, err
+				}
+			} else if accountID, err = store.EnsureDefaultAssetAccountTx(ctx, tx, currency); err != nil {
+				return AssetWriteResult{}, err
+			}
 
-		accountID := reqAccountID
-		if accountID != "" {
-			exists, err := store.AccountExistsInLedgerTx(ctx, tx, accountID)
+			assetID := "ast_" + model.NewRequestID()
+			mv := req.MarketValueMinor
+			row := store.AssetRow{
+				AssetID: assetID, AssetType: assetType, AccountID: accountID, AssetClass: assetClass,
+				QuantityDecimal: qtyDec, MarketValueMinor: &mv, Currency: currency, ValuationStatus: "observed",
+				ValuationAt: &valDate, Name: name, Liquidity: liquidity, CostMinor: req.CostMinor,
+				ValuationSource: valSource, StaleAfterDays: req.StaleAfterDays, GoalID: goalID,
+				AutoInflowMinor: req.AutoInflowMinor, Note: note,
+			}
+			if err := store.InsertAssetRowTx(ctx, tx, row); err != nil {
+				return AssetWriteResult{}, err
+			}
+			fxNum, fxDen, cnyMinor, err := computeAssetCNYMinorTx(ctx, tx, mv, currency, valDate)
 			if err != nil {
-				return err
+				return AssetWriteResult{}, err
 			}
-			if !exists {
-				return NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", accountID)).WithDetail("account_id", accountID)
-			}
-		} else {
-			accountID, err = store.EnsureDefaultAssetAccountTx(ctx, tx, currency)
+			valuationID, err := insertValuationHistoryRowTx(ctx, tx, assetID, mv, currency, cnyMinor, fxNum, fxDen, valDate, valSource, note, w.nowStr)
 			if err != nil {
-				return err
+				return AssetWriteResult{}, err
 			}
-		}
-
-		assetID := "ast_" + model.NewRequestID()
-		mv := req.MarketValueMinor
-		row := store.AssetRow{
-			AssetID:          assetID,
-			AssetType:        assetType,
-			AccountID:        accountID,
-			AssetClass:       assetClass,
-			QuantityDecimal:  qtyDec,
-			MarketValueMinor: &mv,
-			Currency:         currency,
-			ValuationStatus:  "observed",
-			ValuationAt:      &valDate,
-			Name:             name,
-			Liquidity:        liquidity,
-			CostMinor:        req.CostMinor,
-			ValuationSource:  valSource,
-			StaleAfterDays:   req.StaleAfterDays,
-			GoalID:           goalID,
-			AutoInflowMinor:  req.AutoInflowMinor,
-			Note:             note,
-		}
-		if err := store.InsertAssetRowTx(ctx, tx, row); err != nil {
-			return err
-		}
-
-		fxNum, fxDen, cnyMinor, err := computeAssetCNYMinorTx(ctx, tx, mv, currency, valDate)
-		if err != nil {
-			return err
-		}
-		valuationID := "val_" + model.NewRequestID()
-		histRow := store.ValuationHistoryRow{
-			ValuationID:        valuationID,
-			AssetID:            assetID,
-			MarketValueMinor:   mv,
-			Currency:           currency,
-			CNYEquivalentMinor: cnyMinor,
-			FXRateNum:          fxNum,
-			FXRateDen:          fxDen,
-			ValuationAt:        valDate,
-			ValuationSource:    valSource,
-			Note:               note,
-			RecordedAt:         nowStr,
-		}
-		if err := store.InsertValuationHistoryTx(ctx, tx, histRow); err != nil {
-			return err
-		}
-
-		afterHash := HashSnapshot(row)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionAssetCreate,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{assetID, valuationID},
-			IdempotencyKey: key,
-			AfterHash:      afterHash,
-			OccurredAt:     nowStr,
+			committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionAssetCreate, Permission: "C", EntityType: "asset", EntityID: assetID,
+				Op: "create", Revision: 1, ResourceRefs: []string{assetID, valuationID},
+				AfterHash: HashSnapshot(row),
+				ChangePayload: struct {
+					After store.AssetRow `json:"after"`
+				}{After: row},
+			})
+			if err != nil {
+				return AssetWriteResult{}, err
+			}
+			return AssetWriteResult{
+				Asset:       toPlanningAsset(row, w.now, cnyMinor, fxNum, fxDen),
+				ValuationID: valuationID,
+				AuditID:     committed.Audit.AuditID,
+				ChangeID:    committed.ChangeID,
+			}, nil
 		})
-		if err != nil {
-			return err
-		}
-		changeID, _, err := appendChangelog(ctx, tx, "asset", assetID, "create", 1, struct {
-			After store.AssetRow `json:"after"`
-		}{After: row}, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = AssetWriteResult{
-			Asset:       toPlanningAsset(row, asOf, cnyMinor, fxNum, fxDen),
-			ValuationID: valuationID,
-			AuditID:     auditEntry.AuditID,
-			ChangeID:    changeID,
-		}
-		return saveIdempotency(ctx, tx, ActionAssetCreate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return AssetWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // UpdateAsset updates mutable fields of an active asset and appends a valuation history row if valuation changed.
 func (a *App) UpdateAsset(ctx context.Context, req AssetUpdateRequest) (AssetWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return AssetWriteResult{}, err
-	}
-	assetID := strings.TrimSpace(req.AssetID)
-	if assetID == "" {
-		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "asset_id 必填").WithDetail("field", "asset_id")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, normalizeBalanceEntrypoint(req.Entrypoint), req.TraceID)
+	assetID, err := requireEntityID("asset_id", req.AssetID)
 	if err != nil {
 		return AssetWriteResult{}, err
 	}
-	key := defaultIdempotencyKey("asset-update", req.IdempotencyKey)
-	asOf := a.now().In(model.Shanghai)
-	nowStr := asOf.Format(time.RFC3339Nano)
+	w, err := a.prepareBalanceWrite("asset-update", req.IdempotencyKey, req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
+		return AssetWriteResult{}, err
+	}
 	inputHash := HashSnapshot(req)
 
-	var result AssetWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[AssetWriteResult](ctx, tx, ActionAssetUpdate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := store.GetAssetRowTx(ctx, tx, assetID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return NewError(CodeNotFound, false, fmt.Sprintf("找不到资产 %s", assetID)).WithDetail("asset_id", assetID)
-		}
-		if err != nil {
-			return err
-		}
-		if before.ArchivedAt != nil {
-			return NewError(CodeInvalidArgument, false, "已归档的资产不可修改").WithDetail("asset_id", assetID)
-		}
-
-		updated := before
-		valChanged := false
-		if req.Name != nil {
-			name := strings.TrimSpace(*req.Name)
-			if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
-				return NewError(CodeInvalidArgument, false, "资产名称长度必须在 1 到 120 个字符之间").WithDetail("field", "name")
-			}
-			updated.Name = name
-		}
-		if req.AssetClass != nil {
-			cls := strings.ToLower(strings.TrimSpace(*req.AssetClass))
-			if !validAssetClass(cls) {
-				return NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的资产类别 asset_class: %q", *req.AssetClass)).WithDetail("field", "asset_class")
-			}
-			updated.AssetClass = cls
-		}
-		if req.AssetType != nil {
-			typ := strings.ToLower(strings.TrimSpace(*req.AssetType))
-			if !validAssetType(typ) {
-				return NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的资产类型 asset_type: %q", *req.AssetType)).WithDetail("field", "asset_type")
-			}
-			updated.AssetType = typ
-		}
-		if req.AccountID != nil && strings.TrimSpace(*req.AccountID) != "" {
-			aid := strings.TrimSpace(*req.AccountID)
-			exists, err := store.AccountExistsInLedgerTx(ctx, tx, aid)
+	return runIdempotentTx(ctx, a, ActionAssetUpdate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *AssetWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (AssetWriteResult, error) {
+			before, err := loadActiveAssetTx(ctx, tx, assetID, "已归档的资产不可修改")
 			if err != nil {
-				return err
+				return AssetWriteResult{}, err
 			}
-			if !exists {
-				return NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", aid)).WithDetail("account_id", aid)
+			updated := before
+			valChanged := false
+			if req.Name != nil {
+				name, err := validateBalanceName(*req.Name, "资产")
+				if err != nil {
+					return AssetWriteResult{}, err
+				}
+				updated.Name = name
 			}
-			updated.AccountID = aid
-		}
-		if req.Liquidity != nil {
-			if liq := strings.TrimSpace(*req.Liquidity); liq != "" {
-				updated.Liquidity = liq
+			if req.AssetClass != nil {
+				cls := strings.ToLower(strings.TrimSpace(*req.AssetClass))
+				if !validAssetClass(cls) {
+					return AssetWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的资产类别 asset_class: %q", *req.AssetClass)).WithDetail("field", "asset_class")
+				}
+				updated.AssetClass = cls
 			}
-		}
-		if req.Currency != nil {
-			cur := strings.ToUpper(strings.TrimSpace(*req.Currency))
-			if _, err := validateSupportedCurrency("currency", cur); err != nil {
-				return err
+			if req.AssetType != nil {
+				typ := strings.ToLower(strings.TrimSpace(*req.AssetType))
+				if !validAssetType(typ) {
+					return AssetWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的资产类型 asset_type: %q", *req.AssetType)).WithDetail("field", "asset_type")
+				}
+				updated.AssetType = typ
 			}
-			if cur != updated.Currency {
+			if req.AccountID != nil && strings.TrimSpace(*req.AccountID) != "" {
+				aid := strings.TrimSpace(*req.AccountID)
+				if err := requireLedgerAccountTx(ctx, tx, aid); err != nil {
+					return AssetWriteResult{}, err
+				}
+				updated.AccountID = aid
+			}
+			if req.Liquidity != nil {
+				if liq := strings.TrimSpace(*req.Liquidity); liq != "" {
+					updated.Liquidity = liq
+				}
+			}
+			if req.Currency != nil {
+				cur := strings.ToUpper(strings.TrimSpace(*req.Currency))
+				if _, err := validateSupportedCurrency("currency", cur); err != nil {
+					return AssetWriteResult{}, err
+				}
+				valChanged = valChanged || cur != updated.Currency
+				updated.Currency = cur
+			}
+			if req.MarketValueMinor != nil {
+				if err := checkNonNegInt64("market_value_minor", req.MarketValueMinor); err != nil {
+					return AssetWriteResult{}, err
+				}
+				mv := *req.MarketValueMinor
+				valChanged = valChanged || updated.MarketValueMinor == nil || *updated.MarketValueMinor != mv
+				updated.MarketValueMinor = &mv
+				updated.ValuationStatus = "observed"
+			}
+			if slices.Contains(req.ClearFields, "cost_minor") {
+				updated.CostMinor = nil
+			} else if req.CostMinor != nil {
+				if err := checkNonNegInt64("cost_minor", req.CostMinor); err != nil {
+					return AssetWriteResult{}, err
+				}
+				updated.CostMinor = cloneInt64Ptr(req.CostMinor)
+			}
+			if req.ValuationSource != nil {
+				if vs := strings.TrimSpace(*req.ValuationSource); vs != "" {
+					updated.ValuationSource = vs
+				}
+			}
+			if req.ValuationAt != nil {
+				vd, err := normalizeValuationDate(*req.ValuationAt, w.now)
+				if err != nil {
+					return AssetWriteResult{}, err
+				}
+				updated.ValuationAt = &vd
 				valChanged = true
+			} else if valChanged && updated.ValuationAt == nil {
+				vd := w.now.Format(time.DateOnly)
+				updated.ValuationAt = &vd
 			}
-			updated.Currency = cur
-		}
-		if req.MarketValueMinor != nil {
-			if *req.MarketValueMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "market_value_minor 不能为负数").WithDetail("field", "market_value_minor")
+			if req.ClearStaleDays || slices.Contains(req.ClearFields, "stale_after_days") {
+				updated.StaleAfterDays = nil
+			} else if req.StaleAfterDays != nil {
+				if *req.StaleAfterDays < 0 {
+					return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "stale_after_days 不能为负数").WithDetail("field", "stale_after_days")
+				}
+				d := *req.StaleAfterDays
+				updated.StaleAfterDays = &d
 			}
-			mv := *req.MarketValueMinor
-			if updated.MarketValueMinor == nil || *updated.MarketValueMinor != mv {
-				valChanged = true
+			if req.ClearGoalID || slices.Contains(req.ClearFields, "goal_id") {
+				updated.GoalID = nil
+			} else if req.GoalID != nil {
+				updated.GoalID = trimOptionalString(req.GoalID)
 			}
-			updated.MarketValueMinor = &mv
-			updated.ValuationStatus = "observed"
-		}
-		if slices.Contains(req.ClearFields, "cost_minor") {
-			updated.CostMinor = nil
-		} else if req.CostMinor != nil {
-			if *req.CostMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "cost_minor 不能为负数").WithDetail("field", "cost_minor")
+			if req.ClearAutoInflow || slices.Contains(req.ClearFields, "auto_inflow_minor") {
+				updated.AutoInflowMinor = nil
+			} else if req.AutoInflowMinor != nil {
+				updated.AutoInflowMinor = cloneInt64Ptr(req.AutoInflowMinor)
 			}
-			c := *req.CostMinor
-			updated.CostMinor = &c
-		}
-		if req.ValuationSource != nil {
-			if vs := strings.TrimSpace(*req.ValuationSource); vs != "" {
-				updated.ValuationSource = vs
+			if req.QuantityDecimal != nil {
+				updated.QuantityDecimal = trimOptionalString(req.QuantityDecimal)
 			}
-		}
-		if req.ValuationAt != nil {
-			vd, err := normalizeValuationDate(*req.ValuationAt, asOf)
+			if req.Note != nil {
+				updated.Note = strings.TrimSpace(*req.Note)
+			}
+
+			if err := store.UpdateAssetRowTx(ctx, tx, updated); err != nil {
+				return AssetWriteResult{}, err
+			}
+			valDate := w.now.Format(time.DateOnly)
+			if updated.ValuationAt != nil {
+				valDate = *updated.ValuationAt
+			}
+			var fxNum, fxDen, cnyMinor *int64
+			if updated.MarketValueMinor != nil {
+				if fxNum, fxDen, cnyMinor, err = computeAssetCNYMinorTx(ctx, tx, *updated.MarketValueMinor, updated.Currency, valDate); err != nil {
+					return AssetWriteResult{}, err
+				}
+			}
+			valuationID := ""
+			resourceRefs := []string{assetID}
+			if valChanged && updated.MarketValueMinor != nil {
+				valuationID, err = insertValuationHistoryRowTx(ctx, tx, assetID, *updated.MarketValueMinor, updated.Currency, cnyMinor, fxNum, fxDen, valDate, updated.ValuationSource, updated.Note, w.nowStr)
+				if err != nil {
+					return AssetWriteResult{}, err
+				}
+				resourceRefs = append(resourceRefs, valuationID)
+			}
+			rev, _, err := entityRevisionAndUpdated(ctx, tx, "asset", assetID)
 			if err != nil {
-				return err
+				return AssetWriteResult{}, err
 			}
-			updated.ValuationAt = &vd
-			valChanged = true
-		} else if valChanged && updated.ValuationAt == nil {
-			vd := asOf.Format(time.DateOnly)
-			updated.ValuationAt = &vd
-		}
-		if req.ClearStaleDays || slices.Contains(req.ClearFields, "stale_after_days") {
-			updated.StaleAfterDays = nil
-		} else if req.StaleAfterDays != nil {
-			if *req.StaleAfterDays < 0 {
-				return NewError(CodeInvalidArgument, false, "stale_after_days 不能为负数").WithDetail("field", "stale_after_days")
-			}
-			d := *req.StaleAfterDays
-			updated.StaleAfterDays = &d
-		}
-		if req.ClearGoalID || slices.Contains(req.ClearFields, "goal_id") {
-			updated.GoalID = nil
-		} else if req.GoalID != nil {
-			updated.GoalID = trimOptionalString(req.GoalID)
-		}
-		if req.ClearAutoInflow || slices.Contains(req.ClearFields, "auto_inflow_minor") {
-			updated.AutoInflowMinor = nil
-		} else if req.AutoInflowMinor != nil {
-			v := *req.AutoInflowMinor
-			updated.AutoInflowMinor = &v
-		}
-		if req.QuantityDecimal != nil {
-			updated.QuantityDecimal = trimOptionalString(req.QuantityDecimal)
-		}
-		if req.Note != nil {
-			updated.Note = strings.TrimSpace(*req.Note)
-		}
-
-		if err := store.UpdateAssetRowTx(ctx, tx, updated); err != nil {
-			return err
-		}
-
-		valDate := asOf.Format(time.DateOnly)
-		if updated.ValuationAt != nil {
-			valDate = *updated.ValuationAt
-		}
-		var fxNum, fxDen, cnyMinor *int64
-		if updated.MarketValueMinor != nil {
-			fxNum, fxDen, cnyMinor, err = computeAssetCNYMinorTx(ctx, tx, *updated.MarketValueMinor, updated.Currency, valDate)
+			committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionAssetUpdate, Permission: "C", EntityType: "asset", EntityID: assetID,
+				Op: "update", Revision: rev + 1, ResourceRefs: resourceRefs,
+				BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(updated),
+				ChangePayload: struct {
+					Before store.AssetRow `json:"before"`
+					After  store.AssetRow `json:"after"`
+				}{Before: before, After: updated},
+			})
 			if err != nil {
-				return err
+				return AssetWriteResult{}, err
 			}
-		}
-
-		valuationID := ""
-		resourceRefs := []string{assetID}
-		if valChanged && updated.MarketValueMinor != nil {
-			valuationID = "val_" + model.NewRequestID()
-			if err := store.InsertValuationHistoryTx(ctx, tx, store.ValuationHistoryRow{
-				ValuationID:        valuationID,
-				AssetID:            assetID,
-				MarketValueMinor:   *updated.MarketValueMinor,
-				Currency:           updated.Currency,
-				CNYEquivalentMinor: cnyMinor,
-				FXRateNum:          fxNum,
-				FXRateDen:          fxDen,
-				ValuationAt:        valDate,
-				ValuationSource:    updated.ValuationSource,
-				Note:               updated.Note,
-				RecordedAt:         nowStr,
-			}); err != nil {
-				return err
-			}
-			resourceRefs = append(resourceRefs, valuationID)
-		}
-
-		rev, _, err := entityRevisionAndUpdated(ctx, tx, "asset", assetID)
-		if err != nil {
-			return err
-		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionAssetUpdate,
-			PermissionUsed: "C",
-			ResourceRefs:   resourceRefs,
-			IdempotencyKey: key,
-			BeforeHash:     HashSnapshot(before),
-			AfterHash:      HashSnapshot(updated),
-			OccurredAt:     nowStr,
+			return AssetWriteResult{
+				Asset:       toPlanningAsset(updated, w.now, cnyMinor, fxNum, fxDen),
+				ValuationID: valuationID,
+				AuditID:     committed.Audit.AuditID,
+				ChangeID:    committed.ChangeID,
+			}, nil
 		})
-		if err != nil {
-			return err
-		}
-		changeID, _, err := appendChangelog(ctx, tx, "asset", assetID, "update", rev+1, struct {
-			Before store.AssetRow `json:"before"`
-			After  store.AssetRow `json:"after"`
-		}{Before: before, After: updated}, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = AssetWriteResult{
-			Asset:       toPlanningAsset(updated, asOf, cnyMinor, fxNum, fxDen),
-			ValuationID: valuationID,
-			AuditID:     auditEntry.AuditID,
-			ChangeID:    changeID,
-		}
-		return saveIdempotency(ctx, tx, ActionAssetUpdate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return AssetWriteResult{}, MapError(err)
-	}
-	return result, nil
-}
-
-func (a *App) resolveBalanceActors(actors []store.AuditActor) (resolvedActor, error) {
-	var actorType, actorID, entrypoint, traceID string
-	if len(actors) > 0 {
-		actorType = actors[0].ActorType
-		actorID = actors[0].ActorID
-		entrypoint = normalizeBalanceEntrypoint(actors[0].Entrypoint)
-		traceID = actors[0].TraceID
-	}
-	return a.resolveActorFields(actorType, actorID, entrypoint, traceID)
 }
 
 // ArchiveAsset soft-archives an active asset by setting archived_at (never physical delete).
@@ -932,67 +886,45 @@ func (a *App) ArchiveAsset(ctx context.Context, assetID string, actors ...store.
 	if err := a.requireStore(); err != nil {
 		return AssetWriteResult{}, err
 	}
-	trimmedID := strings.TrimSpace(assetID)
-	if trimmedID == "" {
-		return AssetWriteResult{}, NewError(CodeInvalidArgument, false, "asset_id 必填").WithDetail("field", "asset_id")
+	trimmedID, err := requireEntityID("asset_id", assetID)
+	if err != nil {
+		return AssetWriteResult{}, err
 	}
 	actor, err := a.resolveBalanceActors(actors)
 	if err != nil {
 		return AssetWriteResult{}, err
 	}
-	key := defaultIdempotencyKey("asset-archive", "")
-	asOf := a.now().In(model.Shanghai)
-	nowStr := asOf.Format(time.RFC3339Nano)
+	now := a.now().In(model.Shanghai)
+	w := preparedWrite{key: defaultIdempotencyKey("asset-archive", ""), actor: actor, now: now, nowStr: now.Format(time.RFC3339Nano)}
 
 	var result AssetWriteResult
 	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		before, err := store.GetAssetRowTx(ctx, tx, trimmedID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return NewError(CodeNotFound, false, fmt.Sprintf("找不到资产 %s", trimmedID)).WithDetail("asset_id", trimmedID)
-		}
+		before, err := loadActiveAssetTx(ctx, tx, trimmedID, "资产已归档")
 		if err != nil {
 			return err
 		}
-		if before.ArchivedAt != nil {
-			return NewError(CodeInvalidArgument, false, "资产已归档").WithDetail("asset_id", trimmedID)
-		}
-		if err := store.ArchiveAssetRowTx(ctx, tx, trimmedID, nowStr); err != nil {
+		if err := store.ArchiveAssetRowTx(ctx, tx, trimmedID, w.nowStr); err != nil {
 			return err
 		}
 		after := before
-		after.ArchivedAt = &nowStr
+		after.ArchivedAt = &w.nowStr
 		rev, _, err := entityRevisionAndUpdated(ctx, tx, "asset", trimmedID)
 		if err != nil {
 			return err
 		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionAssetArchive,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{trimmedID},
-			IdempotencyKey: key,
-			BeforeHash:     HashSnapshot(before),
-			AfterHash:      HashSnapshot(after),
-			OccurredAt:     nowStr,
+		committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: ActionAssetArchive, Permission: "C", EntityType: "asset", EntityID: trimmedID,
+			Op: "status_change", Revision: rev + 1,
+			BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+			ChangePayload: struct {
+				Before store.AssetRow `json:"before"`
+				After  store.AssetRow `json:"after"`
+			}{Before: before, After: after},
 		})
 		if err != nil {
 			return err
 		}
-		changeID, _, err := appendChangelog(ctx, tx, "asset", trimmedID, "status_change", rev+1, struct {
-			Before store.AssetRow `json:"before"`
-			After  store.AssetRow `json:"after"`
-		}{Before: before, After: after}, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-		result = AssetWriteResult{
-			Asset:    toPlanningAsset(after, asOf, nil, nil, nil),
-			AuditID:  auditEntry.AuditID,
-			ChangeID: changeID,
-		}
+		result = AssetWriteResult{Asset: toPlanningAsset(after, w.now, nil, nil, nil), AuditID: committed.Audit.AuditID, ChangeID: committed.ChangeID}
 		return nil
 	})
 	if err != nil {
@@ -1004,18 +936,18 @@ func (a *App) ArchiveAsset(ctx context.Context, assetID string, actors ...store.
 // RecordValuationCheckin updates an active asset's current valuation, appends an immutable
 // asset_valuation_history row with CNY equivalent & FX metadata, and writes audit + changelog.
 func (a *App) RecordValuationCheckin(ctx context.Context, req ValuationCheckinRequest) (ValuationCheckinResult, error) {
-	if err := a.requireStore(); err != nil {
+	assetID, err := requireEntityID("asset_id", req.AssetID)
+	if err != nil {
 		return ValuationCheckinResult{}, err
-	}
-	assetID := strings.TrimSpace(req.AssetID)
-	if assetID == "" {
-		return ValuationCheckinResult{}, NewError(CodeInvalidArgument, false, "asset_id 必填").WithDetail("field", "asset_id")
 	}
 	if req.MarketValueMinor < 0 {
 		return ValuationCheckinResult{}, NewError(CodeInvalidArgument, false, "market_value_minor 不能为负数").WithDetail("field", "market_value_minor")
 	}
-	asOf := a.now().In(model.Shanghai)
-	valDate, err := normalizeValuationDate(req.ValuationAt, asOf)
+	w, err := a.prepareBalanceWrite("asset-val", req.IdempotencyKey, req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
+		return ValuationCheckinResult{}, err
+	}
+	valDate, err := normalizeValuationDate(req.ValuationAt, w.now)
 	if err != nil {
 		return ValuationCheckinResult{}, err
 	}
@@ -1024,12 +956,6 @@ func (a *App) RecordValuationCheckin(ctx context.Context, req ValuationCheckinRe
 		source = "manual_checkin"
 	}
 	note := strings.TrimSpace(req.Note)
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, normalizeBalanceEntrypoint(req.Entrypoint), req.TraceID)
-	if err != nil {
-		return ValuationCheckinResult{}, err
-	}
-	key := defaultIdempotencyKey("asset-val", req.IdempotencyKey)
-	nowStr := asOf.Format(time.RFC3339Nano)
 	inputHash := HashSnapshot(struct {
 		Action           string `json:"action"`
 		AssetID          string `json:"asset_id"`
@@ -1042,96 +968,50 @@ func (a *App) RecordValuationCheckin(ctx context.Context, req ValuationCheckinRe
 		ValuationAt: valDate, ValuationSource: source, Note: note,
 	})
 
-	var result ValuationCheckinResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[ValuationCheckinResult](ctx, tx, ActionAssetValuation, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := store.GetAssetRowTx(ctx, tx, assetID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return NewError(CodeNotFound, false, fmt.Sprintf("找不到资产 %s", assetID)).WithDetail("asset_id", assetID)
-		}
-		if err != nil {
-			return err
-		}
-		if before.ArchivedAt != nil {
-			return NewError(CodeInvalidArgument, false, "已归档资产无法录入估值").WithDetail("asset_id", assetID)
-		}
-
-		updated := before
-		mv := req.MarketValueMinor
-		updated.MarketValueMinor = &mv
-		updated.ValuationAt = &valDate
-		updated.ValuationStatus = "observed"
-		updated.ValuationSource = source
-		if err := store.UpdateAssetRowTx(ctx, tx, updated); err != nil {
-			return err
-		}
-
-		fxNum, fxDen, cnyMinor, err := computeAssetCNYMinorTx(ctx, tx, mv, updated.Currency, valDate)
-		if err != nil {
-			return err
-		}
-		valuationID := "val_" + model.NewRequestID()
-		if err := store.InsertValuationHistoryTx(ctx, tx, store.ValuationHistoryRow{
-			ValuationID:        valuationID,
-			AssetID:            assetID,
-			MarketValueMinor:   mv,
-			Currency:           updated.Currency,
-			CNYEquivalentMinor: cnyMinor,
-			FXRateNum:          fxNum,
-			FXRateDen:          fxDen,
-			ValuationAt:        valDate,
-			ValuationSource:    source,
-			Note:               note,
-			RecordedAt:         nowStr,
-		}); err != nil {
-			return err
-		}
-
-		rev, _, err := entityRevisionAndUpdated(ctx, tx, "asset", assetID)
-		if err != nil {
-			return err
-		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionAssetValuation,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{assetID, valuationID},
-			IdempotencyKey: key,
-			BeforeHash:     HashSnapshot(before),
-			AfterHash:      HashSnapshot(updated),
-			OccurredAt:     nowStr,
+	return runIdempotentTx(ctx, a, ActionAssetValuation, w.key, w.actor, inputHash, w.nowStr,
+		func(r *ValuationCheckinResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (ValuationCheckinResult, error) {
+			before, err := loadActiveAssetTx(ctx, tx, assetID, "已归档资产无法录入估值")
+			if err != nil {
+				return ValuationCheckinResult{}, err
+			}
+			updated := before
+			mv := req.MarketValueMinor
+			updated.MarketValueMinor, updated.ValuationAt = &mv, &valDate
+			updated.ValuationStatus, updated.ValuationSource = "observed", source
+			if err := store.UpdateAssetRowTx(ctx, tx, updated); err != nil {
+				return ValuationCheckinResult{}, err
+			}
+			fxNum, fxDen, cnyMinor, err := computeAssetCNYMinorTx(ctx, tx, mv, updated.Currency, valDate)
+			if err != nil {
+				return ValuationCheckinResult{}, err
+			}
+			valuationID, err := insertValuationHistoryRowTx(ctx, tx, assetID, mv, updated.Currency, cnyMinor, fxNum, fxDen, valDate, source, note, w.nowStr)
+			if err != nil {
+				return ValuationCheckinResult{}, err
+			}
+			rev, _, err := entityRevisionAndUpdated(ctx, tx, "asset", assetID)
+			if err != nil {
+				return ValuationCheckinResult{}, err
+			}
+			committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionAssetValuation, Permission: "C", EntityType: "asset", EntityID: assetID,
+				Op: "update", Revision: rev + 1, ResourceRefs: []string{assetID, valuationID},
+				BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(updated),
+				ChangePayload: struct {
+					ValuationID string         `json:"valuation_id"`
+					After       store.AssetRow `json:"after"`
+				}{ValuationID: valuationID, After: updated},
+			})
+			if err != nil {
+				return ValuationCheckinResult{}, err
+			}
+			return ValuationCheckinResult{
+				Asset:       toPlanningAsset(updated, w.now, cnyMinor, fxNum, fxDen),
+				ValuationID: valuationID,
+				AuditID:     committed.Audit.AuditID,
+			}, nil
 		})
-		if err != nil {
-			return err
-		}
-		if _, _, err := appendChangelog(ctx, tx, "asset", assetID, "update", rev+1, struct {
-			ValuationID string         `json:"valuation_id"`
-			After       store.AssetRow `json:"after"`
-		}{ValuationID: valuationID, After: updated}, auditEntry.AuditID, key, actor, nowStr); err != nil {
-			return err
-		}
-
-		result = ValuationCheckinResult{
-			Asset:       toPlanningAsset(updated, asOf, cnyMinor, fxNum, fxDen),
-			ValuationID: valuationID,
-			AuditID:     auditEntry.AuditID,
-		}
-		return saveIdempotency(ctx, tx, ActionAssetValuation, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return ValuationCheckinResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // ListValuationHistory returns immutable valuation check-in rows (filtered by assetID if non-empty).
@@ -1150,31 +1030,20 @@ func (a *App) ListValuationHistory(ctx context.Context, assetID string) ([]Valua
 	}
 	out := make([]ValuationHistoryItem, 0, len(rows))
 	for _, r := range rows {
-		out = append(out, ValuationHistoryItem{
-			ValuationID:        r.ValuationID,
-			AssetID:            r.AssetID,
-			MarketValueMinor:   r.MarketValueMinor,
-			Currency:           r.Currency,
-			CNYEquivalentMinor: r.CNYEquivalentMinor,
-			FXRateNum:          r.FXRateNum,
-			FXRateDen:          r.FXRateDen,
-			ValuationAt:        r.ValuationAt,
-			ValuationSource:    r.ValuationSource,
-			Note:               r.Note,
-			RecordedAt:         r.RecordedAt,
-		})
+		out = append(out, ValuationHistoryItem(r))
 	}
 	return out, nil
 }
 
 // CreateLiability persists a new liability row with audit + changelog.
 func (a *App) CreateLiability(ctx context.Context, req LiabilityCreateRequest) (LiabilityWriteResult, error) {
-	if err := a.requireStore(); err != nil {
+	w, err := a.prepareBalanceWrite("liab-create", req.IdempotencyKey, req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
 		return LiabilityWriteResult{}, err
 	}
-	name := strings.TrimSpace(req.Name)
-	if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
-		return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, "负债名称长度必须在 1 到 120 个字符之间").WithDetail("field", "name")
+	name, err := validateBalanceName(req.Name, "负债")
+	if err != nil {
+		return LiabilityWriteResult{}, err
 	}
 	lType := strings.ToLower(strings.TrimSpace(req.Type))
 	if !validLiabilityType(lType) {
@@ -1206,424 +1075,262 @@ func (a *App) CreateLiability(ctx context.Context, req LiabilityCreateRequest) (
 	if err != nil {
 		return LiabilityWriteResult{}, err
 	}
-	var repayJSON *string
-	if req.Installment != nil {
-		raw, err := json.Marshal(req.Installment)
-		if err != nil {
-			return LiabilityWriteResult{}, err
-		}
-		s := string(raw)
-		repayJSON = &s
+	repayJSON, err := marshalInstallmentJSON(req.Installment)
+	if err != nil {
+		return LiabilityWriteResult{}, err
 	}
 
 	principal := req.PrincipalMinor
 	if principal == nil && req.BalanceMinor != nil && req.BilledMinor == nil && linkStatus != "unlinked" {
-		v := *req.BalanceMinor
-		principal = &v
+		principal = cloneInt64Ptr(req.BalanceMinor)
 	}
-	billed := req.BilledMinor
-	unbilled := req.UnbilledMinor
-	unbilledKnown := false
+	billed, unbilled, shortTerm := req.BilledMinor, req.UnbilledMinor, req.ShortTermMinor
+	unbilledKnown := unbilled != nil
 	if req.UnbilledKnown != nil {
 		unbilledKnown = *req.UnbilledKnown
-	} else if unbilled != nil {
-		unbilledKnown = true
 	}
-	shortTerm := req.ShortTermMinor
 	if linkStatus == "unlinked" {
-		principal, billed, unbilled, shortTerm = nil, nil, nil, nil
-		unbilledKnown = false
+		principal, billed, unbilled, shortTerm, unbilledKnown = nil, nil, nil, nil, false
 	} else {
 		for _, p := range []struct {
 			name string
 			val  *int64
 		}{{"principal_minor", principal}, {"billed_minor", billed}, {"unbilled_minor", unbilled}, {"short_term_minor", shortTerm}} {
-			if p.val != nil && *p.val < 0 {
-				return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, p.name+" 不能为负数").WithDetail("field", p.name)
+			if err := checkNonNegInt64(p.name, p.val); err != nil {
+				return LiabilityWriteResult{}, err
 			}
 		}
 		if unbilledKnown && unbilled == nil {
 			z := int64(0)
 			unbilled = &z
-		}
-		if !unbilledKnown {
+		} else if !unbilledKnown {
 			unbilled = nil
 		}
 		if shortTerm == nil && lType != "mortgage" {
-			// Default short-term exposure for revolving/short loans equals total known balance if omitted.
-			if principal != nil {
-				v := *principal
-				shortTerm = &v
-			} else if billed != nil || unbilled != nil {
-				var sum int64
-				if billed != nil {
-					sum += *billed
-				}
-				if unbilled != nil {
-					sum += *unbilled
-				}
-				shortTerm = &sum
-			}
+			shortTerm = rawLiabilityBalance(store.LiabilityRow{LinkStatus: linkStatus, PrincipalMinor: principal, BilledMinor: billed, UnbilledMinor: unbilled})
 		}
 	}
 
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, normalizeBalanceEntrypoint(req.Entrypoint), req.TraceID)
-	if err != nil {
-		return LiabilityWriteResult{}, err
-	}
-	key := defaultIdempotencyKey("liab-create", req.IdempotencyKey)
-	asOf := a.now().In(model.Shanghai)
-	nowStr := asOf.Format(time.RFC3339Nano)
-	note := strings.TrimSpace(req.Note)
-	acctID := trimOptionalString(req.AccountID)
-	inputHash := HashSnapshot(req)
-
-	var result LiabilityWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[LiabilityWriteResult](ctx, tx, ActionLiabilityCreate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-		if acctID != nil {
-			exists, err := store.AccountExistsInLedgerTx(ctx, tx, *acctID)
+	note, acctID, inputHash := strings.TrimSpace(req.Note), trimOptionalString(req.AccountID), HashSnapshot(req)
+	return runIdempotentTx(ctx, a, ActionLiabilityCreate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *LiabilityWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (LiabilityWriteResult, error) {
+			if acctID != nil {
+				if err := requireLedgerAccountTx(ctx, tx, *acctID); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+			}
+			liabilityID := "lia_" + model.NewRequestID()
+			row := store.LiabilityRow{
+				LiabilityID: liabilityID, AccountID: acctID, LiabilityType: lType, PrincipalMinor: principal,
+				BilledMinor: billed, UnbilledMinor: unbilled, UnbilledKnown: unbilledKnown,
+				RepaymentJSON: repayJSON, Currency: currency, LinkStatus: linkStatus, DueOn: dueOn,
+				Name: name, ShortTermMinor: shortTerm, AnnualRateBps: annualBps, AprBps: aprBps, Note: note,
+			}
+			if err := store.InsertLiabilityRowTx(ctx, tx, row); err != nil {
+				return LiabilityWriteResult{}, err
+			}
+			cnyBal, cnyShort, fxNum, fxDen, err := convertLiabilityCNYTx(ctx, tx, row, w.now.Format(time.DateOnly))
 			if err != nil {
-				return err
+				return LiabilityWriteResult{}, err
 			}
-			if !exists {
-				return NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", *acctID)).WithDetail("account_id", *acctID)
-			}
-		}
-
-		liabilityID := "lia_" + model.NewRequestID()
-		row := store.LiabilityRow{
-			LiabilityID:    liabilityID,
-			AccountID:      acctID,
-			LiabilityType:  lType,
-			PrincipalMinor: principal,
-			BilledMinor:    billed,
-			UnbilledMinor:  unbilled,
-			UnbilledKnown:  unbilledKnown,
-			RepaymentJSON:  repayJSON,
-			Currency:       currency,
-			LinkStatus:     linkStatus,
-			DueOn:          dueOn,
-			Name:           name,
-			ShortTermMinor: shortTerm,
-			AnnualRateBps:  annualBps,
-			AprBps:         aprBps,
-			Note:           note,
-		}
-		if err := store.InsertLiabilityRowTx(ctx, tx, row); err != nil {
-			return err
-		}
-
-		var cnyBal, cnyShort, fxNum, fxDen *int64
-		if bal := rawLiabilityBalance(row); bal != nil {
-			fxNum, fxDen, cnyBal, err = computeAssetCNYMinorTx(ctx, tx, *bal, row.Currency, asOf.Format(time.DateOnly))
+			committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionLiabilityCreate, Permission: "C", EntityType: "liability", EntityID: liabilityID,
+				Op: "create", Revision: 1, AfterHash: HashSnapshot(row),
+				ChangePayload: struct {
+					After store.LiabilityRow `json:"after"`
+				}{After: row},
+			})
 			if err != nil {
-				return err
+				return LiabilityWriteResult{}, err
 			}
-		}
-		if row.ShortTermMinor != nil {
-			_, _, cnyShort, err = computeAssetCNYMinorTx(ctx, tx, *row.ShortTermMinor, row.Currency, asOf.Format(time.DateOnly))
-			if err != nil {
-				return err
-			}
-		}
-
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionLiabilityCreate,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{liabilityID},
-			IdempotencyKey: key,
-			AfterHash:      HashSnapshot(row),
-			OccurredAt:     nowStr,
+			return LiabilityWriteResult{
+				Liability: toPlanningLiability(row, cnyBal, cnyShort, fxNum, fxDen),
+				AuditID:   committed.Audit.AuditID,
+				ChangeID:  committed.ChangeID,
+			}, nil
 		})
-		if err != nil {
-			return err
-		}
-		changeID, _, err := appendChangelog(ctx, tx, "liability", liabilityID, "create", 1, struct {
-			After store.LiabilityRow `json:"after"`
-		}{After: row}, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-		result = LiabilityWriteResult{
-			Liability: toPlanningLiability(row, cnyBal, cnyShort, fxNum, fxDen),
-			AuditID:   auditEntry.AuditID,
-			ChangeID:  changeID,
-		}
-		return saveIdempotency(ctx, tx, ActionLiabilityCreate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return LiabilityWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // UpdateLiability updates mutable fields of an active liability row.
 func (a *App) UpdateLiability(ctx context.Context, req LiabilityUpdateRequest) (LiabilityWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return LiabilityWriteResult{}, err
-	}
-	liabilityID := strings.TrimSpace(req.LiabilityID)
-	if liabilityID == "" {
-		return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, "liability_id 必填").WithDetail("field", "liability_id")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, normalizeBalanceEntrypoint(req.Entrypoint), req.TraceID)
+	liabilityID, err := requireEntityID("liability_id", req.LiabilityID)
 	if err != nil {
 		return LiabilityWriteResult{}, err
 	}
-	key := defaultIdempotencyKey("liab-update", req.IdempotencyKey)
-	asOf := a.now().In(model.Shanghai)
-	nowStr := asOf.Format(time.RFC3339Nano)
+	w, err := a.prepareBalanceWrite("liab-update", req.IdempotencyKey, req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
+		return LiabilityWriteResult{}, err
+	}
 	inputHash := HashSnapshot(req)
 
-	var result LiabilityWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[LiabilityWriteResult](ctx, tx, ActionLiabilityUpdate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := store.GetLiabilityRowTx(ctx, tx, liabilityID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return NewError(CodeNotFound, false, fmt.Sprintf("找不到负债 %s", liabilityID)).WithDetail("liability_id", liabilityID)
-		}
-		if err != nil {
-			return err
-		}
-		if before.ArchivedAt != nil {
-			return NewError(CodeInvalidArgument, false, "已归档负债不可修改").WithDetail("liability_id", liabilityID)
-		}
-
-		oldBal := rawLiabilityBalance(before)
-		updated := before
-		if req.Name != nil {
-			name := strings.TrimSpace(*req.Name)
-			if n := utf8.RuneCountInString(name); n < 1 || n > 120 {
-				return NewError(CodeInvalidArgument, false, "负债名称长度必须在 1 到 120 个字符之间").WithDetail("field", "name")
+	return runIdempotentTx(ctx, a, ActionLiabilityUpdate, w.key, w.actor, inputHash, w.nowStr,
+		func(r *LiabilityWriteResult) { r.IdempotentReplay = true },
+		func(tx *sql.Tx) (LiabilityWriteResult, error) {
+			before, err := loadActiveLiabilityTx(ctx, tx, liabilityID, "已归档负债不可修改")
+			if err != nil {
+				return LiabilityWriteResult{}, err
 			}
-			updated.Name = name
-		}
-		if req.Type != nil {
-			typ := strings.ToLower(strings.TrimSpace(*req.Type))
-			if !validLiabilityType(typ) {
-				return NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的负债类型 type: %q", *req.Type)).WithDetail("field", "type")
-			}
-			updated.LiabilityType = typ
-		}
-		if req.LinkStatus != nil {
-			ls := strings.ToLower(strings.TrimSpace(*req.LinkStatus))
-			if !validLinkStatus(ls) {
-				return NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的接入状态 link_status: %q", *req.LinkStatus)).WithDetail("field", "link_status")
-			}
-			updated.LinkStatus = ls
-		}
-		if req.Currency != nil {
-			cur := strings.ToUpper(strings.TrimSpace(*req.Currency))
-			if _, err := validateSupportedCurrency("currency", cur); err != nil {
-				return err
-			}
-			updated.Currency = cur
-		}
-		if req.AccountID != nil {
-			acct := trimOptionalString(req.AccountID)
-			if acct != nil {
-				exists, err := store.AccountExistsInLedgerTx(ctx, tx, *acct)
+			oldBal := rawLiabilityBalance(before)
+			updated := before
+			if req.Name != nil {
+				name, err := validateBalanceName(*req.Name, "负债")
 				if err != nil {
-					return err
+					return LiabilityWriteResult{}, err
 				}
-				if !exists {
-					return NewError(CodeNotFound, false, fmt.Sprintf("找不到账户 %s", *acct)).WithDetail("account_id", *acct)
+				updated.Name = name
+			}
+			if req.Type != nil {
+				typ := strings.ToLower(strings.TrimSpace(*req.Type))
+				if !validLiabilityType(typ) {
+					return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的负债类型 type: %q", *req.Type)).WithDetail("field", "type")
 				}
+				updated.LiabilityType = typ
 			}
-			updated.AccountID = acct
-		}
-		clearPrincipal := slices.Contains(req.ClearFields, "principal_minor")
-		clearBilled := slices.Contains(req.ClearFields, "billed_minor")
-		clearShortTerm := slices.Contains(req.ClearFields, "short_term_minor")
-		clearAnnualRate := slices.Contains(req.ClearFields, "annual_rate_bps")
-		clearApr := slices.Contains(req.ClearFields, "apr_bps")
-
-		if clearPrincipal {
-			updated.PrincipalMinor = nil
-		} else if req.PrincipalMinor != nil {
-			if *req.PrincipalMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "principal_minor 不能为负数").WithDetail("field", "principal_minor")
+			if req.LinkStatus != nil {
+				ls := strings.ToLower(strings.TrimSpace(*req.LinkStatus))
+				if !validLinkStatus(ls) {
+					return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的接入状态 link_status: %q", *req.LinkStatus)).WithDetail("field", "link_status")
+				}
+				updated.LinkStatus = ls
 			}
-			v := *req.PrincipalMinor
-			updated.PrincipalMinor = &v
-		} else if req.BalanceMinor != nil && req.BilledMinor == nil {
-			if *req.BalanceMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "balance_minor 不能为负数").WithDetail("field", "balance_minor")
+			if req.Currency != nil {
+				cur := strings.ToUpper(strings.TrimSpace(*req.Currency))
+				if _, err := validateSupportedCurrency("currency", cur); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+				updated.Currency = cur
 			}
-			v := *req.BalanceMinor
-			updated.PrincipalMinor = &v
-		}
-		if clearBilled {
-			updated.BilledMinor = nil
-		} else if req.BilledMinor != nil {
-			if *req.BilledMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "billed_minor 不能为负数").WithDetail("field", "billed_minor")
+			if req.AccountID != nil {
+				acct := trimOptionalString(req.AccountID)
+				if acct != nil {
+					if err := requireLedgerAccountTx(ctx, tx, *acct); err != nil {
+						return LiabilityWriteResult{}, err
+					}
+				}
+				updated.AccountID = acct
 			}
-			v := *req.BilledMinor
-			updated.BilledMinor = &v
-			if req.PrincipalMinor == nil {
+			clearShortTerm := slices.Contains(req.ClearFields, "short_term_minor")
+			if slices.Contains(req.ClearFields, "principal_minor") {
 				updated.PrincipalMinor = nil
+			} else if req.PrincipalMinor != nil {
+				if err := checkNonNegInt64("principal_minor", req.PrincipalMinor); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+				updated.PrincipalMinor = cloneInt64Ptr(req.PrincipalMinor)
+			} else if req.BalanceMinor != nil && req.BilledMinor == nil {
+				if err := checkNonNegInt64("balance_minor", req.BalanceMinor); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+				updated.PrincipalMinor = cloneInt64Ptr(req.BalanceMinor)
 			}
-		}
-		if req.UnbilledKnown != nil {
-			updated.UnbilledKnown = *req.UnbilledKnown
-		}
-		if req.UnbilledMinor != nil {
-			if *req.UnbilledMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "unbilled_minor 不能为负数").WithDetail("field", "unbilled_minor")
+			if slices.Contains(req.ClearFields, "billed_minor") {
+				updated.BilledMinor = nil
+			} else if req.BilledMinor != nil {
+				if err := checkNonNegInt64("billed_minor", req.BilledMinor); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+				updated.BilledMinor = cloneInt64Ptr(req.BilledMinor)
+				if req.PrincipalMinor == nil {
+					updated.PrincipalMinor = nil
+				}
 			}
-			v := *req.UnbilledMinor
-			updated.UnbilledMinor = &v
-			if req.UnbilledKnown == nil {
-				updated.UnbilledKnown = true
+			if req.UnbilledKnown != nil {
+				updated.UnbilledKnown = *req.UnbilledKnown
 			}
-		}
-		if clearShortTerm {
-			updated.ShortTermMinor = nil
-		} else if req.ShortTermMinor != nil {
-			if *req.ShortTermMinor < 0 {
-				return NewError(CodeInvalidArgument, false, "short_term_minor 不能为负数").WithDetail("field", "short_term_minor")
+			if req.UnbilledMinor != nil {
+				if err := checkNonNegInt64("unbilled_minor", req.UnbilledMinor); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+				updated.UnbilledMinor = cloneInt64Ptr(req.UnbilledMinor)
+				if req.UnbilledKnown == nil {
+					updated.UnbilledKnown = true
+				}
 			}
-			v := *req.ShortTermMinor
-			updated.ShortTermMinor = &v
-		}
-		if updated.LinkStatus == "unlinked" {
-			updated.PrincipalMinor, updated.BilledMinor, updated.UnbilledMinor, updated.ShortTermMinor = nil, nil, nil, nil
-			updated.UnbilledKnown = false
-		} else {
-			if updated.UnbilledKnown && updated.UnbilledMinor == nil {
-				z := int64(0)
-				updated.UnbilledMinor = &z
+			if clearShortTerm {
+				updated.ShortTermMinor = nil
+			} else if req.ShortTermMinor != nil {
+				if err := checkNonNegInt64("short_term_minor", req.ShortTermMinor); err != nil {
+					return LiabilityWriteResult{}, err
+				}
+				updated.ShortTermMinor = cloneInt64Ptr(req.ShortTermMinor)
 			}
-			if !updated.UnbilledKnown {
-				updated.UnbilledMinor = nil
-			}
-			if req.ShortTermMinor == nil && !clearShortTerm && (updated.LiabilityType == "credit_card" || updated.LiabilityType == "bnpl") {
-				newBal := rawLiabilityBalance(updated)
-				balanceChanged := (oldBal == nil) != (newBal == nil) || (oldBal != nil && newBal != nil && *oldBal != *newBal)
-				if balanceChanged {
-					if newBal != nil {
-						v := *newBal
-						updated.ShortTermMinor = &v
-					} else {
-						updated.ShortTermMinor = nil
+			if updated.LinkStatus == "unlinked" {
+				updated.PrincipalMinor, updated.BilledMinor, updated.UnbilledMinor, updated.ShortTermMinor = nil, nil, nil, nil
+				updated.UnbilledKnown = false
+			} else {
+				if updated.UnbilledKnown && updated.UnbilledMinor == nil {
+					z := int64(0)
+					updated.UnbilledMinor = &z
+				} else if !updated.UnbilledKnown {
+					updated.UnbilledMinor = nil
+				}
+				if req.ShortTermMinor == nil && !clearShortTerm && (updated.LiabilityType == "credit_card" || updated.LiabilityType == "bnpl") {
+					newBal := rawLiabilityBalance(updated)
+					if (oldBal == nil) != (newBal == nil) || (oldBal != nil && newBal != nil && *oldBal != *newBal) {
+						updated.ShortTermMinor = cloneInt64Ptr(newBal)
 					}
 				}
 			}
-		}
-		if clearAnnualRate {
-			updated.AnnualRateBps = nil
-		} else if req.AnnualRateBps != nil || req.AnnualRate != nil {
-			bps, err := rateToBpsPtr(req.AnnualRateBps, req.AnnualRate, "annual_rate_bps")
-			if err != nil {
-				return err
+			if slices.Contains(req.ClearFields, "annual_rate_bps") {
+				updated.AnnualRateBps = nil
+			} else if req.AnnualRateBps != nil || req.AnnualRate != nil {
+				if updated.AnnualRateBps, err = rateToBpsPtr(req.AnnualRateBps, req.AnnualRate, "annual_rate_bps"); err != nil {
+					return LiabilityWriteResult{}, err
+				}
 			}
-			updated.AnnualRateBps = bps
-		}
-		if clearApr {
-			updated.AprBps = nil
-		} else if req.AprBps != nil || req.Apr != nil {
-			bps, err := rateToBpsPtr(req.AprBps, req.Apr, "apr_bps")
-			if err != nil {
-				return err
+			if slices.Contains(req.ClearFields, "apr_bps") {
+				updated.AprBps = nil
+			} else if req.AprBps != nil || req.Apr != nil {
+				if updated.AprBps, err = rateToBpsPtr(req.AprBps, req.Apr, "apr_bps"); err != nil {
+					return LiabilityWriteResult{}, err
+				}
 			}
-			updated.AprBps = bps
-		}
-		if req.Installment != nil {
-			raw, err := json.Marshal(req.Installment)
-			if err != nil {
-				return err
+			if req.Installment != nil {
+				if updated.RepaymentJSON, err = marshalInstallmentJSON(req.Installment); err != nil {
+					return LiabilityWriteResult{}, err
+				}
 			}
-			s := string(raw)
-			updated.RepaymentJSON = &s
-		}
-		if req.ClearDueOn || slices.Contains(req.ClearFields, "due_on") {
-			updated.DueOn = nil
-		} else if req.DueOn != nil {
-			due, err := parseOptionalDateOnly("due_on", req.DueOn)
-			if err != nil {
-				return err
+			if req.ClearDueOn || slices.Contains(req.ClearFields, "due_on") {
+				updated.DueOn = nil
+			} else if req.DueOn != nil {
+				if updated.DueOn, err = parseOptionalDateOnly("due_on", req.DueOn); err != nil {
+					return LiabilityWriteResult{}, err
+				}
 			}
-			updated.DueOn = due
-		}
-		if req.Note != nil {
-			updated.Note = strings.TrimSpace(*req.Note)
-		}
+			if req.Note != nil {
+				updated.Note = strings.TrimSpace(*req.Note)
+			}
 
-		if err := store.UpdateLiabilityRowTx(ctx, tx, updated); err != nil {
-			return err
-		}
-
-		var cnyBal, cnyShort, fxNum, fxDen *int64
-		if bal := rawLiabilityBalance(updated); bal != nil {
-			fxNum, fxDen, cnyBal, err = computeAssetCNYMinorTx(ctx, tx, *bal, updated.Currency, asOf.Format(time.DateOnly))
-			if err != nil {
-				return err
+			if err := store.UpdateLiabilityRowTx(ctx, tx, updated); err != nil {
+				return LiabilityWriteResult{}, err
 			}
-		}
-		if updated.ShortTermMinor != nil {
-			_, _, cnyShort, err = computeAssetCNYMinorTx(ctx, tx, *updated.ShortTermMinor, updated.Currency, asOf.Format(time.DateOnly))
+			cnyBal, cnyShort, fxNum, fxDen, err := convertLiabilityCNYTx(ctx, tx, updated, w.now.Format(time.DateOnly))
 			if err != nil {
-				return err
+				return LiabilityWriteResult{}, err
 			}
-		}
-
-		rev, _, err := entityRevisionAndUpdated(ctx, tx, "liability", liabilityID)
-		if err != nil {
-			return err
-		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionLiabilityUpdate,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{liabilityID},
-			IdempotencyKey: key,
-			BeforeHash:     HashSnapshot(before),
-			AfterHash:      HashSnapshot(updated),
-			OccurredAt:     nowStr,
+			rev, _, err := entityRevisionAndUpdated(ctx, tx, "liability", liabilityID)
+			if err != nil {
+				return LiabilityWriteResult{}, err
+			}
+			committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+				Action: ActionLiabilityUpdate, Permission: "C", EntityType: "liability", EntityID: liabilityID,
+				Op: "update", Revision: rev + 1,
+				BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(updated),
+				ChangePayload: struct {
+					Before store.LiabilityRow `json:"before"`
+					After  store.LiabilityRow `json:"after"`
+				}{Before: before, After: updated},
+			})
+			if err != nil {
+				return LiabilityWriteResult{}, err
+			}
+			return LiabilityWriteResult{
+				Liability: toPlanningLiability(updated, cnyBal, cnyShort, fxNum, fxDen),
+				AuditID:   committed.Audit.AuditID,
+				ChangeID:  committed.ChangeID,
+			}, nil
 		})
-		if err != nil {
-			return err
-		}
-		changeID, _, err := appendChangelog(ctx, tx, "liability", liabilityID, "update", rev+1, struct {
-			Before store.LiabilityRow `json:"before"`
-			After  store.LiabilityRow `json:"after"`
-		}{Before: before, After: updated}, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-		result = LiabilityWriteResult{
-			Liability: toPlanningLiability(updated, cnyBal, cnyShort, fxNum, fxDen),
-			AuditID:   auditEntry.AuditID,
-			ChangeID:  changeID,
-		}
-		return saveIdempotency(ctx, tx, ActionLiabilityUpdate, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return LiabilityWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // ArchiveLiability soft-archives an active liability by setting archived_at.
@@ -1631,89 +1338,51 @@ func (a *App) ArchiveLiability(ctx context.Context, liabilityID string, actors .
 	if err := a.requireStore(); err != nil {
 		return LiabilityWriteResult{}, err
 	}
-	trimmedID := strings.TrimSpace(liabilityID)
-	if trimmedID == "" {
-		return LiabilityWriteResult{}, NewError(CodeInvalidArgument, false, "liability_id 必填").WithDetail("field", "liability_id")
+	trimmedID, err := requireEntityID("liability_id", liabilityID)
+	if err != nil {
+		return LiabilityWriteResult{}, err
 	}
 	actor, err := a.resolveBalanceActors(actors)
 	if err != nil {
 		return LiabilityWriteResult{}, err
 	}
-	key := defaultIdempotencyKey("liab-archive", "")
-	asOf := a.now().In(model.Shanghai)
-	nowStr := asOf.Format(time.RFC3339Nano)
+	now := a.now().In(model.Shanghai)
+	w := preparedWrite{key: defaultIdempotencyKey("liab-archive", ""), actor: actor, now: now, nowStr: now.Format(time.RFC3339Nano)}
 
 	var result LiabilityWriteResult
 	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		before, err := store.GetLiabilityRowTx(ctx, tx, trimmedID)
-		if errors.Is(err, sql.ErrNoRows) {
-			return NewError(CodeNotFound, false, fmt.Sprintf("找不到负债 %s", trimmedID)).WithDetail("liability_id", trimmedID)
-		}
+		before, err := loadActiveLiabilityTx(ctx, tx, trimmedID, "负债已归档")
 		if err != nil {
 			return err
 		}
-		if before.ArchivedAt != nil {
-			return NewError(CodeInvalidArgument, false, "负债已归档").WithDetail("liability_id", trimmedID)
-		}
-		if err := store.ArchiveLiabilityRowTx(ctx, tx, trimmedID, nowStr); err != nil {
+		if err := store.ArchiveLiabilityRowTx(ctx, tx, trimmedID, w.nowStr); err != nil {
 			return err
 		}
 		after := before
-		after.ArchivedAt = &nowStr
+		after.ArchivedAt = &w.nowStr
 		rev, _, err := entityRevisionAndUpdated(ctx, tx, "liability", trimmedID)
 		if err != nil {
 			return err
 		}
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionLiabilityArchive,
-			PermissionUsed: "C",
-			ResourceRefs:   []string{trimmedID},
-			IdempotencyKey: key,
-			BeforeHash:     HashSnapshot(before),
-			AfterHash:      HashSnapshot(after),
-			OccurredAt:     nowStr,
+		committed, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: ActionLiabilityArchive, Permission: "C", EntityType: "liability", EntityID: trimmedID,
+			Op: "status_change", Revision: rev + 1,
+			BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+			ChangePayload: struct {
+				Before store.LiabilityRow `json:"before"`
+				After  store.LiabilityRow `json:"after"`
+			}{Before: before, After: after},
 		})
 		if err != nil {
 			return err
 		}
-		changeID, _, err := appendChangelog(ctx, tx, "liability", trimmedID, "status_change", rev+1, struct {
-			Before store.LiabilityRow `json:"before"`
-			After  store.LiabilityRow `json:"after"`
-		}{Before: before, After: after}, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-		result = LiabilityWriteResult{
-			Liability: toPlanningLiability(after, nil, nil, nil, nil),
-			AuditID:   auditEntry.AuditID,
-			ChangeID:  changeID,
-		}
+		result = LiabilityWriteResult{Liability: toPlanningLiability(after, nil, nil, nil, nil), AuditID: committed.Audit.AuditID, ChangeID: committed.ChangeID}
 		return nil
 	})
 	if err != nil {
 		return LiabilityWriteResult{}, MapError(err)
 	}
 	return result, nil
-}
-
-func computeAssetCNYMinorTx(ctx context.Context, tx *sql.Tx, minor int64, currency, dateStr string) (rateNum, rateDen, cnyMinor *int64, err error) {
-	if currency == "CNY" {
-		v := minor
-		return nil, nil, &v, nil
-	}
-	num, den, snap, stale, err := resolveFXForDateTx(ctx, tx, currency, dateStr)
-	if err != nil || snap == nil || stale || num == nil || den == nil {
-		return nil, nil, nil, err
-	}
-	converted, err := model.ConvertMinor(minor, currency, "CNY", *num, *den)
-	if err != nil {
-		return nil, nil, nil, err
-	}
-	return num, den, &converted, nil
 }
 
 func standardPlanningThresholds() planning.Thresholds {
@@ -1746,82 +1415,41 @@ func tierWorse(a, b string) string {
 	return a
 }
 
+func ratioIndicator(num, den int64, greenBound, redBound float64, lowerIsBetter bool) planning.Indicator {
+	if den <= 0 {
+		if lowerIsBetter {
+			if num > 0 {
+				return planning.Indicator{Tier: "red"}
+			}
+			z := 0.0
+			return planning.Indicator{Value: &z, Tier: "green"}
+		}
+		return planning.Indicator{Tier: "green"}
+	}
+	v := float64(num) / float64(den)
+	tier := "yellow"
+	if lowerIsBetter {
+		if v < greenBound {
+			tier = "green"
+		} else if v >= redBound {
+			tier = "red"
+		}
+	} else {
+		if v >= greenBound {
+			tier = "green"
+		} else if v < redBound {
+			tier = "red"
+		}
+	}
+	return planning.Indicator{Value: &v, Tier: tier}
+}
+
 func buildRealHealthMetrics(assetsMinor, liabilitiesMinor, liquidMinor, shortTermMinor, incomeMinor, expenseMinor, debtServiceMinor int64) planning.HealthMetrics {
 	outflowMinor := expenseMinor + debtServiceMinor
-
-	var debtInd planning.Indicator
-	if assetsMinor > 0 {
-		v := float64(liabilitiesMinor) / float64(assetsMinor)
-		debtInd.Value = &v
-		switch {
-		case v < 0.5:
-			debtInd.Tier = "green"
-		case v >= 0.7:
-			debtInd.Tier = "red"
-		default:
-			debtInd.Tier = "yellow"
-		}
-	} else if liabilitiesMinor > 0 {
-		debtInd.Tier = "red"
-	} else {
-		z := 0.0
-		debtInd.Value = &z
-		debtInd.Tier = "green"
-	}
-
-	var dtiInd planning.Indicator
-	if incomeMinor > 0 {
-		v := float64(debtServiceMinor) / float64(incomeMinor)
-		dtiInd.Value = &v
-		switch {
-		case v < 0.3:
-			dtiInd.Tier = "green"
-		case v >= 0.5:
-			dtiInd.Tier = "red"
-		default:
-			dtiInd.Tier = "yellow"
-		}
-	} else if debtServiceMinor > 0 {
-		dtiInd.Tier = "red"
-	} else {
-		z := 0.0
-		dtiInd.Value = &z
-		dtiInd.Tier = "green"
-	}
-
-	var emgInd planning.Indicator
-	if outflowMinor > 0 {
-		v := float64(liquidMinor) / float64(outflowMinor)
-		emgInd.Value = &v
-		switch {
-		case v >= 6.0:
-			emgInd.Tier = "green"
-		case v < 3.0:
-			emgInd.Tier = "red"
-		default:
-			emgInd.Tier = "yellow"
-		}
-	} else {
-		emgInd.Tier = "green"
-	}
-
-	var liqInd planning.Indicator
-	if shortTermMinor > 0 {
-		v := float64(liquidMinor) / float64(shortTermMinor)
-		liqInd.Value = &v
-		switch {
-		case v >= 2.0:
-			liqInd.Tier = "green"
-		case v < 1.0:
-			liqInd.Tier = "red"
-		default:
-			liqInd.Tier = "yellow"
-		}
-	} else {
-		liqInd.Tier = "green"
-	}
-
-	worst := tierWorse(debtInd.Tier, tierWorse(dtiInd.Tier, tierWorse(emgInd.Tier, liqInd.Tier)))
+	debtInd := ratioIndicator(liabilitiesMinor, assetsMinor, 0.5, 0.7, true)
+	dtiInd := ratioIndicator(debtServiceMinor, incomeMinor, 0.3, 0.5, true)
+	emgInd := ratioIndicator(liquidMinor, outflowMinor, 6.0, 3.0, false)
+	liqInd := ratioIndicator(liquidMinor, shortTermMinor, 2.0, 1.0, false)
 	return planning.HealthMetrics{
 		NetWorthMinor:    assetsMinor - liabilitiesMinor,
 		AssetsMinor:      assetsMinor,
@@ -1835,7 +1463,7 @@ func buildRealHealthMetrics(assetsMinor, liabilitiesMinor, liquidMinor, shortTer
 		Dti:              dtiInd,
 		EmergencyMonths:  emgInd,
 		LiquidityRatio:   liqInd,
-		Worst:            worst,
+		Worst:            tierWorse(debtInd.Tier, tierWorse(dtiInd.Tier, tierWorse(emgInd.Tier, liqInd.Tier))),
 	}
 }
 
@@ -1847,177 +1475,116 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 		return planning.BalanceSheetScreen{}, err
 	}
 	asOf := a.now().In(model.Shanghai)
-	asOfStr := asOf.Format(time.RFC3339)
-	asOfDate := asOf.Format(time.DateOnly)
+	asOfStr, asOfDate := asOf.Format(time.RFC3339), asOf.Format(time.DateOnly)
 
 	var assetRows []store.AssetRow
 	var liabRows []store.LiabilityRow
 	var historyRows []store.ValuationHistoryRow
 	var incomeMinor, expenseMinor int64
 
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		var err error
-		assetRows, err = store.ListActiveAssetRowsTx(ctx, tx)
-		if err != nil {
+		if assetRows, err = store.ListActiveAssetRowsTx(ctx, tx); err != nil {
 			return err
 		}
-		liabRows, err = store.ListActiveLiabilityRowsTx(ctx, tx)
-		if err != nil {
+		if liabRows, err = store.ListActiveLiabilityRowsTx(ctx, tx); err != nil {
 			return err
 		}
-		historyRows, err = store.ListActiveAssetValuationHistoryTx(ctx, tx)
-		if err != nil {
+		if historyRows, err = store.ListActiveAssetValuationHistoryTx(ctx, tx); err != nil {
 			return err
 		}
 		incomeMinor, expenseMinor, err = store.LoadBalanceSheetCashflowFactsTx(ctx, tx, asOf)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return planning.BalanceSheetScreen{}, MapError(err)
 	}
 
-	// Collect all foreign currencies present and resolve FX via ConvertAmounts + LookupSnapshotForDate.
 	fxItems := make([]model.FXConversionInput, 0, len(assetRows)+len(liabRows)*2)
 	for _, ast := range assetRows {
 		if ast.MarketValueMinor != nil {
-			fxItems = append(fxItems, model.FXConversionInput{
-				Ref:         "asset:" + ast.AssetID,
-				AmountMinor: *ast.MarketValueMinor,
-				Currency:    ast.Currency,
-			})
+			fxItems = append(fxItems, model.FXConversionInput{Ref: "asset:" + ast.AssetID, AmountMinor: *ast.MarketValueMinor, Currency: ast.Currency})
 		}
 	}
 	for _, lia := range liabRows {
 		if bal := rawLiabilityBalance(lia); bal != nil {
-			fxItems = append(fxItems, model.FXConversionInput{
-				Ref:         "liab:" + lia.LiabilityID,
-				AmountMinor: *bal,
-				Currency:    lia.Currency,
-			})
+			fxItems = append(fxItems, model.FXConversionInput{Ref: "liab:" + lia.LiabilityID, AmountMinor: *bal, Currency: lia.Currency})
 		}
 		if lia.LinkStatus != "unlinked" && lia.ShortTermMinor != nil {
-			fxItems = append(fxItems, model.FXConversionInput{
-				Ref:         "liab_short:" + lia.LiabilityID,
-				AmountMinor: *lia.ShortTermMinor,
-				Currency:    lia.Currency,
-			})
+			fxItems = append(fxItems, model.FXConversionInput{Ref: "liab_short:" + lia.LiabilityID, AmountMinor: *lia.ShortTermMinor, Currency: lia.Currency})
 		}
 	}
-
 	report, err := a.ConvertAmounts(ctx, FXConvertRequest{
-		AsOf:              asOf.Format(time.RFC3339Nano),
-		ConversionAsOf:    asOf.Format(time.RFC3339Nano),
-		ReportingCurrency: "CNY",
-		UseDefaultRates:   true,
-		Items:             fxItems,
+		AsOf: asOf.Format(time.RFC3339Nano), ConversionAsOf: asOf.Format(time.RFC3339Nano),
+		ReportingCurrency: "CNY", UseDefaultRates: true, Items: fxItems,
 	})
 	if err != nil {
 		return planning.BalanceSheetScreen{}, err
 	}
-
 	convByRef := make(map[string]model.FXConversionItem, len(report.Items))
 	for _, it := range report.Items {
 		convByRef[it.Ref] = it
 	}
 
-	// Cache per-currency FX snapshot details via LookupSnapshotForDate / LookupDateRate.
-	type fxMeta struct {
-		rateNum *int64
-		rateDen *int64
-		snapID  *string
-		stale   bool
-		missing bool
-	}
-	fxMetaByCur := map[string]fxMeta{}
-	getFXMeta := func(cur string) (fxMeta, error) {
-		if cur == "CNY" {
-			return fxMeta{}, nil
-		}
-		if m, ok := fxMetaByCur[cur]; ok {
-			return m, nil
-		}
-		snap, err := a.LookupSnapshotForDate(ctx, cur, "CNY", asOfDate)
-		if err != nil {
-			return fxMeta{}, err
-		}
-		if snap != nil {
-			num, den, sid := snap.RateNum, snap.RateDen, snap.SnapshotID
-			m := fxMeta{rateNum: &num, rateDen: &den, snapID: &sid}
-			fxMetaByCur[cur] = m
-			return m, nil
-		}
-		rateRes, err := a.LookupDateRate(ctx, cur, "CNY", asOfDate)
-		if err != nil {
-			return fxMeta{}, err
-		}
-		m := fxMeta{stale: rateRes.Stale, missing: !rateRes.Found}
-		if rateRes.Snapshot != nil {
-			sid := rateRes.Snapshot.SnapshotID
-			m.snapID = &sid
-		}
-		fxMetaByCur[cur] = m
-		return m, nil
-	}
-
-	type expAcc struct {
-		item planning.CurrencyExposureItem
-	}
-	expMap := map[string]*expAcc{}
-	ensureExp := func(cur string) (*expAcc, error) {
+	expMap := map[string]*planning.CurrencyExposureItem{}
+	ensureExp := func(cur string) (*planning.CurrencyExposureItem, error) {
 		if e, ok := expMap[cur]; ok {
 			return e, nil
 		}
-		meta, err := getFXMeta(cur)
-		if err != nil {
-			return nil, err
-		}
-		e := &expAcc{
-			item: planning.CurrencyExposureItem{
-				Currency:     cur,
-				FXRateNum:    meta.rateNum,
-				FXRateDen:    meta.rateDen,
-				FXSnapshotID: meta.snapID,
-				FXStale:      meta.stale,
-				FXMissing:    meta.missing,
-			},
+		e := &planning.CurrencyExposureItem{Currency: cur}
+		if cur != "CNY" {
+			snap, err := a.LookupSnapshotForDate(ctx, cur, "CNY", asOfDate)
+			if err != nil {
+				return nil, err
+			}
+			if snap != nil {
+				num, den, sid := snap.RateNum, snap.RateDen, snap.SnapshotID
+				e.FXRateNum, e.FXRateDen, e.FXSnapshotID = &num, &den, &sid
+			} else {
+				rateRes, err := a.LookupDateRate(ctx, cur, "CNY", asOfDate)
+				if err != nil {
+					return nil, err
+				}
+				e.FXStale, e.FXMissing = rateRes.Stale, !rateRes.Found
+				if rateRes.Snapshot != nil {
+					sid := rateRes.Snapshot.SnapshotID
+					e.FXSnapshotID = &sid
+				}
+			}
 		}
 		expMap[cur] = e
 		return e, nil
 	}
 
 	warnings := append([]string{}, report.Warnings...)
+	appendWarning := func(w *string) {
+		if w != nil && !slices.Contains(warnings, *w) {
+			warnings = append(warnings, *w)
+		}
+	}
+
 	assets := make([]planning.AssetValuation, 0, len(assetRows))
 	var totalAssetsMinor, liquidMinor int64
 	var staleCount, unpricedFXCount int
-
 	for _, ast := range assetRows {
 		exp, err := ensureExp(ast.Currency)
 		if err != nil {
 			return planning.BalanceSheetScreen{}, err
 		}
-		exp.item.AssetCount++
+		exp.AssetCount++
 		if ast.MarketValueMinor != nil {
-			exp.item.OriginalAssetsMinor += *ast.MarketValueMinor
+			exp.OriginalAssetsMinor += *ast.MarketValueMinor
 		}
-
 		var cnyPtr, fxNum, fxDen *int64
 		if ast.Currency == "CNY" && ast.MarketValueMinor != nil {
-			v := *ast.MarketValueMinor
-			cnyPtr = &v
+			cnyPtr = cloneInt64Ptr(ast.MarketValueMinor)
 		} else if ci, ok := convByRef["asset:"+ast.AssetID]; ok && ci.Converted && ci.TargetMinor != nil {
-			v := *ci.TargetMinor
-			cnyPtr = &v
-			fxNum = exp.item.FXRateNum
-			fxDen = exp.item.FXRateDen
+			cnyPtr, fxNum, fxDen = cloneInt64Ptr(ci.TargetMinor), exp.FXRateNum, exp.FXRateDen
 		} else if ast.MarketValueMinor != nil {
 			z := int64(0)
 			cnyPtr = &z
 			unpricedFXCount++
-			if ci.Warning != nil && !slices.Contains(warnings, *ci.Warning) {
-				warnings = append(warnings, *ci.Warning)
-			}
+			appendWarning(convByRef["asset:"+ast.AssetID].Warning)
 		}
-
 		pa := toPlanningAsset(ast, asOf, cnyPtr, fxNum, fxDen)
 		if ast.Currency != "CNY" && (cnyPtr == nil || fxNum == nil) && ast.MarketValueMinor != nil {
 			pa.ValuationStatus = "unavailable"
@@ -2026,10 +1593,9 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 			staleCount++
 		}
 		assets = append(assets, pa)
-
 		if cnyPtr != nil && pa.ValuationStatus != "unavailable" {
 			totalAssetsMinor += *cnyPtr
-			exp.item.CnyAssetsMinor += *cnyPtr
+			exp.CnyAssetsMinor += *cnyPtr
 			if pa.AssetClass == "cash" && (pa.GoalID == nil || *pa.GoalID == "goal_emergency") {
 				liquidMinor += *cnyPtr
 			}
@@ -2039,51 +1605,39 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 	liabilities := make([]planning.Liability, 0, len(liabRows))
 	var totalLiabilitiesMinor, shortTermMinor int64
 	var unlinkedCount int
-
 	for _, lia := range liabRows {
 		exp, err := ensureExp(lia.Currency)
 		if err != nil {
 			return planning.BalanceSheetScreen{}, err
 		}
-		exp.item.LiabilityCount++
-
+		exp.LiabilityCount++
 		var cnyBal, cnyShort, fxNum, fxDen *int64
 		if lia.LinkStatus == "unlinked" {
 			unlinkedCount++
 		} else {
 			if orig := rawLiabilityBalance(lia); orig != nil {
-				exp.item.OriginalLiabMinor += *orig
+				exp.OriginalLiabMinor += *orig
 				if lia.Currency == "CNY" {
-					v := *orig
-					cnyBal = &v
+					cnyBal = cloneInt64Ptr(orig)
 				} else if ci, ok := convByRef["liab:"+lia.LiabilityID]; ok && ci.Converted && ci.TargetMinor != nil {
-					v := *ci.TargetMinor
-					cnyBal = &v
-					fxNum = exp.item.FXRateNum
-					fxDen = exp.item.FXRateDen
+					cnyBal, fxNum, fxDen = cloneInt64Ptr(ci.TargetMinor), exp.FXRateNum, exp.FXRateDen
 				} else {
 					unpricedFXCount++
-					if ci, ok := convByRef["liab:"+lia.LiabilityID]; ok && ci.Warning != nil && !slices.Contains(warnings, *ci.Warning) {
-						warnings = append(warnings, *ci.Warning)
-					}
+					appendWarning(convByRef["liab:"+lia.LiabilityID].Warning)
 				}
 			}
 			if lia.ShortTermMinor != nil {
 				if lia.Currency == "CNY" {
-					v := *lia.ShortTermMinor
-					cnyShort = &v
+					cnyShort = cloneInt64Ptr(lia.ShortTermMinor)
 				} else if ci, ok := convByRef["liab_short:"+lia.LiabilityID]; ok && ci.Converted && ci.TargetMinor != nil {
-					v := *ci.TargetMinor
-					cnyShort = &v
+					cnyShort = cloneInt64Ptr(ci.TargetMinor)
 				}
 			}
 		}
-
-		pl := toPlanningLiability(lia, cnyBal, cnyShort, fxNum, fxDen)
-		liabilities = append(liabilities, pl)
+		liabilities = append(liabilities, toPlanningLiability(lia, cnyBal, cnyShort, fxNum, fxDen))
 		if cnyBal != nil {
 			totalLiabilitiesMinor += *cnyBal
-			exp.item.CnyLiabilitiesMinor += *cnyBal
+			exp.CnyLiabilitiesMinor += *cnyBal
 		}
 		if cnyShort != nil {
 			shortTermMinor += *cnyShort
@@ -2091,25 +1645,21 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 	}
 
 	exposure := make([]planning.CurrencyExposureItem, 0, len(expMap))
-	for _, acc := range expMap {
-		acc.item.CnyNetMinor = acc.item.CnyAssetsMinor - acc.item.CnyLiabilitiesMinor
-		if totalAssetsMinor > 0 && !acc.item.FXMissing && !acc.item.FXStale {
-			ratio := float64(acc.item.CnyAssetsMinor) / float64(totalAssetsMinor)
-			acc.item.ShareRatio = &ratio
+	for _, item := range expMap {
+		item.CnyNetMinor = item.CnyAssetsMinor - item.CnyLiabilitiesMinor
+		if totalAssetsMinor > 0 && !item.FXMissing && !item.FXStale {
+			ratio := float64(item.CnyAssetsMinor) / float64(totalAssetsMinor)
+			item.ShareRatio = &ratio
 		}
-		exposure = append(exposure, acc.item)
+		exposure = append(exposure, *item)
 	}
 	sort.Slice(exposure, func(i, j int) bool {
-		if exposure[i].Currency == "CNY" {
-			return true
-		}
-		if exposure[j].Currency == "CNY" {
-			return false
+		if exposure[i].Currency == "CNY" || exposure[j].Currency == "CNY" {
+			return exposure[i].Currency == "CNY"
 		}
 		return exposure[i].Currency < exposure[j].Currency
 	})
 
-	// Build NetWorthSeries from asset_valuation_history + current liabilities.
 	series, err := a.buildRealNetWorthSeries(ctx, asOfDate, assets, assetRows, historyRows, totalLiabilitiesMinor, unlinkedCount)
 	if err != nil {
 		return planning.BalanceSheetScreen{}, err
@@ -2118,56 +1668,21 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 	var nwChange planning.NetWorthChange
 	var bridge *planning.WealthBridge
 	if len(series) >= 2 {
-		first := series[0]
-		last := series[len(series)-1]
+		first, last := series[0], series[len(series)-1]
 		delta := last.NwMinor - first.NwMinor
-		assetsDelta := last.AssetsMinor - first.AssetsMinor
-		liabDelta := last.LiabilitiesMinor - first.LiabilitiesMinor
 		cashDelta := last.CashMinor - first.CashMinor
-		marketDelta := assetsDelta - cashDelta
-		nwChange = planning.NetWorthChange{
-			DeltaMinor:   delta,
-			SavingsMinor: cashDelta,
-			MarketMinor:  marketDelta,
-		}
+		marketDelta := (last.AssetsMinor - first.AssetsMinor) - cashDelta
+		nwChange = planning.NetWorthChange{DeltaMinor: delta, SavingsMinor: cashDelta, MarketMinor: marketDelta}
 		bridge = &planning.WealthBridge{
-			StartDate:             first.D,
-			EndDate:               last.D,
-			OpeningMinor:          first.NwMinor,
-			SavingsMinor:          cashDelta,
-			MarketDeltaMinor:      marketDelta,
-			LiabilitiesDeltaMinor: liabDelta,
-			ClosingMinor:          last.NwMinor,
-			DeltaMinor:            delta,
-			BasisNote:             "基于真实估值历史快照与当前负债计算的净值变化归因",
+			StartDate: first.D, EndDate: last.D, OpeningMinor: first.NwMinor,
+			SavingsMinor: cashDelta, MarketDeltaMinor: marketDelta,
+			LiabilitiesDeltaMinor: last.LiabilitiesMinor - first.LiabilitiesMinor,
+			ClosingMinor:          last.NwMinor, DeltaMinor: delta,
+			BasisNote: "基于真实估值历史快照与当前负债计算的净值变化归因",
 		}
 	} else if len(series) == 1 {
 		p := series[0]
-		bridge = &planning.WealthBridge{
-			StartDate:    p.D,
-			EndDate:      p.D,
-			OpeningMinor: p.NwMinor,
-			ClosingMinor: p.NwMinor,
-			BasisNote:    "首期真实估值快照基准",
-		}
-	}
-
-	healthMetrics := buildRealHealthMetrics(
-		totalAssetsMinor,
-		totalLiabilitiesMinor,
-		liquidMinor,
-		shortTermMinor,
-		incomeMinor,
-		expenseMinor,
-		0,
-	)
-	health := []planning.HealthPoint{
-		{
-			Key:     "now",
-			Label:   "当前",
-			D:       asOfDate,
-			Metrics: healthMetrics,
-		},
+		bridge = &planning.WealthBridge{StartDate: p.D, EndDate: p.D, OpeningMinor: p.NwMinor, ClosingMinor: p.NwMinor, BasisNote: "首期真实估值快照基准"}
 	}
 
 	coverageState := model.StateComplete
@@ -2176,8 +1691,6 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 	} else if staleCount > 0 || unlinkedCount > 0 || unpricedFXCount > 0 {
 		coverageState = model.StatePartial
 	}
-
-	dataNote := buildRealBalanceDataNote(len(assets), len(liabilities), staleCount, unlinkedCount, unpricedFXCount, len(exposure))
 	refs := make([]string, 0, len(assets)+len(liabilities))
 	for _, ast := range assets {
 		refs = append(refs, ast.AssetID)
@@ -2188,27 +1701,40 @@ func (a *App) BuildBalanceSheetSnapshot(ctx context.Context) (planning.BalanceSh
 
 	return planning.BalanceSheetScreen{
 		Meta: model.Meta{
-			RequestID:      model.NewRequestID(),
-			AsOf:           asOfStr,
-			Timezone:       "Asia/Shanghai",
-			DataScope:      "plan.balance_sheet; dataset=real",
-			CoverageState:  coverageState,
-			FormulaID:      "plan.balance_sheet",
-			FormulaVersion: "v13.0",
-			SourceRefs:     refs,
-			Warnings:       warnings,
+			RequestID: model.NewRequestID(), AsOf: asOfStr, Timezone: "Asia/Shanghai",
+			DataScope: "plan.balance_sheet; dataset=real", CoverageState: coverageState,
+			FormulaID: "plan.balance_sheet", FormulaVersion: "v13.0", SourceRefs: refs, Warnings: warnings,
 		},
-		AssumptionSetID:  "asm_real_sqlite",
-		DataNote:         dataNote,
-		Thresholds:       standardPlanningThresholds(),
-		Assets:           assets,
-		Liabilities:      liabilities,
-		NetWorthSeries:   series,
-		NetWorthChange:   nwChange,
-		Health:           health,
+		AssumptionSetID: "asm_real_sqlite",
+		DataNote:        buildRealBalanceDataNote(len(assets), len(liabilities), staleCount, unlinkedCount, unpricedFXCount, len(exposure)),
+		Thresholds:      standardPlanningThresholds(),
+		Assets:          assets,
+		Liabilities:     liabilities,
+		NetWorthSeries:  series,
+		NetWorthChange:  nwChange,
+		Health: []planning.HealthPoint{{
+			Key: "now", Label: "当前", D: asOfDate,
+			Metrics: buildRealHealthMetrics(totalAssetsMinor, totalLiabilitiesMinor, liquidMinor, shortTermMinor, incomeMinor, expenseMinor, 0),
+		}},
 		CurrencyExposure: exposure,
 		WealthBridge:     bridge,
 	}, nil
+}
+
+func accumulateAssetClassMinor(class string, val int64, p *planning.NetWorthPoint) {
+	p.AssetsMinor += val
+	switch class {
+	case "cash":
+		p.CashMinor += val
+	case "fixed_income":
+		p.FixedMinor += val
+	case "equity", "mixed":
+		p.EquityMinor += val
+	case "locked":
+		p.LockedMinor += val
+	case "self_use":
+		p.SelfUseMinor += val
+	}
 }
 
 func (a *App) buildRealNetWorthSeries(
@@ -2223,17 +1749,10 @@ func (a *App) buildRealNetWorthSeries(
 	if len(currentAssets) == 0 && len(historyRows) == 0 {
 		return []planning.NetWorthPoint{}, nil
 	}
-
 	classByAsset := make(map[string]string, len(assetRows))
 	for _, r := range assetRows {
 		classByAsset[r.AssetID] = r.AssetClass
 	}
-	currentByID := make(map[string]planning.AssetValuation, len(currentAssets))
-	for _, ca := range currentAssets {
-		currentByID[ca.AssetID] = ca
-	}
-
-	// Group history check-ins by date (YYYY-MM-DD).
 	byDate := map[string][]store.ValuationHistoryRow{}
 	dates := []string{}
 	for _, h := range historyRows {
@@ -2247,25 +1766,18 @@ func (a *App) buildRealNetWorthSeries(
 		byDate[d] = append(byDate[d], h)
 	}
 	sort.Strings(dates)
-
-	// If active assets exist without history rows, ensure today's snapshot point appears.
 	if len(dates) == 0 && len(currentAssets) > 0 {
 		dates = append(dates, asOfDate)
 	}
 
 	series := make([]planning.NetWorthPoint, 0, len(dates))
 	latestByAsset := map[string]store.ValuationHistoryRow{}
-
 	for _, d := range dates {
-		checkins := make([]string, 0)
-		flags := make([]string, 0)
+		pt := planning.NetWorthPoint{D: d, LiabilitiesMinor: currentLiabMinor, Flags: []string{}, CheckinIDs: []string{}}
 		for _, h := range byDate[d] {
 			latestByAsset[h.AssetID] = h
-			checkins = append(checkins, h.ValuationID)
+			pt.CheckinIDs = append(pt.CheckinIDs, h.ValuationID)
 		}
-
-		var totalAssets, cashMinor, fixedMinor, equityMinor, lockedMinor, selfUseMinor int64
-		// On dates with history, accumulate all assets valued on or before date d.
 		if len(byDate[d]) > 0 {
 			for assetID, h := range latestByAsset {
 				var cnyVal int64
@@ -2279,95 +1791,39 @@ func (a *App) buildRealNetWorthSeries(
 					if err != nil {
 						return nil, err
 					}
-					if snap != nil {
-						converted, convErr := model.ConvertMinor(h.MarketValueMinor, h.Currency, "CNY", snap.RateNum, snap.RateDen)
-						if convErr == nil {
-							cnyVal = converted
-						}
-					} else {
+					if snap == nil {
 						flag := "fx_missing:" + h.Currency + "/CNY"
-						if !slices.Contains(flags, flag) {
-							flags = append(flags, flag)
+						if !slices.Contains(pt.Flags, flag) {
+							pt.Flags = append(pt.Flags, flag)
 						}
 						continue
 					}
+					if converted, convErr := model.ConvertMinor(h.MarketValueMinor, h.Currency, "CNY", snap.RateNum, snap.RateDen); convErr == nil {
+						cnyVal = converted
+					}
 				}
-				totalAssets += cnyVal
-				switch classByAsset[assetID] {
-				case "cash":
-					cashMinor += cnyVal
-				case "fixed_income":
-					fixedMinor += cnyVal
-				case "equity", "mixed":
-					equityMinor += cnyVal
-				case "locked":
-					lockedMinor += cnyVal
-				case "self_use":
-					selfUseMinor += cnyVal
+				accumulateAssetClassMinor(classByAsset[assetID], cnyVal, &pt)
+			}
+			if d == dates[len(dates)-1] {
+				for _, ca := range currentAssets {
+					if _, seen := latestByAsset[ca.AssetID]; !seen && ca.ValuationStatus != "unavailable" {
+						accumulateAssetClassMinor(ca.AssetClass, ca.MarketValueMinor, &pt)
+					}
 				}
 			}
 		} else {
-			// Fallback single current snapshot when assets exist without valuation history rows.
 			for _, ca := range currentAssets {
-				if ca.ValuationStatus == "unavailable" {
-					continue
-				}
-				totalAssets += ca.MarketValueMinor
-				switch ca.AssetClass {
-				case "cash":
-					cashMinor += ca.MarketValueMinor
-				case "fixed_income":
-					fixedMinor += ca.MarketValueMinor
-				case "equity", "mixed":
-					equityMinor += ca.MarketValueMinor
-				case "locked":
-					lockedMinor += ca.MarketValueMinor
-				case "self_use":
-					selfUseMinor += ca.MarketValueMinor
+				if ca.ValuationStatus != "unavailable" {
+					accumulateAssetClassMinor(ca.AssetClass, ca.MarketValueMinor, &pt)
 				}
 			}
 		}
-
-		// If this is the final date and any active asset has no history yet, include it.
-		if d == dates[len(dates)-1] && len(byDate[d]) > 0 {
-			for _, ca := range currentAssets {
-				if _, seen := latestByAsset[ca.AssetID]; seen || ca.ValuationStatus == "unavailable" {
-					continue
-				}
-				totalAssets += ca.MarketValueMinor
-				switch ca.AssetClass {
-				case "cash":
-					cashMinor += ca.MarketValueMinor
-				case "fixed_income":
-					fixedMinor += ca.MarketValueMinor
-				case "equity", "mixed":
-					equityMinor += ca.MarketValueMinor
-				case "locked":
-					lockedMinor += ca.MarketValueMinor
-				case "self_use":
-					selfUseMinor += ca.MarketValueMinor
-				}
-			}
-		}
-
 		if unlinkedCount > 0 {
-			flags = append(flags, "存在未接入负债（不知道 ≠ 0）")
+			pt.Flags = append(pt.Flags, "存在未接入负债（不知道 ≠ 0）")
 		}
-		series = append(series, planning.NetWorthPoint{
-			D:                d,
-			NwMinor:          totalAssets - currentLiabMinor,
-			AssetsMinor:      totalAssets,
-			LiabilitiesMinor: currentLiabMinor,
-			CashMinor:        cashMinor,
-			FixedMinor:       fixedMinor,
-			EquityMinor:      equityMinor,
-			LockedMinor:      lockedMinor,
-			SelfUseMinor:     selfUseMinor,
-			Flags:            flags,
-			CheckinIDs:       checkins,
-		})
+		pt.NwMinor = pt.AssetsMinor - currentLiabMinor
+		series = append(series, pt)
 	}
-	_ = currentByID
 	return series, nil
 }
 
@@ -2375,9 +1831,7 @@ func buildRealBalanceDataNote(assetCount, liabCount, staleCount, unlinkedCount, 
 	if assetCount == 0 && liabCount == 0 {
 		return "真实数据（SQLite）：暂无资产与负债记录，添加后将自动追踪净值与健康指标"
 	}
-	parts := []string{
-		fmt.Sprintf("真实数据（SQLite）：%d 项资产 · %d 项负债", assetCount, liabCount),
-	}
+	parts := []string{fmt.Sprintf("真实数据（SQLite）：%d 项资产 · %d 项负债", assetCount, liabCount)}
 	if currencyCount > 1 {
 		parts = append(parts, fmt.Sprintf("含 %d 种币种按确认汇率折算 CNY", currencyCount))
 	}

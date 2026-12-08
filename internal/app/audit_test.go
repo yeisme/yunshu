@@ -413,7 +413,7 @@ func TestIsAppAuditActionCoversAllCanonicalPrefixes(t *testing.T) {
 	}
 }
 
-func TestAuditChainDetectsTamperingOnBalanceVaultFXAndReimbursement(t *testing.T) {
+func TestAuditChainDetectsTamperingOnBalanceVaultAndFX(t *testing.T) {
 	ctx := context.Background()
 	dbPath := filepath.Join(t.TempDir(), "audit-tamper.db")
 	st, err := store.OpenStore(dbPath)
@@ -469,16 +469,6 @@ func TestAuditChainDetectsTamperingOnBalanceVaultFXAndReimbursement(t *testing.T
 		t.Fatalf("RecordFXSnapshot: %v", err)
 	}
 
-	// 5. reimbursement.claim_create
-	if _, err := a.CreateReimbursementClaim(ctx, ReimbursementClaimCreateRequest{
-		IdempotencyKey: "aud-reimb-1",
-		Title:          "出差报销",
-		Currency:       "CNY",
-		EvidenceRefs:   []string{"ev_doc_1"},
-	}); err != nil {
-		t.Fatalf("CreateReimbursementClaim: %v", err)
-	}
-
 	// Intact chain passes both App.VerifyAuditChain and store.VerifyArchiveBundle.
 	rep, err := a.VerifyAuditChain(ctx)
 	if err != nil || !rep.Valid {
@@ -499,7 +489,6 @@ func TestAuditChainDetectsTamperingOnBalanceVaultFXAndReimbursement(t *testing.T
 		"attachment.attach",
 		"entity_memo.upsert",
 		"fx.snapshot_record",
-		"reimbursement.claim_create",
 	}
 	tamperCases := []struct {
 		name string

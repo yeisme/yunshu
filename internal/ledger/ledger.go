@@ -51,23 +51,16 @@ func (d *Dataset) effectiveCNYMinor(e *model.LedgerEntry) (int64, bool) {
 	return 0, false
 }
 
-// The canonical filter uses Beijing business_date and occurred_at_epoch_ms.
-// The nanosecond checks preserve exact boundaries within the same millisecond.
+// finish sorts times by instant, so exact bounds also select the correct
+// Beijing business-date window for entries recorded with other offsets.
 func (d *Dataset) visitConfirmed(from, to time.Time, visit func(*model.LedgerEntry) bool) {
-	first := from.In(model.Shanghai).Format(time.DateOnly)
-	last := to.Add(-time.Nanosecond).In(model.Shanghai).Format(time.DateOnly)
-	fromMS, toMS, asOfMS := from.UnixMilli(), to.UnixMilli(), d.asOf.UnixMilli()
-	for i := range d.entries {
-		e, t := &d.entries[i], d.times[i]
-		if e.Status != "confirmed" || (e.Direction != "expense" && e.Direction != "refund") {
-			continue
+	first := sort.Search(len(d.times), func(i int) bool { return !d.times[i].Before(from) })
+	for i := first; i < len(d.times); i++ {
+		if !d.times[i].Before(to) || d.times[i].After(d.asOf) {
+			break
 		}
-		epochMS := e.OccurredAtEpochMS
-		if e.BusinessDate < first || e.BusinessDate > last || epochMS < fromMS || epochMS > toMS || epochMS > asOfMS ||
-			(epochMS == fromMS && t.Before(from)) || (epochMS == toMS && !t.Before(to)) || (epochMS == asOfMS && t.After(d.asOf)) {
-			continue
-		}
-		if !visit(e) {
+		e := &d.entries[i]
+		if e.Status == "confirmed" && (e.Direction == "expense" || e.Direction == "refund") && !visit(e) {
 			return
 		}
 	}
@@ -232,7 +225,7 @@ func (d *Dataset) WeeklyExpense() []model.WeekPoint {
 		switch {
 		case w.After(d.asOf):
 			p.State = "future"
-		case !d.coveredRange(w, minTime(end, d.asOf)):
+		case !d.coveredRange(w, minTime(end, d.asOf.Add(time.Nanosecond))):
 			p.State = "unavailable"
 		default:
 			total, n, _ := d.Sum(w, minTime(end, d.asOf.Add(time.Nanosecond)), nil)
@@ -279,20 +272,49 @@ func (d *Dataset) MonthlyTrend() []model.MonthPoint {
 // same span last month only when that span is comparable.
 func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 	start := monthStart(d.asOf)
-	cmp := d.Compare()
-	prevStart, prevEnd := d.previousWindow()
-	total, _, _ := d.Sum(start, d.asOf.Add(time.Nanosecond), nil)
+	type subtotal struct {
+		amountMinor int64
+		count       int
+	}
+	group := func(from, to time.Time) (map[string]subtotal, int64, int) {
+		byID := make(map[string]subtotal)
+		var total int64
+		count := 0
+		d.visitConfirmed(from, to, func(e *model.LedgerEntry) bool {
+			amount, ok := d.effectiveCNYMinor(e)
+			if !ok {
+				return true
+			}
+			id := "uncategorized"
+			if e.CategoryID != nil {
+				id = *e.CategoryID
+			}
+			amount = signedMinor(e, amount)
+			v := byID[id]
+			v.amountMinor += amount
+			v.count++
+			byID[id] = v
+			total += amount
+			count++
+			return true
+		})
+		return byID, total, count
+	}
+	current, total, _ := group(start, d.asOf.Add(time.Nanosecond))
+	previous, _, previousCount := group(d.previousWindow())
 	rows := []model.CategoryShare{}
-	add := func(id, name string, match func(*model.LedgerEntry) bool) {
-		amt, n, _ := d.Sum(start, d.asOf.Add(time.Nanosecond), match)
-		row := model.CategoryShare{CategoryID: id, Name: name, AmountMinor: amt, Direction: "unknown", EntryCount: n}
-		if total != 0 {
-			s := float64(amt) / float64(total)
-			row.Share = &s
+	add := func(id, name string) {
+		v := current[id]
+		if v.count == 0 && id != "uncategorized" {
+			return
 		}
-		if cmp.State == "comparable" || cmp.State == "zero_base" {
-			prev, _, _ := d.Sum(prevStart, prevEnd, match)
-			delta := amt - prev
+		row := model.CategoryShare{CategoryID: id, Name: name, AmountMinor: v.amountMinor, Direction: "unknown", EntryCount: v.count}
+		if total != 0 {
+			share := float64(v.amountMinor) / float64(total)
+			row.Share = &share
+		}
+		if len(d.sources) > 0 && previousCount > 0 {
+			delta := v.amountMinor - previous[id].amountMinor
 			row.DeltaMinor = &delta
 			switch {
 			case delta > 0:
@@ -303,14 +325,11 @@ func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 				row.Direction = "flat"
 			}
 		}
-		if n > 0 || id == "uncategorized" {
-			rows = append(rows, row)
-		}
+		rows = append(rows, row)
 	}
-	add("uncategorized", "未归类", func(e *model.LedgerEntry) bool { return e.CategoryID == nil })
+	add("uncategorized", "未归类")
 	for _, c := range d.categories {
-		id := c.CategoryID
-		add(id, c.Name, func(e *model.LedgerEntry) bool { return e.CategoryID != nil && *e.CategoryID == id })
+		add(c.CategoryID, c.Name)
 	}
 	orders := make(map[string]int, len(d.categories)+1)
 	orders["uncategorized"] = len(d.categories) + 1
@@ -329,19 +348,101 @@ func (d *Dataset) CategoryBreakdown() []model.CategoryShare {
 	return rows
 }
 
+type pendingSummaryResult struct {
+	amountMinor *int64
+	groups      []model.PendingGroup
+	warnings    []string
+}
+
+func summarizePendingEntries(entries []model.LedgerEntry) pendingSummaryResult {
+	if len(entries) == 0 {
+		zero := int64(0)
+		return pendingSummaryResult{amountMinor: &zero}
+	}
+	type groupKey struct{ direction, currency string }
+	grouped := make(map[groupKey]*model.PendingGroup)
+	directions := make(map[string]struct{})
+	currencies := make(map[string]struct{})
+	var total int64
+	for i := range entries {
+		e := &entries[i]
+		total += e.AmountMinor
+		directions[e.Direction] = struct{}{}
+		currencies[e.Currency] = struct{}{}
+		k := groupKey{direction: e.Direction, currency: e.Currency}
+		g := grouped[k]
+		if g == nil {
+			g = &model.PendingGroup{Direction: e.Direction, Currency: e.Currency}
+			grouped[k] = g
+		}
+		g.Count++
+		g.AmountMinor += e.AmountMinor
+	}
+	groups := make([]model.PendingGroup, 0, len(grouped))
+	for _, g := range grouped {
+		groups = append(groups, *g)
+	}
+	sort.Slice(groups, func(i, j int) bool {
+		if groups[i].Direction != groups[j].Direction {
+			return groups[i].Direction < groups[j].Direction
+		}
+		return groups[i].Currency < groups[j].Currency
+	})
+	var warnings []string
+	if len(directions) > 1 {
+		warnings = append(warnings, "pending_mixed_directions")
+	}
+	if len(currencies) > 1 {
+		warnings = append(warnings, "pending_mixed_currencies")
+	}
+	var amountMinor *int64
+	if len(warnings) == 0 {
+		amountMinor = &total
+	}
+	return pendingSummaryResult{
+		amountMinor: amountMinor,
+		groups:      groups,
+		warnings:    warnings,
+	}
+}
+
+func appendUniqueWarnings(dst []string, extra ...string) []string {
+	for _, w := range extra {
+		if w == "" {
+			continue
+		}
+		seen := false
+		for _, existing := range dst {
+			if existing == w {
+				seen = true
+				break
+			}
+		}
+		if !seen {
+			dst = append(dst, w)
+		}
+	}
+	return dst
+}
+
 // model.PendingQueue is aggregation §8: pending entries are listed separately and never counted.
 func (d *Dataset) PendingQueue() model.PendingQueue {
 	q := model.PendingQueue{Items: []model.PendingItem{}}
+	var pending []model.LedgerEntry
 	for i := range d.entries {
 		e := &d.entries[i]
 		if e.Status != "pending" {
 			continue
 		}
-		q.Count++
-		q.AmountMinor += e.AmountMinor
+		pending = append(pending, *e)
 		q.Items = append(q.Items, model.PendingItem{EntryID: e.EntryID, BusinessDate: e.BusinessDate, MerchantName: e.MerchantName, AmountMinor: e.AmountMinor, Currency: e.Currency, Direction: e.Direction, PendingReason: deref(e.PendingReason)})
 	}
+	q.Count = len(q.Items)
 	q.Cleared = q.Count == 0
+	summary := summarizePendingEntries(pending)
+	q.AmountMinor = summary.amountMinor
+	q.Groups = summary.groups
+	q.Warnings = summary.warnings
 	return q
 }
 
@@ -349,10 +450,8 @@ func (d *Dataset) categoryName(id *string) string {
 	if id == nil {
 		return "未归类"
 	}
-	for _, c := range d.categories {
-		if c.CategoryID == *id {
-			return c.Name
-		}
+	if name, ok := d.categoryNames[*id]; ok {
+		return name
 	}
 	return "未归类"
 }

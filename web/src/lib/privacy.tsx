@@ -1,5 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from "react";
 import { EVENT_TOGGLE_PRIVACY } from "@/lib/shortcuts";
+import {
+  detectKeymapPlatform,
+  matchesKeyBinding,
+  readKeymapConfig,
+  resolveEffectiveBindings,
+} from "@/lib/keymap";
 
 const STORAGE_KEY = "yunshu:privacy-mask";
 export const PRIVACY_MASK_TEXT = "••••";
@@ -50,8 +56,10 @@ export function PrivacyProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
+    const platform = detectKeymapPlatform();
     const onKeyDown = (e: KeyboardEvent) => {
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && e.key.toLowerCase() === "p") {
+      const binding = resolveEffectiveBindings(readKeymapConfig(), platform)["toggle-privacy"];
+      if (matchesKeyBinding(e, binding, platform)) {
         e.preventDefault();
         toggle();
       }

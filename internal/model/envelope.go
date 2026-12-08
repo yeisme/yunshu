@@ -76,10 +76,12 @@ type TodayPayload struct {
 
 // PendingPayload keeps a real zero distinct from an unknown amount in an empty ledger.
 type PendingPayload struct {
-	Count       int           `json:"count"`
-	AmountMinor *int64        `json:"amount_minor"`
-	Cleared     bool          `json:"cleared"`
-	Items       []PendingItem `json:"items"`
+	Count       int            `json:"count"`
+	AmountMinor *int64         `json:"amount_minor"`
+	Cleared     bool           `json:"cleared"`
+	Items       []PendingItem  `json:"items"`
+	Groups      []PendingGroup `json:"groups,omitempty"`
+	Warnings    []string       `json:"warnings,omitempty"`
 }
 
 // LedgerTodayPayload is the shared native and webview Today wire payload.
@@ -98,10 +100,12 @@ type LedgerTodayPayload struct {
 
 // ReviewPayload carries the full ledger row shape used by the v21 fixture.
 type ReviewPayload struct {
-	Count       int        `json:"count"`
-	AmountMinor *int64     `json:"amount_minor"`
-	Cleared     bool       `json:"cleared"`
-	Items       []EntryRow `json:"items"`
+	Count       int            `json:"count"`
+	AmountMinor *int64         `json:"amount_minor"`
+	Cleared     bool           `json:"cleared"`
+	Items       []EntryRow     `json:"items"`
+	Groups      []PendingGroup `json:"groups,omitempty"`
+	Warnings    []string       `json:"warnings,omitempty"`
 }
 
 type LedgerEntriesPayload struct {
@@ -114,7 +118,16 @@ func TodayPayloadFromLegacy(data TodayData) TodayPayload {
 	return TodayPayload{PeriodLabel: data.PeriodLabel, Mtd: MtdPayload{
 		PeriodLabel: m.PeriodLabel, MonthStart: m.MonthStart, PeriodEnd: m.PeriodEnd,
 		TotalMinor: m.TotalMinor, Currency: m.Currency, EntryCount: m.EntryCount},
-		Comparison: data.Comparison, Pending: PendingPayload{Count: data.Pending.Count, AmountMinor: &data.Pending.AmountMinor, Cleared: data.Pending.Cleared, Items: data.Pending.Items}, ConfirmedCount: data.ConfirmedCount,
-		Daily: data.Daily, Weekly: data.Weekly, MonthlyTrend: data.MonthlyTrend,
+		Comparison: data.Comparison,
+		Pending: PendingPayload{
+			Count:       data.Pending.Count,
+			AmountMinor: data.Pending.AmountMinor,
+			Cleared:     data.Pending.Cleared,
+			Items:       data.Pending.Items,
+			Groups:      data.Pending.Groups,
+			Warnings:    data.Pending.Warnings,
+		},
+		ConfirmedCount: data.ConfirmedCount,
+		Daily:          data.Daily, Weekly: data.Weekly, MonthlyTrend: data.MonthlyTrend,
 		Categories: data.Categories, RecentEntries: data.RecentEntries, SourceCoverage: data.SourceCoverage, Budget: data.Budget}
 }

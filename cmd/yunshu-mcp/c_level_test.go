@@ -73,6 +73,21 @@ func TestConfirmRequiresConfirmationTokenWithDestination(t *testing.T) {
 			args:       map[string]any{"triage_draft_id": "trgd_001", "expected_revision": 1},
 			wantPrefix: "ui://anomalies/triage/trgd_001",
 		},
+		{
+			tool:       toolFXConfirmSnapshot,
+			args:       map[string]any{"fx_draft_id": "fxd_001", "expected_revision": 1},
+			wantPrefix: "ui://fx/drafts/fxd_001",
+		},
+		{
+			tool:       toolAmortizationConfirmApply,
+			args:       map[string]any{"draft_id": "amdrf_001", "expected_revision": 1},
+			wantPrefix: "ui://amortization/draft/amdrf_001",
+		},
+		{
+			tool:       toolInvestmentsConfirmReconcile,
+			args:       map[string]any{"draft_id": "invrec_001", "expected_revision": 1},
+			wantPrefix: "ui://investments/reconcile/invrec_001",
+		},
 	}
 
 	for _, tc := range cases {
@@ -1125,3 +1140,415 @@ func TestSubprocessStdioConfirmFlowEndToEnd(t *testing.T) {
 }
 
 func int64p(v int64) *int64 { return &v }
+
+func TestMCPV13NewCLevelToolsAndRemoteDenial(t *testing.T) {
+	srv, a, st, _ := openV06TestServer(t, DefaultLocalPolicy())
+	ctx := context.Background()
+
+	// Seed expense, income, reimbursement claim, and investment account + asset.
+	expRec, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "mcp-v13-exp", OccurredAt: "2026-11-10T10:00:00+08:00",
+		AmountMinor: 9000, Currency: "CNY", Direction: "expense", MerchantName: strp("机票"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	expConf, err := a.ConfirmEntries(ctx, []string{expRec.EntryID}, app.WriteRequest{
+		IdempotencyKey: "mcp-v13-exp-c", ExpectedRevisions: map[string]int{expRec.EntryID: expRec.Revision},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	incRec, err := a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "mcp-v13-inc", OccurredAt: "2026-11-20T10:00:00+08:00",
+		AmountMinor: 9000, Currency: "CNY", Direction: "income", MerchantName: strp("报销打款"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.ConfirmEntries(ctx, []string{incRec.EntryID}, app.WriteRequest{
+		IdempotencyKey: "mcp-v13-inc-c", ExpectedRevisions: map[string]int{incRec.EntryID: incRec.Revision},
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := st.WithTx(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_sources VALUES('src_brk_c','券商','manual','2026-11-25T08:00:00+08:00','2026-11-01','2026-11-25','active')`); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_accounts(account_id,name,account_type,institution,currency,status,source_id) VALUES('acct_inv_c','证券账户','investment','招商','CNY','active','src_brk_c')`); err != nil {
+			return err
+		}
+		_, err := tx.ExecContext(ctx, `INSERT INTO assets(asset_id,asset_type,account_id,asset_class,quantity_decimal,market_value_minor,currency,valuation_status,valuation_at,valuation_source_id) VALUES
+			('ast_510300_c','security','acct_inv_c','equity','500',200000,'CNY','observed','2026-11-25T09:00:00+08:00','src_brk_c')`)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. D->C FX Snapshot.
+	fxDraftResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-fx-d", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolFXDraftSnapshot,
+			"arguments": map[string]any{
+				"base_currency": "JPY", "quote_currency": "CNY",
+				"rate_num": 48, "rate_den": 1000, "rate_ref": "boj-1125",
+				"rate_timestamp": "2026-11-25T09:00:00+08:00", "stale_after_seconds": 86400,
+				"idempotency_key": "v13-fx-d",
+			},
+		},
+	})
+	_, fxDraftEnv := decodeToolCallEnvelope[fxDraftSnapshotData](t, fxDraftResp)
+	fxDraftID := fxDraftEnv.Data.FXDraftID
+
+	// 3. D->C Amortization Apply.
+	amPrevResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-am-p", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolAmortizationPreview,
+			"arguments": map[string]any{
+				"source_entry_id": expRec.EntryID, "method": "straight_line",
+				"start_date": "2026-01-01", "end_date": "2026-03-31", "currency": "CNY",
+			},
+		},
+	})
+	_, amPrevEnv := decodeToolCallEnvelope[amortizationPreviewData](t, amPrevResp)
+	amDraftResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-am-d", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolAmortizationDraftApply,
+			"arguments": map[string]any{
+				"preview_hash":    amPrevEnv.Data.PreviewHash,
+				"source_entry_id": expRec.EntryID,
+				"schedule":        amPrevEnv.Data.Schedule,
+				"idempotency_key": "v13-am-d",
+			},
+		},
+	})
+	_, amDraftEnv := decodeToolCallEnvelope[amortizationDraftApplyData](t, amDraftResp)
+	amDraftID := amDraftEnv.Data.DraftID
+
+	// 4. D->C Investment Reconcile.
+	invDraftResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-inv-d", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolInvestmentsReconcileDraft,
+			"arguments": map[string]any{
+				"account_id": "acct_inv_c", "statement_ref": "stmt-c.pdf", "idempotency_key": "v13-inv-d",
+				"observed_positions": []map[string]any{
+					{"asset_id": "ast_510300_c", "symbol": "510300_C", "quantity_decimal": "550", "market_value_minor": 220000, "currency": "CNY"},
+				},
+			},
+		},
+	})
+	_, invDraftEnv := decodeToolCallEnvelope[investmentsReconcileDraftData](t, invDraftResp)
+	invDraftID := invDraftEnv.Data.DraftID
+
+	// Issue single-use tokens for all 3 C-level actions.
+	fxTok, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
+		Action: app.ActionConfirmFXSnapshot, TargetID: fxDraftID, ExpectedRevision: 1,
+		ActorType: "user", ActorID: "owner", Entrypoint: "cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	amTok, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
+		Action: app.ActionConfirmAmortizationApply, TargetID: amDraftID, ExpectedRevision: expConf[0].Revision,
+		ActorType: "user", ActorID: "owner", Entrypoint: "cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	invTok, err := a.IssueConfirmationToken(ctx, app.ConfirmationTokenRequest{
+		Action: app.ActionConfirmInvestmentReconcile, TargetID: invDraftID, ExpectedRevision: 1,
+		ActorType: "user", ActorID: "owner", Entrypoint: "cli",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Wrong action token rejected.
+	wrongAction := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-wrong-action", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolInvestmentsConfirmReconcile,
+			"arguments": map[string]any{
+				"draft_id":           invDraftID,
+				"confirmation_token": fxTok.Token,
+				"expected_revision":  1,
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, wrongAction); env.Error.Code != app.CodeAuthInvalidToken {
+		t.Fatalf("wrong action token must fail with YUNSHU_AUTH_INVALID_TOKEN, got %+v", env.Error)
+	}
+
+	// Revision conflict rejected.
+	wrongRev := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-wrong-rev", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolAmortizationConfirmApply,
+			"arguments": map[string]any{
+				"draft_id":           amDraftID,
+				"confirmation_token": amTok.Token,
+				"expected_revision":  99,
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, wrongRev); env.Error.Code != app.CodeRevisionConflict {
+		t.Fatalf("wrong expected_revision must fail with YUNSHU_REVISION_CONFLICT, got %+v", env.Error)
+	}
+
+	// Confirm all 3 happy paths + verify token replay rejection.
+	fxConfirmResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-fx-c", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolFXConfirmSnapshot,
+			"arguments": map[string]any{
+				"fx_draft_id":        fxDraftID,
+				"confirmation_token": fxTok.Token,
+				"expected_revision":  1,
+			},
+		},
+	})
+	_, fxConfirmEnv := decodeToolCallEnvelope[fxConfirmSnapshotData](t, fxConfirmResp)
+	if fxConfirmEnv.Data.SnapshotID == "" || !fxConfirmEnv.Data.Snapshot.RateRef.Untrusted {
+		t.Fatalf("fx.confirm_snapshot unexpected: %+v", fxConfirmEnv.Data)
+	}
+	fxReplay := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-fx-replay", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolFXConfirmSnapshot,
+			"arguments": map[string]any{
+				"fx_draft_id":        fxDraftID,
+				"confirmation_token": fxTok.Token,
+				"expected_revision":  1,
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, fxReplay); env.Error.Code != app.CodeAuthInvalidToken {
+		t.Fatalf("fx token replay must fail with YUNSHU_AUTH_INVALID_TOKEN, got %+v", env.Error)
+	}
+
+	amConfirmResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-am-c", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolAmortizationConfirmApply,
+			"arguments": map[string]any{
+				"draft_id":           amDraftID,
+				"confirmation_token": amTok.Token,
+				"expected_revision":  expConf[0].Revision,
+			},
+		},
+	})
+	_, amConfirmEnv := decodeToolCallEnvelope[amortizationConfirmApplyData](t, amConfirmResp)
+	if len(amConfirmEnv.Data.AppliedSlices) != 3 || amConfirmEnv.Data.AppliedSlices[0].Status != "applied" {
+		t.Fatalf("amortization.confirm_apply unexpected: %+v", amConfirmEnv.Data)
+	}
+	amReplay := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-am-replay", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolAmortizationConfirmApply,
+			"arguments": map[string]any{
+				"draft_id":           amDraftID,
+				"confirmation_token": amTok.Token,
+				"expected_revision":  expConf[0].Revision,
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, amReplay); env.Error.Code != app.CodeAuthInvalidToken {
+		t.Fatalf("amortization token replay must fail with YUNSHU_AUTH_INVALID_TOKEN, got %+v", env.Error)
+	}
+
+	invConfirmResp := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-inv-c", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolInvestmentsConfirmReconcile,
+			"arguments": map[string]any{
+				"draft_id":           invDraftID,
+				"confirmation_token": invTok.Token,
+				"expected_revision":  1,
+			},
+		},
+	})
+	_, invConfirmEnv := decodeToolCallEnvelope[investmentsConfirmReconcileData](t, invConfirmResp)
+	if invConfirmEnv.Data.TradeExecutionAllowed || len(invConfirmEnv.Data.ValuationIDs) != 1 || !invConfirmEnv.Data.StatementRef.Untrusted {
+		t.Fatalf("investments.confirm_reconcile unexpected: %+v", invConfirmEnv.Data)
+	}
+	invReplay := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "v13-inv-replay", "method": "tools/call",
+		"params": map[string]any{
+			"name": toolInvestmentsConfirmReconcile,
+			"arguments": map[string]any{
+				"draft_id":           invDraftID,
+				"confirmation_token": invTok.Token,
+				"expected_revision":  1,
+			},
+		},
+	})
+	if env := decodeErrorEnvelope(t, invReplay); env.Error.Code != app.CodeAuthInvalidToken {
+		t.Fatalf("investment reconcile token replay must fail with YUNSHU_AUTH_INVALID_TOKEN, got %+v", env.Error)
+	}
+
+	// Remote transport MUST deny all 4 new C-level tools.
+	remoteSrv, _, _, _ := openV06TestServer(t, Policy{
+		Role:          "owner",
+		AllowedLevels: map[string]bool{"R": true, "D": true, "C": true},
+		TransportMode: "remote",
+		ActorID:       "remote-owner",
+	})
+	for _, cTool := range []string{
+		toolFXConfirmSnapshot,
+		toolAmortizationConfirmApply,
+		toolInvestmentsConfirmReconcile,
+	} {
+		resp := sendRPC(t, remoteSrv, map[string]any{
+			"jsonrpc": "2.0", "id": "rm-" + cTool, "method": "tools/call",
+			"params": map[string]any{"name": cTool, "arguments": map[string]any{}},
+		})
+		if env := decodeErrorEnvelope(t, resp); env.Error.Code != app.CodePermissionDenied {
+			t.Fatalf("remote transport must deny %s, got %+v", cTool, env.Error)
+		}
+	}
+}
+
+func TestMCPResourcesAndPrompts(t *testing.T) {
+	srv, a, _, _ := openV06TestServer(t, DefaultLocalPolicy())
+	ctx := context.Background()
+
+	// Seed a pending entry with note, an overall budget, and a category.
+	cat, err := a.CreateCategory(ctx, app.CategoryWriteRequest{
+		IdempotencyKey: "res-cat", Name: "自定义资源分类", Kind: "expense",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := a.UpsertBudget(ctx, app.BudgetUpsertRequest{
+		Scope: "category", CategoryID: cat.CategoryID, Month: testFixedClock.Format("2006-01"), LimitMinor: 100000, WarnPct: 80,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = a.RecordEntry(ctx, app.WriteRequest{
+		IdempotencyKey: "res-entry-1",
+		OccurredAt:     "2026-11-25T09:00:00+08:00",
+		AmountMinor:    3500,
+		Currency:       "CNY",
+		Direction:      "expense",
+		MerchantName:   strp("瑞幸"),
+		Note:           strp("敏感咖啡备注"),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. resources/list returns 3 resources.
+	rlResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": "rl", "method": "resources/list"})
+	if rlResp.Error != nil {
+		t.Fatalf("resources/list error: %+v", rlResp.Error)
+	}
+	rawRL, _ := json.Marshal(rlResp.Result)
+	var rlr resourcesListResult
+	if err := json.Unmarshal(rawRL, &rlr); err != nil || len(rlr.Resources) != 3 {
+		t.Fatalf("expected 3 resources, got %+v (err=%v)", rlr, err)
+	}
+
+	// 2. resources/read yunshu://today redacts note when AllowSensitive=false, exposes UntrustedText when true.
+	readResource := func(s *Server, uri string) rpcResponse {
+		return sendRPC(t, s, map[string]any{
+			"jsonrpc": "2.0", "id": "rr-" + uri, "method": "resources/read",
+			"params": map[string]any{"uri": uri},
+		})
+	}
+	todayResp := readResource(srv, uriToday)
+	if todayResp.Error != nil {
+		t.Fatalf("resources/read today error: %+v", todayResp.Error)
+	}
+	rawToday, _ := json.Marshal(todayResp.Result)
+	var todayRR resourcesReadResult
+	if err := json.Unmarshal(rawToday, &todayRR); err != nil || len(todayRR.Contents) != 1 {
+		t.Fatalf("decode today resource: %v", err)
+	}
+	if strings.Contains(todayRR.Contents[0].Text, "敏感咖啡备注") {
+		t.Fatalf("AllowSensitive=false must redact note in yunshu://today: %s", todayRR.Contents[0].Text)
+	}
+	var todayPayload todayResourcePayload
+	if err := json.Unmarshal([]byte(todayRR.Contents[0].Text), &todayPayload); err != nil || todayPayload.EntryCount != 1 || !todayPayload.Entries[0].NoteRedacted {
+		t.Fatalf("unexpected today payload: %+v (err=%v)", todayPayload, err)
+	}
+
+	// Read budgets/current & pending-confirmations.
+	bdgResp := readResource(srv, uriBudgetsCurrent)
+	if bdgResp.Error != nil {
+		t.Fatalf("resources/read budgets/current error: %+v", bdgResp.Error)
+	}
+	rawBdg, _ := json.Marshal(bdgResp.Result)
+	var bdgRR resourcesReadResult
+	if err := json.Unmarshal(rawBdg, &bdgRR); err != nil || len(bdgRR.Contents) != 1 {
+		t.Fatalf("decode budgets/current resource: %v", err)
+	}
+	if !strings.Contains(bdgRR.Contents[0].Text, `"kind":"untrusted_text"`) {
+		t.Fatalf("budgets/current must mark category_name untrusted_text: %s", bdgRR.Contents[0].Text)
+	}
+
+	pcResp := readResource(srv, uriPendingConfirmations)
+	if pcResp.Error != nil {
+		t.Fatalf("resources/read pending-confirmations error: %+v", pcResp.Error)
+	}
+	var pcRR resourcesReadResult
+	rawPC, _ := json.Marshal(pcResp.Result)
+	_ = json.Unmarshal(rawPC, &pcRR)
+	var pcPayload pendingConfirmationsPayload
+	if err := json.Unmarshal([]byte(pcRR.Contents[0].Text), &pcPayload); err != nil || pcPayload.Total != 1 {
+		t.Fatalf("expected 1 pending confirmation, got %+v (err=%v)", pcPayload, err)
+	}
+
+	// Unknown resource URI -> JSON-RPC error.
+	unkRes := readResource(srv, "yunshu://unknown")
+	if unkRes.Error == nil || unkRes.Error.Code != rpcErrResourceNotFound {
+		t.Fatalf("expected rpcErrResourceNotFound for unknown URI, got %+v", unkRes)
+	}
+
+	// Account-scoped session denied yunshu://budgets/current.
+	scopedPolicy := DefaultLocalPolicy()
+	scopedPolicy.ResourceScope = ResourceScope{AccountIDs: []string{"acct_only"}}
+	scopedSrv, err := NewServer(a, scopedPolicy, func() time.Time { return testFixedClock })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if deniedBdg := readResource(scopedSrv, uriBudgetsCurrent); deniedBdg.Error == nil {
+		t.Fatalf("account-scoped session must be denied yunshu://budgets/current")
+	}
+
+	// 3. prompts/list & prompts/get + unknown prompt error.
+	plResp := sendRPC(t, srv, map[string]any{"jsonrpc": "2.0", "id": "pl", "method": "prompts/list"})
+	if plResp.Error != nil {
+		t.Fatalf("prompts/list error: %+v", plResp.Error)
+	}
+	rawPL, _ := json.Marshal(plResp.Result)
+	var plr promptsListResult
+	if err := json.Unmarshal(rawPL, &plr); err != nil || len(plr.Prompts) != 2 {
+		t.Fatalf("expected 2 prompts, got %+v (err=%v)", plr, err)
+	}
+	for _, pName := range []string{promptMonthlyReview, promptBudgetTriage} {
+		pgResp := sendRPC(t, srv, map[string]any{
+			"jsonrpc": "2.0", "id": "pg-" + pName, "method": "prompts/get",
+			"params": map[string]any{"name": pName, "arguments": map[string]any{}},
+		})
+		if pgResp.Error != nil {
+			t.Fatalf("prompts/get(%s) error: %+v", pName, pgResp.Error)
+		}
+		rawPG, _ := json.Marshal(pgResp.Result)
+		var pgr promptsGetResult
+		if err := json.Unmarshal(rawPG, &pgr); err != nil || len(pgr.Messages) != 1 || pgr.Messages[0].Content.Text == "" {
+			t.Fatalf("prompts/get(%s) invalid: %+v (err=%v)", pName, pgr, err)
+		}
+	}
+	unkPrompt := sendRPC(t, srv, map[string]any{
+		"jsonrpc": "2.0", "id": "pg-unk", "method": "prompts/get",
+		"params": map[string]any{"name": "no-such-prompt"},
+	})
+	if unkPrompt.Error == nil || unkPrompt.Error.Code != rpcErrInvalidParams {
+		t.Fatalf("unknown prompt must return rpcErrInvalidParams, got %+v", unkPrompt)
+	}
+}

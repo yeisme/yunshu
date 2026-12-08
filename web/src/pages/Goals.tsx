@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode } from "react";
 import {
   AlertTriangle,
   Archive,
@@ -8,6 +8,8 @@ import {
   CalendarRange,
   Check,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
   CircleCheck,
   CircleHelp,
   Coins,
@@ -18,6 +20,7 @@ import {
   Plus,
   RotateCcw,
   SlidersHorizontal,
+  Sparkles,
   Target,
   Timer,
   TrendingUp,
@@ -28,15 +31,23 @@ import {
   PlannerEnvelope,
   type CoordinateGoalInput,
   type CoordinateResult,
+  type EnvelopeCoordinateResult,
   type Goal,
   type GoalSnapshot,
   type Profile,
   type SimulateResult,
 } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { invalidateQueryCache, useGo, useWorkspace } from "@/lib/go";
 import { ICONS } from "@/lib/icons";
 import { daysBetween, money, percent } from "@/lib/format";
 import { usePageAnchors, type PageAnchorItem } from "@/lib/page-anchors";
+import {
+  EVENT_OPEN_GOALS_TIMELINE,
+  GOALS_TAB_STORAGE_KEY,
+  TIMELINE_BUCKET_META,
+  TIMELINE_BUCKET_ORDER,
+  type TimelineBucketId,
+} from "@/lib/timeline-events";
 import { EVENT_OPEN_CREATE_GOAL } from "@/components/yunshu/FloatingQuickDock";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -53,9 +64,11 @@ import {
 import { GoalProgressRing, type RingTone } from "@/components/yunshu/GoalProgressRing";
 import { formatUserError, LoadError } from "@/components/yunshu/EmptyState";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
+import { RubberStamp } from "@/components/yunshu/motion/MotionPrimitives";
 import { Section } from "@/components/yunshu/Section";
-import { PageToolbar } from "@/components/yunshu/PageToolbar";
 import { RequiredVsPace, DeadlineTimeline } from "@/components/yunshu/charts/GoalCharts";
+import { SvgPaceCurve } from "@/components/yunshu/charts/InteractiveSvgPrimitives";
+import { PlanningTimelineView } from "@/components/yunshu/timeline";
 import { ChartDetailSheet } from "@/components/yunshu/ChartDetailSheet";
 import {
   GoalArchiveDialog,
@@ -67,6 +80,26 @@ import {
 } from "@/components/yunshu/goal";
 import { GoalVisionCover, useGoalVision } from "@/components/yunshu/goal/GoalVisionCover";
 import { cn } from "@/lib/utils";
+
+type GoalsTab = "planner" | "timeline";
+
+const GOALS_TABS: readonly { id: GoalsTab; label: string }[] = [
+  { id: "planner", label: "目标规划" },
+  { id: "timeline", label: "推进时间轴" },
+];
+
+function todayShanghaiYmd(): string {
+  try {
+    return new Intl.DateTimeFormat("en-CA", {
+      timeZone: "Asia/Shanghai",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(new Date());
+  } catch {
+    return new Date(Date.now() + 8 * 3600_000).toISOString().slice(0, 10);
+  }
+}
 
 const TIER: Record<string, { label: string; tone: RingTone; cls: string }> = {
   easy: { label: "轻松达成", tone: "positive", cls: "bg-positive-bg text-positive" },
@@ -134,25 +167,70 @@ function useSimulate(goalId: string, pace: number) {
   return res;
 }
 
+export type CoordinateSummaryViewState =
+  | { status: "ready"; data: CoordinateResult }
+  | { status: "empty"; reason: string }
+  | { status: "error"; error: string };
+
+const DEFAULT_COORDINATE_EMPTY_REASON =
+  "当前暂缺足够的月度收支基线或可分配结余，向右拖动月结余试算滑杆或补充收支基线后即可查看贷款月供与多目标冲突推演。";
+
+/** 将 PlannerEnvelope.coordinate 响应映射为可稳定渲染的三态视图，杜绝 state:"empty" 卡在无限骨架屏。 */
+export function resolveCoordinateEnvelopeState(
+  env: EnvelopeCoordinateResult | null | undefined,
+): CoordinateSummaryViewState {
+  if (!env) {
+    return { status: "empty", reason: DEFAULT_COORDINATE_EMPTY_REASON };
+  }
+  if (env.error) {
+    return {
+      status: "error",
+      error: formatUserError(env.error.message, "多目标统筹试算").inlineText,
+    };
+  }
+  if (env.state === "empty" || !env.data || env.data.state === "empty") {
+    const reasons = env.data?.feasibility?.reasons?.filter((r) => r.trim().length > 0) ?? [];
+    const warnings = (env.warnings ?? []).filter((w) => /[\u4e00-\u9fff]/.test(w));
+    const reason =
+      reasons.join("；") ||
+      warnings.join("；") ||
+      DEFAULT_COORDINATE_EMPTY_REASON;
+    return { status: "empty", reason };
+  }
+  return { status: "ready", data: env.data };
+}
+
 /**
  * 多目标共享资金池统筹面板（接入 PlannerEnvelope.coordinate，只读试算）：
  * 支持优先级上移/下移、启用开关、可支配结余试算，实时展示买房/买车月供联动、DTI、应急金与目标冲突延迟。
  */
 function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }) {
-  const initialOrder = useMemo(() => [...goals].sort((a, b) => a.priority_rank - b.priority_rank).map((g) => g.goal_id), [goals]);
+  const goalSignature = useMemo(
+    () =>
+      goals
+        .map((g) => `${g.goal_id}:${g.target_amount_minor ?? g.progress.need_minor}:${g.progress.saved_minor}`)
+        .join("|"),
+    [goals],
+  );
+  const initialOrder = useMemo(
+    () => [...goals].sort((a, b) => a.priority_rank - b.priority_rank).map((g) => g.goal_id),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [goalSignature],
+  );
   const [order, setOrder] = useState<string[]>(initialOrder);
   const [enabled, setEnabled] = useState<Record<string, boolean>>(() =>
     Object.fromEntries(goals.map((g) => [g.goal_id, true])),
   );
   const [surplusDeltaYuan, setSurplusDeltaYuan] = useState(0);
-  const [result, setResult] = useState<CoordinateResult | null>(null);
-  const [coordErr, setCoordErr] = useState<string | null>(null);
+  const [coordState, setCoordState] = useState<
+    { status: "loading" } | CoordinateSummaryViewState
+  >({ status: "loading" });
 
   useEffect(() => {
     setOrder(initialOrder);
-    setEnabled(Object.fromEntries(goals.map((g) => [g.goal_id, true])));
+    setEnabled(Object.fromEntries(initialOrder.map((id) => [id, true])));
     setSurplusDeltaYuan(0);
-  }, [initialOrder, goals]);
+  }, [goalSignature, initialOrder]);
 
   const goalById = useMemo(() => new Map(goals.map((g) => [g.goal_id, g])), [goals]);
   const effectiveIncomeMinor = Math.max(0, profile.income_minor + Math.round(surplusDeltaYuan * 100));
@@ -185,18 +263,14 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       }).then(
         (env) => {
           if (!alive) return;
-          if (env.error || !env.data) {
-            setCoordErr(formatUserError(env.error?.message, "多目标统筹试算").inlineText);
-            setResult(null);
-          } else {
-            setCoordErr(null);
-            setResult(env.data);
-          }
+          setCoordState(resolveCoordinateEnvelopeState(env));
         },
         (e: unknown) => {
           if (!alive) return;
-          setCoordErr(formatUserError(e, "多目标统筹试算").inlineText);
-          setResult(null);
+          setCoordState({
+            status: "error",
+            error: formatUserError(e, "多目标统筹试算").inlineText,
+          });
         },
       );
     }, 80);
@@ -206,6 +280,10 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
       clearTimeout(timer);
     };
   }, [order, enabled, effectiveIncomeMinor, goalById, profile.expense_minor, profile.debt_service_minor]);
+
+  const result = coordState.status === "ready" ? coordState.data : null;
+  const coordErr = coordState.status === "error" ? coordState.error : null;
+  const coordEmptyReason = coordState.status === "empty" ? coordState.reason : null;
 
   const move = (idx: number, dir: -1 | 1) => {
     const next = idx + dir;
@@ -309,7 +387,7 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
                       aria-label={`启用目标 ${g.short_name}`}
                       onClick={() => setEnabled((prev) => ({ ...prev, [id]: !isOn }))}
                       className={cn(
-                        "grid size-4 shrink-0 place-items-center rounded border transition-colors",
+                        "grid size-4 shrink-0 place-items-center rounded border transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                         // 手机：16px 视觉框不变，触控热区用伪元素外扩到 40×40（WCAG 2.5.8 ≥24px，拇指好按）
                         "max-md:relative max-md:after:absolute max-md:after:-inset-3 max-md:after:content-['']",
                         isOn ? "border-primary bg-primary text-primary-foreground" : "border-muted-foreground/40 bg-background",
@@ -392,6 +470,22 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
             <p className="text-xs text-negative" role="alert">
               {coordErr}
             </p>
+          ) : coordEmptyReason ? (
+            <div
+              role="status"
+              data-testid="coordinate-empty-state"
+              className="flex flex-col gap-2.5"
+            >
+              <div className="flex items-center gap-2 text-sm font-semibold text-foreground">
+                <SlidersHorizontal className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
+                <span>暂缺多目标统筹基线</span>
+              </div>
+              <p className="text-xs leading-5 text-muted-foreground">{coordEmptyReason}</p>
+              <div className="flex flex-wrap items-center gap-x-3 gap-y-1 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
+                <span className="num">已勾选 {order.filter((id) => enabled[id] !== false).length} / {order.length} 项目标</span>
+                <span className="num">当前试算池余 {money(poolAfterLoans, "CNY", { whole: true })}/月</span>
+              </div>
+            </div>
           ) : !result ? (
             <Skeleton className="h-36 bg-background/70" />
           ) : (
@@ -485,34 +579,65 @@ function CoordinatePanel({ goals, profile }: { goals: Goal[]; profile: Profile }
 function GoalCard({
   g,
   asOf,
+  achievedAt,
   dataset,
+  highlighted = false,
   onEdit,
   onArchive,
 }: {
   g: Goal;
   asOf: string;
+  achievedAt?: string;
   dataset?: string;
+  highlighted?: boolean;
   onEdit: () => void;
   onArchive: () => void;
 }) {
   const tier = TIER[g.feasibility.tier] ?? TIER.insufficient_data!;
   const Icon = CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
   const p = g.progress;
+  const achieved = p.pct >= 1;
+  const [seenIncomplete, setSeenIncomplete] = useState(p.pct < 1);
+  useEffect(() => {
+    if (p.pct < 1) setSeenIncomplete(true);
+  }, [p.pct]);
   const goalCurrency = g.currency || "CNY";
   const hasTargetAmount = g.target_amount_minor != null;
   const daysLeft = daysBetween(asOf, g.funds_needed_by);
-  const top = Math.max(g.required_monthly.pmt_minor * 2, g.pace.v_minor * 2, 100000);
+  const initialTop = Math.max(g.required_monthly.pmt_minor * 2, g.pace.v_minor * 2, 100000);
   const [pace, setPace] = useState(g.pace.v_minor);
   useEffect(() => {
     setPace(g.pace.v_minor);
   }, [g.pace.v_minor]);
+  const top = Math.max(initialTop, pace);
   const sim = useSimulate(g.goal_id, pace);
   const [open, setOpen] = useState(false);
   const monthlyLoan = g.loan_plan.reduce((s, l) => s + l.payment_minor, 0);
   const vision = useGoalVision(dataset, g.goal_id);
   const isReal = dataset === "real";
+
+  const targetMinorForCurve = hasTargetAmount
+    ? (g.target_amount_minor ?? p.need_minor)
+    : 0;
+  const monthsRemainingForCurve =
+    hasTargetAmount && g.required_monthly.n > 0 && daysLeft > 0
+      ? g.required_monthly.n
+      : 0;
+  const matchRequiredPace = Math.max(0, g.required_monthly.pmt_minor - p.auto_inflow_minor);
+  const safePace = Number.isSafeInteger(pace) ? pace : 0;
+  const safeBaselinePace = Number.isSafeInteger(g.pace.v_minor) ? g.pace.v_minor : 0;
+  const safeSimulatedTotal = Number.isSafeInteger(safePace + p.auto_inflow_minor)
+    ? safePace + p.auto_inflow_minor
+    : safePace;
+
   return (
-    <article className="flex flex-col gap-4 border-r border-b border-border p-6 max-md:p-4" data-testid={`goal-card-${g.goal_id}`}>
+    <article
+      className={cn(
+        "ys-goal-stage-card flex flex-col gap-4 p-6 max-md:p-4",
+        highlighted && "ring-2 ring-primary/45",
+      )}
+      data-testid={`goal-card-${g.goal_id}`}
+    >
       <GoalVisionCover dataset={dataset} goalId={g.goal_id} goalName={g.name} category={g.category} />
       <div className="flex items-start justify-between gap-2">
         <div className="flex min-w-0 items-center gap-2.5 text-base font-semibold">
@@ -531,7 +656,8 @@ function GoalCard({
               </span>
             )}
             <span className="text-xs font-normal text-muted-foreground">
-              优先级 #{g.priority_rank} · {g.date_flexibility === "fixed" ? "时间固定" : `最多可顺延 ${g.max_delay_months} 个月`}
+              {!achieved && <span className="md:hidden">优先级 #{g.priority_rank} · </span>}
+              {g.date_flexibility === "fixed" ? "时间固定" : `最多可顺延 ${g.max_delay_months} 个月`}
             </span>
           </span>
         </div>
@@ -601,8 +727,12 @@ function GoalCard({
             部分关联外币资产缺少有效汇率快照，暂未计入已存进度。
           </p>
         )}
-        <div className="grid grid-cols-3 gap-2 rounded-lg bg-muted p-3 text-center max-md:grid-cols-1 max-md:gap-0 max-md:divide-y max-md:divide-border max-md:px-3.5 max-md:py-1 max-md:text-left">
-          <div className={STAT_ROW}>
+        <div
+          data-testid={`goal-pass-${g.goal_id}`}
+          style={{ "--split-at": `${Math.min(1, Math.max(0, p.pct)) * 100}%` } as CSSProperties}
+          className="ys-pass grid grid-cols-1 items-center divide-y divide-border px-3.5 py-1 md:grid-cols-[repeat(3,minmax(0,1fr))_4.5rem] md:divide-y-0 md:px-0 md:py-3 md:text-center"
+        >
+          <div className={cn(STAT_ROW, "md:px-2")}>
             <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <Timer className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               还剩
@@ -610,7 +740,8 @@ function GoalCard({
             <div className={cn("num text-base font-semibold", STAT_VALUE)}>{daysLeft} 天</div>
             <div className={cn("num text-xs text-muted-foreground", STAT_NOTE)}>到位 {g.funds_needed_by}</div>
           </div>
-          <div className={STAT_ROW}>
+          <div className={cn(STAT_ROW, "relative md:px-2")}>
+            <span aria-hidden="true" className="ys-perf-v absolute inset-y-0 left-0 hidden md:block" />
             <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <Target className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               每月需存
@@ -622,7 +753,8 @@ function GoalCard({
               {hasTargetAmount ? `${g.required_monthly.n} 期 · 不假设收益` : "待设定目标金额"}
             </div>
           </div>
-          <div className={STAT_ROW}>
+          <div className={cn(STAT_ROW, "relative md:px-2")}>
+            <span aria-hidden="true" className="ys-perf-v absolute inset-y-0 left-0 hidden md:block" />
             <div className={cn("flex items-center justify-center gap-1 text-xs text-muted-foreground", STAT_LABEL)}>
               <CalendarClock className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
               按现在速度
@@ -632,6 +764,21 @@ function GoalCard({
               {hasTargetAmount ? lateText(g.late_months) : "金额待定"}
             </div>
           </div>
+          <div className={cn("relative flex items-center justify-between gap-1 md:flex-col md:justify-center md:self-stretch", !achieved && "max-md:hidden")}>
+            <span aria-hidden="true" className="ys-perf-v absolute inset-y-0 left-0 hidden md:block" />
+            <div className="text-xs text-muted-foreground">
+              优先级 <span className="num text-xl font-semibold text-foreground md:block">#{g.priority_rank}</span>
+            </div>
+            {achieved && (
+              <RubberStamp
+                label="已达成"
+                arc={achievedAt?.slice(0, 10)}
+                size={64}
+                animate={seenIncomplete}
+                data-testid={`goal-achieved-stamp-${g.goal_id}`}
+              />
+            )}
+          </div>
         </div>
         <div className="flex flex-col gap-2">
           <div className="flex items-baseline justify-between text-sm">
@@ -639,13 +786,54 @@ function GoalCard({
               <TrendingUp className="size-4" strokeWidth={1.75} aria-hidden="true" />
               试算：每月存
             </span>
-            <span className="num font-medium">{money(pace, goalCurrency, { whole: true })}</span>
+            <span className="num font-medium">{money(safePace, goalCurrency, { whole: true })}</span>
           </div>
-          <Slider value={[pace]} min={0} max={top} step={5000} onValueChange={(v) => setPace(v[0] ?? 0)} aria-label={`${g.short_name}每月存入试算`} className={SLIDER_TOUCH} />
+          <Slider
+            value={[safePace]}
+            min={0}
+            max={top}
+            step={5000}
+            onValueChange={(v) => setPace(v[0] ?? 0)}
+            aria-label={`${g.short_name}每月存入试算`}
+            className={SLIDER_TOUCH}
+          />
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label={`${g.short_name}快捷试算`}>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="max-md:min-h-9"
+              disabled={!hasTargetAmount}
+              data-testid={`goal-preset-match-${g.goal_id}`}
+              onClick={() => setPace(matchRequiredPace)}
+            >
+              按需补齐
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="max-md:min-h-9"
+              data-testid={`goal-preset-plus500-${g.goal_id}`}
+              onClick={() => setPace((prev) => prev + 50000)}
+            >
+              +¥500
+            </Button>
+            <Button
+              type="button"
+              size="xs"
+              variant="outline"
+              className="max-md:min-h-9"
+              data-testid={`goal-preset-plus1000-${g.goal_id}`}
+              onClick={() => setPace((prev) => prev + 100000)}
+            >
+              +¥1,000
+            </Button>
+          </div>
           <div className="flex flex-col gap-1 text-xs sm:flex-row sm:items-center sm:justify-between" aria-live="polite">
             <span className="text-muted-foreground">
               {g.pace.source === "observed" ? (isReal ? "真实流水分配" : "近 3 个月实际") : "你的计划"}{" "}
-              {money(g.pace.v_minor, goalCurrency, { whole: true })}/月
+              {money(safeBaselinePace, goalCurrency, { whole: true })}/月
             </span>
             {sim && (
               <span className={cn("num font-medium", sim.on_time ? "text-positive" : "text-negative")}>
@@ -653,6 +841,17 @@ function GoalCard({
               </span>
             )}
           </div>
+          <SvgPaceCurve
+            targetMinor={targetMinorForCurve}
+            savedMinor={Number.isSafeInteger(p.total_minor) ? p.total_minor : 0}
+            requiredMonthlyMinor={Number.isSafeInteger(g.required_monthly.pmt_minor) ? g.required_monthly.pmt_minor : 0}
+            simulatedMonthlyMinor={safeSimulatedTotal}
+            monthsRemaining={monthsRemainingForCurve}
+            deadlineLabel={g.funds_needed_by}
+            formatAmount={(minor) => (Number.isSafeInteger(minor) ? money(minor, goalCurrency, { whole: true }) : "—")}
+            ariaLabel={`${g.short_name} 储蓄节奏对比轨迹`}
+            className="pt-1"
+          />
         </div>
         {g.loan_plan.length > 0 && (
           <p className="text-xs text-muted-foreground">
@@ -693,6 +892,212 @@ function GoalCard({
   );
 }
 
+/**
+ * 目标悬浮 3D 愿景舞台（v2.1）：
+ * 放大呈现当前聚焦目标，后方隐约露出的相邻目标卡片支持悬停微清晰探头与点击切换。
+ */
+function GoalFloatingStage({
+  goals,
+  asOf,
+  dataset,
+  onFocusGoal,
+  onEditGoal,
+}: {
+  goals: readonly Goal[];
+  asOf: string;
+  dataset?: string;
+  onFocusGoal: (goalId: string) => void;
+  onEditGoal: (goal: Goal) => void;
+}) {
+  const [activeIdx, setActiveIdx] = useState(0);
+  const safeIdx = Math.min(activeIdx, Math.max(0, goals.length - 1));
+
+  useEffect(() => {
+    if (activeIdx >= goals.length && goals.length > 0) {
+      setActiveIdx(goals.length - 1);
+    }
+  }, [activeIdx, goals.length]);
+
+  const activeGoal = goals[safeIdx];
+  if (!activeGoal || goals.length < 2) return null;
+
+  const goTo = (next: number) => {
+    const clamped = Math.max(0, Math.min(goals.length - 1, next));
+    setActiveIdx(clamped);
+    const target = goals[clamped];
+    if (target) onFocusGoal(target.goal_id);
+  };
+
+  return (
+    <section
+      aria-label="核心目标悬浮舞台"
+      data-testid="goals-floating-stage"
+      className="flex flex-col gap-3"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="text-sm font-semibold text-foreground">愿景聚焦卡组</span>
+          <span className="num rounded-full bg-muted px-2 py-0.5 text-xs text-muted-foreground">
+            {safeIdx + 1} / {goals.length}
+          </span>
+        </div>
+        <span className="text-xs text-muted-foreground">点击两侧悬浮卡片或左右箭头切换，快速检视目标达成节奏</span>
+      </div>
+
+      <div className="ys-goal-stage relative min-h-[16.5rem] overflow-x-clip py-2 max-md:min-h-[18.5rem]">
+        {goals.map((g, idx) => {
+          const offset = idx - safeIdx;
+          const abs = Math.abs(offset);
+          if (abs > 2) return null;
+          const isActive = offset === 0;
+          const isPeek = abs >= 1 && abs <= 2;
+          const tier = TIER[g.feasibility.tier] ?? TIER.insufficient_data!;
+          const Icon = CAT_ICON[g.category as keyof typeof CAT_ICON] ?? Target;
+          const p = g.progress;
+          const currency = g.currency || "CNY";
+          const hasTarget = g.target_amount_minor != null;
+          const daysLeft = daysBetween(asOf, g.funds_needed_by);
+          const tx = offset * 124;
+          const tz = -abs * 68;
+          const rotY = -offset * 7;
+          const scale = Math.max(0.82, 1 - abs * 0.085);
+          const opacity = Math.max(0.35, 1 - abs * 0.28);
+          const blurPx = abs === 0 ? 0 : abs === 1 ? 0.8 : 1.8;
+
+          return (
+            <div
+              key={`${dataset ?? "demo"}:stage:${g.goal_id}`}
+              data-active={isActive ? "true" : "false"}
+              data-peek={isPeek ? "true" : "false"}
+              data-testid={isActive ? "goals-stage-active" : `goals-stage-peek-${g.goal_id}`}
+              onClick={!isActive ? () => goTo(idx) : undefined}
+              aria-hidden={!isActive || undefined}
+              style={{
+                transform: `translate3d(calc(-50% + ${tx}px), ${abs * 8}px, ${tz}px) rotateY(${rotY}deg) scale(${scale})`,
+                opacity,
+                zIndex: 30 - abs * 8,
+                filter: blurPx > 0 ? `blur(${blurPx}px)` : undefined,
+              }}
+              className="ys-goal-deck-card overflow-hidden p-6 max-md:p-4"
+            >
+              {isActive && <span key={`gloss-${g.goal_id}`} className="ys-ticket-specular" aria-hidden="true" />}
+              <div className="relative z-[1] flex h-full flex-col justify-between gap-4">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-center gap-3">
+                    <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-muted">
+                      <Icon className="size-5 text-foreground" strokeWidth={1.75} aria-hidden="true" />
+                    </span>
+                    <div className="min-w-0">
+                      <div className="truncate text-base font-semibold tracking-tight text-foreground">{g.name}</div>
+                      <div className="num mt-0.5 text-xs text-muted-foreground">
+                        优先级 #{g.priority_rank} · 到位 {g.funds_needed_by} · 还剩 {daysLeft} 天
+                      </div>
+                    </div>
+                  </div>
+                  <span className={cn("inline-flex h-6 shrink-0 items-center rounded-full px-2.5 text-xs font-medium", tier.cls)}>
+                    {tier.label}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div className="flex items-center gap-4">
+                    <GoalProgressRing
+                      pct={p.pct}
+                      paidPct={p.need_minor ? p.paid_minor / p.need_minor : 0}
+                      tone={tier.tone}
+                      sublabel="已达成"
+                    />
+                    <div className="grid grid-cols-2 gap-x-5 gap-y-1.5 text-sm">
+                      <span className="text-muted-foreground">目标总额</span>
+                      <MoneyCell minor={hasTarget ? p.need_minor : null} currency={currency} whole className="font-semibold" />
+                      <span className="text-muted-foreground">累计已存</span>
+                      <MoneyCell minor={p.total_minor} currency={currency} whole />
+                      <span className="text-muted-foreground">每月需存</span>
+                      <span className="num text-right font-medium text-foreground">
+                        {hasTarget ? `${money(g.required_monthly.pmt_minor, currency, { whole: true })}/月` : "—"}
+                      </span>
+                    </div>
+                  </div>
+
+                  {isActive && (
+                    <div className="flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="outline"
+                        data-testid="goals-stage-locate"
+                        onClick={() => {
+                          onFocusGoal(g.goal_id);
+                          const el = document.querySelector(`[data-testid="goal-card-${g.goal_id}"]`);
+                          el?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                        }}
+                      >
+                        展开试算卡片
+                      </Button>
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        onClick={() => onEditGoal(g)}
+                      >
+                        <PenLine className="size-3.5" aria-hidden="true" />
+                        编辑
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          );
+        })}
+
+        <button
+          type="button"
+          data-testid="goals-stage-prev"
+          disabled={safeIdx <= 0}
+          onClick={() => goTo(safeIdx - 1)}
+          aria-label="上一张目标卡片"
+          className="ys-deck-nav-btn left-1 sm:left-2"
+        >
+          <ChevronLeft className="size-4" aria-hidden="true" />
+        </button>
+        <button
+          type="button"
+          data-testid="goals-stage-next"
+          disabled={safeIdx >= goals.length - 1}
+          onClick={() => goTo(safeIdx + 1)}
+          aria-label="下一张目标卡片"
+          className="ys-deck-nav-btn right-1 sm:right-2"
+        >
+          <ChevronRight className="size-4" aria-hidden="true" />
+        </button>
+      </div>
+
+      <div className="flex items-center justify-center gap-0.5" role="tablist" aria-label="切换聚焦目标">
+        {goals.map((g, idx) => (
+          <button
+            key={g.goal_id}
+            type="button"
+            role="tab"
+            aria-selected={idx === safeIdx}
+            aria-label={`聚焦目标 ${g.name}`}
+            onClick={() => goTo(idx)}
+            className="inline-flex min-h-8 min-w-8 items-center justify-center rounded-full px-1.5 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring max-md:min-h-11 max-md:min-w-10"
+          >
+            <span
+              aria-hidden="true"
+              className={cn(
+                "block h-2 rounded-full transition-all",
+                idx === safeIdx ? "w-6 bg-primary" : "w-2 bg-foreground/35 hover:bg-foreground/60",
+              )}
+            />
+          </button>
+        ))}
+      </div>
+    </section>
+  );
+}
+
 function baselineSourceMeta(source: string | undefined): { label: string; cls: string } {
   switch (source) {
     case "manual":
@@ -706,7 +1111,47 @@ function baselineSourceMeta(source: string | undefined): { label: string; cls: s
 
 export default function GoalsPage() {
   const { info, version } = useWorkspace();
-  const goals = useGo(() => Planner.goals(), [version]);
+  const [activeTab, setActiveTab] = useState<GoalsTab>(() => {
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        const req = sessionStorage.getItem(GOALS_TAB_STORAGE_KEY);
+        if (req === "timeline" || req === "planner") return req;
+      }
+    } catch {
+      // Ignore storage read errors
+    }
+    return "planner";
+  });
+  useEffect(() => {
+    try {
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem(GOALS_TAB_STORAGE_KEY);
+      }
+    } catch {
+      // Ignore storage cleanup errors
+    }
+  }, []);
+  useEffect(() => {
+    const onOpenTimeline = () => {
+      setActiveTab("timeline");
+      try {
+        if (typeof sessionStorage !== "undefined") {
+          sessionStorage.removeItem(GOALS_TAB_STORAGE_KEY);
+        }
+      } catch {
+        // Ignore storage cleanup errors
+      }
+    };
+    window.addEventListener(EVENT_OPEN_GOALS_TIMELINE, onOpenTimeline);
+    return () => window.removeEventListener(EVENT_OPEN_GOALS_TIMELINE, onOpenTimeline);
+  }, []);
+
+  const tabRefs = useRef<Record<GoalsTab, HTMLButtonElement | null>>({
+    planner: null,
+    timeline: null,
+  });
+
+  const goals = useGo(() => Planner.goals(), [version], { cacheKey: "planner.goals" });
   const persisted = useGoalSnapshots(info?.dataset, version);
   const [drill, setDrill] = useState<{ title: string; subtitle: string; body: ReactNode; evidence?: ReactNode } | null>(null);
 
@@ -717,15 +1162,45 @@ export default function GoalsPage() {
   const [baselineDialogOpen, setBaselineDialogOpen] = useState(false);
   const [liveMsg, setLiveMsg] = useState("");
   const [highlightedGoalId, setHighlightedGoalId] = useState<string | null>(null);
+  const [visibleTimelineBuckets, setVisibleTimelineBuckets] = useState<readonly TimelineBucketId[]>([]);
 
   useEffect(() => {
     const onOpenCreate = () => {
+      setActiveTab("planner");
       setFormMode("create");
       setEditingGoal(null);
       setFormOpen(true);
     };
     window.addEventListener(EVENT_OPEN_CREATE_GOAL, onOpenCreate);
     return () => window.removeEventListener(EVENT_OPEN_CREATE_GOAL, onOpenCreate);
+  }, []);
+
+  useEffect(() => {
+    const focusTimelineInput = (attemptsLeft: number) => {
+      const input =
+        document.querySelector<HTMLInputElement>('[data-testid="timeline-milestone-title-input"]') ??
+        document.querySelector<HTMLInputElement>('[data-testid="timeline-task-add-input"]');
+      if (input) {
+        const reduced =
+          typeof window.matchMedia === "function" &&
+          window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+        input.scrollIntoView({ behavior: reduced ? "auto" : "smooth", block: "center" });
+        input.focus();
+        return;
+      }
+      if (attemptsLeft > 0 && typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => focusTimelineInput(attemptsLeft - 1));
+      }
+    };
+    const onOpenCreateTimelineTask = () => {
+      setActiveTab("timeline");
+      if (typeof window.requestAnimationFrame === "function") {
+        window.requestAnimationFrame(() => focusTimelineInput(3));
+      }
+    };
+    window.addEventListener("yunshu:open-create-timeline-task", onOpenCreateTimelineTask);
+    return () =>
+      window.removeEventListener("yunshu:open-create-timeline-task", onOpenCreateTimelineTask);
   }, []);
 
   const isReal = info?.dataset === "real";
@@ -750,6 +1225,33 @@ export default function GoalsPage() {
     }
     return out;
   }, [plannerGoals, persistedById, persisted.items]);
+
+  const effectiveGoals = useMemo<Goal[]>(() => {
+    return plannerGoals.map((g) => {
+      if (isReal) return g;
+      const ov = persistedById.get(g.goal_id);
+      if (!ov) return g;
+      return {
+        ...g,
+        name: ov.name,
+        short_name: ov.name,
+        target_date: ov.target_date,
+        funds_needed_by: ov.funds_needed_by,
+        priority_rank: ov.priority_rank,
+        target_amount_minor: ov.target_amount_minor,
+        progress:
+          ov.target_amount_minor != null && ov.target_amount_minor !== g.progress.need_minor
+            ? {
+                ...g.progress,
+                need_minor: ov.target_amount_minor,
+                remain_minor: Math.max(0, ov.target_amount_minor - g.progress.total_minor),
+                pct: ov.target_amount_minor > 0 ? Math.min(1, g.progress.total_minor / ov.target_amount_minor) : 0,
+              }
+            : g.progress,
+        status: ov.status,
+      };
+    });
+  }, [plannerGoals, isReal, persistedById]);
 
   const hasGoalAnchorsData = Boolean(
     goals.data && !(isReal && goals.data.goals.length === 0 && goals.data.achieved.length === 0),
@@ -780,61 +1282,67 @@ export default function GoalsPage() {
     }
     return list;
   }, [hasGoalAnchorsData, hasActivePlannerGoals, hasArchivedGoals]);
-  usePageAnchors(goalAnchors, "goals");
 
-  if (goals.loading && !goals.data) {
-    return (
-      <div className="grid gap-4 lg:grid-cols-3" aria-busy="true">
-        {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-[520px]" />
-        ))}
-      </div>
-    );
-  }
-  if (goals.error || !goals.data) return <LoadError error={goals.error} onRetry={goals.reload} />;
+  const timelineAnchors = useMemo<readonly PageAnchorItem[]>(() => {
+    if (visibleTimelineBuckets.length === 0) return [];
+    const visibleSet = new Set(visibleTimelineBuckets);
+    const list: PageAnchorItem[] = [{ id: "timeline-dashboard", label: "概览", icon: Sparkles }];
+    const bucketIcons: Record<TimelineBucketId, typeof AlertTriangle> = {
+      overdue: AlertTriangle,
+      today_week: Timer,
+      month: CalendarRange,
+      upcoming: CalendarClock,
+      archive: Archive,
+    };
+    for (const bucketId of TIMELINE_BUCKET_ORDER) {
+      if (!visibleSet.has(bucketId)) continue;
+      list.push({
+        id: `timeline-bucket-${bucketId}`,
+        label: TIMELINE_BUCKET_META[bucketId].shortLabel,
+        icon: bucketIcons[bucketId],
+      });
+    }
+    return list;
+  }, [visibleTimelineBuckets]);
+
+  usePageAnchors(activeTab === "planner" ? goalAnchors : timelineAnchors, `goals-${activeTab}`);
+
+  const handleTabKeyDown = (e: KeyboardEvent<HTMLButtonElement>, idx: number) => {
+    let nextIdx = idx;
+    if (e.key === "ArrowRight") nextIdx = (idx + 1) % GOALS_TABS.length;
+    else if (e.key === "ArrowLeft") nextIdx = (idx - 1 + GOALS_TABS.length) % GOALS_TABS.length;
+    else if (e.key === "Home") nextIdx = 0;
+    else if (e.key === "End") nextIdx = GOALS_TABS.length - 1;
+    else return;
+    e.preventDefault();
+    const nextTab = GOALS_TABS[nextIdx]!.id;
+    setActiveTab(nextTab);
+    tabRefs.current[nextTab]?.focus();
+  };
 
   const s = goals.data;
-  const asOf = s.meta.as_of.slice(0, 10);
-  const isRealEmpty = isReal && s.goals.length === 0 && s.achieved.length === 0;
-  const isInsufficientBaseline = isReal && s.profile.baseline_source === "insufficient_data";
-  const sourcePill = baselineSourceMeta(s.profile.baseline_source);
+  const asOf = s?.meta.as_of.slice(0, 10) ?? info?.as_of?.slice(0, 10) ?? todayShanghaiYmd();
+  const isRealEmpty = Boolean(s && isReal && s.goals.length === 0 && s.achieved.length === 0);
+  const isInsufficientBaseline = Boolean(s && isReal && s.profile.baseline_source === "insufficient_data");
+  const sourcePill = baselineSourceMeta(s?.profile.baseline_source);
 
   // 真实模式下 Planner.goals() 已直接返回 SQLite 中的全量目标与进度计算结果；
   // 演示模式继续保留本地会话态编辑覆盖，保证预览交互完整。
-  const activePlannerGoals = s.goals
-    .filter((g) => {
-      if (isReal) return !isGoalArchivedStatus(g.status || "active");
-      const ov = persistedById.get(g.goal_id);
-      return !ov || !isGoalArchivedStatus(ov.status);
-    })
-    .map((g) => {
-      if (isReal) return g;
-      const ov = persistedById.get(g.goal_id);
-      if (!ov) return g;
-      return {
-        ...g,
-        name: ov.name,
-        short_name: ov.name,
-        target_date: ov.target_date,
-        funds_needed_by: ov.funds_needed_by,
-        priority_rank: ov.priority_rank,
-        target_amount_minor: ov.target_amount_minor,
-        progress:
-          ov.target_amount_minor != null && ov.target_amount_minor !== g.progress.need_minor
-            ? {
-                ...g.progress,
-                need_minor: ov.target_amount_minor,
-                remain_minor: Math.max(0, ov.target_amount_minor - g.progress.total_minor),
-                pct: ov.target_amount_minor > 0 ? Math.min(1, g.progress.total_minor / ov.target_amount_minor) : 0,
-              }
-            : g.progress,
-      };
-    })
-    .sort((a, b) => a.priority_rank - b.priority_rank);
+  const activePlannerGoals = useMemo(
+    () =>
+      effectiveGoals
+        .filter((g) => !isGoalArchivedStatus(g.status || "active"))
+        .sort((a, b) => a.priority_rank - b.priority_rank),
+    [effectiveGoals],
+  );
 
-  const archivedPersistedGoals = allSnapshots.filter((g) => isGoalArchivedStatus(g.status));
+  const archivedPersistedGoals = useMemo(
+    () => allSnapshots.filter((g) => isGoalArchivedStatus(g.status)),
+    [allSnapshots],
+  );
 
   const handleRefreshAll = () => {
+    invalidateQueryCache();
     goals.reload();
     persisted.reload();
   };
@@ -852,332 +1360,413 @@ export default function GoalsPage() {
   };
 
   return (
-    <div className="flex flex-col gap-4" data-testid="goals-page">
-      {/* 页顶工具行：与账本 / 事业 / 订阅同一节奏，新建入口统一在右上 */}
-      <PageToolbar
-        lead="把人生的几件大事放进同一张画布——从一场远行到安顿一个家，看清每月结余如何稳步托举你的生活愿景。"
-        actions={
-          <div className="flex items-center gap-2">
-            {isReal && !isRealEmpty && (
-              <Button
+    <div
+      className="flex min-w-0 flex-col gap-4 pb-[calc(5rem+env(safe-area-inset-bottom))]"
+      data-testid="goals-page"
+    >
+      {/* 顶部发丝线 Tab 栏：挂载于 planner 专属 loading/error/empty 判断之上，确保跨模块直达推进时间轴始终可用 */}
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border max-md:border-b-0 max-md:gap-0">
+        <div
+          role="tablist"
+          aria-label="目标工作台分区"
+          data-testid="goals-tablist"
+          className="-mb-px flex items-center gap-1 max-md:mb-0 max-md:w-full max-md:border-b max-md:border-border"
+        >
+          {GOALS_TABS.map((tab, idx) => {
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                ref={(el) => {
+                  tabRefs.current[tab.id] = el;
+                }}
                 type="button"
-                size="sm"
-                variant="outline"
-                className="max-md:h-10"
-                onClick={() => setBaselineDialogOpen(true)}
-                data-testid="goals-toolbar-baseline-btn"
+                role="tab"
+                id={`goals-tab-${tab.id}`}
+                aria-selected={active}
+                aria-controls={`goals-panel-${tab.id}`}
+                tabIndex={active ? 0 : -1}
+                data-testid={`goals-tab-${tab.id}`}
+                onClick={() => setActiveTab(tab.id)}
+                onKeyDown={(e) => handleTabKeyDown(e, idx)}
+                className={cn(
+                  "relative inline-flex min-h-10 items-center gap-2 border-b-2 px-3.5 text-sm transition-colors first:pl-0 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:-mb-px max-md:min-h-11",
+                  active
+                    ? "border-ring font-semibold text-foreground"
+                    : "border-transparent font-medium text-muted-foreground hover:text-foreground",
+                )}
               >
-                <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-                {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
-              </Button>
-            )}
-            <Button type="button" size="sm" className="max-md:h-10" onClick={openCreate} data-testid="goals-create-btn">
-              <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              新建目标
-            </Button>
-          </div>
-        }
-      />
+                {tab.label}
+              </button>
+            );
+          })}
+        </div>
 
-      {/* 常驻 aria-live 行内播报区 */}
-      <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
-        {liveMsg && (
-          <div
-            role="status"
-            data-testid="goals-live-feedback"
-            className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
-          >
-            <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
-            <span>{liveMsg}</span>
+        {activeTab === "planner" && s && isReal && !isRealEmpty && (
+          <div className="flex items-center gap-2 pb-1.5 max-md:pt-2">
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              className="h-8 text-xs text-muted-foreground hover:text-foreground max-md:h-9"
+              onClick={() => setBaselineDialogOpen(true)}
+              data-testid="goals-toolbar-baseline-btn"
+            >
+              <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+              {isInsufficientBaseline ? "设置规划基线" : "调整基线"}
+            </Button>
           </div>
         )}
       </div>
 
-      {isRealEmpty ? (
-        <section
-          data-testid="goals-empty-state"
-          className="flex flex-col items-start justify-between gap-6 rounded-xl border border-border bg-card p-8 max-md:p-6"
+      {activeTab === "timeline" ? (
+        <div
+          role="tabpanel"
+          id="goals-panel-timeline"
+          aria-labelledby="goals-tab-timeline"
+          data-testid="goals-panel-timeline"
+          className="min-w-0"
         >
-          <div className="flex max-w-xl flex-col gap-2.5">
-            <span className={cn("inline-flex w-fit items-center rounded-full px-2.5 py-0.5 text-xs font-medium", sourcePill.cls)}>
-              {sourcePill.label}
-            </span>
-            <h2 className="text-2xl font-semibold tracking-tight text-foreground">还没有设定人生目标</h2>
-            <p className="text-sm leading-relaxed text-muted-foreground">
-              把心里的几件大事落成具体的金额与到位日——应急储备、一次远行或安顿一个家。添加目标后，云枢会结合近 6 个月真实流水或你设定的规划基线自动推算达成节奏。
-            </p>
-          </div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              size="sm"
-              className="h-9 max-md:h-11"
-              onClick={openCreate}
-              data-testid="goals-empty-create-btn"
-            >
-              <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              新建目标
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant="outline"
-              className="h-9 max-md:h-11"
-              onClick={() => setBaselineDialogOpen(true)}
-              data-testid="goals-empty-baseline-btn"
-            >
-              <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              {s.profile.baseline_source === "manual" ? "调整基线" : "设置规划基线"}
-            </Button>
-          </div>
-        </section>
+          <PlanningTimelineView
+            goals={effectiveGoals}
+            asOfYmd={asOf}
+            dataset={info?.dataset}
+            version={version}
+            onVisibleBucketsChange={setVisibleTimelineBuckets}
+          />
+        </div>
       ) : (
-        <>
-          {/* 结余摘要条：上边界复用工具行发丝线，只画底线 */}
-          <section id="goals-surplus" className="flex scroll-mt-28 flex-wrap items-end justify-between gap-4 border-b border-border pb-4 max-md:scroll-mt-24" data-testid="goals-surplus-strip">
-            <div className="flex flex-col gap-1.5">
-              <div className="flex flex-wrap items-center gap-2">
-                <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
-                {isReal && (
-                  <span
-                    data-testid="goals-baseline-source-pill"
-                    className={cn("inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium", sourcePill.cls)}
-                  >
-                    {sourcePill.label}
-                  </span>
-                )}
-              </div>
-              {isInsufficientBaseline ? (
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span className="num text-3xl leading-tight font-semibold tracking-tight text-muted-foreground" data-testid="goals-surplus-value">
-                    —
-                  </span>
-                  <Button
-                    type="button"
-                    size="xs"
-                    variant="outline"
-                    onClick={() => setBaselineDialogOpen(true)}
-                    data-testid="goals-baseline-btn"
-                  >
-                    <SlidersHorizontal className="size-3" aria-hidden="true" />
-                    设置规划基线
-                  </Button>
-                </div>
-              ) : (
-                <div className="flex flex-wrap items-baseline gap-3">
-                  <span className="num text-3xl leading-tight font-semibold tracking-tight" data-testid="goals-surplus-value">
-                    {money(s.profile.surplus_minor)}
-                  </span>
-                  {isReal && (
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="ghost"
-                      className="h-6 px-2 text-xs text-muted-foreground hover:text-foreground"
-                      onClick={() => setBaselineDialogOpen(true)}
-                      data-testid="goals-baseline-btn"
-                    >
-                      <SlidersHorizontal className="size-3" aria-hidden="true" />
-                      调整基线
-                    </Button>
-                  )}
-                </div>
-              )}
-              <span className="num text-xs text-muted-foreground">
-                {isInsufficientBaseline ? (
-                  <>
-                    待补充收入或设置基线 · {s.profile.income_basis} · {s.profile.expense_basis}
-                    {s.profile.debt_service_minor > 0 ? ` · 月供 ${money(s.profile.debt_service_minor)}` : ""}
-                  </>
-                ) : (
-                  <>
-                    收入 {money(s.profile.income_minor, "CNY", { whole: true })} − 支出 {money(s.profile.expense_minor, "CNY", { whole: true })} − 月供{" "}
-                    {money(s.profile.debt_service_minor)} · {s.profile.income_basis}
-                    {s.profile.baseline_note ? ` · ${s.profile.baseline_note}` : ""}
-                  </>
-                )}
-              </span>
-            </div>
-            <div className="flex flex-col items-start gap-1.5 sm:items-end">
-              {s.achieved.map((a) => (
-                <span key={a.goal_id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                  <Trophy className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden="true" />
-                  已达成：{a.name} {money(a.amount_minor, "CNY", { whole: true })} · {a.achieved_at}
-                  {a.note ? ` · ${a.note}` : a.converted_asset_id ? " · 已转入资产" : ""}
-                </span>
+        <div
+          role="tabpanel"
+          id="goals-panel-planner"
+          aria-labelledby="goals-tab-planner"
+          data-testid="goals-panel-planner"
+          className="flex min-w-0 flex-col gap-4"
+        >
+          {goals.loading && !goals.data ? (
+            <div className="grid gap-4 lg:grid-cols-3" aria-busy="true">
+              {[0, 1, 2].map((i) => (
+                <Skeleton key={i} className="h-[520px]" />
               ))}
             </div>
-          </section>
-
-          {activePlannerGoals.length > 0 ? (
+          ) : goals.error || !s ? (
+            <LoadError error={goals.error} onRetry={goals.reload} />
+          ) : (
             <>
-              {/* 多目标统筹：只读本地试算 */}
-              <CoordinatePanel goals={activePlannerGoals} profile={s.profile} />
-
-              <div className="grid gap-4 lg:grid-cols-2">
-                <Section
-                  title="每月需存 vs 现在速度"
-                  icon={Coins}
-                  description="深条为按期达成每月需存，蓝条为当前速度；下方合计对照每月可支配结余"
-                  action={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="max-md:h-10"
-                      onClick={() =>
-                        setDrill({
-                          title: "每月需存 vs 现在速度",
-                          subtitle: "收入、支出与月供构成",
-                          body: (
-                            <div className="grid gap-2 text-sm">
-                              {activePlannerGoals.map((g) => (
-                                <div key={g.goal_id} className="flex justify-between gap-4">
-                                  <span>{g.short_name}</span>
-                                  <span className="num">
-                                    需存 {money(g.required_monthly.pmt_minor, g.currency || "CNY")} · 速度{" "}
-                                    {money(g.pace.v_minor + g.progress.auto_inflow_minor, g.currency || "CNY")}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          ),
-                          evidence: (
-                            <p className="text-xs text-muted-foreground">
-                              规划收支口径 · {s.profile.income_basis} · {s.profile.expense_basis}
-                            </p>
-                          ),
-                        })
-                      }
-                    >
-                      看明细
-                    </Button>
-                  }
-                >
-                  <RequiredVsPace
-                    goals={activePlannerGoals}
-                    surplus={s.profile.surplus_minor}
-                    highlightedGoalId={highlightedGoalId}
-                    onHoverGoal={setHighlightedGoalId}
-                  />
-                </Section>
-                <Section
-                  title="到位日 vs 预计达成"
-                  icon={CalendarRange}
-                  description="按当前速度推算的达成日，对照资金到位日；连线越长偏差越大"
-                  action={
-                    <Button
-                      size="sm"
-                      variant="ghost"
-                      className="max-md:h-10"
-                      onClick={() =>
-                        setDrill({
-                          title: "到位日 vs 预计达成",
-                          subtitle: "目标资金到位计划与里程碑",
-                          body: (
-                            <div className="divide-y">
-                              {activePlannerGoals.map((g) => (
-                                <div key={g.goal_id} className="grid gap-1 py-2 text-sm">
-                                  <div className="flex justify-between">
-                                    <span>{g.short_name}</span>
-                                    <span className="num">{g.projected_date ?? "达不成"}</span>
-                                  </div>
-                                  <span className="text-xs text-muted-foreground">
-                                    到位日 {g.funds_needed_by} · {g.required_monthly.n} 期 · {g.feasibility.label}
-                                  </span>
-                                </div>
-                              ))}
-                            </div>
-                          ),
-                          evidence: (
-                            <p className="text-xs text-muted-foreground">
-                              储蓄进度测算 · 当前速度来自{" "}
-                              {activePlannerGoals[0]?.pace.source === "observed" ? "真实流水分配" : "手动计划"}
-                            </p>
-                          ),
-                        })
-                      }
-                    >
-                      看明细
-                    </Button>
-                  }
-                >
-                  <DeadlineTimeline
-                    goals={activePlannerGoals}
-                    asOf={asOf}
-                    highlightedGoalId={highlightedGoalId}
-                    onHoverGoal={setHighlightedGoalId}
-                  />
-                </Section>
+              {/* 常驻 aria-live 行内播报区 */}
+              <div aria-live="polite" aria-atomic="true" className={liveMsg ? undefined : "sr-only"}>
+                {liveMsg && (
+                  <div
+                    role="status"
+                    data-testid="goals-live-feedback"
+                    className="flex items-center gap-2 rounded-lg border border-positive/30 bg-positive-bg px-3 py-2 text-xs text-positive"
+                  >
+                    <CircleCheck className="size-4 shrink-0" aria-hidden="true" />
+                    <span>{liveMsg}</span>
+                  </div>
+                )}
               </div>
 
-              <div id="goals-active" className="scroll-mt-28 overflow-hidden rounded-xl border border-border bg-card max-md:scroll-mt-24" data-testid="goals-grid">
-                <div className="-mr-px -mb-px grid lg:grid-cols-2 2xl:grid-cols-3">
-                  {activePlannerGoals.map((g) => {
-                    const snap = plannerGoalToSnapshot(g, persistedById.get(g.goal_id));
-                    return (
-                      <GoalCard
-                        key={g.goal_id}
-                        g={g}
+              {isRealEmpty ? (
+                <section
+                  data-testid="goals-empty-state"
+                  className="flex flex-col items-start justify-between gap-6 rounded-xl border border-border bg-card p-8 max-md:p-6"
+                >
+                  <div className="flex max-w-xl flex-col gap-2.5">
+                    <span className={cn("inline-flex w-fit items-center rounded-full px-2.5 py-0.5 text-xs font-medium", sourcePill.cls)}>
+                      {sourcePill.label}
+                    </span>
+                    <h2 className="text-xl font-semibold tracking-tight text-foreground">还没有设定人生目标</h2>
+                    <p className="text-sm leading-relaxed text-muted-foreground">
+                      把心里的几件大事落成具体的金额与到位日——应急储备、一次远行或安顿一个家。添加目标后，云枢会结合近 6 个月真实流水或你设定的规划基线自动推算达成节奏。
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center gap-3">
+                    <Button
+                      type="button"
+                      size="sm"
+                      className="max-md:h-10"
+                      onClick={openCreate}
+                      data-testid="goals-empty-create-btn"
+                    >
+                      <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      新建目标
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="outline"
+                      className="max-md:h-10"
+                      onClick={() => setBaselineDialogOpen(true)}
+                      data-testid="goals-empty-baseline-btn"
+                    >
+                      <SlidersHorizontal className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
+                      {s.profile.baseline_source === "manual" ? "调整基线" : "设置规划基线"}
+                    </Button>
+                  </div>
+                </section>
+              ) : (
+                <>
+                  {/* 结余摘要条：上边界复用工具行发丝线，只画底线 */}
+                  <section id="goals-surplus" className="flex scroll-mt-28 flex-wrap items-end justify-between gap-4 border-b border-border pb-4 max-md:scroll-mt-24" data-testid="goals-surplus-strip">
+                    <div className="flex flex-col gap-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="text-sm text-muted-foreground">每月可支配结余（用于奔赴各项生活目标）</span>
+                        {isReal && (
+                          <span
+                            data-testid="goals-baseline-source-pill"
+                            className={cn("inline-flex h-5 items-center rounded-full px-2 text-[11px] font-medium", sourcePill.cls)}
+                          >
+                            {sourcePill.label}
+                          </span>
+                        )}
+                      </div>
+                      {isInsufficientBaseline ? (
+                        <div className="flex flex-wrap items-baseline gap-3">
+                          <span className="num text-3xl leading-tight font-semibold tracking-tight text-muted-foreground" data-testid="goals-surplus-value">
+                            —
+                          </span>
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant="outline"
+                            className="max-md:min-h-9"
+                            onClick={() => setBaselineDialogOpen(true)}
+                            data-testid="goals-baseline-btn"
+                          >
+                            <SlidersHorizontal className="size-3" aria-hidden="true" />
+                            设置规划基线
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="flex flex-wrap items-baseline gap-3">
+                          <span className="num text-3xl leading-tight font-semibold tracking-tight" data-testid="goals-surplus-value">
+                            {money(s.profile.surplus_minor)}
+                          </span>
+                          {isReal && (
+                            <Button
+                              type="button"
+                              size="xs"
+                              variant="ghost"
+                              className="px-2 text-xs text-muted-foreground hover:text-foreground max-md:min-h-9"
+                              onClick={() => setBaselineDialogOpen(true)}
+                              data-testid="goals-baseline-btn"
+                            >
+                              <SlidersHorizontal className="size-3" aria-hidden="true" />
+                              调整基线
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                      <span className="num text-xs text-muted-foreground">
+                        {isInsufficientBaseline ? (
+                          <>
+                            待补充收入或设置基线 · {s.profile.income_basis} · {s.profile.expense_basis}
+                            {s.profile.debt_service_minor > 0 ? ` · 月供 ${money(s.profile.debt_service_minor)}` : ""}
+                          </>
+                        ) : (
+                          <>
+                            收入 {money(s.profile.income_minor, "CNY", { whole: true })} − 支出 {money(s.profile.expense_minor, "CNY", { whole: true })} − 月供{" "}
+                            {money(s.profile.debt_service_minor)} · {s.profile.income_basis}
+                            {s.profile.baseline_note ? ` · ${s.profile.baseline_note}` : ""}
+                          </>
+                        )}
+                      </span>
+                    </div>
+                    <div className="flex flex-col items-start gap-1.5 sm:items-end">
+                      {s.achieved.map((a) => (
+                        <span key={a.goal_id} className="flex items-center gap-1.5 text-xs text-muted-foreground">
+                          <Trophy className="size-3.5 text-positive" strokeWidth={1.75} aria-hidden="true" />
+                          已达成：{a.name} {money(a.amount_minor, "CNY", { whole: true })} · {a.achieved_at}
+                          {a.note ? ` · ${a.note}` : a.converted_asset_id ? " · 已转入资产" : ""}
+                        </span>
+                      ))}
+                    </div>
+                  </section>
+
+                  {activePlannerGoals.length > 0 ? (
+                    <>
+                      {/* 多目标统筹：只读本地试算 */}
+                      <CoordinatePanel goals={activePlannerGoals} profile={s.profile} />
+
+                      <div className="grid gap-4 lg:grid-cols-2">
+                        <Section
+                          title="每月需存 vs 现在速度"
+                          icon={Coins}
+                          description="深条为按期达成每月需存，蓝条为当前速度；下方合计对照每月可支配结余"
+                          action={
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="max-md:h-10"
+                              onClick={() =>
+                                setDrill({
+                                  title: "每月需存 vs 现在速度",
+                                  subtitle: "收入、支出与月供构成",
+                                  body: (
+                                    <div className="grid gap-2 text-sm">
+                                      {activePlannerGoals.map((g) => (
+                                        <div key={g.goal_id} className="flex justify-between gap-4">
+                                          <span>{g.short_name}</span>
+                                          <span className="num">
+                                            需存 {money(g.required_monthly.pmt_minor, g.currency || "CNY")} · 速度{" "}
+                                            {money(g.pace.v_minor + g.progress.auto_inflow_minor, g.currency || "CNY")}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ),
+                                  evidence: (
+                                    <p className="text-xs text-muted-foreground">
+                                      规划收支口径 · {s.profile.income_basis} · {s.profile.expense_basis}
+                                    </p>
+                                  ),
+                                })
+                              }
+                            >
+                              看明细
+                            </Button>
+                          }
+                        >
+                          <RequiredVsPace
+                            goals={activePlannerGoals}
+                            surplus={s.profile.surplus_minor}
+                            highlightedGoalId={highlightedGoalId}
+                            onHoverGoal={setHighlightedGoalId}
+                          />
+                        </Section>
+                        <Section
+                          title="到位日 vs 预计达成"
+                          icon={CalendarRange}
+                          description="按当前速度推算的达成日，对照资金到位日；连线越长偏差越大"
+                          action={
+                            <Button
+                              size="sm"
+                              variant="ghost"
+                              className="max-md:h-10"
+                              onClick={() =>
+                                setDrill({
+                                  title: "到位日 vs 预计达成",
+                                  subtitle: "目标资金到位计划与里程碑",
+                                  body: (
+                                    <div className="divide-y">
+                                      {activePlannerGoals.map((g) => (
+                                        <div key={g.goal_id} className="grid gap-1 py-2 text-sm">
+                                          <div className="flex justify-between">
+                                            <span>{g.short_name}</span>
+                                            <span className="num">{g.projected_date ?? "达不成"}</span>
+                                          </div>
+                                          <span className="text-xs text-muted-foreground">
+                                            到位日 {g.funds_needed_by} · {g.required_monthly.n} 期 · {g.feasibility.label}
+                                          </span>
+                                        </div>
+                                      ))}
+                                    </div>
+                                  ),
+                                  evidence: (
+                                    <p className="text-xs text-muted-foreground">
+                                      储蓄进度测算 · 当前速度来自{" "}
+                                      {activePlannerGoals[0]?.pace.source === "observed" ? "真实流水分配" : "手动计划"}
+                                    </p>
+                                  ),
+                                })
+                              }
+                            >
+                              看明细
+                            </Button>
+                          }
+                        >
+                          <DeadlineTimeline
+                            goals={activePlannerGoals}
+                            asOf={asOf}
+                            highlightedGoalId={highlightedGoalId}
+                            onHoverGoal={setHighlightedGoalId}
+                          />
+                        </Section>
+                      </div>
+
+                      <GoalFloatingStage
+                        goals={activePlannerGoals}
                         asOf={asOf}
                         dataset={info?.dataset}
-                        onEdit={() => openEditSnapshot(snap)}
-                        onArchive={() => setArchivingGoal(snap)}
+                        onFocusGoal={setHighlightedGoalId}
+                        onEditGoal={(g) => openEditSnapshot(plannerGoalToSnapshot(g, persistedById.get(g.goal_id)))}
                       />
-                    );
-                  })}
-                </div>
-              </div>
+
+                      <div id="goals-active" className="scroll-mt-28 max-md:scroll-mt-24" data-testid="goals-grid">
+                        <div data-bento-grid="true" className="grid gap-4 lg:grid-cols-2 2xl:grid-cols-3">
+                          {activePlannerGoals.map((g) => {
+                            const snap = plannerGoalToSnapshot(g, persistedById.get(g.goal_id));
+                            return (
+                              <GoalCard
+                                key={`${info?.dataset}:${g.goal_id}`}
+                                g={g}
+                                asOf={asOf}
+                                achievedAt={s.achieved.find((a) => a.goal_id === g.goal_id)?.achieved_at}
+                                dataset={info?.dataset}
+                                highlighted={highlightedGoalId === g.goal_id}
+                                onEdit={() => openEditSnapshot(snap)}
+                                onArchive={() => setArchivingGoal(snap)}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                    </>
+                  ) : (
+                    <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-6">
+                      <div className="flex flex-col gap-1">
+                        <h2 className="text-base font-semibold text-foreground">当前没有进行中的储蓄目标</h2>
+                        <p className="text-xs text-muted-foreground">上方记录了已达成的目标里程碑；你可以随时新建下一个心愿。</p>
+                      </div>
+                      <Button type="button" size="sm" onClick={openCreate}>
+                        <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                        新建目标
+                      </Button>
+                    </section>
+                  )}
+                </>
+              )}
+
+              {/* 已归档目标保留区（状态变更，记录保留） */}
+              {archivedPersistedGoals.length > 0 && (
+                <section id="goals-achieved" className="flex scroll-mt-28 flex-col gap-2 border-t border-border pt-4 max-md:scroll-mt-24" data-testid="goals-archived-section">
+                  <div className="flex items-center justify-between gap-2">
+                    <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
+                      <Archive className="size-4" strokeWidth={1.75} aria-hidden="true" />
+                      已归档目标
+                    </h2>
+                    <span className="num text-xs text-muted-foreground">{archivedPersistedGoals.length} 项</span>
+                  </div>
+                  <ul className="divide-y divide-border rounded-lg border border-border bg-card">
+                    {archivedPersistedGoals.map((g) => (
+                      <li
+                        key={g.goal_id}
+                        data-testid={`goal-archived-row-${g.goal_id}`}
+                        className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
+                      >
+                        <div className="flex min-w-0 items-center gap-2">
+                          <span className="truncate font-medium text-muted-foreground line-through">{g.name}</span>
+                          <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
+                            {goalStatusLabel(g.status)}
+                          </Badge>
+                        </div>
+                        <span className="num text-muted-foreground">
+                          {g.target_amount_minor != null ? money(g.target_amount_minor, g.currency) : "—"} · 死线 {g.target_date} · 第 {g.revision} 版
+                        </span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+              )}
+
+              <p className="text-xs text-muted-foreground">
+                拖动滑杆即可实时推演，不会改动你的账本记录；规划基于保守储蓄测算，不依赖激进收益假设。
+              </p>
             </>
-          ) : (
-            <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-border bg-card p-6">
-              <div className="flex flex-col gap-1">
-                <h2 className="text-base font-semibold text-foreground">当前没有进行中的储蓄目标</h2>
-                <p className="text-xs text-muted-foreground">上方记录了已达成的目标里程碑；你可以随时新建下一个心愿。</p>
-              </div>
-              <Button type="button" size="sm" onClick={openCreate}>
-                <Plus className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                新建目标
-              </Button>
-            </section>
           )}
-        </>
+        </div>
       )}
-
-      {/* 已归档目标保留区（状态变更，记录保留） */}
-      {archivedPersistedGoals.length > 0 && (
-        <section id="goals-achieved" className="flex scroll-mt-28 flex-col gap-2 border-t border-border pt-4 max-md:scroll-mt-24" data-testid="goals-archived-section">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-muted-foreground">
-              <Archive className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              已归档目标
-            </h2>
-            <span className="num text-xs text-muted-foreground">{archivedPersistedGoals.length} 项</span>
-          </div>
-          <ul className="divide-y divide-border rounded-lg border border-border bg-card">
-            {archivedPersistedGoals.map((g) => (
-              <li
-                key={g.goal_id}
-                data-testid={`goal-archived-row-${g.goal_id}`}
-                className="flex flex-wrap items-center justify-between gap-3 px-4 py-2.5 text-xs"
-              >
-                <div className="flex min-w-0 items-center gap-2">
-                  <span className="truncate font-medium text-muted-foreground line-through">{g.name}</span>
-                  <Badge variant="outline" className="h-5 px-1.5 text-[11px] text-muted-foreground">
-                    {goalStatusLabel(g.status)}
-                  </Badge>
-                </div>
-                <span className="num text-muted-foreground">
-                  {g.target_amount_minor != null ? money(g.target_amount_minor, g.currency) : "—"} · 死线 {g.target_date} · 第 {g.revision} 版
-                </span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
-
-      <p className="text-xs text-muted-foreground">
-        拖动滑杆即可实时推演，不会改动你的账本记录；规划基于保守储蓄测算，不依赖激进收益假设。
-      </p>
 
       <ChartDetailSheet
         open={drill != null}
@@ -1220,7 +1809,7 @@ export default function GoalsPage() {
 
       <PlanningBaselineDialog
         open={baselineDialogOpen}
-        profile={s.profile}
+        profile={s?.profile ?? null}
         onClose={() => setBaselineDialogOpen(false)}
         onSaved={(summary) => {
           setLiveMsg(summary);

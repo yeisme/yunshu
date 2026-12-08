@@ -14,23 +14,27 @@ import (
 )
 
 type BudgetItem struct {
-	BudgetID   string `json:"budget_id"`
-	Scope      string `json:"scope"`
-	CategoryID string `json:"category_id"`
-	Month      string `json:"month"`
-	LimitMinor int64  `json:"limit_minor"`
-	WarnPct    int    `json:"warn_pct"`
-	Enabled    bool   `json:"enabled"`
-	UpdatedAt  string `json:"updated_at"`
+	BudgetID     string `json:"budget_id"`
+	Scope        string `json:"scope"`
+	CategoryID   string `json:"category_id"`
+	Month        string `json:"month"`
+	Currency     string `json:"currency"`
+	RolloverMode string `json:"rollover_mode"`
+	LimitMinor   int64  `json:"limit_minor"`
+	WarnPct      int    `json:"warn_pct"`
+	Enabled      bool   `json:"enabled"`
+	UpdatedAt    string `json:"updated_at"`
 }
 
 type BudgetUpsertRequest struct {
-	Scope      string `json:"scope"`
-	CategoryID string `json:"category_id"`
-	Month      string `json:"month"`
-	LimitMinor int64  `json:"limit_minor"`
-	WarnPct    int    `json:"warn_pct"`
-	Enabled    *bool  `json:"enabled,omitempty"`
+	Scope        string `json:"scope"`
+	CategoryID   string `json:"category_id"`
+	Month        string `json:"month"`
+	Currency     string `json:"currency"`
+	RolloverMode string `json:"rollover_mode"`
+	LimitMinor   int64  `json:"limit_minor"`
+	WarnPct      int    `json:"warn_pct"`
+	Enabled      *bool  `json:"enabled,omitempty"`
 }
 
 type CopyMonthBudgetsRequest struct {
@@ -53,7 +57,11 @@ type BudgetProgress struct {
 	CategoryID          string `json:"category_id"`
 	CategoryName        string `json:"category_name"`
 	Month               string `json:"month"`
+	Currency            string `json:"currency"`
+	RolloverMode        string `json:"rollover_mode"`
 	LimitMinor          int64  `json:"limit_minor"`
+	CarryoverMinor      int64  `json:"carryover_minor"`
+	EffectiveLimitMinor int64  `json:"effective_limit_minor"`
 	SpentMinor          int64  `json:"spent_minor"`
 	RemainingMinor      int64  `json:"remaining_minor"`
 	DailyRemainingMinor int64  `json:"daily_remaining_minor"`
@@ -75,11 +83,11 @@ type BudgetStatusReport struct {
 	WarningCount     int              `json:"warning_count"`
 }
 
-const budgetColumns = `budget_id, scope, category_id, month, limit_minor, warn_pct, enabled, updated_at`
+const budgetColumns = `budget_id, scope, category_id, month, limit_minor, warn_pct, enabled, updated_at, currency, rollover_mode`
 
 func scanBudget(row interface{ Scan(...any) error }) (BudgetItem, error) {
 	var b BudgetItem
-	err := row.Scan(&b.BudgetID, &b.Scope, &b.CategoryID, &b.Month, &b.LimitMinor, &b.WarnPct, &b.Enabled, &b.UpdatedAt)
+	err := row.Scan(&b.BudgetID, &b.Scope, &b.CategoryID, &b.Month, &b.LimitMinor, &b.WarnPct, &b.Enabled, &b.UpdatedAt, &b.Currency, &b.RolloverMode)
 	return b, err
 }
 
@@ -143,6 +151,16 @@ func (a *App) UpsertBudget(ctx context.Context, req BudgetUpsertRequest) (Budget
 	if req.LimitMinor <= 0 {
 		return BudgetItem{}, NewError(CodeInvalidArgument, false, "预算限额必须为正整数").WithDetail("field", "limit_minor")
 	}
+	if req.Currency != "" {
+		var err error
+		req.Currency, err = validateSupportedCurrency("currency", req.Currency)
+		if err != nil {
+			return BudgetItem{}, err
+		}
+	}
+	if req.RolloverMode != "" && req.RolloverMode != "none" && req.RolloverMode != "carry_surplus" {
+		return BudgetItem{}, NewError(CodeInvalidArgument, false, "预算结转模式须为 none 或 carry_surplus").WithDetail("field", "rollover_mode")
+	}
 	if req.WarnPct == 0 {
 		req.WarnPct = 80
 	}
@@ -179,6 +197,14 @@ func (a *App) upsertBudgetTx(ctx context.Context, tx *sql.Tx, req BudgetUpsertRe
 	if saved.BudgetID == "" {
 		saved.BudgetID = "bdg_" + model.NewRequestID()
 		saved.Enabled = true
+		saved.Currency, saved.RolloverMode = "CNY", "none"
+	}
+	// Older clients omit the new fields when editing a budget.
+	if req.Currency != "" {
+		saved.Currency = req.Currency
+	}
+	if req.RolloverMode != "" {
+		saved.RolloverMode = req.RolloverMode
 	}
 	if req.Enabled != nil {
 		saved.Enabled = *req.Enabled
@@ -187,11 +213,12 @@ func (a *App) upsertBudgetTx(ctx context.Context, tx *sql.Tx, req BudgetUpsertRe
 	saved.LimitMinor, saved.WarnPct = req.LimitMinor, req.WarnPct
 	saved.UpdatedAt = a.now().In(model.Shanghai).Format(time.RFC3339Nano)
 	_, err = tx.ExecContext(ctx, `
-		INSERT INTO category_budgets (`+budgetColumns+`) VALUES(?,?,?,?,?,?,?,?)
+		INSERT INTO category_budgets (`+budgetColumns+`) VALUES(?,?,?,?,?,?,?,?,?,?)
 		ON CONFLICT(scope, category_id, month) DO UPDATE SET
 			limit_minor=excluded.limit_minor, warn_pct=excluded.warn_pct,
-			enabled=excluded.enabled, updated_at=excluded.updated_at`,
-		saved.BudgetID, saved.Scope, saved.CategoryID, saved.Month, saved.LimitMinor, saved.WarnPct, saved.Enabled, saved.UpdatedAt)
+			enabled=excluded.enabled, updated_at=excluded.updated_at,
+			currency=excluded.currency, rollover_mode=excluded.rollover_mode`,
+		saved.BudgetID, saved.Scope, saved.CategoryID, saved.Month, saved.LimitMinor, saved.WarnPct, saved.Enabled, saved.UpdatedAt, saved.Currency, saved.RolloverMode)
 	if err != nil {
 		return BudgetItem{}, err
 	}
@@ -247,6 +274,7 @@ func (a *App) CopyMonthBudgets(ctx context.Context, req CopyMonthBudgetsRequest)
 			saved, err := a.upsertBudgetTx(ctx, tx, BudgetUpsertRequest{
 				Scope: b.Scope, CategoryID: b.CategoryID, Month: req.ToMonth,
 				LimitMinor: b.LimitMinor, WarnPct: b.WarnPct, Enabled: &b.Enabled,
+				Currency: b.Currency, RolloverMode: b.RolloverMode,
 			})
 			if err != nil {
 				return err
@@ -320,11 +348,16 @@ func (a *App) recordBudgetChange(ctx context.Context, tx *sql.Tx, action string,
 // NewBudgetStatusReport builds an empty calendar for the selected month. The
 // current Shanghai business day counts toward days elapsed.
 func NewBudgetStatusReport(month string, asOf time.Time) (BudgetStatusReport, error) {
-	report := BudgetStatusReport{Month: month, Categories: []BudgetProgress{}}
 	start, err := parseBudgetMonth(month, "month")
 	if err != nil {
-		return report, err
+		return BudgetStatusReport{Month: month, Categories: []BudgetProgress{}}, err
 	}
+	return budgetCalendar(start, asOf), nil
+}
+
+func budgetCalendar(start, asOf time.Time) BudgetStatusReport {
+	month := start.Format("2006-01")
+	report := BudgetStatusReport{Month: month, Categories: []BudgetProgress{}}
 	report.DaysInMonth = start.AddDate(0, 1, -1).Day()
 	today := asOf.In(model.Shanghai)
 	switch currentMonth := today.Format("2006-01"); {
@@ -334,66 +367,53 @@ func NewBudgetStatusReport(month string, asOf time.Time) (BudgetStatusReport, er
 		report.DaysElapsed = report.DaysInMonth
 	}
 	report.DaysRemaining = report.DaysInMonth - report.DaysElapsed
-	return report, nil
+	return report
 }
 
-// BudgetStatus prices each confirmed expense/refund once, sharing the same
-// SQLite snapshot across rates, ledger entries, category names, and limits.
+// BudgetStatus reads both calendar months, their effective limits, and the FX
+// rates for all required budget currencies in the same SQLite snapshot.
 func (a *App) BudgetStatus(ctx context.Context, month string) (BudgetStatusReport, error) {
 	if err := a.requireStore(); err != nil {
 		return BudgetStatusReport{Categories: []BudgetProgress{}}, err
 	}
-	asOf := a.now()
-	report, err := NewBudgetStatusReport(month, asOf)
+	start, err := parseBudgetMonth(month, "month")
 	if err != nil {
-		return report, err
+		return BudgetStatusReport{Month: month, Categories: []BudgetProgress{}}, err
 	}
+	asOf := a.now()
+	report := budgetCalendar(start, asOf)
 	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		var total big.Int
-		byCategory := make(map[string]*big.Int)
-		lastDate := fmt.Sprintf("%s-%02d", month, report.DaysInMonth)
-		err := store.VisitBudgetExpensesTx(ctx, tx, month+"-01", lastDate, asOf.UnixMilli(), func(e store.BudgetExpense) error {
-			amount, err := budgetExpenseCNYMinor(e)
+		previous := start.AddDate(0, -1, 0)
+		rules, err := budgetRulesTx(ctx, tx, month, previous.Format("2006-01"))
+		if err != nil {
+			return err
+		}
+		currentTotals, priorTotals := budgetTotals{}, budgetTotals{}
+		for _, b := range rules {
+			currentTotals.include(b.Currency, b.CategoryID)
+			if b.priorLimitMinor > 0 {
+				priorTotals.include(b.priorCurrency, b.CategoryID)
+			}
+		}
+		// The legacy CNY report counts estimated FX across the whole month,
+		// including months with no enabled limits.
+		if len(rules) == 0 || currentTotals["CNY"] != nil {
+			currentTotals.include("CNY", "")
+		}
+		report.EstimatedFXCount, err = currentTotals.load(ctx, tx, start, asOf)
+		if err != nil {
+			return err
+		}
+		if _, err := priorTotals.load(ctx, tx, previous, asOf); err != nil {
+			return err
+		}
+		for _, rule := range rules {
+			b := rule.BudgetProgress
+			b.CarryoverMinor, err = rule.carryoverMinorTx(ctx, tx, priorTotals, min(start.UnixMilli()-1, asOf.UnixMilli()))
 			if err != nil {
 				return err
 			}
-			if e.Estimated {
-				report.EstimatedFXCount++
-			}
-			signed := big.NewInt(amount)
-			total.Add(&total, signed)
-			sum := byCategory[e.CategoryID]
-			if sum == nil {
-				sum = new(big.Int)
-				byCategory[e.CategoryID] = sum
-			}
-			sum.Add(sum, signed)
-			return nil
-		})
-		if err != nil {
-			return err
-		}
-		// A disabled month-specific row also shadows its recurring default.
-		rows, err := tx.QueryContext(ctx, `
-			SELECT b.budget_id, b.scope, b.category_id, COALESCE(c.name, b.category_id), b.limit_minor, b.warn_pct
-			FROM category_budgets b LEFT JOIN category c ON c.category_id=b.category_id
-			WHERE b.enabled=1 AND (b.month=? OR (b.month='default' AND NOT EXISTS (
-				SELECT 1 FROM category_budgets m WHERE m.scope=b.scope AND m.category_id=b.category_id AND m.month=?
-			))) ORDER BY b.scope DESC, b.category_id`, month, month)
-		if err != nil {
-			return err
-		}
-		defer rows.Close()
-		for rows.Next() {
-			b := BudgetProgress{Month: month, Enabled: true}
-			if err := rows.Scan(&b.BudgetID, &b.Scope, &b.CategoryID, &b.CategoryName, &b.LimitMinor, &b.WarnPct); err != nil {
-				return err
-			}
-			spent := byCategory[b.CategoryID]
-			if b.Scope == "overall" {
-				spent = &total
-			}
-			if err := b.setSpending(spent, report.DaysRemaining); err != nil {
+			if err := b.setSpending(currentTotals[b.Currency][b.CategoryID], report.DaysRemaining); err != nil {
 				return err
 			}
 			switch b.Status {
@@ -408,7 +428,7 @@ func (a *App) BudgetStatus(ctx context.Context, month string) (BudgetStatusRepor
 				report.Categories = append(report.Categories, b)
 			}
 		}
-		return rows.Err()
+		return nil
 	})
 	if err != nil {
 		return BudgetStatusReport{Categories: []BudgetProgress{}}, MapError(err)
@@ -416,14 +436,132 @@ func (a *App) BudgetStatus(ctx context.Context, month string) (BudgetStatusRepor
 	return report, nil
 }
 
-func budgetExpenseCNYMinor(e store.BudgetExpense) (int64, error) {
-	if e.Currency == "CNY" {
-		return e.AmountMinor, nil
+type monthlyBudgetRule struct {
+	BudgetProgress
+	priorLimitMinor int64
+	priorCurrency   string
+}
+
+func (r monthlyBudgetRule) carryoverMinorTx(ctx context.Context, tx *sql.Tx, totals budgetTotals, cutoffMS int64) (int64, error) {
+	if r.priorLimitMinor == 0 {
+		return 0, nil
 	}
-	if e.RateDen == 0 {
-		return 0, NewError(CodeCurrencyMixed, false, "缺少折算预算支出所需的人民币汇率").WithDetail("currency", e.Currency)
+	surplus := big.NewInt(r.priorLimitMinor)
+	surplus.Sub(surplus, totals[r.priorCurrency][r.CategoryID])
+	if surplus.Sign() <= 0 {
+		return 0, nil
 	}
-	amount, err := model.ConvertMinor(e.AmountMinor, e.Currency, "CNY", e.RateNum, e.RateDen)
+	if !surplus.IsInt64() {
+		return 0, NewError(model.CodeAmountOverflow, false, "预算结转超出可表示范围")
+	}
+	return convertReportMinorAtTx(ctx, tx, surplus.Int64(), r.priorCurrency, r.Currency, cutoffMS)
+}
+
+func budgetRulesTx(ctx context.Context, tx *sql.Tx, month, previous string) ([]monthlyBudgetRule, error) {
+	// A disabled monthly override shadows its recurring default in either month.
+	rows, err := tx.QueryContext(ctx, `
+		SELECT b.budget_id,b.scope,b.category_id,COALESCE(c.name,b.category_id),b.limit_minor,b.warn_pct,
+		       b.currency,b.rollover_mode,COALESCE(p.limit_minor,0),COALESCE(p.currency,'')
+		FROM category_budgets b LEFT JOIN category c ON c.category_id=b.category_id
+		LEFT JOIN category_budgets p ON b.rollover_mode='carry_surplus' AND p.enabled=1 AND p.budget_id=(
+			SELECT m.budget_id FROM category_budgets m WHERE m.scope=b.scope AND m.category_id=b.category_id
+			AND m.month IN (?2,'default') ORDER BY (m.month='default') LIMIT 1)
+		WHERE b.enabled=1 AND (b.month=?1 OR (b.month='default' AND NOT EXISTS (
+			SELECT 1 FROM category_budgets m WHERE m.scope=b.scope AND m.category_id=b.category_id AND m.month=?1
+		))) ORDER BY b.scope DESC,b.category_id`, month, previous)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var rules []monthlyBudgetRule
+	for rows.Next() {
+		var b monthlyBudgetRule
+		b.Month, b.Enabled = month, true
+		if err := rows.Scan(&b.BudgetID, &b.Scope, &b.CategoryID, &b.CategoryName, &b.LimitMinor, &b.WarnPct,
+			&b.Currency, &b.RolloverMode, &b.priorLimitMinor, &b.priorCurrency); err != nil {
+			return nil, err
+		}
+		rules = append(rules, b)
+	}
+	return rules, rows.Err()
+}
+
+// Totals by reporting currency and category. The empty category is the overall limit.
+type budgetTotals map[string]map[string]*big.Int
+
+func (totals budgetTotals) include(currency, category string) {
+	if totals[currency] == nil {
+		totals[currency] = make(map[string]*big.Int)
+	}
+	totals[currency][category] = new(big.Int)
+}
+
+func (totals budgetTotals) load(ctx context.Context, tx *sql.Tx, start, asOf time.Time) (int, error) {
+	firstDate := start.Format(time.DateOnly)
+	lastDate := start.AddDate(0, 1, -1).Format(time.DateOnly)
+	estimated := 0
+	for currency, sums := range totals {
+		err := store.VisitBudgetExpensesInCurrencyTx(ctx, tx, firstDate, lastDate, asOf.UnixMilli(), currency, func(e store.BudgetExpense) error {
+			overall, category := sums[""], sums[e.CategoryID]
+			if overall == nil && category == nil {
+				return nil
+			}
+			amount := e.AmountMinor
+			if e.Currency != currency {
+				if e.RateDen == 0 {
+					return NewError(CodeCurrencyMixed, false, fmt.Sprintf("预算支出缺少 %s 到 %s 的汇率", e.Currency, currency))
+				}
+				var err error
+				amount, err = convertReportMinor(amount, e.Currency, currency, e.RateNum, e.RateDen)
+				if err != nil {
+					return err
+				}
+			}
+			if e.Estimated {
+				estimated++
+			}
+			signed := big.NewInt(amount)
+			if overall != nil {
+				overall.Add(overall, signed)
+			}
+			if e.CategoryID != "" && category != nil {
+				category.Add(category, signed)
+			}
+			return nil
+		})
+		if err != nil {
+			return 0, err
+		}
+	}
+	return estimated, nil
+}
+
+// Use the same direct dated snapshot and CNY default precedence as ledger spending.
+func convertReportMinorAtTx(ctx context.Context, tx *sql.Tx, amountMinor int64, from, to string, cutoffMS int64) (int64, error) {
+	if from == to {
+		return amountMinor, nil
+	}
+	snap, err := store.FindLatestFXSnapshotTx(ctx, tx, from, to, cutoffMS)
+	if err != nil {
+		return 0, err
+	}
+	if snap != nil {
+		return convertReportMinor(amountMinor, from, to, snap.RateNum, snap.RateDen)
+	}
+	if to == "CNY" {
+		def, err := store.FindEnabledDefaultFXRateTx(ctx, tx, from)
+		if err != nil {
+			return 0, err
+		}
+		if def != nil {
+			return convertReportMinor(amountMinor, from, to, def.RateNum, def.RateDen)
+		}
+	}
+	return 0, NewError(CodeCurrencyMixed, false, fmt.Sprintf("缺少 %s 到 %s 的折算汇率", from, to))
+}
+
+func convertReportMinor(amountMinor int64, from, to string, num, den int64) (int64, error) {
+	amount, err := model.ConvertMinor(amountMinor, from, to, num, den)
 	var fx *model.FXError
 	if errors.As(err, &fx) {
 		return 0, NewError(fx.Code, false, fx.Message)
@@ -432,10 +570,12 @@ func budgetExpenseCNYMinor(e store.BudgetExpense) (int64, error) {
 }
 
 func (b *BudgetProgress) setSpending(spent *big.Int, daysRemaining int) error {
-	if spent == nil {
-		spent = new(big.Int)
+	var err error
+	b.EffectiveLimitMinor, err = checkedAddInt64(b.LimitMinor, b.CarryoverMinor)
+	if err != nil {
+		return err
 	}
-	limit := big.NewInt(b.LimitMinor)
+	limit := big.NewInt(b.EffectiveLimitMinor)
 	remaining := new(big.Int).Sub(limit, spent)
 	usage := new(big.Int).Mul(spent, big.NewInt(10000))
 	usage.Quo(usage, limit)
@@ -445,7 +585,7 @@ func (b *BudgetProgress) setSpending(spent *big.Int, daysRemaining int) error {
 	b.SpentMinor, b.RemainingMinor, b.UsageBp = spent.Int64(), remaining.Int64(), int(usage.Int64())
 	b.DailyRemainingMinor = max(0, b.RemainingMinor) / int64(max(1, daysRemaining))
 	switch {
-	case b.SpentMinor > b.LimitMinor:
+	case b.SpentMinor > b.EffectiveLimitMinor:
 		b.Status = "exceeded"
 	case b.UsageBp >= b.WarnPct*100:
 		b.Status = "warning"

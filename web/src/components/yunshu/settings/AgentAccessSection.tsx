@@ -42,6 +42,8 @@ import {
 } from "@/components/ui/dialog";
 import { formatUserError } from "@/components/yunshu/EmptyState";
 import { AgentKeyDialog } from "@/components/yunshu/settings/AgentKeyDialog";
+import { AgentInboxDrawer } from "@/components/yunshu/agent/AgentInboxDrawer";
+import { useGo } from "@/lib/go";
 import { cn } from "@/lib/utils";
 
 type ConfirmAction =
@@ -125,6 +127,21 @@ export function formatAuditActionLabel(action: string): string {
       return "轮换 Agent Key";
     case "agent_auth.key.revoke":
       return "永久吊销 Agent Key";
+    case "entry.record":
+    case "entry.create":
+      return "写入待审记账草稿";
+    case "attachment.attach":
+      return "归档远程发票凭证";
+    case "ledger.query":
+      return "检索账本流水";
+    case "cashflow.summary":
+      return "汇总月度现金流";
+    case "subscription.inspect":
+      return "巡检订阅续费计划";
+    case "budget.analyze":
+      return "分析分类预算执行";
+    case "balance.snapshot":
+      return "读取净值与账户快照";
     default:
       return action;
   }
@@ -334,6 +351,16 @@ export interface AgentAccessSectionProps {
  * 3. 最近 Agent 访问审计记录（agent_auth.* 与 MCP 入口审计轨迹）
  */
 export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
+  const [inboxOpen, setInboxOpen] = useState(false);
+  const pending = useGo(async () => {
+    try {
+      return (await AgentAuth.listPendingConfirmations?.()) ?? [];
+    } catch (err) {
+      if (/ListPendingConfirmations (?:is not bound|was not recorded)/i.test(String(err))) return [];
+      throw err;
+    }
+  }, []);
+  const pendingCount = pending.data?.filter((item) => item.state === "pending").length ?? 0;
   const [status, setStatus] = useState<VaultStatus | null>(null);
   const [accounts, setAccounts] = useState<AccountSnapshot[]>([]);
   const [auditEvents, setAuditEvents] = useState<AuditEntry[]>([]);
@@ -566,11 +593,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
             size="sm"
             variant="outline"
             data-testid="agent-auth-refresh-btn"
-            onClick={() => void refresh()}
+            onClick={() => { pending.reload(); void refresh(); }}
             disabled={loading}
           >
             <RefreshCw className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
             刷新
+          </Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setInboxOpen(true); pending.reload(); }}>
+            Agent 待确认收件箱
+            {pendingCount > 0 && <Badge variant="secondary" className="num">{pendingCount}</Badge>}
           </Button>
           {status?.vault_initialized && !status.read_only && (
             <Button
@@ -685,6 +716,15 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
                   活跃 Key {status.active_key_count} 个 · 更新于 {formatShortTime(status.policy.updated_at)}
                 </span>
               </div>
+
+              {status.read_only && (
+                <div
+                  data-testid="agent-vault-readonly-notice"
+                  className="rounded-md border border-info/30 bg-info-bg px-3 py-2 text-xs text-info-text"
+                >
+                  当前为演示沙盒只读示例密钥（隔离临时保险箱）。切换至真实账本后即可初始化本地主密码并签发您自己的 MCP / CLI Key。
+                </div>
+              )}
 
               <div className="grid grid-cols-1 gap-3 md:grid-cols-3">
                 <div className="flex items-center justify-between gap-3 rounded-lg border border-border bg-background p-3">
@@ -1003,6 +1043,24 @@ export function AgentAccessSection({ onAnnounce }: AgentAccessSectionProps) {
           </div>
         </>
       ) : null}
+
+      <AgentInboxDrawer
+        open={inboxOpen}
+        onOpenChange={setInboxOpen}
+        items={pending.data ?? []}
+        loading={pending.loading}
+        error={pending.error ? formatUserError(pending.error, "读取待确认请求").inlineText : null}
+        readOnly={!status || status.read_only || Boolean(loadError)}
+        onRefresh={pending.reload}
+        onReject={async (tokenId, reason) => {
+          await AgentAuth.rejectPendingConfirmation(tokenId, reason);
+          pending.reload();
+          void refresh();
+          const message = "已驳回请求并记录审计";
+          setNotice({ tone: "positive", text: message });
+          onAnnounce?.(message);
+        }}
+      />
 
       {/* 签发 / 轮换明文展示弹窗 */}
       <AgentKeyDialog

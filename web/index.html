@@ -20,9 +20,13 @@
           d.style.colorScheme = dark ? "dark" : "light";
           var acc = localStorage.getItem("yunshu.accent");
           var accent =
-            acc === "blue" || acc === "cyan" || acc === "green" || acc === "amber" || acc === "purple" ? acc : "blue";
+            acc === "blue" || acc === "cyan" || acc === "green" || acc === "amber" || acc === "purple" ||
+            acc === "ink" || acc === "pine" || acc === "terracotta" ? acc : "blue";
           d.dataset.accent = accent;
           d.style.setProperty("--accent-user", "var(--accent-preset-" + accent + ")");
+          var mo = localStorage.getItem("yunshu.motion");
+          d.dataset.motion = mo === "subtle" || mo === "reduced" ? mo : "expressive";
+          d.dataset.paper = localStorage.getItem("yunshu.paper") === "off" ? "off" : "on";
           var den = localStorage.getItem("yunshu.density");
           d.dataset.density = den === "compact" ? "compact" : "comfortable";
         } catch (e) {}
@@ -42,6 +46,7 @@
         transition: none !important;
       }
     </style>
+    <link rel="icon" type="image/png" sizes="64x64" href="/favicon.png" />
     <title>云枢</title>
   </head>
   <body>

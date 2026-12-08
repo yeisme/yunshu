@@ -75,11 +75,11 @@ func TestBudgetStatusMonthlyProgressAndFXPrecedence(t *testing.T) {
 	if report.Month != "2026-11" || report.DaysInMonth != 30 || report.DaysElapsed != 24 || report.DaysRemaining != 6 || report.EstimatedFXCount != 1 || report.ExceededCount != 1 || report.WarningCount != 1 {
 		t.Fatalf("report: %+v", report)
 	}
-	wantOverall := app.BudgetProgress{BudgetID: overall.BudgetID, Scope: "overall", Month: "2026-11", Enabled: true, LimitMinor: 3000, SpentMinor: 2400, RemainingMinor: 600, DailyRemainingMinor: 100, UsageBp: 8000, WarnPct: 80, Status: "warning"}
+	wantOverall := app.BudgetProgress{BudgetID: overall.BudgetID, Scope: "overall", Month: "2026-11", Enabled: true, Currency: "CNY", RolloverMode: "none", EffectiveLimitMinor: 3000, LimitMinor: 3000, SpentMinor: 2400, RemainingMinor: 600, DailyRemainingMinor: 100, UsageBp: 8000, WarnPct: 80, Status: "warning"}
 	if report.Overall == nil || *report.Overall != wantOverall {
 		t.Fatalf("overall: %+v", report.Overall)
 	}
-	wantFood := app.BudgetProgress{BudgetID: override.BudgetID, Scope: "category", CategoryID: *food, CategoryName: "餐饮", Month: "2026-11", Enabled: true, LimitMinor: 1800, SpentMinor: 1820, RemainingMinor: -20, DailyRemainingMinor: 0, UsageBp: 10111, WarnPct: 80, Status: "exceeded"}
+	wantFood := app.BudgetProgress{BudgetID: override.BudgetID, Scope: "category", CategoryID: *food, CategoryName: "餐饮", Month: "2026-11", Enabled: true, Currency: "CNY", RolloverMode: "none", EffectiveLimitMinor: 1800, LimitMinor: 1800, SpentMinor: 1820, RemainingMinor: -20, DailyRemainingMinor: 0, UsageBp: 10111, WarnPct: 80, Status: "exceeded"}
 	if len(report.Categories) != 2 || report.Categories[0] != wantFood || report.Categories[1].Status != "ok" || report.Categories[1].SpentMinor != 0 {
 		t.Fatalf("category progress: %+v", report.Categories)
 	}
@@ -111,7 +111,7 @@ func TestBudgetsLifecycleAuditAndRollback(t *testing.T) {
 	}
 	req := app.BudgetUpsertRequest{Scope: "overall", Month: "default", LimitMinor: 1000}
 	b := saveBudget(t, a, req)
-	if !b.Enabled || b.WarnPct != 80 || b.UpdatedAt != fixedClock.Format(time.RFC3339Nano) {
+	if !b.Enabled || b.Currency != "CNY" || b.RolloverMode != "none" || b.WarnPct != 80 || b.UpdatedAt != fixedClock.Format(time.RFC3339Nano) {
 		t.Fatalf("defaults: %+v", b)
 	}
 	req.LimitMinor = 2500
@@ -178,6 +178,8 @@ func TestBudgetValidationAndExactArithmetic(t *testing.T) {
 	a, _ := openTestApp(t)
 	ctx := t.Context()
 	for _, req := range []app.BudgetUpsertRequest{
+		{Scope: "overall", Month: "default", LimitMinor: 1, RolloverMode: "carry_debt"},
+		{Scope: "overall", Month: "default", LimitMinor: 1, Currency: "invalid"},
 		{Scope: "overall", Month: "default", LimitMinor: -1}, {Scope: "overall", Month: "2026-13", LimitMinor: 1},
 		{Scope: "overall", Month: "default", LimitMinor: 1, WarnPct: 101}, {Scope: "category", Month: "default", LimitMinor: 1},
 		{Scope: "overall", CategoryID: "cat_food", Month: "default", LimitMinor: 1}, {Scope: "invalid", Month: "default", LimitMinor: 1},
@@ -357,5 +359,82 @@ func TestCopyMonthBudgetsRollsBackOnSecondAuditFailure(t *testing.T) {
 	chain, err := a.VerifyAuditChain(ctx)
 	if err != nil || !chain.Valid || chain.Count != 2 || countQuery(t, s, `SELECT count(*) FROM changelog WHERE entity_type='budget'`) != 2 {
 		t.Fatalf("expected only setup history after rollback: %+v %v", chain, err)
+	}
+}
+
+func TestBudgetCarrySurplusUsesOnlyPrecedingMonth(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := t.Context()
+	food := "cat_food"
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "default", LimitMinor: 1000, RolloverMode: "carry_surplus"})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "2025-12", LimitMinor: 1400})
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "category", CategoryID: food, Month: "default", LimitMinor: 600, RolloverMode: "carry_surplus"})
+	budgetEntry(t, a, "dec-food", "2025-12-31T22:00:00+08:00", "CNY", "expense", 800, &food, true)
+	budgetEntry(t, a, "dec-refund", "2025-12-31T23:00:00+08:00", "CNY", "refund", 100, &food, true)
+	budgetEntry(t, a, "dec-pending", "2025-12-01T10:00:00+08:00", "CNY", "expense", 3000, &food, false)
+	budgetEntry(t, a, "jan-food", "2026-01-01T00:00:00+08:00", "CNY", "expense", 1190, &food, true)
+	r, err := a.BudgetStatus(ctx, "2026-01")
+	if err != nil || r.Overall == nil || len(r.Categories) != 1 {
+		t.Fatalf("status: %+v %v", r, err)
+	}
+	b := r.Overall
+	if b.CarryoverMinor != 700 || b.EffectiveLimitMinor != 1700 || b.SpentMinor != 1190 || b.RemainingMinor != 510 || b.DailyRemainingMinor != 510 || b.UsageBp != 7000 || b.Status != "ok" || b.RolloverMode != "carry_surplus" {
+		t.Fatalf("overall: %+v", b)
+	}
+	if c := r.Categories[0]; c.CarryoverMinor != 0 || c.EffectiveLimitMinor != 600 || c.Status != "exceeded" || r.ExceededCount != 1 {
+		t.Fatalf("overspent: %+v", r)
+	}
+	november, err := a.BudgetStatus(ctx, "2026-11")
+	if err != nil || november.Overall == nil || november.DaysRemaining != 6 || november.Overall.CarryoverMinor != 1000 || november.Overall.DailyRemainingMinor != 333 {
+		t.Fatalf("daily limit after rollover: %+v %v", november, err)
+	}
+	// The previous override shadows the default even if it is disabled.
+	off := false
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "2025-12", LimitMinor: 1400, Enabled: &off})
+	r, err = a.BudgetStatus(ctx, "2026-01")
+	if err != nil || r.Overall == nil || r.Overall.CarryoverMinor != 0 || r.Overall.Status != "exceeded" {
+		t.Fatalf("disabled prior: %+v %v", r, err)
+	}
+}
+
+func TestBudgetRolloverCurrencyAndCopy(t *testing.T) {
+	a, _ := openTestApp(t)
+	ctx := t.Context()
+	source := app.BudgetUpsertRequest{Scope: "overall", Month: "2026-09", LimitMinor: 500, Currency: "USD", RolloverMode: "carry_surplus"}
+	saveBudget(t, a, source)
+	source.Currency, source.RolloverMode = "", "" // Old callers send only existing settings.
+	b := saveBudget(t, a, source)
+	if b.Currency != "USD" || b.RolloverMode != "carry_surplus" {
+		t.Fatalf("legacy edit: %+v", b)
+	}
+	copied, err := a.CopyMonthBudgets(ctx, app.CopyMonthBudgetsRequest{FromMonth: "2026-09", ToMonth: "2026-10"})
+	if err != nil || len(copied.Items) != 1 || copied.Items[0].Currency != "USD" || copied.Items[0].RolloverMode != "carry_surplus" {
+		t.Fatalf("copy: %+v %v", copied, err)
+	}
+	budgetEntry(t, a, "sep-usd", "2026-09-01T12:00:00+08:00", "USD", "expense", 250, nil, true)
+	budgetEntry(t, a, "oct-jpy", "2026-10-01T12:00:00+08:00", "JPY", "expense", 750, nil, true)
+	if _, err := a.BudgetStatus(ctx, "2026-10"); app.ErrorCode(err) != app.CodeCurrencyMixed {
+		t.Fatalf("missing JPY/USD: %v", err)
+	}
+	if _, err := a.RecordFXSnapshot(ctx, app.FXSnapshotWriteRequest{IdempotencyKey: "budget-jpy-usd", BaseCurrency: "JPY", QuoteCurrency: "USD", RateNum: 1, RateDen: 150, RateRef: "bank", RateTimestamp: "2026-10-01T09:00:00+08:00", StaleAfterSeconds: 86400}); err != nil {
+		t.Fatal(err)
+	}
+	r, err := a.BudgetStatus(ctx, "2026-10")
+	if err != nil || r.Overall == nil || r.Overall.Currency != "USD" || r.Overall.SpentMinor != 500 || r.Overall.CarryoverMinor != 250 || r.Overall.EffectiveLimitMinor != 750 {
+		t.Fatalf("USD rollover: %+v %v", r, err)
+	}
+	// A change of budget currency prices the previous surplus at month close.
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "2026-10", Currency: "CNY", LimitMinor: 500})
+	r, err = a.BudgetStatus(ctx, "2026-10")
+	if err != nil || r.Overall == nil || r.Overall.CarryoverMinor != 1800 || r.Overall.EffectiveLimitMinor != 2300 {
+		t.Fatalf("USD to CNY rollover: %+v %v", r, err)
+	}
+}
+
+func TestBudgetRolloverOverflow(t *testing.T) {
+	a, _ := openTestApp(t)
+	saveBudget(t, a, app.BudgetUpsertRequest{Scope: "overall", Month: "default", LimitMinor: math.MaxInt64, RolloverMode: "carry_surplus"})
+	if _, err := a.BudgetStatus(t.Context(), "2026-11"); app.ErrorCode(err) != model.CodeAmountOverflow {
+		t.Fatalf("effective limit overflow: %v", err)
 	}
 }

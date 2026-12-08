@@ -9,7 +9,6 @@ import {
   type ImportPreview,
   type ImportResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
 
 export type MappingKey = keyof ImportMapping;
 
@@ -1023,31 +1022,7 @@ function entryFingerprint(businessDate: string, amountMinor: number, merchant: s
   return `${businessDate}|${amountMinor}|${normalizeMerchantPreview(merchant)}|${currency}|${direction}`;
 }
 
-function previewDraftToEntryRow(draft: ImportDraft): EntryRow {
-  const e = draft.entry;
-  return {
-    entry_id: e.entry_id,
-    business_date: e.business_date,
-    occurred_at: e.occurred_at,
-    merchant_name: e.merchant_name,
-    category_id: e.category_id,
-    category_name: "待归类",
-    account_name: e.account_id.startsWith("acct_csv_")
-      ? e.currency && e.currency !== "CNY"
-        ? `CSV 导入 (${e.currency})`
-        : "CSV 导入"
-      : e.account_id,
-    amount_minor: e.amount_minor,
-    currency: e.currency,
-    direction: e.direction,
-    status: "pending",
-    pending_reason: e.pending_reason ?? "missing_evidence",
-    source_ref_count: e.source_refs.length || 1,
-    revision: e.revision || 1,
-  };
-}
-
-// 浏览器预览模式会话态已提交记录（按 dataset 隔离），刷新页面自动清零
+// 浏览器会话态导入状态（仅保留用于本地 CSV 预览单测）
 type DatasetKey = "demo" | "real";
 interface SessionImportStore {
   demo: { rows: EntryRow[]; refs: Set<string>; fingerprints: Set<string> };
@@ -1078,11 +1053,14 @@ function getSessionSnapshot() {
   return sessionCacheSnapshot;
 }
 
-/** 订阅当前数据集在浏览器预览会话中新导入的待确认账目。 */
-export function useSessionImportedEntries(dataset: string | undefined): EntryRow[] {
-  const snap = useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionSnapshot);
-  if (!isPreview()) return [];
-  return dataset === "real" ? snap.real : snap.demo;
+export function sessionImportedRows(dataset: "real" | "demo"): EntryRow[] {
+  return sessionCacheSnapshot[dataset];
+}
+
+/** 订阅当前数据集会话中新导入的待确认账目（现统一由 Go SQLite 驱动，返回空数组）。 */
+export function useSessionImportedEntries(_dataset: string | undefined): EntryRow[] {
+  useSyncExternalStore(subscribeSession, getSessionSnapshot, getSessionSnapshot);
+  return [];
 }
 
 export function resetSessionImportedEntries(dataset?: DatasetKey) {
@@ -1246,49 +1224,9 @@ export function previewCSVLocally(
   };
 }
 
-function commitImportLocally(preview: ImportPreview, dataset: DatasetKey): ImportResult {
-  const bucket = sessionStore[dataset];
-  const existingIds = new Set(bucket.rows.map((r) => r.entry_id));
-  let imported = 0;
-  let duplicates = 0;
-  const entryIds: string[] = [];
-
-  for (const draft of preview.drafts) {
-    const e = draft.entry;
-    const fp = entryFingerprint(e.business_date, e.amount_minor, e.merchant_name ?? "", e.currency, e.direction);
-    const alreadyDuplicate =
-      e.pending_reason === "duplicate_candidate" ||
-      existingIds.has(e.entry_id) ||
-      (e.external_ref != null && bucket.refs.has(e.external_ref)) ||
-      bucket.fingerprints.has(fp);
-
-    if (alreadyDuplicate) {
-      duplicates++;
-      continue;
-    }
-
-    bucket.rows.unshift(previewDraftToEntryRow(draft));
-    existingIds.add(e.entry_id);
-    bucket.fingerprints.add(fp);
-    if (e.external_ref) bucket.refs.add(e.external_ref);
-    imported++;
-    entryIds.push(e.entry_id);
-  }
-
-  if (imported > 0) emitSession();
-
-  return {
-    imported,
-    duplicates,
-    failure_report: preview.failures,
-    entry_ids: entryIds,
-  };
-}
-
 /**
  * 执行 CSV 预览（Step 2 → Step 3）：
- * - MyGo 桌面环境直接走 Go `Importer.ConfigureSource / ConfigureMapping / PreviewCSV`
- * - 浏览器预览模式走精确镜像引擎，依据现有账本流水识别重复与失败行
+ * 统一走 Go `Importer.ConfigureSource / ConfigureMapping / PreviewCSV`。
  */
 export async function executeImportPreview(params: {
   csvText: string;
@@ -1301,14 +1239,9 @@ export async function executeImportPreview(params: {
     throw new Error(mappingErr);
   }
 
-  if (!isPreview()) {
-    await Importer.configureSource(IMPORT_SOURCE_ID);
-    await Importer.configureMapping(params.mapping);
-    return Importer.previewCSV(params.csvText);
-  }
-
-  const ds: DatasetKey = params.dataset === "real" ? "real" : "demo";
-  return previewCSVLocally(params.csvText, params.mapping, params.existingEntries, ds);
+  await Importer.configureSource(IMPORT_SOURCE_ID);
+  await Importer.configureMapping(params.mapping);
+  return Importer.previewCSV(params.csvText);
 }
 
 /**
@@ -1319,11 +1252,7 @@ export async function executeImportCommit(params: {
   preview: ImportPreview;
   dataset: string | undefined;
 }): Promise<ImportResult> {
-  if (!isPreview()) {
-    return Importer.commitImport(params.preview);
-  }
-  const ds: DatasetKey = params.dataset === "real" ? "real" : "demo";
-  return commitImportLocally(params.preview, ds);
+  return Importer.commitImport(params.preview);
 }
 
 /** 计算预览阶段的清晰三分类统计：可新导入 / 失败行 / 重复跳过 */

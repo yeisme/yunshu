@@ -1,12 +1,10 @@
 import { describe, expect, test } from "bun:test";
-import { renderToStaticMarkup } from "react-dom/server";
-import { FX, SyncHub } from "@/mygo";
-import { installPreviewRuntime } from "@/lib/mygo-preview";
+import { FX } from "@/mygo";
+import { createHttpRpcRuntime } from "@/lib/go-rpc";
 import {
   formatDefaultFxRateDecimal,
   parseDefaultFxRateDecimal,
 } from "./FxSnapshotsSection";
-import { SyncHubHostCard } from "./SyncSection";
 
 async function expectRejectsWith(fn: () => Promise<unknown>, substr: string): Promise<void> {
   let caught: unknown = null;
@@ -57,117 +55,92 @@ describe("Default FX rate decimal-to-rational conversion", () => {
   });
 });
 
-describe("mygo-preview FX default rates & SyncHub round-trip", () => {
-  test("seeds exact 8 default FX rates and supports upsert + enable toggle", async () => {
-    (globalThis as { location?: { search: string } }).location = { search: "" };
-    await installPreviewRuntime();
+describe("HTTP RPC FX default rates dispatch and error propagation", () => {
+  test("routes list, upsert, enable toggle, and structured Go errors cleanly", async () => {
+    const g = globalThis as Record<string, unknown>;
+    const prevMygo = g.mygo;
+    const seen: Array<{ url: string; args: unknown[] }> = [];
 
-    const initial = await FX.listDefaultRates();
-    expect(initial.map((r) => r.base_currency)).toEqual([
-      "USD",
-      "HKD",
-      "EUR",
-      "GBP",
-      "JPY",
-      "SGD",
-      "AUD",
-      "CAD",
-    ]);
-    const byCode = new Map(initial.map((r) => [r.base_currency, r]));
-    expect(formatDefaultFxRateDecimal(byCode.get("USD")!.rate_num, byCode.get("USD")!.rate_den)).toBe("7.2");
-    expect(formatDefaultFxRateDecimal(byCode.get("HKD")!.rate_num, byCode.get("HKD")!.rate_den)).toBe("0.92");
-    expect(formatDefaultFxRateDecimal(byCode.get("EUR")!.rate_num, byCode.get("EUR")!.rate_den)).toBe("7.8");
-    expect(formatDefaultFxRateDecimal(byCode.get("GBP")!.rate_num, byCode.get("GBP")!.rate_den)).toBe("9.1");
-    expect(formatDefaultFxRateDecimal(byCode.get("JPY")!.rate_num, byCode.get("JPY")!.rate_den)).toBe("0.048");
-    expect(formatDefaultFxRateDecimal(byCode.get("SGD")!.rate_num, byCode.get("SGD")!.rate_den)).toBe("5.35");
-    expect(formatDefaultFxRateDecimal(byCode.get("AUD")!.rate_num, byCode.get("AUD")!.rate_den)).toBe("4.7");
-    expect(formatDefaultFxRateDecimal(byCode.get("CAD")!.rate_num, byCode.get("CAD")!.rate_den)).toBe("5.2");
+    const fetchImpl = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const args = JSON.parse(String(init?.body ?? "[]")) as unknown[];
+      seen.push({ url, args });
+      if (url.endsWith("/FX/ListDefaultRates")) {
+        return new Response(
+          JSON.stringify({
+            result: [{ base_currency: "USD", quote_currency: "CNY", rate_num: 720, rate_den: 100, enabled: true }],
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/FX/UpsertDefaultRate")) {
+        const req = args[0] as { base_currency: string; rate_num: number; rate_den: number };
+        if (req.base_currency === "CNY") {
+          return new Response(JSON.stringify({ code: "YUNSHU_INVALID_ARGUMENT", error: "invalid base currency" }), {
+            status: 400,
+          });
+        }
+        return new Response(
+          JSON.stringify({
+            result: { base_currency: req.base_currency, quote_currency: "CNY", rate_num: req.rate_num, rate_den: req.rate_den, enabled: true },
+          }),
+          { status: 200 },
+        );
+      }
+      if (url.endsWith("/FX/SetDefaultRateEnabled")) {
+        const code = String(args[0]);
+        if (code === "ZZZ") {
+          return new Response(JSON.stringify({ code: "YUNSHU_NOT_FOUND", error: "currency not found" }), { status: 404 });
+        }
+        return new Response(
+          JSON.stringify({ result: { base_currency: code, quote_currency: "CNY", rate_num: 725, rate_den: 100, enabled: Boolean(args[1]) } }),
+          { status: 200 },
+        );
+      }
+      return new Response(JSON.stringify({ error: "unexpected" }), { status: 500 });
+    }) as typeof fetch;
 
-    // Update existing USD rate
-    const updatedUsd = await FX.upsertDefaultRate({
-      base_currency: "USD",
-      rate_num: 725,
-      rate_den: 100,
-    });
-    expect(updatedUsd.rate_num).toBe(725);
-    expect(updatedUsd.rate_den).toBe(100);
-    expect(updatedUsd.enabled).toBe(true);
+    try {
+      g.mygo = createHttpRpcRuntime({ fetchImpl });
 
-    // Toggle USD disabled then enabled
-    const disabledUsd = await FX.setDefaultRateEnabled("USD", false);
-    expect(disabledUsd.enabled).toBe(false);
-    const afterDisable = await FX.listDefaultRates();
-    expect(afterDisable.find((r) => r.base_currency === "USD")?.enabled).toBe(false);
+      const initial = await FX.listDefaultRates();
+      expect(initial[0]?.base_currency).toBe("USD");
+      expect(formatDefaultFxRateDecimal(initial[0]!.rate_num, initial[0]!.rate_den)).toBe("7.2");
 
-    const reenabledUsd = await FX.setDefaultRateEnabled("USD", true);
-    expect(reenabledUsd.enabled).toBe(true);
+      const updatedUsd = await FX.upsertDefaultRate({ base_currency: "USD", rate_num: 725, rate_den: 100 });
+      expect(updatedUsd.rate_num).toBe(725);
 
-    // Add new currency CHF
-    const addedChf = await FX.upsertDefaultRate({
-      base_currency: "CHF",
-      rate_num: 815,
-      rate_den: 100,
-      enabled: true,
-    });
-    expect(addedChf.base_currency).toBe("CHF");
-    const afterAdd = await FX.listDefaultRates();
-    expect(afterAdd.some((r) => r.base_currency === "CHF")).toBe(true);
+      const disabledUsd = await FX.setDefaultRateEnabled("USD", false);
+      expect(disabledUsd.enabled).toBe(false);
 
-    // Negative validation
-    await expectRejectsWith(
-      () => FX.upsertDefaultRate({ base_currency: "CNY", rate_num: 1, rate_den: 1 }),
-      "YUNSHU_INVALID_ARGUMENT",
-    );
-    await expectRejectsWith(
-      () => FX.setDefaultRateEnabled("ZZZ", true),
-      "YUNSHU_NOT_FOUND",
-    );
-  });
-
-  test("supports SyncHub.Status, Start, SetAutoStart, and Stop round-trip", async () => {
-    (globalThis as { location?: { search: string } }).location = { search: "" };
-    await installPreviewRuntime();
-
-    const initial = await SyncHub.status();
-    expect(initial.running).toBe(false);
-    expect(initial.listen_addr).toBe("0.0.0.0:8787");
-    expect(initial.reachable_urls).toEqual([]);
-
-    const started = await SyncHub.start("0.0.0.0:8787");
-    expect(started.running).toBe(true);
-    expect(started.reachable_urls.includes("http://127.0.0.1:8787")).toBe(true);
-    expect(started.device_count >= 1).toBe(true);
-
-    const autoEnabled = await SyncHub.setAutoStart(true, "0.0.0.0:8787");
-    expect(autoEnabled.auto_start).toBe(true);
-    expect(autoEnabled.running).toBe(true);
-
-    const stopped = await SyncHub.stop();
-    expect(stopped.running).toBe(false);
-    expect(stopped.reachable_urls).toEqual([]);
-    expect(stopped.auto_start).toBe(true);
+      await expectRejectsWith(
+        () => FX.upsertDefaultRate({ base_currency: "CNY", rate_num: 1, rate_den: 1 }),
+        "YUNSHU_INVALID_ARGUMENT",
+      );
+      await expectRejectsWith(() => FX.setDefaultRateEnabled("ZZZ", true), "YUNSHU_NOT_FOUND");
+      expect(seen.map((s) => s.url)).toEqual([
+        "/api/rpc/FX/ListDefaultRates",
+        "/api/rpc/FX/UpsertDefaultRate",
+        "/api/rpc/FX/SetDefaultRateEnabled",
+        "/api/rpc/FX/UpsertDefaultRate",
+        "/api/rpc/FX/SetDefaultRateEnabled",
+      ]);
+    } finally {
+      if (prevMygo === undefined) delete g.mygo;
+      else g.mygo = prevMygo;
+    }
   });
 });
 
 describe("UI structure & design contract hygiene", () => {
-  test("SyncHubHostCard renders expected title, controls, and 3-step guide", () => {
-    const html = renderToStaticMarkup(
-      <SyncHubHostCard onConnectLocal={() => undefined} />,
-    );
-    expect(html.includes("synchub-host-card")).toBe(true);
-    expect(html.includes("本机共享同步主机（多电脑共享）")).toBe(true);
-    expect(html.includes("随应用自动启动")).toBe(true);
-    expect(html.includes("其他电脑如何连接")).toBe(true);
-  });
-
-  test("FxSnapshotsSection.tsx and SyncSection.tsx have zero hardcoded hex, raw dialog widths, or spinner icons", async () => {
+  test("FxSnapshotsSection.tsx has zero hardcoded hex, raw dialog widths, or spinner icons", async () => {
     const bunGlobal = (
       globalThis as unknown as {
         Bun?: { file: (path: URL) => { text: () => Promise<string> } };
       }
     ).Bun;
     expect(Boolean(bunGlobal)).toBe(true);
-    for (const rel of ["./FxSnapshotsSection.tsx", "./SyncSection.tsx"]) {
+    for (const rel of ["./FxSnapshotsSection.tsx"]) {
       const src = await bunGlobal!.file(new URL(rel, import.meta.url)).text();
       expect(/#[0-9a-fA-F]{3,8}\b/.test(src)).toBe(false);
       expect(src.includes("sm:max-w-")).toBe(false);

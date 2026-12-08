@@ -20,7 +20,7 @@ import (
 
 const (
 	maxReceiptImageBytes = 20 << 20 // 20 MiB
-	visionOCRTimeout     = 15 * time.Second
+	visionOCRTimeout     = 45 * time.Second
 	swiftcCompileTimeout = 45 * time.Second
 )
 
@@ -192,15 +192,21 @@ func runAppleVisionOCR(imagePath string) (visionOCRPayload, error) {
 
 	var stdout, stderr bytes.Buffer
 	var cmd *exec.Cmd
+	var fallbackDetail string
 	if binErr == nil && binPath != "" {
 		cmd = exec.CommandContext(ctx, binPath, imagePath)
 	} else {
+		if binErr != nil {
+			fallbackDetail = binErr.Error()
+		} else {
+			fallbackDetail = "compiled binary path empty"
+		}
 		swiftPath := "/usr/bin/swift"
 		if _, err := os.Stat(swiftPath); err != nil {
 			if lookedUp, lookErr := exec.LookPath("swift"); lookErr == nil {
 				swiftPath = lookedUp
 			} else {
-				return visionOCRPayload{}, fmt.Errorf("apple vision swift toolchain unavailable: %v", binErr)
+				return visionOCRPayload{}, fmt.Errorf("apple vision swift toolchain unavailable: %s (swift lookup: %v)", fallbackDetail, lookErr)
 			}
 		}
 		cmd = exec.CommandContext(ctx, swiftPath, "-", imagePath)
@@ -211,11 +217,17 @@ func runAppleVisionOCR(imagePath string) (visionOCRPayload, error) {
 
 	if err := cmd.Run(); err != nil {
 		if errors.Is(ctx.Err(), context.DeadlineExceeded) {
+			if fallbackDetail != "" {
+				return visionOCRPayload{}, fmt.Errorf("apple vision ocr timed out after %s (swift fallback; binary error: %s)", visionOCRTimeout, fallbackDetail)
+			}
 			return visionOCRPayload{}, fmt.Errorf("apple vision ocr timed out after %s", visionOCRTimeout)
 		}
 		errMsg := strings.TrimSpace(stderr.String())
 		if errMsg == "" {
 			errMsg = err.Error()
+		}
+		if fallbackDetail != "" {
+			return visionOCRPayload{}, fmt.Errorf("apple vision ocr failed (swift fallback; binary error: %s): %s", fallbackDetail, errMsg)
 		}
 		return visionOCRPayload{}, fmt.Errorf("apple vision ocr failed: %s", errMsg)
 	}

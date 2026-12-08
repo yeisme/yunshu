@@ -7,9 +7,16 @@ import {
   buildEntrySearchItems,
   buildGoalSearchItems,
   buildLiabilitySearchItems,
+  buildPageSearchItems,
+  ledgerFastSearchPlan,
+  ledgerSearchPlan,
   parseSearchPredicates,
+  readSearchViewStyle,
+  SEARCH_COMMANDS,
+  SEARCH_PAGES,
   SEARCH_SCOPES,
   searchGroupedItems,
+  writeSearchViewStyle,
   type SearchItem,
 } from "./search";
 import type {
@@ -72,7 +79,7 @@ describe("searchGroupedItems with predicates", () => {
       subtitle: "11-15",
       keywords: "星巴克 餐饮 38",
       amountMinor: 3800,
-      sortDate: "2026-11-15",
+      sortTimeMs: Date.parse("2026-11-15"),
       route: "/ledger",
       entry: makeEntry({ entry_id: "e1", merchant_name: "星巴克", amount_minor: 3800, status: "confirmed", business_date: "2026-11-15" }),
     },
@@ -83,7 +90,7 @@ describe("searchGroupedItems with predicates", () => {
       subtitle: "11-18",
       keywords: "山姆 购物 680 待确认",
       amountMinor: 68000,
-      sortDate: "2026-11-18",
+      sortTimeMs: Date.parse("2026-11-18"),
       route: "/ledger",
       entry: makeEntry({ entry_id: "e2", merchant_name: "山姆会员店", amount_minor: 68000, status: "pending", business_date: "2026-11-18" }),
     },
@@ -94,7 +101,7 @@ describe("searchGroupedItems with predicates", () => {
       subtitle: "10-02",
       keywords: "航司 出行 1200",
       amountMinor: 120000,
-      sortDate: "2026-10-02",
+      sortTimeMs: Date.parse("2026-10-02"),
       route: "/ledger",
       entry: makeEntry({ entry_id: "e3", merchant_name: "机票", amount_minor: 120000, status: "confirmed", business_date: "2026-10-02" }),
     },
@@ -479,5 +486,107 @@ describe("Wave 13B: assets, liabilities, attachment summaries & ! flag filters",
   test("handles unknown !flag token negatively without returning false positives", () => {
     const groups = searchGroupedItems(indexedItems, "!nonexistentflag");
     expect(groups).toEqual([]);
+  });
+});
+
+test("ranks equally relevant entries by instant before truncating, including sub-millisecond ties", () => {
+  const stamps = ["2026-11-15T02:00:00.000000001Z", "2026-11-15T10:00:00.000000003+08:00", "2026-11-14T21:00:00.000000002-05:00"];
+  const index = buildEntrySearchItems(stamps.map((occurred_at, i) => makeEntry({ occurred_at, entry_id: String(i) })));
+  const [group] = searchGroupedItems(index, "星巴克", { maxEntries: 2 });
+  expect(group!.totalMatches).toBe(3);
+  expect(group!.items.map((item) => item.id)).toEqual(["entry:1", "entry:2"]);
+});
+
+test("keeps exact group totals and the best matches when later batches outrank early hits", () => {
+  const items = Array.from({ length: 101 }, (_, i) => makeEntry({
+    entry_id: String(i), merchant_name: i % 3 ? "咖啡店" : "咖啡",
+    occurred_at: new Date(Date.UTC(2026, 0, 1) + i * 1000).toISOString(),
+  }));
+  const index = buildEntrySearchItems(items);
+  const [group] = searchGroupedItems(index, "咖啡", { maxEntries: 4 });
+  expect(group!.totalMatches).toBe(101);
+  expect(group!.items.map((x) => x.id)).toEqual(["entry:99", "entry:96", "entry:93", "entry:90"]);
+});
+
+
+test("ledger candidates use bounded filters and only report exact server counts", () => {
+  for (const q of ["", "@招行", "#餐饮", ">切换"]) expect(ledgerSearchPlan(q, "all")).toBe(null);
+  expect(ledgerSearchPlan("待确认 2024-02", "all")).toEqual({
+    query: { page_size: 100, status: "pending", from: "2024-02-01", to: "2024-02-29" }, exactTotal: true,
+  });
+  expect(ledgerSearchPlan("!evidence", "all")?.query.has_evidence).toBe(true);
+  expect(ledgerSearchPlan("!unsettled", "all")?.exactTotal).toBe(false);
+  expect(ledgerSearchPlan(">500", "all")).toEqual({ query: { page_size: 100, sort: "amount_minor", desc: true }, exactTotal: false });
+  expect(ledgerSearchPlan("星巴克", "all")?.query.keyword).toBe("星巴克");
+  expect(ledgerSearchPlan("missing_evidence", "entry")?.query.keyword).toBe(undefined);
+});
+
+describe("v2.2 Agent-First search pages, commands & view style", () => {
+  test("indexes /agents page and cmd:open-agents while retiring venture/reimbursement entries", () => {
+    const pages = buildPageSearchItems();
+    const agentsPage = pages.find((p) => p.route === "/agents");
+    expect(Boolean(agentsPage)).toBe(true);
+    expect(agentsPage!.title).toBe("Agent 与连接");
+    expect(SEARCH_PAGES.some((p) => p.route === "/ventures")).toBe(false);
+    expect(pages.map((p) => [p.route, p.pageIcon])).toEqual([
+      ["/overview", "LayoutGrid"],
+      ["/ledger", "ReceiptText"],
+      ["/accounts", "Wallet"],
+      ["/investments", "TrendingUp"],
+      ["/recurring", "CalendarSync"],
+      ["/planning", "Compass"],
+      ["/agents", "Bot"],
+      ["/settings", "Settings"],
+    ]);
+    expect(new Set(pages.map((p) => p.pageIcon)).size).toBe(8);
+
+    const commands = buildCommandSearchItems();
+    const openAgents = commands.find((c) => c.id === "cmd:open-agents");
+    expect(Boolean(openAgents)).toBe(true);
+    expect(openAgents!.route).toBe("/agents");
+    expect(SEARCH_COMMANDS.some((c) => c.id === "cmd:create-agent-key")).toBe(true);
+
+    const hits = searchGroupedItems([...pages, ...commands], "mcp");
+    const ids = hits.flatMap((g) => g.items.map((x) => x.id));
+    expect(ids.includes("page:/agents")).toBe(true);
+    expect(ids.includes("cmd:open-agents")).toBe(true);
+  });
+
+  test("persists list / cards view style preference safely", () => {
+    expect(readSearchViewStyle()).toBe("list");
+    expect(writeSearchViewStyle("cards")).toBe("cards");
+    expect(writeSearchViewStyle("list")).toBe("list");
+  });
+
+  test("ledgerFastSearchPlan translates FTS5 query, amount bounds, status, month, evidence, and entry IDs", () => {
+    expect(ledgerFastSearchPlan("", "all")).toBe(null);
+    expect(ledgerFastSearchPlan(">agent", "all")).toBe(null);
+    expect(ledgerFastSearchPlan("@招行", "all")).toBe(null);
+    expect(ledgerFastSearchPlan("星巴克", "all")).toEqual({
+      request: { limit: 60, query: "星巴克" },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan(">500", "all")).toEqual({
+      request: { limit: 60, min_minor: 50000 },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan("待确认", "all")).toEqual({
+      request: { limit: 60, status: "pending" },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan("!凭证 2026-11", "all")).toEqual({
+      request: { limit: 60, has_evidence: true, month: "2026-11" },
+      entryId: undefined,
+      exactTotal: true,
+    });
+    expect(ledgerFastSearchPlan("2026-11-28", "all")?.request).toEqual({
+      limit: 60,
+      from: "2026-11-28",
+      to: "2026-11-28",
+    });
+    expect(ledgerFastSearchPlan("led_demo_001", "all")?.entryId).toBe("led_demo_001");
   });
 });

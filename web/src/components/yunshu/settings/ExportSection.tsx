@@ -55,12 +55,23 @@ const PENDING_LABEL: Record<string, string> = {
   invalid_mapping: "归类冲突",
 };
 
-function csvEscape(raw: string): string {
-  const safe = /^[=+\-@]/.test(raw) ? `'${raw}` : raw;
+export function csvEscape(raw: string): string {
+  const safe = /^[=+\-@\t\r]/.test(raw) ? `'${raw}` : raw;
   if (/[",\r\n]/.test(safe)) {
     return `"${safe.replace(/"/g, '""')}"`;
   }
   return safe;
+}
+
+export function mdCell(raw: string): string {
+  return raw
+    .replace(/\r?\n/g, " ")
+    .replace(/\|/g, "\\|");
+}
+
+export function formatShanghaiISO(date = new Date()): string {
+  const shanghaiMs = date.getTime() + 8 * 3600_000;
+  return `${new Date(shanghaiMs).toISOString().slice(0, 19)}+08:00`;
 }
 
 function formatBytes(bytes: number): string {
@@ -108,7 +119,7 @@ function buildCsv(rows: EntryRow[]): { content: string; lineCount: number } {
   };
 }
 
-function buildMarkdownReport({
+export function buildMarkdownReport({
   rows,
   range,
   asOf,
@@ -183,7 +194,7 @@ function buildMarkdownReport({
     lines.push("| 分类 | 笔数 | 金额 | 占比 |", "| --- | ---: | ---: | ---: |");
     for (const c of catRows) {
       const share = totalExpense > 0 ? percent(c.amount / totalExpense, 1) : "—";
-      lines.push(`| ${c.name} | ${c.count} | ${money(c.amount)} | ${share} |`);
+      lines.push(`| ${mdCell(c.name)} | ${c.count} | ${money(c.amount)} | ${share} |`);
     }
     lines.push("");
   }
@@ -191,7 +202,7 @@ function buildMarkdownReport({
   if (merchantRows.length > 0) {
     lines.push("## 三、主要商户 Top 10（已确认支出）", "", "| 商户 | 笔数 | 金额 |", "| --- | ---: | ---: |");
     for (const m of merchantRows) {
-      lines.push(`| ${m.name} | ${m.count} | ${money(m.amount)} |`);
+      lines.push(`| ${mdCell(m.name)} | ${m.count} | ${money(m.amount)} |`);
     }
     lines.push("");
   }
@@ -200,7 +211,7 @@ function buildMarkdownReport({
     lines.push("## 四、数据来源覆盖", "", "| 来源 | 状态 | 覆盖区间 |", "| --- | --- | --- |");
     for (const s of sources) {
       const cov = s.coverage_start && s.coverage_end ? `${s.coverage_start} 至 ${s.coverage_end}` : "—";
-      lines.push(`| ${s.name} | ${s.status} | ${cov} |`);
+      lines.push(`| ${mdCell(s.name)} | ${mdCell(s.status)} | ${mdCell(cov)} |`);
     }
     lines.push("");
   } else if (categories.length > 0) {
@@ -211,7 +222,7 @@ function buildMarkdownReport({
   return { content, lineCount: lines.length };
 }
 
-function buildJsonExport({
+export function buildJsonExport({
   rows,
   range,
   asOf,
@@ -228,7 +239,7 @@ function buildJsonExport({
   const pending = rows.filter((r) => r.status === "pending");
   const payload = {
     schema: "yunshu-export-v1",
-    exported_at: new Date().toISOString(),
+    exported_at: formatShanghaiISO(),
     as_of: asOf,
     dataset: dataset ?? "unknown",
     range,
@@ -497,7 +508,7 @@ export function ExportSection({
       </div>
 
       <div
-        className="grid grid-cols-3 divide-x rounded-lg border bg-card"
+        className="grid grid-cols-1 divide-y rounded-lg border bg-card sm:grid-cols-3 sm:divide-x sm:divide-y-0"
         aria-live="polite"
         aria-atomic="true"
         data-testid="export-estimate-bar"

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"time"
 
 	"yunshu/internal/agentauth"
@@ -11,10 +10,8 @@ import (
 	"yunshu/internal/store"
 )
 
-// This file, sync_bindings.go, diagnostics.go and store_bindings.go are
-// identical in web/ and app/: each bound method is a thin wrapper over the
-// shared internal/desktop service. The only shell-specific piece is
-// shellStore in main.go.
+// Each bound method is a thin wrapper over the shared internal/desktop service.
+// The only shell-specific piece is shellStore in main.go.
 
 // shellRuntime adapts this executable's binding state to desktop.Runtime:
 // the dataset selector and clock guarded by mu, the SQLite store from
@@ -45,6 +42,37 @@ func (shellRuntime) Workspace() (desktop.WorkspaceStatus, error) {
 
 // shared is the desktop service behind every binding in these four files.
 var shared = desktop.New(shellRuntime{})
+
+// QueryEntriesPage returns a bounded keyset page at a fixed ledger cutoff.
+func (Ledger) QueryEntriesPage(q app.LedgerPageQuery) (app.LedgerPage, error) {
+	return shared.QueryEntriesPage(q)
+}
+
+// EntriesSummary aggregates the complete matching ledger independently of its page size.
+func (Ledger) EntriesSummary(q app.LedgerPageQuery) (app.LedgerSummary, error) {
+	return shared.EntriesSummary(q)
+}
+
+// SearchFast runs O(log N) FTS5 + SQL filtered ledger search returning top K rows + exact count.
+func (Ledger) SearchFast(req app.FastSearchRequest) (app.FastSearchResult, error) {
+	logCall("Ledger.SearchFast")
+	return shared.SearchFast(req)
+}
+
+// CalendarMonth returns one month's daily expense/income/refund totals and entry/pending counts.
+func (Ledger) CalendarMonth(month string) (app.CalendarMonthSummary, error) {
+	logCall("Ledger.CalendarMonth")
+	return shared.CalendarMonth(month)
+}
+
+// Categories exposes fast SQL category summary projections.
+type Categories struct{}
+
+// MonthlySummaryFast aggregates one month's per-category expense/income totals via SQL GROUP BY.
+func (Categories) MonthlySummaryFast(month string) (app.CategoryMonthlyFastSummary, error) {
+	logCall("Categories.MonthlySummaryFast")
+	return shared.CategoriesMonthlySummaryFast(month)
+}
 
 // ---- Ledger entry writes (v61 / v66) ----
 
@@ -171,58 +199,6 @@ func (Goals) ArchiveGoal(goalID string, req app.GoalWriteRequest) (app.GoalWrite
 	return desktop.CommandOn(shared, (*app.App).ArchiveGoal, goalID, req)
 }
 
-// ---- Ventures transactional CRUD & link bindings (v70 / S3) ----
-// Legacy v40 methods in web/venture.go remain signature-compatible for existing UI
-// consumers; new callers should adopt these audited internal/app bindings.
-
-// ListVentureSnapshots returns persisted ventures with their current optimistic-locking revisions.
-func (Ventures) ListVentureSnapshots(q app.ListVenturesQuery) (app.ListVenturesPayload, error) {
-	logCall("Ventures.ListVentureSnapshots")
-	return desktop.Query(shared, (*app.App).ListVentures, q)
-}
-
-// GetVenture returns one venture snapshot with its current optimistic-locking revision.
-func (Ventures) GetVenture(ventureID string) (app.VentureSnapshot, error) {
-	logCall("Ventures.GetVenture")
-	return desktop.Query(shared, (*app.App).GetVenture, ventureID)
-}
-
-// CreateVentureRecord creates a new venture atomically with idempotency, audit, and changelog.
-func (Ventures) CreateVentureRecord(req app.VentureWriteRequest) (app.VentureWriteResult, error) {
-	logCall("Ventures.CreateVentureRecord")
-	return desktop.Command(shared, (*app.App).CreateVenture, req)
-}
-
-// UpdateVentureRecord edits a non-ended venture with optimistic revision locking, audit, and changelog.
-func (Ventures) UpdateVentureRecord(ventureID string, req app.VentureWriteRequest) (app.VentureWriteResult, error) {
-	logCall("Ventures.UpdateVentureRecord")
-	return desktop.CommandOn(shared, (*app.App).EditVenture, ventureID, req)
-}
-
-// ArchiveVentureRecord transitions a venture to status="ended" atomically (never deleting the row).
-func (Ventures) ArchiveVentureRecord(ventureID string, req app.VentureWriteRequest) (app.VentureWriteResult, error) {
-	logCall("Ventures.ArchiveVentureRecord")
-	return desktop.CommandOn(shared, (*app.App).ArchiveVenture, ventureID, req)
-}
-
-// LinkVentureSubject attaches/updates a subject link on a venture with explicit share_bp
-// (cross-venture sum <= 10000 bp), optimistic locking, audit, and changelog.
-func (Ventures) LinkVentureSubject(ventureID string, req app.VentureLinkRequest) (app.VentureLinkWriteResult, error) {
-	logCall("Ventures.LinkVentureSubject")
-	return desktop.CommandOn(shared, (*app.App).LinkVentureSubject, ventureID, req)
-}
-
-// UnlinkVentureSubject detaches a subject link from a venture atomically with optimistic
-// locking, audit, and changelog.
-func (Ventures) UnlinkVentureSubject(ventureID, subjectKind, subjectID string, req app.VentureUnlinkRequest) (app.VentureLinkWriteResult, error) {
-	logCall("Ventures.UnlinkVentureSubject")
-	a, err := shared.WriteApp()
-	if err != nil {
-		return app.VentureLinkWriteResult{}, err
-	}
-	return a.UnlinkVentureSubject(context.Background(), ventureID, subjectKind, subjectID, req)
-}
-
 // ---- Accounts CRUD & disable bindings (v70 / S3) ----
 
 // Accounts exposes audited account CRUD and disable transitions backed by internal/app.
@@ -294,59 +270,6 @@ func (Rules) PreviewRule(req app.ClassificationRulePreviewRequest) (app.Classifi
 func (Rules) ApplyRule(ruleID string, req app.ClassificationRuleApplyRequest) (app.ClassificationRuleApplyResult, error) {
 	logCall("Rules.ApplyRule")
 	return desktop.CommandOn(shared, (*app.App).ApplyClassificationRule, ruleID, req)
-}
-
-// ---- Reimbursement closed-loop bindings (RFC-2) ----
-
-// Reimbursements exposes audited reimbursement claim & settlement flows backed by internal/desktop.
-type Reimbursements struct{}
-
-// ListClaims lists persisted claims (or demo claims in demo mode) with in-transit receivable total.
-func (Reimbursements) ListClaims(q app.ListReimbursementClaimsQuery) (app.ListReimbursementClaimsPayload, error) {
-	logCall("Reimbursements.ListClaims")
-	return shared.ListReimbursementClaims(q)
-}
-
-// GetClaim returns one reimbursement claim snapshot.
-func (Reimbursements) GetClaim(claimID string) (app.ReimbursementClaimSnapshot, error) {
-	logCall("Reimbursements.GetClaim")
-	return shared.GetReimbursementClaim(claimID)
-}
-
-// BasisSummary computes gross vs net_of_reimbursement spend and isolated in-transit receivables.
-func (Reimbursements) BasisSummary(q app.ReimbursementBasisQuery) (model.Envelope[app.ReimbursementBasisResult], error) {
-	logCall("Reimbursements.BasisSummary")
-	return shared.ReimbursementBasisSummary(q)
-}
-
-// CreateClaim creates a draft reimbursement claim.
-func (Reimbursements) CreateClaim(req app.ReimbursementClaimCreateRequest) (app.ReimbursementWriteResult, error) {
-	logCall("Reimbursements.CreateClaim")
-	return shared.CreateReimbursementClaim(req)
-}
-
-// AddItem attaches an expense slice onto a draft claim.
-func (Reimbursements) AddItem(claimID string, req app.ReimbursementItemAddRequest) (app.ReimbursementWriteResult, error) {
-	logCall("Reimbursements.AddItem")
-	return shared.AddReimbursementItem(claimID, req)
-}
-
-// RemoveItem tombstones an active item on a draft claim.
-func (Reimbursements) RemoveItem(claimID string, req app.ReimbursementItemRemoveRequest) (app.ReimbursementWriteResult, error) {
-	logCall("Reimbursements.RemoveItem")
-	return shared.RemoveReimbursementItem(claimID, req)
-}
-
-// TransitionClaim moves a claim along its lifecycle (submit, reject, write off).
-func (Reimbursements) TransitionClaim(claimID string, req app.ReimbursementTransitionRequest) (app.ReimbursementWriteResult, error) {
-	logCall("Reimbursements.TransitionClaim")
-	return shared.TransitionReimbursementClaim(claimID, req)
-}
-
-// RecordSettlement records an immutable settlement link and updates claim status.
-func (Reimbursements) RecordSettlement(claimID string, req app.ReimbursementSettlementRequest) (app.ReimbursementWriteResult, error) {
-	logCall("Reimbursements.RecordSettlement")
-	return shared.RecordReimbursementSettlement(claimID, req)
 }
 
 // FX exposes immutable exchange-rate snapshots and explicit reporting-currency conversion.
@@ -447,6 +370,19 @@ func (Attachments) SearchMemos(query string) ([]app.EntityMemo, error) {
 	return shared.SearchEntityMemos(query)
 }
 
+// AttachRemoteURL attaches remote URL evidence in either "archive" (SSRF-safe download into local vault)
+// or "link" (lightweight remote reference) mode.
+func (Attachments) AttachRemoteURL(req desktop.AttachRemoteURLRequest) (store.AttachmentItem, error) {
+	logCall("Attachments.AttachRemoteURL")
+	return shared.AttachRemoteURL(req)
+}
+
+// PromoteRemoteAttachment downloads and archives an existing remote_link attachment into the local vault.
+func (Attachments) PromoteRemoteAttachment(linkID string) (store.AttachmentItem, error) {
+	logCall("Attachments.PromoteRemoteAttachment")
+	return shared.PromoteRemoteAttachment(linkID)
+}
+
 // ---- Entity Appearance & Icon Cache bindings (v15 / v0.7.0) ----
 
 // Appearance exposes entity visual appearance customization and offline icon URL vault caching.
@@ -523,6 +459,25 @@ func (AgentAuth) RevokeKey(req desktop.RevokeAgentKeyRequest) (agentauth.AgentKe
 	return shared.RevokeAgentKey(req)
 }
 
+// ListPendingConfirmations lists pending/expired MCP agent confirmation tokens for the desktop inbox.
+func (AgentAuth) ListPendingConfirmations() ([]app.PendingConfirmationItem, error) {
+	logCall("AgentAuth.ListPendingConfirmations")
+	return shared.ListPendingAgentConfirmations()
+}
+
+// RejectPendingConfirmation permanently rejects a pending agent confirmation token with audit trail.
+func (AgentAuth) RejectPendingConfirmation(tokenID, reason string) error {
+	logCall("AgentAuth.RejectPendingConfirmation")
+	return shared.RejectPendingAgentConfirmation(tokenID, reason)
+}
+
+// GetUsageStats aggregates agent key counts, policy flags, 7-day call & entry-write metrics,
+// pending review count, daily series, per-key usage breakdown, and recent agent/CLI/MCP activity.
+func (AgentAuth) GetUsageStats(days int) (desktop.AgentUsageStats, error) {
+	logCall("AgentAuth.GetUsageStats")
+	return shared.GetUsageStats(days)
+}
+
 // Budgets exposes monthly and recurring CNY budgets for the active dataset.
 type Budgets struct{}
 
@@ -551,15 +506,123 @@ func (Budgets) CopyMonthBudgets(req app.CopyMonthBudgetsRequest) (app.CopyMonthB
 	return shared.CopyMonthBudgets(req)
 }
 
-// AnnualReview exposes annual financial review aggregation and Markdown export.
-type AnnualReview struct{}
+// Tasks exposes cross-module planning tasks and subtasks for timeline progress tracking.
+type Tasks struct{}
 
-func (AnnualReview) Build(year int) (app.AnnualReviewReport, error) {
-	logCall("AnnualReview.Build")
-	return shared.AnnualReview(year)
+func (Tasks) ListTasks(q app.ListPlanningTasksQuery) ([]app.PlanningTask, error) {
+	logCall("Tasks.ListTasks")
+	return shared.ListTasks(q)
 }
 
-func (AnnualReview) ExportPNG(year int, theme string) (desktop.AnnualReviewPNGExport, error) {
-	logCall("AnnualReview.ExportPNG")
-	return shared.ExportAnnualReviewPNG(year, theme)
+func (Tasks) CreateTask(req app.PlanningTaskCreateRequest) (app.PlanningTask, error) {
+	logCall("Tasks.CreateTask")
+	return shared.CreateTask(req)
+}
+
+func (Tasks) UpdateTask(taskID string, req app.PlanningTaskUpdateRequest) (app.PlanningTask, error) {
+	logCall("Tasks.UpdateTask")
+	return shared.UpdateTask(taskID, req)
+}
+
+func (Tasks) ArchiveTask(taskID string) error {
+	logCall("Tasks.ArchiveTask")
+	return shared.ArchiveTask(taskID)
+}
+
+func (Tasks) ClearCompletedTasks(subjectKind, subjectID string) (int, error) {
+	logCall("Tasks.ClearCompletedTasks")
+	return shared.ClearCompletedTasks(subjectKind, subjectID)
+}
+
+func (Tasks) AddSubtask(taskID string, req app.PlanningSubtaskCreateRequest) (app.PlanningSubtask, error) {
+	logCall("Tasks.AddSubtask")
+	return shared.AddSubtask(taskID, req)
+}
+
+func (Tasks) ToggleSubtask(taskID, subtaskID string) (app.PlanningSubtask, error) {
+	logCall("Tasks.ToggleSubtask")
+	return shared.ToggleSubtask(taskID, subtaskID)
+}
+
+func (Tasks) ArchiveSubtask(taskID, subtaskID string) error {
+	logCall("Tasks.ArchiveSubtask")
+	return shared.ArchiveSubtask(taskID, subtaskID)
+}
+
+type Transfers struct{}
+type Cashflow struct{}
+
+func (Accounts) ListAccountBalances(asOf string) (app.AccountBalancesPayload, error) {
+	return shared.ListAccountBalances(asOf)
+}
+func (Accounts) ReconcileBalance(req app.AccountReconcileRequest) (app.AccountReconcileResult, error) {
+	return shared.ReconcileBalance(req)
+}
+func (Accounts) CreateUnifiedAccount(req app.UnifiedAccountCreateRequest) (app.UnifiedAccountCreateResult, error) {
+	return shared.CreateUnifiedAccount(req)
+}
+func (Transfers) CreateTransfer(req app.TransferCreateRequest) (app.TransferCreateResult, error) {
+	return shared.CreateTransfer(req)
+}
+func (Transfers) ListTransfers(q app.TransferListQuery) (app.TransferListPayload, error) {
+	return shared.ListTransfers(q)
+}
+func (Transfers) VoidTransfer(transferGroupID string, req app.WriteRequest) (app.TransferVoidResult, error) {
+	return shared.VoidTransfer(transferGroupID, req)
+}
+func (Subscriptions) BookCharge(req app.SubscriptionBookChargeRequest) (app.SubscriptionBookChargeResult, error) {
+	return shared.BookCharge(req)
+}
+func (Subscriptions) ListChargeLinks(subscriptionID string) ([]app.SubscriptionChargeLink, error) {
+	return shared.ListChargeLinks(subscriptionID)
+}
+
+// ForecastFast computes active subscription monthly/annual run-rate and 7/30/90-day upcoming renewals.
+func (Subscriptions) ForecastFast(asOf string) (app.SubscriptionForecastSummary, error) {
+	logCall("Subscriptions.ForecastFast")
+	return shared.SubscriptionsForecastFast(asOf)
+}
+func (BalanceSheet) PreviewLoanSchedule(req app.LoanScheduleRequest) (app.LoanScheduleResult, error) {
+	return shared.PreviewLoanSchedule(req)
+}
+func (Cashflow) MonthlyCenter(month string) (app.CashflowMonthlyCenter, error) {
+	return shared.MonthlyCenter(month)
+}
+
+type Investments struct{}
+type Tags struct{}
+
+func (Investments) Portfolio(asOf string) (app.InvestmentPortfolioView, error) {
+	return shared.Portfolio(asOf)
+}
+func (Investments) CreateInstrument(req app.InstrumentCreateRequest) (app.InstrumentSnapshot, error) {
+	return shared.CreateInstrument(req)
+}
+func (Investments) RecordTrade(req app.InvestmentTradeRequest) (app.InvestmentTradeResult, error) {
+	return shared.RecordTrade(req)
+}
+func (Investments) ListTrades(instrumentID string, limit int) ([]app.InvestmentTradeRow, error) {
+	return shared.ListTrades(instrumentID, limit)
+}
+func (Investments) VoidTrade(tradeID string, req app.WriteRequest) (app.InvestmentTradeResult, error) {
+	return shared.VoidTrade(tradeID, req)
+}
+func (Investments) RecordManualQuote(req app.QuoteRecordRequest) (app.QuoteSnapshotRow, error) {
+	return shared.RecordManualQuote(req)
+}
+func (Investments) RefreshQuotes(instrumentIDs []string) (app.QuoteRefreshResult, error) {
+	return shared.RefreshQuotes(instrumentIDs)
+}
+func (Ledger) SaveEntrySplits(entryID string, req app.EntrySplitsSaveRequest) (app.EntrySplitsSaveResult, error) {
+	return shared.SaveEntrySplits(entryID, req)
+}
+func (Ledger) ListEntrySplits(entryID string) ([]app.EntrySplitRow, error) {
+	return shared.ListEntrySplits(entryID)
+}
+func (Tags) ListTags(includeArchived bool) ([]app.TagItem, error) {
+	return shared.ListTags(includeArchived)
+}
+func (Tags) UpsertTag(req app.TagUpsertRequest) (app.TagItem, error) { return shared.UpsertTag(req) }
+func (Tags) SetEntryTags(entryID string, tagIDs []string, idempotencyKey string) ([]app.TagBrief, error) {
+	return shared.SetEntryTags(entryID, tagIDs, idempotencyKey)
 }

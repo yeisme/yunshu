@@ -1,14 +1,9 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode, type KeyboardEvent } from "react";
 import {
   flexRender,
   getCoreRowModel,
-  getExpandedRowModel,
-  getFilteredRowModel,
-  getGroupedRowModel,
-  getSortedRowModel,
   useReactTable,
   type ColumnDef,
-  type GroupingState,
   type Row,
   type SortingState,
   type VisibilityState,
@@ -16,11 +11,11 @@ import {
 import {
   ArrowDown,
   ArrowDownUp,
+  ArrowRightLeft,
   ArrowUp,
   Ban,
   ChevronDown,
   ChevronRight,
-  ChevronsDown,
   CircleCheck,
   ClockAlert,
   Columns3,
@@ -32,7 +27,9 @@ import {
   PenLine,
   Plus,
   Search,
+  Split,
 } from "lucide-react";
+import { EMPTY_LEDGER_ROWS, LEDGER_PAGE_SIZE, ledgerTableQuery, sortedLedgerGroups, useLedgerPages, useLedgerRead } from "@/lib/ledger-page";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
@@ -47,12 +44,11 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
-import { VentureEntryTags } from "@/components/yunshu/VentureAttributionControl";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { MoneyCell } from "@/components/yunshu/MoneyCell";
 import { StatusBadge, type EntryStatus } from "@/components/yunshu/StatusBadge";
-import { EmptyState } from "@/components/yunshu/EmptyState";
-import type { EntryRow, WriteResult } from "@/mygo";
+import { EmptyState, LoadError } from "@/components/yunshu/EmptyState";
+import { Ledger, type AppEntryRow, type EntryRow, type LedgerCategoryGroup, type LedgerPageQuery, type LedgerSummary } from "@/mygo";
 import { money, mmdd, timeHM } from "@/lib/format";
 import {
   computeEffectiveRateLabel,
@@ -64,8 +60,6 @@ import {
 import { PRIVACY_MASK_TEXT, usePrivacy } from "@/lib/privacy";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
-import { EntryDetailDrawer } from "./EntryDetailDrawer";
-import { formatMinorForInput, formatMinorPlain } from "./entry-service";
 
 const COLUMN_LABEL: Record<string, string> = {
   business_date: "日期",
@@ -235,10 +229,29 @@ function PhoneEntryRow({
             {mmdd(r.business_date)} {timeHM(r.occurred_at)} ·{" "}
             <span className={r.category_name === "未归类" ? "text-warning" : undefined}>{r.category_name}</span>
           </span>
-          {/* 状态徽章 / 事业归属标签：两者都可能不渲染（已确认且无归属），空壳 span 靠 empty:hidden 收起 */}
+          {/* 状态徽章 / 事业归属标签 / 自由标签与拆分标记：空壳 span 靠 empty:hidden 收起 */}
           <span className="mt-0.5 flex min-w-0 flex-wrap items-center gap-1 empty:hidden">
             <PhoneStatusBadge row={r} />
-            <VentureEntryTags entryId={r.entry_id} />
+            {(r as AppEntryRow).transfer_group_id && (
+              <span className="inline-flex items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] font-medium text-muted-foreground">
+                <ArrowRightLeft className="size-2.5" aria-hidden="true" />
+                互转
+              </span>
+            )}
+            {((r as AppEntryRow).split_count ?? 0) > 0 && (
+              <span className="num inline-flex items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] font-medium text-primary">
+                <Split className="size-2.5" aria-hidden="true" />
+                已拆 {(r as AppEntryRow).split_count}
+              </span>
+            )}
+            {((r as AppEntryRow).tags ?? []).slice(0, 2).map((t) => (
+              <span
+                key={t.tag_id}
+                className="inline-flex items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              >
+                #{t.name}
+              </span>
+            ))}
           </span>
         </span>
         <EntryAmountDisplay row={r} className="text-sm" />
@@ -247,47 +260,23 @@ function PhoneEntryRow({
   );
 }
 
-/** 手机「按分类分组」的组头：整行可点展开 / 收起，右侧是组内已确认小计（与桌面聚合口径一致）。 */
-function PhoneGroupRow({ row, tabIndex, onFocus, onKeyDown }: PhoneRowProps) {
-  const expanded = row.getIsExpanded();
-  return (
-    <li>
-      <button
-        type="button"
-        data-row
-        tabIndex={tabIndex}
-        aria-expanded={expanded}
-        onFocus={onFocus}
-        onClick={() => row.toggleExpanded()}
-        onKeyDown={onKeyDown}
-        className="flex min-h-12 w-full min-w-0 items-center gap-2 bg-muted/40 px-[var(--card-spacing,1rem)] py-2.5 text-left transition-colors active:bg-muted/70 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none focus-visible:ring-inset"
-      >
-        {expanded ? (
-          <ChevronDown className="size-4 shrink-0" aria-hidden="true" />
-        ) : (
-          <ChevronRight className="size-4 shrink-0" aria-hidden="true" />
-        )}
-        <span className="flex min-w-0 flex-1 items-baseline gap-1.5">
-          <span className="truncate text-sm font-medium">{String(row.groupingValue)}</span>
-          <span className="num shrink-0 text-xs text-muted-foreground">（{row.subRows.length} 笔）</span>
-        </span>
-        <span className="num shrink-0 text-sm font-medium">小计 {money(row.getValue<number>("amount_minor"))}</span>
-      </button>
-    </li>
-  );
+function groupSpendLabel(netMinor: number | null) {
+  return netMinor == null ? "含未结算外币" : "净支出 " + money(netMinor);
 }
 
 export interface EntryLedgerTableProps {
-  rows: EntryRow[];
-  pageSize?: number;
+  scope: LedgerPageQuery;
+  version: string;
+  summary?: LedgerSummary;
+  selectedId?: string;
+  onInspect: (row: EntryRow) => void;
   /** Vim 键盘漫游当前聚焦的账目 ID（标准模式保持 null/undefined，不额外高亮） */
   focusedEntryId?: string | null;
   /** 当前表格实际可见的账目叶子行变化时回调，供页级 Vim j/k 导航对齐排序与筛选 */
   onVisibleRowsChange?: (visibleRows: EntryRow[]) => void;
   onEdit: (row: EntryRow) => void;
   onVoid: (row: EntryRow) => void;
-  onMutated?: (result: WriteResult, summaryText: string) => void;
-  onCreateSimilar?: (row: EntryRow) => void;
+  onSplitTags?: (row: AppEntryRow) => void;
   onCreateClick?: () => void;
 }
 
@@ -298,36 +287,50 @@ export interface EntryLedgerTableProps {
  * - 支持显示「已作废」状态（划线保留，不物理删除）
  */
 export function EntryLedgerTable({
-  rows,
-  pageSize = 50,
+  scope, version, summary, selectedId, onInspect,
   focusedEntryId = null,
   onVisibleRowsChange,
   onEdit,
   onVoid,
-  onMutated,
-  onCreateSimilar,
+  onSplitTags,
   onCreateClick,
 }: EntryLedgerTableProps) {
   const [sorting, setSorting] = useState<SortingState>([{ id: "business_date", desc: true }]);
   const [globalFilter, setGlobalFilter] = useState("");
   const [status, setStatus] = useState("all");
-  const [grouping, setGrouping] = useState<GroupingState>([]);
+  const [grouped, setGrouped] = useState(false);
   const [visibility, setVisibility] = useState<VisibilityState>({ account_name: false });
-  const [showAll, setShowAll] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const [cursor, setCursor] = useState(0);
-  const bodyRef = useRef<HTMLTableSectionElement>(null);
-  // 窄屏（< 768px）：表格换成堆叠行列表，分页改成「再显示 N 笔」，一屏不再把 477 笔一次铺开
+  const [activeId, setActiveId] = useState("");
+  const container = useRef<HTMLDivElement>(null);
   const isMobile = useIsMobile();
-  const [limit, setLimit] = useState(pageSize);
-  const listRef = useRef<HTMLUListElement>(null);
-
-  const data = useMemo(() => (status === "all" ? rows : rows.filter((r) => r.status === status)), [rows, status]);
-  const counts = useMemo(
-    () => rows.reduce<Record<string, number>>((m, r) => ({ ...m, [r.status]: (m[r.status] ?? 0) + 1 }), {}),
-    [rows],
-  );
-
+  const query = ledgerTableQuery(scope, globalFilter, status, sorting[0]?.id, sorting[0]?.desc);
+  const page = useLedgerPages(query, version, !grouped);
+  const needGroups = grouped && Boolean(query.keyword || query.status);
+  const groupSummary = useLedgerRead(needGroups ? JSON.stringify([version, query]) : null, () => Ledger.entriesSummary(query));
+  const groupData = (needGroups ? groupSummary.data : summary)?.groups;
+  const groups = useMemo(() => groupData && sortedLedgerGroups(groupData, query.sort, query.desc), [groupData, query.sort, query.desc]);
+  const counts = summary?.status_counts ?? {};
+  const [groupRows, setGroupRows] = useState<Record<string, EntryRow[]>>({});
+  const reportGroup = useCallback((id: string, entries: EntryRow[]) => {
+    setGroupRows(prev => {
+      if (prev[id] === entries || (!prev[id] && !entries.length)) return prev;
+      const next = { ...prev };
+      if (entries.length) next[id] = entries;
+      else delete next[id];
+      return next;
+    });
+  }, []);
+  const queryKey = JSON.stringify([version, query]);
+  const ungroupedRows = page.data?.rows ?? EMPTY_LEDGER_ROWS;
+  const visibleRows = useMemo(() => grouped
+    ? (groups ?? []).flatMap(group => groupRows[JSON.stringify([queryKey, group.category_id])] ?? [])
+    : ungroupedRows, [grouped, groups, groupRows, queryKey, ungroupedRows]);
+  useEffect(() => { onVisibleRowsChange?.(visibleRows); }, [visibleRows, onVisibleRowsChange]);
+  useEffect(() => {
+    if (!focusedEntryId) return;
+    const nodes = container.current?.querySelectorAll<HTMLElement>("[data-entry-id]");
+    Array.from(nodes ?? []).find(node => node.dataset.entryId === focusedEntryId)?.scrollIntoView({ block: "nearest" });
+  }, [focusedEntryId]);
   const columns = useMemo<ColumnDef<EntryRow>[]>(
     () => [
       {
@@ -338,7 +341,6 @@ export function EntryLedgerTable({
             {mmdd(c.row.original.business_date)} {timeHM(c.row.original.occurred_at)}
           </span>
         ),
-        aggregatedCell: () => null,
       },
       {
         accessorKey: "merchant_name",
@@ -357,7 +359,7 @@ export function EntryLedgerTable({
                   type="button"
                   onClick={(e) => {
                     e.stopPropagation();
-                    setSelected(r.entry_id);
+                    onInspect(r);
                   }}
                   aria-label={`包含 ${attachmentCount} 份凭证`}
                   data-testid={`entry-attachment-badge-${r.entry_id}`}
@@ -367,11 +369,36 @@ export function EntryLedgerTable({
                   <span>{attachmentCount}</span>
                 </button>
               )}
-              <VentureEntryTags entryId={r.entry_id} />
+              {(r as AppEntryRow).transfer_group_id && (
+                <span className="inline-flex shrink-0 items-center gap-0.5 rounded bg-muted px-1.5 py-0.5 text-[11px] leading-4 font-medium text-muted-foreground">
+                  <ArrowRightLeft className="size-2.5 shrink-0" aria-hidden="true" />
+                  互转
+                </span>
+              )}
+              {((r as AppEntryRow).split_count ?? 0) > 0 && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    onSplitTags?.(r as AppEntryRow);
+                  }}
+                  className="num inline-flex shrink-0 cursor-pointer items-center gap-0.5 rounded bg-primary/10 px-1.5 py-0.5 text-[11px] leading-4 font-medium text-primary hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+                >
+                  <Split className="size-2.5 shrink-0" aria-hidden="true" />
+                  已拆 {(r as AppEntryRow).split_count}
+                </button>
+              )}
+              {((r as AppEntryRow).tags ?? []).slice(0, 3).map((t) => (
+                <span
+                  key={t.tag_id}
+                  className="inline-flex shrink-0 items-center rounded-full border border-border-hairline bg-muted/60 px-1.5 py-0.5 text-[11px] leading-4 text-muted-foreground"
+                >
+                  #{t.name}
+                </span>
+              ))}
             </span>
           );
         },
-        aggregatedCell: () => null,
       },
       {
         accessorKey: "category_name",
@@ -386,7 +413,6 @@ export function EntryLedgerTable({
         accessorKey: "account_name",
         header: "账户",
         cell: (c) => <span className="text-muted-foreground">{c.getValue<string>()}</span>,
-        aggregatedCell: () => null,
       },
       {
         accessorKey: "status",
@@ -398,19 +424,11 @@ export function EntryLedgerTable({
           ) : (
             renderStatusBadge(c.row.original)
           ),
-        aggregatedCell: () => null,
       },
       {
         accessorKey: "amount_minor",
         header: "金额",
         meta: { align: "right" },
-        aggregationFn: (_id, leafRows) =>
-          leafRows.reduce((s, r) => {
-            if (r.original.status !== "confirmed") return s;
-            if (hasCnySettlement(r.original)) return s + r.original.settlement_amount_minor!;
-            return s + (r.original.currency === "CNY" ? r.original.amount_minor : 0);
-          }, 0),
-        aggregatedCell: (c) => <span className="num block text-right font-medium">小计 {money(c.getValue<number>())}</span>,
         cell: (c) => <EntryAmountDisplay row={c.row.original} />,
       },
       {
@@ -418,7 +436,6 @@ export function EntryLedgerTable({
         header: "操作",
         enableSorting: false,
         meta: { align: "right" },
-        aggregatedCell: () => null,
         cell: (c) => {
           const r = c.row.original;
           if (r.status === "voided") {
@@ -451,6 +468,15 @@ export function EntryLedgerTable({
                     <PenLine className="size-3.5" aria-hidden="true" />
                     编辑账目
                   </DropdownMenuItem>
+                  {onSplitTags && (
+                    <DropdownMenuItem
+                      data-testid={`entry-row-splits-${r.entry_id}`}
+                      onSelect={() => onSplitTags(r as AppEntryRow)}
+                    >
+                      <Split className="size-3.5" aria-hidden="true" />
+                      拆分与标签
+                    </DropdownMenuItem>
+                  )}
                   <DropdownMenuItem
                     variant="destructive"
                     data-testid={`entry-row-void-${r.entry_id}`}
@@ -466,93 +492,56 @@ export function EntryLedgerTable({
         },
       },
     ],
-    [onEdit, onVoid],
+    [onEdit, onVoid, onInspect, onSplitTags],
   );
 
   const table = useReactTable({
-    data,
-    columns,
-    state: { sorting, globalFilter, grouping, columnVisibility: visibility },
-    onSortingChange: setSorting,
-    onGlobalFilterChange: setGlobalFilter,
-    onGroupingChange: setGrouping,
-    onColumnVisibilityChange: setVisibility,
-    globalFilterFn: (row, _col, q: string) => {
-      const r = row.original;
-      const stlPlain =
-        r.settlement_amount_minor != null
-          ? ` ${formatMinorPlain(r.settlement_amount_minor)} ${formatMinorForInput(r.settlement_amount_minor)}`
-          : "";
-      const hay = `${r.merchant_name ?? "未知商户"} ${r.category_name} ${r.account_name} ${r.currency} ${formatMinorPlain(r.amount_minor)} ${formatMinorForInput(r.amount_minor)}${stlPlain}`.toLowerCase();
-      return hay.includes(String(q).trim().toLowerCase());
-    },
-    getCoreRowModel: getCoreRowModel(),
-    getFilteredRowModel: getFilteredRowModel(),
-    getSortedRowModel: getSortedRowModel(),
-    getGroupedRowModel: getGroupedRowModel(),
-    getExpandedRowModel: getExpandedRowModel(),
-    autoResetExpanded: false,
+    data: ungroupedRows, columns, state: { sorting, columnVisibility: visibility },
+    manualSorting: true, enableMultiSort: false, enableSortingRemoval: false,
+    onSortingChange: setSorting, onColumnVisibilityChange: setVisibility,
+    getRowId: row => row.entry_id, getCoreRowModel: getCoreRowModel(),
   });
-
-  const all = table.getRowModel().rows;
-  const visible = grouping.length || showAll ? all : all.slice(0, isMobile ? limit : pageSize);
-  const detail = selected ? (rows.find((r) => r.entry_id === selected) ?? null) : null;
-  const active = Math.min(cursor, Math.max(0, visible.length - 1));
-
-  const visibleLeafRows = useMemo(
-    () => visible.filter((row) => !row.getIsGrouped()).map((row) => row.original),
-    [visible],
-  );
-  const visibleLeafKey = useMemo(
-    () => visibleLeafRows.map((r) => r.entry_id).join("\0"),
-    [visibleLeafRows],
-  );
-  const lastReportedKeyRef = useRef<string | null>(null);
-  const onVisibleRowsChangeRef = useRef(onVisibleRowsChange);
-  onVisibleRowsChangeRef.current = onVisibleRowsChange;
-
-  useEffect(() => {
-    if (lastReportedKeyRef.current === visibleLeafKey) return;
-    lastReportedKeyRef.current = visibleLeafKey;
-    onVisibleRowsChangeRef.current?.(visibleLeafRows);
-  }, [visibleLeafKey, visibleLeafRows]);
-
-  useEffect(() => {
-    if (!focusedEntryId) return;
-    const container = isMobile ? listRef.current : bodyRef.current;
-    if (!container) return;
-    const target = Array.from(container.querySelectorAll<HTMLElement>("[data-entry-id]")).find(
-      (node) => node.dataset.entryId === focusedEntryId,
-    );
-    target?.scrollIntoView({ block: "nearest" });
-  }, [focusedEntryId, isMobile]);
-
-  const focusRow = (i: number) => {
-    const next = Math.max(0, Math.min(visible.length - 1, i));
-    setCursor(next);
-    if (isMobile) listRef.current?.querySelectorAll<HTMLElement>("button[data-row]")[next]?.focus();
-    else bodyRef.current?.querySelectorAll<HTMLTableRowElement>("tr[data-row]")[next]?.focus();
-  };
-
-  // open 缺省 = 只做方向键漫游（手机行本身是 <button>，Enter / 空格交给原生点击，避免 keydown 与 keyup 各触发一次）
-  const onRowKey = (e: KeyboardEvent<HTMLElement>, i: number, open?: () => void) => {
+  const firstId = grouped ? groups?.[0]?.category_id : ungroupedRows[0]?.entry_id;
+  const activeExists = visibleRows.some(row => row.entry_id === activeId) || (grouped && groups?.some(group => group.category_id === activeId));
+  const focusId = activeExists ? activeId : firstId;
+  const onRowKey = (e: KeyboardEvent<HTMLElement>, open: () => void) => {
     if (e.target !== e.currentTarget) return;
-    if (e.key === "ArrowDown") (e.preventDefault(), focusRow(i + 1));
-    else if (e.key === "ArrowUp") (e.preventDefault(), focusRow(i - 1));
-    else if (e.key === "Home") (e.preventDefault(), focusRow(0));
-    else if (e.key === "End") (e.preventDefault(), focusRow(visible.length - 1));
-    else if (open && (e.key === "Enter" || e.key === " ")) (e.preventDefault(), open());
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      open();
+      return;
+    }
+    if (!["ArrowDown", "ArrowUp", "Home", "End"].includes(e.key)) return;
+    const nodes = Array.from(container.current?.querySelectorAll<HTMLElement>("[data-row]") ?? []);
+    const i = nodes.indexOf(e.currentTarget);
+    const index = e.key === "Home" ? 0 : e.key === "End" ? nodes.length - 1 : i + (e.key === "ArrowDown" ? 1 : -1);
+    e.preventDefault();
+    nodes[Math.min(nodes.length - 1, Math.max(0, index))]?.focus();
   };
-
-  const changeSearch = (value: string) => {
-    setGlobalFilter(value);
-    setLimit(pageSize);
+  const renderRow = (row: Row<EntryRow>) => {
+    const entry = row.original;
+    const open = () => onInspect(entry);
+    const focused = focusedEntryId === entry.entry_id;
+    const common = { tabIndex: focusId === entry.entry_id ? 0 : -1, onFocus: () => setActiveId(entry.entry_id), onKeyDown: (e: KeyboardEvent<HTMLElement>) => onRowKey(e, open) };
+    if (isMobile) return <PhoneEntryRow key={row.id} row={row} focused={focused} {...common} onOpen={open} />;
+    const selected = selectedId === entry.entry_id;
+    return <TableRow key={row.id} data-row data-entry-id={entry.entry_id} data-vim-focused={focused || undefined}
+      {...common} onClick={open} aria-selected={selected} data-state={selected ? "selected" : undefined}
+      className={cn("group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
+        focused && "bg-muted/65 outline-1 -outline-offset-1 outline-ring/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]")}>
+      {row.getVisibleCells().map(cell => <TableCell key={cell.id} className={cn("py-1.5", (cell.column.columnDef.meta as { align?: string })?.align === "right" && "text-right")}>
+        {flexRender(cell.column.columnDef.cell, cell.getContext())}
+      </TableCell>)}
+    </TableRow>;
   };
-  const changeStatus = (value: string) => {
-    setStatus(value);
-    setLimit(pageSize);
-  };
-
+  const content = grouped ? groups?.map(group => {
+    const id = JSON.stringify([queryKey, group.category_id]);
+    return <CategoryRows key={id} id={id} group={group} query={query} version={version} columns={columns} visibility={visibility}
+      mobile={isMobile} tabIndex={focusId === group.category_id ? 0 : -1} onFocus={() => setActiveId(group.category_id)}
+      onRowKey={onRowKey} renderRow={renderRow} report={reportGroup} />;
+  }) : table.getRowModel().rows.map(renderRow);
+  const loading = grouped ? needGroups ? groupSummary.loading : !summary : page.loading;
+  const error = grouped ? groupSummary.error : page.error;
   // 状态筛选（桌面 / 手机共用一份选项；手机换成整行等分的分段控件，去掉图标省宽，放不下时整体换行而不是撑出屏幕）
   const statusToggle = (
     <ToggleGroup
@@ -560,11 +549,11 @@ export function EntryLedgerTable({
       size="sm"
       variant="segmented"
       value={status}
-      onValueChange={(v) => v && changeStatus(v)}
+      onValueChange={(v) => v && setStatus(v)}
       aria-label="按状态筛选"
       className={isMobile ? "w-full flex-wrap" : undefined}
     >
-      <ToggleGroupItem value="all" aria-label={`全部 ${rows.length} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
+      <ToggleGroupItem value="all" aria-label={`全部 ${summary?.total ?? 0} 笔`} className={isMobile ? PHONE_CHIP : undefined}>
         {!isMobile && <List className="size-3.5" strokeWidth={1.75} aria-hidden="true" />}
         全部
       </ToggleGroupItem>
@@ -595,9 +584,9 @@ export function EntryLedgerTable({
     <Button
       type="button"
       size={isMobile ? "lg" : "sm"}
-      variant={grouping.length ? "secondary" : "outline"}
-      onClick={() => setGrouping((g) => (g.length ? [] : ["category_name"]))}
-      aria-pressed={grouping.length > 0}
+      variant={grouped ? "secondary" : "outline"}
+      onClick={() => setGrouped(g => !g)}
+      aria-pressed={grouped}
       className={isMobile ? "shrink-0" : undefined}
     >
       <Layers className="size-4" strokeWidth={1.75} aria-hidden="true" />
@@ -608,7 +597,7 @@ export function EntryLedgerTable({
   const sortValue = sorting[0] ? `${sorting[0].id}:${sorting[0].desc ? "desc" : "asc"}` : "";
 
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" ref={container}>
       {isMobile ? (
         <div className="flex flex-col gap-2.5" data-testid="entry-mobile-toolbar">
           <div className="relative">
@@ -619,7 +608,7 @@ export function EntryLedgerTable({
             />
             <Input
               value={globalFilter}
-              onChange={(e) => changeSearch(e.target.value)}
+              onChange={(e) => setGlobalFilter(e.target.value)}
               placeholder="搜商户、分类或金额（如 88.00）"
               className="h-10 pl-8"
               aria-label="搜索流水"
@@ -632,7 +621,6 @@ export function EntryLedgerTable({
               onValueChange={(v) => {
                 const [id, dir] = v.split(":");
                 setSorting([{ id: id!, desc: dir === "desc" }]);
-                setLimit(pageSize);
               }}
             >
               <SelectTrigger
@@ -664,7 +652,7 @@ export function EntryLedgerTable({
             />
             <Input
               value={globalFilter}
-              onChange={(e) => changeSearch(e.target.value)}
+              onChange={(e) => setGlobalFilter(e.target.value)}
               placeholder="搜商户、分类或金额（如 88.00）"
               className="h-8 pl-8"
               aria-label="搜索流水"
@@ -697,7 +685,8 @@ export function EntryLedgerTable({
         </div>
       )}
 
-      {visible.length === 0 ? (
+      {error ? <LoadError error={error} onRetry={grouped ? groupSummary.reload : page.reload} /> :
+        !content?.length && loading ? <p role="status" className="text-sm text-muted-foreground">正在读取流水…</p> : !content?.length ? (
         <EmptyState
           variant="no_data"
           icon={Search}
@@ -711,32 +700,11 @@ export function EntryLedgerTable({
       ) : isMobile ? (
         // 手机：堆叠行列表（hairline 分隔、边到边按压反馈），负外边距抵消卡片内边距
         <ul
-          ref={listRef}
           aria-label="账目流水"
           data-testid="entry-mobile-list"
           className="-mx-[var(--card-spacing,1rem)] divide-y divide-border border-y border-border"
         >
-          {visible.map((row, i) =>
-            row.getIsGrouped() ? (
-              <PhoneGroupRow
-                key={row.id}
-                row={row}
-                tabIndex={i === active ? 0 : -1}
-                onFocus={() => setCursor(i)}
-                onKeyDown={(e) => onRowKey(e, i)}
-              />
-            ) : (
-              <PhoneEntryRow
-                key={row.id}
-                row={row}
-                focused={focusedEntryId != null && focusedEntryId === row.original.entry_id}
-                tabIndex={i === active ? 0 : -1}
-                onFocus={() => setCursor(i)}
-                onKeyDown={(e) => onRowKey(e, i)}
-                onOpen={() => setSelected(row.original.entry_id)}
-              />
-            ),
-          )}
+          {content}
         </ul>
       ) : (
         <Table>
@@ -778,110 +746,69 @@ export function EntryLedgerTable({
               </TableRow>
             ))}
           </TableHeader>
-          <TableBody ref={bodyRef}>
-            {visible.map((row, i) => {
-              const grouped = row.getIsGrouped();
-              const isVimFocused = !grouped && focusedEntryId != null && focusedEntryId === row.original.entry_id;
-              const open = () => {
-                if (grouped) return row.toggleExpanded();
-                setSelected(row.original.entry_id);
-              };
-              return (
-                <TableRow
-                  key={row.id}
-                  data-row
-                  data-entry-id={!grouped ? row.original.entry_id : undefined}
-                  data-vim-focused={isVimFocused ? "true" : undefined}
-                  tabIndex={i === active ? 0 : -1}
-                  onFocus={() => setCursor(i)}
-                  onClick={open}
-                  onKeyDown={(e) => onRowKey(e, i, open)}
-                  aria-selected={!grouped && selected === row.original.entry_id}
-                  data-state={!grouped && selected === row.original.entry_id ? "selected" : undefined}
-                  // 键盘游标与悬停同一层浅底；选中行在首格内侧多一条 2px 强调色竖线（抽屉打开时仍能定位是哪一行）
-                  className={cn(
-                    "group h-11 cursor-pointer focus-visible:bg-muted/50 [&[data-state=selected]>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
-                    isVimFocused &&
-                      "bg-muted/65 outline-1 -outline-offset-1 outline-ring/70 [&>td:first-child]:shadow-[inset_2px_0_0_var(--ring)]",
-                  )}
-                >
-                  {row.getVisibleCells().map((cell) => {
-                    const right = (cell.column.columnDef.meta as { align?: string } | undefined)?.align === "right";
-                    return (
-                      <TableCell key={cell.id} className={cn("py-1.5", right && "text-right")}>
-                        {cell.getIsGrouped() ? (
-                          <span className="inline-flex items-center gap-1 font-medium">
-                            {row.getIsExpanded() ? (
-                              <ChevronDown className="size-4" aria-hidden="true" />
-                            ) : (
-                              <ChevronRight className="size-4" aria-hidden="true" />
-                            )}
-                            {String(cell.getValue())}
-                            <span className="num text-xs text-muted-foreground">（{row.subRows.length} 笔）</span>
-                          </span>
-                        ) : cell.getIsAggregated() ? (
-                          flexRender(cell.column.columnDef.aggregatedCell ?? cell.column.columnDef.cell, cell.getContext())
-                        ) : cell.getIsPlaceholder() ? null : (
-                          flexRender(cell.column.columnDef.cell, cell.getContext())
-                        )}
-                      </TableCell>
-                    );
-                  })}
-                </TableRow>
-              );
-            })}
-          </TableBody>
+          <TableBody>{content}</TableBody>
         </Table>
       )}
+      {!grouped && page.data && <MoreRows page={page} mobile={isMobile} />}
 
-      {all.length > visible.length &&
-        (isMobile ? (
-          <div className="flex flex-col gap-2 text-xs text-muted-foreground">
-            <span className="num inline-flex items-center gap-1.5" aria-live="polite">
-              <Hash className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              显示 {visible.length} / 共 {all.length} 笔（按当前排序与筛选）
-            </span>
-            <div className="flex items-center gap-2">
-              <Button
-                type="button"
-                size="lg"
-                variant="outline"
-                className="min-w-0 flex-1"
-                data-testid="entry-mobile-load-more"
-                onClick={() => setLimit((n) => n + pageSize)}
-              >
-                <ChevronDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                再显示 {Math.min(pageSize, all.length - visible.length)} 笔
-              </Button>
-              <Button type="button" size="lg" variant="ghost" className="shrink-0" onClick={() => setShowAll(true)}>
-                <ChevronsDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
-                显示全部
-              </Button>
-            </div>
-          </div>
-        ) : (
-          <div className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
-            <span className="num inline-flex items-center gap-1.5">
-              <Hash className="size-3.5" strokeWidth={1.75} aria-hidden="true" />
-              显示 {visible.length} / 共 {all.length} 笔（按当前排序与筛选）
-            </span>
-            <Button type="button" size="sm" variant="ghost" onClick={() => setShowAll(true)}>
-              <ChevronsDown className="size-4" strokeWidth={1.75} aria-hidden="true" />
-              显示全部
-            </Button>
-          </div>
-        ))}
-
-      <EntryDetailDrawer
-        row={detail}
-        allRows={rows}
-        onClose={() => setSelected(null)}
-        onSelectEntry={(next) => setSelected(next.entry_id)}
-        onEdit={onEdit}
-        onVoid={onVoid}
-        onMutated={onMutated}
-        onCreateSimilar={onCreateSimilar}
-      />
     </div>
   );
+}
+
+function MoreRows({ page, mobile }: { page: ReturnType<typeof useLedgerPages>; mobile: boolean }) {
+  if (!page.data) return null;
+  const { rows, total, next_cursor } = page.data;
+  return (
+    <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
+      <span aria-live="polite" className="num inline-flex items-center gap-1.5">
+        <Hash className="size-3.5" aria-hidden="true" />显示 {rows.length} / 共 {total} 笔（按当前排序与筛选）
+      </span>
+      {next_cursor && <Button type="button" size={mobile ? "lg" : "sm"} variant="outline"
+        data-testid={mobile ? "entry-mobile-load-more" : "entry-load-more"} onClick={page.loadMore} disabled={page.loading}>
+        <ChevronDown className="size-4" aria-hidden="true" />再显示 {Math.min(LEDGER_PAGE_SIZE, total - rows.length)} 笔
+      </Button>}
+    </div>
+  );
+}
+
+function CategoryRows({ id, group, query, version, columns, visibility, mobile, tabIndex, onFocus, onRowKey, renderRow, report }: {
+  id: string;
+  group: LedgerCategoryGroup;
+  query: LedgerPageQuery;
+  version: string;
+  columns: ColumnDef<EntryRow>[];
+  visibility: VisibilityState;
+  mobile: boolean;
+  tabIndex: number;
+  onFocus: () => void;
+  onRowKey: (e: KeyboardEvent<HTMLElement>, open: () => void) => void;
+  renderRow: (row: Row<EntryRow>) => ReactNode;
+  report: (id: string, rows: EntryRow[]) => void;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const page = useLedgerPages({ ...query, category_id: group.category_id }, version, expanded);
+  const rows = (expanded && page.data?.rows) || EMPTY_LEDGER_ROWS;
+  const table = useReactTable({
+    data: rows, columns, state: { columnVisibility: visibility },
+    getRowId: row => row.entry_id, getCoreRowModel: getCoreRowModel(),
+  });
+  useEffect(() => {
+    report(id, rows);
+    return () => report(id, EMPTY_LEDGER_ROWS);
+  }, [id, rows, report]);
+  const toggle = () => setExpanded(v => !v);
+  const wrap = (content: ReactNode) => mobile ? <li>{content}</li> : <TableRow><TableCell colSpan={table.getVisibleLeafColumns().length}>{content}</TableCell></TableRow>;
+  return <>
+    {wrap(<button type="button" data-row tabIndex={tabIndex} aria-expanded={expanded} onFocus={onFocus}
+      onKeyDown={e => onRowKey(e, toggle)} onClick={toggle}
+      className="flex min-h-10 w-full items-center gap-2 px-2 text-left text-sm font-medium hover:bg-muted/60">
+      {expanded ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+      {group.category_name}<span className="num text-xs text-muted-foreground">（{group.count} 笔）</span>
+      <span className="num ml-auto">{groupSpendLabel(group.total_minor)}</span>
+    </button>)}
+    {expanded && <>
+      {table.getRowModel().rows.map(renderRow)}
+      {page.error ? wrap(<LoadError error={page.error} onRetry={page.reload} />) : page.data ? wrap(<MoreRows page={page} mobile={mobile} />) : wrap(<span role="status">正在读取流水…</span>)}
+    </>}
+  </>;
 }

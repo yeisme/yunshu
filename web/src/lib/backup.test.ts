@@ -157,6 +157,45 @@ describe("summarizeRowCounts", () => {
     expect(summarizeRowCounts(undefined)).toEqual(empty);
     expect(summarizeRowCounts({})).toEqual(empty);
   });
+
+  test("prefers domainCounts for highlighted chips while preserving rowCounts totals", () => {
+    const summary = summarizeRowCounts(
+      {
+        audit_events: 48,
+        account: 3,
+        ledger_accounts: 99,
+        ledger_entries: 12,
+        classification_rule: 2,
+      },
+      {
+        ledger_entries: 42,
+        subscriptions: 1,
+        goals: 0,
+        accounts: 5,
+        classification_rule: 6,
+        attachments: 9,
+      },
+    );
+    expect(summary.chips.map((chip) => chip.text)).toEqual([
+      "账目 42",
+      "订阅 1",
+      "目标 0",
+      "账户 5",
+      "规则 6",
+    ]);
+    expect(summary.tableCount).toBe(5);
+    expect(summary.totalRows).toBe(48 + 3 + 99 + 12 + 2);
+    expect(summary.otherTableCount).toBe(1);
+    expect(summary.otherRows).toBe(48);
+  });
+
+  test("falls back to KEY_TABLES heuristic when domainCounts is omitted, empty, or malformed", () => {
+    const rowCounts = { ledger_entries: 10, account: 2, audit_events: 5 };
+    const expected = summarizeRowCounts(rowCounts);
+    expect(summarizeRowCounts(rowCounts, null)).toEqual(expected);
+    expect(summarizeRowCounts(rowCounts, {})).toEqual(expected);
+    expect(summarizeRowCounts(rowCounts, { ledger_entries: -1, accounts: Number.NaN })).toEqual(expected);
+  });
 });
 
 describe("verifyCheckRows", () => {

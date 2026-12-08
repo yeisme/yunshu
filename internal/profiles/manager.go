@@ -98,7 +98,7 @@ func (m *Manager) load() (ProfilesState, error) {
 		}
 	}
 	if !seen[DefaultID] {
-		p := ProfileRecord{ProfileID: DefaultID, Name: "默认账本", DBPath: m.defaultDBPath, IsDefault: true, CreatedAt: m.timestamp()}
+		p := ProfileRecord{ProfileID: DefaultID, Name: "默认账本", DBPath: m.defaultDBPath, IsDefault: true, CreatedAt: m.timestamp(), ShareMode: "private", ShareRole: "owner"}
 		state.Profiles = append([]ProfileRecord{p}, state.Profiles...)
 		changed = true
 	}
@@ -182,7 +182,7 @@ func (m *Manager) Create(name, icon string) (ProfileRecord, error) {
 	var nonce [16]byte
 	rand.Read(nonce[:])
 	id := "prf_" + hex.EncodeToString(nonce[:])
-	p := ProfileRecord{ProfileID: id, Name: name, Icon: icon, DBPath: m.dbPath(id), CreatedAt: m.timestamp()}
+	p := ProfileRecord{ProfileID: id, Name: name, Icon: icon, DBPath: m.dbPath(id), CreatedAt: m.timestamp(), ShareMode: "private", ShareRole: "owner"}
 	dir := filepath.Dir(p.DBPath)
 	if err := os.MkdirAll(filepath.Dir(dir), 0700); err != nil {
 		return ProfileRecord{}, err
@@ -243,6 +243,34 @@ func (m *Manager) SetActive(profileID string) (ProfileRecord, error) {
 	return m.SetActiveWith(profileID, nil)
 }
 
+func (m *Manager) UpdateProfileSharing(id, shareMode, shareRole string) (ProfileRecord, error) {
+	if shareMode != "private" && shareMode != "shared_owner" && shareMode != "shared_member" {
+		return ProfileRecord{}, fmt.Errorf("%s: invalid share_mode %q", model.CodeInvalidArgument, shareMode)
+	}
+	if shareRole != "owner" && shareRole != "editor" && shareRole != "viewer" {
+		return ProfileRecord{}, fmt.Errorf("%s: invalid share_role %q", model.CodeInvalidArgument, shareRole)
+	}
+	if id == DefaultID && shareRole == "viewer" {
+		return ProfileRecord{}, fmt.Errorf("%s: the default profile cannot be a viewer", model.CodeInvalidArgument)
+	}
+	return m.update(id, func(state *ProfilesState, p *ProfileRecord) error {
+		p.ShareMode, p.ShareRole = shareMode, shareRole
+		switch shareMode {
+		case "private":
+			p.ShareRole, p.ShareGroupID = "owner", ""
+		case "shared_owner":
+			if p.ShareGroupID == "" {
+				var nonce [16]byte
+				if _, err := rand.Read(nonce[:]); err != nil {
+					return err
+				}
+				p.ShareGroupID = "grp_" + hex.EncodeToString(nonce[:])
+			}
+		}
+		return m.save(*state)
+	})
+}
+
 // SetActiveWith also binds the selection to a live shell. apply runs with the
 // catalogue locked, even when another process already selected profileID. On
 // error it must leave the previous store bound. It must not reenter Manager.
@@ -275,4 +303,68 @@ func (m *Manager) Archive(profileID string) (ProfileRecord, error) {
 		p.ArchivedAt = m.timestamp()
 		return m.save(*state)
 	})
+}
+
+// ProfileIDForDBPath resolves the profile ID associated with dbPath without
+// modifying profiles.json or opening any ledger database. Returns DefaultID if
+// no matching custom profile is found.
+func (m *Manager) ProfileIDForDBPath(dbPath string) (string, error) {
+	target := normalizeProfileDBPath(dbPath)
+	if target == "" || target == ":memory:" {
+		return DefaultID, nil
+	}
+	if m == nil {
+		return DefaultID, nil
+	}
+	if m.defaultDBPath != "" && normalizeProfileDBPath(m.defaultDBPath) == target {
+		return DefaultID, nil
+	}
+	if m.cfgDir != "" {
+		raw, err := os.ReadFile(filepath.Join(m.cfgDir, catalogue))
+		switch {
+		case err == nil:
+			var state ProfilesState
+			if uErr := json.Unmarshal(raw, &state); uErr != nil {
+				return "", fmt.Errorf("read %s: %w", catalogue, uErr)
+			}
+			for _, p := range state.Profiles {
+				if normalizeProfileDBPath(p.DBPath) == target {
+					if strings.TrimSpace(p.ProfileID) != "" {
+						return p.ProfileID, nil
+					}
+					return DefaultID, nil
+				}
+			}
+		case !errors.Is(err, os.ErrNotExist):
+			return "", err
+		}
+		// Fallback: infer prf_<hex> from <cfgDir>/profiles/<id>/yunshu.db layout.
+		profilesRoot := normalizeProfileDBPath(filepath.Join(m.cfgDir, "profiles"))
+		if rel, err := filepath.Rel(profilesRoot, target); err == nil {
+			parts := strings.Split(filepath.ToSlash(rel), "/")
+			if len(parts) == 2 && parts[1] == "yunshu.db" {
+				if suffix, ok := strings.CutPrefix(parts[0], "prf_"); ok && suffix != "" && strings.Trim(suffix, "0123456789abcdefABCDEF") == "" {
+					return parts[0], nil
+				}
+			}
+		}
+	}
+	return DefaultID, nil
+}
+
+func normalizeProfileDBPath(raw string) string {
+	p := strings.TrimSpace(raw)
+	if p == "" || p == ":memory:" {
+		return p
+	}
+	abs, err := filepath.Abs(p)
+	if err == nil {
+		p = abs
+	}
+	if resolved, err := filepath.EvalSymlinks(p); err == nil {
+		p = resolved
+	} else if dirResolved, err := filepath.EvalSymlinks(filepath.Dir(p)); err == nil {
+		p = filepath.Join(dirResolved, filepath.Base(p))
+	}
+	return filepath.Clean(p)
 }

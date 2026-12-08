@@ -34,7 +34,7 @@ func reconcileEntries(ctx context.Context, tx *sql.Tx) (entryReconciliation, err
 	if err := tx.QueryRowContext(ctx, `SELECT count(*),count(DISTINCT dedupe_key) FROM ledger_entries`).Scan(&out.Count, &out.DistinctDedupe); err != nil {
 		return out, err
 	}
-	rows, err := tx.QueryContext(ctx, `SELECT e.amount_minor,e.*,m.revision,m.source_refs FROM ledger_entries e LEFT JOIN ledger_entry_metadata m USING(entry_id) ORDER BY e.entry_id`)
+	rows, err := tx.QueryContext(ctx, `SELECT e.amount_minor,e.entry_id,e.occurred_at,e.business_date,e.amount_minor,e.currency,e.direction,e.account_id,e.category_id,e.merchant_name,e.note,e.status,e.pending_reason,e.confirmed_at,e.excluded_reason,e.dedupe_key,e.import_batch_id,e.lineage_id,e.external_ref,e.source_id,e.match_fingerprint,e.occurred_at_epoch_ms,m.revision,m.source_refs FROM ledger_entries e LEFT JOIN ledger_entry_metadata m USING(entry_id) ORDER BY e.entry_id`)
 	if err != nil {
 		return out, err
 	}
@@ -202,7 +202,11 @@ func (s *Store) DowngradeV2(ctx context.Context) error {
 	if err = requireReconciliation(ctx, tx, before); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }
 
 func checkDowngradeV2(ctx context.Context, tx *sql.Tx) error {

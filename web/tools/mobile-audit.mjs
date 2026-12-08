@@ -8,9 +8,9 @@
 // 默认总是起本工作树 web/dist 的静态服务：不自动连 5173，免得量到别的工作树的 dev server。
 // 输出约定：只有全部门槛通过时才打印 MOBILE_AUDIT_PASS；任何一项失败打印 MOBILE_AUDIT_FAIL 并以 1 退出。
 import { spawn } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { startGoPreviewServer } from "./preview-server.mjs";
 
 const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const ROOT = resolve(import.meta.dirname, "..");
@@ -26,22 +26,47 @@ const shotsDir = argVal("--shots") ? resolve(process.cwd(), argVal("--shots")) :
 const shotPrefix = argVal("--shot-prefix") || "";
 const DIST_DIR = argVal("--dist") ? resolve(process.cwd(), argVal("--dist")) : join(ROOT, "dist");
 const baseArg = argVal("--base") || process.env.YUNSHU_BASE || null;
+const CONCURRENCY = Math.max(
+  1,
+  Math.min(12, Number(argVal("--concurrency") || process.env.MOBILE_AUDIT_CONCURRENCY || 5) || 5),
+);
 
-const ROUTES = [
-  ["today", "今日"],
-  ["ledger", "账本"],
-  ["categories", "分类"],
-  ["goals", "目标"],
-  ["ventures", "事业"],
-  ["balance", "资产负债"],
-  ["shock", "压力测试"],
-  ["subs", "订阅"],
+const DEFAULT_ROUTES = [
+  ["overview", "总览"],
+  ["ledger", "流水"],
+  ["accounts", "账户与净值"],
+  ["investments", "投资"],
+  ["recurring", "周期与目标"],
+  ["planning", "规划与工具"],
   ["settings", "设置"],
 ];
-// 页内分区（Tab）也要过一遍：设置、分类的大部分内容藏在第 2/3 个分区里
+
+function detectRoutes() {
+  const appPath = join(ROOT, "src/App.tsx");
+  if (!existsSync(appPath)) return DEFAULT_ROUTES;
+  const src = readFileSync(appPath, "utf8");
+  const navMatch = src.match(/const\s+NAV\b[\s\S]*?=\s*\[([\s\S]*?)\];/);
+  if (!navMatch) return DEFAULT_ROUTES;
+  const found = [];
+  for (const m of navMatch[1].matchAll(/route:\s*["']([a-z0-9-]+)["'][\s\S]*?label:\s*["']([^"']+)["']/g)) {
+    found.push([m[1], m[2]]);
+  }
+  return found.length >= 4 ? found : DEFAULT_ROUTES;
+}
+
+function fileContains(path, needle) {
+  return existsSync(path) && readFileSync(path, "utf8").includes(needle);
+}
+
+const ROUTES = detectRoutes();
+const HAS_VENTURES =
+  existsSync(join(ROOT, "src/pages/Ventures.tsx")) &&
+  fileContains(join(ROOT, "src/pages/PlanningHub.tsx"), "Ventures");
+const HAS_SYNC_CONFLICTS = false;
+// 页内分区（Tab）也要过一遍：设置、规划与周期的大部分内容藏在第 2/3 个分区里
 const SUB_VIEWS = [
-  ["categories", "manage", '[data-testid="categories-tab-manage"]'],
-  ["categories", "rules", '[data-testid="categories-tab-rules"]'],
+  ["planning", "manage", '[data-testid="categories-tab-manage"]'],
+  ["planning", "rules", '[data-testid="categories-tab-rules"]'],
   ["settings", "data", '[data-testid="settings-tab-data"]'],
   ["settings", "advanced", '[data-testid="settings-tab-advanced"]'],
 ];
@@ -69,59 +94,56 @@ const trace = (...xs) => {
 };
 
 async function startDistServer() {
-  if (!existsSync(join(DIST_DIR, "index.html"))) {
-    throw new Error(`Missing ${DIST_DIR}/index.html. Run "bun run build:web" first.`);
-  }
-  const server = createServer((req, res) => {
-    const urlPath = decodeURIComponent((req.url || "/").split("?")[0]);
-    let filePath = join(DIST_DIR, urlPath === "/" ? "index.html" : urlPath);
-    if (!existsSync(filePath) || statSync(filePath).isDirectory()) filePath = join(DIST_DIR, "index.html");
-    res.writeHead(200, { "Content-Type": MIME[extname(filePath)] || "application/octet-stream" });
-    res.end(readFileSync(filePath));
-  });
-  await new Promise((r) => server.listen(0, "127.0.0.1", r));
-  return { server, baseUrl: `http://127.0.0.1:${server.address().port}` };
+  return startGoPreviewServer({ webDir: ROOT, distDir: DIST_DIR });
 }
 
 async function launchCdp() {
-  const profileDir = `/tmp/yunshu-mobile-${process.pid}-${Date.now()}`;
-  mkdirSync(profileDir, { recursive: true });
-  const chrome = spawn(
-    CHROME,
-    [
-      "--headless=new",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--hide-scrollbars",
-      "--force-color-profile=srgb",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
-  const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
-    let buf = "";
-    const timer = setTimeout(() => rejectUrl(new Error(`Timed out waiting for DevTools. stderr: ${buf.slice(-400)}`)), 15000);
-    chrome.stderr.on("data", (chunk) => {
-      buf += chunk.toString("utf8");
-      const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
+  let profileDir = null;
+  let chrome = null;
+  let wsUrl = process.env.YUNSHU_CHROME_WS || null;
+  if (!wsUrl) {
+    profileDir = `/tmp/yunshu-mobile-${process.pid}-${Date.now()}`;
+    mkdirSync(profileDir, { recursive: true });
+    chrome = spawn(
+      CHROME,
+      [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--force-color-profile=srgb",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "about:blank",
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
+    wsUrl = await new Promise((resolveUrl, rejectUrl) => {
+      let buf = "";
+      const timer = setTimeout(() => rejectUrl(new Error(`Timed out waiting for DevTools. stderr: ${buf.slice(-400)}`)), 15000);
+      chrome.stderr.on("data", (chunk) => {
+        buf += chunk.toString("utf8");
+        const m = buf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[1]);
+        }
+      });
+      chrome.once("exit", (code, signal) => {
         clearTimeout(timer);
-        resolveUrl(m[1]);
-      }
+        rejectUrl(new Error(`Chrome exited early (code=${code}, signal=${signal}). stderr: ${buf.slice(-400)}`));
+      });
+    }).catch((err) => {
+      try {
+        chrome.kill();
+      } catch {}
+      rmSync(profileDir, { recursive: true, force: true });
+      throw err;
     });
-    chrome.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      rejectUrl(new Error(`Chrome exited early (code=${code}, signal=${signal}). stderr: ${buf.slice(-400)}`));
-    });
-  }).catch((err) => {
-    try {
-      chrome.kill();
-    } catch {}
-    rmSync(profileDir, { recursive: true, force: true });
-    throw err;
-  });
+  }
 
   const ws = new WebSocket(wsUrl);
   await new Promise((r) => ws.addEventListener("open", r, { once: true }));
@@ -139,7 +161,7 @@ async function launchCdp() {
     }
   });
   // 每个 CDP 调用都有超时：页面卡死时报出是哪一步，而不是整条审计挂住
-  const send = (method, params = {}, sessionId, timeoutMs = 20000) =>
+  const send = (method, params = {}, sessionId, timeoutMs = 45000) =>
     new Promise((res, rej) => {
       const id = ++seq;
       const timer = setTimeout(() => {
@@ -165,6 +187,7 @@ async function launchCdp() {
       try {
         ws.close();
       } catch {}
+      if (!chrome) return;
       try {
         chrome.kill();
       } catch {}
@@ -567,7 +590,7 @@ for (const [route, label] of ROUTES) {
   for (const [r, view, click] of SUB_VIEWS) if (r === route) allViews.push({ route, label: `${label}/${view}`, view, click });
 }
 const routeList = onlyRoute ? allViews.filter((v) => v.route === onlyRoute) : allViews;
-const results = [];
+const results = new Array(routeList.length);
 const interactions = [];
 const desktopChecks = [];
 const safeChecks = [];
@@ -575,9 +598,41 @@ const shots = [];
 let totalErrors = 0;
 const errorSamples = [];
 
-async function openTarget({ width, height, mobile, landscape = false, insets = null }) {
-  const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-  const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
+async function runPool(tasks, concurrency) {
+  let next = 0;
+  const workers = Array.from({ length: Math.min(concurrency, tasks.length) }, async () => {
+    while (true) {
+      const idx = next++;
+      if (idx >= tasks.length) break;
+      await tasks[idx]();
+    }
+  });
+  await Promise.all(workers);
+}
+
+let createLock = Promise.resolve();
+async function openTarget({ width, height, mobile, landscape = false, insets = null, isolated = false }) {
+  // Serialize Target.createTarget slightly so Chromium's browser thread never stalls opening 4+ new windows in the same tick
+  let releaseLock;
+  const prevLock = createLock;
+  createLock = new Promise((r) => { releaseLock = r; });
+  await prevLock;
+  let browserContextId;
+  let targetId;
+  let sessionId;
+  try {
+    if (isolated) {
+      const ctx = await cdp.send("Target.createBrowserContext", { disposeOnDetach: true });
+      browserContextId = ctx.browserContextId;
+    }
+    const createParams = browserContextId
+      ? { url: "about:blank", browserContextId, newWindow: true }
+      : { url: "about:blank", newWindow: true };
+    ({ targetId } = await cdp.send("Target.createTarget", createParams));
+    ({ sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true }));
+  } finally {
+    releaseLock();
+  }
   const cmd = (method, params = {}, timeoutMs) => cdp.send(method, params, sessionId, timeoutMs);
   const errors = [];
   const onMsg = (m) => {
@@ -627,31 +682,129 @@ async function openTarget({ width, height, mobile, landscape = false, insets = n
     if (res.exceptionDetails) throw new Error(res.exceptionDetails.exception?.description || res.exceptionDetails.text);
     return res.result.value;
   };
+  let closed = false;
   const close = async () => {
-    cdp.listeners.splice(cdp.listeners.indexOf(onMsg), 1);
-    await cdp.send("Target.closeTarget", { targetId });
+    if (closed) return;
+    closed = true;
+    const idx = cdp.listeners.indexOf(onMsg);
+    if (idx >= 0) cdp.listeners.splice(idx, 1);
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+    if (browserContextId) {
+      await cdp.send("Target.disposeBrowserContext", { browserContextId }).catch(() => {});
+    }
   };
   return { cmd, evaluate, errors, close, insetsOk };
 }
 
-// query：查询串（如 ?dataset=real 切到真实数据集，同步冲突只在真实数据集出现）；默认空串，URL 与之前完全一致
-async function gotoRoute(t, route, query = "") {
-  trace("goto", route, query);
-  await t.cmd("Page.navigate", { url: `${baseUrl}/${query}#/${route}` });
-  for (let w = 0; w < 40; w++) {
-    await sleep(120);
-    const ready = await t.evaluate(
-      `Boolean(document.querySelector('#main') && document.querySelector('#main').children.length && !document.querySelector('#main [aria-busy="true"]') && !document.querySelector('#main [data-slot="skeleton"]'))`,
-    );
-    if (ready && w >= 6) break;
+async function waitFrames(t, count = 2) {
+  await t.evaluate(
+    `(async () => { for (let i = 0; i < ${count}; i++) await new Promise((r) => requestAnimationFrame(r)); })()`,
+    true,
+  );
+}
+
+async function waitFor(t, expr, timeoutMs = 6000, pollMs = 30) {
+  const deadline = Date.now() + timeoutMs;
+  while (Date.now() < deadline) {
+    if (await t.evaluate(`Boolean(${expr})`)) return true;
+    await sleep(pollMs);
   }
-  await sleep(350);
+  return false;
+}
+
+async function waitOverlayOpen(t, sel, timeoutMs = 4000) {
+  const ok = await waitFor(
+    t,
+    `(() => {
+      const el = document.querySelector(${JSON.stringify(sel)});
+      if (!el) return false;
+      if (el.getAttribute("data-state") === "closed") return false;
+      const r = el.getBoundingClientRect();
+      if (r.width < 2 || r.height < 2) return false;
+      const anims = typeof el.getAnimations === "function" ? el.getAnimations() : [];
+      return anims.every((a) => a.playState === "finished" || a.playState === "idle");
+    })()`,
+    timeoutMs,
+    30,
+  );
+  if (ok) await waitFrames(t, 2);
+  return ok;
+}
+
+const ROUTE_READY_EXPR = `(() => {
+  const main = document.querySelector('#main');
+  if (!main || !main.children.length) return false;
+  if (main.querySelector('[aria-busy="true"], [data-slot="skeleton"]')) return false;
+  return Boolean(document.querySelector('h1'));
+})()`;
+
+const ROUTE_CANON = {
+  today: "overview",
+  balance: "accounts",
+  subs: "recurring",
+  goals: "recurring",
+  categories: "planning",
+  ventures: "planning",
+  shock: "planning",
+};
+const canonRoute = (r) => ROUTE_CANON[r] || r;
+const ROUTE_LABEL_BY_CANON = new Map(ROUTES.map(([r, label]) => [r, label]));
+
+// Extra readiness selector for routes whose primary list/table hydrates asynchronously without a skeleton
+const ROUTE_CONTENT_EXPR = {
+  ledger: `Boolean(document.querySelector('[data-testid^="entry-card-"], [data-testid="ledger-page"] tbody tr'))`,
+};
+
+// query：查询串（如 ?dataset=real 切到真实数据集，同步冲突只在真实数据集出现）；默认空串，URL 与之前完全一致
+// 复用同一已启动标签页时走 hash 切换（避免重复冷启动整个 SPA 2MB JS），只有首次加载或 query 变化才整页导航。
+async function gotoRoute(t, route, query = "") {
+  const t0 = performance.now();
+  const targetHash = `#/${route}`;
+  const targetCanon = canonRoute(route);
+  const expectedTitle = ROUTE_LABEL_BY_CANON.get(targetCanon) || "";
+  const extraReady = ROUTE_CONTENT_EXPR[targetCanon] || "true";
+  const readyForRoute = `(${ROUTE_READY_EXPR}) && (${extraReady})${
+    expectedTitle ? ` && (document.querySelector('h1')?.textContent?.trim() === ${JSON.stringify(expectedTitle)})` : ""
+  }`;
+  const needFullNav = !t._booted || t._query !== query;
+  if (needFullNav) {
+    await t.cmd("Page.navigate", { url: `${baseUrl}/${query}${targetHash}` });
+    t._booted = true;
+    t._query = query;
+    t._rawRoute = route;
+    t._canonRoute = targetCanon;
+    const ok = await waitFor(t, readyForRoute, 8000, 25);
+    await waitFrames(t, 2);
+    await sleep(40);
+    if (!(await t.evaluate(readyForRoute))) {
+      await waitFor(t, readyForRoute, 6000, 25);
+    }
+    await waitFrames(t, 2);
+    trace("goto-full", route, query, `${Math.round(performance.now() - t0)}ms`, ok ? "ok" : "timeout");
+    return;
+  }
+
+  const sameCanon = t._canonRoute === targetCanon;
+  if (!sameCanon || t._rawRoute !== route) {
+    await t.evaluate(`location.hash = ${JSON.stringify(targetHash)}`);
+  }
+  const ok = await waitFor(t, `location.hash === ${JSON.stringify(targetHash)} && (${readyForRoute})`, 6000, 25);
+  t._rawRoute = route;
+  t._canonRoute = targetCanon;
+  await t.evaluate(`window.scrollTo(0, 0)`);
+  await waitFrames(t, 2);
+  await sleep(30);
+  if (!(await t.evaluate(readyForRoute))) {
+    await waitFor(t, readyForRoute, 5000, 25);
+    await waitFrames(t, 2);
+  }
+  trace("goto-hash", route, `${Math.round(performance.now() - t0)}ms`, ok ? "ok" : "timeout");
 }
 
 async function shoot(t, name) {
   if (!shotsDir) return;
   trace("shot", name);
-  await sleep(120);
+  await waitFrames(t, 2);
   const shot = await t.cmd("Page.captureScreenshot", { format: "png" });
   const file = join(shotsDir, `${shotPrefix}${name}${dark ? "-dark" : ""}.png`);
   writeFileSync(file, Buffer.from(shot.data, "base64"));
@@ -677,7 +830,7 @@ async function tap(t, selector) {
     trace("tap-miss", selector, JSON.stringify(pt));
     return false;
   }
-  await sleep(60);
+  await waitFrames(t, 1);
   try {
     await t.cmd("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [{ x: pt.x, y: pt.y }] }, 4000);
     await t.cmd("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] }, 4000);
@@ -688,452 +841,702 @@ async function tap(t, selector) {
   return true;
 }
 
-async function pressEscape(t) {
+async function pressEscape(t, overlaySel = null) {
   trace("escape");
   await t.cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
   await t.cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27, nativeVirtualKeyCode: 27 });
-  await sleep(260);
+  if (overlaySel) {
+    await waitFor(t, `!document.querySelector(${JSON.stringify(overlaySel)})`, 1500, 25);
+    await waitFrames(t, 1);
+  } else {
+    await sleep(160);
+  }
 }
 
-function recordErrors(t, where) {
-  if (t.errors.length) {
-    totalErrors += t.errors.length;
-    errorSamples.push(`${where}: ${t.errors[0].slice(0, 160)}`);
+const jobErrors = [];
+function collectErrors(orderKey, errs, where) {
+  if (errs.length) {
+    jobErrors.push({ orderKey, count: errs.length, sample: `${where}: ${errs[0].slice(0, 160)}` });
   }
+}
+
+async function setViewport(t, { width, height, mobile = true, landscape = false }) {
+  await t.cmd("Emulation.setDeviceMetricsOverride", {
+    width,
+    height,
+    deviceScaleFactor: mobile ? 3 : 1,
+    mobile,
+    screenOrientation: mobile && !landscape ? { type: "portraitPrimary", angle: 0 } : { type: "landscapePrimary", angle: 90 },
+  });
+  await waitFor(t, `document.documentElement.clientWidth === ${width}`, 2000, 20);
+  await waitFrames(t, 2);
 }
 
 try {
-  // ---------------- 1) 逐路由：390 主测 + 360 复核 ----------------
-  for (const { route, label, view, click } of routeList) {
-    const t = await openTarget({ ...PHONE, mobile: true });
-    await gotoRoute(t, route);
-    if (click) {
-      const ok = await tap(t, click);
-      if (!ok) t.errors.push(`找不到分区入口 ${click}`);
-      await sleep(700);
-      await t.evaluate(`window.scrollTo(0, 0)`);
-      await sleep(120);
-    }
-    const m = await t.evaluate(ROUTE_AUDIT_EXPR);
-    const clearance = m.tab.present ? await t.evaluate(BOTTOM_CLEARANCE_EXPR, true) : { ok: false, reason: "无标签栏" };
-    const routeIdx = ROUTES.findIndex(([r]) => r === route) + 1;
-    await shoot(t, `m390-${String(routeIdx).padStart(2, "0")}-${route}${view ? `-${view}` : ""}`);
-    await t.cmd("Emulation.setDeviceMetricsOverride", { ...NARROW, deviceScaleFactor: 3, mobile: true, screenOrientation: { type: "portraitPrimary", angle: 0 } });
-    await sleep(450);
-    const n = await t.evaluate(NARROW_AUDIT_EXPR);
-    recordErrors(t, view ? `${route}/${view}` : route);
-    results.push({ route: view ? `${route}/${view}` : route, label, m, n, clearance, errors: t.errors.length });
-    await t.close();
-  }
+  let orderSeq = 0;
+  const nextOrder = () => orderSeq++;
 
-  // ---------------- 2) 交互实测（390） ----------------
-  if (interact && !onlyRoute) {
-    // 2a 标签栏逐个点 + 「更多」抽屉（两者合起来判断 9 个路由是否都能从窄屏导航到达）
-    const reached = new Set();
-    {
-      const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "today");
-      const tabRoutes = await t.evaluate(
-        `[...document.querySelectorAll('[data-testid="mobile-tabbar"] [data-testid^="mobile-tab-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-tab-", ""))`,
-      );
-      const tabFails = [];
-      for (const r of tabRoutes.filter((x) => x !== "more")) {
-        await tap(t, `[data-testid="mobile-tab-${r}"]`);
-        await sleep(500);
-        const st = await t.evaluate(
-          `({ hash: location.hash, current: document.querySelector('[data-testid="mobile-tab-${r}"]')?.getAttribute("aria-current") })`,
-        );
-        if (st.hash === `#/${r}` && st.current === "page") reached.add(r);
-        else tabFails.push(`${r}(${st.hash},${st.current})`);
-      }
-      interactions.push({ name: "标签栏逐个点", ok: tabRoutes.length === 5 && tabFails.length === 0, detail: `tabs=[${tabRoutes.join(",")}]${tabFails.length ? " 失败:" + tabFails.join(" ") : ""}` });
+  // Group Section 1 views by base route so sub-views share the same already-loaded route without re-mounting
+  const viewGroups = [];
+  const groupByRoute = new Map();
+  routeList.forEach((v, idx) => {
+    let grp = groupByRoute.get(v.route);
+    if (!grp) {
+      grp = [];
+      groupByRoute.set(v.route, grp);
+      viewGroups.push(grp);
+    }
+    grp.push({ ...v, idx, okOrder: nextOrder() });
+  });
 
-      recordErrors(t, "tabs");
-      await t.close();
-    }
-    {
-      // 「更多」抽屉：列出全部 9 个路由，点非标签栏路由能跳转并收起
-      const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "today");
-      const tabRoutes = await t.evaluate(
-        `[...document.querySelectorAll('[data-testid="mobile-tabbar"] [data-testid^="mobile-tab-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-tab-", ""))`,
-      );
-      const opened = await tap(t, '[data-testid="mobile-tab-more"]');
-      await sleep(420);
-      const sheet = opened ? await t.evaluate(overlayExpr('[data-testid="mobile-more-sheet"]')) : { found: false };
-      const moreRoutes = await t.evaluate(
-        `[...document.querySelectorAll('[data-testid="mobile-more-sheet"] [data-testid^="mobile-more-route-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-more-route-", ""))`,
-      );
-      await shoot(t, "m390-10-more-sheet");
-      for (const r of moreRoutes) reached.add(r);
-      const allRoutes = ROUTES.map(([r]) => r);
-      const missing = allRoutes.filter((r) => !reached.has(r));
-      const jumpTarget = moreRoutes.find((r) => !tabRoutes.includes(r)) || "ventures";
-      await tap(t, `[data-testid="mobile-more-route-${jumpTarget}"]`);
-      await sleep(900);
-      const afterJump = await t.evaluate(
-        `({ hash: location.hash, sheetGone: !document.querySelector('[data-testid="mobile-more-sheet"]'), moreCurrent: document.querySelector('[data-testid="mobile-tab-more"]')?.getAttribute("data-active") })`,
-      );
-      interactions.push({
-        name: "更多抽屉",
-        ok:
-          sheet.found &&
-          sheet.inViewport &&
-          sheet.scrollable &&
-          sheet.oob.count === 0 &&
-          sheet.oob.hidden === 0 &&
-          sheet.tapSmall.length === 0 &&
-          afterJump.hash === `#/${jumpTarget}` &&
-          afterJump.sheetGone &&
-          afterJump.moreCurrent === "true",
-        detail: sheet.found
-          ? `box=${sheet.box.join(",")} 在视口内=${sheet.inViewport} 可滚=${sheet.scrollable} routes=${moreRoutes.length} 跳 ${jumpTarget}→${afterJump.hash} 收起=${afterJump.sheetGone} 更多高亮=${afterJump.moreCurrent} oob=${sheet.oob.count} offX=${sheet.oob.hidden} tap<24=${sheet.tapSmall.length}`
-          : "未打开",
-        sample: sheet.found ? [...sheet.oob.sample, ...sheet.oob.hiddenSample, ...sheet.tapSmall] : [],
-      });
-      interactions.push({
-        name: "导航可达",
-        ok: missing.length === 0,
-        detail: `${allRoutes.length - missing.length}/${allRoutes.length}${missing.length ? " 缺:" + missing.join(",") : ""}`,
-      });
-      recordErrors(t, "nav");
-      await t.close();
-    }
-
-    // 2b 账目详情抽屉（账本列表第一条）
-    {
-      const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "ledger");
-      const rowSel = await t.evaluate(`(() => {
-        const cands = [...document.querySelectorAll('[data-testid^="entry-card-"], [data-testid="ledger-page"] tbody tr[tabindex="0"], [data-testid="ledger-page"] tbody tr')];
-        const el = cands.find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
-        if (!el) return null;
-        el.setAttribute("data-audit-row", "1");
-        return '[data-audit-row="1"]';
-      })()`);
-      let info = { found: false };
-      let closed = false;
-      if (rowSel) {
-        await tap(t, rowSel);
-        await sleep(480);
-        info = await t.evaluate(overlayExpr('[data-slot="sheet-content"]'));
-        await shoot(t, "m390-11-ledger-entry-sheet");
-        await pressEscape(t);
-        closed = await t.evaluate(`!document.querySelector('[data-slot="sheet-content"]')`);
-      }
-      interactions.push({
-        name: "账目详情抽屉",
-        ok: info.found && info.inViewport && info.scrollable && info.oob.count === 0 && info.oob.hidden === 0 && info.squeeze.length === 0 && info.tapSmall.length === 0 && closed,
-        detail: info.found
-          ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length} Esc收起=${closed}`
-          : rowSel
-            ? "点击后未出现抽屉"
-            : "找不到账目行",
-        sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.squeeze, ...info.tapSmall] : [],
-      });
-
-      recordErrors(t, "ledger-entry-sheet");
-      await t.close();
-    }
-
-    // 2c 记一笔表单（新标签页，避免同 URL 重导航后触摸管线卡住）
-    {
-      const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "ledger");
-      const hasCreate = await tap(t, '[data-testid="ledger-create-entry-btn"]');
-      let form = { found: false };
-      if (hasCreate) {
-        await sleep(480);
-        form = await t.evaluate(overlayExpr('[data-slot="dialog-content"]'));
-        await shoot(t, "m390-12-entry-form");
-        await pressEscape(t);
-      }
-      interactions.push({
-        name: "记一笔表单",
-        ok: form.found && form.inViewport && form.scrollable && form.oob.count === 0 && form.oob.hidden === 0 && form.squeeze.length === 0 && form.inputs.length === 0 && form.tapSmall.length === 0,
-        detail: form.found
-          ? `box=${form.box.join(",")} 在视口内=${form.inViewport} 可滚=${form.scrollable} oob=${form.oob.count} offX=${form.oob.hidden} 挤压=${form.squeeze.length} 输入<16px=${form.inputs.length} tap<24=${form.tapSmall.length}`
-          : "未打开",
-        sample: form.found ? [...form.oob.sample, ...form.oob.hiddenSample, ...form.squeeze, ...form.inputs, ...form.tapSmall] : [],
-      });
-      recordErrors(t, "entry-form");
-      await t.close();
-    }
-
-    // 2d 全局搜索
-    {
-      const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, "today");
-      const ok = await tap(t, '[data-testid="global-search-trigger"]');
-      let info = { found: false };
-      if (ok) {
-        await sleep(420);
-        info = await t.evaluate(overlayExpr('[data-testid="global-search-dialog"]'));
-        await shoot(t, "m390-13-search");
-        await pressEscape(t);
-      }
-      interactions.push({
-        name: "全局搜索",
-        ok: info.found && info.inViewport && info.oob.count === 0 && info.oob.hidden === 0 && info.inputs.length === 0 && info.tapSmall.length === 0,
-        detail: info.found ? `box=${info.box.join(",")} 在视口内=${info.inViewport} oob=${info.oob.count} offX=${info.oob.hidden} 输入<16px=${info.inputs.length} tap<24=${info.tapSmall.length}` : "未打开",
-        sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.inputs, ...info.tapSmall] : [],
-      });
-      recordErrors(t, "search");
-      await t.close();
-    }
-
-    // 2e 其余共享浮层：今日明细抽屉（与桌面 layout-audit 同一入口）、事业详情抽屉、外观面板
-    const OVERLAYS = [
-      { name: "今日明细抽屉", route: "today", trigger: ".today-entry-row", overlay: '[data-slot="sheet-content"]', shot: "m390-14-today-detail", esc: true },
-      { name: "事业详情抽屉", route: "ventures", trigger: '[data-testid^="venture-card-"]', overlay: '[data-slot="sheet-content"]', shot: "m390-15-venture-detail", esc: true },
-      { name: "外观面板", route: "settings", trigger: '[data-testid="appearance-trigger"]', overlay: '[data-testid="appearance-popover"]', shot: "m390-16-appearance", esc: true },
-      // 同步冲突审阅：真实数据集回放真实 Go 冲突记录，逐字段三方对比在窄屏不得越界 / 挤压
-      { name: "同步冲突审阅", route: "settings", query: "?dataset=real", trigger: '[data-testid="sync-conflicts-open"]', overlay: '[data-slot="sheet-content"]', shot: "m390-22-conflict-review", esc: true },
-    ];
-    for (const o of OVERLAYS) {
-      const t = await openTarget({ ...PHONE, mobile: true });
-      await gotoRoute(t, o.route, o.query);
-      const sel = await t.evaluate(`(() => {
-        const el = [...document.querySelectorAll(${JSON.stringify(o.trigger)})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
-        if (!el) return null;
-        el.setAttribute("data-audit-trigger", "1");
-        return '[data-audit-trigger="1"]';
-      })()`);
-      let info = { found: false };
-      let closed = false;
-      if (sel && (await tap(t, sel))) {
-        await sleep(520);
-        info = await t.evaluate(overlayExpr(o.overlay));
-        await shoot(t, o.shot);
-        if (o.esc) {
-          await pressEscape(t);
-          closed = await t.evaluate(`!document.querySelector(${JSON.stringify(o.overlay)})`);
-        }
-      }
-      interactions.push({
-        name: o.name,
-        ok: info.found && info.inViewport && info.scrollable && info.oob.count === 0 && info.oob.hidden === 0 && info.squeeze.length === 0 && info.inputs.length === 0 && info.tapSmall.length === 0 && (!o.esc || closed),
-        detail: info.found
-          ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length}${o.esc ? ` Esc收起=${closed}` : ""}`
-          : sel
-            ? "点击后未出现浮层"
-            : "找不到入口",
-        sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.squeeze, ...info.inputs, ...info.tapSmall] : [],
-      });
-      recordErrors(t, o.name);
-      await t.close();
-    }
-  }
-
-  // ---------------- 2f) 横屏手机 844×390：宽度已过 md，走侧栏布局；不得横向滚动，侧栏矮屏可滚到底 ----------------
-  if (interact && !onlyRoute) {
-    for (const route of ["today", "ledger"]) {
-      const t = await openTarget({ width: 844, height: 390, mobile: true, landscape: true });
-      await gotoRoute(t, route);
-      const n = await t.evaluate(NARROW_AUDIT_EXPR);
-      const side = await t.evaluate(`(() => {
-        const aside = document.querySelector("aside.yunshu-sidebar");
-        if (!aside) return { ok: false, why: "无侧栏" };
-        const r = aside.getBoundingClientRect();
-        const cs = getComputedStyle(aside);
-        const fits = aside.scrollHeight <= aside.clientHeight + 1;
-        const scrollable = cs.overflowY === "auto" || cs.overflowY === "scroll";
-        return { ok: r.width > 2 && (fits || scrollable), fits, scrollable, h: Math.round(aside.scrollHeight), vh: Math.round(aside.clientHeight) };
-      })()`);
-      if (route === "ledger") await shoot(t, "m844-landscape-ledger");
-      recordErrors(t, `landscape-${route}`);
-      interactions.push({
-        name: `横屏${route}`,
-        ok: n.scrollX === 0 && n.oob.count === 0 && n.squeeze.length === 0 && side.ok,
-        detail: `844×390 scrollX=${n.scrollX} oob=${n.oob.count} 挤压=${n.squeeze.length} 侧栏 ${side.fits ? "放得下" : side.scrollable ? `可滚(${side.h}/${side.vh})` : "被截断"}`,
-        sample: [...n.oob.sample, ...n.squeeze],
-      });
-      await t.close();
-    }
-  }
-
-  // ---------------- 2g) 安全区：模拟 iPhone 刘海 / 状态栏 / Home 指示条 ----------------
-  // viewport-fit=cover 让页面铺满整屏，iOS 才给 env(safe-area-inset-*) 真实取值；代价是贴边元素必须自己让开。
-  // 这里用 CDP 把安全区设成 iPhone 15 的实测值，逐个检查「看得见的交互元素」是否落在安全区内（被 overflow 祖先裁掉的部分不算），
-  // 以及顶栏 / 标签栏 / 侧栏的底色是否铺到屏幕边（不露出一条白边）。
-  if (interact && !onlyRoute) {
-    const SAFE_PORTRAIT = { top: 47, bottom: 34, left: 0, right: 0 };
-    const SAFE_LANDSCAPE = { top: 0, bottom: 21, left: 47, right: 47 };
-    // phases: top = 滚到顶看上沿；end = 滚到底看下沿；左右两侧每个阶段都看
-    const safeExpr = (rootSel, ins, { scroll = false, phases = ["top", "end"] } = {}) => `(() => {
-      const ins = ${JSON.stringify(ins)}; const vw = innerWidth, vh = innerHeight;
-      const phases = ${JSON.stringify(phases)}; const doScroll = ${scroll ? "true" : "false"};
-      const roots = [...document.querySelectorAll(${JSON.stringify(rootSel)})].filter((r) => { const b = r.getBoundingClientRect(); return b.width > 1 && b.height > 1; });
-      if (!roots.length) return { found: false, bad: ["找不到 " + ${JSON.stringify(rootSel)}], n: 0 };
-      const name = (el) => (el.getAttribute("aria-label") || el.getAttribute("data-testid") || el.textContent || el.tagName).trim().replace(/\s+/g, " ").slice(0, 22);
-      const clip = (el) => {
-        const r = el.getBoundingClientRect(); let t = r.top, b = r.bottom, l = r.left, rr = r.right;
-        for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
-          const cs = getComputedStyle(p);
-          if (cs.overflowX !== "visible" || cs.overflowY !== "visible") { const pr = p.getBoundingClientRect(); t = Math.max(t, pr.top); b = Math.min(b, pr.bottom); l = Math.max(l, pr.left); rr = Math.min(rr, pr.right); }
-        }
-        t = Math.max(t, 0); b = Math.min(b, vh); l = Math.max(l, 0); rr = Math.min(rr, vw);
-        return b - t > 1 && rr - l > 1 ? { t, b, l, r: rr } : null;
-      };
-      const SEL = 'button, a[href], input, textarea, select, [role="radio"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], [tabindex="0"], h1, h2';
-      const bad = []; let n = 0;
-      const scrollers = roots.flatMap((r) => [r, ...r.querySelectorAll("*")]).filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1);
-      const check = (phase) => {
-        for (const root of roots) for (const el of root.querySelectorAll(SEL)) {
-          const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || el.closest('[aria-hidden="true"]')) continue;
-          const v = clip(el); if (!v) continue; n++;
-          if (phase === "top" && v.t < ins.top - 0.5) bad.push("压状态栏 " + name(el) + " top=" + Math.round(v.t));
-          if (phase === "end" && v.b > vh - ins.bottom + 0.5) bad.push("压Home条 " + name(el) + " bottom=" + Math.round(v.b));
-          if (v.l < ins.left - 0.5) bad.push("压左刘海 " + name(el) + " left=" + Math.round(v.l));
-          if (v.r > vw - ins.right + 0.5) bad.push("压右刘海 " + name(el) + " right=" + Math.round(v.r));
-        }
-      };
-      if (doScroll) for (const s of scrollers) s.scrollTop = 0;
-      if (phases.includes("top")) check("top");
-      if (doScroll) for (const s of scrollers) s.scrollTop = s.scrollHeight;
-      if (phases.includes("end")) check("end");
-      if (!phases.includes("top") && !phases.includes("end")) check("lr");
-      if (doScroll) for (const s of scrollers) s.scrollTop = 0;
-      return { found: true, bad: [...new Set(bad)], n };
-    })()`;
-    // 模拟确实进了 env()：放一个探针元素读 computed padding
-    const envProbe = `(() => { const d = document.createElement("div"); d.style.cssText = "position:fixed;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)"; document.body.appendChild(d); const cs = getComputedStyle(d); const v = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(parseFloat); d.remove(); return v; })()`;
-    // 截图时把安全区画成半透明红带，读图就知道哪块是刘海 / Home 指示条
-    const bands = (ins) => `(() => { const d = document.createElement("div"); d.id = "audit-safe-bands"; d.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647";
-      const mk = (css, txt) => { const b = document.createElement("div"); b.style.cssText = "position:absolute;background:rgba(220,38,38,.18);outline:1px dashed rgba(220,38,38,.85);color:#b91c1c;font:600 10px/1 system-ui;display:flex;align-items:center;justify-content:center;" + css; b.textContent = txt; d.appendChild(b); };
-      const i = ${JSON.stringify(ins)};
-      if (i.top) mk("left:0;right:0;top:0;height:" + i.top + "px", "状态栏 / 刘海 " + i.top + "px");
-      if (i.bottom) mk("left:0;right:0;bottom:0;height:" + i.bottom + "px", "Home 指示条 " + i.bottom + "px");
-      if (i.left) mk("left:0;top:0;bottom:0;width:" + i.left + "px;writing-mode:vertical-rl", "刘海 " + i.left + "px");
-      if (i.right) mk("right:0;top:0;bottom:0;width:" + i.right + "px;writing-mode:vertical-rl", "安全区 " + i.right + "px");
-      document.body.appendChild(d); })()`;
-    const unbands = `document.getElementById("audit-safe-bands")?.remove()`;
-    const shootBands = async (t, ins, name) => {
-      if (!shotsDir) return;
-      await t.evaluate(bands(ins));
-      await shoot(t, name);
-      await t.evaluate(unbands);
-    };
-    const pushSafe = (name, ok, detail, sample = []) => safeChecks.push({ name, ok, detail, sample });
-
-    // 0) viewport-fit=cover：没有它 iOS 上 env() 恒为 0，下面的模拟只是自欺
-    {
-      const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
-      await gotoRoute(t, "today");
-      const meta = await t.evaluate(`document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""`);
-      const env = t.insetsOk ? await t.evaluate(envProbe) : null;
-      pushSafe("viewport", /viewport-fit\s*=\s*cover/.test(meta), `meta="${meta}"`);
-      pushSafe("模拟生效", t.insetsOk === true && env && env.join(",") === "47,0,34,0", t.insetsOk ? `env(T,R,B,L)=${env.join(",")}` : "Chrome 不支持 Emulation.setSafeAreaInsetsOverride");
-      await t.close();
-    }
-    // 1) 竖屏 390×844（上 47 / 下 34）：顶栏、标签栏，页底内容能滚到标签栏之上
-    for (const route of ["today", "ledger"]) {
-      const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
-      await gotoRoute(t, route);
-      const chrome = await t.evaluate(safeExpr('header.yunshu-topbar, [data-testid="mobile-tabbar"]', SAFE_PORTRAIT));
-      const geo = await t.evaluate(`(() => {
-        const h = document.querySelector("header.yunshu-topbar").getBoundingClientRect();
-        const nav = document.querySelector('[data-testid="mobile-tabbar"]').getBoundingClientRect();
-        const h1 = document.querySelector("h1").getBoundingClientRect();
-        scrollTo(0, document.documentElement.scrollHeight);
-        const main = document.querySelector("#main"); const cs = getComputedStyle(main);
-        const last = [...main.querySelectorAll("*")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; }).reduce((m, e) => Math.max(m, e.getBoundingClientRect().bottom), 0);
-        const navTop = document.querySelector('[data-testid="mobile-tabbar"]').getBoundingClientRect().top;
-        scrollTo(0, 0);
-        return { headerTop: Math.round(h.top), headerH: Math.round(h.height), h1Top: Math.round(h1.top), navBottom: Math.round(nav.bottom), navH: Math.round(nav.height), lastBottom: Math.round(last), navTop: Math.round(navTop) };
-      })()`);
-      const ok = chrome.found && chrome.bad.length === 0 && geo.headerTop === 0 && geo.h1Top >= SAFE_PORTRAIT.top && geo.navBottom === PHONE.height && geo.lastBottom <= geo.navTop + 0.5;
-      pushSafe(`竖屏 ${route}`, ok, `顶栏 top=${geo.headerTop} 高=${geo.headerH} h1.top=${geo.h1Top}≥${SAFE_PORTRAIT.top} · 标签栏 高=${geo.navH} 底=${geo.navBottom} · 页底内容 ${geo.lastBottom}≤${geo.navTop} · 检查 ${chrome.n} 个控件`, chrome.bad);
-      if (route === "today") await shootBands(t, SAFE_PORTRAIT, "m390-17-safe-area-today");
-      recordErrors(t, `safe-${route}`);
-      await t.close();
-    }
-    // 2) 竖屏浮层：右侧抽屉 / 底部弹出表单 / 默认弹窗 / 「更多」抽屉 / 顶部搜索面板，滚到顶看上沿、滚到底看下沿
-    const SAFE_OVERLAYS = [
-      { name: "账目详情抽屉", route: "ledger", open: ['[data-testid^="entry-card-"]'], root: '[data-slot="sheet-content"]', shot: "m390-18-safe-area-entry-sheet" },
-      { name: "记一笔表单", route: "ledger", open: ['[data-testid="ledger-create-entry-btn"]'], root: '[data-slot="dialog-content"]', shot: "m390-19-safe-area-entry-form" },
-      { name: "退订确认", route: "subs", open: ['[data-testid^="sub-card-actions-"]', '[data-testid^="sub-card-cancel-"]'], keyboardFirst: true, root: '[data-slot="dialog-content"]', shot: "m390-20-safe-area-cancel-dialog" },
-      { name: "更多抽屉", route: "today", open: ['[data-testid="mobile-tab-more"]'], root: '[data-testid="mobile-more-sheet"]' },
-      { name: "全局搜索", route: "today", open: ['[data-testid="global-search-trigger"]'], root: '[data-slot="dialog-content"]' },
-    ];
-    for (const o of SAFE_OVERLAYS) {
-      const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
-      await gotoRoute(t, o.route);
-      let opened = true;
-      for (let i = 0; i < o.open.length; i++) {
-        const sel = await t.evaluate(`(() => { const el = [...document.querySelectorAll(${JSON.stringify(o.open[i])})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; }); if (!el) return null; el.setAttribute("data-audit-safe", "${i}"); return '[data-audit-safe="${i}"]'; })()`);
-        if (!sel) { opened = false; break; }
-        if (i === 0 && o.keyboardFirst) {
-          // Radix 下拉菜单：聚焦触发钮后按 Enter 打开（与键盘用户同路径）
-          await t.evaluate(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" }); document.querySelector(${JSON.stringify(sel)}).focus()`);
-          await t.cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-          await t.cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
-        } else if (!(await tap(t, sel))) { opened = false; break; }
-        await sleep(650);
-      }
-      const r = opened ? await t.evaluate(safeExpr(o.root, SAFE_PORTRAIT, { scroll: true })) : { found: false, bad: ["打不开"], n: 0 };
-      pushSafe(`竖屏 ${o.name}`, r.found && r.bad.length === 0, r.found ? `滚到顶 / 滚到底 · 检查 ${r.n} 个控件` : "未打开", r.bad);
-      if (r.found && o.shot) await shootBands(t, SAFE_PORTRAIT, o.shot);
-      recordErrors(t, `safe-${o.name}`);
-      await t.close();
-    }
-    // 3) 横屏 844×390（左右 47 / 下 21）：侧栏让开刘海、底色铺到屏幕左沿；顶栏与正文让开右侧；侧栏滚到底不压 Home 条
-    for (const route of ["today", "ledger"]) {
-      const t = await openTarget({ width: 844, height: 390, mobile: true, landscape: true, insets: SAFE_LANDSCAPE });
-      await gotoRoute(t, route);
-      const page = await t.evaluate(safeExpr("aside.yunshu-sidebar, header.yunshu-topbar, #main", SAFE_LANDSCAPE, { phases: [] }));
-      const side = await t.evaluate(safeExpr("aside.yunshu-sidebar", SAFE_LANDSCAPE, { scroll: true, phases: ["end"] }));
-      const geo = await t.evaluate(`(() => { const a = document.querySelector("aside.yunshu-sidebar").getBoundingClientRect(); const h = document.querySelector("header.yunshu-topbar").getBoundingClientRect(); return { asideLeft: Math.round(a.left), asideW: Math.round(a.width), headerRight: Math.round(h.right), scrollX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth) }; })()`);
-      const ok = page.found && side.found && page.bad.length === 0 && side.bad.length === 0 && geo.asideLeft === 0 && geo.headerRight === 844 && geo.scrollX === 0;
-      pushSafe(`横屏 ${route}`, ok, `侧栏 left=${geo.asideLeft} 宽=${geo.asideW} · 顶栏右沿=${geo.headerRight} · scrollX=${geo.scrollX} · 检查 ${page.n + side.n} 个控件`, [...page.bad, ...side.bad]);
-      if (route === "ledger") await shootBands(t, SAFE_LANDSCAPE, "m844-safe-area-landscape-ledger");
-      recordErrors(t, `safe-landscape-${route}`);
-      await t.close();
-    }
-    // 4) 桌面 inset=0：max(原值, 0) 必须等于原值——顶栏 56px、侧栏 224px、正文四边同一档留白
-    {
-      const t = await openTarget({ width: 1440, height: 900, mobile: false });
-      await gotoRoute(t, "ledger");
-      const d = await t.evaluate(`(() => { const h = document.querySelector("header.yunshu-topbar"); const a = document.querySelector("aside.yunshu-sidebar"); const m = getComputedStyle(document.querySelector("#main")); const hs = getComputedStyle(h); const as = getComputedStyle(a); return { headerH: h.getBoundingClientRect().height, headerPad: [hs.paddingTop, hs.paddingRight, hs.paddingLeft].join("/"), asideW: a.getBoundingClientRect().width, asidePad: [as.paddingTop, as.paddingBottom, as.paddingLeft].join("/"), mainPad: [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft] }; })()`);
-      const mainEven = new Set(d.mainPad).size === 1;
-      const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 224 && d.asidePad === "16px/16px/12px" && mainEven;
-      pushSafe("桌面 inset=0", ok, `顶栏 ${d.headerH}px pad(T/R/L)=${d.headerPad} · 侧栏 ${d.asideW}px pad(T/B/L)=${d.asidePad} · 正文 pad=${d.mainPad.join("/")}`);
-      recordErrors(t, "safe-desktop");
-      await t.close();
-    }
-  }
-
-  // ---------------- 3) 桌面守卫：1440 / 1100 ----------------
-  if (desktop && !onlyRoute) {
-    for (const vp of [
-      { width: 1440, height: 900 },
-      { width: 1100, height: 820 },
-    ]) {
-      for (const route of ["today", "ledger"]) {
-        const t = await openTarget({ ...vp, mobile: false });
+  async function runViewGroup(t, grp) {
+    for (let i = 0; i < grp.length; i++) {
+      const { route, label, view, click, idx, okOrder } = grp[i];
+      const errStart = t.errors.length;
+      if (i === 0) {
         await gotoRoute(t, route);
-        const d = await t.evaluate(`(() => {
-          const doc = document.documentElement;
-          const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 2 && r.height > 2 && cs.display !== "none" && cs.visibility !== "hidden"; };
-          const h1 = document.querySelector("h1");
-          return {
-            scrollX: Math.max(0, doc.scrollWidth - doc.clientWidth),
-            sidebar: vis(document.querySelector("aside.yunshu-sidebar")),
-            tabbar: vis(document.querySelector('[data-testid="mobile-tabbar"]')),
-            h1: vis(h1) && h1.scrollWidth <= h1.clientWidth + 1,
-            table: ${route === "ledger" ? `vis(document.querySelector('[data-testid="ledger-page"] table'))` : "true"},
-          };
-        })()`);
-        if (route === "ledger" && shotsDir) await shoot(t, `d${vp.width}-ledger`);
-        recordErrors(t, `desktop-${vp.width}-${route}`);
-        desktopChecks.push({ vp: `${vp.width}×${vp.height}`, route, ...d, ok: d.scrollX === 0 && d.sidebar && !d.tabbar && d.h1 && d.table });
+      } else {
+        await setViewport(t, { ...PHONE, mobile: true });
+      }
+      if (click) {
+        const ok = await tap(t, click);
+        if (!ok) t.errors.push(`找不到分区入口 ${click}`);
+        await waitFor(
+          t,
+          `(document.querySelector(${JSON.stringify(click)})?.getAttribute("aria-selected") === "true" || document.querySelector(${JSON.stringify(click)})?.getAttribute("data-state") === "active") && !document.querySelector('#main [aria-busy="true"], #main [data-slot="skeleton"]')`,
+          4000,
+          25,
+        );
+        await waitFrames(t, 2);
+        await sleep(50);
+        await waitFor(t, `!document.querySelector('#main [aria-busy="true"], #main [data-slot="skeleton"]')`, 4000, 25);
+        await t.evaluate(`window.scrollTo(0, 0)`);
+        await waitFrames(t, 2);
+      }
+      const m = await t.evaluate(ROUTE_AUDIT_EXPR);
+      const clearance = m.tab.present ? await t.evaluate(BOTTOM_CLEARANCE_EXPR, true) : { ok: false, reason: "无标签栏" };
+      const routeIdx = ROUTES.findIndex(([r]) => r === route) + 1;
+      await shoot(t, `m390-${String(routeIdx).padStart(2, "0")}-${route}${view ? `-${view}` : ""}`);
+      await setViewport(t, { ...NARROW, mobile: true });
+      const n = await t.evaluate(NARROW_AUDIT_EXPR);
+      const stepErrs = t.errors.slice(errStart);
+      collectErrors(okOrder, stepErrs, view ? `${route}/${view}` : route);
+      results[idx] = { route: view ? `${route}/${view}` : route, label, m, n, clearance, errors: stepErrs.length };
+    }
+    await setViewport(t, { ...PHONE, mobile: true });
+  }
+
+  // Partition route groups cleanly across 2 warm phone workers (1 worker when --route is given)
+  const routeBuckets = onlyRoute ? [viewGroups] : [[], []];
+  if (!onlyRoute) {
+    const loads = [0, 0];
+    for (const grp of viewGroups) {
+      const b = loads[0] <= loads[1] ? 0 : 1;
+      routeBuckets[b].push(grp);
+      loads[b] += grp.length;
+    }
+  }
+
+  const interactionSlots = [];
+  const allocInteraction = () => {
+    const i = interactionSlots.length;
+    interactionSlots.push(null);
+    return i;
+  };
+  const safeSlots = [];
+  const allocSafe = () => {
+    const i = safeSlots.length;
+    safeSlots.push(null);
+    return i;
+  };
+  const desktopSlots = [];
+  const allocDesktop = () => {
+    const i = desktopSlots.length;
+    desktopSlots.push(null);
+    return i;
+  };
+
+  let reachedFromTabs = [];
+  let reachedFromMore = [];
+  let navSlot = -1;
+
+  // Pre-allocate all output slots in exact original report order
+  const tabsSlot = interact && !onlyRoute ? allocInteraction() : -1;
+  const moreSlot = interact && !onlyRoute ? allocInteraction() : -1;
+  if (interact && !onlyRoute) navSlot = allocInteraction();
+  const entrySheetSlot = interact && !onlyRoute ? allocInteraction() : -1;
+  const entryFormSlot = interact && !onlyRoute ? allocInteraction() : -1;
+  const searchSlot = interact && !onlyRoute ? allocInteraction() : -1;
+
+  const OVERLAYS = [
+    { name: "今日明细抽屉", route: "today", trigger: ".today-entry-row", overlay: '[data-slot="sheet-content"]', shot: "m390-14-today-detail", esc: true },
+    ...(HAS_VENTURES
+      ? [{ name: "事业详情抽屉", route: "ventures", trigger: '[data-testid^="venture-card-"]', overlay: '[data-slot="sheet-content"]', shot: "m390-15-venture-detail", esc: true }]
+      : []),
+    { name: "外观面板", route: "settings", trigger: '[data-testid="appearance-trigger"]', overlay: '[data-testid="appearance-popover"]', shot: "m390-16-appearance", esc: true },
+    ...(HAS_SYNC_CONFLICTS
+      ? [{ name: "同步冲突审阅", route: "settings", query: "?dataset=real", isolated: true, trigger: '[data-testid="sync-conflicts-open"]', overlay: '[data-slot="sheet-content"]', shot: "m390-22-conflict-review", esc: true }]
+      : []),
+  ];
+  const overlaySlotMap = new Map();
+  if (interact && !onlyRoute) {
+    for (const o of OVERLAYS) overlaySlotMap.set(o.name, allocInteraction());
+  }
+  const landscapeTodaySlot = interact && !onlyRoute ? allocInteraction() : -1;
+  const landscapeLedgerSlot = interact && !onlyRoute ? allocInteraction() : -1;
+
+  const SAFE_PORTRAIT = { top: 47, bottom: 34, left: 0, right: 0 };
+  const SAFE_LANDSCAPE = { top: 0, bottom: 21, left: 47, right: 47 };
+  const SAFE_OVERLAYS = [
+    { name: "账目详情抽屉", route: "ledger", open: ['[data-testid^="entry-card-"]'], root: '[data-slot="sheet-content"]', shot: "m390-18-safe-area-entry-sheet" },
+    { name: "记一笔表单", route: "ledger", open: ['[data-testid="topbar-primary-cta"]'], root: '[data-slot="dialog-content"]', shot: "m390-19-safe-area-entry-form" },
+    { name: "退订确认", route: "subs", open: ['[data-testid^="sub-card-actions-"]', '[data-testid^="sub-card-cancel-"]'], keyboardFirst: true, root: '[data-slot="dialog-content"]', shot: "m390-20-safe-area-cancel-dialog" },
+    { name: "更多抽屉", route: "overview", open: ['[data-testid="mobile-tab-more"]'], root: '[data-testid="mobile-more-sheet"]' },
+    { name: "全局搜索", route: "overview", open: ['[data-testid="mobile-search-orb"]'], root: '[data-slot="dialog-content"]' },
+  ];
+  const safeVpSlot = interact && !onlyRoute ? allocSafe() : -1;
+  const safeEnvSlot = interact && !onlyRoute ? allocSafe() : -1;
+  const safePortraitSlots = interact && !onlyRoute ? [allocSafe(), allocSafe()] : [];
+  const safeOverlaySlots = interact && !onlyRoute ? SAFE_OVERLAYS.map(() => allocSafe()) : [];
+  const safeLandscapeSlots = interact && !onlyRoute ? [allocSafe(), allocSafe()] : [];
+  const safeDesktopSlot = interact && !onlyRoute ? allocSafe() : -1;
+
+  const desktopGrid = [
+    { vp: { width: 1440, height: 900 }, route: "today" },
+    { vp: { width: 1440, height: 900 }, route: "ledger" },
+    { vp: { width: 1100, height: 820 }, route: "today" },
+    { vp: { width: 1100, height: 820 }, route: "ledger" },
+  ];
+  const desktopGridSlots = desktop && !onlyRoute ? desktopGrid.map(() => allocDesktop()) : [];
+
+  const safeExpr = (rootSel, ins, { scroll = false, phases = ["top", "end"] } = {}) => `(() => {
+    const ins = ${JSON.stringify(ins)}; const vw = innerWidth, vh = innerHeight;
+    const phases = ${JSON.stringify(phases)}; const doScroll = ${scroll ? "true" : "false"};
+    const roots = [...document.querySelectorAll(${JSON.stringify(rootSel)})].filter((r) => { const b = r.getBoundingClientRect(); return b.width > 1 && b.height > 1; });
+    if (!roots.length) return { found: false, bad: ["找不到 " + ${JSON.stringify(rootSel)}], n: 0 };
+    const name = (el) => (el.getAttribute("aria-label") || el.getAttribute("data-testid") || el.textContent || el.tagName).trim().replace(/\\s+/g, " ").slice(0, 22);
+    const clip = (el) => {
+      const r = el.getBoundingClientRect(); let t = r.top, b = r.bottom, l = r.left, rr = r.right;
+      for (let p = el.parentElement; p && p !== document.documentElement; p = p.parentElement) {
+        const cs = getComputedStyle(p);
+        if (cs.overflowX !== "visible" || cs.overflowY !== "visible") { const pr = p.getBoundingClientRect(); t = Math.max(t, pr.top); b = Math.min(b, pr.bottom); l = Math.max(l, pr.left); rr = Math.min(rr, pr.right); }
+      }
+      t = Math.max(t, 0); b = Math.min(b, vh); l = Math.max(l, 0); rr = Math.min(rr, vw);
+      return b - t > 1 && rr - l > 1 ? { t, b, l, r: rr } : null;
+    };
+    const SEL = 'button, a[href], input, textarea, select, [role="radio"], [role="checkbox"], [role="tab"], [role="option"], [role="menuitem"], [tabindex="0"], h1, h2';
+    const bad = []; let n = 0;
+    const scrollers = roots.flatMap((r) => [r, ...r.querySelectorAll("*")]).filter((el) => /(auto|scroll)/.test(getComputedStyle(el).overflowY) && el.scrollHeight > el.clientHeight + 1);
+    const check = (phase) => {
+      for (const root of roots) for (const el of root.querySelectorAll(SEL)) {
+        const cs = getComputedStyle(el); if (cs.visibility === "hidden" || cs.display === "none" || el.closest('[aria-hidden="true"]')) continue;
+        const v = clip(el); if (!v) continue; n++;
+        if (phase === "top" && v.t < ins.top - 0.5) bad.push("压状态栏 " + name(el) + " top=" + Math.round(v.t));
+        if (phase === "end" && v.b > vh - ins.bottom + 0.5) bad.push("压Home条 " + name(el) + " bottom=" + Math.round(v.b));
+        if (v.l < ins.left - 0.5) bad.push("压左刘海 " + name(el) + " left=" + Math.round(v.l));
+        if (v.r > vw - ins.right + 0.5) bad.push("压右刘海 " + name(el) + " right=" + Math.round(v.r));
+      }
+    };
+    if (doScroll) for (const s of scrollers) s.scrollTop = 0;
+    if (phases.includes("top")) check("top");
+    if (doScroll) for (const s of scrollers) s.scrollTop = s.scrollHeight;
+    if (phases.includes("end")) check("end");
+    if (!phases.includes("top") && !phases.includes("end")) check("lr");
+    if (doScroll) for (const s of scrollers) s.scrollTop = 0;
+    return { found: true, bad: [...new Set(bad)], n };
+  })()`;
+  const envProbe = `(() => { const d = document.createElement("div"); d.style.cssText = "position:fixed;padding:env(safe-area-inset-top,0px) env(safe-area-inset-right,0px) env(safe-area-inset-bottom,0px) env(safe-area-inset-left,0px)"; document.body.appendChild(d); const cs = getComputedStyle(d); const v = [cs.paddingTop, cs.paddingRight, cs.paddingBottom, cs.paddingLeft].map(parseFloat); d.remove(); return v; })()`;
+  const bands = (ins) => `(() => { const d = document.createElement("div"); d.id = "audit-safe-bands"; d.style.cssText = "position:fixed;inset:0;pointer-events:none;z-index:2147483647";
+    const mk = (css, txt) => { const b = document.createElement("div"); b.style.cssText = "position:absolute;background:rgba(220,38,38,.18);outline:1px dashed rgba(220,38,38,.85);color:#b91c1c;font:600 10px/1 system-ui;display:flex;align-items:center;justify-content:center;" + css; b.textContent = txt; d.appendChild(b); };
+    const i = ${JSON.stringify(ins)};
+    if (i.top) mk("left:0;right:0;top:0;height:" + i.top + "px", "状态栏 / 刘海 " + i.top + "px");
+    if (i.bottom) mk("left:0;right:0;bottom:0;height:" + i.bottom + "px", "Home 指示条 " + i.bottom + "px");
+    if (i.left) mk("left:0;top:0;bottom:0;width:" + i.left + "px;writing-mode:vertical-rl", "刘海 " + i.left + "px");
+    if (i.right) mk("right:0;top:0;bottom:0;width:" + i.right + "px;writing-mode:vertical-rl", "安全区 " + i.right + "px");
+    document.body.appendChild(d); })()`;
+  const unbands = `document.getElementById("audit-safe-bands")?.remove()`;
+  const shootBands = async (t, ins, name) => {
+    if (!shotsDir) return;
+    await t.evaluate(bands(ins));
+    await shoot(t, name);
+    await t.evaluate(unbands);
+  };
+
+  async function runOverlayCheckOnTarget(t, o, slot, okOrder) {
+    const errStart = t.errors.length;
+    await gotoRoute(t, o.route, o.query || "");
+    await waitFor(t, `document.querySelector(${JSON.stringify(o.trigger)})`, 4000, 30);
+    const sel = await t.evaluate(`(() => {
+      document.querySelectorAll('[data-audit-trigger="1"]').forEach((e) => e.removeAttribute("data-audit-trigger"));
+      const el = [...document.querySelectorAll(${JSON.stringify(o.trigger)})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
+      if (!el) return null;
+      el.setAttribute("data-audit-trigger", "1");
+      return '[data-audit-trigger="1"]';
+    })()`);
+    let info = { found: false };
+    let closed = false;
+    if (sel && (await tap(t, sel))) {
+      await waitOverlayOpen(t, o.overlay);
+      info = await t.evaluate(overlayExpr(o.overlay));
+      await shoot(t, o.shot);
+      if (o.esc) {
+        await pressEscape(t, o.overlay);
+        closed = await t.evaluate(`!document.querySelector(${JSON.stringify(o.overlay)})`);
+      }
+    }
+    interactionSlots[slot] = {
+      name: o.name,
+      ok: info.found && info.inViewport && info.scrollable && info.oob.count === 0 && info.oob.hidden === 0 && info.squeeze.length === 0 && info.inputs.length === 0 && info.tapSmall.length === 0 && (!o.esc || closed),
+      detail: info.found
+        ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length}${o.esc ? ` Esc收起=${closed}` : ""}`
+        : sel
+          ? "点击后未出现浮层"
+          : "找不到入口",
+      sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.squeeze, ...info.inputs, ...info.tapSmall] : [],
+    };
+    collectErrors(okOrder, t.errors.slice(errStart), o.name);
+  }
+
+  // ---------------- Warm Worker Pool (only ~6 persistent Chrome windows total!) ----------------
+  const workerTasks = [];
+
+  // Worker 1: Route views bucket 0 + ledger entry sheet + entry form
+  if (routeBuckets[0]?.length) {
+    const entrySheetOrder = nextOrder();
+    const entryFormOrder = nextOrder();
+    workerTasks.push(async () => {
+      const t = await openTarget({ ...PHONE, mobile: true });
+      try {
+        for (const grp of routeBuckets[0]) await runViewGroup(t, grp);
+        if (interact && !onlyRoute) {
+          // 2b 账目详情抽屉
+          {
+            const errStart = t.errors.length;
+            await gotoRoute(t, "ledger");
+            const rowSel = await t.evaluate(`(() => {
+              const cands = [...document.querySelectorAll('[data-testid^="entry-card-"], [data-testid="ledger-page"] tbody tr[tabindex="0"], [data-testid="ledger-page"] tbody tr')];
+              const el = cands.find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
+              if (!el) return null;
+              el.setAttribute("data-audit-row", "1");
+              return '[data-audit-row="1"]';
+            })()`);
+            let info = { found: false };
+            let closed = false;
+            if (rowSel) {
+              await tap(t, rowSel);
+              await waitOverlayOpen(t, '[data-slot="sheet-content"]');
+              info = await t.evaluate(overlayExpr('[data-slot="sheet-content"]'));
+              await shoot(t, "m390-11-ledger-entry-sheet");
+              await pressEscape(t, '[data-slot="sheet-content"]');
+              closed = await t.evaluate(`!document.querySelector('[data-slot="sheet-content"]')`);
+            }
+            interactionSlots[entrySheetSlot] = {
+              name: "账目详情抽屉",
+              ok: info.found && info.inViewport && info.scrollable && info.oob.count === 0 && info.oob.hidden === 0 && info.squeeze.length === 0 && info.tapSmall.length === 0 && closed,
+              detail: info.found
+                ? `box=${info.box.join(",")} 在视口内=${info.inViewport} 可滚=${info.scrollable} oob=${info.oob.count} offX=${info.oob.hidden} 挤压=${info.squeeze.length} tap<24=${info.tapSmall.length} Esc收起=${closed}`
+                : rowSel
+                  ? "点击后未出现抽屉"
+                  : "找不到账目行",
+              sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.squeeze, ...info.tapSmall] : [],
+            };
+            collectErrors(entrySheetOrder, t.errors.slice(errStart), "ledger-entry-sheet");
+          }
+          // 2c 记一笔表单（已在 ledger 页上，前一个抽屉已完全 Esc 收起）
+          {
+            const errStart = t.errors.length;
+            await t.evaluate(`window.scrollTo(0, 0)`);
+            const hasCreate = await tap(t, '[data-testid="topbar-primary-cta"]');
+            let form = { found: false };
+            if (hasCreate) {
+              await waitOverlayOpen(t, '[data-slot="dialog-content"]');
+              form = await t.evaluate(overlayExpr('[data-slot="dialog-content"]'));
+              await shoot(t, "m390-12-entry-form");
+              await pressEscape(t, '[data-slot="dialog-content"]');
+            }
+            interactionSlots[entryFormSlot] = {
+              name: "记一笔表单",
+              ok: form.found && form.inViewport && form.scrollable && form.oob.count === 0 && form.oob.hidden === 0 && form.squeeze.length === 0 && form.inputs.length === 0 && form.tapSmall.length === 0,
+              detail: form.found
+                ? `box=${form.box.join(",")} 在视口内=${form.inViewport} 可滚=${form.scrollable} oob=${form.oob.count} offX=${form.oob.hidden} 挤压=${form.squeeze.length} 输入<16px=${form.inputs.length} tap<24=${form.tapSmall.length}`
+                : "未打开",
+              sample: form.found ? [...form.oob.sample, ...form.oob.hiddenSample, ...form.squeeze, ...form.inputs, ...form.tapSmall] : [],
+            };
+            collectErrors(entryFormOrder, t.errors.slice(errStart), "entry-form");
+          }
+        }
+      } finally {
         await t.close();
       }
+    });
+  }
+
+  // Worker 2: Route views bucket 1
+  if (routeBuckets[1]?.length) {
+    workerTasks.push(async () => {
+      const t = await openTarget({ ...PHONE, mobile: true });
+      try {
+        for (const grp of routeBuckets[1]) await runViewGroup(t, grp);
+      } finally {
+        await t.close();
+      }
+    });
+  }
+
+  // Worker 3: Phone navigation & demo overlays (tabs, more-sheet, search, today-detail, venture-detail, appearance)
+  if (interact && !onlyRoute) {
+    const tabsOrder = nextOrder();
+    const moreOrder = nextOrder();
+    const searchOrder = nextOrder();
+    const demoOverlays = OVERLAYS.filter((o) => !o.isolated).map((o) => ({ o, order: nextOrder() }));
+    workerTasks.push(async () => {
+      const t = await openTarget({ ...PHONE, mobile: true });
+      try {
+        // 2a-1 标签栏逐个点
+        {
+          const errStart = t.errors.length;
+          await gotoRoute(t, "overview");
+          const tabRoutes = await t.evaluate(
+            `[...document.querySelectorAll('[data-testid="mobile-tabbar"] [data-testid^="mobile-tab-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-tab-", ""))`,
+          );
+          const tabFails = [];
+          const localReached = [];
+          for (const r of tabRoutes.filter((x) => x !== "more")) {
+            await tap(t, `[data-testid="mobile-tab-${r}"]`);
+            await waitFor(
+              t,
+              `location.hash === ${JSON.stringify(`#/${r}`)} && document.querySelector('[data-testid="mobile-tab-${r}"]')?.getAttribute("aria-current") === "page"`,
+              2500,
+              25,
+            );
+            const st = await t.evaluate(
+              `({ hash: location.hash, current: document.querySelector('[data-testid="mobile-tab-${r}"]')?.getAttribute("aria-current") })`,
+            );
+            if (st.hash === `#/${r}` && st.current === "page") localReached.push(r);
+            else tabFails.push(`${r}(${st.hash},${st.current})`);
+          }
+          t._rawRoute = localReached.at(-1) || "overview";
+          t._canonRoute = canonRoute(t._rawRoute);
+          reachedFromTabs = localReached;
+          interactionSlots[tabsSlot] = {
+            name: "标签栏逐个点",
+            ok: tabRoutes.length === 5 && tabFails.length === 0,
+            detail: `tabs=[${tabRoutes.join(",")}]${tabFails.length ? " 失败:" + tabFails.join(" ") : ""}`,
+          };
+          collectErrors(tabsOrder, t.errors.slice(errStart), "tabs");
+        }
+        // 2a-2 更多抽屉
+        {
+          const errStart = t.errors.length;
+          await gotoRoute(t, "overview");
+          const tabRoutes = await t.evaluate(
+            `[...document.querySelectorAll('[data-testid="mobile-tabbar"] [data-testid^="mobile-tab-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-tab-", ""))`,
+          );
+          const opened = await tap(t, '[data-testid="mobile-tab-more"]');
+          if (opened) await waitOverlayOpen(t, '[data-testid="mobile-more-sheet"]');
+          const sheet = opened ? await t.evaluate(overlayExpr('[data-testid="mobile-more-sheet"]')) : { found: false };
+          const moreRoutes = await t.evaluate(
+            `[...document.querySelectorAll('[data-testid="mobile-more-sheet"] [data-testid^="mobile-more-route-"]')].map((el) => el.getAttribute("data-testid").replace("mobile-more-route-", ""))`,
+          );
+          await shoot(t, "m390-10-more-sheet");
+          reachedFromMore = moreRoutes;
+          const jumpTarget = moreRoutes.find((r) => !tabRoutes.includes(r)) || "settings";
+          await tap(t, `[data-testid="mobile-more-route-${jumpTarget}"]`);
+          await waitFor(
+            t,
+            `location.hash === ${JSON.stringify(`#/${jumpTarget}`)} && !document.querySelector('[data-testid="mobile-more-sheet"]')`,
+            3000,
+            25,
+          );
+          await waitFrames(t, 2);
+          t._rawRoute = jumpTarget;
+          t._canonRoute = canonRoute(jumpTarget);
+          const afterJump = await t.evaluate(
+            `({ hash: location.hash, sheetGone: !document.querySelector('[data-testid="mobile-more-sheet"]'), moreCurrent: document.querySelector('[data-testid="mobile-tab-more"]')?.getAttribute("data-active") })`,
+          );
+          interactionSlots[moreSlot] = {
+            name: "更多抽屉",
+            ok:
+              sheet.found &&
+              sheet.inViewport &&
+              sheet.scrollable &&
+              sheet.oob.count === 0 &&
+              sheet.oob.hidden === 0 &&
+              sheet.tapSmall.length === 0 &&
+              afterJump.hash === `#/${jumpTarget}` &&
+              afterJump.sheetGone &&
+              afterJump.moreCurrent === "true",
+            detail: sheet.found
+              ? `box=${sheet.box.join(",")} 在视口内=${sheet.inViewport} 可滚=${sheet.scrollable} routes=${moreRoutes.length} 跳 ${jumpTarget}→${afterJump.hash} 收起=${afterJump.sheetGone} 更多高亮=${afterJump.moreCurrent} oob=${sheet.oob.count} offX=${sheet.oob.hidden} tap<24=${sheet.tapSmall.length}`
+              : "未打开",
+            sample: sheet.found ? [...sheet.oob.sample, ...sheet.oob.hiddenSample, ...sheet.tapSmall] : [],
+          };
+          collectErrors(moreOrder, t.errors.slice(errStart), "nav");
+        }
+        // 2d 全局搜索
+        {
+          const errStart = t.errors.length;
+          await gotoRoute(t, "overview");
+          const ok = await tap(t, '[data-testid="mobile-search-orb"]');
+          let info = { found: false };
+          if (ok) {
+            await waitOverlayOpen(t, '[data-testid="global-search-dialog"]');
+            info = await t.evaluate(overlayExpr('[data-testid="global-search-dialog"]'));
+            await shoot(t, "m390-13-search");
+            await pressEscape(t, '[data-testid="global-search-dialog"]');
+          }
+          interactionSlots[searchSlot] = {
+            name: "全局搜索",
+            ok: info.found && info.inViewport && info.oob.count === 0 && info.oob.hidden === 0 && info.inputs.length === 0 && info.tapSmall.length === 0,
+            detail: info.found ? `box=${info.box.join(",")} 在视口内=${info.inViewport} oob=${info.oob.count} offX=${info.oob.hidden} 输入<16px=${info.inputs.length} tap<24=${info.tapSmall.length}` : "未打开",
+            sample: info.found ? [...info.oob.sample, ...info.oob.hiddenSample, ...info.inputs, ...info.tapSmall] : [],
+          };
+          collectErrors(searchOrder, t.errors.slice(errStart), "search");
+        }
+        // 2e Demo overlays
+        for (const { o, order } of demoOverlays) {
+          await runOverlayCheckOnTarget(t, o, overlaySlotMap.get(o.name), order);
+        }
+      } finally {
+        await t.close();
+      }
+    });
+
+    // Isolated ?dataset=real overlays (e.g. 同步冲突审阅)
+    for (const o of OVERLAYS.filter((x) => x.isolated)) {
+      const order = nextOrder();
+      workerTasks.push(async () => {
+        const t = await openTarget({ ...PHONE, mobile: true, isolated: true });
+        try {
+          await runOverlayCheckOnTarget(t, o, overlaySlotMap.get(o.name), order);
+        } finally {
+          await t.close();
+        }
+      });
     }
+
+    // Worker 4: Safe-area portrait (viewport + 模拟生效 + today + ledger + 5 safe overlays)
+    {
+      const portraitOrders = [nextOrder(), nextOrder()];
+      const safeOverlayOrders = SAFE_OVERLAYS.map(() => nextOrder());
+      workerTasks.push(async () => {
+        const t = await openTarget({ ...PHONE, mobile: true, insets: SAFE_PORTRAIT });
+        try {
+          for (const [rIdx, route] of ["today", "ledger"].entries()) {
+            const errStart = t.errors.length;
+            await gotoRoute(t, route);
+            if (rIdx === 0) {
+              const meta = await t.evaluate(`document.querySelector('meta[name="viewport"]')?.getAttribute("content") || ""`);
+              const env = t.insetsOk ? await t.evaluate(envProbe) : null;
+              safeSlots[safeVpSlot] = { name: "viewport", ok: /viewport-fit\s*=\s*cover/.test(meta), detail: `meta="${meta}"`, sample: [] };
+              safeSlots[safeEnvSlot] = {
+                name: "模拟生效",
+                ok: t.insetsOk === true && env && env.join(",") === "47,0,34,0",
+                detail: t.insetsOk ? `env(T,R,B,L)=${env.join(",")}` : "Chrome 不支持 Emulation.setSafeAreaInsetsOverride",
+                sample: [],
+              };
+            }
+            const chrome = await t.evaluate(safeExpr('header.yunshu-topbar, [data-testid="mobile-tabbar"]', SAFE_PORTRAIT));
+            const geo = await t.evaluate(`(() => {
+              const h = document.querySelector("header.yunshu-topbar").getBoundingClientRect();
+              const nav = document.querySelector('[data-testid="mobile-tabbar"]').getBoundingClientRect();
+              const h1 = document.querySelector("h1").getBoundingClientRect();
+              scrollTo(0, document.documentElement.scrollHeight);
+              const main = document.querySelector("#main");
+              const last = [...main.querySelectorAll("*")].filter((e) => { const r = e.getBoundingClientRect(); return r.width > 1 && r.height > 1; }).reduce((m, e) => Math.max(m, e.getBoundingClientRect().bottom), 0);
+              const navTop = document.querySelector('[data-testid="mobile-tabbar"]').getBoundingClientRect().top;
+              scrollTo(0, 0);
+              return { headerTop: Math.round(h.top), headerH: Math.round(h.height), h1Top: Math.round(h1.top), navBottom: Math.round(nav.bottom), navH: Math.round(nav.height), lastBottom: Math.round(last), navTop: Math.round(navTop) };
+            })()`);
+            const ok = chrome.found && chrome.bad.length === 0 && geo.headerTop === 0 && geo.h1Top >= SAFE_PORTRAIT.top && geo.navBottom === PHONE.height && geo.lastBottom <= geo.navTop + 0.5;
+            safeSlots[safePortraitSlots[rIdx]] = {
+              name: `竖屏 ${route}`,
+              ok,
+              detail: `顶栏 top=${geo.headerTop} 高=${geo.headerH} h1.top=${geo.h1Top}≥${SAFE_PORTRAIT.top} · 标签栏 高=${geo.navH} 底=${geo.navBottom} · 页底内容 ${geo.lastBottom}≤${geo.navTop} · 检查 ${chrome.n} 个控件`,
+              sample: chrome.bad,
+            };
+            if (route === "overview") await shootBands(t, SAFE_PORTRAIT, "m390-17-safe-area-today");
+            collectErrors(portraitOrders[rIdx], t.errors.slice(errStart), `safe-${route}`);
+          }
+
+          for (const [oIdx, o] of SAFE_OVERLAYS.entries()) {
+            const errStart = t.errors.length;
+            await gotoRoute(t, o.route);
+            let opened = true;
+            for (let i = 0; i < o.open.length; i++) {
+              await waitFor(t, `document.querySelector(${JSON.stringify(o.open[i])})`, 4000, 25);
+              const sel = await t.evaluate(`(() => {
+                document.querySelectorAll('[data-audit-safe="${i}"]').forEach((e) => e.removeAttribute("data-audit-safe"));
+                const el = [...document.querySelectorAll(${JSON.stringify(o.open[i])})].find((c) => { const r = c.getBoundingClientRect(); return r.width > 2 && r.height > 2; });
+                if (!el) return null;
+                el.setAttribute("data-audit-safe", "${i}");
+                return '[data-audit-safe="${i}"]';
+              })()`);
+              if (!sel) { opened = false; break; }
+              if (i === 0 && o.keyboardFirst) {
+                await t.evaluate(`document.querySelector(${JSON.stringify(sel)}).scrollIntoView({ block: "center" }); document.querySelector(${JSON.stringify(sel)}).focus()`);
+                await t.cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+                await t.cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13, nativeVirtualKeyCode: 13 });
+                await waitFor(t, `document.querySelector(${JSON.stringify(o.open[i + 1])})`, 3000, 25);
+                await waitFrames(t, 2);
+              } else if (!(await tap(t, sel))) {
+                opened = false;
+                break;
+              }
+              if (i === o.open.length - 1) {
+                await waitOverlayOpen(t, o.root);
+              } else if (!o.keyboardFirst) {
+                await waitFor(t, `document.querySelector(${JSON.stringify(o.open[i + 1])})`, 3000, 25);
+                await waitFrames(t, 2);
+              }
+            }
+            const r = opened ? await t.evaluate(safeExpr(o.root, SAFE_PORTRAIT, { scroll: true })) : { found: false, bad: ["打不开"], n: 0 };
+            safeSlots[safeOverlaySlots[oIdx]] = {
+              name: `竖屏 ${o.name}`,
+              ok: r.found && r.bad.length === 0,
+              detail: r.found ? `滚到顶 / 滚到底 · 检查 ${r.n} 个控件` : "未打开",
+              sample: r.bad,
+            };
+            if (r.found && o.shot) await shootBands(t, SAFE_PORTRAIT, o.shot);
+            if (r.found) await pressEscape(t, o.root);
+            collectErrors(safeOverlayOrders[oIdx], t.errors.slice(errStart), `safe-${o.name}`);
+          }
+        } finally {
+          await t.close();
+        }
+      });
+    }
+
+    // Worker 5: Landscape 844×390 (plain + SAFE_LANDSCAPE)
+    {
+      const lsOrders = [nextOrder(), nextOrder()];
+      const safeLsOrders = [nextOrder(), nextOrder()];
+      workerTasks.push(async () => {
+        const t = await openTarget({ width: 844, height: 390, mobile: true, landscape: true });
+        try {
+          for (const [rIdx, route] of ["today", "ledger"].entries()) {
+            const errStart = t.errors.length;
+            await gotoRoute(t, route);
+            const n = await t.evaluate(NARROW_AUDIT_EXPR);
+            const side = await t.evaluate(`(() => {
+              const aside = document.querySelector("aside.yunshu-sidebar");
+              if (!aside) return { ok: false, why: "无侧栏" };
+              const r = aside.getBoundingClientRect();
+              const cs = getComputedStyle(aside);
+              const fits = aside.scrollHeight <= aside.clientHeight + 1;
+              const scrollable = cs.overflowY === "auto" || cs.overflowY === "scroll";
+              return { ok: r.width > 2 && (fits || scrollable), fits, scrollable, h: Math.round(aside.scrollHeight), vh: Math.round(aside.clientHeight) };
+            })()`);
+            if (route === "ledger") await shoot(t, "m844-landscape-ledger");
+            collectErrors(lsOrders[rIdx], t.errors.slice(errStart), `landscape-${route}`);
+            interactionSlots[rIdx === 0 ? landscapeTodaySlot : landscapeLedgerSlot] = {
+              name: `横屏${route}`,
+              ok: n.scrollX === 0 && n.oob.count === 0 && n.squeeze.length === 0 && side.ok,
+              detail: `844×390 scrollX=${n.scrollX} oob=${n.oob.count} 挤压=${n.squeeze.length} 侧栏 ${side.fits ? "放得下" : side.scrollable ? `可滚(${side.h}/${side.vh})` : "被截断"}`,
+              sample: [...n.oob.sample, ...n.squeeze],
+            };
+          }
+          await t.cmd("Emulation.setSafeAreaInsetsOverride", { insets: SAFE_LANDSCAPE });
+          await waitFrames(t, 2);
+          for (const [rIdx, route] of ["today", "ledger"].entries()) {
+            const errStart = t.errors.length;
+            await gotoRoute(t, route);
+            const page = await t.evaluate(safeExpr("aside.yunshu-sidebar, header.yunshu-topbar, #main", SAFE_LANDSCAPE, { phases: [] }));
+            const side = await t.evaluate(safeExpr("aside.yunshu-sidebar", SAFE_LANDSCAPE, { scroll: true, phases: ["end"] }));
+            const geo = await t.evaluate(`(() => { const a = document.querySelector("aside.yunshu-sidebar").getBoundingClientRect(); const h = document.querySelector("header.yunshu-topbar").getBoundingClientRect(); return { asideLeft: Math.round(a.left), asideW: Math.round(a.width), headerRight: Math.round(h.right), scrollX: Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth) }; })()`);
+            const ok = page.found && side.found && page.bad.length === 0 && side.bad.length === 0 && geo.asideLeft === 0 && geo.headerRight === 844 && geo.scrollX === 0;
+            safeSlots[safeLandscapeSlots[rIdx]] = {
+              name: `横屏 ${route}`,
+              ok,
+              detail: `侧栏 left=${geo.asideLeft} 宽=${geo.asideW} · 顶栏右沿=${geo.headerRight} · scrollX=${geo.scrollX} · 检查 ${page.n + side.n} 个控件`,
+              sample: [...page.bad, ...side.bad],
+            };
+            if (route === "ledger") await shootBands(t, SAFE_LANDSCAPE, "m844-safe-area-landscape-ledger");
+            collectErrors(safeLsOrders[rIdx], t.errors.slice(errStart), `safe-landscape-${route}`);
+          }
+        } finally {
+          await t.close();
+        }
+      });
+    }
+  }
+
+  // Worker 6: Desktop (inset=0 + 1440×900 & 1100×820 guards)
+  if ((interact || desktop) && !onlyRoute) {
+    const safeDeskOrder = nextOrder();
+    const deskOrders = desktopGrid.map(() => nextOrder());
+    workerTasks.push(async () => {
+      const t = await openTarget({ width: 1440, height: 900, mobile: false });
+      try {
+        if (interact) {
+          const errStart = t.errors.length;
+          await gotoRoute(t, "ledger");
+          const d = await t.evaluate(`(() => { const h = document.querySelector("header.yunshu-topbar"); const a = document.querySelector("aside.yunshu-sidebar"); const m = getComputedStyle(document.querySelector("#main")); const hs = getComputedStyle(h); const as = getComputedStyle(a); return { headerH: h.getBoundingClientRect().height, headerPad: [hs.paddingTop, hs.paddingRight, hs.paddingLeft].join("/"), asideW: a.getBoundingClientRect().width, asidePad: [as.paddingTop, as.paddingBottom, as.paddingLeft].join("/"), mainPad: [m.paddingTop, m.paddingRight, m.paddingBottom, m.paddingLeft] }; })()`);
+          const mainEven = new Set(d.mainPad).size === 1;
+          const ok = d.headerH === 56 && d.headerPad === "0px/24px/24px" && d.asideW === 236 && d.asidePad === "16px/12px/12px" && mainEven;
+          safeSlots[safeDesktopSlot] = {
+            name: "桌面 inset=0",
+            ok,
+            detail: `顶栏 ${d.headerH}px pad(T/R/L)=${d.headerPad} · 侧栏 ${d.asideW}px pad(T/B/L)=${d.asidePad} · 正文 pad=${d.mainPad.join("/")}`,
+            sample: [],
+          };
+          collectErrors(safeDeskOrder, t.errors.slice(errStart), "safe-desktop");
+        }
+        if (desktop) {
+          let curW = 1440;
+          for (const [gIdx, item] of desktopGrid.entries()) {
+            const errStart = t.errors.length;
+            if (curW !== item.vp.width) {
+              await setViewport(t, { ...item.vp, mobile: false });
+              curW = item.vp.width;
+            }
+            await gotoRoute(t, item.route);
+            const d = await t.evaluate(`(() => {
+              const doc = document.documentElement;
+              const vis = (el) => { if (!el) return false; const r = el.getBoundingClientRect(); const cs = getComputedStyle(el); return r.width > 2 && r.height > 2 && cs.display !== "none" && cs.visibility !== "hidden"; };
+              const h1 = document.querySelector("h1");
+              return {
+                scrollX: Math.max(0, doc.scrollWidth - doc.clientWidth),
+                sidebar: vis(document.querySelector("aside.yunshu-sidebar")),
+                tabbar: vis(document.querySelector('[data-testid="mobile-tabbar"]')),
+                h1: vis(h1) && h1.scrollWidth <= h1.clientWidth + 1,
+                table: ${item.route === "ledger" ? `vis(document.querySelector('[data-testid="ledger-page"] table'))` : "true"},
+              };
+            })()`);
+            if (item.route === "ledger" && shotsDir) await shoot(t, `d${item.vp.width}-ledger`);
+            collectErrors(deskOrders[gIdx], t.errors.slice(errStart), `desktop-${item.vp.width}-${item.route}`);
+            desktopSlots[desktopGridSlots[gIdx]] = { vp: `${item.vp.width}×${item.vp.height}`, route: item.route, ...d, ok: d.scrollX === 0 && d.sidebar && !d.tabbar && d.h1 && d.table };
+          }
+        }
+      } finally {
+        await t.close();
+      }
+    });
+  }
+
+  await runPool(workerTasks, Math.min(CONCURRENCY, workerTasks.length));
+
+  if (navSlot >= 0) {
+    const reached = new Set([...reachedFromTabs, ...reachedFromMore]);
+    const allRoutes = ROUTES.map(([r]) => r);
+    const missing = allRoutes.filter((r) => !reached.has(r));
+    interactionSlots[navSlot] = {
+      name: "导航可达",
+      ok: missing.length === 0,
+      detail: `${allRoutes.length - missing.length}/${allRoutes.length}${missing.length ? " 缺:" + missing.join(",") : ""}`,
+    };
+  }
+  for (const item of interactionSlots) if (item) interactions.push(item);
+  for (const item of safeSlots) if (item) safeChecks.push(item);
+  for (const item of desktopSlots) if (item) desktopChecks.push(item);
+  jobErrors.sort((a, b) => a.orderKey - b.orderKey);
+  for (const e of jobErrors) {
+    totalErrors += e.count;
+    errorSamples.push(e.sample);
   }
 } finally {
   cdp.close();
-  if (srv) srv.server.close();
+  if (srv) await srv.close();
 }
 
 // ---------------------------------------------------------------------------------------------

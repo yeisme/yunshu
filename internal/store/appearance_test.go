@@ -317,3 +317,57 @@ func TestArchiveIncludesEntityAppearanceAndCanonicalAuditPrefixes(t *testing.T) 
 		t.Fatal("expected appearance. and agent_auth. to be canonical hashed audit actions")
 	}
 }
+
+func TestUpsertEntityAppearanceEmitsChangelog(t *testing.T) {
+	ctx := context.Background()
+	s := testStore(t)
+
+	created, err := s.UpsertEntityAppearance(ctx, EntityAppearanceInput{
+		EntityType: "account",
+		EntityID:   "acct_chg_1",
+		IconMode:   "preset",
+		IconValue:  "bank:cmb",
+		CardStyle:  "slate",
+	})
+	if err != nil {
+		t.Fatalf("create appearance: %v", err)
+	}
+	updated, err := s.UpsertEntityAppearance(ctx, EntityAppearanceInput{
+		EntityType: "account",
+		EntityID:   "acct_chg_1",
+		IconMode:   "preset",
+		IconValue:  "bank:icbc",
+		CardStyle:  "crimson",
+	})
+	if err != nil {
+		t.Fatalf("update appearance: %v", err)
+	}
+
+	rows, err := s.db.Query(`
+		SELECT op, revision, audit_id
+		FROM changelog
+		WHERE entity_type = 'entity_appearance' AND entity_id = ?
+		ORDER BY seq ASC`, created.AppearanceID)
+	if err != nil {
+		t.Fatalf("query changelog: %v", err)
+	}
+	defer rows.Close()
+
+	type row struct {
+		op      string
+		rev     int
+		auditID string
+	}
+	var got []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.op, &r.rev, &r.auditID); err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, r)
+	}
+	if len(got) != 2 || got[0].op != "create" || got[0].rev != 1 || got[0].auditID != created.AuditID ||
+		got[1].op != "update" || got[1].rev != 2 || got[1].auditID != updated.AuditID {
+		t.Fatalf("unexpected appearance changelog rows: %+v", got)
+	}
+}

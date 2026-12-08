@@ -16,11 +16,14 @@ import {
   Timer,
 } from "lucide-react";
 import type { TodayData } from "@/mygo";
+import { Switch } from "@/components/ui/switch";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
+  MOTION_OPTIONS,
   normalizeHexColor,
   useTheme,
+  type FontFamilyChoice,
   type ThemeChoice,
 } from "@/lib/theme";
 import { money, timeHM } from "@/lib/format";
@@ -74,6 +77,8 @@ interface ExtendedThemeShape {
   setCustomAccentHex?: (hex: string) => void;
   density?: string;
   setDensity?: (density: string) => void;
+  fontFamily?: FontFamilyChoice;
+  setFontFamily?: (font: FontFamilyChoice) => void;
   resetAppearance?: () => void;
 }
 
@@ -89,6 +94,8 @@ export interface ResolvedExtendedTheme {
   density: DensityChoice;
   densityLabel: string;
   setDensity: ((density: DensityChoice) => void) | null;
+  fontFamily: FontFamilyChoice;
+  setFontFamily: ((font: FontFamilyChoice) => void) | null;
   resetAppearance: (() => void) | null;
 }
 
@@ -122,6 +129,16 @@ export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExt
   const density: DensityChoice = ext.density === "compact" ? "compact" : "comfortable";
   const setDensity =
     typeof ext.setDensity === "function" ? (d: DensityChoice) => ext.setDensity?.(d) : null;
+  const fontFamily: FontFamilyChoice =
+    ext.fontFamily === "lxgw-wenkai" ||
+    ext.fontFamily === "source-serif" ||
+    ext.fontFamily === "system"
+      ? ext.fontFamily
+      : "source-sans";
+  const setFontFamily =
+    typeof ext.setFontFamily === "function"
+      ? (f: FontFamilyChoice) => ext.setFontFamily?.(f)
+      : null;
   const resetAppearance =
     typeof ext.resetAppearance === "function" ? () => ext.resetAppearance?.() : null;
   const densityLabel = DENSITY_OPTIONS.find((d) => d.key === density)?.label ?? "舒适";
@@ -138,111 +155,141 @@ export function readExtendedTheme(raw: ReturnType<typeof useTheme>): ResolvedExt
     density,
     densityLabel,
     setDensity,
+    fontFamily,
+    setFontFamily,
     resetAppearance,
   };
 }
 
 /**
- * 小型界面缩略预览：全部使用 style.css 语义变量派生（零硬编码色、零渐变、零发光）。
- * - light：在浅色宿主下直接取 --background/--sidebar/--muted；在深色宿主下通过 --text-on-accent 与 color-mix 派生真实浅色缩略。
- * - dark：通过 .dark 类作用域原生复用深色令牌。
- * - system：左右 50/50 浅深分屏，居中 1px 发丝线分隔。
+ * 读取当前真实 DOM 解析主题（兼容外部直接切换 `<html class="dark">` 与系统跟随模式）。
  */
-function ThemeMiniPreview({ mode, hostDark }: { mode: ThemeChoice; hostDark: boolean }) {
-  const lightCanvas = hostDark ? "var(--text-on-accent)" : "var(--background)";
-  const lightSidebar = hostDark ? "var(--foreground)" : "var(--sidebar)";
-  const lightMuted = hostDark
-    ? "color-mix(in oklab, var(--text-on-accent) 91%, var(--background))"
-    : "var(--muted)";
-  const lightBorder = hostDark
-    ? "color-mix(in oklab, var(--text-on-accent) 82%, var(--background))"
-    : "var(--border)";
-  const lightInk = hostDark ? "var(--card)" : "var(--series-1)";
-  const lightInkMuted = hostDark ? "var(--text-subtle)" : "var(--series-3)";
+export function readDomResolvedTheme(fallback: "light" | "dark"): "light" | "dark" {
+  if (typeof document === "undefined") return fallback;
+  const classList = document.documentElement?.classList;
+  if (!classList || typeof classList.contains !== "function") return fallback;
+  return classList.contains("dark") ? "dark" : "light";
+}
 
-  const renderLightHalf = (halfOnly: boolean) => (
-    <div
-      className="flex h-full min-w-0 flex-1 overflow-hidden"
-      style={{ backgroundColor: lightCanvas }}
-    >
+/**
+ * 同步真实解析主题：响应 ThemeProvider、外部 `.dark` 类切换以及系统深浅色偏好变更。
+ */
+export function useResolvedThemeMode(fallbackResolved: "light" | "dark"): "light" | "dark" {
+  const [resolved, setResolved] = useState<"light" | "dark">(() =>
+    fallbackResolved === "dark" ? "dark" : readDomResolvedTheme(fallbackResolved),
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      setResolved(readDomResolvedTheme(fallbackResolved));
+    };
+    sync();
+
+    if (typeof document === "undefined" || !document.documentElement) return;
+    let observer: MutationObserver | null = null;
+    if (typeof MutationObserver !== "undefined") {
+      try {
+        observer = new MutationObserver(sync);
+        observer.observe(document.documentElement, {
+          attributes: true,
+          attributeFilter: ["class"],
+        });
+      } catch {
+        observer = null;
+      }
+    }
+
+    let mq: MediaQueryList | null = null;
+    const onMedia = () => sync();
+    if (typeof window !== "undefined" && typeof window.matchMedia === "function") {
+      try {
+        mq = window.matchMedia("(prefers-color-scheme: dark)");
+        mq.addEventListener?.("change", onMedia);
+      } catch {
+        mq = null;
+      }
+    }
+
+    return () => {
+      observer?.disconnect();
+      mq?.removeEventListener?.("change", onMedia);
+    };
+  }, [fallbackResolved]);
+
+  return resolved;
+}
+
+/**
+ * macOS System Settings 风格主题缩略窗预览：
+ * - 全部色彩来自 web/src/style.css 的 `.ys-theme-thumb-light` / `.ys-theme-thumb-dark` / `.ys-theme-thumb-split` 作用域令牌；
+ * - 完全隔离宿主 `<html class="dark">`，确保浅色恒亮宣纸、深色恒深黑曜、跟随系统恒 50/50 浅深对半切分。
+ */
+export function ThemeMiniPreview({ mode }: { mode: ThemeChoice }) {
+  const renderPane = (tone: "light" | "dark", halfOnly: boolean) => {
+    const toneClass = tone === "light" ? "ys-theme-thumb-light" : "ys-theme-thumb-dark";
+    const showSidebar = !halfOnly || tone === "light";
+    return (
       <div
-        className="flex w-[30%] shrink-0 flex-col gap-1 border-r p-1.5"
-        style={{ backgroundColor: lightSidebar, borderColor: lightBorder }}
+        data-testid={`theme-thumb-pane-${mode}-${tone}`}
+        className={cn("ys-theme-thumb-pane", toneClass)}
       >
-        <span className="h-1.5 w-2.5 rounded-[1px]" style={{ backgroundColor: lightInk }} />
-        <span className="mt-0.5 h-1 w-full rounded-[1px]" style={{ backgroundColor: "var(--ring)" }} />
-        <span className="h-1 w-4/5 rounded-[1px]" style={{ backgroundColor: lightInkMuted }} />
-        <span className="h-1 w-3/5 rounded-[1px]" style={{ backgroundColor: lightInkMuted }} />
-      </div>
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
-        <div className="flex items-center justify-between gap-1">
-          <span className="h-1.5 w-8 rounded-[1px]" style={{ backgroundColor: lightInk }} />
-          {!halfOnly && <span className="h-1.5 w-3 rounded-full" style={{ backgroundColor: lightMuted }} />}
-        </div>
-        <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
-          <span
-            className="h-3.5 rounded-[2px] border"
-            style={{ backgroundColor: lightMuted, borderColor: lightBorder }}
-          />
-          {!halfOnly && (
-            <span
-              className="h-3.5 rounded-[2px] border"
-              style={{ backgroundColor: lightMuted, borderColor: lightBorder }}
-            />
-          )}
-        </div>
-        <div className="mt-auto flex h-3.5 items-end gap-0.5">
-          <span className="h-[45%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />
-          <span className="h-[72%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />
-          <span className="h-[95%] flex-1 rounded-t-[1px]" style={{ backgroundColor: "var(--ring)" }} />
-          {!halfOnly && <span className="h-[60%] flex-1 rounded-t-[1px]" style={{ backgroundColor: lightInkMuted }} />}
-        </div>
-      </div>
-    </div>
-  );
-
-  const renderDarkHalf = (halfOnly: boolean) => (
-    <div className="dark flex h-full min-w-0 flex-1 overflow-hidden bg-background">
-      {!halfOnly && (
-        <div className="flex w-[30%] shrink-0 flex-col gap-1 border-r border-border bg-sidebar p-1.5">
-          <span className="h-1.5 w-2.5 rounded-[1px] bg-series-1" />
-          <span className="mt-0.5 h-1 w-full rounded-[1px] bg-ring" />
-          <span className="h-1 w-4/5 rounded-[1px] bg-series-3" />
-          <span className="h-1 w-3/5 rounded-[1px] bg-series-3" />
-        </div>
-      )}
-      <div className="flex min-w-0 flex-1 flex-col gap-1.5 p-1.5">
-        <div className="flex items-center justify-between gap-1">
-          <span className="h-1.5 w-8 rounded-[1px] bg-series-1" />
-          <span className="h-1.5 w-3 rounded-full bg-muted" />
-        </div>
-        <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
-          <span className="h-3.5 rounded-[2px] border border-border bg-muted" />
-          {!halfOnly && <span className="h-3.5 rounded-[2px] border border-border bg-muted" />}
-        </div>
-        <div className="mt-auto flex h-3.5 items-end gap-0.5">
-          <span className="h-[55%] flex-1 rounded-t-[1px] bg-series-3" />
-          <span className="h-[88%] flex-1 rounded-t-[1px] bg-ring" />
-          <span className="h-[68%] flex-1 rounded-t-[1px] bg-series-3" />
-          {!halfOnly && <span className="h-[48%] flex-1 rounded-t-[1px] bg-series-3" />}
+        {showSidebar && (
+          <div className="ys-theme-thumb-sidebar">
+            <div className="ys-theme-thumb-dots">
+              <span className="ys-theme-thumb-dot" data-dot="close" />
+              <span className="ys-theme-thumb-dot" data-dot="min" />
+              <span className="ys-theme-thumb-dot" data-dot="max" />
+            </div>
+            <span className="ys-theme-thumb-nav-active" />
+            <span className="ys-theme-thumb-nav-line w-4/5" />
+            <span className="ys-theme-thumb-nav-line w-3/5" />
+          </div>
+        )}
+        <div className="ys-theme-thumb-body">
+          <div className="ys-theme-thumb-topbar">
+            <span className="ys-theme-thumb-title" />
+            {!halfOnly && <span className="ys-theme-thumb-pill" />}
+          </div>
+          <div className={cn("grid gap-1", halfOnly ? "grid-cols-1" : "grid-cols-2")}>
+            <span className="ys-theme-thumb-card" />
+            {!halfOnly && <span className="ys-theme-thumb-card" />}
+          </div>
+          <div className="mt-auto flex h-3.5 items-end gap-0.5">
+            {tone === "light" ? (
+              <>
+                <span className="ys-theme-thumb-bar h-[46%]" />
+                <span className="ys-theme-thumb-bar h-[72%]" />
+                <span className="ys-theme-thumb-bar-accent h-[94%]" />
+                {!halfOnly && <span className="ys-theme-thumb-bar h-[60%]" />}
+              </>
+            ) : (
+              <>
+                <span className="ys-theme-thumb-bar h-[56%]" />
+                <span className="ys-theme-thumb-bar-accent h-[88%]" />
+                <span className="ys-theme-thumb-bar h-[68%]" />
+                {!halfOnly && <span className="ys-theme-thumb-bar h-[48%]" />}
+              </>
+            )}
+          </div>
         </div>
       </div>
-    </div>
-  );
+    );
+  };
 
   return (
     <div
       aria-hidden="true"
-      className="flex h-[70px] w-full overflow-hidden rounded-md border border-border"
+      data-testid={`theme-thumb-${mode}`}
+      className="ys-theme-thumb"
     >
-      {mode === "light" && renderLightHalf(false)}
-      {mode === "dark" && renderDarkHalf(false)}
+      {mode === "light" && renderPane("light", false)}
+      {mode === "dark" && renderPane("dark", false)}
       {mode === "system" && (
-        <>
-          {renderLightHalf(true)}
-          <span className="w-px shrink-0 bg-border-hairline" />
-          {renderDarkHalf(true)}
-        </>
+        <div className="ys-theme-thumb-split" data-testid="theme-thumb-split">
+          {renderPane("light", true)}
+          <span className="ys-theme-thumb-seam" />
+          {renderPane("dark", true)}
+        </div>
       )}
     </div>
   );
@@ -296,7 +343,7 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
     {
       icon: CircleCheck,
       title: "只算已确认",
-      body: `待确认${d && d.pending.count ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ""}、不计入、未来日期的账，一律不进合计`,
+      body: `待确认${d && d.pending.count ? (d.pending.amount_minor != null ? ` ${money(d.pending.amount_minor)}（${d.pending.count} 笔）` : ` ${d.pending.count} 笔`) : ""}、不计入、未来日期的账，一律不进合计`,
     },
     { icon: Coins, title: "金额用整数「分」存", body: "只在显示时转元；浮点会毁账本" },
     { icon: Clock, title: "按北京时间切日、切月", body: "不按 UTC，也不按文件里的字符串前缀" },
@@ -395,8 +442,9 @@ export function PolicySection({ d, asOf }: { d: TodayData | null; asOf: string }
 /**
  * 外观设置：水平键值对行布局（左 label 右控件），包含：
  * 1) 主题可视化预览块（跟随系统 / 浅色 / 深色）
- * 2) 强调色 5 色圆点（选中带勾，调用 T1 的 useTheme().setAccent；未接入时 disabled + TODO(T1)）
- * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 T1 的 useTheme().setDensity；未接入时 disabled + TODO(T1)）
+ * 2) 强调色圆点与自定义颜色（选中带勾，调用 useTheme().setAccent / setCustomAccentHex）
+ * 3) 界面密度两档（舒适 / 紧凑，带示意，调用 useTheme().setDensity）
+ * 4–5) 动效风格与票根纸感
  * 全部变更立即生效并经由 aria-live="polite" 播报。
  */
 export function AppearanceSection({
@@ -405,6 +453,7 @@ export function AppearanceSection({
   onAnnounce?: (message: string) => void;
 }) {
   const rawTheme = useTheme();
+  const { motion, setMotion, paper, setPaper, fontFamily } = rawTheme;
   const {
     choice,
     resolved,
@@ -419,6 +468,7 @@ export function AppearanceSection({
     setDensity,
     resetAppearance,
   } = readExtendedTheme(rawTheme);
+  const effectiveResolved = useResolvedThemeMode(resolved);
   const [localLiveMessage, setLocalLiveMessage] = useState("");
   const [hexDraft, setHexDraft] = useState(customAccentHex);
 
@@ -441,7 +491,7 @@ export function AppearanceSection({
     setChoice(next);
     const label =
       next === "system"
-        ? `跟随系统（当前${resolved === "dark" ? "深色" : "浅色"}）`
+        ? `跟随系统（当前${effectiveResolved === "dark" ? "深色" : "浅色"}）`
         : next === "dark"
           ? "深色（手动固定）"
           : "浅色（手动固定）";
@@ -463,7 +513,6 @@ export function AppearanceSection({
   };
 
   const handleAccentSelect = (opt: AccentOption) => {
-    // TODO(T1): 依赖 theme.tsx 暴露 setAccent，未提供前按钮保持 disabled
     if (!setAccent || opt.key === accent) return;
     setAccent(opt.key);
     announce(`已切换强调色为${opt.label}`);
@@ -484,7 +533,6 @@ export function AppearanceSection({
   };
 
   const handleDensitySelect = (next: DensityChoice) => {
-    // TODO(T1): 依赖 theme.tsx 暴露 setDensity，未提供前按钮保持 disabled
     if (!setDensity || next === density) return;
     setDensity(next);
     announce(`已切换到${next === "compact" ? "紧凑" : "舒适"}密度`);
@@ -504,18 +552,24 @@ export function AppearanceSection({
     nextEl?.focus();
   };
 
-  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable";
+  const isCustomized =
+    choice !== "system" ||
+    accent !== "blue" ||
+    density !== "comfortable" ||
+    motion !== "expressive" ||
+    paper !== "on" ||
+    fontFamily !== "source-sans";
 
   const themeModeSummary =
     choice === "system"
-      ? `跟随系统 · 当前${resolved === "dark" ? "深色" : "浅色"}`
-      : resolved === "dark"
+      ? `跟随系统 · 当前${effectiveResolved === "dark" ? "深色" : "浅色"}`
+      : effectiveResolved === "dark"
         ? "深色 · 手动固定"
         : "浅色 · 手动固定";
 
   return (
-    <section id="settings-appearance" className="pb-6" data-testid="appearance-section">
-      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-3">
+    <section id="settings-appearance" className="flex flex-col gap-2" data-testid="appearance-section">
+      <div className="flex flex-wrap items-baseline justify-between gap-2 pb-1">
         <div className="flex flex-col gap-0.5">
           <h2 className="flex items-center gap-2 text-base font-semibold text-foreground">
             <Palette className="size-4 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -533,7 +587,7 @@ export function AppearanceSection({
             <button
               type="button"
               data-testid="settings-appearance-reset"
-              aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度）"
+              aria-label="恢复默认外观设置（跟随系统、系统蓝、舒适密度、弹簧灵动、开启纸感）"
               onClick={() => {
                 resetAppearance();
                 announce("已恢复默认外观设置");
@@ -547,7 +601,7 @@ export function AppearanceSection({
         </div>
       </div>
 
-      <div className="divide-y divide-border border-t border-border">
+      <div className="divide-y divide-border-hairline border-t border-border-hairline">
         {/* 行 1：主题可视化预览块 */}
         <div
           id="settings-theme-row"
@@ -560,8 +614,8 @@ export function AppearanceSection({
             </span>
             <span className="text-xs leading-5 text-muted-foreground">
               {choice === "system"
-                ? `跟随系统偏好（目前为${resolved === "dark" ? "深色" : "浅色"}）`
-                : `已固定为${resolved === "dark" ? "深色" : "浅色"}界面`}
+                ? `跟随系统偏好（目前为${effectiveResolved === "dark" ? "深色" : "浅色"}）`
+                : `已固定为${effectiveResolved === "dark" ? "深色" : "浅色"}界面`}
             </span>
           </div>
 
@@ -591,7 +645,7 @@ export function AppearanceSection({
                       : "border-border bg-background hover:border-foreground/30 hover:bg-muted/30",
                   )}
                 >
-                  <ThemeMiniPreview mode={opt.key} hostDark={resolved === "dark"} />
+                  <ThemeMiniPreview mode={opt.key} />
                   <span className="flex items-center justify-between gap-1 px-0.5">
                     <span className="flex items-center gap-1.5 text-xs font-medium text-foreground max-md:gap-1 max-md:whitespace-nowrap">
                       <Icon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -789,7 +843,6 @@ export function AppearanceSection({
           </div>
 
           <div className="flex flex-col gap-1.5">
-            {/* TODO(T1): 当 theme.tsx 提供 density / setDensity 时自动启用密度切换 */}
             <div
               role="radiogroup"
               aria-labelledby="settings-density-label"
@@ -838,6 +891,48 @@ export function AppearanceSection({
               </span>
             )}
           </div>
+        </div>
+        <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+          <span id="settings-motion-label" className="text-sm font-medium text-foreground">动效风格</span>
+          <div role="radiogroup" aria-labelledby="settings-motion-label" data-testid="motion-option-group" className="grid max-w-[468px] grid-cols-3 gap-2">
+            {MOTION_OPTIONS.map((opt) => (
+              <label key={opt.value} className="relative flex cursor-pointer">
+                <input
+                  type="radio"
+                  name="settings-motion"
+                  value={opt.value}
+                  data-testid={`motion-option-${opt.value}`}
+                  checked={motion === opt.value}
+                  onChange={() => {
+                    setMotion(opt.value);
+                    announce(`已切换动效风格为${opt.label}`);
+                  }}
+                  className="peer absolute inset-0 h-full w-full cursor-pointer opacity-0"
+                />
+                <span className="flex min-h-[58px] w-full flex-col justify-center gap-0.5 rounded-lg border border-border bg-background px-2 py-2 text-xs transition-colors peer-checked:border-ring peer-checked:bg-muted/40 peer-checked:ring-1 peer-checked:ring-ring peer-focus-visible:outline-2 peer-focus-visible:outline-offset-2 peer-focus-visible:outline-ring">
+                  <span className="font-medium text-foreground">{opt.label}</span>
+                  <span className="text-muted-foreground">{opt.hint}</span>
+                </span>
+              </label>
+            ))}
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 gap-3 py-4 sm:grid-cols-[13.5rem_minmax(0,1fr)] sm:items-center sm:gap-6">
+          <div className="flex flex-col gap-0.5">
+            <label htmlFor="settings-paper" className="text-sm font-medium text-foreground">票根纸感</label>
+            <span id="settings-paper-hint" className="text-xs leading-5 text-muted-foreground">为票根与漆盘叠加极淡纸纹，不影响数据</span>
+          </div>
+          <Switch
+            id="settings-paper"
+            data-testid="paper-texture-switch"
+            aria-describedby="settings-paper-hint"
+            checked={paper === "on"}
+            onCheckedChange={(enabled) => {
+              setPaper(enabled ? "on" : "off");
+              announce(enabled ? "已开启票根纸感" : "已关闭票根纸感");
+            }}
+          />
         </div>
       </div>
 

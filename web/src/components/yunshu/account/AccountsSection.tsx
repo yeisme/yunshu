@@ -1,7 +1,8 @@
 import { useMemo, useState } from "react";
 import { Ban, CircleCheck, Ellipsis, Landmark, PenLine, Plus } from "lucide-react";
 import { Ledger, type AccountSnapshot } from "@/mygo";
-import { useGo, useWorkspace } from "@/lib/go";
+import { useWorkspace } from "@/lib/go";
+import { EMPTY_LEDGER_ROWS, readLedgerMatches, useLedgerRead } from "@/lib/ledger-page";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -13,7 +14,7 @@ import {
 import { Skeleton } from "@/components/ui/skeleton";
 import { CardNetworkBadge } from "@/components/yunshu/CardNetworkBadge";
 import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
-import { EmptyState, formatUserError } from "@/components/yunshu/EmptyState";
+import { EmptyState, LoadError, formatUserError } from "@/components/yunshu/EmptyState";
 import { resolveAccountIdFromName } from "@/components/yunshu/entry/entry-service";
 import { AccountAnalyticsCharts } from "@/components/yunshu/charts/AccountAnalyticsCharts";
 import { useEntityAppearances } from "@/lib/appearance-service";
@@ -44,10 +45,14 @@ export interface AccountsSectionProps {
  * 提供「新建账户」与行内键盘可达操作菜单（编辑账户 / 停用账户）。
  */
 export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSectionProps) {
-  const { info, version } = useWorkspace();
+  const { info, version, scopeKey } = useWorkspace();
   const { items, loading, error, reload } = useAccounts(info?.dataset, version);
   useEntityAppearances("account", version);
-  const entries = useGo(() => Ledger.entries("", "", "all", 0), [version]);
+  const [showAnalytics, setShowAnalytics] = useState(false);
+  const overview = useLedgerRead(scopeKey, () => Ledger.entriesSummary({}));
+  const cutoff = overview.data?.as_of;
+  const entries = useLedgerRead(showAnalytics && cutoff ? JSON.stringify([scopeKey, cutoff]) : null,
+    signal => readLedgerMatches({ status: "confirmed", as_of: cutoff }, signal));
   const [filter, setFilter] = useState<"all" | "active" | "archived">("all");
   const [formOpen, setFormOpen] = useState(false);
   const [formMode, setFormMode] = useState<"create" | "edit">("create");
@@ -63,11 +68,11 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
     () =>
       deriveAccountAnalytics({
         accounts: items,
-        rows: entries.data?.rows ?? [],
-        asOf: entries.data?.meta.as_of,
+        rows: entries.data ?? EMPTY_LEDGER_ROWS,
+        asOf: cutoff,
         resolveAccountId: resolveAccountIdFromName,
       }),
-    [items, entries.data?.rows, entries.data?.meta.as_of],
+    [items, entries.data, cutoff],
   );
 
   const announce = (msg: string) => {
@@ -158,7 +163,17 @@ export function AccountsSection({ onAnnounce, onSelectAccount }: AccountsSection
 
       {/* 账户消费占比与近 6 个月趋势图表 */}
       {!(loading && items.length === 0) && !error && (
-        <AccountAnalyticsCharts analytics={analytics} onSelectAccount={onSelectAccount} />
+        <div className="mb-3">
+          <Button type="button" size="sm" variant="outline" aria-expanded={showAnalytics}
+            onClick={() => setShowAnalytics(open => !open)}>
+            {showAnalytics ? "收起账户分析" : "查看账户分析"}
+            {overview.data && ` · ${overview.data.status_counts.confirmed ?? 0} 笔已确认`}
+          </Button>
+          {showAnalytics && (overview.error || entries.error
+            ? <LoadError error={overview.error ?? entries.error ?? null} onRetry={overview.error ? overview.reload : entries.reload} />
+            : entries.data ? <AccountAnalyticsCharts analytics={analytics} onSelectAccount={onSelectAccount} />
+              : <p role="status" className="text-sm text-muted-foreground">正在读取已确认流水…</p>)}
+        </div>
       )}
 
       {/* 紧凑状态过滤条 */}

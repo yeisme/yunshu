@@ -541,3 +541,250 @@ func (a *App) DraftApplyAmortization(ctx context.Context, req AmortizationDraftA
 	}
 	return out, nil
 }
+
+// --- C-level: yunshu.amortization.confirm_apply ---
+
+type amortizationStoredPayload struct {
+	PreviewHash string              `json:"preview_hash"`
+	Method      string              `json:"method"`
+	Schedule    []AmortizationSlice `json:"schedule"`
+}
+
+// ConfirmAmortizationApplyRequest confirms a staged amortization draft using a
+// single-use confirmation_token and expected_revision (matching source_entry.revision).
+type ConfirmAmortizationApplyRequest struct {
+	DraftID           string `json:"draft_id"`
+	ConfirmationToken string `json:"confirmation_token"`
+	ExpectedRevision  int    `json:"expected_revision"`
+	Reason            string `json:"reason,omitempty"`
+	ActorType         string `json:"actor_type,omitempty"`
+	ActorID           string `json:"actor_id,omitempty"`
+	Entrypoint        string `json:"entrypoint,omitempty"`
+	TraceID           string `json:"trace_id,omitempty"`
+}
+
+// ConfirmAmortizationApplyResult is returned by ConfirmAmortizationApply.
+type ConfirmAmortizationApplyResult struct {
+	DraftID        string              `json:"draft_id"`
+	SourceEntryID  string              `json:"source_entry_id"`
+	SourceRevision int                 `json:"source_revision"`
+	PreviewHash    string              `json:"preview_hash"`
+	Method         string              `json:"method"`
+	AppliedSlices  []AmortizationSlice `json:"applied_slices"`
+	TokenID        string              `json:"token_id"`
+	ConfirmedBy    string              `json:"confirmed_by"`
+	AuditID        string              `json:"audit_id"`
+	BeforeHash     string              `json:"before_hash"`
+	AfterHash      string              `json:"after_hash"`
+	PrevEventHash  string              `json:"prev_event_hash,omitempty"`
+	EventHash      string              `json:"event_hash"`
+	ChangeID       string              `json:"change_id"`
+	ChangeSeq      int64               `json:"change_seq"`
+	OccurredAt     string              `json:"occurred_at"`
+}
+
+// ConfirmAmortizationApply transitions staged amortization_slices from preview to
+// applied in one transaction while verifying and burning a single-use human
+// confirmation_token. It NEVER mutates or deletes confirmed ledger_entries.
+func (a *App) ConfirmAmortizationApply(ctx context.Context, req ConfirmAmortizationApplyRequest) (ConfirmAmortizationApplyResult, error) {
+	if err := a.requireStore(); err != nil {
+		return ConfirmAmortizationApplyResult{}, err
+	}
+	draftID := strings.TrimSpace(req.DraftID)
+	if strings.TrimSpace(req.ConfirmationToken) == "" {
+		return ConfirmAmortizationApplyResult{}, requireConfirmationError(ActionConfirmAmortizationApply, draftID, req.ExpectedRevision)
+	}
+	if draftID == "" {
+		return ConfirmAmortizationApplyResult{}, NewError(CodeInvalidArgument, false, "draft_id 必填").WithDetail("field", "draft_id")
+	}
+	if req.ExpectedRevision <= 0 {
+		return ConfirmAmortizationApplyResult{}, NewError(CodeInvalidArgument, false, "expected_revision 必须为正整数").WithDetail("field", "expected_revision")
+	}
+	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	if err != nil {
+		return ConfirmAmortizationApplyResult{}, err
+	}
+	reason := strings.TrimSpace(req.Reason)
+
+	now := a.now().In(model.Shanghai)
+	nowStr := now.Format(time.RFC3339Nano)
+
+	var out ConfirmAmortizationApplyResult
+	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		if err := ensureMCPWorkflowSchema(ctx, tx); err != nil {
+			return err
+		}
+		if err := checkTokenNotReusedOrInvalidTx(ctx, tx, req.ConfirmationToken, ActionConfirmAmortizationApply, draftID, req.ExpectedRevision, now); err != nil {
+			return err
+		}
+
+		draft, err := loadWorkflowDraftTx(ctx, tx, draftID, "amortization_apply")
+		if err != nil {
+			return err
+		}
+		if draft.State != "pending" {
+			return NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销草稿 %s 当前状态为 %s，无法确认", draftID, draft.State)).WithDetail("draft_id", draftID)
+		}
+
+		src, err := loadEntrySnapshot(ctx, tx, draft.TargetID)
+		if err != nil {
+			return err
+		}
+		if src.Revision != draft.BaseRevision {
+			return NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销源账 %s 在预览后已变更（草稿基于 revision=%d，当前 revision=%d），请重新预览", draft.TargetID, draft.BaseRevision, src.Revision)).
+				WithDetail("source_entry_id", draft.TargetID)
+		}
+		if src.Status != "confirmed" {
+			return NewError(CodeInvalidArgument, false, fmt.Sprintf("摊销源账必须为已确认状态（当前状态: %s）", src.Status)).WithDetail("source_entry_id", src.EntryID)
+		}
+
+		summaryHash := HashSnapshot(struct {
+			DraftID     string        `json:"draft_id"`
+			TargetID    string        `json:"target_id"`
+			PayloadJSON string        `json:"payload_json"`
+			SourceEntry EntrySnapshot `json:"source_entry"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, SourceEntry: src})
+
+		tok, err := verifyConfirmationTokenTx(ctx, tx, req.ConfirmationToken, ActionConfirmAmortizationApply, draftID, req.ExpectedRevision, src.Revision, summaryHash, now)
+		if err != nil {
+			return err
+		}
+
+		var payload amortizationStoredPayload
+		if err := json.Unmarshal([]byte(draft.PayloadJSON), &payload); err != nil {
+			return err
+		}
+		if len(payload.Schedule) == 0 {
+			return NewError(CodeInvalidArgument, false, "摊销草稿缺少切片数据").WithDetail("draft_id", draftID)
+		}
+
+		res, err := tx.ExecContext(ctx, `
+			UPDATE amortization_slices
+			SET status = 'applied'
+			WHERE draft_id = ? AND status = 'preview'`,
+			draftID,
+		)
+		if err != nil {
+			return err
+		}
+		affected, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if affected == 0 {
+			return NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销草稿 %s 无待应用切片，请重新生成草稿", draftID)).WithDetail("draft_id", draftID)
+		}
+
+		rows, err := tx.QueryContext(ctx, `
+			SELECT slice_id, slice_index, period_start, period_end, amount_minor, remainder_minor, currency, status
+			FROM amortization_slices
+			WHERE draft_id = ?
+			ORDER BY slice_index ASC`, draftID)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		appliedSlices := make([]AmortizationSlice, 0, len(payload.Schedule))
+		var sum int64
+		for rows.Next() {
+			var sl AmortizationSlice
+			if err := rows.Scan(&sl.SliceID, &sl.Index, &sl.PeriodStart, &sl.PeriodEnd, &sl.AmountMinor, &sl.RemainderMinor, &sl.Currency, &sl.Status); err != nil {
+				return err
+			}
+			sum, err = checkedAddInt64(sum, sl.AmountMinor)
+			if err != nil {
+				return err
+			}
+			appliedSlices = append(appliedSlices, sl)
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		if sum != src.AmountMinor {
+			return NewError(CodeInvalidArgument, false, fmt.Sprintf("摊销切片合计 %d 与源账金额 %d 不守恒", sum, src.AmountMinor)).WithDetail("draft_id", draftID)
+		}
+
+		auditKey := "confirm:" + tok.TokenID
+		beforeHash := HashSnapshot(payload.Schedule)
+		afterHash := HashSnapshot(appliedSlices)
+		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
+			TraceID:          actor.TraceID,
+			ActorID:          actor.ID,
+			ActorType:        actor.Type,
+			Entrypoint:       actor.Entrypoint,
+			Action:           ActionAmortizationConfirmApply,
+			PermissionUsed:   "C",
+			ResourceRefs:     []string{src.EntryID, draftID},
+			EvidenceRefs:     []string{draft.AuditID, tok.TokenID, payload.PreviewHash},
+			IdempotencyKey:   auditKey,
+			ExpectedRevision: req.ExpectedRevision,
+			BeforeHash:       beforeHash,
+			AfterHash:        afterHash,
+			OccurredAt:       nowStr,
+		})
+		if err != nil {
+			return err
+		}
+
+		changePayload := struct {
+			DraftID       string              `json:"draft_id"`
+			SourceEntryID string              `json:"source_entry_id"`
+			PreviewHash   string              `json:"preview_hash"`
+			Method        string              `json:"method"`
+			AppliedSlices []AmortizationSlice `json:"applied_slices"`
+			Reason        string              `json:"reason,omitempty"`
+			TokenID       string              `json:"token_id"`
+			ConfirmedBy   string              `json:"confirmed_by"`
+		}{
+			DraftID:       draftID,
+			SourceEntryID: src.EntryID,
+			PreviewHash:   payload.PreviewHash,
+			Method:        payload.Method,
+			AppliedSlices: appliedSlices,
+			Reason:        reason,
+			TokenID:       tok.TokenID,
+			ConfirmedBy:   tok.IssuedBy,
+		}
+		changeID, changeSeq, err := appendChangelog(ctx, tx, "amortization_draft", draftID, "confirm", 1, changePayload, auditEntry.AuditID, auditKey, actor, nowStr)
+		if err != nil {
+			return err
+		}
+
+		if _, err := tx.ExecContext(ctx, `
+			UPDATE app_workflow_drafts
+			SET state = 'applied', applied_audit_id = ?, updated_at = ?
+			WHERE draft_id = ? AND state = 'pending'`,
+			auditEntry.AuditID, nowStr, draftID,
+		); err != nil {
+			return err
+		}
+
+		if err := consumeConfirmationTokenTx(ctx, tx, tok.TokenID, auditEntry.AuditID, nowStr); err != nil {
+			return err
+		}
+
+		out = ConfirmAmortizationApplyResult{
+			DraftID:        draftID,
+			SourceEntryID:  src.EntryID,
+			SourceRevision: src.Revision,
+			PreviewHash:    payload.PreviewHash,
+			Method:         payload.Method,
+			AppliedSlices:  appliedSlices,
+			TokenID:        tok.TokenID,
+			ConfirmedBy:    tok.IssuedBy,
+			AuditID:        auditEntry.AuditID,
+			BeforeHash:     beforeHash,
+			AfterHash:      afterHash,
+			PrevEventHash:  auditEntry.PrevEventHash,
+			EventHash:      auditEntry.EventHash,
+			ChangeID:       changeID,
+			ChangeSeq:      changeSeq,
+			OccurredAt:     nowStr,
+		}
+		return nil
+	})
+	if err != nil {
+		return ConfirmAmortizationApplyResult{}, MapError(err)
+	}
+	return out, nil
+}

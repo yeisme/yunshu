@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import type { CategoryShare } from "@/mygo";
 import type { CategoryAnalyticsSuite } from "@/lib/derive/category-analytics";
 import { money } from "@/lib/format";
-import { CategoryTreemap } from "@/components/yunshu/charts/EchartsPanels";
+import { CategoryTreemap } from "@/components/yunshu/charts/CategoryTreemap";
 import { ChartEmptyState } from "@/components/yunshu/charts/shared";
 import { StructureBarsView, type BarSortKey } from "./StructureBarsView";
 import { StructureDeltaView } from "./StructureDeltaView";
@@ -41,7 +41,7 @@ export function CategoryStructureChart({
   if (mode === "delta") return <StructureDeltaView suite={suite} onSelectCategory={onSelectCategory} />;
 
   if (mode === "treemap") {
-    // 复用深浅双态校准后的 ECharts CategoryTreemap
+    // 复用深浅双态校准后的原生 SVG CategoryTreemap
     const asShares: CategoryShare[] = activeItems.map((i) => ({
       category_id: i.categoryId,
       name: i.name,

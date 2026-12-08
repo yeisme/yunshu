@@ -7,7 +7,7 @@ import {
   type FormEvent,
   type KeyboardEvent,
 } from "react";
-import { Clock, PenLine, Repeat } from "lucide-react";
+import { Clock, PenLine, Repeat, Sparkles } from "lucide-react";
 import type {
   SubscriptionSnapshot,
   SubscriptionWriteRequest,
@@ -16,6 +16,7 @@ import type {
 import { useWorkspace } from "@/lib/go";
 import { money } from "@/lib/format";
 import { Button } from "@/components/ui/button";
+import { DatePicker } from "@/components/ui/date-picker";
 import { Input } from "@/components/ui/input";
 import {
   Select,
@@ -34,6 +35,8 @@ import {
 } from "@/components/ui/dialog";
 import { cn } from "@/lib/utils";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
+import { EntityAvatar } from "@/components/yunshu/EntityAvatar";
+import { SpatialAmountInput, SpatialCollapsibleSection } from "@/components/yunshu/spatial";
 import {
   CURRENCY_OPTIONS,
   extractDateOnly,
@@ -94,6 +97,35 @@ interface FormBaseline {
 }
 
 const NO_ACCOUNT_VALUE = "__none__";
+
+interface SubscriptionPreset {
+  merchant: string;
+  plan: string;
+  price: string;
+  currency: string;
+  period: SubBillingPeriod;
+  badge: string;
+}
+
+const SUBSCRIPTION_PRESETS: readonly SubscriptionPreset[] = [
+  { merchant: "iCloud+", plan: "200GB 储蓄空间", price: "21", currency: "CNY", period: "monthly", badge: "¥21/月" },
+  { merchant: "Apple Music", plan: "个人方案", price: "11", currency: "CNY", period: "monthly", badge: "¥11/月" },
+  { merchant: "中国联通", plan: "5G 畅爽套餐", price: "59", currency: "CNY", period: "monthly", badge: "¥59/月" },
+  { merchant: "VPS 云主机", plan: "海外 VPS 年付", price: "138", currency: "CNY", period: "yearly", badge: "¥138/年" },
+  { merchant: "ChatGPT Plus", plan: "Plus", price: "20", currency: "USD", period: "monthly", badge: "$20/月" },
+  { merchant: "Claude Pro", plan: "Pro", price: "20", currency: "USD", period: "monthly", badge: "$20/月" },
+  { merchant: "B站大会员", plan: "年度大会员", price: "168", currency: "CNY", period: "yearly", badge: "¥168/年" },
+  { merchant: "Netflix", plan: "标准套餐", price: "15.49", currency: "USD", period: "monthly", badge: "$15.49/月" },
+  { merchant: "Spotify", plan: "Individual", price: "15", currency: "CNY", period: "monthly", badge: "¥15/月" },
+  { merchant: "微信读书", plan: "付费无限卡", price: "19", currency: "CNY", period: "monthly", badge: "¥19/月" },
+];
+
+const QUICK_PERIOD_TABS: readonly { value: SubBillingPeriod; label: string }[] = [
+  { value: "monthly", label: "按月" },
+  { value: "quarterly", label: "按季" },
+  { value: "yearly", label: "按年" },
+  { value: "weekly", label: "按周" },
+];
 
 /**
  * 新增 / 编辑订阅居中弹窗（遵循 LAYOUT-SYSTEM-V1：size="md" 448px）。
@@ -463,10 +495,28 @@ export function SubscriptionFormDialog({
   const statusId = `${idPrefix}-status`;
   const reasonId = `${idPrefix}-reason`;
 
+  const applyPreset = (preset: SubscriptionPreset) => {
+    setMerchantName(preset.merchant);
+    setPlanName(preset.plan);
+    setPriceInput(preset.price);
+    setCurrency(preset.currency);
+    setBillingPeriod(preset.period);
+    resetIdempotency();
+    setFieldErrors({});
+  };
+
+  const advancedSummary = [
+    planName.trim() ? `套餐 ${planName.trim()}` : null,
+    lifecycleStatus !== "active" ? subscriptionLifecycleLabel(lifecycleStatus) : null,
+    reason.trim() ? "已填备注" : null,
+  ]
+    .filter(Boolean)
+    .join(" · ");
+
   return (
     <Dialog open={open} onOpenChange={(next) => !next && handleClose()}>
       <DialogContent
-        size="md"
+        size="lg"
         preventOutsideClose={busy || isDirty}
         data-testid={isEdit ? "sub-edit-dialog" : "sub-create-dialog"}
         className="flex max-h-[calc(100vh-2rem)] flex-col gap-0 overflow-hidden p-0 max-sm:pb-[env(safe-area-inset-bottom)]"
@@ -482,24 +532,24 @@ export function SubscriptionFormDialog({
           }, 0);
         }}
       >
-        <DialogHeader className="shrink-0 border-b px-6 py-4 pr-12 max-sm:pl-4">
+        <DialogHeader className="shrink-0 border-b border-border/80 px-6 py-4 pr-12 max-sm:pl-4">
           <DialogTitle className="flex items-center gap-2 text-base font-semibold">
             {isEdit ? (
-              <PenLine className="size-4 text-muted-foreground" aria-hidden="true" />
+              <PenLine className="size-4 text-primary" aria-hidden="true" />
             ) : (
-              <Repeat className="size-4 text-muted-foreground" aria-hidden="true" />
+              <Repeat className="size-4 text-primary" aria-hidden="true" />
             )}
-            {isEdit ? `编辑订阅 · ${subscription?.merchant_name ?? ""}` : "新建订阅"}
+            {isEdit ? `编辑订阅 · ${subscription?.merchant_name ?? ""}` : "新建周期订阅"}
           </DialogTitle>
           <DialogDescription className="text-xs">
             {isEdit
-              ? "修改商户、金额、周期、下次扣费日或扣费账户；未知金额请留空（显示 —，不填 0）。"
-              : "录入商户、金额、周期、下次扣费日与扣费账户；金额未知可留空（显示 —，不填 0）。"}
+              ? "修改商户、每期金额、续费周期或扣费账户；未知金额请留空（显示 —，不填 0）。"
+              : "点选常见服务快速填充，或直接填写商户、金额与扣费账户；金额未知可留空。"}
           </DialogDescription>
         </DialogHeader>
 
         <form onSubmit={handleSubmit} onKeyDown={handleKeyDown} noValidate className="flex min-h-0 flex-1 flex-col">
-          <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-6 py-4 max-sm:px-4">
+          <div className="flex min-h-0 flex-1 flex-col gap-4 overflow-y-auto px-6 py-5 max-sm:px-4">
             {isEdit && subscription && (
               <AuditEditNotice
                 entityLabel="订阅"
@@ -525,115 +575,82 @@ export function SubscriptionFormDialog({
               <p
                 role="alert"
                 data-testid="sub-form-general-error"
-                className="rounded-lg border border-negative/40 bg-negative-bg px-3 py-2 text-xs text-negative"
+                className="rounded-xl border border-negative/40 bg-negative-bg px-3.5 py-2.5 text-xs text-negative"
               >
                 {fieldErrors.general}
               </p>
             )}
 
-            {/* 商户 + 套餐 */}
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-[1.25fr_1fr]">
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor={merchantId} className="text-xs font-medium text-foreground">
-                  商户名称<span className="text-negative" aria-hidden="true"> *</span>
-                </label>
-                <Input
-                  ref={merchantInputRef}
-                  id={merchantId}
-                  value={merchantName}
-                  maxLength={120}
-                  disabled={busy}
-                  placeholder="例如：iCloud+、JetBrains、Netflix"
-                  aria-required="true"
-                  aria-invalid={Boolean(fieldErrors.merchantName)}
-                  aria-describedby={fieldErrors.merchantName ? merchantErrId : undefined}
-                  data-testid="sub-merchant-input"
-                  className={cn("h-9 text-sm max-sm:h-11", fieldErrors.merchantName && "border-negative")}
-                  onChange={(e) => {
-                    setMerchantName(e.target.value);
-                    resetIdempotency();
-                    if (fieldErrors.merchantName || fieldErrors.general) {
-                      setFieldErrors((p) => ({ ...p, merchantName: undefined, general: undefined }));
-                    }
-                  }}
-                />
-                {fieldErrors.merchantName && (
-                  <p id={merchantErrId} role="alert" data-testid="sub-merchant-error" className="text-xs text-negative">
-                    {fieldErrors.merchantName}
-                  </p>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-1.5">
-                <label htmlFor={planId} className="text-xs font-medium text-foreground">
-                  套餐名称（可选）
-                </label>
-                <Input
-                  id={planId}
-                  value={planName}
-                  disabled={busy}
-                  placeholder="例如：200GB 家庭、标准版"
-                  data-testid="sub-plan-input"
-                  className="h-9 text-sm max-sm:h-11"
-                  onChange={(e) => {
-                    setPlanName(e.target.value);
-                    resetIdempotency();
-                    if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
-                  }}
-                />
-              </div>
-            </div>
-
-            {/* 金额（int64 分）+ 币种 */}
-            <div className="grid grid-cols-[1.35fr_1fr] gap-3 max-sm:grid-cols-1">
-              <div className="flex flex-col gap-1.5">
-                <div className="flex items-baseline justify-between gap-2">
-                  <label htmlFor={priceId} className="text-xs font-medium text-foreground">
-                    每期金额（元，留空为未知）
-                  </label>
-                  <span className="num shrink-0 text-[11px] whitespace-nowrap text-muted-foreground">
-                    {priceInput.trim() === ""
-                      ? "显示 —"
-                      : parsedPrice.ok && parsedPrice.minor != null
-                        ? `${parsedPrice.minor} 分`
-                        : "精确到分"}
-                  </span>
+            {/* 常见订阅一键预设（仅新建模式展示） */}
+            {!isEdit && (
+              <div className="flex flex-col gap-2" data-testid="sub-preset-strip">
+                <div className="flex items-center gap-1.5 text-xs font-medium text-muted-foreground">
+                  <Sparkles className="size-3.5 text-primary" aria-hidden="true" />
+                  <span>常见服务快填</span>
                 </div>
-                <Input
-                  id={priceId}
-                  type="text"
-                  inputMode="decimal"
-                  autoComplete="off"
-                  value={priceInput}
-                  disabled={busy}
-                  placeholder="留空表示未知（—）"
-                  aria-invalid={Boolean(fieldErrors.price)}
-                  aria-describedby={fieldErrors.price ? priceErrId : undefined}
-                  data-testid="sub-price-input"
-                  className={cn("num h-9 text-right text-sm max-sm:h-11", fieldErrors.price && "border-negative")}
-                  onChange={(e) => {
-                    setPriceInput(formatYuanTyping(e.target.value));
-                    resetIdempotency();
-                    if (fieldErrors.price || fieldErrors.general) {
-                      setFieldErrors((p) => ({ ...p, price: undefined, general: undefined }));
-                    }
-                  }}
-                  onBlur={() => {
-                    if (parsedPrice.ok && parsedPrice.minor != null) {
-                      setPriceInput(formatMinorForInput(parsedPrice.minor));
-                    }
-                  }}
-                />
-                {fieldErrors.price && (
-                  <p id={priceErrId} role="alert" data-testid="sub-price-error" className="text-xs text-negative">
-                    {fieldErrors.price}
-                  </p>
-                )}
+                <div className="flex flex-wrap gap-1.5">
+                  {SUBSCRIPTION_PRESETS.map((preset) => {
+                    const selected = merchantName.trim() === preset.merchant;
+                    return (
+                      <button
+                        key={preset.merchant}
+                        type="button"
+                        disabled={busy}
+                        data-testid={`sub-preset-${preset.merchant}`}
+                        onClick={() => applyPreset(preset)}
+                        className={cn(
+                          "ys-btn-tactile inline-flex min-h-8 cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring",
+                          selected
+                            ? "border-primary/40 bg-primary/10 font-medium text-primary"
+                            : "border-border bg-card text-foreground hover:bg-muted/70",
+                        )}
+                      >
+                        <span>{preset.merchant}</span>
+                        <span className="num text-[11px] text-muted-foreground">{preset.badge}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
+            )}
+
+            {/* 第一主角：每期金额大号 Hero 输入 + 币种选择 */}
+            <div className="grid grid-cols-1 items-end gap-3 sm:grid-cols-[1fr_9.5rem]">
+              <SpatialAmountInput
+                id={priceId}
+                label="每期扣费金额（元，留空表示金额不定）"
+                value={priceInput}
+                currency={currency}
+                placeholder="留空显示 —"
+                hint={
+                  priceInput.trim() === ""
+                    ? "未知金额显示 —"
+                    : parsedPrice.ok && parsedPrice.minor != null
+                      ? `${parsedPrice.minor} 分`
+                      : "精确到分"
+                }
+                error={fieldErrors.price}
+                errorId={priceErrId}
+                errorTestId="sub-price-error"
+                disabled={busy}
+                data-testid="sub-price-input"
+                onChange={(val) => {
+                  setPriceInput(formatYuanTyping(val));
+                  resetIdempotency();
+                  if (fieldErrors.price || fieldErrors.general) {
+                    setFieldErrors((p) => ({ ...p, price: undefined, general: undefined }));
+                  }
+                }}
+                onBlur={() => {
+                  if (parsedPrice.ok && parsedPrice.minor != null) {
+                    setPriceInput(formatMinorForInput(parsedPrice.minor));
+                  }
+                }}
+              />
 
               <div className="flex flex-col gap-1.5">
-                <label htmlFor={currencyId} className="text-xs font-medium text-foreground">
-                  币种
+                <label htmlFor={currencyId} className="text-xs font-medium text-muted-foreground">
+                  扣费币种
                 </label>
                 <Select
                   value={currency}
@@ -646,7 +663,11 @@ export function SubscriptionFormDialog({
                     }
                   }}
                 >
-                  <SelectTrigger id={currencyId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-currency-select">
+                  <SelectTrigger
+                    id={currencyId}
+                    className="h-[58px] w-full rounded-[14px] text-sm font-medium max-sm:h-11"
+                    data-testid="sub-currency-select"
+                  >
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -660,12 +681,87 @@ export function SubscriptionFormDialog({
               </div>
             </div>
 
-            {/* 计费周期 + 下次扣费日 */}
-            <div className="grid grid-cols-2 gap-3">
-              <div className="flex flex-col gap-1.5">
+            {/* 商户名称（含实时品牌图标预览） */}
+            <div className="flex flex-col gap-1.5">
+              <label htmlFor={merchantId} className="text-xs font-medium text-foreground">
+                服务 / 商户名称<span className="text-negative" aria-hidden="true"> *</span>
+              </label>
+              <div className="flex items-center gap-2.5">
+                <span className="grid size-10 shrink-0 place-items-center rounded-xl border border-border bg-muted/50">
+                  <EntityAvatar
+                    entityType="subscription"
+                    entityId={subscription?.subscription_id ?? `preview:${merchantName.trim() || "sub"}`}
+                    fallbackQuery={merchantName.trim() || "订阅"}
+                    size="sm"
+                    decorative
+                  />
+                </span>
+                <Input
+                  ref={merchantInputRef}
+                  id={merchantId}
+                  value={merchantName}
+                  maxLength={120}
+                  disabled={busy}
+                  placeholder="例如：iCloud+、JetBrains、B站大会员、Netflix"
+                  aria-required="true"
+                  aria-invalid={Boolean(fieldErrors.merchantName)}
+                  aria-describedby={fieldErrors.merchantName ? merchantErrId : undefined}
+                  data-testid="sub-merchant-input"
+                  className={cn("h-10 flex-1 text-sm max-md:text-base max-sm:h-11", fieldErrors.merchantName && "border-negative")}
+                  onChange={(e) => {
+                    setMerchantName(e.target.value);
+                    resetIdempotency();
+                    if (fieldErrors.merchantName || fieldErrors.general) {
+                      setFieldErrors((p) => ({ ...p, merchantName: undefined, general: undefined }));
+                    }
+                  }}
+                />
+              </div>
+              {fieldErrors.merchantName && (
+                <p id={merchantErrId} role="alert" data-testid="sub-merchant-error" className="text-xs text-negative">
+                  {fieldErrors.merchantName}
+                </p>
+              )}
+            </div>
+
+            {/* 计费周期（高频分段胶囊 + 全量周期下拉） */}
+            <div className="flex flex-col gap-2">
+              <div className="flex items-center justify-between gap-2">
                 <label htmlFor={periodId} className="text-xs font-medium text-foreground">
-                  计费周期<span className="text-negative" aria-hidden="true"> *</span>
+                  扣费周期<span className="text-negative" aria-hidden="true"> *</span>
                 </label>
+                <span className="text-[11px] text-muted-foreground">当前：{billingPeriodLabel(billingPeriod)}</span>
+              </div>
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-[1fr_9.5rem]">
+                <div
+                  className="ys-spatial-segment grid grid-cols-4"
+                  role="group"
+                  aria-label="常用扣费周期快选"
+                  data-testid="sub-period-segment"
+                >
+                  {QUICK_PERIOD_TABS.map((tab) => {
+                    const active = billingPeriod === tab.value;
+                    return (
+                      <button
+                        key={tab.value}
+                        type="button"
+                        disabled={busy}
+                        data-active={active ? "true" : "false"}
+                        aria-pressed={active}
+                        onClick={() => {
+                          setBillingPeriod(tab.value);
+                          resetIdempotency();
+                          if (fieldErrors.billingPeriod || fieldErrors.general) {
+                            setFieldErrors((p) => ({ ...p, billingPeriod: undefined, general: undefined }));
+                          }
+                        }}
+                        className="ys-spatial-segment-btn cursor-pointer"
+                      >
+                        {tab.label}
+                      </button>
+                    );
+                  })}
+                </div>
                 <Select
                   value={billingPeriod}
                   disabled={busy}
@@ -677,7 +773,7 @@ export function SubscriptionFormDialog({
                     }
                   }}
                 >
-                  <SelectTrigger id={periodId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-period-select">
+                  <SelectTrigger id={periodId} size="sm" className="h-10 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-period-select">
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
@@ -689,22 +785,26 @@ export function SubscriptionFormDialog({
                   </SelectContent>
                 </Select>
               </div>
+            </div>
 
+            {/* 下次扣费日 + 扣费账户（彻底移除 portal={false}，独立浮层 z-[75] 零遮蔽） */}
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={renewalId} className="text-xs font-medium text-foreground">
                   下次扣费日（可选）
                 </label>
-                <Input
+                <DatePicker
                   id={renewalId}
-                  type="date"
                   value={nextRenewalAt}
                   disabled={busy}
+                  clearable
+                  placeholder="选择下次扣费日"
+                  aria-label="下次扣费日"
                   aria-invalid={Boolean(fieldErrors.nextRenewalAt)}
-                  aria-describedby={fieldErrors.nextRenewalAt ? renewalErrId : undefined}
                   data-testid="sub-renewal-input"
-                  className={cn("num h-9 text-sm max-sm:h-11", fieldErrors.nextRenewalAt && "border-negative")}
-                  onChange={(e) => {
-                    setNextRenewalAt(e.target.value);
+                  className={cn("w-full", fieldErrors.nextRenewalAt && "[&>button]:border-negative")}
+                  onValueChange={(next) => {
+                    setNextRenewalAt(next);
                     resetIdempotency();
                     if (fieldErrors.nextRenewalAt || fieldErrors.general) {
                       setFieldErrors((p) => ({ ...p, nextRenewalAt: undefined, general: undefined }));
@@ -717,10 +817,7 @@ export function SubscriptionFormDialog({
                   </p>
                 )}
               </div>
-            </div>
 
-            {/* 扣费账户 + 状态 */}
-            <div className="grid grid-cols-2 gap-3">
               <div className="flex flex-col gap-1.5">
                 <label htmlFor={acctId} className="text-xs font-medium text-foreground">
                   扣费账户（可选）
@@ -731,9 +828,9 @@ export function SubscriptionFormDialog({
                   accounts={allAccounts}
                   noneValue={NO_ACCOUNT_VALUE}
                   noneLabel="不指定账户"
-                  placeholder="不指定账户"
+                  placeholder="选择扣费银行卡 / 钱包"
                   disabled={busy}
-                  portal={false}
+                  className="h-10"
                   aria-invalid={Boolean(fieldErrors.accountId)}
                   aria-describedby={fieldErrors.accountId ? acctErrId : undefined}
                   data-testid="sub-account-select"
@@ -751,56 +848,84 @@ export function SubscriptionFormDialog({
                   </p>
                 )}
               </div>
+            </div>
+
+            {/* 渐进披露：套餐名称 / 生命周期状态 / 审计备注 */}
+            <SpatialCollapsibleSection
+              title="更多选项（套餐、状态与备注）"
+              summary={advancedSummary || "默认生效中"}
+              defaultOpen={isEdit}
+              data-testid="sub-advanced-section"
+            >
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={planId} className="text-xs font-medium text-foreground">
+                    套餐名称（可选）
+                  </label>
+                  <Input
+                    id={planId}
+                    value={planName}
+                    disabled={busy}
+                    placeholder="例如：200GB 家庭、标准版"
+                    data-testid="sub-plan-input"
+                    className="h-9 text-sm max-md:text-base max-sm:h-11"
+                    onChange={(e) => {
+                      setPlanName(e.target.value);
+                      resetIdempotency();
+                      if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
+                    }}
+                  />
+                </div>
+
+                <div className="flex flex-col gap-1.5">
+                  <label htmlFor={statusId} className="text-xs font-medium text-foreground">
+                    生命周期状态
+                  </label>
+                  <Select
+                    value={lifecycleStatus}
+                    disabled={busy}
+                    onValueChange={(v) => {
+                      setLifecycleStatus(v as SubLifecycleStatus);
+                      resetIdempotency();
+                      if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
+                    }}
+                  >
+                    <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-status-select">
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="active">生效中</SelectItem>
+                      <SelectItem value="trial">试用中</SelectItem>
+                      {isEdit && <SelectItem value="suspected_stopped">已暂停 / 疑似停扣</SelectItem>}
+                      {isEdit && <SelectItem value="cancelled_pending_end">待到期退订</SelectItem>}
+                    </SelectContent>
+                  </Select>
+                </div>
+              </div>
 
               <div className="flex flex-col gap-1.5">
-                <label htmlFor={statusId} className="text-xs font-medium text-foreground">
-                  生命周期状态
+                <label htmlFor={reasonId} className="text-xs font-medium text-foreground">
+                  审计备注（可选）
                 </label>
-                <Select
-                  value={lifecycleStatus}
+                <Input
+                  id={reasonId}
+                  value={reason}
                   disabled={busy}
-                  onValueChange={(v) => {
-                    setLifecycleStatus(v as SubLifecycleStatus);
+                  placeholder={isEdit ? "例如：续费涨价同步调整金额" : "例如：年付自动续费，60% 归视频创作"}
+                  data-testid="sub-reason-input"
+                  className="h-9 text-sm max-md:text-base max-sm:h-11"
+                  onChange={(e) => {
+                    setReason(e.target.value);
                     resetIdempotency();
-                    if (fieldErrors.general) setFieldErrors((p) => ({ ...p, general: undefined }));
                   }}
-                >
-                  <SelectTrigger id={statusId} size="sm" className="h-9 w-full text-sm max-sm:data-[size=sm]:h-11" data-testid="sub-status-select">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="active">生效中</SelectItem>
-                    <SelectItem value="trial">试用中</SelectItem>
-                    {isEdit && <SelectItem value="suspected_stopped">已暂停 / 疑似停扣</SelectItem>}
-                    {isEdit && <SelectItem value="cancelled_pending_end">待到期退订</SelectItem>}
-                  </SelectContent>
-                </Select>
+                />
               </div>
-            </div>
-
-            {/* 审计备注 */}
-            <div className="flex flex-col gap-1.5">
-              <label htmlFor={reasonId} className="text-xs font-medium text-foreground">
-                审计备注（可选）
-              </label>
-              <Input
-                id={reasonId}
-                value={reason}
-                disabled={busy}
-                placeholder={isEdit ? "例如：续费涨价同步调整金额" : "例如：年付自动续费，60% 归视频创作"}
-                data-testid="sub-reason-input"
-                className="h-9 text-sm max-sm:h-11"
-                onChange={(e) => {
-                  setReason(e.target.value);
-                  resetIdempotency();
-                }}
-              />
-            </div>
+            </SpatialCollapsibleSection>
 
             {isEdit && subscription && <EditDiffPreview diffs={diffs} testId="sub-edit-diff" />}
           </div>
 
-          <DialogFooter className="shrink-0 border-t bg-popover px-6 py-3 max-sm:px-4">
+          <DialogFooter className="shrink-0 border-t border-border/80 bg-popover px-6 py-3.5 max-sm:px-4">
             <Button type="button" variant="outline" size="sm" className="max-sm:h-11" disabled={busy} onClick={handleClose}>
               取消
             </Button>

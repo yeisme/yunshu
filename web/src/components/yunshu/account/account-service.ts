@@ -5,7 +5,7 @@ import {
   type AccountWriteRequest,
   type AccountWriteResult,
 } from "@/mygo";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   isValidCurrencyCode,
   isValidYmd,
@@ -218,6 +218,10 @@ function nextPreviewResult(
     idempotent_replay: false,
     account: after,
   };
+}
+
+export function previewAccountId(name: string, dataset: string): string | undefined {
+  return previewBuckets[toDatasetKey(dataset)].items.find((account) => account.name === name)?.account_id;
 }
 
 export async function listAccounts(dataset: string | undefined): Promise<AccountSnapshot[]> {

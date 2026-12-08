@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import type { EntryRow } from "@/mygo";
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group";
 import type {
@@ -11,9 +11,9 @@ import { cn } from "@/lib/utils";
 import { useIsMobile } from "@/lib/use-mobile";
 import { BrandIcon } from "@/components/yunshu/BrandIcon";
 import { CategoryIconBadge } from "@/components/yunshu/CategoryIconBadge";
-import { ChartEmptyState, ChartHoverTooltip, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
+import { ChartEmptyState, ChartTooltipRow, ChartUnitBar } from "@/components/yunshu/charts/shared";
 import { phoneCellAmount } from "./chart-math";
-import { HeatScaleLegend, heatCellStyle } from "./primitives";
+import { CategoryFloatingTooltip, HeatScaleLegend, heatCellStyle } from "./primitives";
 
 type HeatmapNormMode = "row" | "global";
 
@@ -32,10 +32,41 @@ export function CategoryWeekdayHeatmap({
   onSelectCategory: (categoryId: string) => void;
 }) {
   const { rows, weekdayLabels, weekdayTotals } = suite.weekdayHeatmap;
-  const [hovered, setHovered] = useState<{ catId: string; iconKey: string; catName: string; cell: WeekdayHeatmapCell } | null>(null);
+  const wrapRef = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState<{
+    catId: string;
+    iconKey: string;
+    catName: string;
+    cell: WeekdayHeatmapCell;
+    x: number;
+    y: number;
+    containerWidth: number;
+    containerHeight: number;
+  } | null>(null);
   // 默认按行内分布着色，避免房租等单项大类把餐饮/交通的周内规律全压成淡色
   const [normMode, setNormMode] = useState<HeatmapNormMode>("row");
   const isMobile = useIsMobile();
+
+  const activateCellTooltip = (
+    el: HTMLElement,
+    row: WeekdayHeatmapRow,
+    cell: WeekdayHeatmapCell,
+  ) => {
+    const wrap = wrapRef.current;
+    if (!wrap) return;
+    const wrapRect = wrap.getBoundingClientRect();
+    const cellRect = el.getBoundingClientRect();
+    setHovered({
+      catId: row.categoryId,
+      iconKey: row.iconKey,
+      catName: row.name,
+      cell,
+      x: cellRect.left - wrapRect.left + cellRect.width / 2,
+      y: cellRect.top - wrapRect.top + cellRect.height / 2,
+      containerWidth: wrapRect.width || 560,
+      containerHeight: wrapRect.height || 260,
+    });
+  };
 
   if (rows.length === 0) {
     return (
@@ -53,25 +84,16 @@ export function CategoryWeekdayHeatmap({
   const weekendAllText = totalAll > 0 ? percent(weekendAll / totalAll, 0) : "—";
 
   return (
-    <div className="flex flex-col gap-2.5" data-testid="category-weekday-heatmap">
+    <div ref={wrapRef} className="relative flex flex-col gap-2.5" data-testid="category-weekday-heatmap">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <ChartUnitBar
           className="flex-1 max-md:basis-full"
           unit="元 / 格"
           right={
-            <span className="num inline-flex items-center gap-1.5">
-              {hovered ? (
-                <>
-                  <CategoryIconBadge categoryId={hovered.catId} iconKey={hovered.iconKey} size="xs" />
-                  <span>
-                    {hovered.catName} · {hovered.cell.weekdayLabel}：{money(hovered.cell.amountMinor, suite.currency)}（{hovered.cell.count} 笔 · 占该类 {percent(hovered.cell.rowRatio, 0)}）
-                  </span>
-                </>
-              ) : normMode === "row" ? (
-                "每行按自身峰值着色 · 识别周内习惯"
-              ) : (
-                "按全矩阵峰值着色 · 对比绝对金额"
-              )}
+            <span className="num">
+              {normMode === "row"
+                ? "每行按自身峰值着色 · 识别周内习惯"
+                : "按全矩阵峰值着色 · 对比绝对金额"}
             </span>
           }
         />
@@ -94,7 +116,7 @@ export function CategoryWeekdayHeatmap({
       </div>
 
       {/* 窄屏：table-fixed + 首列 3.5rem + 7 个等宽日列（≈32px），「周末占比」并进首列副行 → 360px 内完整放下，无需横滑 */}
-      <div className="overflow-x-auto">
+      <div className="overflow-x-auto" onScroll={() => setHovered(null)}>
         <table className="w-full border-collapse text-xs max-md:table-fixed">
           <thead>
             <tr className="border-b border-border text-muted-foreground">
@@ -113,7 +135,7 @@ export function CategoryWeekdayHeatmap({
               )}
             </tr>
           </thead>
-          <tbody className="divide-y divide-border/60">
+          <tbody className="divide-y divide-border/60" onMouseLeave={() => setHovered(null)}>
             {rows.map((row) => {
               return (
                 <tr key={row.categoryId}>
@@ -121,7 +143,7 @@ export function CategoryWeekdayHeatmap({
                     <button
                       type="button"
                       onClick={() => onSelectCategory(row.categoryId)}
-                      className="flex h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 max-md:h-10 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
+                      className="flex h-8 max-w-28 items-center gap-1.5 rounded px-1 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:h-10 max-md:w-full max-md:max-w-full max-md:flex-col max-md:items-start max-md:justify-center max-md:gap-0 max-md:px-0"
                       aria-label={`查看「${row.name}」分类详情`}
                     >
                       {!isMobile && <CategoryIconBadge categoryId={row.categoryId} iconKey={row.iconKey} size="xs" />}
@@ -138,39 +160,22 @@ export function CategoryWeekdayHeatmap({
                     return (
                       <td key={cell.weekdayIndex} className="p-0.5 text-center max-md:p-px">
                         {cell.amountMinor > 0 ? (
-                          <ChartHoverTooltip
-                            content={
-                              <div className="flex min-w-44 flex-col gap-1">
-                                <ChartTooltipRow
-                                  categoryId={row.categoryId}
-                                  iconKey={row.iconKey}
-                                  label={`${row.name} · ${cell.weekdayLabel}`}
-                                  value={money(cell.amountMinor, suite.currency)}
-                                />
-                                <ChartTooltipRow
-                                  label="笔数 / 占该类"
-                                  value={`${cell.count} 笔 · ${percent(cell.rowRatio, 0)}`}
-                                />
-                              </div>
-                            }
+                          <button
+                            type="button"
+                            onMouseEnter={(e) => activateCellTooltip(e.currentTarget, row, cell)}
+                            onMouseLeave={() => setHovered(null)}
+                            onFocus={(e) => activateCellTooltip(e.currentTarget, row, cell)}
+                            onBlur={() => setHovered(null)}
+                            onClick={() => onSelectCell(row, cell)}
+                            style={heatCellStyle(activeLevel)}
+                            aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
+                            className={cn(
+                              "num flex h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none max-md:rounded max-md:px-0",
+                              activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
+                            )}
                           >
-                            <button
-                              type="button"
-                              onMouseEnter={() => setHovered({ catId: row.categoryId, iconKey: row.iconKey, catName: row.name, cell })}
-                              onMouseLeave={() => setHovered(null)}
-                              onFocus={() => setHovered({ catId: row.categoryId, iconKey: row.iconKey, catName: row.name, cell })}
-                              onBlur={() => setHovered(null)}
-                              onClick={() => onSelectCell(row, cell)}
-                              style={heatCellStyle(activeLevel)}
-                              aria-label={`${row.name} ${cell.weekdayLabel}，${money(cell.amountMinor, suite.currency)}，${cell.count} 笔，点击查看明细`}
-                              className={cn(
-                                "num flex h-9 w-full items-center justify-center rounded-md px-1 text-[11px] font-medium transition-opacity hover:opacity-90 max-md:rounded max-md:px-0",
-                                activeLevel >= 4 ? "text-primary-foreground" : "text-foreground",
-                              )}
-                            >
-                              {cellAmount(cell.amountMinor, isMobile)}
-                            </button>
-                          </ChartHoverTooltip>
+                            {cellAmount(cell.amountMinor, isMobile)}
+                          </button>
                         ) : (
                           <span
                             className="flex h-9 w-full items-center justify-center rounded-md text-[11px] text-muted-foreground/60 max-md:rounded"
@@ -210,6 +215,39 @@ export function CategoryWeekdayHeatmap({
           </tfoot>
         </table>
       </div>
+
+      {hovered && (
+        <CategoryFloatingTooltip
+          x={hovered.x}
+          y={hovered.y}
+          containerWidth={hovered.containerWidth}
+          containerHeight={hovered.containerHeight}
+          offsetX={16}
+          offsetY={22}
+          estimatedHeight={98}
+          categoryId={hovered.catId}
+          iconKey={hovered.iconKey}
+          title={`${hovered.catName} · ${hovered.cell.weekdayLabel}`}
+          value={money(hovered.cell.amountMinor, suite.currency)}
+          testId="weekday-heatmap-floating-tooltip"
+        >
+          <ChartTooltipRow
+            label="笔数 / 占该类"
+            value={`${hovered.cell.count} 笔 · ${percent(hovered.cell.rowRatio, 0)}`}
+          />
+          {hovered.cell.count > 0 && (
+            <ChartTooltipRow
+              label="单笔均价"
+              value={money(
+                Number.isSafeInteger(Math.round(hovered.cell.amountMinor / hovered.cell.count))
+                  ? Math.round(hovered.cell.amountMinor / hovered.cell.count)
+                  : null,
+                suite.currency,
+              )}
+            />
+          )}
+        </CategoryFloatingTooltip>
+      )}
 
       {/* 4 阶色阶图例 */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-border/70 pt-2 text-[11px] text-muted-foreground">
@@ -255,7 +293,7 @@ export function WeekdayCellDrillList({
             <button
               type="button"
               onClick={() => onSelectEntry(entry)}
-              className="flex min-h-11 w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50"
+              className="flex min-h-11 w-full items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
             >
               <BrandIcon merchant={entry.merchant_name} categoryId={entry.category_id} size="sm" decorative />
               <div className="min-w-0 flex-1">

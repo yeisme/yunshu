@@ -1,0 +1,1 @@
+-- v18 -> v19 is additive. Existing ledgers start with empty planning_tasks and planning_subtasks tables.

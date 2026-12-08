@@ -329,6 +329,7 @@ func (s *Store) UpsertEntityAppearance(ctx context.Context, req EntityAppearance
 		nowStr := s.now().In(model.Shanghai).Format(time.RFC3339Nano)
 		var appearanceID string
 		var beforeHash string
+		isCreate := false
 		existing, scanErr := scanEntityAppearance(tx.QueryRowContext(ctx, entityAppearanceSelectSQL+` WHERE entity_type = ? AND entity_id = ?`, et, eid))
 		switch {
 		case scanErr == nil:
@@ -338,6 +339,7 @@ func (s *Store) UpsertEntityAppearance(ctx context.Context, req EntityAppearance
 				return err
 			}
 		case errors.Is(scanErr, sql.ErrNoRows):
+			isCreate = true
 			appearanceID = "apr_" + model.NewRequestID()
 		default:
 			return scanErr
@@ -380,6 +382,19 @@ func (s *Store) UpsertEntityAppearance(ctx context.Context, req EntityAppearance
 			return err
 		}
 		out.AuditID = auditID
+		chOp := "update"
+		if isCreate {
+			chOp = "create"
+		}
+		if err := appendStoreChangelogTx(
+			ctx, tx, req.Actor, "entity_appearance", appearanceID, chOp, 1,
+			struct {
+				After EntityAppearance `json:"after"`
+			}{After: out},
+			auditID, nowStr,
+		); err != nil {
+			return err
+		}
 		return nil
 	})
 	if err != nil {

@@ -1,4 +1,5 @@
 import { formatMinorForInput, formatYuanTyping, isValidYmd, parseYuanToMinor, todayInShanghai } from "@/components/yunshu/entry/entry-service";
+import { normalizeNumericInput } from "@/lib/ime";
 
 export { formatMinorForInput, formatYuanTyping, isValidYmd, parseYuanToMinor, todayInShanghai };
 
@@ -19,7 +20,7 @@ export function parseOptionalYuanToMinor(
   opts?: { allowZero?: boolean; fieldLabel?: string },
 ): ParseOptionalYuanResult {
   const label = opts?.fieldLabel ?? "金额";
-  const trimmed = raw.trim();
+  const trimmed = normalizeNumericInput(raw).trim();
   if (!trimmed) {
     return { ok: true, minor: null };
   }

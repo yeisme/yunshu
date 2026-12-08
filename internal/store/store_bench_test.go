@@ -247,8 +247,8 @@ func benchConcurrentWrites(b *testing.B, seed, path, mode string, readers int) {
 			return err
 		}
 		return tx.QueryRow(`PRAGMA synchronous`).Scan(&synchronous)
-	}); err != nil || !strings.EqualFold(journal, mode) || synchronous != 2 {
-		b.Fatalf("journal_mode=%s synchronous=%d, want %s/FULL(2): %v", journal, synchronous, mode, err)
+	}); err != nil || !strings.EqualFold(journal, mode) || synchronous != 1 {
+		b.Fatalf("journal_mode=%s synchronous=%d, want %s/NORMAL(1): %v", journal, synchronous, mode, err)
 	}
 	writer := app.New(writerStore, app.WithClock(benchClock))
 	ctx := context.Background()

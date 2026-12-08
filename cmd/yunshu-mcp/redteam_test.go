@@ -390,16 +390,12 @@ func TestRedTeamReadOnlyPolicyRejectsAllDAndCTools(t *testing.T) {
 			args: map[string]any{"label": "redteam"},
 		},
 		{
-			tool: toolConflictsAccept,
-			args: map[string]any{"conflict_id": "cf_1", "choice": "keep_local", "confirmation_token": "tok_fake"},
-		},
-		{
 			tool: toolQuickCaptureDraft,
 			args: map[string]any{"text": "瑞幸 18", "idempotency_key": "r-only-qc"},
 		},
 		{
-			tool: toolReimbursementDraftSettle,
-			args: map[string]any{"claim_id": "rc_1", "entry_id": "led_1", "settled_minor": 100, "idempotency_key": "r-only-rds"},
+			tool: toolAttachEvidenceURL,
+			args: map[string]any{"entity_id": "led_1", "url": "https://cdn.example.com/r.png", "mode": "link"},
 		},
 		{
 			tool: toolFXDraftSnapshot,
@@ -490,14 +486,12 @@ func TestRedTeamRestoreNonExposureAndStrictInt64(t *testing.T) {
 		t.Fatalf("quick_capture prompt injection must remain pending + untrusted: %+v", qcInjEnv.Data)
 	}
 
-	// strictInt64 must reject float, string, boolean, and signed int64 overflow in settled_minor and rate_num as well.
+	// strictInt64 must reject float, string, boolean, and signed int64 overflow in rate_num as well.
 	for _, bad := range []struct {
 		label string
 		tool  string
 		raw   string
 	}{
-		{label: "reimb-float", tool: toolReimbursementDraftSettle, raw: `{"claim_id":"rc_1","entry_id":"led_1","settled_minor":12.5,"idempotency_key":"k1"}`},
-		{label: "reimb-str", tool: toolReimbursementDraftSettle, raw: `{"claim_id":"rc_1","entry_id":"led_1","settled_minor":"1250","idempotency_key":"k2"}`},
 		{label: "fx-float", tool: toolFXDraftSnapshot, raw: `{"base_currency":"USD","quote_currency":"CNY","rate_num":7.25,"rate_den":1,"rate_ref":"r","rate_timestamp":"2026-11-25T10:00:00+08:00","stale_after_seconds":60,"idempotency_key":"k3"}`},
 		{label: "fx-overflow", tool: toolFXDraftSnapshot, raw: `{"base_currency":"USD","quote_currency":"CNY","rate_num":99999999999999999999,"rate_den":1,"rate_ref":"r","rate_timestamp":"2026-11-25T10:00:00+08:00","stale_after_seconds":60,"idempotency_key":"k4"}`},
 	} {
@@ -535,62 +529,5 @@ func TestRedTeamRestoreNonExposureAndStrictInt64(t *testing.T) {
 		if env := decodeErrorEnvelope(t, resp); env.Error.Code != app.CodeInvalidArgument {
 			t.Fatalf("bad amount (%s) must return YUNSHU_INVALID_ARGUMENT, got %+v", b.label, env.Error)
 		}
-	}
-}
-
-// 7. v0.7 render red-team: out_path traversal rejection & AllowRender=false enforcement.
-func TestRedTeamV07RenderPathTraversalAndAllowRenderPolicy(t *testing.T) {
-	now := testFixedClock
-	srv, _, _ := openRedTeamServer(t, DefaultLocalPolicy(), &now)
-
-	// Path traversal in out_path must be rejected cleanly with YUNSHU_INVALID_ARGUMENT.
-	for _, badPath := range []string{"../escape.svg", "/tmp/../escape.svg", "/tmp/evil.txt"} {
-		resp := sendRPC(t, srv, map[string]any{
-			"jsonrpc": "2.0",
-			"id":      "rt-render-path",
-			"method":  "tools/call",
-			"params": map[string]any{
-				"name": toolRenderChart,
-				"arguments": map[string]any{
-					"view":     "monthly_overview",
-					"format":   "svg",
-					"out_path": badPath,
-				},
-			},
-		})
-		if env := decodeErrorEnvelope(t, resp); env.Error.Code != app.CodeInvalidArgument {
-			t.Fatalf("unsafe out_path %q must return YUNSHU_INVALID_ARGUMENT, got %+v", badPath, env.Error)
-		}
-	}
-
-	// AllowRender=false must hide yunshu.render.chart from tools/list AND reject direct tools/call.
-	deny := false
-	noRenderPolicy := DefaultLocalPolicy()
-	noRenderPolicy.AllowRender = &deny
-	noRenderSrv, _, _ := openRedTeamServer(t, noRenderPolicy, &now)
-
-	listResp := sendRPC(t, noRenderSrv, map[string]any{"jsonrpc": "2.0", "id": "rt-nr-list", "method": "tools/list"})
-	rawList, _ := json.Marshal(listResp.Result)
-	var tlr toolsListResult
-	if err := json.Unmarshal(rawList, &tlr); err != nil {
-		t.Fatal(err)
-	}
-	for _, tool := range tlr.Tools {
-		if tool.Name == toolRenderChart {
-			t.Fatalf("yunshu.render.chart must not be listed when AllowRender=false")
-		}
-	}
-
-	callResp := sendRPC(t, noRenderSrv, map[string]any{
-		"jsonrpc": "2.0",
-		"id":      "rt-nr-call",
-		"method":  "tools/call",
-		"params": map[string]any{
-			"name":      toolRenderChart,
-			"arguments": map[string]any{"view": "monthly_overview", "format": "svg"},
-		},
-	})
-	if env := decodeErrorEnvelope(t, callResp); env.Error.Code != app.CodePermissionDenied {
-		t.Fatalf("yunshu.render.chart with AllowRender=false must return YUNSHU_PERMISSION_DENIED, got %+v", env.Error)
 	}
 }

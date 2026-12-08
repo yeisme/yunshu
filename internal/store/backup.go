@@ -24,7 +24,7 @@ const DefaultBackupRetention = 10
 
 // BackupAppVersion defaults to the current app version; packagers can override
 // it with -ldflags '-X yunshu/internal/store.BackupAppVersion=...'.
-var BackupAppVersion = "1.1.0"
+var BackupAppVersion = "2.3.0"
 
 type Manifest struct {
 	SchemaVersion    int                `json:"schema_version"`
@@ -32,6 +32,7 @@ type Manifest struct {
 	SHA256           string             `json:"sha256"`
 	Bytes            int64              `json:"bytes"`
 	RowCounts        map[string]int64   `json:"row_counts"`
+	DomainCounts     map[string]int64   `json:"domain_counts,omitempty"`
 	AppVersion       string             `json:"app_version"`
 	File             string             `json:"file"`
 	Path             string             `json:"-"`
@@ -237,6 +238,9 @@ func verifySnapshot(path string, m Manifest) error {
 	if actual.SchemaVersion != m.SchemaVersion || actual.AuditHeadHash != m.AuditHeadHash || !maps.Equal(actual.RowCounts, m.RowCounts) {
 		return errors.New("backup schema version, row counts or audit head do not match manifest")
 	}
+	if m.DomainCounts != nil && !maps.Equal(actual.DomainCounts, m.DomainCounts) {
+		return errors.New("backup domain counts do not match manifest")
+	}
 	return nil
 }
 
@@ -273,7 +277,49 @@ func inspectSnapshot(ctx context.Context, path string) (Manifest, error) {
 			}
 		}
 	}
+	m.DomainCounts, err = computeDomainCounts(ctx, db, m.RowCounts)
+	if err != nil {
+		return m, err
+	}
 	return m, nil
+}
+
+func computeDomainCounts(ctx context.Context, db *sql.DB, rowCounts map[string]int64) (map[string]int64, error) {
+	domainCounts := make(map[string]int64)
+	direct := []struct {
+		domain string
+		table  string
+	}{
+		{"ledger_entries", "ledger_entries"},
+		{"subscriptions", "subscriptions"},
+		{"goals", "goals"},
+		{"categories", "category"},
+		{"ventures", "venture"},
+		{"classification_rule", "classification_rule"},
+		{"planning_tasks", "planning_tasks"},
+		{"category_budgets", "category_budgets"},
+		{"reimbursement_claims", "reimbursement_claim"},
+		{"assets", "assets"},
+		{"liabilities", "liabilities"},
+	}
+	for _, item := range direct {
+		if n, ok := rowCounts[item.table]; ok {
+			domainCounts[item.domain] = n
+		}
+	}
+	if n, ok := rowCounts["account"]; ok {
+		domainCounts["accounts"] = n
+	} else if n, ok := rowCounts["ledger_accounts"]; ok {
+		domainCounts["accounts"] = n
+	}
+	if _, ok := rowCounts["attachment_link"]; ok {
+		var active int64
+		if err := db.QueryRowContext(ctx, `SELECT count(*) FROM attachment_link WHERE removed_at IS NULL`).Scan(&active); err != nil {
+			return nil, err
+		}
+		domainCounts["attachments"] = active
+	}
+	return domainCounts, nil
 }
 
 func countSnapshotRows(ctx context.Context, db *sql.DB, name string) (int64, error) {

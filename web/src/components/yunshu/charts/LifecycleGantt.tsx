@@ -8,7 +8,9 @@ import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartSparseSummary,
+  ChartTooltipCard,
   ChartUnitBar,
   pickResponsiveIndices,
   useAccessibleChartTheme,
@@ -33,6 +35,23 @@ export interface LifecycleGanttProps {
   chargeLabel: string;
 }
 
+interface GanttReadout {
+  merchant: string;
+  badge: string;
+  detail: string;
+  tone: "positive" | "warning" | "negative" | "info" | "neutral";
+  rowIndex: number;
+  xPct: number;
+}
+
+const READOUT_TONE_CLS: Record<GanttReadout["tone"], string> = {
+  positive: "bg-positive-bg text-positive",
+  warning: "bg-warning-bg text-warning",
+  negative: "bg-negative-bg text-negative",
+  info: "bg-info-bg text-info-text",
+  neutral: "bg-muted text-muted-foreground",
+};
+
 const dot = "absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full";
 
 /**
@@ -46,6 +65,7 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
   const insideButton = useInsideButton(wrapRef);
   const listRef = useRef<HTMLDivElement>(null);
   const [cursor, setCursor] = useState(0);
+  const [readout, setReadout] = useState<GanttReadout | null>(null);
   // 窄屏：键盘提示换成触屏说法；月份标签最小间距放到 40px（「6 月」「10 月」这类短标签不会撞，轴上能多标一两个月）
   const isMobile = useIsMobile();
 
@@ -130,9 +150,30 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
   const minTodayGapPct = (58 / timelinePx) * 100;
 
   const active = Math.min(cursor, Math.max(0, subs.length - 1));
+  const buildRowReadout = (s: Subscription, rowIndex: number): GanttReadout => {
+    const confirmedCount = s.charges.filter((c) => c.status === "confirmed").length;
+    const latestUp = s.price_changes.filter((p) => p.to_minor > p.from_minor).at(-1);
+    const hasAfterCancel = s.charges.some((c) => c.after_cancel);
+    const amountText =
+      s.price_minor != null && Number.isSafeInteger(s.price_minor)
+        ? money(s.price_minor)
+        : s.variable
+          ? `${money(s.variable.min, "CNY", { whole: true })}–${money(s.variable.max, "CNY", { whole: true })}`
+          : "金额不定";
+    return {
+      merchant: s.merchant_name,
+      badge: hasAfterCancel ? "已退仍扣" : latestUp ? "观察到涨价" : cadenceText(s),
+      detail: `${amountText} · 已扣 ${confirmedCount} 笔${s.next_renewal_at ? ` · 下次 ${s.next_renewal_at}` : ""}${latestUp ? ` · 涨价 ${money(latestUp.from_minor)}→${money(latestUp.to_minor)}` : ""}`,
+      tone: hasAfterCancel || latestUp ? "negative" : s.lifecycle_status === "trial" ? "info" : "neutral",
+      rowIndex,
+      xPct: asOfPct,
+    };
+  };
   const focusRow = (i: number) => {
     const next = Math.max(0, Math.min(subs.length - 1, i));
     setCursor(next);
+    const target = subs[next];
+    if (target) setReadout(buildRowReadout(target, next));
     listRef.current?.querySelectorAll<HTMLDivElement>("[role=option]")[next]?.focus();
   };
   const onKey = (e: KeyboardEvent<HTMLDivElement>, i: number, s: Subscription) => {
@@ -154,9 +195,16 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
     }
   };
 
+  const ganttWidth = labelColPx + 12 + timelinePx;
+  const ganttHeight = Math.max(120, subs.length * 44);
+
   return (
-    <div ref={wrapRef} className="flex flex-col gap-3 [--label-w:9.5rem] sm:[--label-w:13rem]">
-      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>{isMobile ? "点一行查看订阅明细" : "↑↓ + Enter 查看订阅明细"}</span>} />
+    <div
+      ref={wrapRef}
+      className="flex flex-col gap-3 [--label-w:9.5rem] sm:[--label-w:13rem]"
+      onMouseLeave={() => setReadout(null)}
+    >
+      <ChartUnitBar unit="时间（月） · 单期金额（元）" right={<span>{isMobile ? "点一行查看订阅明细" : "悬停节点看详情 · ↑↓ + Enter 查看订阅明细"}</span>} />
       <div className="grid grid-cols-[var(--label-w)_1fr] items-end gap-3 text-xs text-muted-foreground">
         <span className="pl-1">订阅 · 周期</span>
         <div className="relative h-5" aria-hidden="true">
@@ -180,6 +228,28 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
         </div>
       </div>
       <div className="relative">
+        {readout && (
+          <ChartFloatingTooltip
+            x={labelColPx + 12 + (readout.xPct / 100) * timelinePx}
+            yPct={((readout.rowIndex + 0.5) / Math.max(1, subs.length)) * 100}
+            containerWidth={ganttWidth}
+            containerHeight={ganttHeight}
+            placement="top"
+            estimatedWidth={244}
+            estimatedHeight={82}
+            data-testid="gantt-live-readout"
+          >
+            <ChartTooltipCard
+              title={readout.merchant}
+              value={
+                <span className={cn("rounded-full px-1.5 py-0.5 text-[11px] font-medium", READOUT_TONE_CLS[readout.tone])}>
+                  {readout.badge}
+                </span>
+              }
+              subtitle={readout.detail}
+            />
+          </ChartFloatingTooltip>
+        )}
         {/* 月份网格线与「今天」线，叠在时间轴那一列上 */}
         <div className="pointer-events-none absolute inset-y-0 right-0 left-[calc(var(--label-w)+0.75rem)]" aria-hidden="true">
           {months.map((m) => (
@@ -225,7 +295,12 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                 aria-selected={sel}
                 aria-label={summary}
                 tabIndex={i === active ? 0 : -1}
-                onFocus={() => setCursor(i)}
+                onFocus={() => {
+                  setCursor(i);
+                  setReadout(buildRowReadout(s, i));
+                }}
+                onBlur={() => setReadout((cur) => (cur?.rowIndex === i ? null : cur))}
+                onMouseEnter={() => setReadout(buildRowReadout(s, i))}
                 onClick={() => drill.triggerAt(i, buildPayload(s))}
                 onKeyDown={(e) => onKey(e, i, s)}
                 className={cn(
@@ -256,7 +331,17 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                     <span
                       className="trial-stripes absolute top-1/2 h-3 -translate-y-1/2 rounded-sm border border-info/50"
                       style={{ left: `${x(s.started_on)}%`, width: `${Math.max(0.8, x(s.trial_until) - x(s.started_on))}%` }}
-                      title={`试用 ${mmdd(s.started_on)} 至 ${mmdd(s.trial_until)}`}
+                      onMouseEnter={() =>
+                        setReadout({
+                          merchant: s.merchant_name,
+                          badge: "试用期",
+                          detail: `${s.started_on} 至 ${s.trial_until}`,
+                          tone: "info",
+                          rowIndex: i,
+                          xPct: (x(s.started_on!) + x(s.trial_until!)) / 2,
+                        })
+                      }
+                      onMouseLeave={() => setReadout(buildRowReadout(s, i))}
                     />
                   )}
                   {/* 退订生效 */}
@@ -264,7 +349,17 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                     <span
                       className="absolute top-1/2 h-4 w-0.5 -translate-x-1/2 -translate-y-1/2 rounded-full"
                       style={{ left: `${x(s.cancel_effective_at)}%`, backgroundColor: theme.negativeSafe }}
-                      title={`${mmdd(s.cancel_effective_at)} 标了已退订`}
+                      onMouseEnter={() =>
+                        setReadout({
+                          merchant: s.merchant_name,
+                          badge: "已标记退订",
+                          detail: `${s.cancel_effective_at} 生效`,
+                          tone: "negative",
+                          rowIndex: i,
+                          xPct: x(s.cancel_effective_at!),
+                        })
+                      }
+                      onMouseLeave={() => setReadout(buildRowReadout(s, i))}
                     />
                   )}
                   {/* 已发生的扣费 */}
@@ -286,20 +381,45 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                           backgroundColor:
                             c.status === "pending" ? undefined : c.after_cancel ? theme.negativeSafe : theme.series1Safe,
                         }}
-                        title={`${mmdd(c.date)} ${c.status === "pending" ? "待确认（不计入）" : c.after_cancel ? "退订后仍扣" : chargeLabel} ${money(c.amount_minor)}${c.price_up ? " · 涨价" : ""}`}
+                        onMouseEnter={() =>
+                          setReadout({
+                            merchant: s.merchant_name,
+                            badge: c.status === "pending" ? "待确认（不计入）" : c.after_cancel ? "退订后仍扣" : chargeLabel,
+                            detail: `${c.date} · ${money(c.amount_minor)}${c.price_up ? " · 涨价" : ""}`,
+                            tone: c.after_cancel ? "negative" : c.status === "pending" ? "warning" : "positive",
+                            rowIndex: i,
+                            xPct: x(c.date),
+                          })
+                        }
+                        onMouseLeave={() => setReadout(buildRowReadout(s, i))}
                       />
                     ))}
                   {/* 观察到 / 已通知的涨价 */}
                   {s.price_changes
                     .filter((p) => p.to_minor > p.from_minor && p.date >= from && p.date <= to)
                     .map((p) => (
-                      <TrendingUp
+                      <span
                         key={`${p.date}-up`}
-                        className="absolute -top-1 size-3.5 -translate-x-1/2 text-negative"
-                        strokeWidth={2.25}
+                        className="absolute -top-1 -translate-x-1/2"
                         style={{ left: `${x(p.date)}%` }}
-                        aria-label={`${mmdd(p.date)} 涨价 ${money(p.from_minor)} → ${money(p.to_minor)}${p.announced ? "（已通知）" : ""}`}
-                      />
+                        onMouseEnter={() =>
+                          setReadout({
+                            merchant: s.merchant_name,
+                            badge: p.announced ? "涨价（已通知）" : "观察到涨价",
+                            detail: `${p.date} · ${money(p.from_minor)} → ${money(p.to_minor)}`,
+                            tone: "negative",
+                            rowIndex: i,
+                            xPct: x(p.date),
+                          })
+                        }
+                        onMouseLeave={() => setReadout(buildRowReadout(s, i))}
+                      >
+                        <TrendingUp
+                          className="size-3.5 text-negative"
+                          strokeWidth={2.25}
+                          aria-hidden="true"
+                        />
+                      </span>
                     ))}
                   {/* 预计（不计入） */}
                   {s.forecasts
@@ -310,7 +430,17 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                           key={f.date}
                           className="absolute top-1/2 size-2.5 -translate-x-1/2 -translate-y-1/2 rotate-45 rounded-[2px]"
                           style={{ left: `${x(f.date)}%`, backgroundColor: theme.warningSafe }}
-                          title={`${mmdd(f.date)} 需手动续 ${money(f.amount_minor)}`}
+                          onMouseEnter={() =>
+                            setReadout({
+                              merchant: s.merchant_name,
+                              badge: "需手动续费",
+                              detail: `${f.date} · ${f.amount_minor == null ? "金额待定" : money(f.amount_minor)} · 不计入`,
+                              tone: "warning",
+                              rowIndex: i,
+                              xPct: x(f.date),
+                            })
+                          }
+                          onMouseLeave={() => setReadout(buildRowReadout(s, i))}
                         />
                       ) : (
                         <span
@@ -325,7 +455,29 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                                 : "border-muted-foreground",
                           )}
                           style={{ left: `${x(f.date)}%` }}
-                          title={`${mmdd(f.date)} 预计${f.kind === "after_cancel" ? "（若不处理还会扣）" : f.kind === "trial_convert" ? "（试用转正）" : f.kind === "variable" ? "（金额不定）" : ""} ${f.amount_minor == null ? "" : money(f.amount_minor)} · 不计入`}
+                          onMouseEnter={() =>
+                            setReadout({
+                              merchant: s.merchant_name,
+                              badge:
+                                f.kind === "after_cancel"
+                                  ? "预计（若不处理还会扣）"
+                                  : f.kind === "trial_convert"
+                                    ? "预计（试用转正）"
+                                    : f.kind === "variable"
+                                      ? "预计（金额不定）"
+                                      : "预计扣费",
+                              detail: `${f.date} · ${f.amount_minor == null ? "金额不定" : money(f.amount_minor)} · 不计入`,
+                              tone:
+                                f.kind === "after_cancel"
+                                  ? "negative"
+                                  : f.kind === "trial_convert"
+                                    ? "info"
+                                    : "neutral",
+                              rowIndex: i,
+                              xPct: x(f.date),
+                            })
+                          }
+                          onMouseLeave={() => setReadout(buildRowReadout(s, i))}
                         />
                       ),
                     )}
@@ -333,7 +485,17 @@ export function LifecycleGantt({ subs, from, to, asOf, selected, onSelect, onPoi
                   {unknown && (
                     <span
                       className="absolute top-1/2 right-0 -translate-y-1/2 rounded-full border border-dashed border-warning/60 px-1.5 text-xs text-muted-foreground max-md:hidden"
-                      title="至少两期相邻扣费才能给出周期，这里不预计"
+                      onMouseEnter={() =>
+                        setReadout({
+                          merchant: s.merchant_name,
+                          badge: "周期未知",
+                          detail: "至少两期相邻扣费才能给出周期，暂不预计",
+                          tone: "warning",
+                          rowIndex: i,
+                          xPct: 92,
+                        })
+                      }
+                      onMouseLeave={() => setReadout(buildRowReadout(s, i))}
                     >
                       <CircleHelp className="mr-0.5 inline size-3" strokeWidth={1.75} aria-hidden="true" />
                       不预计
@@ -369,8 +531,8 @@ function GanttLegend({ chargeLabel, solidColor }: { chargeLabel: string; solidCo
       {item(<i className="trial-stripes h-3 w-4 rounded-sm border border-info/50" />, "试用")}
       {item(<i className="size-2.5 rounded-full bg-negative ring-3 ring-negative/30" />, "已退仍扣")}
       {item(<i className="size-2.5 rotate-45 rounded-[2px] bg-warning" />, "需手动续")}
-      {item(<TrendingUp className="size-3.5 text-negative" strokeWidth={2.25} />, "涨价")}
-      {item(<CircleHelp className="size-3.5" strokeWidth={1.75} />, "周期未知，不预计")}
+      {item(<TrendingUp className="size-3.5 text-negative" strokeWidth={2.25} aria-hidden="true" />, "涨价")}
+      {item(<CircleHelp className="size-3.5" strokeWidth={1.75} aria-hidden="true" />, "周期未知，不预计")}
     </div>
   );
 }

@@ -50,6 +50,7 @@ func (s *Store) restoreVerifiedSnapshot(ctx context.Context, stagedDB string, be
 	if err := installSnapshot(stagedDB, s.path); err != nil {
 		return "", fmt.Errorf("restore replacement: %w; prior snapshot: %s", err, checkpoint.Path)
 	}
+	s.bumpWriteEpochLocked()
 	return checkpoint.Path, nil
 }
 

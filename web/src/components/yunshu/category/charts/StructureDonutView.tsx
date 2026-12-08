@@ -1,6 +1,5 @@
-import { useState } from "react";
+import { useMemo, useRef, useState } from "react";
 import { Layers } from "lucide-react";
-import { Cell, Pie, PieChart, Tooltip } from "recharts";
 import {
   UNCATEGORIZED_ID,
   type CategoryAnalyticsSuite,
@@ -12,12 +11,12 @@ import { money, moneyCompact, percent } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
 import { cn } from "@/lib/utils";
 import {
-  ChartTooltipCard,
   ChartTooltipRow,
   ChartUnitBar,
   MobileChartReadoutBar,
   useAccessibleChartTheme,
 } from "@/components/yunshu/charts/shared";
+import { CategoryFloatingTooltip } from "./primitives";
 
 interface DonutSlice {
   id: string;
@@ -69,9 +68,47 @@ export function StructureDonutView({
 }) {
   const t = useAccessibleChartTheme();
   const isMobile = useIsMobile();
+  const gridRef = useRef<HTMLDivElement>(null);
+  const svgRef = useRef<SVGSVGElement>(null);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [tappedId, setTappedId] = useState<string | null>(null);
-  const slices = toSlices(items, suite.totalConfirmedMinor);
+  const [gridMetrics, setGridMetrics] = useState({ svgLeft: 0, svgTop: 0, width: 560, height: 220 });
+  const slices = useMemo(() => toSlices(items, suite.totalConfirmedMinor), [items, suite.totalConfirmedMinor]);
+
+  const sliceArcs = useMemo(() => {
+    const total = slices.reduce((sum, item) => sum + Math.max(0, item.amountMinor), 0) || 1;
+    const radius = 77;
+    const circumference = 2 * Math.PI * radius;
+    let accLen = 0;
+    let accFrac = 0;
+    return slices.map((s) => {
+      const frac = Math.max(0, s.amountMinor) / total;
+      const arcLen = Math.max(0, frac * circumference - (slices.length > 1 ? 2.5 : 0));
+      const offset = -accLen;
+      const midAngle = -Math.PI / 2 + (accFrac + frac / 2) * 2 * Math.PI;
+      const midX = 100 + Math.cos(midAngle) * radius;
+      const midY = 100 + Math.sin(midAngle) * radius;
+      accLen += frac * circumference;
+      accFrac += frac;
+      return { slice: s, radius, circumference, arcLen, offset, midX, midY };
+    });
+  }, [slices]);
+
+  const hoverSlice = (id: string) => {
+    const grid = gridRef.current;
+    const svg = svgRef.current;
+    if (grid && svg) {
+      const gr = grid.getBoundingClientRect();
+      const sr = svg.getBoundingClientRect();
+      setGridMetrics({
+        svgLeft: sr.left - gr.left,
+        svgTop: sr.top - gr.top,
+        width: gr.width || 560,
+        height: gr.height || 220,
+      });
+    }
+    setHoveredId(id);
+  };
 
   const sliceColor = (s: DonutSlice, _idx: number) => {
     if (s.id === UNCATEGORIZED_ID) return t.warningSafe;
@@ -81,6 +118,7 @@ export function StructureDonutView({
   };
   const activeId = hoveredId ?? tappedId;
   const focused = slices.find((s) => s.id === activeId) ?? null;
+  const focusedArc = activeId ? sliceArcs.find((a) => a.slice.id === activeId) ?? null : null;
   const tappedSlice = isMobile && tappedId ? slices.find((s) => s.id === tappedId) ?? null : null;
 
   return (
@@ -106,68 +144,66 @@ export function StructureDonutView({
           onDismiss={() => setTappedId(null)}
         />
       )}
-      <div className="grid grid-cols-1 items-center gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
+      <div ref={gridRef} className="relative grid grid-cols-1 items-center gap-4 sm:grid-cols-[200px_minmax(0,1fr)]">
         <div data-slot="chart" className="relative mx-auto flex size-[200px] items-center justify-center">
-          <PieChart width={200} height={200}>
-            <Tooltip
-              wrapperStyle={{ zIndex: 30, pointerEvents: "none" }}
-              content={({ active, payload }) => {
-                const s = active && payload?.[0] ? (payload[0].payload as DonutSlice) : null;
-                if (!s) return null;
-                return (
-                  <ChartTooltipCard
-                    title={s.name}
-                    value={money(s.amountMinor, suite.currency)}
-                    categoryId={s.isOtherGroup ? null : s.id}
-                    iconKey={s.iconKey}
-                    icon={s.isOtherGroup ? Layers : undefined}
-                  >
-                    <ChartTooltipRow label="占区间总额" value={percent(s.share, 1)} />
-                    <ChartTooltipRow label="已确认笔数" value={`${s.entryCount} 笔`} />
-                  </ChartTooltipCard>
-                );
-              }}
-            />
-            <Pie
-              data={slices}
-              dataKey="amountMinor"
-              nameKey="name"
-              cx="50%"
-              cy="50%"
-              innerRadius={62}
-              outerRadius={92}
-              paddingAngle={2}
-              startAngle={90}
-              endAngle={-270}
-              stroke="var(--card)"
-              strokeWidth={2}
-              isAnimationActive={false}
-              onClick={(_, idx) => {
-                const s = slices[idx];
-                if (!s) return;
-                if (isMobile) {
-                  if (tappedId === s.id && !s.isOtherGroup) {
-                    onSelectCategory(s.id);
-                  } else {
-                    setTappedId(s.id);
-                  }
-                  return;
-                }
-                if (!s.isOtherGroup) onSelectCategory(s.id);
-              }}
-            >
-              {slices.map((s, idx) => (
-                <Cell
+          <svg
+            ref={svgRef}
+            role="img"
+            aria-label="分类消费环形构成图"
+            viewBox="0 0 200 200"
+            width={200}
+            height={200}
+            className="block size-[200px]"
+            onMouseLeave={() => setHoveredId(null)}
+          >
+            <circle cx={100} cy={100} r={77} fill="none" stroke="var(--muted)" strokeWidth={28} />
+            {sliceArcs.map(({ slice: s, radius, circumference, arcLen, offset }, idx) => {
+              const isActive = activeId === s.id;
+              const isDimmed = activeId != null && !isActive;
+              return (
+                <circle
                   key={s.id}
-                  fill={sliceColor(s, idx)}
-                  fillOpacity={activeId && activeId !== s.id ? 0.28 : 1}
-                  cursor={s.isOtherGroup ? "default" : "pointer"}
-                  onMouseEnter={() => setHoveredId(s.id)}
-                  onMouseLeave={() => setHoveredId(null)}
+                  cx={100}
+                  cy={100}
+                  r={radius}
+                  fill="none"
+                  stroke={sliceColor(s, idx)}
+                  strokeWidth={isActive ? 31 : 28}
+                  strokeDasharray={`${arcLen.toFixed(2)} ${circumference.toFixed(2)}`}
+                  strokeDashoffset={offset.toFixed(2)}
+                  transform="rotate(-90 100 100)"
+                  opacity={isDimmed ? 0.28 : 1}
+                  role={s.isOtherGroup ? undefined : "button"}
+                  tabIndex={s.isOtherGroup ? undefined : 0}
+                  aria-label={`${s.name}：${money(s.amountMinor, suite.currency)}，占比 ${percent(s.share, 1)}`}
+                  className={cn(
+                    "outline-none transition-[stroke-width,opacity] duration-150 focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring",
+                    s.isOtherGroup ? "cursor-default" : "cursor-pointer",
+                  )}
+                  onMouseEnter={() => hoverSlice(s.id)}
+                  onFocus={() => hoverSlice(s.id)}
+                  onBlur={() => setHoveredId((cur) => (cur === s.id ? null : cur))}
+                  onClick={() => {
+                    if (isMobile) {
+                      if (tappedId === s.id && !s.isOtherGroup) {
+                        onSelectCategory(s.id);
+                      } else {
+                        setTappedId(s.id);
+                      }
+                      return;
+                    }
+                    if (!s.isOtherGroup) onSelectCategory(s.id);
+                  }}
+                  onKeyDown={(e) => {
+                    if (!s.isOtherGroup && (e.key === "Enter" || e.key === " ")) {
+                      e.preventDefault();
+                      onSelectCategory(s.id);
+                    }
+                  }}
                 />
-              ))}
-            </Pie>
-          </PieChart>
+              );
+            })}
+          </svg>
           <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center px-6 text-center">
             {focused && (
               focused.isOtherGroup ? (
@@ -219,7 +255,7 @@ export function StructureDonutView({
               <li key={s.id}>
                 {s.isOtherGroup ? (
                   <div
-                    onMouseEnter={() => setHoveredId(s.id)}
+                    onMouseEnter={() => hoverSlice(s.id)}
                     onMouseLeave={() => setHoveredId(null)}
                     className={cn(
                       "flex min-h-9 items-center gap-2 rounded-md px-1.5 py-1.5 transition-opacity",
@@ -231,13 +267,13 @@ export function StructureDonutView({
                 ) : (
                   <button
                     type="button"
-                    onMouseEnter={() => setHoveredId(s.id)}
+                    onMouseEnter={() => hoverSlice(s.id)}
                     onMouseLeave={() => setHoveredId(null)}
-                    onFocus={() => setHoveredId(s.id)}
+                    onFocus={() => hoverSlice(s.id)}
                     onBlur={() => setHoveredId(null)}
                     onClick={() => onSelectCategory(s.id)}
                     className={cn(
-                      "flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-all hover:bg-muted/50",
+                      "flex min-h-9 w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left transition-all hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none",
                       activeId === s.id && "bg-muted/50",
                       isDimmed && "opacity-50",
                     )}
@@ -250,6 +286,27 @@ export function StructureDonutView({
             );
           })}
         </ul>
+        {focused && focusedArc && !isMobile && (
+          <CategoryFloatingTooltip
+            x={gridMetrics.svgLeft + focusedArc.midX}
+            y={gridMetrics.svgTop + focusedArc.midY}
+            containerWidth={gridMetrics.width}
+            containerHeight={gridMetrics.height}
+            offsetX={16}
+            offsetY={14}
+            preferHorizontal={focusedArc.midX < 100 ? "left" : "right"}
+            estimatedHeight={96}
+            title={focused.name}
+            value={money(focused.amountMinor, suite.currency)}
+            categoryId={focused.isOtherGroup ? null : focused.id}
+            iconKey={focused.iconKey}
+            icon={focused.isOtherGroup ? Layers : undefined}
+            testId="donut-floating-tooltip"
+          >
+            <ChartTooltipRow label="占区间总额" value={percent(focused.share, 1)} />
+            <ChartTooltipRow label="已确认笔数" value={`${focused.entryCount} 笔`} />
+          </CategoryFloatingTooltip>
+        )}
       </div>
     </div>
   );

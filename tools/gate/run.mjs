@@ -81,26 +81,6 @@ async function runSection(section, ctx, buildReady) {
   }
 }
 
-function orderedGroups(sections, fe) {
-  const groups = new Map();
-  const afterBuild = new Map();
-  for (const section of sections) {
-    const group = section.parallelGroup;
-    const batches = fe && section.needsBuild && group <= fe.parallelGroup
-      ? afterBuild : groups;
-    if (!batches.has(group)) batches.set(group, []);
-    batches.get(group).push(section);
-  }
-
-  const byGroup = ([a], [b]) => a - b;
-  const ordered = [...groups].sort(byGroup);
-  if (afterBuild.size > 0) {
-    const buildGroup = ordered.findIndex(([group]) => group === fe.parallelGroup);
-    ordered.splice(buildGroup + 1, 0, ...[...afterBuild].sort(byGroup));
-  }
-  return ordered.map(([, batch]) => batch);
-}
-
 async function main() {
   const startedAt = new Date().toISOString();
   const started = performance.now();
@@ -110,20 +90,84 @@ async function main() {
     const skippedAndLoadResults = [];
     const sections = await loadSections(ctx, skippedAndLoadResults);
     const fe = sections.find((section) => section.name === "fe");
+    const goSec = sections.find((section) => section.name === "go");
     const feSelected = fe !== undefined || skippedAndLoadResults.some((section) => section.name === "fe");
     const distExists = () => existsSync(join(root, "web/dist/index.html"));
-    let buildReady = !feSelected && distExists();
 
-    const results = [];
-    for (const group of orderedGroups(sections, fe)) {
-      const completed = await Promise.all(group.map((section) => runSection(section, ctx, buildReady)));
-      results.push(...completed);
-      const frontend = completed.find((section) => section.name === "fe");
-      if (frontend) {
-        buildReady = frontend.items.some((item) => item.name === "build:web" && item.ok) && distExists();
-      }
+    // Pipeline build-dependent sections (audits) as soon as fe's `build:web` finishes,
+    // and run `contracts` right after `go` finishes (avoiding Go build-cache lock contention
+    // without blocking contracts behind fe's bun test).
+    let resolveBuild;
+    let buildSettled = false;
+    const buildReadyPromise = new Promise((resolve) => {
+      resolveBuild = (ready) => {
+        if (buildSettled) return;
+        buildSettled = true;
+        resolve(Boolean(ready));
+      };
+    });
+    if (!feSelected) {
+      resolveBuild(distExists());
+    } else if (fe === undefined) {
+      resolveBuild(false);
+    } else {
+      ctx.notifyBuildReady = (ready) => resolveBuild(ready);
     }
-    results.push(...skippedAndLoadResults);
+
+    const byName = new Map(sections.map((s) => [s.name, s]));
+    const handled = new Set();
+    const lanes = [];
+
+    if (fe) {
+      handled.add("fe");
+      lanes.push(
+        runSection(fe, ctx, true).then((res) => {
+          resolveBuild(res.items.some((item) => item.name === "build:web" && item.ok) && distExists());
+          return [res];
+        }),
+      );
+    }
+
+    const contracts = byName.get("contracts");
+    if (goSec || contracts) {
+      if (goSec) handled.add("go");
+      if (contracts) handled.add("contracts");
+      lanes.push((async () => {
+        const out = [];
+        if (goSec) out.push(await runSection(goSec, ctx, true));
+        if (contracts) out.push(await runSection(contracts, ctx, true));
+        return out;
+      })());
+    }
+
+    const remainingImmediate = sections.filter((s) => !handled.has(s.name) && !s.needsBuild);
+    const remainingAfterBuild = sections.filter((s) => !handled.has(s.name) && s.needsBuild);
+
+    const runGroupMap = async (list, getBuildReady) => {
+      const byGroup = new Map();
+      for (const section of list) {
+        if (!byGroup.has(section.parallelGroup)) byGroup.set(section.parallelGroup, []);
+        byGroup.get(section.parallelGroup).push(section);
+      }
+      const ordered = [...byGroup].sort(([a], [b]) => a - b);
+      const out = [];
+      for (const [, group] of ordered) {
+        const ready = await getBuildReady();
+        const completed = await Promise.all(group.map((section) => runSection(section, ctx, ready)));
+        out.push(...completed);
+      }
+      return out;
+    };
+
+    if (remainingImmediate.length > 0) {
+      lanes.push(runGroupMap(remainingImmediate, async () => true));
+    }
+    if (remainingAfterBuild.length > 0) {
+      lanes.push(buildReadyPromise.then((ready) => runGroupMap(remainingAfterBuild, async () => ready)));
+    }
+
+    const laneResults = await Promise.all(lanes);
+    const results = [...laneResults.flat(), ...skippedAndLoadResults];
     const durationMs = Math.round(performance.now() - started);
     process.exitCode = await writeReport(root, startedAt, durationMs, results, args.json) ? 0 : 1;
   } finally {

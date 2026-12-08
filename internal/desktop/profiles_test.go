@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/egoist/mygo"
+	"yunshu/internal/app"
 	"yunshu/internal/profiles"
 	"yunshu/internal/store"
 )
@@ -156,5 +157,24 @@ func TestProfileSwitchFailureKeepsOldStore(t *testing.T) {
 	}
 	if _, err := old.CountEntries(); err != nil {
 		t.Fatalf("failed switch closed old store: %v", err)
+	}
+}
+
+func TestUpdateProfileSharing(t *testing.T) {
+	svc, rt, _ := profileTestService(t)
+	p, err := svc.CreateProfile("Family", "")
+	if err != nil || p.ShareMode != "private" || p.ShareRole != "owner" {
+		t.Fatalf("create: %+v, %v", p, err)
+	}
+	shared, err := svc.UpdateProfileSharing(p.ProfileID, "shared_member", "viewer")
+	if err != nil || shared.ShareRole != "viewer" || shared.ShareMode != "shared_member" {
+		t.Fatalf("share: %+v, %v", shared, err)
+	}
+	if _, err := svc.UpdateProfileSharing(profiles.DefaultID, "shared_member", "viewer"); app.ErrorCode(err) != app.CodeInvalidArgument {
+		t.Fatalf("demote default: %v", err)
+	}
+	state, err := New(rt).ListProfiles()
+	if err != nil || len(state.Profiles) != 2 || state.Profiles[1] != shared || state.ActiveProfileID != profiles.DefaultID {
+		t.Fatalf("restart: %+v, %v", state, err)
 	}
 }

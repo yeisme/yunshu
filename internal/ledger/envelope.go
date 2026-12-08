@@ -60,6 +60,9 @@ func (d *Dataset) todayEnvelope() model.Envelope[model.TodayPayload] {
 			data.Categories = []model.CategoryShare{}
 		}
 	}
+	if envelope.State != model.StateEmpty && len(data.Pending.Warnings) > 0 {
+		envelope.Warnings = appendUniqueWarnings(envelope.Warnings, data.Pending.Warnings...)
+	}
 	return envelope
 }
 
@@ -90,8 +93,13 @@ func (d *Dataset) ContractToday() model.Envelope[model.LedgerTodayPayload] {
 		}
 	}
 	review := d.contractPending()
-	if env.State != model.StateEmpty && review.AmountMinor == nil {
-		env.Warnings = append(env.Warnings, "待确认账目包含多种币种，不合计金额")
+	if env.State != model.StateEmpty && len(review.Warnings) > 0 {
+		env.Warnings = appendUniqueWarnings(env.Warnings, review.Warnings...)
+		for _, w := range review.Warnings {
+			if w == "pending_mixed_currencies" {
+				env.Warnings = appendUniqueWarnings(env.Warnings, "待确认账目包含多种币种，不合计金额")
+			}
+		}
 	}
 	return project(env, &model.LedgerTodayPayload{PeriodLabel: data.PeriodLabel, Mtd: data.Mtd,
 		Comparison: data.Comparison, Pending: review, ConfirmedCount: data.ConfirmedCount,
@@ -103,27 +111,20 @@ func (d *Dataset) contractPending() model.ReviewPayload {
 	if len(d.sources) == 0 {
 		return out
 	}
-	var amount int64
-	sameCurrency := true
-	currency := ""
+	var pending []model.LedgerEntry
 	for i, e := range d.entries {
 		if e.Status != "pending" || e.OccurredAtEpochMS > d.asOf.UnixMilli() || d.times[i].After(d.asOf) {
 			continue
 		}
-		if currency == "" {
-			currency = e.Currency
-		}
-		if e.Currency != currency {
-			sameCurrency = false
-		}
+		pending = append(pending, e)
 		out.Items = append(out.Items, d.row(i))
-		amount += e.AmountMinor
 	}
 	out.Count = len(out.Items)
 	out.Cleared = out.Count == 0
-	if sameCurrency {
-		out.AmountMinor = &amount
-	}
+	summary := summarizePendingEntries(pending)
+	out.AmountMinor = summary.amountMinor
+	out.Groups = summary.groups
+	out.Warnings = summary.warnings
 	return out
 }
 

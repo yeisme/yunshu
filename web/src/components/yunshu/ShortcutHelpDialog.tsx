@@ -4,15 +4,16 @@ import { Badge } from "@/components/ui/badge";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import {
-  EVENT_KEYMAP_MODE_CHANGED,
   filterShortcutGroups,
-  getShortcutGroups,
   GO_TO_SEQUENCES,
-  KEYMAP_MODE_STORAGE_KEY,
-  readKeymapMode,
-  writeKeymapMode,
-  type KeymapMode,
+  type ShortcutGroup,
 } from "@/lib/shortcuts";
+import {
+  formatKeyTokens,
+  KEYMAP_PRESET_META,
+  useKeymapConfig,
+  type KeymapPreset,
+} from "@/lib/keymap";
 import { cn } from "@/lib/utils";
 
 export interface ShortcutHelpDialogProps {
@@ -29,44 +30,103 @@ export function ShortcutHelpDialog({
   pendingChord,
 }: ShortcutHelpDialogProps) {
   const [query, setQuery] = useState("");
-  const [keymapMode, setKeymapMode] = useState<KeymapMode>(() => readKeymapMode());
+  const { platform, config, bindings, setPreset } = useKeymapConfig();
+  const isMac = platform === "macos";
 
   useEffect(() => {
     if (!open) setQuery("");
-    else setKeymapMode(readKeymapMode());
   }, [open]);
 
-  useEffect(() => {
-    const onKeymapChanged = (e: Event) => {
-      const detail = (e as CustomEvent<{ mode?: KeymapMode }>).detail;
-      if (detail?.mode === "vim" || detail?.mode === "standard") {
-        setKeymapMode(detail.mode);
-      } else {
-        setKeymapMode(readKeymapMode());
-      }
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === KEYMAP_MODE_STORAGE_KEY) {
-        setKeymapMode(readKeymapMode());
-      }
-    };
-    window.addEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      window.removeEventListener(EVENT_KEYMAP_MODE_CHANGED, onKeymapChanged);
-      window.removeEventListener("storage", onStorage);
-    };
-  }, []);
+  const shortcutGroups = useMemo<ShortcutGroup[]>(() => {
+    const navPrefix = isMac ? "⌘" : "Alt";
+    const undoKeys = isMac ? ["⌘", "Z"] : ["Ctrl", "Z"];
+    const groups: ShortcutGroup[] = [
+      {
+        title: "全局导航与 Go-To 和弦",
+        items: [
+          { keys: [navPrefix, "1–7"], label: "切换六大主视图与设置", note: "按左侧栏顺序（Windows 自动使用 Alt 避开浏览器切页冲突）" },
+          ...(config.preset !== "compact"
+            ? [
+                { keys: ["g", "o / l / a / i"], label: "前往总览 / 流水 / 账户与净值 / 投资", note: "900ms 内连续按键（支持中文输入法直按）" },
+                { keys: ["g", "s / p / ,"], label: "前往周期与目标 / 规划与工具 / 设置" },
+              ]
+            : []),
+          { keys: formatKeyTokens(bindings["open-search"], platform), label: "全局命令面板、搜索与一句话快记" },
+          { keys: formatKeyTokens(bindings["toggle-sidebar"], platform), label: "收起 / 展开左侧悬浮导航胶囊" },
+          { keys: formatKeyTokens(bindings["open-shortcuts"], platform), label: "打开 / 关闭快捷键参考", note: "中文输入法按「？」亦可直接打开" },
+        ],
+      },
+      {
+        title: "工作区与高频动作",
+        items: [
+          { keys: formatKeyTokens(bindings["toggle-dataset"], platform), label: "切换真实账本 / 演示沙盒" },
+          { keys: formatKeyTokens(bindings["open-account-switcher"], platform), label: "打开工作区与账户切换器" },
+          { keys: formatKeyTokens(bindings["quick-entry"], platform), label: "新建记账" },
+          { keys: formatKeyTokens(bindings["paste-quick-entry"], platform), label: "粘贴截图并快记一笔", note: "读取剪贴板图片并直接定位到凭证区" },
+          { keys: formatKeyTokens(bindings["import-csv"], platform), label: "导入 CSV 账单", note: "也支持任意页面拖放文件" },
+          { keys: formatKeyTokens(bindings["toggle-privacy"], platform), label: "开启 / 关闭隐私遮罩" },
+          { keys: formatKeyTokens(bindings["cycle-theme"], platform), label: "切换浅色 / 深色 / 跟随系统" },
+        ],
+      },
+      {
+        title: "待确认队列键盘分拣（账本页）",
+        routes: ["ledger"],
+        items: [
+          { keys: ["j", "k"], label: "上下移动焦点行", routes: ["ledger"] },
+          { keys: ["Enter"], label: "查看聚焦账目详情", routes: ["ledger"] },
+          { keys: ["e"], label: "编辑聚焦账目分类或金额", routes: ["ledger"] },
+          { keys: ["c"], label: "确认聚焦账目（4 秒内可撤销）", routes: ["ledger"] },
+          { keys: ["x"], label: "排除作废聚焦账目（4 秒内可撤销）", routes: ["ledger"] },
+        ],
+      },
+      {
+        title: "目标时间轴待办（目标页）",
+        routes: ["goals", "recurring"],
+        items: [
+          {
+            keys: undoKeys,
+            label: "撤销最近完成的待办或子任务",
+            note: "5 秒内按完成顺序连续撤回（非输入框 / 弹窗焦点）",
+            routes: ["goals", "recurring"],
+          },
+        ],
+      },
+      {
+        title: "图表分析抽屉与浮层",
+        routes: ["overview", "ledger", "planning", "accounts", "recurring", "investments"],
+        items: [
+          { keys: ["←", "→"], label: "切换到上一项 / 下一项明细" },
+          { keys: ["Esc"], label: "关闭当前弹窗或抽屉" },
+        ],
+      },
+    ];
 
-  const handleModeChange = (next: KeymapMode) => {
-    setKeymapMode(writeKeymapMode(next));
-  };
+    if (config.preset === "vim") {
+      groups.push({
+        title: "Vim 增强模式",
+        routes: ["ledger"],
+        items: [
+          { keys: ["/"], label: "打开全局搜索与命令面板", note: "中文输入法按「、」亦可直接唤起" },
+          {
+            keys: ["j", "k"],
+            label: "账本全表移动焦点行",
+            note: "支持在账本全部流水表格上下移动焦点行",
+            routes: ["ledger"],
+          },
+        ],
+      });
+    }
+    return groups;
+  }, [bindings, config.preset, isMac, platform]);
 
-  const shortcutGroups = useMemo(() => getShortcutGroups(keymapMode), [keymapMode]);
   const filteredGroups = useMemo(
     () => filterShortcutGroups(shortcutGroups, query),
     [shortcutGroups, query],
   );
+
+  const handleModeChange = (next: KeymapPreset) => {
+    setPreset(next);
+  };
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
@@ -84,21 +144,16 @@ export function ShortcutHelpDialog({
                 data-testid="shortcut-keymap-toggle"
                 className="inline-flex items-center rounded-lg border border-border bg-muted/40 p-0.5"
               >
-                {(
-                  [
-                    { value: "standard", label: "标准模式" },
-                    { value: "vim", label: "Vim 增强" },
-                  ] as const
-                ).map((opt) => {
-                  const active = keymapMode === opt.value;
+                {KEYMAP_PRESET_META.map((opt) => {
+                  const active = config.preset === opt.id;
                   return (
                     <button
-                      key={opt.value}
+                      key={opt.id}
                       type="button"
                       role="radio"
                       aria-checked={active}
-                      data-testid={`shortcut-keymap-mode-${opt.value}`}
-                      onClick={() => handleModeChange(opt.value)}
+                      data-testid={`shortcut-keymap-mode-${opt.id}`}
+                      onClick={() => handleModeChange(opt.id)}
                       className={cn(
                         "rounded-md px-2 py-0.5 text-[11px] font-medium transition-colors focus-visible:ring-2 focus-visible:ring-ring",
                         active
@@ -118,14 +173,16 @@ export function ShortcutHelpDialog({
               >
                 {pendingChord
                   ? `和弦等待中：${pendingChord} → …`
-                  : keymapMode === "vim"
+                  : config.preset === "vim"
                     ? "键位模式：Vim 增强 + g 和弦"
-                    : "键位模式：标准 + g 和弦 (900ms)"}
+                    : config.preset === "compact"
+                      ? "键位模式：精简防误触"
+                      : "键位模式：标准 + g 和弦 (900ms)"}
               </Badge>
             </div>
           </div>
           <DialogDescription className="text-xs">
-            在任意非输入焦点位置使用快捷键；macOS 使用 ⌘，Windows / Linux 使用 Ctrl。
+            当前已适配 {isMac ? "macOS（⌘ / ⌥ / ⇧）" : platform === "windows" ? "Windows（Ctrl / Alt / Shift）" : "Linux（Ctrl / Alt / Shift）"}，支持中文输入法免切换触发；可在「设置 → 布局与快捷键」自定义录制键位。
           </DialogDescription>
         </DialogHeader>
 
@@ -139,7 +196,7 @@ export function ShortcutHelpDialog({
           <Input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="搜索快捷键、按键（如 g / ⌘⇧D / 分拣）…"
+            placeholder="搜索快捷键、按键（如 g / Ctrl / 分拣 / 胶囊）…"
             aria-label="筛选快捷键"
             data-testid="shortcut-search-input"
             className="h-9 pl-8 pr-8 text-xs"
@@ -157,10 +214,10 @@ export function ShortcutHelpDialog({
         </div>
 
         {/* Go-To 速查条 */}
-        {!query.trim() && (
+        {!query.trim() && config.preset !== "compact" && (
           <div className="flex flex-wrap items-center gap-1.5 rounded-lg border border-border bg-muted/20 px-3 py-2 text-[11px]">
             <span className="mr-1 font-medium text-muted-foreground">g 跳转：</span>
-            {GO_TO_SEQUENCES.map((seq) => {
+            {GO_TO_SEQUENCES.filter((s, idx, arr) => arr.findIndex((x) => x.route === s.route) === idx).map((seq) => {
               const isHere = currentRoute === seq.route;
               return (
                 <span
@@ -227,9 +284,9 @@ export function ShortcutHelpDialog({
                             {item.note && <p className="text-[11px] text-muted-foreground">{item.note}</p>}
                           </div>
                           <div className="flex shrink-0 items-center gap-1">
-                            {item.keys.map((k) => (
+                            {item.keys.map((k, idx) => (
                               <kbd
-                                key={k}
+                                key={`${item.label}-${k}-${idx}`}
                                 className="ys-kbd num inline-flex min-h-6 min-w-6 items-center justify-center rounded px-1.5 font-mono text-[11px] font-medium"
                               >
                                 {k}

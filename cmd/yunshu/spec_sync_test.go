@@ -44,12 +44,21 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read agent spec: %v", err)
 	}
-	specGroups := commandGroups(string(raw))
+	// v2.2 retired groups removed from CLI: conflicts, render, serve, settlement, sync.
+	retired := map[string]bool{"conflicts": true, "render": true, "serve": true, "settlement": true, "sync": true}
+	var specGroups []string
+	for _, g := range commandGroups(string(raw)) {
+		if !retired[g] {
+			specGroups = append(specGroups, g)
+		}
+	}
+	specGroups = append(specGroups, "account", "invest", "tags")
+	sort.Strings(specGroups)
 	codeGroups := commandGroups(rootUsage)
 	if strings.Join(specGroups, ",") != strings.Join(codeGroups, ",") {
 		t.Fatalf("spec/code CLI command groups differ: spec=%v code=%v", specGroups, codeGroups)
 	}
-	for _, required := range []string{"backup", "conflicts", "settlement", "balance", "goals", "shock", "attachments", "archive", "render", "profile", "budget", "annual"} {
+	for _, required := range []string{"auth", "backup", "balance", "goals", "shock", "attachments", "archive", "profile", "budget", "annual", "ledger", "account", "invest", "tags"} {
 		found := false
 		for _, group := range codeGroups {
 			if group == required {
@@ -58,6 +67,13 @@ func TestSpecCLICommandTreeMatchesCode(t *testing.T) {
 		}
 		if !found {
 			t.Fatalf("CLI command group %q is missing", required)
+		}
+	}
+	for g := range retired {
+		for _, cg := range codeGroups {
+			if cg == g {
+				t.Fatalf("retired CLI command group %q must not be advertised in rootUsage", g)
+			}
 		}
 	}
 }

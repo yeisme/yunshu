@@ -258,6 +258,7 @@ func (s *Store) CreateVenture(v VentureRecord) (VentureRecord, error) {
 	if err != nil {
 		return VentureRecord{}, err
 	}
+	s.bumpWriteEpochLocked()
 	return v, nil
 }
 
@@ -292,7 +293,11 @@ func (s *Store) UpdateVenture(v VentureRecord) (VentureRecord, error) {
 	if err != nil {
 		return VentureRecord{}, err
 	}
-	return updated, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return VentureRecord{}, err
+	}
+	s.bumpWriteEpochLocked()
+	return updated, nil
 }
 
 // ArchiveVenture marks a venture as ended and sets ended_on if unset.
@@ -324,7 +329,11 @@ func (s *Store) ArchiveVenture(ventureID string) (VentureRecord, error) {
 	}
 	existing.Status = "ended"
 	existing.EndedOn = endedOn
-	return existing, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return VentureRecord{}, err
+	}
+	s.bumpWriteEpochLocked()
+	return existing, nil
 }
 
 // LinkSubject creates or updates a link between a venture and a subject (entry|subscription|asset).
@@ -419,7 +428,11 @@ func (s *Store) LinkSubject(link VentureLinkRecord) (VentureLinkRecord, error) {
 	if err != nil {
 		return VentureLinkRecord{}, err
 	}
-	return saved, tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return VentureLinkRecord{}, err
+	}
+	s.bumpWriteEpochLocked()
+	return saved, nil
 }
 
 // UnlinkSubject removes a subject link from a venture.
@@ -440,6 +453,7 @@ func (s *Store) UnlinkSubject(ventureID, subjectKind, subjectID string) error {
 	if n == 0 {
 		return fmt.Errorf("%w: link %s/%s/%s", ErrVentureNotFound, ventureID, subjectKind, subjectID)
 	}
+	s.bumpWriteEpochLocked()
 	return nil
 }
 
@@ -515,7 +529,11 @@ func (s *Store) UpsertSubscription(sub model.Subscription) error {
 		sub.SubscriptionID, nullable(sub.AccountID), sub.SourceID, sub.MerchantName, nullable(sub.PlanName),
 		nullableInt64(sub.PriceMinor), sub.Currency, sub.BillingPeriod, nullable(sub.NextRenewalAt), sub.LifecycleStatus, sub.Revision,
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }
 
 // UpsertAsset inserts or updates an asset row in SQLite.
@@ -538,7 +556,11 @@ func (s *Store) UpsertAsset(asset model.Asset) error {
 		asset.AssetID, asset.AssetType, asset.AccountID, nullable(asset.AssetClass), nullable(asset.QuantityDecimal),
 		nullableInt64(asset.MarketValueMinor), asset.Currency, asset.ValuationStatus, nullable(asset.ValuationAt), nullable(asset.ValuationSourceID),
 	)
-	return err
+	if err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }
 
 // VenturePnLSnapshot reads ventures, their links, and all referenced entries, subscriptions,
@@ -857,6 +879,8 @@ func (s *Store) UpsertVentureMonthlyOutput(ventureID, month string, outputCount 
 	if trimmedNote := strings.TrimSpace(note); trimmedNote != "" {
 		notePtr = &trimmedNote
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	_, err := s.db.Exec(
 		`INSERT INTO venture_monthly_output(venture_id, month, output_count, unit_label, note, updated_at)
 		 VALUES(?,?,?,?,?,?)
@@ -870,6 +894,7 @@ func (s *Store) UpsertVentureMonthlyOutput(ventureID, month string, outputCount 
 	if err != nil {
 		return VentureMonthlyOutput{}, err
 	}
+	s.bumpWriteEpochLocked()
 	return VentureMonthlyOutput{
 		VentureID:   ventureID,
 		Month:       month,

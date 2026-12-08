@@ -1,7 +1,10 @@
 # Go / 构建产物
 *.test
 web/build/
+web/dist/
 spike/native/yunshu-native-spike
+yunshu-preview
+yunshu-preview.exe
 
 # Node
 node_modules/
@@ -12,16 +15,31 @@ dist/
 .pi/
 .pi-bg/
 
-# 本地临时
+# 本地临时与系统文件
 *.tmp
 .DS_Store
+**/.DS_Store
 .firecrawl/
 .metadata_never_index
 .gate/
 
-# CLI 本地构建产物
+# 敏感配置与本地账本/归档产物（严禁提交）
+.env
+.env.*
+!.env.example
+*.db
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.ysarchive.zip
+
+# CLI / MCP 本地构建产物
 cmd/yunshu/yunshu
+cmd/yunshu/yunshu.exe
+cmd/yunshu/yunshu-cli.exe
 cmd/yunshu-mcp/yunshu-mcp
+cmd/yunshu-mcp/yunshu-mcp.exe
 
 # Runtime backup test artifact inspected by backup-plaintext-check.sh
 internal/backup/testdata/

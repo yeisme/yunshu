@@ -15,7 +15,7 @@ var (
 	wordBoundary    = regexp.MustCompile("([a-z0-9])([A-Z])")
 	minorName       = regexp.MustCompile("^[a-z][a-z0-9]*(?:_[a-z0-9]+)*_minor$")
 	amountWord      = regexp.MustCompile("(?:^|_)(?:amount|price|balance|cash|revenue|principal|payment|money|cost|salary|expense|income|fee|budget|profit|debt|loss|net_worth)(?:$|_)")
-	nonAmountWord   = regexp.MustCompile("(?:^|_)(?:id|code|rate|ratio|percent|pct|count|cnt|source|sources|as_of|days|months|type|kind|date|currency|scale|enabled|warning|limit_mode|capability)(?:$|_)")
+	nonAmountWord   = regexp.MustCompile("(?:^|_)(?:id|code|rate|ratio|percent|pct|count|cnt|source|sources|as_of|days|months|type|kind|mode|include|date|currency|scale|enabled|warning|limit_mode|capability)(?:$|_)")
 	moneyTypeName   = regexp.MustCompile("(?:^|_)(?:money|amount)(?:$|_)")
 )
 

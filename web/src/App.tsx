@@ -1,46 +1,61 @@
-import { lazy, Suspense, useCallback, useEffect, useRef, useState, type KeyboardEvent } from "react";
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useRef, useState, type KeyboardEvent } from "react";
 import {
-  Briefcase,
+  Bot,
+  CalendarClock,
   Check,
   ChevronDown,
+  Compass,
   Eye,
   EyeOff,
-  GitMerge,
+  LayoutGrid,
   Monitor,
   Moon,
+  PanelLeftClose,
+  PanelLeftOpen,
+  Plus,
   ReceiptText,
-  Repeat,
   RotateCcw,
-  Scale,
+  Search,
   Settings2,
-  ShieldAlert,
   Sun,
-  Tags,
-  Target,
-  WifiOff,
+  TrendingUp,
+  WalletCards,
   type LucideIcon,
 } from "lucide-react";
 import { Popover } from "radix-ui";
+import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
+import { Switch } from "@/components/ui/switch";
 import { AppErrorBoundary } from "@/components/yunshu/AppErrorBoundary";
 import { DemoDataBanner } from "@/components/yunshu/DemoDataBanner";
-import { FloatingQuickDock } from "@/components/yunshu/FloatingQuickDock";
+import { DesktopScrollTopButton } from "@/components/yunshu/DesktopScrollTopButton";
+import {
+  EVENT_OPEN_CREATE_ASSET,
+  EVENT_OPEN_CREATE_GOAL,
+  EVENT_OPEN_CREATE_SUB,
+} from "@/components/yunshu/FloatingQuickDock";
 import { GlobalDropImportOverlay } from "@/components/yunshu/GlobalDropImportOverlay";
-import { ShortcutHelpDialog } from "@/components/yunshu/ShortcutHelpDialog";
 import { WorkspaceAccountMenu } from "@/components/yunshu/WorkspaceAccountMenu";
-import { YunshuIcon } from "@/components/yunshu/YunshuIcon";
 import { YunshuMark } from "@/components/yunshu/YunshuMark";
-import { PageAnchorBar, PageAnchorProvider } from "@/lib/page-anchors";
+import { PageAnchorProvider } from "@/lib/page-anchors";
+import { TopbarSubnavProvider, TopbarSubnavSlot } from "@/lib/topbar-slot";
+import { readMotionMode } from "@/lib/motion/use-motion";
 import {
   ACCENT_PRESETS,
   DEFAULT_CUSTOM_ACCENT_HEX,
   DENSITY_OPTIONS,
+  MOTION_OPTIONS,
   THEME_OPTIONS,
   normalizeHexColor,
   useTheme,
   type ThemeChoice,
 } from "@/lib/theme";
 import { PrivacyProvider, usePrivacy } from "@/lib/privacy";
+import {
+  useDockedInspectorReservePx,
+  useWideViewport,
+  useWorkspaceLayoutPrefs,
+} from "@/lib/workspace-layout";
 import {
   EVENT_KEYMAP_MODE_CHANGED,
   EVENT_OPEN_ACCOUNT_SWITCHER,
@@ -57,58 +72,82 @@ import {
   triggerPasteQuickEntry,
   type KeymapMode,
 } from "@/lib/shortcuts";
+import { getLogicalShortcutKey } from "@/lib/ime";
+import {
+  detectKeymapPlatform,
+  formatKeyBinding,
+  formatKeyTokens,
+  matchesKeyBinding,
+  resolveEffectiveBindings,
+  useKeymapConfig,
+  type KeyBinding,
+  type KeymapActionId,
+  type KeymapPlatform,
+} from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
-import { useAuth } from "@/lib/auth-context";
 import { cn } from "@/lib/utils";
-import { GlobalSearchPalette, SearchTriggerButton } from "@/components/yunshu/search";
 import { MobileMoreDrawer, MobileTabBar } from "@/components/yunshu/mobile/MobileNav";
-import { useSyncConflicts } from "@/components/yunshu/sync/conflict-context";
 
-// 审阅抽屉按需加载：首次打开才拉这块（字段标签表、三方对比视图），常驻主包的只有未读计数
-const ConflictReviewSheet = lazy(() => import("@/components/yunshu/sync/ConflictReviewSheet"));
+const GlobalSearchPalette = lazy(() => import("@/components/yunshu/search/GlobalSearchPalette").then(m => ({ default: m.GlobalSearchPalette })));
+const ShortcutHelpDialog = lazy(() => import("@/components/yunshu/ShortcutHelpDialog").then(m => ({ default: m.ShortcutHelpDialog })));
 
 const TodayPage = lazy(() => import("@/pages/Today"));
-const GoalsPage = lazy(() => import("@/pages/Goals"));
-const VenturesPage = lazy(() => import("@/pages/Ventures"));
 const AssetsPage = lazy(() => import("@/pages/AssetsLiabilities"));
-const ShockRunwayPage = lazy(() => import("@/pages/ShockRunway"));
 const LedgerPage = lazy(() => import("@/pages/Ledger"));
-const CategoriesPage = lazy(() => import("@/pages/Categories"));
-const SubsPage = lazy(() => import("@/pages/Subs"));
+const InvestmentsPage = lazy(() => import("@/pages/Investments"));
+const RecurringHubPage = lazy(() => import("@/pages/RecurringHub"));
+const PlanningHubPage = lazy(() => import("@/pages/PlanningHub"));
+const AgentsHubPage = lazy(() => import("@/pages/AgentsHub"));
 const SettingsPage = lazy(() => import("@/pages/Settings"));
 
-type Route = "today" | "ledger" | "categories" | "goals" | "ventures" | "balance" | "shock" | "subs" | "settings";
+type Route = "overview" | "ledger" | "accounts" | "investments" | "recurring" | "planning" | "agents" | "settings";
+
 const NAV: { route: Route; label: string; icon: LucideIcon; group: string }[] = [
-  { route: "today", label: "今日", icon: Sun, group: "核心" },
-  { route: "ledger", label: "账本", icon: ReceiptText, group: "核心" },
-  { route: "ventures", label: "事业", icon: Briefcase, group: "核心" },
-  { route: "shock", label: "压力测试", icon: ShieldAlert, group: "核心" },
-  { route: "categories", label: "分类", icon: Tags, group: "分析" },
-  { route: "subs", label: "订阅", icon: Repeat, group: "分析" },
-  { route: "goals", label: "目标", icon: Target, group: "规划" },
-  { route: "balance", label: "资产负债", icon: Scale, group: "规划" },
+  { route: "overview", label: "总览", icon: LayoutGrid, group: "主视图" },
+  { route: "ledger", label: "流水", icon: ReceiptText, group: "主视图" },
+  { route: "accounts", label: "账户与净值", icon: WalletCards, group: "主视图" },
+  { route: "investments", label: "投资", icon: TrendingUp, group: "主视图" },
+  { route: "recurring", label: "周期与目标", icon: CalendarClock, group: "主视图" },
+  { route: "planning", label: "规划与工具", icon: Compass, group: "主视图" },
+  { route: "agents", label: "Agent 与连接", icon: Bot, group: "连接" },
   { route: "settings", label: "设置", icon: Settings2, group: "系统" },
 ];
-const TITLE: Record<Route, string> = { today: "今日", ledger: "账本", categories: "分类", goals: "目标", ventures: "事业", balance: "资产负债", shock: "压力测试", subs: "订阅", settings: "设置" };
-const SUBTITLE: Record<Route, string> = {
-  today: "本月到现在 · 只统计已确认账目",
-  ledger: "每笔流水都留有来源与归类依据",
-  categories: "多维消费结构、月度变化与分类归类规则",
-  goals: "从目标总额反推每月储蓄进度",
-  ventures: "副业投入、分摊比例与月度回本",
-  balance: "净资产趋势、负债结构与健康指标",
-  shock: "假设停收或大额支出时，现有存款能撑多久",
-  subs: "周期性扣费与续费提醒一览",
-  settings: "同步 · 外观 · 账户 · 来源 · 归类规则 · 确认历史 · 口径",
+
+const TITLE: Record<Route, string> = {
+  overview: "总览",
+  ledger: "流水",
+  accounts: "账户与净值",
+  investments: "投资",
+  recurring: "周期与目标",
+  planning: "规划与工具",
+  agents: "Agent 与连接",
+  settings: "设置",
 };
-const ROUTES = new Set<string>(Object.keys(TITLE));
-/** 窄屏底部标签栏常驻的 4 个入口；其余页面收进「更多」抽屉 */
-const MOBILE_PRIMARY: readonly Route[] = ["today", "ledger", "goals", "subs"];
+
+const ROUTE_ALIASES: Record<string, Route> = {
+  overview: "overview",
+  today: "overview",
+  ledger: "ledger",
+  accounts: "accounts",
+  balance: "accounts",
+  investments: "investments",
+  recurring: "recurring",
+  subs: "recurring",
+  goals: "recurring",
+  planning: "planning",
+  categories: "planning",
+  agents: "agents",
+  agent: "agents",
+  settings: "settings",
+};
+
+/** 窄屏底部标签栏常驻的 4 个旗舰入口；其余收进「更多」抽屉 */
+const MOBILE_PRIMARY: readonly Route[] = ["overview", "ledger", "accounts", "recurring"];
 
 function useRoute(): [Route, (r: Route) => void] {
   const read = (): Route => {
-    const r = location.hash.replace(/^#\/?/, "");
-    return (ROUTES.has(r) ? r : "today") as Route;
+    const raw = (location.hash.replace(/^#\/?/, "").split("?")[0] ?? "").replace(/\/+$/, "");
+    return ROUTE_ALIASES[raw] ?? "overview";
   };
   const [route, setRoute] = useState<Route>(read);
   useEffect(() => {
@@ -154,13 +193,42 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
-/** 顶栏外观控制中心：统一承载深浅色、8 预设强调色 + 自定义 OKLCH 颜色、两档密度与 ⌘⇧L 快捷键说明。 */
+/**
+ * 解析当前桌面壳层平台：优先采用 Go 后端 `Workspace.Info().platform`（darwin / windows / linux），
+ * 未就绪时回退至浏览器 `navigator.platform` / `navigator.userAgent`。
+ */
+export function detectShellPlatform(
+  infoPlatform?: string | null,
+  navPlatform?: string,
+  navUserAgent?: string,
+): KeymapPlatform {
+  const raw = (infoPlatform ?? "").trim().toLowerCase();
+  if (raw) {
+    if (raw.includes("mac") || raw.includes("darwin")) return "macos";
+    if (raw.includes("win")) return "windows";
+    return "linux";
+  }
+  return detectKeymapPlatform(navUserAgent, navPlatform);
+}
+
+/** 顶栏全局搜索键帽文案：macOS 为 `⌘K`，Windows / Linux 为 `Ctrl K` */
+export function formatSearchShortcutPill(
+  binding: KeyBinding,
+  platform: KeymapPlatform,
+): string {
+  const tokens = formatKeyTokens(binding, platform);
+  return platform === "macos" ? tokens.join("") : tokens.join(" ");
+}
+
+/** 顶栏外观控制中心，与设置页共用外观偏好。 */
 function AppearanceMenu({
   open: controlledOpen,
   onOpenChange,
+  themeShortcutLabel = "⌘⇧L",
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  themeShortcutLabel?: string;
 }) {
   const {
     choice,
@@ -172,6 +240,10 @@ function AppearanceMenu({
     setCustomAccentHex,
     density,
     setDensity,
+    motion,
+    setMotion,
+    paper,
+    setPaper,
     resetAppearance,
   } = useTheme();
   const [internalOpen, setInternalOpen] = useState(false);
@@ -193,11 +265,12 @@ function AppearanceMenu({
       ? `自定义 ${customAccentHex}`
       : (ACCENT_PRESETS.find((p) => p.id === accent)?.label ?? "系统蓝");
   const densityLabel = DENSITY_OPTIONS.find((d) => d.value === density)?.label ?? "舒适";
-  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable";
+  const isCustomized = choice !== "system" || accent !== "blue" || density !== "comfortable" || motion !== "expressive" || paper !== "on";
 
   const themeValues = THEME_OPTIONS.map((o) => o.value);
   const accentValues = ACCENT_PRESETS.map((p) => p.id);
   const densityValues = DENSITY_OPTIONS.map((d) => d.value);
+  const motionValues = MOTION_OPTIONS.map((o) => o.value);
   const validDraftHex = normalizeHexColor(hexDraft);
   const previewHex = validDraftHex ?? customAccentHex;
 
@@ -218,7 +291,7 @@ function AppearanceMenu({
         <button
           type="button"
           data-testid="appearance-trigger"
-          aria-label={`外观设置：${choiceLabel} · ${accentLabel} · ${densityLabel}（快捷键 ⌘⇧L 切换深浅色）`}
+          aria-label={`外观设置：${choiceLabel} · ${accentLabel} · ${densityLabel}（快捷键 ${themeShortcutLabel} 切换深浅色）`}
           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground transition-colors hover:bg-muted max-md:h-9"
         >
           <ModeIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -241,7 +314,7 @@ function AppearanceMenu({
           collisionPadding={12}
           data-slot="appearance-popover"
           data-testid="appearance-popover"
-          className="z-50 w-72 rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md"
+          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-72 overflow-y-auto rounded-xl border border-border bg-popover/95 p-3.5 text-popover-foreground shadow-lg backdrop-blur-md"
         >
           <div className="mb-3 flex items-center justify-between gap-2">
             <div className="flex items-baseline gap-2">
@@ -254,7 +327,7 @@ function AppearanceMenu({
               aria-hidden="true"
               className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
             >
-              ⌘⇧L
+              {themeShortcutLabel}
             </kbd>
           </div>
 
@@ -398,7 +471,7 @@ function AppearanceMenu({
                     placeholder="#RRGGBB"
                     aria-label="自定义强调色 HEX 色值"
                     data-testid="appearance-custom-hex-input"
-                    className="num h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground outline-none focus-visible:border-ring"
+                    className="num h-8 min-w-0 flex-1 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground focus-visible:border-ring focus-visible:ring-2 focus-visible:ring-ring"
                   />
                   <button
                     type="button"
@@ -462,10 +535,47 @@ function AppearanceMenu({
                 })}
               </div>
             </div>
+            <div className="flex flex-col gap-1.5">
+              <span id="appearance-motion-label" className="text-xs font-medium text-muted-foreground">动效</span>
+              <div role="radiogroup" aria-labelledby="appearance-motion-label" className="grid grid-cols-3 gap-1.5">
+                {MOTION_OPTIONS.map((opt) => (
+                  <button
+                    key={opt.value}
+                    type="button"
+                    role="radio"
+                    aria-checked={motion === opt.value}
+                    tabIndex={motion === opt.value ? 0 : -1}
+                    data-testid={`appearance-motion-${opt.value}`}
+                    onClick={() => setMotion(opt.value)}
+                    onKeyDown={(e) => handleRadioGroupKeyDown(e, motionValues, opt.value, setMotion)}
+                    className={cn(
+                      "min-h-9 rounded-lg border px-1 text-xs transition-colors",
+                      motion === opt.value
+                        ? "border-primary/60 bg-primary/10 font-medium text-foreground"
+                        : "border-border bg-background text-muted-foreground hover:bg-muted hover:text-foreground",
+                    )}
+                  >
+                    {opt.label}
+                  </button>
+                ))}
+              </div>
+              <p className="hidden text-xs text-muted-foreground motion-reduce:block">
+                系统已开启减弱动态，当前按「无动效」运行
+              </p>
+            </div>
+            <div className="flex min-h-9 items-center justify-between gap-2">
+              <label htmlFor="appearance-paper" className="text-xs font-medium">票根纸感</label>
+              <Switch
+                id="appearance-paper"
+                data-testid="appearance-paper-switch"
+                checked={paper === "on"}
+                onCheckedChange={(enabled) => setPaper(enabled ? "on" : "off")}
+              />
+            </div>
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
-            <span>⌘⇧L 切换浅 / 深 / 系统</span>
+            <span>{themeShortcutLabel} 切换浅 / 深 / 系统</span>
             {isCustomized && (
               <button
                 type="button"
@@ -484,8 +594,8 @@ function AppearanceMenu({
   );
 }
 
-/** ⌘⇧L 快捷键轻量顶部提示 + 读屏 aria-live="polite" 状态播报区 */
-function ThemeStatusLive() {
+/** 主题切换快捷键轻量顶部提示 + 读屏 aria-live="polite" 状态播报区 */
+function ThemeStatusLive({ themeShortcutLabel = "⌘⇧L" }: { themeShortcutLabel?: string }) {
   const { toast, announcement } = useTheme();
   const Icon = toast ? themeIconFor(toast.choice) : null;
   return (
@@ -511,7 +621,7 @@ function ThemeStatusLive() {
               aria-hidden="true"
               className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
             >
-              ⌘⇧L
+              {themeShortcutLabel}
             </kbd>
           </div>
         )}
@@ -530,15 +640,15 @@ function focusMain() {
   main.scrollIntoView({ block: "start" });
 }
 
-function PrivacyToggleButton() {
+function PrivacyToggleButton({ shortcutLabel = "⌘⇧P" }: { shortcutLabel?: string }) {
   const { masked, toggle } = usePrivacy();
   return (
     <button
       type="button"
       onClick={toggle}
       aria-pressed={masked}
-      aria-label={masked ? "关闭隐私遮罩 (⌘⇧P)" : "开启隐私遮罩 (⌘⇧P)"}
-      title={masked ? "关闭隐私遮罩 (⌘⇧P)" : "开启隐私遮罩 (⌘⇧P)"}
+      aria-label={masked ? `关闭隐私遮罩 (${shortcutLabel})` : `开启隐私遮罩 (${shortcutLabel})`}
+      title={masked ? `关闭隐私遮罩 (${shortcutLabel})` : `开启隐私遮罩 (${shortcutLabel})`}
       data-testid="privacy-toggle-btn"
       className="hidden h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex"
     >
@@ -576,9 +686,71 @@ function MobilePrivacyDrawerButton() {
 
 export default function App() {
   const [route, go] = useRoute();
-  const { info, setDataset } = useWorkspace();
-  const { session: authSession } = useAuth();
+  const sidebarIndicator = useRef<HTMLSpanElement>(null);
+  const previousRoute = useRef(route);
+
+  const { info, scopeKey, setDataset } = useWorkspace();
+  const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
+  const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
+  const shellPlatform = detectShellPlatform(info?.platform);
+  const isMac = shellPlatform === "macos";
+  const effectiveBindings =
+    shellPlatform === keymapPlatform
+      ? keyBindings
+      : resolveEffectiveBindings(keymapConfig, shellPlatform);
+  const searchShortcutLabel = formatSearchShortcutPill(effectiveBindings["open-search"], shellPlatform);
+  const themeShortcutLabel = formatKeyBinding(effectiveBindings["cycle-theme"], shellPlatform);
+  const privacyShortcutLabel = formatKeyBinding(effectiveBindings["toggle-privacy"], shellPlatform);
+  const isWideViewport = useWideViewport();
+  const dockedReservePx = useDockedInspectorReservePx();
+  const sidebarCollapsed = layoutPrefs.sidebarCollapsed;
+  const activeDockReserve = isWideViewport ? dockedReservePx : 0;
+
+  useLayoutEffect(() => {
+    const indicator = sidebarIndicator.current;
+    const nav = indicator?.parentElement;
+    if (!indicator || !nav) return;
+    const active = nav.querySelector<HTMLElement>('[aria-current="page"]');
+    if (!active) {
+      indicator.hidden = true;
+      nav.style.removeProperty("--nav-y");
+      nav.style.removeProperty("--nav-h");
+      return;
+    }
+    const measure = () => {
+      const height = active.offsetHeight;
+      if (!height) {
+        indicator.hidden = true;
+        return;
+      }
+      nav.style.setProperty("--nav-y", `${active.offsetTop}px`);
+      nav.style.setProperty("--nav-h", `${height}px`);
+      indicator.hidden = false;
+    };
+    measure();
+    const observer = new ResizeObserver(measure);
+    observer.observe(nav);
+    return () => observer.disconnect();
+  }, [route, sidebarCollapsed]);
+
+  useEffect(() => {
+    if (previousRoute.current === route) return;
+    previousRoute.current = route;
+    const main = document.getElementById("main");
+    if (!main?.animate || readMotionMode() === "reduced") return;
+    const animation = main.animate(
+      [{ opacity: 0, transform: "translateY(6px)" }, { opacity: 1, transform: "none" }],
+      { duration: 180, easing: getComputedStyle(main).getPropertyValue("--ease-out-quart").trim() },
+    );
+    return () => animation.cancel();
+  }, [route]);
+
+  useEffect(() => {
+    document.documentElement.dataset.platform = shellPlatform;
+  }, [shellPlatform]);
   const [searchOpen, setSearchOpen] = useState(false);
+  const [searchMounted, setSearchMounted] = useState(false);
+  if (searchOpen && !searchMounted) setSearchMounted(true);
   const [shortcutHelpOpen, setShortcutHelpOpen] = useState(false);
   const [accountMenuOpen, setAccountMenuOpen] = useState(false);
   const [appearanceOpen, setAppearanceOpen] = useState(false);
@@ -587,14 +759,42 @@ export default function App() {
   const pendingChordRef = useRef<string | null>(null);
   const chordTimerRef = useRef<number | null>(null);
   const [moreOpen, setMoreOpen] = useState(false);
-  const conflicts = useSyncConflicts();
-  const unreadConflicts = conflicts.unreadCount;
-  const [reviewMounted, setReviewMounted] = useState(false);
+  const [hubSubtabs, setHubSubtabs] = useState<Record<string, string>>({});
   const [pendingLedgerAccountId, setPendingLedgerAccountId] = useState<string | undefined>(undefined);
   const [scrollState, setScrollState] = useState({ scrollY: 0, scrollProgress: 0 });
+
   useEffect(() => {
-    if (conflicts.reviewOpen) setReviewMounted(true);
-  }, [conflicts.reviewOpen]);
+    const onHubSubtab = (ev: Event) => {
+      const detail = (ev as CustomEvent<{ route?: string; tab?: string }> | undefined)?.detail;
+      if (detail?.route && detail?.tab) {
+        setHubSubtabs((prev) =>
+          prev[detail.route!] === detail.tab ? prev : { ...prev, [detail.route!]: detail.tab! },
+        );
+      }
+    };
+    window.addEventListener("yunshu:hub-subtab", onHubSubtab);
+    return () => window.removeEventListener("yunshu:hub-subtab", onHubSubtab);
+  }, []);
+
+  const scrollToPageTop = useCallback(() => {
+    const reduced =
+      readMotionMode() === "reduced" ||
+      (typeof window !== "undefined" &&
+        typeof window.matchMedia === "function" &&
+        window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+    window.scrollTo({ top: 0, behavior: reduced ? "auto" : "smooth" });
+  }, []);
+
+  const onSidebarNavClick = useCallback(
+    (target: Route) => {
+      if (target === route) {
+        scrollToPageTop();
+        return;
+      }
+      go(target);
+    },
+    [route, go, scrollToPageTop],
+  );
 
   useEffect(() => {
     let rafId = 0;
@@ -677,14 +877,7 @@ export default function App() {
     };
     window.setTimeout(tryScroll, 60);
   }, [route]);
-  // 从「更多」抽屉直达：先收起 vaul 抽屉，等它退场后再开审阅抽屉，避免两层遮罩同时抢焦点与 pointer-events
-  const openConflictsFromMore = () => {
-    setMoreOpen(false);
-    window.setTimeout(conflicts.openReview, 360);
-  };
-  const groups = [...new Set(NAV.map((n) => n.group))];
-
-  // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏行为不变。
+  // 窄屏导航：换页回到页顶；再点当前页也回到页顶（iOS 标签栏惯例）。桌面侧栏同页再点平滑回顶。
   const goMobile = (r: Route) => {
     setMoreOpen(false);
     window.scrollTo({ top: 0, behavior: "auto" });
@@ -738,35 +931,70 @@ export default function App() {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const editable = isEditableTarget(e.target);
 
-      if ((e.metaKey || e.ctrlKey) && e.shiftKey && !e.altKey && !editable) {
-        const lower = e.key.toLowerCase();
-        if (lower === "d") {
-          e.preventDefault();
-          clearChord();
-          const nextDataset = info?.dataset === "demo" ? "real" : "demo";
-          void setDataset(nextDataset);
-          return;
-        }
-        if (lower === "a") {
-          e.preventDefault();
-          clearChord();
-          setAccountMenuOpen((v) => !v);
-          return;
-        }
-        if (lower === "v") {
-          e.preventDefault();
-          clearChord();
-          void readClipboardImageFile().then((pastedFile) => {
-            triggerPasteQuickEntry(pastedFile, route === "ledger", () => go("ledger"));
-          });
-          return;
-        }
+      // 1. 输入焦点内仍允许的全局命令（⌘K / Ctrl K 搜索、⌘\ / Ctrl+\ 折叠左侧胶囊）
+      if (matchesKeyBinding(e, effectiveBindings["open-search"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        setSearchOpen((open) => !open);
+        return;
+      }
+      if (matchesKeyBinding(e, effectiveBindings["toggle-sidebar"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        updateLayoutPrefs({ sidebarCollapsed: !layoutPrefs.sidebarCollapsed });
+        return;
       }
 
-      if ((e.metaKey || e.ctrlKey) && !e.shiftKey && !e.altKey) {
-        const lower = e.key.toLowerCase();
-        if (e.key >= "1" && e.key <= "9" && !editable) {
-          const item = NAV[Number(e.key) - 1];
+      if (editable) return;
+
+      // 2. 非输入焦点：工作区与快记快捷键（跨平台 + 支持自定义录制与中文 IME 物理键兜底）
+      if (matchesKeyBinding(e, effectiveBindings["toggle-dataset"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        const nextDataset = info?.dataset === "demo" ? "real" : "demo";
+        void setDataset(nextDataset);
+        return;
+      }
+      if (matchesKeyBinding(e, effectiveBindings["open-account-switcher"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        setAccountMenuOpen((v) => !v);
+        return;
+      }
+      if (matchesKeyBinding(e, effectiveBindings["paste-quick-entry"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        void readClipboardImageFile().then((pastedFile) => {
+          triggerPasteQuickEntry(pastedFile, route === "ledger", () => go("ledger"));
+        });
+        return;
+      }
+      if (matchesKeyBinding(e, effectiveBindings["quick-entry"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        sessionStorage.setItem("yunshu.openCreate", "1");
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+        if (route !== "overview" && route !== "ledger") {
+          go("ledger");
+        }
+        return;
+      }
+      if (matchesKeyBinding(e, effectiveBindings["import-csv"], shellPlatform)) {
+        e.preventDefault();
+        clearChord();
+        sessionStorage.setItem("yunshu.openImport", "1");
+        window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
+        if (route !== "ledger") {
+          go("ledger");
+        }
+        return;
+      }
+
+      // 3. 1–7 主视图直达（macOS ⌘1..7 / Windows Alt+1..7 / 支持自定义覆盖）
+      for (let i = 0; i < NAV.length && i < 7; i++) {
+        const navActionId = `nav-${i + 1}` as KeymapActionId;
+        if (matchesKeyBinding(e, effectiveBindings[navActionId], shellPlatform)) {
+          const item = NAV[i];
           if (item) {
             e.preventDefault();
             clearChord();
@@ -774,50 +1002,33 @@ export default function App() {
           }
           return;
         }
-        if (lower === "n" && !editable) {
-          e.preventDefault();
-          clearChord();
-          sessionStorage.setItem("yunshu.openCreate", "1");
-          window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
-          if (route !== "today" && route !== "ledger") {
-            go("ledger");
-          }
-          return;
-        }
-        if (lower === "i" && !editable) {
-          e.preventDefault();
-          clearChord();
-          sessionStorage.setItem("yunshu.openImport", "1");
-          window.dispatchEvent(new CustomEvent(EVENT_OPEN_IMPORT));
-          if (route !== "ledger") {
-            go("ledger");
-          }
-          return;
-        }
       }
 
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && e.key === "?" && !editable) {
+      // 4. 快捷键帮助（? 或中文全角 ？）
+      if (matchesKeyBinding(e, effectiveBindings["open-shortcuts"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         setShortcutHelpOpen((v) => !v);
         return;
       }
 
-      // 两键 Go-To 和弦与 Vim `/` 全局搜索（仅在非输入焦点且无打开模态框时生效）
-      if (!e.metaKey && !e.ctrlKey && !e.altKey && !editable) {
+      // 5. 两键 Go-To 和弦与 Vim `/`（支持中文输入法按「、」和物理键位兜底；精简模式关闭单键和弦）
+      if (!e.metaKey && !e.ctrlKey && !e.altKey) {
         const hasOpenDialog = Boolean(document.querySelector('[role="dialog"][data-state="open"]'));
         if (hasOpenDialog) {
           if (pendingChordRef.current) clearChord();
           return;
         }
-        if (keymapMode === "vim" && e.key === "/") {
+        const logicalKey = getLogicalShortcutKey(e);
+        if ((keymapConfig.preset === "vim" || keymapMode === "vim") && logicalKey === "/") {
           e.preventDefault();
           clearChord();
           setSearchOpen(true);
           return;
         }
+        if (keymapConfig.preset === "compact") return;
         if (pendingChordRef.current === "g") {
-          const nextRoute = resolveGoToChordRoute(e.key);
+          const nextRoute = resolveGoToChordRoute(logicalKey);
           if (nextRoute) {
             e.preventDefault();
             clearChord();
@@ -829,7 +1040,7 @@ export default function App() {
           }
           return;
         }
-        if (e.key.toLowerCase() === "g" && !e.shiftKey) {
+        if (logicalKey === "g" && !e.shiftKey) {
           pendingChordRef.current = "g";
           setPendingChord("g");
           chordTimerRef.current = window.setTimeout(() => {
@@ -851,7 +1062,7 @@ export default function App() {
       window.removeEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
       window.removeEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     };
-  }, [go, route, info?.dataset, setDataset, keymapMode]);
+  }, [go, route, info?.dataset, setDataset, keymapMode, keymapConfig.preset, effectiveBindings, shellPlatform, layoutPrefs.sidebarCollapsed, updateLayoutPrefs]);
 
   useEffect(() => {
     return () => {
@@ -861,11 +1072,52 @@ export default function App() {
     };
   }, []);
 
+  const recurringSubtab = hubSubtabs.recurring ?? "subs";
+  const topbarCta: { label: string; onClick: () => void } | null =
+    route === "settings" || (route === "recurring" && recurringSubtab === "loans")
+      ? null
+      : route === "accounts"
+        ? {
+            label: "添加账户",
+            onClick: () => window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_ASSET)),
+          }
+        : route === "investments"
+          ? {
+              label: "添加持仓",
+              onClick: () => window.dispatchEvent(new CustomEvent("yunshu:open-create-investment")),
+            }
+          : route === "recurring" && recurringSubtab === "goals"
+            ? {
+                label: "新建目标",
+                onClick: () => window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_GOAL)),
+              }
+            : route === "recurring"
+              ? {
+                  label: "新建订阅",
+                  onClick: () => window.dispatchEvent(new CustomEvent(EVENT_OPEN_CREATE_SUB)),
+                }
+              : route === "agents"
+                ? {
+                    label: "签发密钥",
+                    onClick: () => window.dispatchEvent(new CustomEvent("yunshu:open-create-agent-key")),
+                  }
+                : {
+                    label: "记一笔",
+                    onClick: () => {
+                      sessionStorage.setItem("yunshu.openCreate", "1");
+                      window.dispatchEvent(new CustomEvent(EVENT_OPEN_QUICK_ENTRY));
+                      if (route !== "overview" && route !== "ledger") {
+                        go("ledger");
+                      }
+                    },
+                  };
+
   return (
     <PrivacyProvider>
     <PageAnchorProvider>
-    <div className="yunshu-shell flex min-h-svh bg-background">
-      <ThemeStatusLive />
+    <TopbarSubnavProvider>
+    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={shellPlatform}>
+      <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
       <a
         href="#main"
@@ -877,94 +1129,170 @@ export default function App() {
       >
         跳到正文
       </a>
-      {/* 矮视口（横屏手机 844×390、很矮的窗口，高 ≤ 640px）里侧栏内容（约 577px）比视口高：只在这时变成可滚动容器，
-          能滚到底部导航与状态。常规桌面高度不加 overflow，免得滚动容器改变合成层、扰动 1440/1100 的像素。 */}
-      <aside className="yunshu-sidebar sticky top-0 hidden h-svh w-[calc(14rem+env(safe-area-inset-left))] shrink-0 flex-col border-r bg-sidebar px-3 py-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] md:flex [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain">
-        <div className="app-titlebar-drag mb-5 flex items-center gap-2 px-2">
-          <YunshuMark size="sm" />
-          <span className="font-semibold">云枢</span>
-        </div>
-        <nav className="flex flex-col gap-4" aria-label="主导航">
-          {groups.map((g) => (
-            <div key={g} className="flex flex-col gap-0.5">
-              <span className="px-2 pb-1 text-xs font-medium text-muted-foreground">{g}</span>
-              {NAV.filter((n) => n.group === g).map((n) => (
+      <aside
+        data-platform={shellPlatform}
+        data-collapsed={sidebarCollapsed ? "true" : undefined}
+        style={!isMac ? { paddingTop: "max(1rem, env(safe-area-inset-top))" } : undefined}
+        className={cn(
+          "yunshu-sidebar sticky top-0 hidden h-svh shrink-0 flex-col p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] transition-[width] duration-200 md:flex",
+          sidebarCollapsed
+            ? "w-[calc(4.75rem+env(safe-area-inset-left))]"
+            : "w-[calc(14.75rem+env(safe-area-inset-left))]",
+        )}
+      >
+        <div
+          data-testid="sidebar-floating-capsule"
+          className={cn(
+            "ys-sidebar-capsule flex h-full w-full flex-col py-3.5 [@media(max-height:640px)]:overflow-y-auto [@media(max-height:640px)]:overscroll-contain",
+            sidebarCollapsed ? "items-center px-2" : "px-3",
+          )}
+        >
+          <div
+            className={cn(
+              "mb-4 flex items-center gap-2",
+              isMac && "app-titlebar-drag",
+              sidebarCollapsed ? "flex-col justify-center gap-2" : "justify-between px-1.5",
+            )}
+          >
+            <div className="flex items-center gap-2.5">
+              <YunshuMark size="sm" />
+              {!sidebarCollapsed && (
+                <span className="text-[15px] font-semibold tracking-tight text-foreground">云枢</span>
+              )}
+            </div>
+            <div className="app-titlebar-no-drag flex items-center gap-1">
+              {!sidebarCollapsed && (
+                <span
+                  data-testid="sidebar-version-badge"
+                  className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
+                >
+                  2.3.0
+                </span>
+              )}
+              <button
+                type="button"
+                data-testid="sidebar-collapse-toggle"
+                onClick={() => updateLayoutPrefs({ sidebarCollapsed: !sidebarCollapsed })}
+                aria-label={sidebarCollapsed ? "展开左侧导航胶囊" : "折叠为图标导航胶囊"}
+                title={
+                  sidebarCollapsed
+                    ? `展开导航栏 (${formatKeyBinding(effectiveBindings["toggle-sidebar"], shellPlatform)})`
+                    : `折叠为紧凑胶囊 (${formatKeyBinding(effectiveBindings["toggle-sidebar"], shellPlatform)})`
+                }
+                className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+              >
+                {sidebarCollapsed ? (
+                  <PanelLeftOpen className="size-3.5" aria-hidden="true" />
+                ) : (
+                  <PanelLeftClose className="size-3.5" aria-hidden="true" />
+                )}
+              </button>
+            </div>
+          </div>
+
+          <nav
+            className={cn("relative flex flex-col gap-1", sidebarCollapsed && "w-full items-center")}
+            aria-label="主导航"
+          >
+            {route !== "settings" && (
+              <span
+                ref={sidebarIndicator}
+                hidden
+                className="ys-nav-indicator"
+                data-testid="sidebar-nav-indicator"
+                aria-hidden="true"
+              />
+            )}
+            {NAV.filter((n) => n.route !== "settings").map((n) => {
+              const Icon = n.icon;
+              const active = route === n.route;
+              return (
                 <button
                   key={n.route}
                   type="button"
-                  onClick={() => go(n.route)}
-                  aria-current={route === n.route ? "page" : undefined}
+                  onClick={() => onSidebarNavClick(n.route)}
+                  aria-current={active ? "page" : undefined}
+                  aria-label={sidebarCollapsed ? n.label : undefined}
+                  title={sidebarCollapsed ? n.label : active ? `${n.label}（点击回到顶部）` : undefined}
+                  data-testid={`nav-${n.route}`}
                   className={cn(
-                    "group/nav flex h-9 items-center gap-2.5 rounded-md px-2 text-sm text-muted-foreground transition-colors hover:bg-foreground/[0.04] hover:text-foreground",
-                    // Finder 式选中：一档更实的灰阶底 + 强调色图标；不用整块强调色填充，保持侧栏安静
-                    route === n.route && "bg-foreground/[0.07] font-medium text-foreground hover:bg-foreground/[0.07]",
+                    "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                    sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
+                    active
+                      ? "font-medium text-foreground"
+                      : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
                   )}
                 >
-                  <YunshuIcon
-                    icon={n.icon}
-                    size="sm"
-                    plate={route === n.route ? "tinted" : "plain"}
-                    tone={route === n.route ? "accent" : "neutral"}
-                    decorative
+                  <Icon
                     className={cn(
-                      "transition-colors",
-                      route !== n.route && "group-hover/nav:text-foreground",
+                      "size-[18px] shrink-0 transition-colors",
+                      active ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
                     )}
+                    strokeWidth={active ? 2 : 1.7}
+                    aria-hidden="true"
                   />
-                  {n.label}
-                  {n.route === "settings" && unreadConflicts > 0 && (
-                    <span
-                      data-testid="sidebar-settings-conflict-badge"
-                      className="num ml-auto inline-flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-warning px-1 text-[11px] leading-none font-semibold text-background"
-                    >
-                      {unreadConflicts}
-                      <span className="sr-only"> 条同步冲突未读</span>
-                    </span>
-                  )}
+                  {!sidebarCollapsed && <span className="truncate">{n.label}</span>}
                 </button>
-              ))}
-            </div>
-          ))}
-        </nav>
-        <div className="mt-auto flex flex-col gap-2 border-t border-sidebar-border px-2 pt-3 text-xs text-muted-foreground">
-          {unreadConflicts > 0 && (
+              );
+            })}
+          </nav>
+
+          <div
+            className={cn(
+              "mt-auto flex flex-col gap-1.5 border-t border-border-hairline pt-3",
+              sidebarCollapsed && "w-full items-center",
+            )}
+          >
             <button
               type="button"
-              data-testid="sidebar-conflict-cue"
-              onClick={conflicts.openReview}
-              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
+              onClick={() => onSidebarNavClick("settings")}
+              aria-current={route === "settings" ? "page" : undefined}
+              aria-label={sidebarCollapsed ? "设置" : undefined}
+              title={sidebarCollapsed ? "设置" : route === "settings" ? "设置（点击回到顶部）" : undefined}
+              data-testid="nav-settings"
+              className={cn(
+                "ys-nav-pill group/nav relative flex h-10 cursor-pointer items-center rounded-[12px] border border-transparent text-sm transition-all",
+                sidebarCollapsed ? "size-10 justify-center px-0" : "gap-2.5 px-2.5",
+                route === "settings"
+                  ? "font-medium text-foreground"
+                  : "text-muted-foreground hover:bg-foreground/[0.04] hover:text-foreground",
+              )}
             >
-              <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">{unreadConflicts} 条同步冲突待审阅</span>
+              <Settings2
+                className={cn(
+                  "size-[18px] shrink-0 transition-colors",
+                  route === "settings" ? "text-primary" : "text-muted-foreground group-hover/nav:text-foreground",
+                )}
+                strokeWidth={route === "settings" ? 2 : 1.7}
+                aria-hidden="true"
+              />
+              {!sidebarCollapsed && <span className="truncate">设置</span>}
             </button>
-          )}
-          {authSession.status === "offline_degraded" && (
-            <button
-              type="button"
-              data-testid="sidebar-offline-sync-cue"
-              onClick={() => go("settings")}
-              className="flex min-h-9 items-center gap-1.5 rounded-md border border-warning/40 bg-warning-bg px-2 py-1.5 text-left text-xs font-medium text-warning transition-colors hover:bg-warning-bg/80"
-            >
-              <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-              <span className="truncate">同步离线 · 本地只读</span>
-            </button>
-          )}
-          <WorkspaceAccountMenu
-            open={accountMenuOpen}
-            onOpenChange={setAccountMenuOpen}
-            onNavigateSettings={navigateSettingsSection}
-            onOpenAppearance={() => setAppearanceOpen(true)}
-            onOpenShortcuts={() => setShortcutHelpOpen(true)}
-            data-testid="sidebar-runtime-status"
-          />
+            {!sidebarCollapsed && (
+              <div className="px-0.5 pt-1">
+                <WorkspaceAccountMenu
+                  open={accountMenuOpen}
+                  onOpenChange={setAccountMenuOpen}
+                  onNavigateSettings={navigateSettingsSection}
+                  onOpenAppearance={() => setAppearanceOpen(true)}
+                  onOpenShortcuts={() => setShortcutHelpOpen(true)}
+                  data-testid="sidebar-runtime-status"
+                />
+              </div>
+            )}
+          </div>
         </div>
       </aside>
-      <div className="flex min-w-0 flex-1 flex-col">
-        {/* 安全区：顶栏底色铺到状态栏 / 刘海下面（viewport-fit=cover），内容整体下移 safe-area-inset-top；横屏让开左右刘海。
-            桌面 env() 恒为 0，max(原值, 0) = 原值，像素不变。 */}
+      <div
+        className="ys-main-dock-aware flex min-w-0 flex-1 flex-col"
+        style={activeDockReserve > 0 ? { paddingRight: `${activeDockReserve}px` } : undefined}
+      >
+        {/* UI-SPATIAL-V2 单层 56px 磨砂空间顶栏：macOS 启用 frameless 拖拽，Windows/Linux 原生标题栏零冗余留白 */}
         <header
+          data-platform={shellPlatform}
           className={cn(
-            "yunshu-topbar app-titlebar-drag sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-2 border-b bg-background/95 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] backdrop-blur md:z-20 md:gap-3 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            "yunshu-topbar ys-glass-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:z-20 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            isMac && "app-titlebar-drag",
             scrolled && "ys-topbar-scrolled",
           )}
         >
@@ -976,48 +1304,92 @@ export default function App() {
               opacity: scrollState.scrollProgress > 0.005 ? 1 : 0,
             }}
           />
-          {/* 窄屏与桌面共用同一个可见 h1：窄屏 16px（行内导航标题，360px 下四字标题也不截断）、桌面 20px，均在六档字号内；下接单行口径 */}
-          <div className="flex min-w-0 flex-1 flex-col">
-            <h1 className="truncate text-base leading-tight font-semibold md:text-xl">{TITLE[route]}</h1>
-            <span className="truncate text-xs text-muted-foreground">{SUBTITLE[route]}</span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <h1 className="truncate text-base leading-tight font-semibold tracking-tight md:text-xl">
+              {TITLE[route]}
+            </h1>
+            <span className="max-sm:hidden">
+              <DemoDataBanner />
+            </span>
+            <div className="app-titlebar-no-drag hidden min-w-0 lg:flex">
+              <TopbarSubnavSlot />
+            </div>
           </div>
-          <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:gap-2">
-            <DemoDataBanner />
-            <PrivacyToggleButton />
-            <SearchTriggerButton onClick={() => setSearchOpen(true)} />
-            <AppearanceMenu open={appearanceOpen} onOpenChange={setAppearanceOpen} />
+
+          {/* 居中全局命令与搜索触发器 */}
+          <div className="app-titlebar-no-drag hidden min-w-0 flex-1 justify-center md:flex">
+            <button
+              type="button"
+              data-testid="global-search-trigger"
+              onClick={() => setSearchOpen(true)}
+              className="ys-spatial-command-pill flex h-9 w-full min-w-0 max-w-sm cursor-pointer items-center justify-between gap-2 rounded-full px-3.5 text-xs text-muted-foreground"
+            >
+              <span className="flex min-w-0 items-center gap-2 truncate">
+                <Search className="size-3.5 shrink-0" strokeWidth={1.8} aria-hidden="true" />
+                <span className="truncate">搜索账目、账户、Agent 或命令…</span>
+              </span>
+              <kbd
+                data-testid="topbar-search-kbd"
+                className="ys-kbd hidden shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px] lg:inline-flex"
+              >
+                {searchShortcutLabel}
+              </kbd>
+            </button>
+          </div>
+
+          <div className="app-titlebar-no-drag ml-auto flex shrink-0 items-center gap-1.5 md:ml-0 md:gap-2">
+            {topbarCta && (
+              <Button
+                type="button"
+                size="sm"
+                data-testid="topbar-primary-cta"
+                aria-label={topbarCta.label}
+                onClick={topbarCta.onClick}
+              >
+                <Plus className="size-3.5" strokeWidth={2} aria-hidden="true" />
+                <span className="max-sm:hidden">{topbarCta.label}</span>
+              </Button>
+            )}
+            <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
+            <AppearanceMenu
+              open={appearanceOpen}
+              onOpenChange={setAppearanceOpen}
+              themeShortcutLabel={themeShortcutLabel}
+            />
           </div>
         </header>
-        <PageAnchorBar />
         <main
           id="main"
           tabIndex={-1}
-          className="mx-auto w-full max-w-[1400px] flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]"
+          data-canvas-mode={layoutPrefs.wideCanvasMode}
+          className={cn(
+            "mx-auto w-full flex-1 rounded-sm p-4 pr-[max(1rem,env(safe-area-inset-right))] pb-[calc(5.5rem+env(safe-area-inset-bottom))] pl-[max(1rem,env(safe-area-inset-left))] md:p-[var(--density-main-pad)] md:pr-[max(var(--density-main-pad),env(safe-area-inset-right))] md:pb-[max(var(--density-main-pad),env(safe-area-inset-bottom))]",
+            layoutPrefs.wideCanvasMode === "full" ? "max-w-none" : "max-w-[1880px]",
+          )}
         >
           {/* 先确认数据集，切换后丢弃旧页面的结果、筛选和抽屉。设置页单独保留分区。 */}
-          {!info && route !== "settings" && <Skeleton className="h-96 w-full" />}
+          {!info && route !== "settings" && <Skeleton className="h-96 w-full rounded-2xl" />}
           {info && route !== "settings" && (
-            <AppErrorBoundary key={`eb:${info.dataset}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("today")}>
-              <Suspense key={info.dataset} fallback={<Skeleton className="h-96 w-full" />}>
-                {route === "today" && <TodayPage />}
+            <AppErrorBoundary key={`eb:${scopeKey}:${route}`} scope={TITLE[route]} onNavigateHome={() => go("overview")}>
+              <Suspense key={scopeKey} fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+                {route === "overview" && <TodayPage />}
                 {route === "ledger" && (
                   <LedgerPage
                     initialAccountId={pendingLedgerAccountId}
                     onConsumeInitialAccount={consumePendingLedgerAccount}
                   />
                 )}
-                {route === "categories" && <CategoriesPage />}
-                {route === "goals" && <GoalsPage />}
-                {route === "ventures" && <VenturesPage />}
-                {route === "balance" && <AssetsPage />}
-                {route === "shock" && <ShockRunwayPage />}
-                {route === "subs" && <SubsPage />}
+                {route === "accounts" && <AssetsPage />}
+                {route === "investments" && <InvestmentsPage />}
+                {route === "recurring" && <RecurringHubPage />}
+                {route === "planning" && <PlanningHubPage />}
+                {route === "agents" && <AgentsHubPage />}
               </Suspense>
             </AppErrorBoundary>
           )}
           {route === "settings" && (
-            <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("today")}>
-              <Suspense fallback={<Skeleton className="h-96 w-full" />}>
+            <AppErrorBoundary key="eb:settings" scope="设置" onNavigateHome={() => go("overview")}>
+              <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
                 <SettingsPage onOpenLedgerForAccount={openLedgerForAccount} />
               </Suspense>
             </AppErrorBoundary>
@@ -1029,9 +1401,9 @@ export default function App() {
         primary={MOBILE_PRIMARY}
         route={route}
         moreOpen={moreOpen}
-        moreBadge={unreadConflicts}
         onNavigate={goMobile}
         onOpenMore={() => setMoreOpen(true)}
+        onOpenSearch={() => setSearchOpen(true)}
       />
       <MobileMoreDrawer
         open={moreOpen}
@@ -1039,29 +1411,7 @@ export default function App() {
         items={NAV}
         route={route}
         onNavigate={goMobile}
-        badges={{ settings: unreadConflicts }}
       >
-        {unreadConflicts > 0 && (
-          <button
-            type="button"
-            data-testid="mobile-more-conflict-cue"
-            onClick={openConflictsFromMore}
-            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
-          >
-            <GitMerge className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">{unreadConflicts} 条同步冲突待审阅 · 查看谁覆盖了哪个字段</span>
-          </button>
-        )}
-        {authSession.status === "offline_degraded" && (
-          <button
-            type="button"
-            onClick={() => goMobile("settings")}
-            className="mt-4 flex min-h-11 w-full items-center gap-1.5 rounded-lg border border-warning/40 bg-warning-bg px-3 text-left text-xs font-medium text-warning"
-          >
-            <WifiOff className="size-3.5 shrink-0" strokeWidth={1.75} aria-hidden="true" />
-            <span className="truncate">同步离线 · 本地只读 · 去设置处理</span>
-          </button>
-        )}
         <MobilePrivacyDrawerButton />
         <div className="mt-5 border-t border-border pt-3 text-xs text-muted-foreground">
           <WorkspaceAccountMenu
@@ -1082,47 +1432,29 @@ export default function App() {
           />
         </div>
       </MobileMoreDrawer>
-      <GlobalSearchPalette
-        key={info?.dataset}
-        open={searchOpen}
-        onOpenChange={setSearchOpen}
-        onNavigate={(path) => {
-          location.hash = path;
-        }}
-      />
-      <ShortcutHelpDialog
-        open={shortcutHelpOpen}
-        onOpenChange={setShortcutHelpOpen}
-        currentRoute={route}
-        pendingChord={pendingChord}
-      />
+      <Suspense fallback={null}>
+        {searchMounted && scopeKey && <GlobalSearchPalette key={scopeKey} open={searchOpen}
+          onOpenChange={setSearchOpen} onNavigate={path => { location.hash = path; }} />}
+        {shortcutHelpOpen && <ShortcutHelpDialog open onOpenChange={setShortcutHelpOpen}
+          currentRoute={route} pendingChord={pendingChord} />}
+      </Suspense>
       {pendingChord && (
         <div
           role="status"
           aria-live="polite"
           data-testid="chord-indicator"
-          className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-20"
+          className="pointer-events-none fixed right-4 bottom-4 z-50 inline-flex items-center gap-1.5 rounded-lg border border-border bg-popover px-3 py-1.5 text-xs font-medium text-popover-foreground shadow-md max-md:bottom-[calc(var(--mobile-tabbar-h)+0.75rem)]"
         >
           <kbd className="ys-kbd num inline-flex h-5 min-w-5 items-center justify-center rounded px-1 font-mono text-[11px]">
             {pendingChord}
           </kbd>
-          <span className="text-muted-foreground">→ 等待目标键 (t/l/c/s/g/b/v/r/,)</span>
+          <span className="text-muted-foreground">→ 等待目标键 (o/l/a/i/s/p/k/,)</span>
         </div>
       )}
-      <FloatingQuickDock
-        route={route}
-        scrollY={scrollState.scrollY}
-        scrollProgress={scrollState.scrollProgress}
-        onNavigate={go}
-        onOpenSearch={() => setSearchOpen(true)}
-      />
+      <DesktopScrollTopButton />
       <GlobalDropImportOverlay />
-      {reviewMounted && (
-        <Suspense fallback={null}>
-          <ConflictReviewSheet />
-        </Suspense>
-      )}
     </div>
+    </TopbarSubnavProvider>
     </PageAnchorProvider>
     </PrivacyProvider>
   );

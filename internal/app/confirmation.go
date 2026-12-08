@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -19,11 +20,16 @@ import (
 
 const (
 	// Canonical C-level confirmation actions matching spec/agent-api.md §3.
-	ActionConfirmLedger             = "yunshu.ledger.confirm"
-	ActionReverseLedger             = "yunshu.ledger.reverse"
-	ActionConfirmSubscriptionChange = "yunshu.subscriptions.confirm_change"
-	ActionConfirmAnomalyTriage      = "yunshu.anomalies.confirm_triage"
-	ActionConfirmationTokenIssued   = "confirmation.token_issued"
+	ActionConfirmLedger              = "yunshu.ledger.confirm"
+	ActionReverseLedger              = "yunshu.ledger.reverse"
+	ActionConfirmSubscriptionChange  = "yunshu.subscriptions.confirm_change"
+	ActionConfirmAnomalyTriage       = "yunshu.anomalies.confirm_triage"
+	ActionConfirmFXSnapshot          = "yunshu.fx.confirm_snapshot"
+	ActionConfirmAmortizationApply   = "yunshu.amortization.confirm_apply"
+	ActionConfirmInvestmentReconcile = "yunshu.investments.confirm_reconcile"
+	ActionConfirmationTokenIssued    = "confirmation.token_issued"
+	ActionConfirmationRejected       = "confirmation.rejected"
+	CodeConflict                     = "YUNSHU_CONFLICT"
 
 	// Default TTL for one-time human confirmation tokens.
 	DefaultConfirmationTokenTTL = 10 * time.Minute
@@ -56,6 +62,19 @@ type ConfirmationToken struct {
 	IssuedAt         string `json:"issued_at"`
 	ExpiresAt        string `json:"expires_at"`
 	ConfirmEntryURI  string `json:"confirm_entry_uri"`
+}
+
+// PendingConfirmationItem contains a public review handle. Drafts awaiting token
+// issuance have a digest-bound handle and no expiry.
+type PendingConfirmationItem struct {
+	TokenID      string `json:"token_id"`
+	Action       string `json:"action"`
+	TargetID     string `json:"target_id"`
+	Summary      string `json:"summary"`
+	DigestSHA256 string `json:"digest_sha256"`
+	State        string `json:"state"`
+	CreatedAt    string `json:"created_at"`
+	ExpiresAt    string `json:"expires_at"`
 }
 
 // ConfirmationEntryInfo describes where the human owner must go to review and
@@ -95,6 +114,15 @@ func BuildConfirmationEntryInfo(action, targetID string, expectedRevision int) C
 	case ActionConfirmAnomalyTriage:
 		uiURI = "ui://anomalies/triage/" + placeholder
 		cliCmd = fmt.Sprintf("yunshu anomaly confirm %s --confirm <token>", placeholder)
+	case ActionConfirmFXSnapshot:
+		uiURI = "ui://fx/drafts/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu fx confirm %s --confirm <token>", placeholder)
+	case ActionConfirmAmortizationApply:
+		uiURI = "ui://amortization/draft/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu amortization confirm %s --confirm <token>", placeholder)
+	case ActionConfirmInvestmentReconcile:
+		uiURI = "ui://investments/reconcile/" + placeholder
+		cliCmd = fmt.Sprintf("yunshu investment confirm %s --confirm <token>", placeholder)
 	default:
 		uiURI = "ui://review/confirm/" + placeholder
 		cliCmd = fmt.Sprintf("yunshu review confirm %s --confirm <token>", placeholder)
@@ -124,7 +152,13 @@ func hashSecretToken(raw string) string {
 
 func validConfirmAction(action string) bool {
 	switch action {
-	case ActionConfirmLedger, ActionReverseLedger, ActionConfirmSubscriptionChange, ActionConfirmAnomalyTriage:
+	case ActionConfirmLedger,
+		ActionReverseLedger,
+		ActionConfirmSubscriptionChange,
+		ActionConfirmAnomalyTriage,
+		ActionConfirmFXSnapshot,
+		ActionConfirmAmortizationApply,
+		ActionConfirmInvestmentReconcile:
 		return true
 	default:
 		return false
@@ -246,6 +280,69 @@ func computeConfirmTargetSummaryTx(ctx context.Context, tx *sql.Tx, action, targ
 		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, Anomaly: anom})
 		return anom.Revision, sum, nil
 
+	case ActionConfirmFXSnapshot:
+		if err := EnsureV06WorkflowDraftsTx(ctx, tx); err != nil {
+			return 0, "", err
+		}
+		draft, err := loadV06WorkflowDraftTx(ctx, tx, targetID, v06DraftKindFX)
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("汇率快照草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("fx_draft_id", targetID)
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string `json:"draft_id"`
+			TargetID    string `json:"target_id"`
+			PayloadJSON string `json:"payload_json"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON})
+		return draft.BaseRevision, sum, nil
+
+	case ActionConfirmAmortizationApply:
+		draft, err := loadWorkflowDraftTx(ctx, tx, targetID, "amortization_apply")
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("draft_id", targetID)
+		}
+		src, err := loadEntrySnapshot(ctx, tx, draft.TargetID)
+		if err != nil {
+			return 0, "", err
+		}
+		if src.Revision != draft.BaseRevision {
+			return src.Revision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("摊销源账 %s 在预览后已变更（草稿基于 revision=%d，当前 revision=%d），请重新预览", draft.TargetID, draft.BaseRevision, src.Revision)).WithDetail("source_entry_id", draft.TargetID)
+		}
+		if src.Status != "confirmed" {
+			return src.Revision, "", NewError(CodeInvalidArgument, false, fmt.Sprintf("摊销源账必须为已确认状态（当前状态: %s）", src.Status)).WithDetail("source_entry_id", src.EntryID)
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string        `json:"draft_id"`
+			TargetID    string        `json:"target_id"`
+			PayloadJSON string        `json:"payload_json"`
+			SourceEntry EntrySnapshot `json:"source_entry"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, SourceEntry: src})
+		return src.Revision, sum, nil
+
+	case ActionConfirmInvestmentReconcile:
+		draft, err := loadWorkflowDraftTx(ctx, tx, targetID, "investment_reconcile")
+		if err != nil {
+			return 0, "", err
+		}
+		if draft.State != "pending" {
+			return draft.BaseRevision, "", NewError(CodeRevisionConflict, false, fmt.Sprintf("投资对账草稿 %s 当前状态为 %s，无法确认", targetID, draft.State)).WithDetail("draft_id", targetID)
+		}
+		if _, _, err := verifyInvestmentHoldingsBaselineTx(ctx, tx, draft); err != nil {
+			return 0, "", err
+		}
+		sum := HashSnapshot(struct {
+			DraftID     string `json:"draft_id"`
+			TargetID    string `json:"target_id"`
+			PayloadJSON string `json:"payload_json"`
+			PreviewJSON string `json:"preview_json"`
+		}{DraftID: draft.DraftID, TargetID: draft.TargetID, PayloadJSON: draft.PayloadJSON, PreviewJSON: draft.PreviewJSON})
+		return draft.BaseRevision, sum, nil
+
 	default:
 		return 0, "", NewError(CodeInvalidArgument, false, fmt.Sprintf("不支持的确认动作: %q", action)).WithDetail("field", "action")
 	}
@@ -340,19 +437,7 @@ func (a *App) IssueConfirmationToken(ctx context.Context, req ConfirmationTokenR
 		// Record token issuance in the same transaction without persisting the
 		// bearer secret. The token hash remains in app_confirmation_tokens and
 		// the audit event only links the durable token ID and target summary.
-		afterHash := HashSnapshot(struct {
-			TokenID          string `json:"token_id"`
-			Action           string `json:"action"`
-			TargetID         string `json:"target_id"`
-			ExpectedRevision int    `json:"expected_revision"`
-			SummaryHash      string `json:"summary_hash"`
-		}{
-			TokenID:          tokenID,
-			Action:           action,
-			TargetID:         targetID,
-			ExpectedRevision: req.ExpectedRevision,
-			SummaryHash:      summaryHash,
-		})
+		afterHash := confirmationIssuanceHash(tokenID, action, targetID, req.ExpectedRevision, summaryHash)
 		if _, err := a.auditWriter.Append(ctx, tx, AuditRecord{
 			ActorID:          actorID,
 			ActorType:        actorType,
@@ -518,4 +603,266 @@ func loadAnomalyTx(ctx context.Context, tx *sql.Tx, caseID string) (model.EventC
 		c.ResourceRefs = []string{}
 	}
 	return c, nil
+}
+
+func confirmationIssuanceHash(tokenID, action, targetID string, revision int, summaryHash string) string {
+	return HashSnapshot(struct {
+		TokenID          string `json:"token_id"`
+		Action           string `json:"action"`
+		TargetID         string `json:"target_id"`
+		ExpectedRevision int    `json:"expected_revision"`
+		SummaryHash      string `json:"summary_hash"`
+	}{
+		TokenID:          tokenID,
+		Action:           action,
+		TargetID:         targetID,
+		ExpectedRevision: revision,
+		SummaryHash:      summaryHash,
+	})
+}
+
+func inboxDigest(action, targetID, payload string) string {
+	return strings.TrimPrefix(HashSnapshot([3]string{action, targetID, payload}), "sha256:")
+}
+
+func confirmationConflict(message string) *AppError {
+	err := NewError(CodeConflict, false, message)
+	err.Category = "conflict"
+	return err
+}
+
+// ListPendingConfirmations reads issued capabilities and workflow drafts in one snapshot.
+func (a *App) ListPendingConfirmations(ctx context.Context) ([]PendingConfirmationItem, error) {
+	if err := a.requireStore(); err != nil {
+		return nil, err
+	}
+	items := []PendingConfirmationItem{}
+	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+		nowMS := a.now().UnixMilli()
+		rows, err := tx.QueryContext(ctx, `SELECT t.token_id, t.action, t.target_id, t.expected_revision, t.summary_hash,
+			t.issued_at, t.expires_at, t.expires_at_ms, e.after_hash
+			FROM app_confirmation_tokens t LEFT JOIN audit_events e ON e.action=? AND e.idempotency_key=t.token_id
+			WHERE t.consumed_at IS NULL`, ActionConfirmationTokenIssued)
+		if err != nil {
+			return err
+		}
+		defer rows.Close()
+		issued := make(map[[2]string]bool)
+		for rows.Next() {
+			var item PendingConfirmationItem
+			var revision int
+			var summaryHash string
+			var expiresMS int64
+			var issuance sql.NullString
+			if err := rows.Scan(&item.TokenID, &item.Action, &item.TargetID, &revision, &summaryHash, &item.CreatedAt, &item.ExpiresAt, &expiresMS, &issuance); err != nil {
+				return err
+			}
+			item.State = "pending"
+			if nowMS >= expiresMS {
+				item.State = "expired"
+			}
+			item.DigestSHA256 = inboxDigest(item.Action, item.TargetID, summaryHash)
+			// Some legacy CLI issuers have no immutable issuance audit to verify on rejection.
+			if !issuance.Valid {
+				item.TokenID = "token:" + item.DigestSHA256 + ":" + item.TokenID
+			} else if issuance.String != confirmationIssuanceHash(item.TokenID, item.Action, item.TargetID, revision, summaryHash) {
+				return confirmationConflict("确认令牌摘要不匹配")
+			}
+			item.Summary = fmt.Sprintf("%s · %s · v%d", item.Action, item.TargetID, revision)
+			// Only display live merchant/amount data if it is still the exact issued snapshot.
+			if item.Action == ActionConfirmLedger || item.Action == ActionReverseLedger {
+				snap, err := loadEntrySnapshot(ctx, tx, item.TargetID)
+				if err != nil && ErrorCode(err) != CodeNotFound {
+					return err
+				}
+				if err == nil && HashSnapshot(snap) == summaryHash {
+					item.Summary = fmt.Sprintf("%s · %s · %d %s（最小货币单位）", snap.BusinessDate, derefStr(snap.MerchantName), snap.AmountMinor, snap.Currency)
+				}
+			}
+			items = append(items, item)
+			issued[[2]string{item.Action, item.TargetID}] = true
+		}
+		if err := rows.Err(); err != nil {
+			return err
+		}
+		for _, table := range []string{"app_workflow_drafts", "v06_workflow_drafts"} {
+			drafts, err := readInboxDrafts(ctx, tx, table, "")
+			if err != nil {
+				return err
+			}
+			for _, draft := range drafts {
+				if !issued[[2]string{draft.Action, draft.TargetID}] {
+					items = append(items, draft)
+				}
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, MapError(err)
+	}
+	// Writers use RFC3339Nano and may store different offsets and fractional precision.
+	slices.SortFunc(items, func(i, j PendingConfirmationItem) int {
+		ti, _ := time.Parse(time.RFC3339Nano, i.CreatedAt)
+		tj, _ := time.Parse(time.RFC3339Nano, j.CreatedAt)
+		if n := tj.Compare(ti); n != 0 {
+			return n
+		}
+		return strings.Compare(j.TokenID, i.TokenID)
+	})
+	return items, nil
+}
+
+var inboxDraftActions = map[string]string{
+	"subscription_change":  ActionConfirmSubscriptionChange,
+	"anomaly_triage":       ActionConfirmAnomalyTriage,
+	"amortization_apply":   ActionConfirmAmortizationApply,
+	"investment_reconcile": ActionConfirmInvestmentReconcile,
+	v06DraftKindFX:         ActionConfirmFXSnapshot,
+}
+
+// readInboxDrafts accepts only the two known schemas. The v0.6 table is created on first use.
+func readInboxDrafts(ctx context.Context, tx *sql.Tx, table, id string) ([]PendingConfirmationItem, error) {
+	var preview string
+	switch table {
+	case "app_workflow_drafts":
+		preview = "preview_json"
+	case "v06_workflow_drafts":
+		var exists bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE name=? AND type='table')`, table).Scan(&exists); err != nil || !exists {
+			return nil, err
+		}
+		preview = "result_json"
+	default:
+		return nil, NewError(CodeNotFound, false, "未找到确认草稿")
+	}
+	query := `SELECT draft_id,kind,target_id,base_revision,payload_json,` + preview + `,state,created_at FROM ` + table
+	var args []any
+	if id == "" {
+		query += ` WHERE state='pending'`
+	} else {
+		query += ` WHERE draft_id=?`
+		args = append(args, id)
+	}
+	rows, err := tx.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []PendingConfirmationItem
+	for rows.Next() {
+		var item PendingConfirmationItem
+		var kind, target, payload, previewJSON string
+		var revision int
+		if err := rows.Scan(&item.TargetID, &kind, &target, &revision, &payload, &previewJSON, &item.State, &item.CreatedAt); err != nil {
+			return nil, err
+		}
+		item.Action = inboxDraftActions[kind]
+		if item.Action == "" {
+			continue
+		}
+		item.Summary = target + " · " + payload
+		snapshot := HashSnapshot([]any{target, revision, payload, previewJSON})
+		item.DigestSHA256 = inboxDigest(item.Action, item.TargetID, snapshot)
+		item.TokenID = "draft:" + table + ":" + item.DigestSHA256 + ":" + item.TargetID
+		items = append(items, item)
+	}
+	return items, rows.Err()
+}
+
+// RejectPendingConfirmation burns an issued token or rejects a reviewed draft. Both
+// the state change and its hash-chained audit event commit in the same transaction.
+func (a *App) RejectPendingConfirmation(ctx context.Context, tokenID string, reason string) error {
+	tokenID = strings.TrimSpace(tokenID)
+	if tokenID == "" {
+		return NewError(CodeInvalidArgument, false, "token_id 必填").WithDetail("field", "token_id")
+	}
+	if err := a.requireStore(); err != nil {
+		return err
+	}
+	err := a.store.WithTx(ctx, func(tx *sql.Tx) error {
+		rec := AuditRecord{
+			ActorID:        a.config.DefaultActorID,
+			ActorType:      a.config.DefaultActorType,
+			Entrypoint:     a.config.DefaultEntrypoint,
+			Action:         ActionConfirmationRejected,
+			PermissionUsed: "C",
+			EvidenceRefs:   []string{"reason:" + reason},
+			IdempotencyKey: tokenID,
+			OccurredAt:     a.now().In(model.Shanghai).Format(time.RFC3339Nano),
+		}
+		if strings.HasPrefix(tokenID, "draft:") {
+			return a.rejectInboxDraftTx(ctx, tx, tokenID, rec)
+		}
+		var reviewedDigest string
+		if handle, ok := strings.CutPrefix(tokenID, "token:"); ok {
+			var valid bool
+			reviewedDigest, tokenID, valid = strings.Cut(handle, ":")
+			if !valid || len(reviewedDigest) != 2*sha256.Size {
+				return NewError(CodeNotFound, false, "未找到确认令牌")
+			}
+		}
+		var action, target, summary string
+		var consumed, issuance sql.NullString
+		err := tx.QueryRowContext(ctx, `SELECT t.action,t.target_id,t.expected_revision,t.summary_hash,t.consumed_at,e.after_hash
+			FROM app_confirmation_tokens t LEFT JOIN audit_events e ON e.action=? AND e.idempotency_key=t.token_id
+			WHERE t.token_id=?`, ActionConfirmationTokenIssued, tokenID).Scan(&action, &target, &rec.ExpectedRevision, &summary, &consumed, &issuance)
+		if err != nil {
+			return err
+		}
+		if consumed.Valid {
+			return confirmationConflict("确认令牌已处理")
+		}
+		digest := inboxDigest(action, target, summary)
+		if issuance.Valid {
+			if reviewedDigest != "" || issuance.String != confirmationIssuanceHash(tokenID, action, target, rec.ExpectedRevision, summary) {
+				return confirmationConflict("确认令牌摘要不匹配")
+			}
+		} else if reviewedDigest != digest {
+			return confirmationConflict("确认令牌摘要不匹配")
+		}
+		rec.ResourceRefs = []string{tokenID, target}
+		rec.BeforeHash = "sha256:" + digest
+		audit, err := a.auditWriter.Append(ctx, tx, rec)
+		if err != nil {
+			return err
+		}
+		return consumeConfirmationTokenTx(ctx, tx, tokenID, audit.AuditID, rec.OccurredAt)
+	})
+	if err != nil {
+		return MapError(err)
+	}
+	return nil
+}
+
+func (a *App) rejectInboxDraftTx(ctx context.Context, tx *sql.Tx, tokenID string, rec AuditRecord) error {
+	parts := strings.SplitN(tokenID, ":", 4)
+	if len(parts) != 4 || parts[3] == "" {
+		return NewError(CodeNotFound, false, "未找到确认草稿")
+	}
+	table, id := parts[1], parts[3]
+	drafts, err := readInboxDrafts(ctx, tx, table, id)
+	if err != nil {
+		return err
+	}
+	if len(drafts) == 0 {
+		return NewError(CodeNotFound, false, "未找到确认草稿")
+	}
+	d := drafts[0]
+	if d.State != "pending" || d.TokenID != tokenID {
+		return confirmationConflict("草稿已变更或已处理，请刷新收件箱")
+	}
+	rec.ResourceRefs = []string{id}
+	rec.BeforeHash = "sha256:" + d.DigestSHA256
+	audit, err := a.auditWriter.Append(ctx, tx, rec)
+	if err != nil {
+		return err
+	}
+	// The allowlist in readInboxDrafts validated the table name before this update.
+	if _, err := tx.ExecContext(ctx, `UPDATE `+table+` SET state='rejected',updated_at=? WHERE draft_id=? AND state='pending'`, rec.OccurredAt, id); err != nil {
+		return err
+	}
+	_, err = tx.ExecContext(ctx, `UPDATE app_confirmation_tokens SET consumed_at=?, consumed_audit_id=?
+   WHERE target_id=? AND action=? AND consumed_at IS NULL`, rec.OccurredAt, audit.AuditID, id, d.Action)
+	return err
 }

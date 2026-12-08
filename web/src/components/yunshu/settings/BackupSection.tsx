@@ -442,7 +442,7 @@ export function BackupSection({ dataset, backups, onRestored }: BackupSectionPro
                     <span aria-hidden="true">·</span>
                     <span className="font-mono">SHA-256 {shortSha256(b.sha256)}</span>
                   </p>
-                  <RowCountChips summary={summarizeRowCounts(b.row_counts)} />
+                  <RowCountChips summary={summarizeRowCounts(b.row_counts, b.domain_counts)} />
                 </div>
                 <div className="flex shrink-0 items-center gap-1.5">
                   <Button
@@ -913,7 +913,7 @@ function VerifyResultPanel({
   record?: StoreBackupRecord;
 }) {
   const rows = verifyCheckRows(result, record);
-  const summary = summarizeRowCounts(result.row_counts);
+  const summary = summarizeRowCounts(result.row_counts, result.domain_counts ?? record?.domain_counts);
   return (
     <div
       data-testid="backup-integrity-result"
@@ -1030,7 +1030,7 @@ function RestoreReview({
   onAckChange: (next: boolean) => void;
   error: string | null;
 }) {
-  const summary = summarizeRowCounts(target.row_counts);
+  const summary = summarizeRowCounts(target.row_counts, target.domain_counts);
   const age = backupAgeLabel(target.created_at, now);
   return (
     <div className="flex flex-col gap-3 text-xs">

@@ -117,9 +117,16 @@
 5. Today native 使用支出口径与 64%/36% 布局，移除预算和收入伪指标。
 6. 导入和 Agent 写路径补齐审计、TTL、确认票据和统一错误码。
 
+---
 
+## v1.3 同步冲突裁决与覆盖补充（`P2-1` / `P2-2`）
 
+### S01 混合版本与外键顺序到达（Deferred Hydration）
+- 裁决：拉取远端变更时，未知 `entity_type` 或父外键尚未到达的实体（如 `planning_subtask` 早于 `planning_task`、`budget`/`classification_rule` 早于 `category`、`account_balance_snapshot` 早于 `account`）不得阻断游标推进，必须在 `sync_entity_state` 保留 `base_snapshot_json` 且 `hydrated_at = NULL`。
+- 判定：`syncclient.New` 与 `Pull` 结束后执行 `RehydrateDeferredEntities`，按 `category -> account -> planning_task -> planning_subtask -> others` 拓扑序补写业务表并填回 `hydrated_at`。
 
+### S02 自然键幂等收敛（`entity_appearance` / `entity_memo`）
+- 裁决：双端并发为同一 `(entity_type, entity_id)` 新建外观或备注时，主键 `appearance_id`/`memo_id` 可能不同；远端回放必须按自然键 `ON CONFLICT(entity_type, entity_id) DO UPDATE` 收敛，禁止因随机主键差异触发 `UNIQUE` 冲突。
 
-
-
+### S03 逐字段覆盖裁决（`OverrideConflictFields`）
+- 裁决：用户在 `recorded`/`accepted` 冲突上调用 `OverrideConflictFields` 选择各字段保留 `local` 或 `remote` 后，合并快照通过 `applyEntitySnapshotTx` 写入本地业务表（不标记 `sync_applied_changelog_seqs` 屏蔽），同时追加 `op = 'update'` 出站 `changelog` 与 `sync.conflict.override` 审计事件，并将冲突状态置为 `overridden`，以便下次 `Push` 自动收敛远端；任何情况下禁止物理删除 `ledger_entries`。

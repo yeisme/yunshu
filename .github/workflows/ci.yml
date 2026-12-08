@@ -16,10 +16,12 @@ jobs:
   go:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
     strategy:
       fail-fast: false
       matrix:
-        module: [web, internal, app, cmd/yunshu, cmd/yunshu-mcp, server]
+        module: [web, internal, cmd/yunshu, cmd/yunshu-mcp]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -33,17 +35,13 @@ jobs:
             web/go.sum
             internal/go.mod
             internal/go.sum
-            app/go.mod
-            app/go.sum
             cmd/yunshu/go.mod
             cmd/yunshu/go.sum
             cmd/yunshu-mcp/go.mod
             cmd/yunshu-mcp/go.sum
-            server/go.mod
-            server/go.sum
-      - name: Build, vet, and test with race detector
+      - name: Build, vet, and test (CGO_ENABLED=0)
         working-directory: ${{ matrix.module }}
-        run: go build ./... && go vet ./... && go test -race ./...
+        run: go build ./... && go vet ./... && go test ./...
 
   fe:
     runs-on: ubuntu-latest
@@ -81,10 +79,17 @@ jobs:
     needs: fe
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: web/go.mod
+          cache: true
+          cache-dependency-path: *go-dependencies
       - *setup-node
       - uses: actions/download-artifact@v8
         with:
@@ -103,27 +108,30 @@ jobs:
           test -x "$chrome_bin"
           "$chrome_bin" --version
           printf 'CHROME_BIN=%s\n' "$chrome_bin" >> "$GITHUB_ENV"
-      - name: Run five CDP audits with Chrome
+      - name: Run four CDP audits with Chrome
         shell: bash
         run: |
           if ! ./tools/gate/run.sh --only audits; then
             echo "Retrying the CDP audits once"
             ./tools/gate/run.sh --only audits
           fi
-      - name: Run dark-mode CDP audits with Chrome
+      - name: Run four dark-mode CDP audits with Chrome
         shell: bash
         working-directory: web
         run: |
-          if ! (node tools/a11y-audit.mjs --dark && node tools/layout-audit.mjs --dark && node tools/m4-interaction-audit.mjs --dark); then
+          if ! (node tools/a11y-audit.mjs --dark && node tools/layout-audit.mjs --dark && node tools/mobile-audit.mjs --dark && node tools/m4-interaction-audit.mjs --dark); then
             echo "Retrying dark-mode CDP audits once"
             node tools/a11y-audit.mjs --dark
             node tools/layout-audit.mjs --dark
+            node tools/mobile-audit.mjs --dark
             node tools/m4-interaction-audit.mjs --dark
           fi
 
   contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    env:
+      CGO_ENABLED: '0'
     steps:
       - uses: actions/checkout@v7
         with:
@@ -141,10 +149,12 @@ jobs:
   windows-go:
     runs-on: windows-latest
     timeout-minutes: 15
+    env:
+      CGO_ENABLED: '0'
     strategy:
       fail-fast: false
       matrix:
-        module: [internal, web, app, cmd/yunshu, cmd/yunshu-mcp, server]
+        module: [internal, web, cmd/yunshu, cmd/yunshu-mcp]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -154,7 +164,7 @@ jobs:
           go-version-file: ${{ matrix.module }}/go.mod
           cache: true
           cache-dependency-path: *go-dependencies
-      - name: Build, vet, and test on Windows
+      - name: Build, vet, and test on Windows (CGO_ENABLED=0)
         working-directory: ${{ matrix.module }}
         shell: pwsh
         run: go build ./... && go vet ./... && go test ./...

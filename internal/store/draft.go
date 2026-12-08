@@ -133,6 +133,8 @@ func (s *Store) ProposeDraft(toolName string, payload json.RawMessage, actor Dra
 	}
 	actor.Permission = "D" // permission actually used, not the caller's maximum grant
 	key := ledgerDraftContentKey(actor, toolName, input)
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return Draft{}, err
@@ -168,6 +170,7 @@ func (s *Store) ProposeDraft(toolName string, payload json.RawMessage, actor Dra
 	if err := tx.Commit(); err != nil {
 		return Draft{}, err
 	}
+	s.bumpWriteEpochLocked()
 	return r.Draft, nil
 }
 
@@ -210,6 +213,8 @@ func (s *Store) IssueDraftTicket(draftID string, displayedRevision ...int) (Draf
 	if len(displayedRevision) > 1 || (len(displayedRevision) == 1 && displayedRevision[0] < 1) {
 		return DraftTicket{}, ErrDraftInvalid
 	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return DraftTicket{}, err
@@ -220,7 +225,7 @@ func (s *Store) IssueDraftTicket(draftID string, displayedRevision ...int) (Draf
 		return DraftTicket{}, err
 	}
 	now := s.now()
-	if err = checkDraftDeadline(tx, r, now); err != nil {
+	if err = s.checkDraftDeadline(tx, r, now); err != nil {
 		return DraftTicket{}, err
 	}
 	if r.State != DraftProposed {
@@ -245,6 +250,7 @@ func (s *Store) IssueDraftTicket(draftID string, displayedRevision ...int) (Draf
 	if err = tx.Commit(); err != nil {
 		return DraftTicket{}, err
 	}
+	s.bumpWriteEpochLocked()
 	return ticket, nil
 }
 
@@ -269,6 +275,8 @@ func draftUpdated(res sql.Result, err error) error {
 // CommitDraft requires a local confirmation capability. Consumed tickets can
 // retrieve their original receipt, but only with the same proof and revision.
 func (s *Store) CommitDraft(draftID string, ticket DraftTicket, expectedRevision int) (DraftReceipt, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return DraftReceipt{}, err
@@ -307,7 +315,7 @@ func (s *Store) CommitDraft(draftID string, ticket DraftTicket, expectedRevision
 		return DraftReceipt{}, ErrRevisionConflict
 	}
 	now := s.now()
-	if err = checkDraftDeadline(tx, r, now); err != nil {
+	if err = s.checkDraftDeadline(tx, r, now); err != nil {
 		return DraftReceipt{}, err
 	}
 	input, err := checkDraftTarget(tx, r, now)
@@ -329,6 +337,7 @@ func (s *Store) CommitDraft(draftID string, ticket DraftTicket, expectedRevision
 	if err = tx.Commit(); err != nil {
 		return DraftReceipt{}, err
 	}
+	s.bumpWriteEpochLocked()
 	return receipt, nil
 }
 
@@ -340,6 +349,8 @@ func validDraftTicket(r draftRecord, t DraftTicket) bool {
 
 // RejectDraft is a trusted local cancellation requiring the displayed revision.
 func (s *Store) RejectDraft(id string, revision int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
 	tx, err := s.db.Begin()
 	if err != nil {
 		return err
@@ -352,7 +363,7 @@ func (s *Store) RejectDraft(id string, revision int) error {
 	if r.State != DraftProposed && r.State != DraftAwaiting {
 		return ErrDraftState
 	}
-	if err = checkDraftDeadline(tx, r, s.now()); err != nil {
+	if err = s.checkDraftDeadline(tx, r, s.now()); err != nil {
 		return err
 	}
 	if revision != r.Revision {
@@ -362,10 +373,14 @@ func (s *Store) RejectDraft(id string, revision int) error {
 	if err = draftUpdated(res, err); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err = tx.Commit(); err != nil {
+		return err
+	}
+	s.bumpWriteEpochLocked()
+	return nil
 }
 
-func checkDraftDeadline(tx *sql.Tx, r draftRecord, now time.Time) error {
+func (s *Store) checkDraftDeadline(tx *sql.Tx, r draftRecord, now time.Time) error {
 	if r.State == DraftExpired {
 		return ErrDraftExpired
 	}
@@ -378,6 +393,7 @@ func checkDraftDeadline(tx *sql.Tx, r draftRecord, now time.Time) error {
 	if err := tx.Commit(); err != nil {
 		return err
 	}
+	s.bumpWriteEpochLocked()
 	return ErrDraftExpired
 }
 
@@ -392,12 +408,22 @@ func expireDraft(tx *sql.Tx, r draftRecord) error {
 
 // ExpireDrafts marks overdue proposals and unconsumed tickets terminal. It
 // never updates ledger, review, audit or already-applied history.
-func (s *Store) ExpireDrafts() (int, error) { return s.expireDrafts(context.Background()) }
+func (s *Store) ExpireDrafts() (int, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.expireDrafts(context.Background())
+}
 func (s *Store) expireDrafts(ctx context.Context) (int, error) {
 	res, err := s.db.ExecContext(ctx, `UPDATE agent_draft SET state='expired',revision=revision+1 WHERE state IN ('proposed','awaiting_confirmation') AND expires_at_ms<=?`, s.now().UnixMilli())
 	if err != nil {
 		return 0, err
 	}
 	n, err := res.RowsAffected()
-	return int(n), err
+	if err != nil {
+		return 0, err
+	}
+	if n > 0 {
+		s.bumpWriteEpochLocked()
+	}
+	return int(n), nil
 }

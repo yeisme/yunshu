@@ -9,9 +9,190 @@ import (
 	"strings"
 )
 
+var perfFTSObjects = []string{
+	"ledger_entries_fts",
+	"ledger_entries_fts_ai",
+	"ledger_entries_fts_ad",
+	"ledger_entries_fts_au",
+}
+
+// EnsurePerfIndexes idempotently installs the v2.2 covering composite indexes,
+// external-content FTS5 virtual table, maintenance triggers, and backfills
+// existing ledger_entries rows when FTS5 was newly installed or repaired.
+func EnsurePerfIndexes(ctx context.Context, db *sql.DB) error {
+	return ensurePerformanceIndexes(ctx, db)
+}
+
+// Install after migration and repair, which can rebuild the indexed tables.
+func ensurePerformanceIndexes(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+
+	hadFTS, err := hasAllSQLiteObjects(ctx, tx, perfFTSObjects)
+	if err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, schemaV22Perf); err != nil {
+		return err
+	}
+	if !hadFTS {
+		var hasRows bool
+		if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ledger_entries LIMIT 1)`).Scan(&hasRows); err != nil {
+			return err
+		}
+		if hasRows {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO ledger_entries_fts(ledger_entries_fts) VALUES('rebuild')`); err != nil {
+				return err
+			}
+		}
+	}
+	return tx.Commit()
+}
+
+var createdObjectPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+(\w+)`)
+
+func createdObjectNames(ddl string) []string {
+	var names []string
+	for _, m := range createdObjectPattern.FindAllStringSubmatch(ddl, -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
+var (
+	v7Objects  = createdObjectNames(schemaV7 + "\n" + migrationV7)
+	v8Objects  = createdObjectNames(schemaV8 + "\n" + migrationV8)
+	v9Objects  = createdObjectNames(schemaV9 + "\n" + migrationV9)
+	v10Objects = createdObjectNames(schemaV10 + "\n" + migrationV10)
+	v11Objects = createdObjectNames(schemaV11 + "\n" + migrationV11)
+	v12Objects = createdObjectNames(schemaV12 + "\n" + migrationV12)
+	v13Objects = createdObjectNames(schemaV13 + "\n" + migrationV13)
+	v15Objects = createdObjectNames(schemaV15 + "\n" + migrationV15)
+	v16Objects = createdObjectNames(schemaV16 + "\n" + migrationV16)
+	v19Objects = createdObjectNames(schemaV19 + "\n" + migrationV19)
+	v21Objects = createdObjectNames(schemaV21)
+	v22Objects = createdObjectNames(schemaV22 + "\n" + migrationV22)
+	v23Objects = createdObjectNames(schemaV23 + "\n" + migrationV23)
+)
+
+type schemaStep struct {
+	version      int
+	ddl          string
+	colMigration string
+	colTables    []string
+	colBeforeDDL bool
+	objects      []string
+	reqCols      map[string][]string
+	customCheck  func(context.Context, *sql.Tx) (bool, error)
+	customInst   func(context.Context, *sql.Tx) error
+}
+
+func (st schemaStep) installed(ctx context.Context, tx *sql.Tx) (bool, error) {
+	if st.customCheck != nil {
+		return st.customCheck(ctx, tx)
+	}
+	if len(st.objects) > 0 {
+		ok, err := hasAllSQLiteObjects(ctx, tx, st.objects)
+		if err != nil || !ok {
+			return ok, err
+		}
+	}
+	return hasTableColumns(ctx, tx, st.reqCols)
+}
+
+func (st schemaStep) install(ctx context.Context, tx *sql.Tx) error {
+	if st.customInst != nil {
+		return st.customInst(ctx, tx)
+	}
+	if st.colBeforeDDL && st.colMigration != "" {
+		if err := applyColumnMigration(ctx, tx, st.colMigration, st.colTables...); err != nil {
+			return err
+		}
+	}
+	if st.ddl != "" {
+		if _, err := tx.ExecContext(ctx, st.ddl); err != nil {
+			return err
+		}
+	}
+	if !st.colBeforeDDL && st.colMigration != "" {
+		return applyColumnMigration(ctx, tx, st.colMigration, st.colTables...)
+	}
+	return nil
+}
+
+var postAppSchemaSteps = []schemaStep{
+	{version: 7, ddl: schemaV7 + "\n" + migrationV7, objects: v7Objects},
+	{version: 8, ddl: schemaV8 + "\n" + migrationV8, objects: v8Objects},
+	{version: 9, ddl: schemaV9 + "\n" + migrationV9, objects: v9Objects},
+	{version: 10, ddl: schemaV10 + "\n" + migrationV10, objects: v10Objects},
+	{version: 11, ddl: schemaV11 + "\n" + migrationV11, objects: v11Objects},
+	{version: 12, ddl: schemaV12 + "\n" + migrationV12, objects: v12Objects},
+	{
+		version: 13, ddl: schemaV13, colMigration: migrationV13, colTables: []string{"assets", "liabilities"},
+		objects: v13Objects,
+		reqCols: map[string][]string{
+			"assets":      {"name", "liquidity", "cost_minor", "valuation_source", "stale_after_days", "goal_id", "auto_inflow_minor", "note", "archived_at"},
+			"liabilities": {"name", "short_term_minor", "annual_rate_bps", "apr_bps", "note", "archived_at"},
+		},
+	},
+	{version: 14, ddl: schemaV14 + "\n" + migrationV14, objects: []string{"planning_baseline"}},
+	{
+		version: 15, ddl: schemaV15, colMigration: migrationV15, colTables: []string{"account", "ledger_accounts"},
+		objects: v15Objects,
+		reqCols: map[string][]string{"account": {"card_network"}, "ledger_accounts": {"card_network"}},
+	},
+	{version: 16, ddl: schemaV16 + "\n" + migrationV16, objects: v16Objects},
+	{version: 17, customCheck: hasV17Schema, customInst: installV17},
+	{version: 18, ddl: schemaV18 + "\n" + migrationV18, objects: []string{"category_budgets"}},
+	{version: 19, ddl: schemaV19 + "\n" + migrationV19, objects: v19Objects},
+	{
+		version: 20, ddl: schemaV20, colMigration: migrationV20, colTables: []string{"category_budgets"},
+		reqCols: map[string][]string{"category_budgets": {"currency", "rollover_mode"}},
+	},
+	{
+		version: 21, ddl: schemaV21, colMigration: migrationV21, colTables: []string{"account", "ledger_entries"}, colBeforeDDL: true,
+		objects: v21Objects,
+		reqCols: map[string][]string{
+			"account":        {"opening_balance_minor", "opening_balance_date", "balance_mode", "credit_limit_minor", "statement_day", "due_day", "include_in_net_worth"},
+			"ledger_entries": {"transfer_group_id", "transfer_role"},
+		},
+	},
+	{version: 22, ddl: schemaV22 + "\n" + migrationV22, objects: v22Objects},
+	{version: 23, ddl: schemaV23 + "\n" + migrationV23, objects: v23Objects},
+}
+
+func stepForVersion(version int) (schemaStep, bool) {
+	for _, st := range postAppSchemaSteps {
+		if st.version == version {
+			return st, true
+		}
+	}
+	return schemaStep{}, false
+}
+
+func installPostAppSteps(ctx context.Context, tx *sql.Tx) error {
+	for _, st := range postAppSchemaSteps {
+		if err := st.install(ctx, tx); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func hasV13Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
+	st, _ := stepForVersion(13)
+	return st.installed(ctx, tx)
+}
+
+func installV18(ctx context.Context, tx *sql.Tx) error {
+	st, _ := stepForVersion(18)
+	return st.install(ctx, tx)
+}
+
 func (s *Store) migrateOne(ctx context.Context) (bool, error) {
-	// BEGIN IMMEDIATE excludes competing SQLite writers (including the other
-	// shell). The snapshot runs outside this transaction on a read connection.
 	tx, err := s.db.BeginTx(ctx, nil)
 	if err != nil {
 		return false, err
@@ -26,101 +207,42 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		v7Installed, err := hasV7Schema(ctx, tx)
-		if err != nil {
-			return false, err
+		needsRepair := !appInstalled
+		if !needsRepair {
+			for _, st := range postAppSchemaSteps {
+				ok, err := st.installed(ctx, tx)
+				if err != nil {
+					return false, err
+				}
+				if !ok {
+					needsRepair = true
+					break
+				}
+			}
 		}
-		v8Installed, err := hasV8Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v9Installed, err := hasV9Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v10Installed, err := hasV10Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v11Installed, err := hasV11Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v12Installed, err := hasV12Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v13Installed, err := hasV13Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v14Installed, err := hasV14Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v15Installed, err := hasV15Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v16Installed, err := hasV16Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v17Installed, err := hasV17Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		v18Installed, err := hasV18Schema(ctx, tx)
-		if err != nil {
-			return false, err
-		}
-		if !appInstalled || !v7Installed || !v8Installed || !v9Installed || !v10Installed || !v11Installed || !v12Installed || !v13Installed || !v14Installed || !v15Installed || !v16Installed || !v17Installed || !v18Installed {
-			// v7/v8/v9/v10 objects go last: ensureAppSchema may rebuild ledger_entries,
-			// which drops the v7 ledger indexes.
+		if needsRepair {
+			if !appInstalled {
+				if err := repairCurrentAppObjects(ctx, tx); err != nil {
+					return false, err
+				}
+			}
 			if err = ensureAppSchema(ctx, tx); err != nil {
 				return false, err
 			}
-			if err = installV7(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV8(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV9(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV10(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV11(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV12(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV13(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV14(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV15(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV16(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV17(ctx, tx); err != nil {
-				return false, err
-			}
-			if err = installV18(ctx, tx); err != nil {
+			if err = installPostAppSteps(ctx, tx); err != nil {
 				return false, err
 			}
 			if err = checkSQLite(ctx, tx); err != nil {
 				return false, err
 			}
 		}
-		return true, tx.Commit()
+		if err = tx.Commit(); err != nil {
+			return false, err
+		}
+		if needsRepair {
+			s.bumpWriteEpochLocked()
+		}
+		return true, nil
 	}
 	if v < 0 || v > schemaVersion {
 		return false, fmt.Errorf("unsupported schema_version %d", v)
@@ -135,7 +257,6 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		if err != nil {
 			return false, err
 		}
-		// Do not prune before the step succeeds. A failed step must retain its exact checkpoint.
 		m, err = s.backup(ctx, reader, s.migrationBackupDir(), 0, &MigrationManifest{FromVersion: v, ToVersion: next, StartedAt: s.now().UTC()})
 		reader.Close()
 		if err != nil {
@@ -143,7 +264,9 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 		}
 	}
 	if err = applyMigration(ctx, tx, v, next); err == nil {
-		err = tx.Commit()
+		if err = tx.Commit(); err == nil {
+			s.bumpWriteEpochLocked()
+		}
 	}
 	if err != nil && m.Path != "" {
 		return false, fmt.Errorf("migration v%d to v%d failed: %w; recovery snapshot retained, from internal/: go run ./store/cmd/yunshu-backup restore -db %q -backup %q", v, next, err, s.path, m.Path)
@@ -151,7 +274,6 @@ func (s *Store) migrateOne(ctx context.Context) (bool, error) {
 	if err != nil {
 		return false, fmt.Errorf("migration v%d to v%d: %w", v, next, err)
 	}
-	// Rotate after the entire upgrade. Keep all checkpoints when a later step fails.
 	return false, nil
 }
 
@@ -170,7 +292,6 @@ func migrationVersion(ctx context.Context, tx *sql.Tx) (int, error) {
 			return v, err
 		}
 	}
-	// Refuse unversioned databases with data instead of treating them as fresh.
 	var hasData bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name<>'schema_version' AND name NOT LIKE 'sqlite_%')`).Scan(&hasData); err != nil {
 		return 0, err
@@ -197,40 +318,7 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 		if err = ensureAppSchema(ctx, tx); err != nil {
 			return err
 		}
-		if err = installV7(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV8(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV9(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV10(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV11(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV12(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV13(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV14(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV15(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV16(ctx, tx); err != nil {
-			return err
-		}
-		if err = installV17(ctx, tx); err != nil {
-			return err
-		}
-		err = installV18(ctx, tx)
+		err = installPostAppSteps(ctx, tx)
 	case 1:
 		err = migrateV2(ctx, tx)
 	case 2:
@@ -244,35 +332,15 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 			return err
 		}
 		err = ensureAppSchema(ctx, tx)
-	case 6:
-		// A v6 file may predate the app-layer rewrite, which was installed at
-		// v6 without a version bump; finish it before adding the v7 indexes.
-		if err = ensureAppSchema(ctx, tx); err != nil {
-			return err
+	default:
+		if from == 6 {
+			if err = ensureAppSchema(ctx, tx); err != nil {
+				return err
+			}
 		}
-		err = installV7(ctx, tx)
-	case 7:
-		err = installV8(ctx, tx)
-	case 8:
-		err = installV9(ctx, tx)
-	case 9:
-		err = installV10(ctx, tx)
-	case 10:
-		err = installV11(ctx, tx)
-	case 11:
-		err = installV12(ctx, tx)
-	case 12:
-		err = installV13(ctx, tx)
-	case 13:
-		err = installV14(ctx, tx)
-	case 14:
-		err = installV15(ctx, tx)
-	case 15:
-		err = installV16(ctx, tx)
-	case 16:
-		err = installV17(ctx, tx)
-	case 17:
-		err = installV18(ctx, tx)
+		if st, ok := stepForVersion(from + 1); ok {
+			err = st.install(ctx, tx)
+		}
 	}
 	if err != nil {
 		return err
@@ -284,256 +352,10 @@ func applyMigration(ctx context.Context, tx *sql.Tx, from, to int) error {
 	return err
 }
 
-// installV7 idempotently adds the schema v7 objects: the MCP workflow tables
-// and the hot-path ledger indexes. Run it after ensureAppSchema.
-func installV7(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV7+"\n"+migrationV7)
-	return err
-}
-
-// v7Objects names every table, index and trigger installV7 creates, parsed
-// from the embedded DDL so the presence check cannot drift from it.
-var v7Objects = createdObjectNames(schemaV7 + "\n" + migrationV7)
-
-var createdObjectPattern = regexp.MustCompile(`(?i)\bCREATE\s+(?:UNIQUE\s+)?(?:TABLE|INDEX|TRIGGER)\s+IF\s+NOT\s+EXISTS\s+(\w+)`)
-
-func createdObjectNames(ddl string) []string {
-	var names []string
-	for _, m := range createdObjectPattern.FindAllStringSubmatch(ddl, -1) {
-		names = append(names, m[1])
-	}
-	return names
-}
-
-func hasV7Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v7Objects)
-}
-
-func installV8(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV8+"\n"+migrationV8)
-	return err
-}
-
-var v8Objects = createdObjectNames(schemaV8 + "\n" + migrationV8)
-
-func hasV8Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v8Objects)
-}
-
-func installV9(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV9+"\n"+migrationV9)
-	return err
-}
-
-var v9Objects = createdObjectNames(schemaV9 + "\n" + migrationV9)
-
-func hasV9Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v9Objects)
-}
-
-func installV10(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV10+"\n"+migrationV10)
-	return err
-}
-
-var v10Objects = createdObjectNames(schemaV10 + "\n" + migrationV10)
-
-func hasV10Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v10Objects)
-}
-
-func installV11(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV11+"\n"+migrationV11)
-	return err
-}
-
-var v11Objects = createdObjectNames(schemaV11 + "\n" + migrationV11)
-
-func hasV11Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v11Objects)
-}
-
-func installV12(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV12+"\n"+migrationV12)
-	return err
-}
-
-var v12Objects = createdObjectNames(schemaV12 + "\n" + migrationV12)
-
-func hasV12Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v12Objects)
-}
-
-var (
-	v13AssetColumns = []string{
-		"name", "liquidity", "cost_minor", "valuation_source",
-		"stale_after_days", "goal_id", "auto_inflow_minor", "note", "archived_at",
-	}
-	v13LiabilityColumns = []string{
-		"name", "short_term_minor", "annual_rate_bps", "apr_bps", "note", "archived_at",
-	}
-)
-
-var v13Objects = createdObjectNames(schemaV13 + "\n" + migrationV13)
-
-func installV13(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, schemaV13); err != nil {
-		return err
-	}
-	cols := map[string]map[string]bool{}
-	for _, tbl := range []string{"assets", "liabilities"} {
-		c, err := tableColumns(ctx, tx, tbl)
-		if err != nil {
-			return err
-		}
-		cols[tbl] = c
-	}
-	for _, rawStmt := range strings.Split(migrationV13, ";") {
-		stmt := stripSQLComments(rawStmt)
-		if stmt == "" {
-			continue
-		}
-		fields := strings.Fields(stmt)
-		if len(fields) >= 6 &&
-			strings.EqualFold(fields[0], "ALTER") &&
-			strings.EqualFold(fields[1], "TABLE") &&
-			strings.EqualFold(fields[3], "ADD") &&
-			strings.EqualFold(fields[4], "COLUMN") {
-			tbl := strings.ToLower(fields[2])
-			col := strings.ToLower(fields[5])
-			if cols[tbl][col] {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
-			if cols[tbl] != nil {
-				cols[tbl][col] = true
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func hasV13Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	ok, err := hasAllSQLiteObjects(ctx, tx, v13Objects)
-	if err != nil || !ok {
-		return ok, err
-	}
-	assetCols, err := tableColumns(ctx, tx, "assets")
-	if err != nil {
-		return false, err
-	}
-	for _, col := range v13AssetColumns {
-		if !assetCols[col] {
-			return false, nil
-		}
-	}
-	liabCols, err := tableColumns(ctx, tx, "liabilities")
-	if err != nil {
-		return false, err
-	}
-	for _, col := range v13LiabilityColumns {
-		if !liabCols[col] {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-func installV14(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV14+"\n"+migrationV14)
-	return err
-}
-
-func hasV14Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, []string{"planning_baseline"})
-}
-
-var v15Objects = createdObjectNames(schemaV15 + "\n" + migrationV15)
-
-func installV15(ctx context.Context, tx *sql.Tx) error {
-	if _, err := tx.ExecContext(ctx, schemaV15); err != nil {
-		return err
-	}
-	cols := map[string]map[string]bool{}
-	for _, tbl := range []string{"account", "ledger_accounts"} {
-		c, err := tableColumns(ctx, tx, tbl)
-		if err != nil {
-			return err
-		}
-		cols[tbl] = c
-	}
-	for _, rawStmt := range strings.Split(migrationV15, ";") {
-		stmt := stripSQLComments(rawStmt)
-		if stmt == "" {
-			continue
-		}
-		fields := strings.Fields(stmt)
-		if len(fields) >= 6 &&
-			strings.EqualFold(fields[0], "ALTER") &&
-			strings.EqualFold(fields[1], "TABLE") &&
-			strings.EqualFold(fields[3], "ADD") &&
-			strings.EqualFold(fields[4], "COLUMN") {
-			tbl := strings.ToLower(fields[2])
-			col := strings.ToLower(fields[5])
-			if cols[tbl][col] {
-				continue
-			}
-			if _, err := tx.ExecContext(ctx, stmt); err != nil {
-				return err
-			}
-			if cols[tbl] != nil {
-				cols[tbl][col] = true
-			}
-			continue
-		}
-		if _, err := tx.ExecContext(ctx, stmt); err != nil {
-			return err
-		}
-	}
-	return nil
-}
-
-func hasV15Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	ok, err := hasAllSQLiteObjects(ctx, tx, v15Objects)
-	if err != nil || !ok {
-		return ok, err
-	}
-	for _, tbl := range []string{"account", "ledger_accounts"} {
-		c, err := tableColumns(ctx, tx, tbl)
-		if err != nil {
-			return false, err
-		}
-		if !c["card_network"] {
-			return false, nil
-		}
-	}
-	return true, nil
-}
-
-var v16Objects = createdObjectNames(schemaV16 + "\n" + migrationV16)
-
-func installV16(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV16+"\n"+migrationV16)
-	return err
-}
-
-func hasV16Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, v16Objects)
-}
-
 func installV17(ctx context.Context, tx *sql.Tx) error {
 	installed, err := hasV17Schema(ctx, tx)
-	if err != nil {
+	if err != nil || installed {
 		return err
-	}
-	if installed {
-		return nil
 	}
 	var hasTable bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM sqlite_schema WHERE type='table' AND name='entity_appearance')`).Scan(&hasTable); err != nil {
@@ -559,13 +381,60 @@ func hasV17Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
 	return ddl.Valid && strings.Contains(ddl.String, "'venture'"), nil
 }
 
-func installV18(ctx context.Context, tx *sql.Tx) error {
-	_, err := tx.ExecContext(ctx, schemaV18+"\n"+migrationV18)
-	return err
+// SQLite lacks ADD COLUMN IF NOT EXISTS. Check each column independently so
+// both version upgrades and repairs can run against partially installed schemas.
+func applyColumnMigration(ctx context.Context, tx *sql.Tx, migration string, tables ...string) error {
+	cols := map[string]map[string]bool{}
+	for _, tbl := range tables {
+		c, err := tableColumns(ctx, tx, tbl)
+		if err != nil {
+			return err
+		}
+		cols[tbl] = c
+	}
+	for _, rawStmt := range strings.Split(migration, ";") {
+		stmt := stripSQLComments(rawStmt)
+		if stmt == "" {
+			continue
+		}
+		fields := strings.Fields(stmt)
+		if len(fields) >= 6 &&
+			strings.EqualFold(fields[0], "ALTER") &&
+			strings.EqualFold(fields[1], "TABLE") &&
+			strings.EqualFold(fields[3], "ADD") &&
+			strings.EqualFold(fields[4], "COLUMN") {
+			tbl, col := strings.ToLower(fields[2]), strings.ToLower(fields[5])
+			if cols[tbl][col] {
+				continue
+			}
+			if _, err := tx.ExecContext(ctx, stmt); err != nil {
+				return err
+			}
+			if cols[tbl] != nil {
+				cols[tbl][col] = true
+			}
+			continue
+		}
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
-func hasV18Schema(ctx context.Context, tx *sql.Tx) (bool, error) {
-	return hasAllSQLiteObjects(ctx, tx, []string{"category_budgets"})
+func hasTableColumns(ctx context.Context, tx *sql.Tx, req map[string][]string) (bool, error) {
+	for tbl, names := range req {
+		cols, err := tableColumns(ctx, tx, tbl)
+		if err != nil {
+			return false, err
+		}
+		for _, name := range names {
+			if !cols[name] {
+				return false, nil
+			}
+		}
+	}
+	return true, nil
 }
 
 func tableColumns(ctx context.Context, tx *sql.Tx, table string) (map[string]bool, error) {
@@ -615,21 +484,29 @@ func hasAllSQLiteObjects(ctx context.Context, tx *sql.Tx, names []string) (bool,
 	return count == len(names), err
 }
 
-// workflowSchemaVersion is the first schema version whose migration installs
-// the MCP workflow tables (schema_v7.sql).
 const workflowSchemaVersion = 7
 
-// EnsureWorkflowSchema makes the MCP workflow tables available inside tx. On a
-// database at schema v7 or later it is one indexed schema_version read and
-// runs no DDL. Databases never migrated to v7 (hand-built fixtures, a
-// maintenance handle on an older file) get the idempotent DDL the workflows
-// used to run in every transaction. A failed probe, such as a missing
-// schema_version table, takes that path too; the DDL reports any real error.
+// EnsureWorkflowSchema makes the MCP workflow tables available inside tx.
 func EnsureWorkflowSchema(ctx context.Context, tx *sql.Tx) error {
 	var current bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM schema_version WHERE version >= ?)`, workflowSchemaVersion).Scan(&current); err == nil && current {
 		return nil
 	}
 	_, err := tx.ExecContext(ctx, schemaV7)
+	return err
+}
+
+func repairCurrentAppObjects(ctx context.Context, tx *sql.Tx) error {
+	cols, err := tableColumns(ctx, tx, "ledger_entry_metadata")
+	if err != nil || !cols["voided_at"] {
+		return err
+	}
+	const guardStart = "CREATE TRIGGER ledger_entries_no_delete"
+	_, guards, found := strings.Cut(ledgerEntriesAppDDL, guardStart)
+	if !found {
+		return fmt.Errorf("missing ledger guard DDL")
+	}
+	ddl := strings.ReplaceAll(guardStart+guards, "CREATE TRIGGER ", "CREATE TRIGGER IF NOT EXISTS ")
+	_, err = tx.ExecContext(ctx, ddl+appSchemaSQL)
 	return err
 }

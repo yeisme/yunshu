@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"strings"
-	"time"
 
 	"yunshu/internal/model"
 )
@@ -37,21 +36,21 @@ type SubscriptionWriteRequest struct {
 	SourceID        string  `json:"source_id,omitempty"`
 	MerchantName    string  `json:"merchant_name,omitempty"`
 	PlanName        *string `json:"plan_name,omitempty"`
-	PriceMinor      *int64  `json:"price_minor,omitempty"` // nil = unknown (never coerced to 0)
+	PriceMinor      *int64  `json:"price_minor,omitempty"`
 	Currency        string  `json:"currency,omitempty"`
 	BillingPeriod   string  `json:"billing_period,omitempty"`
 	NextRenewalAt   *string `json:"next_renewal_at,omitempty"`
 	LifecycleStatus string  `json:"lifecycle_status,omitempty"`
-	// PendingEnd toggles CancelSubscription into cancelled_pending_end (paid period still active)
-	// instead of immediate ended.
-	PendingEnd bool `json:"pending_end,omitempty"`
+	PendingEnd      bool    `json:"pending_end,omitempty"`
 
-	// Explicit field-clearing flags for EditSubscription so omitted pointers keep
-	// existing values while explicit clears reset nullable columns to SQL NULL.
 	ClearAccountID     bool `json:"clear_account_id,omitempty"`
 	ClearPlanName      bool `json:"clear_plan_name,omitempty"`
 	ClearPriceMinor    bool `json:"clear_price_minor,omitempty"`
 	ClearNextRenewalAt bool `json:"clear_next_renewal_at,omitempty"`
+}
+
+func (r SubscriptionWriteRequest) writeMeta() writeActorFields {
+	return writeActorFields{r.IdempotencyKey, r.ExpectedRevision, r.ActorType, r.ActorID, r.Entrypoint, r.TraceID}
 }
 
 // SubscriptionSnapshot is the authoritative persisted state of a subscription row.
@@ -87,9 +86,20 @@ type SubscriptionWriteResult struct {
 	Subscription     SubscriptionSnapshot `json:"subscription"`
 }
 
+func buildSubWriteResult(snap SubscriptionSnapshot, ca committedAudit, nowStr string) SubscriptionWriteResult {
+	return SubscriptionWriteResult{
+		SubscriptionID: snap.SubscriptionID, LifecycleStatus: snap.LifecycleStatus, Revision: snap.Revision,
+		AuditID: ca.Audit.AuditID, BeforeHash: ca.Audit.BeforeHash, AfterHash: ca.Audit.AfterHash,
+		PrevEventHash: ca.Audit.PrevEventHash, EventHash: ca.Audit.EventHash,
+		ChangeID: ca.ChangeID, ChangeSeq: ca.ChangeSeq, OccurredAt: nowStr, Subscription: snap,
+	}
+}
+
+func markSubReplay(r *SubscriptionWriteResult) { r.IdempotentReplay = true }
+
 // ListSubscriptionsQuery filters persisted subscriptions.
 type ListSubscriptionsQuery struct {
-	LifecycleStatus string `json:"lifecycle_status,omitempty"` // ""|all|trial|active|cancelled_pending_end|suspected_stopped|ended
+	LifecycleStatus string `json:"lifecycle_status,omitempty"`
 	AccountID       string `json:"account_id,omitempty"`
 	Limit           int    `json:"limit,omitempty"`
 }
@@ -118,46 +128,23 @@ func validSubscriptionLifecycle(s string) bool {
 	}
 }
 
-func loadSubscriptionSnapshot(ctx context.Context, tx *sql.Tx, subscriptionID string) (SubscriptionSnapshot, error) {
+const subSelectCols = `subscription_id, account_id, source_id, merchant_name, plan_name, price_minor, currency, billing_period, next_renewal_at, lifecycle_status, revision`
+
+func scanSubscription(row interface{ Scan(...any) error }) (SubscriptionSnapshot, error) {
 	var s SubscriptionSnapshot
-	var acct, plan, renewal sql.NullString
-	var price sql.NullInt64
-	err := tx.QueryRowContext(ctx, `
-		SELECT subscription_id, account_id, source_id, merchant_name, plan_name,
-		       price_minor, currency, billing_period, next_renewal_at, lifecycle_status, revision
-		FROM subscriptions
-		WHERE subscription_id = ?`, subscriptionID,
-	).Scan(
-		&s.SubscriptionID, &acct, &s.SourceID, &s.MerchantName, &plan,
-		&price, &s.Currency, &s.BillingPeriod, &renewal, &s.LifecycleStatus, &s.Revision,
-	)
-	if errors.Is(err, sql.ErrNoRows) {
-		return SubscriptionSnapshot{}, NewError(CodeNotFound, false, fmt.Sprintf("找不到订阅 %s", subscriptionID)).WithDetail("subscription_id", subscriptionID)
-	}
+	err := row.Scan(&s.SubscriptionID, &s.AccountID, &s.SourceID, &s.MerchantName, &s.PlanName,
+		&s.PriceMinor, &s.Currency, &s.BillingPeriod, &s.NextRenewalAt, &s.LifecycleStatus, &s.Revision)
+	return s, err
+}
+
+func loadSubscriptionSnapshot(ctx context.Context, tx *sql.Tx, subscriptionID string) (SubscriptionSnapshot, error) {
+	s, err := scanSubscription(tx.QueryRowContext(ctx, `SELECT `+subSelectCols+` FROM subscriptions WHERE subscription_id = ?`, subscriptionID))
 	if err != nil {
+		return SubscriptionSnapshot{}, mapNotFoundErr(err, fmt.Sprintf("找不到订阅 %s", subscriptionID), "subscription_id", subscriptionID)
+	}
+	if _, s.UpdatedAt, err = entityRevisionAndUpdated(ctx, tx, "subscription", subscriptionID); err != nil {
 		return SubscriptionSnapshot{}, err
 	}
-	if acct.Valid {
-		v := acct.String
-		s.AccountID = &v
-	}
-	if plan.Valid {
-		v := plan.String
-		s.PlanName = &v
-	}
-	if price.Valid {
-		v := price.Int64
-		s.PriceMinor = &v
-	}
-	if renewal.Valid {
-		v := renewal.String
-		s.NextRenewalAt = &v
-	}
-	_, updatedAt, err := entityRevisionAndUpdated(ctx, tx, "subscription", subscriptionID)
-	if err != nil {
-		return SubscriptionSnapshot{}, err
-	}
-	s.UpdatedAt = updatedAt
 	return s, nil
 }
 
@@ -179,20 +166,15 @@ func verifySubscriptionAccount(ctx context.Context, tx *sql.Tx, accountID, curre
 	if acctCurrency != currency {
 		return NewError(CodeInvalidArgument, false, fmt.Sprintf("订阅币种 %s 与账户币种 %s 不一致", currency, acctCurrency)).WithDetail("field", "currency")
 	}
-	// Ensure legacy FK target ledger_accounts contains this active account (for accounts
-	// inserted directly into v3 `account` without triggering expand_account_insert).
 	var inLegacy bool
 	if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ledger_accounts WHERE account_id = ?)`, accountID).Scan(&inLegacy); err != nil {
 		return err
 	}
 	if !inLegacy {
-		if _, err := tx.ExecContext(ctx, `
+		_, err = tx.ExecContext(ctx, `
 			INSERT INTO ledger_accounts(account_id, name, account_type, institution, currency, status, source_id)
-			SELECT account_id, name, account_type, institution, currency, status, source_id
-			FROM account WHERE account_id = ?`, accountID,
-		); err != nil {
-			return err
-		}
+			SELECT account_id, name, account_type, institution, currency, status, source_id FROM account WHERE account_id = ?`, accountID)
+		return err
 	}
 	return nil
 }
@@ -202,13 +184,10 @@ func checkDuplicateSubscriptionPlan(ctx context.Context, tx *sql.Tx, sourceID, m
 		return nil
 	}
 	var exists bool
-	err := tx.QueryRowContext(ctx, `
-		SELECT EXISTS(
-			SELECT 1 FROM subscriptions
-			WHERE source_id = ? AND merchant_name = ? AND plan_name = ? AND subscription_id <> ?
-		)`, sourceID, merchantName, *planName, excludeID,
-	).Scan(&exists)
-	if err != nil {
+	if err := tx.QueryRowContext(ctx, `
+		SELECT EXISTS(SELECT 1 FROM subscriptions WHERE source_id = ? AND merchant_name = ? AND plan_name = ? AND subscription_id <> ?)`,
+		sourceID, merchantName, *planName, excludeID,
+	).Scan(&exists); err != nil {
 		return err
 	}
 	if exists {
@@ -217,18 +196,9 @@ func checkDuplicateSubscriptionPlan(ctx context.Context, tx *sql.Tx, sourceID, m
 	return nil
 }
 
-// CreateSubscription creates a new subscription in SQLite with idempotency,
-// hash-chained audit event, and immutable changelog in one transaction.
-// Unknown price_minor stays nil (SQL NULL), never coerced to 0 (spec C03).
+// CreateSubscription creates a new subscription with idempotency, audit chain, and changelog.
 func (a *App) CreateSubscription(ctx context.Context, req SubscriptionWriteRequest) (SubscriptionWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return SubscriptionWriteResult{}, err
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
-	if err != nil {
-		return SubscriptionWriteResult{}, err
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
+	w, err := a.prepareWrite(req.writeMeta(), false, "")
 	if err != nil {
 		return SubscriptionWriteResult{}, err
 	}
@@ -236,19 +206,13 @@ func (a *App) CreateSubscription(ctx context.Context, req SubscriptionWriteReque
 	if merchant == "" {
 		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "merchant_name 必填").WithDetail("field", "merchant_name")
 	}
-	planName := trimOptionalString(req.PlanName)
-	accountID := trimOptionalString(req.AccountID)
-	sourceID := strings.TrimSpace(req.SourceID)
-
+	planName, accountID, sourceID := trimOptionalString(req.PlanName), trimOptionalString(req.AccountID), strings.TrimSpace(req.SourceID)
 	if req.PriceMinor != nil && *req.PriceMinor < 0 {
 		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "订阅金额不能为负数（未知请留空 null）").WithDetail("field", "price_minor")
 	}
-	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
-	if currency == "" {
-		currency = a.config.DefaultCurrency
-	}
-	if !validCurrency(currency) {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("币种格式无效: %q", currency)).WithDetail("field", "currency")
+	currency, err := normalizeCurrencyOrDefault(req.Currency, a.config.DefaultCurrency)
+	if err != nil {
+		return SubscriptionWriteResult{}, err
 	}
 	period := strings.ToLower(strings.TrimSpace(req.BillingPeriod))
 	if period == "" {
@@ -269,7 +233,6 @@ func (a *App) CreateSubscription(ctx context.Context, req SubscriptionWriteReque
 		return SubscriptionWriteResult{}, err
 	}
 	reason := strings.TrimSpace(req.Reason)
-
 	inputHash := HashSnapshot(struct {
 		Action          string   `json:"action"`
 		ActorType       string   `json:"actor_type"`
@@ -286,166 +249,61 @@ func (a *App) CreateSubscription(ctx context.Context, req SubscriptionWriteReque
 		LifecycleStatus string   `json:"lifecycle_status"`
 		Reason          string   `json:"reason"`
 		EvidenceRefs    []string `json:"evidence_refs"`
-	}{
-		Action:          ActionSubscriptionCreate,
-		ActorType:       actor.Type,
-		ActorID:         actor.ID,
-		Entrypoint:      actor.Entrypoint,
-		AccountID:       accountID,
-		SourceID:        sourceID,
-		MerchantName:    merchant,
-		PlanName:        planName,
-		PriceMinor:      req.PriceMinor,
-		Currency:        currency,
-		BillingPeriod:   period,
-		NextRenewalAt:   nextRenewal,
-		LifecycleStatus: lifecycle,
-		Reason:          reason,
-		EvidenceRefs:    req.EvidenceRefs,
-	})
+	}{ActionSubscriptionCreate, w.actor.Type, w.actor.ID, w.actor.Entrypoint, accountID, sourceID, merchant, planName, req.PriceMinor, currency, period, nextRenewal, lifecycle, reason, req.EvidenceRefs})
 
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	var result SubscriptionWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[SubscriptionWriteResult](ctx, tx, ActionSubscriptionCreate, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
+	return runIdempotentTx(ctx, a, ActionSubscriptionCreate, w.key, w.actor, inputHash, w.nowStr, markSubReplay, func(tx *sql.Tx) (SubscriptionWriteResult, error) {
 		resolvedSourceID := sourceID
 		if resolvedSourceID == "" {
 			resolvedSourceID = manualSubscriptionSourceID
-			if err := ensureManualSource(ctx, tx, resolvedSourceID, "手工订阅管理", nowStr); err != nil {
-				return err
+			if err := ensureManualSource(ctx, tx, resolvedSourceID, "手工订阅管理", w.nowStr); err != nil {
+				return SubscriptionWriteResult{}, err
 			}
-		} else {
-			var srcExists bool
-			if err := tx.QueryRowContext(ctx, `SELECT EXISTS(SELECT 1 FROM ledger_sources WHERE source_id = ?)`, resolvedSourceID).Scan(&srcExists); err != nil {
-				return err
-			}
-			if !srcExists {
-				return NewError(CodeNotFound, false, fmt.Sprintf("来源不存在: %s", resolvedSourceID)).WithDetail("source_id", resolvedSourceID)
-			}
+		} else if err := requireRowExists(ctx, tx, `SELECT EXISTS(SELECT 1 FROM ledger_sources WHERE source_id = ?)`, resolvedSourceID, fmt.Sprintf("来源不存在: %s", resolvedSourceID), "source_id"); err != nil {
+			return SubscriptionWriteResult{}, err
 		}
-
 		if accountID != nil {
 			if err := verifySubscriptionAccount(ctx, tx, *accountID, currency); err != nil {
-				return err
+				return SubscriptionWriteResult{}, err
 			}
 		}
 		if err := checkDuplicateSubscriptionPlan(ctx, tx, resolvedSourceID, merchant, planName, ""); err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
-
-		subID := "sub_" + model.NewRequestID()
 		snap := SubscriptionSnapshot{
-			SubscriptionID:  subID,
-			AccountID:       accountID,
-			SourceID:        resolvedSourceID,
-			MerchantName:    merchant,
-			PlanName:        planName,
-			PriceMinor:      req.PriceMinor,
-			Currency:        currency,
-			BillingPeriod:   period,
-			NextRenewalAt:   nextRenewal,
-			LifecycleStatus: lifecycle,
-			Revision:        1,
-			UpdatedAt:       &nowStr,
+			SubscriptionID: "sub_" + model.NewRequestID(), AccountID: accountID, SourceID: resolvedSourceID,
+			MerchantName: merchant, PlanName: planName, PriceMinor: req.PriceMinor, Currency: currency,
+			BillingPeriod: period, NextRenewalAt: nextRenewal, LifecycleStatus: lifecycle, Revision: 1, UpdatedAt: &w.nowStr,
 		}
-
-		// 1. Business write.
-		if _, err := tx.ExecContext(ctx, `
-			INSERT INTO subscriptions(
-				subscription_id, account_id, source_id, merchant_name, plan_name,
-				price_minor, currency, billing_period, next_renewal_at, lifecycle_status, revision
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1)`,
+		if _, err := tx.ExecContext(ctx, `INSERT INTO subscriptions(`+subSelectCols+`) VALUES (?,?,?,?,?,?,?,?,?,?,1)`,
 			snap.SubscriptionID, nullableStr(snap.AccountID), snap.SourceID, snap.MerchantName, nullableStr(snap.PlanName),
 			nullableInt64(snap.PriceMinor), snap.Currency, snap.BillingPeriod, nullableStr(snap.NextRenewalAt), snap.LifecycleStatus,
 		); err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
-
-		// 2. Audit write (same sql.Tx).
-		afterHash := HashSnapshot(snap)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:        actor.TraceID,
-			ActorID:        actor.ID,
-			ActorType:      actor.Type,
-			Entrypoint:     actor.Entrypoint,
-			Action:         ActionSubscriptionCreate,
-			PermissionUsed: "D",
-			ResourceRefs:   []string{subID},
-			EvidenceRefs:   req.EvidenceRefs,
-			IdempotencyKey: key,
-			BeforeHash:     "",
-			AfterHash:      afterHash,
-			OccurredAt:     nowStr,
+		ca, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: ActionSubscriptionCreate, Permission: "D", EntityType: "subscription", EntityID: snap.SubscriptionID, Op: "create", Revision: 1,
+			EvidenceRefs: req.EvidenceRefs, AfterHash: HashSnapshot(snap),
+			ChangePayload: struct {
+				After  SubscriptionSnapshot `json:"after"`
+				Reason string               `json:"reason,omitempty"`
+			}{After: snap, Reason: reason},
 		})
 		if err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
-
-		// 3. Changelog write (same sql.Tx).
-		changePayload := struct {
-			After  SubscriptionSnapshot `json:"after"`
-			Reason string               `json:"reason,omitempty"`
-		}{After: snap, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "subscription", subID, "create", 1, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = SubscriptionWriteResult{
-			SubscriptionID:   subID,
-			LifecycleStatus:  snap.LifecycleStatus,
-			Revision:         snap.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Subscription:     snap,
-		}
-
-		// 4. Durable idempotency receipt (same sql.Tx).
-		return saveIdempotency(ctx, tx, ActionSubscriptionCreate, key, actor, inputHash, result, nowStr)
+		return buildSubWriteResult(snap, ca, w.nowStr), nil
 	})
-	if err != nil {
-		return SubscriptionWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
-// EditSubscription updates mutable fields of a non-ended subscription using
-// optimistic revision locking (subscriptions.revision). Supports resuming a
-// paused (suspected_stopped) subscription back to active/trial.
+// EditSubscription updates mutable fields of a non-ended subscription using optimistic revision locking.
 func (a *App) EditSubscription(ctx context.Context, subscriptionID string, req SubscriptionWriteRequest) (SubscriptionWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return SubscriptionWriteResult{}, err
-	}
-	subscriptionID = strings.TrimSpace(subscriptionID)
-	if subscriptionID == "" {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "subscription_id 必填").WithDetail("field", "subscription_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	w, err := a.prepareWrite(req.writeMeta(), true, "编辑订阅必须提供正整数 expected_revision")
 	if err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-	if req.ExpectedRevision <= 0 {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "编辑订阅必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
-	if err != nil {
+	if subscriptionID, err = requireEntityID("subscription_id", subscriptionID); err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-
 	merchant := strings.TrimSpace(req.MerchantName)
 	currency := strings.ToUpper(strings.TrimSpace(req.Currency))
 	if currency != "" && !validCurrency(currency) {
@@ -466,17 +324,12 @@ func (a *App) EditSubscription(ctx context.Context, subscriptionID string, req S
 	if err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-
-	hasMutation := merchant != "" || currency != "" || period != "" || lifecycle != "" ||
-		req.AccountID != nil || req.ClearAccountID ||
-		req.PlanName != nil || req.ClearPlanName ||
-		req.PriceMinor != nil || req.ClearPriceMinor ||
-		req.NextRenewalAt != nil || req.ClearNextRenewalAt
-	if !hasMutation {
+	if merchant == "" && currency == "" && period == "" && lifecycle == "" &&
+		req.AccountID == nil && !req.ClearAccountID && req.PlanName == nil && !req.ClearPlanName &&
+		req.PriceMinor == nil && !req.ClearPriceMinor && req.NextRenewalAt == nil && !req.ClearNextRenewalAt {
 		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "至少提供一个待修改字段").WithDetail("field", "merchant_name")
 	}
 	reason := strings.TrimSpace(req.Reason)
-
 	inputHash := HashSnapshot(struct {
 		Action             string   `json:"action"`
 		SubscriptionID     string   `json:"subscription_id"`
@@ -498,52 +351,19 @@ func (a *App) EditSubscription(ctx context.Context, subscriptionID string, req S
 		ClearNextRenewalAt bool     `json:"clear_next_renewal_at"`
 		Reason             string   `json:"reason"`
 		EvidenceRefs       []string `json:"evidence_refs"`
-	}{
-		Action:             ActionSubscriptionEdit,
-		SubscriptionID:     subscriptionID,
-		ExpectedRevision:   req.ExpectedRevision,
-		ActorType:          actor.Type,
-		ActorID:            actor.ID,
-		Entrypoint:         actor.Entrypoint,
-		AccountID:          trimOptionalString(req.AccountID),
-		MerchantName:       merchant,
-		PlanName:           trimOptionalString(req.PlanName),
-		PriceMinor:         req.PriceMinor,
-		Currency:           currency,
-		BillingPeriod:      period,
-		NextRenewalAt:      nextRenewal,
-		LifecycleStatus:    lifecycle,
-		ClearAccountID:     req.ClearAccountID,
-		ClearPlanName:      req.ClearPlanName,
-		ClearPriceMinor:    req.ClearPriceMinor,
-		ClearNextRenewalAt: req.ClearNextRenewalAt,
-		Reason:             reason,
-		EvidenceRefs:       req.EvidenceRefs,
-	})
+	}{ActionSubscriptionEdit, subscriptionID, req.ExpectedRevision, w.actor.Type, w.actor.ID, w.actor.Entrypoint, trimOptionalString(req.AccountID), merchant, trimOptionalString(req.PlanName), req.PriceMinor, currency, period, nextRenewal, lifecycle, req.ClearAccountID, req.ClearPlanName, req.ClearPriceMinor, req.ClearNextRenewalAt, reason, req.EvidenceRefs})
 
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	var result SubscriptionWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[SubscriptionWriteResult](ctx, tx, ActionSubscriptionEdit, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
+	return runIdempotentTx(ctx, a, ActionSubscriptionEdit, w.key, w.actor, inputHash, w.nowStr, markSubReplay, func(tx *sql.Tx) (SubscriptionWriteResult, error) {
 		before, err := loadSubscriptionSnapshot(ctx, tx, subscriptionID)
 		if err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).
-				WithDetail("subscription_id", subscriptionID)
+		if err := checkExpectedRevision("subscription_id", subscriptionID, before.Revision, req.ExpectedRevision); err != nil {
+			return SubscriptionWriteResult{}, err
 		}
 		if before.LifecycleStatus == "ended" {
-			return NewError(CodeInvalidArgument, false, "已退订结束的订阅不可编辑").WithDetail("subscription_id", subscriptionID)
+			return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "已退订结束的订阅不可编辑").WithDetail("subscription_id", subscriptionID)
 		}
-
 		after := before
 		if merchant != "" {
 			after.MerchantName = merchant
@@ -578,123 +398,112 @@ func (a *App) EditSubscription(ctx context.Context, subscriptionID string, req S
 		} else if req.NextRenewalAt != nil {
 			after.NextRenewalAt = nextRenewal
 		}
-
 		if after.AccountID != nil {
 			if err := verifySubscriptionAccount(ctx, tx, *after.AccountID, after.Currency); err != nil {
-				return err
+				return SubscriptionWriteResult{}, err
 			}
 		}
 		if err := checkDuplicateSubscriptionPlan(ctx, tx, after.SourceID, after.MerchantName, after.PlanName, subscriptionID); err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
-
 		after.Revision = before.Revision + 1
-		after.UpdatedAt = &nowStr
-
-		// 1. Business write with CAS on native revision column.
+		after.UpdatedAt = &w.nowStr
 		res, err := tx.ExecContext(ctx, `
-			UPDATE subscriptions
-			SET account_id = ?, merchant_name = ?, plan_name = ?, price_minor = ?,
-			    currency = ?, billing_period = ?, next_renewal_at = ?, lifecycle_status = ?,
-			    revision = revision + 1
-			WHERE subscription_id = ? AND revision = ?`,
+			UPDATE subscriptions SET account_id=?, merchant_name=?, plan_name=?, price_minor=?, currency=?,
+			       billing_period=?, next_renewal_at=?, lifecycle_status=?, revision=revision+1
+			WHERE subscription_id=? AND revision=?`,
 			nullableStr(after.AccountID), after.MerchantName, nullableStr(after.PlanName), nullableInt64(after.PriceMinor),
-			after.Currency, after.BillingPeriod, nullableStr(after.NextRenewalAt), after.LifecycleStatus,
-			subscriptionID, req.ExpectedRevision,
+			after.Currency, after.BillingPeriod, nullableStr(after.NextRenewalAt), after.LifecycleStatus, subscriptionID, req.ExpectedRevision,
 		)
 		if err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
 		if n, err := res.RowsAffected(); err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		} else if n != 1 {
-			return NewError(CodeRevisionConflict, false, "并发编辑订阅导致版本冲突").WithDetail("subscription_id", subscriptionID)
+			return SubscriptionWriteResult{}, NewError(CodeRevisionConflict, false, "并发编辑订阅导致版本冲突").WithDetail("subscription_id", subscriptionID)
 		}
-
-		// 2. Audit write (same sql.Tx).
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionSubscriptionEdit,
-			PermissionUsed:   "C",
-			ResourceRefs:     []string{subscriptionID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
+		ca, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: ActionSubscriptionEdit, Permission: "C", EntityType: "subscription", EntityID: subscriptionID, Op: "update",
+			Revision: after.Revision, ExpectedRevision: req.ExpectedRevision, EvidenceRefs: req.EvidenceRefs,
+			BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+			ChangePayload: struct {
+				Before SubscriptionSnapshot `json:"before"`
+				After  SubscriptionSnapshot `json:"after"`
+				Reason string               `json:"reason,omitempty"`
+			}{Before: before, After: after, Reason: reason},
 		})
 		if err != nil {
-			return err
+			return SubscriptionWriteResult{}, err
 		}
-
-		// 3. Changelog write (same sql.Tx).
-		changePayload := struct {
-			Before SubscriptionSnapshot `json:"before"`
-			After  SubscriptionSnapshot `json:"after"`
-			Reason string               `json:"reason,omitempty"`
-		}{Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "subscription", subscriptionID, "update", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = SubscriptionWriteResult{
-			SubscriptionID:   subscriptionID,
-			LifecycleStatus:  after.LifecycleStatus,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Subscription:     after,
-		}
-
-		// 4. Durable idempotency receipt (same sql.Tx).
-		return saveIdempotency(ctx, tx, ActionSubscriptionEdit, key, actor, inputHash, result, nowStr)
+		return buildSubWriteResult(after, ca, w.nowStr), nil
 	})
-	if err != nil {
-		return SubscriptionWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
-// PauseSubscription transitions an active or trial subscription to
-// lifecycle_status="suspected_stopped" (never deleting the row).
-// Per P0 conflict resolution C03 (spec/CONFLICT-RESOLUTIONS.md), "paused" is
-// forbidden on subscriptions.lifecycle_status; "suspected_stopped" is the
-// canonical non-billing paused state already excluded by Venture P&L and forecasts.
-func (a *App) PauseSubscription(ctx context.Context, subscriptionID string, req SubscriptionWriteRequest) (SubscriptionWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return SubscriptionWriteResult{}, err
-	}
-	subscriptionID = strings.TrimSpace(subscriptionID)
-	if subscriptionID == "" {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "subscription_id 必填").WithDetail("field", "subscription_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+func (a *App) transitionSubscription(
+	ctx context.Context, subscriptionID string, req SubscriptionWriteRequest,
+	action, intent, revErrMsg, casErrMsg, inputHash string,
+	apply func(before SubscriptionSnapshot) (SubscriptionSnapshot, error),
+) (SubscriptionWriteResult, error) {
+	w, err := a.prepareWrite(req.writeMeta(), true, revErrMsg)
 	if err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-	if req.ExpectedRevision <= 0 {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "暂停订阅必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
-	if err != nil {
+	if subscriptionID, err = requireEntityID("subscription_id", subscriptionID); err != nil {
 		return SubscriptionWriteResult{}, err
 	}
 	reason := strings.TrimSpace(req.Reason)
+	return runIdempotentTx(ctx, a, action, w.key, w.actor, inputHash, w.nowStr, markSubReplay, func(tx *sql.Tx) (SubscriptionWriteResult, error) {
+		before, err := loadSubscriptionSnapshot(ctx, tx, subscriptionID)
+		if err != nil {
+			return SubscriptionWriteResult{}, err
+		}
+		if err := checkExpectedRevision("subscription_id", subscriptionID, before.Revision, req.ExpectedRevision); err != nil {
+			return SubscriptionWriteResult{}, err
+		}
+		after, err := apply(before)
+		if err != nil {
+			return SubscriptionWriteResult{}, err
+		}
+		after.Revision = before.Revision + 1
+		after.UpdatedAt = &w.nowStr
+		res, err := tx.ExecContext(ctx, `UPDATE subscriptions SET lifecycle_status=?, next_renewal_at=?, revision=revision+1 WHERE subscription_id=? AND revision=?`,
+			after.LifecycleStatus, nullableStr(after.NextRenewalAt), subscriptionID, req.ExpectedRevision)
+		if err != nil {
+			return SubscriptionWriteResult{}, err
+		}
+		if n, err := res.RowsAffected(); err != nil {
+			return SubscriptionWriteResult{}, err
+		} else if n != 1 {
+			return SubscriptionWriteResult{}, NewError(CodeRevisionConflict, false, casErrMsg).WithDetail("subscription_id", subscriptionID)
+		}
+		ca, err := a.commitAuditAndChangelog(ctx, tx, w, auditChangeSpec{
+			Action: action, Permission: "C", EntityType: "subscription", EntityID: subscriptionID, Op: "status_change",
+			Revision: after.Revision, ExpectedRevision: req.ExpectedRevision, EvidenceRefs: req.EvidenceRefs,
+			BeforeHash: HashSnapshot(before), AfterHash: HashSnapshot(after),
+			ChangePayload: struct {
+				Intent string               `json:"intent"`
+				Before SubscriptionSnapshot `json:"before"`
+				After  SubscriptionSnapshot `json:"after"`
+				Reason string               `json:"reason,omitempty"`
+			}{Intent: intent, Before: before, After: after, Reason: reason},
+		})
+		if err != nil {
+			return SubscriptionWriteResult{}, err
+		}
+		return buildSubWriteResult(after, ca, w.nowStr), nil
+	})
+}
 
+// PauseSubscription transitions an active or trial subscription to lifecycle_status="suspected_stopped".
+func (a *App) PauseSubscription(ctx context.Context, subscriptionID string, req SubscriptionWriteRequest) (SubscriptionWriteResult, error) {
+	w, err := a.prepareWrite(req.writeMeta(), true, "暂停订阅必须提供正整数 expected_revision")
+	if err != nil {
+		return SubscriptionWriteResult{}, err
+	}
+	if subscriptionID, err = requireEntityID("subscription_id", subscriptionID); err != nil {
+		return SubscriptionWriteResult{}, err
+	}
 	inputHash := HashSnapshot(struct {
 		Action           string   `json:"action"`
 		SubscriptionID   string   `json:"subscription_id"`
@@ -704,148 +513,33 @@ func (a *App) PauseSubscription(ctx context.Context, subscriptionID string, req 
 		Entrypoint       string   `json:"entrypoint"`
 		Reason           string   `json:"reason"`
 		EvidenceRefs     []string `json:"evidence_refs"`
-	}{
-		Action:           ActionSubscriptionPause,
-		SubscriptionID:   subscriptionID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
-	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	var result SubscriptionWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[SubscriptionWriteResult](ctx, tx, ActionSubscriptionPause, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := loadSubscriptionSnapshot(ctx, tx, subscriptionID)
-		if err != nil {
-			return err
-		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).
-				WithDetail("subscription_id", subscriptionID)
-		}
-		switch before.LifecycleStatus {
-		case "trial", "active":
-		case "suspected_stopped":
-			return NewError(CodeInvalidArgument, false, "订阅已处于暂停/停扣状态").WithDetail("subscription_id", subscriptionID)
-		default:
-			return NewError(CodeInvalidArgument, false, fmt.Sprintf("当前状态 %s 不可暂停", before.LifecycleStatus)).WithDetail("subscription_id", subscriptionID)
-		}
-
-		after := before
-		after.LifecycleStatus = "suspected_stopped"
-		after.NextRenewalAt = nil
-		after.Revision = before.Revision + 1
-		after.UpdatedAt = &nowStr
-
-		// 1. State transition (NO DELETE).
-		res, err := tx.ExecContext(ctx, `
-			UPDATE subscriptions
-			SET lifecycle_status = 'suspected_stopped', next_renewal_at = NULL, revision = revision + 1
-			WHERE subscription_id = ? AND revision = ?`,
-			subscriptionID, req.ExpectedRevision,
-		)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n != 1 {
-			return NewError(CodeRevisionConflict, false, "并发暂停订阅导致版本冲突").WithDetail("subscription_id", subscriptionID)
-		}
-
-		// 2. Audit write (same sql.Tx).
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionSubscriptionPause,
-			PermissionUsed:   "C",
-			ResourceRefs:     []string{subscriptionID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
+	}{ActionSubscriptionPause, subscriptionID, req.ExpectedRevision, w.actor.Type, w.actor.ID, w.actor.Entrypoint, strings.TrimSpace(req.Reason), req.EvidenceRefs})
+	return a.transitionSubscription(ctx, subscriptionID, req, ActionSubscriptionPause, "pause",
+		"暂停订阅必须提供正整数 expected_revision", "并发暂停订阅导致版本冲突", inputHash,
+		func(before SubscriptionSnapshot) (SubscriptionSnapshot, error) {
+			switch before.LifecycleStatus {
+			case "trial", "active":
+			case "suspected_stopped":
+				return SubscriptionSnapshot{}, NewError(CodeInvalidArgument, false, "订阅已处于暂停/停扣状态").WithDetail("subscription_id", subscriptionID)
+			default:
+				return SubscriptionSnapshot{}, NewError(CodeInvalidArgument, false, fmt.Sprintf("当前状态 %s 不可暂停", before.LifecycleStatus)).WithDetail("subscription_id", subscriptionID)
+			}
+			after := before
+			after.LifecycleStatus = "suspected_stopped"
+			after.NextRenewalAt = nil
+			return after, nil
 		})
-		if err != nil {
-			return err
-		}
-
-		// 3. Changelog write (same sql.Tx).
-		changePayload := struct {
-			Intent string               `json:"intent"`
-			Before SubscriptionSnapshot `json:"before"`
-			After  SubscriptionSnapshot `json:"after"`
-			Reason string               `json:"reason,omitempty"`
-		}{Intent: "pause", Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "subscription", subscriptionID, "status_change", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = SubscriptionWriteResult{
-			SubscriptionID:   subscriptionID,
-			LifecycleStatus:  after.LifecycleStatus,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Subscription:     after,
-		}
-
-		// 4. Durable idempotency receipt (same sql.Tx).
-		return saveIdempotency(ctx, tx, ActionSubscriptionPause, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return SubscriptionWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
-// CancelSubscription marks a subscription as cancelled (status change, NEVER
-// physical delete): defaults to lifecycle_status="ended", or
-// "cancelled_pending_end" when req.PendingEnd is true (paid period still running).
+// CancelSubscription marks a subscription as ended or cancelled_pending_end (never deleting the row).
 func (a *App) CancelSubscription(ctx context.Context, subscriptionID string, req SubscriptionWriteRequest) (SubscriptionWriteResult, error) {
-	if err := a.requireStore(); err != nil {
-		return SubscriptionWriteResult{}, err
-	}
-	subscriptionID = strings.TrimSpace(subscriptionID)
-	if subscriptionID == "" {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "subscription_id 必填").WithDetail("field", "subscription_id")
-	}
-	key, err := validateIdempotencyKey(req.IdempotencyKey)
+	w, err := a.prepareWrite(req.writeMeta(), true, "退订必须提供正整数 expected_revision")
 	if err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-	if req.ExpectedRevision <= 0 {
-		return SubscriptionWriteResult{}, NewError(CodeInvalidArgument, false, "退订必须提供正整数 expected_revision").WithDetail("field", "expected_revision")
-	}
-	actor, err := a.resolveActorFields(req.ActorType, req.ActorID, req.Entrypoint, req.TraceID)
-	if err != nil {
+	if subscriptionID, err = requireEntityID("subscription_id", subscriptionID); err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-
 	targetStatus := "ended"
 	if req.PendingEnd || strings.EqualFold(strings.TrimSpace(req.LifecycleStatus), "cancelled_pending_end") {
 		targetStatus = "cancelled_pending_end"
@@ -856,8 +550,6 @@ func (a *App) CancelSubscription(ctx context.Context, subscriptionID string, req
 	if err != nil {
 		return SubscriptionWriteResult{}, err
 	}
-	reason := strings.TrimSpace(req.Reason)
-
 	inputHash := HashSnapshot(struct {
 		Action           string   `json:"action"`
 		SubscriptionID   string   `json:"subscription_id"`
@@ -869,128 +561,25 @@ func (a *App) CancelSubscription(ctx context.Context, subscriptionID string, req
 		NextRenewalAt    *string  `json:"next_renewal_at"`
 		Reason           string   `json:"reason"`
 		EvidenceRefs     []string `json:"evidence_refs"`
-	}{
-		Action:           ActionSubscriptionCancel,
-		SubscriptionID:   subscriptionID,
-		ExpectedRevision: req.ExpectedRevision,
-		ActorType:        actor.Type,
-		ActorID:          actor.ID,
-		Entrypoint:       actor.Entrypoint,
-		TargetStatus:     targetStatus,
-		NextRenewalAt:    nextRenewal,
-		Reason:           reason,
-		EvidenceRefs:     req.EvidenceRefs,
-	})
-
-	nowStr := a.now().In(model.Shanghai).Format(time.RFC3339Nano)
-	var result SubscriptionWriteResult
-	err = a.store.WithTx(ctx, func(tx *sql.Tx) error {
-		if saved, hit, err := lookupIdempotency[SubscriptionWriteResult](ctx, tx, ActionSubscriptionCancel, key, inputHash); err != nil {
-			return err
-		} else if hit {
-			saved.IdempotentReplay = true
-			result = saved
-			return nil
-		}
-
-		before, err := loadSubscriptionSnapshot(ctx, tx, subscriptionID)
-		if err != nil {
-			return err
-		}
-		if before.Revision != req.ExpectedRevision {
-			return NewError(CodeRevisionConflict, false, fmt.Sprintf("版本冲突：期望 revision=%d，当前 revision=%d", req.ExpectedRevision, before.Revision)).
-				WithDetail("subscription_id", subscriptionID)
-		}
-		if before.LifecycleStatus == "ended" {
-			return NewError(CodeInvalidArgument, false, "订阅已退订结束").WithDetail("subscription_id", subscriptionID)
-		}
-		if before.LifecycleStatus == "cancelled_pending_end" && targetStatus == "cancelled_pending_end" {
-			return NewError(CodeInvalidArgument, false, "订阅已处于待到期退订状态").WithDetail("subscription_id", subscriptionID)
-		}
-
-		after := before
-		after.LifecycleStatus = targetStatus
-		if targetStatus == "ended" {
-			after.NextRenewalAt = nil
-		} else if nextRenewal != nil {
-			after.NextRenewalAt = nextRenewal
-		}
-		after.Revision = before.Revision + 1
-		after.UpdatedAt = &nowStr
-
-		// 1. State change (NO DELETE: record persists in subscriptions table).
-		res, err := tx.ExecContext(ctx, `
-			UPDATE subscriptions
-			SET lifecycle_status = ?, next_renewal_at = ?, revision = revision + 1
-			WHERE subscription_id = ? AND revision = ?`,
-			after.LifecycleStatus, nullableStr(after.NextRenewalAt), subscriptionID, req.ExpectedRevision,
-		)
-		if err != nil {
-			return err
-		}
-		if n, err := res.RowsAffected(); err != nil {
-			return err
-		} else if n != 1 {
-			return NewError(CodeRevisionConflict, false, "并发退订导致版本冲突").WithDetail("subscription_id", subscriptionID)
-		}
-
-		// 2. Audit write (same sql.Tx).
-		beforeHash := HashSnapshot(before)
-		afterHash := HashSnapshot(after)
-		auditEntry, err := a.auditWriter.Append(ctx, tx, AuditRecord{
-			TraceID:          actor.TraceID,
-			ActorID:          actor.ID,
-			ActorType:        actor.Type,
-			Entrypoint:       actor.Entrypoint,
-			Action:           ActionSubscriptionCancel,
-			PermissionUsed:   "C",
-			ResourceRefs:     []string{subscriptionID},
-			EvidenceRefs:     req.EvidenceRefs,
-			IdempotencyKey:   key,
-			ExpectedRevision: req.ExpectedRevision,
-			BeforeHash:       beforeHash,
-			AfterHash:        afterHash,
-			OccurredAt:       nowStr,
+	}{ActionSubscriptionCancel, subscriptionID, req.ExpectedRevision, w.actor.Type, w.actor.ID, w.actor.Entrypoint, targetStatus, nextRenewal, strings.TrimSpace(req.Reason), req.EvidenceRefs})
+	return a.transitionSubscription(ctx, subscriptionID, req, ActionSubscriptionCancel, "cancel",
+		"退订必须提供正整数 expected_revision", "并发退订导致版本冲突", inputHash,
+		func(before SubscriptionSnapshot) (SubscriptionSnapshot, error) {
+			if before.LifecycleStatus == "ended" {
+				return SubscriptionSnapshot{}, NewError(CodeInvalidArgument, false, "订阅已退订结束").WithDetail("subscription_id", subscriptionID)
+			}
+			if before.LifecycleStatus == "cancelled_pending_end" && targetStatus == "cancelled_pending_end" {
+				return SubscriptionSnapshot{}, NewError(CodeInvalidArgument, false, "订阅已处于待到期退订状态").WithDetail("subscription_id", subscriptionID)
+			}
+			after := before
+			after.LifecycleStatus = targetStatus
+			if targetStatus == "ended" {
+				after.NextRenewalAt = nil
+			} else if nextRenewal != nil {
+				after.NextRenewalAt = nextRenewal
+			}
+			return after, nil
 		})
-		if err != nil {
-			return err
-		}
-
-		// 3. Changelog write (same sql.Tx).
-		changePayload := struct {
-			Intent string               `json:"intent"`
-			Before SubscriptionSnapshot `json:"before"`
-			After  SubscriptionSnapshot `json:"after"`
-			Reason string               `json:"reason,omitempty"`
-		}{Intent: "cancel", Before: before, After: after, Reason: reason}
-		changeID, changeSeq, err := appendChangelog(ctx, tx, "subscription", subscriptionID, "status_change", after.Revision, changePayload, auditEntry.AuditID, key, actor, nowStr)
-		if err != nil {
-			return err
-		}
-
-		result = SubscriptionWriteResult{
-			SubscriptionID:   subscriptionID,
-			LifecycleStatus:  after.LifecycleStatus,
-			Revision:         after.Revision,
-			AuditID:          auditEntry.AuditID,
-			BeforeHash:       auditEntry.BeforeHash,
-			AfterHash:        auditEntry.AfterHash,
-			PrevEventHash:    auditEntry.PrevEventHash,
-			EventHash:        auditEntry.EventHash,
-			ChangeID:         changeID,
-			ChangeSeq:        changeSeq,
-			OccurredAt:       nowStr,
-			IdempotentReplay: false,
-			Subscription:     after,
-		}
-
-		// 4. Durable idempotency receipt (same sql.Tx).
-		return saveIdempotency(ctx, tx, ActionSubscriptionCancel, key, actor, inputHash, result, nowStr)
-	})
-	if err != nil {
-		return SubscriptionWriteResult{}, MapError(err)
-	}
-	return result, nil
 }
 
 // GetSubscription returns the current persisted snapshot of a subscription.
@@ -998,24 +587,21 @@ func (a *App) GetSubscription(ctx context.Context, subscriptionID string) (Subsc
 	if err := a.requireStore(); err != nil {
 		return SubscriptionSnapshot{}, err
 	}
-	subscriptionID = strings.TrimSpace(subscriptionID)
-	if subscriptionID == "" {
-		return SubscriptionSnapshot{}, NewError(CodeInvalidArgument, false, "subscription_id 必填").WithDetail("field", "subscription_id")
+	var err error
+	if subscriptionID, err = requireEntityID("subscription_id", subscriptionID); err != nil {
+		return SubscriptionSnapshot{}, err
 	}
 	var snap SubscriptionSnapshot
-	err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
-		var err error
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		snap, err = loadSubscriptionSnapshot(ctx, tx, subscriptionID)
 		return err
-	})
-	if err != nil {
+	}); err != nil {
 		return SubscriptionSnapshot{}, MapError(err)
 	}
 	return snap, nil
 }
 
-// ListSubscriptions queries persisted subscriptions (including cancelled/ended
-// records) through a consistent read-only snapshot.
+// ListSubscriptions queries persisted subscriptions through a consistent read-only snapshot.
 func (a *App) ListSubscriptions(ctx context.Context, q ListSubscriptionsQuery) (ListSubscriptionsPayload, error) {
 	if err := a.requireStore(); err != nil {
 		return ListSubscriptionsPayload{}, err
@@ -1028,7 +614,6 @@ func (a *App) ListSubscriptions(ctx context.Context, q ListSubscriptionsQuery) (
 	if err != nil {
 		return ListSubscriptionsPayload{}, err
 	}
-
 	var conds []string
 	var args []any
 	if status != "" && status != "all" {
@@ -1043,49 +628,20 @@ func (a *App) ListSubscriptions(ctx context.Context, q ListSubscriptionsQuery) (
 	if len(conds) > 0 {
 		whereClause = " WHERE " + strings.Join(conds, " AND ")
 	}
-
 	out := ListSubscriptionsPayload{Items: []SubscriptionSnapshot{}}
-	err = a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
+	if err := a.store.WithReadTx(ctx, func(tx *sql.Tx) error {
 		if err := tx.QueryRowContext(ctx, `SELECT COUNT(*) FROM subscriptions`+whereClause, args...).Scan(&out.Total); err != nil {
 			return err
 		}
-		queryArgs := append(append([]any{}, args...), limit)
-		rows, err := tx.QueryContext(ctx, `
-			SELECT subscription_id, account_id, source_id, merchant_name, plan_name,
-			       price_minor, currency, billing_period, next_renewal_at, lifecycle_status, revision
-			FROM subscriptions`+whereClause+`
-			ORDER BY merchant_name ASC, subscription_id ASC
-			LIMIT ?`, queryArgs...,
-		)
+		rows, err := tx.QueryContext(ctx, `SELECT `+subSelectCols+` FROM subscriptions`+whereClause+` ORDER BY merchant_name ASC, subscription_id ASC LIMIT ?`, append(append([]any{}, args...), limit)...)
 		if err != nil {
 			return err
 		}
 		defer rows.Close()
 		for rows.Next() {
-			var s SubscriptionSnapshot
-			var acct, plan, renewal sql.NullString
-			var price sql.NullInt64
-			if err := rows.Scan(
-				&s.SubscriptionID, &acct, &s.SourceID, &s.MerchantName, &plan,
-				&price, &s.Currency, &s.BillingPeriod, &renewal, &s.LifecycleStatus, &s.Revision,
-			); err != nil {
+			s, err := scanSubscription(rows)
+			if err != nil {
 				return err
-			}
-			if acct.Valid {
-				v := acct.String
-				s.AccountID = &v
-			}
-			if plan.Valid {
-				v := plan.String
-				s.PlanName = &v
-			}
-			if price.Valid {
-				v := price.Int64
-				s.PriceMinor = &v
-			}
-			if renewal.Valid {
-				v := renewal.String
-				s.NextRenewalAt = &v
 			}
 			out.Items = append(out.Items, s)
 		}
@@ -1093,15 +649,12 @@ func (a *App) ListSubscriptions(ctx context.Context, q ListSubscriptionsQuery) (
 			return err
 		}
 		for i := range out.Items {
-			_, updatedAt, err := entityRevisionAndUpdated(ctx, tx, "subscription", out.Items[i].SubscriptionID)
-			if err != nil {
+			if _, out.Items[i].UpdatedAt, err = entityRevisionAndUpdated(ctx, tx, "subscription", out.Items[i].SubscriptionID); err != nil {
 				return err
 			}
-			out.Items[i].UpdatedAt = updatedAt
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		return ListSubscriptionsPayload{}, MapError(err)
 	}
 	return out, nil

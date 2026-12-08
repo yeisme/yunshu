@@ -2,7 +2,6 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { Importer, type CSVDetectionResult } from "@/mygo";
-import { installPreviewRuntime } from "@/lib/mygo-preview";
 import {
   detectCsvTemplateLocal,
   MAX_XLSX_BYTES,
@@ -158,36 +157,29 @@ describe("ImportWizard v06 (.xlsx & Apple Card / Wise / Stripe multi-currency)",
     );
   });
 
-  test("browser preview fallback throws descriptive guidance for native .xlsx parsing", async () => {
-    const g = globalThis as Record<string, unknown>;
-    const prevMygo = g.mygo;
-    const prevLocation = g.location;
-    try {
-      delete g.mygo;
-      g.location = { search: "" };
-      await installPreviewRuntime();
+  test("propagates descriptive RPC errors for unsupported spreadsheet parsing", async () => {
+    await withMockMygo(
+      async (method) => {
+        throw new Error(`${method}: 请在 macOS 桌面端或本地 Go 服务中解析 .xlsx`);
+      },
+      async () => {
+        let detectErr = "";
+        try {
+          await Importer.detectBase64Spreadsheet("微信账单.xlsx", "UEsDBAo=");
+        } catch (e) {
+          detectErr = e instanceof Error ? e.message : String(e);
+        }
+        expect(detectErr.includes("macOS 桌面端")).toBe(true);
 
-      let detectErr = "";
-      try {
-        await Importer.detectBase64Spreadsheet("微信账单.xlsx", "UEsDBAo=");
-      } catch (e) {
-        detectErr = e instanceof Error ? e.message : String(e);
-      }
-      expect(detectErr.includes("macOS 桌面端")).toBe(true);
-
-      let parseErr = "";
-      try {
-        await Importer.parseXLSXToCSVBase64("UEsDBAo=");
-      } catch (e) {
-        parseErr = e instanceof Error ? e.message : String(e);
-      }
-      expect(parseErr.includes("macOS 桌面端")).toBe(true);
-    } finally {
-      if (prevMygo === undefined) delete g.mygo;
-      else g.mygo = prevMygo;
-      if (prevLocation === undefined) delete g.location;
-      else g.location = prevLocation;
-    }
+        let parseErr = "";
+        try {
+          await Importer.parseXLSXToCSVBase64("UEsDBAo=");
+        } catch (e) {
+          parseErr = e instanceof Error ? e.message : String(e);
+        }
+        expect(parseErr.includes("macOS 桌面端")).toBe(true);
+      },
+    );
   });
 
   test("detects Apple Card, Wise, and Stripe CSVs and preserves multi-currency columns", () => {

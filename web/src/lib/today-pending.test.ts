@@ -134,5 +134,61 @@ describe("mergePendingQueue", () => {
     expect(merged.items.map((r) => r.entry_id)).toEqual(["b"]);
     expect(merged.items[0]?.direction).toBe("expense");
     expect(merged.count).toBe(1);
+    expect(merged.amount_minor).toBe(1_000);
+    expect(merged.warnings).toBe(undefined);
+    expect(merged.groups).toEqual([{ direction: "expense", currency: "CNY", count: 1, amount_minor: 1_000 }]);
+  });
+
+  test("单方向单币种待确认：返回合计 amount_minor、单组汇总且无混合警告", () => {
+    const pending = queue([goItem("a", 1_500, "expense")], 1);
+    const merged = mergePendingQueue(pending, [], [row("b", { amount_minor: 2_500, direction: "expense", currency: "CNY" })]);
+    expect(merged.count).toBe(2);
+    expect(merged.amount_minor).toBe(4_000);
+    expect(merged.warnings).toBe(undefined);
+    expect(merged.groups).toEqual([{ direction: "expense", currency: "CNY", count: 2, amount_minor: 4_000 }]);
+  });
+
+  test("混合方向（如 expense + refund）返回 amount_minor=null 与 pending_mixed_directions", () => {
+    const pending = queue([goItem("a", 5_000, "expense")], 1);
+    const merged = mergePendingQueue(pending, [], [row("b", { amount_minor: 1_200, direction: "refund", currency: "CNY" })]);
+    expect(merged.count).toBe(2);
+    expect(merged.amount_minor).toBe(null);
+    expect(merged.warnings).toEqual(["pending_mixed_directions"]);
+    expect(merged.groups).toEqual([
+      { direction: "expense", currency: "CNY", count: 1, amount_minor: 5_000 },
+      { direction: "refund", currency: "CNY", count: 1, amount_minor: 1_200 },
+    ]);
+  });
+
+  test("混合币种（如 CNY + USD）返回 amount_minor=null 与 pending_mixed_currencies", () => {
+    const pending = queue([goItem("a", 3_000, "expense")], 1);
+    const merged = mergePendingQueue(pending, [], [row("b", { amount_minor: 900, direction: "expense", currency: "USD" })]);
+    expect(merged.count).toBe(2);
+    expect(merged.amount_minor).toBe(null);
+    expect(merged.warnings).toEqual(["pending_mixed_currencies"]);
+    expect(merged.groups).toEqual([
+      { direction: "expense", currency: "CNY", count: 1, amount_minor: 3_000 },
+      { direction: "expense", currency: "USD", count: 1, amount_minor: 900 },
+    ]);
+  });
+
+  test("同时混合方向与币种返回 amount_minor=null 且同时保留两条混合警告", () => {
+    const pending = queue([goItem("a", 3_000, "expense")], 1);
+    const merged = mergePendingQueue(
+      pending,
+      [],
+      [
+        row("b", { amount_minor: 900, direction: "expense", currency: "USD" }),
+        row("c", { amount_minor: 400, direction: "refund", currency: "USD" }),
+      ],
+    );
+    expect(merged.count).toBe(3);
+    expect(merged.amount_minor).toBe(null);
+    expect(merged.warnings).toEqual(["pending_mixed_directions", "pending_mixed_currencies"]);
+    expect(merged.groups).toEqual([
+      { direction: "expense", currency: "CNY", count: 1, amount_minor: 3_000 },
+      { direction: "expense", currency: "USD", count: 1, amount_minor: 900 },
+      { direction: "refund", currency: "USD", count: 1, amount_minor: 400 },
+    ]);
   });
 });

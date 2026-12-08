@@ -13,14 +13,14 @@ import {
 } from "lucide-react";
 import { Popover } from "radix-ui";
 import { Button } from "@/components/ui/button";
-import { ProfileManagerDialog, readProfiles } from "./ProfileManagerDialog";
+import { ProfileManagerDialog, profileSharingLabel, readProfiles } from "./ProfileManagerDialog";
 import { formatUserError } from "./EmptyState";
 import { Profiles } from "@/mygo";
 import { AccountSelect, useAccounts } from "@/components/yunshu/account";
 import { useAuth } from "@/lib/auth-context";
 import { mmdd, timeHM } from "@/lib/format";
 import { useGo, useWorkspace } from "@/lib/go";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import {
   EVENT_KEYMAP_MODE_CHANGED,
   KEYMAP_MODE_STORAGE_KEY,
@@ -118,10 +118,17 @@ export function WorkspaceAccountMenu({
   const [profileBusy, setProfileBusy] = useState(false);
   const [profileError, setProfileError] = useState("");
   const triggerRef = useRef<HTMLButtonElement>(null);
-  const needsProfiles = open || managing;
-  const catalogue = useGo(() => needsProfiles ? readProfiles() : Promise.resolve(null), [needsProfiles, version]);
+  const inspectingProfiles = open || managing;
+  const catalogue = useGo(readProfiles, [version, inspectingProfiles]);
   const available = catalogue.data?.profiles.filter((p) => !p.archived_at) ?? [];
   const active = available.find((p) => p.profile_id === catalogue.data?.active_profile_id);
+  const activeSharingLabel = active?.share_mode === "shared_owner" ? "共享主账本"
+    : active?.share_mode === "shared_member" ? profileSharingLabel(active) : "";
+  const sharingPill = activeSharingLabel && (
+    <span className="shrink-0 rounded-full border border-primary/30 bg-primary/10 px-1.5 py-0.5 text-[11px] text-primary">
+      {activeSharingLabel}
+    </span>
+  );
   const error = profileError || (catalogue.error ? formatUserError(catalogue.error, "读取档案").title : "");
   const runProfileAction = async (action: () => Promise<unknown>) => {
     if (preview || profileBusy || catalogue.loading) return false;
@@ -184,7 +191,7 @@ export function WorkspaceAccountMenu({
           ref={triggerRef}
           type="button"
           data-testid={testId ?? "sidebar-runtime-status"}
-          aria-label={`工作区与账户切换：${isDemo ? "演示沙盒" : "真实账本"} · ${syncLabel}`}
+          aria-label={`工作区与账户切换：${isDemo ? "演示沙盒" : "真实账本"} · ${syncLabel}${activeSharingLabel ? " · " + activeSharingLabel : ""}`}
           className={cn(
             "ys-btn-tactile flex h-10 w-full flex-col justify-center gap-1 rounded-lg border border-border bg-card px-2.5 text-left transition-colors hover:bg-muted/60 focus-visible:ring-2 focus-visible:ring-ring",
             compact && "max-md:min-h-12",
@@ -223,6 +230,7 @@ export function WorkspaceAccountMenu({
               {info ? `截至 ${mmdd(info.as_of)} ${timeHM(info.as_of)}` : "工作区载入中"}
               {preview ? " · 快照" : ""}
             </span>
+            {sharingPill}
             {defaultAccount && (
               <span className="truncate text-foreground/80">{defaultAccount.name}</span>
             )}
@@ -238,8 +246,18 @@ export function WorkspaceAccountMenu({
           collisionPadding={12}
           data-slot="workspace-account-popover"
           data-testid="workspace-account-popover"
+          onPointerDownOutside={(event) => {
+            if (event.target instanceof Element && event.target.closest('[data-slot="account-select-popover"]')) {
+              event.preventDefault();
+            }
+          }}
+          onInteractOutside={(event) => {
+            if (event.target instanceof Element && event.target.closest('[data-slot="account-select-popover"]')) {
+              event.preventDefault();
+            }
+          }}
           onCloseAutoFocus={(event) => { if (managing) event.preventDefault(); }}
-          className="z-50 max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl border border-border bg-popover p-3.5 text-popover-foreground shadow-lg"
+          className="ys-spatial-sheet z-[65] max-h-[var(--radix-popover-content-available-height)] w-72 max-w-[calc(100vw-1.5rem)] overflow-y-auto rounded-xl bg-popover p-3.5 text-popover-foreground"
         >
           <div className="flex flex-col gap-3">
             {/* 1. 数据集一键切换 */}
@@ -292,7 +310,10 @@ export function WorkspaceAccountMenu({
             <section className="grid min-w-0 gap-1.5 border-t border-border pt-2.5" aria-label="本地账本档案">
               <div className="flex items-baseline justify-between gap-2 text-xs">
                 <span className="shrink-0 font-medium text-muted-foreground">本地账本档案</span>
-                <span className="truncate font-medium">{active?.name ?? (catalogue.loading ? "读取中…" : preview ? "浏览器预览" : "—")}</span>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <span className="truncate font-medium">{active?.name ?? (catalogue.loading ? "读取中…" : preview ? "浏览器预览" : "—")}</span>
+                  {sharingPill}
+                </span>
               </div>
               {available.length > 1 && <div className="grid max-h-32 gap-1 overflow-y-auto">
                 {available.map((p) => <Button key={p.profile_id} size="sm" variant={p === active ? "secondary" : "ghost"}
@@ -376,7 +397,6 @@ export function WorkspaceAccountMenu({
                 noneLabel="不固定默认账户"
                 placeholder="选择常用支付账户"
                 size="sm"
-                portal={false}
                 data-testid="workspace-default-account-select"
                 aria-label="默认支付账户"
                 onValueChange={(nextId) => {

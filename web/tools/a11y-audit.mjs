@@ -2,25 +2,38 @@
 // 用法：node tools/a11y-audit.mjs [--base http://127.0.0.1:5173] [--dark]
 import { spawn } from "node:child_process";
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
-import { createServer } from "node:http";
-import { extname, join, resolve } from "node:path";
+import { join, resolve } from "node:path";
+import { startGoPreviewServer } from "./preview-server.mjs";
 
 const CHROME = process.env.CHROME_BIN || "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome";
 const ROOT = resolve(import.meta.dirname, "..");
 const DIST_DIR = join(ROOT, "dist");
 const SRC_DIR = join(ROOT, "src");
 
-const ROUTES = [
-  ["today", "今日"],
-  ["ledger", "账本"],
-  ["categories", "分类"],
-  ["goals", "目标"],
-  ["ventures", "事业"],
-  ["balance", "资产负债"],
-  ["shock", "压力测试"],
-  ["subs", "订阅"],
+const DEFAULT_ROUTES = [
+  ["overview", "总览"],
+  ["ledger", "流水"],
+  ["accounts", "账户与净值"],
+  ["investments", "投资"],
+  ["recurring", "周期与目标"],
+  ["planning", "规划与工具"],
   ["settings", "设置"],
 ];
+
+function detectRoutes() {
+  const appPath = join(ROOT, "src/App.tsx");
+  if (!existsSync(appPath)) return DEFAULT_ROUTES;
+  const src = readFileSync(appPath, "utf8");
+  const navMatch = src.match(/const\s+NAV\b[\s\S]*?=\s*\[([\s\S]*?)\];/);
+  if (!navMatch) return DEFAULT_ROUTES;
+  const found = [];
+  for (const m of navMatch[1].matchAll(/route:\s*["']([a-z0-9-]+)["'][\s\S]*?label:\s*["']([^"']+)["']/g)) {
+    found.push([m[1], m[2]]);
+  }
+  return found.length >= 4 ? found : DEFAULT_ROUTES;
+}
+
+const ROUTES = detectRoutes();
 
 const MIME = {
   ".html": "text/html; charset=utf-8",
@@ -86,74 +99,59 @@ function auditStaticBareOutlineNone() {
 }
 
 async function startDistServer() {
-  if (!existsSync(join(DIST_DIR, "index.html"))) {
-    throw new Error(`Missing ${DIST_DIR}/index.html. Run "bun run build:web" first.`);
-  }
-  const server = createServer((req, res) => {
-    const urlPath = (req.url || "/").split("?")[0];
-    let filePath = join(DIST_DIR, urlPath === "/" ? "index.html" : urlPath);
-    if (!existsSync(filePath) || statSync(filePath).isDirectory()) {
-      filePath = join(DIST_DIR, "index.html");
-    }
-    res.writeHead(200, { "Content-Type": MIME[extname(filePath)] || "application/octet-stream" });
-    res.end(readFileSync(filePath));
-  });
-  await new Promise((res) => server.listen(0, "127.0.0.1", res));
-  const addr = server.address();
-  return { server, baseUrl: `http://127.0.0.1:${addr.port}` };
-}
-
-async function isReachable(url) {
-  try {
-    const res = await fetch(url, { signal: AbortSignal.timeout(800) });
-    return res.ok;
-  } catch {
-    return false;
-  }
+  return startGoPreviewServer({ webDir: ROOT, distDir: DIST_DIR });
 }
 
 async function launchCdp() {
-  const profileDir = `/tmp/yunshu-a11y-${process.pid}-${Date.now()}`;
-  mkdirSync(profileDir, { recursive: true });
-  const chrome = spawn(
-    CHROME,
-    [
-      "--headless=new",
-      "--remote-debugging-port=0",
-      `--user-data-dir=${profileDir}`,
-      "--no-first-run",
-      "--no-default-browser-check",
-      "--hide-scrollbars",
-      "--force-color-profile=srgb",
-      "about:blank",
-    ],
-    { stdio: ["ignore", "ignore", "pipe"] },
-  );
+  let profileDir = null;
+  let chrome = null;
+  let wsUrl = process.env.YUNSHU_CHROME_WS || null;
+  if (!wsUrl) {
+    profileDir = `/tmp/yunshu-a11y-${process.pid}-${Date.now()}`;
+    mkdirSync(profileDir, { recursive: true });
+    chrome = spawn(
+      CHROME,
+      [
+        "--headless=new",
+        "--remote-debugging-port=0",
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--hide-scrollbars",
+        "--force-color-profile=srgb",
+        "--disable-background-timer-throttling",
+        "--disable-renderer-backgrounding",
+        "--disable-backgrounding-occluded-windows",
+        "about:blank",
+      ],
+      { stdio: ["ignore", "ignore", "pipe"] },
+    );
 
-  const wsUrl = await new Promise((resolveUrl, rejectUrl) => {
-    let stderrBuf = "";
-    const timer = setTimeout(() => {
-      rejectUrl(new Error(`Timed out waiting for Chrome DevTools WS URL. stderr: ${stderrBuf.slice(-400)}`));
-    }, 15000);
-    chrome.stderr.on("data", (chunk) => {
-      stderrBuf += chunk.toString("utf8");
-      const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
-      if (m) {
+    wsUrl = await new Promise((resolveUrl, rejectUrl) => {
+      let stderrBuf = "";
+      const timer = setTimeout(() => {
+        rejectUrl(new Error(`Timed out waiting for Chrome DevTools WS URL. stderr: ${stderrBuf.slice(-400)}`));
+      }, 15000);
+      chrome.stderr.on("data", (chunk) => {
+        stderrBuf += chunk.toString("utf8");
+        const m = stderrBuf.match(/DevTools listening on (ws:\/\/[^\s]+)/);
+        if (m) {
+          clearTimeout(timer);
+          resolveUrl(m[1]);
+        }
+      });
+      chrome.once("exit", (code, signal) => {
         clearTimeout(timer);
-        resolveUrl(m[1]);
-      }
+        rejectUrl(new Error(`Chrome exited early (code=${code}, signal=${signal}). stderr: ${stderrBuf.slice(-400)}`));
+      });
+    }).catch((err) => {
+      try {
+        chrome.kill();
+      } catch {}
+      rmSync(profileDir, { recursive: true, force: true });
+      throw err;
     });
-    chrome.once("exit", (code, signal) => {
-      clearTimeout(timer);
-      rejectUrl(new Error(`Chrome exited early (code=${code}, signal=${signal}). stderr: ${stderrBuf.slice(-400)}`));
-    });
-  }).catch((err) => {
-    try {
-      chrome.kill();
-    } catch {}
-    rmSync(profileDir, { recursive: true, force: true });
-    throw err;
-  });
+  }
 
   const ws = new WebSocket(wsUrl);
   await new Promise((res) => ws.addEventListener("open", res, { once: true }));
@@ -170,10 +168,23 @@ async function launchCdp() {
       for (const fn of listeners) fn(msg);
     }
   });
-  const send = (method, params = {}, sessionId) =>
+  const send = (method, params = {}, sessionId, timeoutMs = 45000) =>
     new Promise((resolvePromise, rejectPromise) => {
       const id = ++seq;
-      pending.set(id, { resolve: resolvePromise, reject: rejectPromise });
+      const timer = setTimeout(() => {
+        pending.delete(id);
+        rejectPromise(new Error(`CDP timeout after ${timeoutMs}ms: ${method}`));
+      }, timeoutMs);
+      pending.set(id, {
+        resolve: (v) => {
+          clearTimeout(timer);
+          resolvePromise(v);
+        },
+        reject: (e) => {
+          clearTimeout(timer);
+          rejectPromise(e);
+        },
+      });
       ws.send(JSON.stringify({ id, method, params, sessionId }));
     });
 
@@ -184,6 +195,7 @@ async function launchCdp() {
       try {
         ws.close();
       } catch {}
+      if (!chrome) return;
       try {
         chrome.kill();
       } catch {}
@@ -292,163 +304,199 @@ const DOM_AUDIT_EXPR = `(() => {
 let srv = null;
 let baseUrl = baseArg || process.env.YUNSHU_BASE || null;
 if (!baseUrl) {
-  if (await isReachable("http://127.0.0.1:5173")) {
-    baseUrl = "http://127.0.0.1:5173";
-  } else {
-    srv = await startDistServer();
-    baseUrl = srv.baseUrl;
-  }
+  srv = await startDistServer();
+  baseUrl = srv.baseUrl;
 }
 
 const staticHits = auditStaticHardcodedColors();
 const staticOutlineHits = auditStaticBareOutlineNone();
 const cdp = await launchCdp();
-const results = [];
+const results = new Array(ROUTES.length);
 let skipLinkOk = false;
 let reducedMotionOk = false;
 let focusRingOk = false;
 
-try {
-  for (const [idx, [route, label]] of ROUTES.entries()) {
-    const { targetId } = await cdp.send("Target.createTarget", { url: "about:blank" });
-    const { sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true });
-    const cmd = (method, params = {}) => cdp.send(method, params, sessionId);
-    const errors = [];
-    const onMsg = (m) => {
-      if (m.sessionId !== sessionId) return;
-      if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails?.text || "Runtime exception");
-      if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
-        errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
-      }
-    };
-    cdp.listeners.push(onMsg);
-
-    await cmd("Runtime.enable");
-    await cmd("Page.enable");
-    await cmd("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-    await cmd("Emulation.setEmulatedMedia", {
-      features: [
-        { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
-        { name: "prefers-reduced-motion", value: "no-preference" },
-      ],
-    });
-    await cmd("Page.navigate", { url: `${baseUrl}/#/${route}` });
-
-    for (let w = 0; w < 30; w++) {
-      await sleep(120);
-      const ready = (
-        await cmd("Runtime.evaluate", {
-          returnByValue: true,
-          expression: `Boolean(document.querySelector('#main') && !document.querySelector('#main [aria-busy="true"]'))`,
-        })
-      ).result.value;
-      if (ready && w >= 6) break;
-    }
-    await sleep(300);
-
-    const metrics = (await cmd("Runtime.evaluate", { returnByValue: true, expression: DOM_AUDIT_EXPR })).result.value;
-
-    await cmd("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
-    await sleep(150);
-    const overflow1100 = (
-      await cmd("Runtime.evaluate", {
-        returnByValue: true,
-        expression: `Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)`,
-      })
-    ).result.value;
-
-    if (idx === 0) {
-      await cmd("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
-      await cmd("Page.bringToFront");
-      await sleep(100);
-      await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-      await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-      await sleep(220);
-      const skipState = (
-        await cmd("Runtime.evaluate", {
-          returnByValue: true,
-          expression: `(() => {
-            const el = document.activeElement;
-            if (!el || !el.classList.contains("skip-link")) return { ok: false };
-            const r = el.getBoundingClientRect();
-            const cs = getComputedStyle(el);
-            return { ok: r.top >= 0 && r.width > 20 && parseFloat(cs.opacity) > 0.9 && cs.outlineStyle !== "none" };
-          })()`,
-        })
-      ).result.value;
-      skipLinkOk = Boolean(skipState?.ok);
-
-      await cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-      await cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
-      await sleep(160);
-      const focusState = (
-        await cmd("Runtime.evaluate", {
-          returnByValue: true,
-          expression: `(() => {
-            const el = document.activeElement;
-            if (!el || el === document.body) return { ok: false };
-            const cs = getComputedStyle(el);
-            const hasOutline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2;
-            const hasShadow = cs.boxShadow && cs.boxShadow !== "none";
-            return { ok: hasOutline || hasShadow };
-          })()`,
-        })
-      ).result.value;
-      focusRingOk = Boolean(focusState?.ok);
-
-      await cmd("Emulation.setEmulatedMedia", {
-        features: [
-          { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
-          { name: "prefers-reduced-motion", value: "reduce" },
-        ],
-      });
-      await sleep(60);
-      const motionState = (
-        await cmd("Runtime.evaluate", {
-          returnByValue: true,
-          expression: `(() => {
-            const el = document.querySelector(".skip-link") || document.body;
-            const cs = getComputedStyle(el);
-            return parseFloat(cs.transitionDuration) <= 0.001 && parseFloat(cs.animationDuration) <= 0.001;
-          })()`,
-        })
-      ).result.value;
-      reducedMotionOk = Boolean(motionState);
-    }
-
-    const horizontalOverflow = Math.max(metrics.overflow1440, overflow1100);
-    const totalHardcoded = metrics.hardcodedColors + staticHits.length;
-    const totalOutlineNone = metrics.outlineNone + staticOutlineHits.length;
-    const pass =
-      metrics.h1Count === 1 &&
-      metrics.headingSkips === 0 &&
-      metrics.nestedButtons === 0 &&
-      metrics.svgsWithoutHidden === 0 &&
-      totalHardcoded === 0 &&
-      totalOutlineNone === 0 &&
-      horizontalOverflow === 0 &&
-      errors.length === 0;
-
-    results.push({
-      route,
-      label,
-      h1Count: metrics.h1Count,
-      headingSkips: metrics.headingSkips,
-      nestedButtons: metrics.nestedButtons,
-      svgsWithoutHidden: metrics.svgsWithoutHidden,
-      hardcodedColors: totalHardcoded,
-      outlineNone: totalOutlineNone,
-      horizontalOverflow,
-      errors: errors.length,
-      pass,
-    });
-
-    cdp.listeners.splice(cdp.listeners.indexOf(onMsg), 1);
-    await cdp.send("Target.closeTarget", { targetId });
+let createLock = Promise.resolve();
+async function openDesktopWorker() {
+  let releaseLock;
+  const prevLock = createLock;
+  createLock = new Promise((r) => { releaseLock = r; });
+  await prevLock;
+  let targetId;
+  let sessionId;
+  try {
+    ({ targetId } = await cdp.send("Target.createTarget", { url: "about:blank", newWindow: true }));
+    ({ sessionId } = await cdp.send("Target.attachToTarget", { targetId, flatten: true }));
+  } finally {
+    releaseLock();
   }
+  const cmd = (method, params = {}) => cdp.send(method, params, sessionId);
+  const errors = [];
+  const onMsg = (m) => {
+    if (m.sessionId !== sessionId) return;
+    if (m.method === "Runtime.exceptionThrown") errors.push(m.params.exceptionDetails?.text || "Runtime exception");
+    if (m.method === "Runtime.consoleAPICalled" && m.params.type === "error") {
+      errors.push(m.params.args.map((a) => a.value ?? a.description).join(" "));
+    }
+  };
+  cdp.listeners.push(onMsg);
+  await cmd("Runtime.enable");
+  await cmd("Page.enable");
+  await cmd("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+  await cmd("Emulation.setEmulatedMedia", {
+    features: [
+      { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+      { name: "prefers-reduced-motion", value: "no-preference" },
+    ],
+  });
+  const evalVal = async (expression, awaitPromise = false) =>
+    (await cmd("Runtime.evaluate", { returnByValue: true, expression, awaitPromise })).result?.value;
+  const waitFrames = (n = 2) =>
+    evalVal(`(async () => { for (let i = 0; i < ${n}; i++) await new Promise((r) => requestAnimationFrame(r)); })()`, true);
+  const waitFor = async (expr, timeoutMs = 6000, pollMs = 25) => {
+    const deadline = Date.now() + timeoutMs;
+    while (Date.now() < deadline) {
+      if (await evalVal(`Boolean(${expr})`)) return true;
+      await sleep(pollMs);
+    }
+    return false;
+  };
+  let booted = false;
+  const goto = async (route, label) => {
+    const targetHash = `#/${route}`;
+    const readyExpr = `document.querySelector('#main') && document.querySelector('#main').children.length > 0 && !document.querySelector('#main [aria-busy="true"]') && !document.querySelector('#main [data-slot="skeleton"]') && document.querySelector('h1')?.textContent?.trim() === ${JSON.stringify(label)}`;
+    if (!booted) {
+      await cmd("Page.navigate", { url: `${baseUrl}/${targetHash}` });
+      booted = true;
+    } else {
+      await evalVal(`location.hash = ${JSON.stringify(targetHash)}`);
+    }
+    await waitFor(`location.hash === ${JSON.stringify(targetHash)} && (${readyExpr})`, 7000, 25);
+    await waitFrames(2);
+    await sleep(40);
+    if (!(await evalVal(readyExpr))) {
+      await waitFor(readyExpr, 5000, 25);
+      await waitFrames(2);
+    }
+  };
+  const close = async () => {
+    const idx = cdp.listeners.indexOf(onMsg);
+    if (idx >= 0) cdp.listeners.splice(idx, 1);
+    await cdp.send("Target.closeTarget", { targetId }).catch(() => {});
+  };
+  return { cmd, evalVal, waitFrames, waitFor, goto, errors, close };
+}
+
+try {
+  // Split routes across 2 warm parallel desktop windows for fast, zero-thrash execution
+  const buckets = [[], []];
+  ROUTES.forEach(([route, label], idx) => {
+    buckets[idx === 0 ? 0 : idx % 2].push({ idx, route, label });
+  });
+
+  await Promise.all(
+    buckets.filter((b) => b.length > 0).map(async (bucket) => {
+      const w = await openDesktopWorker();
+      try {
+        for (const { idx, route, label } of bucket) {
+          const errStart = w.errors.length;
+          await w.cmd("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+          await w.goto(route, label);
+          const metrics = await w.evalVal(DOM_AUDIT_EXPR);
+
+          await w.cmd("Emulation.setDeviceMetricsOverride", { width: 1100, height: 820, deviceScaleFactor: 1, mobile: false });
+          await w.waitFor(`document.documentElement.clientWidth === 1100`, 1500, 20);
+          await w.waitFrames(2);
+          const overflow1100 = await w.evalVal(`Math.max(0, document.documentElement.scrollWidth - document.documentElement.clientWidth)`);
+
+          if (idx === 0) {
+            await w.cmd("Emulation.setDeviceMetricsOverride", { width: 1440, height: 900, deviceScaleFactor: 1, mobile: false });
+            await w.waitFor(`document.documentElement.clientWidth === 1440`, 1500, 20);
+            await w.cmd("Page.bringToFront");
+            await w.evalVal(`if (document.activeElement && document.activeElement !== document.body && typeof document.activeElement.blur === "function") document.activeElement.blur()`);
+            await w.waitFrames(2);
+            await w.cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+            await w.cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+            const skipCheckExpr = `(() => {
+              const el = document.activeElement;
+              if (!el || !el.classList.contains("skip-link")) return false;
+              const r = el.getBoundingClientRect();
+              const cs = getComputedStyle(el);
+              return r.top >= 0 && r.width > 20 && parseFloat(cs.opacity) > 0.9 && cs.outlineStyle !== "none";
+            })()`;
+            await w.waitFor(skipCheckExpr, 1500, 25);
+            skipLinkOk = Boolean(await w.evalVal(skipCheckExpr));
+
+            await w.cmd("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+            await w.cmd("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9, nativeVirtualKeyCode: 9 });
+            const focusCheckExpr = `(() => {
+              const el = document.activeElement;
+              if (!el || el === document.body || el.classList.contains("skip-link")) return false;
+              const cs = getComputedStyle(el);
+              const hasOutline = cs.outlineStyle !== "none" && parseFloat(cs.outlineWidth) >= 2;
+              const hasShadow = cs.boxShadow && cs.boxShadow !== "none";
+              return hasOutline || hasShadow;
+            })()`;
+            await w.waitFor(focusCheckExpr, 1500, 25);
+            focusRingOk = Boolean(await w.evalVal(focusCheckExpr));
+
+            await w.cmd("Emulation.setEmulatedMedia", {
+              features: [
+                { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+                { name: "prefers-reduced-motion", value: "reduce" },
+              ],
+            });
+            await w.waitFrames(2);
+            const motionState = await w.evalVal(`(() => {
+              const el = document.querySelector(".skip-link") || document.body;
+              const cs = getComputedStyle(el);
+              return parseFloat(cs.transitionDuration) <= 0.001 && parseFloat(cs.animationDuration) <= 0.001;
+            })()`);
+            reducedMotionOk = Boolean(motionState);
+            await w.cmd("Emulation.setEmulatedMedia", {
+              features: [
+                { name: "prefers-color-scheme", value: dark ? "dark" : "light" },
+                { name: "prefers-reduced-motion", value: "no-preference" },
+              ],
+            });
+          }
+
+          const routeErrs = w.errors.slice(errStart);
+          const horizontalOverflow = Math.max(metrics.overflow1440, overflow1100);
+          const totalHardcoded = metrics.hardcodedColors + staticHits.length;
+          const totalOutlineNone = metrics.outlineNone + staticOutlineHits.length;
+          const pass =
+            metrics.h1Count === 1 &&
+            metrics.headingSkips === 0 &&
+            metrics.nestedButtons === 0 &&
+            metrics.svgsWithoutHidden === 0 &&
+            totalHardcoded === 0 &&
+            totalOutlineNone === 0 &&
+            horizontalOverflow === 0 &&
+            routeErrs.length === 0;
+
+          results[idx] = {
+            route,
+            label,
+            h1Count: metrics.h1Count,
+            headingSkips: metrics.headingSkips,
+            nestedButtons: metrics.nestedButtons,
+            svgsWithoutHidden: metrics.svgsWithoutHidden,
+            hardcodedColors: totalHardcoded,
+            outlineNone: totalOutlineNone,
+            horizontalOverflow,
+            errors: routeErrs.length,
+            pass,
+          };
+        }
+      } finally {
+        await w.close();
+      }
+    }),
+  );
 } finally {
   cdp.close();
-  if (srv) srv.server.close();
+  if (srv) await srv.close();
 }
 
 console.log(`A11Y AUDIT (${dark ? "dark" : "light"}) @ ${baseUrl}`);

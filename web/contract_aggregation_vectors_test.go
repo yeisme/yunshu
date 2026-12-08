@@ -99,7 +99,7 @@ func aggregationVectors(t *testing.T) map[string]bool {
 		"V044": categories[1].AmountMinor == 2800 && categories[1].EntryCount == 2,
 		"V045": categories[2].AmountMinor == 900 && categories[2].EntryCount == 1,
 		"V046": categoryTotal == 6500 && amount(mtd.TotalMinor, categoryTotal),
-		"V052": d.PendingQueue().Count == 2 && d.PendingQueue().AmountMinor == 100499 && d.PendingQueue().Items[0].BusinessDate == oct+"22",
+		"V052": d.PendingQueue().Count == 2 && amount(d.PendingQueue().AmountMinor, 100499) && d.PendingQueue().Items[0].BusinessDate == oct+"22",
 		"V054": !has(all.Rows, "future") && has(all.Rows, "exact"),
 		"V055": len(pending.Rows) == 2 && has(pending.Rows, "pending") && has(pending.Rows, "priorPending"),
 		"V056": len(confirmed.Rows) == 7 && !has(confirmed.Rows, "excluded") && !has(confirmed.Rows, "pending"),

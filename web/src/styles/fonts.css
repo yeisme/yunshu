@@ -1,0 +1,208 @@
+/*
+ * 云书 (Yunshu) v2.2 离线商用字体包（100% SIL Open Font License 1.1，零外部 CDN 请求）
+ * 策略：优先命中用户本机已安装的完整字体 local(...) 以获全字库覆盖；
+ *       未安装时回退至随应用离线打包的 WOFF2 子集（含全量 GB2312 一级常用汉字与云书全量 UI 用字）；
+ *       生僻字再优雅回退至操作系统原生中文字体。
+ * 完整开源字体许可与版权声明见仓库根目录 THIRD_PARTY_FONT_LICENSES.md。
+ */
+
+/* ===== Inter (SIL OFL 1.1, v4.1 — Full Latin + Tabular Numerals + Currency) ===== */
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src:
+    local("Inter Regular"),
+    local("Inter-Regular"),
+    local("Inter"),
+    url("/fonts/Inter-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src:
+    local("Inter Medium"),
+    local("Inter-Medium"),
+    url("/fonts/Inter-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 600;
+  font-display: swap;
+  src:
+    local("Inter SemiBold"),
+    local("Inter-SemiBold"),
+    url("/fonts/Inter-SemiBold.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Inter";
+  font-style: normal;
+  font-weight: 700;
+  font-display: swap;
+  src:
+    local("Inter Bold"),
+    local("Inter-Bold"),
+    url("/fonts/Inter-Bold.woff2") format("woff2");
+}
+
+/* ===== JetBrains Mono (SIL OFL 1.1, v2.304 — Full Monospace & Financial Figures) ===== */
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src:
+    local("JetBrains Mono Regular"),
+    local("JetBrainsMono-Regular"),
+    local("JetBrains Mono"),
+    url("/fonts/JetBrainsMono-Regular.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 500;
+  font-display: swap;
+  src:
+    local("JetBrains Mono Medium"),
+    local("JetBrainsMono-Medium"),
+    url("/fonts/JetBrainsMono-Medium.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "JetBrains Mono";
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  src:
+    local("JetBrains Mono SemiBold"),
+    local("JetBrainsMono-SemiBold"),
+    url("/fonts/JetBrainsMono-SemiBold.woff2") format("woff2");
+}
+
+/* ===== Noto Sans SC / 思源黑体 (SIL OFL 1.1, v2.004 — 3,786 常用简体汉字离线子集) ===== */
+
+@font-face {
+  font-family: "Yunshu Noto Sans SC";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src:
+    local("Noto Sans SC Regular"),
+    local("Noto Sans SC"),
+    local("Noto Sans CJK SC Regular"),
+    local("Noto Sans CJK SC"),
+    local("Source Han Sans SC Regular"),
+    local("Source Han Sans SC"),
+    local("思源黑体 CN"),
+    local("思源黑体"),
+    url("/fonts/NotoSansSC-Regular-Subset.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Yunshu Noto Sans SC";
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  src:
+    local("Noto Sans SC SemiBold"),
+    local("Noto Sans SC Bold"),
+    local("Noto Sans CJK SC Bold"),
+    local("Source Han Sans SC Bold"),
+    local("思源黑体 CN Bold"),
+    url("/fonts/NotoSansSC-SemiBold-Subset.woff2") format("woff2");
+}
+
+/* ===== LXGW WenKai / 霞鹜文楷 (SIL OFL 1.1, v1.530 — 3,786 常用简体汉字离线子集) ===== */
+
+@font-face {
+  font-family: "Yunshu WenKai";
+  font-style: normal;
+  font-weight: 400;
+  font-display: swap;
+  src:
+    local("LXGW WenKai Regular"),
+    local("LXGW WenKai"),
+    local("霞鹜文楷"),
+    url("/fonts/LXGWWenKai-Regular-Subset.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Yunshu WenKai";
+  font-style: normal;
+  font-weight: 500 700;
+  font-display: swap;
+  src:
+    local("LXGW WenKai Medium"),
+    local("LXGW WenKai Bold"),
+    local("霞鹜文楷 Medium"),
+    url("/fonts/LXGWWenKai-Medium-Subset.woff2") format("woff2");
+}
+
+/* ===== Noto Serif SC / 思源宋体 (SIL OFL 1.1, v2.003 — 3,786 常用简体汉字离线子集) ===== */
+
+@font-face {
+  font-family: "Yunshu Noto Serif SC";
+  font-style: normal;
+  font-weight: 400 500;
+  font-display: swap;
+  src:
+    local("Noto Serif SC Regular"),
+    local("Noto Serif SC"),
+    local("Noto Serif CJK SC Regular"),
+    local("Noto Serif CJK SC"),
+    local("Source Han Serif SC Regular"),
+    local("Source Han Serif SC"),
+    local("思源宋体 CN"),
+    local("思源宋体"),
+    url("/fonts/NotoSerifSC-Regular-Subset.woff2") format("woff2");
+}
+
+@font-face {
+  font-family: "Yunshu Noto Serif SC";
+  font-style: normal;
+  font-weight: 600 700;
+  font-display: swap;
+  src:
+    local("Noto Serif SC SemiBold"),
+    local("Noto Serif SC Bold"),
+    local("Noto Serif CJK SC SemiBold"),
+    local("Source Han Serif SC SemiBold"),
+    local("思源宋体 CN SemiBold"),
+    url("/fonts/NotoSerifSC-SemiBold-Subset.woff2") format("woff2");
+}
+
+/* ===== 全局字体预设切换（由 html[data-font] 控制） ===== */
+
+html[data-font="source-sans"] {
+  --font-sans: "Inter", "Yunshu Noto Sans SC", "Noto Sans SC", "Source Han Sans SC", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei", -apple-system, BlinkMacSystemFont, sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-font="lxgw-wenkai"] {
+  --font-sans: "Inter", "Yunshu WenKai", "LXGW WenKai", "霞鹜文楷", "Kaiti SC", "STKaiti", "PingFang SC", "Microsoft YaHei", serif;
+  --font-heading: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-font="source-serif"] {
+  --font-sans: "Inter", "Yunshu Noto Serif SC", "Noto Serif SC", "Source Han Serif SC", "Songti SC", "STSong", "SimSun", Georgia, serif;
+  --font-heading: var(--font-sans);
+  --font-mono: "JetBrains Mono", ui-monospace, "SF Mono", Menlo, Consolas, monospace;
+}
+
+html[data-font="system"] {
+  --font-sans: -apple-system, BlinkMacSystemFont, "SF Pro Text", "PingFang SC", "Hiragino Sans GB", "Microsoft YaHei UI", "Microsoft YaHei", "Segoe UI", sans-serif;
+  --font-heading: var(--font-sans);
+  --font-mono: ui-monospace, "SF Mono", Menlo, Consolas, "Liberation Mono", monospace;
+}

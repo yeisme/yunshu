@@ -62,7 +62,7 @@ import { recognizeBrand } from "@/lib/brands";
 import { money } from "@/lib/format";
 import { formatRate } from "@/lib/fx";
 import { ICONS } from "@/lib/icons";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { cn } from "@/lib/utils";
 
 export interface ValuationCheckinSheetProps {

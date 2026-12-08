@@ -1,7 +1,5 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
 import { Camera, Layers, TrendingDown, TrendingUp } from "lucide-react";
-import { Area, CartesianGrid, ComposedChart, Line, ReferenceLine, XAxis, YAxis } from "recharts";
-import { ChartContainer, ChartTooltip, type ChartConfig } from "@/components/ui/chart";
 import type { AttachmentItem, NetWorthPoint } from "@/mygo";
 import { money } from "@/lib/format";
 import { useIsMobile } from "@/lib/use-mobile";
@@ -14,9 +12,11 @@ import {
   type NetWorthWindowMode,
 } from "@/components/yunshu/balance";
 import { parseYearMonthIndex } from "@/components/yunshu/balance/balance-service";
+import { buildSvgPolylinePath } from "./NativeSvgCharts";
 import {
   ChartAreaGradientDef,
   ChartEmptyState,
+  ChartFloatingTooltip,
   ChartFocusBar,
   ChartSparseSummary,
   ChartTooltipCard,
@@ -28,7 +28,6 @@ import {
   GapLegendSwatch,
   InteractiveChartLegend,
   MobileChartReadoutBar,
-  resolveRechartsClickIndex,
   useAccessibleChartTheme,
   useChartDrilldown,
   useContainerWidth,
@@ -38,15 +37,15 @@ import {
   type ChartPointSelectHandler,
 } from "./shared";
 
-const config = {
-  cash: { label: "现金类", color: "var(--series-accent)" },
-  fixed: { label: "固收", color: "var(--series-2)" },
-  equity: { label: "权益", color: "var(--series-1)" },
-  locked: { label: "公积金（锁定）", color: "var(--series-3)" },
-  use: { label: "自用资产", color: "var(--state-neutral)" },
-  liab: { label: "负债", color: "var(--state-negative)" },
-  nw: { label: "净值", color: "var(--foreground)" },
-} satisfies ChartConfig;
+const SERIES_LABELS = {
+  cash: "现金类",
+  fixed: "固收",
+  equity: "权益",
+  locked: "公积金（锁定）",
+  use: "自用资产",
+  liab: "负债",
+  nw: "净值",
+} as const;
 
 const AREA_CLASS_KEY: Record<"cash" | "fixed" | "equity" | "locked" | "use", keyof NetWorthPoint> = {
   cash: "cash_minor",
@@ -66,6 +65,7 @@ export function NetWorthChart({
   dataset,
   highlightedClass = null,
   onPointSelect,
+  initialHoveredIndex = null,
 }: {
   points: NetWorthPoint[];
   height?: number;
@@ -73,6 +73,8 @@ export function NetWorthChart({
   dataset?: string | null;
   highlightedClass?: keyof NetWorthPoint | null;
   onPointSelect?: ChartPointSelectHandler<NetWorthPoint>;
+  /** 仅用于测试/预设初始悬停点索引，默认 null。 */
+  initialHoveredIndex?: number | null;
 }) {
   const theme = useAccessibleChartTheme();
   const isMobile = useIsMobile();
@@ -84,6 +86,8 @@ export function NetWorthChart({
   const [endOffset, setEndOffset] = useState(0);
   const series = useInteractiveSeries(NET_WORTH_SERIES_KEYS);
   const [touchedIdx, setTouchedIdx] = useState<number | null>(null);
+  const [hoveredIdx, setHoveredIdx] = useState<number | null>(initialHoveredIndex);
+  const gradPrefix = useId();
 
   const [checkinInspectPoint, setCheckinInspectPoint] = useState<NetWorthPoint | null>(null);
   const [checkinAttachments, setCheckinAttachments] = useState<Record<string, AttachmentItem[]>>({});
@@ -385,10 +389,10 @@ export function NetWorthChart({
   const minLiab = Math.min(0, ...rows.map((r) => r.liab));
   const maxAssets = Math.max(100, ...rows.map((r) => r.cash + r.fixed + r.equity + r.locked + r.use));
   const scale = computeNiceScale(minLiab, maxAssets, { tickCount: 5, includeZero: true });
-  const xInterval = computeTickInterval(rows.length, width, 48, 68);
+  const plotWidth = width > 120 ? width : 640;
+  const xInterval = computeTickInterval(rows.length, plotWidth, 48, 68);
   const flaggedRows = rows.filter((r) => r.flags.length > 0);
   const activeRow = rows[drill.activeIndex];
-
   const layerColor = {
     use: theme.neutralSafe,
     locked: theme.series3Safe,
@@ -396,7 +400,6 @@ export function NetWorthChart({
     fixed: theme.series2Safe,
     cash: theme.accentSafe,
   } as const;
-
   const showAssets = !series.isMuted("assets");
   const showLiab = !series.isMuted("liab");
   const showNw = !series.isMuted("nw");
@@ -405,6 +408,76 @@ export function NetWorthChart({
   const windowDeltaMinor =
     firstVis && lastVis ? Number(BigInt(lastVis.nw_minor) - BigInt(firstVis.nw_minor)) : null;
   const touchedRow = isMobile && touchedIdx != null ? rows[touchedIdx] ?? null : null;
+  const hoveredRow = !isMobile && hoveredIdx != null ? rows[hoveredIdx] ?? null : null;
+  const padL = 62;
+  const padR = 18;
+  const padT = 12;
+  const padB = 26;
+  const innerW = Math.max(60, plotWidth - padL - padR);
+  const innerH = Math.max(60, height - padT - padB);
+  const [domMin, domMax] = scale.domain;
+  const domSpan = domMax - domMin || 1;
+  const xAt = (idx: number) =>
+    rows.length <= 1 ? padL + innerW / 2 : padL + (idx / (rows.length - 1)) * innerW;
+  const yAt = (yuan: number) => padT + ((domMax - yuan) / domSpan) * innerH;
+  const zeroY = yAt(0);
+  const hitW = Math.max(12, innerW / Math.max(1, rows.length));
+
+  // 堆叠资产面积多边形（自底向上：use -> locked -> equity -> fixed -> cash）
+  const stackOrder = ["use", "locked", "equity", "fixed", "cash"] as const;
+  const stackedAreas = stackOrder.map((k, layerIdx) => {
+    const upper: { x: number; y: number }[] = [];
+    const lower: { x: number; y: number }[] = [];
+    rows.forEach((r, i) => {
+      let base = 0;
+      for (let j = 0; j < layerIdx; j += 1) base += Math.max(0, r[stackOrder[j]!]);
+      const top = base + Math.max(0, r[k]);
+      const x = xAt(i);
+      lower.push({ x, y: yAt(base) });
+      upper.push({ x, y: yAt(top) });
+    });
+    const topLine = buildSvgPolylinePath(upper, true);
+    const revLower = [...lower].reverse();
+    const areaPath =
+      upper.length >= 2
+        ? `${topLine} ${revLower.map((pt) => `L ${pt.x.toFixed(1)} ${pt.y.toFixed(1)}`).join(" ")} Z`
+        : "";
+    return { key: k, topLine, areaPath };
+  });
+
+  // 负债面积（0 向下）
+  const liabPts = rows.map((r, i) => ({ x: xAt(i), y: yAt(r.liab) }));
+  const liabLine = buildSvgPolylinePath(liabPts, true);
+  const liabArea =
+    liabPts.length >= 2
+      ? `${liabLine} L ${liabPts[liabPts.length - 1]!.x.toFixed(1)} ${zeroY.toFixed(1)} L ${liabPts[0]!.x.toFixed(1)} ${zeroY.toFixed(1)} Z`
+      : "";
+
+  // 净值折线
+  const nwPts = rows.map((r, i) => ({ x: xAt(i), y: yAt(r.nw) }));
+  const nwLine = buildSvgPolylinePath(nwPts, true);
+
+  const activatePoint = (idx: number) => {
+    if (isMobile) {
+      if (touchedIdx === idx) {
+        const pt = visiblePoints[idx];
+        if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
+          void inspectCheckinPoint(pt);
+        } else {
+          drill.triggerAt(idx);
+        }
+      } else {
+        setTouchedIdx(idx);
+      }
+      return;
+    }
+    const pt = visiblePoints[idx];
+    if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
+      void inspectCheckinPoint(pt);
+    } else {
+      drill.triggerAt(idx);
+    }
+  };
 
   return (
     <div
@@ -552,189 +625,268 @@ export function NetWorthChart({
         />
       )}
 
-      <ChartContainer config={config} className="aspect-auto w-full" style={{ height }}>
-        <ComposedChart
-          data={rows}
-          accessibilityLayer={false}
-          margin={{ top: 12, right: 18, left: 4, bottom: 0 }}
-          stackOffset="sign"
-          onClick={(state, event) => {
-            if (insideButton) event?.stopPropagation?.();
-            const idx = resolveRechartsClickIndex(state, rows, "d", event, { leftAxisPx: 66, rightPadPx: 18 });
-            if (idx == null) return;
-            if (isMobile) {
-              if (touchedIdx === idx) {
-                const pt = visiblePoints[idx];
-                if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
-                  void inspectCheckinPoint(pt);
-                } else {
-                  drill.triggerAt(idx);
-                }
-              } else {
-                setTouchedIdx(idx);
+      <div className="relative">
+        {hoveredRow && hoveredIdx != null && (
+          <ChartFloatingTooltip
+            x={xAt(hoveredIdx)}
+            y={yAt(hoveredRow.nw)}
+            containerWidth={plotWidth}
+            containerHeight={height}
+            placement="auto"
+            estimatedWidth={240}
+            estimatedHeight={196}
+            data-testid="networth-floating-tooltip"
+          >
+            <ChartTooltipCard
+              title={hoveredRow.date}
+              value={`净值 ${money(hoveredRow.raw.nw_minor)}`}
+              icon={TrendingUp}
+              subtitle={
+                hoveredRow.checkinIds.length > 0
+                  ? `含 ${hoveredRow.checkinIds.length} 笔估值盘点（点击查看凭证）`
+                  : hoveredRow.flags.length > 0
+                    ? hoveredRow.flags.join(" · ")
+                    : undefined
               }
-              return;
-            }
-            const pt = visiblePoints[idx];
-            if (pt && (pt.checkin_ids?.length ?? 0) > 0 && !onPointSelect) {
-              void inspectCheckinPoint(pt);
-            } else {
-              drill.triggerAt(idx);
-            }
-          }}
-        >
-          <defs>
-            {(["use", "locked", "equity", "fixed", "cash"] as const).map((k) => (
-              <ChartAreaGradientDef
-                key={k}
-                id={`nw-area-${k}`}
-                color={layerColor[k]}
-                topOpacity={theme.dark ? 0.34 : 0.28}
-                bottomOpacity={0.04}
+            >
+              {(
+                [
+                  { k: "cash", label: SERIES_LABELS.cash, val: hoveredRow.raw.cash_minor, color: layerColor.cash },
+                  { k: "fixed", label: SERIES_LABELS.fixed, val: hoveredRow.raw.fixed_minor, color: layerColor.fixed },
+                  { k: "equity", label: SERIES_LABELS.equity, val: hoveredRow.raw.equity_minor, color: layerColor.equity },
+                  { k: "locked", label: SERIES_LABELS.locked, val: hoveredRow.raw.locked_minor, color: layerColor.locked },
+                  { k: "use", label: SERIES_LABELS.use, val: hoveredRow.raw.self_use_minor, color: layerColor.use },
+                ] as const
+              ).map((item) => (
+                <ChartTooltipRow
+                  key={item.k}
+                  label={item.label}
+                  value={money(item.val)}
+                  color={item.color}
+                  swatch="dot"
+                  dimmed={series.hoveredKey != null && series.hoveredKey !== "assets"}
+                />
+              ))}
+              <ChartTooltipRow
+                label="负债"
+                value={money(-hoveredRow.raw.liabilities_minor)}
+                color={theme.negativeSafe}
+                swatch="dot"
+                valueClassName="text-negative"
+                dimmed={series.hoveredKey != null && series.hoveredKey !== "liab"}
               />
-            ))}
+            </ChartTooltipCard>
+          </ChartFloatingTooltip>
+        )}
+
+        <svg
+          role="img"
+          aria-label="净值与资产负债堆叠曲线"
+          viewBox={`0 0 ${plotWidth} ${height}`}
+          className="block h-auto w-full overflow-visible"
+          onMouseLeave={() => setHoveredIdx(null)}
+        >
+        <defs>
+          {stackOrder.map((k) => (
             <ChartAreaGradientDef
-              id="nw-area-liab"
-              color={theme.negativeSafe}
-              topOpacity={theme.dark ? 0.28 : 0.22}
+              key={k}
+              id={`${gradPrefix}-nw-${k}`}
+              color={layerColor[k]}
+              topOpacity={theme.dark ? 0.34 : 0.28}
               bottomOpacity={0.04}
             />
-          </defs>
-          <CartesianGrid vertical={false} stroke={theme.grid} strokeDasharray="3 3" />
-          <XAxis dataKey="d" tickLine={false} axisLine={false} interval={xInterval} minTickGap={16} padding={{ left: 6, right: 10 }} tickMargin={8} />
-          <YAxis
-            tickLine={false}
-            axisLine={false}
-            width={62}
-            domain={scale.domain}
-            ticks={scale.ticks}
-            tickFormatter={(v: number) => formatChartMoneyAxis(v * 100)}
+          ))}
+          <ChartAreaGradientDef
+            id={`${gradPrefix}-nw-liab`}
+            color={theme.negativeSafe}
+            topOpacity={theme.dark ? 0.28 : 0.22}
+            bottomOpacity={0.04}
           />
-          <ReferenceLine y={0} stroke={theme.fg} strokeOpacity={0.38} strokeWidth={1.25} />
-          {flaggedRows.map((r) => (
-            <ReferenceLine
+        </defs>
+
+        {scale.ticks.map((tickVal, idx) => {
+          const y = yAt(tickVal);
+          return (
+            <g key={idx}>
+              <line
+                x1={padL}
+                x2={plotWidth - padR}
+                y1={Number(y.toFixed(1))}
+                y2={Number(y.toFixed(1))}
+                stroke={theme.grid}
+                strokeDasharray="3 3"
+              />
+              <text
+                x={padL - 8}
+                y={Number((y + 3.5).toFixed(1))}
+                textAnchor="end"
+                fill={theme.muted}
+                fontSize={11}
+                className="num"
+              >
+                {formatChartMoneyAxis(Math.round(tickVal * 100))}
+              </text>
+            </g>
+          );
+        })}
+
+        <line
+          x1={padL}
+          x2={plotWidth - padR}
+          y1={Number(zeroY.toFixed(1))}
+          y2={Number(zeroY.toFixed(1))}
+          stroke={theme.fg}
+          strokeOpacity={0.38}
+          strokeWidth={1.25}
+        />
+
+        {showAssets &&
+          stackedAreas.map(({ key: k, topLine, areaPath }) => {
+            const matched = highlightedClass != null && AREA_CLASS_KEY[k] === highlightedClass;
+            const dimmedByClass = highlightedClass != null && !matched;
+            const seriesOpacity = series.getOpacity("assets");
+            return (
+              <g key={k}>
+                {areaPath && (
+                  <path
+                    d={areaPath}
+                    fill={`url(#${gradPrefix}-nw-${k})`}
+                    fillOpacity={(matched ? 1 : dimmedByClass ? 0.35 : 0.9) * seriesOpacity}
+                  />
+                )}
+                {topLine && (
+                  <path
+                    d={topLine}
+                    fill="none"
+                    stroke={layerColor[k]}
+                    strokeWidth={matched ? 2.5 : 1.5}
+                    strokeOpacity={(dimmedByClass ? 0.35 : theme.dark ? 0.92 : 0.78) * seriesOpacity}
+                  />
+                )}
+              </g>
+            );
+          })}
+
+        {showLiab && (
+          <g>
+            {liabArea && (
+              <path
+                d={liabArea}
+                fill={`url(#${gradPrefix}-nw-liab)`}
+                fillOpacity={series.getOpacity("liab")}
+              />
+            )}
+            {liabLine && (
+              <path
+                d={liabLine}
+                fill="none"
+                stroke={theme.negativeSafe}
+                strokeWidth={1.75}
+                strokeOpacity={series.getOpacity("liab")}
+              />
+            )}
+          </g>
+        )}
+
+        {rows.map((r, i) =>
+          r.flags.length > 0 ? (
+            <line
               key={`gap-${r.d}`}
-              x={r.d}
+              x1={Number(xAt(i).toFixed(1))}
+              x2={Number(xAt(i).toFixed(1))}
+              y1={padT}
+              y2={padT + innerH}
               stroke={theme.warningSafe}
               strokeDasharray="3 2"
               strokeOpacity={0.55}
             />
-          ))}
-          {activeRow && (
-            <ReferenceLine x={activeRow.d} stroke={theme.accentSafe} strokeOpacity={0.35} strokeWidth={1.5} />
-          )}
-          <ChartTooltip
-            cursor={{ stroke: "var(--border)", strokeWidth: 1, strokeDasharray: "3 3" }}
-            content={({ active, payload }) => {
-              const r = active && payload?.[0] ? (payload[0].payload as (typeof rows)[number]) : null;
-              if (!r) return null;
-              return (
-                <ChartTooltipCard
-                  title={r.date}
-                  value={`净值 ${money(r.raw.nw_minor)}`}
-                  icon={TrendingUp}
-                  subtitle={
-                    r.checkinIds.length > 0
-                      ? `含 ${r.checkinIds.length} 笔估值盘点（点击查看凭证）`
-                      : r.flags.length > 0
-                        ? r.flags.join(" · ")
-                        : undefined
-                  }
-                >
-                  {(
-                    [
-                      { k: "cash", label: config.cash.label, val: r.raw.cash_minor, color: layerColor.cash },
-                      { k: "fixed", label: config.fixed.label, val: r.raw.fixed_minor, color: layerColor.fixed },
-                      { k: "equity", label: config.equity.label, val: r.raw.equity_minor, color: layerColor.equity },
-                      { k: "locked", label: config.locked.label, val: r.raw.locked_minor, color: layerColor.locked },
-                      { k: "use", label: config.use.label, val: r.raw.self_use_minor, color: layerColor.use },
-                    ] as const
-                  ).map((item) => (
-                    <ChartTooltipRow
-                      key={item.k}
-                      label={item.label}
-                      value={money(item.val)}
-                      color={item.color}
-                      swatch="dot"
-                      dimmed={series.hoveredKey != null && series.hoveredKey !== "assets"}
-                    />
-                  ))}
-                  <ChartTooltipRow
-                    label="负债"
-                    value={money(-r.raw.liabilities_minor)}
-                    color={theme.negativeSafe}
-                    swatch="dot"
-                    valueClassName="text-negative"
-                    dimmed={series.hoveredKey != null && series.hoveredKey !== "liab"}
-                  />
-                </ChartTooltipCard>
-              );
-            }}
+          ) : null,
+        )}
+
+        {(hoveredIdx != null || activeRow != null) && (
+          <line
+            x1={Number(xAt(hoveredIdx ?? drill.activeIndex).toFixed(1))}
+            x2={Number(xAt(hoveredIdx ?? drill.activeIndex).toFixed(1))}
+            y1={padT}
+            y2={padT + innerH}
+            stroke={theme.accentSafe}
+            strokeOpacity={0.35}
+            strokeWidth={1.5}
           />
-          {showAssets &&
-            (["use", "locked", "equity", "fixed", "cash"] as const).map((k) => {
-              const matched = highlightedClass != null && AREA_CLASS_KEY[k] === highlightedClass;
-              const dimmedByClass = highlightedClass != null && !matched;
-              const seriesOpacity = series.getOpacity("assets");
-              return (
-                <Area
-                  key={k}
-                  dataKey={k}
-                  stackId="assets"
-                  type="monotone"
-                  stroke={layerColor[k]}
-                  strokeWidth={matched ? 2.5 : 1.5}
-                  strokeOpacity={(dimmedByClass ? 0.35 : theme.dark ? 0.92 : 0.78) * seriesOpacity}
-                  fill={`url(#nw-area-${k})`}
-                  fillOpacity={(matched ? 1 : dimmedByClass ? 0.35 : 0.9) * seriesOpacity}
-                  isAnimationActive={false}
-                />
-              );
-            })}
-          {showLiab && (
-            <Area
-              dataKey="liab"
-              stackId="liab"
-              type="monotone"
-              stroke={theme.negativeSafe}
-              strokeWidth={1.75}
-              strokeOpacity={series.getOpacity("liab")}
-              fill="url(#nw-area-liab)"
-              fillOpacity={series.getOpacity("liab")}
-              isAnimationActive={false}
-            />
-          )}
-          {showNw && (
-            <Line
-              dataKey="nw"
-              type="monotone"
-              stroke={theme.fg}
-              strokeWidth={2.25}
-              strokeOpacity={series.getOpacity("nw")}
-              isAnimationActive={false}
-              dot={(p: { cx?: number; cy?: number; index?: number; payload?: { flags: string[]; checkinIds: string[]; raw: NetWorthPoint } }) => {
-                if (p.cx == null || p.cy == null) return <g key={p.index} />;
-                const hasCheckin = (p.payload?.checkinIds?.length ?? 0) > 0;
-                const hasFlags = (p.payload?.flags?.length ?? 0) > 0;
-                const nwOp = series.getOpacity("nw");
-                return (
-                  <circle
-                    key={p.index}
-                    cx={p.cx}
-                    cy={p.cy}
-                    r={hasCheckin ? 5 : hasFlags ? 4.5 : p.index === drill.activeIndex ? 4 : 2.5}
-                    fill={hasCheckin ? theme.accentSafe : hasFlags ? theme.surface : theme.fg}
-                    fillOpacity={nwOp}
-                    stroke={hasCheckin ? theme.surface : hasFlags ? theme.warningSafe : theme.fg}
-                    strokeOpacity={nwOp}
-                    strokeWidth={hasCheckin || hasFlags ? 2 : 1.5}
-                  />
-                );
-              }}
-            />
-          )}
-        </ComposedChart>
-      </ChartContainer>
+        )}
+
+        {showNw && nwLine && (
+          <path
+            d={nwLine}
+            fill="none"
+            stroke={theme.fg}
+            strokeWidth={2.25}
+            strokeOpacity={series.getOpacity("nw")}
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        )}
+
+        {showNw &&
+          rows.map((r, idx) => {
+            const cx = xAt(idx);
+            const cy = yAt(r.nw);
+            const hasCheckin = r.checkinIds.length > 0;
+            const hasFlags = r.flags.length > 0;
+            const nwOp = series.getOpacity("nw");
+            const isActive = idx === hoveredIdx || idx === drill.activeIndex;
+            return (
+              <circle
+                key={r.date}
+                cx={Number(cx.toFixed(1))}
+                cy={Number(cy.toFixed(1))}
+                r={hasCheckin ? 5 : hasFlags ? 4.5 : isActive ? 4.5 : 2.5}
+                fill={hasCheckin ? theme.accentSafe : hasFlags ? theme.surface : theme.fg}
+                fillOpacity={nwOp}
+                stroke={hasCheckin ? theme.surface : hasFlags ? theme.warningSafe : theme.fg}
+                strokeOpacity={nwOp}
+                strokeWidth={hasCheckin || hasFlags ? 2 : 1.5}
+              />
+            );
+          })}
+
+        {rows.map((r, idx) => {
+          const cx = xAt(idx);
+          const showTick = idx % (xInterval + 1) === 0 || idx === rows.length - 1;
+          const rx = Math.max(padL, cx - hitW / 2);
+          const rw = Math.min(plotWidth - padR - rx, hitW);
+          return (
+            <g key={`hit-${r.date}`}>
+              {showTick && (
+                <text
+                  x={Number(cx.toFixed(1))}
+                  y={height - 6}
+                  textAnchor="middle"
+                  fill={theme.muted}
+                  fontSize={11}
+                  className="num"
+                >
+                  {r.d}
+                </text>
+              )}
+              <rect
+                x={Number(rx.toFixed(1))}
+                y={padT}
+                width={Number(Math.max(4, rw).toFixed(1))}
+                height={innerH}
+                fill="transparent"
+                className="cursor-pointer"
+                onMouseEnter={() => setHoveredIdx(idx)}
+                onClick={(e) => {
+                  if (insideButton) e.stopPropagation();
+                  activatePoint(idx);
+                }}
+              />
+            </g>
+          );
+        })}
+        </svg>
+      </div>
 
       {/* 盘点事件节点标记条：可直接点击查阅对应估值盘点明细与截图凭证 */}
       {renderCheckinMarkers(visiblePoints)}

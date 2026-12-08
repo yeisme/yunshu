@@ -13,6 +13,7 @@ type Dataset struct {
 	entries                 []model.LedgerEntry
 	times                   []time.Time // parsed occurred_at, parallel to entries
 	accounts                map[string]model.Account
+	categoryNames           map[string]string
 	categories              []model.Category
 	sources                 []model.Source
 	incomeMinor             *int64 // monthly take-home income basis for the budget gauge; nil = unknown
@@ -88,6 +89,10 @@ func (d *Dataset) addIncome(i int, s entrySpec) {
 }
 
 func (d *Dataset) finish() *Dataset {
+	d.categoryNames = make(map[string]string, len(d.categories))
+	for _, category := range d.categories {
+		d.categoryNames[category.CategoryID] = category.Name
+	}
 	// The original offset is retained in OccurredAt. Canonical query fields
 	// are derived from its instant, including for non-SQL fixtures.
 	for i, at := range d.times {
@@ -149,7 +154,7 @@ type frequent struct {
 
 func Demo() *Dataset {
 	income, debt := int64(2400000), int64(131079)
-	d := &Dataset{key: "demo", label: "演示数据", description: "固定种子生成的 12 个月完整演示账本：44 个商户、十类支出、来源缺口与收入流水",
+	d := &Dataset{key: "demo", label: "演示数据", description: "固定种子生成的 12 个月完整演示账本：48 个商户、十类支出、来源缺口与收入流水",
 		asOf: time.Date(2026, 11, 30, 23, 59, 0, 0, model.Shanghai), categories: systemCategories,
 		incomeMinor: &income, debtServiceMinor: debt, incomeBasis: "演示画像：12 个月工资入账均值 ¥24,000，减月供 ¥1,310.79"}
 	d.accounts = map[string]model.Account{
@@ -246,6 +251,26 @@ func Demo() *Dataset {
 			specs[i].status, specs[i].reason = "excluded", []string{"duplicate", "not_personal", "user_excluded"}[i%3]
 		}
 	}
+	// Multi-cadence & same-day multi-subscription clusters (appended after cap/perturbation
+	// so existing entry IDs, RNG draws and cadence derivations remain byte-stable):
+	//   - 12-01 cluster (3 items): 中国移动 ¥88/月 + 中国联通 ¥59/月 + RackNerd VPS（洛杉矶） ¥138/年
+	//   - 12-02 cluster (3 items): Apple Music ¥11/月 + 阿里云 ¥99/月 + 搬瓦工 VPS（CN2 GIA） ¥348/季
+	//   - 12-08 cluster (2 items): 个人域名 ¥79/年 + Cloudflare Pro ¥145/月
+	for month := start; !month.After(d.asOf); month = month.AddDate(0, 1, 0) {
+		ym := month.Format("2006-01")
+		specs = append(specs,
+			entrySpec{ym + "-01 09:05", 5900, "中国联通", "cat_subscription", "acct_alipay", "src_alipay", "confirmed", ""},
+			entrySpec{ym + "-08 09:20", 14500, "Cloudflare Pro", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+		)
+	}
+	specs = append(specs,
+		entrySpec{"2024-12-01 09:10", 13800, "RackNerd VPS（洛杉矶）", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+		entrySpec{"2025-12-01 09:10", 13800, "RackNerd VPS（洛杉矶）", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+		entrySpec{"2025-12-02 09:15", 34800, "搬瓦工 VPS（CN2 GIA）", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+		entrySpec{"2026-03-02 09:15", 34800, "搬瓦工 VPS（CN2 GIA）", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+		entrySpec{"2026-06-02 09:15", 34800, "搬瓦工 VPS（CN2 GIA）", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+		entrySpec{"2026-09-02 09:15", 34800, "搬瓦工 VPS（CN2 GIA）", "cat_cloud", "acct_cmb_card", "src_cmb", "confirmed", ""},
+	)
 	for i, s := range specs {
 		if s.merchant == "工资入账" || s.merchant == "季度奖金" {
 			d.addIncome(i+1, s)
@@ -258,15 +283,32 @@ func Demo() *Dataset {
 
 // NewSnapshot builds a sorted in-memory query snapshot; it performs no SQL.
 func NewSnapshot(asOf time.Time, es []model.LedgerEntry, ss []model.Source, as map[string]model.Account) (*Dataset, error) {
-	var err error
-	d := &Dataset{key: "real", label: "真实数据", description: "SQLite 本地账本", asOf: asOf.In(model.Shanghai), entries: es, times: make([]time.Time, len(es)), sources: ss, accounts: as, categories: systemCategories, incomeBasis: "没有工资类入账记录"}
-	for i, e := range es {
-		d.times[i], err = time.Parse(time.RFC3339, e.OccurredAt)
+	return NewSnapshotFromSeed(model.LedgerSeed{At: asOf, Entries: es, Sources: ss, Accounts: as})
+}
+
+// NewSnapshotFromSeed uses the persisted category catalog, including archived
+// names referenced by historical entries. Older stores only have system names.
+func NewSnapshotFromSeed(seed model.LedgerSeed) (*Dataset, error) {
+	cats := seed.Categories
+	if cats == nil {
+		cats = systemCategories
+	}
+	d := &Dataset{key: "real", label: "真实数据", description: "SQLite 本地账本", asOf: seed.At.In(model.Shanghai), entries: seed.Entries, times: make([]time.Time, len(seed.Entries)), sources: seed.Sources, accounts: seed.Accounts, categories: cats, incomeBasis: "没有工资类入账记录"}
+	for i, e := range seed.Entries {
+		at, err := time.Parse(time.RFC3339, e.OccurredAt)
 		if err != nil {
 			return nil, err
 		}
+		d.times[i] = at
 	}
 	return d.finish(), nil
+}
+
+// WithAsOf returns a read-only view over the same rows. The caller must
+// validate the FX cutoff and database generation before reusing stored rows.
+func (d Dataset) WithAsOf(at time.Time) *Dataset {
+	d.asOf = at.In(model.Shanghai)
+	return &d
 }
 
 func (d *Dataset) Key() string     { return d.key }

@@ -3,6 +3,7 @@ package store_test
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -201,8 +202,8 @@ func TestWALCheckpointAndRestoreSidecarCheck(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = st.Close() })
-	if journal, sync := walPragmas(t, st); !strings.EqualFold(journal, "wal") || sync != 2 {
-		t.Fatalf("production default journal_mode=%s synchronous=%d, want wal/2", journal, sync)
+	if journal, sync := walPragmas(t, st); !strings.EqualFold(journal, "wal") || sync != 1 {
+		t.Fatalf("production default journal_mode=%s synchronous=%d, want wal/1", journal, sync)
 	}
 
 	// A second raw handle switches the file to WAL and stays open, so SQLite
@@ -222,8 +223,8 @@ func TestWALCheckpointAndRestoreSidecarCheck(t *testing.T) {
 	if _, err = st.CountEntries(); err != nil {
 		t.Fatal(err)
 	}
-	if journal, sync := walPragmas(t, st); journal != "wal" || sync != 2 {
-		t.Fatalf("Store handle sees journal_mode=%s synchronous=%d, want wal/2", journal, sync)
+	if journal, sync := walPragmas(t, st); journal != "wal" || sync != 1 {
+		t.Fatalf("Store handle sees journal_mode=%s synchronous=%d, want wal/1", journal, sync)
 	}
 
 	a := app.New(st, app.WithClock(benchClock))
@@ -350,4 +351,107 @@ func walBackupEntries(t *testing.T, snapshot string) int {
 		return -1
 	}
 	return n
+}
+
+// BenchmarkStoreDatasetCached compares cached vs uncached Store.Dataset(asOf)
+// latency on the 50,000-entry WAL fixture.
+func BenchmarkStoreDatasetCached(b *testing.B) {
+	dir := b.TempDir()
+	seed := filepath.Join(dir, "seed.db")
+	buildBenchFixture(b, seed)
+	path := walBenchCopy(b, seed, filepath.Join(dir, "cache.db"), "WAL")
+	st := walBenchOpen(b, path)
+
+	b.Run("different_day", func(b *testing.B) {
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			i++
+			// Alternating FX cutoff days forces a full SQLite snapshot build.
+			if _, err := st.Dataset(benchAsOf.AddDate(0, 0, i%2)); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+
+	b.Run("advancing_clock", func(b *testing.B) {
+		if _, err := st.Dataset(benchAsOf); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		i := 0
+		for b.Loop() {
+			i++
+			at := benchAsOf.Add(time.Duration(i) * time.Nanosecond)
+			d, err := st.Dataset(at)
+			if err != nil || !d.AsOf().Equal(at) {
+				b.Fatalf("snapshot cutoff %v: %v", at, err)
+			}
+		}
+	})
+
+	b.Run("cached", func(b *testing.B) {
+		if _, err := st.Dataset(benchAsOf); err != nil {
+			b.Fatal(err)
+		}
+		b.ReportAllocs()
+		b.ResetTimer()
+		for b.Loop() {
+			if _, err := st.Dataset(benchAsOf); err != nil {
+				b.Fatal(err)
+			}
+		}
+	})
+	// Include the projection and JSON cost paid before the WebView receives a reply.
+	d, err := st.Dataset(benchAsOf)
+	if err != nil {
+		b.Fatal(err)
+	}
+	for _, limit := range []int{50, 0} {
+		b.Run(fmt.Sprintf("entries_json_limit_%d", limit), func(b *testing.B) {
+			b.ReportAllocs()
+			var bytes int
+			want := benchEntries
+			if limit > 0 {
+				want = limit
+			}
+			for b.Loop() {
+				page := d.Entries("", "", "all", limit)
+				if len(page.Rows) != want {
+					b.Fatalf("unexpected page size %d", len(page.Rows))
+				}
+				payload, err := json.Marshal(page)
+				if err != nil {
+					b.Fatal(err)
+				}
+				bytes = len(payload)
+			}
+			b.ReportMetric(float64(bytes), "JSON-bytes")
+		})
+	}
+
+}
+
+func BenchmarkListPlanningTasksWithSubtasks(b *testing.B) {
+	s := openPerformanceStore(b, filepath.Join(b.TempDir(), "planning.db"))
+	seedPlanningList(b, s)
+	for _, tc := range []struct {
+		name  string
+		query store.ListPlanningTasksQuery
+		want  int
+	}{
+		{"all", store.ListPlanningTasksQuery{}, planningFixtureSize},
+		{"one_subject", store.ListPlanningTasksQuery{SubjectKind: "goal", SubjectID: "goal_042"}, 1},
+	} {
+		b.Run(tc.name, func(b *testing.B) {
+			ctx := b.Context()
+			b.ReportAllocs()
+			for b.Loop() {
+				tasks, err := s.ListTasks(ctx, tc.query)
+				if err != nil || len(tasks) != tc.want {
+					b.Fatalf("listed %d tasks, want %d (err %v)", len(tasks), tc.want, err)
+				}
+			}
+		})
+	}
 }

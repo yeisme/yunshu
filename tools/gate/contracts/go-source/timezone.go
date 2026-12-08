@@ -20,7 +20,6 @@ var clockExceptions = []clockUse{
 	// clock or caller supplies the UTC instant or Shanghai business context.
 	{"internal/store/store.go", "OpenStore", "s := &Store{db: db, path: path, now: time.Now}"},
 	{"internal/store/store.go", "OpenMaintenance", "return &Store{db: db, path: path, now: time.Now}, nil"},
-	{"internal/syncclient/client.go", "New", "clock = time.Now"},
 	{"internal/backup/backup.go", "NewManager", "return &Manager{Objects: objects, Clock: time.Now, Retention: defaultRetention}, nil"},
 	{"internal/backup/backup.go", "now", "return time.Now().UTC()"},
 
@@ -39,10 +38,6 @@ var clockExceptions = []clockUse{
 
 	// CLI clock already normalizes to the shared Shanghai zone.
 	{"internal/cli/cli.go", "Run", "clock = func() time.Time { return time.Now().In(model.Shanghai) }"},
-
-	// Existing invalid-remote-timestamp fallback normalizes to Shanghai.
-	// Replacing this legacy behavior with a rejected import needs a product change.
-	{"internal/syncclient/apply.go", "applyLedgerEntryTx", "occTime = time.Now().In(model.Shanghai)"},
 
 	// Legacy planning fallbacks feed ReadError or snapshot builders that
 	// normalize the response timestamp through the shared Shanghai zone.

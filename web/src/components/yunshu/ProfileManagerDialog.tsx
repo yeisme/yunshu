@@ -3,7 +3,7 @@ import { BookOpen, BriefcaseBusiness, House, Plus } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
-import { isPreview } from "@/lib/mygo-preview";
+import { isPreview } from "@/lib/go-rpc";
 import { Profiles, type ProfileRecord, type ProfilesState } from "@/mygo";
 
 const icons = [
@@ -27,9 +27,16 @@ type ProfileActions = {
   onSwitch: (id: string) => void;
   onRename: (profile: ProfileRecord) => void;
   onArchive: (id: string) => void;
+  onShare: (profile: ProfileRecord, mode: string, role: string) => void;
 };
 
-export function ProfileList({ state, readOnly, busy, onSwitch, onRename, onArchive }: {
+export function profileSharingLabel(profile: Pick<ProfileRecord, "share_mode" | "share_role">): string {
+  if (profile.share_mode === "shared_owner") return "共享·所有者";
+  if (profile.share_mode === "shared_member") return profile.share_role === "viewer" ? "共享·仅查看" : "共享·读写";
+  return "个人私密";
+}
+
+export function ProfileList({ state, readOnly, busy, onSwitch, onRename, onArchive, onShare }: {
   state: ProfilesState;
   readOnly: boolean;
   busy: boolean;
@@ -47,12 +54,22 @@ export function ProfileList({ state, readOnly, busy, onSwitch, onRename, onArchi
               <p className="text-xs text-muted-foreground">
                 {[active && "使用中", profile.is_default && "默认", profile.archived_at && "已归档"].filter(Boolean).join(" · ")}
               </p>
+              <span className="mt-1 inline-flex w-fit rounded-full border border-border bg-muted px-1.5 py-0.5 text-[11px] text-muted-foreground">{profileSharingLabel(profile)}</span>
             </div>
             {!profile.archived_at && !readOnly && (
               <div className="flex flex-wrap gap-1">
                 {!active && <Button size="xs" variant="outline" disabled={busy} onClick={() => onSwitch(profile.profile_id)}>切换</Button>}
                 <Button size="xs" variant="ghost" disabled={busy} onClick={() => onRename(profile)}>重命名</Button>
                 {!active && !profile.is_default && <Button size="xs" variant="ghost" disabled={busy} onClick={() => onArchive(profile.profile_id)}>归档</Button>}
+                <select aria-label={`${profile.name}共享角色`} disabled={busy} value={`${profile.share_mode}:${profile.share_role}`} onChange={(event) => {
+                  const [mode, role] = event.target.value.split(":");
+                  if (mode && role) onShare(profile, mode, role);
+                }} className="h-6 rounded-md border border-input bg-background px-1 text-[11px] focus-visible:ring-2 focus-visible:ring-ring">
+                  <option value="private:owner">个人私密</option>
+                  <option value="shared_owner:owner">共享账本·所有者</option>
+                  <option value="shared_member:editor">共享成员·读写</option>
+                  <option value="shared_member:viewer" disabled={profile.is_default}>共享成员·仅查看</option>
+                </select>
               </div>
             )}
           </li>
@@ -92,7 +109,8 @@ export function ProfileManagerDialog({ state, loading, busy, error, onClose, onR
         </DialogHeader>
         {state && <ProfileList state={state} readOnly={preview} busy={busy || loading || !!draft} onSwitch={onSwitch}
           onRename={(p) => setDraft({ id: p.profile_id, name: p.name, icon: p.icon })}
-          onArchive={(id) => void run(() => Profiles.archiveProfile(id))} />}
+          onArchive={(id) => void run(() => Profiles.archiveProfile(id))}
+          onShare={(profile, mode, role) => void run(() => Profiles.updateProfileSharing(profile.profile_id, mode, role))} />}
         {loading && <p role="status" className="text-xs text-muted-foreground">正在读取档案…</p>}
         {error && <div role="alert" className="flex flex-wrap items-center gap-2 text-sm text-negative">{error}<Button size="xs" variant="outline" onClick={onRetry} disabled={busy}>重新读取</Button></div>}
         {!preview && state && (draft ? (
@@ -110,11 +128,11 @@ export function ProfileManagerDialog({ state, loading, busy, error, onClose, onR
               </select>
             </label>
             <div className="flex justify-end gap-2">
-              <Button type="button" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>取消</Button>
-              <Button type="submit" disabled={busy || loading || !name || duplicate || [...name].length > 60}>{draft.id ? "保存名称和图标" : "创建账本"}</Button>
+              <Button type="button" size="default" variant="ghost" disabled={busy} onClick={() => setDraft(null)}>取消</Button>
+              <Button type="submit" size="default" disabled={busy || loading || !name || duplicate || [...name].length > 60}>{draft.id ? "保存名称和图标" : "创建账本"}</Button>
             </div>
           </form>
-        ) : <Button variant="outline" disabled={busy || loading} onClick={() => setDraft({ name: "", icon: "book" })}><Plus aria-hidden="true" />新建账本</Button>)}
+        ) : <Button size="default" variant="outline" disabled={busy || loading} onClick={() => setDraft({ name: "", icon: "book" })}><Plus aria-hidden="true" />新建账本</Button>)}
       </DialogContent>
     </Dialog>
   );
