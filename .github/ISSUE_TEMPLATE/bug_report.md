@@ -8,7 +8,7 @@ assignees: ""
 
 ## 环境信息 / Environment
 
-- **云枢版本 / Yunshu Version**: (e.g. `v2.3.0`)
+- **云枢版本 / Yunshu Version**: (e.g. `v1.0.0`)
 - **操作系统 / OS**: (e.g. macOS 15.3 Apple Silicon / Windows 11 x64 / Ubuntu 24.04)
 - **入口 / Surface**: Desktop App / `yunshu` CLI / `yunshu-mcp` / Source Build
 

@@ -107,5 +107,5 @@ Agy QA 工作区必须逐项核验并给出 PASS/FAIL 证据，任一 FAIL 退�
 8. **移动端零溢出**：`390×844` 视口下展厅 5 路由与桌面端移动审计均满足 `scrollWidth <= innerWidth`。
 9. **三端跨编译与打包全绿**：macOS (`universal`)、Linux (`amd64` + `arm64`, `.tar.gz`/`.deb`/`.rpm`/`PKGBUILD`)、Windows (`amd64`, `.exe`/`.zip`) 均 `CGO_ENABLED=0` 构建成功且脚本 `bash -n` 通过。
 10. **桌面端全量门禁**：`CGO_ENABLED=0 ./tools/gate/run.sh` 浅色全绿 + 4 项深色 CDP 审计全绿 + 8/8 契约全绿。
-11. **隐私卫生**：全仓提交零 `/Users/yeshugen` 个人路径与密钥泄漏。
+11. **隐私卫生**：全仓提交零 `/Users/<user>` 个人路径与密钥泄漏。
 12. **本机真实账本完好**：`~/Library/Application Support/Yunshu/yunshu.db` SHA-256 与基线 `9e0927e4feb8af1270fb7148c1454403849161d7bfa74dd23a0020f8c5fbbbca` 100% 一致。
