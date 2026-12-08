@@ -2,7 +2,7 @@
 
 > **文档性质**：基于本地已完成的 `v1.2.0` 基线（`HEAD = a79b94b`）所做的探索式路线规划与多方案可行性评估。**本文档不锁死单一架构终局，不修改任何应用代码、Schema、门禁或实时数据库**。
 >
-> **证据标注约定**：文中「`（已核实）`」指本次直接读取 `/Users/yeshugen/workspace/yunshu` 源码或门禁产物确认的事实；「`（推断）`」或「`（待实测）`」指基于代码结构推论、尚待基准或真机实验验证的判断。
+> **证据标注约定**：文中「`（已核实）`」指本次直接读取 `<repo>` 源码或门禁产物确认的事实；「`（推断）`」或「`（待实测）`」指基于代码结构推论、尚待基准或真机实验验证的判断。
 
 ---
 
@@ -303,7 +303,7 @@
 
 | # | 仓库不变量（R2） | 强制约束与验证方法 |
 | --- | --- | --- |
-| **1** | **绝不触碰实时用户数据库** | 禁止在开发、测试或脚本中打开、读取或修改 `/Users/yeshugen/Library/Application Support/Yunshu/yunshu.db`；测试一律使用 `t.TempDir()` 或 `:memory:` |
+| **1** | **绝不触碰实时用户数据库** | 禁止在开发、测试或脚本中打开、读取或修改 `~/Library/Application Support/yunshu/yunshu.db`；测试一律使用 `t.TempDir()` 或 `:memory:` |
 | **2** | **未获确认禁止远程推送或发版** | 本地 `main`（`01f65b2`、`a79b94b`）保持仅本地状态；未经用户明确确认，严禁 `git push` 或创建 GitHub Release |
 | **3** | **严禁代理链接导入/分享噱头** | **绝不**提出、设计或重新引入 `tg://socks`、`yunshu-proxy://` 或任何类似代理 URI 链接导入/分享功能；代理配置严格限定为结构化 `netproxy.ProxyProfile`、`sync_proxy.json`（`0600`）与 UI/CLI/MCP 表单 |
 | **4** | **顶级导航与门禁脚本稳定** | 禁止修改 `web/src/App.tsx:82-92` 的 `NAV[].label`（受 `routes.mjs` 与 `TestPageSetMatchesWebview` 守卫）；禁止修改 `tools/gate/` 门禁基建逻辑 |

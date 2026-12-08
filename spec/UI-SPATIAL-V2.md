@@ -2,7 +2,7 @@
 
 > **适用版本**：v2.0.0 旗舰重构  
 > **设计基调**：**Copilot Money × Apple Spatial Calm（温润宣纸白昼 · 深邃石墨夜色 · 空间层次 · 数字焦点 · 渐进披露）**  
-> **对齐契约**：[spec/CONTRACT-V2.md](file:///Users/yeshugen/workspace/yunshu/spec/CONTRACT-V2.md)
+> **对齐契约**：[spec/CONTRACT-V2.md](./CONTRACT-V2.md)
 
 ---
 

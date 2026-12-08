@@ -29,7 +29,7 @@
 对 `LICENSE`、`README.md`、`CONTRIBUTING.md`、`SECURITY.md` 执行检查：
 
 ```bash
-rg -n '/Users/|~/yunwan|~/workspace|yeshugen' LICENSE README.md CONTRIBUTING.md SECURITY.md
+rg -n '/Users/|~/yunwan|~/workspace|<user>' LICENSE README.md CONTRIBUTING.md SECURITY.md
 ```
 
 结果：无任何匹配项（`HYGIENE_OK`）。
