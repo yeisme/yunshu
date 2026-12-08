@@ -74,10 +74,15 @@ import {
 } from "@/lib/shortcuts";
 import { getLogicalShortcutKey } from "@/lib/ime";
 import {
+  detectKeymapPlatform,
   formatKeyBinding,
+  formatKeyTokens,
   matchesKeyBinding,
+  resolveEffectiveBindings,
   useKeymapConfig,
+  type KeyBinding,
   type KeymapActionId,
+  type KeymapPlatform,
 } from "@/lib/keymap";
 import { useWorkspace } from "@/lib/go";
 import { cn } from "@/lib/utils";
@@ -188,13 +193,42 @@ function handleRadioGroupKeyDown<T extends string>(
   radios?.[nextIdx]?.focus();
 }
 
+/**
+ * 解析当前桌面壳层平台：优先采用 Go 后端 `Workspace.Info().platform`（darwin / windows / linux），
+ * 未就绪时回退至浏览器 `navigator.platform` / `navigator.userAgent`。
+ */
+export function detectShellPlatform(
+  infoPlatform?: string | null,
+  navPlatform?: string,
+  navUserAgent?: string,
+): KeymapPlatform {
+  const raw = (infoPlatform ?? "").trim().toLowerCase();
+  if (raw) {
+    if (raw.includes("mac") || raw.includes("darwin")) return "macos";
+    if (raw.includes("win")) return "windows";
+    return "linux";
+  }
+  return detectKeymapPlatform(navUserAgent, navPlatform);
+}
+
+/** 顶栏全局搜索键帽文案：macOS 为 `⌘K`，Windows / Linux 为 `Ctrl K` */
+export function formatSearchShortcutPill(
+  binding: KeyBinding,
+  platform: KeymapPlatform,
+): string {
+  const tokens = formatKeyTokens(binding, platform);
+  return platform === "macos" ? tokens.join("") : tokens.join(" ");
+}
+
 /** 顶栏外观控制中心，与设置页共用外观偏好。 */
 function AppearanceMenu({
   open: controlledOpen,
   onOpenChange,
+  themeShortcutLabel = "⌘⇧L",
 }: {
   open?: boolean;
   onOpenChange?: (open: boolean) => void;
+  themeShortcutLabel?: string;
 }) {
   const {
     choice,
@@ -257,7 +291,7 @@ function AppearanceMenu({
         <button
           type="button"
           data-testid="appearance-trigger"
-          aria-label={`外观设置：${choiceLabel} · ${accentLabel} · ${densityLabel}（快捷键 ⌘⇧L 切换深浅色）`}
+          aria-label={`外观设置：${choiceLabel} · ${accentLabel} · ${densityLabel}（快捷键 ${themeShortcutLabel} 切换深浅色）`}
           className="inline-flex h-8 items-center gap-1.5 rounded-md border border-border bg-background px-2 text-xs text-foreground transition-colors hover:bg-muted max-md:h-9"
         >
           <ModeIcon className="size-3.5 shrink-0 text-muted-foreground" strokeWidth={1.75} aria-hidden="true" />
@@ -293,7 +327,7 @@ function AppearanceMenu({
               aria-hidden="true"
               className="num rounded border border-border/80 bg-muted px-1.5 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
             >
-              ⌘⇧L
+              {themeShortcutLabel}
             </kbd>
           </div>
 
@@ -541,7 +575,7 @@ function AppearanceMenu({
           </div>
 
           <div className="mt-3 flex items-center justify-between gap-2 border-t border-border pt-2.5 text-[11px] text-muted-foreground">
-            <span>⌘⇧L 切换浅 / 深 / 系统</span>
+            <span>{themeShortcutLabel} 切换浅 / 深 / 系统</span>
             {isCustomized && (
               <button
                 type="button"
@@ -560,8 +594,8 @@ function AppearanceMenu({
   );
 }
 
-/** ⌘⇧L 快捷键轻量顶部提示 + 读屏 aria-live="polite" 状态播报区 */
-function ThemeStatusLive() {
+/** 主题切换快捷键轻量顶部提示 + 读屏 aria-live="polite" 状态播报区 */
+function ThemeStatusLive({ themeShortcutLabel = "⌘⇧L" }: { themeShortcutLabel?: string }) {
   const { toast, announcement } = useTheme();
   const Icon = toast ? themeIconFor(toast.choice) : null;
   return (
@@ -587,7 +621,7 @@ function ThemeStatusLive() {
               aria-hidden="true"
               className="num rounded border border-border/80 bg-muted px-1 py-0.5 font-mono text-[11px] leading-none text-muted-foreground"
             >
-              ⌘⇧L
+              {themeShortcutLabel}
             </kbd>
           </div>
         )}
@@ -606,15 +640,15 @@ function focusMain() {
   main.scrollIntoView({ block: "start" });
 }
 
-function PrivacyToggleButton() {
+function PrivacyToggleButton({ shortcutLabel = "⌘⇧P" }: { shortcutLabel?: string }) {
   const { masked, toggle } = usePrivacy();
   return (
     <button
       type="button"
       onClick={toggle}
       aria-pressed={masked}
-      aria-label={masked ? "关闭隐私遮罩 (⌘⇧P)" : "开启隐私遮罩 (⌘⇧P)"}
-      title={masked ? "关闭隐私遮罩 (⌘⇧P)" : "开启隐私遮罩 (⌘⇧P)"}
+      aria-label={masked ? `关闭隐私遮罩 (${shortcutLabel})` : `开启隐私遮罩 (${shortcutLabel})`}
+      title={masked ? `关闭隐私遮罩 (${shortcutLabel})` : `开启隐私遮罩 (${shortcutLabel})`}
       data-testid="privacy-toggle-btn"
       className="hidden h-8 w-8 items-center justify-center rounded-md border border-border bg-background text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none sm:inline-flex"
     >
@@ -658,6 +692,15 @@ export default function App() {
   const { info, scopeKey, setDataset } = useWorkspace();
   const [layoutPrefs, updateLayoutPrefs] = useWorkspaceLayoutPrefs();
   const { platform: keymapPlatform, config: keymapConfig, bindings: keyBindings } = useKeymapConfig();
+  const shellPlatform = detectShellPlatform(info?.platform);
+  const isMac = shellPlatform === "macos";
+  const effectiveBindings =
+    shellPlatform === keymapPlatform
+      ? keyBindings
+      : resolveEffectiveBindings(keymapConfig, shellPlatform);
+  const searchShortcutLabel = formatSearchShortcutPill(effectiveBindings["open-search"], shellPlatform);
+  const themeShortcutLabel = formatKeyBinding(effectiveBindings["cycle-theme"], shellPlatform);
+  const privacyShortcutLabel = formatKeyBinding(effectiveBindings["toggle-privacy"], shellPlatform);
   const isWideViewport = useWideViewport();
   const dockedReservePx = useDockedInspectorReservePx();
   const sidebarCollapsed = layoutPrefs.sidebarCollapsed;
@@ -703,10 +746,8 @@ export default function App() {
   }, [route]);
 
   useEffect(() => {
-    const rawPlat = (info?.platform || (typeof navigator !== "undefined" ? navigator.platform : "")).toLowerCase();
-    const detected = rawPlat.includes("win") ? "windows" : rawPlat.includes("mac") || rawPlat.includes("darwin") ? "macos" : "linux";
-    document.documentElement.dataset.platform = detected;
-  }, [info?.platform]);
+    document.documentElement.dataset.platform = shellPlatform;
+  }, [shellPlatform]);
   const [searchOpen, setSearchOpen] = useState(false);
   const [searchMounted, setSearchMounted] = useState(false);
   if (searchOpen && !searchMounted) setSearchMounted(true);
@@ -890,14 +931,14 @@ export default function App() {
     const onKeyDown = (e: globalThis.KeyboardEvent) => {
       const editable = isEditableTarget(e.target);
 
-      // 1. 输入焦点内仍允许的全局命令（⌘K / Ctrl+K 搜索、⌘\ / Ctrl+\ 折叠左侧胶囊）
-      if (matchesKeyBinding(e, keyBindings["open-search"], keymapPlatform)) {
+      // 1. 输入焦点内仍允许的全局命令（⌘K / Ctrl K 搜索、⌘\ / Ctrl+\ 折叠左侧胶囊）
+      if (matchesKeyBinding(e, effectiveBindings["open-search"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         setSearchOpen((open) => !open);
         return;
       }
-      if (matchesKeyBinding(e, keyBindings["toggle-sidebar"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["toggle-sidebar"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         updateLayoutPrefs({ sidebarCollapsed: !layoutPrefs.sidebarCollapsed });
@@ -907,20 +948,20 @@ export default function App() {
       if (editable) return;
 
       // 2. 非输入焦点：工作区与快记快捷键（跨平台 + 支持自定义录制与中文 IME 物理键兜底）
-      if (matchesKeyBinding(e, keyBindings["toggle-dataset"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["toggle-dataset"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         const nextDataset = info?.dataset === "demo" ? "real" : "demo";
         void setDataset(nextDataset);
         return;
       }
-      if (matchesKeyBinding(e, keyBindings["open-account-switcher"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["open-account-switcher"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         setAccountMenuOpen((v) => !v);
         return;
       }
-      if (matchesKeyBinding(e, keyBindings["paste-quick-entry"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["paste-quick-entry"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         void readClipboardImageFile().then((pastedFile) => {
@@ -928,7 +969,7 @@ export default function App() {
         });
         return;
       }
-      if (matchesKeyBinding(e, keyBindings["quick-entry"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["quick-entry"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         sessionStorage.setItem("yunshu.openCreate", "1");
@@ -938,7 +979,7 @@ export default function App() {
         }
         return;
       }
-      if (matchesKeyBinding(e, keyBindings["import-csv"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["import-csv"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         sessionStorage.setItem("yunshu.openImport", "1");
@@ -952,7 +993,7 @@ export default function App() {
       // 3. 1–7 主视图直达（macOS ⌘1..7 / Windows Alt+1..7 / 支持自定义覆盖）
       for (let i = 0; i < NAV.length && i < 7; i++) {
         const navActionId = `nav-${i + 1}` as KeymapActionId;
-        if (matchesKeyBinding(e, keyBindings[navActionId], keymapPlatform)) {
+        if (matchesKeyBinding(e, effectiveBindings[navActionId], shellPlatform)) {
           const item = NAV[i];
           if (item) {
             e.preventDefault();
@@ -964,7 +1005,7 @@ export default function App() {
       }
 
       // 4. 快捷键帮助（? 或中文全角 ？）
-      if (matchesKeyBinding(e, keyBindings["open-shortcuts"], keymapPlatform)) {
+      if (matchesKeyBinding(e, effectiveBindings["open-shortcuts"], shellPlatform)) {
         e.preventDefault();
         clearChord();
         setShortcutHelpOpen((v) => !v);
@@ -1021,7 +1062,7 @@ export default function App() {
       window.removeEventListener(EVENT_OPEN_ACCOUNT_SWITCHER, onOpenAccountSwitcher);
       window.removeEventListener(EVENT_OPEN_APPEARANCE, onOpenAppearance);
     };
-  }, [go, route, info?.dataset, setDataset, keymapMode, keymapConfig.preset, keyBindings, keymapPlatform, layoutPrefs.sidebarCollapsed, updateLayoutPrefs]);
+  }, [go, route, info?.dataset, setDataset, keymapMode, keymapConfig.preset, effectiveBindings, shellPlatform, layoutPrefs.sidebarCollapsed, updateLayoutPrefs]);
 
   useEffect(() => {
     return () => {
@@ -1075,8 +1116,8 @@ export default function App() {
     <PrivacyProvider>
     <PageAnchorProvider>
     <TopbarSubnavProvider>
-    <div className="yunshu-shell flex min-h-svh bg-background">
-      <ThemeStatusLive />
+    <div className="yunshu-shell flex min-h-svh bg-background" data-platform={shellPlatform}>
+      <ThemeStatusLive themeShortcutLabel={themeShortcutLabel} />
       {/* 只在键盘聚焦时显示的「跳到正文」链接：阻止默认 hash 跳转以免覆盖路由，直接将焦点移至 #main */}
       <a
         href="#main"
@@ -1089,7 +1130,9 @@ export default function App() {
         跳到正文
       </a>
       <aside
+        data-platform={shellPlatform}
         data-collapsed={sidebarCollapsed ? "true" : undefined}
+        style={!isMac ? { paddingTop: "0.75rem" } : undefined}
         className={cn(
           "yunshu-sidebar sticky top-0 hidden h-svh shrink-0 flex-col p-3 pt-[max(0.75rem,env(safe-area-inset-top))] pr-0 pb-[max(0.75rem,env(safe-area-inset-bottom))] pl-[max(0.75rem,env(safe-area-inset-left))] transition-[width] duration-200 md:flex",
           sidebarCollapsed
@@ -1106,7 +1149,8 @@ export default function App() {
         >
           <div
             className={cn(
-              "app-titlebar-drag mb-4 flex items-center gap-2",
+              "mb-4 flex items-center gap-2",
+              isMac && "app-titlebar-drag",
               sidebarCollapsed ? "flex-col justify-center gap-2" : "justify-between px-1.5",
             )}
           >
@@ -1122,7 +1166,7 @@ export default function App() {
                   data-testid="sidebar-version-badge"
                   className="num rounded-md bg-foreground/[0.06] px-1.5 py-0.5 font-mono text-[11px] font-medium text-muted-foreground"
                 >
-                  2.2.3
+                  2.3.0
                 </span>
               )}
               <button
@@ -1132,8 +1176,8 @@ export default function App() {
                 aria-label={sidebarCollapsed ? "展开左侧导航胶囊" : "折叠为图标导航胶囊"}
                 title={
                   sidebarCollapsed
-                    ? `展开导航栏 (${formatKeyBinding(keyBindings["toggle-sidebar"], keymapPlatform)})`
-                    : `折叠为紧凑胶囊 (${formatKeyBinding(keyBindings["toggle-sidebar"], keymapPlatform)})`
+                    ? `展开导航栏 (${formatKeyBinding(effectiveBindings["toggle-sidebar"], shellPlatform)})`
+                    : `折叠为紧凑胶囊 (${formatKeyBinding(effectiveBindings["toggle-sidebar"], shellPlatform)})`
                 }
                 className="inline-flex size-7 cursor-pointer items-center justify-center rounded-lg text-muted-foreground transition-colors hover:bg-foreground/[0.06] hover:text-foreground focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
               >
@@ -1243,10 +1287,12 @@ export default function App() {
         className="ys-main-dock-aware flex min-w-0 flex-1 flex-col"
         style={activeDockReserve > 0 ? { paddingRight: `${activeDockReserve}px` } : undefined}
       >
-        {/* UI-SPATIAL-V2 单层 56px 磨砂空间顶栏：彻底告别三层堆叠与遮挡 FAB */}
+        {/* UI-SPATIAL-V2 单层 56px 磨砂空间顶栏：macOS 启用 frameless 拖拽，Windows/Linux 原生标题栏零冗余留白 */}
         <header
+          data-platform={shellPlatform}
           className={cn(
-            "yunshu-topbar ys-glass-topbar app-titlebar-drag sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:z-20 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            "yunshu-topbar ys-glass-topbar sticky top-0 z-30 flex h-[calc(3.5rem+env(safe-area-inset-top))] items-center gap-3 px-4 pt-[env(safe-area-inset-top)] pr-[max(1rem,env(safe-area-inset-right))] pl-[max(1rem,env(safe-area-inset-left))] md:z-20 md:px-6 md:pr-[max(1.5rem,env(safe-area-inset-right))] md:pl-6",
+            isMac && "app-titlebar-drag",
             scrolled && "ys-topbar-scrolled",
           )}
         >
@@ -1286,7 +1332,7 @@ export default function App() {
                 data-testid="topbar-search-kbd"
                 className="ys-kbd shrink-0 rounded px-1.5 py-0.5 font-mono text-[11px]"
               >
-                {formatKeyBinding(keyBindings["open-search"], keymapPlatform)}
+                {searchShortcutLabel}
               </kbd>
             </button>
           </div>
@@ -1304,8 +1350,12 @@ export default function App() {
                 <span className="max-sm:hidden">{topbarCta.label}</span>
               </Button>
             )}
-            <PrivacyToggleButton />
-            <AppearanceMenu open={appearanceOpen} onOpenChange={setAppearanceOpen} />
+            <PrivacyToggleButton shortcutLabel={privacyShortcutLabel} />
+            <AppearanceMenu
+              open={appearanceOpen}
+              onOpenChange={setAppearanceOpen}
+              themeShortcutLabel={themeShortcutLabel}
+            />
           </div>
         </header>
         <main

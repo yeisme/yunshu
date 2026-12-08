@@ -72,6 +72,24 @@ export function resolveEffectivePlotHeight(
 }
 
 /**
+ * 判断每日柱图横轴索引是否显示日期刻度标签：
+ * - 末尾日期（total - 1）始终保留；
+ * - xInterval <= 0（全量放得下）时所有日期均可无碰撞显示；
+ * - 抽稀模式下按步长 step = xInterval + 1 取整刻度，并跳过距离末尾 <= max(2, floor(step * 0.65)) 的常规刻度，
+ *   防止 90 天视图下倒数第二个日期（如 11-29）与末尾日期（11-30）发生重叠。
+ */
+export function shouldShowLedgerDailyTick(idx: number, total: number, xInterval: number): boolean {
+  if (total <= 0 || idx < 0 || idx >= total) return false;
+  const lastIdx = total - 1;
+  if (idx === lastIdx) return true;
+  if (xInterval <= 0) return true;
+  const step = xInterval + 1;
+  if (idx % step !== 0) return false;
+  const minFinalGap = Math.max(2, Math.floor(step * 0.65));
+  return lastIdx - idx > minFinalGap;
+}
+
+/**
  * 检测逐日柱图的极端离群峰值（如房租/大额单日支出把其余 87 天压成 2px 小点）：
  * 当有 >= 4 个正支出日且峰值 >= ratioThreshold * p90（默认 3.5）时启用断轴缩放。
  */
@@ -563,7 +581,7 @@ export function LedgerDailyChart({
                 const barX = slotX + (slotW - barW) / 2;
                 const isSelected = Boolean(selectedDate && d.date === selectedDate);
                 const isFocused = hoveredIdx === idx || drill.activeIndex === idx;
-                const showTick = idx % (xInterval + 1) === 0 || idx === data.length - 1;
+                const showTick = shouldShowLedgerDailyTick(idx, data.length, xInterval);
                 const isTruncated = isBreakAxisActive && outlierSet.has(idx);
 
                 const plottedConf = getPlottedConfirmed(d);
@@ -680,6 +698,8 @@ export function LedgerDailyChart({
 
                     {showTick && (
                       <text
+                        data-axis="x-tick"
+                        data-tick-index={idx}
                         x={Number((slotX + slotW / 2).toFixed(1))}
                         y={effectiveHeight - 6}
                         textAnchor="middle"

@@ -9,8 +9,10 @@ import {
   analyzeLedgerDailyBreakAxis,
   LedgerDailyChart,
   resolveEffectivePlotHeight,
+  shouldShowLedgerDailyTick,
 } from "./LedgerCharts";
 import {
+  computeTickInterval,
   isChartInteractiveControlTarget,
   normalizeContainerSize,
   observeElementSize,
@@ -209,6 +211,51 @@ describe("resolveEffectivePlotHeight", () => {
   });
 });
 
+describe("shouldShowLedgerDailyTick (90d rightmost X-axis anti-collision)", () => {
+  test("skips penultimate regular tick (index 88 / 11-29) when it falls too close to final tick (index 89 / 11-30)", () => {
+    // At plotWidth = 630, computeTickInterval(90, 630, 46, 68) === 7 (step = 8):
+    // 88 % 8 === 0 used to collide directly with final tick 89 ("11-29" + "11-30" => "111290").
+    const xInterval = computeTickInterval(90, 630, 46, 68);
+    expect(xInterval).toBe(7);
+    expect(shouldShowLedgerDailyTick(80, 90, xInterval)).toBe(true);
+    expect(shouldShowLedgerDailyTick(88, 90, xInterval)).toBe(false);
+    expect(shouldShowLedgerDailyTick(89, 90, xInterval)).toBe(true);
+  });
+
+  test("guarantees zero label collision near the final tick across 320px..1440px widths for 30d/60d/90d", () => {
+    for (const total of [30, 60, 90]) {
+      const lastIdx = total - 1;
+      for (let width = 320; width <= 1440; width += 10) {
+        const xInterval = computeTickInterval(total, width, 46, 68);
+        const shown: number[] = [];
+        for (let idx = 0; idx < total; idx += 1) {
+          if (shouldShowLedgerDailyTick(idx, total, xInterval)) shown.push(idx);
+        }
+        expect(shown[0]).toBe(0);
+        expect(shown[shown.length - 1]).toBe(lastIdx);
+
+        if (xInterval > 0) {
+          const minFinalGap = Math.max(2, Math.floor((xInterval + 1) * 0.65));
+          const penultimate = shown[shown.length - 2]!;
+          expect(lastIdx - penultimate > minFinalGap).toBe(true);
+        }
+
+        const innerW = Math.max(60, width - 58 - 16);
+        const slotW = innerW / total;
+        for (let i = 1; i < shown.length; i += 1) {
+          const pxGap = (shown[i]! - shown[i - 1]!) * slotW;
+          expect(pxGap >= 32).toBe(true);
+        }
+      }
+    }
+
+    // When xInterval === 0 (e.g. 7-day window on desktop), all days fit and remain shown
+    for (let idx = 0; idx < 7; idx += 1) {
+      expect(shouldShowLedgerDailyTick(idx, 7, 0)).toBe(true);
+    }
+  });
+});
+
 describe("analyzeLedgerDailyBreakAxis", () => {
   test("detects 90-day rent spikes (3 x ¥3,800) while keeping average line comfortably inside break cap", () => {
     const { days, averageMinor } = make90DayRentSeries();
@@ -307,6 +354,16 @@ describe("LedgerDailyChart rendering & zero-void contracts", () => {
     expect(html.includes("pr-1")).toBe(true);
     expect(html.includes("覆盖日均")).toBe(true);
     expect(html.includes("whitespace-nowrap")).toBe(true);
+
+    // 90-day X-axis labels preserve final date ("11-29" in make90DayRentSeries starting 09-01) with >= 32px gap
+    const xTicks = Array.from(
+      html.matchAll(/<text[^>]*data-axis="x-tick"[^>]*data-tick-index="(\d+)"[^>]*x="([\d.]+)"[^>]*>([^<]+)<\/text>/g),
+    ).map((m) => ({ idx: Number(m[1]), x: Number(m[2]), label: m[3]! }));
+    expect(xTicks.length >= 5).toBe(true);
+    expect(xTicks[xTicks.length - 1]?.idx).toBe(89);
+    for (let i = 1; i < xTicks.length; i += 1) {
+      expect(xTicks[i]!.x - xTicks[i - 1]!.x >= 32).toBe(true);
+    }
   });
 
   test("switches cleanly to linear (原比例) mode without break marks or peak badge", () => {

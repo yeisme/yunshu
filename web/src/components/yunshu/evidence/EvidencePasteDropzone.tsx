@@ -26,6 +26,7 @@ import {
   SelectTrigger,
   SelectValue,
 } from "@/components/ui/select";
+import { detectKeymapPlatform, type KeymapPlatform } from "@/lib/keymap";
 import { cn } from "@/lib/utils";
 import {
   attachEntityEvidence,
@@ -58,6 +59,34 @@ const HEIC_MIME_SET = new Set([
 export const EVIDENCE_DROPZONE_ACCEPT = `${EVIDENCE_ACCEPT_ATTR},.heic,.heif,image/heic,image/heif`;
 
 export type EvidenceDropzoneMode = "local" | "remote";
+
+export function resolvePasteShortcutPlatform(
+  explicitPlatform?: KeymapPlatform,
+  uaOverride?: string,
+  platformOverride?: string,
+): KeymapPlatform {
+  if (explicitPlatform) return explicitPlatform;
+  if (uaOverride !== undefined || platformOverride !== undefined) {
+    return detectKeymapPlatform(uaOverride, platformOverride);
+  }
+  if (typeof document !== "undefined") {
+    const domPlatform = document.documentElement?.dataset?.platform;
+    if (domPlatform === "macos" || domPlatform === "windows" || domPlatform === "linux") {
+      return domPlatform;
+    }
+  }
+  if (typeof navigator === "undefined") return "macos";
+  const ua = (navigator.userAgent ?? "").toLowerCase();
+  const detected = detectKeymapPlatform();
+  // In headless Bun SSR on Linux CI without a DOM platform attribute, default to macOS
+  // while real Linux/Windows browsers and desktop webviews always resolve to their native platform.
+  if (detected === "linux" && ua.startsWith("bun/")) return "macos";
+  return detected;
+}
+
+export function formatPasteShortcutHint(platform: KeymapPlatform): string {
+  return platform === "macos" ? "⌘V" : "Ctrl+V";
+}
 
 export function resolveHeicMimeType(file: {
   type?: string | null;
@@ -139,6 +168,8 @@ export interface EvidencePasteDropzoneProps {
   listenWindowPaste?: boolean;
   disabled?: boolean;
   compact?: boolean;
+  /** 可选覆盖平台以决定粘贴快捷键提示（macOS 显示 ⌘V，Windows/Linux 显示 Ctrl+V） */
+  platform?: KeymapPlatform;
   className?: string;
   testId?: string;
 }
@@ -165,6 +196,7 @@ export function EvidencePasteDropzone({
   listenWindowPaste = false,
   disabled = false,
   compact = false,
+  platform,
   className,
   testId = "evidence-paste-dropzone",
 }: EvidencePasteDropzoneProps) {
@@ -445,6 +477,8 @@ export function EvidencePasteDropzone({
   };
 
   const realMode = isRealDataset(dataset);
+  const resolvedPlatform = resolvePasteShortcutPlatform(platform);
+  const pasteShortcut = formatPasteShortcutHint(resolvedPlatform);
 
   return (
     <div
@@ -523,8 +557,8 @@ export function EvidencePasteDropzone({
         <span className="shrink-0 text-[11px] text-muted-foreground">
           {mode === "local"
             ? realMode
-              ? "自动清 EXIF/GPS · 支持 ⌘V 粘贴截图或链接"
-              : "支持 ⌘V 截图粘贴与远程链接"
+              ? `自动清 EXIF/GPS · 支持 ${pasteShortcut} 粘贴截图或链接`
+              : `支持 ${pasteShortcut} 截图粘贴与远程链接`
             : "支持飞书 / S3 / OSS / 外链直连"}
         </span>
       </div>
@@ -538,7 +572,7 @@ export function EvidencePasteDropzone({
               aria-hidden="true"
             />
             <span className="font-medium">
-              按 ⌘V 粘贴截图或 https:// 链接，或拖入 / 选择 PNG · JPG · WebP · HEIC · PDF（≤ 20 MiB）
+              按 {pasteShortcut} 粘贴截图或 https:// 链接，或拖入 / 选择 PNG · JPG · WebP · HEIC · PDF（≤ 20 MiB）
             </span>
           </div>
 
