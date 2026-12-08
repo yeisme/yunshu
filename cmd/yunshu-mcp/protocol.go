@@ -22,7 +22,7 @@ import (
 
 const (
 	serverName            = "yunshu-mcp"
-	serverVersion         = "2.2.2"
+	serverVersion         = "2.2.3"
 	latestProtocolVersion = "2025-06-18"
 	maxMessageBytes       = 4 << 20
 

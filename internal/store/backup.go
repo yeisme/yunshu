@@ -24,7 +24,7 @@ const DefaultBackupRetention = 10
 
 // BackupAppVersion defaults to the current app version; packagers can override
 // it with -ldflags '-X yunshu/internal/store.BackupAppVersion=...'.
-var BackupAppVersion = "2.2.2"
+var BackupAppVersion = "2.2.3"
 
 type Manifest struct {
 	SchemaVersion    int                `json:"schema_version"`
