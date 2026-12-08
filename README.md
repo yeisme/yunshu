@@ -6,7 +6,7 @@
 
 **本地优先 · Agent 驱动的新一代个人财富工作台**
 
-**简体中文** · [English](README.en.md) · [产品总览](docs/PRODUCT_OVERVIEW.md) · [更新日志](CHANGELOG.md)
+**简体中文** · [English](README.en.md) · [在线交互体验页](https://yeisme.github.io/yunshu/) · [产品总览](docs/PRODUCT_OVERVIEW.md) · [更新日志](CHANGELOG.md)
 
 [![Release v2.3.0](https://img.shields.io/badge/Release-v2.3.0-2563EB?style=flat-square)](https://github.com/yeisme/yunshu/releases)
 [![CI](https://github.com/yeisme/yunshu/actions/workflows/ci.yml/badge.svg)](https://github.com/yeisme/yunshu/actions/workflows/ci.yml)
